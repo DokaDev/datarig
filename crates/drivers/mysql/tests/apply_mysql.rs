@@ -345,7 +345,8 @@ async fn a_server_that_takes_edits_says_so_and_a_keyed_apply_commits_with_the_in
     )
     .await;
     let mut c = Conn::open(&url, SessionRole::Query, false).await;
-    assert_eq!(c.edit, Some(EditFormat::MySql(MySqlEdit { nowait: true })));
+    let format = if mariadb(&url).await { EditFormat::MariaDb } else { EditFormat::MySql(MySqlEdit { nowait: true }) };
+    assert_eq!(c.edit, Some(format));
     let select = format!("SELECT id, v, n FROM {} ORDER BY id", t.q());
     let e = Editing::new(&url, &mut c, &t, &select).await;
     let mut b = EditBatch::new();
@@ -425,7 +426,16 @@ async fn a_row_changed_elsewhere_or_locked_fails_and_nothing_is_written() {
     let failure = c.apply(plan.steps, ApplyTx::Commit).await.unwrap_err();
     assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
     assert_eq!(failure.step, Some(0));
-    assert!(matches!(&failure.why, ApplyError::Db(DbError::LockBusy(m)) if m.contains("3572")), "{failure:?}");
+    if mariadb(&url).await {
+        // MariaDB answers `NOWAIT` with its lock wait error, at once.
+        not_on_mariadb(
+            "a_row_changed_elsewhere_or_locked_fails_and_nothing_is_written",
+            "a held row fails at once with ERROR 1205, as a lock wait",
+        );
+        assert!(matches!(&failure.why, ApplyError::Db(DbError::LockTimeout(m)) if m.contains("1205")), "{failure:?}");
+    } else {
+        assert!(matches!(&failure.why, ApplyError::Db(DbError::LockBusy(m)) if m.contains("3572")), "{failure:?}");
+    }
     s.query_drop("ROLLBACK").await.unwrap();
     let rows: Vec<(i32, String)> = s.query(format!("SELECT id, v FROM {} ORDER BY id", t.q())).await.unwrap();
     assert_eq!(rows, [(1, "a".to_string()), (2, "b".to_string())]);
@@ -849,4 +859,34 @@ async fn a_value_the_server_changes_with_only_a_warning_is_never_applied() {
     c.ok("SET SESSION sql_notes = 1").await;
     c.apply(plan.steps, ApplyTx::Commit).await.expect("applied");
     assert_eq!(cells(&c.rows(&select).await), [[Some("1"), Some("x"), Some("a")]]);
+}
+
+/// A `TIMESTAMP` read in the session's zone finds its row again in that zone, and a value set
+/// there is stored as the same instant: a keyless row is found by its values, `+09:00` on the
+/// session and UTC on the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_timestamp_read_in_the_sessions_zone_finds_its_row_and_round_trips() {
+    let test = "a_timestamp_read_in_the_sessions_zone_finds_its_row_and_round_trips";
+    let Some(url) = url(test) else { return };
+    let t = Table::make(
+        &url,
+        "tszone",
+        &["CREATE TABLE {t} (k INT, ts TIMESTAMP NULL)", "INSERT INTO {t} VALUES (1, '2024-01-01 00:00:00')"],
+    )
+    .await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok("SET time_zone = '+09:00'").await;
+    let select = format!("SELECT k, ts FROM {}", t.q());
+    let e = Editing::new(&url, &mut c, &t, &select).await;
+    assert_eq!(cells(&e.rows), [vec![Some("1"), Some("2024-01-01 09:00:00")]], "read in the session's zone");
+    let mut b = EditBatch::new();
+    b.set(&[(0, 0)], &text("2"), e.orig());
+    b.set(&[(0, 1)], &text("2024-01-02 09:00:00"), e.orig());
+    let plan = e.plan(&mut c, &b, &[]).await;
+    c.apply(plan.steps, ApplyTx::Commit).await.expect("applied");
+    let mut s = side(&url).await;
+    s.query_drop("SET time_zone = '+00:00'").await.unwrap();
+    let rows: Vec<(i32, String)> = s.query(format!("SELECT k, CAST(ts AS CHAR) FROM {}", t.q())).await.unwrap();
+    assert_eq!(rows, [(2, "2024-01-02 00:00:00".to_string())], "the same instant, in UTC");
+    s.disconnect().await.unwrap();
 }

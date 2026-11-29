@@ -3,10 +3,14 @@
 
 use super::mysql_family::{
     DEFAULT_MODE, FAMILY_FORM, FamilyCancel, FamilyCatalogue, FamilyDdl, FamilyExport, FamilyFilter, FamilySession,
-    FamilySort, FamilyText, FamilyTx, FamilyValues, family_classifier, family_filter_calls, family_read_only_calls,
+    FamilySort, FamilyText, FamilyTx, FamilyValues, family_classifier, family_duplicates_choice, family_filter_calls,
+    family_read_only_calls,
 };
-use super::{EngineId, EngineSpec, Fact, FilterCalls, MYSQL_FAMILY, RiskRules, Support, Transport, Why};
-use crate::driver::Hierarchy;
+use super::{
+    EditRules, EngineFacts, EngineId, EngineSpec, Fact, FilterCalls, MYSQL_FAMILY, RiskRules, ServerFacts, Support,
+    Transport, Why,
+};
+use crate::driver::{EditFormat, Hierarchy};
 use crate::profile::dsn::Scheme;
 use crate::sql::dialect::{Dialect, Language};
 use crate::sql::risk::Classifier;
@@ -31,8 +35,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     cancel: &FamilyCancel,
     values: &FamilyValues { offsets_since: None },
     export: Fact::Known(&FamilyExport),
-    // Its collations and row locks differ from MySQL's.
-    edit: Fact::No(Why::NotBuilt),
+    edit: Fact::Known(&MariadbEdits),
     catalogue: &FamilyCatalogue,
     ddl: Fact::Known(&FamilyDdl),
     sort: &FamilySort,
@@ -68,5 +71,30 @@ impl RiskRules for MariadbRisk {
     /// Always: MariaDB runs what the comment holds.
     fn refuses_m_bang(&self, _: Judged) -> bool {
         true
+    }
+}
+
+/// Which edits MariaDB's servers take.
+struct MariadbEdits;
+
+impl EditRules for MariadbEdits {
+    /// MariaDB's own form ([`EditFormat::MariaDb`]) on every version of a server whose greeting
+    /// names MariaDB, known or not: the form needs nothing a supported version (10.6 on) lacks.
+    fn writer(&self, f: &ServerFacts) -> Fact<EditFormat> {
+        match &f.detail {
+            EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => Fact::Known(EditFormat::MariaDb),
+            // Never the facts of a MariaDB greeting.
+            EngineFacts::Postgres(_) => Fact::Unknown(Why::EnginesDisagree),
+        }
+    }
+
+    /// The family's choice ([`family_duplicates_choice`]) with MariaDB's writer.
+    fn duplicates_choice(
+        &self,
+        structure_by: Option<&ServerFacts>,
+        applied_by: Option<&ServerFacts>,
+        format: EditFormat,
+    ) -> Support {
+        family_duplicates_choice(|f| self.writer(f), structure_by, applied_by, format)
     }
 }

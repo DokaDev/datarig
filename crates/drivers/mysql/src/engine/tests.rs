@@ -53,7 +53,7 @@ fn derived_answers_per_engine_and_version() {
     let d = derive(&facts(&g, &VersionReport::agreeing(&g), Some(true)), &tracked);
     let mode = MySqlMode { ansi_quotes: true, no_backslash_escapes: true, ..MySqlMode::default() };
     assert_eq!(d.language, Language::Sql(Dialect::MariaDb(mode)));
-    assert_eq!((d.explain, d.edit), (None, None));
+    assert_eq!((d.explain, d.edit), (None, Some(EditFormat::MariaDb)));
 }
 
 #[test]
