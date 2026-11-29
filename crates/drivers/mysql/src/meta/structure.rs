@@ -514,7 +514,8 @@ pub(crate) fn model(
     Ok(s)
 }
 
-/// Column `c`: how it is filled (generated, `AUTO_INCREMENT`, its default) from `EXTRA`.
+/// Column `c`: how it is filled (generated, `AUTO_INCREMENT`, its default) and whether `SELECT *`
+/// leaves it out (`INVISIBLE`), from `EXTRA`.
 fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
     let extra = c.extra.unwrap_or_default();
     let has = |word: &str| super::extra_words(&extra).any(|w| w.eq_ignore_ascii_case(word));
@@ -543,6 +544,7 @@ fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
         default,
         fill,
         collation,
+        invisible: has("INVISIBLE"),
     }
 }
 

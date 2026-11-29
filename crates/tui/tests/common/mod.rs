@@ -1259,6 +1259,7 @@ pub fn users_structure() -> TableStructure {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     };
     let index =
         |name: &str, cols: &[&str], unique: bool, predicate: Option<&str>, primary: bool, constraint: bool| Index {
@@ -1335,6 +1336,7 @@ pub fn orders_structure() -> TableStructure {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     };
     let mut t = TableStructure::new(RelationKind::Table);
     t.total_bytes = Some(8192);

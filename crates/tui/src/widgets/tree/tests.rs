@@ -100,6 +100,7 @@ fn tree() -> Tree {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     };
     st.columns = vec![col("id"), col("email")];
     st.primary_key = Some(KeyConstraint {

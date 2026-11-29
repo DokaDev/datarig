@@ -33,6 +33,7 @@ pub fn input_in(d: Dialect, t: &Typed) -> String {
             fill: ColumnFill::Default,
             enum_labels: t.labels.iter().map(|l| l.to_string()).collect(),
             collation: None,
+            invisible: false,
         },
         kind: t.kind,
         exact: Exactness::Exact,

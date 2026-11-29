@@ -25,6 +25,7 @@ fn users_structure() -> TableStructure {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     };
     let mut st = TableStructure::new(RelationKind::Table);
     st.columns = vec![col("id"), col("email")];

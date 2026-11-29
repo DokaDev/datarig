@@ -220,6 +220,8 @@ pub struct TableQuery {
     /// The query a sort action runs ([`App::table_sort`]): the draft once its statement is
     /// sent, so that a sort asked about and declined leaves the draft as it was.
     sorted: Option<Query>,
+    /// The status line said which of the table's columns `SELECT *` leaves out: said once.
+    invisible_said: bool,
 }
 
 impl TableQuery {
@@ -248,6 +250,7 @@ impl TableQuery {
             restored: None,
             order_keys: OrderKeysState::Unknown,
             sorted: None,
+            invisible_said: false,
         }
     }
 
@@ -1239,6 +1242,7 @@ impl App {
                 Err(reason) => OrderKeysState::Failed { on, reason },
             };
         }
+        self.say_invisible_columns();
         // The catalogue's columns: names no longer among them are not hidden any more.
         self.table_view_sync(id);
         self.filter_dialog_columns_came(id);
@@ -1246,6 +1250,25 @@ impl App {
         if let Some(q) = self.table_keys_take(id) {
             self.table_run_with(id, q, false);
         }
+    }
+
+    /// The columns `SELECT *` leaves out of the active table tab (MySQL and MariaDB
+    /// `INVISIBLE`; the tab's rows have none of them), once its keys named them: said once per
+    /// tab, when the keys come or, for a tab in the background then, when it is active again.
+    pub(super) fn say_invisible_columns(&mut self) {
+        let Some(tq) = self.tab_mut().doc.table_query.as_mut() else { return };
+        let OrderKeysState::Known { keys, .. } = &tq.order_keys else { return };
+        if tq.invisible_said {
+            return;
+        }
+        let cat = keys.columns.iter().flatten();
+        let invisible: Vec<String> = cat.filter(|c| c.invisible).map(|c| c.name.clone()).collect();
+        if invisible.is_empty() {
+            return;
+        }
+        tq.invisible_said = true;
+        let count = invisible.len() as u64;
+        self.flash(Notice::new(Msg::TableInvisibleColumns { count, names: invisible.join(", ") }, Level::Info));
     }
 
     /// Ask whether table tab `id`'s filter may call `calls` (the query waits in its state).

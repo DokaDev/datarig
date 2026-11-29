@@ -859,6 +859,7 @@ fn order_items_structure() -> TableStructure {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     };
     let mut t = TableStructure::new(RelationKind::Table);
     t.columns = vec![
@@ -1113,6 +1114,7 @@ fn mysql_items_structure() -> TableStructure {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     };
     let index = |name: &str, cols: &[&str], keys: &[Option<&str>], unique: bool| Index {
         name: name.into(),
@@ -1309,4 +1311,20 @@ fn mysql_structure_icons_on_and_off() {
             insta::assert_snapshot!(name, h.draw(w, hh).backend());
         }
     }
+}
+
+/// A column `SELECT *` leaves out (MySQL and MariaDB `INVISIBLE`) says so on its line in the
+/// table's Columns group; the others do not.
+#[test]
+fn an_invisible_column_is_marked_in_the_structure() {
+    let mut h = shop_open(false);
+    h.goto("orders");
+    h.key(KeyCode::Char('l'));
+    let mut s = orders_structure();
+    s.columns.iter_mut().find(|c| c.name == "status").expect("status").invisible = true;
+    h.db(structure("shop", "orders", s));
+    h.goto("Columns");
+    h.key(KeyCode::Char('l'));
+    assert!(line_of(&mut h, "status").ends_with("status  text, not null, invisible"), "{}", line_of(&mut h, "status"));
+    assert!(!line_of(&mut h, "user_id").contains("invisible"), "{}", line_of(&mut h, "user_id"));
 }

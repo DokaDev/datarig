@@ -202,10 +202,12 @@ impl App {
         }
     }
 
-    /// A tab became active: the status bar shows its last outcome, and the workspace state is
-    /// written (which tabs are open, which one is active).
+    /// A tab became active: the status bar shows its last outcome (and a table tab's invisible
+    /// columns not said yet), and the workspace state is written (which tabs are open, which
+    /// one is active).
     pub(super) fn entered_tab(&mut self) {
         self.status = self.tab().status.clone();
+        self.say_invisible_columns();
         self.save_workspace();
     }
 

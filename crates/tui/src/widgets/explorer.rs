@@ -626,7 +626,8 @@ fn item_parts(app: &App, st: &TableStructure, sg: StructureGroup, k: usize) -> V
     out
 }
 
-/// What a column is, as its line says after its name: `bigint, not null, default …`.
+/// What a column is, as its line says after its name: `bigint, not null, default …`, and
+/// `invisible` when `SELECT *` leaves it out.
 fn column_detail(c: &StructureColumn) -> String {
     let mut detail = vec![c.type_name.clone()];
     if c.not_null {
@@ -642,6 +643,10 @@ fn column_detail(c: &StructureColumn) -> String {
         ColumnFill::IdentityAlways => detail.push("identity always".into()),
         ColumnFill::IdentityByDefault => detail.push("identity".into()),
         ColumnFill::AutoIncrement => detail.push("auto_increment".into()),
+    }
+    // Left out of `SELECT *` (MySQL and MariaDB `INVISIBLE`).
+    if c.invisible {
+        detail.push("invisible".into());
     }
     detail.join(", ")
 }

@@ -20,6 +20,7 @@ fn scol(name: &str, ty: &str, collation: Option<&str>) -> StructureColumn {
             charset: Some("utf8mb4".into()),
             deterministic: false,
         }),
+        invisible: false,
     }
 }
 
