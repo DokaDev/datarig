@@ -78,7 +78,10 @@ A MySQL profile has `driver = "mysql"`, and a URL starts with `mysql://` (or `ma
 - **The explorer**: the server's databases right under the profile (a MySQL database is the
   schema), their tables and views with the server's estimates, and a table's structure
   (columns, keys, indexes, constraints, triggers); completion; `:use db` and the database
-  picker (`Space c d`).
+  picker (`Space c d`). A column `SELECT *` leaves out (`INVISIBLE`, MySQL 8.0.23 and later and
+  MariaDB) says `invisible` in the table's Columns group, and a table tab of a table with such
+  columns names them once in the status line; the tab's rows, copies and exports still leave
+  them out.
 - The row count (`#`), key marks, run hints, [charts](charts.md), [export](export.md),
   [plans](plans.md) (MySQL 8.0.16 and later), and copying rows in every format.
 
