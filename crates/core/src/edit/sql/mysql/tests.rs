@@ -293,3 +293,35 @@ fn edit_sql_mysql_is_byte_identical() {
     let got = format!("{}{}", writer_statements(&MY), writer_statements(&MySql(MySqlEdit { nowait: false })));
     same_lines(&got, include_str!("golden/writer_mysql.txt"));
 }
+
+/// MariaDB's writer writes what MySQL's does with `NOWAIT`, in MariaDB's dialect, comparing
+/// text under `utf8mb4_nopad_bin`; its statements as recorded (`golden/writer_mariadb.txt`).
+#[test]
+fn mariadb_writer_statements() {
+    use crate::edit::sql::MariaDb;
+    let got = writer_statements(&MariaDb);
+    let mysql = writer_statements(&MY)
+        .replace("utf8mb4_0900_bin", "utf8mb4_nopad_bin")
+        .replace("language Sql(MySql(", "language Sql(MariaDb(");
+    same_lines(&got, &mysql);
+    same_lines(&got, include_str!("golden/writer_mariadb.txt"));
+    assert_eq!(MariaDb.edit_format(), crate::driver::EditFormat::MariaDb);
+    assert_eq!(crate::edit::format(crate::driver::EditFormat::MariaDb).language(), MariaDb.language());
+}
+
+/// A MariaDB JSON column is a `LONGTEXT` (its `json_valid` check aside): its text is compared
+/// byte for byte like any other text, under the binary collation that does not pad.
+#[test]
+fn a_mariadb_json_column_is_compared_as_its_text() {
+    use crate::edit::sql::MariaDb;
+    let column = scol("doc", "longtext", Some("utf8mb4_bin"));
+    let exact = MariaDb.exactness(&ColumnInfo { kind: ValueKind::Text, result_type: "", column: &column });
+    assert_eq!(exact, Exactness::Exact);
+    let c = TableColumn { column, kind: ValueKind::Text, exact, repeated: false };
+    assert_eq!(
+        MariaDb.eq_exact(&c, Some("{\"a\": 1}")),
+        "`doc` = _utf8mb4 X'7B2261223A20317D' AND CONVERT(`doc` USING utf8mb4) COLLATE utf8mb4_nopad_bin <=> \
+         _utf8mb4 X'7B2261223A20317D'"
+    );
+    assert_eq!(MariaDb.eq_exact(&c, None), "`doc` <=> NULL");
+}

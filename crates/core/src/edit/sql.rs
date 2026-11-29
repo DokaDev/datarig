@@ -2,9 +2,11 @@
 //! of its statements. The planner (`plan`) is the only caller of the statement builders, and it
 //! checks every statement they write before it keeps it.
 
+mod mariadb;
 mod mysql;
 mod pg;
 
+pub use mariadb::MariaDb;
 pub use mysql::MySql;
 pub use pg::Postgres;
 
@@ -144,5 +146,6 @@ pub fn format(f: crate::driver::EditFormat) -> Box<dyn EditSql> {
     match f {
         crate::driver::EditFormat::Postgres => Box::new(Postgres),
         crate::driver::EditFormat::MySql(m) => Box::new(MySql(m)),
+        crate::driver::EditFormat::MariaDb => Box::new(MariaDb),
     }
 }
