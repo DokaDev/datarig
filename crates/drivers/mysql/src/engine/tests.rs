@@ -29,8 +29,8 @@ fn table() -> Vec<Row> {
         (my(8, 0, 40), tree, edit, false, false),
         (my(8, 1, 0), tree, edit, true, false),
         (my(8, 4, 6), tree, edit, true, false),
-        (maria(10, 6, 0), None, Some(EditFormat::MariaDb), false, true),
-        (maria(11, 4, 13), None, Some(EditFormat::MariaDb), false, true),
+        (maria(10, 6, 0), Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb), false, true),
+        (maria(11, 4, 13), Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb), false, true),
     ]
 }
 
@@ -53,7 +53,7 @@ fn derived_answers_per_engine_and_version() {
     let d = derive(&facts(&g, &VersionReport::agreeing(&g), Some(true)), &tracked);
     let mode = MySqlMode { ansi_quotes: true, no_backslash_escapes: true, ..MySqlMode::default() };
     assert_eq!(d.language, Language::Sql(Dialect::MariaDb(mode)));
-    assert_eq!((d.explain, d.edit), (None, Some(EditFormat::MariaDb)));
+    assert_eq!((d.explain, d.edit), (Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb)));
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn the_mysql_edit_writer_reads_the_greeting_whatever_the_line_names() {
 }
 
 /// The plan format a session says follows the server's greeting on every shape of its facts:
-/// MySQL's tree from a MySQL greeting of 8.0.16 on, none from an older one or from a MariaDB
+/// MySQL's tree from a MySQL greeting of 8.0.16 on, none from an older one, MariaDB's JSON from a MariaDB
 /// greeting, whether the version line agrees with the greeting, gives another number, gives
 /// none, or names the other engine.
 #[test]
@@ -289,8 +289,8 @@ fn the_plan_format_follows_the_greeting_on_every_facts_shape() {
         (my(8, 0, 16), tree),
         (my(8, 0, 18), tree),
         (my(8, 4, 6), tree),
-        (maria(10, 6, 0), None),
-        (maria(11, 4, 5), None),
+        (maria(10, 6, 0), Some(ExplainFormat::MariaDbJson)),
+        (maria(11, 4, 5), Some(ExplainFormat::MariaDbJson)),
     ];
     for (g, explain) in rows {
         let (other_number, no_number, other_engine) = match g.mariadb {

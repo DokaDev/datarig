@@ -530,3 +530,41 @@ fn the_timeline_marks_a_derived_axis_and_keeps_its_labels_in_place() {
     let bar_end = root.rfind('█').map(|at| col(root, at + '█'.len_utf8())).expect("the root's bar");
     assert_eq!(end, bar_end, "\n{axis}\n{root}");
 }
+
+/// A plan MariaDB 11.4 gave (the core's fixtures).
+fn mariadb_fixture(name: &str) -> String {
+    let path = format!("{}/../core/src/sql/plan/fixtures/mariadb/11.4/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// A MariaDB server gives its JSON plan: the plan action asks `EXPLAIN FORMAT=JSON` and shows the
+/// answer as a plan. `ANALYZE`, which runs the statement, is not offered there and sends
+/// nothing; a measured plan the user typed stays the server's text.
+#[test]
+fn a_mariadb_server_gives_its_json_plan_and_no_analyze() {
+    let mut h = mysql();
+    for ev in server_said(true, Some((11, 4, 13))) {
+        h.meta_db("local-my", ev);
+    }
+    for ev in server_said(true, Some((11, 4, 13))) {
+        h.db(ev);
+    }
+    let (id, sql) = keyed(&mut h, JOIN, " ex");
+    assert_eq!(sql, format!("EXPLAIN FORMAT=JSON {JOIN}"));
+    h.db(tree_page(id, &mariadb_fixture("join_group_sort.json")));
+    assert_eq!(h.app.tab().exec.view, ResultView::Plan, "read as a plan");
+    h.app.focus = Focus::Editor;
+    edit(&mut h, JOIN);
+    h.sent();
+    h.keys(" ea");
+    assert!(runs(&mut h).is_empty(), "no ANALYZE is sent");
+    // A measured plan typed by hand: the server's text, not read.
+    let measured =
+        r#"{"query_block": {"select_id": 1, "r_loops": 1, "table": {"table_name": "c", "rows": 3, "r_rows": 3}}}"#;
+    edit(&mut h, "ANALYZE FORMAT=JSON SELECT * FROM c");
+    h.sent();
+    h.ctrl('e');
+    let (id, _) = sent_one(&mut h);
+    h.db(tree_page(id, measured));
+    assert_eq!(h.app.tab().exec.view, ResultView::Rows, "a measured plan stays text");
+}
