@@ -65,11 +65,15 @@ pub(crate) fn keys_of(rows: Vec<RawRow>) -> Result<OrderKeys, DbError> {
     let mut parts: BTreeMap<String, Vec<Part>> = BTreeMap::new();
     let mut rows_c = Vec::new();
     let mut foreign = Vec::new();
-    let checks: Vec<CheckRow> = Vec::new();
+    let mut checks = Vec::new();
     for (kind, index, seq, column, prefix, extra) in rows {
         match kind.as_str() {
             "C" => {
                 rows_c.push((index, seq, column, prefix, extra));
+                continue;
+            }
+            "J" => {
+                checks.push((index, prefix, extra));
                 continue;
             }
             "F" => {
@@ -116,6 +120,22 @@ type ColumnRow = (Option<String>, Option<String>, Option<String>, Option<String>
 /// A `J` row's check name, level and clause.
 type CheckRow = (Option<String>, Option<String>, Option<String>);
 
+/// Whether column `name` is a JSON document by one of `checks`: the column's own check (its
+/// level `Column`, named as the column) whose clause is exactly `json_valid(`name`)`, as MariaDB
+/// writes the check of its JSON type. Any other check (one that does more, a table's, another
+/// column's) leaves it text.
+fn json_checked(checks: &[CheckRow], name: &str) -> bool {
+    let want = format!("json_valid({})", quoted(name));
+    checks.iter().any(|(check, level, clause)| {
+        check.as_deref() == Some(name) && level.as_deref() == Some("Column") && clause.as_deref() == Some(want.as_str())
+    })
+}
+
+/// `name` as MariaDB writes it in a check's clause: in backticks, a backtick doubled.
+fn quoted(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
 /// The table's columns in its order from its `C` rows (name, place, type, nullable, extra),
 /// the columns of its primary key and those of its foreign keys, and its checks (`J` rows).
 /// `None` (not known) when a row does not read: no name or type, a place that is no number or
@@ -124,7 +144,7 @@ fn columns_of(
     rows: &[ColumnRow],
     primary: &[String],
     foreign: &[String],
-    _checks: &[CheckRow],
+    checks: &[CheckRow],
 ) -> Option<Vec<CatalogColumn>> {
     let mut placed = Vec::with_capacity(rows.len());
     for (name, place, type_name, nullable, extra) in rows {
@@ -134,7 +154,7 @@ fn columns_of(
         let invisible =
             extra.as_deref().is_some_and(|e| super::extra_words(e).any(|w| w.eq_ignore_ascii_case("INVISIBLE")));
         let column = CatalogColumn {
-            json: false,
+            json: json_checked(checks, &name),
             primary_key: primary.contains(&name),
             foreign_key: foreign.contains(&name),
             not_null: nullable.as_deref() == Some("NO"),

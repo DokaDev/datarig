@@ -153,9 +153,10 @@ impl Family for MariaDb {
         true
     }
 
-    /// None yet.
+    /// `CHECK_CONSTRAINTS` of the table, filtered by literals as the rest of the read is.
     fn json_checks(&self) -> &'static str {
-        ""
+        "\nUNION ALL\nSELECT 'J', cc.CONSTRAINT_NAME, NULL, NULL, cc.LEVEL, cc.CHECK_CLAUSE\n\
+         FROM information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = {schema} AND cc.TABLE_NAME = {table}"
     }
 }
 

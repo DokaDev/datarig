@@ -1191,7 +1191,9 @@ pub struct ColumnMeta {
     pub type_name: String,
     /// A number type: the same as [`ValueKind::is_number`] of `kind`.
     pub numeric: bool,
-    /// A JSON type: the same as `kind` being [`ValueKind::Json`].
+    /// A JSON type: the same as `kind` being [`ValueKind::Json`]; or a text column that holds
+    /// JSON documents by its table's catalogue (MariaDB's JSON, a `LONGTEXT` with its check),
+    /// marked in a table tab when its keys come: its values are shown as JSON, its kind stays.
     pub json: bool,
     /// What kind of value the column holds, whatever the server calls its type: the tools that
     /// treat values by kind (copy as SQL or JSON, the chart) read this, never `type_name`.
