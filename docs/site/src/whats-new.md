@@ -3,6 +3,29 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.43.0 (2026-11-29)
+
+MariaDB is now an engine of its own: result rows can be edited, plans and filter estimates work, JSON columns show as JSON, and a new MariaDB page in the guide lists what datarig does there.
+
+### Added
+
+- MariaDB profiles have their own row and icon in the connection form, and their statements are
+  checked by MariaDB's rules before the server answers. When a profile's server is the other
+  engine of MySQL and MariaDB, the status bar says so once.
+- Result rows can be edited on MariaDB: updates, inserts and deletes are applied as on MySQL,
+  with text compared byte for byte and a row another session holds failing at once.
+- Query plans on MariaDB: the plan action asks MariaDB for its plan as JSON and shows it as a
+  tree, and a table tab's filter estimate reads it for a read of one table. Plans with `ANALYZE`
+  stay unavailable on MariaDB.
+- Columns that `SELECT *` leaves out (`INVISIBLE`, on MySQL 8.0.23 and later and MariaDB) are
+  marked `invisible` in a table's structure, and a table tab names them once in the status line.
+  Table reads, copies and exports are unchanged.
+
+### Fixed
+
+- A MariaDB JSON column (stored as text with a JSON check) is shown as JSON in table tabs: the
+  cell viewer and the inspector pretty-print its values, as for MySQL and PostgreSQL.
+
 ## 0.42.1 (2026-11-26)
 
 This release fixes MySQL and MariaDB filters and sorts on columns named like a function or a reserved word, and makes the MySQL monitor's row lock wait read safer.
