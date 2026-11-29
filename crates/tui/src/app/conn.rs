@@ -129,6 +129,9 @@ pub struct ProfileConn {
     /// Whether the app said that the profile's server is another engine of its family than the
     /// one the profile names (once per profile while the app runs: kept across attempts).
     pub sibling_noticed: bool,
+    /// That notice while the attempt has not connected yet: shown again after the connection's
+    /// own status, which would replace it.
+    pub sibling_notice: Option<Notice>,
     /// The profile's metadata session (tree, catalog).
     pub meta: Option<Session>,
     /// Generation of the current attempt: events and password commands of older attempts of
@@ -235,6 +238,7 @@ impl ProfileConn {
     fn new() -> Self {
         Self {
             sibling_noticed: false,
+            sibling_notice: None,
             meta: None,
             generation: 0,
             connected: false,

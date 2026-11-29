@@ -199,7 +199,12 @@ impl App {
             crate::app::profiles::DRIVERS.iter().find(|d| d.0 == key).map_or(key, |d| d.1).to_string()
         };
         let msg = Msg::DbEngineSibling { name: name.to_string(), named: word(named), engine: word(engine) };
-        self.status = Some(Notice::new(msg, Level::Info));
+        let notice = Notice::new(msg, Level::Info);
+        let c = self.conns.entry(id);
+        if !c.connected {
+            c.sibling_notice = Some(notice.clone());
+        }
+        self.status = Some(notice);
     }
 
     pub(super) fn meta_event(&mut self, id: ProfileId, ev: DbEvent) {
@@ -214,6 +219,10 @@ impl App {
             DbEvent::Connected => {
                 self.on_connected(id);
                 self.ask_extension_functions(id);
+                // The sibling notice said before `Connected` follows the connection's status.
+                if let Some(notice) = self.conns.entry(id).sibling_notice.take() {
+                    self.show_status(notice);
+                }
             }
             // The profile's sessions are read-only per transaction only: said once it connected.
             DbEvent::ReadOnlyPerTransaction => {

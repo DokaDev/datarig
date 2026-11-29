@@ -1146,7 +1146,9 @@ fn connect_words(engine: Engine, server: bool) -> Vec<DbEvent> {
 #[test]
 fn a_server_word_changes_nothing_yet() {
     let run = |engine: Engine, server: bool| {
-        let p = ConnectionConfig { name: "seam".into(), driver: engine.driver().into(), ..ConnectionConfig::test_db() };
+        // A MariaDB profile: a MySQL one reaching MariaDB says so once it connected.
+        let key = if engine == Engine::MariaDb { "mariadb" } else { engine.driver() };
+        let p = ConnectionConfig { name: "seam".into(), driver: key.into(), ..ConnectionConfig::test_db() };
         let cfg = Config { connections: vec![p], ..Config::default() };
         let mut h = Harness::with_driver(&cfg, Lang::En, driver(engine.mysql_driver()));
         let pid = id(&h, "seam");
@@ -2294,6 +2296,22 @@ fn a_cancel_between_statements_without_performance_schema_keeps_the_session() {
     run_all(&mut h, "SELECT 3");
     assert_eq!(executes(&mut h), [vec!["SELECT 3".to_string()]], "sent to the session");
     assert_eq!(query_sessions(&h), sessions, "no new session");
+}
+
+/// The notice of a sibling server is what the status bar says once the profile connected: its
+/// metadata session says the server, the encryption and the language before `Connected` (the
+/// MySQL driver's order), and the connection's own status does not replace the notice.
+#[test]
+fn a_sibling_server_notice_outlasts_the_connected_status() {
+    let said = |h: &Harness| h.app.status.as_ref().map(|n| h.app.i18n.msg(&n.msg).to_string());
+    let mut h = seam_profile("mysql", true);
+    open_meta(&mut h);
+    h.meta_db("seam", facts_of(Engine::MariaDb));
+    h.meta_db("seam", DbEvent::Encryption(datarig_core::tls::Encryption::Plain));
+    h.meta_db("seam", DbEvent::Language(mariadb()));
+    h.meta_db("seam", DbEvent::Connected);
+    assert!(h.app.conns.get(id(&h, "seam")).is_some_and(|c| c.connected), "it connected");
+    assert_eq!(said(&h).as_deref(), Some("seam: the profile is set to MySQL; its server is MariaDB"));
 }
 
 /// A profile set to one engine of the family whose server is the other says so once, when its
