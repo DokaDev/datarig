@@ -395,7 +395,7 @@ fn a_server_without_a_plan_the_app_reads_offers_no_plan_action() {
     };
     assert!(menu(&mut h).contains(&as_plan), "offered on MySQL");
     // The session says its server gives none (MariaDB).
-    h.db(DbEvent::Explain(None));
+    h.db(mysql_facts_saying(false, None, None));
     let before = status(&h);
     assert!(!h.screen(100, 30).contains("view as plan"), "no hint");
     assert!(!menu(&mut h).contains(&as_plan));
@@ -426,12 +426,16 @@ fn a_server_without_a_plan_the_app_reads_offers_no_plan_action() {
     h.app.conns.next_generation(id);
     let menu_now = menu(&mut h);
     assert!(menu_now.contains(&m_explain), "forgotten at a new attempt: {menu_now:?}");
-    h.app.on_app_event(AppEvent::Db { target: EventTarget::Meta(id), generation: old, ev: DbEvent::Explain(None) });
+    h.app.on_app_event(AppEvent::Db {
+        target: EventTarget::Meta(id),
+        generation: old,
+        ev: mysql_facts_saying(false, None, None),
+    });
     assert!(menu(&mut h).contains(&m_explain), "an older attempt's word is dropped");
-    h.meta_db("local-my", DbEvent::Explain(None));
+    h.meta_db("local-my", mysql_facts_saying(false, None, None));
     assert!(!menu(&mut h).contains(&m_explain), "the current attempt's counts");
     // The metadata session's word counts too: a server that gives the tree offers it all again.
-    h.meta_db("local-my", DbEvent::Explain(Some(ExplainFormat::MySqlTree)));
+    h.meta_db("local-my", mysql_facts_saying(false, Some(ExplainFormat::MySqlTree), Some(MYSQL_EDITS)));
     let menu_now = menu(&mut h);
     assert!(menu_now.contains(&m_explain) && menu_now.contains(&m_analyze), "{menu_now:?}");
     h.keys(" ex");

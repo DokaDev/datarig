@@ -243,13 +243,10 @@ async fn run_session(
         }
     }
     // The mode the session starts in; the metadata session's is what a new session of this
-    // account starts in, which the app checks a tab's first run in. With the plan format and the
-    // edits the server takes, before `Connected`: the app acts on a connected session at once
-    // (a plan asked for then is built in the server's format, never the driver's default).
+    // account starts in, which the app checks a tab's first run in. The plan format and the
+    // edits the server takes are what its facts say (`engine::said_words`), sent first.
     let derived = crate::engine::derive(&facts, &tracked);
     let _ = events.send(DbEvent::Language(derived.language));
-    let _ = events.send(DbEvent::Explain(derived.explain));
-    let _ = events.send(DbEvent::Edit(derived.edit));
     let _ = events.send(DbEvent::Connected);
     // What a query session's values are read in (copying them as SQL needs it).
     if let Some(values) = tracked.values().filter(|_| role == SessionRole::Query) {

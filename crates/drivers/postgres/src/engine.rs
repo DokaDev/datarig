@@ -1,12 +1,11 @@
 //! What the driver knows of the engine it serves, PostgreSQL: what it offers ([`CAPABILITIES`])
 //! and the facts a session's connection found ([`facts`]).
 
-use datarig_core::driver::{Capabilities, EditFormat, Hierarchy};
+use datarig_core::driver::{Capabilities, EditFormat};
 use datarig_core::engine::{
     EngineFacts, EngineId, Fact, PG_PLAN, PgFacts, PingIdentity, ServerFacts, SessionRules, Topology, Version, Why,
 };
 use datarig_core::monitor::{MonitorFormat, PgMonitor};
-use datarig_core::sql::dialect::{Dialect, Language};
 use std::sync::Arc;
 use tokio_postgres::SharedParameters;
 
@@ -21,14 +20,11 @@ pub(crate) fn session_rules() -> &'static dyn SessionRules {
 /// What the driver offers.
 pub(crate) const CAPABILITIES: Capabilities = Capabilities {
     server_paging: true,
-    cancel: true,
     introspection: true,
     key_metadata: true,
     contexts: true,
     structure: true,
     ddl: true,
-    language: Language::Sql(Dialect::Postgres),
-    hierarchy: Hierarchy::DatabaseSchema,
     explain: Some(PG_PLAN),
     reads_held_to_end: false,
     export: true,

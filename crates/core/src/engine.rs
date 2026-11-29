@@ -39,7 +39,7 @@ pub use spec::{
 pub use tx::{CountInTx, DdlLock, TxAsk, TxNote, TxRefusal, TxStatement, TxVerdict};
 pub use why::{Feature, Why};
 
-use crate::driver::ExplainFormat;
+use crate::driver::{EditFormat, ExplainFormat, Hierarchy};
 use crate::profile::dsn::Scheme;
 use crate::profile::session::Dbms;
 use crate::sql::dialect::Language;
@@ -100,6 +100,37 @@ pub fn plan_of(f: &ServerFacts) -> Fact<ExplainFormat> {
     }
 }
 
+/// The plan format and the edits a session on the server of `f` says its server gives and
+/// takes, which the app records for the session's profile (`None` of either: none the app
+/// reads), as the rules of the engine the server's greeting names answer ([`plan_of`],
+/// [`EditRules::writer`]), whichever engine its version line names; `None` on an engine whose
+/// sessions say no word, where the driver's answer before any server answered holds
+/// (PostgreSQL: its servers all give its plan and take its edits).
+pub fn said_words(f: &ServerFacts) -> Option<(Option<ExplainFormat>, Option<EditFormat>)> {
+    let greeting = match &f.detail {
+        EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.greeting,
+        EngineFacts::Postgres(_) => return None,
+    };
+    let explain = match plan_of(f) {
+        Fact::Known(format) => Some(format),
+        Fact::No(_) | Fact::Unknown(_) => None,
+    };
+    // The family's edit rules of the greeting's engine (MySQL's for a greeting of no engine of
+    // the family).
+    let edits = match greeting {
+        EngineId::MariaDb => EngineId::MariaDb,
+        EngineId::MySql | EngineId::Postgres => EngineId::MySql,
+    };
+    let edit = match &edits.spec().edit {
+        Fact::Known(rules) => match rules.writer(f) {
+            Fact::Known(format) => Some(format),
+            Fact::No(_) | Fact::Unknown(_) => None,
+        },
+        Fact::No(_) | Fact::Unknown(_) => None,
+    };
+    Some((explain, edit))
+}
+
 impl Expected {
     /// The row that decides what a profile shows and applies before connect: the engine's, or
     /// the first of the family's (a family shares its form and presets).
@@ -136,6 +167,12 @@ impl Expected {
     /// serves.
     pub fn language(&self) -> Language {
         self.spec().map_or_else(Language::default, |s| s.language)
+    }
+
+    /// How the namespaces of the profile's server nest: the engine's, or the first of the
+    /// family's (`None`: no engine serves the name).
+    pub fn hierarchy(&self) -> Option<Hierarchy> {
+        self.spec().map(|s| s.hierarchy)
     }
 
     /// The engine-only fields of the profile form ([`LEGACY_FORM_FIELDS`] on a name no engine

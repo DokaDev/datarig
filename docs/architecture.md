@@ -679,15 +679,15 @@ and "The MySQL classifier" below).
   language of an editor's text
   (`Language::dialect`). Both are `Copy` enums: every tool will `match` on them, so a new
   variant makes each one decide what to do with it.
-- **Who says which**: a driver, through `Capabilities::language` (`PgDriver`:
-  `Sql(Postgres)`). `App::tab_language` reads it from the tab's profile's driver without
-  connecting; a tab without a profile, or whose profile or driver is unknown, gets
-  `Language::default()`. Two more capabilities describe the server rather than its text:
-  `Capabilities::hierarchy` (`Hierarchy::DatabaseSchema`, databases holding schemas, as
-  PostgreSQL's; `SchemaOnly`, a database that is the schema, as MySQL's) and
+- **Who says which**: an engine, through `EngineSpec::language` (PostgreSQL:
+  `Sql(Postgres)`). `App::tab_language` reads it from the tab's profile's driver name
+  (`Expected::language`) without connecting; a tab without a profile, or whose profile names no
+  engine, gets `Language::default()`. The engine's `EngineSpec::hierarchy` describes the server
+  rather than its text (`Hierarchy::DatabaseSchema`, databases holding schemas, as
+  PostgreSQL's; `SchemaOnly`, a database that is the schema, as MySQL's), and the driver's
   `Capabilities::explain` (`Some(ExplainFormat::PostgresJson)`, `Some(ExplainFormat::MySqlTree)`:
   the plan the driver's sessions produce; `None`: no plan view). A session may say otherwise for
-  its server once connected (`DbEvent::Explain`: MySQL's driver says none on MariaDB), kept per
+  its server once connected (`engine::said_words` of its `DbEvent::Server`: none on MariaDB), kept per
   profile (`ProfileConn::explain`, forgotten at the next attempt). Until a session of the
   profile said it, the driver's holds: before a MariaDB profile's first connect the plan
   actions are offered, and the server refuses `EXPLAIN FORMAT=TREE` with a syntax error

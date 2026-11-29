@@ -483,9 +483,13 @@ fn the_changes_are_made_again_when_the_rows_before_the_new_rows_move() {
 #[test]
 fn the_changes_are_made_again_when_the_format_moves() {
     let mut h = noted();
-    h.db(DbEvent::Edit(Some(EditFormat::MySql(MySqlEdit { nowait: false }))));
+    // A format no server's facts say (`engine::said_words`: 8.0.17 on takes `nowait`), then
+    // MySQL 8.4.6's.
+    let p = h.app.profiles[0].id;
+    h.app.conns.entry(p).edit = Some(Some(EditFormat::MySql(MySqlEdit { nowait: false })));
     let at = kept(&mut h);
-    h.db(DbEvent::Edit(Some(EditFormat::MySql(MySqlEdit { nowait: true }))));
+    let edit = Some(EditFormat::MySql(MySqlEdit { nowait: true }));
+    h.db(mysql_facts_saying(false, Some(datarig_core::driver::ExplainFormat::MySqlTree), edit));
     made_again(&mut h, at, "the format");
 }
 

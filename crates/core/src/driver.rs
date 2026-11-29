@@ -20,7 +20,6 @@ pub use text_style::{DatePart, Dated, TextStyle};
 
 use crate::engine::{EngineId, PingIdentity};
 use crate::profile::ConnectionConfig;
-use crate::sql::dialect::Language;
 use crate::transport::DialerRef;
 use futures::future::BoxFuture;
 use std::collections::BTreeSet;
@@ -35,8 +34,6 @@ use tokio::sync::mpsc::UnboundedSender;
 pub struct Capabilities {
     /// `ResultStream` + `RowLimiter`: results are fetched page by page on the server side.
     pub server_paging: bool,
-    /// Protocol-level cancellation of a running statement.
-    pub cancel: bool,
     /// `SchemaIntrospector`: schemas / relations / columns for the tree and completion.
     pub introspection: bool,
     /// Key metadata: the metadata session reports the primary, foreign and unique keys of the
@@ -59,15 +56,10 @@ pub struct Capabilities {
     /// the catalog's parts (`ddl::DdlSource`), which `sql::ddl` writes out; MySQL with the
     /// server's own text (`DdlSource::Verbatim`).
     pub ddl: bool,
-    /// The editor language of the driver's sessions: the SQL tools (lexing, quoting, the risk
-    /// classifier) pick their rules from it.
-    pub language: Language,
-    /// How the server's namespaces nest. Nothing reads it yet: the explorer and the context
-    /// picker show databases holding schemas, as PostgreSQL has them.
-    pub hierarchy: Hierarchy,
     /// The plan the driver's sessions can produce for a statement, `None` for none: the plan
     /// view (`query.explain`, `results.view_as_plan`) is offered only with one. A session may
-    /// say otherwise for its server once connected ([`DbEvent::Explain`]).
+    /// say otherwise for its server once connected: what its facts say
+    /// ([`crate::engine::said_words`]).
     pub explain: Option<ExplainFormat>,
     /// A result held open (`PagingMode::Hold`, or read inside the user's transaction block) keeps
     /// its statement running on the server, and with it the locks the statement took, until it
@@ -84,7 +76,7 @@ pub struct Capabilities {
     pub manual_commit: bool,
     /// Editing a result's rows: the SQL its sessions take for a change set ([`EditFormat`]),
     /// `None` for none (every result is read-only). A session may say otherwise for its server
-    /// once connected ([`DbEvent::Edit`]).
+    /// once connected: what its facts say ([`crate::engine::said_words`]).
     pub edit: Option<EditFormat>,
     /// Server monitoring: the driver opens [`SessionRole::Monitor`] sessions, which answer
     /// [`DbCommand::MonitorTick`], [`DbCommand::MonitorQueryText`] and [`DbCommand::MonitorReplication`]; what the server offers comes after connecting
@@ -92,7 +84,7 @@ pub struct Capabilities {
     pub monitor: bool,
 }
 
-/// How a server's namespaces nest (`Capabilities::hierarchy`).
+/// How a server's namespaces nest (`EngineSpec::hierarchy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hierarchy {
     /// Databases that hold schemas, a session in one database at a time (PostgreSQL).
@@ -632,14 +624,11 @@ mod cancel_tests {
         let recorded = Arc::new(Recorded::default());
         let caps = Capabilities {
             server_paging: false,
-            cancel: true,
             introspection: false,
             key_metadata: false,
             contexts: false,
             structure: false,
             ddl: false,
-            language: Language::Sql(crate::sql::dialect::Dialect::Postgres),
-            hierarchy: Hierarchy::DatabaseSchema,
             explain: None,
             reads_held_to_end: false,
             export: false,

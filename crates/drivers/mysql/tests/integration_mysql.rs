@@ -417,8 +417,6 @@ async fn a_query_session_says_how_its_text_is_read() {
     else {
         panic!("the language comes before Connected")
     };
-    assert!(matches!(c.next(15).await, DbEvent::Explain(_)), "the plan format, before it is connected");
-    assert!(matches!(c.next(15).await, DbEvent::Edit(_)), "the edits, before it is connected");
     assert!(matches!(c.next(15).await, DbEvent::Connected));
     // The dev server runs the default sql mode.
     assert_eq!((mode.ansi_quotes, mode.no_backslash_escapes), (false, false));
@@ -723,24 +721,23 @@ async fn a_level_lost_to_code_stays_unknown_until_reported() {
 async fn the_metadata_session_reads_the_databases_and_the_catalog() {
     let Some(url) = my_url("the_metadata_session_reads_the_databases_and_the_catalog") else { return };
     let mut c = Conn::start(&url, SessionRole::Meta, false, "metaread");
-    assert!(matches!(c.next(15).await, DbEvent::Server(_)), "what the server is, first");
+    let DbEvent::Server(facts) = c.next(15).await else { panic!("what the server is, first") };
     assert!(matches!(c.next(15).await, DbEvent::Encryption(_)), "how its traffic goes, second");
     let lang = c.next(15).await;
     assert!(matches!(lang, DbEvent::Language(Language::Sql(Dialect::MySql(_) | Dialect::MariaDb(_)))), "{lang:?}");
-    // The plan format of the server and the edits it takes (MySQL 8.0.17 on); none on MariaDB.
-    let explain = c.next(15).await;
-    let edit = c.next(15).await;
     assert!(matches!(c.next(15).await, DbEvent::Connected));
+    // The plan format of the server and the edits it takes (MySQL 8.0.17 on), as its facts say
+    // them; none on MariaDB.
+    let words = datarig_core::engine::said_words(&facts);
     if mariadb(&url).await {
-        assert!(matches!(explain, DbEvent::Explain(None)), "{explain:?}");
-        assert!(matches!(edit, DbEvent::Edit(None)), "{edit:?}");
+        assert_eq!(words, Some((None, None)));
         not_on_mariadb(
             "the_metadata_session_reads_the_databases_and_the_catalog",
             "no plan format and no edits are offered, its EXPLAIN, collations and row locks are not MySQL's",
         );
     } else {
-        assert!(matches!(explain, DbEvent::Explain(Some(ExplainFormat::MySqlTree))), "{explain:?}");
-        assert!(matches!(edit, DbEvent::Edit(Some(EditFormat::MySql(MySqlEdit { nowait: true })))), "{edit:?}");
+        let edit = Some(EditFormat::MySql(MySqlEdit { nowait: true }));
+        assert_eq!(words, Some((Some(ExplainFormat::MySqlTree), edit)));
     }
     match c.next(15).await {
         DbEvent::Schemas(Ok(s)) => {
@@ -1252,8 +1249,6 @@ async fn a_session_may_start_without_a_database() {
     assert!(matches!(c.next(15).await, DbEvent::Encryption(_)), "how its traffic goes, second");
     assert!(matches!(c.next(15).await, DbEvent::Isolation(_)), "its level, before it is connected");
     assert!(matches!(c.next(15).await, DbEvent::Language(_)), "its language, before it is connected");
-    assert!(matches!(c.next(15).await, DbEvent::Explain(_)), "the plan format, before it is connected");
-    assert!(matches!(c.next(15).await, DbEvent::Edit(_)), "the edits, before it is connected");
     assert!(matches!(c.next(15).await, DbEvent::Connected));
 }
 
@@ -1289,10 +1284,6 @@ async fn sessions_and_test_connections_go_through_a_dialer() {
     assert!(matches!(next, Some(DbEvent::Isolation(_))), "{next:?}");
     let next = tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.unwrap();
     assert!(matches!(next, Some(DbEvent::Language(_))), "{next:?}");
-    let next = tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.unwrap();
-    assert!(matches!(next, Some(DbEvent::Explain(_))), "{next:?}");
-    let next = tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.unwrap();
-    assert!(matches!(next, Some(DbEvent::Edit(_))), "{next:?}");
     let next = tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.unwrap();
     assert!(matches!(next, Some(DbEvent::Connected)), "{next:?}");
     MyDriver.ping(&profile(&url), Duration::from_secs(10), via).await.expect("the server answers");
@@ -3253,10 +3244,10 @@ async fn the_servers_tree_reads_as_a_plan() {
     let Some((url, admin)) = urls("the_servers_tree_reads_as_a_plan") else { return };
     let t = numbers(&admin, "tree", 50).await;
     let mut c = Conn::start(&url, SessionRole::Query, false, "tree");
-    let explain = c.wait(|e| matches!(e, DbEvent::Explain(_)), 15).await;
+    let DbEvent::Server(facts) = c.wait(|e| matches!(e, DbEvent::Server(_)), 15).await else { unreachable!() };
     c.wait(|e| matches!(e, DbEvent::Connected), 15).await;
     if mariadb(&url).await {
-        assert!(matches!(explain, DbEvent::Explain(None)), "{explain:?}");
+        assert_eq!(datarig_core::engine::said_words(&facts), Some((None, None)));
         not_on_mariadb("the_servers_tree_reads_as_a_plan", NO_PLANS);
         return;
     }

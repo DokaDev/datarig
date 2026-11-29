@@ -20,7 +20,7 @@ use datarig_core::driver::{
     ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, PingError, PingInfo, Session, SessionRole, TxRule,
 };
 use datarig_core::driver::{EditFormat, ExplainFormat, MySqlEdit, SessionStatement};
-use datarig_core::engine::{EngineId, Fact, ServerFacts, Topology, Version, Why};
+use datarig_core::engine::{EngineId, Fact, ServerFacts, Topology, Version, Why, said_words};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::{Dialect, DollarQuotes, Language};
 use datarig_core::sql::risk::repeat::NotRepeatable;
@@ -305,10 +305,11 @@ fn words_of(engine: EngineId, v: Version) -> (Option<ExplainFormat>, Option<Edit
     }
 }
 
-/// The plan format, edits and dollar quotes a session said before `Connected`.
+/// The plan format and edits a session's facts say (`engine::said_words`) and the dollar quotes
+/// it said before `Connected`.
 fn words(before: &[DbEvent]) -> (Option<ExplainFormat>, Option<EditFormat>, DollarQuotes) {
-    let explain = before.iter().find_map(|e| if let DbEvent::Explain(f) = e { Some(*f) } else { None });
-    let edit = before.iter().find_map(|e| if let DbEvent::Edit(f) = e { Some(*f) } else { None });
+    let said = before.iter().find_map(|e| if let DbEvent::Server(f) = e { said_words(f) } else { None });
+    let (explain, edit) = (said.map(|(explain, _)| explain), said.map(|(_, edit)| edit));
     let dollar = before.iter().find_map(|e| match e {
         DbEvent::Language(Language::Sql(Dialect::MySql(m) | Dialect::MariaDb(m))) => Some(m.dollar_quotes),
         _ => None,

@@ -199,7 +199,9 @@ impl App {
             return self.unstage_run(id);
         }
         // And against the session it goes to (one just opened too).
-        let session = self.tabs.get(id).and_then(|t| t.exec.session.as_ref()).map(|s| s.caps.language.dialect());
+        let profile = self.tabs.get(id).and_then(|t| t.profile);
+        let session =
+            self.tabs.get(id).and_then(|t| t.exec.session.as_ref()).map(|_| self.profile_language(profile).dialect());
         if let Some(now) = session
             && self.read_for_other(id, read_in, now)
         {

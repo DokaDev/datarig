@@ -85,13 +85,6 @@ fn driver(mysql: bool) -> FakeDriver {
     d
 }
 
-/// [`driver`], saying it can stop a statement on the server (`Capabilities::cancel`) or not.
-fn driver_cancel(mysql: bool, cancel: bool) -> FakeDriver {
-    let d = driver(mysql);
-    d.no_cancel.store(!cancel, Ordering::SeqCst);
-    d
-}
-
 fn id(h: &Harness, name: &str) -> ProfileId {
     h.app.profiles.iter().find(|p| p.name == name).expect("profile").id
 }
@@ -153,22 +146,12 @@ async fn next_event(rx: &mut UnboundedReceiver<AppEvent>) -> AppEvent {
 /// that its connect waits until the test hands the command's result over
 /// ([`AppEvent::Resolved`]). Nothing is connected yet.
 fn slow_harness(engine: Engine, read_only: bool) -> (Harness, UnboundedReceiver<AppEvent>) {
-    slow_harness_cancel(engine, read_only, true)
+    slow_harness_key(engine.driver(), engine.mysql_driver(), read_only)
 }
 
-/// [`slow_harness`] with a driver that says it can stop a statement on the server or not.
-fn slow_harness_cancel(engine: Engine, read_only: bool, cancel: bool) -> (Harness, UnboundedReceiver<AppEvent>) {
-    slow_harness_key(engine.driver(), engine.mysql_driver(), read_only, cancel)
-}
-
-/// [`slow_harness_cancel`] with the profile's `driver` key `key` and the MySQL driver when
+/// [`slow_harness`] with the profile's `driver` key `key` and the MySQL driver when
 /// `mysql_driver`.
-fn slow_harness_key(
-    key: &str,
-    mysql_driver: bool,
-    read_only: bool,
-    cancel: bool,
-) -> (Harness, UnboundedReceiver<AppEvent>) {
+fn slow_harness_key(key: &str, mysql_driver: bool, read_only: bool) -> (Harness, UnboundedReceiver<AppEvent>) {
     let mut p = ConnectionConfig {
         name: "slow".into(),
         driver: key.into(),
@@ -183,7 +166,6 @@ fn slow_harness_key(
     cfg.policies.insert("prod", Policy { read_only: true, ..Policy::default() });
     let (h, rx) = Harness::started(&cfg, Lang::En, Arc::new(MemoryStore::new()), Startup::Normal);
     h.driver.mysql.store(mysql_driver, Ordering::SeqCst);
-    h.driver.no_cancel.store(!cancel, Ordering::SeqCst);
     (h.with_fake_driver(), rx)
 }
 
@@ -235,7 +217,7 @@ async fn a_plan_asked_before_connect_on_a_mysql_profile_connects_then_explains()
     assert!(executes(&mut h).is_empty(), "nothing is sent before the connect");
     h.app.on_app_event(resolved);
     h.meta_db("slow", DbEvent::Language(mysql(MySqlMode::default())));
-    h.meta_db("slow", DbEvent::Explain(Some(ExplainFormat::MySqlTree)));
+    h.meta_db("slow", mysql_facts_saying(false, Some(ExplainFormat::MySqlTree), Some(MYSQL_EDITS)));
     assert!(executes(&mut h).is_empty(), "not before `Connected`");
     h.meta_db("slow", DbEvent::Connected);
     assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=TREE SELECT * FROM c"]]);
@@ -267,8 +249,7 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_refused_after_explai
     assert_eq!(waiting(&h), [["EXPLAIN FORMAT=TREE SELECT * FROM c"]], "asked before the server said");
     h.app.on_app_event(resolved);
     h.meta_db("slow", DbEvent::Language(mariadb()));
-    h.meta_db("slow", DbEvent::Explain(None));
-    h.meta_db("slow", DbEvent::Edit(None));
+    h.meta_db("slow", mysql_facts_saying(true, None, None));
     let pid = id(&h, "slow");
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), Some(None), "stored before `Connected`");
     h.meta_db("slow", DbEvent::Connected);
@@ -291,7 +272,7 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_refused_after_explai
     h.app.on_app_event(resolved);
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), None, "forgotten at the new attempt");
     h.meta_db("slow", DbEvent::Language(mariadb()));
-    h.meta_db("slow", DbEvent::Explain(None));
+    h.meta_db("slow", mysql_facts_saying(true, None, None));
     h.app.focus = Focus::Editor;
     assert_eq!(h.app.tab().profile, Some(pid), "the console is still on slow");
     assert!(!h.app.tab_busy(h.app.tab().id), "nothing runs or waits in it");
@@ -344,9 +325,8 @@ fn plan_asked(h: &mut Harness) -> String {
 /// PostgreSQL's, and nothing is asked: no driver connects it; on a session open already, a text
 /// `EXPLAIN` read as PostgreSQL's is offered as a plan, which only its JSON offers); on each
 /// engine, before its profile connected, before its session said a word (the driver's format),
-/// after its server and its language (the format as before), after its plan word (none on MariaDB)
-/// and once connected, after the other word and its own again (the last word said is the
-/// profile's), after that session is lost (the word kept) and after a new attempt (the word
+/// after its server (the format its facts say: none on MariaDB), after its language and once
+/// connected, after other facts and its own again (the last facts said are the profile's), after that session is lost (the word kept) and after a new attempt (the word
 /// forgotten until a session says it again).
 #[test]
 fn tab_explain_answers_as_today() {
@@ -394,12 +374,11 @@ fn tab_explain_answers_as_today() {
         seen.push(format!("{engine:?} never connected: {}", plan_asked(&mut h)));
         open_meta(&mut h);
         seen.push(format!("{engine:?} before any word: {}", plan_asked(&mut h)));
-        // Its words one by one: the format follows the `Explain` word, not the facts before it.
+        // Its words one by one: the format follows the facts (`engine::said_words`).
         for ev in connect_words(engine, true) {
             let word = match &ev {
                 DbEvent::Server(_) => Some("its server"),
                 DbEvent::Language(_) => Some("its language"),
-                DbEvent::Explain(_) => Some("its plan word"),
                 DbEvent::Connected => Some("connected"),
                 _ => None,
             };
@@ -414,9 +393,13 @@ fn tab_explain_answers_as_today() {
                 Engine::MariaDb => (Some(ExplainFormat::MySqlTree), None),
                 Engine::MySql | Engine::Postgres => (None, Some(ExplainFormat::MySqlTree)),
             };
-            h.meta_db("seam", DbEvent::Explain(other));
+            let saying = |explain: Option<ExplainFormat>| match explain {
+                Some(_) => mysql_facts_saying(false, Some(ExplainFormat::MySqlTree), Some(MYSQL_EDITS)),
+                None => mysql_facts_saying(engine == Engine::MariaDb, None, None),
+            };
+            h.meta_db("seam", saying(other));
             seen.push(format!("{engine:?} after Explain({other:?}): {}", plan_asked(&mut h)));
-            h.meta_db("seam", DbEvent::Explain(own));
+            h.meta_db("seam", saying(own));
             seen.push(format!("{engine:?} after Explain({own:?}): {}", plan_asked(&mut h)));
         }
         // The metadata session is lost.
@@ -444,7 +427,6 @@ fn tab_explain_answers_as_today() {
         "MySql before any word: sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MySql its session said its server: sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MySql its session said its language: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql its session said its plan word: sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MySql its session said connected: sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MySql after Explain(None): not offered",
         "MySql after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
@@ -452,9 +434,8 @@ fn tab_explain_answers_as_today() {
         "MySql a new attempt: sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MariaDb never connected: sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MariaDb before any word: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb its session said its server: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb its session said its language: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb its session said its plan word: not offered",
+        "MariaDb its session said its server: not offered",
+        "MariaDb its session said its language: not offered",
         "MariaDb its session said connected: not offered",
         "MariaDb after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MariaDb after Explain(None): not offered",
@@ -480,7 +461,6 @@ fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
     run_all(&mut h, "SELECT 1");
     h.tab_db(0, facts_of(Engine::MariaDb));
     h.tab_db(0, DbEvent::Language(mariadb()));
-    h.tab_db(0, DbEvent::Explain(None));
     h.tab_db(0, DbEvent::Connected);
     done(&mut h);
     assert_eq!(plan_asked(&mut h), "not offered", "the profile's word is none");
@@ -490,7 +470,6 @@ fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
     run_all(&mut h, "SELECT 2");
     h.tab_db(1, DbEvent::Server(facts_at(Engine::MySql, v(8, 4, 6))));
     h.tab_db(1, DbEvent::Language(mysql(MySqlMode::default())));
-    h.tab_db(1, DbEvent::Explain(Some(ExplainFormat::MySqlTree)));
     h.tab_db(1, DbEvent::Connected);
     done(&mut h);
     // Back on the MariaDB tab.
@@ -509,8 +488,7 @@ fn edit_none_is_stored_before_connected() {
     let mut h = Harness::with_driver(&cfg, Lang::En, driver(true));
     let pid = id(&h, "local-my");
     h.meta_db("local-my", DbEvent::Language(mariadb()));
-    h.meta_db("local-my", DbEvent::Explain(None));
-    h.meta_db("local-my", DbEvent::Edit(None));
+    h.meta_db("local-my", mysql_facts_saying(true, None, None));
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.edit), Some(None), "stored before `Connected`");
     h.meta_db("local-my", DbEvent::Connected);
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.edit), Some(None), "kept by `Connected`");
@@ -667,7 +645,7 @@ async fn the_profile_key_and_the_servers_language_decide_independently() {
             for (sql, on_mysql, on_mariadb) in calls {
                 let on_server = if server == Engine::MariaDb { on_mariadb } else { on_mysql };
                 let case = format!("{key} profile, {server:?} server: {sql}");
-                let (mut h, mut rx) = slow_harness_key(key, true, true, true);
+                let (mut h, mut rx) = slow_harness_key(key, true, true);
                 let resolved = console_on_slow(&mut h, &mut rx).await;
                 let tab = h.app.tab().id;
                 assert_eq!(h.app.tab_language(tab), mysql(MySqlMode::default()), "{case}: the driver's default");
@@ -898,8 +876,7 @@ fn a_prepared_statement_is_kept_after_a_confirmed_success_and_forgotten_after_an
     done(&mut h);
     assert!(knows(&h, "ok"), "confirmed");
     // Facts of the server do not rebuild the classifier.
-    h.db(DbEvent::Explain(Some(ExplainFormat::PostgresJson)));
-    h.db(DbEvent::Edit(Some(datarig_core::driver::EditFormat::Postgres)));
+    h.db(DbEvent::Server(pg_facts()));
     assert!(knows(&h, "ok"), "kept through the server's facts");
     // Cancelled: whether it was prepared is not known.
     run_all(&mut h, "PREPARE c AS SELECT 2");
@@ -945,71 +922,65 @@ fn a_prepared_statement_is_kept_after_a_confirmed_success_and_forgotten_after_an
 // ── Cancel is local first ───────────────────────────────────────────────────────────────────
 
 /// On every engine, a cancel of a statement that waits for its profile to connect drops it:
-/// it never runs, no query session is opened for it, and no session is asked to cancel. The
-/// same with a driver that says it cannot stop a statement on the server: the cancel is the
-/// app's own.
+/// it never runs, no query session is opened for it, and no session is asked to cancel: the
+/// cancel is the app's own.
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_drops_a_queued_run_without_starting_a_connection() {
-    for (engine, cancel) in ENGINES.into_iter().flat_map(|e| [(e, true), (e, false)]) {
-        let (mut h, mut rx) = slow_harness_cancel(engine, false, cancel);
-        assert_eq!(h.driver.capabilities().cancel, cancel, "{engine:?}, cancel {cancel}");
+    for engine in ENGINES {
+        let (mut h, mut rx) = slow_harness(engine, false);
         let resolved = console_on_slow(&mut h, &mut rx).await;
         run_all(&mut h, "SELECT 1");
         let tab = h.app.tab().id;
-        assert!(h.app.is_queued(tab), "{engine:?}, cancel {cancel}");
+        assert!(h.app.is_queued(tab), "{engine:?}");
         h.app.dispatch(Action::CancelQuery);
-        assert!(!h.app.is_queued(tab), "{engine:?}, cancel {cancel}");
-        assert_eq!(tab_status(&h), Some(Msg::Label(Label::QueryCancelled)), "{engine:?}, cancel {cancel}");
+        assert!(!h.app.is_queued(tab), "{engine:?}");
+        assert_eq!(tab_status(&h), Some(Msg::Label(Label::QueryCancelled)), "{engine:?}");
         h.app.on_app_event(resolved);
         if let Some(lang) = engine.said() {
             h.meta_db("slow", DbEvent::Language(lang));
         }
         h.meta_db("slow", DbEvent::Connected);
-        assert!(executes(&mut h).is_empty(), "{engine:?}, cancel {cancel}: nothing ran");
-        assert_eq!(query_sessions(&h), 0, "{engine:?}, cancel {cancel}: no query session was opened");
-        assert!(!h.cancelled.load(Ordering::SeqCst), "{engine:?}, cancel {cancel}: no session was asked to cancel");
+        assert!(executes(&mut h).is_empty(), "{engine:?}: nothing ran");
+        assert_eq!(query_sessions(&h), 0, "{engine:?}: no query session was opened");
+        assert!(!h.cancelled.load(Ordering::SeqCst), "{engine:?}: no session was asked to cancel");
     }
 }
 
 /// On every engine, a cancel of a run of several statements reaches the session's canceller
 /// (the engine never stops it before the driver): what the driver ran stays as it answered,
-/// and the statements after the one it stopped at are not run. The same with a driver that
-/// says it cannot stop a statement on the server: the cancel still reaches the session, which
-/// stops the run between its statements.
+/// and the statements after the one it stopped at are not run.
 #[test]
 fn a_cancel_between_statements_reaches_the_session_on_every_engine() {
     use datarig_tui::app::runlog::StatementOutcome;
-    for (engine, cancel) in ENGINES.into_iter().flat_map(|e| [(e, true), (e, false)]) {
+    for engine in ENGINES {
         let p = ConnectionConfig { driver: engine.driver().into(), ..ConnectionConfig::test_db() };
         let cfg = Config { connections: vec![p], ..Config::default() };
-        let mut h = Harness::with_driver(&cfg, Lang::En, driver_cancel(engine.mysql_driver(), cancel));
-        assert_eq!(h.driver.capabilities().cancel, cancel, "{engine:?}, cancel {cancel}");
+        let mut h = Harness::with_driver(&cfg, Lang::En, driver(engine.mysql_driver()));
         if let Some(lang) = engine.said() {
             h.db(DbEvent::Language(lang));
         }
         if engine == Engine::MariaDb {
-            h.db(DbEvent::Explain(None));
-            h.db(DbEvent::Edit(None));
+            h.db(mysql_facts_saying(true, None, None));
         }
         h.db(DbEvent::Connected);
         h.app.focus = Focus::Editor;
         h.sent();
         run_all(&mut h, "SELECT 1;\nSELECT 2;\nSELECT 3;");
-        assert_eq!(executes(&mut h).len(), 1, "{engine:?}, cancel {cancel}");
+        assert_eq!(executes(&mut h).len(), 1, "{engine:?}");
         let id = h.app.tab().exec.query_id;
         h.tab_db(0, DbEvent::Started { id, index: 0 });
         h.tab_db(0, DbEvent::Finished { id, index: 0, outcome: Outcome::Command("SELECT".into()), elapsed: MS });
         h.tab_db(0, DbEvent::Started { id, index: 1 });
         h.app.dispatch(Action::CancelQuery);
         let session = h.roles().iter().position(|r| *r == SessionRole::Query).expect("a query session");
-        assert!(h.session_cancelled(session), "{engine:?}, cancel {cancel}: the cancel reached the session");
+        assert!(h.session_cancelled(session), "{engine:?}: the cancel reached the session");
         h.tab_db(0, DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
-        assert!(h.app.tab().exec.running.is_none(), "{engine:?}, cancel {cancel}");
+        assert!(h.app.tab().exec.running.is_none(), "{engine:?}");
         let outcomes: Vec<StatementOutcome> =
             h.app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
-        assert!(matches!(outcomes[0], StatementOutcome::Command(_)), "{engine:?}, cancel {cancel}: {outcomes:?}");
-        assert!(matches!(outcomes[1], StatementOutcome::Cancelled), "{engine:?}, cancel {cancel}: {outcomes:?}");
-        assert!(matches!(outcomes[2], StatementOutcome::NotRun), "{engine:?}, cancel {cancel}: {outcomes:?}");
+        assert!(matches!(outcomes[0], StatementOutcome::Command(_)), "{engine:?}: {outcomes:?}");
+        assert!(matches!(outcomes[1], StatementOutcome::Cancelled), "{engine:?}: {outcomes:?}");
+        assert!(matches!(outcomes[2], StatementOutcome::NotRun), "{engine:?}: {outcomes:?}");
     }
 }
 
@@ -1159,19 +1130,17 @@ fn facts_of(engine: Engine) -> DbEvent {
 fn connect_words(engine: Engine, server: bool) -> Vec<DbEvent> {
     let mut words: Vec<DbEvent> = server.then(|| facts_of(engine)).into_iter().collect();
     words.push(DbEvent::Encryption(datarig_core::tls::Encryption::Plain));
-    let format = (engine == Engine::MySql).then_some(ExplainFormat::MySqlTree);
-    let edits = (engine == Engine::MySql)
-        .then_some(datarig_core::driver::EditFormat::MySql(datarig_core::driver::MySqlEdit { nowait: true }));
     if let Some(lang) = engine.said() {
-        words.extend([DbEvent::Language(lang), DbEvent::Explain(format), DbEvent::Edit(edits)]);
+        words.push(DbEvent::Language(lang));
     }
     words.push(DbEvent::Connected);
     words
 }
 
-/// A session's first word, what its server is, changes nothing yet: on every engine a profile
+/// A session's first word, what its server is, changes nothing else: on every engine a profile
 /// whose metadata session and a tab whose query session say it connect, run and draw exactly as
-/// without it (the same screens, plan format, edits and languages, and the same commands sent).
+/// without it (the same screens and languages, and the same commands sent); the plan format and
+/// edits recorded are what the facts say, none without them.
 #[test]
 fn a_server_word_changes_nothing_yet() {
     let run = |engine: Engine, server: bool| {
@@ -1192,12 +1161,20 @@ fn a_server_word_changes_nothing_yet() {
         done(&mut h);
         seen.push(h.screen(120, 40));
         let c = h.app.conns.get(pid).expect("the profile's connection");
-        seen.push(format!("{:?} {:?} {:?} {:?}", c.explain, c.edit, c.connected, tab_reads(&h, 0)));
+        let words = (c.explain, c.edit);
+        seen.push(format!("{:?} {:?}", c.connected, tab_reads(&h, 0)));
         seen.push(format!("{:?} {:?} {:?}", status(&h), tab_status(&h), h.sent()));
-        seen
+        (seen, words)
     };
     for engine in ENGINES {
-        assert_eq!(run(engine, true), run(engine, false), "{engine:?}");
+        let (with, words) = run(engine, true);
+        let (without, none) = run(engine, false);
+        assert_eq!(with, without, "{engine:?}");
+        // The plan format and edits are what the facts say, and only they say them.
+        let DbEvent::Server(facts) = facts_of(engine) else { panic!("facts") };
+        let said = datarig_core::engine::said_words(&facts);
+        assert_eq!(words, (said.map(|(explain, _)| explain), said.map(|(_, edit)| edit)), "{engine:?}");
+        assert_eq!(none, (None, None), "{engine:?}");
     }
 }
 
@@ -1394,9 +1371,11 @@ fn facts_are_dropped_with_the_connection() {
     h.tab_db(0, DbEvent::Server(second.clone()));
     done(&mut h);
     assert_eq!(rules_facts(&h, 0), Some(second.clone()));
-    // The profile no longer expects the engine: no facts of it are used.
+    // The profile no longer expects the engine: no facts of it are used (the tab's editor reads
+    // its text as before until its language is pushed again).
     h.app.profiles[0].driver = "postgres".into();
-    assert_eq!(rules_facts(&h, 0), None);
+    let tab = h.app.tab().id;
+    assert!(matches!(h.app.rules(tab), datarig_core::engine::Rules::Expected { .. }), "{:?}", h.app.rules(tab));
     h.app.profiles[0].driver = "mysql".into();
     // The metadata session is lost: the profile's facts go; the tab's open session keeps its own.
     h.meta_db("seam", DbEvent::Lost { error: DbError::Closed });
@@ -2180,8 +2159,6 @@ fn sent_on_mariadb(sql: &str, facts: Option<DbEvent>, reads_to_end: bool) -> (Ha
     cfg.policies.insert("hold", Policy { paging: datarig_core::driver::PagingMode::Hold, ..Policy::default() });
     let mut h = Harness::with_driver(&cfg, Lang::En, driver(reads_to_end));
     h.db(DbEvent::Language(mariadb()));
-    h.db(DbEvent::Explain(None));
-    h.db(DbEvent::Edit(None));
     h.db(DbEvent::Connected);
     h.app.focus = Focus::Editor;
     h.sent();

@@ -1,6 +1,6 @@
 //! Which language a tab's text is written in. The SQL tools (lexing, splitting, completion,
-//! formatting, quoting, the risk classifier) pick their rules from it; a driver says which one
-//! its sessions speak (`driver::Capabilities::language`).
+//! formatting, quoting, the risk classifier) pick their rules from it; an engine says which one
+//! its sessions start in (`engine::EngineSpec::language`), a session which one it speaks.
 //!
 //! A dialect holds what each tool needs to know about it: its keywords, the search path a
 //! session starts with ([`Dialect::default_path`]), the comment markers the editor writes and

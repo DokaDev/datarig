@@ -79,27 +79,20 @@ impl App {
         if matches!(ev, DbEvent::StatementCacheOff) {
             return self.statement_cache_off(id, profile);
         }
-        // What the server is: the tab's rules while this session is open.
+        // What the server is: the tab's rules while this session is open. The plan format and
+        // the edits it says of the profile's server: a query session's word is the profile's.
         if let DbEvent::Server(facts) = ev {
+            if let Some(p) = profile
+                && let Some((explain, edit)) = datarig_core::engine::said_words(&facts)
+            {
+                let c = self.conns.entry(p);
+                (c.explain, c.edit) = (Some(explain), Some(edit));
+            }
             if let Some(t) = self.tabs.get_mut(id) {
                 t.exec.facts = Some((t.exec.generation, facts));
             }
             // What the profile's statements are judged on was fed already (`on_target_event`).
             return self.sync_tab_language(id);
-        }
-        // The plan format of the profile's server: a query session's word is the profile's.
-        if let DbEvent::Explain(format) = ev {
-            if let Some(p) = profile {
-                self.conns.entry(p).explain = Some(format);
-            }
-            return;
-        }
-        // Likewise the edits its server takes.
-        if let DbEvent::Edit(format) = ev {
-            if let Some(p) = profile {
-                self.conns.entry(p).edit = Some(format);
-            }
-            return;
         }
         // The editor and the risk classifier read the text as the session does from now on.
         if let DbEvent::Language(lang) = ev {
@@ -369,9 +362,7 @@ impl App {
             // Handled first (`statement_cache_off`, `sync_tab_language`, the cancel's clock).
             DbEvent::StatementCacheOff
             | DbEvent::Language(_)
-            | DbEvent::Explain(_)
             | DbEvent::Server(_)
-            | DbEvent::Edit(_)
             | DbEvent::SessionValues(_)
             | DbEvent::TextStyle(_)
             | DbEvent::Stopping { .. }

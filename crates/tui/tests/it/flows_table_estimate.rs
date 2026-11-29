@@ -285,7 +285,7 @@ fn mysql_has_no_estimate_with_a_subquery_or_without_plans_and_always_a_limit() {
     // A server without a plan format (MariaDB).
     let mut h = my(Some("id > 5"));
     let index = h.app.tabs.active_index();
-    h.tab_db(index, DbEvent::Explain(None));
+    h.tab_db(index, mysql_facts_saying(false, None, None));
     h.keys("#");
     assert!(entry_line(&mut h, "Estimate (planner)").contains("no plans here"));
     // A transaction open: the count keeps its limit (for the statement alone).
