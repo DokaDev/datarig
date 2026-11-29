@@ -8840,7 +8840,17 @@ async fn mariadb_own_reads_are_bounded_and_keep_the_sessions_shorter_limits() {
     c.ok(3, "SET SESSION max_statement_time = 0.5").await;
     assert_eq!(count_within(&mut c, 4, &counted, limit).await.0, Ok(40));
     let mut a = side(&admin).await;
-    let ran = statements_of(&mut a, id).await;
+    // The history can show the lookup before the count that followed it: read until it shows the
+    // count too (or 5 s have passed).
+    let counted_with_own = "SET STATEMENT max_statement_time = 0.5, lock_wait_timeout = 0 FOR";
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let ran = loop {
+        let ran = statements_of(&mut a, id).await;
+        if ran.iter().any(|q| q.starts_with(counted_with_own)) || Instant::now() > deadline {
+            break ran;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     let bound = "SET STATEMENT max_statement_time = IF(@@SESSION.max_statement_time = 0, 10, \
                  LEAST(@@SESSION.max_statement_time, 10)), lock_wait_timeout = LEAST(@@SESSION.lock_wait_timeout, 2) \
                  FOR SELECT ";
@@ -8849,12 +8859,7 @@ async fn mariadb_own_reads_are_bounded_and_keep_the_sessions_shorter_limits() {
     assert!(session.starts_with("SELECT @@SESSION."), "the session's own, unbounded: {ran:?}");
     assert!(session.ends_with("@@SESSION.max_statement_time, @@SESSION.lock_wait_timeout, @@SESSION.max_sort_length"));
     // The count went with the session's own limits as they were read: 0.5 s, no lock wait.
-    assert!(
-        ran[lookup + 1..]
-            .iter()
-            .any(|q| q.starts_with("SET STATEMENT max_statement_time = 0.5, lock_wait_timeout = 0 FOR")),
-        "{ran:?}"
-    );
+    assert!(ran[lookup + 1..].iter().any(|q| q.starts_with(counted_with_own)), "{ran:?}");
     // Behind a lock another session holds the count does not wait.
     let mut b = side(&url).await;
     b.query_drop(format!("LOCK TABLES {} WRITE", t.q())).await.unwrap();
