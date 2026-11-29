@@ -766,12 +766,16 @@ fn said_words_answers_as_derive() {
 #[test]
 fn a_held_row_under_nowait_reads_as_held_on_each_engine() {
     let wait = || DbError::LockTimeout("ERROR 1205 (HY000): Lock wait timeout exceeded".into());
-    let busy = || DbError::LockBusy("ERROR 3572 (HY000): Statement aborted because lock(s) could not be acquired".into());
+    let busy =
+        || DbError::LockBusy("ERROR 3572 (HY000): Statement aborted because lock(s) could not be acquired".into());
     let nowait = "SELECT 1 FROM `s`.`t` WHERE `id` <=> 1 FOR UPDATE NOWAIT";
     let waits = "SELECT 1 FROM `s`.`t` WHERE `id` <=> 1 FOR UPDATE";
     let maria = family(EngineId::MariaDb);
     let mysql = family(EngineId::MySql);
-    assert_eq!(lock_error(maria, nowait, wait()), DbError::LockBusy("ERROR 1205 (HY000): Lock wait timeout exceeded".into()));
+    assert_eq!(
+        lock_error(maria, nowait, wait()),
+        DbError::LockBusy("ERROR 1205 (HY000): Lock wait timeout exceeded".into())
+    );
     assert_eq!(lock_error(maria, waits, wait()), wait());
     assert_eq!(lock_error(mysql, nowait, wait()), wait(), "MySQL's NOWAIT has its own error");
     assert_eq!(lock_error(mysql, nowait, busy()), busy());

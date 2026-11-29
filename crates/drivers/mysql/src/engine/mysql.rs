@@ -117,4 +117,8 @@ impl Family for MySql {
     fn escapes_sql_text(&self) -> bool {
         true
     }
+
+    fn nowait_fails_as_lock_wait(&self) -> bool {
+        false
+    }
 }

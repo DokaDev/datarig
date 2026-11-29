@@ -106,6 +106,11 @@ pub(crate) trait Family: Sync {
     /// expression's string literals with their escapes undone once and a column's default as its
     /// bare value; `false` where both are SQL as written.
     fn escapes_sql_text(&self) -> bool;
+
+    /// Whether a locking read that does not wait (`NOWAIT`) and finds a row another session
+    /// holds fails with the lock wait error (`ER_LOCK_WAIT_TIMEOUT`, at once): MariaDB's; MySQL
+    /// has an error of its own for it (`ER_LOCK_NOWAIT`).
+    fn nowait_fails_as_lock_wait(&self) -> bool;
 }
 
 /// What follows the `SELECT` that `sql` starts with (and the space or line break after it);

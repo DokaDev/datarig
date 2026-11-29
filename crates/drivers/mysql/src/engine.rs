@@ -299,6 +299,19 @@ pub(crate) fn derive(facts: &ServerFacts, tracked: &Tracked) -> Derived {
     Derived { language, explain, edit, capabilities: Capabilities { explain, edit, ..CAPABILITIES } }
 }
 
+/// The error of statement `sql` as the family `f` of its server means it: a locking read that
+/// does not wait (`NOWAIT`) and fails with the lock wait error on an engine that answers so
+/// (MariaDB) found a row another session holds ([`DbError::LockBusy`], as MySQL's own error for
+/// it reads); any other error as it is.
+pub(crate) fn lock_error(f: &dyn Family, sql: &str, e: DbError) -> DbError {
+    match e {
+        DbError::LockTimeout(text) if f.nowait_fails_as_lock_wait() && sql.ends_with(" NOWAIT") => {
+            DbError::LockBusy(text)
+        }
+        e => e,
+    }
+}
+
 /// Whether a session on the server of `facts` reads dollar quotes: as the rules of the engine
 /// its version line names say ([`datarig_core::engine::TextRules`]).
 pub(crate) fn dollar_quotes(facts: &ServerFacts) -> DollarQuotes {

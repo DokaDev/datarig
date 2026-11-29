@@ -245,7 +245,9 @@ pub(super) async fn apply(
                 done.push(AppliedStep { count, returned: None, unshown: Vec::new(), insert_id });
             }
             Err(e) => {
-                failed = Some((fail(Some(i), failure(&e).0), Some(e)));
+                let family = crate::engine::Greeting::of(env.facts).family();
+                let why = crate::engine::lock_error(family, &step.sql, failure(&e).0);
+                failed = Some((fail(Some(i), why), Some(e)));
                 break;
             }
         }
