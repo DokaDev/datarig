@@ -135,4 +135,9 @@ impl Family for MySql {
     fn nowait_fails_as_lock_wait(&self) -> bool {
         false
     }
+
+    /// None: MySQL's JSON is a type of its own.
+    fn json_checks(&self) -> &'static str {
+        ""
+    }
 }

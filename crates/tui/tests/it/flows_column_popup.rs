@@ -547,6 +547,7 @@ fn users_with_old_catalogue() -> Harness {
         primary_key: false,
         foreign_key: false,
         invisible: false,
+        json: false,
     };
     let keys = OrderKeys { columns: Some(vec![col("id", "bigint"), col("name", "text")]), ..OrderKeys::default() };
     h.meta_db("local-pg", DbEvent::TableKeys { id: ask.expect("the keys read"), result: Ok(keys) });
@@ -673,6 +674,7 @@ fn a_catalogue_read_later_without_the_column_turns_the_popup_into_the_dialog() {
         primary_key: false,
         foreign_key: false,
         invisible: false,
+        json: false,
     };
     let keys = OrderKeys { columns: Some(vec![col("id", "bigint"), col("name", "text")]), ..OrderKeys::default() };
     h.meta_db("local-pg", DbEvent::TableKeys { id: ask.expect("the keys read"), result: Ok(keys) });

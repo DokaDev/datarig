@@ -152,6 +152,12 @@ impl Family for MariaDb {
     fn nowait_fails_as_lock_wait(&self) -> bool {
         true
     }
+
+    /// `CHECK_CONSTRAINTS` of the table, filtered by literals as the rest of the read is.
+    fn json_checks(&self) -> &'static str {
+        "\nUNION ALL\nSELECT 'J', cc.CONSTRAINT_NAME, NULL, NULL, cc.LEVEL, cc.CHECK_CLAUSE\n\
+         FROM information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = {schema} AND cc.TABLE_NAME = {table}"
+    }
 }
 
 /// `body` under a time limit of `statement` and at most [`BOUNDED_LOCK_WAIT`] for a metadata

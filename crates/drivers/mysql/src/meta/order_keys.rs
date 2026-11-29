@@ -11,9 +11,12 @@
 //! primary key always, another one when all its columns are `NOT NULL`.
 //!
 //! With them come the table's columns in its order ([`OrderKeys::columns`]): `COLUMNS` (type,
-//! `NOT NULL`, an `INVISIBLE` column, which `SELECT *` leaves out) and `KEY_COLUMN_USAGE` (the
-//! columns of its foreign keys). `COLUMNS` lists only the columns the user has a privilege on.
+//! `NOT NULL`, an `INVISIBLE` column, which `SELECT *` leaves out), `KEY_COLUMN_USAGE` (the
+//! columns of its foreign keys) and, on MariaDB, `CHECK_CONSTRAINTS` (a JSON column is a
+//! `LONGTEXT` with a check of its own). `COLUMNS` lists only the columns the user has a privilege
+//! on.
 
+use crate::engine::Family;
 use datarig_core::driver::DbError;
 use datarig_core::driver::keys::{CatalogColumn, OrderKeys};
 use datarig_core::sql::dialect::Dialect;
@@ -32,18 +35,23 @@ FROM information_schema.COLUMNS c WHERE c.TABLE_SCHEMA = {schema} AND c.TABLE_NA
 UNION ALL
 SELECT 'F', NULL, NULL, u.COLUMN_NAME, NULL, NULL
 FROM information_schema.KEY_COLUMN_USAGE u
-WHERE u.TABLE_SCHEMA = {schema} AND u.TABLE_NAME = {table} AND u.REFERENCED_TABLE_NAME IS NOT NULL";
+WHERE u.TABLE_SCHEMA = {schema} AND u.TABLE_NAME = {table} AND u.REFERENCED_TABLE_NAME IS NOT NULL{json}";
 
 /// One row: `T` (the table is there); `K` with a unique key's name, the part's place, its
 /// column (none for an expression) and its prefix length (whether the column takes NULL is
 /// its `C` row's); `C`
 /// with a column's name, place, type, whether it takes NULL and its extra (`INVISIBLE`, …); or
-/// `F` with a column of a foreign key in the fourth place.
+/// `F` with a column of a foreign key in the fourth place; or, where the family reads them
+/// ([`Family::json_checks`]), `J` with a check's name, its level and its clause in the second,
+/// fifth and sixth places.
 type RawRow = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
 
-/// The statement for `schema.table`, the names written as `d` reads literals.
-pub(crate) fn statement(d: Dialect, schema: &str, table: &str) -> String {
-    super::fill(SQL, &[("schema", &d.quote_literal(schema)), ("table", &d.quote_literal(table))])
+/// The statement for `schema.table` on a server of family `f`, the names written as `d` reads
+/// literals.
+pub(crate) fn statement(f: &dyn Family, d: Dialect, schema: &str, table: &str) -> String {
+    let (schema, table) = (d.quote_literal(schema), d.quote_literal(table));
+    let json = super::fill(f.json_checks(), &[("schema", &schema), ("table", &table)]);
+    super::fill(SQL, &[("schema", &schema), ("table", &table), ("json", &json)])
 }
 
 /// The keys the rows describe. No `T` row: there is no such table to the user
@@ -57,10 +65,15 @@ pub(crate) fn keys_of(rows: Vec<RawRow>) -> Result<OrderKeys, DbError> {
     let mut parts: BTreeMap<String, Vec<Part>> = BTreeMap::new();
     let mut rows_c = Vec::new();
     let mut foreign = Vec::new();
+    let mut checks = Vec::new();
     for (kind, index, seq, column, prefix, extra) in rows {
         match kind.as_str() {
             "C" => {
                 rows_c.push((index, seq, column, prefix, extra));
+                continue;
+            }
+            "J" => {
+                checks.push((index, prefix, extra));
                 continue;
             }
             "F" => {
@@ -78,7 +91,7 @@ pub(crate) fn keys_of(rows: Vec<RawRow>) -> Result<OrderKeys, DbError> {
     let mut keys = OrderKeys::default();
     let primary: Vec<String> =
         parts.get("PRIMARY").map(|p| p.iter().filter_map(|x| x.1.clone()).collect()).unwrap_or_default();
-    keys.columns = columns_of(&rows_c, &primary, &foreign);
+    keys.columns = columns_of(&rows_c, &primary, &foreign, &checks);
     for (index, mut p) in parts {
         p.sort_by_key(|x| x.0);
         if p.iter().any(|x| x.1.is_none() || x.2.is_some()) {
@@ -104,10 +117,35 @@ fn not_null(rows: &[ColumnRow], name: &str) -> bool {
 /// A `C` row's name, place, type, whether it takes NULL and extra.
 type ColumnRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
 
+/// A `J` row's check name, level and clause.
+type CheckRow = (Option<String>, Option<String>, Option<String>);
+
+/// Whether column `name` is a JSON document by one of `checks`: the column's own check (its
+/// level `Column`, named as the column) whose clause is exactly `json_valid(`name`)`, as MariaDB
+/// writes the check of its JSON type. Any other check (one that does more, a table's, another
+/// column's) leaves it text.
+fn json_checked(checks: &[CheckRow], name: &str) -> bool {
+    let want = format!("json_valid({})", quoted(name));
+    checks.iter().any(|(check, level, clause)| {
+        check.as_deref() == Some(name) && level.as_deref() == Some("Column") && clause.as_deref() == Some(want.as_str())
+    })
+}
+
+/// `name` as MariaDB writes it in a check's clause: in backticks, a backtick doubled.
+fn quoted(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
 /// The table's columns in its order from its `C` rows (name, place, type, nullable, extra),
-/// the columns of its primary key and those of its foreign keys. `None` (not known) when a row
-/// does not read: no name or type, a place that is no number or one taken twice.
-fn columns_of(rows: &[ColumnRow], primary: &[String], foreign: &[String]) -> Option<Vec<CatalogColumn>> {
+/// the columns of its primary key and those of its foreign keys, and its checks (`J` rows).
+/// `None` (not known) when a row does not read: no name or type, a place that is no number or
+/// one taken twice.
+fn columns_of(
+    rows: &[ColumnRow],
+    primary: &[String],
+    foreign: &[String],
+    checks: &[CheckRow],
+) -> Option<Vec<CatalogColumn>> {
     let mut placed = Vec::with_capacity(rows.len());
     for (name, place, type_name, nullable, extra) in rows {
         let place: u32 = place.as_deref()?.trim().parse().ok()?;
@@ -116,6 +154,7 @@ fn columns_of(rows: &[ColumnRow], primary: &[String], foreign: &[String]) -> Opt
         let invisible =
             extra.as_deref().is_some_and(|e| super::extra_words(e).any(|w| w.eq_ignore_ascii_case("INVISIBLE")));
         let column = CatalogColumn {
+            json: json_checked(checks, &name),
             primary_key: primary.contains(&name),
             foreign_key: foreign.contains(&name),
             not_null: nullable.as_deref() == Some("NO"),
@@ -135,11 +174,12 @@ fn columns_of(rows: &[ColumnRow], primary: &[String], foreign: &[String]) -> Opt
 /// Read the keys of `schema.table` in one round trip.
 pub(crate) async fn load_order_keys(
     conn: &mut Conn,
+    f: &dyn Family,
     d: Dialect,
     schema: &str,
     table: &str,
 ) -> Result<OrderKeys, DbError> {
-    let rows: Vec<RawRow> = super::rows_of(conn, statement(d, schema, table)).await?;
+    let rows: Vec<RawRow> = super::rows_of(conn, statement(f, d, schema, table)).await?;
     keys_of(rows)
 }
 
@@ -186,7 +226,8 @@ mod tests {
     /// by opening every table of the server.
     #[test]
     fn every_catalog_table_is_filtered_by_the_names_as_literals() {
-        let sql = statement(Dialect::MySql(MySqlMode::default()), "shop", "items")
+        let mysql = crate::engine::family(datarig_core::engine::EngineId::MySql);
+        let sql = statement(mysql, Dialect::MySql(MySqlMode::default()), "shop", "items")
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
@@ -200,6 +241,51 @@ mod tests {
             assert_eq!(sql.matches(&format!("information_schema.{table}")).count(), 1, "{table}: {sql}");
             assert!(sql.contains(&format!("information_schema.{table} WHERE {filter}")), "{table}: {sql}");
         }
+    }
+
+    /// MariaDB's read lists the table's checks too, filtered as the rest; MySQL's has none.
+    #[test]
+    fn mariadb_reads_the_tables_checks_filtered_by_the_names() {
+        let maria = crate::engine::family(datarig_core::engine::EngineId::MariaDb);
+        let mysql = crate::engine::family(datarig_core::engine::EngineId::MySql);
+        let d = Dialect::MariaDb(MySqlMode::default());
+        let sql = statement(maria, d, "shop", "items").split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(!sql.contains(" JOIN "), "{sql}");
+        let filter =
+            "information_schema.CHECK_CONSTRAINTS cc WHERE cc.CONSTRAINT_SCHEMA = 'shop' AND cc.TABLE_NAME = 'items'";
+        assert_eq!(sql.matches("information_schema.CHECK_CONSTRAINTS").count(), 1, "{sql}");
+        assert!(sql.contains(filter), "{sql}");
+        assert!(!statement(mysql, Dialect::MySql(MySqlMode::default()), "shop", "items").contains("CHECK_CONSTRAINTS"));
+    }
+
+    /// Only a column-level check whose clause is exactly `json_valid` of the column itself
+    /// marks it a JSON document; any other check, another column's, a missing level, or a clause
+    /// that does more leaves it text. A name with a backtick is matched as MariaDB writes it.
+    #[test]
+    fn a_json_check_marks_only_its_column() {
+        let s = |v: &str| Some(v.to_string());
+        let check = |name: &str, level: Option<&str>, clause: &str| -> RawRow {
+            ("J".into(), s(name), None, None, level.map(str::to_string), s(clause))
+        };
+        let rows = vec![
+            ("T".into(), None, None, None, None, None),
+            column("doc", "1", "longtext", "YES", ""),
+            column("other", "2", "longtext", "YES", ""),
+            column("more", "3", "longtext", "YES", ""),
+            column("lvl", "4", "longtext", "YES", ""),
+            column("a`b", "5", "longtext", "YES", ""),
+            column("plain", "6", "longtext", "YES", ""),
+            check("doc", Some("Column"), "json_valid(`doc`)"),
+            check("other", Some("Column"), "json_valid(`doc`) and 1"),
+            check("more", Some("Column"), "json_valid(`more`) and json_length(`more`) > 0"),
+            check("lvl", None, "json_valid(`lvl`)"),
+            check("t_chk", Some("Table"), "json_valid(`plain`)"),
+            check("a`b", Some("Column"), "json_valid(`a``b`)"),
+        ];
+        let keys = keys_of(rows).unwrap();
+        let json: Vec<(String, bool)> = keys.columns.unwrap().into_iter().map(|c| (c.name, c.json)).collect();
+        let want = [("doc", true), ("other", false), ("more", false), ("lvl", false), ("a`b", true), ("plain", false)];
+        assert_eq!(json, want.map(|(n, j)| (n.to_string(), j)));
     }
 
     fn column(name: &str, place: &str, type_name: &str, nullable: &str, extra: &str) -> RawRow {

@@ -675,6 +675,11 @@ fn own_read_texts() -> String {
         ] {
             line(format!("keyset {name} {sql:?}"), format!("{:?}", server.family().keyset_text(sql)));
         }
+        for (schema, table) in [("shop", "items"), ("o'k", "a\\b`c")] {
+            let d = dialect(&server, MySqlMode::default());
+            let text = crate::meta::order_keys::statement(server.family(), d, schema, table);
+            line(format!("keys {name} {schema:?}.{table:?}"), format!("{text:?}"));
+        }
         let d = dialect(&server, MySqlMode::default());
         for value in [
             None,

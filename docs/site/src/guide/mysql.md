@@ -64,7 +64,9 @@ A MySQL profile has `driver = "mysql"`, and a URL starts with `mysql://` (or `ma
 - **Values** as the server writes them: `DECIMAL` exact, unsigned integers in full, `BIT` as
   `b'…'`, binary values as `0x…`, `JSON`, dates and times with their fractions, `TIME` as an
   interval (negative, or over 24 hours), zero dates (`0000-00-00`) as text, `ENUM`/`SET` as
-  text, `GEOMETRY` as bytes.
+  text, `GEOMETRY` as bytes. A MariaDB JSON column, which the server keeps as `LONGTEXT` with a
+  `json_valid` check, is shown as JSON in a table tab once its table's columns are read; a
+  console result shows it as text.
 - **Messages**: rows affected, the last insert id, warnings and the server's info line; errors
   with the server's error number and SQL state (`ERROR 1146 (42S02): …`). Rows affected by an
   `UPDATE` (and `INSERT … ON DUPLICATE KEY UPDATE`, and `ROW_COUNT()`) are the rows it matched,

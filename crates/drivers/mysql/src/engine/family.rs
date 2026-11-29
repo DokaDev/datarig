@@ -124,6 +124,11 @@ pub(crate) trait Family: Sync {
     /// holds fails with the lock wait error (`ER_LOCK_WAIT_TIMEOUT`, at once): MariaDB's; MySQL
     /// has an error of its own for it (`ER_LOCK_NOWAIT`).
     fn nowait_fails_as_lock_wait(&self) -> bool;
+
+    /// The part of a table's keys read that lists its checks (`J` rows: name, level, clause),
+    /// with `{schema}` and `{table}` to fill: MariaDB's, whose JSON column is a `LONGTEXT` with
+    /// a check of its own; empty where the type says JSON itself (MySQL's).
+    fn json_checks(&self) -> &'static str;
 }
 
 /// What follows the `SELECT` that `sql` starts with (and the space or line break after it);

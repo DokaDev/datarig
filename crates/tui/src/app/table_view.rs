@@ -114,20 +114,27 @@ impl App {
 
     /// Table tab `id`'s grid shows what is hidden of its table: its columns of those names are
     /// left out (the cursor moves off them), its search looks again once that changed. Names
-    /// the table's catalogue, as read, no longer has are dropped.
+    /// the table's catalogue, as read, no longer has are dropped. Its columns the catalogue says
+    /// hold JSON documents are shown as JSON.
     pub(super) fn table_view_sync(&mut self, id: TabId) {
         let Some(key) = self.filter_history_key(id) else { return };
         // Only a list of the table's columns read from its catalogue is a word on what it has.
-        let catalogue: Option<Vec<String>> = self.tabs.get(id).and_then(|t| {
-            let tq = t.doc.table_query.as_ref()?;
-            let on = self.keys_on(t)?;
-            match &tq.order_keys {
-                OrderKeysState::Known { on: o, keys } if *o == on => {
-                    keys.columns.as_ref().map(|c| c.iter().map(|c| c.name.clone()).collect())
+        // With it, the names of those it says hold JSON documents though their type is text.
+        let (catalogue, json): (Option<Vec<String>>, Vec<String>) = self
+            .tabs
+            .get(id)
+            .and_then(|t| {
+                let tq = t.doc.table_query.as_ref()?;
+                let on = self.keys_on(t)?;
+                match &tq.order_keys {
+                    OrderKeysState::Known { on: o, keys } if *o == on => keys.columns.as_ref(),
+                    _ => None,
                 }
-                _ => None,
-            }
-        });
+            })
+            .map_or((None, Vec::new()), |c| {
+                let json = c.iter().filter(|c| c.json).map(|c| c.name.clone()).collect();
+                (Some(c.iter().map(|c| c.name.clone()).collect()), json)
+            });
         let view = self.table_view_held();
         if let Some(cat) = catalogue {
             let names: Vec<&str> = cat.iter().map(String::as_str).collect();
@@ -140,7 +147,21 @@ impl App {
         if let Some(tq) = t.doc.table_query.as_mut() {
             tq.hidden = hidden.clone();
         }
-        let Results::Rows(rs) = &t.results else { return };
+        let table = t.doc.table.clone();
+        let Results::Rows(rs) = &mut t.results else { return };
+        // A column of the table the catalogue says holds JSON documents, though its type is
+        // text (MariaDB's JSON): its values are shown as JSON; its kind stays text.
+        if let Some(table) = &table {
+            for c in &mut rs.columns {
+                if let Some(datarig_core::driver::ColumnOrigin::Named { schema, table: of, column }) = &c.meta.origin
+                    && *schema == table.schema
+                    && *of == table.name
+                    && json.contains(column)
+                {
+                    c.meta.json = true;
+                }
+            }
+        }
         let mask: Vec<bool> = rs.columns.iter().map(|c| hidden.contains(&c.meta.name)).collect();
         let total = rs.columns.len();
         let before = t.grid.vis_rev;
