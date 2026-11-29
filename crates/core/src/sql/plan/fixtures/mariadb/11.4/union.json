@@ -1,0 +1,57 @@
+{
+  "query_block": {
+    "union_result": {
+      "table_name": "<union1,2>",
+      "access_type": "ALL",
+      "query_specifications": [
+        {
+          "query_block": {
+            "select_id": 1,
+            "cost": 0.00282078,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "c",
+                  "access_type": "range",
+                  "possible_keys": ["PRIMARY"],
+                  "key": "PRIMARY",
+                  "key_length": "4",
+                  "used_key_parts": ["id"],
+                  "loops": 1,
+                  "rows": 2,
+                  "cost": 0.00282078,
+                  "filtered": 100,
+                  "attached_condition": "c.`id` < 3"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "query_block": {
+            "select_id": 2,
+            "operation": "UNION",
+            "cost": 0.00282078,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "o",
+                  "access_type": "range",
+                  "possible_keys": ["PRIMARY"],
+                  "key": "PRIMARY",
+                  "key_length": "4",
+                  "used_key_parts": ["id"],
+                  "loops": 1,
+                  "rows": 2,
+                  "cost": 0.00282078,
+                  "filtered": 100,
+                  "attached_condition": "o.`id` < 3"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

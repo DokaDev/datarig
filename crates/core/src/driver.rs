@@ -106,6 +106,9 @@ pub enum ExplainFormat {
     /// `sql::plan::mysql`. Each format a server may give (MySQL's JSON, MariaDB's) is a variant
     /// of its own, read by a reader of its own: see `sql::plan` for the seam.
     MySqlTree,
+    /// MariaDB's `EXPLAIN FORMAT=JSON`: a `query_block` of nested steps, read by
+    /// `sql::plan::mariadb`. Never asked with `ANALYZE` (which runs the statement).
+    MariaDbJson,
 }
 
 /// The SQL a driver's sessions take for edits of a result's rows (`Capabilities::edit`): how a

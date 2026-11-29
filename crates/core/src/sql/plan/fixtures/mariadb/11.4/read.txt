@@ -1,0 +1,78 @@
+scan: 2 nodes, estimate Some(200)
+  Query block  rows=Some(200.0) cost=Some(0.0434548)
+    Table on c rows=Some(200.0) cost=Some(0.0434548)
+join_group_sort: 5 nodes, estimate None
+  Query block  rows=None cost=Some(0.64328925)
+    Filesort  rows=None cost=Some(0.64328925)
+      Temporary table  rows=None cost=Some(0.64328925)
+        Table on c rows=Some(58.0) cost=Some(0.01259069)
+        Table on o rows=Some(10.0) cost=Some(0.63069856)
+hash_join: 4 nodes, estimate None
+  Query block  rows=None cost=Some(9.456817904)
+    Table on o1 rows=Some(49.0) cost=Some(0.01183867)
+    Block nested loop join  rows=None cost=Some(9.444979234)
+      Table on o2 rows=Some(2000.0) cost=Some(9.444979234)
+subquery_in: 6 nodes, estimate None
+  Query block  rows=None cost=Some(0.7752524)
+    Table on c rows=Some(200.0) cost=Some(0.0434548)
+    Table on <subquery2> rows=Some(1.0) cost=Some(0.3411288)
+      Materialized  rows=None cost=Some(0.3411288)
+        Query block  rows=None cost=Some(0.3411288)
+          Table on o rows=Some(2000.0) cost=Some(0.3411288)
+not_exists: 5 nodes, estimate None
+  Query block  rows=None cost=Some(0.0434548)
+    Table on c rows=Some(200.0) cost=Some(0.0434548)
+    Materialization  rows=None cost=Some(0.01649552) (Subquery)
+      Query block  rows=None cost=Some(0.01649552)
+        Table on o rows=Some(2000.0) cost=Some(0.3411288)
+union: 6 nodes, estimate None
+  Query block  rows=None cost=Some(0.00564156)
+    Union result on <union1,2> rows=None cost=Some(0.00564156)
+      Query block  rows=None cost=Some(0.00282078)
+        Table on c rows=Some(2.0) cost=Some(0.00282078)
+      Query block  rows=None cost=Some(0.00282078)
+        Table on o rows=Some(2.0) cost=Some(0.00282078)
+cte_recursive: 9 nodes, estimate None
+  Query block  rows=None cost=Some(0.010089369)
+    Table on <derived2> rows=Some(2.0) cost=Some(0.010089369)
+      Materialized  rows=None cost=Some(0.010089369)
+        Query block  rows=None cost=Some(0.010089369)
+          Recursive union on <union2,3> rows=None cost=Some(0.010089369)
+            Query block  rows=None cost=Some(-0.0)
+              Table  rows=None cost=None
+            Query block  rows=None cost=Some(0.010089369)
+              Table on <derived2> rows=Some(2.0) cost=Some(0.010089369)
+window: 5 nodes, estimate None
+  Query block  rows=None cost=Some(0.03715544)
+    Window functions  rows=None cost=Some(0.03715544)
+      Filesort  rows=None cost=None
+      Temporary table  rows=None cost=Some(0.03715544)
+        Table on o rows=Some(30.0) cost=Some(0.03715544)
+derived: 5 nodes, estimate None
+  Query block  rows=None cost=Some(0.010312792)
+    Table on <derived2> rows=Some(7.0) cost=Some(0.010312792)
+      Materialized  rows=None cost=Some(0.166472727)
+        Query block  rows=None cost=Some(0.166472727)
+          Table on c rows=Some(200.0) cost=Some(0.03683772)
+never_executed: 2 nodes, estimate None
+  Query block  rows=None cost=Some(-0.0)
+    Table  rows=None cost=None
+scalar_sub: 5 nodes, estimate None
+  Query block  rows=None cost=Some(0.00320452)
+    Table on c rows=Some(4.0) cost=Some(0.00320452)
+    Subquery cache  rows=None cost=Some(0.01649552) (Subquery)
+      Query block  rows=None cost=Some(0.01649552)
+        Table on o rows=Some(10.0) cost=Some(0.01649552)
+update_multi: 3 nodes, estimate None
+  Query block  rows=None cost=Some(0.01649552)
+    Table on c rows=Some(1.0) cost=None
+    Table on o rows=Some(10.0) cost=Some(0.01649552)
+delete_multi: 2 nodes, estimate None
+  Query block  rows=None cost=Some(-0.0)
+    Table  rows=None cost=None
+update_single: 2 nodes, estimate Some(10)
+  Query block  rows=Some(10.0) cost=Some(-0.0)
+    Table on o rows=Some(10.0) cost=None
+insert_select: 2 nodes, estimate Some(1)
+  Query block  rows=Some(1.0) cost=Some(0.00262891)
+    Table on c rows=Some(1.0) cost=Some(0.00262891)

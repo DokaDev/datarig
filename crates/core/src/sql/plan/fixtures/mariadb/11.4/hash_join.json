@@ -1,0 +1,39 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost": 9.456817904,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "o1",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "loops": 1,
+          "rows": 49,
+          "cost": 0.01183867,
+          "filtered": 100,
+          "attached_condition": "o1.`id` < 50"
+        }
+      },
+      {
+        "block-nl-join": {
+          "table": {
+            "table_name": "o2",
+            "access_type": "ALL",
+            "loops": 49,
+            "rows": 2000,
+            "cost": 9.444979234,
+            "filtered": 100
+          },
+          "buffer_type": "flat",
+          "buffer_size": "548",
+          "join_type": "BNL",
+          "attached_condition": "o2.amount = o1.amount"
+        }
+      }
+    ]
+  }
+}

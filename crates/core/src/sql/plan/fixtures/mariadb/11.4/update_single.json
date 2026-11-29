@@ -1,0 +1,16 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "table": {
+      "update": 1,
+      "table_name": "o",
+      "access_type": "range",
+      "possible_keys": ["c_id"],
+      "key": "c_id",
+      "key_length": "5",
+      "used_key_parts": ["c_id"],
+      "rows": 10,
+      "attached_condition": "o.c_id = 3"
+    }
+  }
+}
