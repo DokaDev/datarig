@@ -194,3 +194,4 @@ time the app saves the file.
 
 CI builds it, lints it and runs the tests that need no database, but nobody has used it on
 Windows yet. The Windows notes in this manual describe how it is meant to work.
+
