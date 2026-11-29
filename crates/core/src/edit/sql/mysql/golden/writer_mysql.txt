@@ -1,0 +1,48 @@
+key: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 1 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `price` <=> NULL FOR UPDATE NOWAIT
+key: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 2 AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' FOR UPDATE NOWAIT
+key: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 3 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' FOR UPDATE NOWAIT
+key: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 4 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL FOR UPDATE NOWAIT
+key: DELETE FROM `shop`.`items` WHERE `id` <=> 4 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL
+key: UPDATE `shop`.`items` SET `name` = _utf8mb4 X'69742773205C2078', `price` = 2.50 WHERE `id` <=> 1 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `price` <=> NULL
+key: UPDATE `shop`.`items` SET `st` = 'old', `raw` = '0x00ff' WHERE `id` <=> 2 AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF'
+key: UPDATE `shop`.`items` SET `name` = NULL WHERE `id` <=> 3 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162'
+key: INSERT INTO `shop`.`items` () VALUES ()
+key: INSERT INTO `shop`.`items` (`id`, `name`, `st`, `raw`, `price`) VALUES (7, 'q', 'old', X'00', NULL)
+values: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 2 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL FOR UPDATE NOWAIT
+values: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 3 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL FOR UPDATE NOWAIT
+values: DELETE FROM `shop`.`items` WHERE `id` <=> 2 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL LIMIT 1
+values: UPDATE `shop`.`items` SET `name` = 'z' WHERE `id` <=> 3 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL
+exactness int: Exact
+exactness varchar(20): Exact
+exactness longtext: Exact
+exactness enum('a','b'): Exact
+exactness blob: Exact
+exactness float: Inexact(Approximate)
+exactness json: Inexact(Document)
+exactness point: Inexact(Geometry)
+exactness vector(3): Inexact(Unknown)
+offers [Primary, Unique, Values], tails ["", " LIMIT 1"], language Sql(MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false }))
+key: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 1 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `price` <=> NULL FOR UPDATE
+key: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 2 AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' FOR UPDATE
+key: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 3 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' FOR UPDATE
+key: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 4 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL FOR UPDATE
+key: DELETE FROM `shop`.`items` WHERE `id` <=> 4 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL
+key: UPDATE `shop`.`items` SET `name` = _utf8mb4 X'69742773205C2078', `price` = 2.50 WHERE `id` <=> 1 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `price` <=> NULL
+key: UPDATE `shop`.`items` SET `st` = 'old', `raw` = '0x00ff' WHERE `id` <=> 2 AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF'
+key: UPDATE `shop`.`items` SET `name` = NULL WHERE `id` <=> 3 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162'
+key: INSERT INTO `shop`.`items` () VALUES ()
+key: INSERT INTO `shop`.`items` (`id`, `name`, `st`, `raw`, `price`) VALUES (7, 'q', 'old', X'00', NULL)
+values: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 2 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL FOR UPDATE
+values: SELECT 1 FROM `shop`.`items` WHERE `id` <=> 3 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL FOR UPDATE
+values: DELETE FROM `shop`.`items` WHERE `id` <=> 2 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL LIMIT 1
+values: UPDATE `shop`.`items` SET `name` = 'z' WHERE `id` <=> 3 AND `name` = _utf8mb4 X'4162' AND CONVERT(`name` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'4162' AND `st` = _utf8mb4 X'6E6577' AND CONVERT(`st` USING utf8mb4) COLLATE utf8mb4_0900_bin <=> _utf8mb4 X'6E6577' AND `raw` <=> X'0AFF' AND `price` <=> NULL
+exactness int: Exact
+exactness varchar(20): Exact
+exactness longtext: Exact
+exactness enum('a','b'): Exact
+exactness blob: Exact
+exactness float: Inexact(Approximate)
+exactness json: Inexact(Document)
+exactness point: Inexact(Geometry)
+exactness vector(3): Inexact(Unknown)
+offers [Primary, Unique, Values], tails ["", " LIMIT 1"], language Sql(MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false }))

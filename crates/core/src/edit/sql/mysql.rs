@@ -1,5 +1,7 @@
-//! MySQL's edits, 8.0.17 or later (the binary collation `utf8mb4_0900_bin` it compares text
-//! under).
+//! The MySQL family's edits: MySQL's, 8.0.17 or later (the binary collation `utf8mb4_0900_bin`
+//! it compares text under), and MariaDB's ([`super::mariadb`], `utf8mb4_nopad_bin`). One writer
+//! ([`Family`]) for both; each engine says its dialect, its binary collation, whether a locking
+//! read fails at once and its format.
 //!
 //! A value is written as the copy as SQL writes it (`export::sql_value`): a number bare, bytes
 //! as `X'…'`, bits as `b'…'`, text as a string literal that reads the same in any sql mode. A row
@@ -17,15 +19,46 @@ use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, sql_value};
 use crate::sql::dialect::{Dialect, DollarQuotes, Language, MySqlMode};
 
-/// MySQL's dialect in its default mode: the writer is MySQL's (MariaDB has none).
-const D: Dialect = Dialect::MySql(MySqlMode {
+/// The default sql mode the writers write in.
+pub(super) const MODE: MySqlMode = MySqlMode {
     ansi_quotes: false,
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
-});
+};
 
+/// MySQL's writer.
 pub struct MySql(pub MySqlEdit);
+
+/// What a writer of the family says of its engine: everything else it writes the same way.
+pub(super) trait Family {
+    /// The dialect it writes in, in the default sql mode.
+    fn dialect(&self) -> Dialect;
+    /// The binary collation that does not pad, which compares a text byte for byte.
+    fn binary(&self) -> &'static str;
+    /// Whether a locking read fails at once on a row another session holds (`NOWAIT`).
+    fn nowait(&self) -> bool;
+    /// Its edit format.
+    fn format(&self) -> crate::driver::EditFormat;
+}
+
+impl Family for MySql {
+    fn dialect(&self) -> Dialect {
+        Dialect::MySql(MODE)
+    }
+
+    fn binary(&self) -> &'static str {
+        "utf8mb4_0900_bin"
+    }
+
+    fn nowait(&self) -> bool {
+        self.0.nowait
+    }
+
+    fn format(&self) -> crate::driver::EditFormat {
+        crate::driver::EditFormat::MySql(self.0)
+    }
+}
 
 /// Column types (the first word of `COLUMN_TYPE`) whose values, as the result shows them,
 /// compare equal only to themselves.
@@ -79,22 +112,21 @@ fn hex(s: &[u8]) -> String {
     s.iter().map(|b| format!("{b:02X}")).collect()
 }
 
-impl MySql {
-    fn tail(&self, scope: Scope) -> &'static str {
-        match scope {
-            Scope::All => "",
-            Scope::One => " LIMIT 1",
-        }
+/// The end of an `UPDATE` or a `DELETE` of `scope`.
+fn tail(scope: Scope) -> &'static str {
+    match scope {
+        Scope::All => "",
+        Scope::One => " LIMIT 1",
     }
 }
 
-impl EditSql for MySql {
+impl<F: Family> EditSql for F {
     fn offers(&self) -> &'static [Offer] {
         &[Offer::Primary, Offer::Unique, Offer::Values]
     }
 
     fn edit_format(&self) -> crate::driver::EditFormat {
-        crate::driver::EditFormat::MySql(self.0)
+        self.format()
     }
 
     /// The types of [`EXACT`] (a text in a character set of its own included: it is compared
@@ -124,20 +156,21 @@ impl EditSql for MySql {
     }
 
     fn language(&self) -> Language {
-        Language::Sql(D)
+        Language::Sql(self.dialect())
     }
 
     fn table(&self, t: &TableRef) -> String {
-        format!("{}.{}", D.force_quote_ident(&t.schema), D.force_quote_ident(&t.name))
+        let d = self.dialect();
+        format!("{}.{}", d.force_quote_ident(&t.schema), d.force_quote_ident(&t.name))
     }
 
     fn column(&self, name: &str) -> String {
-        D.force_quote_ident(name)
+        self.dialect().force_quote_ident(name)
     }
 
     fn value(&self, c: &TableColumn, v: &Value) -> String {
         match v {
-            Value::Text(s) => sql_value(D, Kind::from(c.kind), Some(s)),
+            Value::Text(s) => sql_value(self.dialect(), Kind::from(c.kind), Some(s)),
             Value::Null => "NULL".into(),
             Value::Default => "DEFAULT".into(),
         }
@@ -153,7 +186,8 @@ impl EditSql for MySql {
         if TEXT.contains(&base.as_str()) {
             // UTF-8 bytes, so the literal reads the same whatever the connection's character set.
             let lit = format!("_utf8mb4 X'{}'", hex(v.as_bytes()));
-            return format!("{col} = {lit} AND CONVERT({col} USING utf8mb4) COLLATE utf8mb4_0900_bin <=> {lit}");
+            let binary = self.binary();
+            return format!("{col} = {lit} AND CONVERT({col} USING utf8mb4) COLLATE {binary} <=> {lit}");
         }
         if BYTES.contains(&base.as_str()) {
             // Bytes as the driver shows them (`0x…`), else the text's own bytes.
@@ -161,7 +195,7 @@ impl EditSql for MySql {
             let hex = bytes.map_or_else(|| hex(v.as_bytes()), str::to_ascii_uppercase);
             return format!("{col} <=> X'{hex}'");
         }
-        format!("{col} <=> {}", sql_value(D, Kind::from(c.kind), Some(v)))
+        format!("{col} <=> {}", sql_value(self.dialect(), Kind::from(c.kind), Some(v)))
     }
 
     fn count(&self, t: &TableRef, w: &Where) -> String {
@@ -171,17 +205,17 @@ impl EditSql for MySql {
     /// `FOR UPDATE NOWAIT` where the server has it; else `FOR UPDATE`, which waits for a row
     /// another session holds as long as the session's lock wait limit allows.
     fn check(&self, t: &TableRef, w: &Where) -> String {
-        let nowait = if self.0.nowait { " NOWAIT" } else { "" };
+        let nowait = if self.nowait() { " NOWAIT" } else { "" };
         format!("SELECT 1 FROM {} WHERE {} FOR UPDATE{nowait}", self.table(t), w.as_str())
     }
 
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {
         let set: Vec<String> = set.iter().map(|(c, v)| format!("{} = {v}", self.column(&c.column.name))).collect();
-        Some(format!("UPDATE {} SET {} WHERE {}{}", self.table(t), set.join(", "), w.as_str(), self.tail(scope)))
+        Some(format!("UPDATE {} SET {} WHERE {}{}", self.table(t), set.join(", "), w.as_str(), tail(scope)))
     }
 
     fn delete(&self, t: &TableRef, w: &Where, scope: Scope) -> Option<String> {
-        Some(format!("DELETE FROM {} WHERE {}{}", self.table(t), w.as_str(), self.tail(scope)))
+        Some(format!("DELETE FROM {} WHERE {}{}", self.table(t), w.as_str(), tail(scope)))
     }
 
     fn tails(&self) -> &'static [&'static str] {

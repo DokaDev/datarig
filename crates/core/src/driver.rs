@@ -118,6 +118,8 @@ pub enum EditFormat {
     Postgres,
     /// MySQL.
     MySql(MySqlEdit),
+    /// MariaDB (`<=>`, `utf8mb4_nopad_bin`, `FOR UPDATE NOWAIT` on every supported version).
+    MariaDb,
 }
 
 /// What a MySQL server offers for edits beyond the family's ([`EditFormat::MySql`]).
