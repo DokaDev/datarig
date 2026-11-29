@@ -723,6 +723,7 @@ fn operators_of_a_column_whose_type_is_not_known_yet_are_not_dimmed() {
             primary_key: name == "id",
             foreign_key: false,
             invisible: false,
+            json: false,
         };
         ColumnInfo::from_catalogue(PG, &c)
     };

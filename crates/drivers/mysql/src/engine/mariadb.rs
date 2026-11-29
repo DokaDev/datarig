@@ -152,6 +152,11 @@ impl Family for MariaDb {
     fn nowait_fails_as_lock_wait(&self) -> bool {
         true
     }
+
+    /// None yet.
+    fn json_checks(&self) -> &'static str {
+        ""
+    }
 }
 
 /// `body` under a time limit of `statement` and at most [`BOUNDED_LOCK_WAIT`] for a metadata

@@ -950,6 +950,58 @@ async fn order_keys_of_a_table_named_with_braces() {
     assert_eq!(result, Err(DbError::NotFound));
 }
 
+/// MariaDB's JSON column is a `LONGTEXT` with a check of its own at the column's level, whose
+/// clause is `json_valid` of the column as the server writes it: the keys read marks that column,
+/// and only it (not a check that does more, nor a table's check). MySQL's JSON is a type of its
+/// own: nothing is marked there.
+#[tokio::test(flavor = "multi_thread")]
+async fn mariadb_reports_a_json_columns_check() {
+    let Some((url, admin)) = urls("mariadb_reports_a_json_columns_check") else { return };
+    let name = format!("zz_it_json_{}", std::process::id());
+    let quoted = format!("shop.`{name}`");
+    let _guard = Cleanup { url: admin.clone(), sql: format!("DROP TABLE IF EXISTS {quoted}") };
+    let mut c = side(&admin).await;
+    let maria = is_mariadb(&mut c).await;
+    c.query_drop(format!("DROP TABLE IF EXISTS {quoted}")).await.unwrap();
+    c.query_drop(format!(
+        "CREATE TABLE {quoted} (id INT PRIMARY KEY, doc JSON, `a``b` JSON, \
+         more LONGTEXT CHECK (json_valid(more) AND json_length(more) > 0), plain LONGTEXT, \
+         CONSTRAINT zz_plain CHECK (json_valid(plain)))"
+    ))
+    .await
+    .unwrap();
+    if maria {
+        // The server's own words for the checks, which the read matches exactly.
+        let checks: Vec<(String, String, String)> = c
+            .exec(
+                "SELECT CONSTRAINT_NAME, LEVEL, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
+                 WHERE CONSTRAINT_SCHEMA = 'shop' AND TABLE_NAME = ? ORDER BY CONSTRAINT_NAME",
+                (name.clone(),),
+            )
+            .await
+            .unwrap();
+        let want = [
+            ("a`b", "Column", "json_valid(`a``b`)"),
+            ("doc", "Column", "json_valid(`doc`)"),
+            ("more", "Column", "json_valid(`more`) and json_length(`more`) > 0"),
+            ("zz_plain", "Table", "json_valid(`plain`)"),
+        ];
+        assert_eq!(checks, want.map(|(n, l, c)| (n.to_string(), l.to_string(), c.to_string())));
+    }
+    c.disconnect().await.unwrap();
+    let mut m = Conn::start(&url, SessionRole::Meta, false, "jsoncheck");
+    m.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await;
+    m.session.send(DbCommand::LoadTableKeys { id: 1, schema: "shop".into(), table: name.clone() });
+    let DbEvent::TableKeys { result, .. } = m.wait(|e| matches!(e, DbEvent::TableKeys { id: 1, .. }), 10).await else {
+        unreachable!()
+    };
+    let keys = result.expect("the keys");
+    let marked: Vec<(String, bool)> =
+        keys.columns.expect("the columns").into_iter().map(|c| (c.name, c.json)).collect();
+    let want = [("id", false), ("doc", maria), ("a`b", maria), ("more", false), ("plain", false)];
+    assert_eq!(marked, want.map(|(n, j)| (n.to_string(), j)));
+}
+
 /// The keys of a table for a total order come from the data dictionary without opening the
 /// table: while another session holds `LOCK TABLES … WRITE` on it, and while an `ALTER TABLE`
 /// waits for a held result of it, the read answers with the keys (never `Locked`), waits for

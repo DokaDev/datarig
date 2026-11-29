@@ -33,7 +33,7 @@ use tokio::sync::mpsc::UnboundedSender;
 mod ddl;
 mod keys;
 pub(crate) mod monitor;
-mod order_keys;
+pub(crate) mod order_keys;
 pub(crate) mod structure;
 
 /// The databases of the server's own, never listed.
@@ -152,7 +152,8 @@ pub(crate) async fn meta_loop(
                     DbEvent::Structure { schema, table, result: result.map(Box::new) }
                 }
                 DbCommand::LoadTableKeys { id, schema, table } => {
-                    let result = order_keys::load_order_keys(&mut conn, dialect, &schema, &table).await;
+                    let family = greeting.family();
+                    let result = order_keys::load_order_keys(&mut conn, family, dialect, &schema, &table).await;
                     DbEvent::TableKeys { id, result }
                 }
                 DbCommand::LoadDdl { id, object } => {

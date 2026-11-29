@@ -79,10 +79,14 @@ fn each_name_is_one_literal_in_the_statements_built_with_it() {
             })
             .collect();
         builders.push(("lookup".into(), Box::new(move |schema, name| ddl::find_named_sql(d, schema, name))));
-        builders.push((
-            "order keys".into(),
-            Box::new(move |schema, table| order_keys::statement(Dialect::MySql(mode), schema, table)),
-        ));
+        for engine in [datarig_core::engine::EngineId::MySql, datarig_core::engine::EngineId::MariaDb] {
+            builders.push((
+                format!("order keys {engine:?}"),
+                Box::new(move |schema, table| {
+                    order_keys::statement(crate::engine::family(engine), Dialect::MySql(mode), schema, table)
+                }),
+            ));
+        }
         for (what, build) in &builders {
             let (plain_code, plain_literals) = shape(&build("zz_s", "zz_t"), d);
             assert!(plain_literals.iter().any(|l| l == "zz_s") && plain_literals.iter().any(|l| l == "zz_t"));

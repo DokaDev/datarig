@@ -770,6 +770,7 @@ fn the_columns_follow_the_catalogue_read_while_the_dialog_is_open() {
         primary_key: name == "id",
         foreign_key: false,
         invisible: false,
+        json: false,
     };
     let keys = OrderKeys {
         primary_key: vec!["id".into()],
@@ -955,6 +956,7 @@ fn the_column_list_names_postgresql_types_short() {
         primary_key: name == "id",
         foreign_key: false,
         invisible: false,
+        json: false,
     };
     let keys = OrderKeys {
         primary_key: vec!["id".into()],

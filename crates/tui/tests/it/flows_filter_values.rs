@@ -670,6 +670,7 @@ fn values_typed_with_only_the_catalogue_known_are_judged_by_its_types() {
         primary_key: name == "id",
         foreign_key: false,
         invisible: false,
+        json: false,
     };
     let keys = OrderKeys {
         primary_key: vec!["id".into()],
@@ -873,6 +874,7 @@ fn a_timestamp_typed_with_an_offset_on_the_catalogue_is_its_instant() {
         primary_key: name == "id",
         foreign_key: false,
         invisible: false,
+        json: false,
     };
     let keys = OrderKeys {
         primary_key: vec!["id".into()],
@@ -1328,6 +1330,7 @@ fn mysql_invisible() -> Harness {
         primary_key: name == "id",
         foreign_key: false,
         invisible,
+        json: false,
     };
     let keys = OrderKeys {
         primary_key: vec!["id".into()],

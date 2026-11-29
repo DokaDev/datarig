@@ -73,6 +73,10 @@ pub struct CatalogColumn {
     pub foreign_key: bool,
     /// MySQL: an `INVISIBLE` column, which `SELECT *` leaves out (PostgreSQL has none).
     pub invisible: bool,
+    /// A JSON document though its type is text: MariaDB's JSON column, a `LONGTEXT` whose own
+    /// check is exactly `json_valid(<the column>)`. A type that is JSON itself (PostgreSQL's,
+    /// MySQL's) is not marked: the result's kind says it.
+    pub json: bool,
 }
 
 /// One kind of key.

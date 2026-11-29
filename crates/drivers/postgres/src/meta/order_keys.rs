@@ -165,6 +165,7 @@ fn columns_of(names: &Option<Vec<String>>, (types, not_null, pk, fk): &Described
                 primary_key: pk[i],
                 foreign_key: fk[i],
                 invisible: false,
+                json: false,
             })
             .collect(),
     )
@@ -252,6 +253,7 @@ mod tests {
             primary_key,
             foreign_key,
             invisible: false,
+            json: false,
         };
         assert_eq!(
             k.columns,
