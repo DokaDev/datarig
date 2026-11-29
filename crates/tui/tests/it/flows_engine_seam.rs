@@ -2293,3 +2293,27 @@ fn a_cancel_between_statements_without_performance_schema_keeps_the_session() {
     assert_eq!(executes(&mut h), [vec!["SELECT 3".to_string()]], "sent to the session");
     assert_eq!(query_sessions(&h), sessions, "no new session");
 }
+
+/// A profile set to one engine of the family whose server is the other says so once, when its
+/// metadata session says what the server is: not again on the next word, nor where they agree.
+#[test]
+fn a_sibling_server_is_noticed_once() {
+    let said = |h: &Harness| h.app.status.as_ref().map(|n| h.app.i18n.msg(&n.msg).to_string());
+    let mut h = seam_profile("mariadb", true);
+    open_meta(&mut h);
+    h.meta_db("seam", facts_of(Engine::MySql));
+    assert_eq!(said(&h).as_deref(), Some("seam: the profile is set to MariaDB; its server is MySQL"));
+    h.app.status = None;
+    h.meta_db("seam", facts_of(Engine::MySql));
+    assert_eq!(said(&h), None, "said once");
+    let mut h = seam_profile("mysql", true);
+    open_meta(&mut h);
+    h.meta_db("seam", facts_of(Engine::MariaDb));
+    assert_eq!(said(&h).as_deref(), Some("seam: the profile is set to MySQL; its server is MariaDB"));
+    for (key, engine) in [("mariadb", Engine::MariaDb), ("mysql", Engine::MySql), ("postgres", Engine::Postgres)] {
+        let mut h = seam_profile(key, engine != Engine::Postgres);
+        open_meta(&mut h);
+        h.meta_db("seam", facts_of(engine));
+        assert_eq!(said(&h), None, "{key}: the server is the profile's engine");
+    }
+}

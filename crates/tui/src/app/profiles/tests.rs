@@ -440,3 +440,16 @@ fn a_new_profile_starts_in_prefer() {
     assert_eq!(f.tls_mode(), TlsMode::Prefer);
     assert_eq!(f.to_profile().sslmode, "prefer");
 }
+
+/// A `mariadb` profile opens on a MariaDB row of its own, with MariaDB's icon, and is saved
+/// with its key.
+#[test]
+fn the_form_shows_a_mariadb_row_and_keeps_the_key() {
+    for key in ["mariadb", "MariaDB"] {
+        let c = ConnectionConfig { driver: key.into(), ..ConnectionConfig::test_db() };
+        let f = ProfileForm::from_profile(&c, String::new(), None);
+        assert_eq!(DRIVERS[f.driver], ("mariadb", "MariaDB"), "{key}");
+        assert_eq!(f.to_profile().driver, key);
+    }
+    assert_eq!(crate::icons::for_driver("mariadb"), "\u{e828}", "nf-dev-mariadb");
+}

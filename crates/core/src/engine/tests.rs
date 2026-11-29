@@ -674,3 +674,28 @@ fn said_words_are_the_greetings_engines() {
     assert_eq!(said_words(&facts(EngineFacts::MySql(mariadb.clone()))), Some((None, None)));
     assert_eq!(said_words(&facts(EngineFacts::MariaDb(mariadb))), Some((None, None)));
 }
+
+/// A `mariadb` profile reads MariaDB's own spec before it connects: its language and its form
+/// row; it still admits either engine of the family, and its presets stay the family's.
+#[test]
+fn a_mariadb_profile_reads_mariadbs_spec_before_connect() {
+    use crate::sql::dialect::{Dialect, Language, MySqlMode};
+    let m = expected("mariadb");
+    assert_eq!(m.language(), Language::Sql(Dialect::MariaDb(MySqlMode::default())));
+    assert_eq!(m.form_key(), Some("mariadb"));
+    assert!(m.admits(EngineId::MySql) && m.admits(EngineId::MariaDb), "the server still decides");
+    assert_eq!(m.preset(), Some(Dbms::MySql));
+    assert_eq!(m.form_scheme(), Scheme::MySql);
+}
+
+/// A `mysql` profile reads MySQL's spec before it connects, as before.
+#[test]
+fn a_mysql_profile_is_unchanged() {
+    use crate::sql::dialect::{Dialect, Language, MySqlMode};
+    let m = expected("mysql");
+    assert_eq!(m.language(), Language::Sql(Dialect::MySql(MySqlMode::default())));
+    assert_eq!(m.form_key(), Some("mysql"));
+    assert!(m.admits(EngineId::MySql) && m.admits(EngineId::MariaDb));
+    assert_eq!(m.preset(), Some(Dbms::MySql));
+    assert_eq!(m.form_scheme(), Scheme::MySql);
+}
