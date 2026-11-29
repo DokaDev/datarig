@@ -1,8 +1,8 @@
 # MySQL and MariaDB
 
 **Versions.** MySQL 8.0, 8.4 and 9.x. CI runs the driver's tests against MySQL 8.4. MySQL 5.7
-and older are refused with their version. MariaDB 10.6 and newer is a best effort: it connects
-and runs statements, and is tested only lightly.
+and older are refused with their version. MariaDB 10.6 and newer: CI runs the driver's tests
+against MariaDB 11.4 and 10.11, and [MariaDB](mariadb.md) lists what datarig does there.
 
 **Which server.** The server says what it is twice: in its greeting, and in its answer to
 `SELECT VERSION()`, which datarig asks on every session before anything that depends on the

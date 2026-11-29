@@ -342,8 +342,10 @@ jobs:
   # against MariaDB, which the driver serves too: 11.4 LTS and 10.11 LTS, each in a job of its
   # own (the 11.4 job keeps its name, which the main branch's rules require). For a docs-only
   # pull request the steps are skipped one by one, as in `clippy`, so each version still reports
-  # under its own name. The tests ask the server what it is: where MariaDB offers less (no plans,
-  # no edits, no monitor), they check the refusal and say so in a `MARIADB` line. The server is started by a step (start-mariadb.sh), not as a service
+  # under its own name. The tests ask the server what it is: MariaDB has edits, plans without
+  # ANALYZE and their estimates of its own; where it offers less (plans with ANALYZE, the
+  # monitor), they check the refusal and say so in a `MARIADB` line. The server is started by a
+  # step (start-mariadb.sh), not as a service
   # container, which cannot be given the performance_schema options the tests read from the side.
   # A second server from the same image runs with performance_schema off, as MariaDB ships:
   # there a cancel can send no `KILL` (crates/drivers/mysql/tests/cancel_nops_mariadb.rs).

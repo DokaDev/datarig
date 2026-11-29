@@ -1,0 +1,24 @@
+# MariaDB
+
+MariaDB 10.6 and newer is reached through the MySQL driver: a profile has `driver = "mariadb"`,
+and a URL starts with `mariadb://` (or `mysql://`). CI runs the driver's tests against MariaDB
+11.4 and 10.11. Which engine a session is on is decided by the server, not the profile; see
+[MySQL and MariaDB](mysql.md) for how, and for everything the two engines share.
+
+## What datarig does on MariaDB
+
+| What | On MariaDB | Notes |
+|------|------------|-------|
+| Connect | Yes | TLS, SSH tunnels and session presets as for MySQL. |
+| Read tables and run statements | Yes | MariaDB's own executable comments (`/*M! … */`) are judged as what they run. |
+| Filter a table | Yes | As for MySQL ([Filtering](filtering.md)). |
+| Export | Yes | CSV, JSON and SQL ([Export](export.md)). |
+| Copy as SQL | Partly | A `TIMESTAMP` value is refused: MariaDB reads no offset in a timestamp. |
+| Edit and apply | Yes | Text is compared under `utf8mb4_nopad_bin` ([Editing data](editing.md)). |
+| Show and open DDL | Yes | As for MySQL. |
+| Query plans | Yes | Asked as JSON (`EXPLAIN FORMAT=JSON`), never with `ANALYZE` ([Plans](plans.md)). |
+| Row estimates | Partly | Only for a read of one table; otherwise no estimate. |
+| JSON columns | Yes | A `LONGTEXT` column with its own `json_valid` check is shown as JSON in a table tab. |
+| Invisible columns | Yes | Marked `invisible` in the structure and named in a table tab; reads and exports still leave them out. |
+| Cancel a running statement | Partly | Needs `performance_schema` on, which is off by default; otherwise the tab's connection is closed instead. |
+| Server monitor | No | Not built for MariaDB: its system tables differ from MySQL's. |
