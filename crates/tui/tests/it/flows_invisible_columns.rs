@@ -116,3 +116,24 @@ fn the_korean_status_names_them_too() {
     let status = h.status(200, 45);
     assert!(status.contains("SELECT *") && status.contains("secret"), "{status}");
 }
+
+/// Keys that come while another tab is active say nothing there: the tab names its invisible
+/// columns once it is active again, and only once.
+#[test]
+fn a_tab_in_the_background_names_them_when_it_is_active() {
+    use datarig_tui::app::action::Action;
+    let mut h = open("mysql", Lang::En);
+    let table = h.app.tabs.active_index();
+    let other = if table == 0 { 2 } else { 1 };
+    h.app.dispatch(Action::GotoTab(other));
+    assert_ne!(h.app.tabs.active_index(), table, "another tab is active");
+    keys(&mut h, &["id", "secret"], &["secret"]);
+    assert!(!h.status(200, 45).contains("SELECT *"), "not on another tab: {}", h.status(200, 45));
+    h.app.dispatch(Action::GotoTab(u8::try_from(table + 1).unwrap()));
+    let status = h.status(200, 45);
+    assert!(status.contains("1 column is not in SELECT *: secret"), "{status}");
+    h.app.dispatch(Action::GotoTab(other));
+    h.app.transient = None;
+    h.app.dispatch(Action::GotoTab(u8::try_from(table + 1).unwrap()));
+    assert!(!h.status(200, 45).contains("SELECT *"), "said once: {}", h.status(200, 45));
+}

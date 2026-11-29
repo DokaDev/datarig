@@ -1235,28 +1235,14 @@ impl App {
         });
         let Some(id) = tab.map(|t| t.id) else { return };
         let result = result.map_err(|e| self.db_error_text(&e));
-        let active = self.tab().id == id;
-        let mut invisible = Vec::new();
         if let Some(tq) = self.tabs.get_mut(id).and_then(|t| t.doc.table_query.as_mut()) {
             let OrderKeysState::Asked { on, .. } = std::mem::take(&mut tq.order_keys) else { return };
             tq.order_keys = match result {
-                Ok(keys) => {
-                    // The columns `SELECT *` leaves out (MySQL and MariaDB `INVISIBLE`): the
-                    // tab's rows have none of them. Said once, on the tab in view.
-                    if active && !tq.invisible_said {
-                        let cat = keys.columns.iter().flatten();
-                        invisible = cat.filter(|c| c.invisible).map(|c| c.name.clone()).collect();
-                        tq.invisible_said = !invisible.is_empty();
-                    }
-                    OrderKeysState::Known { on, keys }
-                }
+                Ok(keys) => OrderKeysState::Known { on, keys },
                 Err(reason) => OrderKeysState::Failed { on, reason },
             };
         }
-        if !invisible.is_empty() {
-            let count = invisible.len() as u64;
-            self.flash(Notice::new(Msg::TableInvisibleColumns { count, names: invisible.join(", ") }, Level::Info));
-        }
+        self.say_invisible_columns();
         // The catalogue's columns: names no longer among them are not hidden any more.
         self.table_view_sync(id);
         self.filter_dialog_columns_came(id);
@@ -1264,6 +1250,25 @@ impl App {
         if let Some(q) = self.table_keys_take(id) {
             self.table_run_with(id, q, false);
         }
+    }
+
+    /// The columns `SELECT *` leaves out of the active table tab (MySQL and MariaDB
+    /// `INVISIBLE`; the tab's rows have none of them), once its keys named them: said once per
+    /// tab, when the keys come or, for a tab in the background then, when it is active again.
+    pub(super) fn say_invisible_columns(&mut self) {
+        let Some(tq) = self.tab_mut().doc.table_query.as_mut() else { return };
+        let OrderKeysState::Known { keys, .. } = &tq.order_keys else { return };
+        if tq.invisible_said {
+            return;
+        }
+        let cat = keys.columns.iter().flatten();
+        let invisible: Vec<String> = cat.filter(|c| c.invisible).map(|c| c.name.clone()).collect();
+        if invisible.is_empty() {
+            return;
+        }
+        tq.invisible_said = true;
+        let count = invisible.len() as u64;
+        self.flash(Notice::new(Msg::TableInvisibleColumns { count, names: invisible.join(", ") }, Level::Info));
     }
 
     /// Ask whether table tab `id`'s filter may call `calls` (the query waits in its state).
