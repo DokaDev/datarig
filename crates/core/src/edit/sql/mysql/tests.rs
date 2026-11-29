@@ -226,3 +226,70 @@ fn a_table_named_nextval_is_edited_as_any_other() {
     let steps = run(&MY, &t, &b, &[(4, 1)], &[]);
     assert!(steps.iter().any(|s| s.starts_with("UPDATE `shop`.`nextval` SET ")), "{steps:?}");
 }
+
+/// Every statement writer `f` gives for a change of each kind on `shop.items`: by its primary
+/// key (a text, a number, bytes, an enum, a NULL; a delete; an insert of defaults and of
+/// values) and by its values (one of several rows and all of them), one statement per line,
+/// with the exactness of each column type the writer is asked about.
+fn writer_statements(f: &dyn EditSql) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let plan_of = |t: &EditTarget, b: &EditBatch, matches: &[(usize, u64)], choices: &[(usize, Choice)]| {
+        let matches: BTreeMap<usize, u64> = matches.iter().copied().collect();
+        let choices: BTreeMap<usize, Choice> = choices.iter().copied().collect();
+        let whole = |_: usize, _: usize| true;
+        let facts = Facts {
+            whole: &whole,
+            matches: &matches,
+            choices: &choices,
+            invalid: &BTreeSet::new(),
+            invalid_for: b.revision(),
+        };
+        plan(t, b, f, &facts).unwrap_or_else(|e| panic!("{e:?}")).steps.into_iter().map(|s| s.sql).collect::<Vec<_>>()
+    };
+    let key = target(Identity::Key { primary: true, columns: vec![0] });
+    let mut b = EditBatch::new();
+    b.set(&[(1, 1)], &text("it's \\ x"), orig);
+    b.set(&[(1, 4)], &text("2.50"), orig);
+    b.set(&[(2, 3)], &text("0x00ff"), orig);
+    b.set(&[(2, 2)], &text("old"), orig);
+    b.set(&[(3, 1)], &Value::Null, orig);
+    b.delete(&[4], orig);
+    b.add(4, None, vec![Value::Default; 6]);
+    b.add(4, None, vec![text("7"), text("q"), text("old"), text("0x00"), Value::Null, Value::Default]);
+    for s in plan_of(&key, &b, &[], &[]) {
+        let _ = writeln!(out, "key: {s}");
+    }
+    let mut values = target(Identity::Values { columns: vec![0, 1, 2, 3, 4], duplicates: Duplicates::Choose });
+    values.choice_on(crate::engine::Fact::Known(()), f.edit_format());
+    let mut b = EditBatch::new();
+    b.delete(&[2], orig);
+    b.set(&[(3, 1)], &text("z"), orig);
+    for s in plan_of(&values, &b, &[(2, 3), (3, 2)], &[(2, Choice::One), (3, Choice::All)]) {
+        let _ = writeln!(out, "values: {s}");
+    }
+    for ty in ["int", "varchar(20)", "longtext", "enum('a','b')", "blob", "float", "json", "point", "vector(3)"] {
+        let column = scol("c", ty, Some("utf8mb4_general_ci"));
+        let e = f.exactness(&ColumnInfo { kind: ValueKind::Other, result_type: "", column: &column });
+        let _ = writeln!(out, "exactness {ty}: {e:?}");
+    }
+    let _ = writeln!(out, "offers {:?}, tails {:?}, language {:?}", f.offers(), f.tails(), f.language());
+    out
+}
+
+/// The lines of `got` are those of `want`, one by one.
+fn same_lines(got: &str, want: &str) {
+    let (got, want): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+    for (n, (got, want)) in got.iter().zip(&want).enumerate() {
+        assert_eq!(got, want, "line {}", n + 1);
+    }
+    assert_eq!(got.len(), want.len());
+}
+
+/// The MySQL writer's statements, with and without `NOWAIT`, as recorded
+/// (`golden/writer_mysql.txt`).
+#[test]
+fn edit_sql_mysql_is_byte_identical() {
+    let got = format!("{}{}", writer_statements(&MY), writer_statements(&MySql(MySqlEdit { nowait: false })));
+    same_lines(&got, include_str!("golden/writer_mysql.txt"));
+}
