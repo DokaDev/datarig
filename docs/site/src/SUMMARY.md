@@ -25,6 +25,7 @@
 - [Schema explorer](guide/explorer.md)
 - [PostgreSQL](guide/postgresql.md)
 - [MySQL and MariaDB](guide/mysql.md)
+  - [MariaDB](guide/mariadb.md)
 - [Themes](guide/themes.md)
 - [Updates](guide/updates.md)
 
