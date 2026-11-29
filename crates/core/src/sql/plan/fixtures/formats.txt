@@ -1,0 +1,8 @@
+PostgresJson: "EXPLAIN (FORMAT JSON) SELECT 1" "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1" text false times true buffers true no plan false
+PostgresJson again in Postgres: Ok("EXPLAIN (FORMAT JSON) SELECT 1") Ok("EXPLAIN (FORMAT JSON) SELECT 1")
+PostgresJson again in MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false }): Err(Unreadable) Err(Unreadable)
+PostgresJson again in MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false }): Err(Unreadable) Err(Unreadable)
+MySqlTree: "EXPLAIN FORMAT=TREE SELECT 1" "EXPLAIN ANALYZE FORMAT=TREE SELECT 1" text true times false buffers false no plan true
+MySqlTree again in Postgres: Err(Unreadable) Err(Unreadable)
+MySqlTree again in MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false }): Ok("EXPLAIN FORMAT=TREE SELECT 1") Ok("EXPLAIN FORMAT=TREE SELECT 1")
+MySqlTree again in MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false }): Ok("EXPLAIN FORMAT=TREE SELECT 1") Ok("EXPLAIN FORMAT=TREE SELECT 1")
