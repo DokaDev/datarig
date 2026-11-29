@@ -466,9 +466,11 @@ async fn identical_rows_of_a_keyless_table_change_one_or_all_and_text_compares_e
     b.set(&[(same, 1)], &text("one"), e.orig());
     let plan = e.plan(&mut c, &b, &[(same, Choice::One)]).await;
     assert_eq!(counts(&c.apply(plan.steps, ApplyTx::Commit).await.expect("applied")), [3, 1]);
-    // Grouped in a collation that tells every one of them apart (`utf8mb4_bin` pads).
-    let grouped =
-        format!("SELECT k, v COLLATE utf8mb4_0900_bin AS b, COUNT(*) FROM {} GROUP BY k, b ORDER BY k, b", t.q());
+    // Grouped in a collation that tells every one of them apart (`utf8mb4_bin` pads): the
+    // server's binary NO PAD one, as the engine's writer compares under (`utf8mb4_0900_bin` is
+    // only in some MariaDB versions).
+    let nopad = if mariadb(&url).await { "utf8mb4_nopad_bin" } else { "utf8mb4_0900_bin" };
+    let grouped = format!("SELECT k, v COLLATE {nopad} AS b, COUNT(*) FROM {} GROUP BY k, b ORDER BY k, b", t.q());
     let rows = c.rows(&grouped).await;
     assert_eq!(
         cells(&rows),
