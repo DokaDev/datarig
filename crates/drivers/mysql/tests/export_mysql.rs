@@ -86,6 +86,19 @@ async fn mariadb(url: &str) -> bool {
     *MARIADB.get_or_init(|| line.contains("MariaDB"))
 }
 
+/// The collation the seed gives `shop` (dev/init-mysql/01_schema.sql): `utf8mb4_0900_ai_ci`, or
+/// on a MariaDB without it (10.11) the one CI's start-mariadb.sh loads the seed with.
+async fn seed_collation(url: &str) -> String {
+    let mut c = side(url).await;
+    let name: String = c
+        .query_first("SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'shop'")
+        .await
+        .unwrap()
+        .expect("shop's collation");
+    let _ = c.disconnect().await;
+    name
+}
+
 /// What MariaDB does otherwise, said on stderr with why.
 fn on_mariadb(test: &str, reason: &str) {
     let _ = writeln!(std::io::stderr(), "MARIADB {test}: {reason}");
@@ -289,16 +302,12 @@ async fn keyset_chunks_read_every_row_once_in_key_order() {
     let values: Vec<String> =
         keys.iter().flat_map(|k| (1..=5).map(move |n| format!("({k}, {n}, CONCAT({k}, {n}))"))).collect();
     let fill = format!("INSERT INTO {{t}} (k, n, v) VALUES {}", values.join(", "));
-    let t = Table::make(
-        &admin,
-        "keyset",
-        &[
-            "CREATE TABLE {t} (k VARCHAR(20) NOT NULL, n INT NOT NULL, v VARCHAR(40), PRIMARY KEY (k, n)) \
-             DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
-            &fill,
-        ],
-    )
-    .await;
+    let make = format!(
+        "CREATE TABLE {{t}} (k VARCHAR(20) NOT NULL, n INT NOT NULL, v VARCHAR(40), PRIMARY KEY (k, n)) \
+         DEFAULT CHARSET utf8mb4 COLLATE {}",
+        seed_collation(&admin).await
+    );
+    let t = Table::make(&admin, "keyset", &[&make, &fill]).await;
     let mut c = Conn::open(&url, SessionRole::Query, "keyset").await;
     let mut meta = Conn::open(&url, SessionRole::Meta, "keyset_meta").await;
     meta.session.send(DbCommand::LoadStructure { schema: "shop".into(), table: t.name.clone() });

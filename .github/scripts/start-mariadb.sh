@@ -4,6 +4,9 @@
 # given server options, and performance_schema (off by default on MariaDB) can only be turned on
 # at start: the tests look at the driver's sessions from the side through it (connection
 # attributes, statement history, metadata locks).
+# The seed names MySQL's utf8mb4_0900_ai_ci, which MariaDB takes (as an alias) from 11.4.5 on.
+# A server without it (10.11) gets the seed with utf8mb4_uca1400_nopad_ai_ci instead (10.10 on):
+# the same Unicode 14 accent- and case-insensitive order, and NO PAD, as MySQL's.
 # Given `ps=off`, the server starts without those options, so with performance_schema off as
 # MariaDB ships: the cancel tests that need such a server run against it.
 #   start-mariadb.sh <image> <host port> [<container name> [ps=off]]
@@ -49,7 +52,14 @@ if [ "$on" != "$want" ]; then
   echo "performance_schema is $on, wanted $ps" >&2
   exit 1
 fi
+seed=utf8mb4_0900_ai_ci
+collation=$seed
+if ! docker exec "$name" mariadb -h127.0.0.1 -P3306 --protocol=TCP -uroot -pdatarig-root -N -e \
+  "SELECT _utf8mb4 'a' COLLATE $seed" >/dev/null 2>&1; then
+  collation=utf8mb4_uca1400_nopad_ai_ci
+fi
+echo "the seed's collation: $collation"
 for f in dev/init-mysql/*.sql; do
   echo "loading $f"
-  docker exec -i "$name" mariadb -uroot -pdatarig-root --default-character-set=utf8mb4 < "$f"
+  sed "s/$seed/$collation/g" "$f" | docker exec -i "$name" mariadb -uroot -pdatarig-root --default-character-set=utf8mb4
 done

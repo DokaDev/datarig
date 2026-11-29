@@ -339,17 +339,26 @@ jobs:
           fi
 
   # The MySQL driver's suites, the app's MySQL flows and the classifier's MySQL tests once more
-  # against MariaDB 11.4 LTS, which the driver serves too. The tests ask the server what it is:
+  # against MariaDB, which the driver serves too: 11.4 LTS and 10.11 LTS, each in a job of its
+  # own (the 11.4 job keeps its name, which the main branch's rules require). The tests ask the server what it is:
   # where MariaDB offers less (no plans, no edits, no monitor), they check the refusal and say
   # so in a `MARIADB` line. The server is started by a step (start-mariadb.sh), not as a service
   # container, which cannot be given the performance_schema options the tests read from the side.
   # A second server from the same image runs with performance_schema off, as MariaDB ships:
   # there a cancel can send no `KILL` (crates/drivers/mysql/tests/cancel_nops_mariadb.rs).
   integration-mariadb:
-    name: integration (MariaDB 11.4)
+    name: integration (MariaDB ${{ matrix.version }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '11.4'
+            image: mariadb:11.4@sha256:1292844148b311e4ed4300022a996d39083f415a963e970cf47cad1b3b18e3a6
+          - version: '10.11'
+            image: mariadb:10.11@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
     env:
       DATARIG_TEST_MYSQL_URL: mysql://datarig:datarig@127.0.0.1:13308/shop
       DATARIG_TEST_MYSQL_ADMIN_URL: mysql://root:datarig-root@127.0.0.1:13308/
@@ -364,15 +373,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: C compiler and libclang for pg_query
         run: bash .github/scripts/pg-query-build-deps.sh
-      - name: MariaDB 11.4, loaded with dev/init-mysql/*.sql
-        run: >-
-          bash .github/scripts/start-mariadb.sh
-          mariadb:11.4@sha256:1292844148b311e4ed4300022a996d39083f415a963e970cf47cad1b3b18e3a6 13308
-      - name: MariaDB 11.4 with performance_schema off, loaded likewise
-        run: >-
-          bash .github/scripts/start-mariadb.sh
-          mariadb:11.4@sha256:1292844148b311e4ed4300022a996d39083f415a963e970cf47cad1b3b18e3a6 13309
-          zz_datarig_mariadb_nops ps=off
+      - name: MariaDB ${{ matrix.version }}, loaded with dev/init-mysql/*.sql
+        run: bash .github/scripts/start-mariadb.sh "$IMAGE" 13308
+        env:
+          IMAGE: ${{ matrix.image }}
+      - name: MariaDB ${{ matrix.version }} with performance_schema off, loaded likewise
+        run: bash .github/scripts/start-mariadb.sh "$IMAGE" 13309 zz_datarig_mariadb_nops ps=off
+        env:
+          IMAGE: ${{ matrix.image }}
       - name: The MySQL driver's suites
         run: cargo test -p datarig-driver-mysql --locked --no-fail-fast
       - name: The app's MySQL flows

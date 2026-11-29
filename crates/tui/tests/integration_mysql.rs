@@ -197,6 +197,19 @@ async fn mariadb(url: &str) -> bool {
     *MARIADB.get_or_init(|| line.contains("MariaDB"))
 }
 
+/// The collation the seed gives `shop` (dev/init-mysql/01_schema.sql): `utf8mb4_0900_ai_ci`, or
+/// on a MariaDB without it (10.11) the one CI's start-mariadb.sh loads the seed with.
+async fn seed_collation(url: &str) -> String {
+    let mut c = side(url).await;
+    let name: String = c
+        .query_first("SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'shop'")
+        .await
+        .unwrap()
+        .expect("shop's collation");
+    let _ = c.disconnect().await;
+    name
+}
+
 /// A test of what MariaDB does not offer says so on stderr, with why.
 fn not_on_mariadb(test: &str, reason: &str) {
     let _ = writeln!(std::io::stderr(), "MARIADB {test}: {reason}");
@@ -944,11 +957,12 @@ async fn filter_by_value_reads_back_the_rows_it_names() {
     let Some((url, admin)) = urls("filter_by_value_reads_back_the_rows_it_names") else { return };
     let table = format!("zz_it_byvalue_{}", std::process::id());
     let t = format!("shop.{table}");
+    let ci = seed_collation(&admin).await;
     let _t = Made::make(
         &admin,
         &[
             format!(
-                "CREATE TABLE {t} (id INT PRIMARY KEY, name VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, \
+                "CREATE TABLE {t} (id INT PRIMARY KEY, name VARCHAR(20) COLLATE {ci}, \
                  bname VARCHAR(20) COLLATE utf8mb4_bin, n DECIMAL(10,2), at DATETIME, b VARBINARY(8))"
             ),
             format!(
