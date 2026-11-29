@@ -113,6 +113,7 @@ pub mod mysql;
 pub mod path_names;
 pub mod repeat;
 pub mod session_set;
+pub mod sqlite;
 
 pub use allow::{AllowedFunction, CallHint, CatalogFunction, ExtensionFunctions, ExtensionLookup, ReadOnlyContext};
 pub use classifier::Classifier;

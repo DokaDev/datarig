@@ -72,7 +72,11 @@ fn writes_and_every_row() {
     let update = classify("UPDATE OR IGNORE \"T\" SET a = (SELECT b FROM u WHERE u.id = 1)");
     assert_eq!((update.danger, update.no_where), (Some(Danger::UpdateAll), Some(NoWhere::Missing)));
     assert_eq!(update.target.as_deref(), Some("\"T\""));
-    for sql in ["DELETE FROM t WHERE a = 1", "UPDATE t SET a = 1 WHERE b = 2 RETURNING a", "UPDATE t SET a = u.b FROM u WHERE u.id = t.id"] {
+    for sql in [
+        "DELETE FROM t WHERE a = 1",
+        "UPDATE t SET a = 1 WHERE b = 2 RETURNING a",
+        "UPDATE t SET a = u.b FROM u WHERE u.id = t.id",
+    ] {
         let r = classify(sql);
         assert_eq!((r.class, r.writes, r.danger), (Class::Write, true, None), "{sql}");
     }
@@ -109,12 +113,27 @@ fn ddl() {
 
 #[test]
 fn maintenance_and_files() {
-    for sql in ["VACUUM", "VACUUM main", "REINDEX", "ANALYZE t", "PRAGMA optimize", "PRAGMA wal_checkpoint(TRUNCATE)", "PRAGMA incremental_vacuum(10)"] {
+    for sql in [
+        "VACUUM",
+        "VACUUM main",
+        "REINDEX",
+        "ANALYZE t",
+        "PRAGMA optimize",
+        "PRAGMA wal_checkpoint(TRUNCATE)",
+        "PRAGMA incremental_vacuum(10)",
+    ] {
         let r = classify(sql);
         assert_eq!((r.class, r.danger), (Class::Maintenance, None), "{sql}");
         assert!(r.read_only().is_err(), "{sql}");
     }
-    for sql in ["VACUUM INTO '/tmp/copy.db'", "VACUUM main INTO 'x.db'", "ATTACH DATABASE 'other.db' AS o", "ATTACH 'x' AS y", "DETACH o", "DETACH DATABASE o"] {
+    for sql in [
+        "VACUUM INTO '/tmp/copy.db'",
+        "VACUUM main INTO 'x.db'",
+        "ATTACH DATABASE 'other.db' AS o",
+        "ATTACH 'x' AS y",
+        "DETACH o",
+        "DETACH DATABASE o",
+    ] {
         let r = classify(sql);
         assert_eq!(r.danger, Some(Danger::FileAccess), "{sql}");
         assert_eq!(r.read_only(), Err(ReadOnlyBlock::FileAccess), "{sql}");
@@ -130,7 +149,8 @@ fn transactions_are_tracked_and_opening_one_is_refused_on_read_only() {
         assert_eq!(r.read_only(), Err(ReadOnlyBlock::ReadWrite), "{sql}");
         assert_eq!(r.confirm(true), None, "{sql}");
     }
-    for sql in ["COMMIT", "END TRANSACTION", "ROLLBACK", "ROLLBACK TO SAVEPOINT s", "RELEASE s", "RELEASE SAVEPOINT s"] {
+    for sql in ["COMMIT", "END TRANSACTION", "ROLLBACK", "ROLLBACK TO SAVEPOINT s", "RELEASE s", "RELEASE SAVEPOINT s"]
+    {
         let r = classify(sql);
         assert_eq!(r.class, Class::Tx, "{sql}");
         assert_eq!(r.read_only(), Ok(()), "{sql}");
@@ -156,13 +176,20 @@ fn pragmas_read_set_or_write() {
         assert_eq!(r.read_only(), Ok(()), "{sql}");
     }
     // A setter is no read, with `=` or in parentheses.
-    for sql in ["PRAGMA user_version = 3", "PRAGMA user_version(3)", "PRAGMA main.application_id = 1", "PRAGMA page_size = 8192"] {
+    for sql in [
+        "PRAGMA user_version = 3",
+        "PRAGMA user_version(3)",
+        "PRAGMA main.application_id = 1",
+        "PRAGMA page_size = 8192",
+    ] {
         let r = classify(sql);
         assert_eq!(r.class, Class::Write, "{sql}");
         assert_eq!(r.read_only(), Err(ReadOnlyBlock::Class(Class::Write)), "{sql}");
     }
     // A connection's own setting: some a read-only session may change, the others not.
-    for sql in ["PRAGMA foreign_keys = ON", "PRAGMA cache_size(-2000)", "PRAGMA temp_store = MEMORY", "PRAGMA shrink_memory"] {
+    for sql in
+        ["PRAGMA foreign_keys = ON", "PRAGMA cache_size(-2000)", "PRAGMA temp_store = MEMORY", "PRAGMA shrink_memory"]
+    {
         let r = classify(sql);
         assert_eq!((r.class, r.danger), (Class::Session, None), "{sql}");
         assert_eq!(r.read_only(), Ok(()), "{sql}");
@@ -187,7 +214,13 @@ fn pragmas_read_set_or_write() {
         assert_eq!(r.confirm(false), Some(Why::Danger(Danger::Setting)), "{sql}");
     }
     assert_eq!(classify("PRAGMA locking_mode = EXCLUSIVE").danger, Some(Danger::Locks));
-    for sql in ["PRAGMA no_such_pragma", "PRAGMA no_such_pragma = 1", "PRAGMA compile_options = 1", "PRAGMA table_info(t) x", "PRAGMA"] {
+    for sql in [
+        "PRAGMA no_such_pragma",
+        "PRAGMA no_such_pragma = 1",
+        "PRAGMA compile_options = 1",
+        "PRAGMA table_info(t) x",
+        "PRAGMA",
+    ] {
         let r = classify(sql);
         assert_eq!(r.danger, Some(Danger::Unrecognized), "{sql}");
         assert!(r.read_only().is_err(), "{sql}");
@@ -196,7 +229,12 @@ fn pragmas_read_set_or_write() {
 
 #[test]
 fn explain_runs_nothing_of_a_query_or_a_write() {
-    for sql in ["EXPLAIN SELECT 1", "EXPLAIN QUERY PLAN SELECT my_func(a) FROM t", "EXPLAIN QUERY PLAN DELETE FROM t", "explain insert into t values (1)"] {
+    for sql in [
+        "EXPLAIN SELECT 1",
+        "EXPLAIN QUERY PLAN SELECT my_func(a) FROM t",
+        "EXPLAIN QUERY PLAN DELETE FROM t",
+        "explain insert into t values (1)",
+    ] {
         let r = classify(sql);
         assert_eq!((r.class, r.explain, r.danger), (Class::Read, Explain::Plan, None), "{sql}");
         assert_eq!(r.read_only(), Ok(()), "{sql}");
@@ -261,20 +299,11 @@ fn ordered_and_counted() {
     assert!(ordered("WITH x AS (SELECT 1 ORDER BY 1) SELECT * FROM x ORDER BY 1"));
     assert!(!ordered("SELECT * FROM (SELECT a FROM t ORDER BY a)"));
     assert!(!ordered("SELECT row_number() OVER (ORDER BY a) FROM t"));
-    assert_eq!(count_query("SELECT a FROM t;").as_deref(), Ok("SELECT COUNT(*) FROM (\nSELECT a FROM t\n) AS datarig_count"));
+    assert_eq!(
+        count_query("SELECT a FROM t;").as_deref(),
+        Ok("SELECT COUNT(*) FROM (\nSELECT a FROM t\n) AS datarig_count")
+    );
     assert_eq!(count_query("SELECT random()"), Err(NotRepeatable::Volatile("random".into())));
-}
-
-#[test]
-fn forms_for_a_transaction_step() {
-    use super::super::Form;
-    assert_eq!(form("SELECT 1"), Some(Form::Query));
-    assert_eq!(form("WITH x AS (SELECT 1) SELECT * FROM x"), Some(Form::Query));
-    assert_eq!(form("EXPLAIN SELECT 1"), Some(Form::Plain));
-    assert_eq!(form("PRAGMA table_info(t)"), Some(Form::Plain));
-    assert_eq!(form("DELETE FROM t"), Some(Form::Other));
-    assert_eq!(form("SELECT 1; SELECT 2"), None);
-    assert_eq!(form("SELECT 'open"), None);
 }
 
 #[test]
@@ -296,7 +325,14 @@ fn startup_statements_set_a_connection_pragma_only() {
     assert_eq!(session_set("PRAGMA writable_schema = 1"), Err(SetProblem::Asks));
     assert_eq!(session_set("ATTACH 'x' AS y"), Err(SetProblem::Danger(Danger::FileAccess)));
     assert_eq!(session_set("PRAGMA user_version = 1"), Err(SetProblem::Writes));
-    for sql in ["PRAGMA foreign_keys", "PRAGMA synchronous = OFF", "PRAGMA busy_timeout = 1", "SELECT 1", "BEGIN", "PRAGMA foreign_keys = (1 + 1)"] {
+    for sql in [
+        "PRAGMA foreign_keys",
+        "PRAGMA synchronous = OFF",
+        "PRAGMA busy_timeout = 1",
+        "SELECT 1",
+        "BEGIN",
+        "PRAGMA foreign_keys = (1 + 1)",
+    ] {
         assert_eq!(session_set(sql), Err(SetProblem::NotSet), "{sql}");
     }
 }

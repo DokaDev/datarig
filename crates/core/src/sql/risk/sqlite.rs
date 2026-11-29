@@ -1,0 +1,488 @@
+//! What a SQLite statement may do, read from its tokens as the library reads them
+//! ([`crate::sql::lexer::sqlite`], [`split_sqlite`]). Not reachable from a
+//! [`Dialect`](crate::sql::dialect::Dialect) yet.
+//!
+//! **Allowlist.** A statement is a read only when it is a query (`SELECT`, `VALUES`, a `WITH`
+//! whose statement is a query), an `EXPLAIN` of a query or of a write (`EXPLAIN` prepares the
+//! statement and runs none of it), or a `PRAGMA` that only reads ([`PRAGMAS`]). A query that
+//! calls a function that is not one of the library's built-ins ([`BUILTINS`]) is a read whose
+//! [`Risk::unchecked_call`] a read-only policy refuses; `load_extension` reads a file of code
+//! and is [`Danger::FileAccess`] wherever it is called. A statement of a form the classifier
+//! does not know, and an empty text, are [`Danger::Unrecognized`]; a text the library cannot
+//! read ([`unreadable`]) is [`Danger::Unparsed`]: both ask, and a read-only policy refuses
+//! them.
+//!
+//! **Pragmas.** `PRAGMA [schema.]name`, `PRAGMA name = value` and `PRAGMA name(value)` (the two
+//! forms with a value are the same to the library) are judged by the pragma's row in
+//! [`PRAGMAS`]: what it does bare, and what it does with a value. A value is a setting for most
+//! pragmas and a table or a limit for the pragmas that read one (`table_info(t)`). What
+//! changes the file (`user_version`) is a write, what changes only the connection a session
+//! statement (a few a read-only session may change, such as `foreign_keys`), and what can turn
+//! the engine's own guards off or break the file (`writable_schema`, `schema_version`,
+//! `query_only`, `trusted_schema`, `journal_mode`) asks always ([`Danger::Setting`]). An
+//! unknown pragma does nothing in the library, silently: it is refused as unknown.
+//!
+//! **Files and transactions.** `ATTACH`, `DETACH` and `VACUUM INTO` read or write another file
+//! ([`Danger::FileAccess`]). `BEGIN` and `SAVEPOINT` (which opens a transaction when none is
+//! open) hold a lock of the file until the transaction ends, so a read-only policy refuses
+//! them ([`Risk::read_write`]); `COMMIT`, `END`, `ROLLBACK` and `RELEASE` are transaction
+//! control.
+//!
+//! **What it is not.** It reads tokens, not a parse tree: a statement the library rejects is
+//! judged by its form, and the library's error stops it. The guarantee of a read-only profile
+//! is the engine's own: a read-only open, `query_only` and an authorizer that refuses `ATTACH`.
+
+use super::repeat::NotRepeatable;
+use super::session_set::{SessionSet, SetProblem, judge};
+use super::{Class, Danger, Explain, MAX_BYTES, NoWhere, Risk};
+use crate::sql::lexer::sqlite::{lex, unreadable};
+use crate::sql::lexer::{Tok, Token};
+use crate::sql::split::split_sqlite;
+
+/// The library's built-in scalar, aggregate, window, date, math and JSON functions (and the
+/// FTS5 auxiliary functions), lower case, one per line in byte order. None of them writes;
+/// `load_extension` and `fts3_tokenizer` are not among them.
+pub const BUILTINS: &str = include_str!("sqlite_builtins.txt");
+
+/// Every pragma of the library: its name, what it does bare and what it does with a value, one
+/// per line in byte order. Each act is one of `read`, `safe` (changes the connection only,
+/// harmless on a read-only session), `session` (changes the connection), `write` (changes the
+/// file), `maintenance` (checkpoints, vacuums or analyses the file), `destructive` (can turn
+/// the engine's guards off or break the file), `locks` (holds the file's lock) and `no` (not
+/// a form of it).
+pub const PRAGMAS: &str = include_str!("sqlite_pragmas.txt");
+
+/// The pragmas a session may start with ([`session_set`]): settings of the connection only.
+const STARTUP_PRAGMAS: &[&str] = &["cache_size", "foreign_keys", "recursive_triggers", "temp_store"];
+
+/// Built-ins whose value differs from one run to the next.
+const VOLATILE: &[&str] = &["changes", "last_insert_rowid", "random", "randomblob", "total_changes"];
+
+/// Built-ins that read the clock when called with no argument or with `'now'`.
+const CLOCK: &[&str] = &["date", "datetime", "julianday", "strftime", "time", "timediff", "unixepoch"];
+
+/// Keywords that name a built-in when a `(` follows (any other keyword before `(` is syntax:
+/// `IN (`, `AS (`, `OVER (`, …).
+const KEYWORD_CALLS: &[&str] = &["GLOB", "IF", "LIKE", "REPLACE"];
+
+/// What a pragma does in one of its forms ([`PRAGMAS`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Read,
+    Safe,
+    Session,
+    Write,
+    Maintenance,
+    Destructive,
+    Locks,
+    No,
+}
+
+impl Act {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "read" => Self::Read,
+            "safe" => Self::Safe,
+            "session" => Self::Session,
+            "write" => Self::Write,
+            "maintenance" => Self::Maintenance,
+            "destructive" => Self::Destructive,
+            "locks" => Self::Locks,
+            "no" => Self::No,
+            _ => return None,
+        })
+    }
+
+    fn risk(self) -> Risk {
+        match self {
+            Self::Read => Risk::of(Class::Read),
+            Self::Safe => Risk::session(true),
+            Self::Session => Risk::session(false),
+            Self::Write => Risk::of(Class::Write),
+            Self::Maintenance => Risk::of(Class::Maintenance),
+            Self::Destructive => Risk::danger(Class::Session, Danger::Setting),
+            Self::Locks => Risk::danger(Class::Session, Danger::Locks),
+            Self::No => unrecognized(),
+        }
+    }
+}
+
+/// The row of pragma `name` (lower case): what it does bare and with a value.
+fn pragma(name: &str) -> Option<(Act, Act)> {
+    PRAGMAS.lines().find_map(|line| {
+        let mut cols = line.split(' ');
+        (cols.next()? == name).then_some(())?;
+        Some((Act::parse(cols.next()?)?, Act::parse(cols.next()?)?))
+    })
+}
+
+fn unrecognized() -> Risk {
+    Risk::danger(Class::Unknown, Danger::Unrecognized)
+}
+
+/// A token of a statement that is not a blank or a comment, with how deep in parentheses it
+/// stands.
+#[derive(Clone, Copy)]
+struct W<'a> {
+    kind: Tok,
+    text: &'a str,
+    depth: usize,
+}
+
+impl W<'_> {
+    fn is(&self, word: &str) -> bool {
+        matches!(self.kind, Tok::Keyword | Tok::Ident) && self.text.eq_ignore_ascii_case(word)
+    }
+}
+
+/// The words of one statement.
+fn words<'a>(src: &'a str, toks: &[Token]) -> Vec<W<'a>> {
+    let mut depth = 0usize;
+    let mut out = Vec::new();
+    for t in toks.iter().filter(|t| !t.is_trivia() && t.kind != Tok::Semi) {
+        if t.kind == Tok::RParen {
+            depth = depth.saturating_sub(1);
+        }
+        out.push(W { kind: t.kind, text: t.text(src), depth });
+        if t.kind == Tok::LParen {
+            depth += 1;
+        }
+    }
+    out
+}
+
+/// Why a text is not read as statements.
+enum Unread {
+    /// The library cannot read it.
+    Unreadable,
+    /// It is over [`MAX_BYTES`].
+    TooLong,
+}
+
+/// The statements of `sql`, each as its words.
+fn statements(sql: &str) -> Result<Vec<Vec<W<'_>>>, Unread> {
+    if sql.len() > MAX_BYTES {
+        return Err(Unread::TooLong);
+    }
+    if unreadable(sql).is_some() {
+        return Err(Unread::Unreadable);
+    }
+    let toks = lex(sql);
+    Ok(split_sqlite(sql)
+        .iter()
+        .map(|s| {
+            let inside: Vec<Token> = toks.iter().copied().filter(|t| t.start >= s.start && t.end <= s.end).collect();
+            words(sql, &inside)
+        })
+        .collect())
+}
+
+/// The risk of `sql`: one statement or several (their worst).
+pub fn classify(sql: &str) -> Risk {
+    match statements(sql) {
+        Err(Unread::Unreadable) => Risk::danger(Class::Unknown, Danger::Unparsed),
+        Err(Unread::TooLong) => Risk::danger(Class::Unknown, Danger::TooComplex),
+        Ok(stmts) => stmts.iter().map(|ws| statement(ws)).reduce(Risk::merge).unwrap_or_else(unrecognized),
+    }
+}
+
+/// The words of `ws` after `EXPLAIN` or `EXPLAIN QUERY PLAN`, when it starts so.
+fn explained<'a, 'b>(ws: &'b [W<'a>]) -> Option<&'b [W<'a>]> {
+    let (first, rest) = ws.split_first()?;
+    if !first.is("EXPLAIN") {
+        return None;
+    }
+    Some(match rest {
+        [q, p, rest @ ..] if q.is("QUERY") && p.is("PLAN") => rest,
+        _ => rest,
+    })
+}
+
+/// Where the statement a `WITH` leads to starts: the first `SELECT`, `VALUES`, `INSERT`,
+/// `REPLACE`, `UPDATE` or `DELETE` outside the parentheses of its tables.
+fn main_at(ws: &[W]) -> Option<usize> {
+    let depth = ws.first()?.depth;
+    let main = ["SELECT", "VALUES", "INSERT", "REPLACE", "UPDATE", "DELETE"];
+    ws.iter().skip(1).position(|w| w.depth == depth && main.iter().any(|k| w.is(k))).map(|i| i + 1)
+}
+
+/// Whether `ws` is a query: `SELECT`, `VALUES`, or a `WITH` that leads to one.
+fn is_query(ws: &[W]) -> bool {
+    match ws.first() {
+        Some(w) if w.is("SELECT") || w.is("VALUES") => true,
+        Some(w) if w.is("WITH") => main_at(ws).is_some_and(|i| ws[i].is("SELECT") || ws[i].is("VALUES")),
+        _ => false,
+    }
+}
+
+/// The risk of one statement.
+fn statement(ws: &[W]) -> Risk {
+    if let Some(rest) = explained(ws) {
+        let first = rest.first();
+        let dml = first.is_some_and(|w| {
+            ["SELECT", "VALUES", "WITH", "INSERT", "REPLACE", "UPDATE", "DELETE"].iter().any(|k| w.is(k))
+        });
+        // A pragma acts as it is prepared, and so does any statement it may be: only a query's
+        // or a write's plan is a read.
+        return if dml { Risk { explain: Explain::Plan, ..Risk::of(Class::Read) } } else { statement(rest) };
+    }
+    let Some(first) = ws.first() else { return unrecognized() };
+    if !matches!(first.kind, Tok::Keyword | Tok::Ident) {
+        return unrecognized();
+    }
+    let word = first.text.to_ascii_uppercase();
+    let risk = match word.as_str() {
+        "SELECT" | "VALUES" => Risk::of(Class::Read),
+        "WITH" if is_query(ws) => Risk::of(Class::Read),
+        "WITH" => match main_at(ws) {
+            Some(at) => write(&ws[at..]),
+            None => unrecognized(),
+        },
+        "INSERT" | "REPLACE" | "UPDATE" | "DELETE" => write(ws),
+        "CREATE" => {
+            let as_select =
+                ws.windows(2).any(|p| p[0].is("AS") && (p[1].is("SELECT") || p[1].is("VALUES") || p[1].is("WITH")));
+            let table = ws.iter().take(4).any(|w| w.is("TABLE")) && !ws.iter().take(4).any(|w| w.is("VIRTUAL"));
+            Risk {
+                writes: table && as_select,
+                target: target_after(ws, &["TABLE", "VIEW", "INDEX", "TRIGGER"]),
+                ..Risk::of(Class::Ddl)
+            }
+        }
+        "DROP" => Risk {
+            target: target_after(ws, &["TABLE", "VIEW", "INDEX", "TRIGGER"]),
+            ..Risk::danger(Class::Ddl, Danger::Drop)
+        },
+        "ALTER" => {
+            let target = target_after(ws, &["TABLE"]);
+            let danger = if ws.iter().any(|w| w.is("DROP")) {
+                Some(Danger::DropColumn)
+            } else if ws.iter().any(|w| w.is("RENAME")) {
+                Some(Danger::Rename)
+            } else {
+                None
+            };
+            Risk { danger, target, ..Risk::of(Class::Ddl) }
+        }
+        "VACUUM" if ws.iter().any(|w| w.is("INTO")) => Risk::danger(Class::Maintenance, Danger::FileAccess),
+        "VACUUM" | "REINDEX" | "ANALYZE" => Risk::of(Class::Maintenance),
+        "ATTACH" | "DETACH" => Risk::danger(Class::Unknown, Danger::FileAccess),
+        "BEGIN" | "SAVEPOINT" => Risk { read_write: true, ..Risk::of(Class::Tx) },
+        "COMMIT" | "END" | "ROLLBACK" | "RELEASE" => Risk::of(Class::Tx),
+        "PRAGMA" => return pragma_risk(&ws[1..]),
+        _ => return unrecognized(),
+    };
+    // What a statement calls: `load_extension` anywhere, and functions that are not built-ins
+    // where they run (not in a table's or an index's definition, which only stores them).
+    let stores = word == "CREATE" || word == "ALTER";
+    let calls = calls(ws);
+    let mut risk = risk;
+    if calls.iter().any(|c| c.name.eq_ignore_ascii_case("load_extension")) {
+        risk = Risk::danger(Class::Unknown, Danger::FileAccess).merge(risk);
+    }
+    // A write, DDL and the rest are refused on a read-only session whatever they call.
+    if !stores && risk.class == Class::Read {
+        risk.unchecked_call = calls.iter().find(|c| !c.builtin).map(|c| c.written.to_string());
+    }
+    risk
+}
+
+/// `INSERT`, `REPLACE`, `UPDATE` and `DELETE` from their first word: the rows they change,
+/// and every row when an `UPDATE` or a `DELETE` has no `WHERE` of its own.
+fn write(ws: &[W]) -> Risk {
+    let depth = ws[0].depth;
+    let top = |k: &str| ws.iter().any(|w| w.depth == depth && w.is(k));
+    let first = ws[0].text.to_ascii_uppercase();
+    let target = match first.as_str() {
+        "INSERT" | "REPLACE" => target_after(ws, &["INTO"]),
+        "DELETE" => target_after(ws, &["FROM"]),
+        _ => {
+            // `UPDATE [OR conflict] name`.
+            let skip = if ws.get(1).is_some_and(|w| w.is("OR")) { 3 } else { 1 };
+            name_at(ws, skip)
+        }
+    };
+    let mut risk = Risk::writing(Class::Write, target);
+    if (first == "UPDATE" || first == "DELETE") && !top("WHERE") {
+        risk.danger = Some(if first == "UPDATE" { Danger::UpdateAll } else { Danger::DeleteAll });
+        risk.no_where = Some(NoWhere::Missing);
+    }
+    risk
+}
+
+/// The (maybe schema-qualified) name after the first of `words`, past `IF [NOT] EXISTS`.
+fn target_after(ws: &[W], words: &[&str]) -> Option<String> {
+    let at = ws.iter().position(|w| words.iter().any(|k| w.is(k)))?;
+    let mut i = at + 1;
+    if ws.get(i).is_some_and(|w| w.is("IF")) {
+        i += if ws.get(i + 1).is_some_and(|w| w.is("NOT")) { 3 } else { 2 };
+    }
+    name_at(ws, i)
+}
+
+/// The name at word `i` of `ws`, with its schema when it has one (`main.t`), as written.
+fn name_at(ws: &[W], i: usize) -> Option<String> {
+    let name = |w: &W| matches!(w.kind, Tok::Ident | Tok::QuotedIdent | Tok::Keyword);
+    let a = ws.get(i).filter(|w| name(w))?;
+    match (ws.get(i + 1), ws.get(i + 2)) {
+        (Some(d), Some(b)) if d.kind == Tok::Dot && name(b) => Some(format!("{}.{}", a.text, b.text)),
+        _ => Some(a.text.to_string()),
+    }
+}
+
+/// A call of a function in a statement.
+struct Call<'a> {
+    /// As written.
+    written: &'a str,
+    /// Its name, unquoted.
+    name: String,
+    builtin: bool,
+    /// Its arguments, as words.
+    args: Vec<W<'a>>,
+}
+
+/// Whether `name` (any case) is a built-in function, or the table function of a pragma that
+/// reads (`pragma_table_info`).
+fn builtin(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if let Some(p) = lower.strip_prefix("pragma_") {
+        return pragma(p).is_some_and(|(bare, value)| bare == Act::Read || value == Act::Read);
+    }
+    BUILTINS.lines().any(|b| b == lower)
+}
+
+/// The function calls of a statement: a name followed by `(` (a quoted name too), but for a
+/// keyword that is syntax there, a type after `AS` (`CAST(a AS DECIMAL(10, 2))`) and the
+/// column list of a table a `WITH` names (`WITH c(n) AS (…)`, before its statement).
+fn calls<'a>(ws: &[W<'a>]) -> Vec<Call<'a>> {
+    let mut out = Vec::new();
+    let tables_end = if ws.first().is_some_and(|w| w.is("WITH")) { main_at(ws).unwrap_or(ws.len()) } else { 0 };
+    for (i, w) in ws.iter().enumerate() {
+        if ws.get(i + 1).is_none_or(|n| n.kind != Tok::LParen) {
+            continue;
+        }
+        let named = match w.kind {
+            Tok::Ident | Tok::QuotedIdent => true,
+            Tok::Keyword => KEYWORD_CALLS.iter().any(|k| w.is(k)),
+            _ => false,
+        };
+        if !named || (i > 0 && ws[i - 1].is("AS")) {
+            continue;
+        }
+        let close = ws[i + 2..].iter().position(|x| x.kind == Tok::RParen && x.depth == w.depth).map(|p| i + 2 + p);
+        let table_named = i < tables_end
+            && w.depth == ws[0].depth
+            && (ws[i - 1].is("WITH") || ws[i - 1].is("RECURSIVE") || ws[i - 1].kind == Tok::Comma);
+        if table_named && close.and_then(|c| ws.get(c + 1)).is_some_and(|n| n.is("AS")) {
+            continue;
+        }
+        let name = crate::sql::ident::sqlite::unquote(w.text).unwrap_or_else(|| w.text.to_string());
+        let args = ws[i + 2..close.unwrap_or(ws.len())].to_vec();
+        out.push(Call { written: w.text, builtin: builtin(&name), name, args });
+    }
+    out
+}
+
+/// A `PRAGMA` from the words after it.
+fn pragma_risk(ws: &[W]) -> Risk {
+    let Some((name, value)) = pragma_parts(ws) else { return unrecognized() };
+    let Some((bare, with)) = pragma(&name) else { return unrecognized() };
+    if value.is_some() { with.risk() } else { bare.risk() }
+}
+
+/// The name of a pragma (lower case, unquoted, without its schema) and its value's words, if it
+/// has one: `[schema.]name`, `= value` or `(value)`, and nothing after.
+fn pragma_parts<'a, 'b>(ws: &'b [W<'a>]) -> Option<(String, Option<&'b [W<'a>]>)> {
+    let is_name = |w: &W| matches!(w.kind, Tok::Ident | Tok::QuotedIdent | Tok::Keyword);
+    let rest = match ws {
+        [s, d, n, rest @ ..] if is_name(s) && d.kind == Tok::Dot && is_name(n) => (n, rest),
+        [n, rest @ ..] if is_name(n) => (n, rest),
+        _ => return None,
+    };
+    let (n, rest) = rest;
+    let name = crate::sql::ident::sqlite::unquote(n.text)?.to_ascii_lowercase();
+    let value = match rest {
+        [] => None,
+        [eq, v @ ..] if eq.kind == Tok::Op && eq.text == "=" && !v.is_empty() => Some(v),
+        [open, v @ .., close] if open.kind == Tok::LParen && close.kind == Tok::RParen && close.depth == open.depth => {
+            Some(v)
+        }
+        _ => return None,
+    };
+    Some((name, value))
+}
+
+/// Whether the app may run `sql` again or count its rows: one query that calls only built-ins
+/// whose values do not change from one run to the next.
+pub fn repeatable(sql: &str) -> Result<(), NotRepeatable> {
+    let stmts = statements(sql).map_err(|_| NotRepeatable::Unreadable)?;
+    let [ws] = stmts.as_slice() else { return Err(NotRepeatable::NotOne) };
+    if !is_query(ws) {
+        return Err(NotRepeatable::NotSelect);
+    }
+    let risk = statement(ws);
+    if risk.danger.is_some() || risk.writes || risk.read_write {
+        return Err(NotRepeatable::Writes);
+    }
+    if risk.unchecked_call.is_some() {
+        return Err(NotRepeatable::UserFunction);
+    }
+    if let Some(w) = ws.iter().find(|w| w.is("CURRENT_DATE") || w.is("CURRENT_TIME") || w.is("CURRENT_TIMESTAMP")) {
+        return Err(NotRepeatable::Volatile(w.text.to_string()));
+    }
+    for c in calls(ws) {
+        let lower = c.name.to_ascii_lowercase();
+        let now =
+            || c.args.is_empty() || c.args.iter().any(|a| a.kind == Tok::Str && a.text.eq_ignore_ascii_case("'now'"));
+        if VOLATILE.contains(&lower.as_str()) || (CLOCK.contains(&lower.as_str()) && now()) {
+            return Err(NotRepeatable::Volatile(c.written.to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the query `sql` sorts its rows at the top (an `ORDER BY` outside its parentheses).
+pub fn ordered(sql: &str) -> bool {
+    let Ok(stmts) = statements(sql) else { return false };
+    let [ws] = stmts.as_slice() else { return false };
+    ws.windows(2).any(|p| p[0].depth == 0 && p[0].is("ORDER") && p[1].is("BY"))
+}
+
+/// The query that counts the rows of `sql`, when it may run again ([`repeatable`]).
+pub fn count_query(sql: &str) -> Result<String, NotRepeatable> {
+    repeatable(sql)?;
+    let toks = lex(sql);
+    let end = toks.iter().rev().find(|t| !t.is_trivia() && t.kind != Tok::Semi).map_or(0, |t| t.end);
+    let start = toks.iter().find(|t| !t.is_trivia()).map_or(0, |t| t.start);
+    let text = format!("SELECT COUNT(*) FROM (\n{}\n) AS datarig_count", &sql[start..end]);
+    repeatable(&text)?;
+    Ok(text)
+}
+
+/// Whether `sql` may be a statement a SQLite session starts with: one `PRAGMA` that sets one
+/// of the connection's own settings ([`STARTUP_PRAGMAS`]) to one value (a word, a number, a
+/// signed number or a string).
+pub fn session_set(sql: &str) -> Result<SessionSet, SetProblem> {
+    let stmts = statements(sql).map_err(|_| SetProblem::Unread)?;
+    let [ws] = stmts.as_slice() else { return Err(SetProblem::NotOne) };
+    let risk = statement(ws);
+    judge(&risk)?;
+    if matches!(risk.class, Class::Write | Class::Ddl | Class::Maintenance) {
+        return Err(SetProblem::Writes);
+    }
+    let set = ws.first().filter(|w| w.is("PRAGMA")).and_then(|_| pragma_parts(&ws[1..]));
+    let Some((name, Some(value))) = set else { return Err(SetProblem::NotSet) };
+    let one = match value {
+        [v] => matches!(v.kind, Tok::Number | Tok::Str | Tok::Ident | Tok::Keyword),
+        [sign, v] => sign.kind == Tok::Op && (sign.text == "-" || sign.text == "+") && v.kind == Tok::Number,
+        _ => false,
+    };
+    if !one || !STARTUP_PRAGMAS.contains(&name.as_str()) {
+        return Err(SetProblem::NotSet);
+    }
+    let value: Vec<&str> = value.iter().map(|w| w.text).collect();
+    Ok(SessionSet { risk, per_transaction: None, settings: vec![(name, value.concat())] })
+}
+
+#[cfg(test)]
+mod tests;
