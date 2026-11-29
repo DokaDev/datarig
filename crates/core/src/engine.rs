@@ -69,7 +69,7 @@ impl EngineId {
 }
 
 /// What a profile's driver name expects: the engine whose key or alias it is (ASCII case
-/// ignored), as its family when several engines may answer; [`Expected::Unknown`] with the name
+/// ignored), named in its family when several engines may answer; [`Expected::Unknown`] with the name
 /// as written when no engine serves it.
 pub fn expected(driver: &str) -> Expected {
     let named = |spec: &EngineSpec| {
@@ -78,7 +78,7 @@ pub fn expected(driver: &str) -> Expected {
     match EngineId::ALL.iter().map(|id| id.spec()).find(|spec| named(spec)) {
         Some(spec) => match spec.family {
             [_] => Expected::One(spec.id),
-            family => Expected::Family(family),
+            family => Expected::Family { named: spec.id, family },
         },
         None => Expected::Unknown(driver.to_string()),
     }
@@ -132,12 +132,11 @@ pub fn said_words(f: &ServerFacts) -> Option<(Option<ExplainFormat>, Option<Edit
 }
 
 impl Expected {
-    /// The row that decides what a profile shows and applies before connect: the engine's, or
-    /// the first of the family's (a family shares its form and presets).
+    /// The row that decides what a profile shows and applies before connect: the engine its
+    /// name names, of a family too (the server still decides which engine answers).
     fn spec(&self) -> Option<&'static EngineSpec> {
         match self {
-            Expected::One(id) => Some(id.spec()),
-            Expected::Family(ids) => ids.first().map(|id| id.spec()),
+            Expected::One(id) | Expected::Family { named: id, .. } => Some(id.spec()),
             Expected::Unknown(_) => None,
         }
     }
@@ -162,15 +161,15 @@ impl Expected {
         self.spec().and_then(|s| Dbms::parse(s.preset_key))
     }
 
-    /// The language a session of the profile starts in before it says its mode: the engine's,
-    /// or the first of the family's; PostgreSQL's ([`Language::default`]) on a name no engine
+    /// The language a session of the profile starts in before it says its mode: the engine
+    /// its name names, of a family too; PostgreSQL's ([`Language::default`]) on a name no engine
     /// serves.
     pub fn language(&self) -> Language {
         self.spec().map_or_else(Language::default, |s| s.language)
     }
 
-    /// How the namespaces of the profile's server nest: the engine's, or the first of the
-    /// family's (`None`: no engine serves the name).
+    /// How the namespaces of the profile's server nest: the named engine's (`None`: no engine
+    /// serves the name).
     pub fn hierarchy(&self) -> Option<Hierarchy> {
         self.spec().map(|s| s.hierarchy)
     }

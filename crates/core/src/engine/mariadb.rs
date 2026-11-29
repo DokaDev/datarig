@@ -1,5 +1,5 @@
-//! MariaDB's row of the registry. Its profiles use MySQL's URL form, session presets, form
-//! row and icon.
+//! MariaDB's row of the registry. Its profiles use MySQL's URL form and session presets, and
+//! a form row and icon of their own.
 
 use super::mysql_family::{
     DEFAULT_MODE, FAMILY_FORM, FamilyCancel, FamilyCatalogue, FamilyDdl, FamilyExport, FamilyFilter, FamilySession,
@@ -20,7 +20,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     url_schemes: &["mariadb"],
     transport: Transport::Network { scheme: Scheme::MySql, ssh: true },
     preset_key: "mysql",
-    form_key: "mysql",
+    form_key: "mariadb",
     hierarchy: Hierarchy::SchemaOnly,
     language: Language::Sql(Dialect::MariaDb(DEFAULT_MODE)),
     form: FAMILY_FORM,

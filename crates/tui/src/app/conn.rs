@@ -126,6 +126,9 @@ pub enum ExtensionState {
 
 /// The connection of one profile.
 pub struct ProfileConn {
+    /// Whether the app said that the profile's server is another engine of its family than the
+    /// one the profile names (once per profile while the app runs: kept across attempts).
+    pub sibling_noticed: bool,
     /// The profile's metadata session (tree, catalog).
     pub meta: Option<Session>,
     /// Generation of the current attempt: events and password commands of older attempts of
@@ -231,6 +234,7 @@ pub struct ProfileConn {
 impl ProfileConn {
     fn new() -> Self {
         Self {
+            sibling_noticed: false,
             meta: None,
             generation: 0,
             connected: false,

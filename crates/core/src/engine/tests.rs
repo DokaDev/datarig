@@ -22,7 +22,8 @@ fn every_key_and_alias_names_its_engine() {
                         assert_eq!(found, id, "{written}");
                         assert_eq!(spec.family, &[id], "{written}");
                     }
-                    Expected::Family(family) => {
+                    Expected::Family { named, family } => {
+                        assert_eq!(named, id, "{written}");
                         assert!(family.contains(&id), "{written}: {family:?}");
                         assert_eq!(family, spec.family, "{written}");
                         assert!(family.len() > 1, "{written}");
@@ -58,8 +59,8 @@ fn the_scheme_and_preset_of_every_driver_string_are_todays() {
         ("PG", PgScheme, pg, Some("postgres")),
         ("mysql", MyScheme, my, Some("mysql")),
         ("MySQL", MyScheme, my, Some("mysql")),
-        ("mariadb", MyScheme, my, Some("mysql")),
-        ("MARIADB", MyScheme, my, Some("mysql")),
+        ("mariadb", MyScheme, my, Some("mariadb")),
+        ("MARIADB", MyScheme, my, Some("mariadb")),
         ("redis", PgScheme, None, None),
         ("Redis", PgScheme, None, None),
         ("elasticsearch", PgScheme, None, None),
@@ -77,7 +78,7 @@ fn the_scheme_and_preset_of_every_driver_string_are_todays() {
 }
 
 #[test]
-fn a_familys_engines_share_form_and_presets() {
+fn a_familys_engines_share_scheme_and_presets() {
     for &id in EngineId::ALL {
         let spec = id.spec();
         assert!(spec.family.contains(&id), "{id:?}");
@@ -87,7 +88,6 @@ fn a_familys_engines_share_form_and_presets() {
             assert_eq!(o.family, spec.family, "{id:?} / {other:?}");
             assert_eq!(scheme_of(o), scheme_of(spec), "{id:?} / {other:?}");
             assert_eq!(o.preset_key, spec.preset_key, "{id:?} / {other:?}");
-            assert_eq!(o.form_key, spec.form_key, "{id:?} / {other:?}");
             assert_eq!(o.hierarchy, spec.hierarchy, "{id:?} / {other:?}");
         }
     }

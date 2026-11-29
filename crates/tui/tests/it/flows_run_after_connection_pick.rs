@@ -129,7 +129,9 @@ fn mysql_reading(sql: &str, cursor: bool) -> Vec<String> {
 }
 
 /// After the pick nothing is sent, nothing asks, and the tab says to run it again; the next run
-/// sends the statements as MySQL splits them, once confirmed.
+/// sends the statements as MySQL splits them, once confirmed. A `mariadb` profile is judged by
+/// MariaDB's rules before its server answers: the next run's MariaDB executable comment
+/// (`/*M!`) is refused.
 fn assert_not_sent_then_run_again(h: &mut Harness, sql: &str, cursor: bool, case: &str) {
     assert!(asked(h).is_empty(), "{case}: nothing asks: {:?}", asked(h));
     assert!(h.overlay_kind().is_none(), "{case}: {:?}", h.overlay_kind());
@@ -141,6 +143,12 @@ fn assert_not_sent_then_run_again(h: &mut Harness, sql: &str, cursor: bool, case
     // The next run splits the text as MySQL does, and asks for the executable comment.
     let want = mysql_reading(sql, cursor);
     run(h, cursor);
+    if case.starts_with("mariadb") && sql.contains("/*M!") {
+        assert!(asked(h).is_empty() && executes(h).is_empty(), "{case}: refused, nothing sent");
+        let note = h.app.tab().status.as_ref().map(|n| format!("{:?}", n.msg));
+        assert!(note.as_deref().is_some_and(|n| n.contains("EngineCommentUnsupported")), "{case}: {note:?}");
+        return;
+    }
     let shown = asked(h);
     assert!(shown.iter().any(|(why, _)| *why == Some(Why::Danger(Danger::ExecutableComment))), "{case}: {shown:?}");
     assert!(executes(h).is_empty(), "{case}: nothing before the yes");

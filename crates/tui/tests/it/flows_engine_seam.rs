@@ -632,9 +632,9 @@ enum Verdict {
 /// The profile's `driver` key (`mysql` or `mariadb`) and the server the MySQL driver reaches
 /// (it says MySQL or MariaDB with its first `Language`) are independent: on a read-only
 /// profile a call only one of them provides (`BIN_TO_UUID` MySQL's, `` `POINT`(1, 2) ``
-/// quoted MariaDB's) is judged before connect in the driver's default (MySQL) whatever the
-/// key, judged again right before it is sent in what the server said, and judged in what the
-/// server said once connected. The key changes none of it.
+/// quoted MariaDB's) is judged before connect by the key's engine, judged again right before it
+/// is sent in what the server said, and judged in what the server said once connected: the key
+/// decides only what happens before the server answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_profile_key_and_the_servers_language_decide_independently() {
     use Verdict::{Refused, Runs};
@@ -648,11 +648,13 @@ async fn the_profile_key_and_the_servers_language_decide_independently() {
                 let (mut h, mut rx) = slow_harness_key(key, true, true);
                 let resolved = console_on_slow(&mut h, &mut rx).await;
                 let tab = h.app.tab().id;
-                assert_eq!(h.app.tab_language(tab), mysql(MySqlMode::default()), "{case}: the driver's default");
+                let (language, on_key) =
+                    if key == "mariadb" { (mariadb(), on_mariadb) } else { (mysql(MySqlMode::default()), on_mysql) };
+                assert_eq!(h.app.tab_language(tab), language, "{case}: the key's engine's");
                 h.sent();
                 run_all(&mut h, sql);
                 let before = if h.app.is_queued(tab) { Runs } else { Refused };
-                assert_eq!(before, on_mysql, "{case}: before connect");
+                assert_eq!(before, on_key, "{case}: before connect");
                 if before == Refused {
                     assert!(matches!(tab_status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{case}");
                 }
