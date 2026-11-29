@@ -220,6 +220,8 @@ pub struct TableQuery {
     /// The query a sort action runs ([`App::table_sort`]): the draft once its statement is
     /// sent, so that a sort asked about and declined leaves the draft as it was.
     sorted: Option<Query>,
+    /// The status line said which of the table's columns `SELECT *` leaves out: said once.
+    invisible_said: bool,
 }
 
 impl TableQuery {
@@ -248,6 +250,7 @@ impl TableQuery {
             restored: None,
             order_keys: OrderKeysState::Unknown,
             sorted: None,
+            invisible_said: false,
         }
     }
 
@@ -1232,12 +1235,27 @@ impl App {
         });
         let Some(id) = tab.map(|t| t.id) else { return };
         let result = result.map_err(|e| self.db_error_text(&e));
+        let active = self.tab().id == id;
+        let mut invisible = Vec::new();
         if let Some(tq) = self.tabs.get_mut(id).and_then(|t| t.doc.table_query.as_mut()) {
             let OrderKeysState::Asked { on, .. } = std::mem::take(&mut tq.order_keys) else { return };
             tq.order_keys = match result {
-                Ok(keys) => OrderKeysState::Known { on, keys },
+                Ok(keys) => {
+                    // The columns `SELECT *` leaves out (MySQL and MariaDB `INVISIBLE`): the
+                    // tab's rows have none of them. Said once, on the tab in view.
+                    if active && !tq.invisible_said {
+                        let cat = keys.columns.iter().flatten();
+                        invisible = cat.filter(|c| c.invisible).map(|c| c.name.clone()).collect();
+                        tq.invisible_said = !invisible.is_empty();
+                    }
+                    OrderKeysState::Known { on, keys }
+                }
                 Err(reason) => OrderKeysState::Failed { on, reason },
             };
+        }
+        if !invisible.is_empty() {
+            let count = invisible.len() as u64;
+            self.flash(Notice::new(Msg::TableInvisibleColumns { count, names: invisible.join(", ") }, Level::Info));
         }
         // The catalogue's columns: names no longer among them are not hidden any more.
         self.table_view_sync(id);

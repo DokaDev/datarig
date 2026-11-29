@@ -186,6 +186,7 @@
 "table.dialog.and" = "and"
 "table.dialog.add" = "+ add condition"
 "table.dialog.invisible" = "not in SELECT *"
+"table.invisible_columns" = { one = "{count} column is not in SELECT *: {names}", other = "{count} columns are not in SELECT *: {names}" }
 "table.dialog.incomplete" = "incomplete"
 "table.dialog.problem.not_number" = "not a number"
 "table.dialog.problem.inexact" = "no exact value"

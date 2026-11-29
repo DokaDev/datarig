@@ -184,6 +184,7 @@
 "table.dialog.and" = "그리고"
 "table.dialog.add" = "+ 조건 추가"
 "table.dialog.invisible" = "SELECT *에 없음"
+"table.invisible_columns" = "SELECT *에 없는 열 {count}개: {names}"
 "table.dialog.incomplete" = "미완성"
 "table.dialog.problem.not_number" = "숫자가 아님"
 "table.dialog.problem.inexact" = "정확히 같은 값 없음"
