@@ -103,3 +103,29 @@ fn the_existing_formats_answer_as_today() {
     let got = got.join("\n") + "\n";
     assert_eq!(got, include_str!("fixtures/formats.txt"));
 }
+
+/// A statement caps its rows itself with a `LIMIT` or a `FETCH` of its own, not one inside a
+/// subquery, a string or a comment.
+#[test]
+fn a_statement_limits_its_rows_with_its_own_limit_only() {
+    use crate::sql::dialect::MySqlMode;
+    let d = Dialect::MariaDb(MySqlMode::default());
+    for sql in [
+        "SELECT * FROM t LIMIT 10",
+        "SELECT * FROM t WHERE (id > 1) limit 2, 3",
+        "SELECT * FROM t FETCH FIRST 2 ROWS ONLY",
+    ] {
+        assert!(limits_rows(sql, d), "{sql}");
+    }
+    for sql in [
+        "SELECT * FROM t WHERE (id > 1)",
+        "SELECT * FROM t WHERE id IN (SELECT id FROM u LIMIT 1)",
+        "SELECT 'LIMIT 1' FROM t",
+        "SELECT * FROM t /* LIMIT 1 */",
+        "SELECT `limit` FROM t",
+    ] {
+        assert!(!limits_rows(sql, d), "{sql}");
+    }
+    assert!(!ExplainFormat::MariaDbJson.shows_limit());
+    assert!(ExplainFormat::MySqlTree.shows_limit() && ExplainFormat::PostgresJson.shows_limit());
+}

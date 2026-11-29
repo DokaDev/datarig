@@ -300,8 +300,8 @@ fn assert_engines_disagree(f: &ServerFacts, engine: EngineId, line: &str, what: 
     assert_eq!(f.version_text.as_deref(), Some(line), "{what}: {f:?}");
 }
 
-/// The plan format, edits and dollar quotes a greeting of MySQL `v` implies (on MariaDB no plan
-/// format, and MariaDB's edits).
+/// The plan format, edits and dollar quotes a greeting of MySQL `v` implies (on MariaDB its JSON
+/// plans and its edits).
 fn words_of(engine: EngineId, v: Version) -> (Option<ExplainFormat>, Option<EditFormat>, DollarQuotes) {
     match engine {
         EngineId::MySql => (
@@ -309,7 +309,7 @@ fn words_of(engine: EngineId, v: Version) -> (Option<ExplainFormat>, Option<Edit
             (v >= Version::new(8, 0, 17)).then_some(EditFormat::MySql(MySqlEdit { nowait: true })),
             if v >= Version::new(8, 1, 0) { DollarQuotes::Read } else { DollarQuotes::NotRead },
         ),
-        EngineId::MariaDb => (None, Some(EditFormat::MariaDb), DollarQuotes::NotRead),
+        EngineId::MariaDb => (Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb), DollarQuotes::NotRead),
         EngineId::Postgres => (None, None, DollarQuotes::NotRead),
     }
 }

@@ -295,10 +295,10 @@ async fn the_session_says_language_explain_edit_then_connected() {
     let Some(url) = my_url(test) else { return };
     let maria = mariadb(&url).await;
     if maria {
-        on_mariadb(test, "the server gives no plan format and takes MariaDB's edits, as its facts say");
+        on_mariadb(test, "the server gives its JSON plans and takes MariaDB's edits, as its facts say");
     }
     let (explain, edit) = match maria {
-        true => (None, Some(EditFormat::MariaDb)),
+        true => (Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb)),
         false => (Some(ExplainFormat::MySqlTree), Some(EditFormat::MySql(MySqlEdit { nowait: true }))),
     };
     for role in [SessionRole::Query, SessionRole::Meta] {
@@ -531,7 +531,7 @@ async fn the_server_facts_come_first_once_and_the_words_before_connected_follow_
                 (version >= Version::new(8, 0, 17)).then_some(EditFormat::MySql(MySqlEdit { nowait: true })),
                 if version >= Version::new(8, 1, 0) { DollarQuotes::Read } else { DollarQuotes::NotRead },
             ),
-            EngineId::MariaDb => (None, Some(EditFormat::MariaDb), DollarQuotes::NotRead),
+            EngineId::MariaDb => (Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb), DollarQuotes::NotRead),
             EngineId::Postgres => (None, None, DollarQuotes::NotRead),
         };
         let (languages, explains, edits) = words(&before);

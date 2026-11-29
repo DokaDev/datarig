@@ -594,9 +594,8 @@ fn the_plan_group_answers_every_facts_shape() {
         }
     }
     assert_eq!(PG_PLAN, ExplainFormat::PostgresJson);
-    // MariaDB: the group itself is not there, whatever the facts; a MariaDB greeting answers it
-    // even when the line names MySQL.
-    assert!(matches!(EngineId::MariaDb.spec().plan, Fact::No(Why::NotBuilt)));
+    // MariaDB: its JSON, whatever the version; a MariaDB greeting answers it even when the line
+    // names MySQL.
     let maria = Version::new(11, 4, 5);
     let lines_mysql = ServerFacts {
         version: Fact::Unknown(Why::EnginesDisagree),
@@ -604,7 +603,7 @@ fn the_plan_group_answers_every_facts_shape() {
         ..agreeing(EngineId::MariaDb, maria)
     };
     for f in [agreeing(EngineId::MariaDb, maria), lines_mysql] {
-        assert_eq!(plan_of(&f), Fact::No(Why::NotBuilt), "{}", f.engine().spec().key);
+        assert_eq!(plan_of(&f), Fact::Known(ExplainFormat::MariaDbJson), "{}", f.engine().spec().key);
     }
     // MySQL's rules never answer for PostgreSQL's facts.
     assert_eq!(
@@ -670,7 +669,7 @@ fn said_words_are_the_greetings_engines() {
     assert_eq!(said_words(&facts(EngineFacts::MariaDb(mysql.clone()))), tree_and_edits);
     assert_eq!(said_words(&facts(EngineFacts::MySql(mysql))), tree_and_edits);
     let mariadb = MyFacts::new(Version::new(11, 4, 5), EngineId::MariaDb);
-    let maria = Some((None, Some(EditFormat::MariaDb)));
+    let maria = Some((Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb)));
     assert_eq!(said_words(&facts(EngineFacts::MySql(mariadb.clone()))), maria);
     assert_eq!(said_words(&facts(EngineFacts::MariaDb(mariadb))), maria);
 }

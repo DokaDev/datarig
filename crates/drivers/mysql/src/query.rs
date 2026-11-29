@@ -2822,12 +2822,13 @@ async fn read_own_as(
 pub(crate) const ALL_ROWS: &str = " SET_VAR(sql_select_limit=18446744073709551615)";
 
 /// The planner's estimate of the rows of `sql` (the app's read of a table, on the allowlist,
-/// checked again here): after the allowlist's question, its `EXPLAIN FORMAT=TREE` (never
+/// checked again here): after the allowlist's question, its plan in the server's format (never
 /// `ANALYZE`), read as a count is ([`read_own`]), stopped after [`ESTIMATE_LIMIT`] and waiting at
 /// most `BOUNDED_LOCK_WAIT` (1 s) for a metadata lock, as MySQL bounds it
-/// ([`bounded_select`]). Only while no transaction is open on the session ([`open_before`]): the
-/// metadata locks planning takes would last until the user's ends. Not on a server without the
-/// tree format (MariaDB, MySQL before 8.0.16): nothing is sent.
+/// ([`bounded_select`]), MariaDB's JSON under its `SET STATEMENT` bounds. Only while no
+/// transaction is open on the session ([`open_before`]): the metadata locks planning takes would
+/// last until the user's ends. Not on a server without a plan format (MySQL before 8.0.16):
+/// nothing is sent.
 async fn estimate(
     conn: &mut Conn,
     link: &mut Link,
@@ -2851,11 +2852,19 @@ async fn estimate(
         Ok(asked) => asked,
         Err(why) => return Ok(Err(why)),
     };
-    let Some((bounded, applied)) = bounded_select(sql, ESTIMATE_LIMIT, &asked, crate::engine::mysql_family(), ALL_ROWS)
-    else {
+    // A plan that leaves out what a `LIMIT` keeps (MariaDB's JSON) estimates no such statement:
+    // its rows would be the table read's, more than the statement returns.
+    if !format.shows_limit() && datarig_core::sql::plan::limits_rows(sql, s.dialect) {
+        return Ok(Err(DbError::NoResult));
+    }
+    // The family of the server's greeting bounds it (MySQL's hints inside the `SELECT`,
+    // MariaDB's `SET STATEMENT` around the `EXPLAIN`); the time limit is never longer than the
+    // session's own (`bounded_select`).
+    let family = crate::engine::Greeting::of(env.facts).family();
+    let limit = asked.statement.map_or(ESTIMATE_LIMIT, |s| s.min(ESTIMATE_LIMIT));
+    let Some((text, applied)) = family.bounded_explain(format, sql, limit, asked.lock, ALL_ROWS) else {
         return Ok(Err(DbError::NotSupported));
     };
-    let text = format.explain_sql(&bounded, false);
     let plan = read_own(conn, link, env, s, &text, false, Some(applied)).await?;
     Ok(plan.and_then(|p| p.and_then(|p| format.estimated_rows(&p)).ok_or(DbError::NoResult)))
 }

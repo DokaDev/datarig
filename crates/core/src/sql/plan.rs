@@ -440,6 +440,25 @@ impl ExplainFormat {
         }
     }
 
+    /// The format has a measured form (`ANALYZE`) the app asks for: MariaDB's JSON has none
+    /// it reads, so the plan action with `ANALYZE` is not offered there.
+    pub fn analyses(self) -> bool {
+        match self {
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree => true,
+            ExplainFormat::MariaDbJson => false,
+        }
+    }
+
+    /// The format's plans show what a `LIMIT` of the statement keeps: MariaDB's JSON leaves it
+    /// out (its rows are those the table read expects), so an estimate of a statement with a
+    /// `LIMIT` is not read from it ([`limits_rows`]).
+    pub fn shows_limit(self) -> bool {
+        match self {
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree => true,
+            ExplainFormat::MariaDbJson => false,
+        }
+    }
+
     /// The format can count the blocks a node read (PostgreSQL's `BUFFERS`): a plan without
     /// them was asked without, rather than from a server that has none.
     pub fn has_buffers(self) -> bool {
@@ -506,6 +525,26 @@ pub fn is_explain_in(sql: &str, d: Dialect) -> bool {
         .filter(|t| !t.is_trivia())
         .find(|t| !(t.kind == Tok::ExecComment && t.text(sql).starts_with("/*")))
         .is_some_and(|t| words.iter().any(|w| t.text(sql).eq_ignore_ascii_case(w)))
+}
+
+/// Whether statement `sql` (in dialect `d`) caps its rows itself: a `LIMIT` or a `FETCH` outside
+/// every parenthesis (a subquery's own does not count).
+pub fn limits_rows(sql: &str, d: Dialect) -> bool {
+    let mut depth = 0usize;
+    for t in crate::sql::lexer::lex_in(sql, d) {
+        match t.kind {
+            crate::sql::lexer::Tok::LParen => depth += 1,
+            crate::sql::lexer::Tok::RParen => depth = depth.saturating_sub(1),
+            crate::sql::lexer::Tok::Keyword | crate::sql::lexer::Tok::Ident if depth == 0 => {
+                let w = t.text(sql);
+                if w.eq_ignore_ascii_case("LIMIT") || w.eq_ignore_ascii_case("FETCH") {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]
