@@ -36,6 +36,7 @@ fn scol(name: &str, not_null: bool) -> StructureColumn {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     }
 }
 

@@ -58,6 +58,7 @@ mod flows_hover;
 mod flows_icons;
 mod flows_idle;
 mod flows_inspector;
+mod flows_invisible_columns;
 mod flows_json_columns;
 mod flows_key_picker;
 mod flows_keychain;

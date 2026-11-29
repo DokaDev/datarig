@@ -88,6 +88,9 @@ pub struct StructureColumn {
     /// How its text compares, for a column of a collatable type; `None` for another type, or
     /// when the server did not say.
     pub collation: Option<Collation>,
+    /// Left out of `SELECT *` (MySQL 8.0.23+ and MariaDB `INVISIBLE`); `false` where the engine
+    /// has no such columns, or when the server did not say.
+    pub invisible: bool,
 }
 
 /// A text column's collation ([`StructureColumn::collation`]).

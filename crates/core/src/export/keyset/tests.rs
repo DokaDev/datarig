@@ -32,6 +32,7 @@ fn structure(columns: &[(&str, bool)], pk: Option<&[&str]>, unique: &[&[&str]]) 
                 fill: ColumnFill::Default,
                 enum_labels: Vec::new(),
                 collation: None,
+                invisible: false,
             })
             .collect(),
         primary_key: pk.map(key),

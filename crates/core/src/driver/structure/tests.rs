@@ -9,6 +9,7 @@ fn col(name: &str) -> StructureColumn {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     }
 }
 

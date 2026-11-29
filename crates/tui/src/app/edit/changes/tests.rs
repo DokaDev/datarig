@@ -11,6 +11,7 @@ fn tcol(name: &str) -> Option<TableColumn> {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     };
     Some(TableColumn { column, kind: ValueKind::Text, exact: Exactness::Exact, repeated: false })
 }

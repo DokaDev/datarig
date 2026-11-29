@@ -10,6 +10,7 @@ fn col(not_null: bool, default: Option<&str>, fill: ColumnFill) -> StructureColu
         fill,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     }
 }
 

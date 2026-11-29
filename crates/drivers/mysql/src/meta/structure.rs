@@ -543,6 +543,7 @@ fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
         default,
         fill,
         collation,
+        invisible: false,
     }
 }
 

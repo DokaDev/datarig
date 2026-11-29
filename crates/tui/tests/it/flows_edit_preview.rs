@@ -2226,6 +2226,7 @@ fn mysql_people(lang: Lang, rows: Vec<Vec<Option<String>>>) -> Harness {
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation,
+        invisible: false,
     };
     let mut st = TableStructure::new(datarig_core::driver::structure::RelationKind::Table);
     st.columns =

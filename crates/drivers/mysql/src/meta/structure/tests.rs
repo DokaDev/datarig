@@ -168,6 +168,34 @@ fn mariadb_attributes_after_a_comma_are_read() {
     assert_eq!(fill("VIRTUAL GENERATED"), ColumnFill::Virtual("`a` + 1".into()));
 }
 
+/// A column `SELECT *` leaves out says so in `EXTRA`: MySQL 8.0.23+ separates its words with
+/// spaces, MariaDB with a comma. Only the whole word marks it.
+#[test]
+fn invisible_columns_are_marked() {
+    let raw = |extra: &str| {
+        serde_json::from_value::<super::RawColumn>(serde_json::json!({
+            "position": 1, "name": "c", "type": "int", "data_type": "int", "nullable": "NO",
+            "default": null, "extra": extra, "generation": "",
+        }))
+        .unwrap()
+    };
+    let my = Dialect::MySql(MY);
+    for mariadb in [false, true] {
+        let col = |extra: &str| super::column(raw(extra), family_of(mariadb), my);
+        for extra in
+            ["INVISIBLE", "auto_increment INVISIBLE", "auto_increment, INVISIBLE", "DEFAULT_GENERATED INVISIBLE"]
+        {
+            assert!(col(extra).invisible, "{extra:?}, MariaDB {mariadb}");
+        }
+        for extra in ["", "auto_increment", "INVISIBLES", "VISIBLE"] {
+            assert!(!col(extra).invisible, "{extra:?}, MariaDB {mariadb}");
+        }
+        assert_eq!(col("auto_increment, INVISIBLE").fill, ColumnFill::AutoIncrement);
+    }
+    // The table read as a whole: no column of `ITEMS` is invisible.
+    assert!(parse_my(ITEMS).unwrap().columns.iter().all(|c| !c.invisible));
+}
+
 #[test]
 fn indexes_keep_prefixes_order_and_expressions() {
     let s = parse_my(ITEMS).unwrap();

@@ -14,6 +14,7 @@ fn col(name: &str, type_name: &str, not_null: bool, default: Option<&str>) -> St
         fill: ColumnFill::Default,
         enum_labels: Vec::new(),
         collation: None,
+        invisible: false,
     }
 }
 

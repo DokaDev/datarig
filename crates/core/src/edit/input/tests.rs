@@ -21,6 +21,7 @@ fn column(type_name: &str, kind: ValueKind, labels: &[&str]) -> TableColumn {
             fill: ColumnFill::Default,
             enum_labels: labels.iter().map(|l| l.to_string()).collect(),
             collation: None,
+            invisible: false,
         },
         kind,
         exact: Exactness::Exact,

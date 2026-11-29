@@ -1002,6 +1002,59 @@ async fn mariadb_reports_a_json_columns_check() {
     assert_eq!(marked, want.map(|(n, j)| (n.to_string(), j)));
 }
 
+/// A column `SELECT *` leaves out (MySQL 8.0.23+ and MariaDB `INVISIBLE`): the server says so in
+/// `EXTRA`, and both the structure read and the keys read mark it, and only it. `SELECT *` still
+/// leaves it out: datarig reads no other rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn invisible_columns_are_marked_by_the_structure_and_the_keys() {
+    let Some((url, admin)) = urls("invisible_columns_are_marked_by_the_structure_and_the_keys") else { return };
+    let name = format!("zz_it_invisible_{}", std::process::id());
+    let quoted = format!("shop.`{name}`");
+    let _guard = Cleanup { url: admin.clone(), sql: format!("DROP TABLE IF EXISTS {quoted}") };
+    let mut c = side(&admin).await;
+    c.query_drop(format!("DROP TABLE IF EXISTS {quoted}")).await.unwrap();
+    c.query_drop(format!(
+        "CREATE TABLE {quoted} (id INT AUTO_INCREMENT PRIMARY KEY, secret INT INVISIBLE, \
+         note VARCHAR(10) DEFAULT 'x' INVISIBLE, plain INT)"
+    ))
+    .await
+    .unwrap();
+    // The server's own words.
+    let extra: Vec<(String, String)> = c
+        .exec(
+            "SELECT COLUMN_NAME, EXTRA FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = 'shop' AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            (name.clone(),),
+        )
+        .await
+        .unwrap();
+    let invisible = |e: &str| e.split([' ', ',']).any(|w| w == "INVISIBLE");
+    let marked: Vec<(&str, bool)> = extra.iter().map(|(n, e)| (n.as_str(), invisible(e))).collect();
+    assert_eq!(marked, [("id", false), ("secret", true), ("note", true), ("plain", false)], "{extra:?}");
+    c.query_drop(format!("INSERT INTO {quoted} (secret, plain) VALUES (7, 8)")).await.unwrap();
+    let star: Vec<mysql_async::Row> = c.query(format!("SELECT * FROM {quoted}")).await.unwrap();
+    assert_eq!(star[0].columns_ref().iter().map(|c| c.name_str().into_owned()).collect::<Vec<_>>(), ["id", "plain"]);
+    c.disconnect().await.unwrap();
+
+    let want = [("id", false), ("secret", true), ("note", true), ("plain", false)].map(|(n, i)| (n.to_string(), i));
+    let mut m = Conn::start(&url, SessionRole::Meta, false, "invisible");
+    m.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await;
+    m.session.send(DbCommand::LoadStructure { schema: "shop".into(), table: name.clone() });
+    let DbEvent::Structure { result, .. } = m.wait(|e| matches!(e, DbEvent::Structure { .. }), 10).await else {
+        unreachable!()
+    };
+    let columns = result.expect("the structure").columns;
+    let structure: Vec<(String, bool)> = columns.into_iter().map(|c| (c.name, c.invisible)).collect();
+    assert_eq!(structure, want);
+    m.session.send(DbCommand::LoadTableKeys { id: 1, schema: "shop".into(), table: name.clone() });
+    let DbEvent::TableKeys { result, .. } = m.wait(|e| matches!(e, DbEvent::TableKeys { id: 1, .. }), 10).await else {
+        unreachable!()
+    };
+    let keys: Vec<(String, bool)> =
+        result.expect("the keys").columns.expect("the columns").into_iter().map(|c| (c.name, c.invisible)).collect();
+    assert_eq!(keys, want);
+}
+
 /// The keys of a table for a total order come from the data dictionary without opening the
 /// table: while another session holds `LOCK TABLES … WRITE` on it, and while an `ALTER TABLE`
 /// waits for a held result of it, the read answers with the keys (never `Locked`), waits for
