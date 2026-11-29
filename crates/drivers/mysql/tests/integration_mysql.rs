@@ -262,6 +262,40 @@ async fn is_mariadb(c: &mut mysql_async::Conn) -> bool {
     *MARIADB.get_or_init(|| line.contains("MariaDB"))
 }
 
+/// Whether the server is a MariaDB older than `major.minor` (asked once per process).
+async fn mariadb_older_than(url: &str, major: u16, minor: u16) -> bool {
+    use datarig_core::engine::Version;
+    static MARIADB_VERSION: std::sync::OnceLock<Option<Version>> = std::sync::OnceLock::new();
+    let v = match MARIADB_VERSION.get() {
+        Some(v) => *v,
+        None => {
+            let mut c = side(url).await;
+            let line: String = c.query_first("SELECT VERSION()").await.unwrap().expect("a version");
+            let _ = c.disconnect().await;
+            let v = Version::parse(&line).expect("the version line starts with its number");
+            *MARIADB_VERSION.get_or_init(|| line.contains("MariaDB").then_some(v))
+        }
+    };
+    v.is_some_and(|v| v < Version::new(major, minor, 0))
+}
+
+/// Whether the server is a MariaDB older than 11.1, which names the transaction settings only
+/// `tx_read_only` and `tx_isolation`.
+async fn older_tx_names(url: &str) -> bool {
+    mariadb_older_than(url, 11, 1).await
+}
+
+/// `sql` with the transaction settings named as the server names them: on a MariaDB older than
+/// 11.1, `tx_isolation` and `tx_read_only` for `transaction_isolation` and
+/// `transaction_read_only`.
+async fn tx_names(url: &str, sql: &str) -> String {
+    if older_tx_names(url).await {
+        sql.replace("transaction_isolation", "tx_isolation").replace("transaction_read_only", "tx_read_only")
+    } else {
+        sql.to_string()
+    }
+}
+
 /// InnoDB's lists of transactions and locks (`information_schema.INNODB_TRX` and the like) come
 /// from a cache the server fills again only once nobody has read it for 100 ms: a read sooner
 /// returns the earlier snapshot, so a reader that polls, or tests that read at once, can see a
@@ -454,7 +488,8 @@ async fn a_query_session_reports_its_isolation_level() {
     let mut c = Conn::start(&url, SessionRole::Query, false, test);
     let DbEvent::Isolation(first) = c.wait(|e| matches!(e, DbEvent::Isolation(_)), 15).await else { unreachable!() };
     let mut probe = side(&url).await;
-    let level: String = probe.query_first("SELECT @@SESSION.transaction_isolation").await.unwrap().unwrap();
+    let level: String =
+        probe.query_first(tx_names(&url, "SELECT @@SESSION.transaction_isolation").await).await.unwrap().unwrap();
     probe.disconnect().await.unwrap();
     assert_eq!(first, Isolation::from_name(&level), "at connect: {level}");
     assert!(first.is_some(), "the dev server reports it");
@@ -471,11 +506,11 @@ async fn a_query_session_reports_its_isolation_level() {
     c.ok(5, "START TRANSACTION").await;
     let evs = c.run(6, &["COMMIT"]).await;
     assert_eq!(isolation_of(&evs), Some(Some(Isolation::Serializable)), "that transaction ended: {evs:?}");
-    let evs = c.run(7, &["SET @@transaction_isolation = 'READ-COMMITTED'"]).await;
+    let evs = c.run(7, &[&tx_names(&url, "SET @@transaction_isolation = 'READ-COMMITTED'").await]).await;
     assert_eq!(isolation_of(&evs), Some(None), "{evs:?}");
     // Setting the session's level clears the pending one on the server, but the session keeps
     // it not known until a transaction starts or ends.
-    let evs = c.run(8, &["SET SESSION transaction_isolation = 'READ-COMMITTED'"]).await;
+    let evs = c.run(8, &[&tx_names(&url, "SET SESSION transaction_isolation = 'READ-COMMITTED'").await]).await;
     assert_eq!(isolation_of(&evs), None, "still not known: {evs:?}");
     let evs = c.run(9, &["COMMIT"]).await;
     assert_eq!(isolation_of(&evs), Some(Some(Isolation::ReadCommitted)), "the session's again: {evs:?}");
@@ -702,7 +737,8 @@ async fn a_level_lost_to_code_stays_unknown_until_reported() {
     let evs = c.run(1, &["SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ"]).await;
     let known = isolation_of(&evs).unwrap_or(Some(Isolation::RepeatableRead));
     assert_eq!(known, Some(Isolation::RepeatableRead), "{evs:?}");
-    c.ok(2, "PREPARE zz_fix1_level FROM 'SET SESSION transaction_isolation = ''SERIALIZABLE'''").await;
+    let prepare = "PREPARE zz_fix1_level FROM 'SET SESSION transaction_isolation = ''SERIALIZABLE'''";
+    c.ok(2, &tx_names(&url, prepare).await).await;
     // The server reports no variable from here on.
     c.ok(3, "SET SESSION session_track_system_variables = ''").await;
     let evs = c.run(4, &["EXECUTE zz_fix1_level"]).await;
@@ -710,7 +746,7 @@ async fn a_level_lost_to_code_stays_unknown_until_reported() {
     c.ok(5, "START TRANSACTION").await;
     let evs = c.run(6, &["COMMIT"]).await;
     assert_eq!(isolation_of(&evs), None, "the end of a transaction does not bring it back: {evs:?}");
-    c.ok(7, "SET SESSION session_track_system_variables = 'transaction_isolation'").await;
+    c.ok(7, &tx_names(&url, "SET SESSION session_track_system_variables = 'transaction_isolation'").await).await;
     let evs = c.run(8, &["SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE"]).await;
     assert_eq!(isolation_of(&evs), Some(Some(Isolation::Serializable)), "reported again: {evs:?}");
 }
@@ -1090,8 +1126,9 @@ async fn sessions_are_set_up_on_the_server_by_role_and_policy() {
         }
         let id = only_session(&mut admin, role, "sessions_are_set_up_on_the_server_by_role_and_policy").await;
         let mut vars = std::collections::HashMap::new();
+        let read_only_name = tx_names(&url, "transaction_read_only").await;
         for name in [
-            "transaction_read_only",
+            read_only_name.as_str(),
             "sql_select_limit",
             "character_set_client",
             "character_set_connection",
@@ -1103,7 +1140,7 @@ async fn sessions_are_set_up_on_the_server_by_role_and_policy() {
             vars.insert(name, variable_of(&mut admin, id, name).await.unwrap_or_default());
         }
         let what = format!("{role:?} read_only={read_only}");
-        assert_eq!(vars["transaction_read_only"], ro, "{what}");
+        assert_eq!(vars[read_only_name.as_str()], ro, "{what}");
         assert_eq!(vars["sql_select_limit"], limit, "{what}");
         for name in ["character_set_client", "character_set_connection", "character_set_results"] {
             assert_eq!(vars[name], "utf8mb4", "{what}: {name}");
@@ -3487,8 +3524,8 @@ async fn a_count_locks_no_rows_when_the_session_is_serializable() {
         if my {
             // MariaDB shows no session's variables to another: asked of the session itself, last.
             run += 1;
-            let sql = "SELECT @@SESSION.transaction_isolation, CONCAT(@@SESSION.autocommit)";
-            let evs = c.run(run, &[sql]).await;
+            let sql = tx_names(&url, "SELECT @@SESSION.transaction_isolation, CONCAT(@@SESSION.autocommit)").await;
+            let evs = c.run(run, &[&sql]).await;
             let want = [Some("SERIALIZABLE".to_string()), Some(on_off.to_string())];
             assert_eq!(page_of(&evs).1[0], want, "autocommit = {autocommit}");
         }
@@ -3520,20 +3557,20 @@ async fn a_read_only_session_refuses_and_never_stays_writable() {
     let mut a = side(&admin).await;
     let _gone = Cleanup { url: admin.clone(), sql: format!("DROP PROCEDURE IF EXISTS shop.{proc_name}") };
     a.query_drop(format!("DROP PROCEDURE IF EXISTS shop.{proc_name}")).await.unwrap();
-    a.query_drop(format!(
+    let make = format!(
         "CREATE PROCEDURE shop.{proc_name}() BEGIN SET SESSION transaction_read_only = OFF; \
          INSERT INTO {} VALUES (1); SET SESSION transaction_read_only = ON; END",
         t.q()
-    ))
-    .await
-    .unwrap();
+    );
+    a.query_drop(tx_names(&admin, &make).await).await.unwrap();
     let mut c = Conn::open(&url, SessionRole::Query, true, "ro").await;
     // A write is refused before the server sees it (the server's read-only, set up at connect,
     // is the layer behind).
     let evs = c.run(1, &[&format!("INSERT INTO {} VALUES (1)", t.q())]).await;
     assert!(matches!(evs.last(), Some(DbEvent::Failed { error: DbError::ReadWriteRefused, .. })), "{evs:?}");
     // The session refuses to ask for read-write.
-    for (id, sql) in [(2, "START TRANSACTION READ WRITE"), (3, "SET SESSION transaction_read_only = OFF")] {
+    let off = tx_names(&url, "SET SESSION transaction_read_only = OFF").await;
+    for (id, sql) in [(2, "START TRANSACTION READ WRITE"), (3, off.as_str())] {
         assert!(
             matches!(c.run(id, &[sql]).await.last(), Some(DbEvent::Failed { error: DbError::ReadWriteRefused, .. })),
             "{sql}"
@@ -4542,9 +4579,10 @@ async fn the_metadata_session_shows_the_servers_ddl() {
         ddl_of(&mut m, named(&b, Some("shop"))).await,
         Err(DbError::Ambiguous(vec![ObjectKind::Table, ObjectKind::Procedure]))
     );
-    // MariaDB lets a user with every privilege on the database see its routines' text.
+    // MariaDB from 11.3 on lets a user with every privilege on the database see its routines'
+    // text (the privilege SHOW CREATE ROUTINE); an older one hides it, as MySQL does.
     let hidden = ddl_of(&mut m, named(&format!("{b}_h"), Some("shop"))).await;
-    if my {
+    if my && !mariadb_older_than(&url, 11, 3).await {
         assert!(verbatim(hidden).1.contains(&format!(" PROCEDURE `{b}_h`()")));
     } else {
         assert_eq!(hidden, Err(DbError::DefinitionHidden));
@@ -6496,8 +6534,8 @@ async fn a_failing_start_up_statement_fails_the_connect() {
         Err(e) => panic!("{e:?}"),
         Ok(_) => panic!("connected"),
     }
-    let off = ["SET SESSION transaction_read_only = 0"];
-    match starting(&url, SessionRole::Query, test, true, &off).await {
+    let off = tx_names(&url, "SET SESSION transaction_read_only = 0").await;
+    match starting(&url, SessionRole::Query, test, true, &[off.as_str()]).await {
         Err(DbError::Connection(f)) => assert!(f.detail.contains("read-only"), "{f:?}"),
         Err(e) => panic!("{e:?}"),
         Ok(_) => panic!("a read-only session connected read-write"),
@@ -7436,7 +7474,8 @@ async fn a_group_count_refuses_locking_reads_and_the_next_transactions_settings(
     let (got, snapshot, _) = group_within(&mut c, 4, &sql, limit).await;
     assert_eq!((got.map(|g| g.values.len()), snapshot), (Ok(10), false));
     assert_eq!(data_locks_of(&mut a, id, &t.name).await, 0, "no lock");
-    let evs = c.run(40, &["SELECT CONCAT(@@SESSION.autocommit, ' ', @@SESSION.transaction_isolation)"]).await;
+    let probe = tx_names(&url, "SELECT CONCAT(@@SESSION.autocommit, ' ', @@SESSION.transaction_isolation)").await;
+    let evs = c.run(40, &[&probe]).await;
     // MariaDB writes its switches as words.
     let off = if mariadb(&url).await { "OFF SERIALIZABLE" } else { "0 SERIALIZABLE" };
     assert_eq!(page_of(&evs).1[0][0].as_deref(), Some(off));

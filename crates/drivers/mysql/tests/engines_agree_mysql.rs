@@ -130,6 +130,13 @@ impl Server {
         if self.mariadb { EngineId::MySql } else { EngineId::MariaDb }
     }
 
+    /// A MariaDB older than 11.1, which names the transaction settings only `tx_read_only` and
+    /// `tx_isolation`: a session behind MySQL's greeting, which names them as MySQL does, fails
+    /// to connect.
+    fn older_tx_names_only(&self) -> bool {
+        self.mariadb && self.version < Version::new(11, 1, 0)
+    }
+
     /// The driver's key of the other engine.
     fn other_key(&self) -> &'static str {
         if self.mariadb { "mysql" } else { "mariadb" }
@@ -777,7 +784,10 @@ struct TwoEngines {
 impl TwoEngines {
     /// A query session on `url` behind a greeting of the other engine: read-only with the
     /// tests' start-up statement when `read_only`, else with start-up statements `startup`.
-    async fn open(url: &str, test: &str, read_only: bool, startup: &[&str]) -> TwoEngines {
+    /// None on a MariaDB older than 11.1 behind MySQL's greeting: the session names its
+    /// transaction settings as MySQL does, which that server does not have, and the connect
+    /// fails (said in a `MARIADB` line).
+    async fn open(url: &str, test: &str, read_only: bool, startup: &[&str]) -> Option<TwoEngines> {
         let server = Server::of(url).await;
         let proxy = Proxy::start(&upstream(url)).await;
         proxy.greet_as(server.other_greeting().0);
@@ -797,13 +807,19 @@ impl TwoEngines {
         loop {
             match tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.expect("an answer") {
                 Some(DbEvent::Connected) => break,
+                Some(DbEvent::ConnectFailed { error, .. }) if server.older_tx_names_only() => {
+                    assert_eq!(format!("{error:?}"), UNKNOWN_TRANSACTION_ISOLATION, "{test}");
+                    on_older_mariadb(test, &server);
+                    return None;
+                }
                 Some(DbEvent::ConnectFailed { error, .. }) => panic!("connect failed: {error:?}"),
                 Some(ev) => before.push(ev),
                 None => panic!("event channel closed"),
             }
         }
+        assert!(!server.older_tx_names_only(), "{test}: connected behind MySQL's greeting");
         assert_engines_disagree(&facts(&before), server.engine(), &server.line, test);
-        TwoEngines { proxy, session, rx }
+        Some(TwoEngines { proxy, session, rx })
     }
 
     /// The answer to command `cmd` (number `id`): its error, or the answer in debug text.
@@ -872,7 +888,7 @@ async fn a_disagreeing_session_is_judged_on_both_engines() {
     } else {
         "SELECT `DATABASE`() AS d"
     };
-    let mut s = TwoEngines::open(&url, test, true, &[]).await;
+    let Some(mut s) = TwoEngines::open(&url, test, true, &[]).await else { return };
     let resume = |id| DbCommand::Resume { id, sql: sql.into(), skip: 1, paging: PagingMode::NoHold, max_rows: None };
     let commands = [
         ("CheckRepeat", 1, DbCommand::CheckRepeat { id: 1, sql: sql.into() }),
@@ -907,7 +923,7 @@ async fn a_disagreeing_session_is_judged_on_both_engines() {
 async fn a_disagreeing_session_sends_no_mariadb_only_comment() {
     let test = "a_disagreeing_session_sends_no_mariadb_only_comment";
     let Some(url) = my_url(test) else { return };
-    let mut s = TwoEngines::open(&url, test, false, &[]).await;
+    let Some(mut s) = TwoEngines::open(&url, test, false, &[]).await else { return };
     let sql = "SELECT 1 /*M! , 2 */";
     let check = DbCommand::CheckRepeat { id: 2, sql: sql.into() };
     for (what, id, cmd) in [("Execute", 1, TwoEngines::execute(1, sql)), ("CheckRepeat", 2, check)] {
@@ -933,7 +949,7 @@ async fn a_disagreeing_session_sends_no_mariadb_only_comment() {
 async fn the_next_transaction_state_after_success_and_after_failure() {
     let test = "the_next_transaction_state_after_success_and_after_failure";
     let Some(url) = my_url(test) else { return };
-    let mut s = TwoEngines::open(&url, test, false, &[]).await;
+    let Some(mut s) = TwoEngines::open(&url, test, false, &[]).await else { return };
     let waits = |got: &Result<String, DbError>| matches!(got, Err(DbError::NextTransactionSet));
     let mut id = 0;
     let mut step = |sql: &'static str| {
@@ -960,7 +976,9 @@ async fn the_next_transaction_state_after_success_and_after_failure() {
         assert_eq!(waits(&got), then_waits, "after {sql} ({ran:?}): {got:?}");
     }
     // A start-up statement counts the same way.
-    let mut s = TwoEngines::open(&url, test, false, &["/*!80000 SET TRANSACTION READ ONLY */"]).await;
+    let Some(mut s) = TwoEngines::open(&url, test, false, &["/*!80000 SET TRANSACTION READ ONLY */"]).await else {
+        return;
+    };
     let got = s.ask_both(1, TwoEngines::count(1, "SELECT 1 AS a")).await;
     assert!(waits(&got), "after the start-up statement: {got:?}");
 }
@@ -980,7 +998,7 @@ fn judged_on_fewer(got: &Result<String, DbError>) -> bool {
 async fn a_command_judged_on_fewer_engines_than_the_session_is_not_sent() {
     let test = "a_command_judged_on_fewer_engines_than_the_session_is_not_sent";
     let Some(url) = my_url(test) else { return };
-    let mut s = TwoEngines::open(&url, test, false, &[]).await;
+    let Some(mut s) = TwoEngines::open(&url, test, false, &[]).await else { return };
     let (sink, _keep) = tokio::sync::mpsc::channel(4);
     let commands = [
         ("Execute", 1, TwoEngines::execute(1, "DO BIN_TO_UUID(UNHEX('00112233445566778899AABBCCDDEEFF'))")),
@@ -1044,6 +1062,21 @@ async fn a_command_on_an_agreeing_session_is_sent_as_before() {
     assert!(s.proxy.queries().iter().any(|q| q == "SELECT 1 AS a"), "sent");
     let got = s.ask(2, TwoEngines::count(2, "SELECT 1 AS a")).await;
     assert!(!judged_on_fewer(&got), "{got:?}");
+}
+
+/// How a MariaDB older than 11.1 refuses MySQL's name of the isolation level.
+const UNKNOWN_TRANSACTION_ISOLATION: &str =
+    "Server(\"ERROR 1193 (HY000): Unknown system variable 'transaction_isolation'\")";
+
+/// A test that cannot run on a MariaDB older than 11.1 behind MySQL's greeting says so on
+/// stderr, with why.
+fn on_older_mariadb(test: &str, server: &Server) {
+    let _ = writeln!(
+        std::io::stderr(),
+        "MARIADB {test}: {} has no transaction_isolation, so a session behind MySQL's greeting \
+         does not connect",
+        server.label()
+    );
 }
 
 // ── The names of the session's transaction settings ────────────────────────────────────────
@@ -1166,6 +1199,12 @@ async fn disagreeing_reports_keep_the_greetings_session_names() {
         let what = format!("{:?} {:?} {role:?}", setup.greeting, setup.answer);
         let run = setup.run(&url, role, test).await;
         assert_eq!(names_sent(&run.log, &what), TRANSACTION_NAMES, "{what}");
+        if server.older_tx_names_only() {
+            let err = run.outcome.as_ref().err().unwrap_or_else(|| panic!("{what}: connected"));
+            assert!(err.contains("ERROR 1193 (HY000): Unknown system variable"), "{what}: {err}");
+            on_older_mariadb(test, &server);
+            continue;
+        }
         if server.mariadb && role != SessionRole::Query {
             let unknown = "Server(\"ERROR 1193 (HY000): Unknown system variable 'max_execution_time'\")";
             assert_eq!(run.outcome, Err(unknown.to_string()), "{what}");
@@ -1305,7 +1344,7 @@ async fn a_disagreeing_sessions_counts_are_sent_as_today() {
     let test = "a_disagreeing_sessions_counts_are_sent_as_today";
     let Some(url) = my_url(test) else { return };
     let server = Server::of(&url).await;
-    let mut s = TwoEngines::open(&url, test, false, &[]).await;
+    let Some(mut s) = TwoEngines::open(&url, test, false, &[]).await else { return };
     let (count, group) = counts_of_products();
     // The greeting's engine is the other one.
     let limited = if server.mariadb {

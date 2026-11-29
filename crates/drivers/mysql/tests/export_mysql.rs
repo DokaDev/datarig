@@ -99,6 +99,25 @@ async fn seed_collation(url: &str) -> String {
     name
 }
 
+/// `sql` with the transaction settings named as the server names them: on a MariaDB older than
+/// 11.1, which has only the older names, `tx_isolation` for `transaction_isolation` (asked once
+/// per process).
+async fn tx_names(url: &str, sql: &str) -> String {
+    use datarig_core::engine::Version;
+    static OLDER: OnceLock<bool> = OnceLock::new();
+    let older = match OLDER.get() {
+        Some(o) => *o,
+        None => {
+            let mut c = side(url).await;
+            let line: String = c.query_first("SELECT VERSION()").await.unwrap().expect("a version");
+            let _ = c.disconnect().await;
+            let v = Version::parse(&line).expect("the version line starts with its number");
+            *OLDER.get_or_init(|| line.contains("MariaDB") && v < Version::new(11, 1, 0))
+        }
+    };
+    if older { sql.replace("transaction_isolation", "tx_isolation") } else { sql.to_string() }
+}
+
 /// What MariaDB does otherwise, said on stderr with why.
 fn on_mariadb(test: &str, reason: &str) {
     let _ = writeln!(std::io::stderr(), "MARIADB {test}: {reason}");
@@ -625,7 +644,7 @@ async fn an_export_locks_no_rows_when_the_session_is_serializable() {
         assert_eq!(first.len() + rows.len(), 1_000);
         assert!(c.exported(export).await.0.unwrap().complete);
         assert_eq!(
-            c.rows("SELECT @@SESSION.transaction_isolation, @@SESSION.autocommit").await,
+            c.rows(&tx_names(&admin, "SELECT @@SESSION.transaction_isolation, @@SESSION.autocommit").await).await,
             [[Some("SERIALIZABLE".into()), Some(autocommit.into())]],
             "the session's own level is left as it was"
         );
@@ -819,6 +838,7 @@ async fn the_next_transactions_own_settings_are_never_used_up() {
         "SET @@`transaction_isolation` = 'SERIALIZABLE'",
         "/*!80000 SET TRANSACTION ISOLATION LEVEL SERIALIZABLE */",
     ] {
+        let set = &tx_names(&admin, set).await;
         c.ok(set).await;
         // MariaDB skips MySQL's version comments: that spelling sets nothing there, and the app
         // knows it, so its reads go on.
@@ -870,7 +890,7 @@ async fn the_next_transactions_own_settings_are_never_used_up() {
     // nothing.
     let refused = c.run("SET TRANSACTION ISOLATION LEVEL NO_SUCH_LEVEL").await;
     assert!(matches!(refused, DbEvent::Failed { .. }), "{refused:?}");
-    c.ok("SET @saved = @@transaction_isolation").await;
+    c.ok(&tx_names(&admin, "SET @saved = @@transaction_isolation").await).await;
     assert_eq!(counted(&mut c, &count).await, Ok(10));
 }
 

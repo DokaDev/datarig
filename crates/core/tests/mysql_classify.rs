@@ -118,6 +118,20 @@ fn mariadb(client: &[String]) -> bool {
     *MARIADB.get_or_init(|| run(client, "SELECT VERSION();").0.contains("MariaDB"))
 }
 
+/// The statement that turns the session's read-only on: MySQL's name, which MariaDB has from
+/// 11.1 on; an older MariaDB names it only `tx_read_only`.
+fn read_only_on(client: &[String]) -> &'static str {
+    use datarig_core::engine::Version;
+    let (out, _) = run(client, "SELECT VERSION();");
+    let line = out.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default();
+    let v = Version::parse(line).unwrap_or_else(|| panic!("a version line: {out}"));
+    if line.contains("MariaDB") && v < Version::new(11, 1, 0) {
+        "SET SESSION tx_read_only = ON;"
+    } else {
+        "SET SESSION transaction_read_only = ON;"
+    }
+}
+
 /// What MariaDB does otherwise, said on stderr with why.
 fn on_mariadb(test: &str, reason: &str) {
     let _ = writeln!(std::io::stderr(), "MARIADB {test}: {reason}");
@@ -179,7 +193,7 @@ fn reads_run_on_a_read_only_session_and_writes_fail_there() {
         texts.push((i, sql.replace("zz_classify", db)));
     }
     let statements: Vec<(usize, &str)> = texts.iter().map(|(i, s)| (*i, s.as_str())).collect();
-    let errors = errors(&client, "SET SESSION transaction_read_only = ON;", &statements);
+    let errors = errors(&client, read_only_on(&client), &statements);
     drop(cleanup);
     let (left, _) = run(&client, LEFT);
     assert!(left.trim().is_empty(), "{left}");

@@ -107,6 +107,16 @@ async fn mariadb(url: &str) -> bool {
     *MARIADB.get_or_init(|| line.contains("MariaDB"))
 }
 
+/// Whether the server is a MariaDB older than 11.1, which names the transaction settings only
+/// `tx_read_only` and `tx_isolation`.
+async fn older_tx_names_only(url: &str) -> bool {
+    let mut c = side(url).await;
+    let line: String = c.query_first("SELECT VERSION()").await.unwrap().expect("a version");
+    let _ = c.disconnect().await;
+    let v = datarig_core::engine::Version::parse(&line).expect("the version line starts with its number");
+    line.contains("MariaDB") && v < datarig_core::engine::Version::new(11, 1, 0)
+}
+
 /// What MariaDB says otherwise, on stderr (as the `SKIPPED` lines).
 fn on_mariadb(test: &str, what: &str) {
     let _ = writeln!(std::io::stderr(), "MARIADB {test}: {what}");
@@ -1213,6 +1223,13 @@ async fn a_line_of_the_other_engine_without_a_number_leaves_dollar_quotes_unknow
     let test = "a_line_of_the_other_engine_without_a_number_leaves_dollar_quotes_unknown";
     let Some(url) = my_url(test) else { return };
     let maria = mariadb(&url).await;
+    if maria && older_tx_names_only(&url).await {
+        on_mariadb(
+            test,
+            "below 11.1 it has no transaction_isolation, so a session behind MySQL's greeting does not connect",
+        );
+        return;
+    }
     let proxy = Proxy::start(&upstream(&url)).await;
     let (greeting, line) =
         if maria { ("8.4.6", "MariaDB-custom") } else { ("5.5.5-11.4.13-MariaDB", "8.0.mysql_aurora.3.04.0") };
