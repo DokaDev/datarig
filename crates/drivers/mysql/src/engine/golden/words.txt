@@ -70,30 +70,30 @@ MySQL 8.4.6 "x" None: Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
 MySQL 8.4.6 "11.4.5-MariaDB" Some(true): Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
 MySQL 8.4.6 "11.4.5-MariaDB" Some(false): Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
 MySQL 8.4.6 "11.4.5-MariaDB" None: Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
-MariaDB 10.6.0 "10.6.0-MariaDB" Some(true): None None
-MariaDB 10.6.0 "10.6.0-MariaDB" Some(false): None None
-MariaDB 10.6.0 "10.6.0-MariaDB" None: None None
-MariaDB 10.6.0 "10.11.9-MariaDB" Some(true): None None
-MariaDB 10.6.0 "10.11.9-MariaDB" Some(false): None None
-MariaDB 10.6.0 "10.11.9-MariaDB" None: None None
-MariaDB 10.6.0 "x-MariaDB" Some(true): None None
-MariaDB 10.6.0 "x-MariaDB" Some(false): None None
-MariaDB 10.6.0 "x-MariaDB" None: None None
-MariaDB 10.6.0 "8.4.6" Some(true): None None
-MariaDB 10.6.0 "8.4.6" Some(false): None None
-MariaDB 10.6.0 "8.4.6" None: None None
-MariaDB 11.4.13 "11.4.13-MariaDB" Some(true): None None
-MariaDB 11.4.13 "11.4.13-MariaDB" Some(false): None None
-MariaDB 11.4.13 "11.4.13-MariaDB" None: None None
-MariaDB 11.4.13 "10.11.9-MariaDB" Some(true): None None
-MariaDB 11.4.13 "10.11.9-MariaDB" Some(false): None None
-MariaDB 11.4.13 "10.11.9-MariaDB" None: None None
-MariaDB 11.4.13 "x-MariaDB" Some(true): None None
-MariaDB 11.4.13 "x-MariaDB" Some(false): None None
-MariaDB 11.4.13 "x-MariaDB" None: None None
-MariaDB 11.4.13 "8.4.6" Some(true): None None
-MariaDB 11.4.13 "8.4.6" Some(false): None None
-MariaDB 11.4.13 "8.4.6" None: None None
+MariaDB 10.6.0 "10.6.0-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 10.6.0 "10.6.0-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 10.6.0 "10.6.0-MariaDB" None: None Some(MariaDb)
+MariaDB 10.6.0 "10.11.9-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 10.6.0 "10.11.9-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 10.6.0 "10.11.9-MariaDB" None: None Some(MariaDb)
+MariaDB 10.6.0 "x-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 10.6.0 "x-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 10.6.0 "x-MariaDB" None: None Some(MariaDb)
+MariaDB 10.6.0 "8.4.6" Some(true): None Some(MariaDb)
+MariaDB 10.6.0 "8.4.6" Some(false): None Some(MariaDb)
+MariaDB 10.6.0 "8.4.6" None: None Some(MariaDb)
+MariaDB 11.4.13 "11.4.13-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 11.4.13 "11.4.13-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 11.4.13 "11.4.13-MariaDB" None: None Some(MariaDb)
+MariaDB 11.4.13 "10.11.9-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 11.4.13 "10.11.9-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 11.4.13 "10.11.9-MariaDB" None: None Some(MariaDb)
+MariaDB 11.4.13 "x-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 11.4.13 "x-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 11.4.13 "x-MariaDB" None: None Some(MariaDb)
+MariaDB 11.4.13 "8.4.6" Some(true): None Some(MariaDb)
+MariaDB 11.4.13 "8.4.6" Some(false): None Some(MariaDb)
+MariaDB 11.4.13 "8.4.6" None: None Some(MariaDb)
 MySQL 8.0.18 "8.0.18" Some(true): Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
 MySQL 8.0.18 "8.0.18" Some(false): Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
 MySQL 8.0.18 "8.0.18" None: Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
@@ -106,16 +106,16 @@ MySQL 8.0.18 "x" None: Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
 MySQL 8.0.18 "11.4.5-MariaDB" Some(true): Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
 MySQL 8.0.18 "11.4.5-MariaDB" Some(false): Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
 MySQL 8.0.18 "11.4.5-MariaDB" None: Some(MySqlTree) Some(MySql(MySqlEdit { nowait: true }))
-MariaDB 11.4.5 "11.4.5-MariaDB" Some(true): None None
-MariaDB 11.4.5 "11.4.5-MariaDB" Some(false): None None
-MariaDB 11.4.5 "11.4.5-MariaDB" None: None None
-MariaDB 11.4.5 "10.11.9-MariaDB" Some(true): None None
-MariaDB 11.4.5 "10.11.9-MariaDB" Some(false): None None
-MariaDB 11.4.5 "10.11.9-MariaDB" None: None None
-MariaDB 11.4.5 "x-MariaDB" Some(true): None None
-MariaDB 11.4.5 "x-MariaDB" Some(false): None None
-MariaDB 11.4.5 "x-MariaDB" None: None None
-MariaDB 11.4.5 "8.4.6" Some(true): None None
-MariaDB 11.4.5 "8.4.6" Some(false): None None
-MariaDB 11.4.5 "8.4.6" None: None None
+MariaDB 11.4.5 "11.4.5-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 11.4.5 "11.4.5-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 11.4.5 "11.4.5-MariaDB" None: None Some(MariaDb)
+MariaDB 11.4.5 "10.11.9-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 11.4.5 "10.11.9-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 11.4.5 "10.11.9-MariaDB" None: None Some(MariaDb)
+MariaDB 11.4.5 "x-MariaDB" Some(true): None Some(MariaDb)
+MariaDB 11.4.5 "x-MariaDB" Some(false): None Some(MariaDb)
+MariaDB 11.4.5 "x-MariaDB" None: None Some(MariaDb)
+MariaDB 11.4.5 "8.4.6" Some(true): None Some(MariaDb)
+MariaDB 11.4.5 "8.4.6" Some(false): None Some(MariaDb)
+MariaDB 11.4.5 "8.4.6" None: None Some(MariaDb)
 PostgreSQL 17.2: None None

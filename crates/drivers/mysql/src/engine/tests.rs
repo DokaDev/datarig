@@ -29,8 +29,8 @@ fn table() -> Vec<Row> {
         (my(8, 0, 40), tree, edit, false, false),
         (my(8, 1, 0), tree, edit, true, false),
         (my(8, 4, 6), tree, edit, true, false),
-        (maria(10, 6, 0), None, None, false, true),
-        (maria(11, 4, 13), None, None, false, true),
+        (maria(10, 6, 0), None, Some(EditFormat::MariaDb), false, true),
+        (maria(11, 4, 13), None, Some(EditFormat::MariaDb), false, true),
     ]
 }
 
@@ -250,7 +250,7 @@ fn legacy_answers_follow_the_greeting_when_the_line_names_the_other_engine() {
 }
 
 /// The edits a session takes follow MySQL's edit rules on the greeting's number even when the
-/// version line names MariaDB, whose own rules would refuse them.
+/// version line names MariaDB, whose own rules would write MariaDB's.
 #[test]
 fn the_mysql_edit_writer_reads_the_greeting_whatever_the_line_names() {
     let Fact::Known(rules) = EngineId::MySql.spec().edit else { panic!("MySQL takes edits") };
@@ -264,7 +264,8 @@ fn the_mysql_edit_writer_reads_the_greeting_whatever_the_line_names() {
         for own in [Some(true), Some(false), None] {
             let f = facts(&g, &report, own);
             assert_eq!(f.engine(), EngineId::MariaDb, "{g:?}");
-            assert!(matches!(f.engine().spec().edit, Fact::No(Why::NotBuilt)), "{g:?}");
+            let Fact::Known(its_own) = f.engine().spec().edit else { panic!("MariaDB takes edits") };
+            assert_eq!(its_own.writer(&f), Fact::Known(EditFormat::MariaDb), "{g:?}");
             assert_eq!(rules.writer(&f), want, "{g:?} {own:?}");
             let derived = match &want {
                 Fact::Known(format) => Some(*format),
