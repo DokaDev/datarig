@@ -165,11 +165,13 @@ impl Conn {
         let opts = ConnectOptions::new(page, role, &tag).read_only(read_only);
         let session = MyDriver.connect(&profile(url), role, opts, tx);
         let mut c = Conn { session, rx, id: 0, dialect: Dialect::MySql(Default::default()), edit: None, facts: None };
-        for ev in c.collect(|e| matches!(e, DbEvent::Edit(_)), 15).await {
+        for ev in c.collect(|e| matches!(e, DbEvent::Language(_)), 15).await {
             match ev {
                 DbEvent::Language(Language::Sql(d)) => c.dialect = d,
-                DbEvent::Edit(f) => c.edit = f,
-                DbEvent::Server(f) => c.facts = Some(f),
+                DbEvent::Server(f) => {
+                    c.edit = datarig_core::engine::said_words(&f).and_then(|(_, edit)| edit);
+                    c.facts = Some(f);
+                }
                 _ => {}
             }
         }

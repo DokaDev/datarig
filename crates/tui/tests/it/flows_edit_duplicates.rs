@@ -65,9 +65,11 @@ fn mysql(at: Version) -> DbEvent {
     DbEvent::Server(facts(EngineId::MySql, Fact::Known(at), EngineId::MySql, at))
 }
 
-/// The edits a MySQL session says its server takes (8.0.17 on: `nowait` true).
-fn edits(nowait: bool) -> DbEvent {
-    DbEvent::Edit(Some(EditFormat::MySql(MySqlEdit { nowait })))
+/// The profile's edits set to MySQL's without `nowait`, a format no server's facts say
+/// (`engine::said_words`: 8.0.17 on takes `nowait`), as another session's last word.
+fn edits_no_server_says(h: &mut Harness) {
+    let p = h.app.profiles[0].id;
+    h.app.conns.entry(p).edit = Some(Some(EditFormat::MySql(MySqlEdit { nowait: false })));
 }
 
 /// A MySQL profile, connected, the keys of `shop.items` read (no key): `meta` is what its
@@ -281,7 +283,7 @@ fn all_applied(h: &mut Harness) {
 #[test]
 fn a_duplicate_row_edit_is_withheld_when_the_structure_came_from_another_greeting() {
     let mut h = profile(vec![mysql(v(8, 0, 15))]);
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, SESSIONS_DIFFER);
@@ -295,7 +297,7 @@ fn a_duplicate_row_edit_is_withheld_when_the_tab_reports_two_engines() {
     let mut h = profile(vec![mysql(v(8, 4, 6))]);
     let two = facts(EngineId::MariaDb, Fact::Unknown(Why::EnginesDisagree), EngineId::MySql, v(8, 4, 6));
     let language = DbEvent::Language(Language::Sql(Dialect::MySql(MySqlMode::default())));
-    read(&mut h, vec![DbEvent::Server(two), language, edits(true)], false);
+    read(&mut h, vec![DbEvent::Server(two), language], false);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, SESSIONS_DIFFER);
@@ -306,7 +308,7 @@ fn a_duplicate_row_edit_is_withheld_when_the_tab_reports_two_engines() {
 fn a_duplicate_row_edit_is_withheld_when_the_metadata_session_reports_two_versions() {
     let two = facts(EngineId::MySql, Fact::Unknown(Why::VersionsDisagree), EngineId::MySql, v(8, 4, 6));
     let mut h = profile(vec![DbEvent::Server(two)]);
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, SESSIONS_DIFFER);
@@ -316,7 +318,7 @@ fn a_duplicate_row_edit_is_withheld_when_the_metadata_session_reports_two_versio
 #[test]
 fn a_duplicate_row_edit_is_withheld_while_the_tab_session_has_said_no_facts() {
     let mut h = profile(vec![mysql(v(8, 4, 6))]);
-    read(&mut h, vec![edits(true)], false);
+    read(&mut h, Vec::new(), false);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, NOT_CHECKED);
@@ -326,7 +328,7 @@ fn a_duplicate_row_edit_is_withheld_while_the_tab_session_has_said_no_facts() {
 #[test]
 fn a_duplicate_row_edit_is_withheld_while_the_metadata_session_has_said_no_facts() {
     let mut h = profile(Vec::new());
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, NOT_CHECKED);
@@ -337,8 +339,8 @@ fn a_duplicate_row_edit_is_withheld_while_the_metadata_session_has_said_no_facts
 #[test]
 fn a_duplicate_row_edit_is_withheld_when_the_tab_cannot_apply() {
     let mut h = profile(vec![mysql(v(8, 4, 6))]);
-    read(&mut h, vec![mysql(v(8, 0, 15)), DbEvent::Edit(None)], false);
-    meta_db(&mut h, edits(true));
+    read(&mut h, vec![mysql(v(8, 0, 15))], false);
+    meta_db(&mut h, mysql(v(8, 4, 6)));
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, SESSIONS_DIFFER);
@@ -363,15 +365,15 @@ fn third_tab(h: &mut Harness, says: Vec<DbEvent>) {
 /// profile's edits last, so the change is not refused up front.
 #[test]
 fn a_duplicate_row_edit_is_withheld_on_an_old_server_whose_format_came_from_another_tab() {
-    let mut h = profile(vec![mysql(v(8, 0, 15)), DbEvent::Edit(None)]);
-    read(&mut h, vec![mysql(v(8, 0, 15)), DbEvent::Edit(None)], false);
-    third_tab(&mut h, vec![mysql(v(8, 4, 6)), edits(true)]);
+    let mut h = profile(vec![mysql(v(8, 0, 15))]);
+    read(&mut h, vec![mysql(v(8, 0, 15))], false);
+    third_tab(&mut h, vec![mysql(v(8, 4, 6))]);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, TOO_OLD);
     // As before: with the tab's own word last, every edit is refused up front.
-    let mut h = profile(vec![mysql(v(8, 0, 15)), DbEvent::Edit(None)]);
-    read(&mut h, vec![mysql(v(8, 0, 15)), DbEvent::Edit(None)], false);
+    let mut h = profile(vec![mysql(v(8, 0, 15))]);
+    read(&mut h, vec![mysql(v(8, 0, 15))], false);
     h.keys("le");
     assert!(matches!(said(&mut h), Some(Msg::EditReadOnly { .. })));
     assert_eq!(h.app.key_context(), Ctx::Grid);
@@ -383,8 +385,9 @@ fn a_duplicate_row_edit_is_withheld_on_an_old_server_whose_format_came_from_anot
 #[test]
 fn a_duplicate_row_edit_is_withheld_when_a_third_tab_wrote_the_format() {
     let mut h = profile(vec![mysql(v(8, 4, 6))]);
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
-    third_tab(&mut h, vec![mysql(v(8, 0, 17)), edits(false)]);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
+    third_tab(&mut h, vec![mysql(v(8, 0, 17))]);
+    edits_no_server_says(&mut h);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, FORMAT_DIFFERS);
@@ -394,11 +397,12 @@ fn a_duplicate_row_edit_is_withheld_when_a_third_tab_wrote_the_format() {
 /// format, and the Apply is planned in it.
 #[test]
 fn a_format_written_after_the_target_was_ready_withholds_the_choice() {
-    let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    let mut h = profile(vec![mysql(v(8, 4, 6))]);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     change(&mut h, false);
     assert!(matches!(&rows(&h).edit.target, Target::Ready(_)));
-    third_tab(&mut h, vec![mysql(v(8, 4, 6)), edits(false)]);
+    third_tab(&mut h, vec![mysql(v(8, 4, 6))]);
+    edits_no_server_says(&mut h);
     apply_counted(&mut h, 2);
     withheld(&mut h, FORMAT_DIFFERS);
 }
@@ -408,15 +412,15 @@ fn a_format_written_after_the_target_was_ready_withholds_the_choice() {
 /// in force.
 #[test]
 fn a_format_change_while_the_rows_are_counted_cancels_the_apply() {
-    let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    let mut h = profile(vec![mysql(v(8, 4, 6))]);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     change(&mut h, false);
     h.command("apply");
     let asked = counts(&mut h);
     assert_eq!(asked.len(), 1);
     assert!(h.app.apply_wait.is_some(), "waiting for the count");
-    meta_db(&mut h, edits(false));
-    meta_db(&mut h, edits(true));
+    meta_db(&mut h, mysql(v(8, 0, 15)));
+    meta_db(&mut h, mysql(v(8, 4, 6)));
     assert!(h.app.apply_wait.is_none(), "the wait is cancelled");
     assert_eq!(said_text(&mut h).as_deref(), Some("The edit format changed while the rows were counted; apply again"));
     h.db(DbEvent::Counted { id: asked[0].0, result: Ok(2), snapshot: false });
@@ -438,12 +442,11 @@ fn a_mariadb_tab_withholds_duplicates_when_a_mysql_tab_set_the_format() {
         vec![
             DbEvent::Server(facts(EngineId::MariaDb, Fact::Known(v(11, 4, 13)), EngineId::MariaDb, v(11, 4, 13))),
             DbEvent::Language(Language::Sql(Dialect::MariaDb(MySqlMode::default()))),
-            DbEvent::Edit(None),
         ]
     };
     let mut h = profile(maria());
     read(&mut h, maria(), false);
-    third_tab(&mut h, vec![mysql(v(8, 4, 6)), edits(true)]);
+    third_tab(&mut h, vec![mysql(v(8, 4, 6))]);
     assert!(matches!(h.app.tab().exec.prepared.language().dialect(), Dialect::MariaDb(_)), "a MariaDB tab");
     change(&mut h, false);
     apply_counted(&mut h, 2);
@@ -460,8 +463,8 @@ fn a_mariadb_tab_withholds_duplicates_when_a_mysql_tab_set_the_format() {
 /// One greeting everywhere, the change of a row that matches two identical rows asked with
 /// `:apply`: the preview offers one or all, nothing sent yet.
 fn previewed() -> Harness {
-    let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    let mut h = profile(vec![mysql(v(8, 4, 6))]);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     offered(&h);
@@ -484,7 +487,7 @@ fn all_then_yes_refused(h: &mut Harness, words: &str) {
 #[test]
 fn a_format_change_with_the_preview_open_applies_nothing() {
     let mut h = previewed();
-    meta_db(&mut h, edits(false));
+    edits_no_server_says(&mut h);
     all_then_yes_refused(&mut h, FORMAT_DIFFERS);
 }
 
@@ -503,7 +506,7 @@ fn the_metadata_session_lost_and_opened_again_with_the_preview_open_applies_noth
     h.app.tabs.activate(0);
     h.app.focus = Focus::Results;
     meta_db(&mut h, mysql(v(8, 4, 6)));
-    meta_db(&mut h, edits(true));
+    meta_db(&mut h, mysql(v(8, 4, 6)));
     meta_db(&mut h, DbEvent::Connected);
     // The same server again, but not the session that read the structure: asked again, the
     // change of the two rows is still refused.
@@ -516,9 +519,9 @@ fn the_metadata_session_lost_and_opened_again_with_the_preview_open_applies_noth
 /// The structure came from another database's session, which is lost while the preview is open.
 #[test]
 fn the_other_databases_session_lost_with_the_preview_open_applies_nothing() {
-    let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
+    let mut h = profile(vec![mysql(v(8, 4, 6))]);
     h.app.tab_mut().context = SessionContext { database: Some("sales".into()), schema: None };
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     aux_db(&mut h, "sales", mysql(v(8, 4, 6)));
     aux_db(&mut h, "sales", DbEvent::Connected);
     aux_db(&mut h, "sales", DbEvent::Keys(Ok(items_keys())));
@@ -555,7 +558,7 @@ fn an_apply_in_flight_is_reported_whatever_the_sessions_say_meanwhile() {
         })
         .collect();
     assert_eq!(sent.len(), 1, "one Apply sent");
-    meta_db(&mut h, edits(false));
+    edits_no_server_says(&mut h);
     h.tab_db(0, mysql(v(8, 4, 7)));
     let (id, steps) = sent.into_iter().next().unwrap();
     let lines = h.app.edit_preview_view().expect("the preview still says it applies").lines;
@@ -589,7 +592,7 @@ fn an_apply_in_flight_is_reported_whatever_the_sessions_say_meanwhile() {
 #[test]
 fn a_choice_refused_before_the_facts_came_is_offered_once_they_do() {
     let mut h = profile(Vec::new());
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     withheld(&mut h, NOT_CHECKED);
@@ -606,8 +609,8 @@ fn a_choice_refused_before_the_facts_came_is_offered_once_they_do() {
 /// and all changes both rows.
 #[test]
 fn a_duplicate_row_edit_on_one_greeting_still_offers_one_or_all() {
-    let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    let mut h = profile(vec![mysql(v(8, 4, 6))]);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     change(&mut h, false);
     apply_counted(&mut h, 2);
     offered(&h);
@@ -618,9 +621,9 @@ fn a_duplicate_row_edit_on_one_greeting_still_offers_one_or_all() {
 /// structure comes from that database's metadata session, which greets as the tab's own.
 #[test]
 fn a_restored_mysql_tab_in_another_database_keeps_its_duplicate_choice() {
-    let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
+    let mut h = profile(vec![mysql(v(8, 4, 6))]);
     h.app.tab_mut().context = SessionContext { database: Some("sales".into()), schema: None };
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     aux_db(&mut h, "sales", mysql(v(8, 4, 6)));
     aux_db(&mut h, "sales", DbEvent::Connected);
     aux_db(&mut h, "sales", DbEvent::Keys(Ok(items_keys())));
@@ -638,8 +641,8 @@ fn a_restored_mysql_tab_in_another_database_keeps_its_duplicate_choice() {
 /// session once.
 #[test]
 fn a_structure_asked_before_the_metadata_session_opened_again_is_dropped() {
-    let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    let mut h = profile(vec![mysql(v(8, 4, 6))]);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     h.sent();
     h.keys("le");
     let asked = |h: &mut Harness| h.sent().iter().filter(|c| matches!(c, DbCommand::LoadStructure { .. })).count();
@@ -654,7 +657,7 @@ fn a_structure_asked_before_the_metadata_session_opened_again_is_dropped() {
     h.app.tabs.activate(0);
     h.app.focus = Focus::Results;
     meta_db(&mut h, mysql(v(8, 4, 6)));
-    meta_db(&mut h, edits(true));
+    meta_db(&mut h, mysql(v(8, 4, 6)));
     meta_db(&mut h, DbEvent::Connected);
     assert_ne!(h.app.conns.get(p).expect("the connection").generation, old, "opened again");
     h.app.transient = None;
@@ -678,9 +681,9 @@ fn an_aux_session_closed_while_idle_forgets_its_facts() {
         let p = h.app.profiles[0].id;
         h.app.conns.aux(p, "sales").expect("an aux session").facts.clone()
     };
-    let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
+    let mut h = profile(vec![mysql(v(8, 4, 6))]);
     h.app.tab_mut().context = SessionContext { database: Some("sales".into()), schema: None };
-    read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+    read(&mut h, vec![mysql(v(8, 4, 6))], false);
     aux_db(&mut h, "sales", mysql(v(8, 4, 6)));
     aux_db(&mut h, "sales", DbEvent::Connected);
     aux_db(&mut h, "sales", DbEvent::Keys(Ok(items_keys())));
@@ -707,9 +710,9 @@ fn an_aux_session_closed_while_idle_forgets_its_facts() {
     for end in
         [DbEvent::Lost { error: DbError::Closed }, DbEvent::ConnectFailed { error: DbError::Closed, auth: false }]
     {
-        let mut h = profile(vec![mysql(v(8, 4, 6)), edits(true)]);
+        let mut h = profile(vec![mysql(v(8, 4, 6))]);
         h.app.tab_mut().context = SessionContext { database: Some("sales".into()), schema: None };
-        read(&mut h, vec![mysql(v(8, 4, 6)), edits(true)], false);
+        read(&mut h, vec![mysql(v(8, 4, 6))], false);
         aux_db(&mut h, "sales", mysql(v(8, 4, 6)));
         assert!(facts(&h).is_some());
         aux_db(&mut h, "sales", end);
@@ -723,8 +726,8 @@ fn an_aux_session_closed_while_idle_forgets_its_facts() {
 #[test]
 fn a_text_duplicate_on_an_old_tab_fails_at_its_count() {
     let mut h = profile(vec![mysql(v(8, 4, 6))]);
-    read(&mut h, vec![mysql(v(8, 0, 15)), DbEvent::Edit(None)], true);
-    meta_db(&mut h, edits(true));
+    read(&mut h, vec![mysql(v(8, 0, 15))], true);
+    meta_db(&mut h, mysql(v(8, 4, 6)));
     change(&mut h, true);
     h.command("apply");
     let asked = counts(&mut h);

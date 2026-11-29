@@ -59,19 +59,13 @@ fn derived_answers_per_engine_and_version() {
 #[test]
 fn per_server_capabilities_are_the_drivers_with_the_servers_answers() {
     // The driver's own, as they were before any server answered.
-    assert_eq!(CAPABILITIES.language, Language::Sql(Dialect::MySql(MySqlMode::default())));
     assert_eq!(CAPABILITIES.explain, Some(ExplainFormat::MySqlTree));
     assert_eq!(CAPABILITIES.edit, Some(EditFormat::MySql(MySqlEdit { nowait: true })));
     for (g, ..) in table() {
         let d = derive(&facts(&g, &VersionReport::agreeing(&g), None), &Tracked::default());
         let c = d.capabilities;
-        assert_eq!((c.language, c.explain, c.edit), (d.language, d.explain, d.edit), "{g:?}");
-        let rest = Capabilities {
-            language: CAPABILITIES.language,
-            explain: CAPABILITIES.explain,
-            edit: CAPABILITIES.edit,
-            ..c
-        };
+        assert_eq!((c.explain, c.edit), (d.explain, d.edit), "{g:?}");
+        let rest = Capabilities { explain: CAPABILITIES.explain, edit: CAPABILITIES.edit, ..c };
         assert_eq!(format!("{rest:?}"), format!("{CAPABILITIES:?}"), "{g:?}");
     }
 }
@@ -247,8 +241,7 @@ fn legacy_answers_follow_the_greeting_when_the_line_names_the_other_engine() {
                 false => with_dollar_quotes(a.language, DollarQuotes::NotKnown),
             };
             assert_eq!((d.language, d.explain, d.edit), (language, a.explain, a.edit), "{g:?}");
-            let capabilities = Capabilities { language, ..a.capabilities };
-            assert_eq!(format!("{:?}", d.capabilities), format!("{:?}", capabilities), "{g:?}");
+            assert_eq!(format!("{:?}", d.capabilities), format!("{:?}", a.capabilities), "{g:?}");
         }
         let i = identity(&g, &report);
         assert_eq!(i.engine, Fact::Known(line_engine), "{g:?}");
@@ -719,30 +712,49 @@ fn own_read_texts_are_todays_on_both_engines() {
     assert_eq!(got.len(), want.len());
 }
 
-/// The namespaces the driver offers before a session answered are those of each engine it
-/// serves.
-#[test]
-fn the_drivers_hierarchy_is_each_engines() {
-    for e in ENGINES {
-        assert_eq!(CAPABILITIES.hierarchy, e.spec().hierarchy, "{e:?}");
+/// What a session says of its server's plan format and edits ([`derive`]) on every shape of its
+/// facts, one line per shape: each greeting of [`table`] and around the plan's thresholds, with
+/// a version line that agrees, gives another number, gives none or names the other engine,
+/// each with the own-id check passed, failed and not made; and PostgreSQL's facts, which no
+/// session of this driver finds.
+fn derived_words() -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let mut greetings: Vec<Greeting> = table().into_iter().map(|(g, ..)| g).collect();
+    greetings.extend([my(8, 0, 18), maria(11, 4, 5)]);
+    for g in greetings {
+        let (other_number, no_number, other_engine) = match g.mariadb {
+            true => ("10.11.9-MariaDB", "x-MariaDB", "8.4.6"),
+            false => ("8.0.99", "x", "11.4.5-MariaDB"),
+        };
+        let line = |l: &str| judge(&g, Some(Value::Bytes(l.as_bytes().to_vec()))).expect("a line");
+        for report in [VersionReport::agreeing(&g), line(other_number), line(no_number), line(other_engine)] {
+            for own in [Some(true), Some(false), None] {
+                let d = derive(&facts(&g, &report, own), &Tracked::default());
+                let _ = writeln!(out, "{} {:?} {own:?}: {:?} {:?}", g.label(), report.line, d.explain, d.edit);
+            }
+        }
     }
+    let pg = ServerFacts {
+        version: Fact::Known(Version::new(17, 2, 0)),
+        version_text: Some("17.2".into()),
+        provider: Fact::Unknown(Why::NotChecked),
+        topology: Fact::Known(Topology::Direct),
+        detail: EngineFacts::Postgres(PgFacts::default()),
+    };
+    let d = derive(&pg, &Tracked::default());
+    let _ = writeln!(out, "PostgreSQL 17.2: {:?} {:?}", d.explain, d.edit);
+    out
 }
 
-/// The language a session of the driver starts in before it says its sql mode: MySQL's, in the
-/// default mode, whichever engine of the family answers (the first's).
+/// The plan format and edits a session says follow its facts as recorded (`golden/words.txt`).
 #[test]
-fn every_engines_language_is_its_drivers() {
-    for e in ENGINES {
-        assert_eq!(CAPABILITIES.language, Language::Sql(Dialect::MySql(MySqlMode::default())), "{e:?}");
+fn said_words_answers_as_derive() {
+    let got = derived_words();
+    let want = include_str!("golden/words.txt");
+    let (got, want): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+    for (n, (got, want)) in got.iter().zip(&want).enumerate() {
+        assert_eq!(got, want, "line {}", n + 1);
     }
-}
-
-/// The language the driver offers before a session said its sql mode is the first engine's of
-/// the family, as a profile with any of its driver names expects it.
-#[test]
-fn the_drivers_language_is_the_familys_first() {
-    assert_eq!(CAPABILITIES.language, ENGINES[0].spec().language);
-    for e in ENGINES {
-        assert_eq!(CAPABILITIES.language, datarig_core::engine::expected(e.spec().key).language(), "{e:?}");
-    }
+    assert_eq!(got.len(), want.len());
 }

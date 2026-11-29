@@ -651,3 +651,26 @@ fn the_monitor_group_is_known_where_a_format_exists() {
     }
     assert!(matches!(&EngineId::MariaDb.spec().monitor, Fact::No(Why::NotBuilt)));
 }
+
+/// A PostgreSQL session says no plan format and no edits of its server (its driver's answer
+/// holds); a MySQL-family session says those of its greeting's engine at its greeting's number,
+/// whichever engine the facts name (MariaDB's line under MySQL's greeting below).
+#[test]
+fn said_words_are_the_greetings_engines() {
+    let facts = |detail| ServerFacts {
+        version: Fact::Unknown(Why::EnginesDisagree),
+        version_text: None,
+        provider: Fact::Unknown(Why::NotChecked),
+        topology: Fact::Unknown(Why::NotChecked),
+        detail,
+    };
+    assert_eq!(said_words(&facts(EngineFacts::Postgres(PgFacts::default()))), None);
+    let mysql = MyFacts::new(Version::new(8, 4, 6), EngineId::MySql);
+    let edits = EditFormat::MySql(crate::driver::MySqlEdit { nowait: true });
+    let tree_and_edits = Some((Some(ExplainFormat::MySqlTree), Some(edits)));
+    assert_eq!(said_words(&facts(EngineFacts::MariaDb(mysql.clone()))), tree_and_edits);
+    assert_eq!(said_words(&facts(EngineFacts::MySql(mysql))), tree_and_edits);
+    let mariadb = MyFacts::new(Version::new(11, 4, 5), EngineId::MariaDb);
+    assert_eq!(said_words(&facts(EngineFacts::MySql(mariadb.clone()))), Some((None, None)));
+    assert_eq!(said_words(&facts(EngineFacts::MariaDb(mariadb))), Some((None, None)));
+}

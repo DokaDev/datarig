@@ -287,7 +287,7 @@ fn an_environment_that_is_not_defined_refuses() {
 #[test]
 fn a_server_that_takes_no_edits_refuses() {
     let mut h = users(Lang::En);
-    h.db(DbEvent::Edit(None));
+    h.db(mysql_facts_saying(false, None, None));
     h.keys("e");
     assert_eq!(said(&mut h), read_only("this connection type can't edit data"));
     assert!(asked(&mut h).is_empty());
@@ -1244,7 +1244,7 @@ fn a_result_that_cannot_be_edited_offers_no_edits() {
     assert!(edits(&h).batch.is_empty());
     // A server that takes no edits.
     let mut h = users(Lang::En);
-    h.db(DbEvent::Edit(None));
+    h.db(mysql_facts_saying(false, None, None));
     right_click_cell(&mut h, 0, 1);
     assert_eq!(menu_edits(&h), Vec::<String>::new(), "no edits on this server");
     assert_eq!(menu_dimmed_edits(&h), dimmed(&[(EDIT_CELL, "not editable")]));
@@ -1453,6 +1453,10 @@ fn a_copied_timestamp_still_pastes_into_a_result_of_the_same_zone_on_every_famil
             for ev in said() {
                 h.db(ev);
             }
+            // The profile's edits MySQL's, as a MySQL session of it said last: a MariaDB
+            // session's facts say none.
+            let p = h.app.profiles[0].id;
+            h.app.conns.entry(p).edit = Some(Some(MYSQL_EDITS));
             let columns = vec![
                 col("id", "bigint", ValueKind::Integer),
                 col("email", "varchar", ValueKind::Text),
@@ -1520,9 +1524,10 @@ fn a_mysql_timestamp_copied_is_not_pasted_into_a_time_with_a_zone_of_another_ser
     use datarig_core::sql::dialect::{Dialect, Language};
     let mut h = mysql_users("+09:00", "utf8mb4");
     h.keys("lly");
-    // The server is a PostgreSQL one now (a new tab reads its driver again), its nickname a
-    // `timestamptz`.
+    // The server is a PostgreSQL one now (a new tab reads its profile's driver again), its
+    // nickname a `timestamptz`.
     h.driver.mysql.store(false, std::sync::atomic::Ordering::SeqCst);
+    h.app.profiles[0].driver = "postgres".into();
     h.ctrl('t');
     mysql_again(&mut h, "+00:00", "timestamptz", ValueKind::TimestampTz);
     assert_eq!(h.app.tab_language(h.app.tab().id), Language::Sql(Dialect::Postgres));

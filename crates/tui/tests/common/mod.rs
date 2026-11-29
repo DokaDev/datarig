@@ -9,7 +9,7 @@ use datarig_core::config::Config;
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
     Canceller, Capabilities, ColumnMeta, ColumnOrigin, ConnectOptions, DbCommand, DbEvent, Driver, ExplainFormat,
-    Hierarchy, KeyCatalog, PingError, PingInfo, Session, SessionRole, ValueKind,
+    KeyCatalog, PingError, PingInfo, Session, SessionRole, ValueKind,
 };
 use datarig_core::driver::{PagingMode, TxRule};
 use datarig_core::profile::ConnectionConfig;
@@ -112,17 +112,13 @@ pub struct FakeDriver {
     pub no_ddl: Arc<AtomicBool>,
     /// Without `Capabilities::explain` (as a driver that cannot produce a statement's plan).
     pub no_explain: Arc<AtomicBool>,
-    /// A MySQL driver's language, namespaces and plan format (the default sql mode until a
-    /// session says otherwise, `DbEvent::Language`; MySQL's tree until one says otherwise,
-    /// `DbEvent::Explain`). Set before the app reads the driver.
+    /// A MySQL driver's plan format and edits (MySQL's tree until a session's facts say
+    /// otherwise, `engine::said_words`). Set before the app reads the driver.
     pub mysql: Arc<AtomicBool>,
     /// Without `Capabilities::manual_commit` (as a driver that cannot commit by hand).
     pub no_manual: Arc<AtomicBool>,
     /// With `Capabilities::monitor` (a driver that opens monitor sessions).
     pub monitor: Arc<AtomicBool>,
-    /// Without `Capabilities::cancel` (as a driver that says it cannot stop a statement on the
-    /// server); its sessions still take a cancel as every fake session does.
-    pub no_cancel: Arc<AtomicBool>,
 }
 
 /// What a session on a PostgreSQL server of version `17.2` reached directly found it to be.
@@ -162,20 +158,11 @@ impl Driver for FakeDriver {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             server_paging: true,
-            cancel: !self.no_cancel.load(Ordering::SeqCst),
             introspection: true,
             key_metadata: true,
             contexts: true,
             structure: !self.no_structure.load(Ordering::SeqCst),
             ddl: !self.no_ddl.load(Ordering::SeqCst),
-            language: match self.mysql.load(Ordering::SeqCst) {
-                true => Language::Sql(Dialect::MySql(Default::default())),
-                false => Language::Sql(Dialect::Postgres),
-            },
-            hierarchy: match self.mysql.load(Ordering::SeqCst) {
-                true => Hierarchy::SchemaOnly,
-                false => Hierarchy::DatabaseSchema,
-            },
             explain: (!self.no_explain.load(Ordering::SeqCst)).then(|| match self.mysql.load(Ordering::SeqCst) {
                 true => ExplainFormat::MySqlTree,
                 false => ExplainFormat::PostgresJson,
@@ -1508,6 +1495,43 @@ impl FileSystem for FakeFs {
         self.wait(path);
         RealFileSystem.create_dir(path)
     }
+}
+
+/// The edits a MySQL server of 8.0.17 or later takes.
+pub const MYSQL_EDITS: datarig_core::driver::EditFormat =
+    datarig_core::driver::EditFormat::MySql(datarig_core::driver::MySqlEdit { nowait: true });
+
+/// What a MySQL-family session says its server is (`DbEvent::Server`), for a server whose plan
+/// format and edits, as the app reads them from its facts (`engine::said_words`), are `explain`
+/// and `edit`: MariaDB 11.4.5 with `maria` (no plan, no edits), else MySQL 8.4.6 for both, 8.0.16
+/// for the plan alone and 8.0.15 for neither. Fails unless the facts say those words.
+pub fn mysql_facts_saying(
+    maria: bool,
+    explain: Option<datarig_core::driver::ExplainFormat>,
+    edit: Option<datarig_core::driver::EditFormat>,
+) -> DbEvent {
+    use datarig_core::engine::{EngineFacts, EngineId, Fact, MyFacts, ServerFacts, Topology, Version, Why};
+    let (engine, (major, minor, patch)) = match (maria, explain.is_some(), edit.is_some()) {
+        (true, ..) => (EngineId::MariaDb, (11, 4, 5)),
+        (false, true, true) => (EngineId::MySql, (8, 4, 6)),
+        (false, true, false) => (EngineId::MySql, (8, 0, 16)),
+        (false, false, _) => (EngineId::MySql, (8, 0, 15)),
+    };
+    let handshake = Version::new(major, minor, patch);
+    let my = MyFacts::new(handshake, engine);
+    let detail = match maria {
+        true => EngineFacts::MariaDb(my),
+        false => EngineFacts::MySql(my),
+    };
+    let facts = ServerFacts {
+        version: Fact::Known(handshake),
+        version_text: None,
+        provider: Fact::Unknown(Why::NotChecked),
+        topology: Fact::Known(Topology::Direct),
+        detail,
+    };
+    assert_eq!(datarig_core::engine::said_words(&facts), Some((explain, edit)), "the words its facts say");
+    DbEvent::Server(std::sync::Arc::new(facts))
 }
 
 /// What a MySQL-family session says first: what its server is, MariaDB with `maria` (its

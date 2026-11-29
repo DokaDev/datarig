@@ -19,7 +19,7 @@ use datarig_core::driver::{
     CancelFailure, Cell, ConnectOptions, DbCommand, DbError, DbEvent, Driver, EditFormat, ExplainFormat, ExportBatch,
     ExportGuard, MySqlEdit, OwnSession, PagingMode, Session, SessionRole, SessionStatement, TxRule,
 };
-use datarig_core::engine::{EngineId, Fact, ServerFacts, Topology, Version, Why};
+use datarig_core::engine::{EngineId, Fact, ServerFacts, Topology, Version, Why, said_words};
 use datarig_core::export::keyset::{CHUNK_ROWS, Keyset};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::{Dialect, DollarQuotes, Language, MySqlMode};
@@ -285,7 +285,7 @@ async fn the_session_says_language_explain_edit_then_connected() {
     let Some(url) = my_url(test) else { return };
     let maria = mariadb(&url).await;
     if maria {
-        on_mariadb(test, "the server gives no plan format and takes no edits: Explain(None), Edit(None)");
+        on_mariadb(test, "the server gives no plan format and takes no edits: its facts say neither");
     }
     let (explain, edit) = match maria {
         true => (None, None),
@@ -294,23 +294,18 @@ async fn the_session_says_language_explain_edit_then_connected() {
     for role in [SessionRole::Query, SessionRole::Meta] {
         let (mut c, before) = Conn::start(&url, role, test).await;
         let n = before.len();
-        assert!(n >= 3, "{role:?}: {before:?}");
-        let last = &before[n - 3..];
-        let DbEvent::Language(Language::Sql(d @ (Dialect::MySql(mode) | Dialect::MariaDb(mode)))) = last[0] else {
-            panic!("{role:?}: a language third from last: {before:?}")
+        assert!(n >= 1, "{role:?}: {before:?}");
+        let DbEvent::Language(Language::Sql(d @ (Dialect::MySql(mode) | Dialect::MariaDb(mode)))) = before[n - 1]
+        else {
+            panic!("{role:?}: a language last: {before:?}")
         };
         assert_eq!(d.engine(), engine(maria), "{role:?}: {d:?}");
         assert!(!mode.ansi_quotes && !mode.no_backslash_escapes, "{role:?}: the server's default mode: {mode:?}");
-        assert!(matches!(&last[1], DbEvent::Explain(e) if *e == explain), "{role:?}: {before:?}");
-        assert!(matches!(&last[2], DbEvent::Edit(e) if *e == edit), "{role:?}: {before:?}");
-        // Said once each.
-        for (what, said) in [
-            ("Language", before.iter().filter(|e| matches!(e, DbEvent::Language(_))).count()),
-            ("Explain", before.iter().filter(|e| matches!(e, DbEvent::Explain(_))).count()),
-            ("Edit", before.iter().filter(|e| matches!(e, DbEvent::Edit(_))).count()),
-        ] {
-            assert_eq!(said, 1, "{role:?}: {what}: {before:?}");
-        }
+        // The plan format and edits are what its facts say, said once.
+        let (_, explains, edits) = words(&before);
+        assert_eq!((explains, edits), (vec![explain], vec![edit]), "{role:?}: {before:?}");
+        let languages = before.iter().filter(|e| matches!(e, DbEvent::Language(_))).count();
+        assert_eq!(languages, 1, "{role:?}: Language: {before:?}");
         if role == SessionRole::Query {
             let after = c.next(10).await;
             assert!(matches!(after, DbEvent::SessionValues(_)), "{after:?}");
@@ -483,12 +478,17 @@ fn facts_first(role: SessionRole, before: &[DbEvent]) -> Arc<ServerFacts> {
     facts.clone()
 }
 
-/// The language, plan format and edits a session said before `Connected`.
+/// The language a session said before `Connected`, and the plan format and edits its facts say
+/// (`engine::said_words`).
 fn words(before: &[DbEvent]) -> (Vec<Language>, Vec<Option<ExplainFormat>>, Vec<Option<EditFormat>>) {
     let language = before.iter().filter_map(|e| if let DbEvent::Language(l) = e { Some(*l) } else { None });
-    let explain = before.iter().filter_map(|e| if let DbEvent::Explain(f) = e { Some(*f) } else { None });
-    let edit = before.iter().filter_map(|e| if let DbEvent::Edit(f) = e { Some(*f) } else { None });
-    (language.collect(), explain.collect(), edit.collect())
+    let said: Vec<_> =
+        before.iter().filter_map(|e| if let DbEvent::Server(f) = e { said_words(f) } else { None }).collect();
+    (
+        language.collect(),
+        said.iter().map(|(explain, _)| *explain).collect(),
+        said.iter().map(|(_, edit)| *edit).collect(),
+    )
 }
 
 /// Every role's session says what the server is first and once: the engine its own version line

@@ -578,7 +578,7 @@ fn shown_whole(d: Dialect, rs: &ResultSet, col: usize, text: &str, server_zone: 
 }
 
 impl App {
-    /// The edits tab `tab`'s server takes: as a session of its profile said (`DbEvent::Edit`),
+    /// The edits tab `tab`'s server takes: as a session of its profile said (`engine::said_words`),
     /// else its driver's (`Capabilities::edit`). `None` without a profile, or when the profile or
     /// its driver is unknown.
     pub(crate) fn tab_edit_format(&self, tab: TabId) -> Option<EditFormat> {

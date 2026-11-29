@@ -13,10 +13,10 @@ mod mysql;
 pub(crate) use family::{Family, family};
 
 use crate::session::{Tracked, my_error};
-use datarig_core::driver::{Capabilities, DbError, EditFormat, ExplainFormat, Hierarchy, MySqlEdit};
+use datarig_core::driver::{Capabilities, DbError, EditFormat, ExplainFormat, MySqlEdit};
 use datarig_core::engine::mysql_family::line_names_mariadb;
 use datarig_core::engine::{
-    EngineFacts, EngineId, Fact, MyFacts, PingIdentity, ServerFacts, Support, Topology, Version, Why, plan_of,
+    EngineFacts, EngineId, Fact, MyFacts, PingIdentity, ServerFacts, Support, Topology, Version, Why, said_words,
 };
 use datarig_core::monitor::{MonitorFormat, MySqlMonitor};
 use datarig_core::sql::dialect::{Dialect, DollarQuotes, Language, MySqlMode};
@@ -31,19 +31,11 @@ pub(crate) const ENGINES: &[EngineId] = &[EngineId::MySql, EngineId::MariaDb];
 /// What the driver offers before a session said what its server takes.
 pub(crate) const CAPABILITIES: Capabilities = Capabilities {
     server_paging: true,
-    cancel: true,
     introspection: true,
     key_metadata: true,
     contexts: false,
     structure: true,
     ddl: true,
-    language: Language::Sql(Dialect::MySql(MySqlMode {
-        ansi_quotes: false,
-        no_backslash_escapes: false,
-        dollar_quotes: DollarQuotes::NotRead,
-        ignore_space: false,
-    })),
-    hierarchy: Hierarchy::SchemaOnly,
     explain: Some(ExplainFormat::MySqlTree),
     reads_held_to_end: true,
     export: true,
@@ -301,24 +293,10 @@ pub(crate) fn derive(facts: &ServerFacts, tracked: &Tracked) -> Derived {
     // The greeting's engine and number, whichever engine the version line names.
     let greeting = Greeting::of(facts);
     let language = Language::Sql(dialect(&greeting, tracked.mode(dollar_quotes(facts))));
-    // The plan rules of the greeting's engine (`engine::plan_of`). PostgreSQL's facts, which no
-    // session of this driver finds, get none, as before.
-    let explain = match &facts.detail {
-        EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => match plan_of(facts) {
-            Fact::Known(format) => Some(format),
-            Fact::No(_) | Fact::Unknown(_) => None,
-        },
-        EngineFacts::Postgres(_) => None,
-    };
-    // The edit rules of the greeting's engine, which read the greeting's number.
-    let edit = match engine_of(greeting.mariadb).spec().edit {
-        Fact::Known(rules) => match rules.writer(facts) {
-            Fact::Known(format) => Some(format),
-            Fact::No(_) | Fact::Unknown(_) => None,
-        },
-        Fact::No(_) | Fact::Unknown(_) => None,
-    };
-    Derived { language, explain, edit, capabilities: Capabilities { language, explain, edit, ..CAPABILITIES } }
+    // The plan and edit rules of the greeting's engine (`engine::said_words`). PostgreSQL's
+    // facts, which no session of this driver finds, get none, as before.
+    let (explain, edit) = said_words(facts).unwrap_or((None, None));
+    Derived { language, explain, edit, capabilities: Capabilities { explain, edit, ..CAPABILITIES } }
 }
 
 /// Whether a session on the server of `facts` reads dollar quotes: as the rules of the engine

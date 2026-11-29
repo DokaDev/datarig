@@ -338,19 +338,21 @@ impl App {
             // The mode a new session of the profile starts in (MySQL): a tab's first run is
             // checked in it before the tab's own session says.
             DbEvent::Language(lang) => self.set_profile_language(id, lang),
-            // The plan format its server gives (the plan actions follow it).
-            DbEvent::Explain(format) => self.conns.entry(id).explain = Some(format),
-            // What the server is: the profile's rules until the attempt ends.
-            // What the profile's statements are judged on was fed already (`on_target_event`).
+            // What the server is: the profile's rules until the attempt ends, with the plan format
+            // and the edits it says the server gives and takes (the plan and edit actions follow
+            // them). What the profile's statements are judged on was fed already
+            // (`on_target_event`).
             DbEvent::Server(facts) => {
-                self.conns.entry(id).facts = Some(facts);
+                let c = self.conns.entry(id);
+                if let Some((explain, edit)) = datarig_core::engine::said_words(&facts) {
+                    (c.explain, c.edit) = (Some(explain), Some(edit));
+                }
+                c.facts = Some(facts);
                 let tabs: Vec<TabId> = self.tabs.iter().filter(|t| t.profile == Some(id)).map(|t| t.id).collect();
                 for t in tabs {
                     self.sync_tab_language(t);
                 }
             }
-            // The edits its server takes.
-            DbEvent::Edit(format) => self.conns.entry(id).edit = Some(format),
             // A query session's own (copying its values as SQL needs it).
             DbEvent::SessionValues(_) | DbEvent::TextStyle(_) | DbEvent::ValuesNotKnown { .. } => {}
             // A monitor session's own.

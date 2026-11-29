@@ -102,7 +102,7 @@ impl WiredSession {
                 DbEvent::Server(_) => {}
                 DbEvent::Encryption(datarig_core::tls::Encryption::Plain) => {}
                 DbEvent::Isolation(_) | DbEvent::Autocommit(_) => {}
-                DbEvent::Language(_) | DbEvent::Explain(_) | DbEvent::Edit(_) => {}
+                DbEvent::Language(_) => {}
                 // A PostgreSQL session says its date settings as the server reported them.
                 DbEvent::TextStyle(_) => {}
                 DbEvent::Connected => return Ok(()),

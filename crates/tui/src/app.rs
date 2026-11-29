@@ -993,7 +993,7 @@ impl App {
     /// (`DbEvent::Language`: a MySQL or MariaDB session's engine and sql mode), else the one the
     /// profile's last session said, each only when it is of an engine the profile expects (a
     /// MySQL profile may reach MariaDB, and the reverse; the profile may have changed its
-    /// driver), else its driver's (`Capabilities::language`; the default when no driver serves
+    /// driver), else its engine's (`Expected::language`; the default when no engine serves
     /// it). Once the tab's open session, else the profile's open metadata session of the
     /// current attempt, said what its server is (of an engine the profile expects), [`Rules::Server`]
     /// with those facts, its text read in the same language.
@@ -1036,7 +1036,7 @@ impl App {
     }
 
     /// The plan format tab `tab`'s server gives: as a session of its profile said
-    /// (`DbEvent::Explain`: none on MariaDB), else its driver's (`Capabilities::explain`). A
+    /// (`engine::said_words`: none on MariaDB), else its driver's (`Capabilities::explain`). A
     /// tab without a profile, or whose profile or driver is unknown, counts as PostgreSQL's
     /// ([`datarig_core::engine::UNBOUND_TAB_PLAN`]): its text is in the default language,
     /// PostgreSQL ([`App::tab_language`]), so the plan actions stay offered as they always were
@@ -1053,14 +1053,15 @@ impl App {
 
     /// The language of a tab bound to `profile` ([`App::tab_language`]), before the tab exists.
     pub(crate) fn profile_language(&self, profile: Option<ProfileId>) -> Language {
-        self.profile_capabilities(profile).map_or_else(Language::default, |c| c.language)
+        profile.and_then(|id| self.profile(id)).map_or_else(Language::default, |p| p.expected().language())
     }
 
     /// Whether `profile`'s server has one level of namespaces (`Hierarchy::SchemaOnly`, MySQL: a
     /// database is the schema, and a session moves between them): the explorer lists them under
     /// the profile, and a tab works in one of them (its context's schema).
     pub fn schema_only(&self, profile: Option<ProfileId>) -> bool {
-        self.profile_capabilities(profile).is_some_and(|c| c.hierarchy == datarig_core::driver::Hierarchy::SchemaOnly)
+        let profile = profile.and_then(|id| self.profile(id));
+        profile.and_then(|p| p.expected().hierarchy()) == Some(datarig_core::driver::Hierarchy::SchemaOnly)
     }
 
     /// The capabilities of `profile`'s driver; `None` without a profile, or when the profile
