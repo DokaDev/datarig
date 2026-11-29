@@ -217,8 +217,11 @@ still refuses their writes.
 
 ## Editing data
 
-[Editing a result](editing.md) needs MySQL 8.0.17 or later; MariaDB and older servers show
-their results read-only ("this connection type can't edit data").
+[Editing a result](editing.md) needs MySQL 8.0.17 or later, or MariaDB (every supported
+version); older MySQL servers show their results read-only ("this connection type can't edit
+data"). On MariaDB a text is compared under `utf8mb4_nopad_bin` instead of MySQL's
+`utf8mb4_0900_bin`, and a row another session holds fails at once (`FOR UPDATE NOWAIT`). A
+MariaDB JSON column is text there (`LONGTEXT`), and is compared byte for byte like any text.
 
 - **Finding a row.** Without the key in the result, a row is found by its values that compare
   exactly: integers, `DECIMAL`, `BIT`, `YEAR`, dates and times, bytes, and text, `ENUM` and
@@ -294,7 +297,7 @@ After a typed password is refused, datarig shows the error instead of asking aga
 
 - The plan view on MariaDB: the plan actions are not offered there, and `EXPLAIN` runs and
   shows its text. MariaDB is reached through the MySQL driver.
-- Editing data on MariaDB and on MySQL before 8.0.17.
+- Editing data on MySQL before 8.0.17.
 - A `USE` typed in a console is not followed by the tab's header and completion; use `:use`.
 - The estimates are the server's (`TABLE_ROWS`), which can be far off for InnoDB.
 - A view whose table was dropped is listed without columns, and a database that does not exist

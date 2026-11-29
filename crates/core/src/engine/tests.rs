@@ -476,7 +476,7 @@ fn server_cancel_on_every_engine() {
 /// Whether one or all of identical rows may be offered, per engine: always on PostgreSQL; on
 /// MySQL only when both sessions said what their server is, report one engine at one known
 /// version, and the applying session takes the format used, the first failing cause given;
-/// MariaDB takes no edits at all.
+/// MariaDB's choice is asked in `mariadb_edits_hold_on_an_unknown_version`.
 #[test]
 fn duplicates_choice_on_every_engine() {
     use crate::driver::{EditFormat, MySqlEdit};
@@ -486,7 +486,6 @@ fn duplicates_choice_on_every_engine() {
     for (a, b) in [(None, None), (Some(&my846), None), (None, Some(&my846)), (Some(&my846), Some(&my846))] {
         assert_eq!(pg.duplicates_choice(a, b, EditFormat::Postgres), Fact::Known(()));
     }
-    assert!(matches!(EngineId::MariaDb.spec().edit, Fact::No(Why::NotBuilt)));
     let Fact::Known(my) = EngineId::MySql.spec().edit.clone() else { panic!("MySQL takes edits") };
     let f = EditFormat::MySql(MySqlEdit { nowait: true });
     let with_version = |v: Fact<Version>| ServerFacts { version: v, ..my846.clone() };
@@ -671,8 +670,9 @@ fn said_words_are_the_greetings_engines() {
     assert_eq!(said_words(&facts(EngineFacts::MariaDb(mysql.clone()))), tree_and_edits);
     assert_eq!(said_words(&facts(EngineFacts::MySql(mysql))), tree_and_edits);
     let mariadb = MyFacts::new(Version::new(11, 4, 5), EngineId::MariaDb);
-    assert_eq!(said_words(&facts(EngineFacts::MySql(mariadb.clone()))), Some((None, None)));
-    assert_eq!(said_words(&facts(EngineFacts::MariaDb(mariadb))), Some((None, None)));
+    let maria = Some((None, Some(EditFormat::MariaDb)));
+    assert_eq!(said_words(&facts(EngineFacts::MySql(mariadb.clone()))), maria);
+    assert_eq!(said_words(&facts(EngineFacts::MariaDb(mariadb))), maria);
 }
 
 /// A `mariadb` profile reads MariaDB's own spec before it connects: its language and its form
@@ -698,4 +698,34 @@ fn a_mysql_profile_is_unchanged() {
     assert!(m.admits(EngineId::MySql) && m.admits(EngineId::MariaDb));
     assert_eq!(m.preset(), Some(Dbms::MySql));
     assert_eq!(m.form_scheme(), Scheme::MySql);
+}
+
+/// MariaDB's edits are its own writer on every version, known or not (its form needs nothing a
+/// supported version lacks); the choice among identical rows asks what MySQL's does, the
+/// sessions' versions first.
+#[test]
+fn mariadb_edits_hold_on_an_unknown_version() {
+    let Fact::Known(rules) = EngineId::MariaDb.spec().edit else { panic!("MariaDB takes edits") };
+    let facts = |version: Fact<Version>| ServerFacts {
+        version,
+        version_text: None,
+        provider: Fact::Unknown(Why::NotChecked),
+        topology: Fact::Known(Topology::Direct),
+        detail: EngineFacts::MariaDb(MyFacts::new(Version::new(11, 4, 13), EngineId::MariaDb)),
+    };
+    let known = facts(Fact::Known(Version::new(11, 4, 13)));
+    let old = facts(Fact::Known(Version::new(10, 6, 0)));
+    let unknown = facts(Fact::Unknown(Why::VersionUnknown));
+    let differ = facts(Fact::Unknown(Why::VersionsDisagree));
+    for f in [&known, &old, &unknown, &differ] {
+        assert_eq!(rules.writer(f), Fact::Known(EditFormat::MariaDb), "{:?}", f.version);
+    }
+    let maria = EditFormat::MariaDb;
+    assert_eq!(rules.duplicates_choice(Some(&known), Some(&known), maria), Fact::Known(()));
+    assert_eq!(rules.duplicates_choice(Some(&old), Some(&old), maria), Fact::Known(()));
+    assert_eq!(rules.duplicates_choice(Some(&unknown), Some(&known), maria), Fact::Unknown(Why::NotChecked));
+    assert_eq!(rules.duplicates_choice(Some(&differ), Some(&differ), maria), Fact::No(Why::SessionsDiffer));
+    assert_eq!(rules.duplicates_choice(None, Some(&known), maria), Fact::Unknown(Why::NotChecked));
+    let mysql = EditFormat::MySql(crate::driver::MySqlEdit { nowait: true });
+    assert_eq!(rules.duplicates_choice(Some(&known), Some(&known), mysql), Fact::No(Why::EditFormatDiffers));
 }

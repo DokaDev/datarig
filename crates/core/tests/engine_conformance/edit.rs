@@ -45,36 +45,36 @@ pub fn choice(e: Engine, s: &Sessions) -> String {
     let (read, applies) = (s.read.map(|v| facts(id, v)), s.applies.map(|v| facts(id, v)));
     let format = match (id, s.its_format) {
         (EngineId::Postgres, _) => EditFormat::Postgres,
-        (EngineId::MySql | EngineId::MariaDb, true) => EditFormat::MySql(MySqlEdit { nowait: true }),
+        (EngineId::MySql, true) => EditFormat::MySql(MySqlEdit { nowait: true }),
+        (EngineId::MariaDb, true) => EditFormat::MariaDb,
         (EngineId::MySql | EngineId::MariaDb, false) => EditFormat::MySql(MySqlEdit { nowait: false }),
     };
     format!("{:?}", rules.duplicates_choice(read.as_ref(), applies.as_ref(), format))
 }
 
 const V846: Version = Version::new(8, 4, 6);
-const NOT_BUILT: (Engine, &str) = (MariaDb, "No(NotBuilt)");
 
 pub fn cases() -> Vec<Case<Sessions>> {
     vec![
         Case {
             name: "one version, its format",
             input: Sessions { read: Some(V846), applies: Some(V846), its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "Known(())"), NOT_BUILT],
+            expect: &[(Pg, "Known(())"), (MySql, "Known(())"), (MariaDb, "Known(())")],
         },
         Case {
             name: "the reading session said nothing",
             input: Sessions { read: None, applies: Some(V846), its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "Unknown(NotChecked)"), NOT_BUILT],
+            expect: &[(Pg, "Known(())"), (MySql, "Unknown(NotChecked)"), (MariaDb, "Unknown(NotChecked)")],
         },
         Case {
             name: "the applying session said nothing",
             input: Sessions { read: Some(V846), applies: None, its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "Unknown(NotChecked)"), NOT_BUILT],
+            expect: &[(Pg, "Known(())"), (MySql, "Unknown(NotChecked)"), (MariaDb, "Unknown(NotChecked)")],
         },
         Case {
             name: "two versions",
             input: Sessions { read: Some(Version::new(8, 0, 15)), applies: Some(V846), its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "No(SessionsDiffer)"), NOT_BUILT],
+            expect: &[(Pg, "Known(())"), (MySql, "No(SessionsDiffer)"), (MariaDb, "No(SessionsDiffer)")],
         },
         Case {
             name: "one old version",
@@ -86,13 +86,13 @@ pub fn cases() -> Vec<Case<Sessions>> {
             expect: &[
                 (Pg, "Known(())"),
                 (MySql, "No(VersionTooOld { needed: Version { major: 8, minor: 0, patch: 17 } })"),
-                NOT_BUILT,
+                (MariaDb, "Known(())"),
             ],
         },
         Case {
             name: "another format",
             input: Sessions { read: Some(V846), applies: Some(V846), its_format: false },
-            expect: &[(Pg, "Known(())"), (MySql, "No(EditFormatDiffers)"), NOT_BUILT],
+            expect: &[(Pg, "Known(())"), (MySql, "No(EditFormatDiffers)"), (MariaDb, "No(EditFormatDiffers)")],
         },
     ]
 }

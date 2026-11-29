@@ -36,7 +36,6 @@ const SESSIONS_DIFFER: &str = "matches 2 rows that look the same, but datarig ca
 const FORMAT_DIFFERS: &str = "matches 2 rows that look the same, but this edit format differs from the one the session that would change them takes, so one or all cannot be offered";
 const TOO_OLD: &str = "matches 2 rows that look the same, but this session's server is older than MySQL 8.0.17, which changing one of them or all needs";
 const NOT_CHECKED: &str = "matches 2 rows that look the same, but the server version of the session that read the table or of the one that would change them is not known, so they may differ. Run the query again to edit these rows.";
-const NOT_BUILT: &str = "matches 2 rows that look the same, but datarig does not change rows on this server yet";
 
 fn v(major: u16, minor: u16, patch: u16) -> Version {
     Version::new(major, minor, patch)
@@ -434,8 +433,9 @@ fn a_format_change_while_the_rows_are_counted_cancels_the_apply() {
 }
 
 /// A MariaDB tab of a profile whose MySQL tab said the profile's edits: the MariaDB tab's
-/// rows may be edited (its driver refuses the Apply), but one or all of identical rows is never
-/// offered there. A row that matches one row goes to its session as before.
+/// rows may be edited in that format (the server answers its statements), but one or all of
+/// identical rows is never offered there, since its own session takes MariaDB's format. A row
+/// that matches one row goes to its session as before.
 #[test]
 fn a_mariadb_tab_withholds_duplicates_when_a_mysql_tab_set_the_format() {
     let maria = || {
@@ -450,7 +450,7 @@ fn a_mariadb_tab_withholds_duplicates_when_a_mysql_tab_set_the_format() {
     assert!(matches!(h.app.tab().exec.prepared.language().dialect(), Dialect::MariaDb(_)), "a MariaDB tab");
     change(&mut h, false);
     apply_counted(&mut h, 2);
-    withheld(&mut h, NOT_BUILT);
+    withheld(&mut h, FORMAT_DIFFERS);
     // The row matches one row now: the Apply is asked and sent as before.
     apply_counted(&mut h, 1);
     assert!(h.app.ask.is_some(), "asked in the status bar");

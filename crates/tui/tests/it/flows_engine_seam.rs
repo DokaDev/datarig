@@ -249,7 +249,7 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_refused_after_explai
     assert_eq!(waiting(&h), [["EXPLAIN FORMAT=TREE SELECT * FROM c"]], "asked before the server said");
     h.app.on_app_event(resolved);
     h.meta_db("slow", DbEvent::Language(mariadb()));
-    h.meta_db("slow", mysql_facts_saying(true, None, None));
+    h.meta_db("slow", mysql_facts_saying(true, None, Some(MARIADB_EDITS)));
     let pid = id(&h, "slow");
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), Some(None), "stored before `Connected`");
     h.meta_db("slow", DbEvent::Connected);
@@ -272,7 +272,7 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_refused_after_explai
     h.app.on_app_event(resolved);
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), None, "forgotten at the new attempt");
     h.meta_db("slow", DbEvent::Language(mariadb()));
-    h.meta_db("slow", mysql_facts_saying(true, None, None));
+    h.meta_db("slow", mysql_facts_saying(true, None, Some(MARIADB_EDITS)));
     h.app.focus = Focus::Editor;
     assert_eq!(h.app.tab().profile, Some(pid), "the console is still on slow");
     assert!(!h.app.tab_busy(h.app.tab().id), "nothing runs or waits in it");
@@ -395,7 +395,8 @@ fn tab_explain_answers_as_today() {
             };
             let saying = |explain: Option<ExplainFormat>| match explain {
                 Some(_) => mysql_facts_saying(false, Some(ExplainFormat::MySqlTree), Some(MYSQL_EDITS)),
-                None => mysql_facts_saying(engine == Engine::MariaDb, None, None),
+                None if engine == Engine::MariaDb => mysql_facts_saying(true, None, Some(MARIADB_EDITS)),
+                None => mysql_facts_saying(false, None, None),
             };
             h.meta_db("seam", saying(other));
             seen.push(format!("{engine:?} after Explain({other:?}): {}", plan_asked(&mut h)));
@@ -478,8 +479,8 @@ fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
     assert_eq!(plan_asked(&mut h), "sent: EXPLAIN FORMAT=TREE SELECT 1", "offered, as MySQL's tree");
 }
 
-/// `Edit(None)` said before `Connected` is the profile's at once: the first result read after
-/// the connect is not editable, with the server's reason.
+/// A server that takes no edits (MySQL before 8.0.17), said before `Connected`, is the profile's
+/// at once: the first result read after the connect is not editable, with the server's reason.
 #[test]
 fn edit_none_is_stored_before_connected() {
     let mut p = ConnectionConfig { name: "local-my".into(), driver: "mysql".into(), ..ConnectionConfig::test_db() };
@@ -487,8 +488,8 @@ fn edit_none_is_stored_before_connected() {
     let cfg = Config { connections: vec![p], ..Config::default() };
     let mut h = Harness::with_driver(&cfg, Lang::En, driver(true));
     let pid = id(&h, "local-my");
-    h.meta_db("local-my", DbEvent::Language(mariadb()));
-    h.meta_db("local-my", mysql_facts_saying(true, None, None));
+    h.meta_db("local-my", DbEvent::Language(mysql(MySqlMode::default())));
+    h.meta_db("local-my", mysql_facts_saying(false, None, None));
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.edit), Some(None), "stored before `Connected`");
     h.meta_db("local-my", DbEvent::Connected);
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.edit), Some(None), "kept by `Connected`");
@@ -962,7 +963,7 @@ fn a_cancel_between_statements_reaches_the_session_on_every_engine() {
             h.db(DbEvent::Language(lang));
         }
         if engine == Engine::MariaDb {
-            h.db(mysql_facts_saying(true, None, None));
+            h.db(mysql_facts_saying(true, None, Some(MARIADB_EDITS)));
         }
         h.db(DbEvent::Connected);
         h.app.focus = Focus::Editor;

@@ -137,4 +137,8 @@ impl Family for MariaDb {
     fn escapes_sql_text(&self) -> bool {
         false
     }
+
+    fn nowait_fails_as_lock_wait(&self) -> bool {
+        true
+    }
 }

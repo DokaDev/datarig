@@ -757,8 +757,8 @@ fn export_rules_on_every_engine() {
 }
 
 /// Which edits of a result's rows each engine's servers take, by the version of the server's
-/// greeting: the format, or why there is none (MariaDB's, for the engine). The answer is the
-/// same when the version the facts know is not (the rules read the greeting's number).
+/// greeting: the format, or why there is none. The answer is the same when the version the
+/// facts know is not (the rules read the greeting's number; MariaDB's form needs none).
 #[test]
 fn edit_rules_on_every_engine() {
     use datarig_core::engine::{EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, Topology, Version, Why};
@@ -783,7 +783,7 @@ fn edit_rules_on_every_engine() {
                 ((8, 0, 17), mysql),
                 ((8, 4, 6), mysql),
             ],
-            EngineId::MariaDb => &[((11, 4, 13), "No(NotBuilt)")],
+            EngineId::MariaDb => &[((10, 6, 0), "Known(MariaDb)"), ((11, 4, 13), "Known(MariaDb)")],
         };
         for &((major, minor, patch), want) in servers {
             let v = Version::new(major, minor, patch);

@@ -126,7 +126,8 @@ pub(super) async fn apply(
         answer(Err(fail(None, DbError::ReadWriteRefused)));
         return Ok(());
     }
-    // The statements need what only MySQL 8.0.17 on has; the app does not send them otherwise.
+    // The statements need what the server's edit rules take (MySQL 8.0.17 on, MariaDB); the app
+    // does not send them otherwise.
     if crate::engine::derive(env.facts, &s.tracked).edit.is_none() {
         answer(Err(fail(None, DbError::NotSupported)));
         return Ok(());
@@ -244,7 +245,9 @@ pub(super) async fn apply(
                 done.push(AppliedStep { count, returned: None, unshown: Vec::new(), insert_id });
             }
             Err(e) => {
-                failed = Some((fail(Some(i), failure(&e).0), Some(e)));
+                let family = crate::engine::Greeting::of(env.facts).family();
+                let why = crate::engine::lock_error(family, &step.sql, failure(&e).0);
+                failed = Some((fail(Some(i), why), Some(e)));
                 break;
             }
         }

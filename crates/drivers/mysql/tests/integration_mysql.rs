@@ -763,13 +763,13 @@ async fn the_metadata_session_reads_the_databases_and_the_catalog() {
     assert!(matches!(lang, DbEvent::Language(Language::Sql(Dialect::MySql(_) | Dialect::MariaDb(_)))), "{lang:?}");
     assert!(matches!(c.next(15).await, DbEvent::Connected));
     // The plan format of the server and the edits it takes (MySQL 8.0.17 on), as its facts say
-    // them; none on MariaDB.
+    // them; on MariaDB no plan format, and MariaDB's edits.
     let words = datarig_core::engine::said_words(&facts);
     if mariadb(&url).await {
-        assert_eq!(words, Some((None, None)));
+        assert_eq!(words, Some((None, Some(EditFormat::MariaDb))));
         not_on_mariadb(
             "the_metadata_session_reads_the_databases_and_the_catalog",
-            "no plan format and no edits are offered, its EXPLAIN, collations and row locks are not MySQL's",
+            "no plan format is offered: its EXPLAIN is not MySQL's",
         );
     } else {
         let edit = Some(EditFormat::MySql(MySqlEdit { nowait: true }));
@@ -3284,7 +3284,7 @@ async fn the_servers_tree_reads_as_a_plan() {
     let DbEvent::Server(facts) = c.wait(|e| matches!(e, DbEvent::Server(_)), 15).await else { unreachable!() };
     c.wait(|e| matches!(e, DbEvent::Connected), 15).await;
     if mariadb(&url).await {
-        assert_eq!(datarig_core::engine::said_words(&facts), Some((None, None)));
+        assert_eq!(datarig_core::engine::said_words(&facts), Some((None, Some(EditFormat::MariaDb))));
         not_on_mariadb("the_servers_tree_reads_as_a_plan", NO_PLANS);
         return;
     }
