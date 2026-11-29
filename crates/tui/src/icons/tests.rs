@@ -47,7 +47,7 @@ fn names_are_unique_and_stable() {
 /// keeps the icon of its exact name, else the unknown one.
 #[test]
 fn a_driver_name_in_mixed_case_shows_its_engines_icon() {
-    let (pg, my) = ("\u{e76e}", "\u{e704}");
+    let (pg, my, maria) = ("\u{e76e}", "\u{e704}", "\u{e828}");
     for (driver, icon) in [
         ("PostgreSQL", pg),
         ("Postgres", pg),
@@ -55,8 +55,8 @@ fn a_driver_name_in_mixed_case_shows_its_engines_icon() {
         ("Pg", pg),
         ("MySQL", my),
         ("MYSQL", my),
-        ("MariaDB", my),
-        ("MARIADB", my),
+        ("MariaDB", maria),
+        ("MARIADB", maria),
     ] {
         assert_eq!(for_driver(driver), icon, "{driver:?}");
         let p = ConnectionConfig { driver: driver.into(), ..ConnectionConfig::default() };

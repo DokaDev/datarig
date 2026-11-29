@@ -33,8 +33,13 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// The drivers the form lists, in order: `(driver name, display name)`. Only the ones the
 /// app has a driver for can be picked; the others are shown as not yet supported.
-pub const DRIVERS: [(&str, &str); 4] =
-    [("postgres", "PostgreSQL"), ("mysql", "MySQL"), ("redis", "Redis"), ("elasticsearch", "Elasticsearch")];
+pub const DRIVERS: [(&str, &str); 5] = [
+    ("postgres", "PostgreSQL"),
+    ("mysql", "MySQL"),
+    (crate::drivers::MARIADB_FORM_KEY, "MariaDB"),
+    ("redis", "Redis"),
+    ("elasticsearch", "Elasticsearch"),
+];
 
 /// The form's sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

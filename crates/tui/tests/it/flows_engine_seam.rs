@@ -632,9 +632,9 @@ enum Verdict {
 /// The profile's `driver` key (`mysql` or `mariadb`) and the server the MySQL driver reaches
 /// (it says MySQL or MariaDB with its first `Language`) are independent: on a read-only
 /// profile a call only one of them provides (`BIN_TO_UUID` MySQL's, `` `POINT`(1, 2) ``
-/// quoted MariaDB's) is judged before connect in the driver's default (MySQL) whatever the
-/// key, judged again right before it is sent in what the server said, and judged in what the
-/// server said once connected. The key changes none of it.
+/// quoted MariaDB's) is judged before connect by the key's engine, judged again right before it
+/// is sent in what the server said, and judged in what the server said once connected: the key
+/// decides only what happens before the server answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_profile_key_and_the_servers_language_decide_independently() {
     use Verdict::{Refused, Runs};
@@ -648,11 +648,13 @@ async fn the_profile_key_and_the_servers_language_decide_independently() {
                 let (mut h, mut rx) = slow_harness_key(key, true, true);
                 let resolved = console_on_slow(&mut h, &mut rx).await;
                 let tab = h.app.tab().id;
-                assert_eq!(h.app.tab_language(tab), mysql(MySqlMode::default()), "{case}: the driver's default");
+                let (language, on_key) =
+                    if key == "mariadb" { (mariadb(), on_mariadb) } else { (mysql(MySqlMode::default()), on_mysql) };
+                assert_eq!(h.app.tab_language(tab), language, "{case}: the key's engine's");
                 h.sent();
                 run_all(&mut h, sql);
                 let before = if h.app.is_queued(tab) { Runs } else { Refused };
-                assert_eq!(before, on_mysql, "{case}: before connect");
+                assert_eq!(before, on_key, "{case}: before connect");
                 if before == Refused {
                     assert!(matches!(tab_status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{case}");
                 }
@@ -1144,7 +1146,9 @@ fn connect_words(engine: Engine, server: bool) -> Vec<DbEvent> {
 #[test]
 fn a_server_word_changes_nothing_yet() {
     let run = |engine: Engine, server: bool| {
-        let p = ConnectionConfig { name: "seam".into(), driver: engine.driver().into(), ..ConnectionConfig::test_db() };
+        // A MariaDB profile: a MySQL one reaching MariaDB says so once it connected.
+        let key = if engine == Engine::MariaDb { "mariadb" } else { engine.driver() };
+        let p = ConnectionConfig { name: "seam".into(), driver: key.into(), ..ConnectionConfig::test_db() };
         let cfg = Config { connections: vec![p], ..Config::default() };
         let mut h = Harness::with_driver(&cfg, Lang::En, driver(engine.mysql_driver()));
         let pid = id(&h, "seam");
@@ -2292,4 +2296,44 @@ fn a_cancel_between_statements_without_performance_schema_keeps_the_session() {
     run_all(&mut h, "SELECT 3");
     assert_eq!(executes(&mut h), [vec!["SELECT 3".to_string()]], "sent to the session");
     assert_eq!(query_sessions(&h), sessions, "no new session");
+}
+
+/// The notice of a sibling server is what the status bar says once the profile connected: its
+/// metadata session says the server, the encryption and the language before `Connected` (the
+/// MySQL driver's order), and the connection's own status does not replace the notice.
+#[test]
+fn a_sibling_server_notice_outlasts_the_connected_status() {
+    let said = |h: &Harness| h.app.status.as_ref().map(|n| h.app.i18n.msg(&n.msg).to_string());
+    let mut h = seam_profile("mysql", true);
+    open_meta(&mut h);
+    h.meta_db("seam", facts_of(Engine::MariaDb));
+    h.meta_db("seam", DbEvent::Encryption(datarig_core::tls::Encryption::Plain));
+    h.meta_db("seam", DbEvent::Language(mariadb()));
+    h.meta_db("seam", DbEvent::Connected);
+    assert!(h.app.conns.get(id(&h, "seam")).is_some_and(|c| c.connected), "it connected");
+    assert_eq!(said(&h).as_deref(), Some("seam: the profile is set to MySQL; its server is MariaDB"));
+}
+
+/// A profile set to one engine of the family whose server is the other says so once, when its
+/// metadata session says what the server is: not again on the next word, nor where they agree.
+#[test]
+fn a_sibling_server_is_noticed_once() {
+    let said = |h: &Harness| h.app.status.as_ref().map(|n| h.app.i18n.msg(&n.msg).to_string());
+    let mut h = seam_profile("mariadb", true);
+    open_meta(&mut h);
+    h.meta_db("seam", facts_of(Engine::MySql));
+    assert_eq!(said(&h).as_deref(), Some("seam: the profile is set to MariaDB; its server is MySQL"));
+    h.app.status = None;
+    h.meta_db("seam", facts_of(Engine::MySql));
+    assert_eq!(said(&h), None, "said once");
+    let mut h = seam_profile("mysql", true);
+    open_meta(&mut h);
+    h.meta_db("seam", facts_of(Engine::MariaDb));
+    assert_eq!(said(&h).as_deref(), Some("seam: the profile is set to MySQL; its server is MariaDB"));
+    for (key, engine) in [("mariadb", Engine::MariaDb), ("mysql", Engine::MySql), ("postgres", Engine::Postgres)] {
+        let mut h = seam_profile(key, engine != Engine::Postgres);
+        open_meta(&mut h);
+        h.meta_db("seam", facts_of(engine));
+        assert_eq!(said(&h), None, "{key}: the server is the profile's engine");
+    }
 }

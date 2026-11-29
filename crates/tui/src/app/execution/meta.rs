@@ -184,6 +184,29 @@ impl App {
         ErrorLog::new(self.paths.errors_log()).record("db.read_only_unconfirmed", &fault);
     }
 
+    /// A profile set to one engine of a family whose metadata session found the other: said once
+    /// per profile while the app runs (the server decides which engine's rules apply).
+    fn sibling_server(&mut self, id: ProfileId, name: &str, engine: datarig_core::engine::EngineId) {
+        let Some(expected) = self.profile(id).map(|p| p.expected()) else { return };
+        let Some(named) = expected.named().filter(|named| *named != engine && expected.admits(engine)) else { return };
+        let c = self.conns.entry(id);
+        if std::mem::replace(&mut c.sibling_noticed, true) {
+            return;
+        }
+        // The engine as the profile form names it.
+        let word = |e: datarig_core::engine::EngineId| {
+            let key = e.spec().form_key;
+            crate::app::profiles::DRIVERS.iter().find(|d| d.0 == key).map_or(key, |d| d.1).to_string()
+        };
+        let msg = Msg::DbEngineSibling { name: name.to_string(), named: word(named), engine: word(engine) };
+        let notice = Notice::new(msg, Level::Info);
+        let c = self.conns.entry(id);
+        if !c.connected {
+            c.sibling_notice = Some(notice.clone());
+        }
+        self.status = Some(notice);
+    }
+
     pub(super) fn meta_event(&mut self, id: ProfileId, ev: DbEvent) {
         let Some(name) = self.profile(id).map(|p| p.name.clone()) else { return };
         let text = self.event_error_text(&ev);
@@ -196,6 +219,10 @@ impl App {
             DbEvent::Connected => {
                 self.on_connected(id);
                 self.ask_extension_functions(id);
+                // The sibling notice said before `Connected` follows the connection's status.
+                if let Some(notice) = self.conns.entry(id).sibling_notice.take() {
+                    self.show_status(notice);
+                }
             }
             // The profile's sessions are read-only per transaction only: said once it connected.
             DbEvent::ReadOnlyPerTransaction => {
@@ -343,6 +370,7 @@ impl App {
             // them). What the profile's statements are judged on was fed already
             // (`on_target_event`).
             DbEvent::Server(facts) => {
+                self.sibling_server(id, &name, facts.engine());
                 let c = self.conns.entry(id);
                 if let Some((explain, edit)) = datarig_core::engine::said_words(&facts) {
                     (c.explain, c.edit) = (Some(explain), Some(edit));

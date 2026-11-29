@@ -423,10 +423,11 @@ fn the_form_shows_each_engines_fields() {
               Folder, Test, Save, Cancel]";
     let my = "[SslMode, TlsCa, TlsCert, TlsKey, ServerKey, KeyRetrieval, Environment, SessionPreset, SessionSql, Color, \
               Icon, Folder, Test, Save, Cancel]";
-    let want: String = [("postgres", pg), ("mysql", my), ("redis", pg), ("elasticsearch", pg), ("sqlite", pg)]
-        .iter()
-        .map(|(name, advanced)| format!("{name} Basic: {basic}\n{name} Advanced: {advanced}\n"))
-        .collect();
+    let want: String =
+        [("postgres", pg), ("mysql", my), ("mariadb", my), ("redis", pg), ("elasticsearch", pg), ("sqlite", pg)]
+            .iter()
+            .map(|(name, advanced)| format!("{name} Basic: {basic}\n{name} Advanced: {advanced}\n"))
+            .collect();
     assert_eq!(got, want);
 }
 
@@ -436,7 +437,20 @@ fn the_form_shows_each_engines_fields() {
 fn a_new_profile_starts_in_prefer() {
     let f = ProfileForm::new_profile();
     assert_eq!(f.driver, 0);
-    assert_eq!(f.drivers_enabled, [true, false, false, false]);
+    assert_eq!(f.drivers_enabled, [true, false, false, false, false]);
     assert_eq!(f.tls_mode(), TlsMode::Prefer);
     assert_eq!(f.to_profile().sslmode, "prefer");
+}
+
+/// A `mariadb` profile opens on a MariaDB row of its own, with MariaDB's icon, and is saved
+/// with its key.
+#[test]
+fn the_form_shows_a_mariadb_row_and_keeps_the_key() {
+    for key in ["mariadb", "MariaDB"] {
+        let c = ConnectionConfig { driver: key.into(), ..ConnectionConfig::test_db() };
+        let f = ProfileForm::from_profile(&c, String::new(), None);
+        assert_eq!(DRIVERS[f.driver], ("mariadb", "MariaDB"), "{key}");
+        assert_eq!(f.to_profile().driver, key);
+    }
+    assert_eq!(crate::icons::for_driver("mariadb"), "\u{e828}", "nf-dev-mariadb");
 }

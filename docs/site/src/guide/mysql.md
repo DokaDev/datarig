@@ -12,7 +12,11 @@ fails with an error that says what the greeting names, and nothing else is run o
 When the two name different engines (MySQL and MariaDB), the session connects as it always has,
 with the settings the greeting implies, and its version counts as not known; so it does when
 they name different versions of the same engine. The profile's driver name (`mysql` or
-`mariadb`) never decides which engine the server is. Whether the server reads dollar quotes
+`mariadb`) never decides which engine the server is. It decides how the profile reads before it
+connects: a `mariadb` profile has its own MariaDB row and icon in the connection form, and its
+statements are checked by MariaDB's rules until the server answers. When the server is the
+other engine of the two, the status bar says so once (for example "the profile is set to
+MariaDB; its server is MySQL"), and the server's rules apply from then on. Whether the server reads dollar quotes
 (`$$…$$`, `$tag$…$tag$`: MySQL 8.1 and later do, MySQL 8.0 and MariaDB do not) is taken from
 both reports. When one says it does and the other that it does not, where the server ends a
 statement is not known, so datarig sends no text that could open one: a `$`, then letters,

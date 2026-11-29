@@ -675,10 +675,10 @@ PostgreSQL, MySQL and MariaDB.
 
 - **Identity** (`crates/core/src/engine/id.rs`): `EngineId` names the engines, and
   `engine::expected(driver)` (`crates/core/src/engine.rs`) is the one reader of a profile's
-  driver name: `Expected::One(id)` for a name one engine serves, `Expected::Family(ids)` when
-  several may answer (a `mysql` or `mariadb` profile may reach either, and the server decides),
-  `Expected::Unknown(name)` for a name no engine serves. What a profile shows and does before
-  it connects comes from the engine it expects, the first of a family: the URL form and TLS
+  driver name: `Expected::One(id)` for a name one engine serves, `Expected::Family { named,
+  family }` when several may answer (a `mysql` or `mariadb` profile may reach either, and the
+  server decides), `Expected::Unknown(name)` for a name no engine serves. What a profile shows
+  and does before it connects comes from the engine its name names: the URL form and TLS
   names (`form_scheme`), the form's engine-only fields (`form_fields`), the language a session
   starts in (`language`), how namespaces nest (`hierarchy`), the session presets (`preset`) and
   the driver row (`form_key`).
@@ -1042,7 +1042,7 @@ is added in the seam, and the rest of the code follows. Each step below fails to
 fails a test, until it is done.
 
 1. **The variant**: add it to `EngineId` (`crates/core/src/engine/id.rs`) and to
-   `EngineId::ALL` (registry order: a family's first engine answers before any server did), and
+   `EngineId::ALL` (registry order: a preset key's first engine is the one its presets follow), and
    a `Dialect` variant for its text (`crates/core/src/sql/dialect.rs`, with `Dialect::engine`).
    Every exhaustive `match` on them then asks what the new engine does.
 2. **The spec**: write `pub static SPEC: EngineSpec` in a module of its own
@@ -1069,8 +1069,8 @@ fails a test, until it is done.
    (`crates/tui/src/drivers.rs`), and the crate to `datarig-tui`'s `Cargo.toml`.
 7. **The profile form**: add the row to `DRIVERS` (`crates/tui/src/app/profiles.rs`, its driver
    name and display name, which `form_key` names) and its icon to `DRIVERS` in
-   `crates/tui/src/icons.rs`. MariaDB uses MySQL's row today (`form_key = "mysql"`); a row of
-   its own is #368's choice.
+   `crates/tui/src/icons.rs`. MariaDB has a row of its own (`form_key = "mariadb"`), while its
+   presets stay the family's (`preset_key = "mysql"`).
 8. **The preset key**, if the engine's presets are not another engine's: a `Dbms` variant
    (`crates/core/src/profile/session.rs`: `parse`, `as_str`, `display`, `ALL`, and its storage
    field) and the spec's `preset_key`.

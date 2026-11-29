@@ -22,7 +22,8 @@ fn every_key_and_alias_names_its_engine() {
                         assert_eq!(found, id, "{written}");
                         assert_eq!(spec.family, &[id], "{written}");
                     }
-                    Expected::Family(family) => {
+                    Expected::Family { named, family } => {
+                        assert_eq!(named, id, "{written}");
                         assert!(family.contains(&id), "{written}: {family:?}");
                         assert_eq!(family, spec.family, "{written}");
                         assert!(family.len() > 1, "{written}");
@@ -58,8 +59,8 @@ fn the_scheme_and_preset_of_every_driver_string_are_todays() {
         ("PG", PgScheme, pg, Some("postgres")),
         ("mysql", MyScheme, my, Some("mysql")),
         ("MySQL", MyScheme, my, Some("mysql")),
-        ("mariadb", MyScheme, my, Some("mysql")),
-        ("MARIADB", MyScheme, my, Some("mysql")),
+        ("mariadb", MyScheme, my, Some("mariadb")),
+        ("MARIADB", MyScheme, my, Some("mariadb")),
         ("redis", PgScheme, None, None),
         ("Redis", PgScheme, None, None),
         ("elasticsearch", PgScheme, None, None),
@@ -77,7 +78,7 @@ fn the_scheme_and_preset_of_every_driver_string_are_todays() {
 }
 
 #[test]
-fn a_familys_engines_share_form_and_presets() {
+fn a_familys_engines_share_scheme_and_presets() {
     for &id in EngineId::ALL {
         let spec = id.spec();
         assert!(spec.family.contains(&id), "{id:?}");
@@ -87,7 +88,6 @@ fn a_familys_engines_share_form_and_presets() {
             assert_eq!(o.family, spec.family, "{id:?} / {other:?}");
             assert_eq!(scheme_of(o), scheme_of(spec), "{id:?} / {other:?}");
             assert_eq!(o.preset_key, spec.preset_key, "{id:?} / {other:?}");
-            assert_eq!(o.form_key, spec.form_key, "{id:?} / {other:?}");
             assert_eq!(o.hierarchy, spec.hierarchy, "{id:?} / {other:?}");
         }
     }
@@ -673,4 +673,29 @@ fn said_words_are_the_greetings_engines() {
     let mariadb = MyFacts::new(Version::new(11, 4, 5), EngineId::MariaDb);
     assert_eq!(said_words(&facts(EngineFacts::MySql(mariadb.clone()))), Some((None, None)));
     assert_eq!(said_words(&facts(EngineFacts::MariaDb(mariadb))), Some((None, None)));
+}
+
+/// A `mariadb` profile reads MariaDB's own spec before it connects: its language and its form
+/// row; it still admits either engine of the family, and its presets stay the family's.
+#[test]
+fn a_mariadb_profile_reads_mariadbs_spec_before_connect() {
+    use crate::sql::dialect::{Dialect, Language, MySqlMode};
+    let m = expected("mariadb");
+    assert_eq!(m.language(), Language::Sql(Dialect::MariaDb(MySqlMode::default())));
+    assert_eq!(m.form_key(), Some("mariadb"));
+    assert!(m.admits(EngineId::MySql) && m.admits(EngineId::MariaDb), "the server still decides");
+    assert_eq!(m.preset(), Some(Dbms::MySql));
+    assert_eq!(m.form_scheme(), Scheme::MySql);
+}
+
+/// A `mysql` profile reads MySQL's spec before it connects, as before.
+#[test]
+fn a_mysql_profile_is_unchanged() {
+    use crate::sql::dialect::{Dialect, Language, MySqlMode};
+    let m = expected("mysql");
+    assert_eq!(m.language(), Language::Sql(Dialect::MySql(MySqlMode::default())));
+    assert_eq!(m.form_key(), Some("mysql"));
+    assert!(m.admits(EngineId::MySql) && m.admits(EngineId::MariaDb));
+    assert_eq!(m.preset(), Some(Dbms::MySql));
+    assert_eq!(m.form_scheme(), Scheme::MySql);
 }

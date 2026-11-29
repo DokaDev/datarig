@@ -70,6 +70,7 @@
 "db.schema_changed" = "the table changed while the query was running; run it again"
 "db.no_result" = "the query ended without a result; run it again"
 "db.read_only_per_transaction" = "{name}: the server ignored the read-only session default (a connection pooler?); each transaction is made READ ONLY instead"
+"db.engine_sibling" = "{name}: the profile is set to {named}; its server is {engine}"
 "db.statement_cache_off" = "{name}: the server-side statement cache is off for this connection: prepared statements kept vanishing (a connection pooler such as PgBouncer in transaction mode?). Turn it off in the profile's Advanced section to skip this"
 "db.locked" = "another session's lock was in the way and the lookup did not wait for it (try again)"
 "db.lock_timeout" = "Waited longer than {wait} for a lock another session holds, so the server cancelled the statement: {error}"
