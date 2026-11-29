@@ -45,7 +45,7 @@
 //! still connects, and says so).
 
 use super::ConnectionConfig;
-use crate::engine::EngineId;
+use crate::engine::{EngineId, EngineSpec, PresetSettings};
 use crate::policy::Policy;
 use crate::sql::dialect::Language;
 use crate::sql::risk::{Classifier, NotLocal, ReadOnlyBlock, SetProblem};
@@ -114,15 +114,17 @@ impl Dbms {
         }
     }
 
-    /// The language its statements are checked in: that of the first engine, in registry
-    /// order, whose presets these are (MySQL's, in the default sql mode, for `mysql`; a preset
-    /// is the family's, and the check also reads it with `ANSI_QUOTES` and on MariaDB's lists).
+    /// The engine whose rules its presets follow: the first, in registry order, whose presets
+    /// these are (MySQL for `mysql`: a preset is the family's).
+    pub fn spec(self) -> &'static EngineSpec {
+        let named = |s: &&EngineSpec| s.preset_key == self.as_str();
+        EngineId::ALL.iter().map(|id| id.spec()).find(named).expect("every preset database names an engine")
+    }
+
+    /// The language its statements are checked in: its engine's (MySQL's, in the default sql
+    /// mode, for `mysql`; the check also reads it with `ANSI_QUOTES` and on MariaDB's lists).
     pub fn language(self) -> Language {
-        EngineId::ALL
-            .iter()
-            .map(|id| id.spec())
-            .find(|s| s.preset_key == self.as_str())
-            .map_or_else(Language::default, |s| s.language)
+        self.spec().language
     }
 }
 
@@ -476,7 +478,7 @@ pub fn plan(
 
 /// The server's idle limit of a session as a plan's statements set it, one after another.
 struct IdleLimits {
-    dbms: Dbms,
+    settings: &'static PresetSettings,
     /// On a direct connection, and behind a pooler in transaction mode.
     values: [Wait; 2],
     /// Where the last statement that set it comes from.
@@ -489,19 +491,16 @@ impl IdleLimits {
     /// The limit the app keeps before the statements (`idle_disconnect`; `None`: never).
     fn new(dbms: Dbms, idle_disconnect: Option<Duration>) -> Self {
         let first = idle_disconnect.map_or(Wait::NoLimit, Wait::Limit);
-        IdleLimits { dbms, values: [first; 2], source: None, pooled_set: false }
+        IdleLimits { settings: dbms.spec().session.settings(), values: [first; 2], source: None, pooled_set: false }
     }
 
     /// A statement of `source` that sets `settings`; `pooled` its way behind a pooler.
     fn set(&mut self, source: &Source, settings: &[(String, String)], pooled: Option<&OnPooler>) {
         for (name, value) in settings {
-            if !matches!(
-                (self.dbms, name.as_str()),
-                (Dbms::Postgres, "idle_session_timeout") | (Dbms::MySql, "wait_timeout")
-            ) {
+            if !self.settings.idle.contains(&name.as_str()) {
                 continue;
             }
-            let wait = wait_of(self.dbms, value);
+            let wait = (self.settings.wait)(value);
             self.values[0] = wait;
             if !matches!(pooled, Some(OnPooler::Refused(_))) {
                 self.values[1] = wait;
@@ -520,7 +519,7 @@ impl IdleLimits {
 
 /// The lock wait limits of a session as a plan's statements set them, one after another.
 struct LockWaits {
-    dbms: Dbms,
+    settings: &'static PresetSettings,
     /// PostgreSQL's `lock_timeout` (twice); MySQL's `lock_wait_timeout` and
     /// `innodb_lock_wait_timeout`: on a direct connection, and behind a pooler in transaction mode
     /// (where a PostgreSQL statement with no form for one transaction is not sent).
@@ -533,20 +532,16 @@ impl LockWaits {
     /// The limits the app sets before the statements (`lock_wait`; `None`: the server's).
     fn new(dbms: Dbms, lock_wait: Option<Duration>) -> Self {
         let first = lock_wait.map_or(Wait::Unknown, Wait::Limit);
-        LockWaits { dbms, values: [[first; 2]; 2], source: None }
+        LockWaits { settings: dbms.spec().session.settings(), values: [[first; 2]; 2], source: None }
     }
 
     /// A statement of `source` that sets `settings`; `pooled` its way behind a pooler (one that
     /// is not sent there sets nothing there).
     fn set(&mut self, source: &Source, settings: &[(String, String)], pooled: Option<&OnPooler>) {
         for (name, value) in settings {
-            let at = match (self.dbms, name.as_str()) {
-                (Dbms::Postgres, "lock_timeout") => 0..2,
-                (Dbms::MySql, "lock_wait_timeout") => 0..1,
-                (Dbms::MySql, "innodb_lock_wait_timeout") => 1..2,
-                _ => continue,
-            };
-            let wait = wait_of(self.dbms, value);
+            let Some((_, at)) = self.settings.lock_waits.iter().find(|(n, _)| n == name) else { continue };
+            let at = at.clone();
+            let wait = (self.settings.wait)(value);
             self.values[0][at.clone()].fill(wait);
             if !matches!(pooled, Some(OnPooler::Refused(_))) {
                 self.values[1][at].fill(wait);
@@ -562,45 +557,6 @@ impl LockWaits {
         let [[a, b], [c, d]] = self.values;
         let wait = if a == b && a == c && c == d { a } else { Wait::Unknown };
         self.source.map(|source| LockWaitOverride { source, wait })
-    }
-}
-
-/// The limit `value` (as written) sets on `dbms`, as far as the app reads it (a lock wait, or
-/// the server's idle limit: they take the same values). PostgreSQL's `lock_timeout` and
-/// `idle_session_timeout`: a whole number of milliseconds, or one in quotes with one of
-/// the units `ms`, `s`, `min`, `h`, `d` (`0`: no limit). MySQL's: a whole number of seconds, from
-/// 1 up to a year (the largest `lock_wait_timeout` and `wait_timeout` take). Other forms the server takes too
-/// (`' 3s'`, `'1.5s'`, `'3us'`, an expression) are `Unknown` on purpose: reading them as the
-/// server does is not worth getting a value wrong. For a lock wait, unknown only drops the time
-/// from a message; for the idle limit the app's timer keeps the environment's (MySQL's
-/// `wait_timeout` must be one the app reads: `SetProblem::IdleValue`).
-fn wait_of(dbms: Dbms, value: &str) -> Wait {
-    let digits = |t: &str| !t.is_empty() && t.len() <= 12 && t.bytes().all(|b| b.is_ascii_digit());
-    match dbms {
-        Dbms::Postgres => {
-            let quoted = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')).filter(|v| !v.contains('\''));
-            let text = quoted.unwrap_or(value);
-            let at = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
-            let (number, unit) = text.split_at(at);
-            let unit = if quoted.is_some() { unit.trim() } else { unit };
-            let ms: u64 = match unit {
-                "" | "ms" => 1,
-                "s" => 1_000,
-                "min" => 60_000,
-                "h" => 3_600_000,
-                "d" => 86_400_000,
-                _ => return Wait::Unknown,
-            };
-            match number.parse::<u64>().ok().filter(|_| digits(number)).and_then(|n| n.checked_mul(ms)) {
-                Some(0) => Wait::NoLimit,
-                Some(n) if n <= i32::MAX as u64 => Wait::Limit(Duration::from_millis(n)),
-                _ => Wait::Unknown,
-            }
-        }
-        Dbms::MySql => match value.parse::<u64>() {
-            Ok(n) if digits(value) && (1..=31_536_000).contains(&n) => Wait::Limit(Duration::from_secs(n)),
-            _ => Wait::Unknown,
-        },
     }
 }
 

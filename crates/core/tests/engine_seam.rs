@@ -9,7 +9,8 @@
 //! - a reference to one of their variants outside the seam modules (construction or pattern);
 //! - a legacy marker of engine identity outside the seam modules (the `mariadb` flag,
 //!   `is_mysql`, a `mysql: bool` or `pg: bool`, `Scheme::of_driver`, `Dbms::of_driver`, the
-//!   text `"mariadb"`);
+//!   text `"mariadb"`, a call of `Judge::mysql` or `Judge::mariadb`, which picks an engine's
+//!   lists where `Judge::of` takes the dialect's own);
 //! - a `match` with an arm naming a variant and a catch-all arm (`_` or a binding), anywhere;
 //! - a boolean test of a variant (`matches!`, `==`, `!=`, `if let`, `let .. else`), anywhere:
 //!   both send every variant they do not name to the other branch;
@@ -17,7 +18,8 @@
 //!   every rule itself.
 //!
 //! - another name for an engine enum or one of its variants (`use E as A`, `use E::{self as A}`,
-//!   `type A = E`, `<E>::V`, and any import of variants: `use E::V`, `use E::*`), anywhere: a
+//!   `type A = E`, a type parameter whose default is one, `type I<T = E> = T`, `<E>::V`, and any
+//!   import of variants: `use E::V`, `use E::*`), anywhere: a
 //!   variant is always named as `E::V`, so the scan never has to resolve names.
 //!
 //! `Self::V` inside an `impl` of an engine enum is resolved. The sites that exist today are counted per area against
@@ -669,6 +671,20 @@ impl Scan<'_> {
         }
     }
 
+    /// A type parameter of `generics` whose default is an engine enum (`type I<T = Dialect> = T`):
+    /// another name for it wherever the parameter is left out.
+    fn generic_defaults(&mut self, generics: &syn::Generics) {
+        for p in &generics.params {
+            if let syn::GenericParam::Type(t) = p
+                && let Some(ty) = &t.default
+                && let Some(e) = type_engine(ty).or_else(|| generic_engine(ty))
+            {
+                let what = format!("type parameter `{}` defaults to {e}, another name for it", t.ident);
+                self.report(t.ident.span(), Kind::Alias, what);
+            }
+        }
+    }
+
     /// `type name = ty`: reported when `ty` is an engine enum.
     fn type_alias(&mut self, name: &proc_macro2::Ident, ty: &syn::Type) {
         // An engine enum passed to a generic type (`Identity<Dialect>`) may be the target too.
@@ -877,12 +893,14 @@ impl<'ast> Visit<'ast> for Scan<'_> {
 
     fn visit_item_type(&mut self, t: &'ast syn::ItemType) {
         self.type_alias(&t.ident, &t.ty);
+        self.generic_defaults(&t.generics);
         visit::visit_item_type(self, t);
     }
 
     // An associated type is another name too: `impl X for Y { type D = Dialect; }`.
     fn visit_impl_item_type(&mut self, t: &'ast syn::ImplItemType) {
         self.type_alias(&t.ident, &t.ty);
+        self.generic_defaults(&t.generics);
         visit::visit_impl_item_type(self, t);
     }
 
@@ -890,6 +908,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         if let Some((_, ty)) = &t.default {
             self.type_alias(&t.ident, ty);
         }
+        self.generic_defaults(&t.generics);
         visit::visit_trait_item_type(self, t);
     }
 
@@ -920,6 +939,14 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 self.marker(
                     p.segments.last().map(|s| s.ident.span()).unwrap_or_else(Span::call_site),
                     &format!("{owner}::of_driver"),
+                );
+            }
+            // A judge of one engine's lists, picked by name (`Judge::mariadb` is the `mariadb`
+            // marker already).
+            if owner == "Judge" && last == "mysql" {
+                self.marker(
+                    p.segments.last().map(|s| s.ident.span()).unwrap_or_else(Span::call_site),
+                    &format!("Judge::{last}"),
                 );
             }
         }
@@ -1385,6 +1412,22 @@ fn collect_all(root: &Path, dir: &str, out: &mut Vec<String>) {
     }
 }
 
+/// The budget holds no line: every count is 0, so any site the scan finds fails, with no budget
+/// to raise. Its sections stay, each kind of finding named.
+#[test]
+fn the_budget_holds_no_line() {
+    let budget = budget();
+    for kind in Kind::ALL {
+        let lines = budget.get(kind.section()).map_or(0, BTreeMap::len);
+        assert_eq!(lines, 0, "[{}] has lines: {:?}", kind.section(), budget.get(kind.section()));
+    }
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_seam/budget.toml"))
+        .expect("the budget file");
+    for kind in Kind::ALL {
+        assert!(text.contains(&format!("[{}]", kind.section())), "[{}] is gone", kind.section());
+    }
+}
+
 #[test]
 fn engine_references_stay_within_budget() {
     check_budget(&[Kind::Reference, Kind::Marker, Kind::Alias]);
@@ -1404,7 +1447,7 @@ fn boolean_engine_tests_stay_within_budget() {
 fn every_violation_fixture_is_reported() {
     // (fixture, the path it is scanned as, what must be reported, with the line)
     type Case = (&'static str, &'static str, &'static [(Kind, usize)]);
-    let cases: [Case; 22] = [
+    let cases: [Case; 24] = [
         ("driver_engine_branch", "crates/drivers/mysql/src/session.rs", &[(Kind::Reference, 6), (Kind::Reference, 7)]),
         ("tui_if_let_dialect", "crates/tui/src/app/editor.rs", &[(Kind::BooleanTest, 6), (Kind::Reference, 6)]),
         ("catch_all_explain", "crates/core/src/sql/plan.rs", &[(Kind::CatchAll, 9)]),
@@ -1456,6 +1499,8 @@ fn every_violation_fixture_is_reported() {
             ],
         ),
         ("qualified_self", "crates/tui/src/app/tx.rs", &[(Kind::Alias, 5), (Kind::Alias, 10), (Kind::Alias, 17)]),
+        ("judge_mysql_outside_seam", "crates/core/src/query/check.rs", &[(Kind::Marker, 6), (Kind::Marker, 11)]),
+        ("generic_alias_default", "crates/tui/src/app/tx.rs", &[(Kind::Alias, 5), (Kind::Alias, 9)]),
         (
             "assoc_type",
             "crates/tui/src/app/tx.rs",
@@ -1486,6 +1531,14 @@ fn every_violation_fixture_is_reported() {
     let extra: Vec<String> =
         scan_fixture("trait_default_body", SPEC_FILE).iter().filter(|f| f.line >= 12).map(|f| f.to_string()).collect();
     assert!(extra.is_empty(), "a test-only trait method was reported: {extra:?}");
+    // The dialect's own judge and a type parameter without a default are not reported.
+    for (name, path) in [
+        ("judge_mysql_outside_seam", "crates/core/src/query/check.rs"),
+        ("generic_alias_default", "crates/tui/src/app/tx.rs"),
+    ] {
+        let found: Vec<String> = scan_fixture(name, path).iter().map(|f| f.to_string()).collect();
+        assert_eq!(found.len(), 2, "{name}: {found:?}");
+    }
 }
 
 #[test]

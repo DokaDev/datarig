@@ -7,9 +7,9 @@ use super::{
 use super::{
     CancelRules, CatalogueRules, CountInTx, DdlLock, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineId,
     EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
-    InputRules, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, OpenVerdict, PlanRules, Provider,
-    READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, RiskRules, Routes, ServerFacts, SessionRules, SortRules,
-    Support, TextRules, Transport, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, ValueRules,
+    InputRules, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings,
+    Provider, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, RiskRules, Routes, ServerFacts, SessionRules,
+    SortRules, Support, TextRules, Transport, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, ValueRules,
 };
 use crate::driver::{
     ArrayElement, ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues,
@@ -24,6 +24,7 @@ use crate::monitor::action::{
 };
 use crate::monitor::{MonitorFormat, Route, SessionRow, Visibility};
 use crate::profile::dsn::Scheme;
+use crate::profile::session::Wait;
 use crate::query::{
     CaseMode, ColumnKind, Compares, GROUP_PREVIEW, LINE_BREAKS, NoEquality, Nulls, RenderError, Target, base_type, hex,
 };
@@ -359,6 +360,42 @@ impl SessionRules for PgSession {
                 OpenVerdict::Refused(detail)
             }
         }
+    }
+
+    fn settings(&self) -> &'static PresetSettings {
+        &PG_SETTINGS
+    }
+}
+
+/// The settings of PostgreSQL's presets the app reads: `idle_session_timeout`, and
+/// `lock_timeout` for both of its lock wait limits.
+static PG_SETTINGS: PresetSettings =
+    PresetSettings { idle: &["idle_session_timeout"], lock_waits: &[("lock_timeout", 0..2)], wait: pg_wait };
+
+/// The limit `value` (as written) sets on PostgreSQL, as far as the app reads it:
+/// `lock_timeout` and `idle_session_timeout` take a whole number of milliseconds, or one in
+/// quotes with one of the units `ms`, `s`, `min`, `h`, `d` (`0`: no limit). Other forms the server
+/// takes too (`' 3s'`, `'1.5s'`, `'3us'`, an expression) are `Unknown` on purpose: reading them as
+/// the server does is not worth getting a value wrong.
+fn pg_wait(value: &str) -> Wait {
+    let digits = |t: &str| !t.is_empty() && t.len() <= 12 && t.bytes().all(|b| b.is_ascii_digit());
+    let quoted = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')).filter(|v| !v.contains('\''));
+    let text = quoted.unwrap_or(value);
+    let at = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+    let (number, unit) = text.split_at(at);
+    let unit = if quoted.is_some() { unit.trim() } else { unit };
+    let ms: u64 = match unit {
+        "" | "ms" => 1,
+        "s" => 1_000,
+        "min" => 60_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
+        _ => return Wait::Unknown,
+    };
+    match number.parse::<u64>().ok().filter(|_| digits(number)).and_then(|n| n.checked_mul(ms)) {
+        Some(0) => Wait::NoLimit,
+        Some(n) if n <= i32::MAX as u64 => Wait::Limit(Duration::from_millis(n)),
+        _ => Wait::Unknown,
     }
 }
 

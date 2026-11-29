@@ -11,7 +11,6 @@
 use crate::rtt::{WiredSession, report, scenario};
 use datarig_core::driver::ddl::DdlObject;
 use datarig_core::driver::{DbCommand, DbEvent, PagingMode, SessionRole};
-use datarig_core::sql::dialect::MySqlMode;
 use datarig_driver_mysql::MyDriver;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -75,11 +74,10 @@ pub async fn run(url: &str, one_way: Duration, runs: usize) -> Result<Value, Str
     let pages = s.next_pages(big, 3).await?;
     out.push(report("next_page", &pages));
     s.paging = PagingMode::NoHold;
-    let count = datarig_core::sql::risk::mysql::count_query(
-        small,
-        datarig_core::sql::risk::mysql::Judge::mysql(MySqlMode::default()),
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let dialect = datarig_core::engine::expected("mysql").language().dialect();
+    let judge =
+        datarig_core::sql::risk::mysql::Judge::of(dialect).ok_or_else(|| "no judge for MySQL's dialect".to_string())?;
+    let count = datarig_core::sql::risk::mysql::count_query(small, judge).map_err(|e| format!("{e:?}"))?;
     let mut costs = Vec::new();
     for _ in 0..runs {
         let id = s.next_id();

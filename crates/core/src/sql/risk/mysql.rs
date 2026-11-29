@@ -344,6 +344,13 @@ impl Judge {
         }
     }
 
+    /// The same judge on MySQL's lists alone, in its sql mode: they name no sequence function
+    /// (MariaDB's `NEXTVAL`, `SETVAL`), so what a statement is there leaves its sequence calls
+    /// aside.
+    pub fn without_sequences(self) -> Self {
+        Self::mysql(self.mode)
+    }
+
     /// The same judge on its own engine's lists and on the other engine's of the family: for a
     /// session whose server's reports name both engines.
     pub fn with_sibling(self) -> Self {
