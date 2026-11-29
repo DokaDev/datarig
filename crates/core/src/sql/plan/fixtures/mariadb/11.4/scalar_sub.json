@@ -1,0 +1,51 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.00320452,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "c",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "loops": 1,
+          "rows": 4,
+          "cost": 0.00320452,
+          "filtered": 100,
+          "attached_condition": "c.`id` < 5"
+        }
+      }
+    ],
+    "subqueries": [
+      {
+        "subquery_cache": {
+          "state": "uninitialized",
+          "query_block": {
+            "select_id": 2,
+            "cost": 0.01649552,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "o",
+                  "access_type": "ref",
+                  "possible_keys": ["c_id"],
+                  "key": "c_id",
+                  "key_length": "5",
+                  "used_key_parts": ["c_id"],
+                  "ref": ["zz_plan.c.id"],
+                  "loops": 1,
+                  "rows": 10,
+                  "cost": 0.01649552,
+                  "filtered": 100
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

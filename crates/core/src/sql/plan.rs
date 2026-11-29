@@ -21,6 +21,7 @@ use crate::sql::risk::mysql::Judge;
 
 pub mod explain;
 pub mod json;
+pub mod mariadb;
 pub mod mysql;
 pub mod pg;
 pub mod text;
@@ -356,6 +357,11 @@ impl ExplainFormat {
             // Named, as from 8.3 on the session's `explain_format` picks the form otherwise.
             ExplainFormat::MySqlTree if analyze => format!("EXPLAIN ANALYZE FORMAT=TREE {statement}"),
             ExplainFormat::MySqlTree => format!("EXPLAIN FORMAT=TREE {statement}"),
+            // Never with `ANALYZE`, which runs the statement: the app refuses it first.
+            ExplainFormat::MariaDbJson => {
+                debug_assert!(!analyze, "MariaDB's plans are not asked with ANALYZE");
+                format!("EXPLAIN FORMAT=JSON {statement}")
+            }
         }
     }
 
@@ -375,6 +381,10 @@ impl ExplainFormat {
                 mysql::parse(text).ok().filter(|p| p.nodes.iter().any(|n| n.cost.is_some() || n.actual.is_some()))
             }
             ExplainFormat::MySqlTree => None,
+            ExplainFormat::MariaDbJson if column.eq_ignore_ascii_case("EXPLAIN") && mariadb::is_plan(text) => {
+                mariadb::parse(text).ok()
+            }
+            ExplainFormat::MariaDbJson => None,
         }
     }
 
@@ -387,6 +397,7 @@ impl ExplainFormat {
             ExplainFormat::MySqlTree => {
                 column.eq_ignore_ascii_case("EXPLAIN") && text.trim() == "-> <not executable by iterator executor>"
             }
+            ExplainFormat::MariaDbJson => false,
         }
     }
 
@@ -405,6 +416,7 @@ impl ExplainFormat {
         match self {
             ExplainFormat::PostgresJson => pg::parse(text),
             ExplainFormat::MySqlTree => mysql::parse(text),
+            ExplainFormat::MariaDbJson => mariadb::parse(text),
         }
     }
 
@@ -414,6 +426,7 @@ impl ExplainFormat {
         match self {
             ExplainFormat::PostgresJson => false,
             ExplainFormat::MySqlTree => true,
+            ExplainFormat::MariaDbJson => false,
         }
     }
 
@@ -423,6 +436,7 @@ impl ExplainFormat {
         match self {
             ExplainFormat::PostgresJson => true,
             ExplainFormat::MySqlTree => false,
+            ExplainFormat::MariaDbJson => false,
         }
     }
 
@@ -432,6 +446,7 @@ impl ExplainFormat {
         match self {
             ExplainFormat::PostgresJson => true,
             ExplainFormat::MySqlTree => false,
+            ExplainFormat::MariaDbJson => false,
         }
     }
 
@@ -444,6 +459,10 @@ impl ExplainFormat {
             (ExplainFormat::MySqlTree, Dialect::MariaDb(mode)) => explain::tree(sql, Judge::mariadb(mode)),
             (ExplainFormat::PostgresJson, Dialect::MySql(_) | Dialect::MariaDb(_))
             | (ExplainFormat::MySqlTree, Dialect::Postgres) => Err(explain::NotJson::Unreadable),
+            // A text `EXPLAIN` is not asked again in MariaDB's JSON (yet): shown as it came.
+            (ExplainFormat::MariaDbJson, Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_)) => {
+                Err(explain::NotJson::Unreadable)
+            }
         }
     }
 
@@ -454,6 +473,9 @@ impl ExplainFormat {
             (ExplainFormat::MySqlTree, Dialect::MySql(mode) | Dialect::MariaDb(mode)) => explain::tree_text(sql, mode),
             (ExplainFormat::PostgresJson, Dialect::MySql(_) | Dialect::MariaDb(_))
             | (ExplainFormat::MySqlTree, Dialect::Postgres) => Err(explain::NotJson::Unreadable),
+            (ExplainFormat::MariaDbJson, Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_)) => {
+                Err(explain::NotJson::Unreadable)
+            }
         }
     }
 }

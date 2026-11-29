@@ -76,3 +76,30 @@ fn an_estimate_is_the_root_rows_of_a_plan() {
     assert_eq!(ExplainFormat::MySqlTree.estimated_rows(""), None);
     assert_eq!(ExplainFormat::MySqlTree.estimated_rows("-> Rows fetched before execution\n"), None);
 }
+
+/// The words and statements of the formats there are, as recorded: what a new format beside
+/// them must leave as it is.
+#[test]
+fn the_existing_formats_answer_as_today() {
+    use crate::sql::dialect::MySqlMode;
+    let mut got = Vec::new();
+    for f in [ExplainFormat::PostgresJson, ExplainFormat::MySqlTree] {
+        got.push(format!(
+            "{f:?}: {:?} {:?} text {} times {} buffers {} no plan {}",
+            f.explain_sql("SELECT 1", false),
+            f.explain_sql("SELECT 1", true),
+            f.is_text(),
+            f.reports_statement_times(),
+            f.has_buffers(),
+            f.says_no_plan("EXPLAIN", "-> <not executable by iterator executor>"),
+        ));
+        for d in [Dialect::Postgres, Dialect::MySql(MySqlMode::default()), Dialect::MariaDb(MySqlMode::default())] {
+            let again = f.again("EXPLAIN SELECT 1", d).map(|j| j.sql.clone());
+            let text = f.again_text("EXPLAIN SELECT 1", d).map(|j| j.sql.clone());
+            got.push(format!("{f:?} again in {d:?}: {again:?} {text:?}"));
+        }
+    }
+    assert_eq!(got.len(), 8);
+    let got = got.join("\n") + "\n";
+    assert_eq!(got, include_str!("fixtures/formats.txt"));
+}

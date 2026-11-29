@@ -1,0 +1,43 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.0434548,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "c",
+          "access_type": "ALL",
+          "loops": 1,
+          "rows": 200,
+          "cost": 0.0434548,
+          "filtered": 100,
+          "attached_condition": "!<in_optimizer>(c.`id`,c.`id` in (subquery#2))"
+        }
+      }
+    ],
+    "subqueries": [
+      {
+        "materialization": {
+          "query_block": {
+            "select_id": 2,
+            "cost": 0.01649552,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "o",
+                  "access_type": "ALL",
+                  "possible_keys": ["c_id"],
+                  "loops": 1,
+                  "rows": 2000,
+                  "cost": 0.3411288,
+                  "filtered": 100,
+                  "attached_condition": "o.amount = 96 and o.c_id is not null"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
