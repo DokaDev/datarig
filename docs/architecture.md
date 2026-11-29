@@ -667,10 +667,94 @@ Held by CI budgets (`docs/perf.md`).
   connection of a counting proxy); the app's flows with a recorded tunnel (`flows_tunnel.rs`,
   `flows_presets.rs`); round trips through the tunnel (`[rtt_ssh]` budgets); `cargo audit`.
 
+## The engine seam
+
+What an engine is, and every rule that differs between engines, is decided in a few seam
+modules; the rest of the code asks them and never names an engine. The engines today are
+PostgreSQL, MySQL and MariaDB.
+
+- **Identity** (`crates/core/src/engine/id.rs`): `EngineId` names the engines, and
+  `engine::expected(driver)` (`crates/core/src/engine.rs`) is the one reader of a profile's
+  driver name: `Expected::One(id)` for a name one engine serves, `Expected::Family(ids)` when
+  several may answer (a `mysql` or `mariadb` profile may reach either, and the server decides),
+  `Expected::Unknown(name)` for a name no engine serves. What a profile shows and does before
+  it connects comes from the engine it expects, the first of a family: the URL form and TLS
+  names (`form_scheme`), the form's engine-only fields (`form_fields`), the language a session
+  starts in (`language`), how namespaces nest (`hierarchy`), the session presets (`preset`) and
+  the driver row (`form_key`).
+- **Facts before `Connected`** (`crates/core/src/engine/facts.rs`): the first event of every
+  session that opens is `DbEvent::Server(ServerFacts)`, what the connection found the server to be: its
+  version (`Fact<Version>`), its own report of it, the provider, whether it is reached
+  directly, and `EngineFacts`, the engine with what only that engine has (a MySQL-family
+  greeting, `performance_schema`). Every step of opening a session that can fail comes after
+  it, and nothing acts on a session before `Connected`. On a connection the engine is decided
+  from the server's own reports, never from the profile alone.
+- **Known, no or unknown** (`Fact<T>`, `crates/core/src/engine/why.rs`): every answer about a
+  server is `Known(value)`, `No(Why)` (the server does not have it, or datarig does not do it
+  there) or `Unknown(Why)` (not known on this connection). There is no helper that turns
+  `Unknown` into a value: a caller matches all three arms, and an unknown answer refuses, as
+  `No` does. `Why` is data, worded by the UI (`crates/i18n/locales/en/engine.toml`). A version
+  that does not parse is `Unknown(VersionUnknown)`, and a MySQL-family server whose greeting
+  and `VERSION()` name different versions or engines is `Unknown(VersionsDisagree)` or
+  `Unknown(EnginesDisagree)`: a rule gated on a version then refuses what needs the version.
+- **The registry** (`EngineId::spec`, `crates/core/src/engine.rs`): one `EngineSpec` per
+  engine (`crates/core/src/engine/spec.rs`), written in full in `engine/postgres.rs`,
+  `engine/mysql.rs` and `engine/mariadb.rs` (the rules MySQL and MariaDB share are in
+  `engine/mysql_family.rs`). Its data says what is fixed per engine: the driver name and its
+  aliases, the family, the URL schemes, the transport, the preset key, the form row, the
+  hierarchy, the language a session starts in and the form's engine-only fields. Its rule
+  groups are traits with no default body, so each engine answers every rule itself: `text`
+  (dollar quotes, error positions), `risk` (the classifier, the read-only call list), `tx`
+  (statements in a transaction), `session` (idle limits, opening read-only, the preset settings
+  the app reads), `cancel`, `values`, `catalogue` and `sort`; and, each a `Fact` so that an
+  engine may have none, `export`, `edit`, `ddl`, `filter`, `plan` and `monitor` (MariaDB has no
+  plan, edit or monitor rules: `No(NotBuilt)`). A rule asked of a session's facts takes the
+  `ServerFacts`, so one engine's answer may differ by version.
+- **What a tab is judged by** (`Rules`, `crates/core/src/engine/rules.rs`): `Unbound` for a
+  tab bound to no profile, `Expected` before a session of its profile said what its server is,
+  `Server` with those facts afterwards. Its classifier, its dialect and its judge come from
+  there (`App::rules`), so a statement is judged on the server's rules once they are known.
+- **The words a server says**: `engine::said_words(facts)` is the plan format and the edits a
+  session's server gives and takes, by the rules of the engine its greeting names; the app
+  records them for the profile (`ProfileConn::explain`, `ProfileConn::edit`) from the
+  `DbEvent::Server` of a query session or of the primary metadata session. A PostgreSQL session
+  says none, and the driver's answer before any server answered holds (`Capabilities::explain`,
+  `Capabilities::edit`).
+- **What stays session state**: what a session's own statements may change is sent as its own
+  events, not as facts: its language (`DbEvent::Language`, MySQL's sql mode), its isolation
+  level and autocommit, its text style and the values it reads in.
+- **Where engines may be named**: the engine enums (`EngineId`, `Dialect`, `EngineFacts`,
+  `ExplainFormat`, `EditFormat`, `MonitorFormat`) are named only in the seam modules:
+  `crates/core/src/engine`, `crates/core/src/sql`, `crates/core/src/edit/sql`,
+  `crates/core/src/monitor/decode`, `crates/tui/src/drivers.rs` and each driver's own
+  `engine` module. Elsewhere code asks the registry or the facts.
+- **The scanner** (`crates/core/tests/engine_seam.rs`): it parses every source file of every
+  workspace member (test code skipped) and reports a variant of an engine enum named outside
+  the seam; a legacy marker (an `is_mysql` or `mariadb` flag, a `mysql: bool` or `pg: bool`,
+  `Scheme::of_driver`, `Dbms::of_driver`, the text `"mariadb"`, a judge picked by name with
+  `Judge::mysql`); a `match` with an arm naming a variant and a catch-all arm, and a boolean
+  test of a variant (`matches!`, `==`, `if let`), anywhere, since both send every engine they
+  do not name to the other branch; a trait item with a default body in `engine/spec.rs`; and
+  another name for an engine enum (`use E as A`, `type A = E`, `type I<T = E> = T`, an import of
+  its variants). The fixtures in `crates/core/tests/engine_seam/fixtures/` prove each kind is
+  reported. Its budget, `crates/core/tests/engine_seam/budget.toml`, is empty: every count is
+  0, so any new site fails, and `the_budget_holds_no_line` fails if a line comes back.
+- **The same cases on every engine** (`crates/core/tests/engine_conformance.rs`): each table
+  lists inputs with the exact output on every engine, today's output as it is. A case without
+  an expectation for one engine fails (`every_case_names_every_engine`), and a table of rules
+  asked of a session's facts must also answer for sessions whose version is not known (the
+  `UNKNOWN_VERSION` engines: a version that did not parse, or reports that disagree).
+- **Words kept on purpose**: `Scheme` (`crates/core/src/profile/dsn.rs`) names the URL and TLS
+  words of a network engine's transport (MySQL and MariaDB share one); `Dbms`
+  (`crates/core/src/profile/session.rs`) is the `dbms` key of a `[sessions.<name>]` preset, and
+  names its engine through `Dbms::spec`; `sql::lexer::lex` and `sql::split::split` read
+  PostgreSQL's text for the PostgreSQL driver. None of them decides a rule.
+
 ## The dialect seam
 
 Every SQL tool takes the dialect of the text it works on, and quoting and value kinds go
-through it. The PostgreSQL driver's text is read in the PostgreSQL dialect and the MySQL driver's in
+through it. Which engine a text is for, and every rule that differs by engine, is "The engine
+seam" above; this section is how text is lexed, split, quoted and classified. The PostgreSQL driver's text is read in the PostgreSQL dialect and the MySQL driver's in
 the MySQL dialect (lexed, split, completed, formatted, quoted, classified; see "MySQL text"
 and "The MySQL classifier" below).
 
@@ -703,8 +787,7 @@ and "The MySQL classifier" below).
   `reports_statement_times`, and `again`/`again_text` (a text `EXPLAIN` asked again
   in the format: `explain::json`, `explain::tree`). The TUI asks the tab's format, never its
   dialect. A new format is a variant, a reader, its fixtures (`fixtures/<flavour>/<version>/`)
-  and the session that reports it. Nothing reads `hierarchy` yet: the explorer and the context
-  picker show databases holding schemas.
+  and the session that reports it.
 - **Where it goes**: `App::sync_tab_language` pushes the tab's language into its editor
   (`Editor::set_language`, which drops the cached lexer line states when the language changes)
   and gives the tab a new `risk::Classifier` when its language changes. It runs wherever a tab
@@ -952,15 +1035,55 @@ The build fails, naming the file, the key and the problem, when a locale misses 
 3. Add the matching `Lang` variant (`ja` → `Lang::Ja`) in `crates/i18n/src/lib.rs` and its detection in `detect_lang`; the generated `match lang` does not compile until the variant exists. Then add the language setting and actions in the TUI (`LangSetting`, `action.ui.language.*`).
 
 
-## Adding a driver crate (for example MySQL)
+## Adding an engine
 
-1. Create `crates/drivers/mysql/` with `datarig-core.workspace = true` and the database client crate in its `Cargo.toml` (versions go to the root `[workspace.dependencies]`), and `[lints] workspace = true`.
-2. Add it to `members` and to `[workspace.dependencies]` (`datarig-driver-mysql = { path = "crates/drivers/mysql" }`) in the root `Cargo.toml`.
-3. Implement `datarig_core::driver::Driver`:
-   - `capabilities()`: turn on only what the driver really supports (`server_paging`, `cancel`, `introspection`, `contexts`, `key_metadata`, ...), and name the `language` of its sessions.
-   - `connect(cfg, role, opts, events)`: for each role (`SessionRole::Meta` for the tree and completion, `SessionRole::Query` for a tab's statements) start a background task with **one connection** and return `Session::new(caps, role, tx, canceller)`. Report `opts.application_name` to the server. Progress and results go out as `DbEvent`s (`Connected` / `ConnectFailed`, `Schemas`, `Objects`, `Catalog`, `Page`, `Done`, `Failed`, `TxOpen`). A metadata session answers `Execute` with `Failed`. With `Capabilities::structure` the metadata session also answers `LoadStructure` with a `driver::structure::TableStructure` (`DbEvent::Structure`), which the explorer shows under an open table.
-   - `ping()`: the test connection. It honours the time limit and cancellation (the future being dropped).
-   - Export the driver type only (`pub use connect::MySqlDriver;`).
-4. Add the dependency to `datarig-tui`'s `Cargo.toml` and register the name in `driver_for` in `src/drivers.rs` (`"mysql" | "mariadb" => Some(Box::new(MySqlDriver))`). No UI code changes.
-5. Tests: unit tests such as value decoding go to `src/<module>/tests.rs`, real-database tests to `crates/drivers/mysql/tests/`. Take the connection URL from an environment variable, print `SKIPPED` without it, and fail when the matching `DATARIG_REQUIRE_*` variable is set (as `integration_pg.rs` does with `DATARIG_REQUIRE_PG`). Add a service container to the CI `integration` job.
-6. If core seems to need driver-specific code (a dialect's statement splitting, say), do not branch on the driver's name: add a trait or a capability to core and let the driver implement it.
+A new engine (SQLite, #290) or an engine of a family that gets rules of its own (MariaDB, #368)
+is added in the seam, and the rest of the code follows. Each step below fails to build, or
+fails a test, until it is done.
+
+1. **The variant**: add it to `EngineId` (`crates/core/src/engine/id.rs`) and to
+   `EngineId::ALL` (registry order: a family's first engine answers before any server did), and
+   a `Dialect` variant for its text (`crates/core/src/sql/dialect.rs`, with `Dialect::engine`).
+   Every exhaustive `match` on them then asks what the new engine does.
+2. **The spec**: write `pub static SPEC: EngineSpec` in a module of its own
+   (`crates/core/src/engine/<engine>.rs`), every field and every rule group: no field has a
+   default and no rule trait has a default body. An engine without something answers why
+   (`Fact::No(Why::NotOnEngine)` or `Fact::No(Why::NotBuilt)`). A file engine's transport is
+   `Transport::File`; SQLite has no idle or lock wait presets, and its `session.settings()`
+   names none.
+3. **The registry arm**: map the variant to its spec in `EngineId::spec`
+   (`crates/core/src/engine.rs`); an engine of an existing family joins its `family`.
+4. **The facts variant**: add its `EngineFacts` variant (`crates/core/src/engine/facts.rs`)
+   with what only that engine has, and the arms of `ServerFacts::engine`, `engine::plan_of` and
+   `engine::said_words`.
+5. **The driver crate**: create `crates/drivers/<engine>/` (`datarig-core.workspace = true`, its
+   client crate, `[lints] workspace = true`), add it to the root `Cargo.toml`'s `members` and
+   `[workspace.dependencies]`, and implement `datarig_core::driver::Driver`: `engines()` (the
+   engines it serves), `capabilities()` (only what it really does: paging, introspection,
+   contexts, key metadata, structure, DDL, the plan and edit formats it offers before a server
+   answered, export, manual commit, monitor), `connect()` (one connection per session, one task
+   per session, `DbEvent::Server` first and `Connected` last) and `ping()` (the test
+   connection, honouring its time limit). Its own `engine` module turns what the server reports
+   into `ServerFacts`. Export the driver type only.
+6. **The driver registry**: add the arm that serves the engine in `serving`
+   (`crates/tui/src/drivers.rs`), and the crate to `datarig-tui`'s `Cargo.toml`.
+7. **The profile form**: add the row to `DRIVERS` (`crates/tui/src/app/profiles.rs`, its driver
+   name and display name, which `form_key` names) and its icon to `DRIVERS` in
+   `crates/tui/src/icons.rs`. MariaDB uses MySQL's row today (`form_key = "mysql"`); a row of
+   its own is #368's choice.
+8. **The preset key**, if the engine's presets are not another engine's: a `Dbms` variant
+   (`crates/core/src/profile/session.rs`: `parse`, `as_str`, `display`, `ALL`, and its storage
+   field) and the spec's `preset_key`.
+9. **The conformance column**: add the engine to `Engine` and `ENGINES` in
+   `crates/core/tests/engine_conformance.rs` (`engines_are_the_registrys` checks they are the
+   registry's) and answer every case of every table for it, with its unknown-version sessions
+   where a table asks them. The answers are what the engine does, as it does it.
+10. **Tests of the driver**: unit tests go to `src/<module>/tests.rs`, tests against a real
+    server to `crates/drivers/<engine>/tests/`. Take the server's URL from an environment
+    variable, print `SKIPPED` without it, and fail when the matching `DATARIG_REQUIRE_*`
+    variable is set (as `integration_pg.rs` does with `DATARIG_REQUIRE_PG`); add the server to
+    the CI `integration` jobs.
+
+The scanner checks the rest: a new engine named outside the seam, a match that sends it to a
+default branch, or a rule given a default body fails `crates/core/tests/engine_seam.rs`, and
+the budget has no line to raise.
