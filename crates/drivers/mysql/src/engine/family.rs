@@ -3,7 +3,7 @@
 //! session's settings by the server's version, how a read of the app's own is bounded, and what
 //! a table's structure is read with.
 
-use datarig_core::driver::DbError;
+use datarig_core::driver::{DbError, ExplainFormat};
 use datarig_core::engine::{EngineId, Fact, Version};
 use std::time::Duration;
 
@@ -78,6 +78,19 @@ pub(crate) trait Family: Sync {
     /// No time limit is added: the session's own stays. `None` for a text that does not start
     /// with `SELECT`.
     fn lock_bounded_select(&self, sql: &str, lock: Option<u64>) -> Option<String>;
+
+    /// The plan in `format` of `sql`, a `SELECT` of the app's own, never measured, bounded as
+    /// [`Family::bounded_select`] bounds the `SELECT` (`hints` go with MySQL's optimizer hints):
+    /// the statement to send, with the time limit that applies. `None` for a text that does not
+    /// start with `SELECT`.
+    fn bounded_explain(
+        &self,
+        format: ExplainFormat,
+        sql: &str,
+        statement: Duration,
+        lock: Option<u64>,
+        hints: &str,
+    ) -> Option<(String, Duration)>;
 
     /// A session's statement time limit as the server writes it, `None` for none (0) or a value
     /// that does not read.

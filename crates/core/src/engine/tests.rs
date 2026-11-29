@@ -594,9 +594,8 @@ fn the_plan_group_answers_every_facts_shape() {
         }
     }
     assert_eq!(PG_PLAN, ExplainFormat::PostgresJson);
-    // MariaDB: the group itself is not there, whatever the facts; a MariaDB greeting answers it
-    // even when the line names MySQL.
-    assert!(matches!(EngineId::MariaDb.spec().plan, Fact::No(Why::NotBuilt)));
+    // MariaDB: its JSON, whatever the version; a MariaDB greeting answers it even when the line
+    // names MySQL.
     let maria = Version::new(11, 4, 5);
     let lines_mysql = ServerFacts {
         version: Fact::Unknown(Why::EnginesDisagree),
@@ -604,7 +603,7 @@ fn the_plan_group_answers_every_facts_shape() {
         ..agreeing(EngineId::MariaDb, maria)
     };
     for f in [agreeing(EngineId::MariaDb, maria), lines_mysql] {
-        assert_eq!(plan_of(&f), Fact::No(Why::NotBuilt), "{}", f.engine().spec().key);
+        assert_eq!(plan_of(&f), Fact::Known(ExplainFormat::MariaDbJson), "{}", f.engine().spec().key);
     }
     // MySQL's rules never answer for PostgreSQL's facts.
     assert_eq!(
@@ -670,7 +669,7 @@ fn said_words_are_the_greetings_engines() {
     assert_eq!(said_words(&facts(EngineFacts::MariaDb(mysql.clone()))), tree_and_edits);
     assert_eq!(said_words(&facts(EngineFacts::MySql(mysql))), tree_and_edits);
     let mariadb = MyFacts::new(Version::new(11, 4, 5), EngineId::MariaDb);
-    let maria = Some((None, Some(EditFormat::MariaDb)));
+    let maria = Some((Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb)));
     assert_eq!(said_words(&facts(EngineFacts::MySql(mariadb.clone()))), maria);
     assert_eq!(said_words(&facts(EngineFacts::MariaDb(mariadb))), maria);
 }
@@ -728,4 +727,30 @@ fn mariadb_edits_hold_on_an_unknown_version() {
     assert_eq!(rules.duplicates_choice(None, Some(&known), maria), Fact::Unknown(Why::NotChecked));
     let mysql = EditFormat::MySql(crate::driver::MySqlEdit { nowait: true });
     assert_eq!(rules.duplicates_choice(Some(&known), Some(&known), mysql), Fact::No(Why::EditFormatDiffers));
+}
+
+/// MariaDB's plans are its JSON on every version of a server whose greeting names MariaDB,
+/// known or not (`EXPLAIN FORMAT=JSON` is older than every supported version).
+#[test]
+fn mariadb_plans_hold_on_an_unknown_version() {
+    let Fact::Known(rules) = EngineId::MariaDb.spec().plan else { panic!("MariaDB gives plans") };
+    for version in [
+        Fact::Known(Version::new(11, 4, 13)),
+        Fact::Known(Version::new(10, 6, 0)),
+        Fact::Unknown(Why::VersionUnknown),
+        Fact::Unknown(Why::VersionsDisagree),
+        Fact::Unknown(Why::EnginesDisagree),
+    ] {
+        let f = ServerFacts {
+            version: version.clone(),
+            version_text: None,
+            provider: Fact::Unknown(Why::NotChecked),
+            topology: Fact::Known(Topology::Direct),
+            detail: EngineFacts::MariaDb(MyFacts::new(Version::new(11, 4, 13), EngineId::MariaDb)),
+        };
+        assert_eq!(rules.format(&f), Fact::Known(ExplainFormat::MariaDbJson), "{version:?}");
+        assert_eq!(plan_of(&f), Fact::Known(ExplainFormat::MariaDbJson), "{version:?}");
+    }
+    assert!(!ExplainFormat::MariaDbJson.analyses());
+    assert!(ExplainFormat::MySqlTree.analyses() && ExplainFormat::PostgresJson.analyses());
 }

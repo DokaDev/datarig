@@ -1,6 +1,7 @@
 //! MySQL's session set-up and reads of the app's own.
 
 use super::family::{BOUNDED_LOCK_WAIT, Family, StructureShape, select_rest};
+use datarig_core::driver::ExplainFormat;
 use datarig_core::engine::{EngineId, Fact, Version};
 use datarig_core::export::keyset::LOCK_WAIT_SECS;
 use std::time::Duration;
@@ -74,6 +75,19 @@ impl Family for MySql {
         let (ms, lock) = (statement.as_millis().min(u128::from(u32::MAX)), BOUNDED_LOCK_WAIT);
         let text = format!("SELECT /*+ MAX_EXECUTION_TIME({ms}) SET_VAR(lock_wait_timeout={lock}){hints} */ {rest}");
         Some((text, statement))
+    }
+
+    /// The bounded `SELECT` ([`Family::bounded_select`], its hints inside it), asked in `format`.
+    fn bounded_explain(
+        &self,
+        format: ExplainFormat,
+        sql: &str,
+        statement: Duration,
+        lock: Option<u64>,
+        hints: &str,
+    ) -> Option<(String, Duration)> {
+        let (bounded, applied) = self.bounded_select(sql, statement, lock, hints)?;
+        Some((format.explain_sql(&bounded, false), applied))
     }
 
     /// `max_execution_time`, in milliseconds.

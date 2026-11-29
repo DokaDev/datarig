@@ -1,7 +1,7 @@
 # Query plans (EXPLAIN)
 
 datarig shows a statement's query plan as a tree and as several other views. It works on
-PostgreSQL and on MySQL 8.0.16 and later; not on MariaDB.
+PostgreSQL, on MySQL 8.0.16 and later, and on MariaDB (without `ANALYZE`).
 
 ## Getting a plan
 
@@ -100,6 +100,8 @@ node the server gives no cost (a sort, a subquery's head) shows its children's t
 
 ## Not supported
 
-- Plans on MariaDB (its plans are shaped otherwise): the plan actions are not offered there,
-  and `EXPLAIN` runs and shows its text.
+- Plans with `ANALYZE` on MariaDB: datarig asks MariaDB for its plan as JSON
+  (`EXPLAIN FORMAT=JSON`), never for a measured one (`ANALYZE`, which runs the statement), and
+  the action is not offered there. An `ANALYZE FORMAT=JSON` you run yourself shows the server's
+  text. A MariaDB plan gives a row estimate only for a read of one table.
 - Comparing two plans of a statement (before and after a change).

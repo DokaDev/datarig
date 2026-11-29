@@ -583,29 +583,36 @@ async fn the_explain_actions_show_mysqls_tree_as_a_plan() {
     let (mut app, mut rx) = app_on(&url, &format!("mx{}", std::process::id()), None).await;
     let sql = "SELECT u.id, COUNT(*) FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.id ORDER BY 2 DESC;";
     if mariadb(&url).await {
-        // The session said it has no plan format by the time it said it is connected: the
-        // actions, pressed at once, run nothing (never the driver's default format).
+        // The session said its JSON plans by the time it said it is connected: the plan action
+        // asks `EXPLAIN FORMAT=JSON` and shows a plan; `ANALYZE`, pressed after, runs nothing.
         let id = first(&app);
-        assert!(matches!(app.conns.get(id).unwrap().explain, Some(None)), "{:?}", app.conns.get(id).unwrap().explain);
-        for keys in [" ex", " ea"] {
-            let mut editor = datarig_tui::widgets::editor::Editor::new(sql);
-            editor.set_language(app.tab_language(app.tab().id));
-            app.tab_mut().editor = editor;
-            app.focus = Focus::Editor;
-            for c in keys.chars() {
-                press(&mut app, c);
-            }
-            while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
-                app.on_app_event(ev);
-            }
-            let t = app.tab();
-            assert!(idle(&app) && t.exec.plan.is_none(), "{keys}: {:?}", app.status);
-            assert!(t.exec.run.statements.is_empty(), "{keys}: {:?}", t.exec.run.statements);
+        let json = datarig_core::driver::ExplainFormat::MariaDbJson;
+        assert_eq!(app.conns.get(id).unwrap().explain, Some(Some(json)));
+        let mut editor = datarig_tui::widgets::editor::Editor::new(sql);
+        editor.set_language(app.tab_language(app.tab().id));
+        app.tab_mut().editor = editor;
+        app.focus = Focus::Editor;
+        for c in " ex".chars() {
+            press(&mut app, c);
         }
-        not_on_mariadb(
-            "the_explain_actions_show_mysqls_tree_as_a_plan",
-            "no plans are offered, its EXPLAIN has no tree format and no ANALYZE",
-        );
+        pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.plan.is_some()).await;
+        let t = app.tab();
+        assert_eq!(t.exec.view, datarig_tui::app::tabs::ResultView::Plan, "{:?}", app.status);
+        let p = t.exec.plan.as_ref().unwrap();
+        assert!(!p.plan.analyzed && p.plan.nodes.len() > 2, "{:?}", p.plan.nodes);
+        let sent = t.exec.run.statements.last().map(|s| s.sql.clone()).unwrap_or_default();
+        assert!(sent.starts_with("EXPLAIN FORMAT=JSON SELECT"), "{sent}");
+        let before = sent;
+        app.focus = Focus::Editor;
+        for c in " ea".chars() {
+            press(&mut app, c);
+        }
+        while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
+            app.on_app_event(ev);
+        }
+        let last = app.tab().exec.run.statements.last().map(|s| s.sql.clone()).unwrap_or_default();
+        assert_eq!(last, before, "no ANALYZE is sent");
+        not_on_mariadb("the_explain_actions_show_mysqls_tree_as_a_plan", "its JSON plan, never ANALYZE");
         return;
     }
     for (keys, analyzed) in [(" ex", false), (" ea", true)] {

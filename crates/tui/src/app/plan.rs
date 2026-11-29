@@ -444,6 +444,11 @@ impl App {
         // A server without a plan format is not offered the action (`App::tab_explains`): the
         // dispatcher does nothing, as here.
         let Some(format) = self.tab_explain(self.tab().id) else { return };
+        // A format with no measured form (MariaDB's JSON): nothing is staged or sent.
+        if analyze && !format.analyses() {
+            let why = super::engine_why::why_text(&datarig_core::engine::Why::NotBuilt);
+            return self.flash(Notice::new(why, Level::Warning));
+        }
         let sql = format.explain_sql(&stmt, analyze);
         self.tab_mut().editor.stage_run(std::slice::from_ref(&sql), spans);
         self.run(vec![sql]);

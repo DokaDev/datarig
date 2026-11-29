@@ -343,7 +343,6 @@ fn not_on_mariadb(test: &str, reason: &str) {
 /// Why MariaDB gives no plan: its `EXPLAIN` has no tree format and no `ANALYZE`.
 const NO_PLANS: &str = "no plans are offered, its EXPLAIN has no tree format and no ANALYZE";
 /// Why MariaDB gives no estimate: an estimate is read from a plan.
-const NO_ESTIMATES: &str = "no estimates are offered, they are read from MySQL's plans";
 /// `name` as a trigger's statement is typed: MySQL prints the statement with its names quoted
 /// whatever was typed, MariaDB keeps it as typed, so there they are typed quoted.
 fn typed(mariadb: bool, name: &str) -> String {
@@ -763,14 +762,10 @@ async fn the_metadata_session_reads_the_databases_and_the_catalog() {
     assert!(matches!(lang, DbEvent::Language(Language::Sql(Dialect::MySql(_) | Dialect::MariaDb(_)))), "{lang:?}");
     assert!(matches!(c.next(15).await, DbEvent::Connected));
     // The plan format of the server and the edits it takes (MySQL 8.0.17 on), as its facts say
-    // them; on MariaDB no plan format, and MariaDB's edits.
+    // them; on MariaDB its JSON plans and its edits.
     let words = datarig_core::engine::said_words(&facts);
     if mariadb(&url).await {
-        assert_eq!(words, Some((None, Some(EditFormat::MariaDb))));
-        not_on_mariadb(
-            "the_metadata_session_reads_the_databases_and_the_catalog",
-            "no plan format is offered: its EXPLAIN is not MySQL's",
-        );
+        assert_eq!(words, Some((Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb))));
     } else {
         let edit = Some(EditFormat::MySql(MySqlEdit { nowait: true }));
         assert_eq!(words, Some((Some(ExplainFormat::MySqlTree), edit)));
@@ -3283,13 +3278,22 @@ async fn the_servers_tree_reads_as_a_plan() {
     let mut c = Conn::start(&url, SessionRole::Query, false, "tree");
     let DbEvent::Server(facts) = c.wait(|e| matches!(e, DbEvent::Server(_)), 15).await else { unreachable!() };
     c.wait(|e| matches!(e, DbEvent::Connected), 15).await;
-    if mariadb(&url).await {
-        assert_eq!(datarig_core::engine::said_words(&facts), Some((None, Some(EditFormat::MariaDb))));
-        not_on_mariadb("the_servers_tree_reads_as_a_plan", NO_PLANS);
-        return;
-    }
     let stmt =
         format!("SELECT a.v, COUNT(*) FROM {q} a JOIN {q} b ON b.id = a.id WHERE a.id > 10 GROUP BY a.v", q = t.q());
+    if mariadb(&url).await {
+        // MariaDB's JSON, never measured.
+        let json = ExplainFormat::MariaDbJson;
+        assert_eq!(datarig_core::engine::said_words(&facts), Some((Some(json), Some(EditFormat::MariaDb))));
+        let evs = c.run(1, &[&json.explain_sql(&stmt, false)]).await;
+        let (cols, rows, _) = page_of(&evs);
+        let text = rows[0][0].as_deref().unwrap();
+        assert!(json.holds(&cols[0].name, &cols[0].type_name, text), "{cols:?}\n{text}");
+        let plan = json.read(text).unwrap();
+        assert!(!plan.analyzed && plan.nodes.len() > 2, "{text}");
+        assert_eq!(json.estimated_rows(text), None, "a join has no estimate");
+        not_on_mariadb("the_servers_tree_reads_as_a_plan", "its JSON plan is read; no ANALYZE is asked");
+        return;
+    }
     for (id, analyze) in [(1, false), (2, true)] {
         let sql = ExplainFormat::MySqlTree.explain_sql(&stmt, analyze);
         let evs = c.run(id, &[&sql]).await;
@@ -6714,21 +6718,14 @@ async fn a_bounded_count_and_an_estimate_are_told_apart_when_stopped() {
     let own = Some("73".to_string());
     // MariaDB gives no estimate (refused at once), and limits a statement in seconds.
     let my = mariadb(&url).await;
-    if my {
-        not_on_mariadb(test, NO_ESTIMATES);
-    }
     c.ok(20, "SET SESSION lock_wait_timeout = 73").await;
     assert_eq!(lock_wait(&mut c, 21).await, own);
     // Free: counted, and estimated within a factor of the rows.
     assert_eq!(count_within(&mut c, 1, &counted, limit).await.0, Ok(1900));
     assert_eq!(lock_wait(&mut c, 22).await, own, "after a count");
     let (est, _) = estimate(&mut c, 2, &rows).await;
-    if my {
-        assert_eq!(est, Err(DbError::NotSupported));
-    } else {
-        let est = est.expect("an estimate");
-        assert!((190..=19_000).contains(&est), "{est}");
-    }
+    let est = est.expect("an estimate");
+    assert!((190..=19_000).contains(&est), "{est}");
     assert_eq!(lock_wait(&mut c, 23).await, own, "after an estimate");
     // Held by another session.
     let mut b = side(&url).await;
@@ -6742,13 +6739,8 @@ async fn a_bounded_count_and_an_estimate_are_told_apart_when_stopped() {
     assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(10), "{took:?}");
     assert_eq!(lock_wait(&mut c, 25).await, own, "after a count's lock wait");
     let (got, took) = estimate(&mut c, 5, &rows).await;
-    if my {
-        assert_eq!(got, Err(DbError::NotSupported));
-        assert!(took < Duration::from_secs(1), "refused at once: {took:?}");
-    } else {
-        assert!(matches!(got, Err(DbError::LockTimeout(_))), "{got:?}");
-        assert!(took < Duration::from_secs(10), "{took:?}");
-    }
+    assert!(matches!(got, Err(DbError::LockTimeout(_))), "{got:?}");
+    assert!(took < Duration::from_secs(10), "{took:?}");
     assert_eq!(lock_wait(&mut c, 26).await, own, "after an estimate's lock wait");
     // The user's cancel (`KILL QUERY`) while it waits.
     c.session.send(DbCommand::Count { id: 6, sql: counted.clone(), limit });
@@ -6797,14 +6789,8 @@ async fn a_shorter_lock_wait_of_the_sessions_own_stays_a_bounded_reads_limit() {
     assert!(matches!(got, Err(DbError::LockTimeout(_))), "{got:?}");
     assert!(took >= Duration::from_secs(1) && took < Duration::from_millis(1800), "the session's 1 s: {took:?}");
     let (got, took) = estimate(&mut c, 3, &rows).await;
-    if mariadb(&url).await {
-        assert_eq!(got, Err(DbError::NotSupported));
-        assert!(took < Duration::from_secs(1), "refused at once: {took:?}");
-        not_on_mariadb(test, NO_ESTIMATES);
-    } else {
-        assert!(matches!(got, Err(DbError::LockTimeout(_))), "{got:?}");
-        assert!(took >= Duration::from_secs(1) && took < Duration::from_millis(1800), "the session's 1 s: {took:?}");
-    }
+    assert!(matches!(got, Err(DbError::LockTimeout(_))), "{got:?}");
+    assert!(took >= Duration::from_secs(1) && took < Duration::from_millis(1800), "the session's 1 s: {took:?}");
     b.query_drop("UNLOCK TABLES").await.unwrap();
     b.disconnect().await.unwrap();
     let evs = c.run(4, &["SELECT @@SESSION.lock_wait_timeout"]).await;
@@ -6825,18 +6811,12 @@ async fn an_estimate_waits_for_no_transaction_and_keeps_the_next_ones_settings()
     let t = numbers(&admin, "estx", 50).await;
     let mut c = Conn::open(&url, SessionRole::Query, false, test).await;
     let rows = format!("SELECT * FROM {} WHERE (id > 10)", t.q());
-    // MariaDB gives no estimate: every one is refused, before anything else is looked at.
-    let my = mariadb(&url).await;
-    if my {
-        not_on_mariadb(test, NO_ESTIMATES);
-    }
     c.ok(1, "START TRANSACTION").await;
     assert_eq!(estimate(&mut c, 2, &rows).await.0, Err(DbError::NotSupported));
     c.ok(3, "COMMIT").await;
     let evs = c.run(4, &["SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"]).await;
     assert_eq!(isolation_of(&evs), Some(None), "{evs:?}");
-    let refused = if my { DbError::NotSupported } else { DbError::NextTransactionSet };
-    assert_eq!(estimate(&mut c, 5, &rows).await.0, Err(refused));
+    assert_eq!(estimate(&mut c, 5, &rows).await.0, Err(DbError::NextTransactionSet));
     // A filtered table's count, with its time limit, is refused the same way.
     let counted = format!("SELECT COUNT(*) FROM (\n{rows}\n) AS datarig_count");
     let refused = count_within(&mut c, 13, &counted, Some(Duration::from_secs(30))).await.0;
@@ -6847,22 +6827,14 @@ async fn an_estimate_waits_for_no_transaction_and_keeps_the_next_ones_settings()
     c.ok(8, "COMMIT").await;
     c.ok(9, "SET SESSION autocommit = 0").await;
     let est = estimate(&mut c, 10, &rows).await.0;
-    if my {
-        assert_eq!(est, Err(DbError::NotSupported));
-    } else {
-        assert!(est.is_ok());
-    }
+    assert!(est.is_ok());
     // Nothing stays open: a level set now is the session's at once.
     let evs = c.run(11, &["SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED"]).await;
     assert_eq!(isolation_of(&evs), Some(Some(Isolation::ReadCommitted)), "{evs:?}");
     // A view is refused by the allowlist's question, as a count is.
     let view = "SELECT * FROM shop.order_summary WHERE (1 = 1)";
     let est = estimate(&mut c, 12, view).await.0;
-    if my {
-        assert_eq!(est, Err(DbError::NotSupported));
-    } else {
-        assert!(matches!(est, Err(DbError::NotRepeatable(_))), "{est:?}");
-    }
+    assert!(matches!(est, Err(DbError::NotRepeatable(_))), "{est:?}");
 }
 
 /// An estimate refused while a result is held is a run of the session all the same: a cancel of
@@ -6927,16 +6899,17 @@ async fn an_estimate_is_not_capped_by_the_limit_paging_left() {
     let rows = format!("SELECT * FROM {} WHERE (id > 100)", t.q());
     let evs = c.run(1, &[&rows]).await;
     assert_eq!(page_of(&evs).1.len(), PAGE);
-    if mariadb(&url).await {
-        assert_eq!(estimate(&mut c, 2, &rows).await.0, Err(DbError::NotSupported));
-        not_on_mariadb(test, NO_ESTIMATES);
-        return;
-    }
     let est = estimate(&mut c, 2, &rows).await.0.expect("an estimate");
     assert!(est > PAGE as u64 + 1, "{est}");
     let capped = format!("{rows} LIMIT 10");
-    let est = estimate(&mut c, 3, &capped).await.0.expect("an estimate");
-    assert!(est <= 10, "{est}");
+    if mariadb(&url).await {
+        // MariaDB's plan leaves the `LIMIT` out: no estimate, never the table read's rows.
+        assert_eq!(estimate(&mut c, 3, &capped).await.0, Err(DbError::NoResult));
+        not_on_mariadb(test, "a statement with a LIMIT has no estimate: its plan leaves the LIMIT out");
+    } else {
+        let est = estimate(&mut c, 3, &capped).await.0.expect("an estimate");
+        assert!(est <= 10, "{est}");
+    }
 }
 
 /// A dialer that keeps what its streams write and can hold back what the server answers on the
@@ -7122,24 +7095,9 @@ async fn a_cancel_while_a_read_is_admitted_stops_it_unsent() {
     let plan = |id| DbCommand::Estimate { id, sql: rows.clone() };
     // (The kill's connection reads a `COUNT(*)` of its own first.)
     let not_sent = |written: &str| !written.contains("COUNT(*) FROM (") && !written.contains("EXPLAIN");
-    // MariaDB gives no estimate: refused at once, nothing written.
-    let my = mariadb(&url).await;
-    if my {
-        not_on_mariadb(test, NO_ESTIMATES);
-    }
-    let refused = async |c: &mut Conn, command: DbCommand| {
-        tap.clear();
-        c.session.send(command);
-        assert_eq!(read_answer(c).await, Err(DbError::NotSupported));
-        assert!(not_sent(&tap.written()), "{}", tap.written());
-    };
 
     // The catalog's answer held back until the kill for it was carried out.
     for (id, command) in [(1, count(1)), (2, plan(2))] {
-        if my && matches!(command, DbCommand::Estimate { .. }) {
-            refused(&mut c, command).await;
-            continue;
-        }
         tap.clear();
         tap.hold_after("information_schema.TABLES");
         c.session.send(command);
@@ -7158,10 +7116,6 @@ async fn a_cancel_while_a_read_is_admitted_stops_it_unsent() {
     // Its own transaction opened meanwhile (without autocommit): ended again.
     c.ok(20, "SET SESSION autocommit = 0").await;
     for (id, command) in [(21, count(21)), (22, plan(22))] {
-        if my && matches!(command, DbCommand::Estimate { .. }) {
-            refused(&mut c, command).await;
-            continue;
-        }
         tap.clear();
         tap.hold_after("START TRANSACTION READ ONLY");
         c.session.send(command);
@@ -7209,24 +7163,9 @@ async fn an_interrupted_start_of_a_reads_transaction_is_cancelled_only_if_asked_
     let count = |id| DbCommand::Count { id, sql: counted.clone(), limit: Some(Duration::from_secs(30)) };
     let plan = |id| DbCommand::Estimate { id, sql: rows.clone() };
     let not_read = |written: &str| !written.contains("COUNT(*)") && !written.contains("EXPLAIN");
-    // MariaDB gives no estimate: refused at once, nothing written.
-    let my = mariadb(&url).await;
-    if my {
-        not_on_mariadb(test, NO_ESTIMATES);
-    }
-    let refused = async |c: &mut Conn, command: DbCommand| {
-        tap.clear();
-        c.session.send(command);
-        assert_eq!(read_answer(c).await, Err(DbError::NotSupported));
-        assert!(not_read(&tap.written()), "{}", tap.written());
-    };
 
     // Failed before the user cancelled: the cancel comes while the failed start is rolled back.
     for (id, command) in [(2, count(2)), (3, plan(3))] {
-        if my && matches!(command, DbCommand::Estimate { .. }) {
-            refused(&mut c, command).await;
-            continue;
-        }
         tap.clear();
         tap.swap(start, &call);
         tap.hold_after("ROLLBACK");
@@ -7242,10 +7181,6 @@ async fn an_interrupted_start_of_a_reads_transaction_is_cancelled_only_if_asked_
 
     // The user cancelled while the answer was on its way.
     for (id, command) in [(4, count(4)), (5, plan(5))] {
-        if my && matches!(command, DbCommand::Estimate { .. }) {
-            refused(&mut c, command).await;
-            continue;
-        }
         tap.clear();
         tap.swap(start, &call);
         tap.hold_after(start);
@@ -7292,23 +7227,8 @@ async fn someone_elses_kill_of_a_read_is_not_the_users_cancel() {
     }
     let from_the_server =
         |got: &Result<u64, DbError>| matches!(got, Err(DbError::Server(m)) if m.text.contains("1317"));
-    // MariaDB gives no estimate: refused at once, nothing written.
-    let my = mariadb(&url).await;
-    if my {
-        not_on_mariadb(test, NO_ESTIMATES);
-    }
-    let refused = async |c: &mut Conn, command: DbCommand| {
-        tap.clear();
-        c.session.send(command);
-        assert_eq!(read_answer(c).await, Err(DbError::NotSupported));
-        assert!(!tap.written().contains("EXPLAIN"), "{}", tap.written());
-    };
 
     for (id, command) in [(2, count(2)), (3, plan(3))] {
-        if my && matches!(command, DbCommand::Estimate { .. }) {
-            refused(&mut c, command).await;
-            continue;
-        }
         c.session.send(command);
         kill_when_waiting(&mut a, &waiting, session).await;
         let got = read_answer(&mut c).await;
@@ -7318,10 +7238,6 @@ async fn someone_elses_kill_of_a_read_is_not_the_users_cancel() {
     // Without autocommit the read ends its transaction after it: the user cancels meanwhile.
     c.ok(4, "SET SESSION autocommit = 0").await;
     for (id, command) in [(5, count(5)), (6, plan(6))] {
-        if my && matches!(command, DbCommand::Estimate { .. }) {
-            refused(&mut c, command).await;
-            continue;
-        }
         tap.hold_after("ROLLBACK");
         c.session.send(command);
         kill_when_waiting(&mut a, &waiting, session).await;

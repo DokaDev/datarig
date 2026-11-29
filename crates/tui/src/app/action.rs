@@ -355,6 +355,11 @@ fn query_tab_explains(a: &App) -> bool {
     query_tab(a) && a.tab_explains(a.tab().id)
 }
 
+/// A query tab whose server's plans have a measured form (`ANALYZE`).
+fn query_tab_analyzes(a: &App) -> bool {
+    query_tab(a) && a.tab_explain(a.tab().id).is_some_and(|f| f.analyses())
+}
+
 /// The active tab is a DDL tab.
 fn ddl_tab(a: &App) -> bool {
     has_tab(a) && a.tab().is_ddl()
@@ -722,7 +727,7 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::FormatSql, "editor.format", Label::ActionEditorFormat, query_tab).short(Label::MenuShortEditorFormat),
     act(Action::Explain(false), "query.explain", Label::ActionQueryExplain, query_tab_explains)
         .short(Label::MenuShortQueryExplain),
-    act(Action::Explain(true), "query.explain_analyze", Label::ActionQueryExplainAnalyze, query_tab_explains)
+    act(Action::Explain(true), "query.explain_analyze", Label::ActionQueryExplainAnalyze, query_tab_analyzes)
         .short(Label::MenuShortQueryExplainAnalyze),
     act(Action::ToggleComment, "editor.comment_toggle", Label::ActionEditorCommentToggle, query_tab)
         .short(Label::MenuShortEditorCommentToggle),

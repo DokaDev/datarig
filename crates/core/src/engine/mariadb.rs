@@ -7,10 +7,10 @@ use super::mysql_family::{
     family_read_only_calls,
 };
 use super::{
-    EditRules, EngineFacts, EngineId, EngineSpec, Fact, FilterCalls, MYSQL_FAMILY, RiskRules, ServerFacts, Support,
-    Transport, Why,
+    EditRules, EngineFacts, EngineId, EngineSpec, Fact, FilterCalls, MYSQL_FAMILY, PlanRules, RiskRules, ServerFacts,
+    Support, Transport, Why,
 };
-use crate::driver::{EditFormat, Hierarchy};
+use crate::driver::{EditFormat, ExplainFormat, Hierarchy};
 use crate::profile::dsn::Scheme;
 use crate::sql::dialect::{Dialect, Language};
 use crate::sql::risk::Classifier;
@@ -40,8 +40,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     ddl: Fact::Known(&FamilyDdl),
     sort: &FamilySort,
     filter: Fact::Known(&FamilyFilter),
-    // Its plans are shaped otherwise than MySQL's tree.
-    plan: Fact::No(Why::NotBuilt),
+    plan: Fact::Known(&MariadbPlan),
     // Its system tables differ from MySQL's: its probe is refused at any version.
     monitor: Fact::No(Why::NotBuilt),
 };
@@ -96,5 +95,20 @@ impl EditRules for MariadbEdits {
         format: EditFormat,
     ) -> Support {
         family_duplicates_choice(|f| self.writer(f), structure_by, applied_by, format)
+    }
+}
+
+/// Which plan format MariaDB's servers give.
+struct MariadbPlan;
+
+impl PlanRules for MariadbPlan {
+    /// MariaDB's JSON (`EXPLAIN FORMAT=JSON`) on every version of a server whose greeting names
+    /// MariaDB, known or not: every supported version has it.
+    fn format(&self, f: &ServerFacts) -> Fact<ExplainFormat> {
+        match &f.detail {
+            EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => Fact::Known(ExplainFormat::MariaDbJson),
+            // Never the facts of a MariaDB greeting.
+            EngineFacts::Postgres(_) => Fact::Unknown(Why::EnginesDisagree),
+        }
     }
 }

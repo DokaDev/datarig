@@ -1497,6 +1497,9 @@ impl FileSystem for FakeFs {
     }
 }
 
+/// The plan format a MariaDB server gives.
+pub const MARIADB_PLAN: datarig_core::driver::ExplainFormat = datarig_core::driver::ExplainFormat::MariaDbJson;
+
 /// The edits a MariaDB server takes.
 pub const MARIADB_EDITS: datarig_core::driver::EditFormat = datarig_core::driver::EditFormat::MariaDb;
 
@@ -1506,7 +1509,7 @@ pub const MYSQL_EDITS: datarig_core::driver::EditFormat =
 
 /// What a MySQL-family session says its server is (`DbEvent::Server`), for a server whose plan
 /// format and edits, as the app reads them from its facts (`engine::said_words`), are `explain`
-/// and `edit`: MariaDB 11.4.5 with `maria` (no plan, MariaDB's edits), else MySQL 8.4.6 for both, 8.0.16
+/// and `edit`: MariaDB 11.4.5 with `maria` (MariaDB's plan and edits), else MySQL 8.4.6 for both, 8.0.16
 /// for the plan alone and 8.0.15 for neither. Fails unless the facts say those words.
 pub fn mysql_facts_saying(
     maria: bool,

@@ -172,12 +172,6 @@ impl Greeting {
     }
 }
 
-/// MySQL's rules of the family, for what only MySQL's plans are asked with (an estimate reads
-/// MySQL's tree plan).
-pub(crate) fn mysql_family() -> &'static dyn Family {
-    family(EngineId::MySql)
-}
-
 /// The rules of MariaDB (`true`) or MySQL, for tests that name an engine by the greeting's flag.
 #[cfg(test)]
 pub(crate) fn family_of(mariadb: bool) -> &'static dyn Family {

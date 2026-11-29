@@ -1,6 +1,7 @@
 //! MariaDB's session set-up and reads of the app's own.
 
 use super::family::{BOUNDED_LOCK_WAIT, Family, StructureShape, select_rest};
+use datarig_core::driver::ExplainFormat;
 use datarig_core::engine::{EngineId, Fact, Version};
 use datarig_core::export::keyset::LOCK_WAIT_SECS;
 use std::time::Duration;
@@ -81,11 +82,21 @@ impl Family for MariaDb {
     /// `SET STATEMENT … FOR` before it; no hints.
     fn bounded_select(&self, sql: &str, statement: Duration, lock: Option<u64>, _: &str) -> Option<(String, Duration)> {
         select_rest(sql)?;
-        // Its limits take fractions, and a lock wait of 0 is the session's choice not to wait: a
-        // value that does not read is taken as that, never as a longer wait.
-        let (secs, lock) = (statement.as_secs_f64(), lock.unwrap_or(0).min(BOUNDED_LOCK_WAIT));
-        let text = format!("SET STATEMENT max_statement_time = {secs}, lock_wait_timeout = {lock} FOR {sql}");
-        Some((text, statement))
+        Some((bounded(statement, lock, sql), statement))
+    }
+
+    /// `SET STATEMENT … FOR` the plan in `format`, the bounds of [`Family::bounded_select`]: the
+    /// bound wraps the `EXPLAIN`, which takes no `SET STATEMENT` inside it.
+    fn bounded_explain(
+        &self,
+        format: ExplainFormat,
+        sql: &str,
+        statement: Duration,
+        lock: Option<u64>,
+        _: &str,
+    ) -> Option<(String, Duration)> {
+        select_rest(sql)?;
+        Some((bounded(statement, lock, &format.explain_sql(sql, false)), statement))
     }
 
     /// `SET STATEMENT … FOR` with the lock wait alone, as in [`Family::bounded_select`].
@@ -141,4 +152,13 @@ impl Family for MariaDb {
     fn nowait_fails_as_lock_wait(&self) -> bool {
         true
     }
+}
+
+/// `body` under a time limit of `statement` and at most [`BOUNDED_LOCK_WAIT`] for a metadata
+/// lock, for this statement alone. Its limits take fractions, and a lock wait of 0 is the
+/// session's choice not to wait: a value that does not read is taken as that, never as a longer
+/// wait.
+fn bounded(statement: Duration, lock: Option<u64>, body: &str) -> String {
+    let (secs, lock) = (statement.as_secs_f64(), lock.unwrap_or(0).min(BOUNDED_LOCK_WAIT));
+    format!("SET STATEMENT max_statement_time = {secs}, lock_wait_timeout = {lock} FOR {body}")
 }

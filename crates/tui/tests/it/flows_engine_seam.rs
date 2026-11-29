@@ -235,12 +235,12 @@ async fn a_plan_asked_before_connect_on_a_mysql_profile_connects_then_explains()
     assert_eq!(h.app.tab().exec.view, ResultView::Plan, "the tree is shown as a plan");
 }
 
-/// A MariaDB server says it gives no plan the app reads (`Explain(None)`) before `Connected`.
-/// A plan asked for before that word was asked in the driver's format and waits: today it is
-/// still sent once connected (the server answers it with an error). Once the word came, a plan
-/// is no longer asked for: before `Connected` and after it, nothing is queued or sent.
+/// A MariaDB server says it gives its JSON plan before `Connected`. A plan asked for before that
+/// word was asked in the driver's format and waits: today it is still sent once connected (the
+/// server answers it with an error). Once the word came, a plan is asked as MariaDB's JSON, on
+/// this attempt and on the next; `ANALYZE` is not asked at all.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_plan_asked_before_connect_on_a_mariadb_server_is_refused_after_explain_none() {
+async fn a_plan_asked_before_connect_on_a_mariadb_server_is_asked_as_its_json_after_its_word() {
     let (mut h, mut rx) = slow_harness(Engine::MariaDb, false);
     let resolved = console_on_slow(&mut h, &mut rx).await;
     edit(&mut h, "SELECT * FROM c;");
@@ -249,21 +249,23 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_refused_after_explai
     assert_eq!(waiting(&h), [["EXPLAIN FORMAT=TREE SELECT * FROM c"]], "asked before the server said");
     h.app.on_app_event(resolved);
     h.meta_db("slow", DbEvent::Language(mariadb()));
-    h.meta_db("slow", mysql_facts_saying(true, None, Some(MARIADB_EDITS)));
+    h.meta_db("slow", mysql_facts_saying(true, Some(MARIADB_PLAN), Some(MARIADB_EDITS)));
     let pid = id(&h, "slow");
-    assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), Some(None), "stored before `Connected`");
+    assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), Some(Some(MARIADB_PLAN)), "stored before `Connected`");
     h.meta_db("slow", DbEvent::Connected);
     assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=TREE SELECT * FROM c"]], "today: sent as it was queued");
     let id = h.app.tab().exec.query_id;
     let error = DbError::Server("ERROR 1064 (42000): You have an error in your SQL syntax".into());
     h.tab_db(h.app.tabs.active_index(), DbEvent::Failed { id, error, cancelled: false });
     assert!(h.app.tab().exec.running.is_none());
-    // Connected: no plan is asked for any more.
+    // Connected: the plan is asked as MariaDB's JSON; `ANALYZE` is not asked.
     h.keys(" ex");
+    assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]]);
+    done(&mut h);
     h.keys(" ea");
-    assert!(executes(&mut h).is_empty() && !h.app.is_queued(h.app.tab().id));
-    // A new attempt: the word comes again before `Connected`, and a plan asked for between the
-    // two is refused before anything waits.
+    assert!(executes(&mut h).is_empty() && !h.app.is_queued(h.app.tab().id), "no ANALYZE");
+    // A new attempt: the word comes again before `Connected`, and a plan asked for after it is
+    // asked in MariaDB's JSON.
     h.app.dispatch(Action::DisconnectCurrent);
     h.explore("slow");
     h.key(KeyCode::Enter);
@@ -272,15 +274,12 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_refused_after_explai
     h.app.on_app_event(resolved);
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), None, "forgotten at the new attempt");
     h.meta_db("slow", DbEvent::Language(mariadb()));
-    h.meta_db("slow", mysql_facts_saying(true, None, Some(MARIADB_EDITS)));
+    h.meta_db("slow", mysql_facts_saying(true, Some(MARIADB_PLAN), Some(MARIADB_EDITS)));
     h.app.focus = Focus::Editor;
     assert_eq!(h.app.tab().profile, Some(pid), "the console is still on slow");
-    assert!(!h.app.tab_busy(h.app.tab().id), "nothing runs or waits in it");
     h.sent();
     h.keys(" ex");
-    assert!(!h.app.is_queued(h.app.tab().id), "nothing waits");
-    h.meta_db("slow", DbEvent::Connected);
-    assert!(executes(&mut h).is_empty(), "nothing is sent");
+    assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]], "asked in MariaDB's JSON");
 }
 
 /// What the plan action of the active tab asks for `SELECT 1` now, where it goes: `bind` (a tab
@@ -325,7 +324,7 @@ fn plan_asked(h: &mut Harness) -> String {
 /// PostgreSQL's, and nothing is asked: no driver connects it; on a session open already, a text
 /// `EXPLAIN` read as PostgreSQL's is offered as a plan, which only its JSON offers); on each
 /// engine, before its profile connected, before its session said a word (the driver's format),
-/// after its server (the format its facts say: none on MariaDB), after its language and once
+/// after its server (the format its facts say: MariaDB's JSON on MariaDB), after its language and once
 /// connected, after other facts and its own again (the last facts said are the profile's), after that session is lost (the word kept) and after a new attempt (the word
 /// forgotten until a session says it again).
 #[test]
@@ -390,12 +389,12 @@ fn tab_explain_answers_as_today() {
         if engine.mysql_driver() {
             // The other word, then its own again, said by the profile's session.
             let (other, own) = match engine {
-                Engine::MariaDb => (Some(ExplainFormat::MySqlTree), None),
+                Engine::MariaDb => (Some(ExplainFormat::MySqlTree), Some(MARIADB_PLAN)),
                 Engine::MySql | Engine::Postgres => (None, Some(ExplainFormat::MySqlTree)),
             };
             let saying = |explain: Option<ExplainFormat>| match explain {
+                Some(ExplainFormat::MariaDbJson) => mysql_facts_saying(true, Some(MARIADB_PLAN), Some(MARIADB_EDITS)),
                 Some(_) => mysql_facts_saying(false, Some(ExplainFormat::MySqlTree), Some(MYSQL_EDITS)),
-                None if engine == Engine::MariaDb => mysql_facts_saying(true, None, Some(MARIADB_EDITS)),
                 None => mysql_facts_saying(false, None, None),
             };
             h.meta_db("seam", saying(other));
@@ -435,12 +434,12 @@ fn tab_explain_answers_as_today() {
         "MySql a new attempt: sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MariaDb never connected: sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MariaDb before any word: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb its session said its server: not offered",
-        "MariaDb its session said its language: not offered",
-        "MariaDb its session said connected: not offered",
+        "MariaDb its session said its server: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb its session said its language: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb its session said connected: sent: EXPLAIN FORMAT=JSON SELECT 1",
         "MariaDb after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb after Explain(None): not offered",
-        "MariaDb its session lost: not offered",
+        "MariaDb after Explain(Some(MariaDbJson)): sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb its session lost: sent: EXPLAIN FORMAT=JSON SELECT 1",
         "MariaDb a new attempt: sent: EXPLAIN FORMAT=TREE SELECT 1",
     ];
     assert_eq!(seen, expected);
@@ -448,7 +447,7 @@ fn tab_explain_answers_as_today() {
 
 /// A MariaDB tab is offered the plan, and asks for it as MySQL's tree, when another session
 /// of its profile, greeting as MySQL 8.4, said the tree after the tab's own session said its
-/// server gives none: the profile's word is the last one said, the tab's dialect its own
+/// server gives MariaDB's JSON: the profile's word is the last one said, the tab's dialect its own
 /// session's. The server refuses the statement (MariaDB has no `FORMAT=TREE`).
 #[test]
 fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
@@ -464,7 +463,7 @@ fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
     h.tab_db(0, DbEvent::Language(mariadb()));
     h.tab_db(0, DbEvent::Connected);
     done(&mut h);
-    assert_eq!(plan_asked(&mut h), "not offered", "the profile's word is none");
+    assert_eq!(plan_asked(&mut h), "sent: EXPLAIN FORMAT=JSON SELECT 1", "the profile's word is MariaDB's JSON");
     // Another session of the profile, greeting as MySQL 8.4, says the tree last.
     h.ctrl('t');
     assert_eq!(h.app.tabs.active_index(), 1);
@@ -963,7 +962,7 @@ fn a_cancel_between_statements_reaches_the_session_on_every_engine() {
             h.db(DbEvent::Language(lang));
         }
         if engine == Engine::MariaDb {
-            h.db(mysql_facts_saying(true, None, Some(MARIADB_EDITS)));
+            h.db(mysql_facts_saying(true, Some(MARIADB_PLAN), Some(MARIADB_EDITS)));
         }
         h.db(DbEvent::Connected);
         h.app.focus = Focus::Editor;
