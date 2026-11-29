@@ -72,7 +72,8 @@ fn texts() -> Vec<&'static str> {
 /// The tokens, the statements and the quoting of `src` in `d`.
 fn dump(src: &str, d: Dialect) -> String {
     let toks: Vec<String> = lex_in(src, d).iter().map(|t| format!("{:?}@{}..{}", t.kind, t.start, t.end)).collect();
-    let stmts: Vec<String> = split_in(src, d).iter().map(|s| format!("{}..{}..{}", s.start, s.body_end, s.end)).collect();
+    let stmts: Vec<String> =
+        split_in(src, d).iter().map(|s| format!("{}..{}..{}", s.start, s.body_end, s.end)).collect();
     format!(
         "lex {}\n    split {}\n    quote {} | {} | {}",
         toks.join(" "),

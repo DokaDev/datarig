@@ -52,7 +52,7 @@ fn a_backslash_escapes_nothing() {
 
 #[test]
 fn a_bracket_name_ends_at_the_first_bracket() {
-    assert_eq!(kinds("[a]]b]"), vec![(Tok::QuotedIdent, "[a]"), (Tok::Ident, "b"), (Tok::Op, "]")]);
+    assert_eq!(kinds("[a]]b]"), vec![(Tok::QuotedIdent, "[a]"), (Tok::Op, "]"), (Tok::Ident, "b"), (Tok::Op, "]")]);
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn what_the_library_cannot_read_is_found() {
 const CASES: &[&str] = &[
     "SELECT 1",
     "SELECT 'a;b', \"c;d\", `e;f`, [g;h], X'00ff'",
-    "SELECT 'it''s' -- ; c",
+    "SELECT 'it''s' -- ; c\n, 2",
     "SELECT ?1, :a, @b, $c, $d::e(f;g)",
     "SELECT 1 /* ; */ + 2",
     "SELECT a->>'$.b' FROM t WHERE a != b",
