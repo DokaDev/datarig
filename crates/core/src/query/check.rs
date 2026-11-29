@@ -266,7 +266,7 @@ pub fn check_filter(
     if let Some(judge) = risk::mysql::Judge::of(target.dialect)
         && refused.iter().any(|n| n == "NEXTVAL" || n == "SETVAL")
         && no_read(&risk)
-        && !no_read(&risk::mysql::classify(&sql, risk::mysql::Judge::mysql(judge.mode)))
+        && !no_read(&risk::mysql::classify(&sql, judge.without_sequences()))
     {
         return Err(BarRefusal::RefusedCalls(refused));
     }

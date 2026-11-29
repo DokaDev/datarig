@@ -474,3 +474,58 @@ fn a_preset_family_reads_its_first_engines_language() {
         ]
     );
 }
+
+/// What each setting name and value of a statement sets of the server's idle limit and of the
+/// lock wait limits on both families, on a direct connection and behind a pooler (sent there per
+/// transaction, or not sent), one line per case.
+fn preset_setting_reads() -> String {
+    use std::fmt::Write as _;
+    let names = [
+        "idle_session_timeout",
+        "lock_timeout",
+        "wait_timeout",
+        "lock_wait_timeout",
+        "innodb_lock_wait_timeout",
+        "statement_timeout",
+    ];
+    let values = ["0", "3", "'3s'", "'1.5s'", "31536001"];
+    let pooled =
+        [None, Some(OnPooler::PerTransaction("SET LOCAL x = 1".into())), Some(OnPooler::Refused(NotLocal::Form))];
+    let mut out = String::new();
+    for dbms in Dbms::ALL {
+        for name in names {
+            for value in values {
+                for p in &pooled {
+                    let settings = [(name.to_string(), value.to_string())];
+                    let mut idle = IdleLimits::new(dbms, Some(Duration::from_secs(600)));
+                    idle.set(&Source::Global, &settings, p.as_ref());
+                    let mut waits = LockWaits::new(dbms, Some(Duration::from_secs(5)));
+                    waits.set(&Source::Global, &settings, p.as_ref());
+                    let p = p
+                        .as_ref()
+                        .map(|p| if matches!(p, OnPooler::Refused(_)) { "refused" } else { "per transaction" });
+                    let _ = writeln!(
+                        out,
+                        "{} {name} = {value} {p:?}: idle {:?}, lock waits {:?}",
+                        dbms.as_str(),
+                        idle.overridden().map(|o| (o.direct, o.pooled, o.pooled_set)),
+                        waits.overridden().map(|o| o.wait),
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Each preset setting reads as recorded (`session/preset_settings.txt`).
+#[test]
+fn every_preset_setting_reads_as_today() {
+    let got = preset_setting_reads();
+    let want = include_str!("preset_settings.txt");
+    let (got, want): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+    for (n, (got, want)) in got.iter().zip(&want).enumerate() {
+        assert_eq!(got, want, "line {}", n + 1);
+    }
+    assert_eq!(got.len(), want.len());
+}

@@ -2,57 +2,26 @@
 # number of sites the code has. An area is a module path; a file counts in the longest area that
 # holds it. A count may not rise. A change that lowers a count lowers its budget too, and the
 # change that moves an area behind the seam brings it to 0 (and may then delete the line).
-# A site in an area not listed has a budget of 0.
+# A site in an area not listed has a budget of 0. No line is left: every area is 0, and the
+# check fails if a line comes back (`the_budget_holds_no_line`).
 
 # Variants of the engine enums named outside the seam modules.
 [references]
-"crates/drivers/mysql/src/connect" = 0
-"crates/drivers/mysql/src/meta" = 0
-"crates/drivers/mysql/src/query" = 0
-"crates/drivers/mysql/src/session" = 0
-"crates/drivers/postgres/src/connect" = 0
-"crates/tui/src/app/copy" = 0
-"crates/tui/src/app/ddl" = 0
-"crates/tui/src/app/filter_dialog" = 0
-"crates/tui/src/app/idle" = 0
-"crates/tui/src/app/pages" = 0
-"crates/tui/src/app/table_filter" = 0
-"crates/tui/src/app/table_query" = 0
-"crates/tui/src/app/tx" = 0
-"crates/tui/src/widgets/filter_dialog" = 0
 
 # Legacy markers of engine identity outside the seam modules: the `mariadb` flag, `is_mysql`,
-# `mysql: bool`, `pg: bool`, `Scheme::of_driver`, `Dbms::of_driver`, the text "mariadb".
+# `mysql: bool`, `pg: bool`, `Scheme::of_driver`, `Dbms::of_driver`, the text "mariadb",
+# `Judge::mysql`, `Judge::mariadb`.
 [markers]
-"crates/drivers/mysql/src/connect" = 0
 
 # Matches with an arm naming an engine variant and a catch-all arm (seam modules included).
 [catch_alls]
-"crates/tui/src/app" = 0
-"crates/tui/src/app/copy" = 0
-"crates/tui/src/app/ddl" = 0
-"crates/tui/src/app/filter_dialog" = 0
-"crates/tui/src/app/idle" = 0
-"crates/tui/src/app/pages" = 0
-"crates/tui/src/app/table_filter" = 0
-"crates/tui/src/app/table_query" = 0
-"crates/tui/src/app/tx" = 0
 
 # `matches!`, `==`, `!=`, `if let` and `let .. else` on an engine variant (seam modules included).
 [boolean_tests]
-"crates/tui/src/app/copy" = 0
-"crates/tui/src/app/ddl" = 0
-"crates/tui/src/app/filter_dialog" = 0
-"crates/tui/src/app/idle" = 0
-"crates/tui/src/app/pages" = 0
-"crates/tui/src/app/table_filter" = 0
-"crates/tui/src/app/table_query" = 0
-"crates/tui/src/app/tx" = 0
-"crates/tui/src/widgets/filter_dialog" = 0
 
 # Trait items with a default body in the seam's rule traits: none, ever.
 [default_bodies]
 
-# Other names for an engine enum or variant (`use E as A`, `type A = E`, `use E::V`, `use E::*`):
-# none, ever.
+# Other names for an engine enum or variant (`use E as A`, `type A = E`, `type I<T = E> = T`,
+# `use E::V`, `use E::*`): none, ever.
 [aliases]

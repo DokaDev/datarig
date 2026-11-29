@@ -35,6 +35,8 @@ mod golden_values;
 mod monitor;
 #[path = "engine_conformance/plan.rs"]
 mod plan;
+#[path = "engine_conformance/preset.rs"]
+mod preset;
 #[path = "engine_conformance/read_only.rs"]
 mod read_only;
 #[path = "engine_conformance/risk.rs"]
@@ -436,6 +438,12 @@ fn form_fields_on_every_engine() {
 }
 
 #[test]
+fn preset_settings_on_every_engine() {
+    engines_are_the_registrys();
+    run("preset settings", &preset::cases(), preset::answer);
+}
+
+#[test]
 fn every_case_names_every_engine() {
     let all: Vec<Named> = [
         named_text("classifier", &risk::classifier_cases()),
@@ -468,6 +476,7 @@ fn every_case_names_every_engine() {
         named("hierarchy", &catalogue::hierarchy_cases()),
         named("language", &form::language_cases()),
         named("form", &form::form_cases()),
+        named("preset settings", &preset::cases()),
         named("filter types", &catalogue::filter_type_cases()),
         named("duplicates choice", &edit::cases()),
     ]

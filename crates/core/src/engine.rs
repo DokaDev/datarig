@@ -32,9 +32,9 @@ pub use session::{OpenVerdict, READ_ONLY_NOT_PROVEN, ReadOnlyProof};
 pub use spec::{
     ApplierName, CancelRules, CatalogueRules, ChannelWords, Charts, DdlOfIndex, DdlRules, DdlToConsole, EditRules,
     EngineSpec, ExportRules, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules,
-    LagBytes, LastMessage, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, PlanRules, ReceiverName, ReplicaWho,
-    ReplicationTerms, ResultTables, RiskRules, RoleWords, Routes, SessionIdName, SessionRules, SortRules, TextRules,
-    Transport, TxRules, ValueRules, VersionLine, WaitsAsked,
+    LagBytes, LastMessage, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, PlanRules, PresetSettings,
+    ReceiverName, ReplicaWho, ReplicationTerms, ResultTables, RiskRules, RoleWords, Routes, SessionIdName,
+    SessionRules, SortRules, TextRules, Transport, TxRules, ValueRules, VersionLine, WaitsAsked,
 };
 pub use tx::{CountInTx, DdlLock, TxAsk, TxNote, TxRefusal, TxStatement, TxVerdict};
 pub use why::{Feature, Why};

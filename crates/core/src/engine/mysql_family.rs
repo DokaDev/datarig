@@ -4,14 +4,16 @@
 use super::{
     CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineFacts, EngineId, ExportRules,
     Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like, NameMatch,
-    NullSafe, OpenVerdict, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, ServerFacts, SessionRules, SortRules,
-    Support, TextRules, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, ValueRules, Version, Why,
+    NullSafe, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, ServerFacts,
+    SessionRules, SortRules, Support, TextRules, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, ValueRules,
+    Version, Why,
 };
 use crate::driver::{ColumnMeta, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
 use crate::edit::input::{self, TypeName};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::{NotKeyset, expanded};
 use crate::export::{self, Kind, NotWhole, Refused, Rule, SqlCells, SqlColumn, fixed_offset};
+use crate::profile::session::Wait;
 use crate::query::{
     CaseMode, ColumnFacts, ColumnKind, Compares, GROUP_PREVIEW, LINE_BREAKS, NoEquality, Nulls, RenderError, Target,
     base_type, hex,
@@ -200,6 +202,29 @@ impl SessionRules for FamilySession {
                 ReadOnlyProof::PerTransaction | ReadOnlyProof::NotAsked,
             ) => OpenVerdict::Refused(READ_ONLY_NOT_PROVEN.to_string()),
         }
+    }
+
+    fn settings(&self) -> &'static PresetSettings {
+        &FAMILY_SETTINGS
+    }
+}
+
+/// The settings of MySQL's and MariaDB's presets the app reads: `wait_timeout`, and
+/// `lock_wait_timeout` and `innodb_lock_wait_timeout` for one lock wait limit each.
+static FAMILY_SETTINGS: PresetSettings = PresetSettings {
+    idle: &["wait_timeout"],
+    lock_waits: &[("lock_wait_timeout", 0..1), ("innodb_lock_wait_timeout", 1..2)],
+    wait: family_wait,
+};
+
+/// The limit `value` (as written) sets on MySQL or MariaDB, as far as the app reads it: a whole
+/// number of seconds, from 1 up to a year (the largest `lock_wait_timeout` and `wait_timeout`
+/// take). Any other form is `Unknown` on purpose.
+fn family_wait(value: &str) -> Wait {
+    let digits = |t: &str| !t.is_empty() && t.len() <= 12 && t.bytes().all(|b| b.is_ascii_digit());
+    match value.parse::<u64>() {
+        Ok(n) if digits(value) && (1..=31_536_000).contains(&n) => Wait::Limit(Duration::from_secs(n)),
+        _ => Wait::Unknown,
     }
 }
 

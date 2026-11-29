@@ -10,10 +10,12 @@ use crate::export::{Kind, Refused, SqlCells, SqlColumn};
 use crate::monitor::action::{ActionKind, ActionRoute, ActionTarget, Ask, Denied, NativeError, Via};
 use crate::monitor::{Flavour, MonitorFormat, SessionRow};
 use crate::profile::dsn::Scheme;
+use crate::profile::session::Wait;
 use crate::query::{CaseMode, ColumnFacts, ColumnKind, Compares, NoEquality, Nulls, RenderError, Target};
 use crate::sql::dialect::{Dialect, DollarQuotes, Language};
 use crate::sql::risk::Classifier;
 use crate::sql::risk::mysql::Judged;
+use std::ops::Range;
 use std::time::Duration;
 
 /// How datarig reaches an engine's server.
@@ -158,6 +160,24 @@ pub trait SessionRules: Sync {
     /// Whether a session of `role` of a read-only profile opens when its connection proved
     /// `proof`. Asked only when read-only applies to the session.
     fn read_only_open(&self, role: SessionRole, proof: ReadOnlyProof) -> OpenVerdict;
+
+    /// The settings of a session preset's statements the app reads: which set the server's
+    /// idle limit and the lock wait limits, and how their values read.
+    fn settings(&self) -> &'static PresetSettings;
+}
+
+/// The settings of an engine's session presets the app reads ([`SessionRules::settings`]).
+pub struct PresetSettings {
+    /// The names that set the server's idle limit.
+    pub idle: &'static [&'static str],
+    /// The names that set a lock wait limit, each with the slots of the engine's limits it fills
+    /// (the engine's limits, two slots: one setting for both, or one each).
+    pub lock_waits: &'static [(&'static str, Range<usize>)],
+    /// The limit a value (as written) sets, as far as the app reads it (a lock wait, or the
+    /// server's idle limit: they take the same values). For a lock wait, unknown only drops the
+    /// time from a message; for the idle limit the app's timer keeps the environment's (MySQL's
+    /// `wait_timeout` must be one the app reads: `SetProblem::IdleValue`).
+    pub wait: fn(&str) -> Wait,
 }
 
 /// Whether a statement that runs can be stopped on an engine's server. Advisory, for what the
