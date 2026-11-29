@@ -47,11 +47,6 @@ async fn mariadb(url: &str) -> bool {
     *MARIADB.get_or_init(|| line.contains("MariaDB"))
 }
 
-/// A test of what MariaDB does not offer says so on stderr, with why.
-fn not_on_mariadb(test: &str, reason: &str) {
-    let _ = writeln!(std::io::stderr(), "MARIADB {test}: {reason}");
-}
-
 fn profile(url: &str) -> ConnectionConfig {
     let sslmode = std::env::var("DATARIG_TEST_MYSQL_SSLMODE").unwrap_or_else(|_| "DISABLED".into());
     ConnectionConfig {
@@ -426,16 +421,10 @@ async fn a_row_changed_elsewhere_or_locked_fails_and_nothing_is_written() {
     let failure = c.apply(plan.steps, ApplyTx::Commit).await.unwrap_err();
     assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
     assert_eq!(failure.step, Some(0));
-    if mariadb(&url).await {
-        // MariaDB answers `NOWAIT` with its lock wait error, at once.
-        not_on_mariadb(
-            "a_row_changed_elsewhere_or_locked_fails_and_nothing_is_written",
-            "a held row fails at once with ERROR 1205, as a lock wait",
-        );
-        assert!(matches!(&failure.why, ApplyError::Db(DbError::LockTimeout(m)) if m.contains("1205")), "{failure:?}");
-    } else {
-        assert!(matches!(&failure.why, ApplyError::Db(DbError::LockBusy(m)) if m.contains("3572")), "{failure:?}");
-    }
+    // A held row, whichever error the server gives for it: MySQL's 3572, MariaDB's 1205 (which
+    // answers `NOWAIT` with its lock wait error, at once).
+    let code = if mariadb(&url).await { "1205" } else { "3572" };
+    assert!(matches!(&failure.why, ApplyError::Db(DbError::LockBusy(m)) if m.contains(code)), "{failure:?}");
     s.query_drop("ROLLBACK").await.unwrap();
     let rows: Vec<(i32, String)> = s.query(format!("SELECT id, v FROM {} ORDER BY id", t.q())).await.unwrap();
     assert_eq!(rows, [(1, "a".to_string()), (2, "b".to_string())]);
