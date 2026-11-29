@@ -62,9 +62,16 @@ pub fn text(plan: &Plan) -> String {
 pub fn node_line(plan: &Plan, i: usize) -> String {
     let n = &plan.nodes[i];
     let mut s = plan.label(i);
-    if let (Some((a, b)), Some(rows)) = (n.cost, n.plan_rows) {
-        let width = n.plan_width.map_or(0.0, |w| w);
-        s.push_str(&format!("  (cost={a:.2}..{b:.2} rows={rows:.0} width={width:.0})"));
+    // A lone cost (the server's own, not one carried from the children) or row estimate is
+    // written on its own.
+    match (n.cost.filter(|_| !n.cost_derived), n.cost, n.plan_rows) {
+        (_, Some((a, b)), Some(rows)) => {
+            let width = n.plan_width.map_or(0.0, |w| w);
+            s.push_str(&format!("  (cost={a:.2}..{b:.2} rows={rows:.0} width={width:.0})"));
+        }
+        (Some((a, b)), _, None) => s.push_str(&format!("  (cost={a:.2}..{b:.2})")),
+        (_, None, Some(rows)) => s.push_str(&format!("  (rows={rows:.0})")),
+        _ => {}
     }
     match n.actual {
         Some(a) if a.loops <= 0.0 => s.push_str(" (never executed)"),

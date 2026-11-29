@@ -105,6 +105,21 @@ fn separately_costed_blocks_have_no_share() {
     }
 }
 
+/// A node with only a cost, or only a row estimate, keeps it in the text (and its copies): the
+/// server's cost of a query block, the rows of a table it gives no cost for. A cost carried from
+/// the children is not the server's and is not written.
+#[test]
+fn a_lone_cost_or_row_estimate_is_in_the_text() {
+    let plan = plan_of("update_multi");
+    let lines: Vec<String> = (0..plan.nodes.len()).map(|i| super::super::text::node_line(&plan, i)).collect();
+    assert_eq!(
+        lines,
+        ["Query block  (cost=0.00..0.02)", "Table on c  (rows=1)", "Table on o  (cost=0.00..0.02 rows=10 width=0)"]
+    );
+    let plan = plan_of("not_exists");
+    assert_eq!(super::super::text::node_line(&plan, 2), "Materialization");
+}
+
 /// A measured plan (`ANALYZE FORMAT=JSON`, which ran the statement) is not read: it stays the
 /// server's text. Nor is text that is not MariaDB's JSON plan.
 #[test]
