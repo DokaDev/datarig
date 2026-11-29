@@ -746,3 +746,50 @@ fn the_drivers_language_is_the_familys_first() {
         assert_eq!(CAPABILITIES.language, datarig_core::engine::expected(e.spec().key).language(), "{e:?}");
     }
 }
+
+/// What a session says of its server's plan format and edits ([`derive`]) on every shape of its
+/// facts, one line per shape: each greeting of [`table`] and around the plan's thresholds, with
+/// a version line that agrees, gives another number, gives none or names the other engine,
+/// each with the own-id check passed, failed and not made; and PostgreSQL's facts, which no
+/// session of this driver finds.
+fn derived_words() -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let mut greetings: Vec<Greeting> = table().into_iter().map(|(g, ..)| g).collect();
+    greetings.extend([my(8, 0, 18), maria(11, 4, 5)]);
+    for g in greetings {
+        let (other_number, no_number, other_engine) = match g.mariadb {
+            true => ("10.11.9-MariaDB", "x-MariaDB", "8.4.6"),
+            false => ("8.0.99", "x", "11.4.5-MariaDB"),
+        };
+        let line = |l: &str| judge(&g, Some(Value::Bytes(l.as_bytes().to_vec()))).expect("a line");
+        for report in [VersionReport::agreeing(&g), line(other_number), line(no_number), line(other_engine)] {
+            for own in [Some(true), Some(false), None] {
+                let d = derive(&facts(&g, &report, own), &Tracked::default());
+                let _ = writeln!(out, "{} {:?} {own:?}: {:?} {:?}", g.label(), report.line, d.explain, d.edit);
+            }
+        }
+    }
+    let pg = ServerFacts {
+        version: Fact::Known(Version::new(17, 2, 0)),
+        version_text: Some("17.2".into()),
+        provider: Fact::Unknown(Why::NotChecked),
+        topology: Fact::Known(Topology::Direct),
+        detail: EngineFacts::Postgres(PgFacts::default()),
+    };
+    let d = derive(&pg, &Tracked::default());
+    let _ = writeln!(out, "PostgreSQL 17.2: {:?} {:?}", d.explain, d.edit);
+    out
+}
+
+/// The plan format and edits a session says follow its facts as recorded (`golden/words.txt`).
+#[test]
+fn said_words_answers_as_derive() {
+    let got = derived_words();
+    let want = include_str!("golden/words.txt");
+    let (got, want): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+    for (n, (got, want)) in got.iter().zip(&want).enumerate() {
+        assert_eq!(got, want, "line {}", n + 1);
+    }
+    assert_eq!(got.len(), want.len());
+}
