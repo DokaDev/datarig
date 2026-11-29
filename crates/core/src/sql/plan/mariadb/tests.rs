@@ -78,6 +78,33 @@ fn only_one_table_access_has_an_estimate() {
     assert_eq!(f.estimated_rows(no_filter), Some(7));
 }
 
+/// Fixture `name`'s plan.
+fn plan_of(name: &str) -> Plan {
+    let (_, text) = fixtures().into_iter().find(|(n, _)| n == name).expect("a fixture");
+    parse(&text).unwrap_or_else(|e| panic!("{name}: {e:?}"))
+}
+
+/// A subquery the server costs on its own (a derived table, a scalar subquery: its cost is not
+/// inside its parent's) gives no self cost, so no share and no heat, to the node whose children
+/// cost more than it does and to everything under it. Plans whose costs add up keep theirs.
+#[test]
+fn separately_costed_blocks_have_no_share() {
+    let selfs = |p: &Plan| p.nodes.iter().map(|n| n.self_cost).collect::<Vec<_>>();
+    let derived = plan_of("derived");
+    assert_eq!(selfs(&derived), [Some(0.0), None, None, None, None]);
+    let scalar = plan_of("scalar_sub");
+    assert_eq!(selfs(&scalar), [None; 5]);
+    for p in [&derived, &scalar] {
+        assert!((0..p.nodes.len()).all(|i| p.share(i) == 0.0 && !p.is_hot(i)), "{:?}", selfs(p));
+    }
+    for name in ["subquery_in", "union", "join_group_sort"] {
+        let p = plan_of(name);
+        assert!(p.nodes.iter().all(|n| n.self_cost.is_some()), "{name}: {:?}", selfs(&p));
+        let sum: f64 = (0..p.nodes.len()).map(|i| p.share(i)).sum();
+        assert!((sum - 1.0).abs() < 1e-9, "{name}: the shares add up to {sum}");
+    }
+}
+
 /// A measured plan (`ANALYZE FORMAT=JSON`, which ran the statement) is not read: it stays the
 /// server's text. Nor is text that is not MariaDB's JSON plan.
 #[test]

@@ -127,7 +127,13 @@ fn list_text(doc: &Doc, i: usize) -> String {
 
 /// Self costs (a node's cost less its children's), and a node without a cost of its own
 /// carrying its children's together, children before parents.
+///
+/// The server costs some subqueries on their own (a derived table, a scalar subquery): their
+/// cost is not inside their parent's. Where the children cost more than their parent, or a node
+/// hangs as a subquery, no self cost can be told, for it and for everything under it: no share
+/// is better than a wrong one.
 fn costs(plan: &mut Plan) {
+    let mut apart = vec![false; plan.nodes.len()];
     for i in (0..plan.nodes.len()).rev() {
         let kids = plan.nodes[i].children.clone();
         let below: f64 = kids.iter().filter_map(|&c| plan.nodes[c].cost.map(|c| c.1)).sum();
@@ -137,7 +143,16 @@ fn costs(plan: &mut Plan) {
             n.cost_derived = true;
             n.self_cost = Some(0.0);
         } else {
+            apart[i] = n.cost.is_some_and(|(_, t)| below - t > 1e-9 * t.abs().max(below));
             n.self_cost = n.cost.map(|(_, t)| (t - below).max(0.0));
+        }
+    }
+    // Parents come before their children.
+    for i in 0..plan.nodes.len() {
+        let n = &plan.nodes[i];
+        apart[i] |= n.relationship.as_deref() == Some("Subquery") || n.parent.is_some_and(|p| apart[p]);
+        if apart[i] {
+            plan.nodes[i].self_cost = None;
         }
     }
 }
