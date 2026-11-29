@@ -340,16 +340,16 @@ jobs:
 
   # The MySQL driver's suites, the app's MySQL flows and the classifier's MySQL tests once more
   # against MariaDB, which the driver serves too: 11.4 LTS and 10.11 LTS, each in a job of its
-  # own (the 11.4 job keeps its name, which the main branch's rules require). The tests ask the server what it is:
-  # where MariaDB offers less (no plans, no edits, no monitor), they check the refusal and say
-  # so in a `MARIADB` line. The server is started by a step (start-mariadb.sh), not as a service
+  # own (the 11.4 job keeps its name, which the main branch's rules require). For a docs-only
+  # pull request the steps are skipped one by one, as in `clippy`, so each version still reports
+  # under its own name. The tests ask the server what it is: where MariaDB offers less (no plans,
+  # no edits, no monitor), they check the refusal and say so in a `MARIADB` line. The server is started by a step (start-mariadb.sh), not as a service
   # container, which cannot be given the performance_schema options the tests read from the side.
   # A second server from the same image runs with performance_schema off, as MariaDB ships:
   # there a cancel can send no `KILL` (crates/drivers/mysql/tests/cancel_nops_mariadb.rs).
   integration-mariadb:
     name: integration (MariaDB ${{ matrix.version }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -366,30 +366,40 @@ jobs:
       DATARIG_TEST_MYSQL_CLIENT: docker exec -i zz_datarig_mariadb mariadb -udatarig -pdatarig shop
       DATARIG_TEST_MARIADB_NOPS_URL: mysql://datarig:datarig@127.0.0.1:13309/shop
       DATARIG_REQUIRE_MARIADB_NOPS: "1"
+      CODE: ${{ needs.changes.outputs.code }}
     steps:
       - uses: actions/checkout@v7
+        if: env.CODE == 'true'
       - name: Host ports below the ephemeral range
+        if: env.CODE == 'true'
         run: bash .github/scripts/host-ports.sh 13308 13309
       - uses: Swatinem/rust-cache@v2
+        if: env.CODE == 'true'
       - name: C compiler and libclang for pg_query
+        if: env.CODE == 'true'
         run: bash .github/scripts/pg-query-build-deps.sh
       - name: MariaDB ${{ matrix.version }}, loaded with dev/init-mysql/*.sql
+        if: env.CODE == 'true'
         run: bash .github/scripts/start-mariadb.sh "$IMAGE" 13308
         env:
           IMAGE: ${{ matrix.image }}
       - name: MariaDB ${{ matrix.version }} with performance_schema off, loaded likewise
+        if: env.CODE == 'true'
         run: bash .github/scripts/start-mariadb.sh "$IMAGE" 13309 zz_datarig_mariadb_nops ps=off
         env:
           IMAGE: ${{ matrix.image }}
       - name: The MySQL driver's suites
+        if: env.CODE == 'true'
         run: cargo test -p datarig-driver-mysql --locked --no-fail-fast
       - name: The app's MySQL flows
+        if: env.CODE == 'true'
         run: cargo test -p datarig-tui --test integration_mysql --locked --no-fail-fast
       - name: The classifier's and the splitter's MySQL tests
+        if: env.CODE == 'true'
         run: cargo test -p datarig-core -p datarig-tui --test mysql_split --test mysql_classify --locked --no-fail-fast
       # Nothing named zz_ is left on either server, as on MySQL in `integration`.
       - name: The tests left the MariaDB servers clean
-        if: ${{ !cancelled() }}
+        if: ${{ env.CODE == 'true' && !cancelled() }}
         run: |
           for server in zz_datarig_mariadb zz_datarig_mariadb_nops; do
           left=$(docker exec -i "$server" mariadb -uroot -pdatarig-root -N -B -e "
