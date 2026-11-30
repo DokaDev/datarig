@@ -1,13 +1,17 @@
-//! What the driver knows of the engine it serves, SQLite: the engines it serves ([`ENGINES`])
-//! and what it offers ([`capabilities`]).
+//! What the driver knows of the engine it serves, SQLite: the engines it serves ([`ENGINES`]),
+//! what it offers ([`capabilities`]) and the facts of a session's connection ([`facts`]).
 
 use datarig_core::driver::Capabilities;
-use datarig_core::engine::{EngineId, Fact};
+use datarig_core::engine::{
+    EngineFacts, EngineId, EngineSpec, Fact, PingIdentity, Provider, ServerFacts, SqliteFacts, Topology, Version, Why,
+};
+use std::sync::Arc;
 
 /// The engines the driver serves.
 pub(crate) const ENGINES: &[EngineId] = &[EngineId::Sqlite];
 
-/// What the driver offers: nothing yet, as it opens no connection. Manual commit follows the
+/// What the driver offers: statements run on a query session, their results read page by page
+/// and held until read to their end, which the app does at once. Manual commit follows the
 /// engine's rules.
 pub(crate) fn capabilities() -> Capabilities {
     let manual_commit = match EngineId::Sqlite.spec().tx.manual_commit() {
@@ -15,17 +19,55 @@ pub(crate) fn capabilities() -> Capabilities {
         Fact::No(_) | Fact::Unknown(_) => false,
     };
     Capabilities {
-        server_paging: false,
+        server_paging: true,
         introspection: false,
         key_metadata: false,
         contexts: false,
         structure: false,
         ddl: false,
         explain: None,
-        reads_held_to_end: false,
+        // A result held open keeps its statement, and with it the file's shared lock, until it
+        // is read to its end: a writer of another connection waits for it.
+        reads_held_to_end: true,
         export: false,
         manual_commit,
         edit: None,
         monitor: false,
+    }
+}
+
+/// The engine's rules.
+pub(crate) fn spec() -> &'static EngineSpec {
+    EngineId::Sqlite.spec()
+}
+
+/// The library's version (compiled in: the same for every session and every file).
+pub(crate) fn library_version() -> &'static str {
+    rusqlite::version()
+}
+
+/// The facts of a session's connection: the library's version, in datarig's own process, run
+/// by no provider.
+pub(crate) fn facts() -> Arc<ServerFacts> {
+    let text = library_version();
+    Arc::new(ServerFacts {
+        version: version(text),
+        version_text: Some(text.to_string()),
+        provider: Fact::Known(Provider::Standard),
+        topology: Fact::Known(Topology::InProcess),
+        detail: EngineFacts::Sqlite(SqliteFacts::default()),
+    })
+}
+
+/// What a test connection says of the library.
+pub(crate) fn identity() -> PingIdentity {
+    PingIdentity { engine: Fact::Known(EngineId::Sqlite), version: version(library_version()) }
+}
+
+/// A version, parsed; unknown when it does not parse.
+fn version(text: &str) -> Fact<Version> {
+    match Version::parse(text) {
+        Some(v) => Fact::Known(v),
+        None => Fact::Unknown(Why::VersionUnknown),
     }
 }

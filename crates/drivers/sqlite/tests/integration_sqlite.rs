@@ -47,7 +47,12 @@ async fn a_run_reports_each_statement_and_answers_with_the_last() {
     execute(
         &session,
         1,
-        &["CREATE TABLE u(x)", "INSERT INTO u VALUES (1), (2)", "SELECT x FROM u", "SELECT id, name, score FROM t ORDER BY id"],
+        &[
+            "CREATE TABLE u(x)",
+            "INSERT INTO u VALUES (1), (2)",
+            "SELECT x FROM u",
+            "SELECT id, name, score FROM t ORDER BY id",
+        ],
     );
     let events = answer(&mut rx, 1).await;
     let mut said = Vec::new();
@@ -55,7 +60,9 @@ async fn a_run_reports_each_statement_and_answers_with_the_last() {
         match ev {
             DbEvent::Started { index, .. } => said.push(format!("start {index}")),
             DbEvent::Finished { index, outcome: Outcome::Command(c), .. } => said.push(format!("end {index} {c}")),
-            DbEvent::Finished { index, outcome: Outcome::Affected(n), .. } => said.push(format!("end {index} {n} rows")),
+            DbEvent::Finished { index, outcome: Outcome::Affected(n), .. } => {
+                said.push(format!("end {index} {n} rows"))
+            }
             DbEvent::StepRows { index, rows, more, .. } => said.push(format!("rows {index} {} {more}", rows.len())),
             DbEvent::Page { columns, rows, more, .. } => {
                 let columns = columns.as_ref().unwrap();
@@ -84,7 +91,9 @@ async fn a_run_reports_each_statement_and_answers_with_the_last() {
     // A failed statement stops the run with the library's message.
     execute(&session, 3, &["SELECT 1", "SELECT * FROM missing", "SELECT 2"]);
     let events = answer(&mut rx, 3).await;
-    let Some(DbEvent::Failed { error: DbError::Server(m), cancelled: false, .. }) = events.last() else { panic!("{events:?}") };
+    let Some(DbEvent::Failed { error: DbError::Server(m), cancelled: false, .. }) = events.last() else {
+        panic!("{events:?}")
+    };
     assert_eq!(m.to_string(), "no such table: missing");
 }
 
@@ -150,7 +159,16 @@ async fn values_are_shown_by_their_storage_class_never_lossily() {
     let cells: Vec<_> = rows[0].iter().map(|c| c.as_deref()).collect();
     assert_eq!(
         cells,
-        [Some("0x61FF"), Some("0x00AB"), Some("0.1"), Some("1.0"), Some("1e300"), Some("9223372036854775807"), None, Some("é")]
+        [
+            Some("0x61FF"),
+            Some("0x00AB"),
+            Some("0.1"),
+            Some("1.0"),
+            Some("1e300"),
+            Some("9223372036854775807"),
+            None,
+            Some("é")
+        ]
     );
 }
 
@@ -161,7 +179,10 @@ async fn transactions_are_tracked_from_the_library() {
     let (session, mut rx) = query(&cfg, options(100)).await;
     execute(&session, 1, &["BEGIN"]);
     let events = answer(&mut rx, 1).await;
-    assert!(matches!(events.as_slice(), [DbEvent::Block(true), DbEvent::TxOpen(true), DbEvent::Done { .. }]), "{events:?}");
+    assert!(
+        matches!(events.as_slice(), [DbEvent::Block(true), DbEvent::TxOpen(true), DbEvent::Done { .. }]),
+        "{events:?}"
+    );
     execute(&session, 2, &["INSERT INTO t(name) VALUES ('c')", "COMMIT"]);
     let events = answer(&mut rx, 2).await;
     assert!(
@@ -216,7 +237,8 @@ async fn a_metadata_session_opens_read_only_and_reads_nothing_yet() {
     let dir = Scratch::new("meta");
     let path = dir.db("f.db", TABLE);
     let cfg = profile(&path);
-    let (session, mut rx) = connect(&cfg, SessionRole::Meta, datarig_core::driver::ConnectOptions::new(100, SessionRole::Meta, "it"));
+    let (session, mut rx) =
+        connect(&cfg, SessionRole::Meta, datarig_core::driver::ConnectOptions::new(100, SessionRole::Meta, "it"));
     connected(&mut rx).await;
     assert!(matches!(next(&mut rx).await, DbEvent::Schemas(Err(DbError::NotSupported))));
     assert!(matches!(next(&mut rx).await, DbEvent::Catalog(Err(DbError::NotSupported))));
@@ -269,7 +291,10 @@ async fn a_cancel_stops_its_run_before_it_starts_and_while_it_runs() {
     until(&mut rx, |ev| matches!(ev, DbEvent::Started { index: 1, .. })).await;
     session.cancel();
     let events = answer(&mut rx, 3).await;
-    assert!(matches!(events.last(), Some(DbEvent::Failed { error: DbError::Cancelled, cancelled: true, .. })), "{events:?}");
+    assert!(
+        matches!(events.last(), Some(DbEvent::Failed { error: DbError::Cancelled, cancelled: true, .. })),
+        "{events:?}"
+    );
     // The cancel was that run's: the next one runs.
     execute(&session, 4, &["SELECT count(*) FROM t"]);
     let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!() };

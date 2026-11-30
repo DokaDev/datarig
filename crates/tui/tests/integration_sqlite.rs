@@ -107,7 +107,8 @@ async fn a_file_connects_from_the_explorer_and_runs_statements() {
     pump(&mut app, &mut rx, 10, |a| idle(a) && cell(a).is_some()).await;
     assert_eq!(cell(&app).as_deref(), Some("c"));
     // The write is in the file.
-    let n: i64 = rusqlite::Connection::open(&path).unwrap().query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
+    let n: i64 =
+        rusqlite::Connection::open(&path).unwrap().query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 3);
 }
 

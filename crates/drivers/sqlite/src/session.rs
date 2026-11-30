@@ -1,0 +1,301 @@
+//! One session: the thread that owns its connection, and the loop that answers its commands in
+//! order. The connection never leaves the thread; the app's side holds only the command channel
+//! and the canceller ([`SqliteCanceller`]).
+//!
+//! **Opening.** The file is opened read-only for a metadata session and for a query session of
+//! a read-only profile, read-write for any other query session (`open`). A session opened
+//! read-only opens only on the engine's verdict on what the connection proved
+//! (`SessionRules::read_only_open`): the file opened read-only and `query_only` on. A query
+//! session then runs what it starts with (`ConnectOptions::session_sql`), each statement judged
+//! again here (`sql::risk::sqlite::session_set`). `DbEvent::Server` comes once all of that
+//! went well, then `Encryption` and `Connected`.
+//!
+//! **Cancel.** A cancel belongs to its run ([`CancelMark`]): asked while the run waits, it stops
+//! it before it starts; asked while it runs, the library interrupts the connection's statement
+//! (its interrupt handle, behind the same lock a run takes to start, so it never reaches a
+//! later run), and the progress handler stops it at its next steps if the interrupt came before
+//! the statement started. A session the app dropped stops its statement the same way, and its
+//! thread ends with the connection.
+
+use crate::engine::{capabilities, facts};
+use crate::errors::db_error;
+use crate::open::{self, Access, DbFile};
+use crate::query;
+use datarig_core::driver::{
+    CancelMark, Canceller, ConnectOptions, DbCommand, DbError, DbEvent, SessionRole, SessionStatement,
+};
+use datarig_core::engine::{OpenVerdict, ReadOnlyProof};
+use datarig_core::fault::Fault;
+use datarig_core::tls::Encryption;
+use rusqlite::{Connection, InterruptHandle};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+/// Steps of the library's virtual machine between two looks of the progress handler.
+const STEPS_BETWEEN_LOOKS: i32 = 1000;
+
+/// The connection's interrupt handle, once it is open, behind the lock a run takes to start.
+type Gate = Arc<Mutex<Option<InterruptHandle>>>;
+
+fn lock(gate: &Gate) -> MutexGuard<'_, Option<InterruptHandle>> {
+    gate.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Stops the run a session is at. The app's side holds the only strong reference: the session's
+/// thread holds a weak one, so it sees when the app dropped the session.
+pub(crate) struct SqliteCanceller {
+    mark: Arc<CancelMark>,
+    gate: Gate,
+}
+
+impl SqliteCanceller {
+    pub(crate) fn new() -> Self {
+        Self { mark: Arc::default(), gate: Arc::default() }
+    }
+}
+
+impl Canceller for SqliteCanceller {
+    fn cancel(&self, run: u64) {
+        let handle = lock(&self.gate);
+        if self.mark.ask(run)
+            && let Some(h) = handle.as_ref()
+        {
+            h.interrupt();
+        }
+    }
+}
+
+/// What a session's loop works with.
+pub(crate) struct Served<'c> {
+    pub(crate) conn: &'c Connection,
+    pub(crate) events: UnboundedSender<DbEvent>,
+    pub(crate) rx: UnboundedReceiver<DbCommand>,
+    pub(crate) mark: Arc<CancelMark>,
+    alive: Weak<SqliteCanceller>,
+    /// Rows per page.
+    pub(crate) page: usize,
+    /// The session's file is open read-only.
+    pub(crate) read_only: bool,
+    /// A transaction block is open (the connection is out of autocommit), as last said.
+    pub(crate) block: bool,
+}
+
+/// What comes after a command was answered.
+pub(crate) enum Next {
+    /// The next command from the app.
+    Wait,
+    /// This command, which came while a result was held and ended it.
+    Serve(DbCommand),
+    /// The session ends: its connection closes.
+    End,
+}
+
+impl Served<'_> {
+    pub(crate) fn send(&self, event: DbEvent) {
+        // A closed channel: the app dropped the session, and waits for nothing.
+        let _ = self.events.send(event);
+    }
+
+    /// Whether the app dropped the session.
+    pub(crate) fn dropped(&self) -> bool {
+        self.alive.strong_count() == 0
+    }
+
+    /// The next command, `None` once the app dropped the session.
+    pub(crate) fn recv(&mut self) -> Option<DbCommand> {
+        let cmd = self.rx.blocking_recv()?;
+        (!self.dropped()).then_some(cmd)
+    }
+
+    /// Reports the transaction block opening or closing after a statement of run `id`
+    /// (`failed`: one that failed, so a block it closed was rolled back by the library).
+    pub(crate) fn tx_after(&mut self, id: u64, failed: bool) {
+        let block = !self.conn.is_autocommit();
+        if block == self.block {
+            return;
+        }
+        if !block && failed {
+            self.send(DbEvent::TxClosedBy { id, how: datarig_core::driver::ServerEnd::RolledBack });
+        }
+        self.block = block;
+        self.send(DbEvent::Block(block));
+        self.send(DbEvent::TxOpen(block));
+    }
+}
+
+/// The session's thread. A panic in it (a bug, here or in the library's crate) still ends the
+/// session with one reported failure: `ConnectFailed` before it connected, `Lost` after.
+pub(crate) fn run(
+    file: DbFile,
+    role: SessionRole,
+    opts: ConnectOptions,
+    events: UnboundedSender<DbEvent>,
+    rx: UnboundedReceiver<DbCommand>,
+    canceller: Weak<SqliteCanceller>,
+) {
+    let connected = AtomicBool::new(false);
+    let failing = events.clone();
+    if datarig_core::panics::catch(|| serve(file, role, opts, events, rx, canceller, &connected)).is_err() {
+        let error = DbError::Connection(Fault::other("internal error in the SQLite driver (it panicked)"));
+        let _ = failing.send(match connected.load(Ordering::SeqCst) {
+            true => DbEvent::Lost { error },
+            false => DbEvent::ConnectFailed { error, auth: false },
+        });
+    }
+}
+
+fn serve(
+    file: DbFile,
+    role: SessionRole,
+    opts: ConnectOptions,
+    events: UnboundedSender<DbEvent>,
+    rx: UnboundedReceiver<DbCommand>,
+    canceller: Weak<SqliteCanceller>,
+    connected: &AtomicBool,
+) {
+    let failed = |error: DbError| {
+        let _ = events.send(DbEvent::ConnectFailed { error, auth: false });
+    };
+    // A metadata session only reads; a query session follows the profile's policy.
+    let access = match role {
+        SessionRole::Query if !opts.read_only => Access::ReadWrite,
+        SessionRole::Query | SessionRole::Meta | SessionRole::Monitor => Access::ReadOnly,
+    };
+    // A query session waits for a file another connection locks as long as its lock wait limit,
+    // and not at all without one; a metadata session never waits.
+    let busy = match role {
+        SessionRole::Query => opts.lock_wait.unwrap_or(Duration::ZERO),
+        SessionRole::Meta | SessionRole::Monitor => Duration::ZERO,
+    };
+    let mut conn = match open::open(&file, access, busy) {
+        Ok(conn) => conn,
+        Err(e) => return failed(db_error(e)),
+    };
+    if access == Access::ReadOnly {
+        let proof = match open::read_only_check(&conn) {
+            Ok(check) if check.is_read_only() => ReadOnlyProof::Confirmed,
+            Ok(check) => ReadOnlyProof::Unconfirmed(format!(
+                "file opened read-only: {}, query_only: {}",
+                check.file, check.query_only
+            )),
+            Err(e) => ReadOnlyProof::Unconfirmed(e.to_string()),
+        };
+        match crate::engine::spec().session.read_only_open(role, proof) {
+            OpenVerdict::Open => {}
+            OpenVerdict::Refused(detail) | OpenVerdict::OpenUnconfirmed(detail) => {
+                return failed(DbError::Connection(Fault::other(detail)));
+            }
+            OpenVerdict::OpenPerTransaction => {
+                return failed(DbError::Connection(Fault::other(datarig_core::engine::READ_ONLY_NOT_PROVEN)));
+            }
+        }
+    }
+    if role == SessionRole::Query
+        && let Err(error) = start_statements(&conn, &opts.session_sql)
+    {
+        return failed(error);
+    }
+    let Some(own) = canceller.upgrade() else {
+        // The app dropped the session before it opened: nothing to serve.
+        return;
+    };
+    let (mark, gate) = (own.mark.clone(), own.gate.clone());
+    drop(own);
+    *lock(&gate) = Some(conn.get_interrupt_handle());
+    let (look_mark, look_alive) = (mark.clone(), canceller.clone());
+    let stop = move || look_alive.strong_count() == 0 || look_mark.asked();
+    if let Err(e) = conn.progress_handler(STEPS_BETWEEN_LOOKS, Some(stop)) {
+        return failed(db_error(e));
+    }
+    let _ = events.send(DbEvent::Server(facts()));
+    let _ = events.send(DbEvent::Encryption(Encryption::Plain));
+    connected.store(true, Ordering::SeqCst);
+    let _ = events.send(DbEvent::Connected);
+    let mut s = Served {
+        conn: &conn,
+        events,
+        rx,
+        mark,
+        alive: canceller,
+        page: opts.page_size.max(1),
+        read_only: access == Access::ReadOnly,
+        block: false,
+    };
+    if role == SessionRole::Meta {
+        // The schema tree and the completion catalogue are not read yet.
+        s.send(DbEvent::Schemas(Err(DbError::NotSupported)));
+        s.send(DbEvent::Catalog(Err(DbError::NotSupported)));
+    }
+    let mut next = Next::Wait;
+    loop {
+        let cmd = match std::mem::replace(&mut next, Next::Wait) {
+            Next::Serve(cmd) => cmd,
+            Next::End => return,
+            Next::Wait => match s.recv() {
+                Some(cmd) => cmd,
+                None => return,
+            },
+        };
+        if s.dropped() {
+            return;
+        }
+        {
+            let _started = lock(&gate);
+            if cmd.cancelled_before_start(&s.mark, &s.events) {
+                continue;
+            }
+        }
+        next = answer(&mut s, role, cmd);
+    }
+}
+
+/// What the session starts with, each statement once and in order, each one judged again: one
+/// setting of the connection's own. A failure fails the connect.
+fn start_statements(conn: &Connection, statements: &[SessionStatement]) -> Result<(), DbError> {
+    for (index, statement) in statements.iter().enumerate() {
+        let failed =
+            |error: DbError| DbError::SessionSql { index, statement: statement.sql.clone(), error: Box::new(error) };
+        if datarig_core::sql::risk::sqlite::session_set(&statement.sql).is_err() {
+            return Err(failed(DbError::NotSupported));
+        }
+        conn.execute_batch(&statement.sql).map_err(|e| failed(db_error(e)))?;
+    }
+    Ok(())
+}
+
+/// Answers one command. A command this session does not serve gets the protocol's "not
+/// supported" answer.
+fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
+    let (_, cmd) = cmd.unwrap_judged();
+    match (role, cmd) {
+        (SessionRole::Query, DbCommand::Execute { id, statements, tx, max_rows, .. }) => {
+            if matches!(tx, datarig_core::driver::TxRule::Manual { .. }) {
+                // Manual commit is not offered on SQLite: nothing runs.
+                s.send(DbEvent::Failed { id, error: DbError::NotSupported, cancelled: false });
+                return Next::Wait;
+            }
+            query::execute(s, id, &statements, max_rows)
+        }
+        // No result is held: an empty last page, and nothing to close.
+        (SessionRole::Query, DbCommand::FetchMore { id }) => {
+            s.send(DbEvent::Page { id, columns: None, rows: Vec::new(), more: false, elapsed: Duration::ZERO });
+            Next::Wait
+        }
+        (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
+        (_, cmd) => {
+            s.send(cmd.not_supported());
+            Next::Wait
+        }
+    }
+}
+
+/// The session the app holds: its command channel and its canceller, with the capabilities.
+pub(crate) fn session(
+    role: SessionRole,
+    tx: UnboundedSender<DbCommand>,
+    canceller: Arc<SqliteCanceller>,
+) -> datarig_core::driver::Session {
+    datarig_core::driver::Session::new(capabilities(), role, tx, canceller)
+}

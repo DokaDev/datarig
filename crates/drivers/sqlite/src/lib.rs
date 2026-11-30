@@ -1,8 +1,7 @@
 //! SQLite driver on rusqlite, with the SQLite library compiled in (`bundled`): one SQLite version
 //! on every OS and no system library.
 //!
-//! The driver ([`SqliteDriver`]) refuses every connection so far: only the file opening is
-//! here (`open`), and the sessions follow.
+//! A session is a thread of its own with one connection to the profile's file ([`SqliteDriver`]).
 //!
 //! * A profile is one existing file, named by an absolute path: never created, never a URI name
 //!   (the bundled build reads `file:` names as URIs whatever the open flags say).
@@ -15,6 +14,10 @@
 
 mod driver;
 mod engine;
+mod errors;
 pub mod open;
+mod query;
+mod session;
+mod values;
 
 pub use driver::SqliteDriver;

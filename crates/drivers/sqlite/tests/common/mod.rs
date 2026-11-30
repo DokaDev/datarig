@@ -53,7 +53,11 @@ pub fn profile(path: &Path) -> ConnectionConfig {
 }
 
 /// A session of `role` on `cfg` and its events.
-pub fn connect(cfg: &ConnectionConfig, role: SessionRole, opts: ConnectOptions) -> (Session, UnboundedReceiver<DbEvent>) {
+pub fn connect(
+    cfg: &ConnectionConfig,
+    role: SessionRole,
+    opts: ConnectOptions,
+) -> (Session, UnboundedReceiver<DbEvent>) {
     let (events, rx) = unbounded_channel();
     let session = SqliteDriver.connect(cfg, role, opts, events);
     (session, rx)
@@ -90,16 +94,21 @@ pub async fn connected(rx: &mut UnboundedReceiver<DbEvent>) {
     assert!(matches!(next(rx).await, DbEvent::Connected));
 }
 
-/// Run `statements` as run `id`, held results paged as the app pages them by default.
+/// Run `statements` as run `id`, its result held (`PagingMode::Hold`).
 pub fn execute(session: &Session, id: u64, statements: &[&str]) {
     execute_max(session, id, statements, None);
 }
 
 pub fn execute_max(session: &Session, id: u64, statements: &[&str], max_rows: Option<u64>) {
+    execute_in(session, id, statements, max_rows, PagingMode::Hold);
+}
+
+/// Run `statements` as run `id`, its result paged in `paging`.
+pub fn execute_in(session: &Session, id: u64, statements: &[&str], max_rows: Option<u64>, paging: PagingMode) {
     session.send(DbCommand::Execute {
         id,
         statements: statements.iter().map(|s| s.to_string()).collect(),
-        paging: PagingMode::NoHold,
+        paging,
         tx: TxRule::Auto,
         max_rows,
     });

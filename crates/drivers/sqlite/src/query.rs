@@ -1,0 +1,245 @@
+//! `Execute`: the statements of a run, one after another, each prepared alone (a text of more
+//! than one is refused by the library's own check: the text sent is the text the app judged).
+//!
+//! * A statement before the last runs to its end: its rows come page by page (`StepRows`), then
+//!   its outcome (`Finished`).
+//! * The last one answers the run: its first page (`Page`) or its outcome (`Done`). A result
+//!   with more rows than a page is held: its statement stays where it stopped, and `FetchMore`
+//!   reads on from there, until the result is read to its end, `ClosePortal` closes it, or
+//!   another command comes (which ends it first). A held statement keeps the file's shared
+//!   lock, so the app reads such a result to its end at once (`reads_held_to_end`).
+//! * `max_rows`: no row past it is read; the result ends there.
+//! * Transactions: whether a block is open is the library's (`sqlite3_get_autocommit`) after
+//!   every statement, never a guess from the text. A read-only session refuses `BEGIN` and
+//!   `SAVEPOINT` before they are sent (a read transaction would hold the file's lock); one
+//!   that is left in a transaction anyway is rolled back and closed.
+
+use crate::errors::{db_error, interrupted};
+use crate::session::{Next, Served};
+use crate::values;
+use datarig_core::driver::{Cell, DbError, DbEvent, Outcome};
+use datarig_core::sql::lexer::{Tok, sqlite::lex};
+use rusqlite::Rows;
+use std::time::{Duration, Instant};
+
+/// The statements whose outcome is how many rows they changed.
+const CHANGES_ROWS: [&str; 4] = ["INSERT", "UPDATE", "DELETE", "REPLACE"];
+
+/// The statements that open a transaction (`SAVEPOINT` when none is open).
+const OPENS_BLOCK: [&str; 2] = ["BEGIN", "SAVEPOINT"];
+
+pub(crate) fn execute(s: &mut Served<'_>, id: u64, statements: &[String], max_rows: Option<u64>) -> Next {
+    let Some(last) = statements.len().checked_sub(1) else {
+        s.send(DbEvent::Done { id, outcome: Outcome::Command(String::new()), elapsed: Duration::ZERO });
+        return Next::Wait;
+    };
+    for (index, sql) in statements.iter().enumerate() {
+        if last > 0 {
+            if index > 0 && s.mark.asked() {
+                return fail(s, id, DbError::Cancelled);
+            }
+            s.send(DbEvent::Started { id, index });
+        }
+        let word = keyword(sql);
+        if s.read_only && OPENS_BLOCK.contains(&word.as_str()) {
+            return fail(s, id, DbError::ReadWriteRefused);
+        }
+        let start = Instant::now();
+        let mut stmt = match s.conn.prepare(sql) {
+            Ok(stmt) => stmt,
+            Err(e) => return failed_statement(s, id, db_error(e)),
+        };
+        if stmt.column_count() == 0 {
+            let readonly = stmt.readonly();
+            if let Err(e) = stmt.execute([]) {
+                return failed_statement(s, id, db_error(e));
+            }
+            drop(stmt);
+            if let Some(next) = left_in_tx(s, id) {
+                return next;
+            }
+            let outcome = if CHANGES_ROWS.contains(&word.as_str()) || (word == "WITH" && !readonly) {
+                Outcome::Affected(s.conn.changes())
+            } else {
+                Outcome::Command(word)
+            };
+            let elapsed = start.elapsed();
+            s.tx_after(id, false);
+            if index == last {
+                s.send(DbEvent::Done { id, outcome, elapsed });
+            } else {
+                s.send(DbEvent::Finished { id, index, outcome, elapsed });
+            }
+            continue;
+        }
+        let columns = values::columns(&stmt);
+        let width = columns.len();
+        let mut rows = match stmt.query([]) {
+            Ok(rows) => rows,
+            Err(e) => return failed_statement(s, id, db_error(e)),
+        };
+        if index < last {
+            // Read to its end, page by page.
+            let mut columns = Some(columns);
+            let mut ahead = None;
+            loop {
+                let (page, next) = match read_page(&mut rows, width, ahead.take(), s.page, None) {
+                    Ok(read) => read,
+                    Err(e) => {
+                        drop(rows);
+                        return failed_statement(s, id, e);
+                    }
+                };
+                let more = next.is_some();
+                s.send(DbEvent::StepRows { id, index, columns: columns.take(), rows: page, more });
+                if !more {
+                    break;
+                }
+                ahead = next;
+            }
+            drop(rows);
+            if let Some(next) = left_in_tx(s, id) {
+                return next;
+            }
+            s.tx_after(id, false);
+            s.send(DbEvent::Finished { id, index, outcome: Outcome::Command(word), elapsed: start.elapsed() });
+            continue;
+        }
+        let (page, ahead) = match read_page(&mut rows, width, None, s.page, max_rows) {
+            Ok(read) => read,
+            Err(e) => {
+                drop(rows);
+                return failed_statement(s, id, e);
+            }
+        };
+        let shown = page.len() as u64;
+        if ahead.is_none() {
+            drop(rows);
+            if let Some(next) = left_in_tx(s, id) {
+                return next;
+            }
+            s.tx_after(id, false);
+            s.send(DbEvent::Page { id, columns: Some(columns), rows: page, more: false, elapsed: start.elapsed() });
+            return Next::Wait;
+        }
+        s.tx_after(id, false);
+        s.send(DbEvent::Page { id, columns: Some(columns), rows: page, more: true, elapsed: start.elapsed() });
+        let next = hold(s, id, &mut rows, width, ahead, shown, max_rows);
+        drop(rows);
+        return match next {
+            Next::End => Next::End,
+            next => left_in_tx(s, id).unwrap_or(next),
+        };
+    }
+    Next::Wait
+}
+
+/// A held result: its next pages as the app asks for them, until it is read to its end, closed,
+/// or another command comes (returned, to be served once the statement ended).
+fn hold(
+    s: &mut Served<'_>,
+    id: u64,
+    rows: &mut Rows<'_>,
+    width: usize,
+    mut ahead: Option<Vec<Cell>>,
+    mut shown: u64,
+    max_rows: Option<u64>,
+) -> Next {
+    loop {
+        let Some(cmd) = s.recv() else { return Next::End };
+        match cmd {
+            datarig_core::driver::DbCommand::FetchMore { id: asked } if asked == id => {
+                let start = Instant::now();
+                let left = max_rows.map(|m| m.saturating_sub(shown));
+                match read_page(rows, width, ahead.take(), s.page, left) {
+                    Ok((page, next)) => {
+                        shown += page.len() as u64;
+                        let more = next.is_some();
+                        s.send(DbEvent::Page { id, columns: None, rows: page, more, elapsed: start.elapsed() });
+                        if !more {
+                            return Next::Wait;
+                        }
+                        ahead = next;
+                    }
+                    Err(error) => {
+                        let cancelled = interrupted(&error);
+                        s.send(DbEvent::Failed { id, error, cancelled });
+                        return Next::Wait;
+                    }
+                }
+            }
+            datarig_core::driver::DbCommand::ClosePortal { id: closed } if closed == id => return Next::Wait,
+            other => return Next::Serve(other),
+        }
+    }
+}
+
+/// A page's rows, and the row read past them when more follow.
+type Page = (Vec<Vec<Cell>>, Option<Vec<Cell>>);
+
+/// The next page of `rows`: `ahead` (the row read past the last page) first, then up to `page`
+/// rows in all, at most `left` (the rows the result may still show; `None`: no limit). The row
+/// after them is read only when the result may show it: `Some` says more follow.
+fn read_page(
+    rows: &mut Rows<'_>,
+    width: usize,
+    ahead: Option<Vec<Cell>>,
+    page: usize,
+    left: Option<u64>,
+) -> Result<Page, DbError> {
+    let take = left.map_or(page, |l| page.min(usize::try_from(l).unwrap_or(usize::MAX)));
+    let mut out: Vec<Vec<Cell>> = Vec::with_capacity(take);
+    out.extend(ahead.into_iter().take(take));
+    while out.len() < take {
+        match rows.next().map_err(db_error)? {
+            Some(row) => out.push(values::cells(row, width)),
+            None => return Ok((out, None)),
+        }
+    }
+    if left.is_some_and(|l| l <= out.len() as u64) {
+        return Ok((out, None));
+    }
+    let next = rows.next().map_err(db_error)?.map(|row| values::cells(row, width));
+    Ok((out, next))
+}
+
+/// A read-only session left in a transaction (a statement the check before it did not catch):
+/// rolled back, the run fails and the session ends.
+fn left_in_tx(s: &mut Served<'_>, id: u64) -> Option<Next> {
+    if !s.read_only || s.conn.is_autocommit() {
+        return None;
+    }
+    let _ = s.conn.execute_batch("ROLLBACK");
+    s.send(DbEvent::Failed { id, error: DbError::ReadOnlyLost, cancelled: false });
+    s.send(DbEvent::Lost { error: DbError::ReadOnlyLost });
+    Some(Next::End)
+}
+
+/// A statement of run `id` failed: the run's answer, then what it did to the transaction.
+fn failed_statement(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
+    if let Some(next) = left_in_tx(s, id) {
+        return next;
+    }
+    let next = fail(s, id, error);
+    s.tx_after(id, true);
+    next
+}
+
+fn fail(s: &mut Served<'_>, id: u64, error: DbError) -> Next {
+    let cancelled = interrupted(&error);
+    s.send(DbEvent::Failed { id, error, cancelled });
+    Next::Wait
+}
+
+/// The first word of a statement, upper case (comments before it are skipped).
+fn keyword(sql: &str) -> String {
+    lex(sql)
+        .into_iter()
+        .find(|t| !t.is_trivia())
+        .filter(|t| matches!(t.kind, Tok::Keyword | Tok::Ident))
+        .map(|t| t.text(sql).to_ascii_uppercase())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests;
