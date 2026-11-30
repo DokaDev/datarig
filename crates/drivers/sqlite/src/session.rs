@@ -17,6 +17,7 @@
 //! the statement started. A session the app dropped stops its statement the same way, and its
 //! thread ends with the connection.
 
+use crate::apply;
 use crate::engine::{capabilities, facts};
 use crate::errors::db_error;
 use crate::meta;
@@ -327,6 +328,7 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
             s.tx_after(id, failed);
             Next::Wait
         }
+        (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx),
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::sqlite::repeatable(&sql).map_err(DbError::NotRepeatable);
             s.send(DbEvent::RepeatChecked { id, result });

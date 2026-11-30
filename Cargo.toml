@@ -79,10 +79,11 @@ postgres-protocol = "0.6"
 ratatui = "0.30"
 # SQLite files (crates/drivers/sqlite): the library compiled in (`bundled`: one SQLite version on
 # every OS, no system library; the C compiler pg_query needs builds it), the authorizer and the
-# progress handler (`hooks`), declared column types (`column_decltype`) and the connection's limits
-# (`limits`, for ATTACH). No extension loading, no SQLCipher, none of the default features (the
-# statement cache, the WebAssembly build).
-rusqlite = { version = "0.43", default-features = false, features = ["bundled", "hooks", "column_decltype", "limits"] }
+# progress handler (`hooks`), declared column types (`column_decltype`), the table and column a
+# result column comes from (`column_metadata`, for edits) and the connection's limits (`limits`,
+# for ATTACH). No extension loading, no SQLCipher, none of the default features (the statement
+# cache, the WebAssembly build).
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "hooks", "column_decltype", "column_metadata", "limits"] }
 # Test certificates (CAs, servers, clients), made when the tests run: no key material in the
 # repository.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

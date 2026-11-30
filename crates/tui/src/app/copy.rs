@@ -1372,6 +1372,7 @@ impl App {
             }
             export::NotWhole::AutoIncrementZero => self.i18n.label(Label::CopySqlWhyAutoIncrementZero).to_string(),
             export::NotWhole::NotShownWhole => self.i18n.label(Label::CopySqlWhyNotShownWhole).to_string(),
+            export::NotWhole::ShownAlike => self.i18n.label(Label::CopySqlWhyShownAlike).to_string(),
             export::NotWhole::SessionUnknown => self.i18n.label(Label::CopySqlWhySessionUnknown).to_string(),
             export::NotWhole::SessionChanged => self.i18n.label(Label::CopySqlWhySessionChanged).to_string(),
             export::NotWhole::NoOffsetLiteral(why) => {

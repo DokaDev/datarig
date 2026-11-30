@@ -335,7 +335,16 @@ impl EditSource {
             |x: &Index| x.key_columns.iter().cloned().collect::<Option<Vec<String>>>().filter(|k| !k.is_empty());
         let enforces = |x: &&Index| x.unique && x.valid && x.predicate.is_none();
         let not_null = |key: &Vec<String>| key.iter().all(|c| s.column(c).is_some_and(|c| c.not_null));
-        let primary = s.indexes.iter().filter(enforces).filter(|x| x.primary).find_map(plain);
+        // The primary key's index; or the key the rows are stored by (SQLite's rowid alias),
+        // when each of its columns is `NOT NULL`.
+        let stored = || s.primary_key.as_ref().map(|k| k.columns.clone()).filter(|k| !k.is_empty() && not_null(k));
+        let primary = s
+            .indexes
+            .iter()
+            .filter(enforces)
+            .filter(|x| x.primary)
+            .find_map(plain)
+            .or_else(|| stored().filter(|_| s.storage_key));
         let uniques: Vec<Vec<String>> =
             s.indexes.iter().filter(enforces).filter(|x| !x.primary).filter_map(plain).filter(not_null).collect();
         // Any key (valid or not) whose columns are each `NOT NULL`, or not listed (unknown).

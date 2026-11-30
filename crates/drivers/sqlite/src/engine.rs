@@ -1,7 +1,7 @@
 //! What the driver knows of the engine it serves, SQLite: the engines it serves ([`ENGINES`]),
 //! what it offers ([`capabilities`]) and the facts of a session's connection ([`facts`]).
 
-use datarig_core::driver::Capabilities;
+use datarig_core::driver::{Capabilities, EditFormat};
 use datarig_core::engine::{
     EngineFacts, EngineId, EngineSpec, Fact, PingIdentity, Provider, ServerFacts, SqliteFacts, Topology, Version, Why,
 };
@@ -17,7 +17,8 @@ pub(crate) const DIALECT: Dialect = Dialect::Sqlite;
 /// What the driver offers: statements run on a query session, their results read page by page
 /// and held until read to their end, which the app does at once; the schema tree, the key
 /// metadata, a table's structure and DDL read on the metadata session (`meta`); a table's rows
-/// counted and exported (`own`). Manual commit follows the engine's rules.
+/// counted and exported (`own`), and a result's rows edited in SQLite's format (`apply`).
+/// Manual commit follows the engine's rules.
 pub(crate) fn capabilities() -> Capabilities {
     let manual_commit = match EngineId::Sqlite.spec().tx.manual_commit() {
         Fact::Known(()) => true,
@@ -37,7 +38,7 @@ pub(crate) fn capabilities() -> Capabilities {
         reads_held_to_end: true,
         export: true,
         manual_commit,
-        edit: None,
+        edit: Some(EditFormat::Sqlite),
         monitor: false,
     }
 }

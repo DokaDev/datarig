@@ -2,18 +2,29 @@
 //! column's declared type gives its kind by the library's affinity rules, and each value is
 //! written by its own storage class, never lossily.
 
-use datarig_core::driver::{Cell, ColumnMeta, ValueKind};
+use datarig_core::driver::{Cell, ColumnMeta, ColumnOrigin, ValueKind};
 use rusqlite::types::ValueRef;
 use rusqlite::{Row, Statement};
 
 /// The columns of a prepared statement that returns rows: each one's declared type as the
-/// table's definition writes it (none for an expression), and the kind it gives.
+/// table's definition writes it (none for an expression), the kind it gives, and the column of
+/// a table it is, as the library says (none for an expression; a view's column is its table's:
+/// the edits refuse a result whose statement does not read that table).
 pub(crate) fn columns(stmt: &Statement<'_>) -> Vec<ColumnMeta> {
     stmt.columns()
-        .map(|c| {
+        .zip(stmt.columns_with_metadata())
+        .map(|(c, m)| {
             let declared = c.decl_type().unwrap_or("").to_string();
             let kind = kind_of(&declared);
-            ColumnMeta::new(c.name().to_string(), declared, kind, None)
+            let origin = match (m.database_name(), m.table_name(), m.origin_name()) {
+                (Some(schema), Some(table), Some(column)) => Some(ColumnOrigin::Named {
+                    schema: schema.to_string(),
+                    table: table.to_string(),
+                    column: column.to_string(),
+                }),
+                _ => None,
+            };
+            ColumnMeta::new(c.name().to_string(), declared, kind, origin)
         })
         .collect()
 }

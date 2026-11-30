@@ -150,6 +150,10 @@ cells Pg "text in utf8mb4": 'it''s'
 cells MySql "text in utf8mb4": 'it''s'
 cells MariaDb "text in utf8mb4": 'it''s'
 cells Sqlite "text in utf8mb4": 'it''s'
+cells Pg "text spelled as another kind is shown": '0x0A' | 'Inf' | '-Inf' | '0x0'
+cells MySql "text spelled as another kind is shown": '0x0A' | 'Inf' | '-Inf' | '0x0'
+cells MariaDb "text spelled as another kind is shown": '0x0A' | 'Inf' | '-Inf' | '0x0'
+cells Sqlite "text spelled as another kind is shown": ShownAlike | ShownAlike | ShownAlike | '0x0'
 cells Pg "text in latin1": 'x'
 cells MySql "text in latin1": Charset("latin1")
 cells MariaDb "text in latin1": Charset("latin1")

@@ -713,6 +713,9 @@ pub enum NotWhole {
     NoOffsetLiteral(crate::engine::Why),
     /// The rows were read on another engine than the one their tab uses now.
     ReadElsewhere,
+    /// SQLite: a value shown as a value of another kind is shown too (`0x…` of bytes or of
+    /// text that is not UTF-8, `Inf` of a float), which a column that is not `STRICT` may hold.
+    ShownAlike,
 }
 
 /// A column a copy as SQL refuses, and why.
@@ -745,6 +748,9 @@ pub(crate) enum Rule {
     Refuse(NotWhole),
     /// An `AUTO_INCREMENT` column: 0 is refused.
     AutoIncrement,
+    /// A SQLite column that is not of bytes: a value shown as another kind's would be is
+    /// refused ([`NotWhole::ShownAlike`]).
+    OwnKind,
 }
 
 /// The rules a copy as SQL writes each column of a result by ([`sql_cells`]).
@@ -810,6 +816,8 @@ impl SqlCells {
             Rule::Refuse(why) => Err(refused(why.clone())),
             Rule::AutoIncrement if v == "0" => Err(refused(NotWhole::AutoIncrementZero)),
             Rule::AutoIncrement => Ok(v.into()),
+            Rule::OwnKind if mysql_hex(v) || v == "Inf" || v == "-Inf" => Err(refused(NotWhole::ShownAlike)),
+            Rule::OwnKind => Ok(v.into()),
         }
     }
 
