@@ -121,3 +121,21 @@ async fn only_a_statement_that_may_run_again_is_resumed() {
     drop(session);
     assert_eq!(bytes(&path), before);
 }
+
+#[tokio::test]
+async fn a_write_that_returns_rows_is_never_released_before_it_committed() {
+    let dir = Scratch::new("returning");
+    let path = dir.db("f.db", &numbers("DELETE", 25));
+    let cfg = profile(&path);
+    let (session, mut rx) = query(&cfg, options(10)).await;
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN").unwrap();
+    other.query_row("SELECT count(*) FROM n", [], |_| Ok(())).unwrap();
+    execute_in(&session, 1, &["DELETE FROM n RETURNING i"], None, PagingMode::NoHold);
+    let events = answer(&mut rx, 1).await;
+    assert!(matches!(events.as_slice(), [DbEvent::Failed { error: DbError::LockTimeout(_), .. }]), "{events:?}");
+    other.execute_batch("COMMIT").unwrap();
+    execute_in(&session, 2, &["DELETE FROM n RETURNING i"], None, PagingMode::NoHold);
+    let DbEvent::Page { rows, more: false, .. } = next(&mut rx).await else { panic!("one page, nothing released") };
+    assert_eq!(rows.len(), 25);
+}
