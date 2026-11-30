@@ -114,6 +114,7 @@
 "menu.off.ddl_tab" = "DDL 탭"
 "menu.off.plan_hidden" = "계획을 먼저 표시"
 "menu.off.plan_already" = "이미 계획"
+"menu.off.plan_steps_only" = "단계만"
 "menu.hint.more_on_server" = "서버에 더 있음"
 "key_picker.title" = "SSH 키 파일"
 "key_picker.filter" = "찾기 또는 경로"

@@ -1,6 +1,7 @@
 //! Query plans: what a database did (or would do) for one statement, as a tree of nodes, in a
 //! model that does not depend on the database ([`Plan`], [`PlanNode`]). PostgreSQL's
-//! `EXPLAIN (FORMAT JSON)` is one source ([`pg`]), MySQL's tree text another ([`mysql`]); the
+//! `EXPLAIN (FORMAT JSON)` is one source ([`pg`]), MySQL's tree text another ([`mysql`]),
+//! MariaDB's JSON ([`mariadb`]) and SQLite's `EXPLAIN QUERY PLAN` rows ([`sqlite`]) others; the
 //! format a driver gives picks the reader ([`ExplainFormat::read`]). [`text`] writes a plan the
 //! way `psql` shows a text `EXPLAIN`, from the model alone: nothing is asked of the server again.
 //!
@@ -14,7 +15,8 @@
 //! statement's execution time (by cost: of the plan's total cost). Its row estimate is off when
 //! the estimated and actual rows per loop differ by a factor of [`MISESTIMATE`] or more.
 
-use crate::driver::ExplainFormat;
+use crate::driver::{Cell, ColumnMeta, ExplainFormat};
+use crate::engine::Why;
 use crate::sql::dialect::Dialect;
 use crate::sql::lexer::Tok;
 use crate::sql::risk::mysql::Judge;
@@ -24,6 +26,7 @@ pub mod json;
 pub mod mariadb;
 pub mod mysql;
 pub mod pg;
+pub mod sqlite;
 pub mod text;
 
 /// A node whose self time (or cost) is at least this share of the whole is hot.
@@ -199,6 +202,12 @@ pub enum PlanError {
 }
 
 impl Plan {
+    /// Some node has a cost, a time or measured rows: the views can weigh the nodes. A plan of
+    /// steps only (SQLite's, which estimates and measures nothing) has none.
+    pub fn weighed(&self) -> bool {
+        self.nodes.iter().any(|n| n.cost.is_some() || n.total_ms.is_some() || n.actual.is_some())
+    }
+
     /// The roots: one, unless the source listed several trees as one plan.
     pub fn roots(&self) -> impl Iterator<Item = usize> + '_ {
         self.nodes.iter().enumerate().filter(|(_, n)| n.parent.is_none()).map(|(i, _)| i)
@@ -362,6 +371,11 @@ impl ExplainFormat {
                 debug_assert!(!analyze, "MariaDB's plans are not asked with ANALYZE");
                 format!("EXPLAIN FORMAT=JSON {statement}")
             }
+            // Never runs the statement; the library has no measured form.
+            ExplainFormat::SqliteQueryPlan => {
+                debug_assert!(!analyze, "SQLite's plans are not asked with ANALYZE");
+                format!("EXPLAIN QUERY PLAN {statement}")
+            }
         }
     }
 
@@ -385,6 +399,44 @@ impl ExplainFormat {
                 mariadb::parse(text).ok()
             }
             ExplainFormat::MariaDbJson => None,
+            // Its plans are rows of four columns, never one text ([`ExplainFormat::plan_of`]).
+            ExplainFormat::SqliteQueryPlan if column == sqlite::HEAD && sqlite::is_plan(text) => {
+                sqlite::parse(text).ok()
+            }
+            ExplainFormat::SqliteQueryPlan => None,
+        }
+    }
+
+    /// The plan a whole result (`columns`, every row of it) is in this format, read once, and
+    /// the text it is kept as: one row of one column whose text the format holds
+    /// ([`ExplainFormat::plan_in`]); SQLite's rows of `EXPLAIN QUERY PLAN`, kept as the shell
+    /// draws them ([`sqlite::text_of`]).
+    pub fn plan_of(self, columns: &[ColumnMeta], rows: &[Vec<Cell>]) -> Option<(Plan, String)> {
+        match self {
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => {
+                let ([c], [row]) = (columns, rows) else { return None };
+                let text = row.first()?.as_deref()?;
+                self.plan_in(&c.name, &c.type_name, text).map(|p| (p, text.to_string()))
+            }
+            ExplainFormat::SqliteQueryPlan if sqlite::is_result(columns) => {
+                let text = sqlite::text_of(rows)?;
+                sqlite::parse(&text).ok().map(|p| (p, text))
+            }
+            ExplainFormat::SqliteQueryPlan => None,
+        }
+    }
+
+    /// A whole result (`columns`, every row of it) in which the server says it has no plan of
+    /// this format for the statement: one row of one column that says so
+    /// ([`ExplainFormat::says_no_plan`]); SQLite's `EXPLAIN QUERY PLAN` without a row (an
+    /// `INSERT … VALUES`: no step to plan).
+    pub fn no_plan_in(self, columns: &[ColumnMeta], rows: &[Vec<Cell>]) -> bool {
+        match self {
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => {
+                let ([c], [row]) = (columns, rows) else { return false };
+                row.first().and_then(|t| t.as_deref()).is_some_and(|text| self.says_no_plan(&c.name, text))
+            }
+            ExplainFormat::SqliteQueryPlan => rows.is_empty() && sqlite::is_result(columns),
         }
     }
 
@@ -398,6 +450,7 @@ impl ExplainFormat {
                 column.eq_ignore_ascii_case("EXPLAIN") && text.trim() == "-> <not executable by iterator executor>"
             }
             ExplainFormat::MariaDbJson => false,
+            ExplainFormat::SqliteQueryPlan => false,
         }
     }
 
@@ -417,6 +470,7 @@ impl ExplainFormat {
             ExplainFormat::PostgresJson => pg::parse(text),
             ExplainFormat::MySqlTree => mysql::parse(text),
             ExplainFormat::MariaDbJson => mariadb::parse(text),
+            ExplainFormat::SqliteQueryPlan => sqlite::parse(text),
         }
     }
 
@@ -427,6 +481,28 @@ impl ExplainFormat {
             ExplainFormat::PostgresJson => false,
             ExplainFormat::MySqlTree => true,
             ExplainFormat::MariaDbJson => false,
+            // Kept as the shell draws its rows ([`sqlite::text_of`]).
+            ExplainFormat::SqliteQueryPlan => true,
+        }
+    }
+
+    /// The format's plan comes as several rows (SQLite's steps), not one: a run that asks for
+    /// one is read whole, never page by page.
+    pub fn plan_in_rows(self) -> bool {
+        match self {
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => false,
+            ExplainFormat::SqliteQueryPlan => true,
+        }
+    }
+
+    /// Line `line` of a text format's plan ([`ExplainFormat::is_text`]) starts a node, in the
+    /// order of the nodes (a line that does not belongs to the node above it): MySQL's `-> `;
+    /// every line of SQLite's (`QUERY PLAN`, the root, then a step per line).
+    pub fn starts_node(self, line: &str) -> bool {
+        match self {
+            ExplainFormat::MySqlTree => line.trim_start_matches(' ').starts_with("-> "),
+            ExplainFormat::SqliteQueryPlan => true,
+            ExplainFormat::PostgresJson | ExplainFormat::MariaDbJson => false,
         }
     }
 
@@ -437,15 +513,33 @@ impl ExplainFormat {
             ExplainFormat::PostgresJson => true,
             ExplainFormat::MySqlTree => false,
             ExplainFormat::MariaDbJson => false,
+            ExplainFormat::SqliteQueryPlan => false,
         }
     }
 
     /// The format has a measured form (`ANALYZE`) the app asks for: MariaDB's JSON has none
-    /// it reads, so the plan action with `ANALYZE` is not offered there.
+    /// it reads, SQLite none at all, so the plan action with `ANALYZE` is not offered there.
     pub fn analyses(self) -> bool {
+        self.analyse_refused().is_none()
+    }
+
+    /// Why the plan action with `ANALYZE` is refused in this format, if it is: MariaDB's
+    /// measured JSON is not read yet ([`Why::NotBuilt`]); SQLite measures nothing
+    /// ([`Why::NotOnEngine`]).
+    pub fn analyse_refused(self) -> Option<Why> {
         match self {
-            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree => true,
-            ExplainFormat::MariaDbJson => false,
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree => None,
+            ExplainFormat::MariaDbJson => Some(Why::NotBuilt),
+            ExplainFormat::SqliteQueryPlan => Some(Why::NotOnEngine),
+        }
+    }
+
+    /// The format's plans estimate the rows a statement returns
+    /// ([`ExplainFormat::estimated_rows`] may answer): SQLite's estimate nothing.
+    pub fn estimates(self) -> bool {
+        match self {
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => true,
+            ExplainFormat::SqliteQueryPlan => false,
         }
     }
 
@@ -456,6 +550,8 @@ impl ExplainFormat {
         match self {
             ExplainFormat::PostgresJson | ExplainFormat::MySqlTree => true,
             ExplainFormat::MariaDbJson => false,
+            // No estimate at all ([`ExplainFormat::estimates`]).
+            ExplainFormat::SqliteQueryPlan => false,
         }
     }
 
@@ -466,6 +562,7 @@ impl ExplainFormat {
             ExplainFormat::PostgresJson => true,
             ExplainFormat::MySqlTree => false,
             ExplainFormat::MariaDbJson => false,
+            ExplainFormat::SqliteQueryPlan => false,
         }
     }
 
@@ -483,6 +580,12 @@ impl ExplainFormat {
                 ExplainFormat::MariaDbJson,
                 Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
             ) => Err(explain::NotJson::Unreadable),
+            // A text `EXPLAIN` (the library's program) is not asked again as a plan: shown as
+            // it came.
+            (
+                ExplainFormat::SqliteQueryPlan,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
+            ) => Err(explain::NotJson::Unreadable),
         }
     }
 
@@ -495,6 +598,12 @@ impl ExplainFormat {
             | (ExplainFormat::MySqlTree, Dialect::Postgres | Dialect::Sqlite) => Err(explain::NotJson::Unreadable),
             (
                 ExplainFormat::MariaDbJson,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
+            ) => Err(explain::NotJson::Unreadable),
+            // A text `EXPLAIN` (the library's program) is not asked again as a plan: shown as
+            // it came.
+            (
+                ExplainFormat::SqliteQueryPlan,
                 Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
             ) => Err(explain::NotJson::Unreadable),
         }

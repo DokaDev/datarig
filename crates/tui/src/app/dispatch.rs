@@ -41,6 +41,23 @@ impl App {
             {
                 self.explain_as_plan_off()
             }
+            // A view that weighs the nodes of a plan of steps only (SQLite's): said.
+            Action::Plan(super::plan::PlanAction::View(v))
+                if tab && self.tab().exec.plan.as_ref().is_some_and(|p| !v.shows(&p.plan)) =>
+            {
+                Off::new(Label::MenuOffPlanStepsOnly, info(Label::PlanStepsOnlyView))
+            }
+            // A plan with `ANALYZE` on an engine that measures nothing (SQLite): said, never
+            // asked.
+            Action::Explain(true)
+                if tab
+                    && self.tab().is_query()
+                    && self.tab_explain(self.tab().id).and_then(|f| f.analyse_refused())
+                        == Some(datarig_core::engine::Why::NotOnEngine) =>
+            {
+                let why = super::engine_why::why_text(&datarig_core::engine::Why::NotOnEngine);
+                Off::said(Notice::new(why, Level::Warning))
+            }
             _ => return None,
         })
     }

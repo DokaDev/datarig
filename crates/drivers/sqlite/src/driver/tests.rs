@@ -14,7 +14,10 @@ fn it_serves_sqlite_and_offers_what_it_does() {
     assert!(!caps.contexts, "one file, one database");
     assert!(caps.export, "a table's rows are exported");
     assert!(!caps.monitor);
-    assert_eq!((caps.explain, caps.edit), (None, Some(datarig_core::driver::EditFormat::Sqlite)));
+    assert_eq!(
+        (caps.explain, caps.edit),
+        (Some(datarig_core::driver::ExplainFormat::SqliteQueryPlan), Some(datarig_core::driver::EditFormat::Sqlite))
+    );
     // Manual commit is the engine's rule, not the driver's.
     assert!(matches!(EngineId::Sqlite.spec().tx.manual_commit(), Fact::No(_)));
 }

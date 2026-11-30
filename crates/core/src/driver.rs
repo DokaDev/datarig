@@ -109,6 +109,10 @@ pub enum ExplainFormat {
     /// MariaDB's `EXPLAIN FORMAT=JSON`: a `query_block` of nested steps, read by
     /// `sql::plan::mariadb`. Never asked with `ANALYZE` (which runs the statement).
     MariaDbJson,
+    /// SQLite's `EXPLAIN QUERY PLAN`: rows of `id`, `parent`, `notused` and `detail`, a tree by
+    /// their parents, read by `sql::plan::sqlite`. No cost, no row estimate, no measured form
+    /// (the library measures nothing): never asked with `ANALYZE`.
+    SqliteQueryPlan,
 }
 
 /// The SQL a driver's sessions take for edits of a result's rows (`Capabilities::edit`): how a

@@ -130,6 +130,11 @@ fn view_bar(cx: &Look, p: &mut PlanTab, area: Rect, buf: &mut Buffer) {
     let plan = p.plan.clone();
     // The note, longest first: a shorter one is shown where the longer does not fit.
     let (notes, note_style): (Vec<String>, Style) = match plan.measure() {
+        // No number at all (SQLite's plans): said, rather than costs of zero.
+        _ if !plan.weighed() => (
+            vec![cx.i18n.label(Label::PlanStepsOnly).to_string(), cx.i18n.label(Label::PlanStepsOnlyShort).to_string()],
+            Style::new().fg(th.fg_muted).bg(th.surface),
+        ),
         // A cost that is not the server's is marked `≈` where it shows: said once here.
         Measure::Cost if plan.nodes.iter().any(|n| n.cost_derived) => {
             let estimates = cx.i18n.label(Label::PlanEstimatesOnly).to_string();
@@ -176,7 +181,9 @@ fn view_bar(cx: &Look, p: &mut PlanTab, area: Rect, buf: &mut Buffer) {
     // views' names take the rest: all of them, or the shown one and as many around it as fit,
     // `…` where some are left out (`v`, the digits, the menu and `:` reach them).
     let note_w = (width(&note) as u16).min(area.width.saturating_sub(2));
-    let names: Vec<(PlanView, String)> = PlanView::ALL
+    // Only the views that show something of this plan.
+    let views: Vec<PlanView> = PlanView::ALL.into_iter().filter(|v| v.shows(&plan)).collect();
+    let names: Vec<(PlanView, String)> = views
         .iter()
         .map(|v| {
             let name = cx.i18n.label(v.label()).to_string();
@@ -190,7 +197,7 @@ fn view_bar(cx: &Look, p: &mut PlanTab, area: Rect, buf: &mut Buffer) {
             + usize::from(shown.last().is_some_and(|l| *l + 1 < names.len()));
         shown.iter().map(|&k| width(&names[k].1) + 1).sum::<usize>() + 2 * gaps
     };
-    let at = PlanView::ALL.iter().position(|v| *v == p.view).unwrap_or(0);
+    let at = views.iter().position(|v| *v == p.view).unwrap_or(0);
     let all: Vec<usize> = (0..names.len()).collect();
     let shown = if cost(&all) <= room {
         all
@@ -276,7 +283,9 @@ pub(crate) fn info_line(cx: &Look, plan: &Plan, i: usize, area: Rect, buf: &mut 
     let mut x = area.x + 1;
     let end = area.x + area.width.saturating_sub(1);
     let style = Style::new().fg(th.fg).bg(th.surface);
-    x += put(buf, x, area.y, &cx.i18n.msg(&msg), end.saturating_sub(x) as usize, style);
+    // Nothing to weigh it by (a plan of steps only): its name alone.
+    let text = if plan.weighed() { cx.i18n.msg(&msg).to_string() } else { plan.label(i) };
+    x += put(buf, x, area.y, &text, end.saturating_sub(x) as usize, style);
     for (t, s) in markers(cx, plan, i) {
         if x + 1 < end {
             x += 1 + put(buf, x + 1, area.y, &t, (end - x - 1) as usize, Style::new().bg(th.surface).patch(s));

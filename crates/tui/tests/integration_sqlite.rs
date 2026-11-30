@@ -372,3 +372,111 @@ async fn the_explorer_shows_a_files_tree_structure_and_ddl() {
     insta::assert_snapshot!("sqlite_ddl_120x40", screen(&mut app, &dir.0, 120, 40));
     insta::assert_snapshot!("sqlite_ddl_80x24", screen(&mut app, &dir.0, 80, 24));
 }
+
+/// The plan action on a SQLite file: the statement under the cursor asked as `EXPLAIN QUERY
+/// PLAN`, its rows shown as the plan's tree (one tree under `QUERY PLAN`, as the shell draws
+/// it); the plan of a write never runs it. The plan with `ANALYZE` is refused with why (the
+/// library measures nothing): nothing is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_is_asked_as_explain_query_plan_and_shown_as_a_tree() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::tabs::ResultView;
+    let dir = Scratch::new("plan");
+    let path = dir.db(SHOP);
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    select(&mut app, "it-sqlite");
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let before = std::fs::read(&path).unwrap();
+    let edit = |app: &mut App, sql: &str| {
+        let mut editor = datarig_tui::widgets::editor::Editor::new(sql);
+        editor.set_language(app.tab_language(app.tab().id));
+        app.tab_mut().editor = editor;
+    };
+
+    edit(&mut app, "SELECT u.email, o.total FROM users u JOIN orders o ON o.user_id = u.id ORDER BY o.total");
+    app.dispatch(Action::Explain(false));
+    pump(&mut app, &mut rx, 10, |a| idle(a) && a.tab().exec.plan.is_some()).await;
+    assert_eq!(
+        app.tab().shown_sql(),
+        "EXPLAIN QUERY PLAN SELECT u.email, o.total FROM users u JOIN orders o ON o.user_id = u.id ORDER BY o.total"
+    );
+    assert_eq!(app.tab().exec.view, ResultView::Plan, "shown as a plan");
+    let plan = &app.tab().exec.plan.as_ref().unwrap().plan;
+    let ops: Vec<(usize, &str)> = plan.nodes.iter().map(|n| (n.depth, n.op.as_str())).collect();
+    assert_eq!(ops[0], (0, "QUERY PLAN"));
+    assert!(ops[1..].iter().all(|(d, _)| *d == 1), "{ops:?}");
+    assert!(ops.iter().any(|(_, op)| op.starts_with("SCAN o")), "{ops:?}");
+    assert!(ops.iter().any(|(_, op)| op.starts_with("SEARCH u USING INTEGER PRIMARY KEY")), "{ops:?}");
+    assert!(ops.iter().any(|(_, op)| *op == "USE TEMP B-TREE FOR ORDER BY"), "{ops:?}");
+    // The status bar's last line (the run's time differs between runs) is left out.
+    let plan_screen = |app: &mut App, w, h| screen(app, &dir.0, w, h).rsplit_once('\n').unwrap().0.to_string();
+    insta::assert_snapshot!("sqlite_plan_120x40", plan_screen(&mut app, 120, 40));
+    insta::assert_snapshot!("sqlite_plan_80x24", plan_screen(&mut app, 80, 24));
+    // No cost and no time: only the views that weigh nothing are offered, the others said why.
+    {
+        use datarig_tui::app::plan::{PlanAction, PlanView};
+        let view = |app: &App| app.tab().exec.plan.as_ref().unwrap().view;
+        let mut seen = vec![view(&app)];
+        for _ in 0..3 {
+            app.dispatch(Action::Plan(PlanAction::NextView(true)));
+            seen.push(view(&app));
+        }
+        assert_eq!(seen, [PlanView::Tree, PlanView::Boxes, PlanView::Raw, PlanView::Tree]);
+        app.dispatch(Action::Plan(PlanAction::View(PlanView::Icicle)));
+        assert_eq!(view(&app), PlanView::Tree);
+        let said = app.transient.as_ref().map(|(n, _)| app.i18n.msg(&n.msg).to_string()).unwrap_or_default();
+        assert!(said.starts_with("This plan lists its steps only"), "{said}");
+        // The raw view: the rows as the shell draws them, a node on each line.
+        let raw = app.tab_mut().exec.plan.as_mut().unwrap().raw();
+        let lines: Vec<&str> = raw.lines.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(lines[0], "QUERY PLAN");
+        assert!(lines[1..].iter().all(|l| l.starts_with("|--") || l.starts_with("`--")), "{lines:?}");
+        assert_eq!(
+            raw.lines.iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+            (0..lines.len()).map(Some).collect::<Vec<_>>()
+        );
+    }
+
+    // A write's plan: planned, never run.
+    edit(&mut app, "DELETE FROM orders WHERE user_id = 1");
+    app.dispatch(Action::Explain(false));
+    pump(&mut app, &mut rx, 10, |a| idle(a) && a.tab().shown_sql().starts_with("EXPLAIN QUERY PLAN DELETE")).await;
+    assert!(app.tab().exec.plan.is_some());
+
+    // With `ANALYZE`: refused with why, nothing sent.
+    let query = app.tab().exec.query_id;
+    app.dispatch(Action::Explain(true));
+    let said = app.transient.as_ref().map(|(n, _)| app.i18n.msg(&n.msg).to_string());
+    assert_eq!(said.as_deref(), Some("the engine has no such thing"));
+    assert_eq!(app.tab().exec.query_id, query, "nothing is run");
+    assert!(idle(&app));
+    assert_eq!(std::fs::read(&path).unwrap(), before, "the file is unchanged");
+}
+
+/// A plan with more steps than a page holds is read once its last page is here: shown as a
+/// plan, not left as rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_longer_than_a_page_is_shown_as_a_plan() {
+    let dir = Scratch::new("plan-pages");
+    let path = dir.db(SHOP);
+    let cfg = Config { connections: vec![profile(&path)], page_size: 1, ..Config::default() };
+    let mut app = App::new(&cfg, None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    let id = first(&app);
+    select(&mut app, "it-sqlite");
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let mut editor = datarig_tui::widgets::editor::Editor::new(
+        "SELECT u.email, o.total FROM users u JOIN orders o ON o.user_id = u.id ORDER BY o.total",
+    );
+    editor.set_language(app.tab_language(app.tab().id));
+    app.tab_mut().editor = editor;
+    app.dispatch(datarig_tui::app::action::Action::Explain(false));
+    pump(&mut app, &mut rx, 10, |a| a.tab().exec.plan.is_some()).await;
+    let plan = &app.tab().exec.plan.as_ref().unwrap().plan;
+    assert_eq!(plan.nodes.len(), 4, "QUERY PLAN and its three steps: {:?}", plan.nodes);
+}

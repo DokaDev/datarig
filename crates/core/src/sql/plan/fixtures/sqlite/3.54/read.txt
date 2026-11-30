@@ -1,0 +1,184 @@
+scan: 2 nodes
+  | QUERY PLAN
+  | `--SCAN c
+  QUERY PLAN (parent None)
+    SCAN c (parent Some(0))
+search_rowid: 2 nodes
+  | QUERY PLAN
+  | `--SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+  QUERY PLAN (parent None)
+    SEARCH c USING INTEGER PRIMARY KEY (rowid=?) (parent Some(0))
+search_index: 2 nodes
+  | QUERY PLAN
+  | `--SEARCH c USING INDEX c_city (city=?)
+  QUERY PLAN (parent None)
+    SEARCH c USING INDEX c_city (city=?) (parent Some(0))
+covering: 2 nodes
+  | QUERY PLAN
+  | `--SEARCH c USING COVERING INDEX c_city (city>?)
+  QUERY PLAN (parent None)
+    SEARCH c USING COVERING INDEX c_city (city>?) (parent Some(0))
+without_rowid: 2 nodes
+  | QUERY PLAN
+  | `--SEARCH w USING PRIMARY KEY (a=?)
+  QUERY PLAN (parent None)
+    SEARCH w USING PRIMARY KEY (a=?) (parent Some(0))
+constant: 2 nodes
+  | QUERY PLAN
+  | `--SCAN CONSTANT ROW
+  QUERY PLAN (parent None)
+    SCAN CONSTANT ROW (parent Some(0))
+join: 3 nodes
+  | QUERY PLAN
+  | |--SEARCH c USING INDEX c_city (city=?)
+  | `--SEARCH o USING INDEX o_c (c_id=?)
+  QUERY PLAN (parent None)
+    SEARCH c USING INDEX c_city (city=?) (parent Some(0))
+    SEARCH o USING INDEX o_c (c_id=?) (parent Some(0))
+left_join: 3 nodes
+  | QUERY PLAN
+  | |--SCAN c
+  | `--SEARCH o USING INDEX o_c (c_id=?) LEFT-JOIN
+  QUERY PLAN (parent None)
+    SCAN c (parent Some(0))
+    SEARCH o USING INDEX o_c (c_id=?) LEFT-JOIN (parent Some(0))
+order_temp: 3 nodes
+  | QUERY PLAN
+  | |--SCAN o
+  | `--USE TEMP B-TREE FOR ORDER BY
+  QUERY PLAN (parent None)
+    SCAN o (parent Some(0))
+    USE TEMP B-TREE FOR ORDER BY (parent Some(0))
+group_temp: 3 nodes
+  | QUERY PLAN
+  | |--SCAN o
+  | `--USE TEMP B-TREE FOR GROUP BY
+  QUERY PLAN (parent None)
+    SCAN o (parent Some(0))
+    USE TEMP B-TREE FOR GROUP BY (parent Some(0))
+distinct: 3 nodes
+  | QUERY PLAN
+  | |--SCAN o
+  | `--USE TEMP B-TREE FOR DISTINCT
+  QUERY PLAN (parent None)
+    SCAN o (parent Some(0))
+    USE TEMP B-TREE FOR DISTINCT (parent Some(0))
+subquery_in: 4 nodes
+  | QUERY PLAN
+  | |--SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+  | `--LIST SUBQUERY 1
+  |    `--SCAN o
+  QUERY PLAN (parent None)
+    SEARCH c USING INTEGER PRIMARY KEY (rowid=?) (parent Some(0))
+    LIST SUBQUERY 1 (parent Some(0))
+      SCAN o (parent Some(2))
+correlated: 4 nodes
+  | QUERY PLAN
+  | |--SCAN c
+  | `--CORRELATED SCALAR SUBQUERY 1
+  |    `--SEARCH o USING COVERING INDEX o_c (c_id=?)
+  QUERY PLAN (parent None)
+    SCAN c (parent Some(0))
+    CORRELATED SCALAR SUBQUERY 1 (parent Some(0))
+      SEARCH o USING COVERING INDEX o_c (c_id=?) (parent Some(2))
+exists: 3 nodes
+  | QUERY PLAN
+  | |--SCAN c
+  | `--SEARCH o EXISTS USING INDEX o_c (c_id=?)
+  QUERY PLAN (parent None)
+    SCAN c (parent Some(0))
+    SEARCH o EXISTS USING INDEX o_c (c_id=?) (parent Some(0))
+cte_materialized: 5 nodes
+  | QUERY PLAN
+  | |--MATERIALIZE big
+  | |  `--SCAN o
+  | |--SCAN big
+  | `--SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+  QUERY PLAN (parent None)
+    MATERIALIZE big (parent Some(0))
+      SCAN o (parent Some(1))
+    SCAN big (parent Some(0))
+    SEARCH c USING INTEGER PRIMARY KEY (rowid=?) (parent Some(0))
+cte_recursive: 7 nodes
+  | QUERY PLAN
+  | |--CO-ROUTINE n
+  | |  |--SETUP
+  | |  |  `--SCAN CONSTANT ROW
+  | |  `--RECURSIVE STEP
+  | |     `--SCAN n
+  | `--SCAN n
+  QUERY PLAN (parent None)
+    CO-ROUTINE n (parent Some(0))
+      SETUP (parent Some(1))
+        SCAN CONSTANT ROW (parent Some(2))
+      RECURSIVE STEP (parent Some(1))
+        SCAN n (parent Some(4))
+    SCAN n (parent Some(0))
+derived: 5 nodes
+  | QUERY PLAN
+  | |--CO-ROUTINE (subquery-1)
+  | |  |--SCAN o USING COVERING INDEX o_c
+  | |  `--USE TEMP B-TREE FOR ORDER BY
+  | `--SCAN (subquery-1)
+  QUERY PLAN (parent None)
+    CO-ROUTINE (subquery-1) (parent Some(0))
+      SCAN o USING COVERING INDEX o_c (parent Some(1))
+      USE TEMP B-TREE FOR ORDER BY (parent Some(1))
+    SCAN (subquery-1) (parent Some(0))
+union: 7 nodes
+  | QUERY PLAN
+  | `--MERGE (UNION)
+  |    |--LEFT
+  |    |  `--SCAN c USING COVERING INDEX c_city
+  |    `--RIGHT
+  |       |--SCAN o
+  |       `--USE TEMP B-TREE FOR ORDER BY
+  QUERY PLAN (parent None)
+    MERGE (UNION) (parent Some(0))
+      LEFT (parent Some(1))
+        SCAN c USING COVERING INDEX c_city (parent Some(2))
+      RIGHT (parent Some(1))
+        SCAN o (parent Some(4))
+        USE TEMP B-TREE FOR ORDER BY (parent Some(4))
+union_all_order: 6 nodes
+  | QUERY PLAN
+  | `--MERGE (UNION ALL)
+  |    |--LEFT
+  |    |  `--SCAN c
+  |    `--RIGHT
+  |       `--SCAN o
+  QUERY PLAN (parent None)
+    MERGE (UNION ALL) (parent Some(0))
+      LEFT (parent Some(1))
+        SCAN c (parent Some(2))
+      RIGHT (parent Some(1))
+        SCAN o (parent Some(4))
+or_indexes: 6 nodes
+  | QUERY PLAN
+  | `--MULTI-INDEX OR
+  |    |--INDEX 1
+  |    |  `--SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+  |    `--INDEX 2
+  |       `--SEARCH c USING INDEX c_city (city=?)
+  QUERY PLAN (parent None)
+    MULTI-INDEX OR (parent Some(0))
+      INDEX 1 (parent Some(1))
+        SEARCH c USING INTEGER PRIMARY KEY (rowid=?) (parent Some(2))
+      INDEX 2 (parent Some(1))
+        SEARCH c USING INDEX c_city (city=?) (parent Some(4))
+update: 2 nodes
+  | QUERY PLAN
+  | `--SEARCH o USING INDEX o_c (c_id=?)
+  QUERY PLAN (parent None)
+    SEARCH o USING INDEX o_c (c_id=?) (parent Some(0))
+delete: 2 nodes
+  | QUERY PLAN
+  | `--SCAN o
+  QUERY PLAN (parent None)
+    SCAN o (parent Some(0))
+insert_select: 2 nodes
+  | QUERY PLAN
+  | `--SEARCH c USING COVERING INDEX c_city (city=?)
+  QUERY PLAN (parent None)
+    SEARCH c USING COVERING INDEX c_city (city=?) (parent Some(0))
+insert_values: no plan

@@ -1,0 +1,81 @@
+scan
+  2|0|216|SCAN c
+search_rowid
+  2|0|33|SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+search_index
+  3|0|62|SEARCH c USING INDEX c_city (city=?)
+covering
+  2|0|193|SEARCH c USING COVERING INDEX c_city (city>?)
+without_rowid
+  2|0|39|SEARCH w USING PRIMARY KEY (a=?)
+constant
+  1|0|0|SCAN CONSTANT ROW
+join
+  5|0|62|SEARCH c USING INDEX c_city (city=?)
+  10|0|61|SEARCH o USING INDEX o_c (c_id=?)
+left_join
+  4|0|216|SCAN c
+  6|0|61|SEARCH o USING INDEX o_c (c_id=?) LEFT-JOIN
+order_temp
+  3|0|216|SCAN o
+  13|0|0|USE TEMP B-TREE FOR ORDER BY
+group_temp
+  6|0|216|SCAN o
+  8|0|0|USE TEMP B-TREE FOR GROUP BY
+distinct
+  3|0|216|SCAN o
+  11|0|0|USE TEMP B-TREE FOR DISTINCT
+subquery_in
+  2|0|91|SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+  6|0|0|LIST SUBQUERY 1
+  8|6|216|SCAN o
+correlated
+  2|0|216|SCAN c
+  6|0|0|CORRELATED SCALAR SUBQUERY 1
+  11|6|53|SEARCH o USING COVERING INDEX o_c (c_id=?)
+exists
+  5|0|216|SCAN c
+  7|0|61|SEARCH o EXISTS USING INDEX o_c (c_id=?)
+cte_materialized
+  3|0|0|MATERIALIZE big
+  6|3|216|SCAN o
+  20|0|216|SCAN big
+  22|0|45|SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+cte_recursive
+  2|0|0|CO-ROUTINE n
+  5|2|0|SETUP
+  6|5|0|SCAN CONSTANT ROW
+  17|2|0|RECURSIVE STEP
+  18|17|216|SCAN n
+  28|0|216|SCAN n
+derived
+  2|0|0|CO-ROUTINE (subquery-1)
+  10|2|210|SCAN o USING COVERING INDEX o_c
+  44|2|0|USE TEMP B-TREE FOR ORDER BY
+  51|0|39|SCAN (subquery-1)
+union
+  2|0|0|MERGE (UNION)
+  4|2|0|LEFT
+  7|4|213|SCAN c USING COVERING INDEX c_city
+  14|2|0|RIGHT
+  17|14|216|SCAN o
+  23|14|0|USE TEMP B-TREE FOR ORDER BY
+union_all_order
+  1|0|0|MERGE (UNION ALL)
+  3|1|0|LEFT
+  6|3|216|SCAN c
+  13|1|0|RIGHT
+  16|13|216|SCAN o
+or_indexes
+  4|0|0|MULTI-INDEX OR
+  5|4|0|INDEX 1
+  8|5|45|SEARCH c USING INTEGER PRIMARY KEY (rowid=?)
+  12|4|0|INDEX 2
+  18|12|62|SEARCH c USING INDEX c_city (city=?)
+update
+  5|0|53|SEARCH o USING INDEX o_c (c_id=?)
+delete
+  3|0|216|SCAN o
+insert_select
+  3|0|61|SEARCH c USING COVERING INDEX c_city (city=?)
+insert_values

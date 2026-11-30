@@ -117,6 +117,7 @@
 "menu.off.ddl_tab" = "DDL tab"
 "menu.off.plan_hidden" = "show the plan first"
 "menu.off.plan_already" = "already a plan"
+"menu.off.plan_steps_only" = "steps only"
 "menu.hint.more_on_server" = "more on the server"
 "key_picker.title" = "SSH key file"
 "key_picker.filter" = "Filter or path"

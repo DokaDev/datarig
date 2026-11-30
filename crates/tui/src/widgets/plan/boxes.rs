@@ -129,6 +129,8 @@ pub(super) fn draw(cx: &Look, p: &mut PlanTab, area: Rect, buf: &mut Buffer) {
             put_at(buf, x, below, s, line);
         }
     }
+    // A plan of steps only (SQLite's) has no number to show.
+    let weighed = plan.weighed();
     // The boxes on screen.
     for (i, &(x, y)) in at.iter().enumerate() {
         work(1);
@@ -166,7 +168,10 @@ pub(super) fn draw(cx: &Look, p: &mut PlanTab, area: Rect, buf: &mut Buffer) {
             }
         }
         let inner = BOX_W - 2;
-        let numbers = format!("{} · {}", fmt_weight(&plan, i), fmt_share(share));
+        let numbers = match weighed {
+            true => format!("{} · {}", fmt_weight(&plan, i), fmt_share(share)),
+            false => String::new(),
+        };
         let marks: String = markers(cx, &plan, i).into_iter().map(|(t, _)| format!(" {t}")).collect();
         // A subplan's name in its top border (`╭ InitPlan 1 ───╮`).
         if let Some(sub) = &plan.nodes[i].subplan {
