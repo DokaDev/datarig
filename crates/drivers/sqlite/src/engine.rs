@@ -16,8 +16,8 @@ pub(crate) const DIALECT: Dialect = Dialect::Sqlite;
 
 /// What the driver offers: statements run on a query session, their results read page by page
 /// and held until read to their end, which the app does at once; the schema tree, the key
-/// metadata, a table's structure and DDL read on the metadata session (`meta`). Manual commit
-/// follows the engine's rules.
+/// metadata, a table's structure and DDL read on the metadata session (`meta`); a table's rows
+/// counted and exported (`own`). Manual commit follows the engine's rules.
 pub(crate) fn capabilities() -> Capabilities {
     let manual_commit = match EngineId::Sqlite.spec().tx.manual_commit() {
         Fact::Known(()) => true,
@@ -35,7 +35,7 @@ pub(crate) fn capabilities() -> Capabilities {
         // A result held open keeps its statement, and with it the file's shared lock, until it
         // is read to its end: a writer of another connection waits for it.
         reads_held_to_end: true,
-        export: false,
+        export: true,
         manual_commit,
         edit: None,
         monitor: false,

@@ -4,17 +4,20 @@
 //! says that ([`Why::NotOnEngine`]).
 
 use super::{
-    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, Fact,
-    FilterCalls, FormFields, InputRules, NameMatch, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
-    ResultTables, RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement,
-    TxVerdict, ValueRules, Why,
+    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, ExportRules,
+    Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like, NameMatch,
+    NullSafe, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, RiskRules, ServerFacts,
+    SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict, ValueRules, Why,
 };
-use crate::driver::{Hierarchy, ReadIn, ServerMessage, SessionRole, ValueKind};
+use crate::driver::{ColumnMeta, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
 use crate::edit::input;
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
+use crate::export::keyset::NotKeyset;
 use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
 use crate::profile::session::Wait;
-use crate::query::Nulls;
+use crate::query::{
+    CaseMode, ColumnKind, Compares, GROUP_PREVIEW, LINE_BREAKS, NoEquality, Nulls, RenderError, Target,
+};
 use crate::sql::dialect::{Dialect, DollarQuotes, Language};
 use crate::sql::risk::Classifier;
 use crate::sql::risk::mysql::Judged;
@@ -38,12 +41,12 @@ pub static SPEC: EngineSpec = EngineSpec {
     session: &SqliteSession,
     cancel: &SqliteCancel,
     values: &SqliteValues,
-    export: Fact::No(Why::NotBuilt),
+    export: Fact::Known(&SqliteExport),
     edit: Fact::No(Why::NotBuilt),
     catalogue: &SqliteCatalogue,
     ddl: Fact::Known(&SqliteDdl),
     sort: &SqliteSort,
-    filter: Fact::No(Why::NotBuilt),
+    filter: Fact::Known(&SqliteFilter),
     plan: Fact::No(Why::NotBuilt),
     // No server: no other session to list, end or stop.
     monitor: Fact::No(Why::NotOnEngine),
@@ -89,7 +92,8 @@ impl RiskRules for SqliteRisk {
         None
     }
 
-    /// None either way: a table's filter is not built on SQLite.
+    /// None either way: a filter's calls are judged by the classifier, as any statement's (a
+    /// built-in reads, any other is not known: a file has no functions of its own).
     fn filter_calls(&self) -> FilterCalls {
         FilterCalls { allowed: &[], refused: &[] }
     }
@@ -209,16 +213,27 @@ impl ValueRules for SqliteValues {
         format!("0x{}", b.iter().map(|b| format!("{b:02X}")).collect::<String>())
     }
 
-    /// Bytes shown as `0x…` as a blob literal (`X'…'`, the value itself); text with a NUL as its
-    /// bytes cast to text (the library stops reading SQL text at a NUL); any other value as a
-    /// string, `'` doubled (a backslash is an ordinary character).
+    /// Bytes shown as `0x…` as a blob literal (`X'…'`, the value itself); text with a NUL with
+    /// `char(0)` for each NUL joined to the rest with `||`, in parentheses (the library stops
+    /// reading SQL text at a NUL; a blob cast to text would be read in the file's own text
+    /// encoding, which may be UTF-16), which reads as the same text in a file of any encoding;
+    /// any other value as a string, `'` doubled (a backslash is an ordinary character).
     fn literal(&self, kind: Kind, v: Option<&str>) -> String {
         match v {
             None => "NULL".to_string(),
             Some(v) if export::bare(kind, v) => v.to_string(),
             Some(v) if kind == Kind::Bytes && export::mysql_hex(v) => format!("X'{}'", &v[2..]),
             Some(v) if v.contains('\0') => {
-                format!("CAST(X'{}' AS TEXT)", v.bytes().map(|b| format!("{b:02X}")).collect::<String>())
+                let mut parts = Vec::new();
+                for (i, part) in v.split('\0').enumerate() {
+                    if i > 0 {
+                        parts.push("char(0)".to_string());
+                    }
+                    if !part.is_empty() {
+                        parts.push(Dialect::Sqlite.quote_literal(part));
+                    }
+                }
+                format!("({})", parts.join(" || "))
             }
             Some(v) => Dialect::Sqlite.quote_literal(v),
         }
@@ -388,3 +403,225 @@ impl SortRules for SqliteSort {
 /// The words the library reads, written bare, as the value of the time of the statement rather
 /// than as a column of that name.
 const BARE_CALLS: [&str; 3] = ["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"];
+
+/// How SQLite's tables are read for an export.
+struct SqliteExport;
+
+impl ExportRules for SqliteExport {
+    /// An integer or text column (by its declared type's affinity). A float rounds; a column of
+    /// the numeric affinity or of none holds values of any kind, which sort by kind before
+    /// value; and a bytes column may hold text, which is shown as bytes are when it spells them
+    /// (`'0x01'`), and sorts before every blob.
+    fn key_kind(&self, c: &ColumnMeta, _: bool) -> Result<Kind, NotKeyset> {
+        match c.kind {
+            ValueKind::Integer => Ok(Kind::Number),
+            ValueKind::Text => Ok(Kind::Text),
+            _ => Err(NotKeyset::Kind(c.name.clone())),
+        }
+    }
+
+    /// A row value (`("a", "b") > (1, 'x')`), which the library reads from the key's index on;
+    /// `None` when a value is not of its column's kind as written, so that it might compare as
+    /// another kind (a column that is not `STRICT` holds any): a number not written bare, text
+    /// written otherwise than as a plain string or shown as bytes are (`0x…`: a blob, or text
+    /// that is not UTF-8), and any bytes.
+    fn after(&self, names: &[String], values: &[String], kinds: &[Kind]) -> Option<String> {
+        let exact = |(v, k): (&String, &Kind)| match k {
+            Kind::Number => export::sql_number(v),
+            Kind::Text => {
+                Dialect::Sqlite.unquote_literal(v).is_some_and(|t| !export::mysql_hex(&t)) && v.starts_with('\'')
+            }
+            _ => false,
+        };
+        if names.is_empty() || names.len() != values.len() || !values.iter().zip(kinds).all(exact) {
+            return None;
+        }
+        Some(match (names, values) {
+            ([n], [v]) => format!("{n} > {v}"),
+            _ => format!("({}) > ({})", names.join(", "), values.join(", ")),
+        })
+    }
+
+    /// Always: the library gives text as it is stored (text that is not UTF-8 comes as bytes).
+    fn text_read_whole(&self, _: Option<&SessionValues>) -> bool {
+        true
+    }
+
+    /// Never: the library reads in the app's own process.
+    fn drops_slow_readers(&self) -> bool {
+        false
+    }
+}
+
+/// How SQLite's filter text is written.
+struct SqliteFilter;
+
+static SQLITE_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
+    numbers_as_doubles: false,
+    zoned_instants: false,
+    null_safe: NullSafe::DistinctFrom,
+    ilike: false,
+    hex_strings: true,
+    pg_strings: false,
+    // `|` and `&` bind tighter than a comparison: a level holding one is kept whole.
+    loose_ops: true,
+    not_caution: false,
+    interval_and: false,
+    plans_subqueries: false,
+    m_bang: false,
+    shape: FilterShape::Tokens,
+    ci_collations: false,
+};
+
+impl FilterSql for SqliteFilter {
+    fn syntax(&self) -> &'static FilterSyntax {
+        &SQLITE_FILTER_SYNTAX
+    }
+
+    /// `'…'`, `'` doubled (a backslash is an ordinary character); a line break or a NUL as
+    /// `char(n)` joined to the rest with `||`, in parentheses, which reads as the same text in a
+    /// file of any text encoding.
+    fn text_literal(&self, t: &Target, s: &str) -> String {
+        if !s.contains(LINE_BREAKS) && !s.contains('\0') {
+            return t.dialect.quote_literal(s);
+        }
+        let mut parts = Vec::new();
+        let mut rest = s;
+        while let Some(at) = rest.find(['\n', '\r', '\0']) {
+            if at > 0 {
+                parts.push(t.dialect.quote_literal(&rest[..at]));
+            }
+            parts.push(format!("char({})", u32::from(rest.as_bytes()[at])));
+            rest = &rest[at + 1..];
+        }
+        if !rest.is_empty() {
+            parts.push(t.dialect.quote_literal(rest));
+        }
+        format!("({})", parts.join(" || "))
+    }
+
+    /// `X'…'`.
+    fn bytes_literal(&self, _: &Target, b: &[u8]) -> String {
+        format!("X'{}'", crate::query::hex(b, true))
+    }
+
+    fn null_safe(&self, col: &str, lit: &str, negated: bool) -> String {
+        match negated {
+            false => format!("{col} IS NOT DISTINCT FROM {lit}"),
+            true => format!("{col} IS DISTINCT FROM {lit}"),
+        }
+    }
+
+    /// `LIKE`, which the library reads without the case of ASCII letters (unless the session set
+    /// `case_sensitive_like`) and whatever the column's collation; without case, `lower(…) LIKE
+    /// lower(…)`, which holds under that setting too. The library folds the case of ASCII
+    /// letters only: a pattern without case that holds another letter with a case is refused.
+    fn like(&self, t: &Target, c: &Like<'_>) -> Result<String, RenderError> {
+        let d = t.dialect;
+        let p = self.text_literal(t, c.pattern);
+        let e = d.quote_literal(&c.escape.to_string());
+        let col = SqliteSort.name(d, c.col);
+        let not = if c.negated { "NOT " } else { "" };
+        match c.case {
+            CaseMode::Server => Ok(format!("{col} {not}LIKE {p} ESCAPE {e}")),
+            CaseMode::Insensitive
+                if c.pattern.chars().any(|ch| !ch.is_ascii() && (ch.is_lowercase() || ch.is_uppercase())) =>
+            {
+                Err(RenderError::CaseNotAscii(c.col.to_string()))
+            }
+            CaseMode::Insensitive => Ok(format!("lower({col}) {not}LIKE lower({p}) ESCAPE {e}")),
+        }
+    }
+
+    /// Integers, floats, text and bytes, and a column of the numeric affinity (`NUMERIC`,
+    /// `DECIMAL`, `DATE`, …), whose literal the library converts as it stores a value; a column
+    /// declared without a type converts nothing, so a value shown as `5` may be the integer or
+    /// the text: none of its values is compared.
+    fn compares(&self, m: &ColumnMeta, _: bool) -> Result<Compares, NoEquality> {
+        match m.kind {
+            ValueKind::Integer | ValueKind::Float | ValueKind::Text | ValueKind::Bytes => Ok(Compares::Order),
+            ValueKind::Other if !m.type_name.trim().is_empty() => Ok(Compares::Order),
+            _ => Err(NoEquality),
+        }
+    }
+
+    /// Every value measured as bytes (a column that is not `STRICT` holds text of any length
+    /// whatever its type), sent only when it is at most [`GROUP_PREVIEW`] bytes long.
+    fn group_parts(&self, _: &ColumnMeta, quoted: &str) -> GroupParts {
+        let c = quoted;
+        let len = format!("length(CAST({c} AS BLOB))");
+        GroupParts {
+            preview: format!("CASE WHEN {len} <= {GROUP_PREVIEW} THEN {c} END"),
+            length: len,
+            count: "count(*)",
+        }
+    }
+
+    /// Always: the library reads every character of a string as written.
+    fn plain_text(&self, _: Option<&SessionValues>) -> bool {
+        true
+    }
+
+    fn keywords(&self) -> &'static [&'static str] {
+        SQLITE_CONDITION_KEYWORDS
+    }
+
+    /// None: a hidden column (a virtual table's) is matched with the module's own operators.
+    fn catalogue_meta(&self, _: &str, _: &str) -> Option<ColumnMeta> {
+        None
+    }
+
+    /// Never: the library has no time zone of a session's.
+    fn catalogue_zoned(&self, _: &str) -> bool {
+        false
+    }
+
+    /// By the declared type's affinity, as a result's column kind is: integer and float
+    /// [`ColumnKind::Number`], text, bytes; the numeric affinity and none
+    /// [`ColumnKind::Other`].
+    fn catalogue_kind(&self, type_name: &str) -> ColumnKind {
+        let t = type_name.to_ascii_uppercase();
+        if t.contains("INT") {
+            ColumnKind::Number
+        } else if t.contains("CHAR") || t.contains("CLOB") || t.contains("TEXT") {
+            ColumnKind::Text
+        } else if t.contains("BLOB") {
+            ColumnKind::Bytes
+        } else if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") {
+            ColumnKind::Number
+        } else {
+            ColumnKind::Other
+        }
+    }
+}
+
+/// The keywords a condition is written with on SQLite, sorted ([`FilterSql::keywords`]).
+const SQLITE_CONDITION_KEYWORDS: &[&str] = &[
+    "AND",
+    "BETWEEN",
+    "CASE",
+    "CAST",
+    "COLLATE",
+    "CURRENT_DATE",
+    "CURRENT_TIME",
+    "CURRENT_TIMESTAMP",
+    "DISTINCT",
+    "ELSE",
+    "END",
+    "ESCAPE",
+    "EXISTS",
+    "FALSE",
+    "FROM",
+    "GLOB",
+    "IN",
+    "IS",
+    "ISNULL",
+    "LIKE",
+    "NOT",
+    "NOTNULL",
+    "NULL",
+    "OR",
+    "THEN",
+    "TRUE",
+    "WHEN",
+];

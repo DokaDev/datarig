@@ -17,6 +17,7 @@ mod engine;
 mod errors;
 mod meta;
 pub mod open;
+mod own;
 mod query;
 mod session;
 mod values;

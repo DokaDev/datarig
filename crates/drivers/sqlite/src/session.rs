@@ -21,6 +21,7 @@ use crate::engine::{capabilities, facts};
 use crate::errors::db_error;
 use crate::meta;
 use crate::open::{self, Access, DbFile};
+use crate::own;
 use crate::query;
 use datarig_core::driver::{
     CancelMark, Canceller, ConnectOptions, DbCommand, DbError, DbEvent, SessionRole, SessionStatement,
@@ -31,7 +32,7 @@ use datarig_core::tls::Encryption;
 use rusqlite::{Connection, InterruptHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// Steps of the library's virtual machine between two looks of the progress handler.
@@ -42,6 +43,23 @@ type Gate = Arc<Mutex<Option<InterruptHandle>>>;
 
 fn lock(gate: &Gate) -> MutexGuard<'_, Option<InterruptHandle>> {
     gate.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// When the statement running now must stop (a count's time limit), if it must: the progress
+/// handler stops it then.
+#[derive(Clone, Default)]
+pub(crate) struct Deadline(Arc<Mutex<Option<Instant>>>);
+
+impl Deadline {
+    /// Stop the next statements `limit` from now (`None`: never).
+    pub(crate) fn set(&self, limit: Option<Duration>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = limit.and_then(|l| Instant::now().checked_add(l));
+    }
+
+    /// Whether it has passed.
+    pub(crate) fn passed(&self) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|d| Instant::now() >= d)
+    }
 }
 
 /// Stops the run a session is at. The app's side holds the only strong reference: the session's
@@ -81,6 +99,8 @@ pub(crate) struct Served<'c> {
     pub(crate) read_only: bool,
     /// A transaction block is open (the connection is out of autocommit), as last said.
     pub(crate) block: bool,
+    /// When the running statement must stop, if it must.
+    pub(crate) deadline: Deadline,
 }
 
 /// What comes after a command was answered.
@@ -205,8 +225,9 @@ fn serve(
     let (mark, gate) = (own.mark.clone(), own.gate.clone());
     drop(own);
     *lock(&gate) = Some(conn.get_interrupt_handle());
-    let (look_mark, look_alive) = (mark.clone(), canceller.clone());
-    let stop = move || look_alive.strong_count() == 0 || look_mark.asked();
+    let deadline = Deadline::default();
+    let (look_mark, look_alive, look_deadline) = (mark.clone(), canceller.clone(), deadline.clone());
+    let stop = move || look_alive.strong_count() == 0 || look_mark.asked() || look_deadline.passed();
     if let Err(e) = conn.progress_handler(STEPS_BETWEEN_LOOKS, Some(stop)) {
         return failed(db_error(e));
     }
@@ -223,6 +244,7 @@ fn serve(
         page: opts.page_size.max(1),
         read_only: access == Access::ReadOnly,
         block: false,
+        deadline,
     };
     if role == SessionRole::Meta {
         // What the explorer and completion start with: the schema, the catalogue, the keys.
@@ -289,6 +311,35 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
             Next::Wait
         }
         (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
+        (SessionRole::Query, DbCommand::Count { id, sql, limit }) => {
+            let (result, snapshot) = own::count(s, &sql, limit);
+            let failed = result.is_err();
+            s.send(DbEvent::Counted { id, result, snapshot });
+            // A failure may have ended the user's block (the library rolls one back on some).
+            s.tx_after(id, failed);
+            Next::Wait
+        }
+        (SessionRole::Query, DbCommand::GroupCount { id, sql, limit }) => {
+            let (result, snapshot) = own::group_count(s, &sql, limit);
+            let failed = result.is_err();
+            s.send(DbEvent::GroupCounted { id, result, snapshot });
+            // A failure may have ended the user's block (the library rolls one back on some).
+            s.tx_after(id, failed);
+            Next::Wait
+        }
+        (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
+            let result = datarig_core::sql::risk::sqlite::repeatable(&sql).map_err(DbError::NotRepeatable);
+            s.send(DbEvent::RepeatChecked { id, result });
+            Next::Wait
+        }
+        (SessionRole::Query, DbCommand::Export { id, sql, guard, sink, batch }) => {
+            let (result, cancelled) = own::export(s, &sql, guard, sink, batch);
+            let failed = result.is_err();
+            s.send(DbEvent::Exported { id, result, cancelled });
+            // A failure may have ended the user's block (the library rolls one back on some).
+            s.tx_after(id, failed);
+            Next::Wait
+        }
         (SessionRole::Meta, cmd) if meta_read(&cmd) => {
             s.send(answer_meta(s.conn, cmd));
             Next::Wait

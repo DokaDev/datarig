@@ -177,6 +177,8 @@ pub(crate) enum OpOff {
     LikeRefused,
     /// Neither the column's collation nor the server is known to take `LIKE` here.
     LikeUnknown,
+    /// SQLite ignores the case of ASCII letters only, and the pattern holds another letter.
+    CaseNotAscii,
     /// The engine has no rules a filter is written by: why, as a label names it.
     NoFilterRules(Label),
 }
@@ -386,6 +388,7 @@ pub(crate) fn render_off(e: RenderError) -> OpOff {
         RenderError::CaseInsensitiveRefused(_) => OpOff::CaseInsensitiveRefused,
         RenderError::CollationUnknown(_) => OpOff::CollationUnknown,
         RenderError::LikeRefused(_) => OpOff::LikeRefused,
+        RenderError::CaseNotAscii(_) => OpOff::CaseNotAscii,
         RenderError::LikeUnknown(_)
         | RenderError::NullCompare(_)
         | RenderError::EmptyList(_)

@@ -12,7 +12,8 @@ fn it_serves_sqlite_and_offers_what_it_does() {
     assert!(!caps.manual_commit);
     assert!(caps.introspection && caps.key_metadata && caps.structure && caps.ddl);
     assert!(!caps.contexts, "one file, one database");
-    assert!(!caps.export && !caps.monitor);
+    assert!(caps.export, "a table's rows are exported");
+    assert!(!caps.monitor);
     assert_eq!((caps.explain, caps.edit), (None, None));
     // Manual commit is the engine's rule, not the driver's.
     assert!(matches!(EngineId::Sqlite.spec().tx.manual_commit(), Fact::No(_)));

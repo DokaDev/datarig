@@ -173,6 +173,38 @@ async fn values_are_shown_by_their_storage_class_never_lossily() {
     );
 }
 
+/// Text that holds a NUL, in a file whose text is UTF-16: the copy as SQL of the row, run back
+/// on the file, writes the text itself, byte for byte, never its UTF-8 bytes read as UTF-16.
+#[tokio::test]
+async fn copy_as_sql_writes_text_with_a_nul_whole_in_a_utf16_file() {
+    use datarig_core::export::{Column, Kind, Target, sql_insert};
+    use datarig_core::sql::dialect::Dialect;
+    let dir = Scratch::new("copy-utf16");
+    let path = dir.db(
+        "f.db",
+        "PRAGMA encoding = 'UTF-16le';
+         CREATE TABLE n(body TEXT, k INTEGER); CREATE TABLE copy(body TEXT, k INTEGER);
+         INSERT INTO n VALUES ('a' || char(0) || 'b', 1);",
+    );
+    let hex = |table: &str| {
+        let sql = format!("SELECT hex(CAST(body AS BLOB)) FROM {table}");
+        rusqlite::Connection::open(&path).unwrap().query_row(&sql, [], |r| r.get::<_, String>(0)).unwrap()
+    };
+    assert_eq!(hex("n"), "610000006200", "a, NUL, b in UTF-16LE");
+    let (session, mut rx) = query(&profile(&path), options(100)).await;
+    execute(&session, 1, &["SELECT * FROM n"]);
+    let DbEvent::Page { columns: Some(columns), rows, .. } = next(&mut rx).await else { panic!() };
+    assert_eq!(rows[0][0].as_deref(), Some("a\0b"));
+    let cols: Vec<Column> = columns.iter().map(|c| Column { name: &c.name, kind: Kind::of_column(c) }).collect();
+    let row: Vec<Option<&str>> = rows[0].iter().map(|v| v.as_deref()).collect();
+    let target = Target::Table { schema: "main", name: "copy", columns: vec!["body", "k"], overriding: false };
+    let insert = sql_insert(Dialect::Sqlite, &target, &cols, &[row]);
+    execute(&session, 2, &[&insert]);
+    let events = answer(&mut rx, 2).await;
+    assert!(!matches!(events.last(), Some(DbEvent::Failed { .. })), "{insert}: {events:?}");
+    assert_eq!(hex("copy"), "610000006200", "{insert}");
+}
+
 #[tokio::test]
 async fn transactions_are_tracked_from_the_library() {
     let dir = Scratch::new("tx");

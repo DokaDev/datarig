@@ -196,8 +196,11 @@ pub fn bare_call(e: Engine, name: &&'static str) -> String {
     }
 }
 
-const CALL: &[(Engine, &str)] = &[(Pg, "column"), (MySql, "as written"), (MariaDb, "as written"), (Sqlite, "None")];
-const COLUMN: &[(Engine, &str)] = &[(Pg, "column"), (MySql, "column"), (MariaDb, "column"), (Sqlite, "None")];
+/// A word SQLite reads bare as a call too (`CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`).
+const CALL_EVERYWHERE: &[(Engine, &str)] =
+    &[(Pg, "column"), (MySql, "as written"), (MariaDb, "as written"), (Sqlite, "as written")];
+const CALL: &[(Engine, &str)] = &[(Pg, "column"), (MySql, "as written"), (MariaDb, "as written"), (Sqlite, "column")];
+const COLUMN: &[(Engine, &str)] = &[(Pg, "column"), (MySql, "column"), (MariaDb, "column"), (Sqlite, "column")];
 
 /// The words MySQL or MariaDB may read bare as a call (each on every session of either: one
 /// set for both), and words that stay column names.
@@ -218,7 +221,10 @@ pub fn bare_call_cases() -> Vec<Case<&'static str>> {
     let columns = ["date", "char", "user", "now", "sysdate", "database", "session_user", "id"];
     calls
         .into_iter()
-        .map(|name| Case { name, input: name, expect: CALL })
+        .map(|name| {
+            let sqlite = ["current_date", "current_time", "current_timestamp"].contains(&name);
+            Case { name, input: name, expect: if sqlite { CALL_EVERYWHERE } else { CALL } }
+        })
         .chain(columns.into_iter().map(|name| Case { name, input: name, expect: COLUMN }))
         .collect()
 }

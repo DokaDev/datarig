@@ -144,6 +144,7 @@
 "table.filter.by_value.off.type" = "type not compared"
 "table.filter.by_value.off.collation" = "nondeterministic"
 "table.filter.by_value.off.collation_unknown" = "collation not known yet"
+"table.filter.by_value.off.case_not_ascii" = "case outside ASCII"
 "table.filter.by_value.off.too_long" = "too long"
 "table.filter.by_value.off.too_many" = "too many cells"
 "table.filter.by_value.off.not_whole" = "not shown whole"
@@ -174,6 +175,7 @@
 "table.filter.by_value.collation_unknown" = "Not filtered: collation of “{column}” not read yet (ILIKE needs it)"
 "table.filter.by_value.like_refused" = "Not filtered: collation of “{column}” takes LIKE from PostgreSQL 18"
 "table.filter.by_value.like_unknown" = "Not filtered: collation of “{column}” not read yet (LIKE needs it)"
+"table.filter.by_value.case_not_ascii" = "Not filtered: SQLite ignores case for ASCII letters only, and the value for “{column}” has others"
 "table.dialog.title" = "Filter and sort · {table}"
 "table.dialog.edited" = "edited"
 "table.dialog.loaded" = { one = "{count} row loaded", other = "{count} rows loaded" }
@@ -240,6 +242,7 @@
 "table.dialog.op_off.collation_unknown" = "The column's collation is not known to take ILIKE"
 "table.dialog.op_off.like_refused" = "The server refuses LIKE on the column's collation"
 "table.dialog.op_off.like_unknown" = "Not known whether the server takes LIKE on the column's collation"
+"table.dialog.op_off.case_not_ascii" = "SQLite ignores case for ASCII letters only"
 "table.dialog.hint.column" = "column"
 "table.dialog.hint.filter" = "filter"
 "table.dialog.hint.sort" = "sort"
