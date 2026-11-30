@@ -855,7 +855,8 @@ fn with_sqlite(lang: Lang) -> Harness {
     h.app.profiles.push(datarig_core::profile::ConnectionConfig {
         name: "shop-file".into(),
         driver: "sqlite".into(),
-        path: Some("/srv/data/shop.sqlite3".into()),
+        // No file yet: a path is absolute on one OS only (`/srv/a.db` is relative on Windows).
+        path: None,
         ..datarig_core::profile::ConnectionConfig::default()
     });
     h
@@ -885,10 +886,6 @@ fn profile_form_sqlite() {
         h.keys("e");
         while h.form().focus != Field::Path {
             h.key(KeyCode::Tab);
-        }
-        h.key(KeyCode::End);
-        for _ in 0.."/srv/data/shop.sqlite3".len() {
-            h.key(KeyCode::Backspace);
         }
         h.type_text("shop.sqlite3");
         assert_screen!(format!("profile_form_sqlite_relative_{tag}_80x24"), lang, h.draw(80, 24));
