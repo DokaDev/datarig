@@ -248,3 +248,41 @@ async fn the_form_test_of_a_missing_file_fails_and_creates_nothing() {
     }
     assert!(!path.exists());
 }
+
+/// A keychain that fails every call: as a locked or denied OS keychain does.
+struct BrokenKeychain;
+
+impl SecretStore for BrokenKeychain {
+    fn get(&self, _: &str) -> Result<Option<String>, datarig_core::secret::Unavailable> {
+        Err(datarig_core::secret::Unavailable(datarig_core::fault::Fault::other("denied")))
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), datarig_core::secret::Unavailable> {
+        Err(datarig_core::secret::Unavailable(datarig_core::fault::Fault::other("denied")))
+    }
+    fn delete(&self, _: &str) -> Result<bool, datarig_core::secret::Unavailable> {
+        Err(datarig_core::secret::Unavailable(datarig_core::fault::Fault::other("denied")))
+    }
+}
+
+/// A file needs no password: a profile connects without the keychain being read, even one whose
+/// keychain fails or that says to ask for a password (no prompt opens).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_connects_without_any_password_lookup() {
+    use datarig_core::secret::SourceKind;
+    let dir = Scratch::new("no-password");
+    let path = dir.db("CREATE TABLE t(a);");
+    for source in [None, Some(SourceKind::Prompt)] {
+        let cfg = Config {
+            connections: vec![ConnectionConfig { password_source: source, ..profile(&path) }],
+            ..Config::default()
+        };
+        let mut app = App::new(&cfg, None, Lang::En);
+        app.set_secret_store(Arc::new(BrokenKeychain) as Arc<dyn SecretStore>);
+        let (tx, mut rx) = unbounded_channel();
+        app.start(tx, Startup::Normal);
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+        assert!(app.overlays.prompt().is_none(), "{source:?}: no password prompt");
+    }
+}
