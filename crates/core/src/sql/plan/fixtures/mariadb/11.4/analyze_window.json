@@ -1,0 +1,53 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 1.23258889
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.03715544,
+    "r_loops": 1,
+    "r_total_time_ms": 0.389289046,
+    "window_functions_computation": {
+      "sorts": [
+        {
+          "filesort": {
+            "sort_key": "o.c_id, o.amount desc",
+            "r_loops": 1,
+            "r_total_time_ms": 0.011835787,
+            "r_used_priority_queue": false,
+            "r_output_rows": 30,
+            "r_buffer_size": "1KiB",
+            "r_sort_mode": "sort_key,rowid"
+          }
+        }
+      ],
+      "temporary_table": {
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "o",
+              "access_type": "range",
+              "possible_keys": ["c_id"],
+              "key": "c_id",
+              "key_length": "5",
+              "used_key_parts": ["c_id"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 30,
+              "r_rows": 30,
+              "cost": 0.03715544,
+              "r_table_time_ms": 0.027422352,
+              "r_other_time_ms": 0.332277225,
+              "r_engine_stats": {
+                "pages_accessed": 64
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "index_condition": "o.c_id < 4"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

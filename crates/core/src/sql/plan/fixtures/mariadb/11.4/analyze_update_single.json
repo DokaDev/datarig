@@ -1,0 +1,27 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.037257725
+  },
+  "query_block": {
+    "select_id": 1,
+    "r_total_time_ms": 0.030131247,
+    "table": {
+      "update": 1,
+      "table_name": "o",
+      "access_type": "range",
+      "possible_keys": ["c_id"],
+      "key": "c_id",
+      "key_length": "5",
+      "used_key_parts": ["c_id"],
+      "rows": 10,
+      "r_rows": 10,
+      "r_filtered": 100,
+      "r_table_time_ms": 0.023879951,
+      "r_other_time_ms": 0.002917272,
+      "r_engine_stats": {
+        "pages_accessed": 24
+      },
+      "attached_condition": "o.c_id = 3"
+    }
+  }
+}

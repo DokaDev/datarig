@@ -147,3 +147,36 @@ fn the_format_asks_with_explain_format_json() {
     assert!(!f.is_text() && !f.reports_statement_times() && !f.has_buffers());
     assert!(!f.says_no_plan("EXPLAIN", "{}"));
 }
+
+/// The measured plans recorded from MariaDB 11.4 (`ANALYZE FORMAT=JSON`, in a column named
+/// `ANALYZE`) for the queries of `fixtures/mysql/queries.txt`.
+fn measured_fixtures() -> Vec<(String, String)> {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/sql/plan/fixtures/mariadb/11.4");
+    let queries = include_str!("../fixtures/mysql/queries.txt");
+    queries
+        .lines()
+        .filter_map(|l| l.split_once('|'))
+        .map(|(name, _)| {
+            let path = format!("{dir}/analyze_{name}.json");
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            (name.to_string(), text)
+        })
+        .collect()
+}
+
+/// A measured plan is never read as a plain one, in the column MariaDB names it or any other:
+/// no plan, no estimate, as before measured plans were read.
+#[test]
+fn measured_plans_are_not_plain_plans() {
+    let f = ExplainFormat::MariaDbJson;
+    let all = measured_fixtures();
+    assert_eq!(all.len(), 15);
+    for (name, text) in all {
+        assert_eq!(parse(&text), Err(PlanError::NotAPlan), "{name}");
+        assert_eq!(f.read(&text), Err(PlanError::NotAPlan), "{name}");
+        assert_eq!(f.estimated_rows(&text), None, "{name}");
+        for column in ["EXPLAIN", "ANALYZE"] {
+            assert!(!f.holds(column, "longtext", &text), "{name} in {column}");
+        }
+    }
+}

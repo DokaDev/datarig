@@ -1,0 +1,62 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.453802422
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.018892235,
+    "r_loops": 1,
+    "r_total_time_ms": 0.050968901,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "<derived2>",
+          "access_type": "ALL",
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 199,
+          "r_rows": 7,
+          "cost": 0.018892235,
+          "r_table_time_ms": 0.010293801,
+          "r_other_time_ms": 0.004042505,
+          "filtered": 100,
+          "r_filtered": 100,
+          "attached_condition": "d.n > 10",
+          "materialized": {
+            "query_block": {
+              "select_id": 2,
+              "cost": 0.165673994,
+              "r_loops": 1,
+              "r_total_time_ms": 0.043509021,
+              "having_condition": "n > 10",
+              "nested_loop": [
+                {
+                  "table": {
+                    "table_name": "c",
+                    "access_type": "index",
+                    "key": "city",
+                    "key_length": "83",
+                    "used_key_parts": ["city"],
+                    "loops": 1,
+                    "r_loops": 1,
+                    "rows": 199,
+                    "r_rows": 200,
+                    "cost": 0.036691035,
+                    "r_table_time_ms": 0.017878707,
+                    "r_other_time_ms": 0.011669086,
+                    "r_engine_stats": {
+                      "pages_accessed": 1
+                    },
+                    "filtered": 100,
+                    "r_filtered": 100,
+                    "using_index": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

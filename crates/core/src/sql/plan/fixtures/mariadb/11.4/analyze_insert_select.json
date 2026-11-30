@@ -1,0 +1,36 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.082642134
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.00262891,
+    "r_loops": 1,
+    "r_total_time_ms": 1.803832328,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "c",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 1,
+          "r_rows": 0,
+          "cost": 0.00262891,
+          "r_table_time_ms": 0.005917894,
+          "r_other_time_ms": 1.79395528,
+          "r_engine_stats": {
+            "pages_accessed": 2
+          },
+          "filtered": 100,
+          "r_filtered": 100,
+          "attached_condition": "c.`id` < 0"
+        }
+      }
+    ]
+  }
+}
