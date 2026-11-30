@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Packs the release build of `target` as dist/datarig-<tag>-<target>.tar.gz (.zip on Windows):
 # the binary, both licenses, the README, THIRD-PARTY-NOTICES.html (generated beforehand by
-# scripts/third-party-notices.sh) and the notices of the C code pg_query compiles in, in one
-# top-level directory; next to it <archive>.sha256. When the runner can run the binary, its
+# scripts/third-party-notices.sh) and the notices of the C code pg_query and libsqlite3-sys
+# compile in, in one top-level directory; next to it <archive>.sha256. When the runner can run the binary, its
 # `--version` must be the tag's version.
 # Usage: release-archive.sh <tag> <target>
 set -euo pipefail
@@ -16,10 +16,11 @@ if [[ $target == *windows* ]]; then
 fi
 
 rm -rf "dist/$name"
-mkdir -p "dist/$name/licenses/pg_query"
+mkdir -p "dist/$name/licenses/pg_query" "dist/$name/licenses/sqlite"
 cp "target/$target/release/$exe" "dist/$name/"
 cp LICENSE-MIT LICENSE-APACHE README.md THIRD-PARTY-NOTICES.html "dist/$name/"
 cp vendor/licenses/pg_query/* "dist/$name/licenses/pg_query/"
+cp vendor/licenses/sqlite/* "dist/$name/licenses/sqlite/"
 
 host=$(rustc -vV | sed -n 's/^host: //p')
 if [[ $host == "$target" ]]; then

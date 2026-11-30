@@ -399,8 +399,8 @@ with the source and binary distributions: ship `licenses/pg_query/` with a relea
 
 Not vendored (rusqlite 0.43 with its `bundled` feature, a crates.io dependency of
 `datarig-driver-sqlite`), but libsqlite3-sys compiles the SQLite amalgamation into the crate,
-so SQLite's notice is kept here, in `licenses/sqlite/`. The app does not link the driver yet;
-the notices script appends this section once the binary does.
+so SQLite's notice is kept here, in `licenses/sqlite/`: the notices script appends it, and a
+release ships `licenses/sqlite/` next to `licenses/pg_query/`.
 
 | | |
 |---|---|

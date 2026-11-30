@@ -11,6 +11,7 @@ const MY_GLYPH: &str = "\u{e704}";
 const MARIA_GLYPH: &str = "\u{e828}";
 const PG: Option<&[EngineId]> = Some(&[EngineId::Postgres]);
 const MY: Option<&[EngineId]> = Some(&[EngineId::MySql, EngineId::MariaDb]);
+const SQLITE: Option<&[EngineId]> = Some(&[EngineId::Sqlite]);
 
 /// What every reader of a profile's driver name answers for it.
 #[derive(Debug, PartialEq, Eq)]
@@ -85,7 +86,8 @@ fn the_five_parsers_answer_as_before() {
         ("redis",         None, PgScheme, 5432, None, "\u{e76d}",     3, "Redis",         false),
         ("Redis",         None, PgScheme, 5432, None, UNKNOWN_DRIVER, 3, "Redis",         false),
         ("elasticsearch", None, PgScheme, 5432, None, "\u{e7ca}",     4, "Elasticsearch", false),
-        ("sqlite",        None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
+        // SQLite's engine, presets and session name; its form row and icon are not built yet.
+        ("sqlite",        SQLITE, PgScheme, 5432, Some(Dbms::Sqlite), UNKNOWN_DRIVER, 0, "PostgreSQL", false),
         ("oracle",        None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
         ("",              None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
         (" mysql",        None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),

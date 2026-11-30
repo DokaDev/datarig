@@ -40,11 +40,11 @@ pub fn check_values(d: Dialect, checks: &[CheckConstraint]) -> Vec<CheckValues> 
 }
 
 /// A name the server reads `written` as is `name` (PostgreSQL: as written, a quoted one, or
-/// folded; MySQL: whatever its case).
+/// folded; MySQL and SQLite: whatever its case).
 fn same_name(d: Dialect, name: &str, written: &str) -> bool {
     match d {
         Dialect::Postgres => name == written,
-        Dialect::MySql(_) | Dialect::MariaDb(_) => name.eq_ignore_ascii_case(written),
+        Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite => name.eq_ignore_ascii_case(written),
     }
 }
 
@@ -136,7 +136,7 @@ fn list<'t, 'a>(toks: &'t [&'a Token], src: &str, open: Tok) -> Option<Vec<&'t [
 /// it, `_utf8mb4'a'`), `None` for `NULL`; anything else is not a literal (`None` outside).
 fn literal(d: Dialect, item: &[&Token], src: &str) -> Option<Option<String>> {
     let introducers = match d {
-        Dialect::Postgres => false,
+        Dialect::Postgres | Dialect::Sqlite => false,
         Dialect::MySql(_) | Dialect::MariaDb(_) => true,
     };
     match bare(item, src)? {

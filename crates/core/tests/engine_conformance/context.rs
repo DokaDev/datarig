@@ -85,6 +85,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"row_count\") | filter refused RefusedCalls([\"ROW_COUNT\"]) | read-only filter refused RefusedCalls([\"ROW_COUNT\"])",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"ROW_COUNT\") | read-only allowing my_function UnknownFunction(\"ROW_COUNT\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -102,6 +106,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"found_rows\") | filter refused RefusedCalls([\"FOUND_ROWS\"]) | read-only filter refused RefusedCalls([\"FOUND_ROWS\"])",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"FOUND_ROWS\") | read-only allowing my_function UnknownFunction(\"FOUND_ROWS\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -121,6 +129,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"last_insert_id\") | filter NeedsConfirm([Calls([\"LAST_INSERT_ID\"])]) | read-only filter refused UncheckedCalls([\"LAST_INSERT_ID\"])",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"LAST_INSERT_ID\") | read-only allowing my_function UnknownFunction(\"LAST_INSERT_ID\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -138,6 +150,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter Clear | read-only filter Clear",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"NOW\") | read-only allowing my_function UnknownFunction(\"NOW\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -157,6 +173,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter Clear | read-only filter Clear",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -174,6 +194,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"rand\") | filter NeedsConfirm([Calls([\"RAND\"])]) | read-only filter refused UncheckedCalls([\"RAND\"])",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"RAND\") | read-only allowing my_function UnknownFunction(\"RAND\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -193,6 +217,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only UnknownFunction(\"random\") | read-only allowing my_function UnknownFunction(\"random\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"RANDOM\"])]) | read-only filter refused UncheckedCalls([\"RANDOM\"])",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"random\") | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -210,6 +238,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"sleep\") | filter refused RefusedCalls([\"SLEEP\"]) | read-only filter refused RefusedCalls([\"SLEEP\"])",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"SLEEP\") | read-only allowing my_function UnknownFunction(\"SLEEP\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -229,6 +261,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only UnknownFunction(\"pg_sleep\") | read-only allowing my_function UnknownFunction(\"pg_sleep\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"PG_SLEEP\"])]) | read-only filter refused UncheckedCalls([\"PG_SLEEP\"])",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"pg_sleep\") | read-only allowing my_function UnknownFunction(\"pg_sleep\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -246,6 +282,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only UnknownFunction(\"BIN_TO_UUID\") | read-only allowing my_function UnknownFunction(\"BIN_TO_UUID\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"BIN_TO_UUID\"])]) | read-only filter refused UncheckedCalls([\"BIN_TO_UUID\"])",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"BIN_TO_UUID\") | read-only allowing my_function UnknownFunction(\"BIN_TO_UUID\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -265,6 +305,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only Class(Write) | read-only allowing my_function Class(Write) | hint None | re-run Writes | filter refused RefusedCalls([\"NEXTVAL\"]) | read-only filter refused RefusedCalls([\"NEXTVAL\"])",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"NEXTVAL\") | read-only allowing my_function UnknownFunction(\"NEXTVAL\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -282,6 +326,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only Class(Write) | read-only allowing my_function Class(Write) | hint None | re-run Writes | filter refused Shape { problem: Sequence, at: Some(0..4) } | read-only filter refused Shape { problem: Sequence, at: Some(0..4) }",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -301,6 +349,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only Class(Write) | read-only allowing my_function Class(Write) | hint None | re-run Writes | filter refused RefusedCalls([\"SETVAL\"]) | read-only filter refused RefusedCalls([\"SETVAL\"])",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"SETVAL\") | read-only allowing my_function UnknownFunction(\"SETVAL\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -318,6 +370,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only Class(Write) | read-only allowing my_function Class(Write) | hint None | re-run Writes | filter refused Shape { problem: Sequence, at: Some(3..10) } | read-only filter refused Shape { problem: Sequence, at: Some(3..10) }",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -337,6 +393,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only UnknownFunction(\"pg_catalog.uuidv7\") | read-only allowing my_function UnknownFunction(\"pg_catalog.uuidv7\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"UUIDV7\"])]) | read-only filter refused UncheckedCalls([\"UUIDV7\"])",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -354,6 +414,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"UUIDV7\"])]) | read-only filter refused UncheckedCalls([\"UUIDV7\"])",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -373,6 +437,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     MariaDb,
                     "run None | read-only UnknownFunction(\"public.my_function\") | read-only allowing my_function UnknownFunction(\"public.my_function\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
                 ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -390,6 +458,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     MariaDb,
                     "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
+                ),
+                (
+                    Engine::Sqlite,
+                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },

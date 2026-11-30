@@ -310,7 +310,7 @@ fn words_of(engine: EngineId, v: Version) -> (Option<ExplainFormat>, Option<Edit
             if v >= Version::new(8, 1, 0) { DollarQuotes::Read } else { DollarQuotes::NotRead },
         ),
         EngineId::MariaDb => (Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb), DollarQuotes::NotRead),
-        EngineId::Postgres => (None, None, DollarQuotes::NotRead),
+        EngineId::Postgres | EngineId::Sqlite => (None, None, DollarQuotes::NotRead),
     }
 }
 

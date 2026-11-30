@@ -55,6 +55,7 @@
 "safety.blocked.procedural" = "this statement runs code that cannot be checked"
 "safety.blocked.unknown" = "this statement is not known to be a read"
 "safety.blocked.read_write" = "this statement asks for a read-write transaction"
+"safety.blocked.file_lock" = "this statement opens a transaction, which holds a lock of the database file until it ends"
 "safety.blocked.setting" = "this setting is not on the read-only allowlist"
 "safety.blocked.unparsed" = "PostgreSQL's parser cannot read this statement"
 "safety.blocked.too_complex" = "this statement is too long or too deeply nested to check"

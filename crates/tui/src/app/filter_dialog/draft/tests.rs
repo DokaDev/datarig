@@ -102,6 +102,8 @@ fn untouched(d: Dialect) -> Vec<(&'static str, Vec<(&'static str, bool)>)> {
             ("id = 1 || price = 2 AND name = 'a'", vec![("id = 1 || price = 2 AND name = 'a'", true)]),
             ("id = 1 && price = 2", vec![("id = 1 && price = 2", true)]),
         ]),
+        // A table's filter is not built on SQLite.
+        Dialect::Sqlite => {}
     }
     cases
 }

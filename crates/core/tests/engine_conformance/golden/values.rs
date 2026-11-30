@@ -3,7 +3,7 @@
 //! `sql_value` literal), each column of the SQL literal table (`SqlCells::literal`, also on the
 //! sessions whose server's version is not known), each table of the keyset table (its first
 //! chunk and the chunk after the last row) and each column default of the default tests
-//! (`default_shown`), on PostgreSQL, MySQL and MariaDB. A change of any of them is a change of
+//! (`default_shown`), on PostgreSQL, MySQL, MariaDB and SQLite. A change of any of them is a change of
 //! `golden/values.txt`; `DATARIG_BLESS=1` writes the file anew.
 
 use crate::Engine;
@@ -12,7 +12,7 @@ use datarig_core::edit::default_shown;
 use datarig_core::sql::dialect::{Dialect, MySqlMode};
 
 /// The engines every line is recorded on.
-const ENGINES: [Engine; 3] = [Engine::Pg, Engine::MySql, Engine::MariaDb];
+const ENGINES: [Engine; 4] = [Engine::Pg, Engine::MySql, Engine::MariaDb, Engine::Sqlite];
 
 /// The column defaults of the default tests, as each server's driver writes them.
 const DEFAULTS: &[&str] = &[

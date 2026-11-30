@@ -195,7 +195,7 @@ An environment that profiles name with `policy = "<env>"`. Every key is optional
 | `tx_idle_timeout` |  |  | Old name of `tx_idle_rollback`, read the same; a table may not have both. |
 | `idle_disconnect` | the top-level `idle_disconnect` | as the top-level `idle_disconnect` | How long its profiles' connections may sit unused before the app closes their sessions. |
 | `lock_wait` | the top-level `lock_wait` | as the top-level `lock_wait` | How long a statement of its profiles' query sessions waits for another session's lock. A Startup SQL statement that sets the server's own limit overrides it for those sessions. |
-| `startup` | none | `{ postgres = "<name>", mysql = "<name>" }`, either left out | The Startup SQL preset its profiles' query sessions start with, for each database. A profile may name its own, or `"none"`. |
+| `startup` | none | `{ postgres = "<name>", mysql = "<name>", sqlite = "<name>" }`, any left out | The Startup SQL preset its profiles' query sessions start with, for each database. A profile may name its own, or `"none"`. |
 | `session` |  |  | Old name of `startup`, read the same; a table may not have both. |
 | `color` | none | as a profile's `color` | The environment's color: its profiles' names take it in the explorer, the tab list and the quick switcher, and its tabs' titles in the tab bar. |
 | `badge` | none | text of at most 8 columns, no blanks around it | A short text its profiles' tabs and the status bar show (`"PROD"`). |
@@ -220,11 +220,11 @@ An SSH tunnel preset that profiles name with `tunnel = "<name>"`: the keys of `[
 
 ## `[startup.<name>]`
 
-A Startup SQL preset: settings a query session of one kind of database starts with. Profiles name it with `startup = "<name>"`, environments with `startup = { postgres = "<name>", mysql = "<name>" }`. The name `none` is reserved.
+A Startup SQL preset: settings a query session of one kind of database starts with. Profiles name it with `startup = "<name>"`, environments with `startup = { postgres = "<name>", mysql = "<name>", sqlite = "<name>" }`. The name `none` is reserved.
 
 | Key | Default | Values | Description |
 |---|---|---|---|
-| `dbms` | none (required) | `"postgres"`, `"mysql"` | The kind of database the preset is for. |
+| `dbms` | none (required) | `"postgres"`, `"mysql"`, `"sqlite"` | The kind of database the preset is for. |
 | `sql` | `[]` | a list of statements | The statements a query session starts with, in order. Each must be one setting of the session (in a read-only environment one a read-only session may change); they are checked when a profile connects. |
 
 ## `[sessions.<name>]`

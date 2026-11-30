@@ -46,7 +46,7 @@ fn users(d: Dialect) -> Harness {
         "local-my".into(),
         match d {
             Dialect::MariaDb(_) => "mariadb",
-            Dialect::MySql(_) | Dialect::Postgres => "mysql",
+            Dialect::MySql(_) | Dialect::Postgres | Dialect::Sqlite => "mysql",
         }
         .into(),
     );

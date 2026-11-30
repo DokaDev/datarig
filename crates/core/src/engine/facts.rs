@@ -139,6 +139,7 @@ impl ServerFacts {
             EngineFacts::Postgres(_) => EngineId::Postgres,
             EngineFacts::MySql(_) => EngineId::MySql,
             EngineFacts::MariaDb(_) => EngineId::MariaDb,
+            EngineFacts::Sqlite(_) => EngineId::Sqlite,
         }
     }
 
@@ -148,7 +149,7 @@ impl ServerFacts {
     pub fn reports_disagree(&self) -> bool {
         match &self.detail {
             EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.greeting != self.engine(),
-            EngineFacts::Postgres(_) => false,
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => false,
         }
     }
 
@@ -167,11 +168,16 @@ pub enum EngineFacts {
     Postgres(PgFacts),
     MySql(MyFacts),
     MariaDb(MyFacts),
+    Sqlite(SqliteFacts),
 }
 
 /// What only a PostgreSQL server has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PgFacts {}
+
+/// What only a SQLite library has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SqliteFacts {}
 
 /// What only a MySQL or MariaDB server has.
 #[derive(Clone, Debug, PartialEq, Eq)]

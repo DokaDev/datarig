@@ -1048,7 +1048,10 @@ dependencies = [
 name = "datarig-driver-sqlite"
 version = "0.43.0"
 dependencies = [
+ "datarig-core",
+ "futures",
  "rusqlite",
+ "tokio",
 ]
 
 [[package]]
@@ -1110,6 +1113,7 @@ dependencies = [
  "datarig-core",
  "datarig-driver-mysql",
  "datarig-driver-postgres",
+ "datarig-driver-sqlite",
  "datarig-export-formats",
  "datarig-i18n",
  "datarig-ssh",

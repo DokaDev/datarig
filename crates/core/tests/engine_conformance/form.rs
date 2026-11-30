@@ -3,7 +3,7 @@
 //! (`EngineSpec::form`). No answer depends on the server's version.
 
 use crate::Case;
-use crate::Engine::{self, MariaDb, MySql, Pg};
+use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 
 /// `EngineSpec::language` of engine `e`.
 pub fn language(e: Engine, _: &()) -> String {
@@ -29,6 +29,7 @@ pub fn language_cases() -> Vec<Case<()>> {
                 MariaDb,
                 "Sql(MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false }))",
             ),
+            (Sqlite, "Sql(Sqlite)"),
         ],
     }]
 }
@@ -41,6 +42,7 @@ pub fn form_cases() -> Vec<Case<()>> {
             (Pg, "FormFields { statement_cache: true, server_key: false }"),
             (MySql, "FormFields { statement_cache: false, server_key: true }"),
             (MariaDb, "FormFields { statement_cache: false, server_key: true }"),
+            (Sqlite, "FormFields { statement_cache: true, server_key: false }"),
         ],
     }]
 }

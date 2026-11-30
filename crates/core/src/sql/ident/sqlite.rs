@@ -1,5 +1,5 @@
-//! How a name is written in SQLite SQL, and how a name in SQLite text is read. Not reachable
-//! from a [`Dialect`](crate::sql::dialect::Dialect) yet.
+//! How a name is written in SQLite SQL, and how a name in SQLite text is read
+//! ([`Dialect::Sqlite`](crate::sql::dialect::Dialect::Sqlite)).
 //!
 //! Every name the app writes is quoted (`"x"`, `"` doubled): SQLite reads a bare word that is
 //! a keyword as the keyword in some places and as a name in others, and a quoted one is always

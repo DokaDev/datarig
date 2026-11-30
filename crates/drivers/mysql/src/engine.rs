@@ -167,7 +167,7 @@ impl Greeting {
         match &facts.detail {
             EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => greeting_of(my),
             // Never what this driver's sessions find.
-            EngineFacts::Postgres(_) => Greeting::UNREAD,
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => Greeting::UNREAD,
         }
     }
 }
@@ -182,7 +182,7 @@ pub(crate) fn family_of(mariadb: bool) -> &'static dyn Family {
 fn greeting_of(my: &MyFacts) -> Greeting {
     let mariadb = match my.greeting {
         EngineId::MariaDb => true,
-        EngineId::MySql | EngineId::Postgres => false,
+        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite => false,
     };
     Greeting { mariadb, handshake: my.handshake }
 }
@@ -219,7 +219,7 @@ pub(crate) fn opened_facts(
         topology,
         detail: match report.engine {
             EngineId::MariaDb => EngineFacts::MariaDb(my),
-            EngineId::MySql | EngineId::Postgres => EngineFacts::MySql(my),
+            EngineId::MySql | EngineId::Postgres | EngineId::Sqlite => EngineFacts::MySql(my),
         },
     })
 }
@@ -317,7 +317,7 @@ pub(crate) fn dollar_quotes(facts: &ServerFacts) -> DollarQuotes {
 pub(crate) fn dialect(g: &Greeting, mode: MySqlMode) -> Dialect {
     match engine_of(g.mariadb) {
         EngineId::MariaDb => Dialect::MariaDb(mode),
-        EngineId::MySql | EngineId::Postgres => Dialect::MySql(mode),
+        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite => Dialect::MySql(mode),
     }
 }
 
@@ -329,7 +329,7 @@ pub(crate) fn risk_judge(d: Dialect, judged: Judged) -> Judge {
         Dialect::MariaDb(mode) => Judge::mariadb(mode).judged(judged),
         Dialect::MySql(mode) => Judge::mysql(mode).judged(judged),
         // Never a dialect of this driver's sessions: MySQL's default reading.
-        Dialect::Postgres => Judge::mysql(MySqlMode::default()).judged(judged),
+        Dialect::Postgres | Dialect::Sqlite => Judge::mysql(MySqlMode::default()).judged(judged),
     }
 }
 
@@ -343,7 +343,7 @@ pub(crate) fn judged_dialects(d: Dialect, judged: Judged) -> Vec<Dialect> {
             Dialect::MySql(mode) => vec![d, Dialect::MariaDb(mode)],
             Dialect::MariaDb(mode) => vec![d, Dialect::MySql(mode)],
             // Never a dialect of this driver's sessions.
-            Dialect::Postgres => vec![d],
+            Dialect::Postgres | Dialect::Sqlite => vec![d],
         },
     }
 }
@@ -353,7 +353,7 @@ pub(crate) fn judged_dialects(d: Dialect, judged: Judged) -> Vec<Dialect> {
 pub(crate) fn dollar_readings(d: Dialect) -> Vec<Dialect> {
     let mode = match d {
         Dialect::MySql(mode) | Dialect::MariaDb(mode) => mode,
-        Dialect::Postgres => return vec![d],
+        Dialect::Postgres | Dialect::Sqlite => return vec![d],
     };
     match mode.dollar_quotes {
         DollarQuotes::NotKnown => [DollarQuotes::NotRead, DollarQuotes::Read]
@@ -369,7 +369,7 @@ pub(crate) fn dollar_readings(d: Dialect) -> Vec<Dialect> {
 pub(crate) fn skips_mysql_version_comments(d: Dialect) -> bool {
     match d {
         Dialect::MariaDb(_) => true,
-        Dialect::MySql(_) | Dialect::Postgres => false,
+        Dialect::MySql(_) | Dialect::Postgres | Dialect::Sqlite => false,
     }
 }
 

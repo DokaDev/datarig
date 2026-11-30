@@ -149,6 +149,10 @@ pub trait TxRules: Sync {
 
     /// Whether a session's reads may lock rows (by its isolation level and autocommit).
     fn reads_lock_rows(&self) -> bool;
+
+    /// Whether a session may commit by hand: the app opens a transaction before the first
+    /// statement that may change something, and the user commits or rolls it back.
+    fn manual_commit(&self) -> Support;
 }
 
 /// What an engine's sessions may be given.

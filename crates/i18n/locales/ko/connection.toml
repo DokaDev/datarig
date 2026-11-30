@@ -56,6 +56,7 @@
 "dial.refused" = "터널이 {target}(으)로의 연결을 거부했습니다"
 "db.connection" = "서버와 통신하지 못했습니다 (자세한 내용은 errors.log)"
 "db.not_supported" = "이 세션은 문을 실행하지 않습니다"
+"db.not_built" = "datarig는 아직 이 엔진의 연결을 열지 않습니다: 아무것도 열지 않았습니다"
 "db.server_too_old" = "키 표시와 INSERT 복사에는 PostgreSQL 12 이상이 필요합니다"
 "db.not_undoable_unread" = "실행하지 않음: EXPLAIN ANALYZE는 문을 실제로 실행하는데, 어떤 테이블을 바꿀지 문장에서 읽을 수 없습니다(실행 주석이나 너무 긴 문). ANALYZE 없는 EXPLAIN으로 플랜을 볼 수 있습니다"
 "db.not_undoable.trigger" = "트리거 있음"

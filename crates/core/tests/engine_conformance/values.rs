@@ -1,7 +1,7 @@
 //! Values the user types into a cell (`edit::check_input`) and values a copy as SQL writes
 //! (`export::sql_cells`), on each engine.
 
-use crate::Engine::{MariaDb, MySql, Pg};
+use crate::Engine::{MariaDb, MySql, Pg, Sqlite, SqliteVersionUnknown};
 use crate::{Case, Engine, verdict};
 use datarig_core::driver::structure::{ColumnFill, StructureColumn};
 use datarig_core::driver::{ReadIn, SessionValues, ValueKind};
@@ -52,12 +52,17 @@ pub fn input_cases() -> Vec<Case<Typed>> {
         Case {
             name: "integer",
             input: typed("int", V::Integer, "12"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
         Case {
             name: "integer with a point",
             input: typed("int", V::Integer, "1.5"),
-            expect: &[(Pg, "NotWholeNumber"), (MySql, "NotWholeNumber"), (MariaDb, "NotWholeNumber")],
+            expect: &[
+                (Pg, "NotWholeNumber"),
+                (MySql, "NotWholeNumber"),
+                (MariaDb, "NotWholeNumber"),
+                (Sqlite, "NotWholeNumber"),
+            ],
         },
         Case {
             name: "tinyint out of range",
@@ -66,6 +71,7 @@ pub fn input_cases() -> Vec<Case<Typed>> {
                 (Pg, "ok"),
                 (MySql, "OutOfRange { type_name: \"tinyint\" }"),
                 (MariaDb, "OutOfRange { type_name: \"tinyint\" }"),
+                (Sqlite, "ok"),
             ],
         },
         Case {
@@ -75,6 +81,7 @@ pub fn input_cases() -> Vec<Case<Typed>> {
                 (Pg, "OutOfRange { type_name: \"smallint\" }"),
                 (MySql, "OutOfRange { type_name: \"smallint\" }"),
                 (MariaDb, "OutOfRange { type_name: \"smallint\" }"),
+                (Sqlite, "ok"),
             ],
         },
         Case {
@@ -84,6 +91,7 @@ pub fn input_cases() -> Vec<Case<Typed>> {
                 (Pg, "ok"),
                 (MySql, "OutOfRange { type_name: \"int(11) unsigned\" }"),
                 (MariaDb, "OutOfRange { type_name: \"int(11) unsigned\" }"),
+                (Sqlite, "ok"),
             ],
         },
         Case {
@@ -93,62 +101,63 @@ pub fn input_cases() -> Vec<Case<Typed>> {
                 (Pg, "TooManyDigits { precision: 5, scale: 2 }"),
                 (MySql, "TooManyDigits { precision: 5, scale: 2 }"),
                 (MariaDb, "TooManyDigits { precision: 5, scale: 2 }"),
+                (Sqlite, "ok"),
             ],
         },
         Case {
             name: "decimal",
             input: typed("decimal(5,2)", V::Decimal, "123.45"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
         Case {
             name: "real",
             input: typed("real", V::Float, "0.1"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
         Case {
             name: "float",
             input: typed("float", V::Float, "0.1"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
         Case {
             name: "double",
             input: typed("double", V::Float, "0.1"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
         Case {
             name: "bool",
             input: typed("boolean", V::Bool, "true"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
         Case {
             name: "bool as a number",
             input: typed("boolean", V::Bool, "1"),
-            expect: &[(Pg, "NotBool"), (MySql, "NotBool"), (MariaDb, "NotBool")],
+            expect: &[(Pg, "NotBool"), (MySql, "NotBool"), (MariaDb, "NotBool"), (Sqlite, "NotBool")],
         },
         Case {
             name: "day not in the calendar",
             input: typed("date", V::Date, "2026-02-30"),
-            expect: &[(Pg, "NotDate"), (MySql, "NotDate"), (MariaDb, "NotDate")],
+            expect: &[(Pg, "NotDate"), (MySql, "NotDate"), (MariaDb, "NotDate"), (Sqlite, "NotDate")],
         },
         Case {
             name: "zero date",
             input: typed("date", V::Date, "0000-00-00"),
-            expect: &[(Pg, "NotDate"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "NotDate"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "NotDate")],
         },
         Case {
             name: "timestamp",
             input: typed("timestamp", V::Timestamp, "2026-11-18 10:00:00"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "NotTimestamp")],
         },
         Case {
             name: "timestamp with an offset",
             input: typed("timestamp with time zone", V::TimestampTz, "2026-11-18 10:00:00+00"),
-            expect: &[(Pg, "ok"), (MySql, "NotTimestamp"), (MariaDb, "NotTimestamp")],
+            expect: &[(Pg, "ok"), (MySql, "NotTimestamp"), (MariaDb, "NotTimestamp"), (Sqlite, "NotTimestamp")],
         },
         Case {
             name: "zoned timestamp without an offset",
             input: typed("timestamp", V::TimestampTz, "2026-11-18 10:00:00"),
-            expect: &[(Pg, "NotTimestamp"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "NotTimestamp"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "NotTimestamp")],
         },
         Case {
             name: "timestamp too precise",
@@ -157,62 +166,83 @@ pub fn input_cases() -> Vec<Case<Typed>> {
                 (Pg, "TooPrecise { digits: 3 }"),
                 (MySql, "TooPrecise { digits: 3 }"),
                 (MariaDb, "TooPrecise { digits: 3 }"),
+                (Sqlite, "NotTimestamp"),
             ],
         },
         Case {
             name: "time past a day",
             input: typed("time", V::Interval, "838:59:59"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "NotTime")],
         },
         Case {
             name: "time of day",
             input: typed("time", V::Time, "25:00:00"),
-            expect: &[(Pg, "NotTime"), (MySql, "NotTime"), (MariaDb, "NotTime")],
+            expect: &[(Pg, "NotTime"), (MySql, "NotTime"), (MariaDb, "NotTime"), (Sqlite, "NotTime")],
         },
         Case {
             name: "postgres bytes",
             input: typed("bytea", V::Bytes, "\\x0a"),
-            expect: &[(Pg, "ok"), (MySql, "NotBytes { form: ZeroX }"), (MariaDb, "NotBytes { form: ZeroX }")],
+            expect: &[
+                (Pg, "ok"),
+                (MySql, "NotBytes { form: ZeroX }"),
+                (MariaDb, "NotBytes { form: ZeroX }"),
+                (Sqlite, "NotBytes { form: ZeroX }"),
+            ],
         },
         Case {
             name: "mysql bytes",
             input: typed("varbinary(4)", V::Bytes, "0x0A"),
-            expect: &[(Pg, "NotBytes { form: BackslashX }"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "NotBytes { form: BackslashX }"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
         Case {
             name: "bits",
             input: typed("bit(3)", V::Bit, "101"),
-            expect: &[(Pg, "ok"), (MySql, "NotBits { form: BQuoted }"), (MariaDb, "NotBits { form: BQuoted }")],
+            expect: &[
+                (Pg, "ok"),
+                (MySql, "NotBits { form: BQuoted }"),
+                (MariaDb, "NotBits { form: BQuoted }"),
+                (Sqlite, "NotBits { form: Digits }"),
+            ],
         },
         Case {
             name: "mysql bits",
             input: typed("bit(3)", V::Bit, "b'101'"),
-            expect: &[(Pg, "NotBits { form: Digits }"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[
+                (Pg, "NotBits { form: Digits }"),
+                (MySql, "ok"),
+                (MariaDb, "ok"),
+                (Sqlite, "NotBits { form: Digits }"),
+            ],
         },
         Case {
             name: "text too long",
             input: typed("varchar(3)", V::Text, "abcd"),
-            expect: &[(Pg, "TooLong { max: 3 }"), (MySql, "TooLong { max: 3 }"), (MariaDb, "TooLong { max: 3 }")],
+            expect: &[
+                (Pg, "TooLong { max: 3 }"),
+                (MySql, "TooLong { max: 3 }"),
+                (MariaDb, "TooLong { max: 3 }"),
+                (Sqlite, "ok"),
+            ],
         },
         Case {
             name: "char with trailing spaces",
             input: typed("char(3)", V::Text, "ab "),
-            expect: &[(Pg, "ok"), (MySql, "TrailingSpaces"), (MariaDb, "TrailingSpaces")],
+            expect: &[(Pg, "ok"), (MySql, "TrailingSpaces"), (MariaDb, "TrailingSpaces"), (Sqlite, "ok")],
         },
         Case {
             name: "uuid",
             input: typed("uuid", V::Other, "not-a-uuid"),
-            expect: &[(Pg, "NotUuid"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "NotUuid"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
         Case {
             name: "enum label",
             input: Typed { type_name: "enum('a','b')", kind: V::Text, labels: &["a", "b"], text: "A" },
-            expect: &[(Pg, "NotLabel"), (MySql, "NotLabel"), (MariaDb, "NotLabel")],
+            expect: &[(Pg, "NotLabel"), (MySql, "NotLabel"), (MariaDb, "NotLabel"), (Sqlite, "NotLabel")],
         },
         Case {
             name: "json",
             input: typed("json", V::Json, "{"),
-            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok")],
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok")],
         },
     ]
 }
@@ -291,12 +321,13 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "0.1"),
                 (MySql, "refused Refused { column: \"f\", why: Float }"),
                 (MariaDb, "refused Refused { column: \"f\", why: Float }"),
+                (Sqlite, "0.1"),
             ],
         },
         Case {
             name: "double",
             input: copied(DOUBLE, read_in("+00:00", "utf8mb4"), &[Some("0.1")]),
-            expect: &[(Pg, "0.1"), (MySql, "0.1"), (MariaDb, "0.1")],
+            expect: &[(Pg, "0.1"), (MySql, "0.1"), (MariaDb, "0.1"), (Sqlite, "0.1")],
         },
         Case {
             name: "timestamp in a fixed offset",
@@ -309,6 +340,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'2026-11-18 10:00:00' | '0000-00-00 00:00:00'"),
                 (MySql, "'2026-11-18 10:00:00+05:30' | '0000-00-00 00:00:00'"),
                 (MariaDb, "'2026-11-18 10:00:00+05:30' | '0000-00-00 00:00:00'"),
+                (Sqlite, "'2026-11-18 10:00:00' | '0000-00-00 00:00:00'"),
             ],
         },
         Case {
@@ -318,6 +350,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'2026-11-18 10:00:00'"),
                 (MySql, "'2026-11-18 10:00:00+00:00'"),
                 (MariaDb, "'2026-11-18 10:00:00+00:00'"),
+                (Sqlite, "'2026-11-18 10:00:00'"),
             ],
         },
         Case {
@@ -332,6 +365,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'2026-11-18 10:00:00'"),
                 (MySql, "'2026-11-18 10:00:00-03:00'"),
                 (MariaDb, "'2026-11-18 10:00:00-03:00'"),
+                (Sqlite, "'2026-11-18 10:00:00'"),
             ],
         },
         Case {
@@ -341,6 +375,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'2026-11-18 10:00:00'"),
                 (MySql, "refused Refused { column: \"at\", why: TimeZone(\"Europe/Berlin\") }"),
                 (MariaDb, "refused Refused { column: \"at\", why: TimeZone(\"Europe/Berlin\") }"),
+                (Sqlite, "'2026-11-18 10:00:00'"),
             ],
         },
         Case {
@@ -350,6 +385,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'2026-11-18 10:00:00'"),
                 (MySql, "refused Refused { column: \"at\", why: SessionUnknown }"),
                 (MariaDb, "refused Refused { column: \"at\", why: SessionUnknown }"),
+                (Sqlite, "'2026-11-18 10:00:00'"),
             ],
         },
         Case {
@@ -359,27 +395,28 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'2026-11-18 10:00:00'"),
                 (MySql, "refused Refused { column: \"at\", why: SessionChanged }"),
                 (MariaDb, "refused Refused { column: \"at\", why: SessionChanged }"),
+                (Sqlite, "'2026-11-18 10:00:00'"),
             ],
         },
         Case {
             name: "text in utf8mb4",
             input: copied(TEXT, read_in("+00:00", "utf8mb4"), &[Some("it's")]),
-            expect: &[(Pg, "'it''s'"), (MySql, "'it''s'"), (MariaDb, "'it''s'")],
+            expect: &[(Pg, "'it''s'"), (MySql, "'it''s'"), (MariaDb, "'it''s'"), (Sqlite, "'it''s'")],
         },
         Case {
             name: "text in latin1",
             input: copied(TEXT, read_in("+00:00", "latin1"), &[Some("x")]),
-            expect: &[(Pg, "'x'"), (MySql, "Charset(\"latin1\")"), (MariaDb, "Charset(\"latin1\")")],
+            expect: &[(Pg, "'x'"), (MySql, "Charset(\"latin1\")"), (MariaDb, "Charset(\"latin1\")"), (Sqlite, "'x'")],
         },
         Case {
             name: "text read in unknown values",
             input: copied(TEXT, ReadIn::Unknown, &[Some("x")]),
-            expect: &[(Pg, "'x'"), (MySql, "SessionUnknown"), (MariaDb, "SessionUnknown")],
+            expect: &[(Pg, "'x'"), (MySql, "SessionUnknown"), (MariaDb, "SessionUnknown"), (Sqlite, "'x'")],
         },
         Case {
             name: "text read in changed values",
             input: copied(TEXT, ReadIn::Changed, &[Some("x")]),
-            expect: &[(Pg, "'x'"), (MySql, "SessionChanged"), (MariaDb, "SessionChanged")],
+            expect: &[(Pg, "'x'"), (MySql, "SessionChanged"), (MariaDb, "SessionChanged"), (Sqlite, "'x'")],
         },
         Case {
             name: "bytes",
@@ -388,27 +425,33 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'0x0A' | E'\\\\x0a'"),
                 (MySql, "X'0A' | NotShownWhole"),
                 (MariaDb, "X'0A' | NotShownWhole"),
+                (Sqlite, "X'0A' | NotShownWhole"),
             ],
         },
         Case {
             name: "auto_increment",
             input: copied(SERIAL, read_in("+00:00", "utf8mb4"), &[Some("0"), Some("5")]),
-            expect: &[(Pg, "0 | 5"), (MySql, "AutoIncrementZero | 5"), (MariaDb, "AutoIncrementZero | 5")],
+            expect: &[
+                (Pg, "0 | 5"),
+                (MySql, "AutoIncrementZero | 5"),
+                (MariaDb, "AutoIncrementZero | 5"),
+                (Sqlite, "0 | 5"),
+            ],
         },
         Case {
             name: "auto_increment read in unknown values",
             input: copied(SERIAL, ReadIn::Unknown, &[Some("0")]),
-            expect: &[(Pg, "0"), (MySql, "AutoIncrementZero"), (MariaDb, "AutoIncrementZero")],
+            expect: &[(Pg, "0"), (MySql, "AutoIncrementZero"), (MariaDb, "AutoIncrementZero"), (Sqlite, "0")],
         },
         Case {
             name: "auto_increment text",
             input: copied(SERIAL_TEXT, read_in("+00:00", "utf8mb4"), &[Some("0")]),
-            expect: &[(Pg, "'0'"), (MySql, "AutoIncrementZero"), (MariaDb, "AutoIncrementZero")],
+            expect: &[(Pg, "'0'"), (MySql, "AutoIncrementZero"), (MariaDb, "AutoIncrementZero"), (Sqlite, "'0'")],
         },
         Case {
             name: "null",
             input: copied(TEXT, read_in("+00:00", "utf8mb4"), &[None]),
-            expect: &[(Pg, "NULL"), (MySql, "NULL"), (MariaDb, "NULL")],
+            expect: &[(Pg, "NULL"), (MySql, "NULL"), (MariaDb, "NULL"), (Sqlite, "NULL")],
         },
         Case {
             name: "negative zero",
@@ -417,6 +460,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'-0' | '-0.0' | 0 | NULL"),
                 (MySql, "'-0' | '-0.0' | 0 | NULL"),
                 (MariaDb, "'-0' | '-0.0' | 0 | NULL"),
+                (Sqlite, "'-0' | '-0.0' | 0 | NULL"),
             ],
         },
         Case {
@@ -426,17 +470,23 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Pg, "'b''101''' | '101' | NULL"),
                 (MySql, "b'101' | NotShownWhole | NULL"),
                 (MariaDb, "b'101' | NotShownWhole | NULL"),
+                (Sqlite, "'b''101''' | '101' | NULL"),
             ],
         },
         Case {
             name: "postgres bytes",
             input: copied(BYTEA, read_in("+00:00", "utf8mb4"), &[Some("\\x0a")]),
-            expect: &[(Pg, "E'\\\\x0a'"), (MySql, "NotShownWhole"), (MariaDb, "NotShownWhole")],
+            expect: &[
+                (Pg, "E'\\\\x0a'"),
+                (MySql, "NotShownWhole"),
+                (MariaDb, "NotShownWhole"),
+                (Sqlite, "NotShownWhole"),
+            ],
         },
         Case {
             name: "bool",
             input: copied(BOOL, read_in("+00:00", "utf8mb4"), &[Some("true"), Some("1")]),
-            expect: &[(Pg, "true | '1'"), (MySql, "true | '1'"), (MariaDb, "true | '1'")],
+            expect: &[(Pg, "true | '1'"), (MySql, "true | '1'"), (MariaDb, "true | '1'"), (Sqlite, "true | '1'")],
         },
     ]
 }
@@ -446,7 +496,9 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
 /// 17.2, MySQL 8.4.6, 8.0.18 and 8.0.19, MariaDB 11.4.13, each reached directly, or a version not
 /// known; `Unknown(NotChecked)` for a session that has not said what its server is.
 fn offsets(e: Engine) -> datarig_core::engine::Support {
-    use datarig_core::engine::{EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, Topology, Version, Why};
+    use datarig_core::engine::{
+        EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why,
+    };
     let pg = || EngineFacts::Postgres(PgFacts::default());
     let my = |greeting, v: Version| EngineFacts::MySql(MyFacts::new(v, greeting));
     let maria = |v: Version| EngineFacts::MariaDb(MyFacts::new(v, EngineId::MariaDb));
@@ -468,6 +520,10 @@ fn offsets(e: Engine) -> datarig_core::engine::Support {
         Engine::MariaDb => (known(11, 4, 13), maria(Version::new(11, 4, 13))),
         Engine::MariaDbVersionUnknown => (Fact::Unknown(Why::VersionUnknown), maria(Version::new(11, 4, 13))),
         Engine::MariaDbVersionsDisagree => (Fact::Unknown(Why::VersionsDisagree), maria(Version::new(11, 8, 0))),
+        Engine::Sqlite => (known(3, 51, 0), EngineFacts::Sqlite(SqliteFacts::default())),
+        Engine::SqliteVersionUnknown => {
+            (Fact::Unknown(Why::VersionUnknown), EngineFacts::Sqlite(SqliteFacts::default()))
+        }
         other => panic!("{other:?} is not a column of the SQL literal table"),
     };
     let facts = ServerFacts {
@@ -506,7 +562,7 @@ pub fn literal(e: Engine, c: &Copied) -> String {
 
 /// The columns every case of the SQL literal table is recorded on (golden): its engines, the
 /// sessions whose version is not known, and MySQL either side of 8.0.19.
-pub const LITERAL_ENGINES: [Engine; 12] = [
+pub const LITERAL_ENGINES: [Engine; 14] = [
     Pg,
     MySql,
     MariaDb,
@@ -519,6 +575,8 @@ pub const LITERAL_ENGINES: [Engine; 12] = [
     Engine::MySql8019,
     Engine::MySqlEnginesDisagree,
     Engine::MySqlNotChecked,
+    Engine::Sqlite,
+    Engine::SqliteVersionUnknown,
 ];
 
 pub fn literal_cases() -> Vec<Case<Copied>> {
@@ -543,6 +601,8 @@ pub fn literal_cases() -> Vec<Case<Copied>> {
                 (Engine::MySql8019, WRITTEN),
                 (Engine::MySqlEnginesDisagree, "NoOffsetLiteral(EnginesDisagree) | NULL | '0000-00-00 00:00:00'"),
                 (Engine::MySqlNotChecked, "NoOffsetLiteral(NotChecked) | NULL | '0000-00-00 00:00:00'"),
+                (Sqlite, "'2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'"),
+                (SqliteVersionUnknown, "'2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'"),
             ],
         },
         Case {
@@ -561,6 +621,8 @@ pub fn literal_cases() -> Vec<Case<Copied>> {
                 (Engine::MySql8019, BERLIN),
                 (Engine::MySqlEnginesDisagree, BERLIN),
                 (Engine::MySqlNotChecked, BERLIN),
+                (Sqlite, "'2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'"),
+                (SqliteVersionUnknown, "'2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'"),
             ],
         },
     ]

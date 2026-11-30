@@ -136,6 +136,8 @@ pub enum DbError {
     Transport(DialError),
     /// The session does not do this (a statement sent to the metadata session).
     NotSupported,
+    /// The driver of the profile's engine does not open connections yet: nothing was opened.
+    NotBuilt,
     /// The server is too old for key metadata (PostgreSQL before 12 has no `attgenerated`).
     ServerTooOld,
     /// A statement expected to return no rows (DML without `RETURNING`: a rule made it return
@@ -423,6 +425,7 @@ impl DbError {
             | DbError::NoAnswer(_)
             | DbError::TimedOut(_)
             | DbError::NotSupported
+            | DbError::NotBuilt
             | DbError::ServerTooOld
             | DbError::RowsNotRead(_)
             | DbError::SchemaChanged

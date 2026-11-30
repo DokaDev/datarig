@@ -340,7 +340,7 @@ impl Judge {
         match d {
             Dialect::MySql(mode) => Some(Self::mysql(mode)),
             Dialect::MariaDb(mode) => Some(Self::mariadb(mode)),
-            Dialect::Postgres => None,
+            Dialect::Postgres | Dialect::Sqlite => None,
         }
     }
 

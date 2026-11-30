@@ -4,7 +4,7 @@
 //! call rather than as the column of that name ([`bare_call`], [`bare_call_cases`]).
 
 use crate::Case;
-use crate::Engine::{self, MariaDb, MySql, Pg};
+use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 use datarig_core::query::{
     ColumnFacts, ColumnKind, Cond, Dir, Nulls, OrderKey, Query, TableName, Target, compile, compile_capped,
     parse_order, recognise,
@@ -69,12 +69,12 @@ pub fn sort_cases() -> Vec<Case<Input>> {
         Case {
             name: "default nulls ascending",
             input: Input::DefaultNulls(Dir::Asc),
-            expect: &[(Pg, "last"), (MySql, "first"), (MariaDb, "first")],
+            expect: &[(Pg, "last"), (MySql, "first"), (MariaDb, "first"), (Sqlite, "first")],
         },
         Case {
             name: "default nulls descending",
             input: Input::DefaultNulls(Dir::Desc),
-            expect: &[(Pg, "first"), (MySql, "last"), (MariaDb, "last")],
+            expect: &[(Pg, "first"), (MySql, "last"), (MariaDb, "last"), (Sqlite, "last")],
         },
         Case {
             name: "nulls first ascending",
@@ -83,6 +83,7 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "\"id\" ASC NULLS FIRST"),
                 (MySql, "`id` IS NULL DESC, `id` ASC"),
                 (MariaDb, "`id` IS NULL DESC, `id` ASC"),
+                (Sqlite, "\"id\" ASC NULLS FIRST"),
             ],
         },
         Case {
@@ -92,6 +93,7 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "\"id\" ASC NULLS LAST"),
                 (MySql, "`id` IS NULL ASC, `id` ASC"),
                 (MariaDb, "`id` IS NULL ASC, `id` ASC"),
+                (Sqlite, "\"id\" ASC NULLS LAST"),
             ],
         },
         Case {
@@ -101,6 +103,7 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "\"id\" DESC NULLS FIRST"),
                 (MySql, "`id` IS NULL DESC, `id` DESC"),
                 (MariaDb, "`id` IS NULL DESC, `id` DESC"),
+                (Sqlite, "\"id\" DESC NULLS FIRST"),
             ],
         },
         Case {
@@ -110,6 +113,7 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "\"id\" DESC NULLS LAST"),
                 (MySql, "`id` IS NULL ASC, `id` DESC"),
                 (MariaDb, "`id` IS NULL ASC, `id` DESC"),
+                (Sqlite, "\"id\" DESC NULLS LAST"),
             ],
         },
         Case {
@@ -119,6 +123,7 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "id Desc Some(First)"),
                 (MySql, "OrderError { range: 8..19, kind: NullsUnsupported }"),
                 (MariaDb, "OrderError { range: 8..19, kind: NullsUnsupported }"),
+                (Sqlite, "id Desc Some(First)"),
             ],
         },
         Case {
@@ -128,12 +133,13 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "id Asc Some(Last)"),
                 (MySql, "OrderError { range: 3..13, kind: NullsUnsupported }"),
                 (MariaDb, "OrderError { range: 3..13, kind: NullsUnsupported }"),
+                (Sqlite, "id Asc Some(Last)"),
             ],
         },
         Case {
             name: "a name as written",
             input: Input::Order("Ab"),
-            expect: &[(Pg, "Ab Asc None"), (MySql, "Ab Asc None"), (MariaDb, "Ab Asc None")],
+            expect: &[(Pg, "Ab Asc None"), (MySql, "Ab Asc None"), (MariaDb, "Ab Asc None"), (Sqlite, "Ab Asc None")],
         },
         Case {
             name: "a name two columns match without case",
@@ -142,12 +148,18 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "OrderError { range: 0..2, kind: UnknownColumn(\"ab\") }"),
                 (MySql, "OrderError { range: 0..2, kind: AmbiguousColumn(\"ab\") }"),
                 (MariaDb, "OrderError { range: 0..2, kind: AmbiguousColumn(\"ab\") }"),
+                (Sqlite, "OrderError { range: 0..2, kind: AmbiguousColumn(\"ab\") }"),
             ],
         },
         Case {
             name: "a name one column matches without case",
             input: Input::Order("ID DESC"),
-            expect: &[(Pg, "id Desc None"), (MySql, "id Desc None"), (MariaDb, "id Desc None")],
+            expect: &[
+                (Pg, "id Desc None"),
+                (MySql, "id Desc None"),
+                (MariaDb, "id Desc None"),
+                (Sqlite, "id Desc None"),
+            ],
         },
         Case {
             name: "offset alone",
@@ -156,6 +168,7 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" OFFSET 20"),
                 (MySql, "SELECT * FROM `s`.`t` LIMIT 18446744073709551615 OFFSET 20"),
                 (MariaDb, "SELECT * FROM `s`.`t` LIMIT 18446744073709551615 OFFSET 20"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" LIMIT -1 OFFSET 20"),
             ],
         },
         Case {
@@ -165,6 +178,7 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" LIMIT 10 OFFSET 20"),
                 (MySql, "SELECT * FROM `s`.`t` LIMIT 10 OFFSET 20"),
                 (MariaDb, "SELECT * FROM `s`.`t` LIMIT 10 OFFSET 20"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" LIMIT 10 OFFSET 20"),
             ],
         },
     ]
@@ -182,8 +196,8 @@ pub fn bare_call(e: Engine, name: &&'static str) -> String {
     }
 }
 
-const CALL: &[(Engine, &str)] = &[(Pg, "column"), (MySql, "as written"), (MariaDb, "as written")];
-const COLUMN: &[(Engine, &str)] = &[(Pg, "column"), (MySql, "column"), (MariaDb, "column")];
+const CALL: &[(Engine, &str)] = &[(Pg, "column"), (MySql, "as written"), (MariaDb, "as written"), (Sqlite, "None")];
+const COLUMN: &[(Engine, &str)] = &[(Pg, "column"), (MySql, "column"), (MariaDb, "column"), (Sqlite, "None")];
 
 /// The words MySQL or MariaDB may read bare as a call (each on every session of either: one
 /// set for both), and words that stay column names.

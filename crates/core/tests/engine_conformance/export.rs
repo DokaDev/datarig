@@ -1,7 +1,7 @@
 //! The chunks a keyset export reads a table with, as each engine's core writes them (the driver
 //! may bound a chunk when it sends it; that is not here).
 
-use crate::Engine::{MariaDb, MySql, Pg};
+use crate::Engine::{MariaDb, MySql, Pg, Sqlite};
 use crate::{Case, Engine};
 use datarig_core::driver::{ColumnMeta, ValueKind};
 use datarig_core::export::keyset::Keyset;
@@ -66,6 +66,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 10000 | SELECT * FROM `shop`.`orders` WHERE `id` > 42 ORDER BY `id` LIMIT 10000",
                 ),
+                (Engine::Sqlite, "not keyset Kind(\"id\")"),
             ],
         },
         Case {
@@ -90,6 +91,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000",
                 ),
+                (Engine::Sqlite, "not keyset Kind(\"order_id\")"),
             ],
         },
         Case {
@@ -114,6 +116,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `My Schema`.`a``b\"c` ORDER BY `Key` LIMIT 10000 | SELECT * FROM `My Schema`.`a``b\"c` WHERE `Key` > 1 ORDER BY `Key` LIMIT 10000",
                 ),
+                (Engine::Sqlite, "not keyset Kind(\"Key\")"),
             ],
         },
         Case {
@@ -138,6 +141,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `s`.`t` ORDER BY `code` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `code` > _utf8mb4 X'615C62' ORDER BY `code` LIMIT 10000",
                 ),
+                (Engine::Sqlite, "not keyset Kind(\"code\")"),
             ],
         },
         Case {
@@ -162,6 +166,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000",
                 ),
+                (Engine::Sqlite, "not keyset Kind(\"b\")"),
             ],
         },
         Case {
@@ -177,6 +182,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" ORDER BY \"id\" LIMIT 10000 | no next chunk"),
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk"),
+                (Sqlite, "not keyset Kind(\"id\")"),
             ],
         },
         Case {
@@ -195,6 +201,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 ),
                 (MySql, "not keyset Kind(\"at\")"),
                 (MariaDb, "not keyset Kind(\"at\")"),
+                (Sqlite, "not keyset Kind(\"at\")"),
             ],
         },
         Case {
@@ -213,6 +220,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 ),
                 (MySql, "not keyset Kind(\"e\")"),
                 (MariaDb, "not keyset Kind(\"e\")"),
+                (Sqlite, "not keyset Kind(\"e\")"),
             ],
         },
         Case {
@@ -228,6 +236,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 (Pg, "not keyset Kind(\"f\")"),
                 (MySql, "not keyset Kind(\"f\")"),
                 (MariaDb, "not keyset Kind(\"f\")"),
+                (Sqlite, "not keyset Kind(\"f\")"),
             ],
         },
     ]

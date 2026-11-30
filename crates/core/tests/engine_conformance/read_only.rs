@@ -3,7 +3,7 @@
 //! gives today included (they are refused). No answer depends on the server's version.
 
 use crate::Case;
-use crate::Engine::{self, MariaDb, MySql, Pg};
+use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 use datarig_core::driver::SessionRole;
 use datarig_core::engine::ReadOnlyProof;
 
@@ -39,7 +39,7 @@ pub fn cases() -> Vec<Case<Opening>> {
         Case {
             name: "query session, confirmed",
             input: Opening { role: SessionRole::Query, proof: Proof::Confirmed },
-            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open")],
+            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open"), (Sqlite, "Open")],
         },
         Case {
             name: "query session, read-only per transaction",
@@ -48,6 +48,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "OpenPerTransaction"),
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
+                (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -57,6 +58,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "Refused(\"what the server answered\")"),
                 (MySql, "Refused(\"what the server answered\")"),
                 (MariaDb, "Refused(\"what the server answered\")"),
+                (Sqlite, "Refused(\"what the server answered\")"),
             ],
         },
         Case {
@@ -66,12 +68,13 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
+                (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
             name: "metadata session, confirmed",
             input: Opening { role: SessionRole::Meta, proof: Proof::Confirmed },
-            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open")],
+            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open"), (Sqlite, "Open")],
         },
         Case {
             name: "metadata session, read-only per transaction",
@@ -80,6 +83,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "OpenPerTransaction"),
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
+                (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -89,6 +93,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "Refused(\"what the server answered\")"),
                 (MySql, "OpenUnconfirmed(\"what the server answered\")"),
                 (MariaDb, "OpenUnconfirmed(\"what the server answered\")"),
+                (Sqlite, "Refused(\"what the server answered\")"),
             ],
         },
         Case {
@@ -98,12 +103,13 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
+                (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
             name: "monitor session, confirmed",
             input: Opening { role: SessionRole::Monitor, proof: Proof::Confirmed },
-            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open")],
+            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open"), (Sqlite, "Open")],
         },
         Case {
             name: "monitor session, read-only per transaction",
@@ -112,6 +118,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "OpenPerTransaction"),
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
+                (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -121,6 +128,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "Refused(\"what the server answered\")"),
                 (MySql, "OpenUnconfirmed(\"what the server answered\")"),
                 (MariaDb, "OpenUnconfirmed(\"what the server answered\")"),
+                (Sqlite, "Refused(\"what the server answered\")"),
             ],
         },
         Case {
@@ -130,6 +138,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (Pg, "Open"),
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
+                (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
     ]

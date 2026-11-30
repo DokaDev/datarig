@@ -6,7 +6,7 @@
 //! rules (its probe is refused at any version), so it has no route and no terms.
 
 use crate::Case;
-use crate::Engine::{self, MariaDb, MySql, Pg};
+use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 use datarig_core::engine::{
     EngineFacts, EngineId, Fact, MonitorTerms, MyFacts, ReplicationTerms, ServerFacts, Topology, Version, Why,
 };
@@ -46,7 +46,12 @@ fn mysql(flavour: Flavour) -> MonitorFormat {
 
 /// MariaDB's monitor rules: none, and why.
 fn mariadb() -> String {
-    match &EngineId::MariaDb.spec().monitor {
+    none(EngineId::MariaDb)
+}
+
+/// The monitor rules of an engine that has none: why.
+fn none(id: EngineId) -> String {
+    match &id.spec().monitor {
         Fact::Known(rules) => format!("Known({:?})", rules.routes().standard),
         Fact::No(why) => format!("No({why:?})"),
         Fact::Unknown(why) => format!("Unknown({why:?})"),
@@ -59,6 +64,7 @@ pub fn route_of(e: Engine, flavour: &Flavour) -> String {
         Pg => pg(*flavour),
         MySql => mysql(*flavour),
         MariaDb => return mariadb(),
+        Engine::Sqlite => return none(EngineId::Sqlite),
         other => panic!("{other:?} is not a column of the monitor routes table"),
     };
     let r = match route(&format) {
@@ -77,6 +83,9 @@ pub fn route_of(e: Engine, flavour: &Flavour) -> String {
 
 const MARIADB: &str = "No(NotBuilt)";
 
+/// What an engine without a monitor answers.
+const NO_MONITOR: &str = "No(NotOnEngine)";
+
 pub fn route_cases() -> Vec<Case<Flavour>> {
     vec![
         Case {
@@ -86,6 +95,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 (Pg, "Standard | fallback none | grants [\"pg_signal_backend\"] | service []"),
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
                 (MariaDb, MARIADB),
+                (Sqlite, "No(NotOnEngine)"),
             ],
         },
         Case {
@@ -101,6 +111,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                     "AmazonRds | fallback mysql.rds_kill_query / mysql.rds_kill on [1095] | grants [\"CONNECTION_ADMIN\"] | service [\"rdsadmin\"]",
                 ),
                 (MariaDb, MARIADB),
+                (Sqlite, "No(NotOnEngine)"),
             ],
         },
         Case {
@@ -116,6 +127,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                     "AmazonAurora | fallback mysql.rds_kill_query / mysql.rds_kill on [1095] | grants [\"CONNECTION_ADMIN\"] | service [\"rdsadmin\"]",
                 ),
                 (MariaDb, MARIADB),
+                (Sqlite, "No(NotOnEngine)"),
             ],
         },
         Case {
@@ -129,6 +141,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 // Not listed for MySQL: the standard route.
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
                 (MariaDb, MARIADB),
+                (Sqlite, "No(NotOnEngine)"),
             ],
         },
         Case {
@@ -141,6 +154,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 ),
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
                 (MariaDb, MARIADB),
+                (Sqlite, "No(NotOnEngine)"),
             ],
         },
         Case {
@@ -156,6 +170,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                     "AzureDatabase | fallback mysql.az_kill_query / mysql.az_kill on [1095] | grants [\"CONNECTION_ADMIN\"] | service [\"azure_superuser\"]",
                 ),
                 (MariaDb, MARIADB),
+                (Sqlite, "No(NotOnEngine)"),
             ],
         },
     ]
@@ -210,6 +225,7 @@ pub fn term_of(e: Engine, field: &&'static str) -> String {
         Pg => EngineId::Postgres,
         MySql => EngineId::MySql,
         MariaDb => EngineId::MariaDb,
+        Engine::Sqlite => EngineId::Sqlite,
         other => panic!("{other:?} is not a column of the monitor terms table"),
     };
     let rules = match &id.spec().monitor {
@@ -227,77 +243,95 @@ pub fn term_of(e: Engine, field: &&'static str) -> String {
 /// Each field of the monitor terms: its value on every engine.
 pub fn term_cases() -> Vec<Case<&'static str>> {
     vec![
-        Case { name: "session id", input: "session id", expect: &[(Pg, "Pid"), (MySql, "Id"), (MariaDb, MARIADB)] },
-        Case { name: "role", input: "role", expect: &[(Pg, "Recovery"), (MySql, "ReadOnlyFlag"), (MariaDb, MARIADB)] },
+        Case {
+            name: "session id",
+            input: "session id",
+            expect: &[(Pg, "Pid"), (MySql, "Id"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+        },
+        Case {
+            name: "role",
+            input: "role",
+            expect: &[(Pg, "Recovery"), (MySql, "ReadOnlyFlag"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+        },
         Case {
             name: "version line",
             input: "version line",
-            expect: &[(Pg, "UpToBuild"), (MySql, "NumberThenProduct"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "UpToBuild"), (MySql, "NumberThenProduct"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "waits asked",
             input: "waits asked",
-            expect: &[(Pg, "Longest"), (MySql, "All"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "Longest"), (MySql, "All"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "charts",
             input: "charts",
-            expect: &[(Pg, "RowsAndStates"), (MySql, "StatementsAndCommands"), (MariaDb, MARIADB)],
+            expect: &[
+                (Pg, "RowsAndStates"),
+                (MySql, "StatementsAndCommands"),
+                (MariaDb, MARIADB),
+                (Sqlite, "No(NotOnEngine)"),
+            ],
         },
         Case {
             name: "start in seconds",
             input: "start in seconds",
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "end says rollback",
             input: "end says rollback",
-            expect: &[(Pg, "true"), (MySql, "false"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "true"), (MySql, "false"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication channels",
             input: "replication channels",
-            expect: &[(Pg, "Streams"), (MySql, "Named"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "Streams"), (MySql, "Named"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication receiver",
             input: "replication receiver",
-            expect: &[(Pg, "WalReceiver"), (MySql, "Receiver"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "WalReceiver"), (MySql, "Receiver"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication last message",
             input: "replication last message",
-            expect: &[(Pg, "Message"), (MySql, "Heartbeat"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "Message"), (MySql, "Heartbeat"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication receiver line always",
             input: "replication receiver line always",
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication applier",
             input: "replication applier",
-            expect: &[(Pg, "Replay"), (MySql, "Applier"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "Replay"), (MySql, "Applier"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication applied on applier line",
             input: "replication applied on applier line",
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication zero lag note",
             input: "replication zero lag note",
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication lag bytes",
             input: "replication lag bytes",
-            expect: &[(Pg, "Behind"), (MySql, "Fetched"), (MariaDb, MARIADB)],
+            expect: &[(Pg, "Behind"), (MySql, "Fetched"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication replica",
             input: "replication replica",
-            expect: &[(Pg, "NameClientStateSync"), (MySql, "ClientUserState"), (MariaDb, MARIADB)],
+            expect: &[
+                (Pg, "NameClientStateSync"),
+                (MySql, "ClientUserState"),
+                (MariaDb, MARIADB),
+                (Sqlite, "No(NotOnEngine)"),
+            ],
         },
     ]
 }
@@ -333,6 +367,7 @@ pub fn row_lock_waits(e: Engine, version: &u32) -> String {
     match e {
         Pg | Engine::PgVersionUnknown => return "pg_locks, no gate".to_string(),
         MariaDb | Engine::MariaDbVersionUnknown | Engine::MariaDbVersionsDisagree => return mariadb(),
+        Engine::Sqlite | Engine::SqliteVersionUnknown => return none(EngineId::Sqlite),
         _ => {}
     }
     let MonitorFormat::MySql(base) = mysql(Flavour::Standard) else { unreachable!("a MySQL format") };
@@ -369,6 +404,8 @@ pub fn row_lock_wait_cases() -> Vec<Case<u32>> {
             (MariaDb, MARIADB),
             (Engine::MariaDbVersionUnknown, MARIADB),
             (Engine::MariaDbVersionsDisagree, MARIADB),
+            (Engine::Sqlite, NO_MONITOR),
+            (Engine::SqliteVersionUnknown, NO_MONITOR),
         ]),
     };
     vec![

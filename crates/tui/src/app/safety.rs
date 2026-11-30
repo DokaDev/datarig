@@ -121,7 +121,7 @@ impl App {
         let mut classifier = self.classifier(tab);
         statements.iter().find_map(|sql| {
             let risk = classifier.classify(sql);
-            let why = risk.read_only_in(&cx).err()?;
+            let why = classifier.read_only_in(&risk, &cx).err()?;
             let mut what = self.i18n.msg(&blocked_msg(&why)).to_string();
             // A call the context could let run: what would.
             if let (ReadOnlyBlock::UnknownFunction(_), Some(name)) = (&why, risk.refused_call_name(&cx)) {
@@ -557,6 +557,7 @@ fn hint_msg(hint: &CallHint, name: &[String], environment: Option<String>) -> Ms
 pub fn blocked_msg(why: &ReadOnlyBlock) -> Msg {
     let label = match why {
         ReadOnlyBlock::ReadWrite => Label::SafetyBlockedReadWrite,
+        ReadOnlyBlock::FileLock => Label::SafetyBlockedFileLock,
         ReadOnlyBlock::Setting => Label::SafetyBlockedSetting,
         ReadOnlyBlock::Unparsed => Label::SafetyBlockedUnparsed,
         ReadOnlyBlock::TooComplex => Label::SafetyBlockedTooComplex,

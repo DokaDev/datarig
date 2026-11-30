@@ -4,9 +4,11 @@
 //! written in. An engine that takes no edits answers its reason for every case.
 
 use crate::Case;
-use crate::Engine::{self, MariaDb, MySql, Pg};
+use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 use datarig_core::driver::{EditFormat, MySqlEdit};
-use datarig_core::engine::{EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, Topology, Version, Why};
+use datarig_core::engine::{
+    EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why,
+};
 
 /// The two sessions and the format.
 pub struct Sessions {
@@ -30,6 +32,7 @@ fn facts(e: EngineId, v: Version) -> ServerFacts {
             EngineId::Postgres => EngineFacts::Postgres(PgFacts::default()),
             EngineId::MySql => EngineFacts::MySql(my),
             EngineId::MariaDb => EngineFacts::MariaDb(my),
+            EngineId::Sqlite => EngineFacts::Sqlite(SqliteFacts::default()),
         },
     }
 }
@@ -48,6 +51,7 @@ pub fn choice(e: Engine, s: &Sessions) -> String {
         (EngineId::MySql, true) => EditFormat::MySql(MySqlEdit { nowait: true }),
         (EngineId::MariaDb, true) => EditFormat::MariaDb,
         (EngineId::MySql | EngineId::MariaDb, false) => EditFormat::MySql(MySqlEdit { nowait: false }),
+        (EngineId::Sqlite, _) => unreachable!("SQLite takes no edits yet"),
     };
     format!("{:?}", rules.duplicates_choice(read.as_ref(), applies.as_ref(), format))
 }
@@ -59,22 +63,37 @@ pub fn cases() -> Vec<Case<Sessions>> {
         Case {
             name: "one version, its format",
             input: Sessions { read: Some(V846), applies: Some(V846), its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "Known(())"), (MariaDb, "Known(())")],
+            expect: &[(Pg, "Known(())"), (MySql, "Known(())"), (MariaDb, "Known(())"), (Sqlite, "No(NotBuilt)")],
         },
         Case {
             name: "the reading session said nothing",
             input: Sessions { read: None, applies: Some(V846), its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "Unknown(NotChecked)"), (MariaDb, "Unknown(NotChecked)")],
+            expect: &[
+                (Pg, "Known(())"),
+                (MySql, "Unknown(NotChecked)"),
+                (MariaDb, "Unknown(NotChecked)"),
+                (Sqlite, "No(NotBuilt)"),
+            ],
         },
         Case {
             name: "the applying session said nothing",
             input: Sessions { read: Some(V846), applies: None, its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "Unknown(NotChecked)"), (MariaDb, "Unknown(NotChecked)")],
+            expect: &[
+                (Pg, "Known(())"),
+                (MySql, "Unknown(NotChecked)"),
+                (MariaDb, "Unknown(NotChecked)"),
+                (Sqlite, "No(NotBuilt)"),
+            ],
         },
         Case {
             name: "two versions",
             input: Sessions { read: Some(Version::new(8, 0, 15)), applies: Some(V846), its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "No(SessionsDiffer)"), (MariaDb, "No(SessionsDiffer)")],
+            expect: &[
+                (Pg, "Known(())"),
+                (MySql, "No(SessionsDiffer)"),
+                (MariaDb, "No(SessionsDiffer)"),
+                (Sqlite, "No(NotBuilt)"),
+            ],
         },
         Case {
             name: "one old version",
@@ -87,12 +106,18 @@ pub fn cases() -> Vec<Case<Sessions>> {
                 (Pg, "Known(())"),
                 (MySql, "No(VersionTooOld { needed: Version { major: 8, minor: 0, patch: 17 } })"),
                 (MariaDb, "Known(())"),
+                (Sqlite, "No(NotBuilt)"),
             ],
         },
         Case {
             name: "another format",
             input: Sessions { read: Some(V846), applies: Some(V846), its_format: false },
-            expect: &[(Pg, "Known(())"), (MySql, "No(EditFormatDiffers)"), (MariaDb, "No(EditFormatDiffers)")],
+            expect: &[
+                (Pg, "Known(())"),
+                (MySql, "No(EditFormatDiffers)"),
+                (MariaDb, "No(EditFormatDiffers)"),
+                (Sqlite, "No(NotBuilt)"),
+            ],
         },
     ]
 }

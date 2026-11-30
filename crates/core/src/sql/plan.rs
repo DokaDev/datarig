@@ -476,12 +476,13 @@ impl ExplainFormat {
             (ExplainFormat::PostgresJson, Dialect::Postgres) => explain::json(sql),
             (ExplainFormat::MySqlTree, Dialect::MySql(mode)) => explain::tree(sql, Judge::mysql(mode)),
             (ExplainFormat::MySqlTree, Dialect::MariaDb(mode)) => explain::tree(sql, Judge::mariadb(mode)),
-            (ExplainFormat::PostgresJson, Dialect::MySql(_) | Dialect::MariaDb(_))
-            | (ExplainFormat::MySqlTree, Dialect::Postgres) => Err(explain::NotJson::Unreadable),
+            (ExplainFormat::PostgresJson, Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite)
+            | (ExplainFormat::MySqlTree, Dialect::Postgres | Dialect::Sqlite) => Err(explain::NotJson::Unreadable),
             // A text `EXPLAIN` is not asked again in MariaDB's JSON (yet): shown as it came.
-            (ExplainFormat::MariaDbJson, Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_)) => {
-                Err(explain::NotJson::Unreadable)
-            }
+            (
+                ExplainFormat::MariaDbJson,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
+            ) => Err(explain::NotJson::Unreadable),
         }
     }
 
@@ -490,11 +491,12 @@ impl ExplainFormat {
         match (self, d) {
             (ExplainFormat::PostgresJson, Dialect::Postgres) => explain::json_text(sql),
             (ExplainFormat::MySqlTree, Dialect::MySql(mode) | Dialect::MariaDb(mode)) => explain::tree_text(sql, mode),
-            (ExplainFormat::PostgresJson, Dialect::MySql(_) | Dialect::MariaDb(_))
-            | (ExplainFormat::MySqlTree, Dialect::Postgres) => Err(explain::NotJson::Unreadable),
-            (ExplainFormat::MariaDbJson, Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_)) => {
-                Err(explain::NotJson::Unreadable)
-            }
+            (ExplainFormat::PostgresJson, Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite)
+            | (ExplainFormat::MySqlTree, Dialect::Postgres | Dialect::Sqlite) => Err(explain::NotJson::Unreadable),
+            (
+                ExplainFormat::MariaDbJson,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
+            ) => Err(explain::NotJson::Unreadable),
         }
     }
 }
@@ -517,7 +519,7 @@ pub fn is_explain(sql: &str) -> bool {
 /// of an executable comment before it is skipped.
 pub fn is_explain_in(sql: &str, d: Dialect) -> bool {
     let words: &[&str] = match d {
-        Dialect::Postgres => &["EXPLAIN"],
+        Dialect::Postgres | Dialect::Sqlite => &["EXPLAIN"],
         Dialect::MySql(_) | Dialect::MariaDb(_) => &["EXPLAIN", "DESCRIBE", "DESC"],
     };
     crate::sql::lexer::lex_in(sql, d)
