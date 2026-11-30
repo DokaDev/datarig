@@ -29,6 +29,8 @@ mod filter;
 mod form;
 #[path = "engine_conformance/golden.rs"]
 mod golden;
+#[path = "engine_conformance/golden/tokens.rs"]
+mod golden_tokens;
 #[path = "engine_conformance/golden/values.rs"]
 mod golden_values;
 #[path = "engine_conformance/monitor.rs"]

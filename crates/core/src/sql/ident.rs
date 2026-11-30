@@ -190,6 +190,7 @@ pub fn sql_ident(name: &str) -> String {
 }
 
 pub mod mysql;
+pub mod sqlite;
 
 #[cfg(test)]
 mod tests;

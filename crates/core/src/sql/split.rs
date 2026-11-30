@@ -61,6 +61,82 @@ pub fn split_from(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
     out
 }
 
+/// The statements of SQLite text `src`, as the library cuts it: on `;` outside strings, names,
+/// parameters and comments, except inside a trigger's body (`CREATE [TEMP] TRIGGER … BEGIN …;
+/// …; END`, after `EXPLAIN [QUERY PLAN]` too), which ends at the `END` that follows a `;`
+/// there. A `/*! … */` comment is a comment in SQLite. Not reachable from a [`Dialect`] yet.
+pub fn split_sqlite(src: &str) -> Vec<Statement> {
+    /// Where a statement is, as far as a trigger's body goes.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum At {
+        /// Before its first word.
+        Start,
+        /// After `EXPLAIN` or `EXPLAIN QUERY PLAN` (and nothing else).
+        Explain,
+        /// After `CREATE`, or `CREATE TEMP`.
+        Create,
+        /// In a statement that is no trigger.
+        Plain,
+        /// In a trigger, not right after a `;` of its body.
+        Trigger,
+        /// In a trigger, right after a `;` of its body.
+        TriggerSemi,
+        /// In a trigger, after `END` that followed a `;`: the next `;` ends it.
+        TriggerEnd,
+    }
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut body_end = 0;
+    let mut at = At::Start;
+    let mut explain_words = 0;
+    for t in super::lexer::sqlite::lex(src) {
+        if t.is_trivia() {
+            continue;
+        }
+        let word = |w: &str| t.is_word() && t.text(src).eq_ignore_ascii_case(w);
+        if t.kind == Tok::Semi {
+            match at {
+                At::Trigger | At::TriggerSemi => {
+                    at = At::TriggerSemi;
+                    body_end = t.end;
+                    continue;
+                }
+                _ => {
+                    if let Some(s) = start.take() {
+                        out.push(Statement { start: s, body_end, end: t.end });
+                    }
+                    at = At::Start;
+                    explain_words = 0;
+                    continue;
+                }
+            }
+        }
+        start.get_or_insert(t.start);
+        body_end = t.end;
+        at = match at {
+            At::Start | At::Explain if word("CREATE") => At::Create,
+            At::Start if word("EXPLAIN") => At::Explain,
+            At::Explain if explain_words == 0 && word("QUERY") => {
+                explain_words = 1;
+                At::Explain
+            }
+            At::Explain if explain_words == 1 && word("PLAN") => {
+                explain_words = 2;
+                At::Explain
+            }
+            At::Create if word("TEMP") || word("TEMPORARY") => At::Create,
+            At::Create if word("TRIGGER") => At::Trigger,
+            At::Start | At::Explain | At::Create | At::Plain => At::Plain,
+            At::TriggerSemi if word("END") => At::TriggerEnd,
+            At::Trigger | At::TriggerSemi | At::TriggerEnd => At::Trigger,
+        };
+    }
+    if let Some(s) = start {
+        out.push(Statement { start: s, body_end, end: body_end });
+    }
+    out
+}
+
 /// A comment that is, or holds, an executable comment (MySQL's and MariaDB's `/*! … */`,
 /// MariaDB's `/*M! … */`, versioned too). Kept in a statement whatever the text's dialect: the
 /// server may be of another kind than the reading.

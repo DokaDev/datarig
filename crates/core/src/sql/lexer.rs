@@ -532,6 +532,7 @@ pub fn changes_schema_in(sql: &str, d: Dialect) -> bool {
 }
 
 pub mod mysql;
+pub mod sqlite;
 
 #[cfg(test)]
 mod tests;
