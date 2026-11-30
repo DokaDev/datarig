@@ -243,7 +243,10 @@ async fn order_keys_are_keys_no_null_can_break() {
         "CREATE TABLE a(id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, maybe TEXT UNIQUE);
          CREATE TABLE b(x TEXT PRIMARY KEY, y INT);
          CREATE TABLE c(x TEXT NOT NULL, y INT NOT NULL, PRIMARY KEY (x, y));
-         CREATE TABLE d(x TEXT PRIMARY KEY) WITHOUT ROWID;",
+         CREATE TABLE d(x TEXT PRIMARY KEY) WITHOUT ROWID;
+         CREATE TABLE e(id INTEGER PRIMARY KEY DESC, v INT);
+         CREATE TABLE f(n TEXT NOT NULL COLLATE NOCASE, m TEXT NOT NULL COLLATE NOCASE UNIQUE);
+         CREATE UNIQUE INDEX f_n ON f(n COLLATE BINARY);",
     );
     let (session, mut rx, ..) = meta(&profile(&path)).await;
     let a = keys(&session, &mut rx, "a").await.unwrap();
@@ -260,6 +263,10 @@ async fn order_keys_are_keys_no_null_can_break() {
     assert!(keys(&session, &mut rx, "b").await.unwrap().primary_key.is_empty());
     assert_eq!(keys(&session, &mut rx, "c").await.unwrap().primary_key, ["x", "y"]);
     assert_eq!(keys(&session, &mut rx, "d").await.unwrap().primary_key, ["x"], "WITHOUT ROWID: never NULL");
+    // `INTEGER PRIMARY KEY DESC` is not the rowid: it may hold NULLs.
+    assert!(keys(&session, &mut rx, "e").await.unwrap().primary_key.is_empty());
+    // A unique index on another collation than the column's sorts apart what it keeps apart.
+    assert_eq!(keys(&session, &mut rx, "f").await.unwrap().unique_not_null, [vec!["m".to_string()]]);
     assert_eq!(keys(&session, &mut rx, "none").await, Err(DbError::NotFound));
 }
 

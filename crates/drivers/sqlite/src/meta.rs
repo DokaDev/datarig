@@ -458,19 +458,37 @@ pub(crate) fn order_keys(conn: &Connection, schema: &str, table: &str) -> Result
     if !view {
         let mut pk: Vec<&XColumn> = cols.iter().filter(|c| c.pk > 0).collect();
         pk.sort_by_key(|c| c.pk);
+        let list = indexes(conn, table)?;
+        let wr = without_rowid(conn, table);
         // A rowid table's primary key may hold NULLs (each its own row) unless it is the rowid
-        // itself (`INTEGER PRIMARY KEY`) or declared `NOT NULL`; a `WITHOUT ROWID` one never does.
-        let rowid_alias = pk.len() == 1 && pk[0].type_name.eq_ignore_ascii_case("INTEGER");
-        if rowid_alias || pk.iter().all(|c| c.not_null) || without_rowid(conn, table) {
+        // itself or declared `NOT NULL`; a `WITHOUT ROWID` one never does. The rowid's alias is a
+        // lone `INTEGER PRIMARY KEY` with no index of its own (`INTEGER PRIMARY KEY DESC` has one,
+        // and is not the rowid).
+        let rowid_alias = !wr
+            && pk.len() == 1
+            && pk[0].type_name.eq_ignore_ascii_case("INTEGER")
+            && !list.iter().any(|ix| ix.origin == "pk");
+        if rowid_alias || pk.iter().all(|c| c.not_null) || wr {
             out.primary_key = pk.iter().map(|c| c.name.clone()).collect();
         }
-        for ix in indexes(conn, table)? {
+        // A unique index counts only when it compares each key as a sort by the column does: by
+        // the column's own collation (`BINARY` unless declared). One on `COLLATE BINARY` of a
+        // `NOCASE` column keeps `a` and `A` apart while the sort takes them for one.
+        let create = sql_of(conn, "table", table)?.flatten().unwrap_or_default();
+        let defs = TableText::read(&create);
+        for ix in list {
             if !ix.unique || ix.partial || ix.origin == "pk" {
                 continue;
             }
             let keys = index_keys(conn, &ix.name)?;
-            let names: Option<Vec<String>> =
-                keys.iter().map(|k| (k.cid >= 0).then(|| k.name.clone()).flatten().filter(|n| not_null(n))).collect();
+            let names: Option<Vec<String>> = keys
+                .iter()
+                .map(|k| {
+                    let name = k.name.clone().filter(|n| k.cid >= 0 && not_null(n))?;
+                    let own = defs.collation(&name).unwrap_or_else(|| "BINARY".to_string());
+                    k.collation.as_deref().unwrap_or("BINARY").eq_ignore_ascii_case(&own).then_some(name)
+                })
+                .collect();
             if let Some(names) = names.filter(|n| !n.is_empty()) {
                 out.unique_not_null.push(names);
             }
@@ -740,6 +758,25 @@ impl TableText {
             return None;
         }
         Some(name_of(first, &self.src))
+    }
+
+    /// The collation column `name` declares (`COLLATE x` at the column's own level); `None`
+    /// when it declares none.
+    fn collation(&self, name: &str) -> Option<String> {
+        let r = self.column(name)?;
+        let mut depth = 0usize;
+        for i in r.clone() {
+            let t = &self.tokens[i];
+            match t.kind {
+                Tok::LParen => depth += 1,
+                Tok::RParen => depth = depth.saturating_sub(1),
+                _ if depth == 0 && is_word(t, &self.src, "COLLATE") => {
+                    return self.tokens.get(i + 1).filter(|_| i + 1 < r.end).map(|t| name_of(t, &self.src));
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// The expression of generated column `name` (`AS (expr)` at the column's own level).
