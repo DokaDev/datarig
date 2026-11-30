@@ -1,153 +1,203 @@
 input Pg "integer": ok
 input MySql "integer": ok
 input MariaDb "integer": ok
+input Sqlite "integer": ok
 input Pg "integer with a point": NotWholeNumber
 input MySql "integer with a point": NotWholeNumber
 input MariaDb "integer with a point": NotWholeNumber
+input Sqlite "integer with a point": NotWholeNumber
 input Pg "tinyint out of range": ok
 input MySql "tinyint out of range": OutOfRange { type_name: "tinyint" }
 input MariaDb "tinyint out of range": OutOfRange { type_name: "tinyint" }
+input Sqlite "tinyint out of range": ok
 input Pg "smallint out of range": OutOfRange { type_name: "smallint" }
 input MySql "smallint out of range": OutOfRange { type_name: "smallint" }
 input MariaDb "smallint out of range": OutOfRange { type_name: "smallint" }
+input Sqlite "smallint out of range": ok
 input Pg "negative unsigned": ok
 input MySql "negative unsigned": OutOfRange { type_name: "int(11) unsigned" }
 input MariaDb "negative unsigned": OutOfRange { type_name: "int(11) unsigned" }
+input Sqlite "negative unsigned": ok
 input Pg "decimal too many digits": TooManyDigits { precision: 5, scale: 2 }
 input MySql "decimal too many digits": TooManyDigits { precision: 5, scale: 2 }
 input MariaDb "decimal too many digits": TooManyDigits { precision: 5, scale: 2 }
+input Sqlite "decimal too many digits": ok
 input Pg "decimal": ok
 input MySql "decimal": ok
 input MariaDb "decimal": ok
+input Sqlite "decimal": ok
 input Pg "real": ok
 input MySql "real": ok
 input MariaDb "real": ok
+input Sqlite "real": ok
 input Pg "float": ok
 input MySql "float": ok
 input MariaDb "float": ok
+input Sqlite "float": ok
 input Pg "double": ok
 input MySql "double": ok
 input MariaDb "double": ok
+input Sqlite "double": ok
 input Pg "bool": ok
 input MySql "bool": ok
 input MariaDb "bool": ok
+input Sqlite "bool": ok
 input Pg "bool as a number": NotBool
 input MySql "bool as a number": NotBool
 input MariaDb "bool as a number": NotBool
+input Sqlite "bool as a number": NotBool
 input Pg "day not in the calendar": NotDate
 input MySql "day not in the calendar": NotDate
 input MariaDb "day not in the calendar": NotDate
+input Sqlite "day not in the calendar": NotDate
 input Pg "zero date": NotDate
 input MySql "zero date": ok
 input MariaDb "zero date": ok
+input Sqlite "zero date": NotDate
 input Pg "timestamp": ok
 input MySql "timestamp": ok
 input MariaDb "timestamp": ok
+input Sqlite "timestamp": NotTimestamp
 input Pg "timestamp with an offset": ok
 input MySql "timestamp with an offset": NotTimestamp
 input MariaDb "timestamp with an offset": NotTimestamp
+input Sqlite "timestamp with an offset": NotTimestamp
 input Pg "zoned timestamp without an offset": NotTimestamp
 input MySql "zoned timestamp without an offset": ok
 input MariaDb "zoned timestamp without an offset": ok
+input Sqlite "zoned timestamp without an offset": NotTimestamp
 input Pg "timestamp too precise": TooPrecise { digits: 3 }
 input MySql "timestamp too precise": TooPrecise { digits: 3 }
 input MariaDb "timestamp too precise": TooPrecise { digits: 3 }
+input Sqlite "timestamp too precise": NotTimestamp
 input Pg "time past a day": ok
 input MySql "time past a day": ok
 input MariaDb "time past a day": ok
+input Sqlite "time past a day": NotTime
 input Pg "time of day": NotTime
 input MySql "time of day": NotTime
 input MariaDb "time of day": NotTime
+input Sqlite "time of day": NotTime
 input Pg "postgres bytes": ok
 input MySql "postgres bytes": NotBytes { form: ZeroX }
 input MariaDb "postgres bytes": NotBytes { form: ZeroX }
+input Sqlite "postgres bytes": NotBytes { form: ZeroX }
 input Pg "mysql bytes": NotBytes { form: BackslashX }
 input MySql "mysql bytes": ok
 input MariaDb "mysql bytes": ok
+input Sqlite "mysql bytes": ok
 input Pg "bits": ok
 input MySql "bits": NotBits { form: BQuoted }
 input MariaDb "bits": NotBits { form: BQuoted }
+input Sqlite "bits": NotBits { form: Digits }
 input Pg "mysql bits": NotBits { form: Digits }
 input MySql "mysql bits": ok
 input MariaDb "mysql bits": ok
+input Sqlite "mysql bits": NotBits { form: Digits }
 input Pg "text too long": TooLong { max: 3 }
 input MySql "text too long": TooLong { max: 3 }
 input MariaDb "text too long": TooLong { max: 3 }
+input Sqlite "text too long": ok
 input Pg "char with trailing spaces": ok
 input MySql "char with trailing spaces": TrailingSpaces
 input MariaDb "char with trailing spaces": TrailingSpaces
+input Sqlite "char with trailing spaces": ok
 input Pg "uuid": NotUuid
 input MySql "uuid": ok
 input MariaDb "uuid": ok
+input Sqlite "uuid": ok
 input Pg "enum label": NotLabel
 input MySql "enum label": NotLabel
 input MariaDb "enum label": NotLabel
+input Sqlite "enum label": NotLabel
 input Pg "json": ok
 input MySql "json": ok
 input MariaDb "json": ok
+input Sqlite "json": ok
 cells Pg "float": 0.1
 cells MySql "float": refused Refused { column: "f", why: Float }
 cells MariaDb "float": refused Refused { column: "f", why: Float }
+cells Sqlite "float": 0.1
 cells Pg "double": 0.1
 cells MySql "double": 0.1
 cells MariaDb "double": 0.1
+cells Sqlite "double": 0.1
 cells Pg "timestamp in a fixed offset": '2026-11-18 10:00:00' | '0000-00-00 00:00:00'
 cells MySql "timestamp in a fixed offset": '2026-11-18 10:00:00+05:30' | '0000-00-00 00:00:00'
 cells MariaDb "timestamp in a fixed offset": '2026-11-18 10:00:00+05:30' | '0000-00-00 00:00:00'
+cells Sqlite "timestamp in a fixed offset": '2026-11-18 10:00:00' | '0000-00-00 00:00:00'
 cells Pg "timestamp in utc": '2026-11-18 10:00:00'
 cells MySql "timestamp in utc": '2026-11-18 10:00:00+00:00'
 cells MariaDb "timestamp in utc": '2026-11-18 10:00:00+00:00'
+cells Sqlite "timestamp in utc": '2026-11-18 10:00:00'
 cells Pg "timestamp in the server's zone": '2026-11-18 10:00:00'
 cells MySql "timestamp in the server's zone": '2026-11-18 10:00:00-03:00'
 cells MariaDb "timestamp in the server's zone": '2026-11-18 10:00:00-03:00'
+cells Sqlite "timestamp in the server's zone": '2026-11-18 10:00:00'
 cells Pg "timestamp in a zone with daylight saving": '2026-11-18 10:00:00'
 cells MySql "timestamp in a zone with daylight saving": refused Refused { column: "at", why: TimeZone("Europe/Berlin") }
 cells MariaDb "timestamp in a zone with daylight saving": refused Refused { column: "at", why: TimeZone("Europe/Berlin") }
+cells Sqlite "timestamp in a zone with daylight saving": '2026-11-18 10:00:00'
 cells Pg "timestamp read in unknown values": '2026-11-18 10:00:00'
 cells MySql "timestamp read in unknown values": refused Refused { column: "at", why: SessionUnknown }
 cells MariaDb "timestamp read in unknown values": refused Refused { column: "at", why: SessionUnknown }
+cells Sqlite "timestamp read in unknown values": '2026-11-18 10:00:00'
 cells Pg "timestamp read in changed values": '2026-11-18 10:00:00'
 cells MySql "timestamp read in changed values": refused Refused { column: "at", why: SessionChanged }
 cells MariaDb "timestamp read in changed values": refused Refused { column: "at", why: SessionChanged }
+cells Sqlite "timestamp read in changed values": '2026-11-18 10:00:00'
 cells Pg "text in utf8mb4": 'it''s'
 cells MySql "text in utf8mb4": 'it''s'
 cells MariaDb "text in utf8mb4": 'it''s'
+cells Sqlite "text in utf8mb4": 'it''s'
 cells Pg "text in latin1": 'x'
 cells MySql "text in latin1": Charset("latin1")
 cells MariaDb "text in latin1": Charset("latin1")
+cells Sqlite "text in latin1": 'x'
 cells Pg "text read in unknown values": 'x'
 cells MySql "text read in unknown values": SessionUnknown
 cells MariaDb "text read in unknown values": SessionUnknown
+cells Sqlite "text read in unknown values": 'x'
 cells Pg "text read in changed values": 'x'
 cells MySql "text read in changed values": SessionChanged
 cells MariaDb "text read in changed values": SessionChanged
+cells Sqlite "text read in changed values": 'x'
 cells Pg "bytes": '0x0A' | E'\\x0a'
 cells MySql "bytes": X'0A' | NotShownWhole
 cells MariaDb "bytes": X'0A' | NotShownWhole
+cells Sqlite "bytes": X'0A' | NotShownWhole
 cells Pg "auto_increment": 0 | 5
 cells MySql "auto_increment": AutoIncrementZero | 5
 cells MariaDb "auto_increment": AutoIncrementZero | 5
+cells Sqlite "auto_increment": 0 | 5
 cells Pg "auto_increment read in unknown values": 0
 cells MySql "auto_increment read in unknown values": AutoIncrementZero
 cells MariaDb "auto_increment read in unknown values": AutoIncrementZero
+cells Sqlite "auto_increment read in unknown values": 0
 cells Pg "auto_increment text": '0'
 cells MySql "auto_increment text": AutoIncrementZero
 cells MariaDb "auto_increment text": AutoIncrementZero
+cells Sqlite "auto_increment text": '0'
 cells Pg "null": NULL
 cells MySql "null": NULL
 cells MariaDb "null": NULL
+cells Sqlite "null": NULL
 cells Pg "negative zero": '-0' | '-0.0' | 0 | NULL
 cells MySql "negative zero": '-0' | '-0.0' | 0 | NULL
 cells MariaDb "negative zero": '-0' | '-0.0' | 0 | NULL
+cells Sqlite "negative zero": '-0' | '-0.0' | 0 | NULL
 cells Pg "bits": 'b''101''' | '101' | NULL
 cells MySql "bits": b'101' | NotShownWhole | NULL
 cells MariaDb "bits": b'101' | NotShownWhole | NULL
+cells Sqlite "bits": 'b''101''' | '101' | NULL
 cells Pg "postgres bytes": E'\\x0a'
 cells MySql "postgres bytes": NotShownWhole
 cells MariaDb "postgres bytes": NotShownWhole
+cells Sqlite "postgres bytes": NotShownWhole
 cells Pg "bool": true | '1'
 cells MySql "bool": true | '1'
 cells MariaDb "bool": true | '1'
+cells Sqlite "bool": true | '1'
 literal Pg "timestamp read in a fixed zone": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
 literal MySql "timestamp read in a fixed zone": '2024-01-01 10:00:00+02:00' | NULL | '0000-00-00 00:00:00'
 literal MariaDb "timestamp read in a fixed zone": NoOffsetLiteral(NotOnEngine) | NULL | '0000-00-00 00:00:00'
@@ -160,6 +210,8 @@ literal MySql8018 "timestamp read in a fixed zone": NoOffsetLiteral(VersionTooOl
 literal MySql8019 "timestamp read in a fixed zone": '2024-01-01 10:00:00+02:00' | NULL | '0000-00-00 00:00:00'
 literal MySqlEnginesDisagree "timestamp read in a fixed zone": NoOffsetLiteral(EnginesDisagree) | NULL | '0000-00-00 00:00:00'
 literal MySqlNotChecked "timestamp read in a fixed zone": NoOffsetLiteral(NotChecked) | NULL | '0000-00-00 00:00:00'
+literal Sqlite "timestamp read in a fixed zone": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
+literal SqliteVersionUnknown "timestamp read in a fixed zone": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
 literal Pg "timestamp read in a zone with daylight saving": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
 literal MySql "timestamp read in a zone with daylight saving": refused Refused { column: "at", why: TimeZone("Europe/Berlin") }
 literal MariaDb "timestamp read in a zone with daylight saving": refused Refused { column: "at", why: TimeZone("Europe/Berlin") }
@@ -172,33 +224,44 @@ literal MySql8018 "timestamp read in a zone with daylight saving": refused Refus
 literal MySql8019 "timestamp read in a zone with daylight saving": refused Refused { column: "at", why: TimeZone("Europe/Berlin") }
 literal MySqlEnginesDisagree "timestamp read in a zone with daylight saving": refused Refused { column: "at", why: TimeZone("Europe/Berlin") }
 literal MySqlNotChecked "timestamp read in a zone with daylight saving": refused Refused { column: "at", why: TimeZone("Europe/Berlin") }
+literal Sqlite "timestamp read in a zone with daylight saving": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
+literal SqliteVersionUnknown "timestamp read in a zone with daylight saving": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
 keyset Pg "number key": SELECT * FROM "shop"."orders" ORDER BY "id" LIMIT 10000 | SELECT * FROM "shop"."orders" WHERE "id" OPERATOR(pg_catalog.>) 42 ORDER BY "id" LIMIT 10000
 keyset MySql "number key": SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 10000 | SELECT * FROM `shop`.`orders` WHERE `id` > 42 ORDER BY `id` LIMIT 10000
 keyset MariaDb "number key": SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 10000 | SELECT * FROM `shop`.`orders` WHERE `id` > 42 ORDER BY `id` LIMIT 10000
+keyset Sqlite "number key": not keyset Kind("id")
 keyset Pg "two column key": SELECT * FROM "shop"."lines" ORDER BY "order_id", "code" LIMIT 10000 | SELECT * FROM "shop"."lines" WHERE ("order_id", "code") OPERATOR(pg_catalog.>) (7, 'it''s') ORDER BY "order_id", "code" LIMIT 10000
 keyset MySql "two column key": SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000
 keyset MariaDb "two column key": SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000
+keyset Sqlite "two column key": not keyset Kind("order_id")
 keyset Pg "names that need quotes": SELECT * FROM "My Schema"."a`b""c" ORDER BY "Key" LIMIT 10000 | SELECT * FROM "My Schema"."a`b""c" WHERE "Key" OPERATOR(pg_catalog.>) 1 ORDER BY "Key" LIMIT 10000
 keyset MySql "names that need quotes": SELECT * FROM `My Schema`.`a``b"c` ORDER BY `Key` LIMIT 10000 | SELECT * FROM `My Schema`.`a``b"c` WHERE `Key` > 1 ORDER BY `Key` LIMIT 10000
 keyset MariaDb "names that need quotes": SELECT * FROM `My Schema`.`a``b"c` ORDER BY `Key` LIMIT 10000 | SELECT * FROM `My Schema`.`a``b"c` WHERE `Key` > 1 ORDER BY `Key` LIMIT 10000
+keyset Sqlite "names that need quotes": not keyset Kind("Key")
 keyset Pg "text key with a backslash": SELECT * FROM "s"."t" ORDER BY "code" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "code" OPERATOR(pg_catalog.>) E'a\\b' ORDER BY "code" LIMIT 10000
 keyset MySql "text key with a backslash": SELECT * FROM `s`.`t` ORDER BY `code` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `code` > _utf8mb4 X'615C62' ORDER BY `code` LIMIT 10000
 keyset MariaDb "text key with a backslash": SELECT * FROM `s`.`t` ORDER BY `code` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `code` > _utf8mb4 X'615C62' ORDER BY `code` LIMIT 10000
+keyset Sqlite "text key with a backslash": not keyset Kind("code")
 keyset Pg "bytes key": SELECT * FROM "s"."t" ORDER BY "b" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "b" OPERATOR(pg_catalog.>) '0x0A' ORDER BY "b" LIMIT 10000
 keyset MySql "bytes key": SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000
 keyset MariaDb "bytes key": SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000
+keyset Sqlite "bytes key": not keyset Kind("b")
 keyset Pg "null key value": SELECT * FROM "s"."t" ORDER BY "id" LIMIT 10000 | no next chunk
 keyset MySql "null key value": SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk
 keyset MariaDb "null key value": SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk
+keyset Sqlite "null key value": not keyset Kind("id")
 keyset Pg "zoned timestamp key": SELECT * FROM "s"."t" ORDER BY "at" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "at" OPERATOR(pg_catalog.>) '2026-11-18 10:00:00' ORDER BY "at" LIMIT 10000
 keyset MySql "zoned timestamp key": not keyset Kind("at")
 keyset MariaDb "zoned timestamp key": not keyset Kind("at")
+keyset Sqlite "zoned timestamp key": not keyset Kind("at")
 keyset Pg "enum key": SELECT * FROM "s"."t" ORDER BY "e" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "e" OPERATOR(pg_catalog.>) 'a' ORDER BY "e" LIMIT 10000
 keyset MySql "enum key": not keyset Kind("e")
 keyset MariaDb "enum key": not keyset Kind("e")
+keyset Sqlite "enum key": not keyset Kind("e")
 keyset Pg "float key": not keyset Kind("f")
 keyset MySql "float key": not keyset Kind("f")
 keyset MariaDb "float key": not keyset Kind("f")
+keyset Sqlite "float key": not keyset Kind("f")
 default Pg "'ACTIVE'::character varying" not null true: Value("ACTIVE")
 default Pg "'ACTIVE'::character varying" not null false: Value("ACTIVE")
 default Pg "'it''s'::text" not null true: Value("it's")
@@ -505,6 +568,108 @@ default MariaDb none Stored("a + 1") not null true: Generated
 default MariaDb none Stored("a + 1") not null false: Generated
 default MariaDb none Virtual("a + 1") not null true: Generated
 default MariaDb none Virtual("a + 1") not null false: Generated
+default Sqlite "'ACTIVE'::character varying" not null true: Expression("'ACTIVE'::character varying")
+default Sqlite "'ACTIVE'::character varying" not null false: Expression("'ACTIVE'::character varying")
+default Sqlite "'it''s'::text" not null true: Expression("'it''s'::text")
+default Sqlite "'it''s'::text" not null false: Expression("'it''s'::text")
+default Sqlite "'{}'::jsonb" not null true: Expression("'{}'::jsonb")
+default Sqlite "'{}'::jsonb" not null false: Expression("'{}'::jsonb")
+default Sqlite "'{a,b}'::text[]" not null true: Expression("'{a,b}'::text[]")
+default Sqlite "'{a,b}'::text[]" not null false: Expression("'{a,b}'::text[]")
+default Sqlite "'2020-01-01'::date" not null true: Expression("'2020-01-01'::date")
+default Sqlite "'2020-01-01'::date" not null false: Expression("'2020-01-01'::date")
+default Sqlite "0" not null true: Value("0")
+default Sqlite "0" not null false: Value("0")
+default Sqlite "1.5" not null true: Value("1.5")
+default Sqlite "1.5" not null false: Value("1.5")
+default Sqlite "(-1)" not null true: Value("-1")
+default Sqlite "(-1)" not null false: Value("-1")
+default Sqlite "'-1'::integer" not null true: Expression("'-1'::integer")
+default Sqlite "'-1'::integer" not null false: Expression("'-1'::integer")
+default Sqlite "(0)::numeric" not null true: Expression("(0)::numeric")
+default Sqlite "(0)::numeric" not null false: Expression("(0)::numeric")
+default Sqlite "(-1)::numeric" not null true: Expression("(-1)::numeric")
+default Sqlite "(-1)::numeric" not null false: Expression("(-1)::numeric")
+default Sqlite "('x'::text)::character varying" not null true: Expression("('x'::text)::character varying")
+default Sqlite "('x'::text)::character varying" not null false: Expression("('x'::text)::character varying")
+default Sqlite "(0) + 1" not null true: Expression("(0) + 1")
+default Sqlite "(0) + 1" not null false: Expression("(0) + 1")
+default Sqlite "('now'::text)::date" not null true: Expression("('now'::text)::date")
+default Sqlite "('now'::text)::date" not null false: Expression("('now'::text)::date")
+default Sqlite "'now'::timestamp with time zone" not null true: Expression("'now'::timestamp with time zone")
+default Sqlite "'now'::timestamp with time zone" not null false: Expression("'now'::timestamp with time zone")
+default Sqlite "'infinity'::date" not null true: Expression("'infinity'::date")
+default Sqlite "'infinity'::date" not null false: Expression("'infinity'::date")
+default Sqlite "'now'::text" not null true: Expression("'now'::text")
+default Sqlite "'now'::text" not null false: Expression("'now'::text")
+default Sqlite "'today'::character varying" not null true: Expression("'today'::character varying")
+default Sqlite "'today'::character varying" not null false: Expression("'today'::character varying")
+default Sqlite "true" not null true: Value("true")
+default Sqlite "true" not null false: Value("true")
+default Sqlite "NULL::character varying" not null true: Expression("NULL::character varying")
+default Sqlite "NULL::character varying" not null false: Expression("NULL::character varying")
+default Sqlite "now()" not null true: Expression("now()")
+default Sqlite "now()" not null false: Expression("now()")
+default Sqlite "CURRENT_TIMESTAMP" not null true: Expression("CURRENT_TIMESTAMP")
+default Sqlite "CURRENT_TIMESTAMP" not null false: Expression("CURRENT_TIMESTAMP")
+default Sqlite "('a'::text || 'b'::text)" not null true: Expression("'a'::text || 'b'::text")
+default Sqlite "('a'::text || 'b'::text)" not null false: Expression("'a'::text || 'b'::text")
+default Sqlite "gen_random_uuid()" not null true: Expression("gen_random_uuid()")
+default Sqlite "gen_random_uuid()" not null false: Expression("gen_random_uuid()")
+default Sqlite "nextval('shop.users_id_seq'::regclass)" not null true: Expression("nextval('shop.users_id_seq'::regclass)")
+default Sqlite "nextval('shop.users_id_seq'::regclass)" not null false: Expression("nextval('shop.users_id_seq'::regclass)")
+default Sqlite "NEXTVAL('s'::regclass)" not null true: Expression("NEXTVAL('s'::regclass)")
+default Sqlite "NEXTVAL('s'::regclass)" not null false: Expression("NEXTVAL('s'::regclass)")
+default Sqlite "'ACTIVE'" not null true: Value("ACTIVE")
+default Sqlite "'ACTIVE'" not null false: Value("ACTIVE")
+default Sqlite "'it\\'s'" not null true: Expression("'it\\'s'")
+default Sqlite "'it\\'s'" not null false: Expression("'it\\'s'")
+default Sqlite "1.50" not null true: Value("1.50")
+default Sqlite "1.50" not null false: Value("1.50")
+default Sqlite "CURRENT_TIMESTAMP(3)" not null true: Expression("CURRENT_TIMESTAMP(3)")
+default Sqlite "CURRENT_TIMESTAMP(3)" not null false: Expression("CURRENT_TIMESTAMP(3)")
+default Sqlite "CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" not null true: Expression("CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP")
+default Sqlite "CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" not null false: Expression("CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP")
+default Sqlite "NULL ON UPDATE CURRENT_TIMESTAMP" not null true: Expression("NULL ON UPDATE CURRENT_TIMESTAMP")
+default Sqlite "NULL ON UPDATE CURRENT_TIMESTAMP" not null false: Expression("NULL ON UPDATE CURRENT_TIMESTAMP")
+default Sqlite "(rand())" not null true: Expression("rand()")
+default Sqlite "(rand())" not null false: Expression("rand()")
+default Sqlite "(1.5)" not null true: Value("1.5")
+default Sqlite "(1.5)" not null false: Value("1.5")
+default Sqlite "'a'::text" not null true: Expression("'a'::text")
+default Sqlite "'a'::text" not null false: Expression("'a'::text")
+default Sqlite "'a ON UPDATE b'" not null true: Value("a ON UPDATE b")
+default Sqlite "'a ON UPDATE b'" not null false: Value("a ON UPDATE b")
+default Sqlite "'a ON UPDATE b' ON UPDATE CURRENT_TIMESTAMP" not null true: Expression("'a ON UPDATE b' ON UPDATE CURRENT_TIMESTAMP")
+default Sqlite "'a ON UPDATE b' ON UPDATE CURRENT_TIMESTAMP" not null false: Expression("'a ON UPDATE b' ON UPDATE CURRENT_TIMESTAMP")
+default Sqlite "(_utf8mb4'')" not null true: Expression("_utf8mb4''")
+default Sqlite "(_utf8mb4'')" not null false: Expression("_utf8mb4''")
+default Sqlite "(_utf8mb4'it\\'s')" not null true: Expression("(_utf8mb4'it\\'s')")
+default Sqlite "(_utf8mb4'it\\'s')" not null false: Expression("(_utf8mb4'it\\'s')")
+default Sqlite "'a\\\\b'" not null true: Value("a\\\\b")
+default Sqlite "'a\\\\b'" not null false: Value("a\\\\b")
+default Sqlite "'a\\b'" not null true: Value("a\\b")
+default Sqlite "'a\\b'" not null false: Value("a\\b")
+default Sqlite "('a\\\\b')" not null true: Value("a\\\\b")
+default Sqlite "('a\\\\b')" not null false: Value("a\\\\b")
+default Sqlite "\"x\"" not null true: Expression("\"x\"")
+default Sqlite "\"x\"" not null false: Expression("\"x\"")
+default Sqlite "'x'" not null true: Value("x")
+default Sqlite "'x'" not null false: Value("x")
+default Sqlite "(nextval(s))" not null true: Expression("nextval(s)")
+default Sqlite "(nextval(s))" not null false: Expression("nextval(s)")
+default Sqlite none Default not null true: Needed
+default Sqlite none Default not null false: Null
+default Sqlite none IdentityAlways not null true: Generated
+default Sqlite none IdentityAlways not null false: Generated
+default Sqlite none IdentityByDefault not null true: Generated
+default Sqlite none IdentityByDefault not null false: Generated
+default Sqlite none AutoIncrement not null true: Generated
+default Sqlite none AutoIncrement not null false: Generated
+default Sqlite none Stored("a + 1") not null true: Generated
+default Sqlite none Stored("a + 1") not null false: Generated
+default Sqlite none Virtual("a + 1") not null true: Generated
+default Sqlite none Virtual("a + 1") not null false: Generated
 default NoBackslashEscapes "'ACTIVE'::character varying" not null true: Expression("'ACTIVE'::character varying")
 default NoBackslashEscapes "'ACTIVE'::character varying" not null false: Expression("'ACTIVE'::character varying")
 default NoBackslashEscapes "'it''s'::text" not null true: Expression("'it''s'::text")

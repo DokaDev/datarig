@@ -6,6 +6,7 @@
 
 use crate::verdict;
 use datarig_core::sql::dialect::{Dialect, MySqlMode};
+use datarig_core::sql::risk::ReadOnlyContext;
 use datarig_core::sql::risk::mysql::Judged;
 
 include!("../../src/sql/risk/mysql/corpus.rs");
@@ -19,7 +20,7 @@ fn line(out: &mut String, d: Dialect, judged: Judged, sql: &str) {
     out.push_str(&format!(
         "{:?} {judged:?} {sql:?}: {risk:?} | read-only {} | again {}\n",
         d.engine(),
-        verdict(&risk.read_only()),
+        verdict(&c.read_only_in(&risk, &ReadOnlyContext::default())),
         verdict(&again)
     ));
 }
@@ -35,14 +36,14 @@ fn verdicts() -> String {
         }
     }
     for case in crate::risk::classifier_cases() {
-        for d in [Dialect::Postgres, family[0], family[1]] {
+        for d in [Dialect::Postgres, family[0], family[1], Dialect::Sqlite] {
             for judged in [Judged::Own, Judged::WithSibling] {
                 line(&mut out, d, judged, case.input);
             }
         }
     }
     for case in crate::context::cases() {
-        for d in [Dialect::Postgres, family[0], family[1]] {
+        for d in [Dialect::Postgres, family[0], family[1], Dialect::Sqlite] {
             out.push_str(&format!(
                 "context {:?} {:?}: {}\n",
                 d.engine(),
@@ -74,7 +75,13 @@ fn classifier_verdicts_are_todays() {
 fn filter_calls() -> String {
     use datarig_core::engine::EngineId;
     let mut out = String::new();
-    for (engine, id) in [("Postgres", EngineId::Postgres), ("MySql", EngineId::MySql), ("MariaDb", EngineId::MariaDb)] {
+    let engines = [
+        ("Postgres", EngineId::Postgres),
+        ("MySql", EngineId::MySql),
+        ("MariaDb", EngineId::MariaDb),
+        ("Sqlite", EngineId::Sqlite),
+    ];
+    for (engine, id) in engines {
         let lists = id.spec().risk.filter_calls();
         for (list, names) in [("allowed", lists.allowed), ("refused", lists.refused)] {
             for name in names {

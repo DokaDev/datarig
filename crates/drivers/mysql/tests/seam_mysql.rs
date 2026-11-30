@@ -532,7 +532,7 @@ async fn the_server_facts_come_first_once_and_the_words_before_connected_follow_
                 if version >= Version::new(8, 1, 0) { DollarQuotes::Read } else { DollarQuotes::NotRead },
             ),
             EngineId::MariaDb => (Some(ExplainFormat::MariaDbJson), Some(EditFormat::MariaDb), DollarQuotes::NotRead),
-            EngineId::Postgres => (None, None, DollarQuotes::NotRead),
+            EngineId::Postgres | EngineId::Sqlite => (None, None, DollarQuotes::NotRead),
         };
         let (languages, explains, edits) = words(&before);
         assert_eq!(explains, [explain], "{role:?}: {before:?}");
@@ -771,13 +771,13 @@ async fn the_facts_say_whether_performance_schema_is_on() {
     const READ: &str = "SELECT @@GLOBAL.performance_schema LIMIT 1";
     let ps_of = |f: &ServerFacts| match &f.detail {
         EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.performance_schema.clone(),
-        EngineFacts::Postgres(_) => panic!("{f:?}"),
+        EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => panic!("{f:?}"),
     };
     // Whether the session's marker was confirmed, and so whether a running statement can be
     // stopped on the server: only straight to it.
     let marker_of = |f: &ServerFacts| match &f.detail {
         EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.marker.clone(),
-        EngineFacts::Postgres(_) => panic!("{f:?}"),
+        EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => panic!("{f:?}"),
     };
     let reads = |p: &Proxy| p.queries().iter().filter(|q| q.as_str() == READ).count();
     // (numbering, marker lookup fails, the read fails) -> (read sent, topology, performance_schema)

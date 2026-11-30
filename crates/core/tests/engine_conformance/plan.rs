@@ -7,10 +7,10 @@
 //! (`engine::plan_of`) on every shape of its facts.
 
 use crate::Case;
-use crate::Engine::{self, MariaDb, MySql, MySqlAnsiQuotes, MySqlNoBackslashEscapes, Pg};
+use crate::Engine::{self, MariaDb, MySql, MySqlAnsiQuotes, MySqlNoBackslashEscapes, Pg, Sqlite, SqliteVersionUnknown};
 use datarig_core::driver::ExplainFormat;
 use datarig_core::engine::{
-    EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, Topology, Version, Why, plan_of,
+    EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why, plan_of,
 };
 use datarig_core::sql::plan::explain::{JsonExplain, NotJson};
 
@@ -32,7 +32,7 @@ fn format(e: Engine) -> Option<ExplainFormat> {
     match e {
         Pg => Some(ExplainFormat::PostgresJson),
         MySql | MySqlAnsiQuotes | MySqlNoBackslashEscapes => Some(ExplainFormat::MySqlTree),
-        MariaDb => None,
+        MariaDb | Engine::Sqlite => None,
         other => panic!("{other:?} is not a column of the plan table"),
     }
 }
@@ -81,6 +81,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "EXPLAIN FORMAT=TREE SELECT 1"),
                 (MariaDb, "no format"),
                 (MySqlAnsiQuotes, "EXPLAIN FORMAT=TREE SELECT 1"),
+                (Sqlite, "no format"),
             ],
         },
         Case {
@@ -91,6 +92,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "EXPLAIN ANALYZE FORMAT=TREE SELECT 1"),
                 (MariaDb, "no format"),
                 (MySqlAnsiQuotes, "EXPLAIN ANALYZE FORMAT=TREE SELECT 1"),
+                (Sqlite, "no format"),
             ],
         },
         Case {
@@ -101,12 +103,19 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "text true | statement times false | buffers false"),
                 (MariaDb, "no format"),
                 (MySqlAnsiQuotes, "text true | statement times false | buffers false"),
+                (Sqlite, "no format"),
             ],
         },
         Case {
             name: "no plan for the statement",
             input: Ask::SaysNoPlan { column: "EXPLAIN", text: "-> <not executable by iterator executor>" },
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, "no format"), (MySqlAnsiQuotes, "true")],
+            expect: &[
+                (Pg, "false"),
+                (MySql, "true"),
+                (MariaDb, "no format"),
+                (MySqlAnsiQuotes, "true"),
+                (Sqlite, "no format"),
+            ],
         },
         Case {
             name: "explain asked again as json",
@@ -119,6 +128,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "Unreadable | text Unreadable"),
                 (MariaDb, "Unreadable | text Unreadable"),
                 (MySqlAnsiQuotes, "Unreadable | text Unreadable"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -138,6 +148,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                     MySqlAnsiQuotes,
                     "EXPLAIN FORMAT=TREE SELECT 1 / SELECT 1 / analyze false / evaluates false | text EXPLAIN FORMAT=TREE SELECT 1 / SELECT 1 / analyze false / evaluates false",
                 ),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -148,6 +159,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "Unreadable | text Unreadable"),
                 (MariaDb, "Unreadable | text Unreadable"),
                 (MySqlAnsiQuotes, "Unreadable | text Unreadable"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -158,6 +170,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "NotExplain | text NotExplain"),
                 (MariaDb, "NotExplain | text NotExplain"),
                 (MySqlAnsiQuotes, "NotExplain | text NotExplain"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -171,6 +184,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "Unreadable | text Unreadable"),
                 (MariaDb, "Unreadable | text Unreadable"),
                 (MySqlAnsiQuotes, "Unreadable | text Unreadable"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -181,6 +195,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "Analyzed | text Analyzed"),
                 (MariaDb, "Analyzed | text Analyzed"),
                 (MySqlAnsiQuotes, "Analyzed | text Analyzed"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -194,6 +209,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "Unreadable | text Unreadable"),
                 (MariaDb, "Unreadable | text Unreadable"),
                 (MySqlAnsiQuotes, "Unreadable | text Unreadable"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -204,6 +220,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "Unreadable | text Unreadable"),
                 (MariaDb, "Unreadable | text Unreadable"),
                 (MySqlAnsiQuotes, "Unreadable | text Unreadable"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -217,6 +234,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "Unreadable | text Unreadable"),
                 (MariaDb, "Unreadable | text Unreadable"),
                 (MySqlAnsiQuotes, "Unreadable | text Unreadable"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -236,6 +254,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                     MySqlAnsiQuotes,
                     "Unreadable | text EXPLAIN FORMAT=TREE SELECT 1 /*M! , 2 */ / SELECT 1 /*M! , 2 */ / analyze false / evaluates false",
                 ),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -249,6 +268,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "Unreadable | text Unreadable"),
                 (MariaDb, "Unreadable | text Unreadable"),
                 (MySqlAnsiQuotes, "Unreadable | text Unreadable"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -268,6 +288,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                     MySqlAnsiQuotes,
                     "EXPLAIN FORMAT=TREE SELECT \"a\" FROM t / SELECT \"a\" FROM t / analyze false / evaluates false | text EXPLAIN FORMAT=TREE SELECT \"a\" FROM t / SELECT \"a\" FROM t / analyze false / evaluates false",
                 ),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -287,6 +308,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                     MySqlAnsiQuotes,
                     "EXPLAIN FORMAT=TREE SELECT BIN_TO_UUID(x) FROM t / SELECT BIN_TO_UUID(x) FROM t / analyze false / evaluates false | text EXPLAIN FORMAT=TREE SELECT BIN_TO_UUID(x) FROM t / SELECT BIN_TO_UUID(x) FROM t / analyze false / evaluates false",
                 ),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -307,6 +329,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                     "EXPLAIN FORMAT=TREE SELECT 'a\\'; SELECT 1' / SELECT 'a\\'; SELECT 1' / analyze false / evaluates false | text EXPLAIN FORMAT=TREE SELECT 'a\\'; SELECT 1' / SELECT 'a\\'; SELECT 1' / analyze false / evaluates false",
                 ),
                 (MySqlNoBackslashEscapes, "Several | text Several"),
+                (Sqlite, "Unreadable | text Unreadable"),
             ],
         },
     ]
@@ -324,9 +347,13 @@ pub enum Server {
 /// agreeing, or a version not known (it did not parse, the reports name different numbers, or
 /// the greeting names MariaDB and the line MySQL).
 fn facts(e: Engine, s: &Server) -> ServerFacts {
-    let (pg, my, maria) = match s {
-        Server::Older => (Version::new(12, 0, 0), Version::new(8, 0, 15), Version::new(10, 6, 0)),
-        Server::Today => (Version::new(17, 2, 0), Version::new(8, 4, 6), Version::new(11, 4, 13)),
+    let (pg, my, maria, sqlite) = match s {
+        Server::Older => {
+            (Version::new(12, 0, 0), Version::new(8, 0, 15), Version::new(10, 6, 0), Version::new(3, 46, 0))
+        }
+        Server::Today => {
+            (Version::new(17, 2, 0), Version::new(8, 4, 6), Version::new(11, 4, 13), Version::new(3, 51, 0))
+        }
     };
     let unknown = |why| Fact::Unknown(why);
     let (version, detail) = match e {
@@ -349,6 +376,8 @@ fn facts(e: Engine, s: &Server) -> ServerFacts {
         Engine::MariaDbVersionsDisagree => {
             (unknown(Why::VersionsDisagree), EngineFacts::MariaDb(MyFacts::new(maria, EngineId::MariaDb)))
         }
+        Engine::Sqlite => (Fact::Known(sqlite), EngineFacts::Sqlite(SqliteFacts::default())),
+        Engine::SqliteVersionUnknown => (unknown(Why::VersionUnknown), EngineFacts::Sqlite(SqliteFacts::default())),
         other => panic!("{other:?} is not a column of the plan format table"),
     };
     ServerFacts {
@@ -386,6 +415,8 @@ pub fn plan_format_cases() -> Vec<Case<Server>> {
                 (MariaDb, "Known(MariaDbJson)"),
                 (Engine::MariaDbVersionUnknown, "Known(MariaDbJson)"),
                 (Engine::MariaDbVersionsDisagree, "Known(MariaDbJson)"),
+                (Sqlite, "No(NotBuilt)"),
+                (SqliteVersionUnknown, "No(NotBuilt)"),
             ],
         },
         Case {
@@ -401,6 +432,8 @@ pub fn plan_format_cases() -> Vec<Case<Server>> {
                 (MariaDb, "Known(MariaDbJson)"),
                 (Engine::MariaDbVersionUnknown, "Known(MariaDbJson)"),
                 (Engine::MariaDbVersionsDisagree, "Known(MariaDbJson)"),
+                (Sqlite, "No(NotBuilt)"),
+                (SqliteVersionUnknown, "No(NotBuilt)"),
             ],
         },
     ]

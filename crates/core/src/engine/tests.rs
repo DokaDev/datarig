@@ -42,8 +42,16 @@ fn mixed_case(name: &str) -> String {
 
 #[test]
 fn unknown_names_are_kept_as_written() {
-    for name in ["redis", "Redis", "elasticsearch", "sqlite", "", " mysql", "mysql ", "postgres9", "my sql"] {
+    for name in ["redis", "Redis", "elasticsearch", "sqlite 3", "", " mysql", "mysql ", "postgres9", "my sql"] {
         assert_eq!(expected(name), Expected::Unknown(name.to_string()), "{name:?}");
+    }
+}
+
+/// `sqlite` and `sqlite3`, in any ASCII case, name SQLite alone: a file has no family.
+#[test]
+fn sqlite_names_its_engine() {
+    for name in ["sqlite", "SQLite", "sqlite3", "SQLITE3"] {
+        assert_eq!(expected(name), Expected::One(EngineId::Sqlite), "{name:?}");
     }
 }
 
@@ -52,7 +60,7 @@ fn the_scheme_and_preset_of_every_driver_string_are_todays() {
     use dsn::Scheme::{MySql as MyScheme, Postgres as PgScheme};
     let pg = Some(Dbms::Postgres);
     let my = Some(Dbms::MySql);
-    let table: [(&str, Scheme, Option<Dbms>, Option<&str>); 14] = [
+    let table: [(&str, Scheme, Option<Dbms>, Option<&str>); 15] = [
         ("postgres", PgScheme, pg, Some("postgres")),
         ("PostgreSQL", PgScheme, pg, Some("postgres")),
         ("pg", PgScheme, pg, Some("postgres")),
@@ -64,7 +72,9 @@ fn the_scheme_and_preset_of_every_driver_string_are_todays() {
         ("redis", PgScheme, None, None),
         ("Redis", PgScheme, None, None),
         ("elasticsearch", PgScheme, None, None),
-        ("sqlite", PgScheme, None, None),
+        // A file engine's form is not built yet: the URL form of a name no engine serves.
+        ("sqlite", PgScheme, Some(Dbms::Sqlite), Some("sqlite")),
+        ("sqlite3", PgScheme, Some(Dbms::Sqlite), Some("sqlite")),
         ("", PgScheme, None, None),
         (" mysql", PgScheme, None, None),
     ];
@@ -185,6 +195,7 @@ fn agreeing(engine: EngineId, version: Version) -> ServerFacts {
             EngineId::Postgres => EngineFacts::Postgres(PgFacts::default()),
             EngineId::MySql => EngineFacts::MySql(my),
             EngineId::MariaDb => EngineFacts::MariaDb(my),
+            EngineId::Sqlite => EngineFacts::Sqlite(SqliteFacts::default()),
         },
     }
 }
@@ -230,7 +241,7 @@ fn reported(greeting: EngineId, handshake: Version, line: Option<&str>, topology
         topology,
         detail: match engine {
             EngineId::MariaDb => EngineFacts::MariaDb(my),
-            EngineId::MySql | EngineId::Postgres => EngineFacts::MySql(my),
+            EngineId::MySql | EngineId::Postgres | EngineId::Sqlite => EngineFacts::MySql(my),
         },
     }
 }
@@ -269,7 +280,7 @@ fn dollar_quotes_follow_the_facts() {
     ];
     let greeted = |engine: EngineId, v: Version| match engine {
         EngineId::MySql if v >= Version::new(8, 1, 0) => Read,
-        EngineId::MySql | EngineId::MariaDb | EngineId::Postgres => NotRead,
+        EngineId::MySql | EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite => NotRead,
     };
     let topologies = [
         Fact::Known(Topology::Direct),
@@ -527,16 +538,21 @@ fn duplicates_choice_on_every_engine() {
     }
 }
 
-/// Every engine of the registry writes a table's filter by its own rules: the filter group is
-/// known on each, and the rules of each answer the syntax its servers read.
+/// Every engine of the registry but SQLite (not built there yet) writes a table's filter by its
+/// own rules: the filter group is known on each, and the rules of each answer the syntax its
+/// servers read.
 #[test]
 fn the_filter_group_is_known_on_every_engine() {
     for &id in EngineId::ALL {
-        let Fact::Known(rules) = id.spec().filter else { panic!("{id:?}: a table's filter is written there") };
         let family = match id {
             EngineId::Postgres => false,
             EngineId::MySql | EngineId::MariaDb => true,
+            EngineId::Sqlite => {
+                assert!(matches!(id.spec().filter, Fact::No(Why::NotBuilt)), "{id:?}");
+                continue;
+            }
         };
+        let Fact::Known(rules) = id.spec().filter else { panic!("{id:?}: a table's filter is written there") };
         let syntax = rules.syntax();
         assert_eq!((syntax.numbers_as_doubles, syntax.zoned_instants), (family, family), "{id:?}");
     }

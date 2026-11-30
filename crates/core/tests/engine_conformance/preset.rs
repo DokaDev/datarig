@@ -3,7 +3,7 @@
 //! depends on the server's version.
 
 use crate::Case;
-use crate::Engine::{self, MariaDb, MySql, Pg};
+use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 
 /// A question of the preset settings.
 pub enum Asked {
@@ -37,37 +37,38 @@ pub fn cases() -> Vec<Case<Asked>> {
                 (Pg, "[\"idle_session_timeout\"]"),
                 (MySql, "[\"wait_timeout\"]"),
                 (MariaDb, "[\"wait_timeout\"]"),
+                (Sqlite, "[]"),
             ],
         },
         Case {
             name: "the lock wait limits' names",
             input: Asked::LockWaits,
-            expect: &[(Pg, PG_WAITS), (MySql, MY_WAITS), (MariaDb, MY_WAITS)],
+            expect: &[(Pg, PG_WAITS), (MySql, MY_WAITS), (MariaDb, MY_WAITS), (Sqlite, "[]")],
         },
         Case {
             name: "0",
             input: Asked::Wait("0"),
-            expect: &[(Pg, "NoLimit"), (MySql, "Unknown"), (MariaDb, "Unknown")],
+            expect: &[(Pg, "NoLimit"), (MySql, "Unknown"), (MariaDb, "Unknown"), (Sqlite, "Unknown")],
         },
         Case {
             name: "3",
             input: Asked::Wait("3"),
-            expect: &[(Pg, "Limit(3ms)"), (MySql, "Limit(3s)"), (MariaDb, "Limit(3s)")],
+            expect: &[(Pg, "Limit(3ms)"), (MySql, "Limit(3s)"), (MariaDb, "Limit(3s)"), (Sqlite, "Unknown")],
         },
         Case {
             name: "'3s'",
             input: Asked::Wait("'3s'"),
-            expect: &[(Pg, "Limit(3s)"), (MySql, "Unknown"), (MariaDb, "Unknown")],
+            expect: &[(Pg, "Limit(3s)"), (MySql, "Unknown"), (MariaDb, "Unknown"), (Sqlite, "Unknown")],
         },
         Case {
             name: "'1.5s'",
             input: Asked::Wait("'1.5s'"),
-            expect: &[(Pg, "Unknown"), (MySql, "Unknown"), (MariaDb, "Unknown")],
+            expect: &[(Pg, "Unknown"), (MySql, "Unknown"), (MariaDb, "Unknown"), (Sqlite, "Unknown")],
         },
         Case {
             name: "31536001",
             input: Asked::Wait("31536001"),
-            expect: &[(Pg, "Limit(31536.001s)"), (MySql, "Unknown"), (MariaDb, "Unknown")],
+            expect: &[(Pg, "Limit(31536.001s)"), (MySql, "Unknown"), (MariaDb, "Unknown"), (Sqlite, "Unknown")],
         },
     ]
 }

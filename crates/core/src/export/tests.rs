@@ -113,6 +113,7 @@ fn the_overriding_clause_is_written_where_the_engine_needs_it() {
                 (Dialect::Postgres, true) => "INSERT INTO \"s\".\"t\" (\"id\") OVERRIDING SYSTEM VALUE VALUES (7);",
                 (Dialect::Postgres, false) => "INSERT INTO \"s\".\"t\" (\"id\") VALUES (7);",
                 (Dialect::MySql(_) | Dialect::MariaDb(_), _) => "INSERT INTO `s`.`t` (`id`) VALUES (7);",
+                (Dialect::Sqlite, _) => "INSERT INTO \"s\".\"t\" (\"id\") VALUES (7);",
             };
             assert_eq!(sql, want, "{d:?} {overriding}");
         }
@@ -409,8 +410,8 @@ fn bytes_and_bits_are_written_as_text() {
 }
 
 /// A dialect of each engine, in the order of [`crate::engine::EngineId::ALL`].
-fn every_engine() -> [Dialect; 3] {
-    let all = [PG, MY, Dialect::MariaDb(crate::sql::dialect::MySqlMode::default())];
+fn every_engine() -> [Dialect; 4] {
+    let all = [PG, MY, Dialect::MariaDb(crate::sql::dialect::MySqlMode::default()), Dialect::Sqlite];
     assert_eq!(all.map(Dialect::engine), crate::engine::EngineId::ALL, "one dialect of each engine");
     all
 }
@@ -622,7 +623,7 @@ fn mysql_at(version: crate::engine::Fact<crate::engine::Version>) -> crate::engi
 fn a_timestamp_literal_needs_a_server_that_reads_its_offset() {
     use crate::driver::ValueKind as V;
     use crate::engine::{EngineFacts, EngineId, Fact, MyFacts, PgFacts, Version, Why};
-    let [pg, my, maria] = every_engine();
+    let [pg, my, maria, _] = every_engine();
     let answer = |d: Dialect, f: &crate::engine::ServerFacts| d.engine().spec().values.zoned_literal(f);
     let v = |major, minor, patch| Fact::Known(Version::new(major, minor, patch));
     assert_eq!(answer(my, &mysql_at(v(8, 0, 19))), Fact::Known(()));
@@ -667,7 +668,7 @@ fn a_timestamp_literal_needs_a_server_that_reads_its_offset() {
 #[test]
 fn the_offset_literal_takes_its_fail_safe_side_on_an_unknown_version() {
     use crate::engine::{EngineFacts, EngineId, Fact, MyFacts, Version, Why};
-    let [_, my, maria] = every_engine();
+    let [_, my, maria, _] = every_engine();
     for why in [Why::VersionUnknown, Why::VersionsDisagree, Why::EnginesDisagree] {
         let f = mysql_at(Fact::Unknown(why.clone()));
         assert_eq!(my.engine().spec().values.zoned_literal(&f), Fact::Unknown(why.clone()), "{why:?}");

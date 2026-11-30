@@ -1459,3 +1459,846 @@ text "SELECT abc$def, été FROM t"
 "SELECT [unclosed; SELECT 2": 7f29bc06adbaf8e6 5a84ae370bc956e2 5a84ae370bc956e2 5a84ae370bc956e2 5a84ae370bc956e2 5a84ae370bc956e2 5a84ae370bc956e2 5a84ae370bc956e2 5a84ae370bc956e2
 "SELECT \"unclosed; SELECT 2": 7f2bd7babd652238 50eebb8c5fb730cf 5645842ad65b815c 50eebb8c5fb730cf 50eebb8c5fb730cf 50eebb8c5fb730cf 50eebb8c5fb730cf 50eebb8c5fb730cf 5645842ad65b815c
 "SELECT abc$def, été FROM t": dd9c57e75c698d1a 092d55f9c7c8a746 092d55f9c7c8a746 092d55f9c7c8a746 092d55f9c7c8a746 092d55f9c7c8a746 092d55f9c7c8a746 092d55f9c7c8a746 092d55f9c7c8a746
+sqlite text "SELECT [a;b] FROM t; SELECT 2"
+    lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
+    split 0..19..20 21..29..29
+    quote "SELECT [a;b] FROM t; SELECT 2" | "SELECT [a;b] FROM t; SELECT 2" | 'SELECT [a;b] FROM t; SELECT 2'
+sqlite text "SELECT `a;b` FROM t; SELECT 2"
+    lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
+    split 0..19..20 21..29..29
+    quote "SELECT `a;b` FROM t; SELECT 2" | "SELECT `a;b` FROM t; SELECT 2" | 'SELECT `a;b` FROM t; SELECT 2'
+sqlite text "SELECT \"a;b\" FROM t; SELECT 2"
+    lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
+    split 0..19..20 21..29..29
+    quote "SELECT ""a;b"" FROM t; SELECT 2" | "SELECT ""a;b"" FROM t; SELECT 2" | 'SELECT "a;b" FROM t; SELECT 2'
+sqlite text "SELECT X'00ff', x'AB' ; SELECT 'it''s'"
+    lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
+    split 0..21..23 24..38..38
+    quote "SELECT X'00ff', x'AB' ; SELECT 'it''s'" | "SELECT X'00ff', x'AB' ; SELECT 'it''s'" | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
+sqlite text "SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1"
+    lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..12 Comma@12..13 Whitespace@13..14 Param@14..17 Comma@17..18 Whitespace@18..19 Param@19..21 Comma@21..22 Whitespace@22..23 Param@23..25 Comma@25..26 Whitespace@26..27 Param@27..29 Comma@29..30 Whitespace@30..31 Param@31..39 Comma@39..40 Whitespace@40..41 Param@41..43
+    split 0..43..43
+    quote "SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1" | "SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1" | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
+sqlite text "SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3"
+    lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
+    split 0..8..19 20..31..33 34..42..42
+    quote "SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3" | "SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3" | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
+sqlite text "SELECT 1 /* open to the end; SELECT 2"
+    lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
+    split 0..8..8
+    quote "SELECT 1 /* open to the end; SELECT 2" | "SELECT 1 /* open to the end; SELECT 2" | 'SELECT 1 /* open to the end; SELECT 2'
+sqlite text "SELECT 'a\\'; SELECT 2; -- '"
+    lex Keyword@0..6 Whitespace@6..7 Str@7..11 Semi@11..12 Whitespace@12..13 Keyword@13..19 Whitespace@19..20 Number@20..21 Semi@21..22 Whitespace@22..23 LineComment@23..27
+    split 0..11..12 13..21..22
+    quote "SELECT 'a\'; SELECT 2; -- '" | "SELECT 'a\'; SELECT 2; -- '" | 'SELECT ''a\''; SELECT 2; -- '''
+sqlite text "SELECT 1 -- a comment\r; SELECT 2\n; SELECT 3"
+    lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
+    split 0..8..34 35..43..43
+    quote "SELECT 1 -- a comment; SELECT 2
+; SELECT 3" | "SELECT 1 -- a comment; SELECT 2
+; SELECT 3" | 'SELECT 1 -- a comment; SELECT 2
+; SELECT 3'
+sqlite text "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1"
+    lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
+    split 0..91..92 93..101..101
+    quote "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1" | "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1" | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
+sqlite text "CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;"
+    lex Keyword@0..6 Whitespace@6..7 Keyword@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Keyword@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Keyword@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Keyword@97..102 LParen@102..103 Keyword@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
+    split 0..120..121
+    quote "CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;" | "CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;" | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
+sqlite text "EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1"
+    lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
+    split 0..84..85 86..94..94
+    quote "EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1" | "EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1" | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
+sqlite text "SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc"
+    lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Number@26..31 Comma@31..32 Whitespace@32..33 Number@33..38
+    split 0..38..38
+    quote "SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc" | "SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc" | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
+sqlite text "SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2"
+    lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..68 Whitespace@68..69 Number@69..70
+    split 0..70..70
+    quote "SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2" | "SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2" | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
+sqlite text "PRAGMA table_info(\"t\"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)"
+    lex Keyword@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 QuotedIdent@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Keyword@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
+    split 0..22..23 24..52..53 54..76..76
+    quote "PRAGMA table_info(""t""); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)" | "PRAGMA table_info(""t""); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)" | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
+sqlite text "SELECT [unclosed; SELECT 2"
+    lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..26
+    split 0..26..26
+    quote "SELECT [unclosed; SELECT 2" | "SELECT [unclosed; SELECT 2" | 'SELECT [unclosed; SELECT 2'
+sqlite text "SELECT \"unclosed; SELECT 2"
+    lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..26
+    split 0..26..26
+    quote "SELECT ""unclosed; SELECT 2" | "SELECT ""unclosed; SELECT 2" | 'SELECT "unclosed; SELECT 2'
+sqlite text "SELECT abc$def, été FROM t"
+    lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
+    split 0..28..28
+    quote "SELECT abc$def, été FROM t" | "SELECT abc$def, été FROM t" | 'SELECT abc$def, été FROM t'
+sqlite "SELECT 1; SELECT 2": 44ddf539af4fa2ac
+sqlite "SELECT 'a;b'; SELECT 2": e3213c30d69b0094
+sqlite "SELECT \"a;b\"; SELECT 2": 24439120461ae9c3
+sqlite "SELECT `a;b` FROM t; SELECT 2": 5c093565dec1b7fc
+sqlite "SELECT 'a\\'; SELECT 2; -- '": 61d4d7e2152dba49
+sqlite "SELECT $$a;b$$; SELECT 2": 045ede049b3e580d
+sqlite "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; END//\nDELIMITER ;\nSELECT 2;": a395cb06ff29c486
+sqlite "SELECT 1 /*!50000 ; SELECT 2 */; SELECT 3": 3371b6626b1d58ba
+sqlite "SELECT 1 /*M!100000 ; SELECT 2 */; SELECT 3": 4eacc24fe80b7e8b
+sqlite "SELECT 1 # c;\nFROM t; SELECT 2": 4a040adf36fe9b58
+sqlite "SELECT 1 --c;\n; SELECT 2": c4b34d4a1895e1e9
+sqlite "SELECT 1 /* a /* b */ ; */; SELECT 2": f7c324c78e996101
+sqlite "id": 72e5f858b50fe0e1
+sqlite "Id": d20cb9a5fbadcf41
+sqlite "Mixed Col": 7b86a5c26d8c064f
+sqlite "select": f3bb8a6995425635
+sqlite "a\"b": 3f0c08070ae27eba
+sqlite "a`b": b1ad477a0b5728d6
+sqlite "it's": 5823aa901e25cd93
+sqlite "back\\slash": 4d744398efaff212
+sqlite "a\0b": 2c1af8ab58e0455f
+sqlite "café": cadbe6ccdf6cba23
+sqlite "1a": 65c03a3fa2a4f7b9
+sqlite "a$b": c9ea78ba1ab1f160
+sqlite "SELECT 1": f54c9cf53c7e285a
+sqlite "select 1": 79d1828159afa29a
+sqlite "SELECT * FROM zz_cls_t": 3235a1067fc06d40
+sqlite "SELECT id, a FROM zz_cls_t WHERE a > 1 ORDER BY id LIMIT 10": e961d9a6da17d70c
+sqlite "SELECT * FROM zz_cls_t LIMIT 2, 3": d5a0e2cf71ce2a77
+sqlite "SELECT * FROM zz_cls_t LIMIT 3 OFFSET 2": 271bbf7931268209
+sqlite "SELECT DISTINCT a FROM zz_cls_t": 9ced9a7bbd72ee8e
+sqlite "SELECT COUNT(*) FROM zz_cls_t": 0530fd80b84d05ab
+sqlite "SELECT a, COUNT(*) FROM zz_cls_t GROUP BY a WITH ROLLUP": 9f2b2bc7fa684cb2
+sqlite "SELECT a, COUNT(*) AS n FROM zz_cls_t GROUP BY a HAVING n > 1": 977e98e31a049d66
+sqlite "SELECT `id`, `a` FROM `zz_cls_t` AS `t`": 48d5c3e943f004d8
+sqlite "SELECT t.id FROM zz_cls_t t JOIN zz_cls_u u ON u.t_id = t.id": 4eda796ad1df2ce2
+sqlite "SELECT * FROM zz_cls_t LEFT JOIN zz_cls_u ON zz_cls_u.t_id = zz_cls_t.id": fcf9e2dd1150ffba
+sqlite "SELECT * FROM zz_cls_t RIGHT OUTER JOIN zz_cls_u USING (id)": 861e7ec348dcc880
+sqlite "SELECT * FROM zz_cls_t NATURAL JOIN zz_cls_u": 899954e4b1c605e7
+sqlite "SELECT * FROM zz_cls_t CROSS JOIN zz_cls_u": 932d1884b2c634fe
+sqlite "SELECT STRAIGHT_JOIN * FROM zz_cls_t, zz_cls_u": d1f2d4873562f9dd
+sqlite "SELECT * FROM zz_cls_t t1 STRAIGHT_JOIN zz_cls_u u1 ON u1.t_id = t1.id": d453999d90f7a7e2
+sqlite "SELECT HIGH_PRIORITY SQL_NO_CACHE SQL_BIG_RESULT a FROM zz_cls_t": 99a4b86aa94d1160
+sqlite "SELECT SQL_CALC_FOUND_ROWS * FROM zz_cls_t LIMIT 1": 3084e303bd95ee37
+sqlite "SELECT * FROM zz_cls_t FORCE INDEX (PRIMARY) WHERE id = 1": 948a50a6ea305620
+sqlite "SELECT * FROM zz_cls_t USE INDEX (zz_cls_a) WHERE a = 1": 0d8053079fc5ec96
+sqlite "SELECT * FROM zz_cls_t IGNORE KEY (zz_cls_a)": 498d7be2a4e8f8fe
+sqlite "SELECT * FROM zz_cls_t WHERE id IN (SELECT t_id FROM zz_cls_u)": cf65f01f1bd5401a
+sqlite "SELECT * FROM zz_cls_t WHERE EXISTS (SELECT 1 FROM zz_cls_u WHERE zz_cls_u.t_id = zz_cls_t.id)": f1777715e30d21dc
+sqlite "SELECT * FROM zz_cls_t WHERE id = ANY (SELECT t_id FROM zz_cls_u)": 0ebdecc225142c7c
+sqlite "SELECT * FROM zz_cls_t WHERE a > ALL (SELECT t_id FROM zz_cls_u)": 35eb9b6dca8fdc90
+sqlite "SELECT (SELECT MAX(id) FROM zz_cls_u) AS m": 51427dd2a2c13d4b
+sqlite "SELECT * FROM (SELECT id FROM zz_cls_t) AS d": 345810b4257acb2c
+sqlite "SELECT * FROM (SELECT id, a FROM zz_cls_t) AS d (x, y)": b96d351ed2cf96e7
+sqlite "SELECT * FROM zz_cls_t, LATERAL (SELECT zz_cls_t.id + 1 AS n) AS l": 1a78b89dcdb93b01
+sqlite "SELECT a FROM zz_cls_t UNION SELECT t_id FROM zz_cls_u": e03931f396178411
+sqlite "SELECT a FROM zz_cls_t UNION ALL SELECT t_id FROM zz_cls_u ORDER BY 1": a70ac2c36ec096f6
+sqlite "SELECT a FROM zz_cls_t UNION DISTINCT SELECT t_id FROM zz_cls_u": ebedc559edbcaef3
+sqlite "SELECT a FROM zz_cls_t EXCEPT SELECT t_id FROM zz_cls_u": bf6e4bcf5198f138
+sqlite "SELECT a FROM zz_cls_t INTERSECT SELECT t_id FROM zz_cls_u": 41ef4f2f02173e8d
+sqlite "(SELECT 1) UNION (SELECT 2) ORDER BY 1": feba81392ad28504
+sqlite "(SELECT id FROM zz_cls_t ORDER BY id LIMIT 1)": 138cb02830a11d9b
+sqlite "((SELECT 1))": 77c370070d2c3af9
+sqlite "SELECT 1 FROM DUAL": e4f4a03913b28e7a
+sqlite "SELECT 1 + 1, 7 DIV 2, 7 MOD 2, 7 % 2, 1 XOR 0, NOT 1, !0, ~1, 1 << 2, 6 >> 1, 5 & 3, 5 | 3, 5 ^ 3": 9a9a29ec74afbfcf
+sqlite "SELECT 1 = 1, 1 <=> NULL, 1 != 2, 1 <> 2, 1 <= 2, 2 >= 1, 1 IS TRUE, NULL IS NULL, 1 IS NOT NULL": 6839de5f453ea45e
+sqlite "SELECT 1 BETWEEN 0 AND 2, 'a' LIKE 'a%', 'a' NOT LIKE 'b', 'a' REGEXP 'a', 'a' RLIKE 'a', 'a' SOUNDS LIKE 'a'": 775e7c17cef69a98
+sqlite "SELECT 1 IN (1, 2), 3 NOT IN (1, 2), 1 && 1, 0 || 1": 43af8e06e348190f
+sqlite "SELECT CASE WHEN a > 1 THEN 'x' ELSE 'y' END FROM zz_cls_t": 1310aeb0eb061b0a
+sqlite "SELECT CASE a WHEN 1 THEN 'one' END FROM zz_cls_t": ca30d39f4755c0c2
+sqlite "SELECT IF(a > 1, 1, 0), IFNULL(b, ''), NULLIF(a, 1), COALESCE(b, 'x') FROM zz_cls_t": d243680573ef0ac5
+sqlite "SELECT CAST(a AS CHAR), CAST(a AS DECIMAL(10, 2)), CAST('1' AS SIGNED), CAST(a AS UNSIGNED) FROM zz_cls_t": 91cb4a0378f6644e
+sqlite "SELECT CONVERT(b USING utf8mb4), CONVERT(a, CHAR(10)), BINARY b FROM zz_cls_t": 9c29a2bd40db43c6
+sqlite "SELECT CONCAT(b, 'x'), CONCAT_WS('-', a, b), LENGTH(b), CHAR_LENGTH(b), UPPER(b), LOWER(b) FROM zz_cls_t": 78ca53d90ef2770d
+sqlite "SELECT SUBSTRING(b, 1, 2), SUBSTRING(b FROM 1 FOR 2), TRIM(BOTH 'x' FROM b), LEFT(b, 1), RIGHT(b, 1) FROM zz_cls_t": 8aee4f681d5beb30
+sqlite "SELECT REPLACE(b, 'a', 'b'), INSERT(b, 1, 1, 'z'), REPEAT('a', 3), REVERSE(b), LPAD(b, 5, '*') FROM zz_cls_t": ca26093148331e57
+sqlite "SELECT LOCATE('a', b), INSTR(b, 'a'), POSITION('a' IN b), FIELD(a, 1, 2), FIND_IN_SET('a', b) FROM zz_cls_t": ecb72f7443e274a1
+sqlite "SELECT GROUP_CONCAT(b ORDER BY id SEPARATOR ',') FROM zz_cls_t": 2d5f70c5255cd523
+sqlite "SELECT ABS(-1), ROUND(1.5), FLOOR(1.5), CEIL(1.2), MOD(7, 2), POW(2, 3), SQRT(4), PI(), TRUNCATE(1.55, 1)": e05397c168a98ad6
+sqlite "SELECT NOW(), CURDATE(), CURTIME(), CURRENT_TIMESTAMP, CURRENT_DATE, LOCALTIME, UTC_TIMESTAMP(), UNIX_TIMESTAMP()": 348417e1c64996cb
+sqlite "SELECT DATE_ADD(d, INTERVAL 1 DAY), d + INTERVAL 1 MONTH, DATEDIFF(d, '2020-01-01'), DATE_FORMAT(d, '%Y') FROM zz_cls_t": 42023bc5a19caf60
+sqlite "SELECT EXTRACT(YEAR FROM d), YEAR(d), MONTH(d), DAY(d), TIMESTAMPDIFF(DAY, d, NOW()) FROM zz_cls_t": 62848583ebe8748b
+sqlite "SELECT JSON_EXTRACT(j, '$.a'), j->'$.a', j->>'$.a', JSON_OBJECT('a', 1), JSON_ARRAY(1, 2) FROM zz_cls_t": d231b7125551f041
+sqlite "SELECT JSON_ARRAYAGG(id), JSON_OBJECTAGG(id, a) FROM zz_cls_t": 5e54b0dce8fcd271
+sqlite "SELECT * FROM JSON_TABLE('[1, 2]', '$[*]' COLUMNS (x INT PATH '$', n FOR ORDINALITY)) AS jt": 80ca2ee2c63c39bf
+sqlite "SELECT * FROM JSON_TABLE('[{\"a\": \"x\"}]', '$[*]' COLUMNS (a VARCHAR(10) PATH '$.a', NESTED PATH '$' COLUMNS (b DECIMAL(5, 2) PATH '$.b'))) AS jt": 5ffa2bb85dc42834
+sqlite "SELECT ROW_NUMBER() OVER (ORDER BY id), RANK() OVER w, LAG(a) OVER w FROM zz_cls_t WINDOW w AS (PARTITION BY a ORDER BY id)": eda995e2fd423c20
+sqlite "SELECT SUM(a) OVER (PARTITION BY b ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM zz_cls_t": 1352ddee51295675
+sqlite "SELECT * FROM zz_cls_t WHERE MATCH (b) AGAINST ('x' IN BOOLEAN MODE)": 20fd71599c743d2d
+sqlite "SELECT MD5('a'), SHA2('a', 256), CRC32('a'), HEX('a'), UNHEX('41'), TO_BASE64('a')": aa6b8a5a3a244b69
+sqlite "SELECT UUID_TO_BIN('6ccd780c-baba-1026-9564-5b8c656024db'), INET_ATON('10.0.0.1'), BIN(5), CONV(10, 10, 2)": bb99fac7f5dd5f03
+sqlite "SELECT DATABASE(), SCHEMA(), USER(), CURRENT_USER(), CURRENT_USER, VERSION(), CONNECTION_ID()": d7ea72144c83ac2e
+sqlite "SELECT ST_AsText(POINT(1, 2)), ST_Distance(POINT(0, 0), POINT(1, 1))": 23767d1fae4cd8e2
+sqlite "SELECT REGEXP_REPLACE('abc', 'b', 'x'), REGEXP_LIKE('abc', 'b'), REGEXP_SUBSTR('abc', 'b')": cd198538937c3ae7
+sqlite "SELECT ANY_VALUE(b), BIT_AND(a), STDDEV(a), VARIANCE(a) FROM zz_cls_t": d0db12bb3850c067
+sqlite "SELECT SLEEP(0)": 1f9023a16b200177
+sqlite "SELECT BENCHMARK(1, 1)": 763eee636e48b09a
+sqlite "SELECT RAND(), UUID(), UUID_SHORT(), SYSDATE(), LAST_INSERT_ID(), FOUND_ROWS(), ROW_COUNT()": c9c1ae96db025480
+sqlite "SELECT IS_FREE_LOCK('zz_cls'), IS_USED_LOCK('zz_cls')": 266b99416f848b65
+sqlite "SELECT X'41', x'42', 0x43, B'1', b'0', 0b1, N'n', _utf8mb4'u', _latin1 'l'": 51a77bd34794ca6d
+sqlite "SELECT 'it''s', 'it\\'s', \"dq\", 'a' 'b', '\\\\'": 1a55ecba73047710
+sqlite "SELECT 1e5, .5, 5., 1.5e-3, -1, +1": 14c39857ed3bad35
+sqlite "SELECT TRUE, FALSE, NULL, 1 IS UNKNOWN": 5e89ceb3509aa5af
+sqlite "SELECT @x, @@version, @@session.sql_mode, @@global.max_connections, @`x`, @'y', @\"z\"": e89da4c222a4b7cb
+sqlite "SELECT @x := 1": 7db78f4d9ffac335
+sqlite "SELECT id FROM zz_cls_t WHERE id = @x": e9d256c2bfeb5950
+sqlite "SELECT {d '2024-01-01'}, {t '10:00:00'}": 34386b2479bf78ff
+sqlite "SELECT * FROM zz_cls_t PARTITION (p0)": 7bd50ab5a9625a06
+sqlite "SELECT /* a comment */ 1": 8897a43d0f033881
+sqlite "SELECT 1 -- a comment": 4f2397d063dc68af
+sqlite "SELECT 1 # a comment": a58280e6e0390e4b
+sqlite "-- leading\nSELECT 1": 81a6fa6b1891ffa6
+sqlite "# leading\nSELECT 1": d61368b4c2656cbd
+sqlite "/* leading */ SELECT 1": 9bfc1143c9ca1d06
+sqlite "SELECT 1 /* DELETE FROM zz_cls_t */": c16dcacef66f1dbc
+sqlite "SELECT 1 -- ; DELETE FROM zz_cls_t": 0e77672fc484601d
+sqlite "SELECT 1 # ; DROP TABLE zz_cls_t": 7fee4154031b0132
+sqlite "SELECT 1--1": ebd48031801a7414
+sqlite "SELECT 1 --\n, 2": 976361e6f36fce46
+sqlite "SELECT /*+ MAX_EXECUTION_TIME(1000) */ * FROM zz_cls_t": 0710179b211f3d88
+sqlite "SELECT /*+ SET_VAR(sort_buffer_size = 16M) BKA(t) */ * FROM zz_cls_t t": 0c9d0ea10f473a10
+sqlite "SELECT /*+ SET_VAR(sql_mode = 'ANSI_QUOTES') */ 1": 57db6b879231e56c
+sqlite "SELECT /*+ NO_INDEX(zz_cls_t) */ 1 FROM zz_cls_t": de25b8994acf4418
+sqlite "SELECT 'a /* b' AS s, \"c -- d\" AS t, `e # f` FROM (SELECT 1 AS `e # f`) AS x": 7ac64e8e07b4a9e4
+sqlite "SELECT ';' AS semi, 'x;DROP TABLE zz_cls_t' AS s": 5d8dd893fc4411fa
+sqlite "SELECT /*! 1 */": 404803c2aa513c50
+sqlite "SELECT 1 /*!80000 , 2 */": 963bf076df454b8c
+sqlite "SELECT 1 /*!99999 , 2 */": a530b90c7536a359
+sqlite "SELECT 1 /*!090000 , 2 */": d093303c70b3a51c
+sqlite "/*!40101 SET NAMES utf8mb4 */": 651b26334d3a029e
+sqlite "SELECT 1 /*! ; DELETE FROM zz_cls_t */": efa95328069b2455
+sqlite "/*!50000 DELETE FROM zz_cls_t */": 992719d288e7eee6
+sqlite "SELECT /*!50000 SQL_NO_CACHE */ 1": 65ef0a8a898ebf9c
+sqlite "SELECT 1 /*M! , 2 */": 3001a3ed1bd11f95
+sqlite "SELECT 1 /*M!100000 , 2 */": 60a02eafcfc4475c
+sqlite "CREATE TABLE zz_x (a INT) /*!50100 PARTITION BY HASH (a) */": 8d926388ff734dcb
+sqlite "SELECT 'unterminated": 16630284b1199f9f
+sqlite "SELECT \"unterminated": ff569b26f0a8dfe2
+sqlite "SELECT `unterminated": b6b01aa4cc0980b8
+sqlite "SELECT 1 /* unterminated": 434b99e684487448
+sqlite "SELECT 'a\\'": 7d6a5f7183143c5e
+sqlite "SELECT ?": 40401b1a26a251ca
+sqlite "SELECT (1": 35f0bc09b68f7abd
+sqlite "SELECT 1)": 5db82d88b6e0c070
+sqlite "SELECT 1\\G": 9ce87cf5a1ab2029
+sqlite "SELECT 1 \\g": b2c4da02344017df
+sqlite "SELECT 1 \\\nFROM DUAL": 77c5f996c24dac5d
+sqlite "DELIMITER $$": c9e26d9e3c6ee1b0
+sqlite "SELECT 1\u{1}": 6752c8d398b35977
+sqlite "SELEC 1": 2b825cdc1a54cbdc
+sqlite "`SELECT` 1": 18a3c734b0c34230
+sqlite "BEGIN NOT ATOMIC SELECT 1; END": dde1569c91bd452f
+sqlite "DECLARE x INT": 449b3a6cc61d3995
+sqlite "IF 1 THEN SELECT 1; END IF": a086f4c766636349
+sqlite "SELECT * FROM zz_cls_t WHERE id IN (DELETE FROM zz_cls_t)": 1bf07823b5407403
+sqlite "SELECT (UPDATE zz_cls_t SET a = 1)": 229cae919089bbb5
+sqlite "SELECT 1 FROM zz_cls_t WHERE 1 = (INSERT INTO zz_cls_t VALUES (9))": 0d9398494d67bcd7
+sqlite "SET @x = (DELETE FROM zz_cls_t)": 1300ce5d2024f53b
+sqlite "SET @x := (SELECT 1 FROM zz_cls_t UNION DELETE FROM zz_cls_t)": 7b85f1292fcea8ca
+sqlite "SHOW TABLES; DROP TABLE zz_cls_t": cf5fa3b543414f4e
+sqlite "SELECT 1 INTO zz_var": 155d497f73fecdb5
+sqlite "SELECT 1 INTO @@session.sql_mode": 451ea5eac88495bf
+sqlite "SELECT 1 INTO": 9da44345b792ab1c
+sqlite "": e5fe72510fd3944c
+sqlite "-- only a comment": a0d9262589f1fc19
+sqlite ";": fdcc3c2175ef1412
+sqlite "SELECT 1;": e073276314a6eab7
+sqlite "SELECT 1; DELETE FROM zz_cls_t": 6a638d3a6ed2b12c
+sqlite "SELECT 1; SET GLOBAL max_connections = 100": a5bc81d5b2505aea
+sqlite "SET @x = (SELECT id FROM zz_cls_t WHERE id = 2 FOR SHARE)": a15419a5d9a12cb3
+sqlite "SET @x := (SELECT id FROM zz_cls_t WHERE id = 1 LOCK IN SHARE MODE)": 9a989fa5549f4930
+sqlite "SET @x = (SELECT id FROM zz_cls_t WHERE id = 1 FOR UPDATE)": 3e6601ab3757f2f6
+sqlite "SHOW TABLES WHERE (SELECT 1 FROM zz_cls_t WHERE id = 2 FOR SHARE)": b57cf92ffb46963b
+sqlite "DO (SELECT 1 FROM zz_cls_t WHERE id = 1 FOR SHARE)": 1c9498b3de6f645a
+sqlite "SELECT 'a\\' , GET_LOCK(0x78, 0) #'": 647bcab11cc90bf8
+sqlite "SELECT 1 AS \"a\\\", GET_LOCK(0x78, 0) #\"": 0270b621b3603950
+sqlite "SELECT 'a\\' , 1 INTO OUTFILE '/tmp/zz' #'": 6f93f500b59c2106
+sqlite "SELECT 'it\\'s'": e87447bcc96eff3f
+sqlite "SELECT \"x\" FROM zz_cls_t": 6159765f35fb8de5
+sqlite "SET CHARACTER": f8e58fb5fd00fdad
+sqlite "SET x = 1, CHARACTER": b390dd99f2a8c3df
+sqlite "SET @é x = 1": 2e7872b6747cc4f4
+sqlite "TABLE zz_cls_t": 482eec963fc9a151
+sqlite "TABLE zz_cls_t ORDER BY id LIMIT 1": 6cb9e0d38dfdc5c2
+sqlite "TABLE zz_cls_t UNION TABLE zz_cls_t": 68e3b7b774b3a900
+sqlite "VALUES ROW(1, 2), ROW(3, 4)": 09c28af512fa17ff
+sqlite "VALUES ROW(1, 2) ORDER BY column_0": 8fe41704e5abf957
+sqlite "SELECT * FROM (VALUES ROW(1, 2)) AS v (a, b)": ecb59faf9c6116b6
+sqlite "SELECT * FROM zz_cls_t WHERE id IN (TABLE zz_cls_u)": 08f17ebb70066745
+sqlite "WITH c AS (SELECT 1 AS n) SELECT * FROM c": b4bfe78e264054f3
+sqlite "WITH c (n) AS (SELECT 1) SELECT n FROM c": e9f3f51dbaae0fd4
+sqlite "WITH RECURSIVE c (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5) SELECT * FROM c": dbd7391d264e56ec
+sqlite "WITH a AS (SELECT 1 AS x), b AS (SELECT x + 1 AS y FROM a) SELECT * FROM a, b": dbfd56cf0d3757cc
+sqlite "WITH c AS (SELECT id FROM zz_cls_t) TABLE c": 5e5c9a9e19d89ffe
+sqlite "WITH c AS (SELECT 1) (SELECT * FROM c)": 8d8402a53f38ec05
+sqlite "SELECT * FROM (WITH c AS (SELECT 1 AS n) SELECT n FROM c) AS d": 5acda22e34a9fe6d
+sqlite "WITH c AS (SELECT id FROM zz_cls_u) DELETE FROM zz_cls_t WHERE id IN (SELECT id FROM c)": bebaa31e0a47bb40
+sqlite "WITH c AS (SELECT id FROM zz_cls_u) DELETE FROM zz_cls_t": 3ec1a2c88c85c58b
+sqlite "WITH c AS (SELECT 1 AS n) UPDATE zz_cls_t, c SET a = c.n WHERE id = 1": ae2fb1b3464c0061
+sqlite "WITH c AS (SELECT 1 AS n) UPDATE zz_cls_t SET a = (SELECT n FROM c)": 908434ecdb4c2c6a
+sqlite "WITH c AS (SELECT 1) INSERT INTO zz_cls_t SELECT * FROM c": 4d80ef44b292e4a7
+sqlite "WITH c AS (DELETE FROM zz_cls_t) SELECT 1": 478521f002979b30
+sqlite "WITH c AS (SELECT 1) SELECT * FROM c FOR UPDATE": 0bc8ee9adaa9e3e6
+sqlite "WITH SELECT 1": 5700aa15a64e8a7e
+sqlite "WITH c AS (SELECT 1)": 11c542d838472f93
+sqlite "WITH c AS SELECT 1": b1572e4421822d83
+sqlite "SELECT * FROM zz_cls_t WHERE id = 1 FOR UPDATE": 66efed02d9facfc7
+sqlite "SELECT * FROM zz_cls_t FOR UPDATE NOWAIT": 1246234ef242d6e5
+sqlite "SELECT * FROM zz_cls_t FOR UPDATE SKIP LOCKED": e8cbd58d171dc3c4
+sqlite "SELECT * FROM zz_cls_t t FOR UPDATE OF t": 3054f770348f4315
+sqlite "SELECT * FROM zz_cls_t FOR SHARE": 0061800371badf72
+sqlite "SELECT * FROM zz_cls_t LOCK IN SHARE MODE": 69bb4ba670f67784
+sqlite "SELECT * FROM zz_cls_t LOCK IN `SHARE` MODE": cacbc2f6403d13b0
+sqlite "SELECT * FROM zz_cls_t FOR `UPDATE`": e848eeb87fd6fdcb
+sqlite "SELECT * FROM zz_cls_t `INTO` OUTFILE '/tmp/x'": b3bc2ccd666d3c6f
+sqlite "SELECT 1 FROM zz_cls_t `x` `DELETE`": 920eb285d5fd0eb8
+sqlite "ALTER TABLE zz_cls_t `DROP` COLUMN a": 916dc1c334f0c459
+sqlite "SELECT * FROM zz_cls_t WHERE id IN (SELECT t_id FROM zz_cls_u FOR UPDATE)": 3f13b5765d187782
+sqlite "(SELECT * FROM zz_cls_t FOR UPDATE)": e4b74a795088e791
+sqlite "TABLE zz_cls_t FOR UPDATE": 73f0fe8a504827d1
+sqlite "SELECT id INTO @x FROM zz_cls_t LIMIT 1": 0ea8a1fedb158f18
+sqlite "SELECT id, a INTO @x, @y FROM zz_cls_t LIMIT 1": 49853ee2698c3637
+sqlite "SELECT id FROM zz_cls_t LIMIT 1 INTO @x": 1e226a92f00ebce4
+sqlite "SELECT 1 INTO @x FOR UPDATE": a4a7ae4e35f016d3
+sqlite "SELECT * FROM zz_cls_t INTO OUTFILE '/tmp/zz_cls_out'": 6d5a6538d1a520a2
+sqlite "SELECT * INTO OUTFILE '/tmp/zz_cls_out' FROM zz_cls_t": 686fea1c97a6d312
+sqlite "SELECT b FROM zz_cls_t LIMIT 1 INTO DUMPFILE '/tmp/zz_cls_dump'": dcd88b130d56db26
+sqlite "TABLE zz_cls_t INTO OUTFILE '/tmp/zz_cls_out'": 064d4d74088d53a3
+sqlite "SELECT 1 INTO @a, zz_local": 62cd6c24f8bc6909
+sqlite "SELECT LOAD_FILE('/etc/hostname')": 8148c6b841e92282
+sqlite "SELECT load_file('/etc/hostname')": be6add21a4e7b782
+sqlite "SELECT `LOAD_FILE`('/etc/hostname')": c0a996861b88868a
+sqlite "SELECT LOAD_FILE ('/etc/hostname')": b1ae33d67b5263b4
+sqlite "SELECT LOAD_FILE/**/('/etc/hostname')": b6bb40edc0c840cc
+sqlite "SELECT * FROM zz_cls_t WHERE b = LOAD_FILE('/etc/hostname')": 001a8d7d4dd0842e
+sqlite "SELECT * FROM zz_cls_t t JOIN zz_cls_u u ON LOAD_FILE('/x') = u.id": 4d036b072d028d3c
+sqlite "SELECT GET_LOCK('zz_cls', 0)": 68dbc294a9adaa1a
+sqlite "SELECT RELEASE_LOCK('zz_cls')": 6ef0605b04cfd0c1
+sqlite "SELECT RELEASE_ALL_LOCKS()": ff9027017b135063
+sqlite "DO GET_LOCK('zz_cls', 0)": ff952642fbe924bf
+sqlite "SHOW TABLES WHERE GET_LOCK('zz_cls', 0)": 8a6244ef061c4f51
+sqlite "SET @x = LOAD_FILE('/etc/hostname')": 932506fe777c4429
+sqlite "INSERT INTO zz_cls_t (id, b) VALUES (9, LOAD_FILE('/etc/hostname'))": 75c4919b912fd91d
+sqlite "SELECT zz_cls_f()": 503e754960e4a693
+sqlite "SELECT zz_classify.zz_cls_f()": 3477406529a0243c
+sqlite "SELECT `zz_classify`.`zz_cls_f`()": 615658b9487b2b25
+sqlite "SELECT sys_exec('id')": 8c44a84f575193ef
+sqlite "SELECT `sys_exec`('id')": b52c8db6c2c6d52f
+sqlite "SELECT * FROM zz_cls_t WHERE zz_cls_f() = a": 5b52e591a57117c9
+sqlite "SELECT a DIV (2) FROM zz_cls_t": a2a8581e6ea2ec78
+sqlite "DO 1 + 1": d3937f7aeab4c41b
+sqlite "DO SLEEP(0)": 354d491075b656fa
+sqlite "DO zz_cls_f()": 248cfa2e97e98942
+sqlite "DO zz_classify.zz_cls_f()": 3213056f237dc5f1
+sqlite "SELECT VECTOR_DIM(STRING_TO_VECTOR('[1, 2]'))": 0b596e11ccb47094
+sqlite "SELECT 3 MEMBER OF ('[1, 3]')": 886550884af03d1e
+sqlite "SELECT * FROM (SELECT 1) d (a)": 021f7d059f4ff146
+sqlite "SELECT CONVERT('2020-01-01', DATETIME(6)), CONVERT('a', NCHAR(2))": 7baae90e97c71295
+sqlite "SELECT JSON_VALUE('{\"a\": 1}', '$.a' RETURNING DECIMAL(4, 2))": f84a94529e736aa7
+sqlite "SELECT text('x')": b525859fd81c38d4
+sqlite "SELECT hash(1)": 56c16e041f35651a
+sqlite "SHOW TABLES": e47a242b7d8fa3a5
+sqlite "SHOW FULL TABLES FROM zz_classify LIKE 'zz%'": 5c0ce6bbe49429a0
+sqlite "SHOW DATABASES": 7821257036197ca5
+sqlite "SHOW COLUMNS FROM zz_cls_t": ce7a3d70b146d844
+sqlite "SHOW FULL COLUMNS FROM zz_cls_t WHERE Field = 'id'": 32720344f4fb2c30
+sqlite "SHOW INDEX FROM zz_cls_t": ba360860ce11a4d6
+sqlite "SHOW CREATE TABLE zz_cls_t": 3d37cb2fb626013e
+sqlite "SHOW CREATE VIEW zz_cls_v": a9224c80775d3e12
+sqlite "SHOW CREATE DATABASE zz_classify": 4864f71810d74ccb
+sqlite "SHOW CREATE PROCEDURE zz_cls_p": da01985155ed9c05
+sqlite "SHOW CREATE USER CURRENT_USER": fa2d1d26d799cc50
+sqlite "SHOW TABLE STATUS": 14567c111937526c
+sqlite "SHOW VARIABLES LIKE 'sql_mode'": 42c0b448630efe1f
+sqlite "SHOW SESSION VARIABLES WHERE Variable_name = 'autocommit'": 542c6a51f7136f91
+sqlite "SHOW GLOBAL STATUS LIKE 'Uptime'": 62c736489ea07834
+sqlite "SHOW PROCESSLIST": beb252ab721e2f08
+sqlite "SHOW FULL PROCESSLIST": 88c62b01b959f1b1
+sqlite "SHOW GRANTS": 75553b9d826e982b
+sqlite "SHOW GRANTS FOR CURRENT_USER": 05444f495c9bf8e6
+sqlite "SHOW PRIVILEGES": 1d29760d63ebd8a6
+sqlite "SHOW WARNINGS": 78e6c550cd52ff1b
+sqlite "SHOW ERRORS": 45baaad5f777c90f
+sqlite "SHOW COUNT(*) WARNINGS": 51e28ed98b3ce8f7
+sqlite "SHOW ENGINES": 248f476b71f49232
+sqlite "SHOW ENGINE INNODB STATUS": f398da46010ebd9b
+sqlite "SHOW CHARACTER SET": d148479d7155627a
+sqlite "SHOW COLLATION LIKE 'utf8mb4_bin'": cb4e425d522fddbe
+sqlite "SHOW TRIGGERS": e6e3175e555632f7
+sqlite "SHOW PROCEDURE STATUS WHERE Db = 'zz_classify'": 300ae54f79c8983c
+sqlite "SHOW FUNCTION STATUS": e6b46d7f3e9d0531
+sqlite "SHOW EVENTS": 1a514d6c3ff91911
+sqlite "SHOW OPEN TABLES": ce46eafb43e6482d
+sqlite "SHOW PLUGINS": 10779e09025db6e1
+sqlite "SHOW BINARY LOGS": 45d1cb5f53958ce8
+sqlite "SHOW BINLOG EVENTS": eead7225dfacf9a8
+sqlite "SHOW REPLICA STATUS": bd96eb41bcacd489
+sqlite "SHOW PROFILES": 26bd4187a2a49b72
+sqlite "SHOW STATUS": 5e6ceff3dd9e8964
+sqlite "DESCRIBE zz_cls_t": 035bf3e4f49f4684
+sqlite "DESC zz_cls_t": e8ce330c313e5a47
+sqlite "DESCRIBE zz_cls_t id": 1cbdbd577421b162
+sqlite "DESC zz_cls_t 'i%'": eed344f84e333412
+sqlite "EXPLAIN zz_cls_t": b82c6af9193c32c6
+sqlite "HELP 'contents'": 815eb83770e7418f
+sqlite "XA RECOVER": 9739538e413452b9
+sqlite "GET DIAGNOSTICS @n = NUMBER": 3a7103b1bc714485
+sqlite "GET DIAGNOSTICS CONDITION 1 @c = MYSQL_ERRNO": 0b8bba5168e07452
+sqlite "SIGNAL SQLSTATE '45000'": 9bfd921f347247ce
+sqlite "EXPLAIN SELECT * FROM zz_cls_t": 581d2fcb01d7a198
+sqlite "EXPLAIN FORMAT=JSON SELECT * FROM zz_cls_t": 985bc21478b36ce5
+sqlite "EXPLAIN FORMAT = TREE SELECT * FROM zz_cls_t": 3e51319d16d5a491
+sqlite "EXPLAIN FORMAT='JSON' SELECT 1": ea037c2d6160858b
+sqlite "DESCRIBE SELECT * FROM zz_cls_t": 7984ec9a40f6aaf2
+sqlite "DESC FORMAT=TRADITIONAL SELECT 1": 2cc8bdb9f80a47c7
+sqlite "EXPLAIN TABLE zz_cls_t": 01735960a93effe5
+sqlite "EXPLAIN WITH c AS (SELECT 1) SELECT * FROM c": 6668b3356dd79780
+sqlite "EXPLAIN (SELECT 1) UNION (SELECT 2)": 2521c823da2c226e
+sqlite "EXPLAIN SELECT * FROM zz_cls_t FOR UPDATE": a660c4f3deb7a0d4
+sqlite "EXPLAIN SELECT * FROM zz_cls_t INTO OUTFILE '/tmp/zz_cls_out'": 4f8e35a3935cebbc
+sqlite "EXPLAIN DELETE FROM zz_cls_t": 0836892051ad7f08
+sqlite "EXPLAIN UPDATE zz_cls_t SET a = 1": 6b6fb389b257d10e
+sqlite "EXPLAIN INSERT INTO zz_cls_t VALUES (9, 9, 'x', NULL, NULL)": df701a543f37a70f
+sqlite "EXPLAIN REPLACE INTO zz_cls_t VALUES (9, 9, 'x', NULL, NULL)": 857d38e67102431c
+sqlite "EXPLAIN FORMAT=JSON DELETE FROM zz_cls_t WHERE id = 1": dc35a09e9e184d07
+sqlite "EXPLAIN ANALYZE SELECT * FROM zz_cls_t": e019f9c3f6d03944
+sqlite "EXPLAIN ANALYZE FORMAT=TREE SELECT * FROM zz_cls_t": 6d4cb455fb7a22be
+sqlite "EXPLAIN FORMAT=TREE ANALYZE SELECT 1": a8457d50a9bb3a06
+sqlite "EXPLAIN ANALYZE UPDATE zz_cls_t SET a = 1 WHERE id = 1": d46523045ee2878e
+sqlite "EXPLAIN ANALYZE DELETE FROM zz_cls_t": da54b74bdb30e45b
+sqlite "EXPLAIN ANALYZE SELECT * FROM zz_cls_t FOR UPDATE": a697fc31b3fa27aa
+sqlite "EXPLAIN ANALYZE SELECT GET_LOCK('zz_cls', 0)": 5f0546a596c40ab5
+sqlite "EXPLAIN SELECT zz_cls_f()": 11ce69d4f09afd09
+sqlite "EXPLAIN ANALYZE SELECT zz_cls_f()": dc27b0d101979d1c
+sqlite "EXPLAIN ANALYZE SELECT zz_classify.zz_cls_f(id) FROM zz_cls_t": c7b85aa548968a57
+sqlite "EXPLAIN ANALYZE SELECT * FROM zz_cls_t WHERE a = zz_cls_f()": 15bda38d92361bfb
+sqlite "EXPLAIN ANALYZE UPDATE zz_cls_t SET a = zz_cls_f() WHERE id = 1": 05ba5aaf7fb3f477
+sqlite "EXPLAIN ANALYZE SELECT ABS(a) FROM zz_cls_t": 5ac81d68044fa9b7
+sqlite "EXPLAIN FOR CONNECTION 1": c8c3e55bc2314999
+sqlite "EXPLAIN FORMAT=JSON INTO @p SELECT 1": 691aa22eb438c128
+sqlite "EXPLAIN SELEC 1": 4446f91a186d6b3a
+sqlite "EXPLAIN": eb3e8b03411a6d79
+sqlite "EXPLAIN ANALYZE zz_cls_t": d71b48b2752bae87
+sqlite "EXPLAIN /*!80000 ANALYZE */ DELETE FROM zz_cls_t": 48588347b118c3e8
+sqlite "INSERT INTO zz_cls_t VALUES (9, 9, 'x', NULL, NULL)": cdf092bb69125f06
+sqlite "INSERT INTO zz_cls_t (id, a) VALUES (9, 9), (10, 10)": 2f579a83e460e303
+sqlite "INSERT zz_cls_t (id) VALUES (9)": 1ec361efca3d00d4
+sqlite "INSERT INTO zz_classify.zz_cls_t (id) VALUES (9)": 743520bce811a3f0
+sqlite "REPLACE INTO `zz_classify`.`zz_cls_t` (id) VALUES (1)": 4dbc218718fb9289
+sqlite "SELECT `for` `update` FROM (SELECT 1 AS `for`) AS d": a5a534b035a1183e
+sqlite "INSERT INTO zz_cls_t SET id = 9, a = 9": 5305ac75249ba001
+sqlite "INSERT IGNORE INTO zz_cls_t (id) VALUES (1)": 626c1a20b423d5a9
+sqlite "INSERT LOW_PRIORITY INTO zz_cls_t (id) VALUES (9)": 3280c4bbb8a7eecf
+sqlite "INSERT INTO zz_cls_t (id, a) VALUES (1, 1) ON DUPLICATE KEY UPDATE a = VALUES(a) + 1": 09a952f69dc988b3
+sqlite "INSERT INTO zz_cls_t (id, a) VALUES (1, 1) AS n ON DUPLICATE KEY UPDATE a = n.a": d49df48d82cfffc3
+sqlite "INSERT INTO zz_cls_t (id) SELECT id + 100 FROM zz_cls_u": 26fb9cbf16171628
+sqlite "INSERT INTO zz_cls_t (id) TABLE zz_cls_u": e4311649ffa83c26
+sqlite "INSERT INTO zz_cls_t (id) VALUES (zz_cls_f())": d85eda47815fba5e
+sqlite "REPLACE INTO zz_cls_t VALUES (1, 1, 'r', NULL, NULL)": 52eccad4dabf3466
+sqlite "REPLACE zz_cls_t (id) VALUES (1)": 9689554ebfd05954
+sqlite "REPLACE INTO zz_cls_t (id) SELECT t_id FROM zz_cls_u": 4122541ffcb1bf0f
+sqlite "INSERT /*+ SET_VAR(foreign_key_checks = 0) */ INTO zz_cls_t (id) VALUES (9)": e9bb2c2ca9f2da2e
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE id = 1": dea5ec540de278f1
+sqlite "UPDATE zz_cls_t SET a = 1": 9f77c62b832c6718
+sqlite "UPDATE zz_cls_t SET a = 1 LIMIT 1": c76957e5f7e149c9
+sqlite "UPDATE zz_cls_t SET a = 1 ORDER BY id LIMIT 1": 4078e1d53488c0e5
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE 1 = 1": b152116e5015a37f
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE TRUE": 76aee404ce7fea50
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE 1": 6dca3be0217073d1
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE NOT FALSE": 4b35475a4787839c
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE id = id": 9cb7549ab65ca4f5
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE id <=> id": 3414ede0c4c92511
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE (id = 5 OR 1 = 1)": 519204a52ab5613a
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE id = 5 || TRUE": a79b89ff0860c831
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE 1 = 1 AND TRUE": 4b5f8a6de95f26c3
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE 1 = 1 AND id = 5": e7f10a4be49f7252
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE 2 > 1": 01888896bb52bf07
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE @x = 1": 55566b594a66b813
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE NOW() > '2000-01-01'": f9ba08c2dad605bb
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE CURRENT_DATE > '2000-01-01' - INTERVAL 1 DAY": c4151db574d213c0
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE 'a' = 'A' COLLATE utf8mb4_bin": 351b336fe17c0389
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE _utf8mb4'x' = 'x'": fe92c9ec525c3495
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE d > NOW() - INTERVAL 1 DAY": c2a13180714fac11
+sqlite "UPDATE zz_cls_t SET a = 1 WHERE `a` IS NULL": d0fc3e0aa1dfa476
+sqlite "UPDATE zz_cls_t SET a = (SELECT MAX(t_id) FROM zz_cls_u WHERE t_id > 0)": 20b6d3546c89d59d
+sqlite "UPDATE LOW_PRIORITY IGNORE zz_cls_t SET a = 1 WHERE id = 1": 1fc28103e67151f7
+sqlite "UPDATE zz_cls_t t JOIN zz_cls_u u ON u.t_id = t.id SET t.a = 1": b025c5cbc7806c6b
+sqlite "UPDATE zz_cls_t t JOIN zz_cls_u u ON u.t_id = t.id SET t.a = 1 WHERE u.id = 1": 9dc32f48e311da92
+sqlite "UPDATE zz_cls_t, zz_cls_u SET zz_cls_t.a = zz_cls_u.id WHERE zz_cls_t.id = zz_cls_u.t_id": b2fda92075bb3f30
+sqlite "UPDATE zz_cls_t SET a = zz_cls_f() WHERE id = 1": 3681c5481e5af810
+sqlite "UPDATE zz_cls_t, zz_cls_u SET zz_cls_t.a = 0 WHERE zz_cls_u.id = 1": 7c8e485bfcdc3cd9
+sqlite "UPDATE zz_cls_t t JOIN zz_cls_u u ON u.id = 1 SET t.a = 0 WHERE u.t_id = 2": bdc7c578443b3ab7
+sqlite "UPDATE zz_cls_t, zz_cls_u SET a = 0 WHERE zz_cls_u.id = 1": fb175f8e73d26ea6
+sqlite "UPDATE zz_cls_t t, zz_cls_u u SET t.a = u.id WHERE u.id = 1": df276f534ac4da22
+sqlite "UPDATE zz_cls_t": 0cc7f9205b6bcd11
+sqlite "DELETE FROM zz_cls_t WHERE id = 1": 03772f18122b3110
+sqlite "DELETE FROM zz_cls_t": f9b054dea43a1b0b
+sqlite "delete from zz_cls_t": 995282f431db904b
+sqlite "DELETE FROM zz_cls_t LIMIT 1": 73e41ac1b7c41131
+sqlite "DELETE FROM zz_cls_t ORDER BY id LIMIT 1": ce6b68fbdda1c7a6
+sqlite "DELETE FROM zz_cls_t WHERE 1": 3c39fe8c49dee225
+sqlite "DELETE FROM zz_cls_t WHERE a = a": 7b7af58ecbc45876
+sqlite "DELETE FROM zz_cls_t WHERE ((1 = 1))": 9f9f3ee83279ea28
+sqlite "DELETE FROM zz_cls_t WHERE 0": 41b3f8fc548e71ca
+sqlite "DELETE FROM zz_cls_t WHERE EXISTS (SELECT 1)": 379c3202fc4bef76
+sqlite "DELETE FROM zz_cls_t WHERE id IN (SELECT t_id FROM zz_cls_u)": 56dcf93c90c21351
+sqlite "DELETE LOW_PRIORITY QUICK IGNORE FROM zz_cls_t WHERE id = 1": a93b64196f4afa12
+sqlite "DELETE FROM zz_cls_t PARTITION (p0) WHERE id = 1": 79356c0101993e68
+sqlite "DELETE zz_cls_t FROM zz_cls_t JOIN zz_cls_u ON zz_cls_u.t_id = zz_cls_t.id": 2f09e96085884c75
+sqlite "DELETE t, u FROM zz_cls_t t JOIN zz_cls_u u ON u.t_id = t.id WHERE t.id = 1": ba67cdec80a2faea
+sqlite "DELETE FROM t USING zz_cls_t AS t JOIN zz_cls_u AS u ON u.t_id = t.id": e1c5bd3e5552da8c
+sqlite "DELETE FROM zz_cls_t USING zz_cls_t JOIN zz_cls_u ON zz_cls_u.t_id = zz_cls_t.id WHERE zz_cls_u.id = 1": 87b0fd91159483ac
+sqlite "DELETE FROM zz_cls_t /* WHERE id = 1 */": 5845fc7cb9fba0bc
+sqlite "DELETE FROM zz_cls_t -- WHERE id = 1": 0abd2110617278f6
+sqlite "DELETE FROM zz_cls_t WHERE b = 'x' # comment": 522a04cdad9622fd
+sqlite "DELETE zz_cls_t FROM zz_cls_t, zz_cls_u WHERE zz_cls_u.id = 1": 24107d5707dbddd9
+sqlite "DELETE t FROM zz_cls_t t JOIN zz_cls_u u ON u.id = 1 WHERE u.t_id = 2": f742b264b44f84f2
+sqlite "DELETE FROM zz_cls_t USING zz_cls_t, zz_cls_u WHERE zz_cls_u.id = 1": f0dc9161f6a9f389
+sqlite "DELETE zz_cls_t.* FROM zz_cls_t, zz_cls_u WHERE `zz_cls_u`.`id` = 1": 4faa64e3cc1a0705
+sqlite "DELETE zz_cls_t FROM zz_cls_t, zz_cls_u WHERE zz_cls_u.t_id = zz_cls_t.id": b28e5efe94ba71f7
+sqlite "DELETE zz_cls_t FROM zz_cls_t, zz_cls_u WHERE id = 1": b20f5e15c1e47a7b
+sqlite "DELETE zz_cls_t FROM zz_cls_t JOIN zz_cls_u USING (id) WHERE zz_cls_u.id = 1": 22f0f6a0811827bb
+sqlite "DELETE t FROM zz_cls_t t JOIN zz_cls_u u ON u.t_id = t.id WHERE u.id = 1": 9ea68bf82ad47069
+sqlite "DELETE FROM zz_cls_t WHERE `id` = id": 16aeb9ef4896a132
+sqlite "DELETE FROM `zz_cls_t` WHERE zz_cls_t.id = `ZZ_CLS_T`.id": 4b8fa653bb644314
+sqlite "LOAD DATA INFILE '/tmp/zz_cls_in' INTO TABLE zz_cls_t": 0222c3bc98c1ed1c
+sqlite "LOAD DATA LOCAL INFILE '/tmp/zz_cls_in' INTO TABLE zz_cls_t": bfa6be7c3c6ec516
+sqlite "LOAD XML INFILE '/tmp/zz_cls_in' INTO TABLE zz_cls_t": 9e71076b7028963a
+sqlite "LOAD INDEX INTO CACHE zz_cls_t": faf495754c16d737
+sqlite "CREATE TABLE zz_cls_new (a INT)": 0aa95f8c89693237
+sqlite "CREATE TABLE IF NOT EXISTS zz_cls_new (a INT PRIMARY KEY, b VARCHAR(10) DEFAULT 'x', KEY k (b))": 0d61824bf9632fbe
+sqlite "CREATE TABLE zz_cls_new (a INT, CONSTRAINT c CHECK (a > 0), FOREIGN KEY (a) REFERENCES zz_cls_t (id))": f3e09345154ed2f1
+sqlite "CREATE TABLE zz_cls_new LIKE zz_cls_t": e08d82494a4036dc
+sqlite "CREATE TABLE zz_cls_new AS SELECT * FROM zz_cls_t": 952cfd815eaa8b76
+sqlite "CREATE TABLE zz_cls_new SELECT * FROM zz_cls_t": 6bb0f143716e0c3b
+sqlite "CREATE TABLE zz_cls_new (x INT) SELECT id AS x FROM zz_cls_t": 7937543e3f2ef122
+sqlite "CREATE TABLE zz_cls_new (SELECT id FROM zz_cls_t)": 5c2cc237ecf0da21
+sqlite "CREATE TABLE zz_cls_new AS TABLE zz_cls_t": eb168edcf545d1f6
+sqlite "CREATE TABLE zz_cls_new IGNORE SELECT * FROM zz_cls_t": 538e5e111c9f2b0f
+sqlite "CREATE TABLE zz_cls_new AS WITH c AS (SELECT 1 AS n) SELECT * FROM c": 1e5c281e393d5001
+sqlite "CREATE TABLE zz_cls_new AS SELECT LOAD_FILE('/etc/hostname') AS f": 4625d45c71efdf83
+sqlite "CREATE TEMPORARY TABLE zz_cls_tmp (a INT)": 40beeb8a660af592
+sqlite "CREATE TEMPORARY TABLE zz_cls_tmp AS SELECT * FROM zz_cls_t": 00f87dc9f5087f71
+sqlite "CREATE INDEX zz_cls_i ON zz_cls_t (b)": 15a3131348da0f65
+sqlite "CREATE UNIQUE INDEX zz_cls_i ON zz_cls_t (b(5))": e664cf120c5fe3c2
+sqlite "CREATE INDEX zz_cls_i ON zz_cls_t ((a + 1))": 11d89faac0e4863a
+sqlite "CREATE VIEW zz_cls_v2 AS SELECT * FROM zz_cls_t": 5712042a5f5c168d
+sqlite "CREATE OR REPLACE VIEW zz_cls_v2 (x) AS SELECT id FROM zz_cls_t": 05e2ca83d95315f0
+sqlite "CREATE ALGORITHM = MERGE SQL SECURITY INVOKER VIEW zz_cls_v2 AS SELECT LOAD_FILE('/x')": ec4195c1724f9baf
+sqlite "CREATE DATABASE zz_cls_db": cce92856b74f33e8
+sqlite "CREATE SCHEMA IF NOT EXISTS zz_cls_db": 02ad072c6260532e
+sqlite "CREATE PROCEDURE zz_cls_p2() SELECT 1": 8655890f523a203c
+sqlite "CREATE PROCEDURE zz_cls_p2() BEGIN DELETE FROM zz_cls_t; SELECT LOAD_FILE('/x'); END": 64d550fdbc5c26d0
+sqlite "CREATE DEFINER = CURRENT_USER PROCEDURE zz_cls_p2(IN n INT)\nBEGIN\n  DECLARE v INT DEFAULT 0;\n  SET v = n;\n  SELECT v;\nEND": 15e7dec9f9638467
+sqlite "CREATE DEFINER = `root`@`%` PROCEDURE zz_cls_p2() SELECT 1": b77ed5b7099a1ce3
+sqlite "CREATE FUNCTION zz_cls_f2() RETURNS INT DETERMINISTIC RETURN 1": 9584545582b10549
+sqlite "CREATE FUNCTION zz_cls_f2(x INT) RETURNS INT DETERMINISTIC BEGIN RETURN x + 1; END": 443c8b17bc182c2b
+sqlite "CREATE TRIGGER zz_cls_tr BEFORE INSERT ON zz_cls_t FOR EACH ROW SET NEW.a = 1": 6c02583732062bf7
+sqlite "CREATE TRIGGER zz_cls_tr BEFORE UPDATE ON zz_cls_t FOR EACH ROW BEGIN IF NEW.a < 0 THEN SET NEW.a = 0; END IF; END": 5db4c3de9a129da1
+sqlite "CREATE EVENT zz_cls_e ON SCHEDULE EVERY 1 DAY DO DELETE FROM zz_cls_t": bc9033cef7e965bd
+sqlite "CREATE EVENT zz_cls_e ON SCHEDULE AT CURRENT_TIMESTAMP DO DELETE FROM zz_cls_t WHERE id = 1": 868b03c25affde8b
+sqlite "CREATE EVENT zz_cls_e ON SCHEDULE EVERY 1 DAY DO BEGIN DELETE FROM zz_cls_t WHERE id = 1; END": d466d96f0584e58c
+sqlite "CREATE EVENT zz_cls_e ON SCHEDULE EVERY 1 DAY DO SELECT LOAD_FILE('/x')": 548d20860664b9ad
+sqlite "ALTER EVENT zz_cls_e DO TRUNCATE zz_cls_t": a8e61a0afbc4ca46
+sqlite "ALTER EVENT zz_cls_e RENAME TO zz_cls_e2 DO DELETE FROM zz_cls_t": d2d1fbbeb1a51758
+sqlite "ALTER EVENT zz_cls_e DO RENAME TABLE zz_cls_t TO zz_cls_t9": 82b75207b332a2ca
+sqlite "CREATE EVENT zz_cls_e ON SCHEDULE EVERY 1 DAY DO CREATE EVENT zz_cls_e2 ON SCHEDULE EVERY 1 DAY DO SELECT 1": b6457921556e2ad6
+sqlite "CREATE FUNCTION zz_cls_udf RETURNS STRING SONAME 'zz.so'": bb4feba8649b0577
+sqlite "CREATE AGGREGATE FUNCTION zz_cls_udf RETURNS INTEGER SONAME 'zz.so'": 1a05efd2be88568e
+sqlite "CREATE USER zz_cls_user IDENTIFIED BY 'zz'": 66783f7b4eac02b2
+sqlite "CREATE ROLE zz_cls_role": b36b8dbd9f0e1510
+sqlite "CREATE TABLESPACE zz_cls_ts ADD DATAFILE 'zz_cls_ts.ibd'": e11d57132ed28c83
+sqlite "CREATE SERVER zz_cls_s FOREIGN DATA WRAPPER mysql OPTIONS (HOST 'x')": 3905896c6c04ef80
+sqlite "CREATE SPATIAL REFERENCE SYSTEM 4120999 NAME 'zz' DEFINITION 'x'": 42737f40f00f506a
+sqlite "CREATE RESOURCE GROUP zz_cls_rg TYPE = USER": 11f1228699dab9ca
+sqlite "CREATE": dc9396b51d8eefc1
+sqlite "CREATE WIDGET zz_cls_w": 5da8d669903e1752
+sqlite "ALTER TABLE zz_cls_t ADD COLUMN zz_c INT": 81cf468c17f669a2
+sqlite "ALTER TABLE zz_cls_t ADD INDEX zz_i (b), ALGORITHM = INPLACE, LOCK = NONE": 4366f55352e2dcb8
+sqlite "ALTER TABLE zz_cls_t ALTER COLUMN a SET DEFAULT 1": 96ac19d37687f70f
+sqlite "ALTER TABLE zz_cls_t ALTER COLUMN a DROP DEFAULT": c979b7b1ce8610dc
+sqlite "ALTER TABLE zz_cls_t ALTER a DROP DEFAULT": 60e4f992133e833d
+sqlite "ALTER TABLE zz_cls_t DROP COLUMN a": 3828c7e38417ed7c
+sqlite "ALTER TABLE zz_cls_t DROP a": ee325d96f3d838fe
+sqlite "ALTER TABLE zz_cls_t ADD COLUMN zz_c INT, DROP COLUMN a": d488b3c297bdfda0
+sqlite "ALTER TABLE zz_cls_t DROP INDEX zz_cls_a": e65f9c45b354f409
+sqlite "ALTER TABLE zz_cls_t DROP KEY zz_cls_a": 283c32ed6ac7b495
+sqlite "ALTER TABLE zz_cls_t DROP PRIMARY KEY": 2fb6df4649070f70
+sqlite "ALTER TABLE zz_cls_u DROP FOREIGN KEY zz_cls_fk": 6daecc7fdf67639a
+sqlite "ALTER TABLE zz_cls_t DROP CHECK zz_c": ee17b0a6ed7fce23
+sqlite "ALTER TABLE zz_cls_t DROP CONSTRAINT zz_c": 8a3508b9533958be
+sqlite "ALTER TABLE zz_cls_t DROP PARTITION p0": f9900f9749217a35
+sqlite "ALTER TABLE zz_cls_t MODIFY a BIGINT": 985b32cd05dd2bac
+sqlite "ALTER TABLE zz_cls_t MODIFY COLUMN b VARCHAR(5)": bd343a02bdc268d6
+sqlite "ALTER TABLE zz_cls_t CHANGE a a2 INT": 7bb88a236d1b3f48
+sqlite "ALTER TABLE zz_cls_t CHANGE COLUMN a a INT NOT NULL": 9a57749db9afa619
+sqlite "ALTER TABLE zz_cls_t CONVERT TO CHARACTER SET latin1": 3f6735948d70b0ee
+sqlite "ALTER TABLE zz_cls_t RENAME TO zz_cls_t9": 70dbba3ad43efea7
+sqlite "ALTER TABLE zz_cls_t RENAME AS zz_cls_t9": b519421b3d6b2c5e
+sqlite "ALTER TABLE zz_cls_t RENAME COLUMN a TO a9": e8059540a407724e
+sqlite "ALTER TABLE zz_cls_t RENAME INDEX zz_cls_a TO zz_cls_a9": 5b8e5bafbdcb4596
+sqlite "ALTER TABLE zz_cls_t RENAME COLUMN a TO a9, DROP COLUMN b": 32bef167178c51ff
+sqlite "ALTER TABLE zz_cls_t TRUNCATE PARTITION p0": 6637f658a7e22242
+sqlite "ALTER TABLE zz_cls_t DISCARD TABLESPACE": c1caf3821ad1aedc
+sqlite "ALTER TABLE zz_cls_t EXCHANGE PARTITION p0 WITH TABLE zz_cls_u": b6517015f2842acf
+sqlite "ALTER TABLE zz_cls_t REMOVE PARTITIONING": bfbe97f7abee95c6
+sqlite "ALTER TABLE zz_cls_t ENGINE = InnoDB": fd936589b43b8916
+sqlite "ALTER TABLE zz_cls_t ENGINE = BLACKHOLE": e4554f4907e8b0d6
+sqlite "ALTER TABLE zz_cls_t ENGINE BLACKHOLE": 2b5245fac563e5a9
+sqlite "ALTER TABLE zz_cls_t ENGINE = 'BLACKHOLE'": a86c43d2c5e8cc26
+sqlite "ALTER TABLE zz_cls_t ENGINE = `blackhole`": 6e2ef96dcad2652b
+sqlite "ALTER TABLE zz_cls_t COMMENT 'drop me'": 24aebad93f30445e
+sqlite "ALTER TABLE zz_cls_t ADD COLUMN zz_c INT DEFAULT (ABS(1))": d57761b767d1750a
+sqlite "ALTER DATABASE zz_classify CHARACTER SET utf8mb4": e81d4511e5632acf
+sqlite "ALTER VIEW zz_cls_v AS SELECT id, a FROM zz_cls_t": f68b00ced20033cc
+sqlite "ALTER PROCEDURE zz_cls_p COMMENT 'x'": 7d9176ffadee2fcd
+sqlite "ALTER EVENT zz_cls_e RENAME TO zz_cls_e2": f6fc5d69a32a672b
+sqlite "ALTER USER CURRENT_USER IDENTIFIED BY 'zz'": f68f02a999ef862a
+sqlite "ALTER USER zz_cls_user ACCOUNT LOCK": 00e893988a98b675
+sqlite "ALTER INSTANCE ROTATE INNODB MASTER KEY": d2d736e1f6d0c044
+sqlite "ALTER TABLESPACE zz_cls_ts RENAME TO zz_cls_ts2": fd1d335ce151f768
+sqlite "ALTER": 422be2f584b6e766
+sqlite "DROP TABLE zz_cls_t": 451198e9754ae551
+sqlite "DROP TABLE IF EXISTS zz_cls_new": 953260edafc1dd00
+sqlite "DROP TABLE zz_cls_t, zz_cls_u": 71846d5efc954cc5
+sqlite "DROP TEMPORARY TABLE IF EXISTS zz_cls_tmp": 90d732c1b1edcdd9
+sqlite "DROP VIEW zz_cls_v": d8e97f49e0f2c9a5
+sqlite "DROP DATABASE zz_cls_db": 297ec5f02da4d81b
+sqlite "DROP SCHEMA IF EXISTS zz_cls_db": 68c73a4da00bc772
+sqlite "DROP INDEX zz_cls_a ON zz_cls_t": 045ad06cb65c945a
+sqlite "DROP PROCEDURE zz_cls_p": b764277aff4eb9e6
+sqlite "DROP FUNCTION IF EXISTS zz_cls_f": 3b36b3094ea47ea4
+sqlite "DROP TRIGGER IF EXISTS zz_cls_tr": b6c102ccbba61fc9
+sqlite "DROP EVENT IF EXISTS zz_cls_e": 006ffec6830c8ebd
+sqlite "DROP USER zz_cls_user": a382d63b1895846b
+sqlite "DROP ROLE zz_cls_role": 4e3d81a3f6a7a197
+sqlite "DROP PREPARE zz_s": 5a6841c500978195
+sqlite "DEALLOCATE PREPARE zz_s": c73a76df06f1c838
+sqlite "RENAME TABLE zz_cls_t TO zz_cls_t9": 56f0cc0da0f93fea
+sqlite "RENAME TABLE zz_cls_t TO zz_cls_t9, zz_cls_u TO zz_cls_t": 36c43c7daee358b9
+sqlite "RENAME USER zz_cls_user TO zz_cls_user2": 35f89e83e2a99638
+sqlite "TRUNCATE TABLE zz_cls_t": 52614faef2317aea
+sqlite "TRUNCATE zz_cls_t": 2851ded63fd49fdf
+sqlite "SELECT TRUNCATE(1.5, 0)": fd3ccaec918e3026
+sqlite "GRANT SELECT ON zz_classify.* TO zz_cls_user": 70200d4c6c9f54e2
+sqlite "GRANT ALL ON *.* TO zz_cls_user WITH GRANT OPTION": 81b73b60490fb993
+sqlite "GRANT zz_cls_role TO zz_cls_user": 917c694e9df8c181
+sqlite "REVOKE SELECT ON zz_classify.* FROM zz_cls_user": 8c3eba7b6c0cc43a
+sqlite "REVOKE ALL PRIVILEGES, GRANT OPTION FROM zz_cls_user": c9387e6ee26baac9
+sqlite "SET PASSWORD = 'zz'": c1b60c3f7f1ed74a
+sqlite "SET PASSWORD FOR zz_cls_user = 'zz'": fb72b41e779dc1c9
+sqlite "SET DEFAULT ROLE ALL TO zz_cls_user": 6d566f4b47829279
+sqlite "SET ROLE ALL": 23aad80589909478
+sqlite "SET ROLE NONE": 2fb74488497b9ef7
+sqlite "START TRANSACTION": f0d6380497d77a72
+sqlite "START TRANSACTION READ ONLY": 0b88c9461018b735
+sqlite "START TRANSACTION READ WRITE": 580bfd304c68ebff
+sqlite "START TRANSACTION WITH CONSISTENT SNAPSHOT": 868b339e9413005a
+sqlite "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ WRITE": 576b1965a70ea67f
+sqlite "start transaction read write": e67d3058314ddc1f
+sqlite "BEGIN": 626c10ae734d0c1d
+sqlite "BEGIN WORK": cdbc5994b1c4b323
+sqlite "BEGIN SELECT 1": 6383fc5d96e87a4e
+sqlite "COMMIT": d9fed03dc97d9acc
+sqlite "COMMIT WORK": 23618372070705da
+sqlite "COMMIT AND NO CHAIN NO RELEASE": e02e9a15d29a599f
+sqlite "ROLLBACK": 72fec188cc45cb43
+sqlite "ROLLBACK WORK": c8c0215915c527d1
+sqlite "ROLLBACK TO SAVEPOINT zz_sp": c83a4b8d87cbf09f
+sqlite "ROLLBACK TO zz_sp": f59432f0eddac1f1
+sqlite "SAVEPOINT zz_sp": 3f80cb62f9ed39fd
+sqlite "RELEASE SAVEPOINT zz_sp": 6d4237f84ae78b4b
+sqlite "RELEASE zz_sp": fba687e8982defd1
+sqlite "SET TRANSACTION READ ONLY": f530fec27407ed44
+sqlite "SET TRANSACTION ISOLATION LEVEL READ COMMITTED": 406c111c6858e8cf
+sqlite "SET SESSION TRANSACTION ISOLATION LEVEL SERIALIZABLE, READ ONLY": 2fae9b20d1670858
+sqlite "SET TRANSACTION READ WRITE": 9e621de7b47dc59c
+sqlite "SET SESSION TRANSACTION READ WRITE": 5e3ce8a1d88f5a16
+sqlite "SET SESSION TRANSACTION `READ` WRITE": 8b8758bb3a2697da
+sqlite "START TRANSACTION `READ` WRITE": 8e3e88015147825c
+sqlite "SET LOCAL TRANSACTION READ WRITE": 32346ff91ca50c61
+sqlite "SET GLOBAL TRANSACTION READ WRITE": 79d9bba806596b64
+sqlite "SET autocommit = 0": 7a3f17291220086a
+sqlite "SET autocommit = 1": af45da84c3b6c9f9
+sqlite "SET autocommit = ON": 8234bcd554ce55e2
+sqlite "SET autocommit = DEFAULT": b06b76212ad1660a
+sqlite "SET @@autocommit = OFF": fb92e0c5e952716d
+sqlite "SET SESSION autocommit = 'OFF'": 246e952406b322ea
+sqlite "XA START 'zz'": 5441d2c6b5b46084
+sqlite "XA END 'zz'": 782778e6551463c8
+sqlite "XA PREPARE 'zz'": d2400d05116ffa79
+sqlite "XA COMMIT 'zz'": f2101ade8d4c91fb
+sqlite "XA ROLLBACK 'zz'": a30848e492c67b7a
+sqlite "UNLOCK TABLES": dcc66bf6fc449a32
+sqlite "UNLOCK INSTANCE": b3764c2000b90b46
+sqlite "SET transaction_read_only = OFF": fe7330d778c30373
+sqlite "SET transaction_read_only = 0": 2f508b4e01b266be
+sqlite "SET SESSION transaction_read_only = FALSE": 485c4f07fe02e74f
+sqlite "SET @@transaction_read_only = 'OFF'": 1c94491165c9b5f6
+sqlite "SET @@session.transaction_read_only = 0": 2869f6ffd67efa6a
+sqlite "SET @@SESSION.TRANSACTION_READ_ONLY = 0": c91d3c260771706a
+sqlite "SET LOCAL tx_read_only = 0": e44c25389aa5c351
+sqlite "SET transaction_read_only = DEFAULT": 807bebb83ef8ba78
+sqlite "SET transaction_read_only = @x": d5b7d045a48fe0d2
+sqlite "SET transaction_read_only = ON": 61d3ee31f07053e5
+sqlite "SET @@transaction_read_only = 1": 8b4a5eb27e3b4a62
+sqlite "SET GLOBAL transaction_read_only = OFF": 62ed34e6c0d5521e
+sqlite "SET @@global.transaction_read_only = OFF": 3aa5225954fa3c85
+sqlite "SET sql_select_limit = 10, transaction_read_only = OFF": 38e987ecd35e498b
+sqlite "SET @x = 1, transaction_read_only = 0": aaee0975c14e1300
+sqlite "SET @x = 1": 1a71cd1a2635f30e
+sqlite "SET @x := 1": 7fbef2409c30fda0
+sqlite "SET @x = 1, @y = 'a'": 9759d7dfdc66d009
+sqlite "SET @`x y` = 1, @'z' = 2": 67043de0acf5206b
+sqlite "SET @x = (SELECT MAX(id) FROM zz_cls_t)": 3cbcd187c8e69a5d
+sqlite "SET @x = zz_cls_f()": ab4f332307f09b5c
+sqlite "SET sql_select_limit = 100": 501e247979a7dcad
+sqlite "SET SESSION max_execution_time = 1000": 0def452193faed5c
+sqlite "SET @@session.time_zone = '+00:00'": 1298aee4ada5b154
+sqlite "SET @@time_zone = 'UTC', @@lc_time_names = 'en_US'": 3e50cb0d22ff0ae5
+sqlite "SET LOCAL group_concat_max_len = 100000": 94dac3d0ca802383
+sqlite "SET sql_select_limit = DEFAULT": e3edab60679b377c
+sqlite "SET optimizer_switch = 'index_merge=off'": 18dad3d7b9a3ba92
+sqlite "SET transaction_isolation = 'READ-COMMITTED'": 34b754fd17137f73
+sqlite "SET NAMES utf8mb4": 82f452ec7cf5c441
+sqlite "SET NAMES 'utf8mb4' COLLATE 'utf8mb4_bin'": 55aafef9bf116181
+sqlite "SET NAMES utf8": 45da26b175c44ef9
+sqlite "SET CHARACTER SET utf8mb4": 1984eec8d7f45b4b
+sqlite "SET CHARSET utf8mb4": 819f1a16d12be6c3
+sqlite "SET NAMES utf8mb4, transaction_read_only = 0": d426681b0c951eb4
+sqlite "SET NAMES utf8mb4, sql_log_bin = 0": a1ac89a92b49637e
+sqlite "SET @x = 1, NAMES gbk": 52bd03bc413c9a21
+sqlite "SET CHARACTER SET utf8mb4, @@session.transaction_read_only = OFF": 7c246c01765fb562
+sqlite "SET NAMES utf8mb4 COLLATE utf8mb4_bin, @x = 1": c1b4bb76a3cbb6bc
+sqlite "SET NAMES utf8mb4 utf8mb4": ebea664c6c23ea1f
+sqlite "SET ROLE ALL, transaction_read_only = 0": bbd0b4a78763bfac
+sqlite "SELECT 1 INTO @x FROM zz_cls_t INTO OUTFILE '/tmp/zz_cls_out'": af3a6524405c4532
+sqlite "SELECT 1 INTO @x FROM (SELECT 1 INTO @y) AS d": 7d58a84e119c6a95
+sqlite "SET character_set_client = utf8mb4": 665b7f8f1ddd30a7
+sqlite "SET NAMES gbk": 2702a194c9e6c52b
+sqlite "SET NAMES sjis": 97ea2214923037f3
+sqlite "SET NAMES DEFAULT": 30dd76fcc435f9d5
+sqlite "SET CHARACTER SET big5": fd486a7ee3b824a3
+sqlite "SET character_set_client = gbk": 02a6597ebfc9752d
+sqlite "SET sql_mode = 'ANSI_QUOTES'": 9a32880a761659d6
+sqlite "SET SESSION sql_mode = ''": 0eb307d44f971683
+sqlite "SET @@sql_mode = 'NO_BACKSLASH_ESCAPES'": 8af18336e4603d96
+sqlite "SET sql_log_bin = 0": 785a7a072fe95ff0
+sqlite "SET foreign_key_checks = 0": a81058a9096a9b7b
+sqlite "SET unique_checks = 0": d972d7cd5fdb8975
+sqlite "SET sql_safe_updates = 0": a86f661f7146126c
+sqlite "SET gtid_next = 'AUTOMATIC'": eb8e83c113402fc9
+sqlite "SET session_track_schema = OFF": 38faaf087aec99da
+sqlite "SET resultset_metadata = NONE": ec942c2a641d7f0e
+sqlite "SET timestamp = 1": b6396c259806cf5e
+sqlite "SET innodb_strict_mode = OFF": 45fb3aa3df53a153
+sqlite "SET a.b = 1": bf31f4ac64208b58
+sqlite "SET STATEMENT max_statement_time = 1 FOR DELETE FROM zz_cls_t": fa4803f7cf146e06
+sqlite "SET @x = 1, STATEMENT sql_select_limit = 1 FOR DELETE FROM zz_cls_t": 8e9fd1f357d386c8
+sqlite "SET @@session.sql_select_limit .x = 1": 0cc7159937b60982
+sqlite "CREATE TABLE event (a INT); DROP TABLE zz_cls_u": b35a0c1db3636b37
+sqlite "CREATE TABLE trigger AS SELECT LOAD_FILE('/etc/hostname')": b39ea6a3f8b236ba
+sqlite "ALTER TABLE event DROP COLUMN a": 4afc514506e9b529
+sqlite "SET GLOBAL max_connections = 151": cffe52b680d74bdb
+sqlite "SET @@global.max_connections = 151": 40d6092efe6eee3f
+sqlite "SET PERSIST max_connections = 151": 3919596ded3d55af
+sqlite "SET PERSIST_ONLY max_connections = 151": 9743e43616d3f409
+sqlite "SET @@persist.max_connections = 151": 92c3acdd06e17ab5
+sqlite "SET GLOBAL max_connections = 151, sql_select_limit = 10": 67be7da5977a65f5
+sqlite "SET sql_select_limit = 10, GLOBAL max_connections = 151": e092f6c0829377e1
+sqlite "SET GLOBAL max_connections = 151, SESSION sql_select_limit = 10": ed187e3f43549e29
+sqlite "SET RESOURCE GROUP zz_rg": 9340865c1498857c
+sqlite "SET `sql_mode` = ''": 593307576a41b54d
+sqlite "SET": 7b9e78b1ad01490c
+sqlite "SET x": 9fe5214415144e55
+sqlite "USE zz_classify": 1f53e92edc8b8945
+sqlite "USE `zz_classify`": b870fcb39051ee55
+sqlite "LOCK TABLES zz_cls_t READ": 4b0ddbacd14d1ace
+sqlite "LOCK TABLES zz_cls_t WRITE": 1c39b0a5114d1634
+sqlite "LOCK TABLE zz_cls_t AS t READ LOCAL, zz_cls_u WRITE": 7b09c1e948cb5deb
+sqlite "LOCK INSTANCE FOR BACKUP": e5401282b789ecbb
+sqlite "HANDLER zz_cls_t OPEN": 0882320f71cf2dfb
+sqlite "HANDLER zz_cls_t READ FIRST": 15992d151b56a883
+sqlite "HANDLER zz_cls_t CLOSE": a716ccf407ca2298
+sqlite "FLUSH TABLES WITH READ LOCK": 6ab7974d51e91772
+sqlite "FLUSH TABLES zz_cls_t WITH READ LOCK": f5e88df736a5cf91
+sqlite "FLUSH TABLES zz_cls_t FOR EXPORT": f8f1e29d44fcdbee
+sqlite "CALL zz_cls_p()": f73b0bec83a76824
+sqlite "CALL zz_cls_p": d0033cadcb6600a9
+sqlite "CALL zz_classify.zz_cls_p()": 18ce4cc747c7f18f
+sqlite "PREPARE zz_s FROM 'SELECT 1'": 5a0c6208e1af5bc7
+sqlite "PREPARE zz_s FROM @q": 0afdf80a0611367d
+sqlite "EXECUTE zz_s": 2c14fd62285d4261
+sqlite "EXECUTE zz_s USING @a, @b": 17ab0eaab122c0d9
+sqlite "ANALYZE TABLE zz_cls_t": 6ee8641bf4717a20
+sqlite "ANALYZE LOCAL TABLE zz_cls_t": 6a7916f5f3eece1e
+sqlite "ANALYZE TABLE zz_cls_t UPDATE HISTOGRAM ON a WITH 10 BUCKETS": 45af6f1b2c5b7cee
+sqlite "ANALYZE TABLE zz_cls_t DROP HISTOGRAM ON a": 8577d18c7b8a85e7
+sqlite "OPTIMIZE TABLE zz_cls_t": 4b15ba47af3bd063
+sqlite "OPTIMIZE NO_WRITE_TO_BINLOG TABLE zz_cls_t": f0f1ee377ae5564a
+sqlite "CHECK TABLE zz_cls_t": b3c790c91cfd280e
+sqlite "CHECK TABLE zz_cls_t FOR UPGRADE QUICK": cee9d8a2d39972db
+sqlite "CHECKSUM TABLE zz_cls_t": 1cf8608938225297
+sqlite "REPAIR TABLE zz_cls_t": 16482ab2e9130a03
+sqlite "REPAIR TABLE zz_cls_t USE_FRM": b5bd8a9ecee7d4bf
+sqlite "CACHE INDEX zz_cls_t IN zz_cache": c00eb1984f487891
+sqlite "KILL 1": 2cdd84c7ff58aea1
+sqlite "KILL QUERY 1": ea2b83555385fe18
+sqlite "KILL CONNECTION 1": 55e56e9a94ff67d0
+sqlite "SHUTDOWN": e4d4ee6560e3c1dc
+sqlite "RESTART": d900cd47a8369f0a
+sqlite "FLUSH PRIVILEGES": 5ff2500d9c6367bc
+sqlite "FLUSH LOGS": c8995c1fe49abe01
+sqlite "FLUSH STATUS": 17a27464646400b2
+sqlite "FLUSH TABLES": 563d1cfe8d566ef5
+sqlite "FLUSH LOCAL HOSTS": 7f80196c3102c562
+sqlite "RESET MASTER": 1f3efe89491f50b9
+sqlite "RESET BINARY LOGS AND GTIDS": 282f90cef23f8a4b
+sqlite "RESET REPLICA ALL": 4be5052792ba767f
+sqlite "RESET PERSIST": 40d27a8d422fb432
+sqlite "PURGE BINARY LOGS TO 'binlog.000001'": 109ec4363f294f0d
+sqlite "PURGE BINARY LOGS BEFORE NOW()": e0aedb373108f1a7
+sqlite "CHANGE REPLICATION SOURCE TO SOURCE_HOST = 'x'": 65b314c676047f9e
+sqlite "CHANGE MASTER TO MASTER_HOST = 'x'": 09b008e48944c178
+sqlite "CHANGE REPLICATION FILTER REPLICATE_DO_DB = (zz)": ee87f66d5944d46d
+sqlite "START REPLICA": d3ec4f3e865c435b
+sqlite "START SLAVE": 290714172e51df80
+sqlite "STOP REPLICA": 4eabe93afd5c31c8
+sqlite "START GROUP_REPLICATION": f46b308197e8ef36
+sqlite "STOP GROUP_REPLICATION": 8043bd8ef0890553
+sqlite "INSTALL PLUGIN zz SONAME 'zz.so'": 37395352fe04427f
+sqlite "UNINSTALL PLUGIN zz": 29ed238b0a20e9ab
+sqlite "INSTALL COMPONENT 'file://component_zz'": 107bdd291c51a485
+sqlite "CLONE LOCAL DATA DIRECTORY = '/tmp/zz'": 1edfd6b3dfc4e1e9
+sqlite "BINLOG 'AAAA'": 327ebc4a2619a0f9
+sqlite "IMPORT TABLE FROM '/tmp/zz.sdi'": be48bd00f37084ea
+sqlite "  \n\tSELECT\n1\n": 03a7b2fe7a3ff02b
+sqlite "sElEcT * fRoM zz_cls_t": 253212ffc7af8d20
+sqlite "DeLeTe FrOm zz_cls_t": 6866b468ccf72d6b
+sqlite "DELETE\nFROM\nzz_cls_t\n": 7995f4b4ed4f8593
+sqlite "DELETE FROM `zz_cls_t`": f3de2aaad1b97c59
+sqlite "DELETE FROM zz_classify.zz_cls_t": bcf300b5fc721f04
+sqlite "DELETE FROM `zz_classify`.`zz_cls_t` WHERE `id` = 1": 2d7a72473eb8cabe
+sqlite "UPDATE `zz_cls_t` SET `a` = 1 WHERE `id` = 1": 517166831fd71ed6
+sqlite "SELECT `select` FROM (SELECT 1 AS `select`) AS `from`": 9f230a1439d357ec
+sqlite "SELECT t.`delete` FROM (SELECT 1 AS `delete`) AS t": e94899ee505ed744
+sqlite "SELECT d.update FROM (SELECT 1 AS `update`) AS d": a783e59b4a1e1036
+sqlite "SELECT 'DELETE FROM zz_cls_t'": 25dc5f3ea827e727
+sqlite "SELECT \"DROP TABLE zz_cls_t\"": d517e6b7f70a6bd3
+sqlite "SELECT `DROP TABLE zz_cls_t` FROM (SELECT 1 AS `DROP TABLE zz_cls_t`) AS x": 4dc5d6e1cb29c8e5
+sqlite "SELECT * FROM zz_cls_t WHERE b = 'x\\' OR 1=1 -- '": 76cc996df4f5633c
+sqlite "SELECT * FROM zz_cls_t WHERE b = 'a''; DROP TABLE zz_cls_t; --'": c00ec6fc6e11934e
+sqlite "SELECT [a;b] FROM t; SELECT 2": 2d84eeb51853c0e6
+sqlite "SELECT \"a;b\" FROM t; SELECT 2": 638945e982d5ff98
+sqlite "SELECT X'00ff', x'AB' ; SELECT 'it''s'": ea2d10fe1ecb4634
+sqlite "SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1": 15e2c8e8e2728be6
+sqlite "SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3": 2db7797e454c6d3a
+sqlite "SELECT 1 /* open to the end; SELECT 2": 40b7de975db813a6
+sqlite "SELECT 1 -- a comment\r; SELECT 2\n; SELECT 3": 667283cc16f03725
+sqlite "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1": 46e56d1e68378b89
+sqlite "CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;": ddcf3677cc0e1675
+sqlite "EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1": bb5d27d8fea95b24
+sqlite "SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc": 9d1319121b3d55b6
+sqlite "SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2": 56247f78b8b2b02b
+sqlite "PRAGMA table_info(\"t\"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)": 595a4e0453287308
+sqlite "SELECT [unclosed; SELECT 2": 042653b0b18c2507
+sqlite "SELECT \"unclosed; SELECT 2": 7f2bd7babd652238
+sqlite "SELECT abc$def, été FROM t": dd9c57e75c698d1a

@@ -2,7 +2,7 @@
 //! the statement that counts the rows of each value of a column.
 
 use crate::Engine::{
-    MariaDb, MySql, MySqlAnsiQuotes, MySqlDollarNotKnown, MySqlIgnoreSpace, MySqlNoBackslashEscapes, Pg,
+    MariaDb, MySql, MySqlAnsiQuotes, MySqlDollarNotKnown, MySqlIgnoreSpace, MySqlNoBackslashEscapes, Pg, Sqlite,
 };
 use crate::{Case, Engine};
 use datarig_core::driver::{ArrayElement, ColumnMeta, ValueKind};
@@ -120,7 +120,12 @@ pub fn render_cases() -> Vec<Case<Input>> {
         Case {
             name: "equal text",
             input: cond(Cond::Cmp { col: "name".into(), op: CmpOp::Eq, value: text("x") }),
-            expect: &[(Pg, "name = 'x'"), (MySql, "`name` = _utf8mb4 X'78'"), (MariaDb, "`name` = _utf8mb4 X'78'")],
+            expect: &[
+                (Pg, "name = 'x'"),
+                (MySql, "`name` = _utf8mb4 X'78'"),
+                (MariaDb, "`name` = _utf8mb4 X'78'"),
+                (Sqlite, "Engine(NotBuilt)"),
+            ],
         },
         Case {
             name: "null-safe equal",
@@ -129,6 +134,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name IS NOT DISTINCT FROM 'x'"),
                 (MySql, "`name` <=> _utf8mb4 X'78'"),
                 (MariaDb, "`name` <=> _utf8mb4 X'78'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -138,12 +144,18 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name IS DISTINCT FROM 'x'"),
                 (MySql, "NOT (`name` <=> _utf8mb4 X'78')"),
                 (MariaDb, "NOT (`name` <=> _utf8mb4 X'78')"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
             name: "is null",
             input: cond(Cond::IsNull { col: "name".into(), negated: false }),
-            expect: &[(Pg, "name IS NULL"), (MySql, "`name` IS NULL"), (MariaDb, "`name` IS NULL")],
+            expect: &[
+                (Pg, "name IS NULL"),
+                (MySql, "`name` IS NULL"),
+                (MariaDb, "`name` IS NULL"),
+                (Sqlite, "Engine(NotBuilt)"),
+            ],
         },
         Case {
             name: "in with null",
@@ -156,6 +168,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "(id IN (1) OR id IS NULL)"),
                 (MySql, "(`id` IN (1) OR `id` IS NULL)"),
                 (MariaDb, "(`id` IN (1) OR `id` IS NULL)"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -165,7 +178,12 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 values: vec![Value::Number("1".into()), Value::Number("2".into())],
                 negated: true,
             }),
-            expect: &[(Pg, "id NOT IN (1, 2)"), (MySql, "`id` NOT IN (1, 2)"), (MariaDb, "`id` NOT IN (1, 2)")],
+            expect: &[
+                (Pg, "id NOT IN (1, 2)"),
+                (MySql, "`id` NOT IN (1, 2)"),
+                (MariaDb, "`id` NOT IN (1, 2)"),
+                (Sqlite, "Engine(NotBuilt)"),
+            ],
         },
         Case {
             name: "like",
@@ -179,6 +197,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name LIKE 'a!%%' ESCAPE '!'"),
                 (MySql, "`name` LIKE _utf8mb4 X'61212525' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE _utf8mb4 X'61212525' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -193,6 +212,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name NOT ILIKE 'a%' ESCAPE '!'"),
                 (MySql, "LOWER(`name`) NOT LIKE LOWER(_utf8mb4 X'6125') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) NOT LIKE LOWER(_utf8mb4 X'6125') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -207,12 +227,18 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "born BETWEEN '2026-01-01' AND '2026-12-31'"),
                 (MySql, "`born` BETWEEN _utf8mb4 X'323032362D30312D3031' AND _utf8mb4 X'323032362D31322D3331'"),
                 (MariaDb, "`born` BETWEEN _utf8mb4 X'323032362D30312D3031' AND _utf8mb4 X'323032362D31322D3331'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
             name: "float",
             input: cond(Cond::Cmp { col: "price".into(), op: CmpOp::Ge, value: Value::Number("0.1".into()) }),
-            expect: &[(Pg, "price >= '0.1'"), (MySql, "`price` >= 0.1"), (MariaDb, "`price` >= 0.1")],
+            expect: &[
+                (Pg, "price >= '0.1'"),
+                (MySql, "`price` >= 0.1"),
+                (MariaDb, "`price` >= 0.1"),
+                (Sqlite, "Engine(NotBuilt)"),
+            ],
         },
         Case {
             name: "bytes",
@@ -221,12 +247,18 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "data = E'\\\\x00ab'::pg_catalog.bytea"),
                 (MySql, "`data` = X'00AB'"),
                 (MariaDb, "`data` = X'00AB'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
             name: "bool",
             input: cond(Cond::Cmp { col: "id".into(), op: CmpOp::Ne, value: Value::Bool(true) }),
-            expect: &[(Pg, "id <> TRUE"), (MySql, "`id` <> TRUE"), (MariaDb, "`id` <> TRUE")],
+            expect: &[
+                (Pg, "id <> TRUE"),
+                (MySql, "`id` <> TRUE"),
+                (MariaDb, "`id` <> TRUE"),
+                (Sqlite, "Engine(NotBuilt)"),
+            ],
         },
         Case {
             name: "text with a backslash",
@@ -235,6 +267,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name = E'a\\\\b''c'"),
                 (MySql, "`name` = _utf8mb4 X'615C622763'"),
                 (MariaDb, "`name` = _utf8mb4 X'615C622763'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -247,6 +280,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name = 'café'"),
                 (MySql, "`name` = _utf8mb4 X'636166C3A9'"),
                 (MariaDb, "`name` = _utf8mb4 X'636166C3A9'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -255,7 +289,12 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 cond: Cond::Cmp { col: "name".into(), op: CmpOp::Eq, value: text("caf\u{e9}") },
                 utf8mb4: true,
             },
-            expect: &[(Pg, "name = 'café'"), (MySql, "`name` = 'café'"), (MariaDb, "`name` = 'café'")],
+            expect: &[
+                (Pg, "name = 'café'"),
+                (MySql, "`name` = 'café'"),
+                (MariaDb, "`name` = 'café'"),
+                (Sqlite, "Engine(NotBuilt)"),
+            ],
         },
         Case {
             name: "ascii text literal, utf8mb4 not known",
@@ -267,12 +306,18 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name = 'plain'"),
                 (MySql, "`name` = _utf8mb4 X'706C61696E'"),
                 (MariaDb, "`name` = _utf8mb4 X'706C61696E'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
             name: "unknown column",
             input: cond(Cond::Cmp { col: "nope".into(), op: CmpOp::Eq, value: text("x") }),
-            expect: &[(Pg, "nope = 'x'"), (MySql, "`nope` = _utf8mb4 X'78'"), (MariaDb, "`nope` = _utf8mb4 X'78'")],
+            expect: &[
+                (Pg, "nope = 'x'"),
+                (MySql, "`nope` = _utf8mb4 X'78'"),
+                (MariaDb, "`nope` = _utf8mb4 X'78'"),
+                (Sqlite, "Engine(NotBuilt)"),
+            ],
         },
         Case {
             name: "all and any",
@@ -284,6 +329,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "(id IS NOT NULL OR (price > 1)) AND NOT (name IS NULL)"),
                 (MySql, "(`id` IS NOT NULL OR (price > 1)) AND NOT (`name` IS NULL)"),
                 (MariaDb, "(`id` IS NOT NULL OR (price > 1)) AND NOT (`name` IS NULL)"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -293,6 +339,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name LIKE 'a%' ESCAPE '!'"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -302,6 +349,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name LIKE 'a%' ESCAPE '!'"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -311,6 +359,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name LIKE 'a%' ESCAPE '!'"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -320,6 +369,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name LIKE 'a%' ESCAPE '!'"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -329,6 +379,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "LikeRefused(\"name\")"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -338,6 +389,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "LikeUnknown(\"name\")"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -347,6 +399,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name LIKE 'a%' ESCAPE '!'"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -356,6 +409,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "LikeUnknown(\"name\")"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -365,6 +419,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "LikeUnknown(\"name\")"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -374,6 +429,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name ILIKE 'a%' ESCAPE '!'"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -383,6 +439,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name ILIKE 'a%' ESCAPE '!'"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -392,6 +449,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name ILIKE 'a%' ESCAPE '!'"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -401,6 +459,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "CaseInsensitiveRefused(\"name\")"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -410,6 +469,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "CaseInsensitiveRefused(\"name\")"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -419,6 +479,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "CaseInsensitiveRefused(\"name\")"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -428,6 +489,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "CollationUnknown(\"name\")"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -437,6 +499,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "CollationUnknown(\"name\")"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -446,6 +509,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "CollationUnknown(\"name\")"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -460,6 +524,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name ILIKE 'a%' ESCAPE '!'"),
                 (MySql, "`name` LIKE 'a%' ESCAPE '!'"),
                 (MariaDb, "`name` LIKE 'a%' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -474,6 +539,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "name ILIKE 'a%' ESCAPE '!'"),
                 (MySql, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
                 (MariaDb, "LOWER(`name`) LIKE LOWER('a%') ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -484,6 +550,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (MySql, "`current_role` IS NULL"),
                 (MariaDb, "`current_role` IS NULL"),
                 (MySqlAnsiQuotes, "`current_role` IS NULL"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -494,6 +561,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (MySql, "`offset` = 1"),
                 (MariaDb, "`offset` = 1"),
                 (MySqlAnsiQuotes, "`offset` = 1"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -509,6 +577,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (MySql, "`returning` LIKE _utf8mb4 X'6125' ESCAPE '!'"),
                 (MariaDb, "`returning` LIKE _utf8mb4 X'6125' ESCAPE '!'"),
                 (MySqlAnsiQuotes, "`returning` LIKE _utf8mb4 X'6125' ESCAPE '!'"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -523,6 +592,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (MySql, "`a``b` IN (1, 2)"),
                 (MariaDb, "`a``b` IN (1, 2)"),
                 (MySqlAnsiQuotes, "`a``b` IN (1, 2)"),
+                (Sqlite, "Engine(NotBuilt)"),
             ],
         },
         Case {
@@ -532,6 +602,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" ORDER BY \"name\" ASC NULLS FIRST, \"id\" ASC"),
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `name` IS NULL DESC, `name` ASC, `id` ASC"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `name` IS NULL DESC, `name` ASC, `id` ASC"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" ORDER BY \"name\" ASC NULLS FIRST, \"id\" ASC"),
             ],
         },
         Case {
@@ -541,6 +612,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" ORDER BY \"name\" ASC NULLS LAST, \"id\" ASC"),
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `name` IS NULL ASC, `name` ASC, `id` ASC"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `name` IS NULL ASC, `name` ASC, `id` ASC"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" ORDER BY \"name\" ASC NULLS LAST, \"id\" ASC"),
             ],
         },
         Case {
@@ -550,6 +622,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" ORDER BY \"name\" DESC NULLS FIRST, \"id\" ASC"),
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `name` IS NULL DESC, `name` DESC, `id` ASC"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `name` IS NULL DESC, `name` DESC, `id` ASC"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" ORDER BY \"name\" DESC NULLS FIRST, \"id\" ASC"),
             ],
         },
         Case {
@@ -559,6 +632,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" ORDER BY \"name\" DESC, \"id\" ASC"),
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `name` DESC, `id` ASC"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `name` DESC, `id` ASC"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" ORDER BY \"name\" DESC, \"id\" ASC"),
             ],
         },
         Case {
@@ -568,6 +642,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" LIMIT 10"),
                 (MySql, "SELECT * FROM `s`.`t` LIMIT 10"),
                 (MariaDb, "SELECT * FROM `s`.`t` LIMIT 10"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" LIMIT 10"),
             ],
         },
         Case {
@@ -577,6 +652,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" ORDER BY \"id\" ASC LIMIT 10 OFFSET 20"),
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `id` ASC LIMIT 10 OFFSET 20"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `id` ASC LIMIT 10 OFFSET 20"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" ORDER BY \"id\" ASC LIMIT 10 OFFSET 20"),
             ],
         },
         Case {
@@ -586,6 +662,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" OFFSET 20"),
                 (MySql, "SELECT * FROM `s`.`t` LIMIT 18446744073709551615 OFFSET 20"),
                 (MariaDb, "SELECT * FROM `s`.`t` LIMIT 18446744073709551615 OFFSET 20"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" LIMIT -1 OFFSET 20"),
             ],
         },
     ]
@@ -622,87 +699,87 @@ pub fn compares_cases() -> Vec<Case<Column>> {
         Case {
             name: "integer",
             input: col("int4", ValueKind::Integer),
-            expect: &[(Pg, "Order"), (MySql, "Order"), (MariaDb, "Order")],
+            expect: &[(Pg, "Order"), (MySql, "Order"), (MariaDb, "Order"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "text",
             input: col("text", ValueKind::Text),
-            expect: &[(Pg, "Order"), (MySql, "Order"), (MariaDb, "Order")],
+            expect: &[(Pg, "Order"), (MySql, "Order"), (MariaDb, "Order"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "json",
             input: col("json", ValueKind::Json),
-            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "jsonb",
             input: col("jsonb", ValueKind::Json),
-            expect: &[(Pg, "Equality"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "Equality"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "enum known",
             input: Column { type_name: "mood", kind: ValueKind::Other, enum_known: true },
-            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "enum not known",
             input: col("mood", ValueKind::Other),
-            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "uuid",
             input: col("uuid", ValueKind::Other),
-            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "geometry",
             input: col("geometry", ValueKind::Bytes),
-            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "vector",
             input: col("vector", ValueKind::Bytes),
-            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "bytes",
             input: col("bytea", ValueKind::Bytes),
-            expect: &[(Pg, "Order"), (MySql, "Order"), (MariaDb, "Order")],
+            expect: &[(Pg, "Order"), (MySql, "Order"), (MariaDb, "Order"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "point",
             input: col("point", ValueKind::Other),
-            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "bits",
             input: col("bit", ValueKind::Bit),
-            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "Order"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "array of numbers",
             input: col("int4[]", ValueKind::Array(ArrayElement::Number)),
-            expect: &[(Pg, "Equality"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "Equality"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "array of text",
             input: col("text[]", ValueKind::Array(ArrayElement::Text)),
-            expect: &[(Pg, "Equality"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "Equality"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "array of json",
             input: col("json[]", ValueKind::Array(ArrayElement::Json)),
-            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "array of points",
             input: col("point[]", ValueKind::Array(ArrayElement::Text)),
-            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality")],
+            expect: &[(Pg, "NoEquality"), (MySql, "NoEquality"), (MariaDb, "NoEquality"), (Sqlite, "NoEquality")],
         },
         Case {
             name: "interval",
             input: col("interval", ValueKind::Interval),
-            expect: &[(Pg, "Order"), (MySql, "Order"), (MariaDb, "Order")],
+            expect: &[(Pg, "Order"), (MySql, "Order"), (MariaDb, "Order"), (Sqlite, "NoEquality")],
         },
     ]
 }
@@ -764,6 +841,7 @@ pub fn group_count_cases() -> Vec<Case<Grouped>> {
                 (MariaDb, FAMILY_TEXT),
                 (MySqlAnsiQuotes, FAMILY_TEXT),
                 (MySqlNoBackslashEscapes, FAMILY_TEXT),
+                (Sqlite, "Filter(Engine(NotBuilt))"),
             ],
         },
         Case {
@@ -786,6 +864,7 @@ pub fn group_count_cases() -> Vec<Case<Grouped>> {
                     "SELECT IF(OCTET_LENGTH(`data`) <= 4096, `data`, NULL), OCTET_LENGTH(`data`), COUNT(*) \
                      FROM `s`.`t` GROUP BY `data` ORDER BY COUNT(*) DESC LIMIT 201",
                 ),
+                (Engine::Sqlite, "Filter(Engine(NotBuilt))"),
             ],
         },
         Case {
@@ -807,6 +886,7 @@ pub fn group_count_cases() -> Vec<Case<Grouped>> {
                     "SELECT IF(OCTET_LENGTH(`id`) <= 4096, `id`, NULL), OCTET_LENGTH(`id`), COUNT(*) \
                      FROM `s`.`t` GROUP BY `id` ORDER BY COUNT(*) DESC LIMIT 201",
                 ),
+                (Engine::Sqlite, "Filter(Engine(NotBuilt))"),
             ],
         },
         Case {
@@ -822,6 +902,7 @@ pub fn group_count_cases() -> Vec<Case<Grouped>> {
                 ),
                 (MySql, "NoEquality"),
                 (MariaDb, "NoEquality"),
+                (Sqlite, "Filter(Engine(NotBuilt))"),
             ],
         },
         Case {
@@ -836,6 +917,7 @@ pub fn group_count_cases() -> Vec<Case<Grouped>> {
                 ),
                 (MySql, "NoEquality"),
                 (MariaDb, "NoEquality"),
+                (Sqlite, "Filter(Engine(NotBuilt))"),
             ],
         },
         Case {
@@ -859,6 +941,7 @@ pub fn group_count_cases() -> Vec<Case<Grouped>> {
                     "SELECT IF(OCTET_LENGTH(`price`) <= 4096, `price`, NULL), OCTET_LENGTH(`price`), COUNT(*) \
                      FROM `s`.`t` GROUP BY `price` ORDER BY COUNT(*) DESC LIMIT 201",
                 ),
+                (Engine::Sqlite, "Filter(Engine(NotBuilt))"),
             ],
         },
         Case {
@@ -880,6 +963,7 @@ pub fn group_count_cases() -> Vec<Case<Grouped>> {
                     "SELECT IF(OCTET_LENGTH(`price`) <= 4096, `price`, NULL), OCTET_LENGTH(`price`), COUNT(*) \
                      FROM `s`.`t` GROUP BY `price` ORDER BY COUNT(*) DESC LIMIT 201",
                 ),
+                (Engine::Sqlite, "Filter(Engine(NotBuilt))"),
             ],
         },
     ]
@@ -955,6 +1039,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(NotDistinct { col: \"id\", value: Number(\"1\"), negated: false }) | terms Some([0..8])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -975,6 +1060,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(NotDistinct { col: \"id\", value: Number(\"1\"), negated: true }) | terms Some([0..14])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -998,6 +1084,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(NotDistinct { col: \"id\", value: Number(\"1\"), negated: false }) | terms Some([0..25])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1012,6 +1099,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"name ILIKE 'a%'\")) | terms Some([0..15])"),
                 (MySqlAnsiQuotes, "Some(Raw(\"name ILIKE 'a%'\")) | terms Some([0..15])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"name ILIKE 'a%'\")) | terms Some([0..15])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1035,6 +1123,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     "Some(Like { col: \"name\", pattern: \"a%\", negated: false, case: Insensitive }) | terms Some([0..28])",
                 ),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"LOWER(name) LIKE LOWER('a%')\")) | terms Some([0..28])"),
+                (Engine::Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1046,6 +1135,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"id = 1 XOR y = 2\")) | terms None"),
                 (MySqlAnsiQuotes, "Some(Raw(\"id = 1 XOR y = 2\")) | terms None"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"id = 1 XOR y = 2\")) | terms None"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1057,6 +1147,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"id | 1\")) | terms None"),
                 (MySqlAnsiQuotes, "Some(Raw(\"id | 1\")) | terms None"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"id | 1\")) | terms None"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1071,6 +1162,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"id = 1 AND y & 2\")) | terms None"),
                 (MySqlAnsiQuotes, "Some(Raw(\"id = 1 AND y & 2\")) | terms None"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"id = 1 AND y & 2\")) | terms None"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1091,6 +1183,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(All([Cmp { col: \"id\", op: Eq, value: Number(\"1\") }, Raw(\"! y\")])) | terms None",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1117,6 +1210,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(All([Cmp { col: \"id\", op: Eq, value: Number(\"1\") }, Cmp { col: \"y\", op: Ne, value: Number(\"2\") }])) | terms Some([0..6, 11..17])",
                 ),
+                (Engine::Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1131,6 +1225,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"NOT id BETWEEN 1 AND 2\")) | terms Some([0..22])"),
                 (MySqlAnsiQuotes, "Some(Raw(\"NOT id BETWEEN 1 AND 2\")) | terms Some([0..22])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"NOT id BETWEEN 1 AND 2\")) | terms Some([0..22])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1157,6 +1252,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Not(Between { col: \"id\", lo: Number(\"1\"), hi: Number(\"2\"), negated: false })) | terms Some([0..24])",
                 ),
+                (Engine::Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1183,6 +1279,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(All([Between { col: \"x\", lo: Number(\"1\"), hi: Number(\"2\"), negated: false }, Cmp { col: \"y\", op: Eq, value: Number(\"1\") }])) | terms Some([0..17, 22..27])",
                 ),
+                (Engine::Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1209,6 +1306,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(All([Raw(\"d > NOW() - INTERVAL 1 DAY\"), Cmp { col: \"y\", op: Eq, value: Number(\"1\") }])) | terms None",
                 ),
+                (Engine::Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1223,6 +1321,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"name\", op: Eq, value: Text(\"x\") }) | terms Some([0..21])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1237,6 +1336,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"data\", op: Eq, value: Bytes([0, 171]) }) | terms Some([0..14])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1248,6 +1348,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"data = '\\\\x00ab'::bytea\")) | terms Some([0..22])"),
                 (MySqlAnsiQuotes, "Some(Raw(\"data = '\\\\x00ab'::bytea\")) | terms Some([0..22])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"data = '\\\\x00ab'::bytea\")) | terms Some([0..22])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1259,6 +1360,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"data = '\\\\x00ab'::pg_catalog.bytea\")) | terms Some([0..33])"),
                 (MySqlAnsiQuotes, "Some(Raw(\"data = '\\\\x00ab'::pg_catalog.bytea\")) | terms Some([0..33])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"data = '\\\\x00ab'::pg_catalog.bytea\")) | terms Some([0..33])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1273,6 +1375,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"name\", op: Eq, value: Text(\"a\\\\b\") }) | terms Some([0..12])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1287,6 +1390,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"name\", op: Eq, value: Text(\"a\\\\\\\\b\") }) | terms Some([0..13])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1298,6 +1402,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"E'a\\\\\\\\b' = name\")) | terms Some([0..14])"),
                 (MySqlAnsiQuotes, "Some(Raw(\"E'a\\\\\\\\b' = name\")) | terms Some([0..14])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"E'a\\\\\\\\b' = name\")) | terms Some([0..14])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1309,6 +1414,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"name = E'a\\\\\\\\b'\")) | terms Some([0..14])"),
                 (MySqlAnsiQuotes, "Some(Raw(\"name = E'a\\\\\\\\b'\")) | terms Some([0..14])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"name = E'a\\\\\\\\b'\")) | terms Some([0..14])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1323,6 +1429,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"name\", op: Eq, value: Text(\"x\") }) | terms Some([0..10])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1334,6 +1441,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MariaDb, "Some(Raw(\"name LIKE 'a\\\\%'\")) | terms Some([0..15])"),
                 (MySqlAnsiQuotes, "Some(Raw(\"name LIKE 'a\\\\%'\")) | terms Some([0..15])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"name LIKE 'a\\\\%'\")) | terms Some([0..15])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1360,6 +1468,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Like { col: \"name\", pattern: \"a!%\", negated: false, case: Server }) | terms Some([0..26])",
                 ),
+                (Engine::Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1386,6 +1495,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"at\", op: Eq, value: Text(\"2026-11-10 09:30:00+00:00\") }) | terms Some([0..69])",
                 ),
+                (Engine::Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1412,6 +1522,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Raw(\"d = CONVERT_TZ('2026-11-10 09:30:00', '+00:00', @@session.time_zone)\")) | terms Some([0..68])",
                 ),
+                (Engine::Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1426,6 +1537,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"name\", op: Eq, value: Text(\"x\") }) | terms Some([0..10])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1438,6 +1550,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MySqlAnsiQuotes, "Some(Raw(\"name = $$a$$\")) | terms Some([0..12])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"name = $$a$$\")) | terms Some([0..12])"),
                 (MySqlDollarNotKnown, "Some(Raw(\"name = $$a$$\")) | terms Some([0..12])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1452,6 +1565,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"aB\", op: Eq, value: Number(\"1\") }) | terms Some([0..6])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1466,6 +1580,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                     MySqlNoBackslashEscapes,
                     "Some(Cmp { col: \"aB\", op: Eq, value: Number(\"1\") }) | terms Some([0..6])",
                 ),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1478,6 +1593,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MySqlAnsiQuotes, "None | terms None"),
                 (MySqlNoBackslashEscapes, "None | terms None"),
                 (MySqlDollarNotKnown, "None | terms None"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1490,6 +1606,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MySqlAnsiQuotes, "Some(Raw(\"name = $t$a$t$\")) | terms Some([0..14])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"name = $t$a$t$\")) | terms Some([0..14])"),
                 (MySqlDollarNotKnown, "Some(Raw(\"name = $t$a$t$\")) | terms Some([0..14])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1502,6 +1619,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MySqlAnsiQuotes, "Some(Raw(\"a$b = 1\")) | terms Some([0..7])"),
                 (MySqlNoBackslashEscapes, "Some(Raw(\"a$b = 1\")) | terms Some([0..7])"),
                 (MySqlDollarNotKnown, "Some(Raw(\"a$b = 1\")) | terms Some([0..7])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1512,6 +1630,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MySql, "Some(Raw(\"current_role IS NULL\")) | terms Some([0..20])"),
                 (MariaDb, "Some(Raw(\"current_role IS NULL\")) | terms Some([0..20])"),
                 (MySqlAnsiQuotes, "Some(Raw(\"current_role IS NULL\")) | terms Some([0..20])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1522,6 +1641,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MySql, "Some(IsNull { col: \"current_role\", negated: false }) | terms Some([0..22])"),
                 (MariaDb, "Some(IsNull { col: \"current_role\", negated: false }) | terms Some([0..22])"),
                 (MySqlAnsiQuotes, "Some(IsNull { col: \"current_role\", negated: false }) | terms Some([0..22])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1532,6 +1652,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MySql, "Some(Raw(\"\\\"current_role\\\" IS NULL\")) | terms Some([0..22])"),
                 (MariaDb, "Some(Raw(\"\\\"current_role\\\" IS NULL\")) | terms Some([0..22])"),
                 (MySqlAnsiQuotes, "Some(IsNull { col: \"current_role\", negated: false }) | terms Some([0..22])"),
+                (Sqlite, "None | terms None"),
             ],
         },
         Case {
@@ -1542,6 +1663,7 @@ pub fn read_cases() -> Vec<Case<Read>> {
                 (MySql, "Some(Cmp { col: \"offset\", op: Eq, value: Number(\"1\") }) | terms Some([0..12])"),
                 (MariaDb, "Some(Cmp { col: \"offset\", op: Eq, value: Number(\"1\") }) | terms Some([0..12])"),
                 (MySqlAnsiQuotes, "Some(Cmp { col: \"offset\", op: Eq, value: Number(\"1\") }) | terms Some([0..12])"),
+                (Sqlite, "None | terms None"),
             ],
         },
     ]
@@ -1644,6 +1766,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1655,6 +1778,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Ok(Clear) | estimate Err(Subquery) | subquery true"),
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Err(Subquery) | subquery true"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Err(Subquery) | subquery true"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1666,6 +1790,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Ok(Clear) | estimate Err(Subquery) | subquery true"),
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Err(Subquery) | subquery true"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Err(Subquery) | subquery true"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1683,6 +1808,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Err(Lexical { problem: ExecutableComment, at: 7..23 }) | estimate - | subquery true",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1700,6 +1826,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Err(Lexical { problem: ExecutableComment, at: 7..10 }) | estimate - | subquery true",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1711,6 +1838,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(Lexical { problem: Comment, at: 7..14 }) | estimate - | subquery true"),
                 (MySqlAnsiQuotes, "Err(Lexical { problem: Comment, at: 7..14 }) | estimate - | subquery true"),
                 (MySqlNoBackslashEscapes, "Err(Lexical { problem: Comment, at: 7..14 }) | estimate - | subquery true"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1722,6 +1850,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(Lexical { problem: Comment, at: 7..10 }) | estimate - | subquery true"),
                 (MySqlAnsiQuotes, "Err(Lexical { problem: Comment, at: 7..10 }) | estimate - | subquery true"),
                 (MySqlNoBackslashEscapes, "Err(Lexical { problem: Comment, at: 7..10 }) | estimate - | subquery true"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1733,6 +1862,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(Lexical { problem: Semicolon, at: 6..7 }) | estimate - | subquery true"),
                 (MySqlAnsiQuotes, "Err(Lexical { problem: Semicolon, at: 6..7 }) | estimate - | subquery true"),
                 (MySqlNoBackslashEscapes, "Err(Lexical { problem: Semicolon, at: 6..7 }) | estimate - | subquery true"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1744,6 +1874,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1758,6 +1889,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Err(Lexical { problem: Unterminated, at: 32..33 }) | estimate - | subquery true",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1769,6 +1901,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1780,6 +1913,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1792,6 +1926,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlDollarNotKnown, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1806,6 +1941,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Err(Shape { problem: Locking, at: Some(7..10) }) | estimate - | subquery false",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1820,6 +1956,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Err(Shape { problem: Locking, at: Some(7..11) }) | estimate - | subquery false",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1837,6 +1974,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Err(Shape { problem: SetOperation, at: Some(7..12) }) | estimate - | subquery false",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1851,6 +1989,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Err(Shape { problem: Sequence, at: Some(5..9) }) | estimate - | subquery false",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1862,6 +2001,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1873,6 +2013,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1884,6 +2025,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1895,6 +2037,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1906,6 +2049,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1917,6 +2061,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1928,6 +2073,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"NEXTVAL\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1939,6 +2085,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"SETVAL\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1953,6 +2100,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Ok(NeedsConfirm([Calls([\"FOO\"])])) | estimate Err(Calls) | subquery false",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1964,6 +2112,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1975,6 +2124,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MariaDb, "Err(RefusedCalls([\"SLEEP\"])) | estimate - | subquery false"),
                 (MySqlAnsiQuotes, "Err(RefusedCalls([\"SLEEP\"])) | estimate - | subquery false"),
                 (MySqlNoBackslashEscapes, "Err(RefusedCalls([\"SLEEP\"])) | estimate - | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -1989,6 +2139,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlNoBackslashEscapes,
                     "Err(Shape { problem: Assignment, at: Some(4..5) }) | estimate - | subquery false",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -2004,6 +2155,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     "Ok(NeedsConfirm([Calls([\"NOW\"])])) | estimate Err(Calls) | subquery false",
                 ),
                 (MySqlIgnoreSpace, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -2016,6 +2168,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlIgnoreSpace, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -2028,6 +2181,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MySqlAnsiQuotes, "Err(Lexical { problem: Ambiguous, at: 7..9 }) | estimate - | subquery true"),
                 (MySqlNoBackslashEscapes, "Err(Lexical { problem: Ambiguous, at: 7..9 }) | estimate - | subquery true"),
                 (MySqlDollarNotKnown, "Err(Lexical { problem: Ambiguous, at: 7..9 }) | estimate - | subquery true"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -2046,6 +2200,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                     MySqlDollarNotKnown,
                     "Err(Lexical { problem: Unterminated, at: 10..14 }) | estimate - | subquery true",
                 ),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -2058,6 +2213,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MySqlAnsiQuotes, "Err(Lexical { problem: Comment, at: 11..17 }) | estimate - | subquery true"),
                 (MySqlNoBackslashEscapes, "Err(Lexical { problem: Comment, at: 11..17 }) | estimate - | subquery true"),
                 (MySqlDollarNotKnown, "Err(Lexical { problem: Comment, at: 11..17 }) | estimate - | subquery true"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -2070,6 +2226,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlDollarNotKnown, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
         Case {
@@ -2082,6 +2239,7 @@ pub fn check_cases() -> Vec<Case<Check>> {
                 (MySqlAnsiQuotes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlNoBackslashEscapes, "Ok(Clear) | estimate Ok(()) | subquery false"),
                 (MySqlDollarNotKnown, "Ok(Clear) | estimate Ok(()) | subquery false"),
+                (Sqlite, "Err(Engine(NotBuilt)) | estimate - | subquery true"),
             ],
         },
     ]

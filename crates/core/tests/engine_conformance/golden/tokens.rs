@@ -1,8 +1,8 @@
 //! Every token and every statement of the text tools, recorded: each text of the split table,
 //! of the quoting table, of the MySQL-family classifier corpus and of a list of texts written
 //! for other engines' syntax ([`OTHER_SYNTAX`]), lexed and split in PostgreSQL, in MySQL (the
-//! default mode and each mode that reads text otherwise) and in MariaDB, and each text quoted in
-//! each of them. The texts of other engines' syntax are written out in full, every text as a
+//! default mode and each mode that reads text otherwise), in MariaDB and, after them, in SQLite,
+//! and each text quoted in each of them. The texts of other engines' syntax are written out in full, every text as a
 //! digest of the same dump. A change of any token, cut or quoted text is a change of
 //! `golden/tokens.txt`; `DATARIG_BLESS=1` writes the file anew.
 
@@ -102,6 +102,13 @@ fn tokens() -> String {
     for src in texts() {
         let digests: Vec<String> = dialects().into_iter().map(|d| format!("{:016x}", digest(&dump(src, d)))).collect();
         out.push_str(&format!("{src:?}: {}\n", digests.join(" ")));
+    }
+    // SQLite's, after the others': the same texts in the same order.
+    for src in OTHER_SYNTAX {
+        out.push_str(&format!("sqlite text {src:?}\n    {}\n", dump(src, Dialect::Sqlite)));
+    }
+    for src in texts() {
+        out.push_str(&format!("sqlite {src:?}: {:016x}\n", digest(&dump(src, Dialect::Sqlite))));
     }
     out
 }
