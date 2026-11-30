@@ -478,6 +478,46 @@ fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
     assert_eq!(plan_asked(&mut h), "sent: EXPLAIN FORMAT=TREE SELECT 1", "offered, as MySQL's tree");
 }
 
+/// On MariaDB a plan with `ANALYZE` is not built: the key and the command line say why, in
+/// English and Korean, and nothing is asked of the server.
+#[test]
+fn explain_analyze_on_mariadb_says_why() {
+    let mut h = seam_profile("mysql", true);
+    open_meta(&mut h);
+    for ev in connect_words(Engine::MariaDb, true) {
+        h.meta_db("seam", ev);
+    }
+    h.app.focus = Focus::Editor;
+    run_all(&mut h, "SELECT 1");
+    h.tab_db(0, facts_of(Engine::MariaDb));
+    h.tab_db(0, DbEvent::Language(mariadb()));
+    h.tab_db(0, DbEvent::Connected);
+    done(&mut h);
+    edit(&mut h, "SELECT * FROM c;");
+    h.sent();
+    let query = h.app.tab().exec.query_id;
+    let said = |h: &mut Harness| h.app.transient.take().map(|(n, _)| n.msg);
+    h.keys(" ea");
+    let why = said(&mut h);
+    assert_eq!(why, Some(Label::EngineWhyNotBuilt.into()), "the key says why");
+    let why = why.unwrap();
+    assert_eq!(datarig_i18n::I18n::new(Lang::En).msg(&why).to_string(), "datarig does not do this on this engine");
+    assert!(
+        !datarig_i18n::I18n::new(Lang::Ko).msg(&why).to_string().contains("datarig does not"),
+        "said in Korean too"
+    );
+    assert!(executes(&mut h).is_empty() && !h.app.is_queued(h.app.tab().id), "nothing asked");
+    h.command("explain analyze");
+    let error = h.cmdline().and_then(|c| c.error.clone()).map(|n| n.msg);
+    let why = error.or_else(|| said(&mut h));
+    assert_eq!(why, Some(Label::EngineWhyNotBuilt.into()), "the command line says why");
+    assert!(executes(&mut h).is_empty() && !h.app.is_queued(h.app.tab().id), "nothing asked");
+    assert_eq!(h.app.tab().exec.query_id, query, "nothing is run");
+    // The plan without `ANALYZE` is still asked as MariaDB's JSON.
+    h.keys(" ex");
+    assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]]);
+}
+
 /// A server that takes no edits (MySQL before 8.0.17), said before `Connected`, is the profile's
 /// at once: the first result read after the connect is not editable, with the server's reason.
 #[test]
