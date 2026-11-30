@@ -156,6 +156,48 @@ async fn a_row_is_found_by_the_tables_own_key_or_its_values_never_by_the_rowid()
     assert!(matches!(view, Err(ReadOnly::Source(_))), "{view:?}");
 }
 
+/// A column whose values are stored as they come may hold values of different kinds shown alike
+/// (a `STRICT` table's `ANY` column: the integer `1` and the text `'1'`; a `BLOB` one: a blob and
+/// text spelling it): such a key finds no row, and rows found by their other values that match
+/// several are refused, never one changed in place of another.
+#[tokio::test]
+async fn a_key_whose_kinds_are_shown_alike_finds_no_row() {
+    let dir = Scratch::new("edit-any");
+    let path = dir.db(
+        "f.db",
+        "CREATE TABLE a(k ANY PRIMARY KEY, v TEXT) STRICT; INSERT INTO a VALUES (1, 'old'), ('1', 'old');
+         CREATE TABLE b(k BLOB PRIMARY KEY, v TEXT) WITHOUT ROWID; INSERT INTO b VALUES ('0xFF', 'x'), (X'FF', 'x');",
+    );
+    let before = bytes(&path);
+    let mut r = Read::open(&profile(&path), false).await;
+    for table in ["a", "b"] {
+        let sql = format!("SELECT * FROM {table}");
+        let (t, rows) = r.target(table, &sql).await.unwrap();
+        assert!(
+            matches!(t.identity, Identity::Values { ref columns, .. } if columns == &[1]),
+            "{table}: {:?}",
+            t.identity
+        );
+        let (columns, _) = r.rows(&sql).await;
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("new"), |i| rows[i].clone());
+        let whole = |_: usize, _: usize| true;
+        let matches = BTreeMap::from([(0, 2)]);
+        let facts = Facts {
+            whole: &whole,
+            matches: &matches,
+            choices: &BTreeMap::new(),
+            invalid: &BTreeSet::new(),
+            invalid_for: b.revision(),
+        };
+        let planned = edit::plan(&t, &b, &edit::Sqlite, &facts);
+        assert!(matches!(planned, Err(edit::PlanError::Ambiguous { row: 0, matches: 2 })), "{table}: {planned:?}");
+        let _ = columns;
+    }
+    drop(r);
+    assert_eq!(bytes(&path), before);
+}
+
 /// An update, a delete and an insert by the key, and an update of rows found by their values,
 /// each written to the file; a new row without its `INTEGER PRIMARY KEY` takes the next number.
 #[tokio::test]

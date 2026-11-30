@@ -807,3 +807,17 @@ fn sqlite_text_with_a_line_break_is_written_on_one_line() {
     assert_eq!(render(&eq("\r\n'x\0"), &t).unwrap(), "\"name\" = (char(13) || char(10) || '''x' || char(0))");
     assert_eq!(render(&eq("it's"), &t).unwrap(), "\"name\" = 'it''s'");
 }
+
+/// A SQLite column whose values are stored as they come (a `STRICT` table's `ANY`, a column
+/// declared without a type) may hold the integer `1` and the text `'1'`, both shown `1`: a
+/// filter compares none of its values. A numeric affinity converts a literal as it stores it.
+#[test]
+fn a_sqlite_column_stored_as_it_comes_is_not_compared() {
+    use crate::driver::{ColumnMeta, ValueKind};
+    let Fact::Known(f) = EngineId::Sqlite.spec().filter else { panic!("SQLite writes filters") };
+    let col = |ty: &str| ColumnMeta::new("c".into(), ty.into(), ValueKind::Other, None);
+    for ty in ["ANY", "any", ""] {
+        assert!(f.compares(&col(ty), false).is_err(), "{ty:?}");
+    }
+    assert!(f.compares(&col("NUMERIC"), false).is_ok());
+}

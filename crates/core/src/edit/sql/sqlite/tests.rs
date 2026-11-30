@@ -120,7 +120,7 @@ fn writer_statements() -> String {
     for s in run(&key, &b, &[], &[]).unwrap() {
         let _ = writeln!(out, "key: {s}");
     }
-    let mut values = target(Identity::Values { columns: vec![0, 1, 2, 3], duplicates: Duplicates::Choose });
+    let mut values = target(Identity::Values { columns: vec![0, 1, 3], duplicates: Duplicates::Choose });
     values.choice_on(crate::engine::Fact::Known(()), Sqlite.edit_format());
     let mut b = EditBatch::new();
     b.delete(&[2], orig);
@@ -128,7 +128,7 @@ fn writer_statements() -> String {
     for s in run(&values, &b, &[(2, 1), (3, 2)], &[(3, Choice::All)]).unwrap() {
         let _ = writeln!(out, "values: {s}");
     }
-    for ty in ["INTEGER", "int", "TEXT", "varchar(20)", "BLOB", "NUMERIC", "DATE", "REAL", "double", ""] {
+    for ty in ["INTEGER", "int", "TEXT", "varchar(20)", "BLOB", "NUMERIC", "DATE", "REAL", "double", "", "ANY", "any"] {
         let column = scol("c", ty);
         let e = Sqlite.exactness(&ColumnInfo { kind: kind_of(ty), result_type: "", column: &column });
         let _ = writeln!(out, "exactness {ty:?}: {e:?}");
@@ -159,7 +159,7 @@ fn edit_sql_sqlite_statements() {
 /// refused before anything runs, the choice of all is written.
 #[test]
 fn one_of_several_identical_rows_is_not_written() {
-    let mut t = target(Identity::Values { columns: vec![0, 1, 2, 3], duplicates: Duplicates::Choose });
+    let mut t = target(Identity::Values { columns: vec![0, 1, 3], duplicates: Duplicates::Choose });
     t.choice_on(crate::engine::Fact::Known(()), Sqlite.edit_format());
     let mut b = EditBatch::new();
     b.set(&[(3, 1)], &text("z"), orig);
@@ -171,16 +171,16 @@ fn one_of_several_identical_rows_is_not_written() {
 /// A row found by its values is counted first, with a plain read on the allowlist of a count.
 #[test]
 fn the_counts_of_rows_found_by_values_are_plain_reads() {
-    let t = target(Identity::Values { columns: vec![1, 2], duplicates: Duplicates::Choose });
+    let t = target(Identity::Values { columns: vec![1, 3], duplicates: Duplicates::Choose });
     let mut b = EditBatch::new();
-    b.set(&[(0, 3)], &text("1"), orig);
+    b.set(&[(0, 4)], &text("1"), orig);
     let whole = |_: usize, _: usize| true;
     let counts = count_statements(&t, &b, &Sqlite, &whole).unwrap();
     assert_eq!(
         counts,
         [(
             0,
-            r#"SELECT count(*) FROM "main"."items" WHERE "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "raw" = X'0AFF'"#
+            r#"SELECT count(*) FROM "main"."items" WHERE "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY"#
                 .to_string()
         )]
     );

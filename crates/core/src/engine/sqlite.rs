@@ -560,9 +560,13 @@ impl FilterSql for SqliteFilter {
 
     /// Integers, floats, text and bytes, and a column of the numeric affinity (`NUMERIC`,
     /// `DECIMAL`, `DATE`, …), whose literal the library converts as it stores a value; a column
-    /// declared without a type converts nothing, so a value shown as `5` may be the integer or
-    /// the text: none of its values is compared.
+    /// declared without a type converts nothing (nor does a `STRICT` table's `ANY` one), so a
+    /// value shown as `5` may be the integer or the text: none of its values is compared.
     fn compares(&self, m: &ColumnMeta, _: bool) -> Result<Compares, NoEquality> {
+        // `ANY`: a `STRICT` table stores its values as they come, as a column without a type.
+        if m.type_name.trim().eq_ignore_ascii_case("ANY") {
+            return Err(NoEquality);
+        }
         match m.kind {
             ValueKind::Integer | ValueKind::Float | ValueKind::Text | ValueKind::Bytes => Ok(Compares::Order),
             ValueKind::Other if !m.type_name.trim().is_empty() => Ok(Compares::Order),

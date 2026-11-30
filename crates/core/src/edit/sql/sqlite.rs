@@ -7,7 +7,9 @@
 //! serves) and, for text, also under `BINARY`, byte for byte (a `NOCASE` or `RTRIM` column's
 //! collation would match `'A'` or `'a '` for `'a'`); NULL with `IS NULL`. A value whose text
 //! another kind of value is shown as too (`0x…` of bytes, `Inf` of a float) is not taken as
-//! read whole (`export`'s copy rules refuse it), so it never finds a row.
+//! read whole (`export`'s copy rules refuse it), so it never finds a row; nor does a value of a
+//! column whose values are stored as they come (`BLOB`, `ANY`, no type), where two values of
+//! different kinds may be shown alike.
 //!
 //! Only the columns of the table's own definition find a row: the rowid of a table is never a
 //! key (a `VACUUM` may renumber the rows of a table without an `INTEGER PRIMARY KEY`). A change
@@ -41,14 +43,18 @@ impl EditSql for Sqlite {
         crate::driver::EditFormat::Sqlite
     }
 
-    /// By the kind the declared type's affinity gives: integers, text, bytes and the numeric
-    /// affinity (`NUMERIC`, `DECIMAL`, `DATE`, …: a value it stores as a number is shown as the
-    /// number, one it keeps as text as the text) are exact; a float may round, and a column
-    /// declared without a type converts nothing, so a value shown as `5` may be the integer or
-    /// the text.
+    /// By the kind the declared type's affinity gives: integers, text and the numeric affinity
+    /// (`NUMERIC`, `DECIMAL`, `DATE`, …: a value it stores as a number is shown as the number,
+    /// one it keeps as text as the text) are exact. A float may round. A column whose values are
+    /// stored as they come may hold the integer `1` and the text `'1'`, both shown `1`, or a
+    /// blob and text that spells it, both shown `0x…`: one declared without a type, a `BLOB`
+    /// column, and an `ANY` column (which a `STRICT` table does not convert).
     fn exactness(&self, c: &ColumnInfo) -> Exactness {
+        if c.column.type_name.trim().eq_ignore_ascii_case("ANY") {
+            return Exactness::Inexact(Inexact::Unknown);
+        }
         match c.kind {
-            ValueKind::Integer | ValueKind::Text | ValueKind::Bytes => Exactness::Exact,
+            ValueKind::Integer | ValueKind::Text => Exactness::Exact,
             ValueKind::Other if !c.column.type_name.trim().is_empty() => Exactness::Exact,
             ValueKind::Float => Exactness::Inexact(Inexact::Approximate),
             _ => Exactness::Inexact(Inexact::Unknown),
