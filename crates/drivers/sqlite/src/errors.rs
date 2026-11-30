@@ -2,9 +2,7 @@
 //! except where the app words the kind itself.
 
 use datarig_core::driver::DbError;
-use datarig_core::fault::{Fault, FaultKind};
 use rusqlite::ErrorCode;
-use std::io;
 
 use crate::open::PathRefused;
 
@@ -29,18 +27,9 @@ pub(crate) fn interrupted(e: &DbError) -> bool {
     matches!(e, DbError::Cancelled)
 }
 
-/// A profile's path [`crate::open::file_of`] refused: its settings cannot be used.
-pub(crate) fn path_refused(why: &PathRefused) -> DbError {
-    let kind = match why {
-        PathRefused::NotFound => FaultKind::Io(io::ErrorKind::NotFound),
-        PathRefused::Unreadable(kind) => FaultKind::Io(*kind),
-        PathRefused::Empty
-        | PathRefused::NotUtf8
-        | PathRefused::Uri
-        | PathRefused::Relative
-        | PathRefused::NotAFile => FaultKind::Other,
-    };
-    DbError::Settings(Fault::new(kind, why.to_string()))
+/// A profile's path [`crate::open::file_of`] refused: the app says why, with the path.
+pub(crate) fn path_refused(path: &str, why: &PathRefused) -> DbError {
+    DbError::DatabaseFile { path: path.to_string(), refused: *why }
 }
 
 #[cfg(test)]

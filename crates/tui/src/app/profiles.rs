@@ -20,6 +20,7 @@ use datarig_core::engine::{self, FormFields};
 use datarig_core::policy::{self, CommitRule, Confirm, Environment, EnvironmentId, PagingMode, Policy};
 use datarig_core::profile::color::{self, ProfileColor};
 use datarig_core::profile::dsn::{self, Dsn, DsnError, Scheme};
+use datarig_core::profile::file::{self, PathProblem};
 use datarig_core::profile::session::{self, Dbms, SessionPreset, SessionPresetId, SessionRef};
 use datarig_core::profile::ssh::{SshAuth, SshSettings};
 use datarig_core::profile::tunnel::{self, TunnelId, TunnelPreset};
@@ -33,10 +34,11 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// The drivers the form lists, in order: `(driver name, display name)`. Only the ones the
 /// app has a driver for can be picked; the others are shown as not yet supported.
-pub const DRIVERS: [(&str, &str); 5] = [
+pub const DRIVERS: [(&str, &str); 6] = [
     ("postgres", "PostgreSQL"),
     ("mysql", "MySQL"),
     (crate::drivers::MARIADB_FORM_KEY, "MariaDB"),
+    ("sqlite", "SQLite"),
     ("redis", "Redis"),
     ("elasticsearch", "Elasticsearch"),
 ];
@@ -79,6 +81,8 @@ pub enum Field {
     Env,
     Database,
     Dsn,
+    /// The database file of a file engine (SQLite): its only Basic field after the name.
+    Path,
     /// The TLS mode (both drivers, each spelling its own).
     SslMode,
     /// The TLS files (Advanced): the CA file, the client certificate and its key.
@@ -170,6 +174,11 @@ pub const ADVANCED: [Field; 13] = [
     Field::Icon,
     Field::Folder,
 ];
+/// The Basic section of a file engine's profile (SQLite): no server to reach, no password.
+pub const BASIC_FILE: [Field; 3] = [Field::Driver, Field::Name, Field::Path];
+/// The Advanced fields a file engine's profile shows: no TLS, nor any server's own settings.
+const ADVANCED_FILE: [Field; 6] =
+    [Field::Environment, Field::SessionPreset, Field::SessionSql, Field::Color, Field::Icon, Field::Folder];
 /// The environment form's fields, in order.
 pub const ENVIRONMENT: [Field; 15] = [
     Field::Name,
@@ -207,7 +216,7 @@ pub const SSH: [Field; 12] = [
 ];
 
 /// Every field with a label, for the width of the label column.
-pub const FIELDS: [Field; 24] = [
+pub const FIELDS: [Field; 25] = [
     Field::Driver,
     Field::Name,
     Field::Host,
@@ -219,6 +228,7 @@ pub const FIELDS: [Field; 24] = [
     Field::Env,
     Field::Database,
     Field::Dsn,
+    Field::Path,
     Field::SslMode,
     Field::TlsCa,
     Field::TlsCert,
@@ -294,6 +304,7 @@ impl Field {
             Field::TlsCert => Label::FormFieldTlsCert,
             Field::TlsKey => Label::FormFieldTlsKey,
             Field::Dsn => Label::FormFieldDsn,
+            Field::Path => Label::FormFieldPath,
             Field::StatementCache => Label::FormFieldStatementCache,
             Field::ServerKey => Label::FormFieldServerKey,
             Field::KeyRetrieval => Label::FormFieldKeyRetrieval,
@@ -341,7 +352,7 @@ impl Field {
 
     /// The section the field is in (buttons: both).
     pub fn section(self) -> Option<Section> {
-        if BASIC.contains(&self) || self == Field::Dsn {
+        if BASIC.contains(&self) || matches!(self, Field::Dsn | Field::Path) {
             Some(Section::Basic)
         } else if SSH.contains(&self) {
             Some(Section::Ssh)
@@ -469,6 +480,12 @@ pub enum FieldError {
     Seconds,
     /// A file path that has no root and does not start with `~/`.
     AbsolutePath,
+    /// A database file's path that is not absolute (`~/` is not expanded either).
+    FileRelative,
+    /// A database file's path written as a `file:` URI name.
+    FileUri,
+    /// A database file's path longer than SQLite opens.
+    FileTooLong,
     /// The profile's TLS mode is not one its driver knows (written by hand).
     UnknownMode,
     /// `verify-ca` without a CA file.
@@ -509,6 +526,9 @@ impl FieldError {
             FieldError::CommandSyntax => Label::ValidateCommandSyntax,
             FieldError::Seconds => Label::ValidateSeconds,
             FieldError::AbsolutePath => Label::ValidateServerKeyPath,
+            FieldError::FileRelative => Label::ValidateFileRelative,
+            FieldError::FileUri => Label::ValidateFileUri,
+            FieldError::FileTooLong => Label::ValidateFileTooLong,
             FieldError::UnknownMode => Label::ValidateTlsMode,
             FieldError::NeedsCaFile => Label::ValidateTlsNeedsCa,
             FieldError::CertNeedsKey => Label::ValidateTlsCertNeedsKey,
@@ -625,6 +645,8 @@ pub struct ProfileForm {
     pub password: TextInput,
     pub database: TextInput,
     pub dsn: TextInput,
+    /// The database file of a file engine (SQLite).
+    pub path: TextInput,
     /// The TLS mode, an index into [`TlsMode::ALL`].
     pub sslmode: usize,
     /// The profile's mode as written when its driver does not know it: shown as an error until
@@ -817,6 +839,7 @@ impl ProfileForm {
             &self.password,
             &self.database,
             &self.dsn,
+            &self.path,
             &self.tls_ca,
             &self.tls_cert,
             &self.tls_key,
@@ -961,6 +984,7 @@ impl ProfileForm {
             password: TextInput::new(&password),
             database: TextInput::new(&c.database),
             dsn: TextInput::new(""),
+            path: TextInput::new(c.path.as_deref().unwrap_or("")),
             sslmode: form_mode(c).0,
             unknown_sslmode: form_mode(c).1,
             sslmode_picked: false,
@@ -1419,6 +1443,20 @@ impl ProfileForm {
         engine::expected(DRIVERS[self.driver].0).form_fields()
     }
 
+    /// The driver picked opens a database file (SQLite): the form asks for its path, and has
+    /// no server's fields, no password and no SSH section.
+    pub fn opens_file(&self) -> bool {
+        self.kind == FormKind::Profile && engine::expected(DRIVERS[self.driver].0).opens_file()
+    }
+
+    /// The sections of a profile form: a file engine's has no SSH section.
+    pub fn sections(&self) -> &'static [Section] {
+        match self.opens_file() {
+            true => &[Section::Basic, Section::Advanced],
+            false => &Section::ALL,
+        }
+    }
+
     /// The profile would connect to a server on another machine directly, with TLS off (see
     /// `ConnectionConfig::unencrypted`).
     pub fn unencrypted(&self) -> bool {
@@ -1606,6 +1644,7 @@ impl ProfileForm {
             Field::Env => &mut self.env,
             Field::Database => &mut self.database,
             Field::Dsn => &mut self.dsn,
+            Field::Path => &mut self.path,
             Field::ServerKey => &mut self.server_key,
             Field::TlsCa => &mut self.tls_ca,
             Field::TlsCert => &mut self.tls_cert,
@@ -1643,6 +1682,14 @@ impl ProfileForm {
         }
         if self.is_session() {
             let mut out = SESSION.to_vec();
+            out.extend(BUTTONS);
+            return out;
+        }
+        if self.opens_file() {
+            let mut out = match self.section {
+                Section::Basic => BASIC_FILE.to_vec(),
+                Section::Advanced | Section::Ssh => ADVANCED_FILE.to_vec(),
+            };
             out.extend(BUTTONS);
             return out;
         }
@@ -1769,14 +1816,15 @@ impl ProfileForm {
         if self.is_tunnel() || self.is_environment() {
             return;
         }
-        let n = Section::ALL.len() as isize;
-        let i = Section::ALL.iter().position(|s| *s == self.section).unwrap_or(0) as isize;
-        self.open_section(Section::ALL[(i + d).rem_euclid(n) as usize]);
+        let sections = self.sections();
+        let n = sections.len() as isize;
+        let i = sections.iter().position(|s| *s == self.section).unwrap_or(0) as isize;
+        self.open_section(sections[(i + d).rem_euclid(n) as usize]);
     }
 
     /// Show section `s` (a click on its tab); the focus goes to its first field.
     pub fn open_section(&mut self, s: Section) {
-        if self.is_tunnel() || self.is_environment() || s == self.section {
+        if self.is_tunnel() || self.is_environment() || s == self.section || !self.sections().contains(&s) {
             return;
         }
         self.section = s;
@@ -2167,6 +2215,17 @@ impl ProfileForm {
         } else if taken(name) {
             out.push((Field::Name, FieldError::NameTaken));
         }
+        if self.opens_file() {
+            match file::path_problem(self.path.text().trim()) {
+                Some(PathProblem::Empty) if self.attempted => out.push((Field::Path, FieldError::Required)),
+                Some(PathProblem::Empty) | None => {}
+                Some(PathProblem::Relative) => out.push((Field::Path, FieldError::FileRelative)),
+                Some(PathProblem::Uri) => out.push((Field::Path, FieldError::FileUri)),
+                Some(PathProblem::TooLong) => out.push((Field::Path, FieldError::FileTooLong)),
+            }
+            out.extend(self.preset_errors());
+            return out;
+        }
         for (f, inp) in [(Field::Host, &self.host), (Field::User, &self.user)] {
             if self.attempted && inp.text().trim().is_empty() {
                 out.push((f, FieldError::Required));
@@ -2205,8 +2264,15 @@ impl ProfileForm {
             out.push((Field::ServerKey, FieldError::AbsolutePath));
         }
         out.extend(self.tls_errors(relative));
-        // Its session preset must be one of its database's (a name no preset has is shown as
-        // such, and kept), and its own statements settings.
+        out.extend(self.preset_errors());
+        out.extend(self.ssh_errors());
+        out
+    }
+
+    /// A profile's session preset must be one of its database's (a name no preset has is shown
+    /// as such, and kept), and its own statements settings.
+    fn preset_errors(&self) -> Vec<(Field, FieldError)> {
+        let mut out = Vec::new();
         if let SessionRef::Named(n) = &self.session_ref
             && let Some(p) = self.session_presets.iter().find(|p| p.name == *n)
             && Some(p.dbms) != self.profile_dbms()
@@ -2216,7 +2282,6 @@ impl ProfileForm {
         if self.session_problem().is_some() {
             out.push((Field::SessionSql, FieldError::SessionSql));
         }
-        out.extend(self.ssh_errors());
         out
     }
 
@@ -2420,6 +2485,28 @@ impl ProfileForm {
             ..self.base.clone()
         };
         c.set_source(self.password_source());
+        if self.opens_file() {
+            // A file: its path, and nothing of a server (no password, TLS or tunnel either).
+            c = ConnectionConfig {
+                path: Some(self.path.text().trim().to_string()).filter(|p| !p.is_empty()),
+                host: String::new(),
+                user: String::new(),
+                database: String::new(),
+                sslmode: String::new(),
+                sslrootcert: None,
+                sslcert: None,
+                sslkey: None,
+                server_public_key_file: None,
+                allow_public_key_retrieval: false,
+                ssh: None,
+                tunnel: None,
+                ..c
+            };
+            c.set_source(PasswordSource::Keychain);
+        } else {
+            // `path` is a file engine's only.
+            c.path = None;
+        }
         c
     }
 

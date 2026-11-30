@@ -155,6 +155,12 @@ impl Expected {
         }
     }
 
+    /// Whether a profile of the name opens a database file, not a server (a file engine's:
+    /// one path, no host, port, user, password, TLS or tunnel).
+    pub fn opens_file(&self) -> bool {
+        matches!(self.spec().map(|s| s.transport), Some(Transport::File))
+    }
+
     /// Whether the environment's read-only functions apply to the profile before a server
     /// answered ([`RiskRules::read_only_calls`] of the engine whose form and presets it
     /// shows); not on a name no engine serves.

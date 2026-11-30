@@ -879,7 +879,7 @@ pub struct PasswordPrompt {
     pub buttons: overlay::Buttons,
 }
 
-/// Whether profile `o` saved as `p` connects elsewhere: another driver or server.
+/// Whether profile `o` saved as `p` connects elsewhere: another driver, server or database file.
 fn moves(o: &ConnectionConfig, p: &ConnectionConfig) -> bool {
-    (&o.driver, &o.host, o.port, &o.dsn) != (&p.driver, &p.host, p.port, &p.dsn)
+    (&o.driver, &o.host, o.port, &o.dsn, &o.path) != (&p.driver, &p.host, p.port, &p.dsn, &p.path)
 }

@@ -210,7 +210,7 @@ fn serve(
         return failed(db_error(e));
     }
     let _ = events.send(DbEvent::Server(facts()));
-    let _ = events.send(DbEvent::Encryption(Encryption::Plain));
+    let _ = events.send(DbEvent::Encryption(Encryption::Local));
     connected.store(true, Ordering::SeqCst);
     let _ = events.send(DbEvent::Connected);
     let mut s = Served {

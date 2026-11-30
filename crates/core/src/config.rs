@@ -2145,7 +2145,12 @@ pub fn save(path: &Path, settings: Settings, profiles: Option<Profiles>) -> Resu
                     t.remove("ssh");
                 }
             }
-            if let Some(d) = &c.dsn {
+            if c.opens_file() {
+                // A database file has no server to name: its `path` says where it is.
+                for key in ["dsn", "host", "port", "user", "database", "sslmode"] {
+                    t.remove(key);
+                }
+            } else if let Some(d) = &c.dsn {
                 set(&mut t, "dsn", d.as_str());
             } else {
                 t.remove("dsn");

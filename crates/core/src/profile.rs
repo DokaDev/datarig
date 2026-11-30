@@ -6,6 +6,7 @@
 
 pub mod color;
 pub mod dsn;
+pub mod file;
 pub mod folder;
 pub mod name;
 pub mod session;
@@ -318,6 +319,11 @@ impl ConnectionConfig {
         engine::expected(&self.driver)
     }
 
+    /// Whether the profile names a database file, not a server ([`Expected::opens_file`]).
+    pub fn opens_file(&self) -> bool {
+        self.expected().opens_file()
+    }
+
     /// The URL form, default port and TLS names of the profile's driver.
     pub fn scheme(&self) -> dsn::Scheme {
         self.expected().form_scheme()
@@ -417,8 +423,11 @@ impl ConnectionConfig {
     }
 
     /// `(host:port, database, sslmode)` for lists of profiles. A DSN that is not a
-    /// URL is shown whole as the address.
+    /// URL is shown whole as the address; a database file's path is its address.
     pub fn endpoint(&self) -> (String, String, String) {
+        if self.opens_file() {
+            return (self.path.clone().unwrap_or_default(), String::new(), String::new());
+        }
         let host_port = |h: &str, p: Option<u16>| {
             let h = if h.contains(':') { format!("[{h}]") } else { h.to_string() };
             p.map_or(h.clone(), |p| format!("{h}:{p}"))
@@ -503,9 +512,10 @@ impl ConnectionConfig {
 
     /// Whether the profile's connection goes through the network on its own: directly (no SSH
     /// tunnel) to a server that is not on this machine. Unless it is encrypted (TLS), the
-    /// password exchange and every result can then be read (or changed) on the way.
+    /// password exchange and every result can then be read (or changed) on the way. Never a
+    /// database file's: it is read on this machine, whatever its host says.
     pub fn exposed(&self) -> bool {
-        if self.tunnel.is_some() || self.inline_ssh().is_some() {
+        if self.opens_file() || self.tunnel.is_some() || self.inline_ssh().is_some() {
             return false;
         }
         // The driver's hosts: a URL's (none: `localhost`), a `key=value` string's `host` and

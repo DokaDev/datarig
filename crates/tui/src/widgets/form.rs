@@ -17,8 +17,8 @@
 use crate::app::action::Action;
 use crate::app::environments::{RuleTone, rules_tones};
 use crate::app::profiles::{
-    BUTTONS, COMMITS, CONFIRMS, DRIVERS, ENVIRONMENT, EnvChoice, FIELDS, Field, FormHit, FormKind, PAGINGS, SESSION,
-    Section, SshChoice, secret_field, source_choice, ssh_auth_choice,
+    BASIC_FILE, BUTTONS, COMMITS, CONFIRMS, DRIVERS, ENVIRONMENT, EnvChoice, FIELDS, Field, FormHit, FormKind, PAGINGS,
+    SESSION, Section, SshChoice, secret_field, source_choice, ssh_auth_choice,
 };
 use crate::app::{App, Level};
 use crate::keymap::Ctx;
@@ -444,7 +444,7 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
         _ if session_form => &[Section::Advanced],
         (_, true) => &[Section::Advanced],
         (true, _) => &[Section::Ssh],
-        _ => &Section::ALL,
+        _ => form.sections(),
     };
     for &sec in sections {
         let style = if sec == form.section {
@@ -470,6 +470,7 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
         _ if tunnel_form || env_form || session_form => {
             form.fields().into_iter().filter(|f| !f.is_button()).map(Some).collect()
         }
+        Section::Basic if form.opens_file() => BASIC_FILE.into_iter().map(Some).collect(),
         Section::Basic => vec![
             Some(Field::Driver),
             Some(Field::Name),
@@ -881,6 +882,7 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
         } else {
             let hint = match (f, form.source) {
                 (Field::SshKeyFile, _) => Some(Msg::FormSshKeyHint { key: pick_key.clone() }),
+                (Field::Path, _) => Some(Label::FormPathHint.into()),
                 (Field::Password, SourceKind::File) => Some(Label::FormPasswordFile.into()),
                 (Field::Password, _) if form.keychain_ok => Some(Label::FormPasswordKeychain.into()),
                 (Field::Password, _) => Some(Label::FormPasswordPrompt.into()),
@@ -980,7 +982,7 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
             put(buf, inner.x + 1, inner.y + 12 + i as u16, l, iw.saturating_sub(2), style);
         }
     }
-    if form.section == Section::Basic {
+    if form.section == Section::Basic && !form.opens_file() {
         // Why the keychain cannot be picked.
         if !form.keychain_ok {
             let note = i18n.msg(&Msg::FormSourceKeychainUnavailable { error: keychain_error });

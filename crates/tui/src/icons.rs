@@ -47,10 +47,11 @@ pub const CURATED: [(&str, &str, &str); 24] = [
 
 /// `(driver, Nerd Fonts glyph name, glyph)`. `nf-md-elasticsearch` does not exist
 /// in Nerd Fonts v3; its devicon is used instead.
-pub const DRIVERS: [(&str, &str, &str); 5] = [
+pub const DRIVERS: [(&str, &str, &str); 6] = [
     ("postgres", "nf-dev-postgresql", "\u{e76e}"),
     ("mysql", "nf-dev-mysql", "\u{e704}"),
     (crate::drivers::MARIADB_FORM_KEY, "nf-dev-mariadb", "\u{e828}"),
+    ("sqlite", "nf-dev-sqlite", "\u{e7c4}"),
     ("redis", "nf-dev-redis", "\u{e76d}"),
     ("elasticsearch", "nf-dev-elasticsearch", "\u{e7ca}"),
 ];
