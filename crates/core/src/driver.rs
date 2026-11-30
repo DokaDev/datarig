@@ -123,6 +123,8 @@ pub enum EditFormat {
     MySql(MySqlEdit),
     /// MariaDB (`<=>`, `utf8mb4_nopad_bin`, `FOR UPDATE NOWAIT` on every supported version).
     MariaDb,
+    /// SQLite (`=`, text also under `BINARY`; every version the library compiled in has it).
+    Sqlite,
 }
 
 /// What a MySQL server offers for edits beyond the family's ([`EditFormat::MySql`]).

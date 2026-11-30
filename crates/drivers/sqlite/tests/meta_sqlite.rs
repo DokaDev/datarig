@@ -178,6 +178,11 @@ async fn a_tables_structure_has_its_columns_keys_indexes_checks_and_triggers() {
     assert_eq!(fk.definition, "FOREIGN KEY (\"user_id\") REFERENCES \"users\"(\"id\") ON DELETE CASCADE");
     let checks: Vec<(&str, &str)> = orders.checks.iter().map(|c| (c.name.as_str(), c.expression.as_str())).collect();
     assert_eq!(checks, [("", "total >= 0"), ("big", "total < 1e9")]);
+    // The rowid's alias: the key of the table's own b-tree (no index of its own), never NULL,
+    // numbered by the table when a new row leaves it out.
+    let id = orders.column("id").unwrap();
+    assert!(id.not_null && id.fill == datarig_core::driver::structure::ColumnFill::AutoIncrement);
+    assert!(!orders.indexes.iter().any(|i| i.primary) && orders.storage_key);
     let ix = &orders.indexes[0];
     assert_eq!(
         (ix.name.as_str(), ix.columns.as_slice(), ix.unique),

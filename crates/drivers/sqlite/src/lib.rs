@@ -12,6 +12,7 @@
 //! * A read-only profile is read-only twice: the file opened read-only, and `query_only` on,
 //!   which no statement may turn off.
 
+mod apply;
 mod driver;
 mod engine;
 mod errors;

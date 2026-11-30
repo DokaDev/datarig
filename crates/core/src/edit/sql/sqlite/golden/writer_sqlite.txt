@@ -1,0 +1,25 @@
+key: SELECT 1 FROM "main"."items" WHERE "id" = 1 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+key: SELECT 1 FROM "main"."items" WHERE "id" = 2 AND "raw" = X'0AFF'
+key: SELECT 1 FROM "main"."items" WHERE "id" = 3 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+key: SELECT 1 FROM "main"."items" WHERE "id" = 4 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "raw" = X'0AFF' AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+key: DELETE FROM "main"."items" WHERE "id" = 4 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "raw" = X'0AFF' AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+key: UPDATE "main"."items" SET "name" = 'it''s \ x', "price" = '2.50' WHERE "id" = 1 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+key: UPDATE "main"."items" SET "raw" = X'00FF', "any" = '7' WHERE "id" = 2 AND "raw" = X'0AFF'
+key: UPDATE "main"."items" SET "name" = NULL, "price" = (0.5) WHERE "id" = 3 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+key: INSERT INTO "main"."items" DEFAULT VALUES
+key: INSERT INTO "main"."items" ("id", "name", "raw", "price", "score") VALUES (7, 'q', X'00', '1', NULL)
+values: SELECT 1 FROM "main"."items" WHERE "id" = 2 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "raw" = X'0AFF' AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+values: SELECT 1 FROM "main"."items" WHERE "id" = 3 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "raw" = X'0AFF' AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+values: DELETE FROM "main"."items" WHERE "id" = 2 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "raw" = X'0AFF' AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+values: UPDATE "main"."items" SET "name" = 'z' WHERE "id" = 3 AND "name" = 'it''s A' AND "name" = 'it''s A' COLLATE BINARY AND "raw" = X'0AFF' AND "price" = '2.5' AND "price" = '2.5' COLLATE BINARY
+exactness "INTEGER": Exact
+exactness "int": Exact
+exactness "TEXT": Exact
+exactness "varchar(20)": Exact
+exactness "BLOB": Exact
+exactness "NUMERIC": Exact
+exactness "DATE": Exact
+exactness "REAL": Inexact(Approximate)
+exactness "double": Inexact(Approximate)
+exactness "": Inexact(Unknown)
+offers [Primary, Unique, Values], tails [""], language Sql(Sqlite)

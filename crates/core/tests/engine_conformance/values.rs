@@ -404,6 +404,16 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
             expect: &[(Pg, "'it''s'"), (MySql, "'it''s'"), (MariaDb, "'it''s'"), (Sqlite, "'it''s'")],
         },
         Case {
+            name: "text spelled as another kind is shown",
+            input: copied(TEXT, read_in("+00:00", "utf8mb4"), &[Some("0x0A"), Some("Inf"), Some("-Inf"), Some("0x0")]),
+            expect: &[
+                (Pg, "'0x0A' | 'Inf' | '-Inf' | '0x0'"),
+                (MySql, "'0x0A' | 'Inf' | '-Inf' | '0x0'"),
+                (MariaDb, "'0x0A' | 'Inf' | '-Inf' | '0x0'"),
+                (Sqlite, "ShownAlike | ShownAlike | ShownAlike | '0x0'"),
+            ],
+        },
+        Case {
             name: "text in latin1",
             input: copied(TEXT, read_in("+00:00", "latin1"), &[Some("x")]),
             expect: &[(Pg, "'x'"), (MySql, "Charset(\"latin1\")"), (MariaDb, "Charset(\"latin1\")"), (Sqlite, "'x'")],

@@ -4,12 +4,13 @@
 //! says that ([`Why::NotOnEngine`]).
 
 use super::{
-    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, ExportRules,
-    Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like, NameMatch,
-    NullSafe, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, RiskRules, ServerFacts,
-    SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict, ValueRules, Why,
+    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineFacts, EngineId,
+    EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
+    InputRules, Like, NameMatch, NullSafe, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
+    ResultTables, RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement,
+    TxVerdict, ValueRules, Why,
 };
-use crate::driver::{ColumnMeta, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
+use crate::driver::{ColumnMeta, EditFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
 use crate::edit::input;
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::NotKeyset;
@@ -42,7 +43,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     cancel: &SqliteCancel,
     values: &SqliteValues,
     export: Fact::Known(&SqliteExport),
-    edit: Fact::No(Why::NotBuilt),
+    edit: Fact::Known(&SqliteEdits),
     catalogue: &SqliteCatalogue,
     ddl: Fact::Known(&SqliteDdl),
     sort: &SqliteSort,
@@ -239,14 +240,17 @@ impl ValueRules for SqliteValues {
         }
     }
 
-    /// Bytes in the form they are shown in, every other value as it is.
+    /// Bytes in the form they are shown in; any other value only when no value of another kind
+    /// is shown as it is: a column that is not `STRICT` holds values of any kind, and bytes (or
+    /// text that is not UTF-8) are shown as `0x…`, a float's infinity as `Inf`, which text may
+    /// spell too.
     fn sql_cells(&self, columns: &[SqlColumn], _: &ReadIn, _: Option<&str>) -> Result<SqlCells, Refused> {
         let names = columns.iter().map(|c| c.name.to_string()).collect();
         let rules = columns
             .iter()
             .map(|c| match c.kind {
                 ValueKind::Bytes => Rule::Shown,
-                _ => Rule::Plain,
+                _ => Rule::OwnKind,
             })
             .collect();
         Ok(SqlCells { names, rules })
@@ -403,6 +407,27 @@ impl SortRules for SqliteSort {
 /// The words the library reads, written bare, as the value of the time of the statement rather
 /// than as a column of that name.
 const BARE_CALLS: [&str; 3] = ["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"];
+
+/// Which edits of a result's rows SQLite takes.
+struct SqliteEdits;
+
+impl EditRules for SqliteEdits {
+    /// SQLite's, on every version of the library: the statements need nothing a version lacks.
+    fn writer(&self, f: &ServerFacts) -> Fact<EditFormat> {
+        match &f.detail {
+            EngineFacts::Sqlite(_) => Fact::Known(EditFormat::Sqlite),
+            // Never the facts of a SQLite session.
+            EngineFacts::Postgres(_) | EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
+        }
+    }
+
+    /// Always: the structure is read from the file's own definition, which hides no column.
+    fn duplicates_choice(&self, _: Option<&ServerFacts>, _: Option<&ServerFacts>, _: EditFormat) -> Support {
+        Fact::Known(())
+    }
+}
 
 /// How SQLite's tables are read for an export.
 struct SqliteExport;

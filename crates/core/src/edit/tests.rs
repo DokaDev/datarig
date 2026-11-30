@@ -425,3 +425,19 @@ fn mysql_origins_are_found_by_name_as_the_server_compares_names() {
     let t = src.target(&s, &ALL).unwrap();
     assert_eq!(t.identity, Identity::Key { primary: true, columns: vec![0] });
 }
+
+/// A primary key the rows are stored by (SQLite's rowid alias) finds rows with no index of its
+/// own; any other primary key no listed index backs does not.
+#[test]
+fn a_primary_key_the_rows_are_stored_by_finds_rows_without_an_index() {
+    let mut s = table(&[("id", true), ("name", false)], Some(&["id"]));
+    s.indexes.clear();
+    s.storage_key = true;
+    let cols = [int("id", 1), col("name", ValueKind::Text, Some(2))];
+    let t = resolve(&["id", "name"], &cols, &s).unwrap();
+    assert_eq!(t.identity, Identity::Key { primary: true, columns: vec![0] });
+    // A key column that may be NULL is no key.
+    s.columns[0].not_null = false;
+    let t = resolve(&["id", "name"], &cols, &s).unwrap();
+    assert!(matches!(t.identity, Identity::Values { .. }), "{:?}", t.identity);
+}

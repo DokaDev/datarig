@@ -321,6 +321,15 @@ fn relation_kind(conn: &Connection, table: &str) -> Result<Option<bool>, DbError
     .map_err(read_error)
 }
 
+/// Whether the primary key `pk` (its columns in key order) of a table (`WITHOUT ROWID`: `wr`)
+/// with `indexes` is the rowid's alias: a lone `INTEGER PRIMARY KEY` with no index of its own
+/// (`INTEGER PRIMARY KEY DESC` has one, and is not the rowid).
+fn rowid_alias(wr: bool, pk: &[&XColumn], indexes: &[XIndex]) -> bool {
+    !wr && pk.len() == 1
+        && pk[0].type_name.eq_ignore_ascii_case("INTEGER")
+        && !indexes.iter().any(|ix| ix.origin == "pk")
+}
+
 /// The table is `WITHOUT ROWID` (its primary key is `NOT NULL` whatever it declares).
 fn without_rowid(conn: &Connection, table: &str) -> bool {
     conn.query_row("SELECT wr FROM pragma_table_list(?1, 'main')", [table], |r| r.get::<_, i64>(0))
@@ -361,11 +370,20 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
     if !view {
         let mut pk: Vec<&XColumn> = cols.iter().filter(|c| c.pk > 0).collect();
         pk.sort_by_key(|c| c.pk);
+        let own = indexes(conn, table)?;
+        let alias = rowid_alias(without_rowid(conn, table), &pk, &own);
         let list = &mut s.indexes;
-        for ix in indexes(conn, table)? {
+        for ix in own {
             let keys = index_keys(conn, &ix.name)?;
             let text = sql_of(conn, "index", &ix.name)?.flatten();
             list.push(index_of(&ix, &keys, text, &cols));
+        }
+        // The rowid's alias is the key of the table's own b-tree: unique and never NULL (a new row
+        // that leaves it out, or gives NULL, takes the next number), with no index of its own.
+        if alias && let Some(c) = s.columns.iter_mut().find(|c| c.name == pk[0].name) {
+            c.not_null = true;
+            c.fill = ColumnFill::AutoIncrement;
+            s.storage_key = true;
         }
         if !pk.is_empty() {
             let columns: Vec<String> = pk.iter().map(|c| c.name.clone()).collect();
@@ -461,14 +479,8 @@ pub(crate) fn order_keys(conn: &Connection, schema: &str, table: &str) -> Result
         let list = indexes(conn, table)?;
         let wr = without_rowid(conn, table);
         // A rowid table's primary key may hold NULLs (each its own row) unless it is the rowid
-        // itself or declared `NOT NULL`; a `WITHOUT ROWID` one never does. The rowid's alias is a
-        // lone `INTEGER PRIMARY KEY` with no index of its own (`INTEGER PRIMARY KEY DESC` has one,
-        // and is not the rowid).
-        let rowid_alias = !wr
-            && pk.len() == 1
-            && pk[0].type_name.eq_ignore_ascii_case("INTEGER")
-            && !list.iter().any(|ix| ix.origin == "pk");
-        if rowid_alias || pk.iter().all(|c| c.not_null) || wr {
+        // itself or declared `NOT NULL`; a `WITHOUT ROWID` one never does.
+        if rowid_alias(wr, &pk, &list) || pk.iter().all(|c| c.not_null) || wr {
             out.primary_key = pk.iter().map(|c| c.name.clone()).collect();
         }
         // A unique index counts only when it compares each key as a sort by the column does: by

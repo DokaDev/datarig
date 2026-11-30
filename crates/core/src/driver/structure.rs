@@ -352,6 +352,9 @@ pub struct TableStructure {
     /// Other tables inherit from it (PostgreSQL's legacy inheritance, not partitions): reading it
     /// reads theirs too, and its keys do not hold across them.
     pub inherited: bool,
+    /// The primary key is the key the table's rows are stored by (SQLite's rowid alias, an
+    /// `INTEGER PRIMARY KEY`): no index of its own backs it, and it holds as a unique index does.
+    pub storage_key: bool,
 }
 
 impl TableStructure {
@@ -377,6 +380,7 @@ impl TableStructure {
             hidden: Vec::new(),
             estimates: true,
             inherited: false,
+            storage_key: false,
         }
     }
 

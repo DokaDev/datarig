@@ -1,0 +1,144 @@
+//! `DbCommand::ApplyEdits`: a result's changes, as the statements `edit` wrote for them, in one
+//! transaction on the tab's own session. A check's count is the rows it returned, a write's the
+//! rows it changed (`sqlite3_changes`: the rows its condition matched, a value set to what it
+//! was included, a trigger's own changes not); each count is compared with the one it must
+//! give before the next step runs.
+//!
+//! Outside the user's transaction the steps run in one of their own that takes the file's write
+//! lock at its start (`BEGIN IMMEDIATE`, waiting for it as long as the session's lock wait
+//! allows, else not at all): no other connection writes between a check and its write. It is
+//! committed after the last step, and rolled back when a step fails, gives another count, or
+//! the commit is refused (a file another connection reads, in the rollback journal's mode):
+//! nothing is written then. Inside the user's transaction the steps run under the driver's
+//! savepoint [`SAVEPOINT`], released when every step stood and rolled back to otherwise, so the
+//! transaction keeps what it held before. Manual commit is not offered on SQLite: an Apply that
+//! would leave its transaction open is refused before anything runs.
+//!
+//! A cancel stops the step that runs (the library rolls back the whole transaction a write was
+//! interrupted in, the user's included: said with `TxClosedBy`) or the next one, and nothing of
+//! the Apply stays. Should the undo itself fail with the transaction still open, the session
+//! ends: closing the connection rolls it back.
+
+use crate::errors::db_error;
+use crate::session::{Next, Served};
+use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
+use datarig_core::edit::{Expect, Step};
+use rusqlite::Connection;
+
+/// The savepoint an Apply runs under inside the user's transaction.
+const SAVEPOINT: &str = "datarig_apply";
+
+fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
+    ApplyFailure { step, why: ApplyError::Db(error) }
+}
+
+/// The count a step must give.
+fn wanted(expect: Expect) -> u64 {
+    match expect {
+        Expect::Rows(n) | Expect::Affected(n) => n,
+    }
+}
+
+/// Run one step: the rows a check returned, or the rows a write changed.
+fn run_step(conn: &Connection, step: &Step) -> rusqlite::Result<u64> {
+    let mut stmt = conn.prepare(&step.sql)?;
+    match step.expect {
+        Expect::Rows(_) => {
+            let mut rows = stmt.query([])?;
+            let mut n = 0u64;
+            while rows.next()?.is_some() {
+                n += 1;
+            }
+            Ok(n)
+        }
+        Expect::Affected(_) => Ok(stmt.execute([])? as u64),
+    }
+}
+
+/// Apply `steps` for request `id` and answer with exactly one `Applied`, then the state of the
+/// user's transaction where it changed.
+pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) -> Next {
+    let answer = |s: &Served<'_>, result| s.send(DbEvent::Applied { id, result });
+    if s.read_only {
+        answer(s, Err(fail(None, DbError::ReadWriteRefused)));
+        return Next::Wait;
+    }
+    let savepoint = s.block;
+    // Manual commit is not offered: a transaction is never left open for the user. One of
+    // several identical rows is never written (the writer has no form for it).
+    if (!savepoint && matches!(rule, ApplyTx::Keep { .. })) || steps.iter().any(|st| st.one) {
+        answer(s, Err(fail(None, DbError::NotSupported)));
+        return Next::Wait;
+    }
+    if steps.is_empty() {
+        answer(s, Ok(Vec::new()));
+        return Next::Wait;
+    }
+    let start = if savepoint { format!("SAVEPOINT {SAVEPOINT}") } else { "BEGIN IMMEDIATE".to_string() };
+    if let Err(e) = s.conn.execute_batch(&start) {
+        answer(s, Err(fail(None, db_error(e))));
+        s.tx_after(id, true);
+        return Next::Wait;
+    }
+    let mut done = Vec::with_capacity(steps.len());
+    let mut failed = None;
+    for (i, step) in steps.iter().enumerate() {
+        if s.mark.asked() {
+            failed = Some(fail(Some(i), DbError::Cancelled));
+            break;
+        }
+        match run_step(s.conn, step) {
+            Ok(count) if count != wanted(step.expect) => {
+                failed = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: count } });
+                break;
+            }
+            Ok(count) => done.push(AppliedStep { count, ..AppliedStep::default() }),
+            Err(e) => {
+                failed = Some(fail(Some(i), db_error(e)));
+                break;
+            }
+        }
+    }
+    // A cancel asked for once the last step ran: nothing is kept.
+    if failed.is_none() && s.mark.asked() {
+        failed = Some(fail(None, DbError::Cancelled));
+    }
+    let failed = match failed {
+        Some(f) => Some(f),
+        None => {
+            let end = if savepoint { format!("RELEASE {SAVEPOINT}") } else { "COMMIT".to_string() };
+            s.conn.execute_batch(&end).err().map(|e| fail(None, db_error(e)))
+        }
+    };
+    let Some(failure) = failed else {
+        answer(s, Ok(done));
+        s.tx_after(id, false);
+        return Next::Wait;
+    };
+    if !undone(s.conn, savepoint) {
+        // What the steps did may stay: the session ends, and the library rolls back the
+        // transaction as the connection closes.
+        answer(s, Err(failure));
+        let error = DbError::Connection(datarig_core::fault::Fault::other("the Apply could not be rolled back"));
+        s.send(DbEvent::Lost { error });
+        return Next::End;
+    }
+    answer(s, Err(failure));
+    s.tx_after(id, true);
+    Next::Wait
+}
+
+/// Undo what the steps did: go back to the savepoint (when the user's transaction is still
+/// open: an interrupted write rolls all of it back) and release it, or roll the Apply's own
+/// transaction back. Whether nothing of it is left open.
+fn undone(conn: &Connection, savepoint: bool) -> bool {
+    if conn.is_autocommit() {
+        return true;
+    }
+    if savepoint {
+        let back = conn.execute_batch(&format!("ROLLBACK TO {SAVEPOINT}; RELEASE {SAVEPOINT}"));
+        return back.is_ok();
+    }
+    let _ = conn.execute_batch("ROLLBACK");
+    conn.is_autocommit()
+}

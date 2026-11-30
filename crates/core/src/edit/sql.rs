@@ -5,10 +5,12 @@
 mod mariadb;
 mod mysql;
 mod pg;
+mod sqlite;
 
 pub use mariadb::MariaDb;
 pub use mysql::MySql;
 pub use pg::Postgres;
+pub use sqlite::Sqlite;
 
 use super::plan::Where;
 use super::target::{TableColumn, TableRef};
@@ -147,5 +149,6 @@ pub fn format(f: crate::driver::EditFormat) -> Box<dyn EditSql> {
         crate::driver::EditFormat::Postgres => Box::new(Postgres),
         crate::driver::EditFormat::MySql(m) => Box::new(MySql(m)),
         crate::driver::EditFormat::MariaDb => Box::new(MariaDb),
+        crate::driver::EditFormat::Sqlite => Box::new(Sqlite),
     }
 }
