@@ -47,16 +47,11 @@ impl App {
             {
                 Off::new(Label::MenuOffPlanStepsOnly, info(Label::PlanStepsOnlyView))
             }
-            // A plan with `ANALYZE` on an engine that measures nothing (SQLite): said, never
-            // asked.
-            Action::Explain(true)
-                if tab
-                    && self.tab().is_query()
-                    && self.tab_explain(self.tab().id).and_then(|f| f.analyse_refused())
-                        == Some(datarig_core::engine::Why::NotOnEngine) =>
-            {
-                let why = super::engine_why::why_text(&datarig_core::engine::Why::NotOnEngine);
-                Off::said(Notice::new(why, Level::Warning))
+            // A plan with `ANALYZE` the format refuses, for whatever reason (SQLite measures
+            // nothing, MariaDB's is not built): said, never asked.
+            Action::Explain(true) if tab && self.tab().is_query() => {
+                let why = self.tab_explain(self.tab().id).and_then(|f| f.analyse_refused())?;
+                Off::said(Notice::new(super::engine_why::why_text(&why), Level::Warning))
             }
             _ => return None,
         })
