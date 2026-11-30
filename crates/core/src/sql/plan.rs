@@ -517,14 +517,15 @@ impl ExplainFormat {
         }
     }
 
-    /// The format has a measured form (`ANALYZE`) the app asks for: MariaDB's JSON has none
-    /// it reads, SQLite none at all, so the plan action with `ANALYZE` is not offered there.
+    /// The format has a measured form (`ANALYZE`) the app asks for: MariaDB's JSON has one it
+    /// does not ask for yet, SQLite none at all, so the plan action with `ANALYZE` is not
+    /// offered there.
     pub fn analyses(self) -> bool {
         self.analyse_refused().is_none()
     }
 
     /// Why the plan action with `ANALYZE` is refused in this format, if it is: MariaDB's
-    /// measured JSON is not read yet ([`Why::NotBuilt`]); SQLite measures nothing
+    /// measured JSON is not asked for yet ([`Why::NotBuilt`]); SQLite measures nothing
     /// ([`Why::NotOnEngine`]).
     pub fn analyse_refused(self) -> Option<Why> {
         match self {
