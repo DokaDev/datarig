@@ -104,8 +104,9 @@ own in a file.
 
 **Early, pre-1.0.** Releases have binaries for macOS, Linux and Windows and a Homebrew formula.
 **PostgreSQL** is implemented (a table's structure, its DDL and the key marks need
-PostgreSQL 12 or newer), and **MySQL** in part (see
-[MySQL](https://dokadev.github.io/datarig/guide/mysql.html) for what it supports). The
+PostgreSQL 12 or newer), **MySQL** in part (see
+[MySQL](https://dokadev.github.io/datarig/guide/mysql.html) for what it supports), and
+**SQLite** files (see [SQLite](https://dokadev.github.io/datarig/guide/sqlite.html)). The
 configuration format, key bindings and behaviour may still change between releases.
 
 Platforms: developed and tested on macOS; CI runs the full test suite on Linux. On Windows CI
