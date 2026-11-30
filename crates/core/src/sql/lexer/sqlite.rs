@@ -3,7 +3,8 @@
 //! library runs. Not reachable from a [`Dialect`](crate::sql::dialect::Dialect) yet.
 //!
 //! * whitespace is a space, a tab, `\n`, `\r` and a form feed (a vertical tab is a character
-//!   the library cannot read);
+//!   the library cannot read), and a byte order mark (U+FEFF) where a token would start (inside
+//!   a name it is a character of the name);
 //! * a `--` comment ends at `\n` only; a `/* … */` comment does not nest, and one that is not
 //!   closed runs to the end of the text, which the library allows;
 //! * `'…'` is a string, `"…"` and `` `…` `` are names, each with its quote doubled inside and no
@@ -202,10 +203,15 @@ pub fn lex(src: &str) -> Vec<Token> {
 /// Where the library stops reading `src` with an error before any statement of it is
 /// prepared: the first byte of the first token it cannot read (a string, name or blob that is
 /// not closed, a blob that is not whole bytes of hex digits, a parameter without a name, a
-/// number followed by name characters, a NUL or a character it does not know). `None` when it
-/// reads every token (a comment that is not closed is read: it runs to the end).
+/// number followed by name characters, a character it does not know, or a NUL anywhere, in a
+/// string, a name or a comment too: the library stops reading at it). `None` when it reads
+/// every token (a comment that is not closed is read: it runs to the end).
 pub fn unreadable(src: &str) -> Option<usize> {
-    read(src).into_iter().find(|(_, legal)| !legal).map(|(t, _)| t.start)
+    let token = read(src).into_iter().find(|(_, legal)| !legal).map(|(t, _)| t.start);
+    match (token, src.find('\0')) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// Each token of `src`, and whether the library reads it.
@@ -256,6 +262,8 @@ fn token(src: &str, bytes: &[u8], pos: usize) -> (Tok, usize, bool) {
     let next = bytes.get(pos + 1).copied();
     match c {
         c if is_space(c) => (Tok::Whitespace, eat(src, pos, is_space), true),
+        // The library's `CC_BOM`: a blank where a token starts.
+        '\u{feff}' => (Tok::Whitespace, pos + c.len_utf8(), true),
         '-' if next == Some(b'-') => (Tok::LineComment, src[pos..].find('\n').map_or(src.len(), |i| pos + i), true),
         '/' if next == Some(b'*') => {
             let end = src.get(pos + 2..).and_then(|s| s.find("*/")).map_or(src.len(), |i| pos + 2 + i + 2);

@@ -276,3 +276,30 @@ fn every_two_cases_split_into_the_two() {
         }
     }
 }
+
+#[test]
+fn a_byte_order_mark_is_a_blank_where_a_token_starts() {
+    let src = "\u{feff}CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; SELECT 2; END; SELECT 3";
+    assert_eq!(bodies(src), vec!["CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; SELECT 2; END", "SELECT 3"]);
+    assert_eq!(kinds("SELECT \u{feff}1"), vec![(Tok::Keyword, "SELECT"), (Tok::Number, "1")]);
+    assert_eq!(lex("\u{feff}")[0].kind, Tok::Whitespace);
+    // Inside a name it is a character of the name, as any character outside ASCII.
+    assert_eq!(kinds("SELECT x\u{feff}"), vec![(Tok::Keyword, "SELECT"), (Tok::Ident, "x\u{feff}")]);
+    assert_eq!(unreadable(src), None);
+}
+
+#[test]
+fn a_nul_anywhere_is_unreadable() {
+    for (src, at) in [
+        ("SELECT 'a\0b'", 9),
+        ("SELECT \"a\0b\"", 9),
+        ("SELECT `a\0b`", 9),
+        ("SELECT [a\0b]", 9),
+        ("SELECT 1 -- a\0b", 13),
+        ("SELECT 1 /* a\0b */", 13),
+        ("SELECT 1 /* a\0b", 13),
+        ("SELECT X'0\0'", 7),
+    ] {
+        assert_eq!(unreadable(src), Some(at), "{src:?}");
+    }
+}
