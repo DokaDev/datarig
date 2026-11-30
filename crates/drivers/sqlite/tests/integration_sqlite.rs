@@ -339,3 +339,31 @@ async fn the_test_connection_opens_the_file_and_never_creates_one() {
         other => panic!("{other:?}"),
     }
 }
+
+#[tokio::test]
+async fn a_write_that_returns_rows_is_finished_before_it_is_reported() {
+    let dir = Scratch::new("returning");
+    let path = dir.db("f.db", &numbers(25));
+    let cfg = profile(&path);
+    let (session, mut rx) = query(&cfg, options(10)).await;
+    // Another connection reads in a transaction: the write cannot commit while it does.
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN").unwrap();
+    other.query_row("SELECT count(*) FROM n", [], |_| Ok(())).unwrap();
+    for (id, cap) in [(1, Some(5)), (2, None)] {
+        execute_max(&session, id, &["DELETE FROM n RETURNING i"], cap);
+        let events = answer(&mut rx, id).await;
+        assert!(
+            matches!(events.last(), Some(DbEvent::Failed { error: DbError::LockTimeout(_), .. })),
+            "cap {cap:?}: {events:?}"
+        );
+    }
+    other.execute_batch("COMMIT").unwrap();
+    // Once it can commit, every row it changed comes in one page, the cap's first.
+    execute_max(&session, 3, &["DELETE FROM n WHERE i > 3 RETURNING i"], Some(5));
+    let DbEvent::Page { rows, more: false, .. } = next(&mut rx).await else { panic!() };
+    assert_eq!(rows.len(), 5);
+    execute(&session, 4, &["SELECT count(*) FROM n"]);
+    let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!() };
+    assert_eq!(rows[0][0].as_deref(), Some("3"), "the whole write committed");
+}
