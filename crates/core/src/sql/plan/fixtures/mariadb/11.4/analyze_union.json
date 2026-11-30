@@ -1,0 +1,82 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.113190135
+  },
+  "query_block": {
+    "union_result": {
+      "table_name": "<union1,2>",
+      "access_type": "ALL",
+      "r_loops": 1,
+      "r_rows": 3,
+      "query_specifications": [
+        {
+          "query_block": {
+            "select_id": 1,
+            "cost": 0.00282078,
+            "r_loops": 1,
+            "r_total_time_ms": 0.017503629,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "c",
+                  "access_type": "range",
+                  "possible_keys": ["PRIMARY"],
+                  "key": "PRIMARY",
+                  "key_length": "4",
+                  "used_key_parts": ["id"],
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 2,
+                  "r_rows": 2,
+                  "cost": 0.00282078,
+                  "r_table_time_ms": 0.005209413,
+                  "r_other_time_ms": 0.008460087,
+                  "r_engine_stats": {
+                    "pages_accessed": 2
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100,
+                  "attached_condition": "c.`id` < 3"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "query_block": {
+            "select_id": 2,
+            "operation": "UNION",
+            "cost": 0.00282078,
+            "r_loops": 1,
+            "r_total_time_ms": 0.002625544,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "o",
+                  "access_type": "range",
+                  "possible_keys": ["PRIMARY"],
+                  "key": "PRIMARY",
+                  "key_length": "4",
+                  "used_key_parts": ["id"],
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 2,
+                  "r_rows": 2,
+                  "cost": 0.00282078,
+                  "r_table_time_ms": 8.751815e-4,
+                  "r_other_time_ms": 0.001125233,
+                  "r_engine_stats": {
+                    "pages_accessed": 4
+                  },
+                  "filtered": 100,
+                  "r_filtered": 100,
+                  "attached_condition": "o.`id` < 3"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

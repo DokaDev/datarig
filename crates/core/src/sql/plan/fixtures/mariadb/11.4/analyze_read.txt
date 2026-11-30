@@ -1,0 +1,78 @@
+scan: 2 nodes, planning Some(0.045134358) ms, execution Some(0.04200871) ms
+  Query block  rows=Some(199.0)
+    Table on c rows=Some(199.0) actual rows=200 loops=1
+join_group_sort: 5 nodes, planning Some(0.155198845) ms, execution Some(0.764575189) ms
+  Query block  rows=None
+    Filesort  rows=None
+      Temporary table  rows=None
+        Table on c rows=Some(58.0) actual rows=58 loops=1
+        Table on o rows=Some(1.0) actual rows=10 loops=58
+hash_join: 4 nodes, planning Some(0.073723619) ms, execution Some(2.637880254) ms
+  Query block  rows=None
+    Table on o1 rows=Some(49.0) actual rows=49 loops=1
+    Block nested loop join  rows=None
+      Table on o2 rows=Some(2000.0) actual rows=2000 loops=1
+subquery_in: 6 nodes, planning Some(0.485058902) ms, execution Some(0.504479595) ms
+  Query block  rows=None
+    Table on c rows=Some(199.0) actual rows=42 loops=1
+    Table on <subquery2> rows=Some(1.0) actual rows=0.119047619 loops=42
+      Materialized  rows=None
+        Query block  rows=None
+          Table on o rows=Some(2000.0) actual rows=2000 loops=1
+not_exists: 5 nodes, planning Some(0.122567079) ms, execution Some(0.970367856) ms
+  Query block  rows=None
+    Table on c rows=Some(199.0) actual rows=200 loops=1
+    Materialization  rows=None (Subquery)
+      Query block  rows=None
+        Table on o rows=Some(2000.0) actual rows=2000 loops=1
+union: 6 nodes, planning Some(0.113190135) ms, execution None ms
+  Query block  rows=None
+    Union result on <union1,2> rows=None actual rows=3 loops=1
+      Query block  rows=None
+        Table on c rows=Some(2.0) actual rows=2 loops=1
+      Query block  rows=None
+        Table on o rows=Some(2.0) actual rows=2 loops=1
+cte_recursive: 9 nodes, planning Some(0.085517731) ms, execution Some(0.491685276) ms
+  Query block  rows=None
+    Table on <derived2> rows=Some(2.0) actual rows=20 loops=1
+      Materialized  rows=None
+        Query block  rows=None
+          Recursive union on <union2,3> rows=None never executed
+            Query block  rows=None
+              Table  rows=None
+            Query block  rows=None
+              Table on <derived2> rows=Some(2.0) actual rows=1 loops=20
+window: 5 nodes, planning Some(1.23258889) ms, execution Some(0.389289046) ms
+  Query block  rows=None
+    Window functions  rows=None
+      Filesort  rows=None
+      Temporary table  rows=None
+        Table on o rows=Some(30.0) actual rows=30 loops=1
+derived: 5 nodes, planning Some(0.453802422) ms, execution Some(0.050968901) ms
+  Query block  rows=None
+    Table on <derived2> rows=Some(199.0) actual rows=7 loops=1
+      Materialized  rows=None
+        Query block  rows=None
+          Table on c rows=Some(199.0) actual rows=200 loops=1
+never_executed: 2 nodes, planning Some(0.071014724) ms, execution None ms
+  Query block  rows=None
+    Table  rows=None
+scalar_sub: 5 nodes, planning Some(0.075724033) ms, execution Some(0.083517316) ms
+  Query block  rows=None
+    Table on c rows=Some(4.0) actual rows=4 loops=1
+    Subquery cache  rows=None (Subquery)
+      Query block  rows=None
+        Table on o rows=Some(10.0) actual rows=10 loops=4
+update_multi: 3 nodes, planning Some(0.105896956) ms, execution Some(0.038716361) ms
+  Query block  rows=None
+    Table on c rows=Some(1.0) never executed
+    Table on o rows=Some(10.0) actual rows=10 loops=1
+delete_multi: 2 nodes, planning Some(0.080766746) ms, execution None ms
+  Query block  rows=None
+    Table  rows=None
+update_single: 2 nodes, planning Some(0.037257725) ms, execution Some(0.030131247) ms
+  Query block  rows=Some(10.0)
+    Table on o rows=Some(10.0) actual rows=10 loops=1
+insert_select: 2 nodes, planning Some(0.082642134) ms, execution Some(1.803832328) ms
+  Query block  rows=Some(1.0)
+    Table on c rows=Some(1.0) actual rows=0 loops=1

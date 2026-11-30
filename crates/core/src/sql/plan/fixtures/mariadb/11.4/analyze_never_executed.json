@@ -1,0 +1,11 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.071014724
+  },
+  "query_block": {
+    "select_id": 1,
+    "table": {
+      "message": "no matching row in const table"
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.155198845
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.12471357,
+    "r_loops": 1,
+    "r_total_time_ms": 0.764575189,
+    "filesort": {
+      "sort_key": "sum(o.amount) desc",
+      "r_loops": 1,
+      "r_total_time_ms": 0.008293386,
+      "r_used_priority_queue": false,
+      "r_output_rows": 2,
+      "r_buffer_size": "480",
+      "r_sort_mode": "sort_key,rowid",
+      "temporary_table": {
+        "nested_loop": [
+          {
+            "table": {
+              "table_name": "c",
+              "access_type": "range",
+              "possible_keys": ["PRIMARY", "city"],
+              "key": "city",
+              "key_length": "83",
+              "used_key_parts": ["city"],
+              "loops": 1,
+              "r_loops": 1,
+              "rows": 58,
+              "r_rows": 58,
+              "cost": 0.01259069,
+              "r_table_time_ms": 0.012669293,
+              "r_other_time_ms": 0.02575534,
+              "r_engine_stats": {
+                "pages_accessed": 4
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "attached_condition": "c.city in ('city1','city2')",
+              "using_index": true
+            }
+          },
+          {
+            "table": {
+              "table_name": "o",
+              "access_type": "ref",
+              "possible_keys": ["c_id"],
+              "key": "c_id",
+              "key_length": "5",
+              "used_key_parts": ["c_id"],
+              "ref": ["zz_plan.c.id"],
+              "loops": 58,
+              "r_loops": 58,
+              "rows": 1,
+              "r_rows": 10,
+              "cost": 0.11212288,
+              "r_table_time_ms": 0.24413395,
+              "r_other_time_ms": 0.462970989,
+              "r_engine_stats": {
+                "pages_accessed": 1276
+              },
+              "filtered": 100,
+              "r_filtered": 100
+            }
+          }
+        ]
+      }
+    }
+  }
+}

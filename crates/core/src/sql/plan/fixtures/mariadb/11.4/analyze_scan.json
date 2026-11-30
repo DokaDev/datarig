@@ -1,0 +1,31 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.045134358
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.0432918,
+    "r_loops": 1,
+    "r_total_time_ms": 0.04200871,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "c",
+          "access_type": "ALL",
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 199,
+          "r_rows": 200,
+          "cost": 0.0432918,
+          "r_table_time_ms": 0.026213768,
+          "r_other_time_ms": 0.009918723,
+          "r_engine_stats": {
+            "pages_accessed": 1
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      }
+    ]
+  }
+}

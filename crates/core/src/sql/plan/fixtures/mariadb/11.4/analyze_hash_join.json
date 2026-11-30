@@ -1,0 +1,65 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.073723619
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 9.456817904,
+    "r_loops": 1,
+    "r_total_time_ms": 2.637880254,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "o1",
+          "access_type": "range",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["id"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 49,
+          "r_rows": 49,
+          "cost": 0.01183867,
+          "r_table_time_ms": 0.008835165,
+          "r_other_time_ms": 0.004959362,
+          "r_engine_stats": {
+            "pages_accessed": 4
+          },
+          "filtered": 100,
+          "r_filtered": 100,
+          "attached_condition": "o1.`id` < 50"
+        }
+      },
+      {
+        "block-nl-join": {
+          "table": {
+            "table_name": "o2",
+            "access_type": "ALL",
+            "loops": 49,
+            "r_loops": 1,
+            "rows": 2000,
+            "r_rows": 2000,
+            "cost": 9.444979234,
+            "r_table_time_ms": 0.0881016,
+            "r_other_time_ms": 0.01625337,
+            "r_engine_stats": {
+              "pages_accessed": 6
+            },
+            "filtered": 100,
+            "r_filtered": 100
+          },
+          "buffer_type": "flat",
+          "buffer_size": "548",
+          "join_type": "BNL",
+          "attached_condition": "o2.amount = o1.amount",
+          "r_loops": 49,
+          "r_filtered": 1.05,
+          "r_unpack_time_ms": 1.311980351,
+          "r_other_time_ms": 1.204249681,
+          "r_effective_rows": 2000
+        }
+      }
+    ]
+  }
+}
