@@ -1,26 +1,31 @@
-//! The driver as the app sees it ([`SqliteDriver`]): until it opens files, every session and
-//! every test connection fails with [`DbError::NotBuilt`] before anything is opened.
+//! The driver as the app sees it ([`SqliteDriver`]): a session is a thread of its own with one
+//! connection to the profile's file (`session`), and the test connection opens the file
+//! read-only and closes it.
 
-use crate::engine::{ENGINES, capabilities};
+use crate::engine::{ENGINES, capabilities, identity, library_version};
+use crate::errors::{db_error, path_refused};
+use crate::open::{self, Access, DbFile};
+use crate::session::{self, SqliteCanceller};
 use datarig_core::driver::{
-    Canceller, Capabilities, ConnectOptions, DbError, DbEvent, Driver, PingError, PingInfo, Session, SessionRole,
+    Capabilities, ConnectOptions, DbError, DbEvent, Driver, PingError, PingInfo, Session, SessionRole,
 };
 use datarig_core::engine::EngineId;
+use datarig_core::fault::Fault;
 use datarig_core::profile::ConnectionConfig;
+use datarig_core::tls::Encryption;
 use datarig_core::transport::DialerRef;
 use futures::future::BoxFuture;
+use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 /// The SQLite driver.
 pub struct SqliteDriver;
 
-/// A session that never ran anything has nothing to cancel.
-struct NoCancel;
-
-impl Canceller for NoCancel {
-    fn cancel(&self, _: u64) {}
+/// The file a profile names (`path`), checked.
+fn file(cfg: &ConnectionConfig) -> Result<DbFile, DbError> {
+    open::file_of(Path::new(cfg.path.as_deref().unwrap_or(""))).map_err(|why| path_refused(&why))
 }
 
 impl Driver for SqliteDriver {
@@ -32,27 +37,72 @@ impl Driver for SqliteDriver {
         ENGINES
     }
 
-    /// Fails at once: no file is opened, and the commands sent go nowhere.
+    /// A query or metadata session on the profile's file; a monitor session fails at once (the
+    /// library has no other session to watch).
     fn connect(
         &self,
-        _: &ConnectionConfig,
+        cfg: &ConnectionConfig,
         role: SessionRole,
-        _: ConnectOptions,
+        opts: ConnectOptions,
         events: UnboundedSender<DbEvent>,
     ) -> Session {
-        let (tx, _rx) = unbounded_channel();
-        let _ = events.send(DbEvent::ConnectFailed { error: DbError::NotBuilt, auth: false });
-        Session::new(capabilities(), role, tx, Arc::new(NoCancel))
+        let (tx, rx) = unbounded_channel();
+        let canceller = Arc::new(SqliteCanceller::new());
+        let file = match role {
+            SessionRole::Monitor => Err(DbError::NotSupported),
+            SessionRole::Query | SessionRole::Meta => file(cfg),
+        };
+        match file {
+            Err(error) => {
+                let _ = events.send(DbEvent::ConnectFailed { error, auth: false });
+            }
+            Ok(file) => {
+                let weak = Arc::downgrade(&canceller);
+                let failing = events.clone();
+                let spawned = std::thread::Builder::new()
+                    .name(format!("datarig-sqlite-{}", role.tag()))
+                    .spawn(move || session::run(file, role, opts, events, rx, weak));
+                if let Err(e) = spawned {
+                    let error = DbError::Connection(Fault::other(format!("the session's thread did not start: {e}")));
+                    let _ = failing.send(DbEvent::ConnectFailed { error, auth: false });
+                }
+            }
+        }
+        session::session(role, tx, canceller)
     }
 
-    /// Fails at once: no file is opened.
+    /// Opens the file read-only (never creating it) and closes it. A file has no route a tunnel
+    /// could carry: with a dialer, nothing is opened.
     fn ping(
         &self,
-        _: &ConnectionConfig,
-        _: Duration,
-        _: Option<DialerRef>,
+        cfg: &ConnectionConfig,
+        timeout: Duration,
+        dialer: Option<DialerRef>,
     ) -> BoxFuture<'static, Result<PingInfo, PingError>> {
-        Box::pin(async { Err(PingError::Failed(DbError::NotBuilt)) })
+        let file = file(cfg);
+        Box::pin(async move {
+            if dialer.is_some() {
+                return Err(PingError::Failed(DbError::NotSupported));
+            }
+            let file = file.map_err(PingError::Failed)?;
+            let start = Instant::now();
+            let probe = tokio::task::spawn_blocking(move || {
+                open::open(&file, Access::ReadOnly, Duration::ZERO).map(drop).map_err(db_error)
+            });
+            match tokio::time::timeout(timeout, probe).await {
+                Err(_) => Err(PingError::Timeout(timeout)),
+                Ok(Err(_)) => Err(PingError::Failed(DbError::Connection(Fault::other(
+                    "internal error in the SQLite driver (it panicked)",
+                )))),
+                Ok(Ok(Err(error))) => Err(PingError::Failed(error)),
+                Ok(Ok(Ok(()))) => Ok(PingInfo {
+                    server_version: library_version().to_string(),
+                    latency: start.elapsed(),
+                    encryption: Encryption::Plain,
+                    identity: identity(),
+                }),
+            }
+        })
     }
 }
 
