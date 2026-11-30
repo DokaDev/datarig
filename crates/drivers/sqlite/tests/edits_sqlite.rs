@@ -15,7 +15,7 @@ use datarig_core::edit::{
     self, Choice, EditBatch, EditTarget, Expect, Facts, Identity, Origin, ReadOnly, Step, Value, count_statements,
 };
 use datarig_core::engine::{EngineId, Fact};
-use datarig_core::export::{SqlColumn, sql_cells};
+use datarig_core::export::{Column, Kind, SqlColumn, Target, sql_cells, sql_insert};
 use datarig_core::sql::dialect::Dialect;
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -341,4 +341,41 @@ async fn a_read_only_session_refuses_an_apply() {
     assert_eq!(failed, ApplyFailure { step: None, why: ApplyError::Db(DbError::ReadWriteRefused) });
     drop(r);
     assert_eq!(bytes(&path), before);
+}
+
+/// Text that holds a NUL, in a file whose text is UTF-16: an edit's statements (the value set
+/// and the values that find the row, also under `BINARY` on a `NOCASE` column, so `A\0B` is
+/// not found for `a\0b`) and the copy as SQL of the row, run back, write the text itself, byte
+/// for byte, never its UTF-8 bytes read as UTF-16.
+#[tokio::test]
+async fn text_with_a_nul_is_written_whole_in_a_utf16_file() {
+    let dir = Scratch::new("edit-utf16");
+    let path = dir.db(
+        "f.db",
+        "PRAGMA encoding = 'UTF-16le';
+         CREATE TABLE n(body TEXT COLLATE NOCASE, k INTEGER); CREATE TABLE copy(body TEXT, k INTEGER);
+         INSERT INTO n VALUES ('a' || char(0) || 'b', 1), ('A' || char(0) || 'B', 1);",
+    );
+    assert_eq!(one(&path, "PRAGMA encoding"), "UTF-16le");
+    let hex = |table: &str| one(&path, &format!("SELECT hex(CAST(body AS BLOB)) FROM {table} WHERE rowid = 1"));
+    let mut r = Read::open(&profile(&path), false).await;
+    let (t, rows) = r.target("n", "SELECT * FROM n ORDER BY rowid").await.unwrap();
+    assert!(matches!(t.identity, Identity::Values { ref columns, .. } if columns == &[0, 1]), "{:?}", t.identity);
+    assert_eq!(rows[0][0].as_deref(), Some("a\0b"));
+    let (columns, _) = r.rows("SELECT * FROM n ORDER BY rowid").await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 0)], &text("c\0d"), |i| rows[i].clone());
+    let applied = r.apply(steps(&t, &b, &columns, &[(0, 1)])).await;
+    assert!(applied.as_ref().is_ok_and(|a| a.iter().all(|a| a.count == 1)), "{applied:?}");
+    assert_eq!(hex("n"), "630000006400", "c, NUL, d in UTF-16LE");
+    assert_eq!(one(&path, "SELECT hex(CAST(body AS BLOB)) FROM n WHERE rowid = 2"), "410000004200", "untouched");
+
+    // The copy as SQL of the row read back, run on the file.
+    let (columns, rows) = r.rows("SELECT * FROM n ORDER BY rowid LIMIT 1").await;
+    let cols: Vec<Column> = columns.iter().map(|c| Column { name: &c.name, kind: Kind::of_column(c) }).collect();
+    let row: Vec<Option<&str>> = rows[0].iter().map(|v| v.as_deref()).collect();
+    let target = Target::Table { schema: "main", name: "copy", columns: vec!["body", "k"], overriding: false };
+    let insert = sql_insert(D, &target, &cols, &[row]);
+    r.run(&insert).await;
+    assert_eq!(hex("copy"), "630000006400", "{insert}");
 }
