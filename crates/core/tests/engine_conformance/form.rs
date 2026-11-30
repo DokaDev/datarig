@@ -42,7 +42,7 @@ pub fn form_cases() -> Vec<Case<()>> {
             (Pg, "FormFields { statement_cache: true, server_key: false }"),
             (MySql, "FormFields { statement_cache: false, server_key: true }"),
             (MariaDb, "FormFields { statement_cache: false, server_key: true }"),
-            (Sqlite, "FormFields { statement_cache: true, server_key: false }"),
+            (Sqlite, "FormFields { statement_cache: false, server_key: false }"),
         ],
     }]
 }

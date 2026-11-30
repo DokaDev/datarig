@@ -4,10 +4,9 @@
 //! says that ([`Why::NotOnEngine`]).
 
 use super::{
-    CancelRules, CatalogueRules, CountInTx, EngineId, EngineSpec, Fact, FilterCalls, FormFields, InputRules,
-    LEGACY_FORM_FIELDS, NameMatch, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables,
-    RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict,
-    ValueRules, Why,
+    CancelRules, CatalogueRules, CountInTx, EngineId, EngineSpec, Fact, FilterCalls, FormFields, InputRules, NameMatch,
+    OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, RiskRules, ServerFacts,
+    SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict, ValueRules, Why,
 };
 use crate::driver::{Hierarchy, ReadIn, ServerMessage, SessionRole, ValueKind};
 use crate::edit::input;
@@ -49,9 +48,9 @@ pub static SPEC: EngineSpec = EngineSpec {
     monitor: Fact::No(Why::NotOnEngine),
 };
 
-/// The engine-only fields of the profile form: a file engine's form is not built yet, so it
-/// shows the fields of a name no engine serves.
-const SQLITE_FORM: FormFields = LEGACY_FORM_FIELDS;
+/// The engine-only fields of the profile form: none, a file has no server's settings (its form
+/// shows the file's path in place of a server's fields).
+const SQLITE_FORM: FormFields = FormFields { statement_cache: false, server_key: false };
 
 /// How SQLite's text is read.
 struct SqliteText;
