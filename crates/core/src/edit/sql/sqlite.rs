@@ -90,7 +90,8 @@ impl EditSql for Sqlite {
         let col = self.column(&c.column.name);
         let Some(v) = v else { return format!("{col} IS NULL") };
         let lit = self.literal(c, v);
-        match lit.starts_with('\'') || lit.starts_with("CAST(") {
+        // Text: `'…'`, or `(… || char(0) || …)` for text with a NUL.
+        match lit.starts_with(['\'', '(']) {
             true => format!("{col} = {lit} AND {col} = {lit} COLLATE BINARY"),
             false => format!("{col} = {lit}"),
         }
