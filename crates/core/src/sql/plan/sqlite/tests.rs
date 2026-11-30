@@ -183,6 +183,7 @@ fn sqlite_plans_are_never_measured_nor_estimated() {
     assert_eq!(PLAN.analyse_refused(), Some(Why::NotOnEngine));
     assert!(!PLAN.estimates() && !PLAN.shows_limit());
     assert!(PLAN.is_text() && !PLAN.reports_statement_times() && !PLAN.has_buffers());
+    assert!(PLAN.plan_in_rows(), "read whole, never page by page");
     assert!(!PLAN.says_no_plan("EXPLAIN", "-> <not executable by iterator executor>"));
     let d = crate::sql::dialect::Dialect::Sqlite;
     assert_eq!(PLAN.again("EXPLAIN SELECT 1", d), Err(crate::sql::plan::explain::NotJson::Unreadable));
@@ -193,6 +194,6 @@ fn sqlite_plans_are_never_measured_nor_estimated() {
         assert_eq!(f.analyse_refused(), None);
     }
     for f in [ExplainFormat::PostgresJson, ExplainFormat::MySqlTree, ExplainFormat::MariaDbJson] {
-        assert!(f.estimates());
+        assert!(f.estimates() && !f.plan_in_rows());
     }
 }

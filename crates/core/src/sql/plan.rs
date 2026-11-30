@@ -486,6 +486,15 @@ impl ExplainFormat {
         }
     }
 
+    /// The format's plan comes as several rows (SQLite's steps), not one: a run that asks for
+    /// one is read whole, never page by page.
+    pub fn plan_in_rows(self) -> bool {
+        match self {
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => false,
+            ExplainFormat::SqliteQueryPlan => true,
+        }
+    }
+
     /// Line `line` of a text format's plan ([`ExplainFormat::is_text`]) starts a node, in the
     /// order of the nodes (a line that does not belongs to the node above it): MySQL's `-> `;
     /// every line of SQLite's (`QUERY PLAN`, the root, then a step per line).

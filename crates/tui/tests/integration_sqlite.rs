@@ -454,3 +454,29 @@ async fn a_plan_is_asked_as_explain_query_plan_and_shown_as_a_tree() {
     assert!(idle(&app));
     assert_eq!(std::fs::read(&path).unwrap(), before, "the file is unchanged");
 }
+
+/// A plan with more steps than a page holds is read once its last page is here: shown as a
+/// plan, not left as rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_longer_than_a_page_is_shown_as_a_plan() {
+    let dir = Scratch::new("plan-pages");
+    let path = dir.db(SHOP);
+    let cfg = Config { connections: vec![profile(&path)], page_size: 1, ..Config::default() };
+    let mut app = App::new(&cfg, None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    let id = first(&app);
+    select(&mut app, "it-sqlite");
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let mut editor = datarig_tui::widgets::editor::Editor::new(
+        "SELECT u.email, o.total FROM users u JOIN orders o ON o.user_id = u.id ORDER BY o.total",
+    );
+    editor.set_language(app.tab_language(app.tab().id));
+    app.tab_mut().editor = editor;
+    app.dispatch(datarig_tui::app::action::Action::Explain(false));
+    pump(&mut app, &mut rx, 10, |a| a.tab().exec.plan.is_some()).await;
+    let plan = &app.tab().exec.plan.as_ref().unwrap().plan;
+    assert_eq!(plan.nodes.len(), 4, "QUERY PLAN and its three steps: {:?}", plan.nodes);
+}

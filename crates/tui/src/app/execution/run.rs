@@ -314,7 +314,15 @@ impl App {
             t.ran = true;
             t.pane.hidden = false;
         }
-        let paging = self.tabs.get(id).map(|t| self.paging_mode(t)).unwrap_or_default();
+        let mut paging = self.tabs.get(id).map(|t| self.paging_mode(t)).unwrap_or_default();
+        // A plan that comes as rows (SQLite's steps) is read whole: a page of it is no plan, and
+        // its statement is not asked again for the next page.
+        let dialect = self.tab_dialect(id);
+        if self.tab_explain(id).is_some_and(|f| f.plan_in_rows())
+            && statements.iter().any(|s| datarig_core::sql::plan::is_explain_in(s, dialect))
+        {
+            paging = datarig_core::driver::PagingMode::Hold;
+        }
         // Asked first, so its answer comes before the statement runs (a session answers in
         // order, and one that runs answers nothing else until it ends).
         self.monitor_ask_own_at_run(id);

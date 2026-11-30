@@ -1080,6 +1080,32 @@ impl App {
                     }
                     None => None,
                 };
+                // A plan whose rows came in more than one page (SQLite's steps, more than a
+                // page holds): read once the last page is here.
+                if stop.is_none() && !t.is_table() && t.exec.plan.is_none() {
+                    let index = t.exec.shown.unwrap_or(0);
+                    let plan = t.answer_rows_mut().filter(|(rs, _)| !rs.more).and_then(|(rs, _)| {
+                        let n = rs.rows.len();
+                        let rows: Option<Vec<Vec<datarig_core::driver::Cell>>> = (n
+                            <= datarig_core::sql::plan::MAX_NODES)
+                            .then(|| {
+                                (0..n)
+                                    .map(|i| match rs.rows.row(i) {
+                                        datarig_core::results::Row::Here(r) => Some(r.to_vec()),
+                                        _ => None,
+                                    })
+                                    .collect()
+                            })
+                            .flatten();
+                        let cols: Vec<_> = rs.columns.iter().map(|c| c.meta.clone()).collect();
+                        crate::app::plan::plan_of(&cols, &rows?, false, explain)
+                    });
+                    if let Some((plan, source, format)) = plan {
+                        t.exec.plan =
+                            Some(crate::app::plan::PlanTab::new(plan, t.exec.query_id, index, &source, format));
+                        t.exec.view = crate::app::tabs::ResultView::Plan;
+                    }
+                }
                 if let Some(m) = m {
                     self.tab_status(id, m);
                 }
