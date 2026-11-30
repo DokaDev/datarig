@@ -49,12 +49,12 @@ pub fn ddl_cases() -> Vec<Case<DdlQuestion>> {
         Case {
             name: "the DDL of an index",
             input: DdlQuestion::IndexDdl,
-            expect: &[(Pg, "Own"), (MySql, "Table"), (MariaDb, "Table"), (Sqlite, "No(NotBuilt)")],
+            expect: &[(Pg, "Own"), (MySql, "Table"), (MariaDb, "Table"), (Sqlite, "Own")],
         },
         Case {
             name: "a DDL tab's text in a console",
             input: DdlQuestion::ToConsole,
-            expect: &[(Pg, "AsRead"), (MySql, "Requoted"), (MariaDb, "Requoted"), (Sqlite, "No(NotBuilt)")],
+            expect: &[(Pg, "AsRead"), (MySql, "Requoted"), (MariaDb, "Requoted"), (Sqlite, "AsRead")],
         },
     ]
 }

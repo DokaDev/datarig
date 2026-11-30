@@ -10,7 +10,8 @@ fn it_serves_sqlite_and_offers_what_it_does() {
     let caps = d.capabilities();
     assert!(caps.server_paging && caps.reads_held_to_end);
     assert!(!caps.manual_commit);
-    assert!(!caps.introspection && !caps.key_metadata && !caps.contexts && !caps.structure && !caps.ddl);
+    assert!(caps.introspection && caps.key_metadata && caps.structure && caps.ddl);
+    assert!(!caps.contexts, "one file, one database");
     assert!(!caps.export && !caps.monitor);
     assert_eq!((caps.explain, caps.edit), (None, None));
     // Manual commit is the engine's rule, not the driver's.

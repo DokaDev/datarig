@@ -286,3 +286,84 @@ async fn a_file_connects_without_any_password_lookup() {
         assert!(app.overlays.prompt().is_none(), "{source:?}: no password prompt");
     }
 }
+
+/// The screen as text, the file's folder written `<dir>`, so the text is the same on every
+/// machine.
+fn screen(app: &mut App, dir: &std::path::Path, w: u16, h: u16) -> String {
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    t.draw(|f| datarig_tui::screens::draw(f, app)).unwrap();
+    let buf = t.backend().buffer();
+    let dir = dir.to_str().unwrap();
+    (0..h)
+        .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().replace(dir, "<dir>"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Put the explorer's cursor on the first line that shows `text`.
+fn select(app: &mut App, text: &str) {
+    app.focus = datarig_tui::app::Focus::Tree;
+    let rows = app.explorer_rows();
+    let at = rows.iter().position(|r| app.explorer_line_text(r).contains(text)).unwrap_or_else(|| {
+        panic!("no line {text:?}: {:?}", rows.iter().map(|r| app.explorer_line_text(r)).collect::<Vec<_>>())
+    });
+    app.explorer.select(&rows, at);
+}
+
+fn shows(app: &App, text: &str) -> bool {
+    app.explorer_rows().iter().any(|r| app.explorer_line_text(r).contains(text))
+}
+
+const SHOP: &str = "CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
+    CREATE TABLE orders(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+        total REAL CHECK (total >= 0), half REAL GENERATED ALWAYS AS (total / 2) VIRTUAL);
+    CREATE INDEX orders_user ON orders(user_id);
+    CREATE VIEW big AS SELECT * FROM orders WHERE total > 100;
+    CREATE TRIGGER orders_audit AFTER UPDATE OF total ON orders BEGIN SELECT 1; END;
+    CREATE TABLE seq(id INTEGER PRIMARY KEY AUTOINCREMENT);
+    INSERT INTO seq DEFAULT VALUES;";
+
+/// A SQLite file's schema tree in the explorer: `main`, its tables and views (SQLite's own
+/// `sqlite_sequence` left out), a table's structure, and its DDL in a tab of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_explorer_shows_a_files_tree_structure_and_ddl() {
+    use datarig_tui::app::tabs::DdlState;
+    let dir = Scratch::new("tree");
+    let path = dir.db(SHOP);
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    select(&mut app, "it-sqlite");
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    pump(&mut app, &mut rx, 10, |a| shows(a, "main")).await;
+    select(&mut app, "main");
+    key(&mut app, KeyCode::Right);
+    pump(&mut app, &mut rx, 10, |a| shows(a, "orders")).await;
+    assert!(!shows(&app, "sqlite_sequence"), "SQLite's own tables are not listed");
+    select(&mut app, "orders");
+    key(&mut app, KeyCode::Right);
+    pump(&mut app, &mut rx, 10, |a| shows(a, "Columns (4)")).await;
+    // Its indexes and triggers open too.
+    for group in ["Indexes", "Triggers", "Foreign Keys", "Check"] {
+        if shows(&app, group) {
+            select(&mut app, group);
+            key(&mut app, KeyCode::Right);
+        }
+    }
+    insta::assert_snapshot!("sqlite_tree_120x40", screen(&mut app, &dir.0, 120, 40));
+    insta::assert_snapshot!("sqlite_tree_80x24", screen(&mut app, &dir.0, 80, 24));
+
+    select(&mut app, "orders");
+    key(&mut app, KeyCode::Char('D'));
+    pump(&mut app, &mut rx, 10, |a| {
+        a.tab()
+            .doc
+            .ddl
+            .as_ref()
+            .is_some_and(|d| !matches!(d.state, DdlState::NotLoaded | DdlState::Connecting | DdlState::Loading))
+    })
+    .await;
+    assert!(matches!(app.tab().doc.ddl.as_ref().unwrap().state, DdlState::Loaded));
+    insta::assert_snapshot!("sqlite_ddl_120x40", screen(&mut app, &dir.0, 120, 40));
+    insta::assert_snapshot!("sqlite_ddl_80x24", screen(&mut app, &dir.0, 80, 24));
+}
