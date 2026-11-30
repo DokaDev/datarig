@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/integration_sqlite.rs
+expression: "screen(&mut app, &dir.0, 120, 40)"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×
+│  ＋  New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ it-sqlite
+│  ▾ ●   it-sqlite           ││  1                                                                                     │
+│    ▾ main                  ││                                                                                        │
+│      ▾ Tables              ││                                                                                        │
+│        ▾ orders            ││                                                                                        │
+│          ▸ Columns (4)     ││                                                                                        │
+│          ▸ Primary Key     ││                                                                                        │
+│          ▾ Foreign Keys (1)││                                                                                        │
+│            ▸   → main.users││                                                                                        │
+│          ▾ Indexes (1)     ││                                                                                        │
+│            ▸ orders_user  …││                                                                                        │
+│            Unique Constrai…││                                                                                        │
+│          ▾ Check Constrain…││                                                                                        │
+│            ▸   total >= 0  ││                                                                                        │
+│          ▾ Triggers (1)    ││                                                                                        │
+│              orders_audit …││                                                                                        │
+│        ▸ seq               ││                                                                                        │
+│        ▸ users             ││                                                                                        │
+│      ▾ Views               ││                                                                                        │
+│        ▸ big               ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  it-sqlite │ Check Constraints (1)         │ Enter open · Tab next pane · : commands · Space ? help · q quit EN

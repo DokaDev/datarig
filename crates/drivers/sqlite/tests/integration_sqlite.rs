@@ -234,15 +234,16 @@ async fn a_read_only_session_refuses_writes_and_transactions() {
 }
 
 #[tokio::test]
-async fn a_metadata_session_opens_read_only_and_reads_nothing_yet() {
+async fn a_metadata_session_opens_read_only_and_runs_no_statement() {
     let dir = Scratch::new("meta");
     let path = dir.db("f.db", TABLE);
     let cfg = profile(&path);
     let (session, mut rx) =
         connect(&cfg, SessionRole::Meta, datarig_core::driver::ConnectOptions::new(100, SessionRole::Meta, "it"));
     connected(&mut rx).await;
-    assert!(matches!(next(&mut rx).await, DbEvent::Schemas(Err(DbError::NotSupported))));
-    assert!(matches!(next(&mut rx).await, DbEvent::Catalog(Err(DbError::NotSupported))));
+    assert!(matches!(next(&mut rx).await, DbEvent::Schemas(Ok(_))));
+    assert!(matches!(next(&mut rx).await, DbEvent::Catalog(Ok(_))));
+    assert!(matches!(next(&mut rx).await, DbEvent::Keys(Ok(_))));
     // It never runs statements.
     execute(&session, 1, &["DELETE FROM t"]);
     assert!(matches!(next(&mut rx).await, DbEvent::Failed { id: 1, error: DbError::NotSupported, .. }));

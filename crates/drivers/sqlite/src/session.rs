@@ -19,6 +19,7 @@
 
 use crate::engine::{capabilities, facts};
 use crate::errors::db_error;
+use crate::meta;
 use crate::open::{self, Access, DbFile};
 use crate::query;
 use datarig_core::driver::{
@@ -224,9 +225,10 @@ fn serve(
         block: false,
     };
     if role == SessionRole::Meta {
-        // The schema tree and the completion catalogue are not read yet.
-        s.send(DbEvent::Schemas(Err(DbError::NotSupported)));
-        s.send(DbEvent::Catalog(Err(DbError::NotSupported)));
+        // What the explorer and completion start with: the schema, the catalogue, the keys.
+        s.send(DbEvent::Schemas(Ok(meta::schemas())));
+        s.send(DbEvent::Catalog(meta::catalog(s.conn)));
+        s.send(DbEvent::Keys(meta::keys(s.conn)));
     }
     let mut next = Next::Wait;
     loop {
@@ -287,10 +289,50 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
             Next::Wait
         }
         (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
+        (SessionRole::Meta, cmd) if meta_read(&cmd) => {
+            s.send(answer_meta(s.conn, cmd));
+            Next::Wait
+        }
         (_, cmd) => {
             s.send(cmd.not_supported());
             Next::Wait
         }
+    }
+}
+
+/// A command the metadata session answers from the schema ([`meta`]).
+fn meta_read(cmd: &DbCommand) -> bool {
+    matches!(
+        cmd,
+        DbCommand::LoadSchemas
+            | DbCommand::LoadObjects { .. }
+            | DbCommand::LoadCatalog
+            | DbCommand::LoadKeys
+            | DbCommand::LoadStructure { .. }
+            | DbCommand::LoadTableKeys { .. }
+            | DbCommand::LoadDdl { .. }
+    )
+}
+
+/// The answer to a metadata read ([`meta_read`]).
+fn answer_meta(conn: &Connection, cmd: DbCommand) -> DbEvent {
+    match cmd {
+        DbCommand::LoadSchemas => DbEvent::Schemas(Ok(meta::schemas())),
+        DbCommand::LoadObjects { schema } => {
+            let result = meta::objects(conn, &schema);
+            DbEvent::Objects { schema, result }
+        }
+        DbCommand::LoadCatalog => DbEvent::Catalog(meta::catalog(conn)),
+        DbCommand::LoadKeys => DbEvent::Keys(meta::keys(conn)),
+        DbCommand::LoadStructure { schema, table } => {
+            let result = meta::structure(conn, &schema, &table).map(Box::new);
+            DbEvent::Structure { schema, table, result }
+        }
+        DbCommand::LoadTableKeys { id, schema, table } => {
+            DbEvent::TableKeys { id, result: meta::order_keys(conn, &schema, &table) }
+        }
+        DbCommand::LoadDdl { id, object } => DbEvent::Ddl { id, result: meta::ddl(conn, &object) },
+        cmd => cmd.not_supported(),
     }
 }
 
