@@ -26,6 +26,7 @@
 - [PostgreSQL](guide/postgresql.md)
 - [MySQL and MariaDB](guide/mysql.md)
   - [MariaDB](guide/mariadb.md)
+- [SQLite](guide/sqlite.md)
 - [Themes](guide/themes.md)
 - [Updates](guide/updates.md)
 

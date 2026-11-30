@@ -1083,7 +1083,10 @@ fails a test, until it is done.
     server to `crates/drivers/<engine>/tests/`. Take the server's URL from an environment
     variable, print `SKIPPED` without it, and fail when the matching `DATARIG_REQUIRE_*`
     variable is set (as `integration_pg.rs` does with `DATARIG_REQUIRE_PG`); add the server to
-    the CI `integration` jobs.
+    the CI `integration` jobs. An engine of files (`Transport::File`, SQLite) has no server to
+    reach: its tests make their files in a scratch folder under the system's temporary folder,
+    need no URL and no `DATARIG_REQUIRE_*` variable, never print `SKIPPED`, and run in the `test`
+    job on every OS.
 
 The scanner checks the rest: a new engine named outside the seam, a match that sends it to a
 default branch, or a rule given a default body fails `crates/core/tests/engine_seam.rs`, and
