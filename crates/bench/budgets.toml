@@ -242,7 +242,9 @@ first_frame_ms_p95_max = 250.0
 # dialog): 28 MiB, then 29 MiB. Before SQLite (rusqlite with the library compiled in) the
 # binary is 28.612 MiB on the CI's Linux x86_64; an earlier draft of the SQLite driver measured
 # about +2.2 MiB there (about 30.8 MiB): 32 MiB, raised with the dependency, before the app links
-# the driver.
+# the driver. Linking the driver while it still refuses every connection (none of SQLite's code
+# is reached, so none is linked) adds 0.06 MiB on macOS arm64 (21.978 -> 22.041 MiB); the
+# library's own size comes with the driver's sessions.
 binary_mib_max = 32.0
 
 [plan]

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Writes THIRD-PARTY-NOTICES.html: the licenses of every crate built into the `datarig` binary
 # (the dependency tree of crates/tui, through cargo-about with about.toml and about.hbs),
-# followed by the notices of the C code pg_query compiles in (vendor/licenses/pg_query) and, once
-# the binary links libsqlite3-sys, of SQLite (vendor/licenses/sqlite).
+# followed by the notices of the C code pg_query compiles in (vendor/licenses/pg_query) and of
+# SQLite, which libsqlite3-sys compiles in (vendor/licenses/sqlite).
 # Needs cargo-about: `cargo install --locked cargo-about --features cli`.
 # Usage: scripts/third-party-notices.sh [output file]
 set -eu
@@ -21,17 +21,14 @@ cargo about generate --manifest-path crates/tui/Cargo.toml --locked --fail about
         sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$f"
         echo '</pre>'
     done
-    # Only when cargo-about listed the crate: the SQLite driver is not in the binary yet.
-    if grep -q '>libsqlite3-sys ' "$tmp"; then
-        echo '<h2>C code built in through libsqlite3-sys</h2>'
-        echo '<p>SQLite (public domain), compiled in by the libsqlite3-sys crate (MIT) for rusqlite'
-        echo '(MIT).</p>'
-        for f in vendor/licenses/sqlite/*; do
-            printf '<h3>%s</h3>\n<pre>' "$(basename "$f")"
-            sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$f"
-            echo '</pre>'
-        done
-    fi
+    echo '<h2>C code built in through libsqlite3-sys</h2>'
+    echo '<p>SQLite (public domain), compiled in by the libsqlite3-sys crate (MIT) for rusqlite'
+    echo '(MIT).</p>'
+    for f in vendor/licenses/sqlite/*; do
+        printf '<h3>%s</h3>\n<pre>' "$(basename "$f")"
+        sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$f"
+        echo '</pre>'
+    done
     echo '</body>'
     echo '</html>'
 } > "$out"

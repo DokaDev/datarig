@@ -530,7 +530,7 @@ jobs:
       - run: cargo audit
 
   # THIRD-PARTY-NOTICES.html for the release artifacts (cargo-about, about.toml, about.hbs and
-  # the C code notices of vendor/licenses/pg_query).
+  # the C code notices of vendor/licenses/pg_query and vendor/licenses/sqlite).
   notices:
     name: third-party notices
     needs: changes
