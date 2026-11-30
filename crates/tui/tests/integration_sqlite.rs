@@ -410,8 +410,10 @@ async fn a_plan_is_asked_as_explain_query_plan_and_shown_as_a_tree() {
     assert!(ops.iter().any(|(_, op)| op.starts_with("SCAN o")), "{ops:?}");
     assert!(ops.iter().any(|(_, op)| op.starts_with("SEARCH u USING INTEGER PRIMARY KEY")), "{ops:?}");
     assert!(ops.iter().any(|(_, op)| *op == "USE TEMP B-TREE FOR ORDER BY"), "{ops:?}");
-    insta::assert_snapshot!("sqlite_plan_120x40", screen(&mut app, &dir.0, 120, 40));
-    insta::assert_snapshot!("sqlite_plan_80x24", screen(&mut app, &dir.0, 80, 24));
+    // The status bar's last line (the run's time differs between runs) is left out.
+    let plan_screen = |app: &mut App, w, h| screen(app, &dir.0, w, h).rsplit_once('\n').unwrap().0.to_string();
+    insta::assert_snapshot!("sqlite_plan_120x40", plan_screen(&mut app, 120, 40));
+    insta::assert_snapshot!("sqlite_plan_80x24", plan_screen(&mut app, 80, 24));
     // No cost and no time: only the views that weigh nothing are offered, the others said why.
     {
         use datarig_tui::app::plan::{PlanAction, PlanView};

@@ -1,14 +1,15 @@
 # Query plans (EXPLAIN)
 
 datarig shows a statement's query plan as a tree and as several other views. It works on
-PostgreSQL, on MySQL 8.0.16 and later, and on MariaDB (without `ANALYZE`).
+PostgreSQL, on MySQL 8.0.16 and later, on MariaDB (without `ANALYZE`) and on SQLite (its steps
+only, without `ANALYZE`).
 
 ## Getting a plan
 
-| Keys | Command | PostgreSQL | MySQL |
-|---|---|---|---|
-| `Space e x` | `:explain` | `EXPLAIN (FORMAT JSON)` | `EXPLAIN FORMAT=TREE` |
-| `Space e a` | `:explain analyze` | `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` | `EXPLAIN ANALYZE FORMAT=TREE` (8.0.18 and later) |
+| Keys | Command | PostgreSQL | MySQL | SQLite |
+|---|---|---|---|---|
+| `Space e x` | `:explain` | `EXPLAIN (FORMAT JSON)` | `EXPLAIN FORMAT=TREE` | `EXPLAIN QUERY PLAN` |
+| `Space e a` | `:explain analyze` | `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` | `EXPLAIN ANALYZE FORMAT=TREE` (8.0.18 and later) | refused |
 
 Both work on the statement under the cursor, through the same checks as any run. An
 `EXPLAIN (FORMAT JSON …)` on PostgreSQL, or an `EXPLAIN ANALYZE` or `EXPLAIN FORMAT=TREE` on
@@ -97,6 +98,16 @@ node the server gives no cost (a sort, a subquery's head) shows its children's t
 ```text
 {{#include ../screens/plan-tree-mysql.txt}}
 ```
+
+## SQLite
+
+SQLite's `EXPLAIN QUERY PLAN` never runs the statement, and lists its steps (`SCAN t`,
+`SEARCH t USING INDEX …`, `USE TEMP B-TREE FOR ORDER BY`) without a cost, a row estimate or a
+time. datarig shows them as one tree under `QUERY PLAN`, the way the `sqlite3` shell draws
+them; the Raw view and a copy give that text. With no numbers to weigh the steps by, the plan is
+shown in Tree, Boxes and Raw only, and the line of views says "steps only". An
+`EXPLAIN QUERY PLAN` you type shows as a plan the same way. SQLite measures nothing, so the plan
+with `ANALYZE` is refused, and a filtered table offers no row estimate (the exact count works).
 
 ## Not supported
 

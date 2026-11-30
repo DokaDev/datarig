@@ -1,6 +1,6 @@
 ---
 source: crates/tui/tests/integration_sqlite.rs
-expression: "screen(&mut app, &dir.0, 120, 40)"
+expression: "plan_screen(&mut app, 120, 40)"
 ---
 ╭ Explorer ──────────────────╮ 1 console 1 ×
 │  ＋  New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
@@ -41,4 +41,3 @@ expression: "screen(&mut app, &dir.0, 120, 40)"
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 ╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
- NORMAL  it-sqlite │ 3 rows · 0ms     │ Enter open · Tab next pane · : commands · Space ? help · q quit · Space more EN
