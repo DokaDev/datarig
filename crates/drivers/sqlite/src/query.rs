@@ -9,6 +9,8 @@
 //!   another command comes (which ends it first). A held statement keeps the file's shared
 //!   lock, so the app reads such a result to its end at once (`reads_held_to_end`).
 //! * `max_rows`: no row past it is read; the result ends there.
+//! * A write that returns rows (`RETURNING`) commits only when its statement ends, so it is
+//!   never held nor stopped early: it runs to its end before its rows are reported, in one page.
 //! * Transactions: whether a block is open is the library's (`sqlite3_get_autocommit`) after
 //!   every statement, never a guess from the text. A read-only session refuses `BEGIN` and
 //!   `SAVEPOINT` before they are sent (a read transaction would hold the file's lock); one
@@ -74,6 +76,7 @@ pub(crate) fn execute(s: &mut Served<'_>, id: u64, statements: &[String], max_ro
         }
         let columns = values::columns(&stmt);
         let width = columns.len();
+        let writes = !stmt.readonly();
         let mut rows = match stmt.query([]) {
             Ok(rows) => rows,
             Err(e) => return failed_statement(s, id, db_error(e)),
@@ -104,6 +107,23 @@ pub(crate) fn execute(s: &mut Served<'_>, id: u64, statements: &[String], max_ro
             s.tx_after(id, false);
             s.send(DbEvent::Finished { id, index, outcome: Outcome::Command(word), elapsed: start.elapsed() });
             continue;
+        }
+        if writes {
+            // A write that returns rows (`RETURNING`) commits, or fails to, only when its
+            // statement ends: it runs to its end before anything of it is said, and its rows
+            // come in one page, those past the cap dropped.
+            let all = read_to_end(&mut rows, width, s.page, max_rows);
+            drop(rows);
+            let all = match all {
+                Ok(all) => all,
+                Err(e) => return failed_statement(s, id, e),
+            };
+            if let Some(next) = left_in_tx(s, id) {
+                return next;
+            }
+            s.tx_after(id, false);
+            s.send(DbEvent::Page { id, columns: Some(columns), rows: all, more: false, elapsed: start.elapsed() });
+            return Next::Wait;
         }
         let (page, ahead) = match read_page(&mut rows, width, None, s.page, max_rows) {
             Ok(read) => read,
@@ -164,6 +184,7 @@ fn hold(
                     Err(error) => {
                         let cancelled = interrupted(&error);
                         s.send(DbEvent::Failed { id, error, cancelled });
+                        s.tx_after(id, true);
                         return Next::Wait;
                     }
                 }
@@ -201,6 +222,21 @@ fn read_page(
     }
     let next = rows.next().map_err(db_error)?.map(|row| values::cells(row, width));
     Ok((out, next))
+}
+
+/// Every row of `rows`, read a page at a time, the first `cap` of them kept.
+fn read_to_end(rows: &mut Rows<'_>, width: usize, page: usize, cap: Option<u64>) -> Result<Vec<Vec<Cell>>, DbError> {
+    let mut kept = Vec::new();
+    let mut ahead = None;
+    loop {
+        let (read, next) = read_page(rows, width, ahead.take(), page, None)?;
+        let room = cap.map_or(usize::MAX, |c| usize::try_from(c).unwrap_or(usize::MAX).saturating_sub(kept.len()));
+        kept.extend(read.into_iter().take(room));
+        match next {
+            Some(row) => ahead = Some(row),
+            None => return Ok(kept),
+        }
+    }
 }
 
 /// A read-only session left in a transaction (a statement the check before it did not catch):
