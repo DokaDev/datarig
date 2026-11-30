@@ -49,11 +49,12 @@ const PLANNED_VARIANTS: [(&str, &[&str]); 2] =
 const SPEC_FILE: &str = "crates/core/src/engine/spec.rs";
 
 /// The workspace members whose `src/` the scan must reach (more are walked: every member).
-const MEMBERS_THAT_MUST_BE_WALKED: [&str; 6] = [
+const MEMBERS_THAT_MUST_BE_WALKED: [&str; 7] = [
     "crates/core/src",
     "crates/tui/src",
     "crates/drivers/mysql/src",
     "crates/drivers/postgres/src",
+    "crates/drivers/sqlite/src",
     "crates/export-formats/src",
     "crates/bench/src",
 ];

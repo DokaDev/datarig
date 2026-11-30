@@ -237,11 +237,13 @@ first_frame_ms_p95_max = 250.0
 # MiB on the CI's Linux x86_64 (24.74 -> 25.19 MiB): 26 MiB. The server monitor (Overview,
 # Sessions, Locks, actions, then the Replication view and the server in full) brings it to
 # 26.054 MiB on the CI's Linux x86_64 (25.878 -> 26.054 MiB for replication): 27 MiB. Filtering
-# 26.054 MiB on the CI's Linux x86_64 (25.878 -> 26.054 MiB for replication): 27 MiB. Filtering
 # and sorting a table (the query model and its checks, the value counts, then the filter and sort
 # dialog) brings it to 27.333 MiB on the CI's Linux x86_64 (27.028 -> 27.333 MiB for the
-# dialog): 28 MiB.
-binary_mib_max = 29.0
+# dialog): 28 MiB, then 29 MiB. Before SQLite (rusqlite with the library compiled in) the
+# binary is 28.612 MiB on the CI's Linux x86_64; an earlier draft of the SQLite driver measured
+# about +2.2 MiB there (about 30.8 MiB): 32 MiB, raised with the dependency, before the app links
+# the driver.
+binary_mib_max = 32.0
 
 [plan]
 # A plan of 666 nodes (40 joins deep with a subplan each, parallel workers, a CTE, an Append

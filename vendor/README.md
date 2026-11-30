@@ -394,3 +394,18 @@ not include them.
 
 All five licenses are permissive and ask only that the copyright notices and license texts go
 with the source and binary distributions: ship `licenses/pg_query/` with a release.
+
+## Third-party code built in by the SQLite driver: SQLite 3.54.1
+
+Not vendored (rusqlite 0.43 with its `bundled` feature, a crates.io dependency of
+`datarig-driver-sqlite`), but libsqlite3-sys compiles the SQLite amalgamation into the crate,
+so SQLite's notice is kept here, in `licenses/sqlite/`. The app does not link the driver yet;
+the notices script appends this section once the binary does.
+
+| | |
+|---|---|
+| Crates | [`rusqlite`](https://crates.io/crates/rusqlite) 0.43.0 and [`libsqlite3-sys`](https://crates.io/crates/libsqlite3-sys) 0.40.0 ([rusqlite/rusqlite](https://github.com/rusqlite/rusqlite)), MIT (listed by cargo-about) |
+| C library | SQLite 3.54.1 ([sqlite.org](https://sqlite.org/copyright.html)), public domain (`PUBLIC-DOMAIN-SQLite`) |
+| Used for | opening a profile's SQLite file (`crates/drivers/sqlite`) |
+| Build needs | a C compiler (`cc`), as pg_query; no libclang (the crate ships its bindings) |
+| Build options | pinned by `crates/drivers/sqlite/tests/bundled_library.rs` |

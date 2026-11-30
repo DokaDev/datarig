@@ -6,6 +6,7 @@ members = [
     "crates/i18n",
     "crates/drivers/postgres",
     "crates/drivers/mysql",
+    "crates/drivers/sqlite",
     "crates/ssh",
     "crates/tls",
     "crates/tui",
@@ -36,6 +37,7 @@ publish = false
 datarig-core = { path = "crates/core" }
 datarig-driver-mysql = { path = "crates/drivers/mysql" }
 datarig-driver-postgres = { path = "crates/drivers/postgres" }
+datarig-driver-sqlite = { path = "crates/drivers/sqlite" }
 datarig-export-formats = { path = "crates/export-formats" }
 datarig-i18n = { path = "crates/i18n" }
 datarig-ssh = { path = "crates/ssh" }
@@ -75,6 +77,12 @@ prost = { version = "0.13", default-features = false, features = ["no-recursion-
 proc-macro2 = { version = "1.0", default-features = false, features = ["span-locations"] }
 postgres-protocol = "0.6"
 ratatui = "0.30"
+# SQLite files (crates/drivers/sqlite): the library compiled in (`bundled`: one SQLite version on
+# every OS, no system library; the C compiler pg_query needs builds it), the authorizer and the
+# progress handler (`hooks`), declared column types (`column_decltype`) and the connection's limits
+# (`limits`, for ATTACH). No extension loading, no SQLCipher, none of the default features (the
+# statement cache, the WebAssembly build).
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "hooks", "column_decltype", "limits"] }
 # Test certificates (CAs, servers, clients), made when the tests run: no key material in the
 # repository.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
