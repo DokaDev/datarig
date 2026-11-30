@@ -287,8 +287,9 @@ async fn a_file_connects_without_any_password_lookup() {
     }
 }
 
-/// The screen as text, the file's folder written `<dir>`, so the text is the same on every
-/// machine.
+/// The screen as text, the same on every machine: the file's folder written `<dir>`, and the
+/// workspace's header cut after the profile's name (it shows the file's path when the width
+/// leaves room, which depends on the machine's temporary folder).
 fn screen(app: &mut App, dir: &std::path::Path, w: u16, h: u16) -> String {
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     t.draw(|f| datarig_tui::screens::draw(f, app)).unwrap();
@@ -296,6 +297,10 @@ fn screen(app: &mut App, dir: &std::path::Path, w: u16, h: u16) -> String {
     let dir = dir.to_str().unwrap();
     (0..h)
         .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().replace(dir, "<dir>"))
+        .map(|line| match line.find("││ it-sqlite") {
+            Some(at) => line[..at + "││ it-sqlite".len()].to_string(),
+            None => line,
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }

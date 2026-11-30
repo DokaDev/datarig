@@ -4,7 +4,7 @@ expression: "screen(&mut app, &dir.0, 120, 40)"
 ---
 ╭ Explorer ──────────────────╮ 1 console 1 ×  2 DDL main.orders ×
 │  ＋  New connection         │╭ DDL · main.orders ─────────────────────────────────────────────────────────────────────╮
-│▾ Connections 1             ││ it-sqlite                                                                              │
+│▾ Connections 1             ││ it-sqlite
 │  ▾ ●   it-sqlite           ││  1 CREATE TABLE orders(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES user│
 │    ▾ main                  ││  2         total REAL CHECK (total >= 0), half REAL GENERATED ALWAYS AS (total / 2) VIR│
 │      ▾ Tables              ││  3                                                                                     │

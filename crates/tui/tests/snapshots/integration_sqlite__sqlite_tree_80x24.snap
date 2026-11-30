@@ -4,7 +4,7 @@ expression: "screen(&mut app, &dir.0, 80, 24)"
 ---
 ╭ Explorer ────────────╮ 1 console 1 ×
 │  ＋  New connection   │╭ Query · console 1 ───────────────────────────────────╮
-│▾ Connections 1       ││ it-sqlite                                            │
+│▾ Connections 1       ││ it-sqlite
 │  ▾ ●   it-sqlite     ││  1                                                   │
 │    ▾ main            ││                                                      │
 │      ▾ Tables        ││                                                      │
