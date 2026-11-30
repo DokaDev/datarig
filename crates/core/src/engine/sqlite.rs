@@ -213,16 +213,27 @@ impl ValueRules for SqliteValues {
         format!("0x{}", b.iter().map(|b| format!("{b:02X}")).collect::<String>())
     }
 
-    /// Bytes shown as `0x…` as a blob literal (`X'…'`, the value itself); text with a NUL as its
-    /// bytes cast to text (the library stops reading SQL text at a NUL); any other value as a
-    /// string, `'` doubled (a backslash is an ordinary character).
+    /// Bytes shown as `0x…` as a blob literal (`X'…'`, the value itself); text with a NUL with
+    /// `char(0)` for each NUL joined to the rest with `||`, in parentheses (the library stops
+    /// reading SQL text at a NUL; a blob cast to text would be read in the file's own text
+    /// encoding, which may be UTF-16), which reads as the same text in a file of any encoding;
+    /// any other value as a string, `'` doubled (a backslash is an ordinary character).
     fn literal(&self, kind: Kind, v: Option<&str>) -> String {
         match v {
             None => "NULL".to_string(),
             Some(v) if export::bare(kind, v) => v.to_string(),
             Some(v) if kind == Kind::Bytes && export::mysql_hex(v) => format!("X'{}'", &v[2..]),
             Some(v) if v.contains('\0') => {
-                format!("CAST(X'{}' AS TEXT)", v.bytes().map(|b| format!("{b:02X}")).collect::<String>())
+                let mut parts = Vec::new();
+                for (i, part) in v.split('\0').enumerate() {
+                    if i > 0 {
+                        parts.push("char(0)".to_string());
+                    }
+                    if !part.is_empty() {
+                        parts.push(Dialect::Sqlite.quote_literal(part));
+                    }
+                }
+                format!("({})", parts.join(" || "))
             }
             Some(v) => Dialect::Sqlite.quote_literal(v),
         }
