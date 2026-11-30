@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use datarig_core::driver::{DbCommand, DbError, DbEvent, Driver, Outcome, PingError, SessionRole, SessionStatement};
 use datarig_core::engine::{EngineFacts, EngineId, Fact, Topology};
+use datarig_core::profile::file::Refused as PathRefused;
 use datarig_driver_sqlite::SqliteDriver;
 use std::time::Duration;
 
@@ -326,9 +327,12 @@ async fn the_test_connection_opens_the_file_and_never_creates_one() {
 
     let missing = dir.path().join("missing.db");
     let r = SqliteDriver.ping(&profile(&missing), Duration::from_secs(5), None).await;
-    assert!(matches!(r, Err(PingError::Failed(DbError::Settings(_)))), "{r:?}");
+    let refused = DbError::DatabaseFile { path: missing.to_str().unwrap().into(), refused: PathRefused::NotFound };
+    assert_eq!(r.err(), Some(PingError::Failed(refused.clone())));
     let (_s, mut rx) = connect(&profile(&missing), SessionRole::Query, options(100));
-    assert!(matches!(next(&mut rx).await, DbEvent::ConnectFailed { error: DbError::Settings(_), .. }));
+    assert!(matches!(next(&mut rx).await, DbEvent::ConnectFailed { error, .. } if error == refused));
+    // Also with the profile's info: the test connection info carries the local file's words.
+    assert_eq!(info.encryption, datarig_core::tls::Encryption::Local);
     assert!(!missing.exists(), "no file was created");
 
     let not_a_db = dir.path().join("text.db");

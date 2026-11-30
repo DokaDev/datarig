@@ -4,6 +4,7 @@ use crate::app::persist;
 use crate::app::*;
 use datarig_core::driver::{CancelFailure, DbError};
 use datarig_core::fault::{ErrorLog, FaultKind};
+use datarig_core::profile::file::Refused;
 use datarig_core::tls::{FileProblem, TlsFile, TlsProblem};
 use datarig_core::transport::{DialError, Refusal};
 
@@ -199,6 +200,7 @@ impl App {
             DbError::ServerKeyPathRelative(path) => {
                 return self.i18n.msg(&Msg::DbServerKeyRelative { path: path.clone() }).to_string();
             }
+            DbError::DatabaseFile { path, refused } => return self.database_file_text(path, *refused),
             DbError::PasswordTooLong { max } => {
                 return self.i18n.msg(&Msg::DbPasswordTooLong { max: max.to_string() }).to_string();
             }
@@ -219,6 +221,22 @@ impl App {
             }
         };
         self.i18n.label(label).to_string()
+    }
+
+    /// Why the database file `path` was not opened, in words.
+    fn database_file_text(&self, path: &str, refused: Refused) -> String {
+        let why = match refused {
+            Refused::Empty => return self.i18n.label(Label::DbFileNone).to_string(),
+            Refused::NotUtf8 => Label::DbFileNotUtf8,
+            Refused::Uri => Label::ValidateFileUri,
+            Refused::Relative => Label::DbFileRelative,
+            Refused::TooLong => Label::ValidateFileTooLong,
+            Refused::NotFound => Label::DbFileNotFound,
+            Refused::NotAFile => Label::DbFileNotAFile,
+            Refused::Unreadable(_) => Label::DbFileUnreadable,
+        };
+        let why = self.i18n.label(why).to_string();
+        self.i18n.msg(&Msg::DbFileRefused { path: path.to_string(), why }).to_string()
     }
 
     /// Why a TLS connection was not made, in words; a fault's detail goes to the error log.

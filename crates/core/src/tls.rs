@@ -293,6 +293,8 @@ pub enum Encryption {
     Plain,
     /// Encrypted with TLS.
     Tls { version: TlsVersion, verified: Verified },
+    /// No traffic: a database file read in this process (SQLite).
+    Local,
 }
 
 #[cfg(test)]

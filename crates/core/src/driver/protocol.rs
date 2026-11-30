@@ -252,6 +252,9 @@ pub enum DbError {
     /// The profile's server public key file is a relative path (its path): it must be absolute
     /// or start with `~/`, so it does not depend on the directory datarig was started in.
     ServerKeyPathRelative(String),
+    /// The database file a profile names (its path, as written) was not opened, and why: a
+    /// path that cannot be one, or no regular file there. Nothing was created.
+    DatabaseFile { path: String, refused: crate::profile::file::Refused },
     /// A MySQL login would encrypt the password with the server's RSA public key, and the
     /// password is too long for that key: `max` bytes at most (UTF-8; 213 with a 2048-bit key,
     /// RSA-OAEP's limit less the zero byte the client ends it with). Nothing about the password
@@ -418,6 +421,7 @@ impl DbError {
             DbError::ApplyWarnings(w) => Cow::Owned(w.join("; ")),
             DbError::AuthUnsupported(s) | DbError::AccessDenied(s) => Cow::Borrowed(s),
             DbError::Tls(p) => Cow::Borrowed(p.raw()),
+            DbError::DatabaseFile { refused, .. } => Cow::Owned(refused.to_string()),
             DbError::ServerKeyFile { fault, .. } => {
                 fault.as_ref().map_or(Cow::Borrowed(""), |f| Cow::Borrowed(&f.detail))
             }

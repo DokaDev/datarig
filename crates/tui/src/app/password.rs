@@ -196,6 +196,10 @@ impl App {
     /// How to get `c`'s password for connecting or testing. A missing stored password is an
     /// empty one: the server then says whether it needs one, and the prompt opens.
     pub(super) fn plan_password(&mut self, c: &ConnectionConfig) -> Plan {
+        // A database file has no password: no store is read and nothing is asked.
+        if c.opens_file() {
+            return Plan::Ready(String::new());
+        }
         // Typed at the prompt of a `prompt` profile: for this one attempt only.
         if self.prompted.as_ref().is_some_and(|(id, _)| *id == c.id)
             && let Some((_, Secret(pw))) = self.prompted.take()
@@ -879,7 +883,7 @@ pub struct PasswordPrompt {
     pub buttons: overlay::Buttons,
 }
 
-/// Whether profile `o` saved as `p` connects elsewhere: another driver or server.
+/// Whether profile `o` saved as `p` connects elsewhere: another driver, server or database file.
 fn moves(o: &ConnectionConfig, p: &ConnectionConfig) -> bool {
-    (&o.driver, &o.host, o.port, &o.dsn) != (&p.driver, &p.host, p.port, &p.dsn)
+    (&o.driver, &o.host, o.port, &o.dsn, &o.path) != (&p.driver, &p.host, p.port, &p.dsn, &p.path)
 }

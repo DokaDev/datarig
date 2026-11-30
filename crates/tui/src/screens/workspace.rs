@@ -801,7 +801,7 @@ fn encryption_part(
         Encryption::Plain if p.exposed() => {
             (format!("{}{}", glyph(crate::icons::UNENCRYPTED), app.i18n.label(Label::ConnbarPlain)), th.warning)
         }
-        Encryption::Plain => return None,
+        Encryption::Plain | Encryption::Local => return None,
     };
     Some((format!(" · {text}"), Style::new().fg(fg).bg(bg)))
 }

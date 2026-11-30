@@ -623,7 +623,7 @@ impl Harness {
         app.set_secret_store(store.clone() as Arc<dyn SecretStore>);
         let fake = driver.clone();
         app.set_drivers(Arc::new(move |name: &str| {
-            matches!(name, "postgres" | "postgresql" | "pg" | "mysql" | "mariadb")
+            matches!(name, "postgres" | "postgresql" | "pg" | "mysql" | "mariadb" | "sqlite")
                 .then(|| Arc::new(fake.clone()) as Arc<dyn Driver>)
         }));
         app.attach_workspace(SAMPLE_SQL);
@@ -651,7 +651,7 @@ impl Harness {
     pub fn with_fake_driver(mut self) -> Self {
         let fake = self.driver.clone();
         self.app.set_drivers(Arc::new(move |name: &str| {
-            matches!(name, "postgres" | "postgresql" | "pg" | "mysql" | "mariadb")
+            matches!(name, "postgres" | "postgresql" | "pg" | "mysql" | "mariadb" | "sqlite")
                 .then(|| Arc::new(fake.clone()) as Arc<dyn Driver>)
         }));
         self

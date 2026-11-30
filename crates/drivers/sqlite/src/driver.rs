@@ -25,7 +25,8 @@ pub struct SqliteDriver;
 
 /// The file a profile names (`path`), checked.
 fn file(cfg: &ConnectionConfig) -> Result<DbFile, DbError> {
-    open::file_of(Path::new(cfg.path.as_deref().unwrap_or(""))).map_err(|why| path_refused(&why))
+    let path = cfg.path.as_deref().unwrap_or("");
+    open::file_of(Path::new(path)).map_err(|why| path_refused(path, &why))
 }
 
 impl Driver for SqliteDriver {
@@ -98,7 +99,7 @@ impl Driver for SqliteDriver {
                 Ok(Ok(Ok(()))) => Ok(PingInfo {
                     server_version: library_version().to_string(),
                     latency: start.elapsed(),
-                    encryption: Encryption::Plain,
+                    encryption: Encryption::Local,
                     identity: identity(),
                 }),
             }

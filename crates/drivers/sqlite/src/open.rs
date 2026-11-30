@@ -19,8 +19,9 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use std::{fmt, fs, io};
+use std::{fs, io};
 
+use datarig_core::profile::file;
 use rusqlite::config::DbConfig;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::limits::Limit;
@@ -39,41 +40,8 @@ impl DbFile {
     }
 }
 
-/// Why [`file_of`] refused a path.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PathRefused {
-    /// No path at all.
-    Empty,
-    /// Not valid UTF-8 (SQLite takes names as UTF-8).
-    NotUtf8,
-    /// Starts with `file:`, which the bundled build reads as a URI (its `mode=`, `vfs=` and
-    /// `immutable=` would override the profile).
-    Uri,
-    /// Relative to a current directory the app does not own (on Windows also `C:x` and `\x`).
-    Relative,
-    /// Nothing at that path: a file is never created.
-    NotFound,
-    /// A directory or another kind of file.
-    NotAFile,
-    /// Its metadata could not be read (permissions, a broken link, ...).
-    Unreadable(io::ErrorKind),
-}
-
-impl fmt::Display for PathRefused {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Empty => "no file named",
-            Self::NotUtf8 => "the path is not valid UTF-8",
-            Self::Uri => "a file: URI name, not a path",
-            Self::Relative => "the path is not absolute",
-            Self::NotFound => "no file at that path",
-            Self::NotAFile => "not a regular file",
-            Self::Unreadable(_) => "the file cannot be read",
-        })
-    }
-}
-
-impl std::error::Error for PathRefused {}
+/// Why [`file_of`] refused a path (the profile's words, shared with its form).
+pub use datarig_core::profile::file::Refused as PathRefused;
 
 /// Checks the path of a SQLite profile: see [`PathRefused`] for each refusal.
 pub fn file_of(path: &Path) -> Result<DbFile, PathRefused> {
@@ -91,12 +59,20 @@ pub fn file_of(path: &Path) -> Result<DbFile, PathRefused> {
     if !path.is_absolute() {
         return Err(PathRefused::Relative);
     }
-    match fs::metadata(path) {
-        Ok(meta) if meta.is_file() => Ok(DbFile { path: path.to_owned() }),
-        Ok(_) => Err(PathRefused::NotAFile),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(PathRefused::NotFound),
-        Err(e) => Err(PathRefused::Unreadable(e.kind())),
+    if file::too_long(text.len()) {
+        return Err(PathRefused::TooLong);
     }
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(PathRefused::NotAFile),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(PathRefused::NotFound),
+        Err(e) => return Err(PathRefused::Unreadable(e.kind())),
+    }
+    // SQLite opens the file by its links resolved: that path's length is the one it takes.
+    if cfg!(unix) && fs::canonicalize(path).is_ok_and(|real| file::too_long(real.as_os_str().len())) {
+        return Err(PathRefused::TooLong);
+    }
+    Ok(DbFile { path: path.to_owned() })
 }
 
 /// How a file is opened.

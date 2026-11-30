@@ -63,7 +63,10 @@ fn a_driver_name_in_mixed_case_shows_its_engines_icon() {
         assert_eq!(glyph(&p), icon, "{driver:?}: a profile without an icon of its own");
     }
     assert_eq!(for_driver("redis"), "\u{e76d}");
-    for driver in ["Redis", "Elasticsearch", "ORACLE", "oracle", "sqlite", "", " mysql", "mysql ", "my sql", "pg9"] {
+    for driver in ["sqlite", "SQLite", "sqlite3"] {
+        assert_eq!(for_driver(driver), "\u{e7c4}", "{driver:?}: nf-dev-sqlite");
+    }
+    for driver in ["Redis", "Elasticsearch", "ORACLE", "oracle", "sqlite 3", "", " mysql", "mysql ", "my sql", "pg9"] {
         assert_eq!(for_driver(driver), UNKNOWN_DRIVER, "{driver:?}");
     }
 }

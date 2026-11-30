@@ -9,6 +9,7 @@ use datarig_core::profile::session::Dbms;
 const PG_GLYPH: &str = "\u{e76e}";
 const MY_GLYPH: &str = "\u{e704}";
 const MARIA_GLYPH: &str = "\u{e828}";
+const SQLITE_GLYPH: &str = "\u{e7c4}";
 const PG: Option<&[EngineId]> = Some(&[EngineId::Postgres]);
 const MY: Option<&[EngineId]> = Some(&[EngineId::MySql, EngineId::MariaDb]);
 const SQLITE: Option<&[EngineId]> = Some(&[EngineId::Sqlite]);
@@ -72,7 +73,7 @@ fn the_five_parsers_answer_as_before() {
     use Scheme::{MySql as MyScheme, Postgres as PgScheme};
     let (pg, my) = (Some(Dbms::Postgres), Some(Dbms::MySql));
     #[rustfmt::skip]
-    let table: [Row; 19] = [
+    let table: [Row; 21] = [
         ("postgres",      PG,   PgScheme, 5432, pg,   PG_GLYPH,       0, "PostgreSQL",    false),
         ("postgresql",    PG,   PgScheme, 5432, pg,   PG_GLYPH,       0, "PostgreSQL",    false),
         ("PostgreSQL",    PG,   PgScheme, 5432, pg,   PG_GLYPH,       0, "PostgreSQL",    false), // was the unknown icon
@@ -83,11 +84,13 @@ fn the_five_parsers_answer_as_before() {
         ("mariadb",       MY,   MyScheme, 3306, my,   MARIA_GLYPH,    2, "MariaDB",       true),
         ("MariaDB",       MY,   MyScheme, 3306, my,   MARIA_GLYPH,    2, "MariaDB",       true),  // was the unknown icon
         ("MARIADB",       MY,   MyScheme, 3306, my,   MARIA_GLYPH,    2, "MariaDB",       true),  // was the unknown icon
-        ("redis",         None, PgScheme, 5432, None, "\u{e76d}",     3, "Redis",         false),
-        ("Redis",         None, PgScheme, 5432, None, UNKNOWN_DRIVER, 3, "Redis",         false),
-        ("elasticsearch", None, PgScheme, 5432, None, "\u{e7ca}",     4, "Elasticsearch", false),
-        // SQLite's engine, presets and session name; its form row and icon are not built yet.
-        ("sqlite",        SQLITE, PgScheme, 5432, Some(Dbms::Sqlite), UNKNOWN_DRIVER, 0, "PostgreSQL", false),
+        ("redis",         None, PgScheme, 5432, None, "\u{e76d}",     4, "Redis",         false),
+        ("Redis",         None, PgScheme, 5432, None, UNKNOWN_DRIVER, 4, "Redis",         false),
+        ("elasticsearch", None, PgScheme, 5432, None, "\u{e7ca}",     5, "Elasticsearch", false),
+        // SQLite's engine, presets and session name, its form row and its icon.
+        ("sqlite",        SQLITE, PgScheme, 5432, Some(Dbms::Sqlite), SQLITE_GLYPH, 3, "SQLite", false),
+        ("SQLite",        SQLITE, PgScheme, 5432, Some(Dbms::Sqlite), SQLITE_GLYPH, 3, "SQLite", false),
+        ("sqlite3",       SQLITE, PgScheme, 5432, Some(Dbms::Sqlite), SQLITE_GLYPH, 3, "SQLite", false),
         ("oracle",        None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
         ("",              None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
         (" mysql",        None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
@@ -104,6 +107,7 @@ fn the_five_parsers_answer_as_before() {
         let (form_dbms, form_scheme) = match form_index {
             0 => (pg, PgScheme),
             1 | 2 => (my, MyScheme),
+            3 => (Some(Dbms::Sqlite), PgScheme),
             _ => (None, PgScheme),
         };
         let want = Answers {

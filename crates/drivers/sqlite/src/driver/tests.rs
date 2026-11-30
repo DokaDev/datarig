@@ -1,4 +1,5 @@
 use super::*;
+use crate::open::PathRefused;
 use datarig_core::engine::Fact;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -23,8 +24,8 @@ fn a_profile_without_a_file_fails_before_anything_is_opened() {
         let opts = ConnectOptions::new(100, role, "test");
         let session = SqliteDriver.connect(&ConnectionConfig::default(), role, opts, events);
         match rx.try_recv() {
-            Ok(DbEvent::ConnectFailed { error: DbError::Settings(f), auth: false }) => {
-                assert_eq!(f.detail, "no file named", "{role:?}");
+            Ok(DbEvent::ConnectFailed { error: DbError::DatabaseFile { path, refused }, auth: false }) => {
+                assert_eq!((path.as_str(), refused), ("", PathRefused::Empty), "{role:?}");
             }
             other => panic!("{role:?}: {other:?}"),
         }
@@ -46,5 +47,5 @@ fn a_monitor_session_is_not_offered() {
 #[tokio::test]
 async fn the_test_connection_of_a_profile_without_a_file_fails() {
     let r = SqliteDriver.ping(&ConnectionConfig::default(), Duration::from_secs(1), None).await;
-    assert!(matches!(r, Err(PingError::Failed(DbError::Settings(_)))), "{r:?}");
+    assert!(matches!(r, Err(PingError::Failed(DbError::DatabaseFile { refused: PathRefused::Empty, .. }))), "{r:?}");
 }

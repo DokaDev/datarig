@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/ui_snapshots.rs
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 console 1 ×                                          "
+"│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾╭ Edit connection: shop-file ──────────────────────────────────────────────╮ │"
+"│ │  Basic   Advanced                                  Ctrl+N/Ctrl+P section │e│"
+"│ │                                                                          │ │"
+"│ │ Environment       None (default rules) ▾   Enter list · standard rules   │ │"
+"│ │ Startup SQL       Environment's (none) ▾   Enter list                    │ │"
+"│ │ Own startup SQL     1 SET name = value                                 × │ │"
+"│ │                     + Add statement  after the Startup SQL · Enter adds  │ │"
+"│ │ Colour            ‹ ● auto (from the name) ›  ←/→ change · Enter list    │ │"
+"│ │ Icon              ‹  the driver's icon ›  ←/→ change · Enter list       │ │"
+"│ │ Folder            ‹ (top level) ›  ←/→ change · Enter list               │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │t│"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                    Test    Save    Cancel                                │t│"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ ╰─ Tab/↑↓ move · Ctrl+N/P section · Ctrl+T test · Ctrl+S save · Esc canc… ─╯ │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" NORMAL  local-pg │ Connected to local-pg                                    EN "

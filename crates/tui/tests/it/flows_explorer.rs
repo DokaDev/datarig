@@ -597,7 +597,7 @@ fn the_form_has_basic_and_advanced_sections() {
     let mut h = launched(&sample_config(None));
     h.keys("e"); // local-pg
     assert_eq!((h.form().section, h.form().focus), (Section::Basic, Field::Name));
-    // The driver comes first: `Enter` lists the drivers; PostgreSQL, MySQL and MariaDB can be picked,
+    // The driver comes first: `Enter` lists the drivers; PostgreSQL, MySQL, MariaDB and SQLite can be picked,
     // the others are listed, struck through, and picking one leaves the list open.
     h.key(KeyCode::BackTab);
     assert_eq!(h.form().focus, Field::Driver);
@@ -620,6 +620,9 @@ fn the_form_has_basic_and_advanced_sections() {
     h.key(KeyCode::Right);
     assert_eq!(h.form().driver, 2, "MariaDB");
     assert!(h.form().dsn.text().starts_with("mysql://"), "{}", h.form().dsn.text());
+    h.key(KeyCode::Right);
+    assert_eq!(h.form().driver, 3, "SQLite");
+    assert_eq!(h.form().fields()[..3], [Field::Driver, Field::Name, Field::Path], "its file, no server");
     h.key(KeyCode::Right);
     assert_eq!(h.form().driver, 0, "the others are not supported yet: back to PostgreSQL");
     assert!(h.form().dsn.text().starts_with("postgres://"), "{}", h.form().dsn.text());

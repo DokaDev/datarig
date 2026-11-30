@@ -115,10 +115,11 @@ pub(super) fn test_msg(i18n: &I18n, t: &ConnTest) -> Notice {
 }
 
 /// How a connection's traffic goes, in words: `TLS 1.3`, `TLS 1.3, certificate not checked`,
-/// `not encrypted`.
+/// `not encrypted`, `local file`.
 pub(crate) fn encryption_text(i18n: &I18n, e: Encryption) -> String {
     match e {
         Encryption::Plain => i18n.label(Label::TlsPlain).to_string(),
+        Encryption::Local => i18n.label(Label::TlsLocalFile).to_string(),
         Encryption::Tls { version, verified } => {
             let version = version.label().to_string();
             match verified {

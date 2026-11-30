@@ -256,3 +256,49 @@ fn query_marks_and_hashes_in_a_name_are_part_of_the_name() {
     drop(conn);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A path `bytes` long (its links resolved) to a database file under `dir`, made of nested
+/// directories.
+#[cfg(unix)]
+fn file_of_length(dir: &Path, bytes: usize) -> PathBuf {
+    let mut deep = fs::canonicalize(dir).unwrap();
+    let name = "f.db";
+    while deep.as_os_str().len() + 1 + 100 + 1 + name.len() < bytes {
+        deep.push("d".repeat(100));
+    }
+    let pad = bytes - deep.as_os_str().len() - 1 - name.len() - 1;
+    deep.push("e".repeat(pad));
+    fs::create_dir_all(&deep).unwrap();
+    // Made where SQLite can write it, then moved there.
+    let path = deep.join(name);
+    fs::rename(db_file(dir, name), &path).unwrap();
+    assert_eq!(path.as_os_str().len(), bytes);
+    path
+}
+
+/// SQLite opens a path of 504 bytes at most on Unix (512, less its journal's `-journal`): one
+/// byte more is refused with the reason before any open, also when only its links resolved make
+/// it that long (#621).
+#[cfg(unix)]
+#[test]
+fn a_path_longer_than_sqlite_opens_is_refused_with_its_reason() {
+    use datarig_core::profile::file::MAX_PATH_BYTES;
+    let dir = temp_dir("too-long");
+    let longest = file_of_length(&dir, MAX_PATH_BYTES);
+    let conn = open(&file_of(&longest).unwrap(), Access::ReadWrite, Duration::ZERO).unwrap();
+    conn.execute_batch("INSERT INTO t VALUES (2)").unwrap();
+    assert_eq!(rows(&conn), 2);
+    drop(conn);
+    let longer = file_of_length(&dir, MAX_PATH_BYTES + 1);
+    assert_eq!(file_of(&longer), Err(PathRefused::TooLong));
+    assert_eq!(PathRefused::TooLong.to_string(), "the path is longer than SQLite opens (504 bytes)");
+    // The library itself cannot open it: the refusal is not stricter than it.
+    assert!(open(&DbFile { path: longer.clone() }, Access::ReadOnly, Duration::ZERO).is_err());
+    // Short as written, too long once its link is resolved.
+    let link = dir.join("l");
+    std::os::unix::fs::symlink(longer.parent().unwrap(), &link).unwrap();
+    let short = link.join("f.db");
+    assert!(short.as_os_str().len() < MAX_PATH_BYTES);
+    assert_eq!(file_of(&short), Err(PathRefused::TooLong));
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -338,7 +338,8 @@ pub const KEYS: &[KeyDoc] = &[
         "path",
         "none",
         "an absolute file path",
-        "SQLite: the database file. It must exist: datarig never creates one.",
+        "SQLite: the database file. It must exist: datarig never creates one. On Linux and macOS it \
+         is at most 504 bytes long (what SQLite opens).",
     ),
     unset(
         "connections",

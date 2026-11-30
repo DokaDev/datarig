@@ -2771,3 +2771,32 @@ fn a_count_stops_after_30_seconds_by_default_and_can_take_another_limit_or_none(
     save(&path, settings("en"), None).unwrap();
     assert!(!std::fs::read_to_string(&path).unwrap().contains("count_timeout"), "30 s is the default: the key goes");
 }
+
+/// A SQLite profile is written with its `path` and none of a server's keys (a host, a port, a
+/// user, a database or a TLS mode it kept are dropped); a server's profile never gets a `path`.
+#[test]
+fn a_database_file_profile_is_written_with_its_path_only() {
+    let path = temp_file("sqlite-path");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "[[connections]]\nname = \"shop\"\ndriver = \"sqlite\"\nhost = \"old\"\nport = 5432\nuser = \"me\"\n\
+         database = \"x\"\nsslmode = \"disable\"\npath = \"/data/shop.db\"\n",
+    )
+    .unwrap();
+    let (mut cfg, err) = load(Some(path.clone()));
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(cfg.connections[0].path.as_deref(), Some("/data/shop.db"));
+    cfg.connections.push(ConnectionConfig { name: "pg".into(), ..ConnectionConfig::default() });
+    save(&path, settings("en"), Some(profiles(&cfg.connections, &cfg.folders, None))).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (file, server) = text.split_once("name = \"pg\"").unwrap();
+    assert!(file.contains("driver = \"sqlite\"\npath = \"/data/shop.db\"\n"), "{text}");
+    for key in ["host", "port", "user", "database", "sslmode", "dsn"] {
+        assert!(!file.contains(&format!("\n{key} =")), "{key}: {text}");
+    }
+    assert!(server.contains("host = \"127.0.0.1\"") && !server.contains("path ="), "{text}");
+    let (again, err) = load(Some(path.clone()));
+    assert!(err.is_none(), "{err:?}");
+    assert_eq!(again.connections[0].path.as_deref(), Some("/data/shop.db"));
+}
