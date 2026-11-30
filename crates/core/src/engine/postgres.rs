@@ -327,6 +327,11 @@ impl TxRules for PgTx {
     fn reads_lock_rows(&self) -> bool {
         false
     }
+
+    /// Always.
+    fn manual_commit(&self) -> Support {
+        Fact::Known(())
+    }
 }
 
 /// What PostgreSQL's sessions may be given.

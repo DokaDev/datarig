@@ -1,6 +1,6 @@
 //! What a SQLite statement may do, read from its tokens as the library reads them
-//! ([`crate::sql::lexer::sqlite`], [`split_sqlite`]). Not reachable from a
-//! [`Dialect`](crate::sql::dialect::Dialect) yet.
+//! ([`crate::sql::lexer::sqlite`], [`split_sqlite`]), for text in
+//! [`Dialect::Sqlite`](crate::sql::dialect::Dialect::Sqlite).
 //!
 //! **Allowlist.** A statement is a read only when it is a query (`SELECT`, `VALUES`, a `WITH`
 //! whose statement is a query), an `EXPLAIN` of a query or of a write (`EXPLAIN` prepares the
@@ -25,7 +25,8 @@
 //! **Files and transactions.** `ATTACH`, `DETACH` and `VACUUM INTO` read or write another file
 //! ([`Danger::FileAccess`]). `BEGIN` and `SAVEPOINT` (which opens a transaction when none is
 //! open) hold a lock of the file until the transaction ends, so a read-only policy refuses
-//! them ([`Risk::read_write`]); `COMMIT`, `END`, `ROLLBACK` and `RELEASE` are transaction
+//! them ([`Risk::read_write`], the only statements that set it), saying so
+//! ([`ReadOnlyBlock::FileLock`](super::ReadOnlyBlock::FileLock)); `COMMIT`, `END`, `ROLLBACK` and `RELEASE` are transaction
 //! control.
 //!
 //! **What it is not.** It reads tokens, not a parse tree: a statement the library rejects is
@@ -34,7 +35,7 @@
 
 use super::repeat::NotRepeatable;
 use super::session_set::{SessionSet, SetProblem, judge};
-use super::{Class, Danger, Explain, MAX_BYTES, NoWhere, Risk};
+use super::{Class, Danger, Explain, Form, MAX_BYTES, NoWhere, Risk};
 use crate::sql::lexer::sqlite::{lex, unreadable};
 use crate::sql::lexer::{Tok, Token};
 use crate::sql::split::split_sqlite;
@@ -517,6 +518,23 @@ pub fn repeatable(sql: &str) -> Result<(), NotRepeatable> {
         }
     }
     Ok(())
+}
+
+/// The form of `sql` when it is exactly one statement the library reads, as far as
+/// [`super::Classifier::tx_step`] needs it: a query, a plain read (an `EXPLAIN` of a query or
+/// of a write, which prepares the statement and runs none of it, and a `PRAGMA` that only
+/// reads) or anything else; `None` for several statements, none, a text the library cannot read
+/// and one over [`MAX_BYTES`].
+pub(super) fn form(sql: &str) -> Option<Form> {
+    let stmts = statements(sql).ok()?;
+    let [ws] = stmts.as_slice() else { return None };
+    if is_query(ws) {
+        return Some(Form::Query);
+    }
+    let risk = statement(ws);
+    let plan = explained(ws).is_some() && risk.explain == Explain::Plan;
+    let pragma = ws.first().is_some_and(|w| w.is("PRAGMA")) && risk.class == Class::Read;
+    Some(if plan || pragma { Form::Plain } else { Form::Other })
 }
 
 /// Whether the query `sql` sorts its rows at the top (an `ORDER BY` outside its parentheses).

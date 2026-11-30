@@ -2010,10 +2010,10 @@ impl ProfileForm {
                 self.key_retrieval = !self.key_retrieval
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if self.focus == Field::SessionDbms => {
-                self.session_dbms = match self.session_dbms {
-                    Dbms::Postgres => Dbms::MySql,
-                    Dbms::MySql => Dbms::Postgres,
-                };
+                let n = Dbms::ALL.len();
+                let at = Dbms::ALL.iter().position(|d| *d == self.session_dbms).unwrap_or(0);
+                let next = if k.code == KeyCode::Left { at + n - 1 } else { at + 1 };
+                self.session_dbms = Dbms::ALL[next % n];
                 self.session_sql.set_dbms(Some(self.session_dbms));
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if self.focus == Field::EnvReadOnly => {

@@ -104,6 +104,8 @@ pub fn format_in(src: &str, opts: Options, indent: &str, d: Dialect) -> Result<(
                 return Err(Refused::Changed { at: t.start });
             }
         }
+        // The library has no client commands and no quote `sqlformat` could open.
+        Dialect::Sqlite => {}
     }
     masked.push_str(&src[from..]);
     let laid = sqlformat::format(&masked, &sqlformat::QueryParams::None, &fopts);
@@ -128,7 +130,8 @@ pub fn format_in(src: &str, opts: Options, indent: &str, d: Dialect) -> Result<(
         let text = t.text(src);
         let recase = t.kind == Tok::Keyword
             && match d {
-                Dialect::Postgres => true,
+                // SQLite matches keywords and names without ASCII case.
+                Dialect::Postgres | Dialect::Sqlite => true,
                 // A keyword is a plain word: it needs quotes when it is reserved.
                 Dialect::MySql(_) | Dialect::MariaDb(_) => ident::mysql::needs_quotes(text),
             };
@@ -200,6 +203,7 @@ fn layout_only(d: Dialect, toks: &[Token], i: usize, src: &str, after: &str) -> 
                     || (a.kind == Tok::Op && (ta == ":" || ta == "\\"))
                     || tb == "\\"
             }
+            Dialect::Sqlite => false,
         };
     if keep && before.is_empty() != after.is_empty() {
         return false;

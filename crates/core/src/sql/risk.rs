@@ -343,6 +343,9 @@ pub enum ReadOnlyBlock {
     Class(Class),
     /// It asks for a read-write transaction or turns read-only off.
     ReadWrite,
+    /// SQLite: it opens a transaction, which holds a lock of the database file until it ends
+    /// ([`Classifier::read_only_in`]).
+    FileLock,
     /// It changes a setting that is not on the allowlist.
     Setting,
     /// PostgreSQL's parser rejects it ([`Danger::Unparsed`]).

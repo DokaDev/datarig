@@ -1,6 +1,6 @@
 //! SQLite text, read as the library's own tokenizer reads it (`src/tokenize.c` of SQLite 3.46
 //! and later), so the statements [`crate::sql::split::split_sqlite`] finds are the ones the
-//! library runs. Not reachable from a [`Dialect`](crate::sql::dialect::Dialect) yet.
+//! library runs: the lexer of [`Dialect::Sqlite`](crate::sql::dialect::Dialect::Sqlite).
 //!
 //! * whitespace is a space, a tab, `\n`, `\r` and a form feed (a vertical tab is a character
 //!   the library cannot read), and a byte order mark (U+FEFF) where a token would start (inside

@@ -36,6 +36,11 @@ pub fn split_in(src: &str, d: Dialect) -> Vec<Statement> {
 /// [`split_in`] for text that starts where the lexer's state is `state` (see
 /// [`lex_from`]): what ends a statement is the terminator in effect there.
 pub fn split_from(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
+    match d {
+        Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) => {}
+        // A trigger's body is cut as the library cuts it; its text has no state of the client's.
+        Dialect::Sqlite => return split_sqlite(src),
+    }
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
     let mut body_end = 0;
@@ -64,7 +69,7 @@ pub fn split_from(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
 /// The statements of SQLite text `src`, as the library cuts it: on `;` outside strings, names,
 /// parameters and comments, except inside a trigger's body (`CREATE [TEMP] TRIGGER … BEGIN …;
 /// …; END`, after `EXPLAIN [QUERY PLAN]` too), which ends at the `END` that follows a `;`
-/// there. A `/*! … */` comment is a comment in SQLite. Not reachable from a [`Dialect`] yet.
+/// there. A `/*! … */` comment is a comment in SQLite ([`split_in`] of [`Dialect::Sqlite`]).
 pub fn split_sqlite(src: &str) -> Vec<Statement> {
     /// Where a statement is, as far as a trigger's body goes.
     #[derive(Clone, Copy, PartialEq, Eq)]

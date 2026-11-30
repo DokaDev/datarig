@@ -28,6 +28,7 @@ datarig-i18n.workspace = true
 datarig-update.workspace = true
 datarig-driver-mysql.workspace = true
 datarig-driver-postgres.workspace = true
+datarig-driver-sqlite.workspace = true
 datarig-ssh.workspace = true
 crossterm.workspace = true
 futures.workspace = true

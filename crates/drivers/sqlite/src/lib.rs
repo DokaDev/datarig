@@ -1,8 +1,8 @@
 //! SQLite driver on rusqlite, with the SQLite library compiled in (`bundled`): one SQLite version
 //! on every OS and no system library.
 //!
-//! Only the file opening is here so far (`open`); the driver itself follows, and nothing in the
-//! app links this crate yet.
+//! The driver ([`SqliteDriver`]) refuses every connection so far: only the file opening is
+//! here (`open`), and the sessions follow.
 //!
 //! * A profile is one existing file, named by an absolute path: never created, never a URI name
 //!   (the bundled build reads `file:` names as URIs whatever the open flags say).
@@ -13,4 +13,8 @@
 //! * A read-only profile is read-only twice: the file opened read-only, and `query_only` on,
 //!   which no statement may turn off.
 
+mod driver;
+mod engine;
 pub mod open;
+
+pub use driver::SqliteDriver;

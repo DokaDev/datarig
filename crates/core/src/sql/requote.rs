@@ -31,7 +31,7 @@ pub enum RequoteError {
 /// it is when the two read strings alike.
 pub fn requote_strings(text: &str, from: Dialect, to: Dialect) -> Result<String, RequoteError> {
     let mode = |d: Dialect| match d {
-        Dialect::Postgres => None,
+        Dialect::Postgres | Dialect::Sqlite => None,
         Dialect::MySql(m) | Dialect::MariaDb(m) => Some(m),
     };
     let (Some(f), Some(t)) = (mode(from), mode(to)) else { return Err(RequoteError::NotMySql) };
