@@ -579,7 +579,8 @@ const OWN_READ_SERVERS: [(bool, (u16, u16, u16)); 11] = [
 /// [`OWN_READ_SERVERS`], one per line: the question whether a statement's tables undo, the
 /// allowlist's question, a bounded count's text with the time limit it applies, the session's
 /// time limit as read from the server's words, a keyset chunk's text, a table's structure
-/// statement and how a column's default is written from the server's words.
+/// statement, the profile's key catalogue statement and how a column's default is written from
+/// the server's words.
 fn own_read_texts() -> String {
     use crate::meta::structure::{default_text, statement};
     use crate::query::{ALL_ROWS, Asked, bounded_select, check_sql, count_text, not_undone_sql};
@@ -680,6 +681,7 @@ fn own_read_texts() -> String {
             let text = crate::meta::order_keys::statement(server.family(), d, schema, table);
             line(format!("keys {name} {schema:?}.{table:?}"), format!("{text:?}"));
         }
+        line(format!("catalogue {name}"), format!("{:?}", crate::meta::keys::statement()));
         let d = dialect(&server, MySqlMode::default());
         for value in [
             None,

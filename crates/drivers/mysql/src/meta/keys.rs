@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 type RawRow = (String, String, String, Option<String>, Option<String>, Option<String>, Option<String>);
 
 /// The statement.
-fn statement() -> String {
+pub(crate) fn statement() -> String {
     format!(
         "SELECT 'L', '', '', CAST(@@lower_case_table_names AS CHAR), NULL, NULL, NULL \
          UNION ALL SELECT 'Z', '', '', @@system_time_zone, NULL, NULL, NULL \

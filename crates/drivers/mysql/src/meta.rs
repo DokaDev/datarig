@@ -31,7 +31,7 @@ use mysql_async::{Conn, Row};
 use tokio::sync::mpsc::UnboundedSender;
 
 mod ddl;
-mod keys;
+pub(crate) mod keys;
 pub(crate) mod monitor;
 pub(crate) mod order_keys;
 pub(crate) mod structure;
