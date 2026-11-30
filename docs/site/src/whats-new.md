@@ -3,6 +3,45 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.44.0 (2026-11-30)
+
+SQLite is now an engine of its own: open a database file, browse its schema, run statements page by page, filter, count and export tables, edit rows, and see query plans. Based on work by @fsmw in #296.
+
+### Added
+
+- SQLite files: a profile with `driver = "sqlite"` and the absolute `path` of an existing
+  database file connects to it and runs statements, its results read page by page. datarig
+  never creates the file, and a read-only profile opens it read-only.
+- SQLite profiles in the connection form: pick SQLite as the driver and give the database
+  file's path in place of a server's host, port, user and password (no SSH or TLS settings).
+  The form refuses a path that is not absolute, a `file:` name, and, on Linux and macOS, a path
+  longer than SQLite opens (504 bytes); the explorer shows SQLite's icon, and a test connection
+  says "local file".
+- SQLite schema tree: the explorer shows a file's `main` schema with its tables and views
+  (SQLite's own `sqlite_` tables left out), each table's columns, primary and foreign keys,
+  indexes, unique and check constraints and triggers, key marks on columns, and completion of
+  its names. The DDL view shows an object's `CREATE` text as the file keeps it, a table's with
+  its indexes and triggers.
+- SQLite: a result with more rows than a page lets the file go once its first page is read,
+  so other programs may write to the file while you look at it; the next page runs the
+  statement again. A result held open, or read inside your own transaction, keeps the file
+  until it is read to its end.
+- SQLite tables: the filter bar, the filter dialog, filter by value, value counts, the row
+  count and export work on SQLite. A table keyed by whole numbers or text is exported in
+  chunks by its key, so the file is not held while the export is written. A pattern that
+  ignores case takes only ASCII letters with a case, as SQLite folds no others.
+- SQLite: a result's rows can be edited, deleted and added, and the changes applied in one
+  transaction that holds the file for writing from its start. A row is found by its table's
+  primary key (an `INTEGER PRIMARY KEY` too), a unique key of `NOT NULL` columns, or its values,
+  never by the rowid; a row another program changed since it was read, or a file another program
+  holds, writes nothing. A value SQLite shows the same as a value of another kind (`0x…` of bytes
+  and of text, `Inf` of a float and of text) never finds a row, and is not copied as SQL.
+- SQLite plans: the plan action asks SQLite for `EXPLAIN QUERY PLAN` of the statement, which
+  never runs it, and shows its steps as a tree, as the `sqlite3` shell draws them. SQLite gives
+  no cost, row estimate or time, so the plan shows its steps only (Tree, Boxes and Raw), the plan
+  with `ANALYZE` is refused, and a filtered table offers the exact count but no estimate. A typed
+  `EXPLAIN QUERY PLAN` is shown as a plan too.
+
 ## 0.43.0 (2026-11-29)
 
 MariaDB is now an engine of its own: result rows can be edited, plans and filter estimates work, JSON columns show as JSON, and a new MariaDB page in the guide lists what datarig does there.
