@@ -335,6 +335,13 @@ pub const KEYS: &[KeyDoc] = &[
     key("connections", "database", "\"\"", "text", "The database to connect to."),
     unset(
         "connections",
+        "path",
+        "none",
+        "an absolute file path",
+        "SQLite: the database file. It must exist: datarig never creates one.",
+    ),
+    unset(
+        "connections",
         "sslmode",
         "PostgreSQL `\"disable\"`; MySQL `\"PREFERRED\"` (`\"DISABLED\"` with `server_public_key_file`)",
         "PostgreSQL: `\"disable\"`, `\"prefer\"`, `\"require\"`, `\"verify-ca\"`, `\"verify-full\"`; \

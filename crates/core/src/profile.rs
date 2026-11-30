@@ -117,6 +117,10 @@ pub struct ConnectionConfig {
     pub password: String,
     #[serde(default)]
     pub database: String,
+    /// The database file of an engine that opens one (SQLite): an absolute path (`path`;
+    /// `None`: none named). Never created: a path where no file is fails to connect.
+    #[serde(default)]
+    pub path: Option<String>,
     /// The TLS mode as the driver spells it ([`TlsMode::name`]); empty: none set (see
     /// [`TlsMode::default_for`]). Read with [`Self::tls`].
     #[serde(default)]
@@ -215,6 +219,7 @@ impl fmt::Debug for ConnectionConfig {
             .field("user", &self.user)
             .field("password", &redact(&self.password))
             .field("database", &self.database)
+            .field("path", &self.path)
             .field("sslmode", &self.sslmode)
             .field("sslrootcert", &self.sslrootcert)
             .field("sslcert", &self.sslcert)
@@ -265,6 +270,7 @@ impl Default for ConnectionConfig {
             user: String::new(),
             password: String::new(),
             database: String::new(),
+            path: None,
             sslmode: String::new(),
             sslrootcert: None,
             sslcert: None,

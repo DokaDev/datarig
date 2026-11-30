@@ -2127,6 +2127,7 @@ pub fn save(path: &Path, settings: Settings, profiles: Option<Profiles>) -> Resu
             } else {
                 set(&mut t, "statement_cache", false);
             }
+            set_opt(&mut t, "path", c.path.as_deref());
             set_opt(&mut t, "sslrootcert", c.sslrootcert.as_deref());
             set_opt(&mut t, "sslcert", c.sslcert.as_deref());
             set_opt(&mut t, "sslkey", c.sslkey.as_deref());
