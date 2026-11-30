@@ -28,9 +28,9 @@ fn the_rest_is_the_librarys_message() {
 }
 
 #[test]
-fn a_refused_path_is_a_setting_that_cannot_be_used() {
-    let DbError::Settings(f) = path_refused(&PathRefused::NotFound) else { panic!() };
-    assert_eq!((f.kind, f.detail.as_str()), (FaultKind::Io(io::ErrorKind::NotFound), "no file at that path"));
-    let DbError::Settings(f) = path_refused(&PathRefused::Relative) else { panic!() };
-    assert_eq!((f.kind, f.detail.as_str()), (FaultKind::Other, "the path is not absolute"));
+fn a_refused_path_is_said_with_the_path() {
+    assert_eq!(
+        path_refused("/data/absent.db", &PathRefused::NotFound),
+        DbError::DatabaseFile { path: "/data/absent.db".into(), refused: PathRefused::NotFound }
+    );
 }

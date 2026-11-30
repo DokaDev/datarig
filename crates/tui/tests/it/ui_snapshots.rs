@@ -849,6 +849,52 @@ fn profile_form_value_lists() {
     }
 }
 
+/// The profiles of [`with_profiles`] and a SQLite file's.
+fn with_sqlite(lang: Lang) -> Harness {
+    let mut h = with_profiles(lang);
+    h.app.profiles.push(datarig_core::profile::ConnectionConfig {
+        name: "shop-file".into(),
+        driver: "sqlite".into(),
+        path: Some("/srv/data/shop.sqlite3".into()),
+        ..datarig_core::profile::ConnectionConfig::default()
+    });
+    h
+}
+
+/// A SQLite profile's form: its file in place of a server's fields, no DSN and no SSH tab; its
+/// Advanced section without TLS or a server's settings; a path that is not absolute said on its
+/// field. The explorer shows SQLite's icon.
+#[test]
+fn profile_form_sqlite() {
+    use datarig_core::config::IconsSetting;
+    use datarig_tui::app::profiles::Field;
+    for lang in [Lang::En, Lang::Ko] {
+        let tag = lang_tag(lang);
+        for (w, hh) in [(80, 24), (120, 40)] {
+            let mut h = with_sqlite(lang);
+            h.app.icons = IconsSetting::On;
+            h.explore("shop-file");
+            assert_screen!(format!("explorer_sqlite_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+            h.keys("e");
+            assert_screen!(format!("profile_form_sqlite_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+            h.ctrl('n');
+            assert_screen!(format!("profile_form_sqlite_advanced_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+        }
+        let mut h = with_sqlite(lang);
+        h.explore("shop-file");
+        h.keys("e");
+        while h.form().focus != Field::Path {
+            h.key(KeyCode::Tab);
+        }
+        h.key(KeyCode::End);
+        for _ in 0.."/srv/data/shop.sqlite3".len() {
+            h.key(KeyCode::Backspace);
+        }
+        h.type_text("shop.sqlite3");
+        assert_screen!(format!("profile_form_sqlite_relative_{tag}_80x24"), lang, h.draw(80, 24));
+    }
+}
+
 #[test]
 fn profile_form_advanced_section_and_pickers() {
     use datarig_core::config::IconsSetting;

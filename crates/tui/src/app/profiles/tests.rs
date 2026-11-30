@@ -410,7 +410,7 @@ fn a_profile_without_a_tls_mode_shows_and_keeps_the_one_it_connects_with() {
 fn the_form_shows_each_engines_fields() {
     use std::fmt::Write as _;
     let mut got = String::new();
-    for name in DRIVERS.iter().map(|d| d.0).chain(["sqlite"]) {
+    for name in DRIVERS.iter().map(|d| d.0) {
         let c = ConnectionConfig { driver: name.into(), ..ConnectionConfig::test_db() };
         let mut f = ProfileForm::from_profile(&c, String::new(), None);
         for section in [Section::Basic, Section::Advanced] {
@@ -423,11 +423,18 @@ fn the_form_shows_each_engines_fields() {
               Folder, Test, Save, Cancel]";
     let my = "[SslMode, TlsCa, TlsCert, TlsKey, ServerKey, KeyRetrieval, Environment, SessionPreset, SessionSql, Color, \
               Icon, Folder, Test, Save, Cancel]";
-    let want: String =
-        [("postgres", pg), ("mysql", my), ("mariadb", my), ("redis", pg), ("elasticsearch", pg), ("sqlite", pg)]
-            .iter()
-            .map(|(name, advanced)| format!("{name} Basic: {basic}\n{name} Advanced: {advanced}\n"))
-            .collect();
+    let server = |name: &str, advanced: &str| format!("{name} Basic: {basic}\n{name} Advanced: {advanced}\n");
+    let want: String = [
+        server("postgres", pg),
+        server("mysql", my),
+        server("mariadb", my),
+        "sqlite Basic: [Driver, Name, Path, Test, Save, Cancel]\n".to_string(),
+        "sqlite Advanced: [Environment, SessionPreset, SessionSql, Color, Icon, Folder, Test, Save, Cancel]\n"
+            .to_string(),
+        server("redis", pg),
+        server("elasticsearch", pg),
+    ]
+    .concat();
     assert_eq!(got, want);
 }
 
@@ -437,7 +444,7 @@ fn the_form_shows_each_engines_fields() {
 fn a_new_profile_starts_in_prefer() {
     let f = ProfileForm::new_profile();
     assert_eq!(f.driver, 0);
-    assert_eq!(f.drivers_enabled, [true, false, false, false, false]);
+    assert_eq!(f.drivers_enabled, [true, false, false, false, false, false]);
     assert_eq!(f.tls_mode(), TlsMode::Prefer);
     assert_eq!(f.to_profile().sslmode, "prefer");
 }
@@ -453,4 +460,64 @@ fn the_form_shows_a_mariadb_row_and_keeps_the_key() {
         assert_eq!(f.to_profile().driver, key);
     }
     assert_eq!(crate::icons::for_driver("mariadb"), "\u{e828}", "nf-dev-mariadb");
+}
+
+/// A SQLite profile names its file: the form shows it, has no SSH section (`Ctrl+N` goes from
+/// Basic to Advanced and back), and saves the path with nothing of a server.
+#[test]
+fn a_sqlite_form_has_its_file_and_no_ssh_section() {
+    let c =
+        ConnectionConfig { driver: "sqlite".into(), path: Some("/data/shop.db".into()), ..ConnectionConfig::test_db() };
+    let mut f = ProfileForm::from_profile(&c, String::new(), Some(0));
+    assert_eq!(DRIVERS[f.driver], ("sqlite", "SQLite"));
+    assert_eq!(f.path.text(), "/data/shop.db");
+    assert_eq!(f.sections(), [Section::Basic, Section::Advanced]);
+    f.key(&KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    assert_eq!(f.section, Section::Advanced);
+    f.key(&KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    assert_eq!(f.section, Section::Basic);
+    f.open_section(Section::Ssh);
+    assert_eq!(f.section, Section::Basic, "no SSH section to open");
+    let saved = f.to_profile();
+    assert_eq!(saved.path.as_deref(), Some("/data/shop.db"));
+    assert_eq!((saved.host.as_str(), saved.user.as_str(), saved.database.as_str()), ("", "", ""));
+    assert_eq!((saved.sslmode.as_str(), saved.ssh.is_none(), saved.tunnel.is_none()), ("", true, true));
+    assert_eq!(saved.password_source, None);
+    assert!(!f.unencrypted());
+    // A server's profile never keeps a path.
+    let pg = ConnectionConfig { driver: "postgres".into(), ..c };
+    assert_eq!(ProfileForm::from_profile(&pg, String::new(), Some(0)).to_profile().path, None);
+}
+
+/// The file's path is required, absolute, not a `file:` URI and not longer than SQLite opens
+/// (Unix), each said on the field; blanks around it are trimmed.
+#[test]
+fn a_sqlite_path_is_checked_on_the_form() {
+    let c = ConnectionConfig { name: "f".into(), driver: "sqlite".into(), ..ConnectionConfig::default() };
+    let mut f = ProfileForm::from_profile(&c, String::new(), None);
+    let path_error = |f: &ProfileForm| f.errors(|_| false).into_iter().find(|(field, _)| *field == Field::Path);
+    assert_eq!(path_error(&f), None, "not yet attempted");
+    f.attempted = true;
+    assert_eq!(path_error(&f), Some((Field::Path, FieldError::Required)));
+    for (text, want) in [
+        ("shop.db", Some(FieldError::FileRelative)),
+        ("~/shop.db", Some(FieldError::FileRelative)),
+        ("file:/data/shop.db", Some(FieldError::FileUri)),
+    ] {
+        f.path.set(text);
+        assert_eq!(path_error(&f), want.map(|e| (Field::Path, e)), "{text}");
+    }
+    #[cfg(unix)]
+    {
+        let max = datarig_core::profile::file::MAX_PATH_BYTES;
+        f.path.set(&format!("/{}", "d".repeat(max - 1)));
+        assert_eq!(path_error(&f), None);
+        f.path.set(&format!("/{}", "d".repeat(max)));
+        assert_eq!(path_error(&f), Some((Field::Path, FieldError::FileTooLong)));
+        f.path.set("  /data/shop.db ");
+    }
+    #[cfg(windows)]
+    f.path.set(r"  C:\data\shop.db ");
+    assert_eq!(f.errors(|_| false), Vec::new());
+    assert!(f.to_profile().path.is_some_and(|p| p.ends_with("shop.db") && !p.starts_with(' ')));
 }

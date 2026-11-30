@@ -124,3 +124,127 @@ async fn a_missing_file_fails_to_connect_and_is_never_created() {
     assert!(app.conns.get(id).is_some_and(|c| c.error.is_some()), "the node shows why");
     assert!(!path.exists());
 }
+
+fn key(app: &mut App, code: KeyCode) {
+    app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+}
+
+fn ctrl(app: &mut App, c: char) {
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)));
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        key(app, KeyCode::Char(c));
+    }
+}
+
+fn form(app: &App) -> &datarig_tui::app::profiles::ProfileForm {
+    app.overlays.form().expect("the profile form is open")
+}
+
+/// Tab to field `f` of the open form.
+fn focus(app: &mut App, f: datarig_tui::app::profiles::Field) {
+    for _ in 0..40 {
+        if form(app).focus == f {
+            return;
+        }
+        key(app, KeyCode::Tab);
+    }
+    panic!("no field {f:?} in {:?}", form(app).fields());
+}
+
+/// The test result of the open form, once it is no longer running.
+fn tested(app: &App) -> bool {
+    app.conn_test.as_ref().is_some_and(|t| !matches!(t.state, datarig_tui::app::TestState::Running))
+}
+
+/// A new SQLite profile made in the form: the driver row, its name and its file; the test
+/// connection reaches the file (in-process, no network), the save keeps the path, and the
+/// profile connects. Its file changed while connected is another database: it disconnects.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sqlite_profile_is_made_tested_saved_and_connected_from_the_form() {
+    use datarig_tui::app::TestState;
+    use datarig_tui::app::profiles::{DRIVERS, Field};
+    let dir = Scratch::new("form");
+    let path = dir.db("CREATE TABLE t(id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);");
+    let mut app = App::new(&Config::default(), None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    key(&mut app, KeyCode::Char('n'));
+    focus(&mut app, Field::Driver);
+    while DRIVERS[form(&app).driver].0 != "sqlite" {
+        key(&mut app, KeyCode::Right);
+    }
+    assert_eq!(form(&app).fields()[..3], [Field::Driver, Field::Name, Field::Path]);
+    focus(&mut app, Field::Name);
+    type_text(&mut app, "shop");
+    focus(&mut app, Field::Path);
+    type_text(&mut app, path.to_str().unwrap());
+    ctrl(&mut app, 't');
+    pump(&mut app, &mut rx, 10, tested).await;
+    match &app.conn_test.as_ref().unwrap().state {
+        TestState::Ok(info) => assert_eq!(info.encryption, datarig_core::tls::Encryption::Local),
+        other => panic!("the test connection failed: {other:?}"),
+    }
+    ctrl(&mut app, 's');
+    assert!(app.overlays.form().is_none(), "saved and closed (status {:?})", app.status);
+    let saved = app.profiles.iter().find(|p| p.name == "shop").expect("saved").clone();
+    assert_eq!((saved.driver.as_str(), saved.path.as_deref()), ("sqlite", path.to_str()));
+    assert_eq!(saved.endpoint().0, path.to_str().unwrap());
+
+    let id = saved.id;
+    app.focus = datarig_tui::app::Focus::Tree;
+    let rows = app.explorer_rows();
+    let at =
+        rows.iter().position(|r| matches!(r.kind, datarig_tui::app::explorer::RowKind::Profile(p) if p == id)).unwrap();
+    app.explorer.select(&rows, at);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+
+    // Another file: the session on the first one ends.
+    let other = dir.0.join("other.db");
+    std::fs::copy(&path, &other).unwrap();
+    key(&mut app, KeyCode::Char('e'));
+    focus(&mut app, Field::Path);
+    key(&mut app, KeyCode::End);
+    for _ in 0..path.to_str().unwrap().chars().count() {
+        key(&mut app, KeyCode::Backspace);
+    }
+    type_text(&mut app, other.to_str().unwrap());
+    ctrl(&mut app, 's');
+    assert!(app.overlays.form().is_none(), "saved and closed (status {:?})", app.status);
+    assert_eq!(app.profiles.iter().find(|p| p.id == id).unwrap().path.as_deref(), other.to_str());
+    assert!(!app.conns.is_connected(id), "its file changed: disconnected");
+}
+
+/// A file that is not there fails the form's test with the driver's reason, and is not created.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_form_test_of_a_missing_file_fails_and_creates_nothing() {
+    use datarig_tui::app::TestState;
+    use datarig_tui::app::profiles::{DRIVERS, Field};
+    let dir = Scratch::new("form-missing");
+    let path = dir.0.join("absent.db");
+    let mut app = App::new(&Config::default(), None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    key(&mut app, KeyCode::Char('n'));
+    focus(&mut app, Field::Driver);
+    while DRIVERS[form(&app).driver].0 != "sqlite" {
+        key(&mut app, KeyCode::Right);
+    }
+    focus(&mut app, Field::Path);
+    type_text(&mut app, path.to_str().unwrap());
+    ctrl(&mut app, 't');
+    pump(&mut app, &mut rx, 10, tested).await;
+    match &app.conn_test.as_ref().unwrap().state {
+        TestState::Failed(e) => assert_eq!(
+            e,
+            &format!("cannot open the database file {}: no file there (datarig never creates one)", path.display())
+        ),
+        other => panic!("expected a failure: {other:?}"),
+    }
+    assert!(!path.exists());
+}

@@ -123,3 +123,23 @@ fn a_postgres_url_with_only_tls_parameters_becomes_fields() {
         assert_eq!(c.dsn.as_deref(), Some(url));
     }
 }
+
+/// A database file is read on this machine: never exposed, whatever host its profile kept; its
+/// path is its address in lists.
+#[test]
+fn a_database_file_is_never_exposed_and_its_path_is_its_address() {
+    let c = ConnectionConfig {
+        driver: "sqlite".into(),
+        host: "db.example".into(),
+        sslmode: "disable".into(),
+        path: Some("/data/shop.db".into()),
+        ..ConnectionConfig::default()
+    };
+    assert!(c.opens_file());
+    assert!(!c.exposed() && !c.unencrypted());
+    assert_eq!(c.endpoint(), ("/data/shop.db".into(), String::new(), String::new()));
+    assert_eq!(ConnectionConfig { path: None, ..c.clone() }.endpoint().0, "");
+    let pg = ConnectionConfig { driver: "postgres".into(), ..c };
+    assert!(!pg.opens_file() && pg.exposed());
+    assert_eq!(pg.endpoint().0, "db.example:5432");
+}
