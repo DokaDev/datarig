@@ -5,14 +5,19 @@ use datarig_core::driver::Capabilities;
 use datarig_core::engine::{
     EngineFacts, EngineId, EngineSpec, Fact, PingIdentity, Provider, ServerFacts, SqliteFacts, Topology, Version, Why,
 };
+use datarig_core::sql::dialect::Dialect;
 use std::sync::Arc;
 
 /// The engines the driver serves.
 pub(crate) const ENGINES: &[EngineId] = &[EngineId::Sqlite];
 
+/// The dialect SQLite's text is read and written in (names quoted, the lexer's rules).
+pub(crate) const DIALECT: Dialect = Dialect::Sqlite;
+
 /// What the driver offers: statements run on a query session, their results read page by page
-/// and held until read to their end, which the app does at once. Manual commit follows the
-/// engine's rules.
+/// and held until read to their end, which the app does at once; the schema tree, the key
+/// metadata, a table's structure and DDL read on the metadata session (`meta`). Manual commit
+/// follows the engine's rules.
 pub(crate) fn capabilities() -> Capabilities {
     let manual_commit = match EngineId::Sqlite.spec().tx.manual_commit() {
         Fact::Known(()) => true,
@@ -20,11 +25,12 @@ pub(crate) fn capabilities() -> Capabilities {
     };
     Capabilities {
         server_paging: true,
-        introspection: false,
-        key_metadata: false,
+        introspection: true,
+        key_metadata: true,
+        // One file is one database: no other to switch to.
         contexts: false,
-        structure: false,
-        ddl: false,
+        structure: true,
+        ddl: true,
         explain: None,
         // A result held open keeps its statement, and with it the file's shared lock, until it
         // is read to its end: a writer of another connection waits for it.

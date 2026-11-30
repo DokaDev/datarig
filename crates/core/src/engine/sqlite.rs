@@ -4,9 +4,10 @@
 //! says that ([`Why::NotOnEngine`]).
 
 use super::{
-    CancelRules, CatalogueRules, CountInTx, EngineId, EngineSpec, Fact, FilterCalls, FormFields, InputRules, NameMatch,
-    OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, RiskRules, ServerFacts,
-    SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict, ValueRules, Why,
+    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, Fact,
+    FilterCalls, FormFields, InputRules, NameMatch, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
+    ResultTables, RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement,
+    TxVerdict, ValueRules, Why,
 };
 use crate::driver::{Hierarchy, ReadIn, ServerMessage, SessionRole, ValueKind};
 use crate::edit::input;
@@ -40,7 +41,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     export: Fact::No(Why::NotBuilt),
     edit: Fact::No(Why::NotBuilt),
     catalogue: &SqliteCatalogue,
-    ddl: Fact::No(Why::NotBuilt),
+    ddl: Fact::Known(&SqliteDdl),
     sort: &SqliteSort,
     filter: Fact::No(Why::NotBuilt),
     plan: Fact::No(Why::NotBuilt),
@@ -324,6 +325,22 @@ impl CatalogueRules for SqliteCatalogue {
     /// As written: a declared type is the text of the table's definition.
     fn short_type(&self, ty: &str) -> String {
         ty.to_string()
+    }
+}
+
+/// How SQLite's DDL is shown: the file's own `CREATE` text.
+struct SqliteDdl;
+
+impl DdlRules for SqliteDdl {
+    /// Its own: a `CREATE INDEX` is its own text (one SQLite made for a constraint has none: the
+    /// driver answers with its table's).
+    fn index_ddl(&self) -> DdlOfIndex {
+        DdlOfIndex::Own
+    }
+
+    /// As read: SQLite has no modes that change how the text reads.
+    fn to_console(&self) -> DdlToConsole {
+        DdlToConsole::AsRead
     }
 }
 

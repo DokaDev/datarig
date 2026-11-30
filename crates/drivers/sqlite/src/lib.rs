@@ -15,6 +15,7 @@
 mod driver;
 mod engine;
 mod errors;
+mod meta;
 pub mod open;
 mod query;
 mod session;
