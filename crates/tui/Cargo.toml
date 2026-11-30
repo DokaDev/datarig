@@ -52,6 +52,8 @@ datarig-i18n = { workspace = true, features = ["test-util"] }
 insta.workspace = true
 # The MySQL integration tests look at the server from a connection of their own.
 mysql_async.workspace = true
+# The SQLite integration tests make their files, and look at them, with the library itself.
+rusqlite.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
 
 [lints]

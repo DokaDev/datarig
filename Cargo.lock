@@ -1124,6 +1124,7 @@ dependencies = [
  "mysql_async",
  "ratatui",
  "regex",
+ "rusqlite",
  "rustix 1.1.6",
  "serde_json",
  "shell-words",
