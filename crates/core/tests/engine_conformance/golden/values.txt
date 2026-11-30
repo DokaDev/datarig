@@ -245,7 +245,7 @@ keyset Sqlite "text key with a backslash": SELECT * FROM "s"."t" ORDER BY "code"
 keyset Pg "bytes key": SELECT * FROM "s"."t" ORDER BY "b" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "b" OPERATOR(pg_catalog.>) '0x0A' ORDER BY "b" LIMIT 10000
 keyset MySql "bytes key": SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000
 keyset MariaDb "bytes key": SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000
-keyset Sqlite "bytes key": SELECT * FROM "s"."t" ORDER BY "b" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "b" > X'0A' ORDER BY "b" LIMIT 10000
+keyset Sqlite "bytes key": not keyset Kind("b")
 keyset Pg "null key value": SELECT * FROM "s"."t" ORDER BY "id" LIMIT 10000 | no next chunk
 keyset MySql "null key value": SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk
 keyset MariaDb "null key value": SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk

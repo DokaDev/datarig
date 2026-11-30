@@ -178,10 +178,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000",
                 ),
-                (
-                    Engine::Sqlite,
-                    "SELECT * FROM \"s\".\"t\" ORDER BY \"b\" LIMIT 10000 | SELECT * FROM \"s\".\"t\" WHERE \"b\" > X'0A' ORDER BY \"b\" LIMIT 10000",
-                ),
+                (Engine::Sqlite, "not keyset Kind(\"b\")"),
             ],
         },
         Case {

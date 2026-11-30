@@ -41,8 +41,9 @@ pub(crate) fn count(s: &mut Served<'_>, sql: &str, limit: Option<Duration>) -> (
 }
 
 /// The values and their rows `sql` (the app's group count, checked again here) reads, as
-/// [`count`] reads. A value that is text but not UTF-8 is shown as bytes are, which a filter
-/// would compare as a blob: never one to pick ([`GroupCounts::mark_inexact`]).
+/// [`count`] reads. A value shown as a value of another kind is shown too is never one to pick
+/// ([`GroupCounts::mark_inexact`], [`alike`]): a filter writes the value as its column's kind
+/// takes it, which a column that is not `STRICT` may not hold it as.
 pub(crate) fn group_count(
     s: &mut Served<'_>,
     sql: &str,
@@ -51,8 +52,8 @@ pub(crate) fn group_count(
     let snapshot = s.block;
     let read = repeatable(sql).map_err(DbError::NotRepeatable).and_then(|()| {
         own_rows(s, sql, limit, |row| {
-            let not_utf8 = matches!(row.get_ref(0), Ok(ValueRef::Text(t)) if std::str::from_utf8(t).is_err());
-            Ok((values::cells(row, 3), not_utf8))
+            let alike = row.get_ref(0).is_ok_and(alike);
+            Ok((values::cells(row, 3), alike))
         })
     });
     let rows = match read.and_then(|rows| rows.into_iter().collect::<Result<Vec<_>, DbError>>()) {
@@ -65,6 +66,24 @@ pub(crate) fn group_count(
         counts
     });
     (counted, snapshot)
+}
+
+/// Whether `v` is shown as a value of another kind is shown too: bytes (`0x…`, also text that
+/// is not UTF-8 or spells them), and a float's infinity (`Inf`, also the text).
+fn alike(v: ValueRef<'_>) -> bool {
+    match v {
+        ValueRef::Blob(_) => true,
+        ValueRef::Real(f) => f.is_infinite(),
+        ValueRef::Text(t) => match std::str::from_utf8(t) {
+            Err(_) => true,
+            Ok(t) => {
+                matches!(t, "Inf" | "-Inf")
+                    || t.strip_prefix("0x")
+                        .is_some_and(|h| h.len() % 2 == 0 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')))
+            }
+        },
+        ValueRef::Null | ValueRef::Integer(_) => false,
+    }
 }
 
 /// Every row of read `sql`, each as `each` takes it, the statement stopped once `limit` passed.

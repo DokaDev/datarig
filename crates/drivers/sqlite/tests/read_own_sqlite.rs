@@ -107,6 +107,26 @@ async fn group_counts_list_each_value_with_its_rows() {
     assert!(!counts.more);
 }
 
+/// A value shown as a value of another kind is shown too (a blob and text spelling it, a float's
+/// infinity and the text `Inf`) is counted, but never one to pick: a filter writes the value as
+/// its column's kind takes it.
+#[tokio::test]
+async fn a_value_shown_alike_as_another_kinds_is_counted_but_never_picked() {
+    let dir = Scratch::new("group-alike");
+    let path =
+        dir.db("f.db", "CREATE TABLE f(s TEXT); INSERT INTO f VALUES (X'41'), ('0x41'), (9e999), ('Inf'), ('a');");
+    let (session, mut rx) = query(&profile(&path), options(10)).await;
+    let sql = "SELECT CASE WHEN length(CAST(\"s\" AS BLOB)) <= 4096 THEN \"s\" END, length(CAST(\"s\" AS BLOB)), \
+               count(*) FROM \"main\".\"f\" GROUP BY \"s\" ORDER BY count(*) DESC LIMIT 201";
+    session.send(DbCommand::GroupCount { id: 1, sql: sql.into(), limit: None });
+    let DbEvent::GroupCounted { result: Ok(counts), .. } = next(&mut rx).await else { panic!() };
+    let picked: Vec<Option<String>> = counts.values.iter().filter(|v| !v.inexact).map(|v| v.value.clone()).collect();
+    assert_eq!(picked, [Some("a".to_string())]);
+    // The blob, the text `0x41`, and `Inf` (the column's affinity stored the float as its text).
+    let alike: Vec<u64> = counts.values.iter().filter(|v| v.inexact && v.value.is_none()).map(|v| v.rows).collect();
+    assert_eq!((alike.len(), alike.iter().sum::<u64>()), (3, 4));
+}
+
 /// Export `sql` on `session` as run `id`: its columns, its rows, and the answer.
 async fn export(
     session: &Session,
@@ -160,6 +180,17 @@ async fn an_export_by_the_key_lets_the_file_go_between_chunks() {
     let mut sorted = keys.clone();
     sorted.sort_by_key(|(g, i)| (g.parse::<i64>().unwrap(), i.parse::<i64>().unwrap()));
     assert_eq!(keys, sorted, "in the key's order");
+
+    // A bytes key is not read by its key: it may hold text spelled as bytes are shown, which
+    // sorts before every blob.
+    let path =
+        dir.db("b.db", "CREATE TABLE b(k BLOB PRIMARY KEY, n INTEGER); INSERT INTO b VALUES ('0x01', 1), (X'03', 3);");
+    let (session, mut rx) = query(&profile(&path), options(10)).await;
+    execute_in(&session, 1, &["SELECT * FROM b"], None, PagingMode::Hold);
+    let DbEvent::Page { columns: Some(columns), .. } = next(&mut rx).await else { panic!() };
+    let names = ["k".to_string(), "n".to_string()];
+    let keyset = Keyset::new(Dialect::Sqlite, "main", "b", &names[..1], &columns, &names, true);
+    assert_eq!(keyset, Err(datarig_core::export::keyset::NotKeyset::Kind("k".into())));
 }
 
 #[tokio::test]

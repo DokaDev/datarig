@@ -754,15 +754,15 @@ fn export_rules_on_every_engine() {
     let charset = |cs: &str| SessionValues { time_zone: "+00:00".into(), charset: cs.into() };
     let sessions =
         [None, Some(charset("utf8mb4")), Some(charset("UTF8MB4")), Some(charset("utf8mb3")), Some(charset("latin1"))];
-    // SQLite: by the kind of the declared type's affinity, whatever the session.
+    // SQLite: by the kind of the declared type's affinity, whatever the session; never bytes (a
+    // bytes column may hold text spelled as bytes are shown, which sorts before every blob).
     let sqlite_kind = |kind: &ValueKind| match kind {
         ValueKind::Integer => "Number",
         ValueKind::Text => "Text",
-        ValueKind::Bytes => "Bytes",
         _ => "-",
     };
-    // A key's last values as SQLite's literals write them: a number bare, text quoted, bytes as a
-    // blob, and values a column that is not `STRICT` may hold of another kind.
+    // A key's last values as SQLite's literals write them: a number bare, text quoted, and values
+    // a column that is not `STRICT` may hold of another kind.
     let sqlite_text = (s(&["t"]), s(&["'x'"]), vec![Kind::Text]);
     let sqlite_text_shown_as_bytes = (s(&["t"]), s(&["'0x01'"]), vec![Kind::Text]);
     let sqlite_text_in_a_number_key = (s(&["k"]), s(&["'abc'"]), vec![Kind::Number]);
@@ -784,11 +784,14 @@ fn export_rules_on_every_engine() {
             }
             assert_eq!(after(&one).as_deref(), Some("k > 1"));
             assert_eq!(after(&two).as_deref(), Some("(k, t) > (1, 'x')"));
-            assert_eq!(after(&bytes).as_deref(), Some("b > X'01'"));
             assert_eq!(after(&sqlite_text).as_deref(), Some("t > 'x'"));
-            for not_its_kind in
-                [&bytes_as_text, &sqlite_text_shown_as_bytes, &sqlite_text_in_a_number_key, &sqlite_text_in_a_bytes_key]
-            {
+            for not_its_kind in [
+                &bytes,
+                &bytes_as_text,
+                &sqlite_text_shown_as_bytes,
+                &sqlite_text_in_a_number_key,
+                &sqlite_text_in_a_bytes_key,
+            ] {
                 assert_eq!(after(not_its_kind), None, "{not_its_kind:?}");
             }
             assert_eq!(whole, [true; 5]);

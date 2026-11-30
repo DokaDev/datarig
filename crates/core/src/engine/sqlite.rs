@@ -397,14 +397,14 @@ const BARE_CALLS: [&str; 3] = ["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAM
 struct SqliteExport;
 
 impl ExportRules for SqliteExport {
-    /// An integer, text or bytes column (by its declared type's affinity). A float rounds, and a
-    /// column of the numeric affinity or of none holds values of any kind, which sort by kind
-    /// before value.
+    /// An integer or text column (by its declared type's affinity). A float rounds; a column of
+    /// the numeric affinity or of none holds values of any kind, which sort by kind before
+    /// value; and a bytes column may hold text, which is shown as bytes are when it spells them
+    /// (`'0x01'`), and sorts before every blob.
     fn key_kind(&self, c: &ColumnMeta, _: bool) -> Result<Kind, NotKeyset> {
         match c.kind {
             ValueKind::Integer => Ok(Kind::Number),
             ValueKind::Text => Ok(Kind::Text),
-            ValueKind::Bytes => Ok(Kind::Bytes),
             _ => Err(NotKeyset::Kind(c.name.clone())),
         }
     }
@@ -413,14 +413,13 @@ impl ExportRules for SqliteExport {
     /// `None` when a value is not of its column's kind as written, so that it might compare as
     /// another kind (a column that is not `STRICT` holds any): a number not written bare, text
     /// written otherwise than as a plain string or shown as bytes are (`0x…`: a blob, or text
-    /// that is not UTF-8), bytes not written as a blob.
+    /// that is not UTF-8), and any bytes.
     fn after(&self, names: &[String], values: &[String], kinds: &[Kind]) -> Option<String> {
         let exact = |(v, k): (&String, &Kind)| match k {
             Kind::Number => export::sql_number(v),
             Kind::Text => {
                 Dialect::Sqlite.unquote_literal(v).is_some_and(|t| !export::mysql_hex(&t)) && v.starts_with('\'')
             }
-            Kind::Bytes => v.starts_with("X'"),
             _ => false,
         };
         if names.is_empty() || names.len() != values.len() || !values.iter().zip(kinds).all(exact) {
