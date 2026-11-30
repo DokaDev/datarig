@@ -3,11 +3,17 @@
 //!
 //! * A statement before the last runs to its end: its rows come page by page (`StepRows`), then
 //!   its outcome (`Finished`).
-//! * The last one answers the run: its first page (`Page`) or its outcome (`Done`). A result
-//!   with more rows than a page is held: its statement stays where it stopped, and `FetchMore`
-//!   reads on from there, until the result is read to its end, `ClosePortal` closes it, or
-//!   another command comes (which ends it first). A held statement keeps the file's shared
-//!   lock, so the app reads such a result to its end at once (`reads_held_to_end`).
+//! * The last one answers the run: its first page (`Page`) or its outcome (`Done`).
+//! * A result with more rows than a page, paged without holding (`PagingMode::NoHold`) outside
+//!   the user's transaction block: its statement ends right after the first page and the row
+//!   that says more follow (`Released` comes before the page), so no lock of the file is left
+//!   while the user reads. The next pages come from running it again (`Resume`), its rows
+//!   before them read and dropped.
+//! * Any other result with more rows than a page is held: its statement stays where it
+//!   stopped, and `FetchMore` reads on from there, until the result is read to its end,
+//!   `ClosePortal` closes it, or another command comes (which ends it first). A held statement
+//!   keeps the file's shared lock, so the app reads such a result to its end at once
+//!   (`reads_held_to_end`).
 //! * `max_rows`: no row past it is read; the result ends there.
 //! * A write that returns rows (`RETURNING`) commits only when its statement ends, so it is
 //!   never held nor stopped early: it runs to its end before its rows are reported, in one page.
@@ -19,8 +25,9 @@
 use crate::errors::{db_error, interrupted};
 use crate::session::{Next, Served};
 use crate::values;
-use datarig_core::driver::{Cell, DbError, DbEvent, Outcome};
+use datarig_core::driver::{Cell, ColumnMeta, DbError, DbEvent, Outcome, PagingMode};
 use datarig_core::sql::lexer::{Tok, sqlite::lex};
+use datarig_core::sql::risk::sqlite::repeatable;
 use rusqlite::Rows;
 use std::time::{Duration, Instant};
 
@@ -30,7 +37,13 @@ const CHANGES_ROWS: [&str; 4] = ["INSERT", "UPDATE", "DELETE", "REPLACE"];
 /// The statements that open a transaction (`SAVEPOINT` when none is open).
 const OPENS_BLOCK: [&str; 2] = ["BEGIN", "SAVEPOINT"];
 
-pub(crate) fn execute(s: &mut Served<'_>, id: u64, statements: &[String], max_rows: Option<u64>) -> Next {
+pub(crate) fn execute(
+    s: &mut Served<'_>,
+    id: u64,
+    statements: &[String],
+    paging: PagingMode,
+    max_rows: Option<u64>,
+) -> Next {
     let Some(last) = statements.len().checked_sub(1) else {
         s.send(DbEvent::Done { id, outcome: Outcome::Command(String::new()), elapsed: Duration::ZERO });
         return Next::Wait;
@@ -125,26 +138,7 @@ pub(crate) fn execute(s: &mut Served<'_>, id: u64, statements: &[String], max_ro
             s.send(DbEvent::Page { id, columns: Some(columns), rows: all, more: false, elapsed: start.elapsed() });
             return Next::Wait;
         }
-        let (page, ahead) = match read_page(&mut rows, width, None, s.page, max_rows) {
-            Ok(read) => read,
-            Err(e) => {
-                drop(rows);
-                return failed_statement(s, id, e);
-            }
-        };
-        let shown = page.len() as u64;
-        if ahead.is_none() {
-            drop(rows);
-            if let Some(next) = left_in_tx(s, id) {
-                return next;
-            }
-            s.tx_after(id, false);
-            s.send(DbEvent::Page { id, columns: Some(columns), rows: page, more: false, elapsed: start.elapsed() });
-            return Next::Wait;
-        }
-        s.tx_after(id, false);
-        s.send(DbEvent::Page { id, columns: Some(columns), rows: page, more: true, elapsed: start.elapsed() });
-        let next = hold(s, id, &mut rows, width, ahead, shown, max_rows);
+        let next = rows_answer(s, id, &mut rows, columns, start, paging, max_rows);
         drop(rows);
         return match next {
             Next::End => Next::End,
@@ -152,6 +146,87 @@ pub(crate) fn execute(s: &mut Served<'_>, id: u64, statements: &[String], max_ro
         };
     }
     Next::Wait
+}
+
+/// `Resume`: statement `sql` run again (only one on the allowlist of statements that may be:
+/// a read whose rows do not change from one run to the next but by what others write), its
+/// first `skip` rows read and dropped, then answered as the last statement of a run is, its cap
+/// counted past the rows skipped.
+pub(crate) fn resume(
+    s: &mut Served<'_>,
+    id: u64,
+    sql: &str,
+    skip: u64,
+    paging: PagingMode,
+    max_rows: Option<u64>,
+) -> Next {
+    if let Err(why) = repeatable(sql) {
+        return fail(s, id, DbError::NotRepeatable(why));
+    }
+    let start = Instant::now();
+    let mut stmt = match s.conn.prepare(sql) {
+        Ok(stmt) => stmt,
+        Err(e) => return failed_statement(s, id, db_error(e)),
+    };
+    let columns = values::columns(&stmt);
+    let mut rows = match stmt.query([]) {
+        Ok(rows) => rows,
+        Err(e) => return failed_statement(s, id, db_error(e)),
+    };
+    for _ in 0..skip {
+        match rows.next() {
+            Ok(Some(_)) => {}
+            // No more rows than were skipped: an empty last page.
+            Ok(None) => {
+                drop(rows);
+                s.tx_after(id, false);
+                s.send(DbEvent::Page {
+                    id,
+                    columns: Some(columns),
+                    rows: Vec::new(),
+                    more: false,
+                    elapsed: start.elapsed(),
+                });
+                return Next::Wait;
+            }
+            Err(e) => return failed_statement(s, id, db_error(e)),
+        }
+    }
+    let next = rows_answer(s, id, &mut rows, columns, start, paging, max_rows);
+    drop(rows);
+    match next {
+        Next::End => Next::End,
+        next => left_in_tx(s, id).unwrap_or(next),
+    }
+}
+
+/// The answer of a run whose result is `rows`: its first page, and what becomes of the rest.
+/// Outside the user's transaction block a result paged without holding (`NoHold`) ends with
+/// its first page (`Released` comes before it): the caller drops `rows`, which resets the
+/// statement and lets the file go. Otherwise it is held ([`hold`]).
+fn rows_answer(
+    s: &mut Served<'_>,
+    id: u64,
+    rows: &mut Rows<'_>,
+    columns: Vec<ColumnMeta>,
+    start: Instant,
+    paging: PagingMode,
+    max_rows: Option<u64>,
+) -> Next {
+    let width = columns.len();
+    let (page, ahead) = match read_page(rows, width, None, s.page, max_rows) {
+        Ok(read) => read,
+        Err(e) => return failed_statement(s, id, e),
+    };
+    s.tx_after(id, false);
+    let more = ahead.is_some();
+    let held = more && (paging == PagingMode::Hold || s.block);
+    if more && !held {
+        s.send(DbEvent::Released { id });
+    }
+    let shown = page.len() as u64;
+    s.send(DbEvent::Page { id, columns: Some(columns), rows: page, more, elapsed: start.elapsed() });
+    if held { hold(s, id, rows, width, ahead, shown, max_rows) } else { Next::Wait }
 }
 
 /// A held result: its next pages as the app asks for them, until it is read to its end, closed,
