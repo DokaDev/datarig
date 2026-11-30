@@ -230,6 +230,8 @@
 "results.estimate.hint" = "아무것도 읽지 않음"
 "results.estimate.off_server" = "실행 계획 없음"
 "results.estimate.server" = "추정치 없음: 이 서버는 datarig가 읽는 실행 계획을 주지 않습니다"
+"results.estimate.off_no_estimates" = "추정치 없음"
+"results.estimate.no_estimates" = "추정치 없음: 이 엔진의 실행 계획에는 행 추정치가 없습니다 (정확한 개수 세기는 됩니다)"
 "results.estimate.off_tx" = "트랜잭션 진행 중"
 "results.estimate.tx" = "탭의 세션에 트랜잭션이 열려 있는 동안은 추정치가 없습니다: 계획을 세우며 잡은 잠금이 트랜잭션이 끝날 때까지 남습니다"
 "results.estimate.off_held" = "결과 유지 중"

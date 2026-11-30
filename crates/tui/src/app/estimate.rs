@@ -41,8 +41,13 @@ impl App {
         let Some(t) = self.tabs.get(id) else {
             return off(Label::ResultsEstimateOffServer, Label::ResultsEstimateServer);
         };
-        if self.tab_explain(id).is_none() {
-            return off(Label::ResultsEstimateOffServer, Label::ResultsEstimateServer);
+        match self.tab_explain(id) {
+            None => return off(Label::ResultsEstimateOffServer, Label::ResultsEstimateServer),
+            // Plans without row estimates (SQLite's).
+            Some(f) if !f.estimates() => {
+                return off(Label::ResultsEstimateOffNoEstimates, Label::ResultsEstimateNoEstimates);
+            }
+            Some(_) => {}
         }
         if t.exec.tx_open {
             return off(Label::ResultsEstimateOffTx, Label::ResultsEstimateTx);

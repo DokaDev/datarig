@@ -232,6 +232,8 @@
 "results.estimate.hint" = "nothing is read"
 "results.estimate.off_server" = "no plans here"
 "results.estimate.server" = "No estimate: this server gives no plan datarig reads"
+"results.estimate.off_no_estimates" = "no estimates here"
+"results.estimate.no_estimates" = "No estimate: this engine's plans have no row estimates (an exact count still works)"
 "results.estimate.off_tx" = "tx is open"
 "results.estimate.tx" = "No estimate while a transaction is open on the tab's session: the locks planning takes would stay until it ends"
 "results.estimate.off_held" = "result held"

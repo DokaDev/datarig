@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/integration_sqlite.rs
+expression: "screen(&mut app, &dir.0, 80, 24)"
+---
+╭ Explorer ────────────╮ 1 console 1 ×
+│  ＋  New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ it-sqlite
+│  ▾ ●   it-sqlite     ││  1▎SELECT u.email, o.total FROM users u JOIN orders o│
+│    ▸ main            ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      │╰──────────────────────────────────────────────────────╯
+│                      │╭ Plan · Tree ─────────────────────────────────────────╮
+│                      ││ Result 1  [Plan]  Chart  Messages                    │
+│                      ││ [Tree]  Boxes   Raw     steps only: no cost, no time │
+│                      ││ Node                                                 │
+│                      ││ ▾ QUERY PLAN                                         │
+│                      ││ ├── SCAN o                                           │
+│                      ││ ├── SEARCH u USING INTEGER PRIMARY KEY (rowid=?)     │
+│                      ││ └── USE TEMP B-TREE FOR ORDER BY                     │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  it-sqlite │ 3 rows · 0ms  │ Enter open · Tab next pane · : commands EN

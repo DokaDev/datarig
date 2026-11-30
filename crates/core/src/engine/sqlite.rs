@@ -6,11 +6,13 @@
 use super::{
     CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineFacts, EngineId,
     EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
-    InputRules, Like, NameMatch, NullSafe, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
+    InputRules, Like, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
     ResultTables, RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement,
     TxVerdict, ValueRules, Why,
 };
-use crate::driver::{ColumnMeta, EditFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
+use crate::driver::{
+    ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
+};
 use crate::edit::input;
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::NotKeyset;
@@ -48,7 +50,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     ddl: Fact::Known(&SqliteDdl),
     sort: &SqliteSort,
     filter: Fact::Known(&SqliteFilter),
-    plan: Fact::No(Why::NotBuilt),
+    plan: Fact::Known(&SqlitePlan),
     // No server: no other session to list, end or stop.
     monitor: Fact::No(Why::NotOnEngine),
 };
@@ -56,6 +58,23 @@ pub static SPEC: EngineSpec = EngineSpec {
 /// The engine-only fields of the profile form: none, a file has no server's settings (its form
 /// shows the file's path in place of a server's fields).
 const SQLITE_FORM: FormFields = FormFields { statement_cache: false, server_key: false };
+
+/// Which plan format SQLite gives: `EXPLAIN QUERY PLAN` on every version of the library, known
+/// or not (it is older than every version datarig is built with). Never measured: the plan
+/// action with `ANALYZE` is refused ([`ExplainFormat::analyse_refused`]).
+struct SqlitePlan;
+
+impl PlanRules for SqlitePlan {
+    fn format(&self, f: &ServerFacts) -> Fact<ExplainFormat> {
+        match &f.detail {
+            EngineFacts::Sqlite(_) => Fact::Known(ExplainFormat::SqliteQueryPlan),
+            // Never the facts of a SQLite session.
+            EngineFacts::Postgres(_) | EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
+        }
+    }
+}
 
 /// How SQLite's text is read.
 struct SqliteText;

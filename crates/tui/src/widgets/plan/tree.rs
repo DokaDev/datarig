@@ -43,6 +43,10 @@ impl Col {
 /// The columns that fit `w` next to a name of at least 20 columns, in their order (`compact`:
 /// the share only).
 fn columns(plan: &Plan, w: usize, compact: bool) -> Vec<Col> {
+    // Nothing to show per node but its name (a plan of steps only: SQLite's).
+    if !plan.weighed() {
+        return Vec::new();
+    }
     if compact {
         return if w > 20 + Col::Share.width() { vec![Col::Share] } else { Vec::new() };
     }

@@ -80,6 +80,16 @@ impl PlanView {
         }
     }
 
+    /// The views that weigh nothing, all a plan of steps only shows ([`PlanView::shows`]).
+    pub const STEPS: [PlanView; 3] = [PlanView::Tree, PlanView::Boxes, PlanView::Raw];
+
+    /// The view shows something of `plan`: every view when its nodes have a cost or a time
+    /// (`Plan::weighed`), else only those that weigh nothing ([`PlanView::STEPS`]: SQLite's
+    /// plans have neither).
+    pub fn shows(self, plan: &Plan) -> bool {
+        plan.weighed() || Self::STEPS.contains(&self)
+    }
+
     /// The view `delta` places away, around the ends.
     pub fn step(self, delta: isize) -> PlanView {
         let n = Self::ALL.len() as isize;
@@ -200,13 +210,13 @@ impl PlanTab {
                 let nodes = plan.nodes.len();
                 let mut own = vec![0; nodes];
                 let lines = if format.is_text() {
-                    // A node per line that starts with `-> ` (as the reader reads it); a line
-                    // that does not belongs to the node above it.
+                    // A node per line that starts one (as the reader reads it: MySQL's `-> `);
+                    // a line that does not belongs to the node above it.
                     let mut node: Option<usize> = None;
                     let mut next = 0;
                     let mut lines = Vec::new();
                     for (at, l) in source.lines().enumerate() {
-                        if l.trim_start_matches(' ').starts_with("-> ") && next < nodes {
+                        if format.starts_node(l) && next < nodes {
                             own[next] = at;
                             node = Some(next);
                             next += 1;
@@ -304,7 +314,14 @@ impl PlanTab {
                 }
             }
             PlanAction::Detail => self.detail = !self.detail,
-            PlanAction::NextView(next) => self.set_view(self.view.step(if next { 1 } else { -1 })),
+            PlanAction::NextView(next) => {
+                // Past the views that show nothing of this plan.
+                let mut v = self.view.step(if next { 1 } else { -1 });
+                while !v.shows(&self.plan) {
+                    v = v.step(if next { 1 } else { -1 });
+                }
+                self.set_view(v)
+            }
             PlanAction::View(v) => self.set_view(v),
             PlanAction::PanLeft => self.pan = self.pan.saturating_sub(8),
             PlanAction::PanRight => self.pan += 8,
@@ -313,7 +330,7 @@ impl PlanTab {
     }
 
     fn set_view(&mut self, v: PlanView) {
-        if v != self.view {
+        if v != self.view && v.shows(&self.plan) {
             self.view = v;
             self.scroll = 0;
             self.pan = 0;
@@ -383,9 +400,10 @@ fn not_json(e: plan::explain::NotJson) -> Notice {
     }
 }
 
-/// The plan a result is, when it is one: one row of one column, complete, whose text plan
-/// format `format` (the tab's server's) holds and reads (PostgreSQL: a `json` column named
-/// `QUERY PLAN`; MySQL: a column `EXPLAIN` holding a tree). Its text and format come too.
+/// The plan a result is, when it is one: complete, in a shape plan format `format` (the tab's
+/// server's) holds and reads (PostgreSQL: one row of a `json` column named `QUERY PLAN`; MySQL:
+/// one row of a column `EXPLAIN` holding a tree; SQLite: the rows of `EXPLAIN QUERY PLAN`).
+/// Its text and format come too.
 pub(super) fn plan_of(
     columns: &[datarig_core::driver::ColumnMeta],
     rows: &[Vec<datarig_core::driver::Cell>],
@@ -393,13 +411,10 @@ pub(super) fn plan_of(
     format: Option<ExplainFormat>,
 ) -> Option<(Plan, String, ExplainFormat)> {
     let format = format?;
-    let [c] = columns else { return None };
-    let [row] = rows else { return None };
-    let text = row.first()?.as_deref()?;
     if more {
         return None;
     }
-    format.plan_in(&c.name, &c.type_name, text).map(|p| (p, text.to_string(), format))
+    format.plan_of(columns, rows).map(|(p, text)| (p, text, format))
 }
 
 /// `sql` (in dialect `d`) is an `EXPLAIN` of a statement, as format `format` reads it: not
@@ -409,16 +424,14 @@ fn explains_statement(sql: &str, d: datarig_core::sql::dialect::Dialect, format:
         && format.is_none_or(|f| !matches!(f.again_text(sql, d), Err(plan::explain::NotJson::NotExplain)))
 }
 
-/// A result of one row and one column in which the server says it has no plan of format
-/// `format` for the statement (`ExplainFormat::says_no_plan`).
+/// A result in which the server says it has no plan of format `format` for the statement
+/// (`ExplainFormat::no_plan_in`).
 pub(super) fn says_no_plan(
     columns: &[datarig_core::driver::ColumnMeta],
     rows: &[Vec<datarig_core::driver::Cell>],
     format: Option<ExplainFormat>,
 ) -> bool {
-    let ([c], [row]) = (columns, rows) else { return false };
-    let text = row.first().and_then(|t| t.as_deref());
-    format.zip(text).is_some_and(|(f, text)| f.says_no_plan(&c.name, text))
+    format.is_some_and(|f| f.no_plan_in(columns, rows))
 }
 
 impl App {
@@ -444,10 +457,9 @@ impl App {
         // A server without a plan format is not offered the action (`App::tab_explains`): the
         // dispatcher does nothing, as here.
         let Some(format) = self.tab_explain(self.tab().id) else { return };
-        // A format with no measured form (MariaDB's JSON): nothing is staged or sent.
-        if analyze && !format.analyses() {
-            let why = super::engine_why::why_text(&datarig_core::engine::Why::NotBuilt);
-            return self.flash(Notice::new(why, Level::Warning));
+        // A format with no measured form (MariaDB's JSON, SQLite): nothing is staged or sent.
+        if analyze && let Some(why) = format.analyse_refused() {
+            return self.flash(Notice::new(super::engine_why::why_text(&why), Level::Warning));
         }
         let sql = format.explain_sql(&stmt, analyze);
         self.tab_mut().editor.stage_run(std::slice::from_ref(&sql), spans);

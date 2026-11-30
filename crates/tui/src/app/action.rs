@@ -642,6 +642,12 @@ fn has_plan(a: &App) -> bool {
     has_tab(a) && a.tab().exec.plan.is_some()
 }
 
+/// The active tab has a plan whose nodes have a cost or a time, which the views that weigh
+/// them need (a plan of steps only, SQLite's, has neither: `PlanView::shows`).
+fn has_weighed_plan(a: &App) -> bool {
+    has_tab(a) && a.tab().exec.plan.as_ref().is_some_and(|p| p.plan.weighed())
+}
+
 /// The active tab shows its plan.
 fn plan_shown(a: &App) -> bool {
     has_tab(a) && a.plan_shown()
@@ -1181,17 +1187,22 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::Plan(P::NextView(false)), "plan.view.prev", Label::ActionPlanViewPrev, has_plan),
     act(Action::Plan(P::View(PlanView::Tree)), "plan.view.tree", Label::ActionPlanViewTree, has_plan)
         .short(Label::MenuShortPlanViewTree),
-    act(Action::Plan(P::View(PlanView::Summary)), "plan.view.summary", Label::ActionPlanViewSummary, has_plan)
+    act(Action::Plan(P::View(PlanView::Summary)), "plan.view.summary", Label::ActionPlanViewSummary, has_weighed_plan)
         .short(Label::MenuShortPlanViewSummary),
-    act(Action::Plan(P::View(PlanView::Icicle)), "plan.view.icicle", Label::ActionPlanViewIcicle, has_plan)
+    act(Action::Plan(P::View(PlanView::Icicle)), "plan.view.icicle", Label::ActionPlanViewIcicle, has_weighed_plan)
         .short(Label::MenuShortPlanViewIcicle),
-    act(Action::Plan(P::View(PlanView::Flame)), "plan.view.flame", Label::ActionPlanViewFlame, has_plan)
+    act(Action::Plan(P::View(PlanView::Flame)), "plan.view.flame", Label::ActionPlanViewFlame, has_weighed_plan)
         .short(Label::MenuShortPlanViewFlame),
-    act(Action::Plan(P::View(PlanView::Timeline)), "plan.view.timeline", Label::ActionPlanViewTimeline, has_plan)
-        .short(Label::MenuShortPlanViewTimeline),
-    act(Action::Plan(P::View(PlanView::Rows)), "plan.view.rows", Label::ActionPlanViewRows, has_plan)
+    act(
+        Action::Plan(P::View(PlanView::Timeline)),
+        "plan.view.timeline",
+        Label::ActionPlanViewTimeline,
+        has_weighed_plan,
+    )
+    .short(Label::MenuShortPlanViewTimeline),
+    act(Action::Plan(P::View(PlanView::Rows)), "plan.view.rows", Label::ActionPlanViewRows, has_weighed_plan)
         .short(Label::MenuShortPlanViewRows),
-    act(Action::Plan(P::View(PlanView::Treemap)), "plan.view.treemap", Label::ActionPlanViewTreemap, has_plan)
+    act(Action::Plan(P::View(PlanView::Treemap)), "plan.view.treemap", Label::ActionPlanViewTreemap, has_weighed_plan)
         .short(Label::MenuShortPlanViewTreemap),
     act(Action::Plan(P::View(PlanView::Boxes)), "plan.view.boxes", Label::ActionPlanViewBoxes, has_plan)
         .short(Label::MenuShortPlanViewBoxes),

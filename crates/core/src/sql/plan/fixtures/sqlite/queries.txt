@@ -1,0 +1,24 @@
+scan|SELECT * FROM c
+search_rowid|SELECT * FROM c WHERE id = 5
+search_index|SELECT * FROM c WHERE city = 'Seoul'
+covering|SELECT city FROM c WHERE city > 'A'
+without_rowid|SELECT * FROM w WHERE a = 'x'
+constant|SELECT 1
+join|SELECT c.name, o.amount FROM c JOIN o ON o.c_id = c.id WHERE c.city = 'Seoul'
+left_join|SELECT c.name, o.amount FROM c LEFT JOIN o ON o.c_id = c.id
+order_temp|SELECT * FROM o ORDER BY amount
+group_temp|SELECT made, sum(amount) FROM o GROUP BY made
+distinct|SELECT DISTINCT made FROM o
+subquery_in|SELECT * FROM c WHERE id IN (SELECT c_id FROM o WHERE amount > 10)
+correlated|SELECT name, (SELECT count(*) FROM o WHERE o.c_id = c.id) FROM c
+exists|SELECT * FROM c WHERE EXISTS (SELECT 1 FROM o WHERE o.c_id = c.id AND o.amount > 10)
+cte_materialized|WITH big AS MATERIALIZED (SELECT c_id FROM o WHERE amount > 10) SELECT * FROM c JOIN big ON big.c_id = c.id
+cte_recursive|WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 10) SELECT x FROM n
+derived|SELECT * FROM (SELECT c_id, count(*) AS n FROM o GROUP BY c_id ORDER BY n LIMIT 5) WHERE n > 1
+union|SELECT city FROM c UNION SELECT made FROM o
+union_all_order|SELECT id FROM c UNION ALL SELECT id FROM o ORDER BY 1
+or_indexes|SELECT * FROM c WHERE id = 1 OR city = 'Seoul'
+update|UPDATE o SET amount = 0 WHERE c_id = 3
+delete|DELETE FROM o WHERE amount < 0
+insert_select|INSERT INTO o(c_id, amount) SELECT id, 0 FROM c WHERE city IS NULL
+insert_values|INSERT INTO o(c_id, amount) VALUES (1, 2)

@@ -16,7 +16,8 @@ use datarig_core::sql::plan::explain::{JsonExplain, NotJson};
 
 /// A question of a plan format.
 pub enum Ask {
-    /// `ExplainFormat::explain_sql` of `statement` in the engine's format, with `analyze`.
+    /// `ExplainFormat::explain_sql` of `statement` in the engine's format, with `analyze`, or
+    /// why a format refuses `analyze` (`ExplainFormat::analyse_refused`).
     Explain { statement: &'static str, analyze: bool },
     /// `is_text`, `reports_statement_times` and `has_buffers` of the engine's format.
     Display,
@@ -27,12 +28,14 @@ pub enum Ask {
 }
 
 /// The plan format a session of the engine says its server gives, at a version that gives
-/// one: PostgreSQL's JSON, MySQL's tree (8.0.16 on), none on MariaDB.
+/// one: PostgreSQL's JSON, MySQL's tree (8.0.16 on), SQLite's `EXPLAIN QUERY PLAN`, none on
+/// MariaDB.
 fn format(e: Engine) -> Option<ExplainFormat> {
     match e {
         Pg => Some(ExplainFormat::PostgresJson),
         MySql | MySqlAnsiQuotes | MySqlNoBackslashEscapes => Some(ExplainFormat::MySqlTree),
-        MariaDb | Engine::Sqlite => None,
+        Engine::Sqlite => Some(ExplainFormat::SqliteQueryPlan),
+        MariaDb => None,
         other => panic!("{other:?} is not a column of the plan table"),
     }
 }
@@ -42,7 +45,10 @@ pub fn plan(e: Engine, a: &Ask) -> String {
     let own = format(e);
     let with_own = |f: &dyn Fn(ExplainFormat) -> String| own.map_or_else(|| "no format".to_string(), f);
     match a {
-        Ask::Explain { statement, analyze } => with_own(&|f| f.explain_sql(statement, *analyze)),
+        Ask::Explain { statement, analyze } => with_own(&|f| match f.analyse_refused().filter(|_| *analyze) {
+            Some(why) => format!("refused: {why:?}"),
+            None => f.explain_sql(statement, *analyze),
+        }),
         Ask::Display => with_own(&|f| {
             format!(
                 "text {} | statement times {} | buffers {}",
@@ -81,7 +87,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "EXPLAIN FORMAT=TREE SELECT 1"),
                 (MariaDb, "no format"),
                 (MySqlAnsiQuotes, "EXPLAIN FORMAT=TREE SELECT 1"),
-                (Sqlite, "no format"),
+                (Sqlite, "EXPLAIN QUERY PLAN SELECT 1"),
             ],
         },
         Case {
@@ -92,7 +98,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "EXPLAIN ANALYZE FORMAT=TREE SELECT 1"),
                 (MariaDb, "no format"),
                 (MySqlAnsiQuotes, "EXPLAIN ANALYZE FORMAT=TREE SELECT 1"),
-                (Sqlite, "no format"),
+                (Sqlite, "refused: NotOnEngine"),
             ],
         },
         Case {
@@ -103,7 +109,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "text true | statement times false | buffers false"),
                 (MariaDb, "no format"),
                 (MySqlAnsiQuotes, "text true | statement times false | buffers false"),
-                (Sqlite, "no format"),
+                (Sqlite, "text true | statement times false | buffers false"),
             ],
         },
         Case {
@@ -114,7 +120,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MySql, "true"),
                 (MariaDb, "no format"),
                 (MySqlAnsiQuotes, "true"),
-                (Sqlite, "no format"),
+                (Sqlite, "false"),
             ],
         },
         Case {
@@ -415,8 +421,8 @@ pub fn plan_format_cases() -> Vec<Case<Server>> {
                 (MariaDb, "Known(MariaDbJson)"),
                 (Engine::MariaDbVersionUnknown, "Known(MariaDbJson)"),
                 (Engine::MariaDbVersionsDisagree, "Known(MariaDbJson)"),
-                (Sqlite, "No(NotBuilt)"),
-                (SqliteVersionUnknown, "No(NotBuilt)"),
+                (Sqlite, "Known(SqliteQueryPlan)"),
+                (SqliteVersionUnknown, "Known(SqliteQueryPlan)"),
             ],
         },
         Case {
@@ -432,8 +438,8 @@ pub fn plan_format_cases() -> Vec<Case<Server>> {
                 (MariaDb, "Known(MariaDbJson)"),
                 (Engine::MariaDbVersionUnknown, "Known(MariaDbJson)"),
                 (Engine::MariaDbVersionsDisagree, "Known(MariaDbJson)"),
-                (Sqlite, "No(NotBuilt)"),
-                (SqliteVersionUnknown, "No(NotBuilt)"),
+                (Sqlite, "Known(SqliteQueryPlan)"),
+                (SqliteVersionUnknown, "Known(SqliteQueryPlan)"),
             ],
         },
     ]
