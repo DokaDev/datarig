@@ -61,9 +61,14 @@ const VOLATILE: &[&str] = &["changes", "last_insert_rowid", "random", "randomblo
 /// Built-ins that read the clock when called with no argument or with `'now'`.
 const CLOCK: &[&str] = &["date", "datetime", "julianday", "strftime", "time", "timediff", "unixepoch"];
 
-/// Keywords that name a built-in when a `(` follows (any other keyword before `(` is syntax:
-/// `IN (`, `AS (`, `OVER (`, …).
-const KEYWORD_CALLS: &[&str] = &["GLOB", "IF", "LIKE", "REPLACE"];
+/// Keywords that are syntax before a `(` wherever they stand in a query (`IN (`, `EXISTS (`,
+/// `CAST(`, …) and that no function may be named. Any other keyword before a `(` is a call
+/// (but for the few forms of [`syntax_before_paren`]): the library takes most of its keywords
+/// for a name where the keyword cannot stand (`replace(…)`, `match(…)`, `regexp(…)`).
+const SYNTAX_BEFORE_PAREN: &[&str] = &[
+    "ALL", "AND", "AS", "BETWEEN", "CASE", "CAST", "DISTINCT", "ELSE", "ESCAPE", "EXISTS", "FROM", "HAVING", "IN",
+    "IS", "JOIN", "LIMIT", "NOT", "ON", "OR", "RAISE", "SELECT", "THEN", "USING", "VALUES", "WHEN", "WHERE",
+];
 
 /// What a pragma does in one of its forms ([`PRAGMAS`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,12 +203,89 @@ fn explained<'a, 'b>(ws: &'b [W<'a>]) -> Option<&'b [W<'a>]> {
     })
 }
 
-/// Where the statement a `WITH` leads to starts: the first `SELECT`, `VALUES`, `INSERT`,
-/// `REPLACE`, `UPDATE` or `DELETE` outside the parentheses of its tables.
+/// Where the statement a statement's `WITH` leads to starts ([`with_at`]).
 fn main_at(ws: &[W]) -> Option<usize> {
-    let depth = ws.first()?.depth;
+    with_at(ws, 0).map(|w| w.main)
+}
+
+/// A `WITH` clause, read from its `WITH`.
+struct With {
+    /// The word its statement starts at.
+    main: usize,
+    /// The words that name a table with its columns declared (`c` of `c(n) AS (…)`).
+    declared: Vec<usize>,
+}
+
+/// The `WITH` clause at word `at` of `ws`: `WITH [RECURSIVE] name [(columns)] AS [[NOT]
+/// MATERIALIZED] (…)`, more tables after a `,`, then `SELECT`, `VALUES`, `INSERT`, `REPLACE`,
+/// `UPDATE` or `DELETE`. `None` when it is not read so: its statement is not known, whatever a
+/// table is named (`WITH replace AS (…) DELETE …` deletes).
+fn with_at(ws: &[W], at: usize) -> Option<With> {
+    let depth = ws.get(at).filter(|w| w.is("WITH"))?.depth;
+    let here = |i: usize, f: &dyn Fn(&W) -> bool| ws.get(i).is_some_and(|w| w.depth == depth && f(w));
+    let mut i = at + 1;
+    if here(i, &|w| w.is("RECURSIVE")) {
+        i += 1;
+    }
+    let mut declared = Vec::new();
+    loop {
+        if !here(i, &|w| matches!(w.kind, Tok::Ident | Tok::QuotedIdent | Tok::Keyword | Tok::Str)) {
+            return None;
+        }
+        i += 1;
+        if here(i, &|w| w.kind == Tok::LParen) {
+            declared.push(i - 1);
+            i = closing(ws, i)? + 1;
+        }
+        if !here(i, &|w| w.is("AS")) {
+            return None;
+        }
+        i += 1;
+        if here(i, &|w| w.is("NOT")) {
+            i += 1;
+            if !here(i, &|w| w.is("MATERIALIZED")) {
+                return None;
+            }
+        }
+        if here(i, &|w| w.is("MATERIALIZED")) {
+            i += 1;
+        }
+        if !here(i, &|w| w.kind == Tok::LParen) {
+            return None;
+        }
+        i = closing(ws, i)? + 1;
+        if !here(i, &|w| w.kind == Tok::Comma) {
+            break;
+        }
+        i += 1;
+    }
     let main = ["SELECT", "VALUES", "INSERT", "REPLACE", "UPDATE", "DELETE"];
-    ws.iter().skip(1).position(|w| w.depth == depth && main.iter().any(|k| w.is(k))).map(|i| i + 1)
+    here(i, &|w| main.iter().any(|k| w.is(k))).then_some(With { main: i, declared })
+}
+
+/// The word that closes the `(` at word `open` of `ws`.
+fn closing(ws: &[W], open: usize) -> Option<usize> {
+    let depth = ws[open].depth;
+    ws.iter()
+        .enumerate()
+        .skip(open + 1)
+        .take_while(|(_, w)| w.depth >= depth)
+        .find(|(_, w)| w.kind == Tok::RParen && w.depth == depth)
+        .map(|(j, _)| j)
+}
+
+/// Whether the keyword at word `i` of `ws`, before a `(`, is syntax there and names no
+/// function: one of [`SYNTAX_BEFORE_PAREN`], `BY` after `ORDER`, `GROUP` or `PARTITION`,
+/// `OVER` and `FILTER` after a `)` (the library reads them as names anywhere else) and
+/// `MATERIALIZED` after `AS` or `NOT`.
+fn syntax_before_paren(ws: &[W], i: usize) -> bool {
+    let w = &ws[i];
+    let prev = i.checked_sub(1).map(|p| &ws[p]);
+    let after = |ks: &[&str]| prev.is_some_and(|p| ks.iter().any(|k| p.is(k)));
+    SYNTAX_BEFORE_PAREN.iter().any(|k| w.is(k))
+        || (w.is("BY") && after(&["ORDER", "GROUP", "PARTITION"]))
+        || ((w.is("OVER") || w.is("FILTER")) && prev.is_some_and(|p| p.kind == Tok::RParen))
+        || (w.is("MATERIALIZED") && after(&["AS", "NOT"]))
 }
 
 /// Whether `ws` is a query: `SELECT`, `VALUES`, or a `WITH` that leads to one.
@@ -351,31 +433,27 @@ fn builtin(name: &str) -> bool {
     BUILTINS.lines().any(|b| b == lower)
 }
 
-/// The function calls of a statement: a name followed by `(` (a quoted name too), but for a
-/// keyword that is syntax there, a type after `AS` (`CAST(a AS DECIMAL(10, 2))`) and the
-/// column list of a table a `WITH` names (`WITH c(n) AS (…)`, before its statement).
+/// The function calls of a statement: a name followed by `(` (a quoted name and a keyword
+/// too), but for a keyword that is syntax there ([`syntax_before_paren`]), a type after `AS`
+/// (`CAST(a AS DECIMAL(10, 2))`) and the column list of a table a `WITH` names (`WITH c(n) AS
+/// (…)`, at any depth, when the clause is read whole: else the list is taken for a call).
 fn calls<'a>(ws: &[W<'a>]) -> Vec<Call<'a>> {
     let mut out = Vec::new();
-    let tables_end = if ws.first().is_some_and(|w| w.is("WITH")) { main_at(ws).unwrap_or(ws.len()) } else { 0 };
+    let declared: Vec<usize> =
+        (0..ws.len()).filter(|&i| ws[i].is("WITH")).filter_map(|i| with_at(ws, i)).flat_map(|w| w.declared).collect();
     for (i, w) in ws.iter().enumerate() {
         if ws.get(i + 1).is_none_or(|n| n.kind != Tok::LParen) {
             continue;
         }
         let named = match w.kind {
             Tok::Ident | Tok::QuotedIdent => true,
-            Tok::Keyword => KEYWORD_CALLS.iter().any(|k| w.is(k)),
+            Tok::Keyword => !syntax_before_paren(ws, i),
             _ => false,
         };
-        if !named || (i > 0 && ws[i - 1].is("AS")) {
+        if !named || (i > 0 && ws[i - 1].is("AS")) || declared.contains(&i) {
             continue;
         }
         let close = ws[i + 2..].iter().position(|x| x.kind == Tok::RParen && x.depth == w.depth).map(|p| i + 2 + p);
-        let table_named = i < tables_end
-            && w.depth == ws[0].depth
-            && (ws[i - 1].is("WITH") || ws[i - 1].is("RECURSIVE") || ws[i - 1].kind == Tok::Comma);
-        if table_named && close.and_then(|c| ws.get(c + 1)).is_some_and(|n| n.is("AS")) {
-            continue;
-        }
         let name = crate::sql::ident::sqlite::unquote(w.text).unwrap_or_else(|| w.text.to_string());
         let args = ws[i + 2..close.unwrap_or(ws.len())].to_vec();
         out.push(Call { written: w.text, builtin: builtin(&name), name, args });

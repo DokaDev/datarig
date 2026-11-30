@@ -353,3 +353,79 @@ fn the_lists_are_sorted_and_whole() {
         }
     }
 }
+
+#[test]
+fn a_keyword_named_call_is_a_call() {
+    for (sql, name) in [
+        ("SELECT regexp('a', b) FROM t", "regexp"),
+        ("SELECT match(a, 'b') FROM t", "match"),
+        ("SELECT abort(1)", "abort"),
+        ("SELECT left(a, 2) FROM t", "left"),
+        ("SELECT a FROM t WHERE a = key(1)", "key"),
+        ("SELECT over(1)", "over"),
+        ("SELECT * FROM t ORDER BY offset(a)", "offset"),
+    ] {
+        assert_eq!(ro(sql), Err(ReadOnlyBlock::UnknownFunction(name.into())), "{sql}");
+        assert_eq!(repeatable(sql), Err(NotRepeatable::UserFunction), "{sql}");
+    }
+    // Built-ins named by a keyword, and keywords that are syntax before a `(`.
+    for sql in [
+        "SELECT replace(a, 'x', 'y'), glob('a*', a), like('a%', a), if(a, 1, 2) FROM t",
+        "SELECT CASE (a) WHEN (1) THEN (2) ELSE (3) END FROM t WHERE NOT (a) OR (b) AND a BETWEEN (1) AND (2)",
+        "SELECT DISTINCT (a) FROM (SELECT a FROM t) JOIN (u) ON (a = b) GROUP BY (a) HAVING (1) ORDER BY (a) LIMIT (1)",
+        "SELECT count(*) FILTER (WHERE a > 1) OVER (PARTITION BY (a)) FROM t",
+        "WITH x AS NOT MATERIALIZED (SELECT 1) SELECT * FROM x WHERE 1 IN (1) AND EXISTS (SELECT 1) AND CAST(1 AS INT)",
+    ] {
+        assert_eq!(ro(sql), Ok(()), "{sql}");
+    }
+}
+
+#[test]
+fn the_columns_a_with_declares_are_no_calls_at_any_depth() {
+    let sql = "WITH c(n) AS (VALUES (1)) SELECT n FROM c";
+    assert_eq!(
+        count_query(sql).as_deref(),
+        Ok("SELECT COUNT(*) FROM (\nWITH c(n) AS (VALUES (1)) SELECT n FROM c\n) AS datarig_count")
+    );
+    for sql in [
+        "SELECT * FROM (WITH c(n) AS (SELECT 1), d(m) AS (SELECT 2) SELECT n, m FROM c, d)",
+        "SELECT (WITH RECURSIVE c(n) AS (VALUES (1)) SELECT n FROM c) FROM t",
+        "WITH replace(n) AS (SELECT 1) SELECT n FROM replace",
+    ] {
+        assert_eq!(ro(sql), Ok(()), "{sql}");
+        assert_eq!(repeatable(sql), Ok(()), "{sql}");
+    }
+    // A call in a table's query is still one.
+    assert_eq!(
+        ro("SELECT * FROM (WITH c(n) AS (SELECT f(1)) SELECT n FROM c)"),
+        Err(ReadOnlyBlock::UnknownFunction("f".into()))
+    );
+}
+
+#[test]
+fn the_statement_of_a_with_comes_after_its_tables() {
+    let plain = classify("DELETE FROM t");
+    for sql in [
+        "WITH replace AS (SELECT 1) DELETE FROM t",
+        "WITH \"replace\" AS (SELECT 1) DELETE FROM t",
+        "WITH RECURSIVE replace(n) AS (SELECT 1), insert_ AS MATERIALIZED (SELECT 2) DELETE FROM t",
+    ] {
+        let with = classify(sql);
+        assert_eq!(with, plain, "{sql}");
+        assert_eq!((with.danger, with.no_where), (Some(Danger::DeleteAll), Some(NoWhere::Missing)), "{sql}");
+        assert_eq!(with.target.as_deref(), Some("t"), "{sql}");
+    }
+    let update = classify("WITH select_ AS (SELECT 1) UPDATE t SET a = 1");
+    assert_eq!((update.danger, update.target.as_deref()), (Some(Danger::UpdateAll), Some("t")));
+    // A `WITH` that cannot be read with confidence is unknown: asked, and refused on read-only.
+    for sql in [
+        "WITH x (SELECT 1) DELETE FROM t",
+        "WITH x AS SELECT 1 DELETE FROM t",
+        "WITH x AS (SELECT 1) x DELETE FROM t",
+        "WITH x AS (SELECT 1)",
+    ] {
+        let r = classify(sql);
+        assert_eq!((r.class, r.danger), (Class::Unknown, Some(Danger::Unrecognized)), "{sql}");
+        assert!(r.read_only().is_err(), "{sql}");
+    }
+}
