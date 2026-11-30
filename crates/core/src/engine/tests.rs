@@ -538,19 +538,14 @@ fn duplicates_choice_on_every_engine() {
     }
 }
 
-/// Every engine of the registry but SQLite (not built there yet) writes a table's filter by its
-/// own rules: the filter group is known on each, and the rules of each answer the syntax its
-/// servers read.
+/// Every engine of the registry writes a table's filter by its own rules: the filter group is
+/// known on each, and the rules of each answer the syntax its servers read.
 #[test]
 fn the_filter_group_is_known_on_every_engine() {
     for &id in EngineId::ALL {
         let family = match id {
-            EngineId::Postgres => false,
+            EngineId::Postgres | EngineId::Sqlite => false,
             EngineId::MySql | EngineId::MariaDb => true,
-            EngineId::Sqlite => {
-                assert!(matches!(id.spec().filter, Fact::No(Why::NotBuilt)), "{id:?}");
-                continue;
-            }
         };
         let Fact::Known(rules) = id.spec().filter else { panic!("{id:?}: a table's filter is written there") };
         let syntax = rules.syntax();
@@ -769,4 +764,46 @@ fn mariadb_plans_hold_on_an_unknown_version() {
     }
     assert!(!ExplainFormat::MariaDbJson.analyses());
     assert!(ExplainFormat::MySqlTree.analyses() && ExplainFormat::PostgresJson.analyses());
+}
+
+/// A SQLite table of a text column, as a filter writes for it.
+fn sqlite_text_target() -> crate::query::Target {
+    use crate::query::{ColumnFacts, ColumnKind, Target};
+    Target::new(crate::sql::dialect::Dialect::Sqlite, vec![ColumnFacts::new("name", ColumnKind::Text)])
+}
+
+/// SQLite folds the case of ASCII letters only: a pattern without case holding another letter
+/// that has a case is refused, saying which column; one without such a letter (Hangul has no
+/// case, nor have digits) is written, both sides lower-cased so that `case_sensitive_like`
+/// changes nothing.
+#[test]
+fn a_sqlite_pattern_without_case_takes_only_ascii_letters_with_a_case() {
+    use crate::query::{CaseMode, Cond, RenderError, render};
+    let t = sqlite_text_target();
+    let like = |pattern: &str, case| Cond::Like { col: "name".into(), pattern: pattern.into(), negated: false, case };
+    for pattern in ["café%", "%É", "ß", "%Ω%"] {
+        assert_eq!(
+            render(&like(pattern, CaseMode::Insensitive), &t),
+            Err(RenderError::CaseNotAscii("name".into())),
+            "{pattern}"
+        );
+        // With the server's own case the library compares as it does: nothing to refuse.
+        assert!(render(&like(pattern, CaseMode::Server), &t).is_ok(), "{pattern}");
+    }
+    for pattern in ["abc%", "한글%", "%42_", "a\\b%"] {
+        let sql = render(&like(pattern, CaseMode::Insensitive), &t).unwrap();
+        assert!(sql.starts_with("lower(\"name\") LIKE lower('"), "{sql}");
+    }
+}
+
+/// Text with a line break or a NUL is written with `char(n)` for it: the filter's text stays on
+/// one line, and reads as the same text in a file of any text encoding.
+#[test]
+fn sqlite_text_with_a_line_break_is_written_on_one_line() {
+    use crate::query::{CmpOp, Cond, Value, render};
+    let t = sqlite_text_target();
+    let eq = |s: &str| Cond::Cmp { col: "name".into(), op: CmpOp::Eq, value: Value::Text(s.into()) };
+    assert_eq!(render(&eq("a\nb"), &t).unwrap(), "\"name\" = ('a' || char(10) || 'b')");
+    assert_eq!(render(&eq("\r\n'x\0"), &t).unwrap(), "\"name\" = (char(13) || char(10) || '''x' || char(0))");
+    assert_eq!(render(&eq("it's"), &t).unwrap(), "\"name\" = 'it''s'");
 }

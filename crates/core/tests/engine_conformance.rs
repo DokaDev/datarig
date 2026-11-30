@@ -720,7 +720,7 @@ fn sql_cells_and_keyset_chunks_under_other_mysql_modes() {
 #[test]
 fn export_rules_on_every_engine() {
     use datarig_core::driver::{ArrayElement, ColumnMeta, SessionValues, ValueKind};
-    use datarig_core::engine::{EngineId, Fact, Why};
+    use datarig_core::engine::{EngineId, Fact};
     use datarig_core::export::Kind;
     // Type name, kind, then PostgreSQL's answer and the MySQL family's without and with text
     // read whole.
@@ -754,17 +754,51 @@ fn export_rules_on_every_engine() {
     let charset = |cs: &str| SessionValues { time_zone: "+00:00".into(), charset: cs.into() };
     let sessions =
         [None, Some(charset("utf8mb4")), Some(charset("UTF8MB4")), Some(charset("utf8mb3")), Some(charset("latin1"))];
+    // SQLite: by the kind of the declared type's affinity, whatever the session.
+    let sqlite_kind = |kind: &ValueKind| match kind {
+        ValueKind::Integer => "Number",
+        ValueKind::Text => "Text",
+        ValueKind::Bytes => "Bytes",
+        _ => "-",
+    };
+    // A key's last values as SQLite's literals write them: a number bare, text quoted, bytes as a
+    // blob, and values a column that is not `STRICT` may hold of another kind.
+    let sqlite_text = (s(&["t"]), s(&["'x'"]), vec![Kind::Text]);
+    let sqlite_text_shown_as_bytes = (s(&["t"]), s(&["'0x01'"]), vec![Kind::Text]);
+    let sqlite_text_in_a_number_key = (s(&["k"]), s(&["'abc'"]), vec![Kind::Number]);
+    let sqlite_text_in_a_bytes_key = (s(&["b"]), s(&["'5'"]), vec![Kind::Bytes]);
     for id in EngineId::ALL {
         let rules = match (id, &id.spec().export) {
             (_, Fact::Known(rules)) => *rules,
-            // Not built on SQLite yet.
-            (EngineId::Sqlite, Fact::No(Why::NotBuilt)) => continue,
             (_, Fact::No(why) | Fact::Unknown(why)) => panic!("{id:?}: tables are read for an export, not {why:?}"),
         };
+        let after = |(n, v, k): &(Vec<String>, Vec<String>, Vec<Kind>)| rules.after(n, v, k);
+        let whole: Vec<bool> = sessions.iter().map(|s| rules.text_read_whole(s.as_ref())).collect();
+        if *id == EngineId::Sqlite {
+            for (type_name, kind, ..) in keys {
+                let c = ColumnMeta::new("c".into(), type_name.to_string(), *kind, None);
+                for text_ok in [false, true] {
+                    let got = rules.key_kind(&c, text_ok).map_or("-".to_string(), |k| format!("{k:?}"));
+                    assert_eq!(got, sqlite_kind(kind), "{id:?} {type_name} text_ok {text_ok}");
+                }
+            }
+            assert_eq!(after(&one).as_deref(), Some("k > 1"));
+            assert_eq!(after(&two).as_deref(), Some("(k, t) > (1, 'x')"));
+            assert_eq!(after(&bytes).as_deref(), Some("b > X'01'"));
+            assert_eq!(after(&sqlite_text).as_deref(), Some("t > 'x'"));
+            for not_its_kind in
+                [&bytes_as_text, &sqlite_text_shown_as_bytes, &sqlite_text_in_a_number_key, &sqlite_text_in_a_bytes_key]
+            {
+                assert_eq!(after(not_its_kind), None, "{not_its_kind:?}");
+            }
+            assert_eq!(whole, [true; 5]);
+            assert!(!rules.drops_slow_readers());
+            continue;
+        }
         let pg = match id {
             EngineId::Postgres => true,
             EngineId::MySql | EngineId::MariaDb => false,
-            EngineId::Sqlite => unreachable!("SQLite has no export rules yet"),
+            EngineId::Sqlite => unreachable!("answered above"),
         };
         for (type_name, kind, pg_kind, off, on) in keys {
             let c = ColumnMeta::new("c".into(), type_name.to_string(), *kind, None);
@@ -774,7 +808,6 @@ fn export_rules_on_every_engine() {
                 assert_eq!(got, *want, "{id:?} {type_name} text_ok {text_ok}");
             }
         }
-        let after = |(n, v, k): &(Vec<String>, Vec<String>, Vec<Kind>)| rules.after(n, v, k);
         let (one_want, two_want, bytes_as_text_want, bytes_want) = if pg {
             (
                 Some("k OPERATOR(pg_catalog.>) 1"),
@@ -789,7 +822,6 @@ fn export_rules_on_every_engine() {
         assert_eq!(after(&two).as_deref(), two_want, "{id:?}");
         assert_eq!(after(&bytes_as_text).as_deref(), bytes_as_text_want, "{id:?}");
         assert_eq!(after(&bytes).as_deref(), bytes_want, "{id:?}");
-        let whole: Vec<bool> = sessions.iter().map(|s| rules.text_read_whole(s.as_ref())).collect();
         let want = if pg { [true; 5] } else { [false, true, true, false, false] };
         assert_eq!(whole, want, "{id:?}");
         assert_eq!(rules.drops_slow_readers(), !pg, "{id:?}");

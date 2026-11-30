@@ -229,27 +229,27 @@ literal SqliteVersionUnknown "timestamp read in a zone with daylight saving": '2
 keyset Pg "number key": SELECT * FROM "shop"."orders" ORDER BY "id" LIMIT 10000 | SELECT * FROM "shop"."orders" WHERE "id" OPERATOR(pg_catalog.>) 42 ORDER BY "id" LIMIT 10000
 keyset MySql "number key": SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 10000 | SELECT * FROM `shop`.`orders` WHERE `id` > 42 ORDER BY `id` LIMIT 10000
 keyset MariaDb "number key": SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 10000 | SELECT * FROM `shop`.`orders` WHERE `id` > 42 ORDER BY `id` LIMIT 10000
-keyset Sqlite "number key": not keyset Kind("id")
+keyset Sqlite "number key": SELECT * FROM "shop"."orders" ORDER BY "id" LIMIT 10000 | SELECT * FROM "shop"."orders" WHERE "id" > 42 ORDER BY "id" LIMIT 10000
 keyset Pg "two column key": SELECT * FROM "shop"."lines" ORDER BY "order_id", "code" LIMIT 10000 | SELECT * FROM "shop"."lines" WHERE ("order_id", "code") OPERATOR(pg_catalog.>) (7, 'it''s') ORDER BY "order_id", "code" LIMIT 10000
 keyset MySql "two column key": SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000
 keyset MariaDb "two column key": SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000
-keyset Sqlite "two column key": not keyset Kind("order_id")
+keyset Sqlite "two column key": SELECT * FROM "shop"."lines" ORDER BY "order_id", "code" LIMIT 10000 | SELECT * FROM "shop"."lines" WHERE ("order_id", "code") > (7, 'it''s') ORDER BY "order_id", "code" LIMIT 10000
 keyset Pg "names that need quotes": SELECT * FROM "My Schema"."a`b""c" ORDER BY "Key" LIMIT 10000 | SELECT * FROM "My Schema"."a`b""c" WHERE "Key" OPERATOR(pg_catalog.>) 1 ORDER BY "Key" LIMIT 10000
 keyset MySql "names that need quotes": SELECT * FROM `My Schema`.`a``b"c` ORDER BY `Key` LIMIT 10000 | SELECT * FROM `My Schema`.`a``b"c` WHERE `Key` > 1 ORDER BY `Key` LIMIT 10000
 keyset MariaDb "names that need quotes": SELECT * FROM `My Schema`.`a``b"c` ORDER BY `Key` LIMIT 10000 | SELECT * FROM `My Schema`.`a``b"c` WHERE `Key` > 1 ORDER BY `Key` LIMIT 10000
-keyset Sqlite "names that need quotes": not keyset Kind("Key")
+keyset Sqlite "names that need quotes": SELECT * FROM "My Schema"."a`b""c" ORDER BY "Key" LIMIT 10000 | SELECT * FROM "My Schema"."a`b""c" WHERE "Key" > 1 ORDER BY "Key" LIMIT 10000
 keyset Pg "text key with a backslash": SELECT * FROM "s"."t" ORDER BY "code" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "code" OPERATOR(pg_catalog.>) E'a\\b' ORDER BY "code" LIMIT 10000
 keyset MySql "text key with a backslash": SELECT * FROM `s`.`t` ORDER BY `code` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `code` > _utf8mb4 X'615C62' ORDER BY `code` LIMIT 10000
 keyset MariaDb "text key with a backslash": SELECT * FROM `s`.`t` ORDER BY `code` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `code` > _utf8mb4 X'615C62' ORDER BY `code` LIMIT 10000
-keyset Sqlite "text key with a backslash": not keyset Kind("code")
+keyset Sqlite "text key with a backslash": SELECT * FROM "s"."t" ORDER BY "code" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "code" > 'a\b' ORDER BY "code" LIMIT 10000
 keyset Pg "bytes key": SELECT * FROM "s"."t" ORDER BY "b" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "b" OPERATOR(pg_catalog.>) '0x0A' ORDER BY "b" LIMIT 10000
 keyset MySql "bytes key": SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000
 keyset MariaDb "bytes key": SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000
-keyset Sqlite "bytes key": not keyset Kind("b")
+keyset Sqlite "bytes key": SELECT * FROM "s"."t" ORDER BY "b" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "b" > X'0A' ORDER BY "b" LIMIT 10000
 keyset Pg "null key value": SELECT * FROM "s"."t" ORDER BY "id" LIMIT 10000 | no next chunk
 keyset MySql "null key value": SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk
 keyset MariaDb "null key value": SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk
-keyset Sqlite "null key value": not keyset Kind("id")
+keyset Sqlite "null key value": SELECT * FROM "s"."t" ORDER BY "id" LIMIT 10000 | no next chunk
 keyset Pg "zoned timestamp key": SELECT * FROM "s"."t" ORDER BY "at" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "at" OPERATOR(pg_catalog.>) '2026-11-18 10:00:00' ORDER BY "at" LIMIT 10000
 keyset MySql "zoned timestamp key": not keyset Kind("at")
 keyset MariaDb "zoned timestamp key": not keyset Kind("at")
@@ -257,7 +257,7 @@ keyset Sqlite "zoned timestamp key": not keyset Kind("at")
 keyset Pg "enum key": SELECT * FROM "s"."t" ORDER BY "e" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "e" OPERATOR(pg_catalog.>) 'a' ORDER BY "e" LIMIT 10000
 keyset MySql "enum key": not keyset Kind("e")
 keyset MariaDb "enum key": not keyset Kind("e")
-keyset Sqlite "enum key": not keyset Kind("e")
+keyset Sqlite "enum key": SELECT * FROM "s"."t" ORDER BY "e" LIMIT 10000 | SELECT * FROM "s"."t" WHERE "e" > 'a' ORDER BY "e" LIMIT 10000
 keyset Pg "float key": not keyset Kind("f")
 keyset MySql "float key": not keyset Kind("f")
 keyset MariaDb "float key": not keyset Kind("f")

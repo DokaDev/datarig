@@ -66,7 +66,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `shop`.`orders` ORDER BY `id` LIMIT 10000 | SELECT * FROM `shop`.`orders` WHERE `id` > 42 ORDER BY `id` LIMIT 10000",
                 ),
-                (Engine::Sqlite, "not keyset Kind(\"id\")"),
+                (
+                    Engine::Sqlite,
+                    "SELECT * FROM \"shop\".\"orders\" ORDER BY \"id\" LIMIT 10000 | SELECT * FROM \"shop\".\"orders\" WHERE \"id\" > 42 ORDER BY \"id\" LIMIT 10000",
+                ),
             ],
         },
         Case {
@@ -91,7 +94,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000",
                 ),
-                (Engine::Sqlite, "not keyset Kind(\"order_id\")"),
+                (
+                    Engine::Sqlite,
+                    "SELECT * FROM \"shop\".\"lines\" ORDER BY \"order_id\", \"code\" LIMIT 10000 | SELECT * FROM \"shop\".\"lines\" WHERE (\"order_id\", \"code\") > (7, 'it''s') ORDER BY \"order_id\", \"code\" LIMIT 10000",
+                ),
             ],
         },
         Case {
@@ -116,7 +122,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `My Schema`.`a``b\"c` ORDER BY `Key` LIMIT 10000 | SELECT * FROM `My Schema`.`a``b\"c` WHERE `Key` > 1 ORDER BY `Key` LIMIT 10000",
                 ),
-                (Engine::Sqlite, "not keyset Kind(\"Key\")"),
+                (
+                    Engine::Sqlite,
+                    "SELECT * FROM \"My Schema\".\"a`b\"\"c\" ORDER BY \"Key\" LIMIT 10000 | SELECT * FROM \"My Schema\".\"a`b\"\"c\" WHERE \"Key\" > 1 ORDER BY \"Key\" LIMIT 10000",
+                ),
             ],
         },
         Case {
@@ -141,7 +150,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `s`.`t` ORDER BY `code` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `code` > _utf8mb4 X'615C62' ORDER BY `code` LIMIT 10000",
                 ),
-                (Engine::Sqlite, "not keyset Kind(\"code\")"),
+                (
+                    Engine::Sqlite,
+                    "SELECT * FROM \"s\".\"t\" ORDER BY \"code\" LIMIT 10000 | SELECT * FROM \"s\".\"t\" WHERE \"code\" > 'a\\b' ORDER BY \"code\" LIMIT 10000",
+                ),
             ],
         },
         Case {
@@ -166,7 +178,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     MariaDb,
                     "SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000",
                 ),
-                (Engine::Sqlite, "not keyset Kind(\"b\")"),
+                (
+                    Engine::Sqlite,
+                    "SELECT * FROM \"s\".\"t\" ORDER BY \"b\" LIMIT 10000 | SELECT * FROM \"s\".\"t\" WHERE \"b\" > X'0A' ORDER BY \"b\" LIMIT 10000",
+                ),
             ],
         },
         Case {
@@ -182,7 +197,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 (Pg, "SELECT * FROM \"s\".\"t\" ORDER BY \"id\" LIMIT 10000 | no next chunk"),
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk"),
-                (Sqlite, "not keyset Kind(\"id\")"),
+                (Sqlite, "SELECT * FROM \"s\".\"t\" ORDER BY \"id\" LIMIT 10000 | no next chunk"),
             ],
         },
         Case {
@@ -220,7 +235,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 ),
                 (MySql, "not keyset Kind(\"e\")"),
                 (MariaDb, "not keyset Kind(\"e\")"),
-                (Sqlite, "not keyset Kind(\"e\")"),
+                (
+                    Sqlite,
+                    "SELECT * FROM \"s\".\"t\" ORDER BY \"e\" LIMIT 10000 | SELECT * FROM \"s\".\"t\" WHERE \"e\" > 'a' ORDER BY \"e\" LIMIT 10000",
+                ),
             ],
         },
         Case {

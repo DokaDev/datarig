@@ -72,6 +72,10 @@ pub enum RenderError {
     /// A pattern with the server's case on a PostgreSQL column whose collation is not known to
     /// be deterministic, on a server not known to take `LIKE` on one that is not: the column.
     LikeUnknown(String),
+    /// A case-insensitive pattern on SQLite holding a letter outside ASCII that has a case
+    /// (`É`): the library folds the case of ASCII letters only, so it would match the letter as
+    /// typed and not its other case. The column.
+    CaseNotAscii(String),
     /// The engine has no rules a filter is written by: why.
     Engine(Why),
 }

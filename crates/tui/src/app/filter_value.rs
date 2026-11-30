@@ -380,6 +380,9 @@ impl App {
                 Label::TableFilterByValueOffCollationUnknown,
                 warn(Msg::TableFilterByValueLikeUnknown { column }),
             ),
+            RenderError::CaseNotAscii(_) => {
+                Off::new(Label::TableFilterByValueOffCaseNotAscii, warn(Msg::TableFilterByValueCaseNotAscii { column }))
+            }
             RenderError::Engine(why) => {
                 Off::new(super::engine_why::why_label(&why), warn(super::engine_why::why_text(&why)))
             }

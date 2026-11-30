@@ -142,6 +142,7 @@
 "table.filter.by_value.off.type" = "비교 불가 형식"
 "table.filter.by_value.off.collation" = "비결정적 콜레이션"
 "table.filter.by_value.off.collation_unknown" = "콜레이션 아직 모름"
+"table.filter.by_value.off.case_not_ascii" = "ASCII 밖 대소문자"
 "table.filter.by_value.off.too_long" = "너무 김"
 "table.filter.by_value.off.too_many" = "셀이 너무 많음"
 "table.filter.by_value.off.not_whole" = "온전히 보이지 않음"
@@ -172,6 +173,7 @@
 "table.filter.by_value.collation_unknown" = "필터하지 않음: “{column}”의 콜레이션을 아직 모름 (ILIKE에 필요)"
 "table.filter.by_value.like_refused" = "필터하지 않음: “{column}” 콜레이션의 LIKE는 PostgreSQL 18부터"
 "table.filter.by_value.like_unknown" = "필터하지 않음: “{column}”의 콜레이션을 아직 모름 (LIKE에 필요)"
+"table.filter.by_value.case_not_ascii" = "필터하지 않음: SQLite는 ASCII 글자만 대소문자를 무시하는데, “{column}”의 값에 다른 글자가 있음"
 "table.dialog.title" = "필터와 정렬 · {table}"
 "table.dialog.edited" = "변경됨"
 "table.dialog.loaded" = { one = "{count}행 불러옴", other = "{count}행 불러옴" }
@@ -238,6 +240,7 @@
 "table.dialog.op_off.collation_unknown" = "열의 콜레이션이 ILIKE를 받는지 알 수 없음"
 "table.dialog.op_off.like_refused" = "서버가 열의 콜레이션에서 LIKE를 거부함"
 "table.dialog.op_off.like_unknown" = "서버가 열의 콜레이션에서 LIKE를 받는지 알 수 없음"
+"table.dialog.op_off.case_not_ascii" = "SQLite는 ASCII 글자만 대소문자를 무시함"
 "table.dialog.hint.column" = "열"
 "table.dialog.hint.filter" = "필터"
 "table.dialog.hint.sort" = "정렬"

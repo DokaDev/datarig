@@ -1,0 +1,175 @@
+//! The app's own reads of a table on a query session: `Count`, `GroupCount` and `Export`.
+//!
+//! Each is one statement the library itself says reads only (`sqlite3_stmt_readonly`, after the
+//! classifier's own check): one that would write is refused before it steps. It runs where the
+//! session is: inside the user's transaction block it reads there (seeing what the block
+//! changed, from one state of the file for the block's whole life); outside it, the statement is
+//! a transaction of its own, which ends with it, so no lock of the file is left once it answered.
+//! A wait for a file another connection locks is the session's (its lock wait limit, else none).
+//!
+//! A count's time limit stops it at its next steps (the progress handler, as a cancel does):
+//! [`DbError::TimedOut`]. An export sends its rows to the export's channel a batch at a time,
+//! waiting for room before reading on; when nobody reads the channel any more (the file failed)
+//! the statement ends there and the answer says it was not read to its end.
+
+use crate::errors::{db_error, interrupted};
+use crate::session::Served;
+use crate::values;
+use datarig_core::driver::{
+    Cell, DbError, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink, GroupCounts,
+};
+use datarig_core::sql::risk::Class;
+use datarig_core::sql::risk::sqlite::{classify, repeatable};
+use rusqlite::types::ValueRef;
+use std::time::Duration;
+
+/// The rows `sql` (the app's `SELECT COUNT(*) FROM (…)` of a statement on the allowlist,
+/// checked again here) counts, and whether it counted inside the user's transaction block (one
+/// state of the file for the block's whole life).
+pub(crate) fn count(s: &mut Served<'_>, sql: &str, limit: Option<Duration>) -> (Result<u64, DbError>, bool) {
+    let snapshot = s.block;
+    let counted = repeatable(sql).map_err(DbError::NotRepeatable).and_then(|()| {
+        own_rows(s, sql, limit, |row| match row.get_ref(0) {
+            Ok(ValueRef::Integer(n)) => u64::try_from(n).map_err(|_| DbError::NoResult),
+            _ => Err(DbError::NoResult),
+        })
+    });
+    match counted {
+        Ok(rows) => (rows.into_iter().next().unwrap_or(Err(DbError::NoResult)), snapshot),
+        Err(e) => (Err(e), false),
+    }
+}
+
+/// The values and their rows `sql` (the app's group count, checked again here) reads, as
+/// [`count`] reads. A value that is text but not UTF-8 is shown as bytes are, which a filter
+/// would compare as a blob: never one to pick ([`GroupCounts::mark_inexact`]).
+pub(crate) fn group_count(
+    s: &mut Served<'_>,
+    sql: &str,
+    limit: Option<Duration>,
+) -> (Result<GroupCounts, DbError>, bool) {
+    let snapshot = s.block;
+    let read = repeatable(sql).map_err(DbError::NotRepeatable).and_then(|()| {
+        own_rows(s, sql, limit, |row| {
+            let not_utf8 = matches!(row.get_ref(0), Ok(ValueRef::Text(t)) if std::str::from_utf8(t).is_err());
+            Ok((values::cells(row, 3), not_utf8))
+        })
+    });
+    let rows = match read.and_then(|rows| rows.into_iter().collect::<Result<Vec<_>, DbError>>()) {
+        Ok(rows) => rows,
+        Err(e) => return (Err(e), false),
+    };
+    let inexact: Vec<bool> = rows.iter().map(|(_, i)| *i).collect();
+    let counted = GroupCounts::from_rows(rows.into_iter().map(|(r, _)| r).collect()).map(|mut counts| {
+        counts.mark_inexact(&inexact);
+        counts
+    });
+    (counted, snapshot)
+}
+
+/// Every row of read `sql`, each as `each` takes it, the statement stopped once `limit` passed.
+fn own_rows<T>(
+    s: &mut Served<'_>,
+    sql: &str,
+    limit: Option<Duration>,
+    each: impl Fn(&rusqlite::Row<'_>) -> Result<T, DbError>,
+) -> Result<Vec<Result<T, DbError>>, DbError> {
+    let mut stmt = s.conn.prepare(sql).map_err(db_error)?;
+    if !stmt.readonly() || stmt.column_count() == 0 {
+        return Err(DbError::NotSupported);
+    }
+    s.deadline.set(limit);
+    let read = (|| {
+        let mut rows = stmt.query([]).map_err(db_error)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().map_err(db_error)? {
+            out.push(each(row));
+        }
+        Ok(out)
+    })();
+    let late = s.deadline.passed();
+    s.deadline.set(None);
+    match (read, limit) {
+        // Stopped by the limit, not by the user.
+        (Err(DbError::Cancelled), Some(limit)) if late && !s.mark.asked() => Err(DbError::TimedOut(limit)),
+        (read, _) => read,
+    }
+}
+
+/// An export's answer: what it read, or why not, and whether that was a cancel.
+pub(crate) type Exported = (Result<ExportRead, DbError>, bool);
+
+/// Read every row of `sql` into `sink`, `batch` rows (and about [`EXPORT_BATCH_BYTES`]) at a
+/// time ([`DbCommand::Export`](datarig_core::driver::DbCommand::Export)). A statement the
+/// classifier does not read as a read, or the library says writes, is refused before it runs; on
+/// a read-only session one the read-only policy refuses too. `guard` [`ExportGuard::Repeatable`]:
+/// only one on the allowlist of statements the app runs again.
+pub(crate) fn export(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: ExportSink, batch: usize) -> Exported {
+    let r = classify(sql);
+    if s.read_only && (r.read_write || r.read_only().is_err()) {
+        return (Err(DbError::ReadWriteRefused), false);
+    }
+    if r.class != Class::Read || r.writes || r.danger.is_some() {
+        return (Err(DbError::NotSupported), false);
+    }
+    if guard == ExportGuard::Repeatable
+        && let Err(why) = repeatable(sql)
+    {
+        return (Err(DbError::NotRepeatable(why)), false);
+    }
+    let mut stmt = match s.conn.prepare(sql) {
+        Ok(stmt) => stmt,
+        Err(e) => return failed(db_error(e)),
+    };
+    if !stmt.readonly() || stmt.column_count() == 0 {
+        return (Err(DbError::NotSupported), false);
+    }
+    let columns = values::columns(&stmt);
+    let width = columns.len();
+    let mut read = ExportRead { rows: 0, last: None, complete: true };
+    if sink.blocking_send(ExportBatch::Columns(columns)).is_err() {
+        read.complete = false;
+        return (Ok(read), false);
+    }
+    let mut rows = match stmt.query([]) {
+        Ok(rows) => rows,
+        Err(e) => return failed(db_error(e)),
+    };
+    let batch = batch.max(1);
+    loop {
+        let mut out: Vec<Vec<Cell>> = Vec::with_capacity(batch.min(1024));
+        let mut bytes = 0usize;
+        let mut ended = false;
+        while out.len() < batch && bytes < EXPORT_BATCH_BYTES {
+            match rows.next() {
+                Ok(Some(row)) => {
+                    let cells = values::cells(row, width);
+                    bytes += cells.iter().flatten().map(String::len).sum::<usize>();
+                    out.push(cells);
+                }
+                Ok(None) => {
+                    ended = true;
+                    break;
+                }
+                Err(e) => return failed(db_error(e)),
+            }
+        }
+        if !out.is_empty() {
+            read.rows += out.len() as u64;
+            read.last = out.last().cloned();
+            if sink.blocking_send(ExportBatch::Rows(out)).is_err() {
+                // The file failed: the statement ends here, not read to its end.
+                read.complete = false;
+                return (Ok(read), false);
+            }
+        }
+        if ended {
+            return (Ok(read), false);
+        }
+    }
+}
+
+fn failed(error: DbError) -> Exported {
+    let cancelled = interrupted(&error);
+    (Err(error), cancelled)
+}

@@ -91,7 +91,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Other"),
                 (MySql, "tinyint(1) Integer | false | Number"),
                 (MariaDb, "tinyint(1) Integer | false | Number"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Number"),
             ],
         },
         Case {
@@ -101,7 +101,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Number"),
                 (MySql, "int unsigned Integer | false | Number"),
                 (MariaDb, "int unsigned Integer | false | Number"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Number"),
             ],
         },
         Case {
@@ -111,7 +111,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Other"),
                 (MySql, "timestamp TimestampTz | true | Other"),
                 (MariaDb, "timestamp TimestampTz | true | Other"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Other"),
             ],
         },
         Case {
@@ -121,7 +121,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Other"),
                 (MySql, "datetime Timestamp | false | Other"),
                 (MariaDb, "datetime Timestamp | false | Other"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Other"),
             ],
         },
         Case {
@@ -131,7 +131,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Other"),
                 (MySql, "float Float | false | Real"),
                 (MariaDb, "float Float | false | Real"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Number"),
             ],
         },
         Case {
@@ -141,7 +141,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Number"),
                 (MySql, "double precision Other | false | Number"),
                 (MariaDb, "double precision Other | false | Number"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Number"),
             ],
         },
         Case {
@@ -151,7 +151,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Real"),
                 (MySql, "real Other | false | Number"),
                 (MariaDb, "real Other | false | Number"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Number"),
             ],
         },
         Case {
@@ -161,7 +161,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Bytes"),
                 (MySql, "bytea Other | false | Other"),
                 (MariaDb, "bytea Other | false | Other"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Other"),
             ],
         },
         Case {
@@ -171,7 +171,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Text"),
                 (MySql, "varchar Text | false | Text"),
                 (MariaDb, "varchar Text | false | Text"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Text"),
             ],
         },
         Case {
@@ -181,7 +181,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Text"),
                 (MySql, "character varying Other | false | Other"),
                 (MariaDb, "character varying Other | false | Other"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Text"),
             ],
         },
         Case {
@@ -191,7 +191,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Number"),
                 (MySql, "numeric Other | false | Number"),
                 (MariaDb, "numeric Other | false | Number"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Other"),
             ],
         },
         Case {
@@ -201,7 +201,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Other"),
                 (MySql, "geometry Bytes | false | Other"),
                 (MariaDb, "geometry Bytes | false | Other"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Number"),
             ],
         },
         Case {
@@ -211,7 +211,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Other"),
                 (MySql, "vector Bytes | false | Other"),
                 (MariaDb, "vector Bytes | false | Other"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Other"),
             ],
         },
         Case {
@@ -221,7 +221,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Other"),
                 (MySql, "text[] Other | false | Other"),
                 (MariaDb, "text[] Other | false | Other"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Text"),
             ],
         },
         Case {
@@ -231,7 +231,7 @@ pub fn filter_type_cases() -> Vec<Case<&'static str>> {
                 (Pg, "- | false | Other"),
                 (MySql, "my_domain Other | false | Other"),
                 (MariaDb, "my_domain Other | false | Other"),
-                (Sqlite, "No(NotBuilt)"),
+                (Sqlite, "- | false | Other"),
             ],
         },
     ]
