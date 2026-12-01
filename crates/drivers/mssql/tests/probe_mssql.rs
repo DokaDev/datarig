@@ -156,7 +156,7 @@ async fn each_tls_mode_logs_in_and_gets_what_it_asked_for() {
 async fn the_certificate_is_checked_by_datarig_tls() {
     let Some(env) = env("the_certificate_is_checked_by_datarig_tls") else { return };
     // The server's own self-signed certificate: no system trusts it.
-    let err = connect(&env.user, TlsMode::VerifyFull).await.err().expect("an untrusted certificate refused");
+    let err = connect(&env.user, TlsMode::VerifyFull).await.expect_err("an untrusted certificate refused");
     assert_eq!(tls::problem(&err, &env.user.host), Some(TlsProblem::Untrusted), "{err:?}");
 }
 
@@ -164,7 +164,7 @@ async fn the_certificate_is_checked_by_datarig_tls() {
 async fn a_wrong_password_is_the_servers_login_error() {
     let Some(env) = env("a_wrong_password_is_the_servers_login_error") else { return };
     let wrong = Target { password: "not-the-password".into(), ..env.user.clone() };
-    let err = connect(&wrong, TlsMode::Require).await.err().expect("a wrong password refused");
+    let err = connect(&wrong, TlsMode::Require).await.expect_err("a wrong password refused");
     assert_eq!(err.code(), Some(18456), "{err:?}");
     assert_eq!(tls::problem(&err, &wrong.host), None);
 }
