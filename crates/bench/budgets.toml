@@ -244,7 +244,11 @@ first_frame_ms_p95_max = 250.0
 # about +2.2 MiB there (about 30.8 MiB): 32 MiB, raised with the dependency, before the app links
 # the driver. Linking the driver while it still refuses every connection (none of SQLite's code
 # is reached, so none is linked) adds 0.06 MiB on macOS arm64 (21.978 -> 22.041 MiB); the
-# library's own size comes with the driver's sessions.
+# library's own size comes with the driver's sessions. With SQLite's sessions the binary is
+# 31.192 MiB on the CI's Linux x86_64. A scratch link of the SQL Server client (tiberius, vendored:
+# a TLS login, a batch whose every value is decoded, a cancel) brings it to 31.776 MiB there
+# (+0.584 MiB), within 32 MiB: the budget is raised when the SQL Server driver is linked, with what
+# it measures then.
 binary_mib_max = 32.0
 
 [plan]
