@@ -66,6 +66,7 @@
 "db.connection" = "could not talk to the server (details in errors.log)"
 "db.not_supported" = "this session does not run statements"
 "db.not_built" = "datarig does not open connections to this engine yet: nothing was opened"
+"db.read_only_not_offered" = "read-only profiles do not connect to SQL Server yet: no setting of a SQL Server session keeps it read-only. Nothing was sent"
 "db.server_too_old" = "PostgreSQL 12 or newer is required for key markers and INSERT copy"
 "db.not_undoable_unread" = "not run: EXPLAIN ANALYZE runs the statement, and which tables it would change cannot be read from its text (an executable comment, or a text too long). EXPLAIN without ANALYZE shows the plan"
 "db.not_undoable.trigger" = "has triggers"

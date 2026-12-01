@@ -138,6 +138,9 @@ pub enum DbError {
     NotSupported,
     /// The driver of the profile's engine does not open connections yet: nothing was opened.
     NotBuilt,
+    /// A read-only profile does not connect to its engine (SQL Server: no setting of a session
+    /// keeps it read-only): nothing was sent.
+    ReadOnlyNotOffered,
     /// The server is too old for key metadata (PostgreSQL before 12 has no `attgenerated`).
     ServerTooOld,
     /// A statement expected to return no rows (DML without `RETURNING`: a rule made it return
@@ -430,6 +433,7 @@ impl DbError {
             | DbError::TimedOut(_)
             | DbError::NotSupported
             | DbError::NotBuilt
+            | DbError::ReadOnlyNotOffered
             | DbError::ServerTooOld
             | DbError::RowsNotRead(_)
             | DbError::SchemaChanged
