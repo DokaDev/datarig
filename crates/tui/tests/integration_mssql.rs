@@ -348,7 +348,7 @@ fn shows(app: &App, text: &str) -> bool {
 }
 
 /// The explorer shows the profile's database alone, its schemas (not the server's own), a
-/// schema's tables and views, and a table's structure.
+/// schema's tables and views, and a table's structure; a table's DDL opens in a tab.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
     let Some(url) = url("the_explorer_shows_the_databases_tree_and_a_tables_structure") else { return };
@@ -403,6 +403,21 @@ async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
     select(&mut app, "zz_orders");
     insta::assert_snapshot!("mssql_tree_120x40", screen(&mut app, 120, 40));
     insta::assert_snapshot!("mssql_tree_80x24", screen(&mut app, 80, 24));
+
+    // The table's DDL in a tab of its own.
+    use datarig_tui::app::tabs::DdlState;
+    key(&mut app, KeyCode::Char('D'));
+    pump(&mut app, &mut rx, 30, |a| {
+        a.tab()
+            .doc
+            .ddl
+            .as_ref()
+            .is_some_and(|d| !matches!(d.state, DdlState::NotLoaded | DdlState::Connecting | DdlState::Loading))
+    })
+    .await;
+    assert!(matches!(app.tab().doc.ddl.as_ref().unwrap().state, DdlState::Loaded));
+    insta::assert_snapshot!("mssql_ddl_120x40", screen(&mut app, 120, 40));
+    insta::assert_snapshot!("mssql_ddl_80x24", screen(&mut app, 80, 24));
     drop(app);
     setup(&url, &[DROP_TREE]).await;
 }

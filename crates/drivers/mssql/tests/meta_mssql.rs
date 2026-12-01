@@ -2,13 +2,14 @@
 //! Server)` jobs): what it says when it opens (the schemas, the completion catalogue, the keys),
 //! the tables and views of a schema with their estimates, the profile's database alone, a
 //! table's structure and keys (identity, computed, sparse, temporal, heap, clustered
-//! columnstore, a disabled check), and a read that would wait for a lock giving up at once.
+//! columnstore, a disabled check), a read that would wait for a lock giving up at once, and
+//! the DDL of tables, views and routines (a table's runs again to the same DDL).
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
-//! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`
-//! and `zz_meta_lock` of the profile's database, dropped before and after. The tests run one at
-//! a time ([`SERIAL`]): a schema change one leaves uncommitted would make another's catalogue
-//! read give up.
+//! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`,
+//! `zz_meta_lock` and `zz_meta_ddl` of the profile's database, dropped before and after. The
+//! tests run one at a time ([`SERIAL`]): a schema change one leaves uncommitted would make
+//! another's catalogue read give up.
 
 use datarig_core::driver::keys::KeyCatalog;
 use datarig_core::driver::structure::{
@@ -380,4 +381,158 @@ async fn a_read_behind_another_sessions_schema_lock_gives_up_at_once() {
     run(&q, &mut qrx, 5, "ROLLBACK").await;
     drop(m);
     run(&q, &mut qrx, 6, "DROP TABLE zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock')").await;
+}
+
+/// The DDL of `object`.
+async fn ddl(
+    m: &Session,
+    rx: &mut UnboundedReceiver<DbEvent>,
+    id: u64,
+    object: datarig_core::driver::ddl::DdlObject,
+) -> Result<datarig_core::driver::ddl::DdlSource, DbError> {
+    m.send(DbCommand::LoadDdl { id, object });
+    meta(rx, |e| match e {
+        DbEvent::Ddl { id: i, result } if i == id => Some(result),
+        _ => None,
+    })
+    .await
+}
+
+/// The text of a DDL answer, which must be the server's (or the writer's) text.
+fn ddl_text(r: Result<datarig_core::driver::ddl::DdlSource, DbError>) -> String {
+    match r {
+        Ok(datarig_core::driver::ddl::DdlSource::Verbatim { text, database, .. }) => {
+            assert_eq!(database.as_deref(), Some("shop"));
+            text
+        }
+        other => panic!("a text: {other:?}"),
+    }
+}
+
+/// Runs a DDL text on query session `q`, a batch at each `GO` line.
+async fn run_script(q: &Session, rx: &mut UnboundedReceiver<DbEvent>, text: &str) {
+    let mut batch = String::new();
+    let mut id = 500;
+    for line in text.lines() {
+        if line.trim() == "GO" {
+            id += 1;
+            run(q, rx, id, &batch).await;
+            batch.clear();
+        } else {
+            batch.push_str(line);
+            batch.push('\n');
+        }
+    }
+    assert!(batch.trim().is_empty(), "every statement ends with GO: {batch:?}");
+}
+
+const DROP_DDL: &str = "IF OBJECT_ID(N'zz_meta_ddl.zz_h', N'U') IS NOT NULL \
+         ALTER TABLE zz_meta_ddl.zz_h SET (SYSTEM_VERSIONING = OFF); \
+     DROP VIEW IF EXISTS zz_meta_ddl.zz_v; DROP PROCEDURE IF EXISTS zz_meta_ddl.zz_p, zz_meta_ddl.zz_secret; \
+     DROP FUNCTION IF EXISTS zz_meta_ddl.zz_f; \
+     DROP TABLE IF EXISTS zz_meta_ddl.zz_ddl, zz_meta_ddl.zz_h, zz_meta_ddl.zz_h_history, zz_meta_ddl.zz_mem; \
+     IF SCHEMA_ID(N'zz_meta_ddl') IS NOT NULL EXEC (N'DROP SCHEMA zz_meta_ddl')";
+
+#[tokio::test]
+async fn the_ddl_of_tables_views_and_routines_runs_again_to_the_same_ddl() {
+    use datarig_core::driver::ddl::DdlObject;
+    let Some(url) = url("the_ddl_of_tables_views_and_routines_runs_again_to_the_same_ddl") else { return };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    run(&q, &mut qrx, 1, DROP_DDL).await;
+    let batches = [
+        "CREATE SCHEMA zz_meta_ddl",
+        "CREATE TABLE zz_meta_ddl.zz_ddl (\
+             id int IDENTITY(100, 2) NOT NULL CONSTRAINT zz_ddl_pk PRIMARY KEY NONCLUSTERED, \
+             code nvarchar(20) COLLATE Latin1_General_CS_AS NOT NULL CONSTRAINT zz_ddl_code DEFAULT (N'x'), \
+             n decimal(10, 2) NOT NULL CONSTRAINT zz_ddl_n CHECK (n >= 0), \
+             twice AS (n * 2) PERSISTED NOT NULL, \
+             upper_code AS (upper(code)), \
+             note varchar(100) SPARSE NULL, \
+             g uniqueidentifier ROWGUIDCOL NOT NULL CONSTRAINT zz_ddl_g DEFAULT (newid()), \
+             stamp rowversion, \
+             CONSTRAINT zz_ddl_code_u UNIQUE CLUSTERED (code DESC))",
+        "CREATE INDEX zz_ddl_ix ON zz_meta_ddl.zz_ddl (n) INCLUDE (note) WHERE n > 10",
+        "CREATE TRIGGER zz_meta_ddl.zz_ddl_t ON zz_meta_ddl.zz_ddl AFTER DELETE AS SET NOCOUNT ON;",
+        "CREATE TABLE zz_meta_ddl.zz_h (id int NOT NULL CONSTRAINT zz_h_pk PRIMARY KEY, \
+             valid_from datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL, \
+             valid_to datetime2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL, \
+             PERIOD FOR SYSTEM_TIME (valid_from, valid_to)) \
+         WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = zz_meta_ddl.zz_h_history))",
+        "CREATE VIEW zz_meta_ddl.zz_v AS SELECT id, n FROM zz_meta_ddl.zz_ddl",
+        "CREATE PROCEDURE zz_meta_ddl.zz_p AS SELECT 1",
+        "CREATE PROCEDURE zz_meta_ddl.zz_secret WITH ENCRYPTION AS SELECT 2",
+        "CREATE FUNCTION zz_meta_ddl.zz_f (@a int) RETURNS int AS BEGIN RETURN @a + 1 END",
+    ];
+    for (i, sql) in (2u64..).zip(batches) {
+        run(&q, &mut qrx, i, sql).await;
+    }
+    let (m, mut rx) = open(&url, SessionRole::Meta).await;
+    let relation = |name: &str| DdlObject::Relation { schema: "zz_meta_ddl".into(), name: name.into() };
+
+    // A table's statements run again (once it is dropped) to a table whose DDL is the same.
+    let table = ddl_text(ddl(&m, &mut rx, 1, relation("zz_ddl")).await);
+    assert!(table.starts_with("-- Written by datarig from the catalogue\n"), "{table}");
+    for part in [
+        "[id] int IDENTITY(100, 2) NOT NULL",
+        "[code] nvarchar(20) COLLATE Latin1_General_CS_AS NOT NULL CONSTRAINT [zz_ddl_code] DEFAULT (N'x')",
+        "[twice] AS ([n]*(2)) PERSISTED NOT NULL",
+        "[note] varchar(100) SPARSE NULL",
+        "[g] uniqueidentifier ROWGUIDCOL NOT NULL",
+        "CONSTRAINT [zz_ddl_pk] PRIMARY KEY NONCLUSTERED ([id])",
+        "CONSTRAINT [zz_ddl_code_u] UNIQUE CLUSTERED ([code] DESC)",
+        "CONSTRAINT [zz_ddl_n] CHECK ([n]>=(0))",
+        "CREATE NONCLUSTERED INDEX [zz_ddl_ix] ON [zz_meta_ddl].[zz_ddl] ([n]) INCLUDE ([note]) WHERE ([n]>(10));\nGO\n",
+        "CREATE TRIGGER zz_meta_ddl.zz_ddl_t ON zz_meta_ddl.zz_ddl AFTER DELETE AS SET NOCOUNT ON;\nGO\n",
+    ] {
+        assert!(table.contains(part), "{part:?} in {table}");
+    }
+    // An index's DDL is its table's.
+    let index = DdlObject::Index { schema: "zz_meta_ddl".into(), name: "zz_ddl_ix".into() };
+    assert_eq!(ddl_text(ddl(&m, &mut rx, 2, index).await), table);
+    run(&q, &mut qrx, 20, "DROP TABLE zz_meta_ddl.zz_ddl").await;
+    run_script(&q, &mut qrx, &table).await;
+    assert_eq!(ddl_text(ddl(&m, &mut rx, 3, relation("zz_ddl")).await), table);
+
+    // A temporal table's, with its period and history table.
+    let temporal = ddl_text(ddl(&m, &mut rx, 4, relation("zz_h")).await);
+    assert!(temporal.contains("PERIOD FOR SYSTEM_TIME ([valid_from], [valid_to])"), "{temporal}");
+    assert!(temporal.contains("[valid_from] datetime2(7) GENERATED ALWAYS AS ROW START HIDDEN NOT NULL"), "{temporal}");
+    assert!(
+        temporal.contains(") WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = [zz_meta_ddl].[zz_h_history]));"),
+        "{temporal}"
+    );
+    run(
+        &q,
+        &mut qrx,
+        21,
+        "ALTER TABLE zz_meta_ddl.zz_h SET (SYSTEM_VERSIONING = OFF); DROP TABLE zz_meta_ddl.zz_h, zz_meta_ddl.zz_h_history",
+    )
+    .await;
+    run_script(&q, &mut qrx, &temporal).await;
+    assert_eq!(ddl_text(ddl(&m, &mut rx, 5, relation("zz_h")).await), temporal);
+
+    // A procedure, a function, a trigger: the server's text.
+    let named = |name: &str| DdlObject::Named { name: name.into(), schema: None };
+    let p = ddl_text(ddl(&m, &mut rx, 6, named("proc zz_meta_ddl.zz_p")).await);
+    assert_eq!(p, "CREATE PROCEDURE zz_meta_ddl.zz_p AS SELECT 1\nGO\n");
+    let f = ddl_text(ddl(&m, &mut rx, 7, named("[zz_meta_ddl].[zz_f]")).await);
+    assert!(f.starts_with("CREATE FUNCTION zz_meta_ddl.zz_f (@a int)"), "{f}");
+    let trigger = DdlObject::Trigger { schema: "zz_meta_ddl".into(), table: "zz_ddl".into(), name: "zz_ddl_t".into() };
+    let t = ddl_text(ddl(&m, &mut rx, 8, trigger).await);
+    assert!(t.starts_with("CREATE TRIGGER zz_meta_ddl.zz_ddl_t"), "{t}");
+    // A view: run again, the same.
+    let v = ddl_text(ddl(&m, &mut rx, 9, relation("zz_v")).await);
+    assert_eq!(v, "CREATE VIEW zz_meta_ddl.zz_v AS SELECT id, n FROM zz_meta_ddl.zz_ddl\nGO\n");
+
+    // What has no text, names nothing or is not a name.
+    assert_eq!(ddl(&m, &mut rx, 10, named("zz_meta_ddl.zz_secret")).await, Err(DbError::DefinitionNotGiven));
+    assert_eq!(ddl(&m, &mut rx, 11, named("zz_meta_ddl.zz_none")).await, Err(DbError::NotFound));
+    assert_eq!(ddl(&m, &mut rx, 12, named("zz_meta_ddl zz_p")).await, Err(DbError::NotAName));
+    assert_eq!(ddl(&m, &mut rx, 13, named("other.zz_meta_ddl.zz_p")).await, Err(DbError::NotFound));
+    let index_of_view = DdlObject::Index { schema: "zz_meta_ddl".into(), name: "zz_none".into() };
+    assert_eq!(ddl(&m, &mut rx, 14, index_of_view).await, Err(DbError::NotFound));
+
+    drop(m);
+    run(&q, &mut qrx, 30, DROP_DDL).await;
 }
