@@ -292,6 +292,65 @@ async fn refuses_monitor(url: &str, test: &str, read_only: bool) -> bool {
     true
 }
 
+/// The server error code of `r`, if it failed with one.
+fn server_code<T>(r: &Result<T, mysql_async::Error>) -> Option<u16> {
+    match r {
+        Err(mysql_async::Error::Server(e)) => Some(e.code),
+        _ => None,
+    }
+}
+
+/// What a MariaDB monitor will read, on the servers CI runs (11.4 and 10.11): InnoDB's lock
+/// tables `information_schema.INNODB_LOCKS` and `INNODB_LOCK_WAITS` exist, an account with
+/// `PROCESS` reads them and one without is refused (1227); `SET STATEMENT max_statement_time`
+/// bounds `SHOW GLOBAL VARIABLES` and `SHOW GLOBAL STATUS` (1969 under a limit too short for
+/// them). Only reads; says what it found on stderr. Nothing to check on MySQL.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_mariadb_monitor_reads_is_there() {
+    let test = "what_a_mariadb_monitor_reads_is_there";
+    let Some((url, admin_url)) = urls(test) else { return };
+    if !mariadb(&url).await {
+        return;
+    }
+    let mut admin = side(&admin_url).await;
+    let version: String = admin.query_first("SELECT VERSION()").await.unwrap().expect("a version");
+    let tables: Vec<String> = admin
+        .query(
+            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'information_schema' \
+             AND TABLE_NAME IN ('INNODB_LOCKS', 'INNODB_LOCK_WAITS') ORDER BY TABLE_NAME",
+        )
+        .await
+        .unwrap();
+    assert_eq!(tables, ["INNODB_LOCKS", "INNODB_LOCK_WAITS"], "{version}");
+    let mut plain = side(&url).await;
+    for table in ["INNODB_LOCKS", "INNODB_LOCK_WAITS"] {
+        let sql = format!("SELECT COUNT(*) FROM information_schema.{table}");
+        let read: Option<i64> = admin.query_first(&sql).await.unwrap_or_else(|e| panic!("{version} {table}: {e}"));
+        assert!(read.is_some(), "{version} {table}");
+        let refused = plain.query_first::<i64, _>(&sql).await;
+        assert_eq!(server_code(&refused), Some(1227), "{version} {table} without PROCESS: {refused:?}");
+    }
+    for show in ["SHOW GLOBAL VARIABLES", "SHOW GLOBAL STATUS"] {
+        let sql = format!("SET STATEMENT max_statement_time = 0.000001 FOR {show}");
+        let mut codes = Vec::new();
+        for _ in 0..5 {
+            let r = admin.query::<mysql_async::Row, _>(&sql).await;
+            codes.push(server_code(&r));
+            if server_code(&r) == Some(1969) {
+                break;
+            }
+        }
+        assert_eq!(codes.last(), Some(&Some(1969)), "{version} {show}: {codes:?}");
+    }
+    let _ = plain.disconnect().await;
+    let _ = admin.disconnect().await;
+    let _ = writeln!(
+        std::io::stderr(),
+        "MARIADB {test}: {version}: INNODB_LOCKS and INNODB_LOCK_WAITS read with PROCESS, refused (1227) \
+         without; max_statement_time bounds SHOW GLOBAL VARIABLES and SHOW GLOBAL STATUS (1969)"
+    );
+}
+
 /// The connection id of the one session whose `program_name` is `program`.
 async fn id_of(admin: &mut mysql_async::Conn, program: &str) -> i64 {
     let deadline = Instant::now() + Duration::from_secs(10);
