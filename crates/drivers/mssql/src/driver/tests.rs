@@ -9,7 +9,9 @@ fn it_serves_sql_server_and_runs_statements_whose_held_results_are_read_to_their
     let caps = d.capabilities();
     assert!(caps.reads_held_to_end);
     assert!(!caps.server_paging && !caps.manual_commit);
-    assert!(!caps.introspection && !caps.key_metadata && !caps.structure && !caps.ddl && !caps.contexts);
+    assert!(caps.introspection && caps.key_metadata && caps.structure);
+    // The profile's database alone; DDL comes later.
+    assert!(!caps.contexts && !caps.ddl);
     assert!(!caps.export && !caps.monitor);
     assert_eq!((caps.explain, caps.edit), (None, None));
     // Manual commit is the engine's rule, not the driver's.
