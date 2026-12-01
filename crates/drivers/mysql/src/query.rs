@@ -1098,7 +1098,10 @@ async fn statement<'a>(
     // too long) is undone and checked as one that runs: its names cannot be read either, so it is
     // not sent.
     let unread = matches!(risk.danger, Some(Danger::ExecutableComment | Danger::TooComplex));
-    let undo = (explains(sql, s.dialect) && (risk.rolls_back() || unread)).then(|| Undo::of(s.tx.open));
+    // MariaDB's `ANALYZE <statement>` too: it runs the statement as `EXPLAIN ANALYZE` does
+    // (`ANALYZE TABLE` is maintenance, never undone).
+    let measures = explains(sql, s.dialect) || (analyzes(sql, s.dialect) && risk.class != Class::Maintenance);
+    let undo = (measures && (risk.rolls_back() || unread)).then(|| Undo::of(s.tx.open));
     // A write measured by `EXPLAIN ANALYZE` is undone by the rollback only on transactional
     // tables: the others are asked about first.
     let mut not_undone_on = Vec::new();
@@ -2045,6 +2048,11 @@ fn first_word(sql: &str, d: Dialect) -> Option<String> {
 /// Whether `sql` is an `EXPLAIN` (or `DESCRIBE`/`DESC`, its other names).
 fn explains(sql: &str, d: Dialect) -> bool {
     matches!(first_word(sql, d).as_deref(), Some("EXPLAIN" | "DESCRIBE" | "DESC"))
+}
+
+/// Whether `sql` starts with `ANALYZE` (MariaDB's `ANALYZE <statement>`, or `ANALYZE TABLE`).
+fn analyzes(sql: &str, d: Dialect) -> bool {
+    first_word(sql, d).as_deref() == Some("ANALYZE")
 }
 
 /// Whether the session's `sql_select_limit` applies to `sql`, from its first word: a query

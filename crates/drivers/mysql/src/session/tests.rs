@@ -1471,6 +1471,59 @@ async fn an_explain_analyze_whose_kill_hangs_never_shows_its_transaction_open() 
     kills.abort();
 }
 
+/// A typed `ANALYZE <write>` (MariaDB's: it runs the statement to measure it) is undone as an
+/// `EXPLAIN ANALYZE` is, in every reading: the tables it names asked about first (those the
+/// rollback does not reach refuse it), then a transaction of its own, the statement, and the
+/// rollback.
+#[tokio::test(start_paused = true)]
+async fn a_typed_analyze_of_a_write_runs_in_a_transaction_it_rolls_back() {
+    use datarig_core::driver::{DbCommand, PagingMode, TxRule};
+    let Faked { mut server, commands, session, kills, .. } = faked().await;
+    let analyze = "ANALYZE FORMAT=JSON UPDATE shop.t SET a = 1 WHERE id = 1";
+    commands
+        .send(DbCommand::Execute {
+            max_rows: None,
+            id: 1,
+            statements: vec![analyze.into()],
+            paging: PagingMode::NoHold,
+            tx: TxRule::Auto,
+        })
+        .unwrap();
+    let mut sent = Vec::new();
+    let mut in_trans = false;
+    for _ in 0..20 {
+        let next = std::time::Duration::from_secs(2);
+        let Ok(Some(p)) = tokio::time::timeout(next, read_packet_within(&mut server, next * 30)).await else { break };
+        let text = String::from_utf8_lossy(&p[1..]).into_owned();
+        in_trans |= text == "START TRANSACTION";
+        if text.contains("information_schema.TABLES") {
+            // No table the rollback does not reach.
+            let packets = [vec![1], column("t"), vec![0xfe, 0, 0, 0x03, 0, 0, 0]];
+            let answer: Vec<u8> = packets.iter().zip(1u8..).flat_map(|(p, seq)| packet(seq, p)).collect();
+            server.write_all(&answer).await.unwrap();
+        } else {
+            in_trans &= text != "ROLLBACK";
+            server.write_all(&ok_packet(if in_trans { 0x0003 } else { 0x0002 })).await.unwrap();
+        }
+        sent.push(text);
+        if sent.last().is_some_and(|t| t == "ROLLBACK") {
+            break;
+        }
+    }
+    let at = |want: &dyn Fn(&str) -> bool| sent.iter().position(|t| want(t));
+    let start = at(&|t| t == "START TRANSACTION");
+    let asked = at(&|t| t.contains("information_schema.TABLES"));
+    let ran = at(&|t| t == analyze);
+    let rolled = at(&|t| t == "ROLLBACK");
+    assert!(
+        matches!((asked, start, ran, rolled), (Some(a), Some(b), Some(c), Some(d)) if a < b && b < c && c < d),
+        "{sent:#?}"
+    );
+    drop(commands);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), session).await;
+    kills.abort();
+}
+
 /// An Apply of a check and an update on the faked session (`Commit`): its steps and what the
 /// session sends, answered by the test.
 fn apply_command() -> datarig_core::driver::DbCommand {

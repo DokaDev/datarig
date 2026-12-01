@@ -1,15 +1,15 @@
 # Query plans (EXPLAIN)
 
 datarig shows a statement's query plan as a tree and as several other views. It works on
-PostgreSQL, on MySQL 8.0.16 and later, on MariaDB (without `ANALYZE`) and on SQLite (its steps
-only, without `ANALYZE`).
+PostgreSQL, on MySQL 8.0.16 and later, on MariaDB and on SQLite (its steps only, without
+`ANALYZE`).
 
 ## Getting a plan
 
-| Keys | Command | PostgreSQL | MySQL | SQLite |
-|---|---|---|---|---|
-| `Space e x` | `:explain` | `EXPLAIN (FORMAT JSON)` | `EXPLAIN FORMAT=TREE` | `EXPLAIN QUERY PLAN` |
-| `Space e a` | `:explain analyze` | `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` | `EXPLAIN ANALYZE FORMAT=TREE` (8.0.18 and later) | refused |
+| Keys | Command | PostgreSQL | MySQL | MariaDB | SQLite |
+|---|---|---|---|---|---|
+| `Space e x` | `:explain` | `EXPLAIN (FORMAT JSON)` | `EXPLAIN FORMAT=TREE` | `EXPLAIN FORMAT=JSON` | `EXPLAIN QUERY PLAN` |
+| `Space e a` | `:explain analyze` | `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` | `EXPLAIN ANALYZE FORMAT=TREE` (8.0.18 and later) | `ANALYZE FORMAT=JSON` | refused |
 
 Both work on the statement under the cursor, through the same checks as any run. An
 `EXPLAIN (FORMAT JSON …)` on PostgreSQL, or an `EXPLAIN ANALYZE` or `EXPLAIN FORMAT=TREE` on
@@ -26,6 +26,10 @@ MySQL, that you type yourself shows as a plan the same way.
   whose table's triggers your account cannot see (without the `TRIGGER` privilege every
   `EXPLAIN ANALYZE` of a write is refused, and `EXPLAIN` without `ANALYZE` still shows the
   plan). A call of a function that is not built in asks first.
+- **MariaDB**: `ANALYZE FORMAT=JSON` is undone and checked as MySQL's `EXPLAIN ANALYZE` is, with
+  the same refusals. So is an `ANALYZE <statement>` you type yourself (`ANALYZE UPDATE …`, with
+  or without `FORMAT=JSON`): its writes are rolled back, and the tab says so. `ANALYZE TABLE`
+  is not affected.
 
 ### A text `EXPLAIN` you ran
 

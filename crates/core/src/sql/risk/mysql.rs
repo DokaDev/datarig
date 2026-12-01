@@ -1724,9 +1724,11 @@ fn analyzed<'a, 'b>(ws: &'b [W<'a>]) -> &'b [W<'a>] {
     }
 }
 
-/// [`analyzes_statement`]: judged as the statement it runs, which nothing undoes. Read so in
+/// [`analyzes_statement`]: MariaDB runs the statement to measure it, so it is judged as
+/// `EXPLAIN ANALYZE` of it is: the statement's own risk, rolled back ([`Explain::Analyze`]: the
+/// driver undoes it, and refuses it when the rollback would not reach its tables). Read so in
 /// every reading: a MySQL reading may be a MariaDB server's until the session says (MySQL
-/// refuses the text).
+/// refuses the text, inside the same undo).
 fn analyze(ws: &[W], judge: Judge) -> Risk {
     let at = if ws[1].is("FORMAT") {
         if !format_given(ws) {
@@ -1737,7 +1739,7 @@ fn analyze(ws: &[W], judge: Judge) -> Risk {
         1
     };
     match ws.get(at..) {
-        Some(rest) if names_statement(rest) => kind(rest, judge),
+        Some(rest) if names_statement(rest) => Risk { explain: Explain::Analyze, ..kind(rest, judge) },
         _ => unrecognized(),
     }
 }

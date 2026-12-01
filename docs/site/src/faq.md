@@ -51,8 +51,8 @@ clipboard otherwise. Your terminal must allow OSC 52; `osc52_max_bytes` caps how
 ## MySQL or MariaDB: something is missing
 
 MySQL support is partial and MariaDB is a best effort (10.6 and newer). MySQL 5.7 and older are
-refused. See [MySQL](guide/mysql.md) for what it supports and what not, including the plan
-view (on MariaDB without `ANALYZE`) and a typed `USE` (use `:use`).
+refused. See [MySQL](guide/mysql.md) and [MariaDB](guide/mariadb.md) for what each supports and
+what not, including a typed `USE` (use `:use`).
 
 ## Why is my result read-only?
 

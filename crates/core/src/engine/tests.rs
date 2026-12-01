@@ -771,8 +771,9 @@ fn mariadb_plans_hold_on_an_unknown_version() {
         assert_eq!(rules.format(&f), Fact::Known(ExplainFormat::MariaDbJson), "{version:?}");
         assert_eq!(plan_of(&f), Fact::Known(ExplainFormat::MariaDbJson), "{version:?}");
     }
-    assert!(!ExplainFormat::MariaDbJson.analyses());
-    assert!(ExplainFormat::MySqlTree.analyses() && ExplainFormat::PostgresJson.analyses());
+    for f in [ExplainFormat::MariaDbJson, ExplainFormat::MySqlTree, ExplainFormat::PostgresJson] {
+        assert!(f.analyses(), "{f:?}");
+    }
 }
 
 /// A SQLite table of a text column, as a filter writes for it.

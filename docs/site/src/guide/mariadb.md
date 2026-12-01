@@ -16,7 +16,7 @@ and a URL starts with `mariadb://` (or `mysql://`). CI runs the driver's tests a
 | Copy as SQL | Partly | A `TIMESTAMP` value is refused: MariaDB reads no offset in a timestamp. |
 | Edit and apply | Yes | Text is compared under `utf8mb4_nopad_bin` ([Editing data](editing.md)). |
 | Show and open DDL | Yes | As for MySQL. |
-| Query plans | Yes | Asked as JSON (`EXPLAIN FORMAT=JSON`), never with `ANALYZE` ([Plans](plans.md)). |
+| Query plans | Yes | Asked as JSON (`EXPLAIN FORMAT=JSON`); with `ANALYZE` as `ANALYZE FORMAT=JSON`, its writes rolled back as on MySQL, a typed `ANALYZE <statement>` too ([Plans](plans.md)). |
 | Row estimates | Partly | Only for a read of one table; otherwise no estimate. |
 | JSON columns | Yes | A `LONGTEXT` column with its own `json_valid` check is shown as JSON in table tabs and console results, and copied and exported as JSON. |
 | Invisible columns | Yes | Marked `invisible` in the structure and named in a table tab. `Space r u` reads them too (off by default, kept per table), and copies and exports then carry them. |

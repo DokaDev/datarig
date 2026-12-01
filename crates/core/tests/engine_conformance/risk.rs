@@ -84,6 +84,16 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
             ],
         },
         Case {
+            name: "analyze update",
+            input: "ANALYZE FORMAT=JSON UPDATE t SET a = 1 WHERE id = 1",
+            expect: &[
+                (Pg, "Unknown Some(Unparsed) read-only Unparsed"),
+                (MySql, "Write None read-only Class(Write)"),
+                (MariaDb, "Write None read-only Class(Write)"),
+                (Sqlite, "Maintenance None read-only Class(Maintenance)"),
+            ],
+        },
+        Case {
             name: "analyze bare",
             input: "ANALYZE t",
             expect: &[
