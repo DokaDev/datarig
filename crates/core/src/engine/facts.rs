@@ -140,6 +140,7 @@ impl ServerFacts {
             EngineFacts::MySql(_) => EngineId::MySql,
             EngineFacts::MariaDb(_) => EngineId::MariaDb,
             EngineFacts::Sqlite(_) => EngineId::Sqlite,
+            EngineFacts::SqlServer(_) => EngineId::SqlServer,
         }
     }
 
@@ -149,7 +150,7 @@ impl ServerFacts {
     pub fn reports_disagree(&self) -> bool {
         match &self.detail {
             EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.greeting != self.engine(),
-            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => false,
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => false,
         }
     }
 
@@ -169,6 +170,7 @@ pub enum EngineFacts {
     MySql(MyFacts),
     MariaDb(MyFacts),
     Sqlite(SqliteFacts),
+    SqlServer(MssqlFacts),
 }
 
 /// What only a PostgreSQL server has.
@@ -178,6 +180,18 @@ pub struct PgFacts {}
 /// What only a SQLite library has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SqliteFacts {}
+
+/// What only a SQL Server server has, as `SERVERPROPERTY` answered at connect (`None`: not
+/// read, or not answered).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MssqlFacts {
+    /// `SERVERPROPERTY('Edition')`: the edition's name (`Developer Edition (64-bit)`).
+    pub edition: Option<String>,
+    /// `SERVERPROPERTY('EngineEdition')`: which engine runs the database (2 Standard, 3
+    /// Enterprise or Developer, 4 Express, 5 Azure SQL Database, 8 Azure SQL Managed Instance,
+    /// …).
+    pub engine_edition: Option<i32>,
+}
 
 /// What only a MySQL or MariaDB server has.
 #[derive(Clone, Debug, PartialEq, Eq)]

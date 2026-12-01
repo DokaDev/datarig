@@ -20,11 +20,13 @@ mod rules;
 mod session;
 mod spec;
 mod sqlite;
+mod sqlserver;
 mod tx;
 mod why;
 
 pub use facts::{
-    EngineFacts, Fact, MyFacts, PgFacts, PingIdentity, Provider, ServerFacts, SqliteFacts, Support, Topology, Version,
+    EngineFacts, Fact, MssqlFacts, MyFacts, PgFacts, PingIdentity, Provider, ServerFacts, SqliteFacts, Support,
+    Topology, Version,
 };
 pub use id::{EngineId, Expected};
 pub use mariadb::MARIADB_MONITOR;
@@ -40,6 +42,7 @@ pub use spec::{
     ReceiverName, ReplicaWho, ReplicationTerms, ResultTables, RiskRules, RoleWords, Routes, SessionIdName,
     SessionRules, SortRules, TextRules, Transport, TxRules, ValueRules, VersionLine, WaitsAsked,
 };
+pub use sqlserver::READ_ONLY_REFUSED as MSSQL_READ_ONLY_REFUSED;
 pub use tx::{CountInTx, DdlLock, TxAsk, TxNote, TxRefusal, TxStatement, TxVerdict};
 pub use why::{Feature, Why};
 
@@ -60,7 +63,8 @@ pub const LEGACY_FORM_FIELDS: FormFields = FormFields { statement_cache: true, s
 
 impl EngineId {
     /// Every engine, in registry order.
-    pub const ALL: &'static [EngineId] = &[EngineId::Postgres, EngineId::MySql, EngineId::MariaDb, EngineId::Sqlite];
+    pub const ALL: &'static [EngineId] =
+        &[EngineId::Postgres, EngineId::MySql, EngineId::MariaDb, EngineId::Sqlite, EngineId::SqlServer];
 
     /// The engine's row of the registry.
     pub fn spec(self) -> &'static EngineSpec {
@@ -69,6 +73,7 @@ impl EngineId {
             EngineId::MySql => &mysql::SPEC,
             EngineId::MariaDb => &mariadb::SPEC,
             EngineId::Sqlite => &sqlite::SPEC,
+            EngineId::SqlServer => &sqlserver::SPEC,
         }
     }
 }
@@ -98,6 +103,7 @@ pub fn plan_of(f: &ServerFacts) -> Fact<ExplainFormat> {
         EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.greeting,
         EngineFacts::Postgres(_) => EngineId::Postgres,
         EngineFacts::Sqlite(_) => EngineId::Sqlite,
+        EngineFacts::SqlServer(_) => EngineId::SqlServer,
     };
     match &engine.spec().plan {
         Fact::Known(rules) => rules.format(f),
@@ -112,11 +118,11 @@ pub fn plan_of(f: &ServerFacts) -> Fact<ExplainFormat> {
 /// [`EditRules::writer`]), whichever engine its version line names; `None` on an engine whose
 /// sessions say no word, where the driver's answer before any server answered holds
 /// (PostgreSQL: its servers all give its plan and take its edits; SQLite: the library compiled
-/// in is the one every session reaches).
+/// in is the one every session reaches; SQL Server: no plan or edit is built there yet).
 pub fn said_words(f: &ServerFacts) -> Option<(Option<ExplainFormat>, Option<EditFormat>)> {
     let greeting = match &f.detail {
         EngineFacts::MySql(my) | EngineFacts::MariaDb(my) => my.greeting,
-        EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => return None,
+        EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => return None,
     };
     let explain = match plan_of(f) {
         Fact::Known(format) => Some(format),
@@ -126,7 +132,7 @@ pub fn said_words(f: &ServerFacts) -> Option<(Option<ExplainFormat>, Option<Edit
     // the family).
     let edits = match greeting {
         EngineId::MariaDb => EngineId::MariaDb,
-        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite => EngineId::MySql,
+        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => EngineId::MySql,
     };
     let edit = match &edits.spec().edit {
         Fact::Known(rules) => match rules.writer(f) {

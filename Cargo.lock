@@ -1149,6 +1149,7 @@ dependencies = [
  "chrono",
  "crossterm",
  "datarig-core",
+ "datarig-driver-mssql",
  "datarig-driver-mysql",
  "datarig-driver-postgres",
  "datarig-driver-sqlite",

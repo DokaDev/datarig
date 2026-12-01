@@ -86,17 +86,19 @@ pub enum Dbms {
     Postgres,
     MySql,
     Sqlite,
+    SqlServer,
 }
 
 impl Dbms {
-    pub const ALL: [Dbms; 3] = [Dbms::Postgres, Dbms::MySql, Dbms::Sqlite];
+    pub const ALL: [Dbms; 4] = [Dbms::Postgres, Dbms::MySql, Dbms::Sqlite, Dbms::SqlServer];
 
-    /// `dbms` as the file writes it: `"postgres"`, `"mysql"` or `"sqlite"`.
+    /// `dbms` as the file writes it: `"postgres"`, `"mysql"`, `"sqlite"` or `"sqlserver"`.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "postgres" => Some(Dbms::Postgres),
             "mysql" => Some(Dbms::MySql),
             "sqlite" => Some(Dbms::Sqlite),
+            "sqlserver" => Some(Dbms::SqlServer),
             _ => None,
         }
     }
@@ -106,6 +108,7 @@ impl Dbms {
             Dbms::Postgres => "postgres",
             Dbms::MySql => "mysql",
             Dbms::Sqlite => "sqlite",
+            Dbms::SqlServer => "sqlserver",
         }
     }
 
@@ -115,6 +118,7 @@ impl Dbms {
             Dbms::Postgres => "PostgreSQL",
             Dbms::MySql => "MySQL",
             Dbms::Sqlite => "SQLite",
+            Dbms::SqlServer => "SQL Server",
         }
     }
 
@@ -219,6 +223,7 @@ pub struct SessionMap {
     pub postgres: Option<String>,
     pub mysql: Option<String>,
     pub sqlite: Option<String>,
+    pub sqlserver: Option<String>,
 }
 
 impl SessionMap {
@@ -228,6 +233,7 @@ impl SessionMap {
             Dbms::Postgres => self.postgres.as_deref(),
             Dbms::MySql => self.mysql.as_deref(),
             Dbms::Sqlite => self.sqlite.as_deref(),
+            Dbms::SqlServer => self.sqlserver.as_deref(),
         }
     }
 
@@ -237,11 +243,12 @@ impl SessionMap {
             Dbms::Postgres => self.postgres = preset,
             Dbms::MySql => self.mysql = preset,
             Dbms::Sqlite => self.sqlite = preset,
+            Dbms::SqlServer => self.sqlserver = preset,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.postgres.is_none() && self.mysql.is_none() && self.sqlite.is_none()
+        self.postgres.is_none() && self.mysql.is_none() && self.sqlite.is_none() && self.sqlserver.is_none()
     }
 
     /// Every preset it names, with its database.

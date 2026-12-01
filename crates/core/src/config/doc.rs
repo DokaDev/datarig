@@ -129,8 +129,8 @@ pub const TABLES: &[TableDoc] = &[
         header: "[startup.<name>]",
         about: "A Startup SQL preset: settings a query session of one kind of database starts with. \
                 Profiles name it with `startup = \"<name>\"`, environments with `startup = { \
-                postgres = \"<name>\", mysql = \"<name>\", sqlite = \"<name>\" }`. The name `none` \
-                is reserved.",
+                postgres = \"<name>\", mysql = \"<name>\", sqlite = \"<name>\", sqlserver = \"<name>\" \
+                }`. The name `none` is reserved.",
         alias_of: None,
     },
     TableDoc {
@@ -629,7 +629,8 @@ pub const KEYS: &[KeyDoc] = &[
         "policy.<env>",
         "startup",
         "none",
-        "`{ postgres = \"<name>\", mysql = \"<name>\", sqlite = \"<name>\" }`, any left out",
+        "`{ postgres = \"<name>\", mysql = \"<name>\", sqlite = \"<name>\", sqlserver = \"<name>\" }`, any left \
+         out",
         "The Startup SQL preset its profiles' query sessions start with, for each database. A \
          profile may name its own, or `\"none\"`.",
     ),
@@ -708,7 +709,7 @@ pub const KEYS: &[KeyDoc] = &[
         "startup.<name>",
         "dbms",
         "none (required)",
-        "`\"postgres\"`, `\"mysql\"`, `\"sqlite\"`",
+        "`\"postgres\"`, `\"mysql\"`, `\"sqlite\"`, `\"sqlserver\"`",
         "The kind of database the preset is for.",
     ),
     key(

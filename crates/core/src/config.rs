@@ -356,17 +356,20 @@ fn policy_item(name: &str, key: &str, v: &toml::Value, e: &mut policy::Environme
 }
 
 /// `startup` (or its old name `key`) of table `[policy.<name>]`: `{ postgres = "<preset>",
-/// mysql = "<preset>", sqlite = "<preset>" }`, each a preset's name (never empty, never
-/// `"none"`, which is not one).
+/// mysql = "<preset>", sqlite = "<preset>", sqlserver = "<preset>" }`, each a preset's name
+/// (never empty, never `"none"`, which is not one).
 fn session_map(name: &str, key: &str, v: &toml::Value) -> Result<SessionMap, ConfigError> {
-    const ALLOWED: &str = "{ postgres = \"<preset>\", mysql = \"<preset>\", sqlite = \"<preset>\" }";
+    const ALLOWED: &str =
+        "{ postgres = \"<preset>\", mysql = \"<preset>\", sqlite = \"<preset>\", sqlserver = \"<preset>\" }";
     let Some(t) = v.as_table() else {
         return Err(bad(&format!("policy.{name}.{key}"), v).allowed(Some(ALLOWED)));
     };
     let mut map = SessionMap::default();
     for (k, item) in t {
         let key = format!("policy.{name}.{key}.{k}");
-        let Some(dbms) = Dbms::parse(k) else { return Err(bad(&key, item).allowed(Some("postgres, mysql, sqlite"))) };
+        let Some(dbms) = Dbms::parse(k) else {
+            return Err(bad(&key, item).allowed(Some("postgres, mysql, sqlite, sqlserver")));
+        };
         match item.as_str() {
             Some(p) if !p.trim().is_empty() && p != session::NONE => map.set(dbms, Some(p.to_string())),
             _ => return Err(bad(&key, item).allowed(Some("\"<preset>\""))),
@@ -2486,7 +2489,8 @@ fn env_items(e: &policy::Environment) -> [(&'static str, Value, bool); 15] {
     ]
 }
 
-/// An environment's `startup` as written: `{ postgres = "…", mysql = "…", sqlite = "…" }`.
+/// An environment's `startup` as written: `{ postgres = "…", mysql = "…", sqlite = "…",
+/// sqlserver = "…" }`.
 fn session_value(map: &SessionMap) -> Value {
     let mut t = toml_edit::InlineTable::new();
     for (dbms, name) in map.iter() {

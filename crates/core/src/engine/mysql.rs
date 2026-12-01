@@ -119,7 +119,9 @@ impl PlanRules for MysqlPlan {
                 }
             }
             // Never the facts of a MySQL greeting.
-            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => Fact::Unknown(Why::EnginesDisagree),
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
         }
     }
 }
@@ -133,7 +135,9 @@ impl EditRules for MysqlEdits {
                 false => Fact::No(Why::VersionTooOld { needed: EDIT_SINCE }),
             },
             // Never the facts of a MySQL greeting.
-            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => Fact::Unknown(Why::EnginesDisagree),
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
         }
     }
 

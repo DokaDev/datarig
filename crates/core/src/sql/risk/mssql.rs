@@ -36,7 +36,7 @@
 
 use super::repeat::NotRepeatable;
 use super::session_set::{SessionSet, SetProblem, judge};
-use super::{Class, Danger, MAX_BYTES, NoWhere, Risk};
+use super::{Class, Danger, Form, MAX_BYTES, NoWhere, Risk};
 use crate::sql::lexer::mssql::{lex, unreadable};
 use crate::sql::lexer::{Tok, Token};
 use crate::sql::split::{mssql_batches, split_mssql};
@@ -819,6 +819,20 @@ pub fn repeatable(sql: &str) -> Result<(), NotRepeatable> {
         return Err(NotRepeatable::Volatile(c.written.to_string()));
     }
     Ok(())
+}
+
+/// The form of `sql` when it is exactly one statement the server reads, as far as
+/// [`super::Classifier::tx_step`] needs it: a query (`SELECT`, or a `WITH` whose statement is
+/// one), one that calls a built-in whose value is of the moment ([`VOLATILE`]: it runs inside
+/// the transaction), or anything else; `None` for several statements, none, a text the server
+/// cannot read, one cut by a `GO` line and one over [`MAX_BYTES`].
+pub(super) fn form(sql: &str) -> Option<Form> {
+    let stmts = statements(sql).ok()?;
+    let [ws] = stmts.as_slice() else { return None };
+    if calls(ws).iter().any(|c| VOLATILE.contains(&c.name.as_str())) {
+        return Some(Form::Opens);
+    }
+    Some(if is_query(ws) { Form::Query } else { Form::Other })
 }
 
 /// Whether the query `sql` sorts its rows at the top (an `ORDER BY` outside its parentheses).

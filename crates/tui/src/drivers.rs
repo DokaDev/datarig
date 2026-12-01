@@ -5,6 +5,7 @@
 
 use datarig_core::driver::Driver;
 use datarig_core::engine::{self, EngineId, Expected};
+use datarig_driver_mssql::MssqlDriver;
 use datarig_driver_mysql::MyDriver;
 use datarig_driver_postgres::PgDriver;
 use datarig_driver_sqlite::SqliteDriver;
@@ -31,6 +32,7 @@ fn serving(id: EngineId) -> Arc<dyn Driver> {
         EngineId::Postgres => Arc::new(PgDriver),
         EngineId::MySql | EngineId::MariaDb => Arc::new(MyDriver),
         EngineId::Sqlite => Arc::new(SqliteDriver),
+        EngineId::SqlServer => Arc::new(MssqlDriver),
     }
 }
 

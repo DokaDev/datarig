@@ -106,6 +106,13 @@ pub fn format_in(src: &str, opts: Options, indent: &str, d: Dialect) -> Result<(
         }
         // The library has no client commands and no quote `sqlformat` could open.
         Dialect::Sqlite => {}
+        // A `GO` line ends a batch only alone on its line, which the layout would not keep:
+        // refused at the first word `GO`.
+        Dialect::Mssql => {
+            if let Some(t) = input.iter().find(|t| t.is_word() && t.text(src).eq_ignore_ascii_case("GO")) {
+                return Err(Refused::Changed { at: t.start });
+            }
+        }
     }
     masked.push_str(&src[from..]);
     let laid = sqlformat::format(&masked, &sqlformat::QueryParams::None, &fopts);
@@ -130,8 +137,8 @@ pub fn format_in(src: &str, opts: Options, indent: &str, d: Dialect) -> Result<(
         let text = t.text(src);
         let recase = t.kind == Tok::Keyword
             && match d {
-                // SQLite matches keywords and names without ASCII case.
-                Dialect::Postgres | Dialect::Sqlite => true,
+                // SQLite and SQL Server match keywords without ASCII case.
+                Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => true,
                 // A keyword is a plain word: it needs quotes when it is reserved.
                 Dialect::MySql(_) | Dialect::MariaDb(_) => ident::mysql::needs_quotes(text),
             };
@@ -203,7 +210,7 @@ fn layout_only(d: Dialect, toks: &[Token], i: usize, src: &str, after: &str) -> 
                     || (a.kind == Tok::Op && (ta == ":" || ta == "\\"))
                     || tb == "\\"
             }
-            Dialect::Sqlite => false,
+            Dialect::Sqlite | Dialect::Mssql => false,
         };
     if keep && before.is_empty() != after.is_empty() {
         return false;

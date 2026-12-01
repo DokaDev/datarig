@@ -64,7 +64,7 @@ impl TextRules for FamilyText {
                 let greeting = reads_dollar_quotes(my.greeting, my.handshake);
                 let line = match f.engine() {
                     EngineId::MariaDb => Some(DollarQuotes::NotRead),
-                    e @ (EngineId::MySql | EngineId::Postgres | EngineId::Sqlite) => {
+                    e @ (EngineId::MySql | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer) => {
                         f.version_text.as_deref().and_then(Version::parse).map(|v| reads_dollar_quotes(e, v))
                     }
                 };
@@ -76,7 +76,7 @@ impl TextRules for FamilyText {
                 }
             }
             // Never the facts of a MySQL or MariaDB server: the reading before any server said.
-            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => DollarQuotes::NotRead,
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => DollarQuotes::NotRead,
         }
     }
 
@@ -108,8 +108,10 @@ pub(super) fn mysql_near(message: &str) -> Option<&str> {
 fn reads_dollar_quotes(engine: EngineId, v: Version) -> DollarQuotes {
     match engine {
         EngineId::MariaDb => DollarQuotes::NotRead,
-        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite if v >= DOLLAR_QUOTES_FROM => DollarQuotes::Read,
-        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite => DollarQuotes::NotRead,
+        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer if v >= DOLLAR_QUOTES_FROM => {
+            DollarQuotes::Read
+        }
+        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => DollarQuotes::NotRead,
     }
 }
 
@@ -123,7 +125,7 @@ pub(super) fn family_classifier(d: Dialect, j: Judged) -> Classifier {
             Dialect::MySql(mode) => Classifier::MySql(mode, j),
             Dialect::MariaDb(mode) => Classifier::MariaDb(mode, j),
             // Never a dialect of the family's sessions: its own classifier.
-            Dialect::Postgres | Dialect::Sqlite => Classifier::new(Language::Sql(d)),
+            Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => Classifier::new(Language::Sql(d)),
         },
     }
 }
@@ -284,7 +286,9 @@ impl CancelRules for FamilyCancel {
                 Fact::No(why) => Fact::No(why.clone()),
                 Fact::Known(()) | Fact::Unknown(_) => my.marker.clone(),
             },
-            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => Fact::Unknown(Why::NotChecked),
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => {
+                Fact::Unknown(Why::NotChecked)
+            }
         }
     }
 }
@@ -515,7 +519,9 @@ impl ValueRules for FamilyValues {
             (EngineFacts::MySql(_), Fact::Known(_)) => Fact::No(Why::VersionTooOld { needed: since }),
             (EngineFacts::MySql(_), Fact::No(why) | Fact::Unknown(why)) => Fact::Unknown(why.clone()),
             (EngineFacts::MariaDb(_), _) => Fact::No(Why::NotOnEngine),
-            (EngineFacts::Postgres(_) | EngineFacts::Sqlite(_), _) => Fact::Unknown(Why::EnginesDisagree),
+            (EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_), _) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
         }
     }
 }

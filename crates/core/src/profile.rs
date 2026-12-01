@@ -396,10 +396,10 @@ impl ConnectionConfig {
             host: self.host.clone(),
             port: Some(self.port),
             database: self.database.clone(),
-            // MySQL URLs take no parameters: their TLS settings are fields only.
+            // MySQL and SQL Server URLs take no parameters: their TLS settings are fields only.
             params: match scheme {
                 dsn::Scheme::Postgres => self.tls_params(),
-                dsn::Scheme::MySql => Vec::new(),
+                dsn::Scheme::MySql | dsn::Scheme::SqlServer => Vec::new(),
             },
         })
     }

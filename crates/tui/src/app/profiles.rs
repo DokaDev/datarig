@@ -1540,7 +1540,8 @@ impl ProfileForm {
             host: self.host.text().trim().to_string(),
             port: self.port_value(),
             database: self.database.text().to_string(),
-            // A mysql:// URL takes no parameters: MySQL's TLS settings are fields only.
+            // A mysql:// or sqlserver:// URL takes no parameters: their TLS settings are fields
+            // only.
             params: match scheme {
                 Scheme::Postgres => {
                     let mut params = vec![("sslmode".to_string(), self.tls_mode().name(scheme).to_string())];
@@ -1549,7 +1550,7 @@ impl ProfileForm {
                     }
                     params
                 }
-                Scheme::MySql => Vec::new(),
+                Scheme::MySql | Scheme::SqlServer => Vec::new(),
             },
         };
         self.dsn.set(&dsn::format(&d));
@@ -1598,6 +1599,7 @@ impl ProfileForm {
             let name = match d.scheme {
                 Scheme::Postgres => "postgres",
                 Scheme::MySql => "mysql",
+                Scheme::SqlServer => "sqlserver",
             };
             match DRIVERS.iter().position(|x| x.0 == name).filter(|i| self.drivers_enabled[*i]) {
                 Some(i) => {

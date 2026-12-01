@@ -571,18 +571,23 @@ impl ExplainFormat {
             (ExplainFormat::PostgresJson, Dialect::Postgres) => explain::json(sql),
             (ExplainFormat::MySqlTree, Dialect::MySql(mode)) => explain::tree(sql, Judge::mysql(mode)),
             (ExplainFormat::MySqlTree, Dialect::MariaDb(mode)) => explain::tree(sql, Judge::mariadb(mode)),
-            (ExplainFormat::PostgresJson, Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite)
-            | (ExplainFormat::MySqlTree, Dialect::Postgres | Dialect::Sqlite) => Err(explain::NotJson::Unreadable),
+            (
+                ExplainFormat::PostgresJson,
+                Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
+            )
+            | (ExplainFormat::MySqlTree, Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql) => {
+                Err(explain::NotJson::Unreadable)
+            }
             // A text `EXPLAIN` is not asked again in MariaDB's JSON (yet): shown as it came.
             (
                 ExplainFormat::MariaDbJson,
-                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
             ) => Err(explain::NotJson::Unreadable),
             // A text `EXPLAIN` (the library's program) is not asked again as a plan: shown as
             // it came.
             (
                 ExplainFormat::SqliteQueryPlan,
-                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
             ) => Err(explain::NotJson::Unreadable),
         }
     }
@@ -592,17 +597,22 @@ impl ExplainFormat {
         match (self, d) {
             (ExplainFormat::PostgresJson, Dialect::Postgres) => explain::json_text(sql),
             (ExplainFormat::MySqlTree, Dialect::MySql(mode) | Dialect::MariaDb(mode)) => explain::tree_text(sql, mode),
-            (ExplainFormat::PostgresJson, Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite)
-            | (ExplainFormat::MySqlTree, Dialect::Postgres | Dialect::Sqlite) => Err(explain::NotJson::Unreadable),
+            (
+                ExplainFormat::PostgresJson,
+                Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
+            )
+            | (ExplainFormat::MySqlTree, Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql) => {
+                Err(explain::NotJson::Unreadable)
+            }
             (
                 ExplainFormat::MariaDbJson,
-                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
             ) => Err(explain::NotJson::Unreadable),
             // A text `EXPLAIN` (the library's program) is not asked again as a plan: shown as
             // it came.
             (
                 ExplainFormat::SqliteQueryPlan,
-                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
             ) => Err(explain::NotJson::Unreadable),
         }
     }
@@ -623,11 +633,13 @@ pub fn is_explain(sql: &str) -> bool {
 
 /// `sql`, text in dialect `d`, starts with `EXPLAIN` (comments and blanks before it skipped).
 /// MySQL: also its synonyms `DESCRIBE` and `DESC` (which describe a table too), and the opening
-/// of an executable comment before it is skipped.
+/// of an executable comment before it is skipped. SQL Server: never.
 pub fn is_explain_in(sql: &str, d: Dialect) -> bool {
     let words: &[&str] = match d {
         Dialect::Postgres | Dialect::Sqlite => &["EXPLAIN"],
         Dialect::MySql(_) | Dialect::MariaDb(_) => &["EXPLAIN", "DESCRIBE", "DESC"],
+        // T-SQL has no `EXPLAIN`: a plan is asked with `SET SHOWPLAN_XML`.
+        Dialect::Mssql => &[],
     };
     crate::sql::lexer::lex_in(sql, d)
         .into_iter()
