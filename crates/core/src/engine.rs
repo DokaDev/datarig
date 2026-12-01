@@ -27,6 +27,7 @@ pub use facts::{
     EngineFacts, Fact, MyFacts, PgFacts, PingIdentity, Provider, ServerFacts, SqliteFacts, Support, Topology, Version,
 };
 pub use id::{EngineId, Expected};
+pub use mariadb::MARIADB_MONITOR;
 pub use mysql_family::{MYSQL_FILTER_CALLS, MYSQL_REFUSED_CALLS};
 pub use postgres::{PG_FILTER_CALLS, PG_REFUSED_CALLS};
 pub use postgres::{PG_PLAN, TX_ROLLBACK_ANSWER_WAIT};

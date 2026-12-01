@@ -211,23 +211,25 @@ pub enum Decision {
 /// The grant that shows a PostgreSQL session's start and statement times to an account.
 const PG_READ_ALL_STATS: Need = Need::Grant("pg_read_all_stats");
 
-/// The monitor rules of the engine whose probe gave `format`, checked to read it: why there are
-/// none ([`Why::EnginesDisagree`] when they do not read it). Every question of an action asks
-/// them so, first.
+/// The monitor rules of the engine whose probe gave `format`, checked to read it and to act on
+/// its server: why there are none ([`Why::EnginesDisagree`] when they do not read it, the
+/// rules' own reason when they do not act). Every question of an action asks them so, first.
 pub fn rules_for(format: &MonitorFormat) -> Result<&'static dyn MonitorRules, Why> {
     rules_for_with(format.rules(), format)
 }
 
-/// [`rules_for`] of the registry's answer `lookup` for `format`: the rules, when they read it.
+/// [`rules_for`] of the registry's answer `lookup` for `format`: the rules, when they read it
+/// and act on its server.
 pub fn rules_for_with(
     lookup: Result<&'static dyn MonitorRules, Why>,
     format: &MonitorFormat,
 ) -> Result<&'static dyn MonitorRules, Why> {
     let rules = lookup?;
-    match rules.reads(format) {
-        true => Ok(rules),
-        false => Err(Why::EnginesDisagree),
+    if !rules.reads(format) {
+        return Err(Why::EnginesDisagree);
     }
+    rules.acts(format)?;
+    Ok(rules)
 }
 
 /// What may be offered for `row` of a server read with `format`, on a profile that is

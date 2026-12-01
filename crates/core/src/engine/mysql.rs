@@ -210,7 +210,15 @@ impl MonitorRules for MysqlMonitorRules {
     fn reads(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::MySql(_) => true,
-            MonitorFormat::Postgres(_) => false,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => false,
+        }
+    }
+
+    /// Always on its own servers.
+    fn acts(&self, f: &MonitorFormat) -> Result<(), Why> {
+        match f {
+            MonitorFormat::MySql(_) => Ok(()),
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => Err(Why::EnginesDisagree),
         }
     }
 
@@ -219,7 +227,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn unconfirmed(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::MySql(my) => my.unconfirmed,
-            MonitorFormat::Postgres(_) => true,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => true,
         }
     }
 
@@ -228,7 +236,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn identifies(&self, f: &MonitorFormat, _: &SessionRow) -> bool {
         match f {
             MonitorFormat::MySql(_) => true,
-            MonitorFormat::Postgres(_) => false,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => false,
         }
     }
 
@@ -241,7 +249,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn pooled(&self, f: &MonitorFormat) -> bool {
         match f {
             MonitorFormat::MySql(_) => false,
-            MonitorFormat::Postgres(_) => true,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => true,
         }
     }
 
@@ -266,14 +274,16 @@ impl MonitorRules for MysqlMonitorRules {
             (MonitorFormat::MySql(_), ActionKind::Terminate) => {
                 Ask::Modal { warnings: vec![Warning::MySqlTerminateKeepsNonTx] }
             }
-            (MonitorFormat::Postgres(_), ActionKind::Cancel | ActionKind::Terminate) => Ask::Modal {
-                warnings: vec![
-                    Warning::WeakIdentity,
-                    Warning::MySqlMaintenance,
-                    Warning::MySqlMayLeaveHalfDone,
-                    Warning::MySqlTerminateKeepsNonTx,
-                ],
-            },
+            (MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_), ActionKind::Cancel | ActionKind::Terminate) => {
+                Ask::Modal {
+                    warnings: vec![
+                        Warning::WeakIdentity,
+                        Warning::MySqlMaintenance,
+                        Warning::MySqlMayLeaveHalfDone,
+                        Warning::MySqlTerminateKeepsNonTx,
+                    ],
+                }
+            }
         }
     }
 
@@ -291,7 +301,7 @@ impl MonitorRules for MysqlMonitorRules {
     fn denied(&self, f: &MonitorFormat, target: &ActionTarget, via: Via, e: NativeError) -> Option<Denied> {
         let my = match f {
             MonitorFormat::MySql(my) => my,
-            MonitorFormat::Postgres(_) => return None,
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => return None,
         };
         let errno = match e {
             NativeError::MySql { errno } => errno,

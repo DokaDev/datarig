@@ -1009,3 +1009,42 @@ fn a_read_only_profile_is_refused_before_the_rules_are_looked_up() {
         }
     }
 }
+
+/// MariaDB's monitor rules read only a MariaDB format and refuse every action on it
+/// ([`Why::NotBuilt`]) before any other question: no offer, no target, no route, no reading
+/// of a refusal. Through the registry, which has no MariaDB rules yet, the same. A read-only
+/// profile is told first.
+#[test]
+fn mariadb_rules_refuse_every_action() {
+    use crate::engine::MARIADB_MONITOR;
+    use crate::monitor::MariaDbMonitor;
+    let mariadb = MonitorFormat::MariaDb(MariaDbMonitor { version: 110413, flavour: Flavour::Standard });
+    let (my, my_list) = my_root();
+    let row = by_id(&my_list, 18986).clone();
+    assert!(rules_for_with(Ok(MARIADB_MONITOR), &mariadb).is_err_and(|w| w == Why::NotBuilt));
+    assert!(rules_for(&mariadb).is_err_and(|w| w == Why::NotBuilt));
+    for kind in BOTH {
+        let refused = Decision::Refuse(Refusal::Engine(Why::NotBuilt));
+        assert_eq!(decide_with(|_| Ok(MARIADB_MONITOR), &mariadb, &row, false, kind), refused, "{kind:?}");
+        assert_eq!(decide(&mariadb, &row, false, kind), refused, "{kind:?}");
+        assert_eq!(
+            decide_with(|_| Ok(MARIADB_MONITOR), &mariadb, &row, true, kind),
+            Decision::Refuse(Refusal::ReadOnly)
+        );
+    }
+    assert_eq!(target_with(Ok(MARIADB_MONITOR), &mariadb, &row), None);
+    assert_eq!(route_with(Ok(MARIADB_MONITOR), &mariadb), Err(Why::NotBuilt));
+    for error in
+        [NativeError::MySql { errno: MYSQL_KILL_DENIED }, NativeError::Pg { sqlstate: PG_INSUFFICIENT_PRIVILEGE }]
+    {
+        assert_eq!(denied_with(Ok(MARIADB_MONITOR), &mariadb, &who("alice"), Via::Standard, error), None);
+    }
+    // Crossed with the other engines' formats and rules: the engines disagree.
+    let pg = pg_format(Route::Direct);
+    for format in [&pg, &my] {
+        assert!(rules_for_with(Ok(MARIADB_MONITOR), format).is_err_and(|w| w == Why::EnginesDisagree));
+    }
+    for id in [EngineId::Postgres, EngineId::MySql] {
+        assert!(rules_for_with(Ok(engine_rules(id)), &mariadb).is_err_and(|w| w == Why::EnginesDisagree));
+    }
+}

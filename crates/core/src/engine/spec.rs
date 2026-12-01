@@ -1,6 +1,6 @@
 //! What is fixed per engine, known without a connection: one [`EngineSpec`] per engine.
 
-use super::{CountInTx, EngineId, Fact, OpenVerdict, ReadOnlyProof, ServerFacts, Support, TxStatement, TxVerdict};
+use super::{CountInTx, EngineId, Fact, OpenVerdict, ReadOnlyProof, ServerFacts, Support, TxStatement, TxVerdict, Why};
 use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
 };
@@ -276,11 +276,16 @@ pub trait PlanRules: Sync {
 
 /// What a monitor may do to the other sessions of an engine's servers, for a server its probe
 /// read as `f` ([`crate::monitor::action`] asks them). [`MonitorRules::reads`] says whether `f`
-/// is the engine's own; the other methods are asked only after it, and answer another engine's
-/// `f` on the side that offers and sends nothing.
+/// is the engine's own and [`MonitorRules::acts`] whether the monitor acts on its server; an
+/// action asks the other methods only after both, and they answer another engine's `f` on the
+/// side that offers and sends nothing.
 pub trait MonitorRules: Sync {
     /// Whether `f` is a format of the engine's servers.
     fn reads(&self, f: &MonitorFormat) -> bool;
+
+    /// Whether the monitor may act on the other sessions of the server of `f` at all, or why
+    /// not: asked right after [`MonitorRules::reads`], before any other question of an action.
+    fn acts(&self, f: &MonitorFormat) -> Result<(), Why>;
 
     /// The monitor's connection could not be confirmed to reach the server directly: its
     /// actions could reach another session.

@@ -2,18 +2,23 @@
 //! provider's procedures that stop a session when the standard statement is refused, the codes
 //! that call for them, and the grants and service accounts a refusal names; and what the
 //! monitor's views call things on each engine (`MonitorRules::terms`); and where MySQL's row lock
-//! waits are read (`format::confirms_server`, `MySqlMonitor::lock_waits`). MariaDB has no monitor
-//! rules (its probe is refused at any version), so it has no route and no terms.
+//! waits are read (`format::confirms_server`, `MySqlMonitor::lock_waits`); and whether an action
+//! may be asked at all (`action::rules_for`). MariaDB has no monitor rules in its registry row
+//! (its probe is refused at any version), so it has no route and no terms; its own rules
+//! (`engine::MARIADB_MONITOR`) refuse every action.
 
 use crate::Case;
 use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 use datarig_core::engine::{
-    EngineFacts, EngineId, Fact, MonitorTerms, MyFacts, ReplicationTerms, ServerFacts, Topology, Version, Why,
+    EngineFacts, EngineId, Fact, MARIADB_MONITOR, MonitorTerms, MyFacts, ReplicationTerms, ServerFacts, Topology,
+    Version, Why,
 };
-use datarig_core::monitor::action::route;
+use datarig_core::monitor::action::{route, rules_for, rules_for_with};
 use datarig_core::monitor::decode::{self, Answer};
 use datarig_core::monitor::format::confirms_server;
-use datarig_core::monitor::{Flavour, MonitorFormat, MySqlMonitor, Part, PgMonitor, Readable, Route, Timestamp};
+use datarig_core::monitor::{
+    Flavour, MariaDbMonitor, MonitorFormat, MySqlMonitor, Part, PgMonitor, Readable, Route, Timestamp,
+};
 
 /// A PostgreSQL server of `flavour`, as its probe reads it.
 fn pg(flavour: Flavour) -> MonitorFormat {
@@ -173,6 +178,52 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
+    ]
+}
+
+/// Whether an action on another session may be asked on a server of column `e` of `flavour`,
+/// as `action::rules_for` answers before any other question of an action: through the
+/// registry, then through the engine's own rules (MariaDB's are not in the registry yet).
+pub fn acts_of(e: Engine, flavour: &Flavour) -> String {
+    let (format, own) = match e {
+        Pg | MySql => {
+            let format = match e {
+                Pg => pg(*flavour),
+                _ => mysql(*flavour),
+            };
+            let Ok(own) = format.rules() else { panic!("{e:?} has monitor rules") };
+            (format, own)
+        }
+        MariaDb => (MonitorFormat::MariaDb(MariaDbMonitor { version: 110413, flavour: *flavour }), MARIADB_MONITOR),
+        Engine::Sqlite => return none(EngineId::Sqlite),
+        other => panic!("{other:?} is not a column of the monitor actions table"),
+    };
+    let answer = |r: Result<_, Why>| match r {
+        Ok(_) => "Ok".to_string(),
+        Err(why) => format!("Err({why:?})"),
+    };
+    format!("registry {} | own rules {}", answer(rules_for(&format)), answer(rules_for_with(Ok(own), &format)))
+}
+
+/// Actions are asked on PostgreSQL and MySQL on every provider; on MariaDB never yet.
+pub fn acts_cases() -> Vec<Case<Flavour>> {
+    let case = |name, input| Case {
+        name,
+        input,
+        expect: &[
+            (Pg, "registry Ok | own rules Ok"),
+            (MySql, "registry Ok | own rules Ok"),
+            (MariaDb, "registry Err(NotBuilt) | own rules Err(NotBuilt)"),
+            (Sqlite, NO_MONITOR),
+        ],
+    };
+    vec![
+        case("standard", Flavour::Standard),
+        case("Amazon RDS", Flavour::AmazonRds),
+        case("Amazon Aurora", Flavour::AmazonAurora),
+        case("Google Cloud SQL", Flavour::GoogleCloudSql),
+        case("Google AlloyDB", Flavour::GoogleAlloyDb),
+        case("Azure Database", Flavour::AzureDatabase),
     ]
 }
 

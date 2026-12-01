@@ -17,6 +17,7 @@ impl MonitorFormat {
         match self {
             MonitorFormat::Postgres(_) => EngineId::Postgres,
             MonitorFormat::MySql(_) => EngineId::MySql,
+            MonitorFormat::MariaDb(_) => EngineId::MariaDb,
         }
     }
 
@@ -25,6 +26,7 @@ impl MonitorFormat {
         match self {
             MonitorFormat::Postgres(pg) => pg.flavour,
             MonitorFormat::MySql(my) => my.flavour,
+            MonitorFormat::MariaDb(m) => m.flavour,
         }
     }
 
