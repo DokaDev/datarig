@@ -1,0 +1,364 @@
+//! A query session running statements against a real SQL Server (2022 and 2025 in CI's
+//! `integration (SQL Server)` jobs): results and their pages, the outcome of a write, the events
+//! of a run of several statements, a batch of several statements, what the server says beside
+//! (`PRINT`, result sets after the first), the transaction the server reports (nested, ended by
+//! a failure), a cancel while a statement runs (the session stays usable, in a transaction
+//! too), a lock wait past the session's limit, and the values of every type as the server
+//! writes them.
+//!
+//! `DATARIG_TEST_MSSQL_URL` and `DATARIG_TEST_MSSQL_ADMIN_URL` as for `integration_mssql.rs`;
+//! unset, each test prints `SKIPPED` (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only
+//! temporary tables (`#zz_…`, `##zz_…`) are made, and they end with their session.
+
+use datarig_core::driver::{
+    Cell, ConnectOptions, DbCommand, DbError, DbEvent, Driver, Outcome, PagingMode, ServerEnd, Session, SessionRole,
+    TxRule,
+};
+use datarig_core::profile::ConnectionConfig;
+use datarig_driver_mssql::MssqlDriver;
+use std::io::Write;
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+struct Env {
+    url: String,
+    admin: String,
+}
+
+fn env(test: &str) -> Option<Env> {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    match (var("DATARIG_TEST_MSSQL_URL"), var("DATARIG_TEST_MSSQL_ADMIN_URL")) {
+        (Some(url), Some(admin)) => Some(Env { url, admin }),
+        _ => {
+            if std::env::var("DATARIG_REQUIRE_MSSQL").is_ok_and(|v| v == "1") {
+                panic!("DATARIG_TEST_MSSQL_URL and DATARIG_TEST_MSSQL_ADMIN_URL must be set when DATARIG_REQUIRE_MSSQL=1");
+            }
+            let _ = writeln!(std::io::stderr(), "SKIPPED {test}: see integration_mssql.rs for the server to start");
+            None
+        }
+    }
+}
+
+fn profile(url: &str) -> ConnectionConfig {
+    ConnectionConfig {
+        name: "zz_mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.to_string()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    }
+}
+
+/// The next event, within 30 seconds.
+async fn next(rx: &mut UnboundedReceiver<DbEvent>) -> DbEvent {
+    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("an event in time").expect("an event")
+}
+
+/// A query session of `url` with pages of `page` rows, opened.
+async fn open_with(url: &str, opts: ConnectOptions) -> (Session, UnboundedReceiver<DbEvent>) {
+    let (events, mut rx) = unbounded_channel();
+    let session = MssqlDriver.connect(&profile(url), SessionRole::Query, opts, events);
+    loop {
+        match next(&mut rx).await {
+            DbEvent::Connected => return (session, rx),
+            DbEvent::ConnectFailed { error, .. } => panic!("the session opens: {error:?}"),
+            _ => {}
+        }
+    }
+}
+
+async fn open(url: &str, page: usize) -> (Session, UnboundedReceiver<DbEvent>) {
+    open_with(url, ConnectOptions::new(page, SessionRole::Query, "zz-run")).await
+}
+
+fn execute(id: u64, statements: &[&str]) -> DbCommand {
+    execute_max(id, statements, None)
+}
+
+fn execute_max(id: u64, statements: &[&str], max_rows: Option<u64>) -> DbCommand {
+    DbCommand::Execute {
+        id,
+        statements: statements.iter().map(|s| s.to_string()).collect(),
+        paging: PagingMode::Hold,
+        tx: TxRule::Auto,
+        max_rows,
+    }
+}
+
+/// Every event up to the run's answer (`Page`, `Done` or `Failed` of `id`), the answer last.
+async fn run(session: &Session, rx: &mut UnboundedReceiver<DbEvent>, id: u64, statements: &[&str]) -> Vec<DbEvent> {
+    session.send(execute(id, statements));
+    answer(rx, id).await
+}
+
+async fn answer(rx: &mut UnboundedReceiver<DbEvent>, id: u64) -> Vec<DbEvent> {
+    let mut out = Vec::new();
+    loop {
+        let e = next(rx).await;
+        let last = matches!(&e, DbEvent::Page { id: i, .. } | DbEvent::Done { id: i, .. } | DbEvent::Failed { id: i, .. } if *i == id);
+        out.push(e);
+        if last {
+            return out;
+        }
+    }
+}
+
+/// The rows of a run's answer, which must be one page with every row.
+fn answered(events: &[DbEvent]) -> Vec<Vec<Cell>> {
+    match events.last() {
+        Some(DbEvent::Page { rows, more: false, .. }) => rows.clone(),
+        other => panic!("one page with every row: {other:?} ({events:?})"),
+    }
+}
+
+fn text(v: &str) -> Cell {
+    Some(v.to_string())
+}
+
+/// The transaction events of a run, in order (`true`: open), and how a failure ended one.
+fn tx(events: &[DbEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            DbEvent::TxOpen(open) => Some(format!("open {open}")),
+            DbEvent::TxClosedBy { how: ServerEnd::RolledBack, .. } => Some("rolled back".to_string()),
+            DbEvent::TxClosedBy { how, .. } => Some(format!("closed {how:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_read_answers_its_columns_and_rows() {
+    let Some(env) = env("a_read_answers_its_columns_and_rows") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let events = run(&session, &mut rx, 1, &["SELECT CAST(1 AS int) AS n, N'é ü' AS t, CAST(NULL AS int) AS z"]).await;
+    let Some(DbEvent::Page { columns: Some(columns), .. }) = events.last() else { panic!("a page: {events:?}") };
+    let names: Vec<_> = columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["n", "t", "z"]);
+    assert_eq!(answered(&events), vec![vec![text("1"), text("é ü"), None]]);
+    session.close();
+}
+
+#[tokio::test]
+async fn a_write_answers_how_many_rows_it_changed() {
+    let Some(env) = env("a_write_answers_how_many_rows_it_changed") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let events = run(&session, &mut rx, 1, &["CREATE TABLE #zz_w (id int)"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Done { outcome: Outcome::Command(_), .. })), "{events:?}");
+    let events = run(&session, &mut rx, 2, &["INSERT INTO #zz_w VALUES (1), (2), (3)"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Done { outcome: Outcome::Affected(3), .. })), "{events:?}");
+    let events = run(&session, &mut rx, 3, &["UPDATE #zz_w SET id = id + 1 WHERE id > 1"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Done { outcome: Outcome::Affected(2), .. })), "{events:?}");
+    session.close();
+}
+
+#[tokio::test]
+async fn a_run_of_several_statements_says_each_ones_start_and_end() {
+    let Some(env) = env("a_run_of_several_statements_says_each_ones_start_and_end") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let events = run(&session, &mut rx, 1, &["CREATE TABLE #zz_s (id int)", "SELECT 7 AS seven"]).await;
+    let order: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            DbEvent::Started { index, .. } => Some(format!("started {index}")),
+            DbEvent::Finished { index, .. } => Some(format!("finished {index}")),
+            DbEvent::Page { .. } => Some("page".to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["started 0", "finished 0", "started 1", "page"]);
+    assert_eq!(answered(&events), vec![vec![text("7")]]);
+    // A failure stops the run: the statements after it do not run.
+    let events = run(&session, &mut rx, 2, &["SELECT 1 FROM zz_no_such_table", "INSERT INTO #zz_s VALUES (1)"]).await;
+    let Some(DbEvent::Failed { error: DbError::Server(m), cancelled: false, .. }) = events.last() else {
+        panic!("the first statement fails the run: {events:?}")
+    };
+    assert!(m.to_string().contains("208"), "{m}");
+    let events = run(&session, &mut rx, 3, &["SELECT COUNT(*) FROM #zz_s"]).await;
+    assert_eq!(answered(&events), vec![vec![text("0")]]);
+    session.close();
+}
+
+#[tokio::test]
+async fn a_batch_of_statements_keeps_its_variables_and_says_what_the_server_said() {
+    let Some(env) = env("a_batch_of_statements_keeps_its_variables_and_says_what_the_server_said") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let events = run(&session, &mut rx, 1, &["DECLARE @x int = 5 PRINT 'zz said' SELECT @x AS x SELECT 2 AS later"]).await;
+    assert_eq!(answered(&events), vec![vec![text("5")]]);
+    let info = events.iter().find_map(|e| match e {
+        DbEvent::Info { info, .. } => Some(info.clone()),
+        _ => None,
+    });
+    let info = info.expect("what the server said beside");
+    assert_eq!(info.message.as_deref(), Some("zz said"));
+    assert_eq!(info.more_results, 1);
+    session.close();
+}
+
+#[tokio::test]
+async fn a_result_comes_page_by_page_and_stops_at_its_cap() {
+    let Some(env) = env("a_result_comes_page_by_page_and_stops_at_its_cap") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let sql = "SELECT TOP 250 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns";
+    let events = run(&session, &mut rx, 1, &[sql]).await;
+    let Some(DbEvent::Page { rows, more: true, .. }) = events.last() else { panic!("a first page: {events:?}") };
+    assert_eq!(rows.len(), 100);
+    session.send(DbCommand::FetchMore { id: 1 });
+    let DbEvent::Page { rows, more: true, columns: None, .. } = next(&mut rx).await else { panic!("a second page") };
+    assert_eq!((rows.len(), rows[0][0].as_deref()), (100, Some("101")));
+    session.send(DbCommand::FetchMore { id: 1 });
+    let DbEvent::Page { rows, more: false, .. } = next(&mut rx).await else { panic!("the last page") };
+    assert_eq!(rows.len(), 50);
+    // Capped: no row past the cap, and the result ends there.
+    session.send(execute_max(2, &[sql], Some(150)));
+    let events = answer(&mut rx, 2).await;
+    assert!(matches!(events.last(), Some(DbEvent::Page { more: true, .. })));
+    session.send(DbCommand::FetchMore { id: 2 });
+    let DbEvent::Page { rows: capped, more: false, .. } = next(&mut rx).await else { panic!("the capped last page") };
+    assert_eq!(capped.len(), 50);
+    // A command while a result is held ends it first, then is answered.
+    session.send(execute(3, &[sql]));
+    let _ = answer(&mut rx, 3).await;
+    let events = run(&session, &mut rx, 4, &["SELECT 4 AS four"]).await;
+    assert_eq!(answered(&events), vec![vec![text("4")]]);
+    session.close();
+}
+
+#[tokio::test]
+async fn transactions_are_the_servers_nested_and_ended_by_a_failure() {
+    let Some(env) = env("transactions_are_the_servers_nested_and_ended_by_a_failure") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    assert_eq!(tx(&run(&session, &mut rx, 1, &["BEGIN TRAN"]).await), ["open true"]);
+    // Nested: only the outermost COMMIT ends it.
+    assert!(tx(&run(&session, &mut rx, 2, &["BEGIN TRANSACTION"]).await).is_empty());
+    assert!(tx(&run(&session, &mut rx, 3, &["COMMIT"]).await).is_empty());
+    assert_eq!(tx(&run(&session, &mut rx, 4, &["COMMIT"]).await), ["open false"]);
+    // A failure under XACT_ABORT rolls the whole transaction back.
+    assert_eq!(tx(&run(&session, &mut rx, 5, &["BEGIN TRAN"]).await), ["open true"]);
+    let events = run(&session, &mut rx, 6, &["SET XACT_ABORT ON SELECT CAST('x' AS int)"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { .. })), "{events:?}");
+    assert_eq!(tx(&events), ["rolled back", "open false"]);
+    // A ROLLBACK with none open is the server's error, and nothing changes.
+    let events = run(&session, &mut rx, 7, &["SET XACT_ABORT OFF ROLLBACK"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { error: DbError::Server(_), .. })), "{events:?}");
+    assert!(tx(&events).is_empty());
+    let events = run(&session, &mut rx, 8, &["SELECT @@TRANCOUNT"]).await;
+    assert_eq!(answered(&events), vec![vec![text("0")]]);
+    session.close();
+}
+
+#[tokio::test]
+async fn a_cancel_stops_the_statement_and_the_session_goes_on() {
+    let Some(env) = env("a_cancel_stops_the_statement_and_the_session_goes_on") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    for (id, open_tx) in [(1, false), (3, true)] {
+        if open_tx {
+            assert_eq!(tx(&run(&session, &mut rx, 2, &["BEGIN TRAN"]).await), ["open true"]);
+        }
+        session.send(execute(id, &["WAITFOR DELAY '00:00:30'"]));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let asked = std::time::Instant::now();
+        session.cancel();
+        let events = answer(&mut rx, id).await;
+        assert!(matches!(events.last(), Some(DbEvent::Failed { cancelled: true, .. })), "{events:?}");
+        assert!(asked.elapsed() < Duration::from_secs(10), "stopped in time");
+    }
+    // The transaction stays open after the cancel, and the session goes on in it.
+    let events = run(&session, &mut rx, 4, &["SELECT @@TRANCOUNT"]).await;
+    assert_eq!(answered(&events), vec![vec![text("1")]]);
+    assert_eq!(tx(&run(&session, &mut rx, 5, &["ROLLBACK"]).await), ["open false"]);
+    // A cancel while rows come.
+    session.send(execute(6, &["SELECT a.object_id FROM sys.all_columns a CROSS JOIN sys.all_columns b"]));
+    let first = next(&mut rx).await;
+    session.cancel();
+    let mut events = vec![first];
+    if !matches!(events[0], DbEvent::Page { .. } | DbEvent::Failed { .. }) {
+        events.extend(answer(&mut rx, 6).await);
+    }
+    if matches!(events.last(), Some(DbEvent::Page { more: true, .. })) {
+        session.send(DbCommand::FetchMore { id: 6 });
+        loop {
+            match next(&mut rx).await {
+                DbEvent::Page { more: true, .. } => session.send(DbCommand::FetchMore { id: 6 }),
+                e => {
+                    events.push(e);
+                    break;
+                }
+            }
+        }
+    }
+    let events = run(&session, &mut rx, 7, &["SELECT 7"]).await;
+    assert_eq!(answered(&events), vec![vec![text("7")]]);
+    session.close();
+}
+
+#[tokio::test]
+async fn a_lock_held_past_the_sessions_limit_fails_as_a_lock_wait() {
+    let Some(env) = env("a_lock_held_past_the_sessions_limit_fails_as_a_lock_wait") else { return };
+    let table = format!("##zz_lock_{}", std::process::id());
+    let (holder, mut hrx) = open(&env.admin, 100).await;
+    let create = format!("CREATE TABLE {table} (id int)");
+    let _ = run(&holder, &mut hrx, 1, &[&create]).await;
+    let lock = format!("BEGIN TRAN INSERT INTO {table} WITH (TABLOCKX) VALUES (1)");
+    assert_eq!(tx(&run(&holder, &mut hrx, 2, &[&lock]).await), ["open true"]);
+    let opts = ConnectOptions {
+        lock_wait: Some(Duration::from_millis(200)),
+        ..ConnectOptions::new(100, SessionRole::Query, "zz-lock")
+    };
+    let (session, mut rx) = open_with(&env.url, opts).await;
+    let read = format!("SELECT COUNT(*) FROM {table}");
+    let events = run(&session, &mut rx, 1, &[&read]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { error: DbError::LockTimeout(_), .. })), "{events:?}");
+    let _ = run(&holder, &mut hrx, 3, &["ROLLBACK"]).await;
+    let drop = format!("DROP TABLE {table}");
+    let _ = run(&holder, &mut hrx, 4, &[&drop]).await;
+    session.close();
+    holder.close();
+}
+
+#[tokio::test]
+async fn values_are_shown_as_the_server_writes_them() {
+    let Some(env) = env("values_are_shown_as_the_server_writes_them") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let sql = "SELECT CAST(255 AS tinyint), CAST(-32768 AS smallint), CAST(-2147483648 AS int), \
+         CAST(9223372036854775807 AS bigint), CAST(12345 AS decimal(10,0)), CAST(-1.50 AS decimal(10,2)), \
+         CAST(922337203685477.5807 AS money), CAST(-214748.3648 AS smallmoney), CAST(0.1 AS float), \
+         CAST(1.5 AS real), CAST(1 AS bit), N'Ω', CAST('abc' AS varchar(10)), CAST('2024-02-29' AS date), \
+         CAST('23:59:59.1234567' AS time(7)), CAST('0001-01-01T00:00:00.1' AS datetime2(1)), \
+         CAST('2024-02-29T12:34:56.1234567+05:30' AS datetimeoffset), CAST('2024-02-29T12:34:56.997' AS datetime), \
+         CAST('2024-02-29T12:35' AS smalldatetime), CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), \
+         CAST(0x00FF AS varbinary(4)), CAST(N'<a b=\"1\"/>' AS xml), CAST(CAST(7 AS int) AS sql_variant), \
+         CAST(N'/1/2/' AS hierarchyid), CAST(NULL AS datetime2)";
+    let events = run(&session, &mut rx, 1, &[sql]).await;
+    let expected = [
+        "255",
+        "-32768",
+        "-2147483648",
+        "9223372036854775807",
+        "12345",
+        "-1.50",
+        "922337203685477.5807",
+        "-214748.3648",
+        "0.1",
+        "1.5",
+        "1",
+        "Ω",
+        "abc",
+        "2024-02-29",
+        "23:59:59.1234567",
+        "0001-01-01 00:00:00.1",
+        "2024-02-29 12:34:56.1234567 +05:30",
+        "2024-02-29 12:34:56.997",
+        "2024-02-29 12:35:00",
+        "6F9619FF-8B86-D011-B42D-00C04FC964FF",
+        "0x00FF",
+        "<a b=\"1\"/>",
+        "7",
+        "0x5AC0",
+    ];
+    let mut want: Vec<Cell> = expected.iter().map(|v| text(v)).collect();
+    want.push(None);
+    assert_eq!(answered(&events), vec![want]);
+    session.close();
+}
