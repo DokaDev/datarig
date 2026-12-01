@@ -3364,3 +3364,52 @@ fn a_mariadb_monitor_asks_as_mysql_and_refuses_unconfirmed() {
     }
     assert!(actions_sent(&mut h).is_empty());
 }
+
+/// MariaDB and MySQL: where the probe read `performance_schema` off, `c` and `X` are refused
+/// with that reason, and a later answer that nothing was sent says it too; where it is on but the
+/// connection was not confirmed (a proxy, or the account cannot read it), the words stay the
+/// general ones.
+#[test]
+fn a_performance_schema_off_refusal_says_so() {
+    use datarig_core::monitor::MariaDbMonitor;
+    use datarig_core::monitor::format::MySqlMonitor;
+    let off = "This server has performance_schema off, so the monitor cannot confirm which session an action \
+               would reach. Turn performance_schema on (a server setting; MariaDB ships it off) to cancel or end \
+               sessions";
+    let general = "This monitor connection could not be confirmed to reach the server directly, so an action \
+                   could reach a different session (performance_schema off or not readable, or a proxy or load \
+                   balancer in between)";
+    let MonitorFormat::MariaDb(m) = mariadb_format() else { unreachable!("a MariaDB format") };
+    let MonitorFormat::MySql(my) = mysql_format() else { unreachable!("a MySQL format") };
+    let cases = [
+        (MonitorFormat::MariaDb(MariaDbMonitor { performance_schema: false, unconfirmed: true, ..m.clone() }), off),
+        (MonitorFormat::MariaDb(MariaDbMonitor { performance_schema: true, unconfirmed: true, ..m }), general),
+        (MonitorFormat::MySql(MySqlMonitor { performance_schema: false, unconfirmed: true, ..my.clone() }), off),
+        (MonitorFormat::MySql(MySqlMonitor { performance_schema: true, unconfirmed: true, ..my.clone() }), general),
+    ];
+    for (format, text) in cases {
+        let mut h = sessions_on(Harness::connected(Lang::En), format.clone(), mysql_rows("SELECT SLEEP(60)"));
+        select(&mut h, 4211);
+        for key in ["c", "X"] {
+            h.keys(key);
+            assert_eq!(said(&h), text, "{format:?} {key}");
+            assert!(asked(&h).is_none(), "{key}");
+        }
+        assert!(actions_sent(&mut h).is_empty());
+    }
+    // The answer that nothing was sent, as the connection was not confirmed.
+    let off = "Nothing sent: performance_schema is off on this server, so the monitor cannot confirm which \
+               session the action would reach. Turn performance_schema on (a server setting; MariaDB ships it \
+               off) to cancel or end sessions";
+    let general = "Nothing sent: this monitor connection could not be confirmed to reach the server directly";
+    for (ps, text) in [(false, off), (true, general)] {
+        let format = MonitorFormat::MySql(MySqlMonitor { performance_schema: ps, ..my.clone() });
+        let mut h = sessions_on(Harness::connected(Lang::En), format, mysql_rows("SELECT SLEEP(60)"));
+        select(&mut h, 4211);
+        h.keys("c");
+        h.keys("y");
+        let request = actions_sent(&mut h)[0].0;
+        h.monitor_db(DbEvent::MonitorActionDone { request, outcome: ActionOutcome::NotSent(NotSent::Unconfirmed) });
+        assert!(said(&h).starts_with(text), "{ps}: {}", said(&h));
+    }
+}
