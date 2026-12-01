@@ -20,4 +20,5 @@ for f in dev/init-mssql/*.sql; do
   # -C: trust the server's own certificate (a local login); -b: fail on the first error.
   docker exec "$name" "$sqlcmd" -C -S localhost -U sa -P "$password" -b -i /tmp/datarig-init.sql
 done
-docker exec "$name" rm -f /tmp/datarig-init.sql
+# The copy belongs to root (docker cp), the server runs as mssql.
+docker exec -u 0 "$name" rm -f /tmp/datarig-init.sql
