@@ -25,7 +25,7 @@
 //! `Com_select` ([`Own::selects`]); a `CALL` runs statements of its own that cannot be counted
 //! here ([`Own::uncounted`]).
 
-use crate::engine::monitor_format;
+use crate::engine::{monitor_reads, monitor_set_up};
 use crate::link::{Link, Next};
 use crate::meta::monitor as sql;
 use crate::session::{my_error, own_verdict, quit};
@@ -90,6 +90,69 @@ pub(crate) fn set_up(my: MySqlMonitor, marker: Option<&Marker>, facts: &ServerFa
     MySqlMonitor { unconfirmed: marker.is_none(), version_confirmed, ..my }
 }
 
+/// How the monitor reads the server its probe read: its engine's statements and decoders, for
+/// what MySQL and MariaDB do apart. The rest is MySQL's, read as [`Reads::family`] gives it.
+pub(crate) trait Reads: Sync {
+    /// The server's reads of the tables it shares with MySQL, as MySQL's builders and decoders
+    /// take them.
+    fn family(&self) -> MySqlMonitor;
+
+    /// The statement that bounds each later statement of the monitor session to `limit`.
+    fn limit(&self, limit: Duration) -> String;
+
+    /// The statements of a tick: the counters (two, the clock first), then the session list and
+    /// what the server is as `want` asks.
+    fn tick(&self, want: &Want) -> Vec<String>;
+
+    /// The lock reads of a tick.
+    fn locks(&self) -> Vec<String>;
+
+    /// A tick's rows and lock answers read into a snapshot.
+    fn decode_tick(&self, want: &Want, rows: &[Rows], locks: Option<&[Answer]>, own: Own) -> Result<Snapshot, DbError>;
+
+    /// The statements of a replication read, `None` where it is not built.
+    fn replication(&self) -> Option<Vec<sql::replication::Statement>>;
+
+    /// A replication read's answers.
+    fn decode_replication(
+        &self,
+        answers: &[(decode::mysql::replication::Read, Answer)],
+    ) -> Result<Replication, DbError>;
+}
+
+impl Reads for MySqlMonitor {
+    fn family(&self) -> MySqlMonitor {
+        self.clone()
+    }
+
+    fn limit(&self, limit: Duration) -> String {
+        sql::limit(limit)
+    }
+
+    fn tick(&self, want: &Want) -> Vec<String> {
+        sql::tick(self, want)
+    }
+
+    fn locks(&self) -> Vec<String> {
+        sql::locks(self)
+    }
+
+    fn decode_tick(&self, want: &Want, rows: &[Rows], locks: Option<&[Answer]>, own: Own) -> Result<Snapshot, DbError> {
+        decode::mysql::tick(self, want, rows, locks, own).map_err(|e| e.into_db(MYSQL_OLDEST))
+    }
+
+    fn replication(&self) -> Option<Vec<sql::replication::Statement>> {
+        Some(sql::replication::read(self))
+    }
+
+    fn decode_replication(
+        &self,
+        answers: &[(decode::mysql::replication::Read, Answer)],
+    ) -> Result<Replication, DbError> {
+        decode::mysql::replication::read(self, answers).map_err(|e| e.into_db(MYSQL_OLDEST))
+    }
+}
+
 /// `read_only`: the profile's own (the monitor session is read-only whatever the profile says,
 /// so this is the only place that tells an action may not be sent). `marker`: the connection's,
 /// when it was confirmed at open; `None`: no action is ever sent. `facts`: what the session
@@ -113,13 +176,18 @@ pub(crate) async fn monitor_loop(
         // Closed by the app: the connection was cut.
         Err(_) => return,
     };
-    let format = match probed {
-        Ok(my) => {
-            let my = set_up(my, marker.as_ref(), facts);
-            let format = monitor_format(my.clone());
-            let _ = events.send(DbEvent::Monitor(Ok(format.clone())));
-            Some((my, format))
-        }
+    let format = match probed.map(|format| monitor_set_up(format, marker.as_ref(), facts)) {
+        Ok(format) => match monitor_reads(&format) {
+            Some(reads) => {
+                let _ = events.send(DbEvent::Monitor(Ok(format.clone())));
+                Some((reads.family(), format))
+            }
+            // Never a MySQL-family probe's answer.
+            None => {
+                let _ = events.send(DbEvent::Monitor(Err(DbError::NotSupported)));
+                None
+            }
+        },
         Err(error) => {
             let _ = events.send(DbEvent::Monitor(Err(error)));
             None
@@ -137,7 +205,7 @@ pub(crate) async fn monitor_loop(
                 return;
             }
         };
-        let Some((my, format)) = &format else {
+        let Some((reads, (my, format))) = format.as_ref().and_then(|f| Some((monitor_reads(&f.1)?, f))) else {
             // Without a format there is nothing to read with.
             if events.send(cmd.not_supported()).is_err() {
                 return;
@@ -147,7 +215,7 @@ pub(crate) async fn monitor_loop(
         let (answer, lost) = match cmd {
             DbCommand::MonitorTick { request, want } => {
                 let deadline = want.limit + GRACE;
-                match link.guard(None, tokio::time::timeout(deadline, m.tick(my, &want))).await {
+                match link.guard(None, tokio::time::timeout(deadline, m.tick(reads, my, &want))).await {
                     Ok(Ok(result)) => (DbEvent::MonitorSnapshot { request, result }, None),
                     Ok(Err(_)) => {
                         let error = DbError::NoAnswer(deadline);
@@ -158,7 +226,7 @@ pub(crate) async fn monitor_loop(
             }
             DbCommand::MonitorQueryText { request, ask } => {
                 let deadline = m.limit.unwrap_or(TEXT_LIMIT) + GRACE;
-                match link.guard(None, tokio::time::timeout(deadline, m.query_text(&ask))).await {
+                match link.guard(None, tokio::time::timeout(deadline, m.query_text(reads, &ask))).await {
                     Ok(Ok(result)) => (DbEvent::MonitorQueryText { request, result }, None),
                     Ok(Err(_)) => {
                         let error = DbError::NoAnswer(deadline);
@@ -169,7 +237,7 @@ pub(crate) async fn monitor_loop(
             }
             DbCommand::MonitorReplication { request, limit } => {
                 let deadline = limit + GRACE;
-                match link.guard(None, tokio::time::timeout(deadline, m.replication(my, limit))).await {
+                match link.guard(None, tokio::time::timeout(deadline, m.replication(reads, limit))).await {
                     Ok(Ok(result)) => (DbEvent::MonitorReplication { request, result }, None),
                     Ok(Err(_)) => {
                         let error = DbError::NoAnswer(deadline);
@@ -235,7 +303,9 @@ impl Monitor {
     }
 
     /// What the server offers, the account may read and the provider is.
-    async fn probe(&mut self) -> Result<MySqlMonitor, DbError> {
+    /// What the server is (MySQL or MariaDB, by its version line), offers, the account may read
+    /// and the provider is: the same reads on both, each answered or refused on its own.
+    async fn probe(&mut self) -> Result<MonitorFormat, DbError> {
         let mut answers = Vec::new();
         for statement in sql::probe() {
             answers.push(match self.rows(&statement).await {
@@ -243,19 +313,19 @@ impl Monitor {
                 Err(e) => Answer::Error { code: server_code(&e), message: my_error(&e).raw().into_owned() },
             });
         }
-        decode::mysql::probe(&answers).map_err(|e| e.into_db(MYSQL_OLDEST))
+        decode::family_probe(&answers)
     }
 
-    async fn tick(&mut self, my: &MySqlMonitor, want: &Want) -> Result<Snapshot, DbError> {
+    async fn tick(&mut self, reads: &dyn Reads, my: &MySqlMonitor, want: &Want) -> Result<Snapshot, DbError> {
         if self.limit != Some(want.limit) {
-            self.rows(&sql::limit(want.limit)).await.map_err(|e| my_error(&e))?;
+            self.rows(&reads.limit(want.limit)).await.map_err(|e| my_error(&e))?;
             self.limit = Some(want.limit);
         }
         let mut rows = Vec::new();
         let mut own = Own::default();
         let mut locks = None;
         let sessions_at = want.sessions.map(|_| 2);
-        for (i, statement) in sql::tick(my, want).iter().enumerate() {
+        for (i, statement) in reads.tick(want).iter().enumerate() {
             rows.push(self.rows(statement).await.map_err(|e| my_error(&e))?);
             // The counters are the second statement: the server counted every statement sent
             // until then, that one with them.
@@ -265,17 +335,22 @@ impl Monitor {
             // The lock reads right after the session list (they are told apart by it).
             let last = i + 1 == 2 + usize::from(want.sessions.is_some());
             if want.locks && last {
-                locks = Some(self.locks(my, sessions_at.map(|at| &rows[at])).await?);
+                locks = Some(self.locks(reads, my, sessions_at.map(|at| &rows[at])).await?);
             }
         }
-        decode::mysql::tick(my, want, &rows, locks.as_deref(), own).map_err(|e| e.into_db(MYSQL_OLDEST))
+        reads.decode_tick(want, &rows, locks.as_deref(), own)
     }
 
     /// The lock reads of a tick, after its session list (`sessions`, `None`: not read): sent
     /// only when a session may wait for a lock; else each answers as no wait. A refusal for
     /// lack of a privilege is an answer (what the account may read), never a failure.
-    async fn locks(&mut self, my: &MySqlMonitor, sessions: Option<&Rows>) -> Result<Vec<Answer>, DbError> {
-        let statements = sql::locks(my);
+    async fn locks(
+        &mut self,
+        reads: &dyn Reads,
+        my: &MySqlMonitor,
+        sessions: Option<&Rows>,
+    ) -> Result<Vec<Answer>, DbError> {
+        let statements = reads.locks();
         let may = match sessions {
             Some(rows) => decode::mysql::may_wait(rows, my).map_err(|e| e.into_db(MYSQL_OLDEST))?,
             None => true,
@@ -298,13 +373,16 @@ impl Monitor {
 
     /// What the server says about its replication: each statement answered or refused on its
     /// own (a refusal for lack of a privilege is said as such); any other failure fails the read.
-    async fn replication(&mut self, my: &MySqlMonitor, limit: Duration) -> Result<Replication, DbError> {
+    async fn replication(&mut self, reads: &dyn Reads, limit: Duration) -> Result<Replication, DbError> {
+        let Some(statements) = reads.replication() else {
+            return Err(DbError::NotSupported);
+        };
         if self.limit != Some(limit) {
-            self.rows(&sql::limit(limit)).await.map_err(|e| my_error(&e))?;
+            self.rows(&reads.limit(limit)).await.map_err(|e| my_error(&e))?;
             self.limit = Some(limit);
         }
         let mut answers = Vec::new();
-        for statement in sql::replication::read(my) {
+        for statement in statements {
             let answer = match self.named_rows(&statement.sql, statement.columns).await {
                 Ok(rows) => Answer::Rows(rows),
                 Err(e @ mysql_async::Error::Server(_)) => {
@@ -314,7 +392,7 @@ impl Monitor {
             };
             answers.push((statement.read, answer));
         }
-        decode::mysql::replication::read(my, &answers).map_err(|e| e.into_db(MYSQL_OLDEST))
+        reads.decode_replication(&answers)
     }
 
     /// The rows of `sql` as text cells; with `columns`, only those, by name, in that order (a
@@ -349,9 +427,9 @@ impl Monitor {
 
     /// The whole text of the statement `ask` names, in a statement of its own (under the
     /// session's statement limit, set first when no tick has set one).
-    async fn query_text(&mut self, ask: &TextAsk) -> Result<FullText, DbError> {
+    async fn query_text(&mut self, reads: &dyn Reads, ask: &TextAsk) -> Result<FullText, DbError> {
         if self.limit.is_none() {
-            self.rows(&sql::limit(TEXT_LIMIT)).await.map_err(|e| my_error(&e))?;
+            self.rows(&reads.limit(TEXT_LIMIT)).await.map_err(|e| my_error(&e))?;
             self.limit = Some(TEXT_LIMIT);
         }
         let rows = self.rows(&sql::query_text(ask.session.id)).await.map_err(|e| my_error(&e))?;

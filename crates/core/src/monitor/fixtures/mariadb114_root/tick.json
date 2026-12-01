@@ -1,0 +1,8 @@
+[
+ [["1796098863199479", "0", "0", "0", "0", "0", "0", "0"]],
+ [["Aborted_connects", "30"], ["Bytes_received", "52799921"], ["Bytes_sent", "1709809432"], ["Com_commit", "673"], ["Com_delete", "89"], ["Com_delete_multi", "2"], ["Com_insert", "7593"], ["Com_insert_select", "861"], ["Com_replace", "0"], ["Com_replace_select", "0"], ["Com_rollback", "680"], ["Com_select", "169372"], ["Com_update", "11759"], ["Com_update_multi", "2"], ["Created_tmp_disk_tables", "33023"], ["Innodb_buffer_pool_read_requests", "3641727152"], ["Innodb_buffer_pool_reads", "10631668"], ["Innodb_row_lock_waits", "60"], ["Performance_schema_metadata_lock_lost", "0"], ["Performance_schema_thread_instances_lost", "0"], ["Questions", "338266"], ["Slow_queries", "26"], ["Threads_connected", "1"], ["Threads_running", "1"], ["Uptime", "185772"]],
+ [["1796098863306717", "134484", "root", "localhost", null, "Query", "0", "Filling schema table", "SELECT CAST(UNIX_TIMESTAMP(NOW(6)) * 1000000 AS SIGNED) AS now, p.ID, p.USER, p.HOST, p.DB, p.COMMAND, p.TIME, p.STATE, LEFT(p.INFO, 256) AS INFO, CHAR_LENGTH(p.INFO) > 256 AS shortened, p.ID = CONNECTION_ID() AS monitor, CAST(UNIX_TIMESTAMP(t.trx_started)", "1", "1", null, null, null, null, "1", null, null, "0", null, null, "9a9cf2ed09189d638bd7227bbd4e9ff4"]],
+ [["1796098863358313", "11.4.13-MariaDB-ubu2404"]],
+ [["innodb_buffer_pool_size", "134217728"], ["log_bin", "OFF"], ["max_connections", "151"], ["performance_schema", "ON"], ["read_only", "OFF"], ["server_id", "1"], ["version_comment", "mariadb.org binary distribution"]],
+ [["Uptime", "185772"]]
+]

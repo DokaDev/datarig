@@ -155,7 +155,7 @@ pub fn other_account_sql(user: &str, current_user: &str) -> String {
 
 /// `8.4.11`, `8.0.35-0ubuntu0.22.04.1`, `8.0.28-log` as `major * 10000 + minor * 100 + patch`.
 /// A minor or patch of 100 or more, or a number above `u32::MAX`, answers `None`.
-fn version_number(version: &str) -> Option<u32> {
+pub(super) fn version_number(version: &str) -> Option<u32> {
     let mut parts = version.split('.');
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
@@ -172,7 +172,7 @@ fn version_number(version: &str) -> Option<u32> {
 /// (name and value), the account's `PROCESS` grant, one row of `INNODB_TRX`, the metadata lock
 /// instrument ([`PROBE_LOCKS`]), the statement event consumers ([`PROBE_STATEMENTS`]).
 pub fn probe(answers: &[Answer]) -> Result<MySqlMonitor, DecodeError> {
-    let [first, variables, grants, trx, locks, statements, threads] = answers else {
+    let [first, _, _, _, _, _, _] = answers else {
         return Err(malformed("probe", format!("{} answers, expected 7", answers.len())));
     };
     let rows = match first {
@@ -181,9 +181,9 @@ pub fn probe(answers: &[Answer]) -> Result<MySqlMonitor, DecodeError> {
     };
     let row = one(rows, "probe", PROBE)?;
     let line = row.required("version")?;
-    // MariaDB at any version: its system tables differ (`11.4.13-MariaDB-ubu2404` reads as
-    // `MariaDB 11.4.13`, and so does `5.5.5-11.4.13-MariaDB`, the form of its greeting), never
-    // "too old".
+    // MariaDB at any version is not MySQL (`11.4.13-MariaDB-ubu2404` reads as `MariaDB 11.4.13`,
+    // and so does `5.5.5-11.4.13-MariaDB`, the form of its greeting), never "too old": its own
+    // probe reads it (`super::mariadb::probe`).
     if crate::engine::mysql_family::line_names_mariadb(line) {
         let line = line.strip_prefix("5.5.5-").unwrap_or(line);
         let number = line.split('-').next().unwrap_or(line);
@@ -192,6 +192,17 @@ pub fn probe(answers: &[Answer]) -> Result<MySqlMonitor, DecodeError> {
     let version = match version_number(line) {
         Some(v) if v >= MYSQL_MIN_VERSION => v,
         _ => return Err(DecodeError::Unsupported(format!("MySQL {line}"))),
+    };
+    probe_reads(answers, &row, version)
+}
+
+/// What a family server's probe answers say past its version line (MySQL's and MariaDB's
+/// alike): the account, what it may read and the provider, for a server of `version` whose first
+/// row is `row`. The connection's checks are the driver's: `unconfirmed` and
+/// `version_confirmed` false.
+pub(super) fn probe_reads(answers: &[Answer], row: &Row, version: u32) -> Result<MySqlMonitor, DecodeError> {
+    let [_, variables, grants, trx, locks, statements, threads] = answers else {
+        return Err(malformed("probe", format!("{} answers, expected 7", answers.len())));
     };
     let current = row.required("user")?;
     let user = account_user(current).to_owned();
@@ -527,25 +538,45 @@ pub fn may_wait(rows: &Rows, my: &MySqlMonitor) -> Result<bool, DecodeError> {
 /// their blockers; a metadata lock request is paired with the granted locks of other sessions on
 /// the same object that it cannot be granted beside ([`lk::mdl_conflicts`]), which may block it.
 pub fn locks(answers: &[Answer], my: &MySqlMonitor, time: Timestamp) -> Result<(LockList, Vec<Hidden>), DecodeError> {
+    locks_with(answers, my, row_waits(my), time)
+}
+
+/// Why MySQL's row lock waits are not read, `None` when they are: before the version whose read
+/// does not stall a busy server (the version first), or where the session's facts do not
+/// confirm the server it reads.
+fn row_waits(my: &MySqlMonitor) -> Option<Need> {
+    if my.lock_waits() {
+        None
+    } else if !my.lock_waits_fixed() {
+        Some(Need::Version(crate::monitor::format::LOCK_WAITS_FROM))
+    } else {
+        Some(Need::Unconfirmed)
+    }
+}
+
+/// [`locks`] of a family server whose row lock waits are read unless `unread` says why not.
+pub(crate) fn locks_with(
+    answers: &[Answer],
+    my: &MySqlMonitor,
+    unread: Option<Need>,
+    time: Timestamp,
+) -> Result<(LockList, Vec<Hidden>), DecodeError> {
     let mut waits: Vec<LockWait> = Vec::new();
     let mut hidden = Vec::new();
     let mut more = 0u64;
-    // In the order the driver sends them: the row lock waits from 8.0.38 on a confirmed
-    // server, the metadata lock waits when readable.
-    let expected = usize::from(my.lock_waits()) + usize::from(my.metadata_locks == Readable::Yes);
+    // In the order the driver sends them: the row lock waits where they are read, the metadata
+    // lock waits when readable.
+    let expected = usize::from(unread.is_none()) + usize::from(my.metadata_locks == Readable::Yes);
     if answers.len() != expected {
         return Err(malformed("locks", format!("{} answers, expected {expected}", answers.len())));
     }
     let mut next = answers.iter();
-    let rows = if my.lock_waits() { next.next() } else { None };
+    let rows = if unread.is_none() { next.next() } else { None };
     let metadata = next.next();
-    match rows {
-        // Not read on this version: its read stalls a busy server. The version first.
-        None if !my.lock_waits_fixed() => hidden
-            .push(Hidden { part: Part::RowLockWaits, need: Need::Version(crate::monitor::format::LOCK_WAITS_FROM) }),
-        // Not read where the session's facts do not confirm the server it reads.
-        None => hidden.push(Hidden { part: Part::RowLockWaits, need: Need::Unconfirmed }),
-        Some(Answer::Rows(rows)) => {
+    match (rows, unread) {
+        (None, Some(need)) => hidden.push(Hidden { part: Part::RowLockWaits, need }),
+        (None, None) => return Err(malformed("locks", "no row lock waits")),
+        (Some(Answer::Rows(rows)), _) => {
             if rows.len() >= lk::LOCK_ROWS {
                 more += 1;
             }
@@ -587,10 +618,10 @@ pub fn locks(answers: &[Answer], my: &MySqlMonitor, time: Timestamp) -> Result<(
                 }
             }
         }
-        Some(refused @ Answer::Error { .. }) if readable(refused) == Readable::Refused => {
+        (Some(refused @ Answer::Error { .. }), _) if readable(refused) == Readable::Refused => {
             hidden.push(Hidden { part: Part::RowLockWaits, need: Need::Grant("SELECT on performance_schema") });
         }
-        Some(Answer::Error { message, .. }) => return Err(malformed("row lock waits", message.clone())),
+        (Some(Answer::Error { message, .. }), _) => return Err(malformed("row lock waits", message.clone())),
     }
     match metadata {
         Some(Answer::Rows(rows)) => {
@@ -726,7 +757,28 @@ pub fn tick(
     locks_read: Option<&[Answer]>,
     own: Own,
 ) -> Result<Snapshot, DecodeError> {
-    let expected = 2 + usize::from(want.sessions.is_some()) + 2 * usize::from(want.server);
+    let server = Server { statements: 2, read: server_info, row_waits: row_waits(my) };
+    tick_with(my, want, rows, locks_read, own, server)
+}
+
+/// What sets a family server's tick apart: its server rows and how they read, and why its row
+/// lock waits are not read (`None`: they are).
+pub(super) struct Server {
+    pub(super) statements: usize,
+    pub(super) read: fn(&[Rows]) -> Result<ServerInfo, DecodeError>,
+    pub(super) row_waits: Option<Need>,
+}
+
+/// [`tick`] of a family server read as `my`, its own parts `server`.
+pub(super) fn tick_with(
+    my: &MySqlMonitor,
+    want: &Want,
+    rows: &[Rows],
+    locks_read: Option<&[Answer]>,
+    own: Own,
+    server: Server,
+) -> Result<Snapshot, DecodeError> {
+    let expected = 2 + usize::from(want.sessions.is_some()) + server.statements * usize::from(want.server);
     if rows.len() != expected {
         return Err(malformed("tick", format!("{} statements, expected {expected}", rows.len())));
     }
@@ -743,7 +795,8 @@ pub fn tick(
         }
         None => (None, Vec::new()),
     };
-    let server = if want.server { Some(server_info(&rows[next..next + 2])?) } else { None };
+    let row_waits = server.row_waits;
+    let server = if want.server { Some((server.read)(&rows[next..next + server.statements])?) } else { None };
     let mut hidden = hidden;
     for h in own_only {
         if !hidden.contains(&h) {
@@ -752,7 +805,7 @@ pub fn tick(
     }
     let locks = match locks_read {
         Some(answers) => {
-            let (mut list, more) = locks(answers, my, sample.time)?;
+            let (mut list, more) = locks_with(answers, my, row_waits, sample.time)?;
             hidden.extend(more);
             // Metadata locks the performance schema had no room for: some holders are missing
             // (not knowing the counter is the same as not knowing they are all there).

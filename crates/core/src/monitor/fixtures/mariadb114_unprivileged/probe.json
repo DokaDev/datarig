@@ -1,0 +1,9 @@
+[
+ [["11.4.13-MariaDB-ubu2404", "1", "datarig@%"]],
+ [["basedir", "/usr"]],
+ [],
+ {"code": 1227, "error": "Access denied; you need (at least one of) the PROCESS privilege(s) for this operation"},
+ {"code": 1142, "error": "SELECT command denied to user 'datarig'@'localhost' for table `performance_schema`.`setup_instruments`"},
+ {"code": 1142, "error": "SELECT command denied to user 'datarig'@'localhost' for table `performance_schema`.`setup_consumers`"},
+ {"code": 1142, "error": "SELECT command denied to user 'datarig'@'localhost' for table `performance_schema`.`threads`"}
+]

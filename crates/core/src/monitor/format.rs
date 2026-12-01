@@ -143,13 +143,60 @@ impl MySqlMonitor {
     }
 }
 
-/// A MariaDB server, as its probe found it. No probe gives it yet: MariaDB's monitor is not
-/// offered, and its actions are refused ([`crate::monitor::action::rules_for`]).
+/// The oldest MariaDB the monitor reads.
+pub const MARIADB_MIN_VERSION: u32 = 100600;
+
+/// [`MARIADB_MIN_VERSION`] as users read it.
+pub const MARIADB_OLDEST: &str = "MariaDB 10.6";
+
+/// A MariaDB server, as its probe found it. It reads the tables it shares with MySQL as MySQL's
+/// monitor reads them ([`Self::family`]): the process list of `information_schema`, InnoDB's
+/// transactions, and the performance schema's threads, statements and metadata locks where it
+/// is on (it is off unless the server's settings turn it on).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MariaDbMonitor {
     /// `major * 10000 + minor * 100 + patch` of the server's version (110413 for 11.4.13).
     pub version: u32,
+    /// `@@performance_schema`.
+    pub performance_schema: bool,
+    /// The account (`CURRENT_USER()`'s user part).
+    pub user: String,
+    /// The account holds `PROCESS` (a direct grant): it sees every session.
+    pub process: Readable,
+    /// `information_schema.INNODB_TRX` (needs `PROCESS`), and with it InnoDB's lock waits.
+    pub innodb_trx: Readable,
+    /// `performance_schema.metadata_locks` with `threads`, the instrument on.
+    pub metadata_locks: Readable,
+    /// `performance_schema.events_statements_current` with `threads`, the consumers on.
+    pub statements: Readable,
+    /// `performance_schema.threads`.
+    pub threads: Readable,
+    /// The monitor's connection could not be confirmed, when it opened, to reach the server
+    /// directly. The driver sets it; the probe's answers never do.
+    pub unconfirmed: bool,
     pub flavour: Flavour,
+}
+
+impl MariaDbMonitor {
+    /// The reads it shares with MySQL's monitor, as MySQL's statement builders and decoders
+    /// take them. Its version is 0, so no MySQL version gate holds: the process list is
+    /// `information_schema`'s (`performance_schema.processlist` is MySQL's), and
+    /// `performance_schema.data_lock_waits` (MySQL's) is never read.
+    pub fn family(&self) -> MySqlMonitor {
+        MySqlMonitor {
+            version: 0,
+            performance_schema: self.performance_schema,
+            user: self.user.clone(),
+            process: self.process,
+            innodb_trx: self.innodb_trx,
+            metadata_locks: self.metadata_locks,
+            statements: self.statements,
+            threads: self.threads,
+            unconfirmed: self.unconfirmed,
+            version_confirmed: false,
+            flavour: self.flavour,
+        }
+    }
 }
 
 /// Whether a MySQL monitor session's own facts confirm the server its probe read at `version`

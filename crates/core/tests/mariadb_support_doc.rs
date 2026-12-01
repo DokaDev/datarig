@@ -98,10 +98,35 @@ fn the_mariadb_page_lists_every_row() {
         "Invisible columns",
         "Cancel a running statement",
         "Server monitor",
+        "Cancel or end sessions from the monitor",
     ] {
         assert!(what.contains(&want), "{want:?} not in {what:?}");
     }
     for (w, word) in &rows {
         assert!(["Yes", "No", "Partly"].contains(&word.as_str()), "{w}: {word:?}");
     }
+}
+
+/// The monitor's row for cancelling and ending sessions says what MariaDB's monitor rules say
+/// of a MariaDB server: `No` while they refuse every action (`MonitorRules::acts`).
+#[test]
+fn the_mariadb_page_says_whether_the_monitor_acts() {
+    use datarig_core::monitor::{Flavour, MariaDbMonitor, MonitorFormat, Readable};
+    let Fact::Known(rules) = &EngineId::MariaDb.spec().monitor else { panic!("MariaDB has monitor rules") };
+    let format = MonitorFormat::MariaDb(MariaDbMonitor {
+        version: 110413,
+        performance_schema: true,
+        user: "root".into(),
+        process: Readable::Yes,
+        innodb_trx: Readable::Yes,
+        metadata_locks: Readable::Yes,
+        statements: Readable::Yes,
+        threads: Readable::Yes,
+        unconfirmed: false,
+        flavour: Flavour::Standard,
+    });
+    let want = if rules.acts(&format).is_ok() { "Yes" } else { "No" };
+    let rows = rows();
+    let row = rows.iter().find(|(w, _)| w == "Cancel or end sessions from the monitor").expect("the row");
+    assert_eq!(row.1, want);
 }

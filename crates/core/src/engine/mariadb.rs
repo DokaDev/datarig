@@ -47,9 +47,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     sort: &FamilySort,
     filter: Fact::Known(&FamilyFilter),
     plan: Fact::Known(&MariadbPlan),
-    // Its system tables differ from MySQL's: its probe is refused at any version. Its rules
-    // ([`MARIADB_MONITOR`]) come here with its probe.
-    monitor: Fact::No(Why::NotBuilt),
+    monitor: Fact::Known(&MariadbMonitorRules),
 };
 
 /// How MariaDB's statements are judged: the family's classifier of the text's dialect
@@ -120,24 +118,23 @@ impl PlanRules for MariadbPlan {
     }
 }
 
-/// MariaDB's monitor rules. Not in its registry row yet (its probe is not built, so no
-/// MariaDB format is read); once it is, the monitor's views read MariaDB and every action on
-/// another session is still refused ([`MonitorRules::acts`]), before anything is sent.
+/// MariaDB's monitor rules (its registry row's): the monitor's views read MariaDB, and every
+/// action on another session is refused ([`MonitorRules::acts`]), before anything is sent.
 pub static MARIADB_MONITOR: &dyn MonitorRules = &MariadbMonitorRules;
 
 /// What a monitor may do to the other sessions of MariaDB's servers: nothing yet.
 struct MariadbMonitorRules;
 
-/// What the monitor's views call things on MariaDB's servers: connections by id, the role by
-/// `read_only`, the version with its product's name, starts to the millisecond
-/// (`PROCESSLIST.TIME_MS`), replication connections by name with their I/O and SQL threads.
+/// What the monitor's views call things on MariaDB's servers: as on MySQL's, whose session and
+/// lock reads it shares (connections by id, the role by `read_only`, the version with its
+/// product's name, starts in whole seconds, every lock wait asked).
 const MARIADB_TERMS: MonitorTerms = MonitorTerms {
     session_id: SessionIdName::Id,
     role: RoleWords::ReadOnlyFlag,
     version_line: VersionLine::NumberThenProduct,
     waits_asked: WaitsAsked::All,
     charts: Charts::StatementsAndCommands,
-    start_in_seconds: false,
+    start_in_seconds: true,
     end_says_rollback: false,
     replication: ReplicationTerms {
         channels: ChannelWords::Named,

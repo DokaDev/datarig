@@ -12,7 +12,7 @@ use datarig_core::monitor::locks::LOCK_ROWS;
 use datarig_core::monitor::{QUERY_CHARS, SessionsWanted, Want};
 
 /// The server's clock as microseconds since the Unix epoch.
-const NOW: &str = "CAST(UNIX_TIMESTAMP(NOW(6)) * 1000000 AS SIGNED)";
+pub(crate) const NOW: &str = "CAST(UNIX_TIMESTAMP(NOW(6)) * 1000000 AS SIGNED)";
 
 /// The probe's statements, in this order (each answered or refused on its own):
 /// 1. `version`, `performance_schema`, `user` (`CURRENT_USER()`), one row;

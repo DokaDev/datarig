@@ -3307,3 +3307,44 @@ fn a_shown_id_marks_the_tabs_own_row_for_display_only() {
     h.key(KeyCode::Enter);
     assert!(!tab_field(&h.screen(120, 40)), "no tab named");
 }
+
+/// A MariaDB server as its probe reads it: the account with every privilege, the performance
+/// schema off (as MariaDB ships).
+fn mariadb_format() -> MonitorFormat {
+    use datarig_core::monitor::format::{MariaDbMonitor, Readable};
+    MonitorFormat::MariaDb(MariaDbMonitor {
+        version: 110413,
+        performance_schema: false,
+        user: "root".into(),
+        process: Readable::Yes,
+        innodb_trx: Readable::Yes,
+        metadata_locks: Readable::Unknown,
+        statements: Readable::Unknown,
+        threads: Readable::Unknown,
+        unconfirmed: false,
+        flavour: Flavour::Standard,
+    })
+}
+
+/// On MariaDB the monitor reads and shows its sessions (with MySQL's words: ids, whole-second
+/// starts), and refuses a cancel and an end with its reason, sending nothing.
+#[test]
+fn a_mariadb_monitor_shows_sessions_and_refuses_actions_unsent() {
+    let mut rows = mysql_rows("SELECT count(*) FROM order_items");
+    for r in &mut rows {
+        r.thread = None;
+        r.statement = None;
+    }
+    let mut h = sessions_on(Harness::connected(Lang::En), mariadb_format(), rows);
+    assert!(monitor(&h).selected_row().is_some(), "the sessions are listed");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains(" id ") || screen.contains("id "), "MySQL's words for the id: {screen}");
+    select(&mut h, 4211);
+    for key in ["c", "X"] {
+        h.keys(key);
+        assert_eq!(said(&h), "datarig does not do this on this engine", "{key}");
+        assert!(asked(&h).is_none(), "{key}");
+        assert_eq!(h.overlay_kind(), None, "{key}");
+    }
+    assert!(actions_sent(&mut h).is_empty());
+}

@@ -624,7 +624,7 @@ fn the_plan_group_answers_every_facts_shape() {
 }
 
 /// Each format a monitor's probe gives names its engine, whose monitor group is known and reads
-/// it; MariaDB, whose probe is refused, has none.
+/// it.
 #[test]
 fn the_monitor_group_is_known_where_a_format_exists() {
     use crate::monitor::{MonitorFormat, MySqlMonitor, PgMonitor, Readable, Route};
@@ -649,25 +649,31 @@ fn the_monitor_group_is_known_where_a_format_exists() {
         version_confirmed: true,
         flavour: Provider::AzureDatabase,
     });
-    for (format, engine, flavour) in
-        [(&pg, EngineId::Postgres, Provider::AmazonRds), (&my, EngineId::MySql, Provider::AzureDatabase)]
-    {
+    let mariadb = MonitorFormat::MariaDb(crate::monitor::MariaDbMonitor {
+        version: 110413,
+        performance_schema: false,
+        user: "zz_admin".into(),
+        process: Readable::Yes,
+        innodb_trx: Readable::Yes,
+        metadata_locks: Readable::Unknown,
+        statements: Readable::Unknown,
+        threads: Readable::Yes,
+        unconfirmed: false,
+        flavour: Provider::AmazonRds,
+    });
+    for (format, engine, flavour) in [
+        (&pg, EngineId::Postgres, Provider::AmazonRds),
+        (&my, EngineId::MySql, Provider::AzureDatabase),
+        (&mariadb, EngineId::MariaDb, Provider::AmazonRds),
+    ] {
         assert_eq!((format.engine(), format.flavour()), (engine, flavour));
         let Fact::Known(group) = &engine.spec().monitor else { panic!("{engine:?} has no monitor rules") };
         let rules = format.rules().unwrap_or_else(|w| panic!("{engine:?}: {w:?}"));
         assert!(std::ptr::eq(rules.routes(), group.routes()), "{engine:?}");
         assert!(rules.reads(format), "{engine:?}");
     }
-    assert!(matches!(&EngineId::MariaDb.spec().monitor, Fact::No(Why::NotBuilt)));
-    let mariadb =
-        MonitorFormat::MariaDb(crate::monitor::MariaDbMonitor { version: 110413, flavour: Provider::AmazonRds });
-    assert_eq!((mariadb.engine(), mariadb.flavour()), (EngineId::MariaDb, Provider::AmazonRds));
-    assert!(mariadb.rules().is_err_and(|w| w == Why::NotBuilt));
-    assert!(
-        super::MARIADB_MONITOR.reads(&mariadb)
-            && !super::MARIADB_MONITOR.reads(&pg)
-            && !super::MARIADB_MONITOR.reads(&my)
-    );
+    // Each engine's rules read its own format only.
+    assert!(!super::MARIADB_MONITOR.reads(&pg) && !super::MARIADB_MONITOR.reads(&my));
 }
 
 /// A PostgreSQL session says no plan format and no edits of its server (its driver's answer

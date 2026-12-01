@@ -1,0 +1,4 @@
+[
+ [["134559", "134558", "143864", "0"]],
+ [["134562", "135192", "TABLE", "zz_mon", "t", "EXCLUSIVE", "TRANSACTION", "PENDING"], ["134558", "135186", "TABLE", "zz_mon", "t", "SHARED_WRITE", "TRANSACTION", "GRANTED"], ["134559", "135189", "TABLE", "zz_mon", "t", "SHARED_WRITE", "TRANSACTION", "GRANTED"]]
+]
