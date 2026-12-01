@@ -39,7 +39,8 @@ fn a_file_that_cannot_be_read_hides_nothing_and_is_kept() {
         ("version = 1\n[[tables]\n".into(), Unreadable::Malformed { line: Some(2) }),
         ("version = \"1\"\n".into(), Unreadable::Malformed { line: None }),
         ("tables = []\n".into(), Unreadable::Malformed { line: None }),
-        ("version = 2\n".into(), Unreadable::Newer(2)),
+        ("version = 3\n".into(), Unreadable::Newer(3)),
+        (format!("version = 2\n{table}hidden = []\ninvisible = 1\nused = 1\n"), Unreadable::Malformed { line: None }),
         ("version = 1\nwidths = []\n".into(), Unreadable::Malformed { line: None }),
         (format!("version = 1\n{table}hidden = \"a\"\nused = 1\n"), Unreadable::Malformed { line: None }),
         (format!("version = 1\n{table}hidden = [1]\nused = 1\n"), Unreadable::Malformed { line: None }),
@@ -167,4 +168,44 @@ fn a_link_at_the_path_is_never_read_nor_written_through() {
     std::os::unix::fs::symlink(d.join("nothing"), &path).unwrap();
     assert_eq!(load(&path), Err(Unreadable::NotAFile));
     let _ = fs::remove_dir_all(&d);
+}
+
+/// The choice of a table's invisible columns: off by default, kept with or without hidden
+/// columns, through a hidden column's change and a prune, and in the file (version 2 only while a
+/// table holds it: a file without one is written as before).
+#[test]
+fn the_choice_of_invisible_columns_is_kept_per_table() {
+    let mut v = TableView::default();
+    assert!(!v.invisible(&key("t")));
+    assert_eq!(v.to_toml(), "version = 1\n");
+    v.set(key("h"), &names(&["a"]), 1);
+    assert!(v.to_toml().starts_with("version = 1\n") && !v.to_toml().contains("invisible"), "as before");
+    assert!(v.set_invisible(key("t"), true, 2));
+    assert!(!v.set_invisible(key("t"), true, 3), "no change");
+    assert!(v.invisible(&key("t")) && !v.invisible(&key("h")));
+    v.set(key("t"), &names(&["b"]), 4);
+    assert!(v.invisible(&key("t")), "kept when its hidden columns change");
+    v.set(key("t"), &[], 5);
+    assert!(v.prune(&key("h"), &[]));
+    assert!(!v.prune(&key("t"), &[]));
+    assert!(v.invisible(&key("t")), "kept with nothing hidden");
+    let text = v.to_toml();
+    assert!(text.starts_with("version = 2\n") && text.contains("hidden = []\ninvisible = true\n"), "{text}");
+    assert_eq!(parse(&text).unwrap(), v, "read back");
+    assert!(v.set_invisible(key("t"), false, 6));
+    assert_eq!(v.table_count(), 0, "nothing left: the table goes");
+    assert_eq!(v.to_toml(), "version = 1\n");
+    let long = TableKey { table: "x".repeat(NAME_MAX_BYTES + 1), ..key("t") };
+    assert!(!v.set_invisible(long.clone(), true, 7));
+    assert!(!v.invisible(&long));
+}
+
+/// A version 1 file, as an older build wrote it, is read as it was.
+#[test]
+fn a_version_1_file_is_still_read() {
+    let mut v = TableView::default();
+    v.set(key("t"), &names(&["a"]), 1);
+    let text = v.to_toml();
+    assert!(text.starts_with("version = 1\n"));
+    assert_eq!(parse(&text).unwrap(), v);
 }

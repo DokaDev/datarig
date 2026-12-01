@@ -11,8 +11,8 @@ use common::*;
 use datarig_core::config::Config;
 use datarig_core::driver::DbCommand;
 use datarig_core::driver::DbEvent;
-use datarig_core::driver::{ColumnMeta, ValueKind};
 use datarig_core::driver::keys::{CatalogColumn, OrderKeys};
+use datarig_core::driver::{ColumnMeta, ValueKind};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
 use datarig_i18n::Lang;
@@ -165,7 +165,10 @@ fn answer(h: &mut Harness, columns: &[&str]) {
     let id = h.app.tab().exec.query_id;
     let columns =
         columns.iter().map(|n| ColumnMeta::new((*n).into(), "int".into(), ValueKind::Integer, None)).collect();
-    h.tab_db(index, DbEvent::Page { id, columns: Some(columns), rows: Vec::new(), more: false, elapsed: Duration::ZERO });
+    h.tab_db(
+        index,
+        DbEvent::Page { id, columns: Some(columns), rows: Vec::new(), more: false, elapsed: Duration::ZERO },
+    );
     h.sent();
 }
 

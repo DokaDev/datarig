@@ -46,6 +46,9 @@ pub enum TableAction {
     ClearAll,
     /// The cursor's column hidden from the grid (`C`).
     Hide,
+    /// The table's invisible columns read too, or left out again (`Space r u`): kept per table,
+    /// off by default.
+    Invisible,
     /// The filters and orders this table ran before (`Ctrl+R` in the dialog, `Space r H`).
     History,
     /// The keys on the query bar's conditions (`Space r w`).
@@ -99,6 +102,7 @@ impl App {
             TableAction::Exclude => self.grid_filter(super::filter_value::Pick::Exclude),
             TableAction::ClearAll => self.table_clear_all(id),
             TableAction::Hide => self.table_hide_column(),
+            TableAction::Invisible => self.table_toggle_invisible(),
             TableAction::History => self.open_filter_history(self.filter_dialog().map_or(id, |d| d.tab)),
             TableAction::BarWhere => self.bar_where(),
             TableAction::BarLimit => self.bar_limit(),

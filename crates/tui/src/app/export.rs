@@ -864,13 +864,20 @@ impl App {
         let t = self.tabs.get(id)?;
         let table = t.doc.table.clone()?;
         let pid = t.profile?;
-        let plain = match t.doc.table_query.as_ref().and_then(|q| q.shown.as_ref()) {
+        let shown = t.doc.table_query.as_ref().and_then(|q| q.shown.as_ref());
+        let plain = match shown {
             Some(shown) => self
                 .table_name(id)
                 .is_some_and(|name| super::table_query::same_query(shown, &datarig_core::query::Query::table(name))),
             None => true,
         };
-        let own = plain && t.shown_sql().trim() == table.query(self.tab_dialect(id));
+        // With its invisible columns chosen, the table's own read names them after `*`.
+        let d = self.tab_dialect(id);
+        let own_sql = match shown.map(|q| q.with_invisible.as_slice()).filter(|n| !n.is_empty()) {
+            Some(names) => datarig_core::query::select_from(d, &table.schema, &table.name, names),
+            None => table.query(d),
+        };
+        let own = plain && t.shown_sql().trim() == own_sql;
         let meta = self.structure_on(pid) && self.conns.get(pid).is_some_and(|c| c.meta.is_some());
         (own && !t.exec.in_block && t.context.database.is_none() && meta).then_some((pid, table))
     }
@@ -884,8 +891,22 @@ impl App {
         let text_ok = rules.text_read_whole(t.exec.values.as_ref());
         let Results::Rows(rs) = &t.results else { return None };
         let metas: Vec<ColumnMeta> = rs.columns.iter().map(|c| c.meta.clone()).collect();
-        let table_columns: Vec<String> = s.columns.iter().map(|c| c.name.clone()).collect();
-        keyset::table_key(s).and_then(|key| Keyset::new(d, schema, table, &key, &metas, &table_columns, text_ok)).ok()
+        // The invisible columns the tab's read names: the table's other columns, then those
+        // (each one the structure says is invisible).
+        let names = t.doc.table_query.as_ref().and_then(|q| q.shown.as_ref()).map(|q| q.with_invisible.clone());
+        let names = names.unwrap_or_default();
+        let table_columns: Vec<String> = if names.is_empty() {
+            s.columns.iter().map(|c| c.name.clone()).collect()
+        } else {
+            if !names.iter().all(|n| s.columns.iter().any(|c| c.name == *n && c.invisible)) {
+                return None;
+            }
+            s.columns.iter().filter(|c| !c.invisible).map(|c| c.name.clone()).chain(names.iter().cloned()).collect()
+        };
+        keyset::table_key(s)
+            .and_then(|key| Keyset::new(d, schema, table, &key, &metas, &table_columns, text_ok))
+            .ok()
+            .map(|k| k.with_invisible(names))
     }
 
     /// Why every row of tab `id`'s result cannot be read again for an export now.

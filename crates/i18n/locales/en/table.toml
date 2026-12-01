@@ -189,6 +189,12 @@
 "table.dialog.add" = "+ add condition"
 "table.dialog.invisible" = "not in SELECT *"
 "table.invisible_columns" = { one = "{count} column is not in SELECT *: {names}", other = "{count} columns are not in SELECT *: {names}" }
+"table.invisible.read" = "Invisible columns are read: {names}"
+"table.invisible.left_out" = "Invisible columns are left out: the table is read with SELECT * again"
+"table.invisible.keys_unknown" = "Invisible columns: the table's columns are not read yet"
+"table.invisible.none" = "This table has no invisible columns"
+"table.invisible.refused" = "Invisible columns are not read here: {why}"
+"table.invisible.keys_first" = "Reading the table's columns first: its invisible columns are read with its rows"
 "table.dialog.incomplete" = "incomplete"
 "table.dialog.problem.not_number" = "not a number"
 "table.dialog.problem.inexact" = "no exact value"

@@ -1,11 +1,13 @@
 //! `<state>/table-view.toml`: how each table's grid is shown, as far as it is not its query:
-//! the columns hidden from it. A view only: what is hidden is still read (the query stays
-//! `SELECT *`), it is never in the workspace file nor in a query, and it follows the table into
-//! any tab. Written with mode 0600 on Unix, as the filter history is.
+//! the columns hidden from it, and whether its invisible columns (those `SELECT *` leaves out,
+//! MySQL's and MariaDB's `INVISIBLE`) are read too. Hidden columns are a view only: what is
+//! hidden is still read, it is never in the workspace file nor in a query. Both follow the table
+//! into any tab. Written with mode 0600 on Unix, as the filter history is.
 //!
 //! A table is named as the filter history names it ([`TableKey`]). Each keeps the names of its
 //! hidden columns (at most [`NAMES`]; names, not places, so a column added or dropped leaves
-//! the others as they were) and when they last changed (Unix seconds). At most [`TABLES`]
+//! the others as they were), whether its invisible columns were chosen (`invisible = true`,
+//! written only then) and when they last changed (Unix seconds). At most [`TABLES`]
 //! tables are kept, the one changed longest ago goes first, and the file stays under
 //! [`FILE_BUDGET`] the same way. A name longer than [`NAME_MAX_BYTES`] is not kept.
 //!
@@ -21,6 +23,10 @@
 //! used = 1762790400
 //! ```
 //!
+//! A file whose tables never chose their invisible columns is written as version 1, as before
+//! the choice existed; one that holds a choice is version 2, so that a build that does not know
+//! it says the file is newer rather than reading it without the choice.
+//!
 //! A file that is not there holds nothing hidden. A file that is there but cannot be read, is
 //! not this shape, was written by a newer version, is larger than [`READ_MAX`] or is anything
 //! else than a plain file (a symbolic link too, never followed) is [`Unreadable`]: never taken
@@ -35,8 +41,9 @@ use std::path::Path;
 /// The file's name, in the state directory.
 pub const FILE: &str = "table-view.toml";
 
-/// The file format this build writes and reads.
-pub const VERSION: i64 = 1;
+/// The newest file format this build reads and writes (version 1 is read too, and written while
+/// no table holds the choice of its invisible columns).
+pub const VERSION: i64 = 2;
 
 /// The tables kept.
 pub const TABLES: usize = 500;
@@ -60,6 +67,8 @@ struct Table {
     key: TableKey,
     /// The hidden columns' names, in the order they were hidden, each once.
     hidden: Vec<String>,
+    /// Its invisible columns are read too (chosen; off by default).
+    invisible: bool,
     /// When they last changed, in Unix seconds.
     used: i64,
 }
@@ -76,9 +85,34 @@ impl TableView {
         self.tables.iter().find(|t| t.key == *key).map_or(&[], |t| t.hidden.as_slice())
     }
 
-    /// How many tables have hidden columns.
+    /// Whether `key`'s invisible columns were chosen: its reads name them after `*` (off by
+    /// default).
+    pub fn invisible(&self, key: &TableKey) -> bool {
+        self.tables.iter().any(|t| t.key == *key && t.invisible)
+    }
+
+    /// How many tables have hidden columns or chose their invisible columns.
     pub fn table_count(&self) -> usize {
         self.tables.len()
+    }
+
+    /// Whether `key`'s invisible columns are read becomes `on`, at `now` (the table moves to the
+    /// front; with nothing hidden and the choice off, it is dropped). A table whose names are too
+    /// long is not kept. Whether it changed.
+    pub fn set_invisible(&mut self, key: TableKey, on: bool, now: i64) -> bool {
+        let too_long = [&key.database, &key.schema, &key.table].iter().any(|t| t.len() > NAME_MAX_BYTES);
+        let on = on && !too_long;
+        let at = self.tables.iter().position(|t| t.key == key);
+        let before = at.is_some_and(|i| self.tables[i].invisible);
+        if before == on {
+            return false;
+        }
+        let hidden = at.map(|i| self.tables.remove(i).hidden).unwrap_or_default();
+        if !hidden.is_empty() || on {
+            self.tables.insert(0, Table { key, hidden, invisible: on, used: now });
+            self.tables.truncate(TABLES);
+        }
+        true
     }
 
     /// `key`'s hidden columns become `hidden` at `now` (the table moves to the front; none:
@@ -97,10 +131,11 @@ impl TableView {
         if too_long {
             names.clear();
         }
+        let invisible = self.invisible(&key) && !too_long;
         self.tables.retain(|t| t.key != key);
         let changed = names != before;
-        if !names.is_empty() {
-            self.tables.insert(0, Table { key, hidden: names, used: now });
+        if !names.is_empty() || invisible {
+            self.tables.insert(0, Table { key, hidden: names, invisible, used: now });
             self.tables.truncate(TABLES);
         }
         changed
@@ -114,7 +149,7 @@ impl TableView {
         let before = self.tables[i].hidden.len();
         self.tables[i].hidden.retain(|n| columns.contains(&n.as_str()));
         let dropped = self.tables[i].hidden.len() != before;
-        if self.tables[i].hidden.is_empty() {
+        if self.tables[i].hidden.is_empty() && !self.tables[i].invisible {
             self.tables.remove(i);
         }
         dropped
@@ -123,7 +158,8 @@ impl TableView {
     /// The file's text, never larger than [`FILE_BUDGET`]: tables added whole, the one changed
     /// last first, while they fit.
     pub fn to_toml(&self) -> String {
-        let mut out = format!("version = {VERSION}\n");
+        let version = if self.tables.iter().any(|t| t.invisible) { VERSION } else { 1 };
+        let mut out = format!("version = {version}\n");
         for t in &self.tables {
             let part = table_text(t);
             if out.len() + part.len() > FILE_BUDGET {
@@ -140,12 +176,13 @@ fn table_text(t: &Table) -> String {
     let s = |v: &str| toml_edit::Value::from(v).to_string();
     let names: Vec<String> = t.hidden.iter().map(|n| s(n)).collect();
     format!(
-        "\n[[tables]]\nprofile = {}\ndatabase = {}\nschema = {}\ntable = {}\nhidden = [{}]\nused = {}\n",
+        "\n[[tables]]\nprofile = {}\ndatabase = {}\nschema = {}\ntable = {}\nhidden = [{}]\n{}used = {}\n",
         s(&t.key.profile.to_string()),
         s(&t.key.database),
         s(&t.key.schema),
         s(&t.key.table),
         names.join(", "),
+        if t.invisible { "invisible = true\n" } else { "" },
         t.used,
     )
 }
@@ -184,7 +221,7 @@ pub fn parse(text: &str) -> Result<TableView, Unreadable> {
     })?;
     match doc.get("version") {
         Some(toml::Value::Integer(v)) if *v > VERSION => return Err(Unreadable::Newer(*v)),
-        Some(toml::Value::Integer(v)) if *v == VERSION => {}
+        Some(toml::Value::Integer(v)) if (1..=VERSION).contains(v) => {}
         _ => return Err(malformed),
     }
     if doc.keys().any(|k| k != "version" && k != "tables") {
@@ -198,13 +235,20 @@ pub fn parse(text: &str) -> Result<TableView, Unreadable> {
     let mut v = TableView::default();
     for t in tables {
         let t = t.as_table().ok_or(malformed)?;
-        if !t.keys().all(|k| ["profile", "database", "schema", "table", "hidden", "used"].contains(&k.as_str())) {
+        if !t
+            .keys()
+            .all(|k| ["profile", "database", "schema", "table", "hidden", "invisible", "used"].contains(&k.as_str()))
+        {
             return Err(malformed);
         }
         let text = |k: &str| bounded(t.get(k)).ok_or(malformed);
         let profile = t.get("profile").and_then(toml::Value::as_str).and_then(ProfileId::parse).ok_or(malformed)?;
         let key = TableKey { profile, database: text("database")?, schema: text("schema")?, table: text("table")? };
         let used = t.get("used").and_then(toml::Value::as_integer).ok_or(malformed)?;
+        let invisible = match t.get("invisible") {
+            None => false,
+            Some(v) => v.as_bool().ok_or(malformed)?,
+        };
         let mut hidden = Vec::new();
         for n in t.get("hidden").and_then(toml::Value::as_array).ok_or(malformed)? {
             let n = bounded(Some(n)).ok_or(malformed)?;
@@ -213,8 +257,8 @@ pub fn parse(text: &str) -> Result<TableView, Unreadable> {
             }
         }
         // A table named twice (a hand edit): the first is the one kept.
-        if !hidden.is_empty() && v.tables.len() < TABLES && !v.tables.iter().any(|x| x.key == key) {
-            v.tables.push(Table { key, hidden, used });
+        if (!hidden.is_empty() || invisible) && v.tables.len() < TABLES && !v.tables.iter().any(|x| x.key == key) {
+            v.tables.push(Table { key, hidden, invisible, used });
         }
     }
     Ok(v)

@@ -561,7 +561,7 @@ fn leader_groups_list_only_what_leads_to_an_action() {
         results,
         [
             "!", "#", "+", "-", "=", "A", "C", "F", "H", "I", "S", "X", "[", "]", "a", "c", "e", "f", "g", "h", "i",
-            "l", "n", "o", "p", "r", "s", "v", "w", "x", "y", "z"
+            "l", "n", "o", "p", "r", "s", "u", "v", "w", "x", "y", "z"
         ]
     );
     // The columns of the query bar took `Space r c`; the chart is `Space r g` (`c` in the grid).

@@ -582,6 +582,12 @@ fn table_tab(a: &App) -> bool {
     has_tab(a) && a.tab().is_table()
 }
 
+/// The active table tab's invisible columns can be chosen (or left out again): its engine names
+/// them, and its keys, read on its session as it is now, list some.
+fn table_invisible(a: &App) -> bool {
+    table_tab(a) && a.invisible_refusal(a.tab().id).is_none()
+}
+
 /// The active tab is a table tab showing its rows (`Space r r` opens their popup).
 fn table_rows(a: &App) -> bool {
     table_tab(a) && rows_shown(a)
@@ -1152,6 +1158,8 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::Table(T::Exclude), "table.filter.exclude", Label::ActionTableFilterExclude, table_tab),
     act(Action::Table(T::ClearAll), "table.filter.clear_all", Label::ActionTableFilterClearAll, table_tab),
     act(Action::Table(T::Hide), "table.column.hide", Label::ActionTableColumnHide, table_tab),
+    act(Action::Table(T::Invisible), "table.invisible_columns", Label::ActionTableInvisibleColumns, table_invisible)
+        .short(Label::MenuShortTableInvisibleColumns),
     act(Action::Table(T::History), "table.filter.history", Label::ActionTableFilterHistory, table_tab),
     act(Action::Table(T::BarWhere), "table.bar.where", Label::ActionTableBarWhere, table_tab),
     act(Action::Table(T::BarLimit), "table.bar.limit", Label::ActionTableBarLimit, table_tab),

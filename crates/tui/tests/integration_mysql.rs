@@ -1326,6 +1326,85 @@ async fn a_mariadb_table_tab_of_invisible_columns_pages_counts_and_filters() {
     a_table_tab_pages_counts_and_filters(&url, &table, &dir).await;
 }
 
+/// A table tab whose invisible columns are chosen (`Space r u`, MySQL and MariaDB): it reads them
+/// named after `*`, exports every row with them (by the table's key), and edits one of their
+/// values; left out again, the plain `SELECT *`. Makes `shop.zz_it_invisopt_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_tab_reads_its_invisible_columns_once_chosen() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    use datarig_tui::app::table_filter::TableAction;
+    use datarig_tui::app::table_query::OrderKeysState;
+    let Some((url, admin)) = urls("a_table_tab_reads_its_invisible_columns_once_chosen") else { return };
+    let table = format!("zz_it_invisopt_{}", std::process::id());
+    let t = format!("shop.{table}");
+    let _t = Made::make(
+        &admin,
+        &[
+            format!("CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(40), secret INT NULL INVISIBLE)"),
+            fill_1200(&t, "id, v, secret", "g.n, CONCAT('row ', g.n), g.n + 1000"),
+        ],
+        &[format!("DROP TABLE IF EXISTS {t}")],
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("datarig-it-myinvisopt-{}", std::process::id()));
+    let (mut app, mut rx) = by_value_app(&url, &table, &dir);
+    app.dispatch(Action::RunStatement);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && held_rows(a).0 > 0).await;
+    // The table's keys, read on the profile's metadata session, say which columns are invisible.
+    let keys = |a: &App| a.tab().doc.table_query.as_ref().map(|q| q.order_keys.clone());
+    for _ in 0..5 {
+        if matches!(keys(&app), Some(OrderKeysState::Known { .. })) {
+            break;
+        }
+        app.dispatch(Action::RunStatement);
+        let settled = |a: &App| !matches!(keys(a), Some(OrderKeysState::Asked { .. }));
+        pump(&mut app, &mut rx, 30, |a| idle(a) && held_rows(a).0 > 0 && settled(a)).await;
+    }
+    assert!(matches!(keys(&app), Some(OrderKeysState::Known { .. })), "the table's keys: {:?}", keys(&app));
+    let sent = |app: &App| app.tab().exec.run.statements.iter().map(|s| s.sql.clone()).collect::<Vec<_>>();
+    assert_eq!(sent(&app), [format!("SELECT * FROM `shop`.`{table}`")], "off by default");
+    assert_eq!(column_names(&app), ["id", "v"]);
+    // Chosen: read again, the invisible column after the others.
+    app.dispatch(Action::Table(TableAction::Invisible));
+    pump(&mut app, &mut rx, 30, |a| idle(a) && column_names(a).len() == 3).await;
+    assert_eq!(sent(&app), [format!("SELECT *, `secret` FROM `shop`.`{table}`")]);
+    assert_eq!(column_names(&app), ["id", "v", "secret"]);
+    assert_eq!(held_column(&app, 2)[..2], [Some("1001".into()), Some("1002".into())]);
+    // Every row exported, with the invisible column.
+    let path = dir.join("invisible.csv");
+    let req = app.export_request(&format!("all {}", path.display())).unwrap();
+    app.start_export(req);
+    let id = app.tab().id;
+    pump(&mut app, &mut rx, 60, |a| !a.exporting(id)).await;
+    let csv = std::fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.remove(0), "id,v,secret", "{}", &csv[..csv.len().min(200)]);
+    assert_eq!(lines.len(), 1200);
+    assert!(lines.contains(&"7,row 7,1007") && lines.contains(&"1200,row 1200,2200"));
+    // A value of the invisible column edited: NULL in row 1.
+    app.focus = Focus::Results;
+    (app.tab_mut().grid.row, app.tab_mut().grid.col) = (0, 2);
+    app.dispatch(Action::Edit(EditAction::SetNull));
+    let pending = |a: &App| matches!(&a.tab().results, Results::Rows(rs) if !rs.edit.batch.is_empty());
+    pump(&mut app, &mut rx, 10, pending).await;
+    app.dispatch(Action::Edit(EditAction::Apply));
+    press(&mut app, 'y');
+    pump(&mut app, &mut rx, 30, |a| idle(a) && !pending(a)).await;
+    let mut c = side(&admin).await;
+    let secret: Option<Option<i64>> = c.query_first(format!("SELECT secret FROM {t} WHERE id = 1")).await.unwrap();
+    assert_eq!(secret, Some(None), "the edit stored NULL: {:?}", notes(&app));
+    let other: Option<Option<i64>> = c.query_first(format!("SELECT secret FROM {t} WHERE id = 2")).await.unwrap();
+    assert_eq!(other, Some(Some(1002)), "only that row");
+    let _ = c.disconnect().await;
+    // Left out again: the plain read.
+    app.dispatch(Action::Table(TableAction::Invisible));
+    pump(&mut app, &mut rx, 30, |a| idle(a) && column_names(a).len() == 2).await;
+    assert_eq!(sent(&app), [format!("SELECT * FROM `shop`.`{table}`")]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A table tab of a MariaDB system-versioned table (`WITH SYSTEM VERSIONING`, with history)
 /// works as one of any table: it pages, counts and filters by value. Makes
 /// `shop.zz_it_versioned_<pid>` and drops it.
