@@ -129,6 +129,12 @@ pub(crate) trait Family: Sync {
     /// with `{schema}` and `{table}` to fill: MariaDB's, whose JSON column is a `LONGTEXT` with
     /// a check of its own; empty where the type says JSON itself (MySQL's).
     fn json_checks(&self) -> &'static str;
+
+    /// The part of the profile's key catalogue read that lists the column checks of every
+    /// database the user may see (`J` rows: database, table, name, level, clause), with
+    /// `{hidden}` to fill with the databases left out: MariaDB's, as [`Family::json_checks`];
+    /// empty where the type says JSON itself (MySQL's).
+    fn catalogue_json_checks(&self) -> &'static str;
 }
 
 /// What follows the `SELECT` that `sql` starts with (and the space or line break after it);

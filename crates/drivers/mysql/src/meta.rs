@@ -114,7 +114,7 @@ pub(crate) async fn meta_loop(
     let _ = events.send(DbEvent::Schemas(schemas));
     let Ok(catalog) = link.guard(None, load_catalog(&mut conn, dialect)).await else { return };
     let _ = events.send(DbEvent::Catalog(catalog));
-    let Ok(keys) = link.guard(None, keys::load_keys(&mut conn)).await else { return };
+    let Ok(keys) = link.guard(None, keys::load_keys(&mut conn, greeting.family())).await else { return };
     let _ = events.send(DbEvent::Keys(keys));
     loop {
         let cmd = match link.next().await {
@@ -145,7 +145,7 @@ pub(crate) async fn meta_loop(
                 cmd @ (DbCommand::LoadTypeKinds { .. } | DbCommand::LoadExtensionFunctions { .. }) => {
                     cmd.not_supported()
                 }
-                DbCommand::LoadKeys => DbEvent::Keys(keys::load_keys(&mut conn).await),
+                DbCommand::LoadKeys => DbEvent::Keys(keys::load_keys(&mut conn, greeting.family()).await),
                 DbCommand::LoadStructure { schema, table } => {
                     let result =
                         structure::load_structure(&mut conn, greeting, version, dialect, &schema, &table).await;

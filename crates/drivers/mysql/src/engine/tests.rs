@@ -681,7 +681,7 @@ fn own_read_texts() -> String {
             let text = crate::meta::order_keys::statement(server.family(), d, schema, table);
             line(format!("keys {name} {schema:?}.{table:?}"), format!("{text:?}"));
         }
-        line(format!("catalogue {name}"), format!("{:?}", crate::meta::keys::statement()));
+        line(format!("catalogue {name}"), format!("{:?}", crate::meta::keys::statement(server.family())));
         let d = dialect(&server, MySqlMode::default());
         for value in [
             None,

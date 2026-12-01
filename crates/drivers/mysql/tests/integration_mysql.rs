@@ -953,7 +953,7 @@ async fn order_keys_of_a_table_named_with_braces() {
 /// MariaDB's JSON column is a `LONGTEXT` with a check of its own at the column's level, whose
 /// clause is `json_valid` of the column as the server writes it: the keys read marks that column,
 /// and only it (not a check that does more, nor a table's check). MySQL's JSON is a type of its
-/// own: nothing is marked there.
+/// own: nothing is marked there. The profile's key catalogue marks the same columns.
 #[tokio::test(flavor = "multi_thread")]
 async fn mariadb_reports_a_json_columns_check() {
     let Some((url, admin)) = urls("mariadb_reports_a_json_columns_check") else { return };
@@ -1000,6 +1000,20 @@ async fn mariadb_reports_a_json_columns_check() {
         keys.columns.expect("the columns").into_iter().map(|c| (c.name, c.json)).collect();
     let want = [("id", false), ("doc", maria), ("a`b", maria), ("more", false), ("plain", false)];
     assert_eq!(marked, want.map(|(n, j)| (n.to_string(), j)));
+    // The profile's key catalogue marks the same columns, and a console result's columns name
+    // them: the result's JSON column is JSON outside table tabs too.
+    m.session.send(DbCommand::LoadKeys);
+    let DbEvent::Keys(catalogue) = m.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await else { unreachable!() };
+    let catalogue = catalogue.expect("the key catalogue");
+    let mut q = Conn::start(&url, SessionRole::Query, false, "jsoncheck");
+    q.wait(|e| matches!(e, DbEvent::Connected), 15).await;
+    let evs = q.run(1, &[&format!("SELECT id, doc, `a``b`, more, plain FROM {quoted}")]).await;
+    let (cols, _, _) = page_of(&evs);
+    let result: Vec<(String, bool)> =
+        cols.iter().map(|c| (c.name.clone(), catalogue.json(c.origin.as_ref()))).collect();
+    assert_eq!(result, want.map(|(n, j)| (n.to_string(), j)));
+    let doc = if maria { ValueKind::Text } else { ValueKind::Json };
+    assert_eq!(cols[1].kind, doc, "{cols:?}");
 }
 
 /// A column `SELECT *` leaves out (MySQL 8.0.23+ and MariaDB `INVISIBLE`): the server says so in

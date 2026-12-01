@@ -2,12 +2,17 @@
 //! table's keys say a column holds JSON documents, the result's column of that table column is
 //! shown as JSON (the viewer pretty-prints it), its kind still text, on every run of the tab. A
 //! column the keys do not mark, or one of another table, stays text.
+//!
+//! Outside a table tab the profile's key catalogue says it: a console result's column of a
+//! table column the catalogue marks is shown, copied and exported as JSON, whether the
+//! catalogue came before the rows or after them.
 
 use crate::common;
 
 use common::*;
 use datarig_core::config::Config;
-use datarig_core::driver::keys::{CatalogColumn, OrderKeys};
+use datarig_core::driver::KeyCatalog;
+use datarig_core::driver::keys::{CatalogColumn, NameRule, OrderKeys};
 use datarig_core::driver::{ColumnMeta, ColumnOrigin, DbCommand, DbEvent, ValueKind};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
@@ -113,4 +118,99 @@ fn a_mariadb_json_column_is_pretty_printed() {
     h.command("where id > 0");
     page(&mut h);
     assert_eq!(shown(&h), want());
+}
+
+/// A MariaDB profile connected, its console tab's session open, nothing run yet.
+fn mariadb_console() -> Harness {
+    let driver = FakeDriver::default();
+    driver.mysql.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut p = ConnectionConfig::test_db();
+    (p.name, p.driver) = ("local-maria".into(), "mariadb".into());
+    let cfg = Config { connections: vec![p], ..Default::default() };
+    let mut h = Harness::with_driver(&cfg, Lang::En, driver);
+    h.db(DbEvent::Connected);
+    h.db(DbEvent::Schemas(Ok(vec!["shop".into()])));
+    h.db(DbEvent::Catalog(Ok(catalog())));
+    assert!(!h.app.tab().is_table());
+    h
+}
+
+/// The profile's key catalogue as MariaDB's gives it: `shop.users.profile` holds JSON documents.
+fn profile_keys(h: &mut Harness) {
+    let mut k = KeyCatalog::default();
+    k.set_names(NameRule::MySql { tables_ignore_case: false });
+    k.add_table(1, "shop", "users", [(1, "id".to_string()), (2, "profile".to_string()), (3, "note".to_string())]);
+    k.set_json(1, 2);
+    h.meta_db("local-maria", DbEvent::Keys(Ok(k)));
+}
+
+/// A console `SELECT` answered with the rows of [`page`].
+fn console_page(h: &mut Harness) {
+    let index = h.app.tabs.active_index();
+    h.tab_db(index, DbEvent::Language(Language::Sql(Dialect::MariaDb(MySqlMode::default()))));
+    h.tab_db(index, DbEvent::Connected);
+    let lang = h.app.tab().editor.language();
+    h.app.tab_mut().editor =
+        datarig_tui::widgets::editor::Editor::new("SELECT profile, note, o.profile AS other FROM users, orders o");
+    h.app.tab_mut().editor.set_language(lang);
+    h.ctrl('e');
+    let id = h.app.tab().exec.query_id;
+    let columns = Some(vec![
+        text("profile", "users", "profile"),
+        text("note", "users", "note"),
+        text("other", "orders", "profile"),
+    ]);
+    let rows = vec![
+        vec![Some(DOC.to_string()), Some(DOC.to_string()), Some(DOC.to_string())],
+        vec![Some("not json".to_string()), None, None],
+    ];
+    h.tab_db(index, DbEvent::Page { id, columns, rows, more: false, elapsed: Duration::from_millis(2) });
+}
+
+/// The fetched rows exported as JSON to a scratch file, as written.
+fn exported(h: &mut Harness, tag: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("datarig-json-columns-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rows.json");
+    h.command(&format!("export json fetched {}", path.display()));
+    let start = std::time::Instant::now();
+    while h.app.exporting(h.app.tab().id) {
+        assert!(start.elapsed() < Duration::from_secs(10), "the export did not end");
+        h.app.pump_exports(Duration::from_millis(50));
+    }
+    let text = std::fs::read_to_string(&path).expect("the file");
+    let _ = std::fs::remove_dir_all(&dir);
+    text
+}
+
+/// The column the catalogue marks is JSON in the grid and in the export (a value of it that does
+/// not parse is a string); the others stay text.
+fn console_json(h: &mut Harness, tag: &str) {
+    assert_eq!(shown(h), want());
+    let file: serde_json::Value = serde_json::from_str(&exported(h, tag)).expect("JSON");
+    let doc = serde_json::json!({"lang": "ko", "tags": ["a"]});
+    let want = serde_json::json!([
+        {"profile": doc, "note": DOC, "other": DOC},
+        {"profile": "not json", "note": null, "other": null},
+    ]);
+    assert_eq!(file, want);
+}
+
+#[test]
+fn a_mariadb_console_result_is_json_by_the_profile_catalogue() {
+    let mut h = mariadb_console();
+    profile_keys(&mut h);
+    console_page(&mut h);
+    console_json(&mut h, "before");
+}
+
+#[test]
+fn a_catalogue_that_comes_after_the_rows_marks_them_too() {
+    let mut h = mariadb_console();
+    console_page(&mut h);
+    let Results::Rows(rs) = &h.app.tab().results else { panic!("rows") };
+    assert!(rs.columns.iter().all(|c| !c.meta.json), "nothing marked while the catalogue is not known");
+    profile_keys(&mut h);
+    console_json(&mut h, "after");
 }

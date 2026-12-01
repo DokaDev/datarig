@@ -81,6 +81,7 @@ impl App {
             self.table_keys_gone(profile, Some(&database), true);
         }
         let Some(a) = self.conns.aux_by_id(id) else { return };
+        let keys_came = matches!(ev, DbEvent::Keys(Ok(_)));
         match ev {
             // It opens again on the next use; why it failed is said, and where it
             // was not read yet, what the picker and the explorer show.
@@ -162,6 +163,9 @@ impl App {
                 }
             }
             _ => {}
+        }
+        if keys_came {
+            self.json_columns_mark_all();
         }
     }
 
@@ -318,7 +322,10 @@ impl App {
                 self.conns.entry(id).catalog_error = Some(text.clone());
                 self.status = Some(Notice::new(Msg::CatalogFailed { error: text }, Level::Error));
             }
-            DbEvent::Keys(Ok(keys)) => self.conns.entry(id).keys = Keys::Loaded(keys),
+            DbEvent::Keys(Ok(keys)) => {
+                self.conns.entry(id).keys = Keys::Loaded(keys);
+                self.json_columns_mark_all();
+            }
             // Only a query session sets its path per transaction.
             // Only query sessions keep prepared statements.
             DbEvent::ContextPerTransaction | DbEvent::StatementCacheOff => {}

@@ -123,17 +123,57 @@ fn what_the_model_cannot_read_fails_the_read() {
 
 #[test]
 fn the_statement_reads_nothing_that_opens_a_table() {
-    let sql = statement();
-    for opens in ["TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH", "CARDINALITY", "SHOW "] {
-        assert!(!sql.contains(opens), "{opens}: {sql}");
+    for (mariadb, parts) in [(false, 3), (true, 4)] {
+        let sql = statement(crate::engine::family_of(mariadb));
+        for opens in ["TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH", "CARDINALITY", "SHOW "] {
+            assert!(!sql.contains(opens), "{opens}: {sql}");
+        }
+        assert_eq!(sql.matches("NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')").count(), parts);
+        assert_eq!(sql.contains("CHECK_CONSTRAINTS"), mariadb, "{sql}");
     }
-    assert_eq!(sql.matches("NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')").count(), 3);
+}
+
+/// MariaDB: a column whose own check is exactly `json_valid(<the column>)` holds JSON documents;
+/// a check that does more, a table's check, another column's or one of another table marks
+/// nothing. A name with a backtick is written doubled in the clause.
+#[test]
+fn a_column_whose_own_check_is_json_valid_is_json() {
+    let check = |table: &str, name: &str, level: &str, clause: &str| {
+        row("J", "shop", table, Some(name), Some(level), Some(clause), None)
+    };
+    let mut r = rows("0");
+    r.extend([
+        col("shop", "orders", "8", "doc", "", "BASE TABLE"),
+        col("shop", "orders", "9", "more", "", "BASE TABLE"),
+        col("shop", "orders", "10", "t`ick", "", "BASE TABLE"),
+        col("shop", "orders", "11", "whole", "", "BASE TABLE"),
+        col("shop", "summary", "2", "doc", "", "VIEW"),
+        check("orders", "doc", "Column", "json_valid(`doc`)"),
+        check("orders", "more", "Column", "json_valid(`more`) and json_length(`more`) > 0"),
+        check("orders", "t`ick", "Column", "json_valid(`t``ick`)"),
+        check("orders", "whole", "Table", "json_valid(`whole`)"),
+        check("orders", "note", "Column", "json_valid(`doc`)"),
+        check("items", "doc", "Column", "json_valid(`doc`)"),
+    ]);
+    let k = catalog(r).unwrap();
+    let json = |table: &str, column: &str| {
+        let o = ColumnOrigin::Named { schema: "shop".into(), table: table.into(), column: column.into() };
+        k.json(Some(&o))
+    };
+    assert!(json("orders", "doc"));
+    assert!(json("orders", "t`ick"));
+    for (table, column) in
+        [("orders", "more"), ("orders", "whole"), ("orders", "note"), ("orders", "id"), ("summary", "doc")]
+    {
+        assert!(!json(table, column), "{table}.{column}");
+    }
+    assert!(!k.json(None), "no origin");
 }
 
 /// A foreign key may be named `PRIMARY`: only a key that references nothing is the primary key.
 #[test]
 fn the_primary_key_is_the_one_that_references_nothing() {
-    let sql = statement();
+    let sql = statement(crate::engine::family_of(false));
     assert!(sql.contains("IF(k.REFERENCED_TABLE_NAME IS NULL, 'P', 'F')"), "{sql}");
     assert!(sql.contains("(k.CONSTRAINT_NAME = 'PRIMARY' AND k.REFERENCED_TABLE_NAME IS NULL)"), "{sql}");
     assert!(!sql.contains("IF(k.CONSTRAINT_NAME = 'PRIMARY'"), "{sql}");

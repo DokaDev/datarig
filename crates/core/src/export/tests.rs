@@ -35,6 +35,22 @@ fn kinds_come_from_the_column_type() {
     assert_eq!(Kind::of("bytea", false, false), Kind::Text);
 }
 
+/// A text column its table's catalogue says holds JSON documents (MariaDB's JSON) is written as
+/// JSON; its kind stays text. Unmarked, or of another kind, it is what its kind says; a value of
+/// it that does not parse is written as a string.
+#[test]
+fn a_text_column_marked_json_is_json() {
+    let text =
+        |json: bool| ColumnMeta { json, ..ColumnMeta::new("doc".into(), "longtext".into(), ValueKind::Text, None) };
+    assert_eq!(Kind::of_column(&text(true)), Kind::Json);
+    assert_eq!(Kind::of_column(&text(false)), Kind::Text);
+    let int = ColumnMeta { json: true, ..ColumnMeta::new("n".into(), "int".into(), ValueKind::Integer, None) };
+    assert_eq!(Kind::of_column(&int), Kind::Number, "only a text column is read so");
+    let doc = [col("doc", Kind::of_column(&text(true)))];
+    let rows = [vec![Some(r#"{"a": [1, 2]}"#)], vec![Some("not json")], vec![None]];
+    assert_eq!(json(&doc, &rows), "[\n  {\"doc\": {\"a\": [1, 2]}},\n  {\"doc\": \"not json\"},\n  {\"doc\": null}\n]");
+}
+
 #[test]
 fn tsv_quotes_tabs_newlines_and_quotes_and_leaves_null_empty() {
     assert_eq!(

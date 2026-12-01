@@ -57,6 +57,7 @@ pub mod grid_summary;
 pub mod guide;
 pub mod hover;
 pub mod idle;
+mod json_columns;
 pub mod key_picker;
 mod keychain;
 mod keychain_offer;
