@@ -452,10 +452,12 @@ async fn the_ddl_of_tables_views_and_routines_runs_again_to_the_same_ddl() {
              g uniqueidentifier ROWGUIDCOL NOT NULL CONSTRAINT zz_ddl_g DEFAULT (newid()), \
              stamp rowversion, \
              CONSTRAINT zz_ddl_code_u UNIQUE CLUSTERED (code DESC), \
+             parent int NULL CONSTRAINT zz_ddl_parent REFERENCES zz_meta_ddl.zz_ddl (id), \
              CONSTRAINT zz_ddl_off CHECK (id > 0))",
-        "ALTER TABLE zz_meta_ddl.zz_ddl NOCHECK CONSTRAINT zz_ddl_off",
+        "ALTER TABLE zz_meta_ddl.zz_ddl NOCHECK CONSTRAINT zz_ddl_off, zz_ddl_parent",
         "CREATE INDEX zz_ddl_ix ON zz_meta_ddl.zz_ddl (n) INCLUDE (note) WHERE n > 10",
         "CREATE TRIGGER zz_meta_ddl.zz_ddl_t ON zz_meta_ddl.zz_ddl AFTER DELETE AS SET NOCOUNT ON;",
+        "DISABLE TRIGGER zz_meta_ddl.zz_ddl_t ON zz_meta_ddl.zz_ddl",
         "CREATE TABLE zz_meta_ddl.zz_h (id int NOT NULL CONSTRAINT zz_h_pk PRIMARY KEY, \
              valid_from datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL, \
              valid_to datetime2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL, \
@@ -484,8 +486,11 @@ async fn the_ddl_of_tables_views_and_routines_runs_again_to_the_same_ddl() {
         "CONSTRAINT [zz_ddl_pk] PRIMARY KEY NONCLUSTERED ([id])",
         "CONSTRAINT [zz_ddl_code_u] UNIQUE CLUSTERED ([code] DESC)",
         "CONSTRAINT [zz_ddl_n] CHECK ([n]>=(0))",
-        "CONSTRAINT [zz_ddl_off] CHECK ([id]>(0))\n",
+        "CONSTRAINT [zz_ddl_off] CHECK ([id]>(0)),\n",
+        "CONSTRAINT [zz_ddl_parent] FOREIGN KEY ([parent]) REFERENCES [zz_meta_ddl].[zz_ddl] ([id])\n",
         "ALTER TABLE [zz_meta_ddl].[zz_ddl] NOCHECK CONSTRAINT [zz_ddl_off];\nGO\n",
+        "ALTER TABLE [zz_meta_ddl].[zz_ddl] NOCHECK CONSTRAINT [zz_ddl_parent];\nGO\n",
+        "DISABLE TRIGGER [zz_meta_ddl].[zz_ddl_t] ON [zz_meta_ddl].[zz_ddl];\nGO\n",
         "CREATE NONCLUSTERED INDEX [zz_ddl_ix] ON [zz_meta_ddl].[zz_ddl] ([n]) INCLUDE ([note]) WHERE ([n]>(10));\nGO\n",
         "CREATE TRIGGER zz_meta_ddl.zz_ddl_t ON zz_meta_ddl.zz_ddl AFTER DELETE AS SET NOCOUNT ON;\nGO\n",
     ] {

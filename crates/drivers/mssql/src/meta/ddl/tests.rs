@@ -79,10 +79,19 @@ fn orders() -> TableParts {
             on_update: Default::default(),
             definition: "FOREIGN KEY ([id]) REFERENCES [zz s].[zz_orders] ([id])".into(),
         }],
-        triggers: vec![(
-            "zz_t".into(),
-            Some("CREATE TRIGGER [zz s].zz_t ON [zz s].zz_orders AFTER INSERT AS SET NOCOUNT ON;\r\n".into()),
-        )],
+        disabled_foreign_keys: vec!["zz_orders_self".into()],
+        triggers: vec![
+            (
+                "zz_t".into(),
+                Some("CREATE TRIGGER [zz s].zz_t ON [zz s].zz_orders AFTER INSERT AS SET NOCOUNT ON;\r\n".into()),
+                true,
+            ),
+            (
+                "zz_off".into(),
+                Some("CREATE TRIGGER [zz s].zz_off ON [zz s].zz_orders AFTER DELETE AS SET NOCOUNT ON;".into()),
+                false,
+            ),
+        ],
     }
 }
 
@@ -112,6 +121,9 @@ GO
 ALTER TABLE [zz s].[zz_orders] NOCHECK CONSTRAINT [zz_orders_off];
 GO
 
+ALTER TABLE [zz s].[zz_orders] NOCHECK CONSTRAINT [zz_orders_self];
+GO
+
 CREATE NONCLUSTERED INDEX [zz_orders_note] ON [zz s].[zz_orders] ([code]) INCLUDE ([note]) WHERE ([note] IS NOT NULL);
 GO
 
@@ -119,6 +131,12 @@ ALTER INDEX [zz_orders_note] ON [zz s].[zz_orders] DISABLE;
 GO
 
 CREATE TRIGGER [zz s].zz_t ON [zz s].zz_orders AFTER INSERT AS SET NOCOUNT ON;
+GO
+
+CREATE TRIGGER [zz s].zz_off ON [zz s].zz_orders AFTER DELETE AS SET NOCOUNT ON;
+GO
+
+DISABLE TRIGGER [zz s].[zz_off] ON [zz s].[zz_orders];
 GO
 ";
     assert_eq!(write_table(&orders()).unwrap(), golden);
@@ -134,7 +152,7 @@ fn a_persisted_computed_column_keeps_its_not_null() {
 #[test]
 fn a_table_whose_trigger_text_is_not_given_has_no_ddl() {
     let mut t = orders();
-    t.triggers.push(("zz_secret".into(), None));
+    t.triggers.push(("zz_secret".into(), None, true));
     assert_eq!(write_table(&t), Err(DbError::DefinitionNotGiven));
 }
 

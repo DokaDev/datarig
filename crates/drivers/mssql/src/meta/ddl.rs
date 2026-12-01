@@ -175,8 +175,10 @@ pub(crate) struct TableParts {
     pub(crate) indexes: Vec<IndexRow>,
     pub(crate) checks: Vec<CheckConstraint>,
     pub(crate) foreign_keys: Vec<ForeignKey>,
-    /// Its triggers' text, each `None` when the server gives none.
-    pub(crate) triggers: Vec<(String, Option<String>)>,
+    /// The names of its disabled foreign keys (`NOCHECK CONSTRAINT`).
+    pub(crate) disabled_foreign_keys: Vec<String>,
+    /// Its triggers: name, text (`None` when the server gives none), whether it is enabled.
+    pub(crate) triggers: Vec<(String, Option<String>, bool)>,
 }
 
 async fn table_script(conn: &mut Conn, schema: &str, name: &str, id: i32) -> Result<String, DbError> {
@@ -192,16 +194,25 @@ async fn table_script(conn: &mut Conn, schema: &str, name: &str, id: i32) -> Res
         indexes: indexes(conn, id).await?,
         checks: checks(conn, id, &columns).await?,
         foreign_keys: foreign_keys(conn, id).await?,
-        triggers: structure::triggers(conn, id).await?.into_iter().map(|(t, text)| (t.name, text)).collect(),
+        disabled_foreign_keys: disabled_foreign_keys(conn, id).await?,
+        triggers: structure::triggers(conn, id).await?.into_iter().map(|(t, text)| (t.name, text, t.enabled)).collect(),
         columns,
     };
     write_table(&parts)
 }
 
-/// A table's DDL: its `CREATE TABLE` with its columns and constraints, its disabled checks
-/// disabled, its other indexes, then its triggers' text; each statement followed by `GO`. A trigger whose text the server does not
-/// give fails the whole ([`DbError::DefinitionNotGiven`]): a table's DDL without one of its
-/// triggers would be another table.
+/// The names of table `id`'s disabled foreign keys.
+async fn disabled_foreign_keys(conn: &mut Conn, id: i32) -> Result<Vec<String>, DbError> {
+    let sql = "SELECT fk.name FROM sys.foreign_keys fk WHERE fk.parent_object_id = @P1 AND fk.is_disabled = 1 \
+         ORDER BY fk.name";
+    Ok(rows(conn, sql, &[&id]).await?.iter().map(|r| name(r, 0)).collect())
+}
+
+/// A table's DDL: its `CREATE TABLE` with its columns and constraints, its disabled checks and
+/// foreign keys disabled, its other indexes, then its triggers' text (a disabled one disabled);
+/// each statement followed by `GO`. A trigger whose text the server does not give fails the
+/// whole ([`DbError::DefinitionNotGiven`]): a table's DDL without one of its triggers would be
+/// another table.
 pub(crate) fn write_table(t: &TableParts) -> Result<String, DbError> {
     // An index of another kind (XML, spatial, a memory-optimised table's hash, JSON) is written
     // otherwise: refused rather than written as one it is not.
@@ -237,8 +248,9 @@ pub(crate) fn write_table(t: &TableParts) -> Result<String, DbError> {
     }
     let mut statements = vec![format!("{create};")];
     // A disabled check is kept, and not checked.
-    for c in t.checks.iter().filter(|c| !c.enforced()) {
-        statements.push(format!("ALTER TABLE {table} NOCHECK CONSTRAINT {};", quote_ident(&c.name)));
+    let disabled = t.checks.iter().filter(|c| !c.enforced()).map(|c| &c.name).chain(&t.disabled_foreign_keys);
+    for name in disabled {
+        statements.push(format!("ALTER TABLE {table} NOCHECK CONSTRAINT {};", quote_ident(name)));
     }
     for ix in t.indexes.iter().filter(|i| !i.primary && !i.unique_constraint) {
         statements.push(format!("{};", ix.statement(&t.schema, &t.name)));
@@ -246,8 +258,13 @@ pub(crate) fn write_table(t: &TableParts) -> Result<String, DbError> {
             statements.push(format!("ALTER INDEX {} ON {table} DISABLE;", quote_ident(&ix.name)));
         }
     }
-    for (_, text) in &t.triggers {
+    for (name, text, enabled) in &t.triggers {
         statements.push(text.as_deref().ok_or(DbError::DefinitionNotGiven)?.trim().to_string());
+        if !enabled {
+            // A trigger is enabled when it is made.
+            let trigger = format!("{}.{}", quote_ident(&t.schema), quote_ident(name));
+            statements.push(format!("DISABLE TRIGGER {trigger} ON {table};"));
+        }
     }
     let mut out = format!("{TABLE_HEADER}\n");
     for s in statements {
