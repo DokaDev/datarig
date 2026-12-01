@@ -169,7 +169,7 @@ async fn run_session(
     let _ = events.send(DbEvent::Server(Arc::new(facts)));
     let _ = events.send(DbEvent::Encryption(encryption));
     let _ = events.send(DbEvent::Connected);
-    let served = Served::new(conn, events, rx, opts.page_size, &canceller);
+    let served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
     drop(canceller);
     session::serve(served, role).await;
 }
