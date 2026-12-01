@@ -125,19 +125,30 @@ pub(crate) async fn home(conn: &mut Conn, profile_database: &str) -> Result<Stri
     Ok(row.first().map(|r| name(r, 0)).unwrap_or_default())
 }
 
+/// A subquery of the size in bytes of table `object` (an expression of its number): every page
+/// allocated to its heap or clustered index, its other indexes, their large values and row
+/// overflow (a partition's), and its columnstore indexes' delta stores (a row group's).
+pub(crate) fn size_of(object: &str) -> String {
+    format!(
+        "(SELECT CAST(SUM(a.total_pages) AS bigint) * 8192 FROM sys.allocation_units a \
+             WHERE a.container_id IN (SELECT p.hobt_id FROM sys.partitions p WHERE p.object_id = {object} \
+                 UNION SELECT p.partition_id FROM sys.partitions p WHERE p.object_id = {object} \
+                 UNION SELECT g.delta_store_hobt_id FROM sys.column_store_row_groups g \
+                     WHERE g.object_id = {object} AND g.delta_store_hobt_id IS NOT NULL))"
+    )
+}
+
 /// The tables and views of `schema`, the tables with the estimates of their rows (of the heap
-/// or the clustered index) and size (every page of the table and its indexes).
+/// or the clustered index) and size ([`size_of`]).
 pub(crate) async fn objects(conn: &mut Conn, schema: &str) -> Result<SchemaObjects, DbError> {
     let sql = format!(
         "SELECT o.name, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int), \
              (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p \
                  WHERE p.object_id = o.object_id AND p.index_id IN (0, 1)), \
-             (SELECT CAST(SUM(a.total_pages) AS bigint) * 8192 FROM sys.partitions p \
-                 JOIN sys.allocation_units a \
-                     ON a.container_id = CASE a.type WHEN 2 THEN p.partition_id ELSE p.hobt_id END \
-                 WHERE p.object_id = o.object_id) \
+             {} \
          FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id \
-         WHERE s.name = @P1 AND {OWN_SCHEMAS} AND {LISTED} ORDER BY o.name"
+         WHERE s.name = @P1 AND {OWN_SCHEMAS} AND {LISTED} ORDER BY o.name",
+        size_of("o.object_id")
     );
     let mut out = SchemaObjects::default();
     for r in rows(conn, &sql, &[&schema]).await? {

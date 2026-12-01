@@ -246,10 +246,15 @@ impl CheckConstraint {
     /// enforcing it, as `SHOW CREATE TABLE` writes it.
     pub const MYSQL_NOT_ENFORCED: &str = "/*!80016 NOT ENFORCED */";
 
-    /// The server enforces it: not a MySQL check kept `NOT ENFORCED` (whose definition says so,
-    /// [`CheckConstraint::MYSQL_NOT_ENFORCED`]).
+    /// What a SQL Server check's definition ends with when the check is disabled (`ALTER TABLE
+    /// … NOCHECK CONSTRAINT`): the server keeps it without checking new rows.
+    pub const MSSQL_DISABLED: &str = "/* NOCHECK */";
+
+    /// The server enforces it: not a MySQL check kept `NOT ENFORCED`, nor a disabled SQL Server
+    /// one (whose definitions say so, [`CheckConstraint::MYSQL_NOT_ENFORCED`],
+    /// [`CheckConstraint::MSSQL_DISABLED`]).
     pub fn enforced(&self) -> bool {
-        !self.definition.ends_with(Self::MYSQL_NOT_ENFORCED)
+        !self.definition.ends_with(Self::MYSQL_NOT_ENFORCED) && !self.definition.ends_with(Self::MSSQL_DISABLED)
     }
 }
 

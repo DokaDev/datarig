@@ -268,9 +268,11 @@ fn fk_definition(fk: &ForeignKey) -> String {
 }
 
 /// The checks of table `id`, by name; `columns` are the table's, for the ones each reads (its
-/// own column's, or those its text names: the server writes every column `[name]`).
+/// own column's, or those its text names: the server writes every column `[name]`). A disabled
+/// one's definition says so.
 pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Result<Vec<CheckConstraint>, DbError> {
-    let sql = "SELECT cc.name, cc.definition, COL_NAME(cc.parent_object_id, cc.parent_column_id) \
+    let sql = "SELECT cc.name, cc.definition, COL_NAME(cc.parent_object_id, cc.parent_column_id), \
+             CAST(cc.is_disabled AS int) \
          FROM sys.check_constraints cc WHERE cc.parent_object_id = @P1 ORDER BY cc.name";
     Ok(rows(conn, sql, &[&id])
         .await?
@@ -283,7 +285,12 @@ pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Resu
                 .filter(|c| own.as_deref() == Some(c.name.as_str()) || expression.contains(&quote_ident(&c.name)))
                 .map(|c| c.name.clone())
                 .collect();
-            let definition = format!("CHECK {expression}");
+            let mut definition = format!("CHECK {expression}");
+            // Kept, and not checked: said so ([`CheckConstraint::MSSQL_DISABLED`]).
+            if flag(r, 3) {
+                definition.push(' ');
+                definition.push_str(CheckConstraint::MSSQL_DISABLED);
+            }
             CheckConstraint { name: name(r, 0), expression, columns: read, definition }
         })
         .collect())
@@ -331,16 +338,15 @@ pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, O
     Ok(out.into_iter().map(|(_, t, text)| (t, text)).collect())
 }
 
-/// The server's estimates of table `id`'s rows (of its heap or clustered index) and size (every
-/// page of the table and its indexes, in bytes).
+/// The server's estimates of table `id`'s rows (of its heap or clustered index) and size
+/// ([`super::size_of`]).
 async fn estimates(conn: &mut Conn, id: i32) -> Result<(Option<u64>, Option<u64>), DbError> {
-    let sql = "SELECT (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p \
-                 WHERE p.object_id = @P1 AND p.index_id IN (0, 1)), \
-             (SELECT CAST(SUM(a.total_pages) AS bigint) * 8192 FROM sys.partitions p \
-                 JOIN sys.allocation_units a \
-                     ON a.container_id = CASE a.type WHEN 2 THEN p.partition_id ELSE p.hobt_id END \
-                 WHERE p.object_id = @P1)";
-    let found = rows(conn, sql, &[&id]).await?;
+    let sql = format!(
+        "SELECT (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p \
+                 WHERE p.object_id = @P1 AND p.index_id IN (0, 1)), {}",
+        super::size_of("@P1")
+    );
+    let found = rows(conn, &sql, &[&id]).await?;
     let count = |i: usize| found.first().and_then(|r| big(r, i)).and_then(|n| u64::try_from(n).ok());
     Ok((count(0), count(1)))
 }

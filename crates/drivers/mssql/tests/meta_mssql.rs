@@ -2,7 +2,7 @@
 //! Server)` jobs): what it says when it opens (the schemas, the completion catalogue, the keys),
 //! the tables and views of a schema with their estimates, the profile's database alone, a
 //! table's structure and keys (identity, computed, sparse, temporal, heap, clustered
-//! columnstore), and a read that would wait for a lock giving up at once.
+//! columnstore, a disabled check), and a read that would wait for a lock giving up at once.
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`
@@ -110,7 +110,9 @@ async fn make_fixture(q: &Session, rx: &mut UnboundedReceiver<DbEvent>) {
              id int IDENTITY(10, 5) NOT NULL CONSTRAINT zz_users_pk PRIMARY KEY CLUSTERED, \
              email nvarchar(200) COLLATE Latin1_General_CS_AS NOT NULL CONSTRAINT zz_users_email UNIQUE, \
              note varchar(max) SPARSE NULL, \
-             created datetime2(3) NOT NULL CONSTRAINT zz_users_created DEFAULT (sysutcdatetime()))",
+             created datetime2(3) NOT NULL CONSTRAINT zz_users_created DEFAULT (sysutcdatetime()), \
+             CONSTRAINT zz_users_email_at CHECK (email LIKE N'%@%'))",
+        "ALTER TABLE zz_meta.zz_users NOCHECK CONSTRAINT zz_users_email_at",
         "CREATE TABLE zz_meta.zz_orders (\
              id bigint NOT NULL, line smallint NOT NULL, \
              user_id int NOT NULL CONSTRAINT zz_orders_user FOREIGN KEY REFERENCES zz_meta.zz_users (id) \
@@ -133,6 +135,8 @@ async fn make_fixture(q: &Session, rx: &mut UnboundedReceiver<DbEvent>) {
         "CREATE VIEW zz_meta.zz_big AS SELECT id, total FROM zz_meta.zz_orders WHERE total > 100",
         "CREATE TRIGGER zz_meta.zz_orders_audit ON zz_meta.zz_orders AFTER INSERT, UPDATE AS SET NOCOUNT ON;",
         "INSERT INTO zz_meta.zz_users (email) VALUES (N'a@x'), (N'b@x')",
+        // A row of a clustered columnstore stays in its delta store.
+        "INSERT INTO zz_meta.zz_facts VALUES (1, 1.5)",
     ];
     for (i, sql) in (1u64..).zip(batches) {
         run(q, rx, i, sql).await;
@@ -232,6 +236,7 @@ async fn the_metadata_session_reads_the_tree_keys_and_structure() {
     assert_eq!(objects.views, ["zz_big"]);
     assert_eq!(objects.stats.get("zz_users").and_then(|s| s.rows), Some(2));
     assert!(objects.stats.get("zz_users").and_then(|s| s.bytes).is_some_and(|b| b > 0));
+    assert!(objects.stats.get("zz_facts").and_then(|s| s.bytes).is_some_and(|b| b > 0), "its delta store counts");
 
     // A table's structure: identity, a collation of its own, sparse, a named default.
     let users = structure(&m, &mut rx, "zz_users").await;
@@ -258,6 +263,9 @@ async fn the_metadata_session_reads_the_tree_keys_and_structure() {
     assert_eq!(users.unique_constraints.len(), 1);
     assert_eq!(users.unique_constraints[0].definition, "UNIQUE NONCLUSTERED ([email])");
     assert_eq!(users.estimated_rows, Some(2));
+    // A disabled check is kept, and said not to be enforced.
+    let at = users.checks.iter().find(|c| c.name == "zz_users_email_at").expect("the disabled check");
+    assert!(!at.enforced(), "{at:?}");
 
     // Computed columns, a descending key, a foreign key, a check, a filtered index, a trigger.
     let orders = structure(&m, &mut rx, "zz_orders").await;
