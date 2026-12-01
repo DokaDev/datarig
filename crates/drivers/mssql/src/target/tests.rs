@@ -1,0 +1,57 @@
+use super::*;
+use datarig_core::tls::TlsMode;
+
+fn cfg(dsn: Option<&str>) -> ConnectionConfig {
+    ConnectionConfig {
+        driver: "sqlserver".into(),
+        dsn: dsn.map(str::to_string),
+        host: "fields.test".into(),
+        port: 14330,
+        user: "field_user".into(),
+        database: "fields_db".into(),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    }
+}
+
+#[test]
+fn a_url_or_the_fields_name_the_server() {
+    let t = Target::of(&cfg(Some("sqlserver://u:pw@db.test:1444/shop"))).unwrap();
+    assert_eq!(
+        (t.host.as_str(), t.port, t.user.as_str(), t.password.as_str(), t.database.as_str()),
+        ("db.test", 1444, "u", "pw", "shop")
+    );
+    assert_eq!(t.tls.mode, TlsMode::Require, "the profile's field");
+    let t = Target::of(&cfg(Some("mssql://u@db.test/shop"))).unwrap();
+    assert_eq!((t.port, t.password.as_str()), (1433, ""));
+    let t = Target::of(&cfg(Some("sqlserver:///shop"))).unwrap();
+    assert_eq!(t.host, "localhost");
+    // The password the app resolved wins over the URL's.
+    let resolved = ConnectionConfig { password: "resolved".into(), ..cfg(Some("sqlserver://u:pw@db.test/shop")) };
+    assert_eq!(Target::of(&resolved).unwrap().password, "resolved");
+    let t = Target::of(&cfg(None)).unwrap();
+    assert_eq!(
+        (t.host.as_str(), t.port, t.user.as_str(), t.database.as_str()),
+        ("fields.test", 14330, "field_user", "fields_db")
+    );
+}
+
+#[test]
+fn a_url_that_is_not_sql_servers_or_has_parameters_is_refused() {
+    let refused = |dsn: &str| match Target::of(&cfg(Some(dsn))) {
+        Err(DbError::Settings(f)) => f.detail,
+        other => panic!("{dsn}: {other:?}"),
+    };
+    assert_eq!(refused("postgres://u@db.test/shop"), "not a sqlserver:// URL");
+    assert_eq!(refused("sqlserver://u@db.test:x/shop"), "not a sqlserver:// URL");
+    assert_eq!(
+        refused("sqlserver://u@db.test/shop?encrypt=true"),
+        "a sqlserver:// URL takes no parameters (it has encrypt)"
+    );
+}
+
+#[test]
+fn a_tls_mode_that_is_not_one_is_refused() {
+    let bad = ConnectionConfig { sslmode: "Encrypt=yes".into(), ..cfg(None) };
+    assert!(matches!(Target::of(&bad), Err(DbError::Tls(_))));
+}
