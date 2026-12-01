@@ -33,6 +33,14 @@ impl App {
             {
                 Off::new(Label::MenuOffOnlyTableTabs, info(Label::TableSortOnlyTableTabs))
             }
+            // Invisible columns the engine has not, that are not known yet, or none: said.
+            // Left out of a menu where it is not offered.
+            Action::Table(super::table_filter::TableAction::Invisible) if !table => {
+                Off::said(info(Label::TableFilterOnlyTableTabs))
+            }
+            Action::Table(super::table_filter::TableAction::Invisible) => {
+                Off::said(self.invisible_refusal(self.tab().id)?)
+            }
             // A query's rows are filtered in its text, not by the filter dialog.
             Action::Table(_) if !table => Off::new(Label::MenuOffOnlyTableTabs, info(Label::TableFilterOnlyTableTabs)),
             // Another result than a text plan is shown, or none.

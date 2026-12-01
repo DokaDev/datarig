@@ -758,7 +758,11 @@ impl App {
         // before the tab has read anything: its order waits for the keys a tab reads when it
         // opens, so it is made total as one typed after them.
         let first = self.table_query(id).is_some_and(|tq| tq.landed.is_none());
-        if keys_first && first && !q.order.is_empty() {
+        // A table whose invisible columns were chosen names those its keys list: its run waits
+        // for them as an order put back does (read once per session).
+        let invisible = self.invisible_chosen(id);
+        let ordered = first && !q.order.is_empty();
+        if keys_first && (ordered || invisible) {
             // Waiting before the keys are asked for: a connect that fails at once ends the wait
             // (and says so, [`App::table_keys_dropped`]).
             let binding = self.tabs.get(id).map_or(0, |t| t.binding);
@@ -767,7 +771,8 @@ impl App {
             }
             if self.keys_to_read(id) {
                 if self.table_keys_waiting(id) {
-                    self.tab_status(id, Notice::new(Label::TableOrderKeysFirst, Level::Info));
+                    let first = if ordered { Label::TableOrderKeysFirst } else { Label::TableInvisibleKeysFirst };
+                    self.tab_status(id, Notice::new(first, Level::Info));
                 }
                 return;
             }
@@ -775,6 +780,7 @@ impl App {
                 tq.keys_wait = None;
             }
         }
+        q.with_invisible = self.invisible_to_read(id);
         let compiled = query::compile(&q, &target);
         let sql = compiled.sql.clone();
         // Asked before the run's own asks on the session the tab has; a run that opens one is
@@ -832,7 +838,7 @@ impl App {
     /// The statement of query `q` of table tab `id`, opened `to` and not run: its filter
     /// checked as Enter checks it, its unchecked functions asked about first (`y` opening it).
     /// `None` when refused (said, as Enter says it) or asked about.
-    pub(super) fn table_query_sql_to_open(&mut self, id: TabId, q: Query, to: OpenIn) -> Option<String> {
+    pub(super) fn table_query_sql_to_open(&mut self, id: TabId, mut q: Query, to: OpenIn) -> Option<String> {
         let (name, target) = (self.table_name(id)?, self.table_target(id)?);
         if let Some(text) = filter_text(&q).map(str::to_string) {
             let read_only = self.tabs.get(id).and_then(|t| t.profile).is_some_and(|p| self.read_only(p));
@@ -861,6 +867,7 @@ impl App {
                 Ok(_) => {}
             }
         }
+        q.with_invisible = self.invisible_to_read(id);
         Some(query::compile_capped(&q, &target).sql)
     }
 
@@ -1253,9 +1260,14 @@ impl App {
     }
 
     /// The columns `SELECT *` leaves out of the active table tab (MySQL and MariaDB
-    /// `INVISIBLE`; the tab's rows have none of them), once its keys named them: said once per
-    /// tab, when the keys come or, for a tab in the background then, when it is active again.
+    /// `INVISIBLE`; the tab's rows have none of them unless they were chosen, then nothing is
+    /// said), once its keys named them: said once per tab, when the keys come or, for a tab in the background then, when it is active again.
     pub(super) fn say_invisible_columns(&mut self) {
+        // Chosen, they are read: nothing to say.
+        let id = self.tab().id;
+        if self.tab().is_table() && self.invisible_chosen(id) {
+            return;
+        }
         let Some(tq) = self.tab_mut().doc.table_query.as_mut() else { return };
         let OrderKeysState::Known { keys, .. } = &tq.order_keys else { return };
         if tq.invisible_said {

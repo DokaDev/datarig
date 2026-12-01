@@ -78,7 +78,8 @@ status.
 - **All rows** of a result with more on the server need the statement to run again.
   - A table tab showing its whole table, with a primary key or a unique key on NOT NULL
     columns and no open transaction, is read in chunks by that key, each a read of its own that
-    waits at most 5 s for a lock (rows changed meanwhile may be read in a later state).
+    waits at most 5 s for a lock (rows changed meanwhile may be read in a later state). A table
+    tab that reads its invisible columns (MySQL, MariaDB: `Space r u`) exports them too.
   - Any other result runs its statement once and streams it: a plain `SELECT` that is safe to
     repeat goes ahead, anything else asks first. Environments with `read_only = true` or
     `confirm = "writes"` ask first too, because the statement holds a read lock and a snapshot

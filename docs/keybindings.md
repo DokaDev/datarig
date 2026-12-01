@@ -180,6 +180,7 @@ Every pane that is not text input (explorer, results, vim Normal/Visual). Inside
 | `Space r !` | `table.filter.exclude` | Table → everything but this value (NULL rows kept) |  |
 | `Space r X` | `table.filter.clear_all` | Table → clear the conditions and the order (limit kept), and run it again |  |
 | `Space r C` | `table.column.hide` | Table → hide this column from the grid (still read) |  |
+| `Space r u` | `table.invisible_columns` | Table → read the invisible columns too, or leave them out again |  |
 | `Space r H` | `table.filter.history` | Table → earlier filters of this table |  |
 | `Space r w` | `table.bar.where` | Table → put the keys on the query bar's conditions |  |
 | `Space r l` | `table.bar.limit` | Table → type the limit in the query bar |  |

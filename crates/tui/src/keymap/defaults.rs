@@ -486,6 +486,7 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Nav, "space r X", "table.filter.clear_all"),
     (Grid, "C", "table.column.hide"),
     (Nav, "space r C", "table.column.hide"),
+    (Nav, "space r u", "table.invisible_columns"),
     (Nav, "space r H", "table.filter.history"),
     // a table tab's query bar: the keys on its conditions, its limit typed in it, the columns,
     // the rows counted, and the dialog (Advanced)

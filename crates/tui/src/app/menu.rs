@@ -86,7 +86,7 @@ const GRID_VIEW: &[Action] = &[Action::Grid(GridAction::ViewCell), Action::Toggl
 const GRID_COPY: &[Action] = &[Action::Grid(GridAction::CopyCell), Action::Grid(GridAction::CopyRow)];
 
 /// The grid's column entry (a table tab's): its popup, after the copies.
-const FILTER_MENU: &[Action] = &[Action::Table(TableAction::ColumnMenu)];
+const FILTER_MENU: &[Action] = &[Action::Table(TableAction::ColumnMenu), Action::Table(TableAction::Invisible)];
 
 /// The edits of the grid's cell or selection, after its copies, in groups (the cells, the rows,
 /// the pending changes): each only while its key would act now ([`App::edit_offered`]).

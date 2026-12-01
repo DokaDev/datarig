@@ -4,6 +4,12 @@
 //! `SELECT *`, every column is still read, and only the grid leaves them out (export, the
 //! chart, the inspector and edits see every column).
 //!
+//! The same file keeps whether a table's invisible columns (MySQL's and MariaDB's `INVISIBLE`,
+//! which `SELECT *` leaves out) are read too (`Space r u`, off by default). Chosen, the tab's
+//! reads name them after `*`, as its keys read on its session as it is now list them; while
+//! those keys are not known, a run waits for them, and without them it reads `SELECT *`.
+//! Copies and exports read what the tab reads.
+//!
 //! `C` in the grid hides the cursor's column (and the column menu's entry); the filter and sort
 //! dialog hides and shows them (`Space` or `C` on its column list). Each change is one the
 //! dialog's undo brings back, as a change of the query is.
@@ -19,6 +25,7 @@
 use super::filter_history::{DEBOUNCE, LogLine, Out, QUIT_FLUSH, Saved, Write, Writer, unix_secs};
 use super::table_query::OrderKeysState;
 use super::*;
+use datarig_core::engine::Fact;
 use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::table_view::{self as tv, TableView, Unreadable};
 use std::sync::Arc;
@@ -110,6 +117,87 @@ impl App {
     /// The names of the columns hidden from table tab `id`'s grid (none for any other tab).
     pub fn hidden_columns(&self, id: TabId) -> Vec<String> {
         self.filter_history_key(id).map(|k| self.table_view.view.hidden(&k).to_vec()).unwrap_or_default()
+    }
+
+    /// Whether table tab `id`'s table reads its invisible columns too (chosen; off by default),
+    /// the file read first. Never on an engine that does not name them.
+    pub(super) fn invisible_chosen(&mut self, id: TabId) -> bool {
+        let Some(key) = self.filter_history_key(id) else { return false };
+        let named = matches!(self.tab_dialect(id).engine().spec().catalogue.invisible(), Fact::Known(()));
+        named && self.table_view_held().invisible(&key)
+    }
+
+    /// [`App::invisible_chosen`] as far as the file was read (not read yet: not chosen).
+    fn invisible_chosen_now(&self, id: TabId) -> bool {
+        self.filter_history_key(id).is_some_and(|k| self.table_view.view.invisible(&k))
+    }
+
+    /// The invisible columns of table tab `id`'s table, in the catalogue's order, as its keys
+    /// read on its metadata session as it is now list them: `None` while they are not read
+    /// there.
+    pub(super) fn invisible_columns(&self, id: TabId) -> Option<Vec<String>> {
+        let t = self.tabs.get(id)?;
+        let tq = t.doc.table_query.as_ref()?;
+        let on = self.keys_on(t)?;
+        match &tq.order_keys {
+            OrderKeysState::Known { on: o, keys } if *o == on => {
+                Some(keys.columns.as_ref()?.iter().filter(|c| c.invisible).map(|c| c.name.clone()).collect())
+            }
+            _ => None,
+        }
+    }
+
+    /// The invisible columns a read of table tab `id` names after `*`: those its keys list when
+    /// they were chosen, else none (`SELECT *`).
+    pub(super) fn invisible_to_read(&mut self, id: TabId) -> Vec<String> {
+        if !self.invisible_chosen(id) {
+            return Vec::new();
+        }
+        self.invisible_columns(id).unwrap_or_default()
+    }
+
+    /// Why table tab `id`'s invisible columns cannot be chosen now: its engine has none or does
+    /// not read them, its keys are not read yet, or its table has none. `None` when they can
+    /// (and always while they are chosen: they can be left out again).
+    pub(crate) fn invisible_refusal(&self, id: TabId) -> Option<Notice> {
+        if let Fact::No(why) = self.tab_dialect(id).engine().spec().catalogue.invisible() {
+            let why = self.i18n.msg(&super::engine_why::why_text(&why)).to_string();
+            return Some(Notice::new(Msg::TableInvisibleRefused { why }, Level::Info));
+        }
+        if self.invisible_chosen_now(id) {
+            return None;
+        }
+        match self.invisible_columns(id) {
+            None => Some(Notice::new(Label::TableInvisibleKeysUnknown, Level::Info)),
+            Some(names) if names.is_empty() => Some(Notice::new(Label::TableInvisibleNone, Level::Info)),
+            Some(_) => None,
+        }
+    }
+
+    /// `Space r u`: the active table tab's invisible columns read too, or left out again; kept
+    /// for its table, and its rows read again. Refused with why ([`App::invisible_refusal`]).
+    pub(super) fn table_toggle_invisible(&mut self) {
+        let id = self.tab().id;
+        if let Some(n) = self.invisible_refusal(id) {
+            return self.flash(n);
+        }
+        if self.tab_busy(id) {
+            return self.flash_busy();
+        }
+        let Some(key) = self.filter_history_key(id) else { return };
+        let on = !self.invisible_chosen(id);
+        let now = unix_secs(self.wall_now());
+        if self.table_view.view.set_invisible(key, on, now) {
+            self.table_view_changed();
+        }
+        self.table_rerun(id);
+        let notice = if on {
+            let names = self.invisible_columns(id).unwrap_or_default().join(", ");
+            Notice::new(Msg::TableInvisibleRead { names }, Level::Info)
+        } else {
+            Notice::new(Label::TableInvisibleLeftOut, Level::Info)
+        };
+        self.flash(notice);
     }
 
     /// Table tab `id`'s grid shows what is hidden of its table: its columns of those names are
