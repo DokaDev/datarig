@@ -477,6 +477,10 @@ pub trait CatalogueRules: Sync {
     /// Type name `ty`, as the catalogue writes it, as a list of columns shows it: by a shorter
     /// name where the engine has one that keeps what tells types apart.
     fn short_type(&self, ty: &str) -> String;
+
+    /// Whether a table read may name the columns `SELECT *` leaves out after `*`
+    /// ([`crate::query::Query::with_invisible`]), as its catalogue lists them.
+    fn invisible(&self) -> Fact<()>;
 }
 
 /// How a result names the table its columns come from ([`CatalogueRules::result_tables`]).

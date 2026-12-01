@@ -364,6 +364,12 @@ impl CatalogueRules for SqliteCatalogue {
     fn short_type(&self, ty: &str) -> String {
         ty.to_string()
     }
+
+    /// Not built: a virtual table's hidden columns, which `SELECT *` leaves out, are marked but
+    /// never named by a read.
+    fn invisible(&self) -> Fact<()> {
+        Fact::No(Why::NotBuilt)
+    }
 }
 
 /// How SQLite's DDL is shown: the file's own `CREATE` text.

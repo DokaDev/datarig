@@ -34,7 +34,7 @@ pub use check::{
     BarRefusal, Confirm, EstimateOff, FilterVerdict, LexProblem, ShapeProblem, check_filter, estimate_allowed,
     has_subquery,
 };
-pub use compile::{Compiled, capped, compile, compile_capped};
+pub use compile::{Compiled, capped, compile, compile_capped, select_from};
 pub use group::{Compares, GROUP_PREVIEW, GROUP_VALUES, GroupCount, GroupRefusal, NoEquality, compares, group_count};
 pub use order::{OrderError, OrderProblem, SortStep, order_text, parse_order, sort_column};
 pub use recognise::recognise;
@@ -62,12 +62,24 @@ pub struct Query {
     pub limit: Option<u64>,
     /// Rows to skip before the first. Like `limit`, only [`compile_capped`] writes it.
     pub offset: Option<u64>,
+    /// Columns `SELECT *` leaves out (MySQL's and MariaDB's `INVISIBLE`) that the read names
+    /// after `*`, in this order; empty for a plain `SELECT *` (and left out of what is saved, so
+    /// a query without them is saved as before).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with_invisible: Vec<ColName>,
 }
 
 impl Query {
     /// Every row of table `t`, unordered.
     pub fn table(t: TableName) -> Self {
-        Self { source: Source::Table(t), filter: None, order: Vec::new(), limit: None, offset: None }
+        Self {
+            source: Source::Table(t),
+            filter: None,
+            order: Vec::new(),
+            limit: None,
+            offset: None,
+            with_invisible: Vec::new(),
+        }
     }
 }
 

@@ -1114,13 +1114,20 @@ impl Draft {
         }
     }
 
-    /// The query of the draft, of `base`'s table and offset: its `WHERE` text as it is sent
+    /// The query of the draft, of `base`'s table, offset and invisible columns: its `WHERE` text as it is sent
     /// (none when blank) with what is recognised of it, its keys and its cap. A `LIMIT` field
     /// that is no cap is refused with where and why ([`table_query::parse_limit`]).
     pub(crate) fn to_query(&self, base: &Query, target: &Target) -> Result<Query, (Range<usize>, LimitProblem)> {
         let limit = table_query::parse_limit(&self.limit)?;
         let filter = self.where_.sent().map(|text| Filter { recognised: query::recognise(&text, target), text });
-        Ok(Query { source: base.source.clone(), filter, order: self.order.clone(), limit, offset: base.offset })
+        Ok(Query {
+            source: base.source.clone(),
+            filter,
+            order: self.order.clone(),
+            limit,
+            offset: base.offset,
+            with_invisible: base.with_invisible.clone(),
+        })
     }
 
     /// The draft with the columns `hidden` hidden from the grid.

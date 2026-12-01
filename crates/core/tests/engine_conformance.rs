@@ -416,6 +416,12 @@ fn catalogue_rules_on_every_engine() {
 }
 
 #[test]
+fn invisible_columns_on_every_engine() {
+    engines_are_the_registrys();
+    run("invisible columns", &catalogue::invisible_cases(), catalogue::invisible);
+}
+
+#[test]
 fn filter_type_cases_on_every_engine() {
     engines_are_the_registrys();
     run("filter types", &catalogue::filter_type_cases(), catalogue::filter_types);

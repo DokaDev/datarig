@@ -178,6 +178,88 @@ fn compiled_statements_are_plain_reads() {
     }
 }
 
+/// Every table read a table tab and its export send, one per line, on each engine: the grid's
+/// and the capped statement of a set of queries, a keyset export's first and next chunk, and a
+/// query as the workspace and the filter history write it.
+fn table_read_texts() -> String {
+    use crate::driver::{ColumnMeta, ValueKind};
+    use crate::export::keyset::Keyset;
+    let mut out = String::new();
+    let engines = [
+        ("pg", Dialect::Postgres),
+        ("mysql", MY),
+        ("mariadb", Dialect::MariaDb(MySqlMode::default())),
+        ("sqlite", Dialect::Sqlite),
+    ];
+    let odd = TableName { database: None, schema: "o'k".into(), name: "a`b\"c".into() };
+    let queries = [
+        ("plain", Query::table(users())),
+        ("odd names", Query::table(odd)),
+        ("filter", query(Some("id > 1 AND name LIKE 'a%'"), Vec::new())),
+        ("order", query(None, vec![OrderKey { nulls: Some(Nulls::First), ..OrderKey::user("name", Dir::Desc) }])),
+        ("capped", Query { limit: Some(10), offset: Some(2), ..query(Some("id = 1"), Vec::new()) }),
+        ("offset alone", Query { offset: Some(20), ..Query::table(users()) }),
+    ];
+    for (engine, d) in engines {
+        let t = target(d);
+        for (what, q) in &queries {
+            out.push_str(&format!("compile {engine} {what}: {:?}\n", compile(q, &t).sql));
+            out.push_str(&format!("capped {engine} {what}: {:?}\n", compile_capped(q, &t).sql));
+        }
+        let columns = [ColumnMeta::new("id".into(), "int".into(), ValueKind::Integer, None)];
+        let k = Keyset::new(d, "shop", "users", &["id".into()], &columns, &["id".into()], false).expect("a keyset");
+        out.push_str(&format!("keyset {engine} first: {:?}\n", k.first()));
+        out.push_str(&format!("keyset {engine} after: {:?}\n", k.after(&[Some("7".into())])));
+    }
+    for (what, q) in &queries {
+        out.push_str(&format!("serde {what}: {}\n", serde_json::to_string(q).unwrap()));
+    }
+    out
+}
+
+#[test]
+fn table_reads_are_todays_on_every_engine() {
+    let got = table_read_texts();
+    let want = include_str!("golden/table_reads.txt");
+    let (got, want): (Vec<&str>, Vec<&str>) = (got.lines().collect(), want.lines().collect());
+    for (n, (got, want)) in got.iter().zip(&want).enumerate() {
+        assert_eq!(got, want, "line {}", n + 1);
+    }
+    assert_eq!(got.len(), want.len());
+}
+
+/// A read given invisible columns names them after `*`, in the target's quotes, in the grid's
+/// statement and the capped one alike; the filter is where it was, and the statement is still a
+/// plain read the app may run again or page. A query that names them keeps them through serde.
+#[test]
+fn a_read_names_the_invisible_columns_it_is_given() {
+    let names = vec!["secret".to_string(), "a`b\"c".to_string()];
+    let backticks = "SELECT *, `secret`, `a``b\"c` FROM `shop`.`users`";
+    let double = r#"SELECT *, "secret", "a`b""c" FROM "shop"."users""#;
+    let engines = [
+        (Dialect::Postgres, double),
+        (MY, backticks),
+        (Dialect::MariaDb(MySqlMode::default()), backticks),
+        (Dialect::Sqlite, double),
+    ];
+    for (d, want) in engines {
+        let t = target(d);
+        let q = Query { with_invisible: names.clone(), ..query(Some("id = 1"), Vec::new()) };
+        let c = compile(&q, &t);
+        assert_eq!(c.sql, format!("{want} WHERE (id = 1)"));
+        assert_eq!(&c.sql[c.filter_span.clone().expect("a filter")], "id = 1");
+        let capped = compile_capped(&Query { limit: Some(5), ..q.clone() }, &t).sql;
+        assert_eq!(capped, format!("{want} WHERE (id = 1) LIMIT 5"));
+        for sql in [c.sql, capped] {
+            let risk = Classifier::classify_once(Language::Sql(d), &sql);
+            assert_eq!((risk.class, risk.danger), (Class::Read, None), "{sql}");
+            assert_eq!(Classifier::new(Language::Sql(d)).repeatable(&sql), Ok(()), "{sql}");
+        }
+        let s = serde_json::to_string(&q).unwrap();
+        assert_eq!(serde_json::from_str::<Query>(&s).unwrap(), q);
+    }
+}
+
 #[test]
 fn query_round_trips_through_serde() {
     let q = Query {

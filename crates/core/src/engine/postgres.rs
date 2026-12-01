@@ -732,6 +732,11 @@ impl CatalogueRules for PgCatalogue {
         }
         ty.to_string()
     }
+
+    /// No: every column of a table is in `SELECT *`.
+    fn invisible(&self) -> Fact<()> {
+        Fact::No(super::Why::NotOnEngine)
+    }
 }
 
 /// How the DDL of PostgreSQL's objects is shown and opened in a console.
