@@ -9,7 +9,7 @@ use crate::Engine::{
     Pg, PgVersionUnknown, Sqlite, SqliteVersionUnknown,
 };
 use datarig_core::engine::{
-    EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why,
+    EngineFacts, EngineId, Fact, MssqlFacts, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why,
 };
 
 /// A question of the engine's rules.
@@ -51,6 +51,10 @@ fn facts(e: Engine) -> ServerFacts {
         Engine::SqliteVersionUnknown => {
             (Fact::Unknown(Why::VersionUnknown), EngineFacts::Sqlite(SqliteFacts::default()))
         }
+        Engine::SqlServer => (Fact::Known(Version::new(16, 0, 4135)), EngineFacts::SqlServer(MssqlFacts::default())),
+        Engine::SqlServerVersionUnknown => {
+            (Fact::Unknown(Why::VersionUnknown), EngineFacts::SqlServer(MssqlFacts::default()))
+        }
         other => panic!("{other:?} is not a column of the session rules"),
     };
     ServerFacts {
@@ -89,6 +93,8 @@ pub fn cases() -> Vec<Case<Question>> {
                 (MariaDbVersionsDisagree, "No(NotOnEngine)"),
                 (Sqlite, "No(NotOnEngine)"),
                 (SqliteVersionUnknown, "No(NotOnEngine)"),
+                (Engine::SqlServer, "No(NotOnEngine)"),
+                (Engine::SqlServerVersionUnknown, "No(NotOnEngine)"),
             ],
         },
         Case {
@@ -105,6 +111,8 @@ pub fn cases() -> Vec<Case<Question>> {
                 (MariaDbVersionsDisagree, "60s"),
                 (Sqlite, "10s"),
                 (SqliteVersionUnknown, "10s"),
+                (Engine::SqlServer, "60s"),
+                (Engine::SqlServerVersionUnknown, "60s"),
             ],
         },
         Case {
@@ -121,6 +129,8 @@ pub fn cases() -> Vec<Case<Question>> {
                 (MariaDbVersionsDisagree, "Limited"),
                 (Sqlite, "Limited"),
                 (SqliteVersionUnknown, "Limited"),
+                (Engine::SqlServer, "Limited"),
+                (Engine::SqlServerVersionUnknown, "Limited"),
             ],
         },
         Case {
@@ -137,6 +147,8 @@ pub fn cases() -> Vec<Case<Question>> {
                 (MariaDbVersionsDisagree, "true"),
                 (Sqlite, "true"),
                 (SqliteVersionUnknown, "true"),
+                (Engine::SqlServer, "true"),
+                (Engine::SqlServerVersionUnknown, "true"),
             ],
         },
     ]

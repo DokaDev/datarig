@@ -373,7 +373,9 @@ fn offsets_expected(facts: &datarig_core::engine::ServerFacts) -> datarig_core::
         (EngineFacts::MySql(_), Fact::Known(_)) => Fact::No(Why::VersionTooOld { needed: since }),
         (EngineFacts::MySql(_), Fact::No(why) | Fact::Unknown(why)) => Fact::Unknown(why.clone()),
         (EngineFacts::MariaDb(_), _) => Fact::No(Why::NotOnEngine),
-        (EngineFacts::Postgres(_) | EngineFacts::Sqlite(_), _) => panic!("not a MySQL-family server: {facts:?}"),
+        (EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_), _) => {
+            panic!("not a MySQL-family server: {facts:?}")
+        }
     }
 }
 

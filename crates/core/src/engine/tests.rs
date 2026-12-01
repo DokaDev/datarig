@@ -116,8 +116,34 @@ fn url_schemes_match_the_dsn_parser() {
     }
     all.sort_unstable();
     // The schemes `dsn::parse` reads, no more and no fewer.
-    assert_eq!(all, ["mariadb", "mysql", "postgres", "postgresql"]);
+    assert_eq!(all, ["mariadb", "mssql", "mysql", "postgres", "postgresql", "sqlserver"]);
     assert_eq!(dsn::parse("pg://u@h/db"), Err(dsn::DsnError::Scheme));
+}
+
+/// A SQL Server preset's `SET LOCK_TIMEOUT` reads as milliseconds: `-1` waits for ever, `0`
+/// not at all, and any other form is not known.
+#[test]
+fn sql_server_lock_timeout_reads_as_milliseconds() {
+    use crate::profile::session::Wait;
+    use std::time::Duration;
+    let settings = EngineId::SqlServer.spec().session.settings();
+    assert_eq!(settings.lock_waits, &[("lock_timeout", 0..2)]);
+    assert!(settings.idle.is_empty());
+    let cases = [
+        ("-1", Wait::NoLimit),
+        ("0", Wait::Limit(Duration::ZERO)),
+        ("5000", Wait::Limit(Duration::from_secs(5))),
+        ("2147483647", Wait::Limit(Duration::from_millis(2_147_483_647))),
+        ("2147483648", Wait::Unknown),
+        ("-2", Wait::Unknown),
+        ("+5", Wait::Unknown),
+        ("1.5", Wait::Unknown),
+        ("'5000'", Wait::Unknown),
+        ("", Wait::Unknown),
+    ];
+    for (value, want) in cases {
+        assert_eq!((settings.wait)(value), want, "{value:?}");
+    }
 }
 
 #[test]
@@ -196,6 +222,7 @@ fn agreeing(engine: EngineId, version: Version) -> ServerFacts {
             EngineId::MySql => EngineFacts::MySql(my),
             EngineId::MariaDb => EngineFacts::MariaDb(my),
             EngineId::Sqlite => EngineFacts::Sqlite(SqliteFacts::default()),
+            EngineId::SqlServer => EngineFacts::SqlServer(MssqlFacts::default()),
         },
     }
 }
@@ -241,7 +268,7 @@ fn reported(greeting: EngineId, handshake: Version, line: Option<&str>, topology
         topology,
         detail: match engine {
             EngineId::MariaDb => EngineFacts::MariaDb(my),
-            EngineId::MySql | EngineId::Postgres | EngineId::Sqlite => EngineFacts::MySql(my),
+            EngineId::MySql | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => EngineFacts::MySql(my),
         },
     }
 }
@@ -280,7 +307,7 @@ fn dollar_quotes_follow_the_facts() {
     ];
     let greeted = |engine: EngineId, v: Version| match engine {
         EngineId::MySql if v >= Version::new(8, 1, 0) => Read,
-        EngineId::MySql | EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite => NotRead,
+        EngineId::MySql | EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => NotRead,
     };
     let topologies = [
         Fact::Known(Topology::Direct),
@@ -539,13 +566,18 @@ fn duplicates_choice_on_every_engine() {
 }
 
 /// Every engine of the registry writes a table's filter by its own rules: the filter group is
-/// known on each, and the rules of each answer the syntax its servers read.
+/// known on each but SQL Server, where it is not built yet, and the rules of each answer the
+/// syntax its servers read.
 #[test]
 fn the_filter_group_is_known_on_every_engine() {
     for &id in EngineId::ALL {
         let family = match id {
             EngineId::Postgres | EngineId::Sqlite => false,
             EngineId::MySql | EngineId::MariaDb => true,
+            EngineId::SqlServer => {
+                assert!(matches!(id.spec().filter, Fact::No(Why::NotBuilt)), "{id:?}");
+                continue;
+            }
         };
         let Fact::Known(rules) = id.spec().filter else { panic!("{id:?}: a table's filter is written there") };
         let syntax = rules.syntax();

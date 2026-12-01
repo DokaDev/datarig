@@ -31,6 +31,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "Ddl Some(Drop) read-only Class(Ddl)"),
                 (MySqlDollarNotKnown, "Ddl Some(Drop) read-only Class(Ddl)"),
                 (Sqlite, "Read None read-only ok"),
+                (Engine::SqlServer, "Unknown Some(Unparsed) read-only Unparsed"),
             ],
         },
         Case {
@@ -41,6 +42,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Read None read-only ok"),
                 (MariaDb, "Read None read-only ok"),
                 (Sqlite, "Read None read-only ok"),
+                (Engine::SqlServer, "Read None read-only ok"),
             ],
         },
         Case {
@@ -51,6 +53,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Read None read-only ok"),
                 (MariaDb, "Read None read-only UnknownFunction(\"BIN_TO_UUID\")"),
                 (Sqlite, "Read None read-only UnknownFunction(\"BIN_TO_UUID\")"),
+                (Engine::SqlServer, "Read None read-only UnknownFunction(\"BIN_TO_UUID\")"),
             ],
         },
         Case {
@@ -61,6 +64,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Read None read-only ok"),
                 (MariaDb, "Read None read-only UnknownFunction(\"ANY_VALUE\")"),
                 (Sqlite, "Read None read-only UnknownFunction(\"ANY_VALUE\")"),
+                (Engine::SqlServer, "Read None read-only UnknownFunction(\"ANY_VALUE\")"),
             ],
         },
         Case {
@@ -71,6 +75,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Maintenance None read-only Class(Maintenance)"),
                 (MariaDb, "Maintenance None read-only Class(Maintenance)"),
                 (Sqlite, "Maintenance None read-only Class(Maintenance)"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -81,6 +86,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Read None read-only ok"),
                 (MariaDb, "Read None read-only ok"),
                 (Sqlite, "Maintenance None read-only Class(Maintenance)"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -91,6 +97,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Write None read-only Class(Write)"),
                 (MariaDb, "Write None read-only Class(Write)"),
                 (Sqlite, "Maintenance None read-only Class(Maintenance)"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -101,6 +108,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Unknown Some(Unrecognized) read-only Unrecognized"),
                 (MariaDb, "Unknown Some(Unrecognized) read-only Unrecognized"),
                 (Sqlite, "Maintenance None read-only Class(Maintenance)"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -111,6 +119,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Write Some(UpdateAll) read-only Class(Write)"),
                 (MariaDb, "Write Some(UpdateAll) read-only Class(Write)"),
                 (Sqlite, "Write Some(UpdateAll) read-only Class(Write)"),
+                (Engine::SqlServer, "Write Some(UpdateAll) read-only Class(Write)"),
             ],
         },
         Case {
@@ -121,6 +130,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Write None read-only Class(Write)"),
                 (MariaDb, "Write None read-only Class(Write)"),
                 (Sqlite, "Write None read-only Class(Write)"),
+                (Engine::SqlServer, "Write None read-only Class(Write)"),
             ],
         },
         Case {
@@ -131,6 +141,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Ddl Some(Drop) read-only Class(Ddl)"),
                 (MariaDb, "Ddl Some(Drop) read-only Class(Ddl)"),
                 (Sqlite, "Ddl Some(Drop) read-only Class(Ddl)"),
+                (Engine::SqlServer, "Ddl Some(Drop) read-only Class(Ddl)"),
             ],
         },
         Case {
@@ -141,6 +152,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Ddl Some(Truncate) read-only Class(Ddl)"),
                 (MariaDb, "Ddl Some(Truncate) read-only Class(Ddl)"),
                 (Sqlite, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (Engine::SqlServer, "Ddl Some(Truncate) read-only Class(Ddl)"),
             ],
         },
         Case {
@@ -151,6 +163,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Ddl None read-only Class(Ddl)"),
                 (MariaDb, "Ddl None read-only Class(Ddl)"),
                 (Sqlite, "Ddl None read-only Class(Ddl)"),
+                (Engine::SqlServer, "Ddl None read-only Class(Ddl)"),
             ],
         },
         Case {
@@ -161,6 +174,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Write None read-only Class(Write)"),
                 (MariaDb, "Write None read-only Class(Write)"),
                 (Sqlite, "Read None read-only ok"),
+                (Engine::SqlServer, "Write None read-only Class(Write)"),
             ],
         },
         Case {
@@ -171,6 +185,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Write Some(Locks) read-only Locks"),
                 (MariaDb, "Write Some(Locks) read-only Locks"),
                 (Sqlite, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -181,6 +196,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Unknown Some(ExecutableComment) read-only ExecutableComment"),
                 (MariaDb, "Unknown Some(ExecutableComment) read-only ExecutableComment"),
                 (Sqlite, "Read None read-only ok"),
+                (Engine::SqlServer, "Read None read-only ok"),
             ],
         },
         Case {
@@ -191,6 +207,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Unknown Some(ExecutableComment) read-only ExecutableComment"),
                 (MariaDb, "Unknown Some(ExecutableComment) read-only ExecutableComment"),
                 (Sqlite, "Read None read-only ok"),
+                (Engine::SqlServer, "Read None read-only ok"),
             ],
         },
         Case {
@@ -201,6 +218,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Session Some(Setting) read-only Setting"),
                 (MariaDb, "Session Some(Setting) read-only Setting"),
                 (Sqlite, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -211,6 +229,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Tx None read-only ok"),
                 (MariaDb, "Tx None read-only ok"),
                 (Sqlite, "Tx None read-only FileLock"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -221,6 +240,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Read None read-only ok"),
                 (MariaDb, "Read None read-only ok"),
                 (Sqlite, "Maintenance None read-only Class(Maintenance)"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -231,6 +251,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Read None read-only ok"),
                 (MariaDb, "Read None read-only ok"),
                 (Sqlite, "Read None read-only UnknownFunction(\"SLEEP\")"),
+                (Engine::SqlServer, "Read None read-only UnknownFunction(\"SLEEP\")"),
             ],
         },
         Case {
@@ -241,6 +262,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Read None read-only UnknownFunction(\"pg_read_file\")"),
                 (MariaDb, "Read None read-only UnknownFunction(\"pg_read_file\")"),
                 (Sqlite, "Read None read-only UnknownFunction(\"pg_read_file\")"),
+                (Engine::SqlServer, "Read None read-only UnknownFunction(\"pg_read_file\")"),
             ],
         },
         Case {
@@ -251,6 +273,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Read None read-only UnknownFunction(\"my_function\")"),
                 (MariaDb, "Read None read-only UnknownFunction(\"my_function\")"),
                 (Sqlite, "Read None read-only UnknownFunction(\"my_function\")"),
+                (Engine::SqlServer, "Read None read-only UnknownFunction(\"my_function\")"),
             ],
         },
         Case {
@@ -262,6 +285,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "Ddl Some(Drop) read-only Class(Ddl)"),
                 (MySqlNoBackslashEscapes, "Ddl Some(Drop) read-only Class(Ddl)"),
                 (Sqlite, "Ddl Some(Drop) read-only Class(Ddl)"),
+                (Engine::SqlServer, "Ddl Some(Drop) read-only Class(Ddl)"),
             ],
         },
         Case {
@@ -272,6 +296,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Unknown Some(Unrecognized) read-only Unrecognized"),
                 (MariaDb, "Unknown Some(Unrecognized) read-only Unrecognized"),
                 (Sqlite, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (Engine::SqlServer, "Unknown Some(Unrecognized) read-only Unrecognized"),
             ],
         },
         Case {
@@ -282,6 +307,7 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Write None read-only Class(Write)"),
                 (MariaDb, "Write None read-only Class(Write)"),
                 (Sqlite, "Write None read-only Class(Write)"),
+                (Engine::SqlServer, "Write None read-only Class(Write)"),
             ],
         },
     ]

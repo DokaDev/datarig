@@ -1,12 +1,13 @@
-//! The same cases on every engine: what the core answers today for PostgreSQL, MySQL, MariaDB
-//! and SQLite, side by side, so that a change of one engine's answer is a change of this table.
+//! The same cases on every engine: what the core answers today for PostgreSQL, MySQL, MariaDB,
+//! SQLite and SQL Server, side by side, so that a change of one engine's answer is a change of
+//! this table.
 //!
 //! Each table lists cases (an input) with the exact output expected on every engine. The
 //! engines are PostgreSQL ([`Dialect::Postgres`]), MySQL ([`Dialect::MySql`] in the default
-//! [`MySqlMode`]), MariaDB ([`Dialect::MariaDb`], what a MariaDB session says) and SQLite
-//! ([`Dialect::Sqlite`]). A case may
+//! [`MySqlMode`]), MariaDB ([`Dialect::MariaDb`], what a MariaDB session says), SQLite
+//! ([`Dialect::Sqlite`]) and SQL Server ([`Dialect::Mssql`]). A case may
 //! also pin a MySQL sql mode where it changes the output (`ANSI_QUOTES`,
-//! `NO_BACKSLASH_ESCAPES`, `IGNORE_SPACE`). A case without an expectation for one of the four engines fails
+//! `NO_BACKSLASH_ESCAPES`, `IGNORE_SPACE`). A case without an expectation for one of the five engines fails
 //! ([`every_case_names_every_engine`]): adding an engine means answering every case for it. A
 //! case of the classifier or split table whose text has a `$` must also answer for a MySQL
 //! session that does not know whether its server reads dollar quotes
@@ -61,7 +62,7 @@ use datarig_core::sql::dialect::{Dialect, DollarQuotes, MySqlMode};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-/// An engine a case runs on: the four every case must answer, and the MySQL sql modes a case
+/// An engine a case runs on: the five every case must answer, and the MySQL sql modes a case
 /// may add where they change the output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Engine {
@@ -69,6 +70,7 @@ pub enum Engine {
     MySql,
     MariaDb,
     Sqlite,
+    SqlServer,
     /// MySQL with `ANSI_QUOTES`.
     MySqlAnsiQuotes,
     /// MySQL with `NO_BACKSLASH_ESCAPES`.
@@ -89,6 +91,8 @@ pub enum Engine {
     MariaDbVersionsDisagree,
     /// SQLite whose library's version did not parse.
     SqliteVersionUnknown,
+    /// SQL Server whose version did not parse.
+    SqlServerVersionUnknown,
     /// MySQL 8.0.18, the last version that reads no time zone offset in a `TIMESTAMP` value.
     MySql8018,
     /// MySQL 8.0.19, the first version that reads one.
@@ -100,17 +104,18 @@ pub enum Engine {
 }
 
 /// The engines every case must have an expectation for.
-pub const ENGINES: [Engine; 4] = [Engine::Pg, Engine::MySql, Engine::MariaDb, Engine::Sqlite];
+pub const ENGINES: [Engine; 5] = [Engine::Pg, Engine::MySql, Engine::MariaDb, Engine::Sqlite, Engine::SqlServer];
 
 /// The sessions whose server's version is not known that every case of a table of rules asked
 /// of a session's facts must also have an expectation for.
-pub const UNKNOWN_VERSION: [Engine; 6] = [
+pub const UNKNOWN_VERSION: [Engine; 7] = [
     Engine::PgVersionUnknown,
     Engine::MySqlVersionUnknown,
     Engine::MariaDbVersionUnknown,
     Engine::MySqlVersionsDisagree,
     Engine::MariaDbVersionsDisagree,
     Engine::SqliteVersionUnknown,
+    Engine::SqlServerVersionUnknown,
 ];
 
 impl Engine {
@@ -137,6 +142,7 @@ impl Engine {
             }
             Engine::MySqlIgnoreSpace => Dialect::MySql(MySqlMode { ignore_space: true, ..MySqlMode::default() }),
             Engine::Sqlite | Engine::SqliteVersionUnknown => Dialect::Sqlite,
+            Engine::SqlServer | Engine::SqlServerVersionUnknown => Dialect::Mssql,
         }
     }
 }
@@ -509,7 +515,11 @@ fn every_case_names_every_engine() {
     assert!(found.is_empty(), "{}", found.join("\n"));
     // The check itself: a case that leaves out an engine, or names one twice, is reported.
     let partial = [
-        Case { name: "no MariaDB", input: (), expect: &[(Engine::Pg, ""), (Engine::MySql, ""), (Engine::Sqlite, "")] },
+        Case {
+            name: "no MariaDB",
+            input: (),
+            expect: &[(Engine::Pg, ""), (Engine::MySql, ""), (Engine::Sqlite, ""), (Engine::SqlServer, "")],
+        },
         Case {
             name: "MySQL twice",
             input: (),
@@ -519,6 +529,7 @@ fn every_case_names_every_engine() {
                 (Engine::MySql, ""),
                 (Engine::MariaDb, ""),
                 (Engine::Sqlite, ""),
+                (Engine::SqlServer, ""),
             ],
         },
         Case { name: "only a mode", input: (), expect: &[(Engine::MySqlAnsiQuotes, "")] },
@@ -532,13 +543,20 @@ fn every_case_names_every_engine() {
             "partial: case `only a mode` has no expectation for MySql",
             "partial: case `only a mode` has no expectation for MariaDb",
             "partial: case `only a mode` has no expectation for Sqlite",
+            "partial: case `only a mode` has no expectation for SqlServer",
         ]
     );
     // A text with a `$` answers for a session that does not know the dollar reading too.
     let dollar = [Case {
         name: "dollar",
         input: "SELECT $$",
-        expect: &[(Engine::Pg, ""), (Engine::MySql, ""), (Engine::MariaDb, ""), (Engine::Sqlite, "")],
+        expect: &[
+            (Engine::Pg, ""),
+            (Engine::MySql, ""),
+            (Engine::MariaDb, ""),
+            (Engine::Sqlite, ""),
+            (Engine::SqlServer, ""),
+        ],
     }];
     assert_eq!(
         gaps(&named_text("dollar", &dollar)),
@@ -554,6 +572,7 @@ fn every_case_names_every_engine() {
             (Engine::MySql, ""),
             (Engine::MariaDb, ""),
             (Engine::Sqlite, ""),
+            (Engine::SqlServer, ""),
             (Engine::PgVersionUnknown, ""),
         ],
     }];
@@ -565,6 +584,7 @@ fn every_case_names_every_engine() {
             "versioned: case `known only` has no expectation for MySqlVersionsDisagree",
             "versioned: case `known only` has no expectation for MariaDbVersionsDisagree",
             "versioned: case `known only` has no expectation for SqliteVersionUnknown",
+            "versioned: case `known only` has no expectation for SqlServerVersionUnknown",
         ]
     );
     assert!(gaps(&named("versioned", &versioned)).is_empty(), "only the tables of rules ask for it");
@@ -572,12 +592,24 @@ fn every_case_names_every_engine() {
         Case {
             name: "same",
             input: (),
-            expect: &[(Engine::Pg, ""), (Engine::MySql, ""), (Engine::MariaDb, ""), (Engine::Sqlite, "")],
+            expect: &[
+                (Engine::Pg, ""),
+                (Engine::MySql, ""),
+                (Engine::MariaDb, ""),
+                (Engine::Sqlite, ""),
+                (Engine::SqlServer, ""),
+            ],
         },
         Case {
             name: "same",
             input: (),
-            expect: &[(Engine::Pg, ""), (Engine::MySql, ""), (Engine::MariaDb, ""), (Engine::Sqlite, "")],
+            expect: &[
+                (Engine::Pg, ""),
+                (Engine::MySql, ""),
+                (Engine::MariaDb, ""),
+                (Engine::Sqlite, ""),
+                (Engine::SqlServer, ""),
+            ],
         },
     ];
     assert_eq!(gaps(&named("twice", &twice)), ["twice: case `same` is listed twice"]);
@@ -612,7 +644,7 @@ fn value_rules_on_every_engine() {
         let (zoned, prefix): (&[ValueKind], &str) = match id {
             EngineId::Postgres => (&[], "\\x"),
             EngineId::MySql | EngineId::MariaDb => (&[ValueKind::TimestampTz], "0x"),
-            EngineId::Sqlite => (&[], "0x"),
+            EngineId::Sqlite | EngineId::SqlServer => (&[], "0x"),
         };
         for kind in kinds {
             assert_eq!(values.shown_in_session_zone(kind), zoned.contains(&kind), "{id:?} {kind:?}");
@@ -628,25 +660,31 @@ fn value_rules_write_sql_on_every_engine() {
     use datarig_core::driver::{ReadIn, SessionValues, ValueKind};
     use datarig_core::engine::EngineId;
     use datarig_core::export::{Kind, SqlColumn};
-    // A value of a kind, then its literal on PostgreSQL, on the MySQL family and on SQLite.
-    let literals: &[(Kind, Option<&str>, &str, &str, &str)] = &[
-        (Kind::Number, None, "NULL", "NULL", "NULL"),
-        (Kind::Text, None, "NULL", "NULL", "NULL"),
-        (Kind::Number, Some("12"), "12", "12", "12"),
-        (Kind::Number, Some("-0"), "'-0'", "'-0'", "'-0'"),
-        (Kind::Number, Some("NaN"), "'NaN'", "'NaN'", "'NaN'"),
-        (Kind::Bool, Some("true"), "true", "true", "true"),
-        (Kind::Bool, Some("t"), "'t'", "'t'", "'t'"),
-        (Kind::Text, Some("it's"), "'it''s'", "'it''s'", "'it''s'"),
-        (Kind::Text, Some("a\\b"), "E'a\\\\b'", "_utf8mb4 X'615C62'", "'a\\b'"),
-        (Kind::Text, Some("a\0b"), "'a\0b'", "_utf8mb4 X'610062'", "('a' || char(0) || 'b')"),
-        (Kind::Text, Some("\0x\0"), "'\0x\0'", "_utf8mb4 X'007800'", "(char(0) || 'x' || char(0))"),
-        (Kind::Text, Some("it's\0\n"), "'it''s\0\n'", "_utf8mb4 X'69742773000A'", "('it''s' || char(0) || '\n')"),
-        (Kind::Bytes, Some("0x01FF"), "'0x01FF'", "X'01FF'", "X'01FF'"),
-        (Kind::Bytes, Some("0x1"), "'0x1'", "'0x1'", "'0x1'"),
-        (Kind::Bytes, Some("\\x01ff"), "E'\\\\x01ff'", "_utf8mb4 X'5C7830316666'", "'\\x01ff'"),
-        (Kind::Bit, Some("b'101'"), "'b''101'''", "b'101'", "'b''101'''"),
-        (Kind::Bit, Some("101"), "'101'", "'101'", "'101'"),
+    // A value of a kind, then its literal on PostgreSQL, on the MySQL family, on SQLite and on
+    // SQL Server.
+    let literals: &[(Kind, Option<&str>, [&str; 4])] = &[
+        (Kind::Number, None, ["NULL", "NULL", "NULL", "NULL"]),
+        (Kind::Text, None, ["NULL", "NULL", "NULL", "NULL"]),
+        (Kind::Number, Some("12"), ["12", "12", "12", "12"]),
+        (Kind::Number, Some("-0"), ["'-0'", "'-0'", "'-0'", "N'-0'"]),
+        (Kind::Number, Some("NaN"), ["'NaN'", "'NaN'", "'NaN'", "N'NaN'"]),
+        (Kind::Bool, Some("true"), ["true", "true", "true", "1"]),
+        (Kind::Bool, Some("false"), ["false", "false", "false", "0"]),
+        (Kind::Bool, Some("t"), ["'t'", "'t'", "'t'", "N't'"]),
+        (Kind::Text, Some("it's"), ["'it''s'", "'it''s'", "'it''s'", "N'it''s'"]),
+        (Kind::Text, Some("a\\b"), ["E'a\\\\b'", "_utf8mb4 X'615C62'", "'a\\b'", "N'a\\b'"]),
+        (Kind::Text, Some("a\0b"), ["'a\0b'", "_utf8mb4 X'610062'", "('a' || char(0) || 'b')", "N'a\0b'"]),
+        (Kind::Text, Some("\0x\0"), ["'\0x\0'", "_utf8mb4 X'007800'", "(char(0) || 'x' || char(0))", "N'\0x\0'"]),
+        (
+            Kind::Text,
+            Some("it's\0\n"),
+            ["'it''s\0\n'", "_utf8mb4 X'69742773000A'", "('it''s' || char(0) || '\n')", "N'it''s\0\n'"],
+        ),
+        (Kind::Bytes, Some("0x01FF"), ["'0x01FF'", "X'01FF'", "X'01FF'", "0x01FF"]),
+        (Kind::Bytes, Some("0x1"), ["'0x1'", "'0x1'", "'0x1'", "N'0x1'"]),
+        (Kind::Bytes, Some("\\x01ff"), ["E'\\\\x01ff'", "_utf8mb4 X'5C7830316666'", "'\\x01ff'", "N'\\x01ff'"]),
+        (Kind::Bit, Some("b'101'"), ["'b''101'''", "b'101'", "'b''101'''", "N'b''101'''"]),
+        (Kind::Bit, Some("101"), ["'101'", "'101'", "'101'", "N'101'"]),
     ];
     let column = |name, type_name, kind| SqlColumn { name, type_name, kind, auto_increment: false };
     let columns = [
@@ -660,16 +698,16 @@ fn value_rules_write_sql_on_every_engine() {
     let read_in = ReadIn::Values(SessionValues { time_zone: "+02:00".into(), charset: "utf8mb4".into() });
     for id in EngineId::ALL {
         let values = id.spec().values;
-        // PostgreSQL, the MySQL family, SQLite.
+        // PostgreSQL, the MySQL family, SQLite, SQL Server.
         let column = match id {
             EngineId::Postgres => 0,
             EngineId::MySql | EngineId::MariaDb => 1,
             EngineId::Sqlite => 2,
+            EngineId::SqlServer => 3,
         };
         let pg = column == 0;
-        for (kind, v, on_pg, on_family, on_sqlite) in literals {
-            let want = [on_pg, on_family, on_sqlite][column];
-            assert_eq!(values.literal(*kind, *v), *want, "{id:?} {kind:?} {v:?}");
+        for (kind, v, want) in literals {
+            assert_eq!(values.literal(*kind, *v), want[column], "{id:?} {kind:?} {v:?}");
         }
         let rules = values.sql_cells(&columns, &read_in, None).unwrap();
         let got: Vec<String> = cells
@@ -736,7 +774,7 @@ fn sql_cells_and_keyset_chunks_under_other_mysql_modes() {
 #[test]
 fn export_rules_on_every_engine() {
     use datarig_core::driver::{ArrayElement, ColumnMeta, SessionValues, ValueKind};
-    use datarig_core::engine::{EngineId, Fact};
+    use datarig_core::engine::{EngineId, Fact, Why};
     use datarig_core::export::Kind;
     // Type name, kind, then PostgreSQL's answer and the MySQL family's without and with text
     // read whole.
@@ -786,6 +824,8 @@ fn export_rules_on_every_engine() {
     for id in EngineId::ALL {
         let rules = match (id, &id.spec().export) {
             (_, Fact::Known(rules)) => *rules,
+            // Not built yet.
+            (EngineId::SqlServer, Fact::No(Why::NotBuilt)) => continue,
             (_, Fact::No(why) | Fact::Unknown(why)) => panic!("{id:?}: tables are read for an export, not {why:?}"),
         };
         let after = |(n, v, k): &(Vec<String>, Vec<String>, Vec<Kind>)| rules.after(n, v, k);
@@ -817,7 +857,7 @@ fn export_rules_on_every_engine() {
         let pg = match id {
             EngineId::Postgres => true,
             EngineId::MySql | EngineId::MariaDb => false,
-            EngineId::Sqlite => unreachable!("answered above"),
+            EngineId::Sqlite | EngineId::SqlServer => unreachable!("answered above"),
         };
         for (type_name, kind, pg_kind, off, on) in keys {
             let c = ColumnMeta::new("c".into(), type_name.to_string(), *kind, None);
@@ -853,7 +893,7 @@ fn export_rules_on_every_engine() {
 #[test]
 fn edit_rules_on_every_engine() {
     use datarig_core::engine::{
-        EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why,
+        EngineFacts, EngineId, Fact, MssqlFacts, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why,
     };
     let facts = |id: EngineId, v: Version, version: Fact<Version>| ServerFacts {
         version,
@@ -865,6 +905,7 @@ fn edit_rules_on_every_engine() {
             EngineId::MySql => EngineFacts::MySql(MyFacts::new(v, id)),
             EngineId::MariaDb => EngineFacts::MariaDb(MyFacts::new(v, id)),
             EngineId::Sqlite => EngineFacts::Sqlite(SqliteFacts::default()),
+            EngineId::SqlServer => EngineFacts::SqlServer(MssqlFacts::default()),
         },
     };
     let mysql = "Known(MySql(MySqlEdit { nowait: true }))";
@@ -879,6 +920,8 @@ fn edit_rules_on_every_engine() {
             ],
             EngineId::MariaDb => &[((10, 6, 0), "Known(MariaDb)"), ((11, 4, 13), "Known(MariaDb)")],
             EngineId::Sqlite => &[((3, 46, 0), "Known(Sqlite)")],
+            // Not built yet.
+            EngineId::SqlServer => &[((16, 0, 4135), "No(NotBuilt)")],
         };
         for &((major, minor, patch), want) in servers {
             let v = Version::new(major, minor, patch);

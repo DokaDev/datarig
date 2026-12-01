@@ -52,6 +52,21 @@ fn verdicts() -> String {
             ));
         }
     }
+    // SQL Server's, after the others' (which stay as they were before it).
+    for case in crate::risk::classifier_cases() {
+        for judged in [Judged::Own, Judged::WithSibling] {
+            line(&mut out, Dialect::Mssql, judged, case.input);
+        }
+    }
+    for case in crate::context::cases() {
+        let d = Dialect::Mssql;
+        out.push_str(&format!(
+            "context {:?} {:?}: {}\n",
+            d.engine(),
+            case.input,
+            crate::context::verdicts_in(d, case.input)
+        ));
+    }
     out
 }
 
@@ -80,6 +95,7 @@ fn filter_calls() -> String {
         ("MySql", EngineId::MySql),
         ("MariaDb", EngineId::MariaDb),
         ("Sqlite", EngineId::Sqlite),
+        ("SqlServer", EngineId::SqlServer),
     ];
     for (engine, id) in engines {
         let lists = id.spec().risk.filter_calls();
@@ -117,7 +133,12 @@ fn risk_rules_on_every_engine() {
     for id in EngineId::ALL {
         let risk = id.spec().risk;
         let pg = *id == EngineId::Postgres;
-        let want = if pg { Fact::Known(()) } else { Fact::No(Why::NotOnEngine) };
+        let want = match id {
+            EngineId::Postgres => Fact::Known(()),
+            // Read-only profiles do not open on SQL Server.
+            EngineId::SqlServer => Fact::No(Why::NotBuilt),
+            EngineId::MySql | EngineId::MariaDb | EngineId::Sqlite => Fact::No(Why::NotOnEngine),
+        };
         assert_eq!(risk.read_only_calls(), want, "{id:?}");
         for (sql, again) in [("SELECT 1", true), ("SELECT random()", false), ("DELETE FROM t", false)] {
             assert_eq!(risk.rerun_style(sql), pg.then_some(again), "{id:?} {sql}");

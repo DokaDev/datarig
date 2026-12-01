@@ -211,7 +211,7 @@ fn with_dollar_quotes(l: Language, dollar_quotes: DollarQuotes) -> Language {
     match d {
         Dialect::MySql(m) => Language::Sql(Dialect::MySql(MySqlMode { dollar_quotes, ..m })),
         Dialect::MariaDb(m) => Language::Sql(Dialect::MariaDb(MySqlMode { dollar_quotes, ..m })),
-        Dialect::Postgres | Dialect::Sqlite => l,
+        Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => l,
     }
 }
 

@@ -7,7 +7,7 @@ use crate::Case;
 use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 use datarig_core::driver::{EditFormat, MySqlEdit};
 use datarig_core::engine::{
-    EngineFacts, EngineId, Fact, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why,
+    EngineFacts, EngineId, Fact, MssqlFacts, MyFacts, PgFacts, ServerFacts, SqliteFacts, Topology, Version, Why,
 };
 
 /// The two sessions and the format.
@@ -33,6 +33,7 @@ fn facts(e: EngineId, v: Version) -> ServerFacts {
             EngineId::MySql => EngineFacts::MySql(my),
             EngineId::MariaDb => EngineFacts::MariaDb(my),
             EngineId::Sqlite => EngineFacts::Sqlite(SqliteFacts::default()),
+            EngineId::SqlServer => EngineFacts::SqlServer(MssqlFacts::default()),
         },
     }
 }
@@ -52,6 +53,7 @@ pub fn choice(e: Engine, s: &Sessions) -> String {
         (EngineId::MariaDb, true) => EditFormat::MariaDb,
         (EngineId::MySql | EngineId::MariaDb, false) => EditFormat::MySql(MySqlEdit { nowait: false }),
         (EngineId::Sqlite, _) => EditFormat::Sqlite,
+        (EngineId::SqlServer, _) => unreachable!("SQL Server has no edit rules yet"),
     };
     format!("{:?}", rules.duplicates_choice(read.as_ref(), applies.as_ref(), format))
 }
@@ -63,7 +65,13 @@ pub fn cases() -> Vec<Case<Sessions>> {
         Case {
             name: "one version, its format",
             input: Sessions { read: Some(V846), applies: Some(V846), its_format: true },
-            expect: &[(Pg, "Known(())"), (MySql, "Known(())"), (MariaDb, "Known(())"), (Sqlite, "Known(())")],
+            expect: &[
+                (Pg, "Known(())"),
+                (MySql, "Known(())"),
+                (MariaDb, "Known(())"),
+                (Sqlite, "Known(())"),
+                (Engine::SqlServer, "No(NotBuilt)"),
+            ],
         },
         Case {
             name: "the reading session said nothing",
@@ -73,6 +81,7 @@ pub fn cases() -> Vec<Case<Sessions>> {
                 (MySql, "Unknown(NotChecked)"),
                 (MariaDb, "Unknown(NotChecked)"),
                 (Sqlite, "Known(())"),
+                (Engine::SqlServer, "No(NotBuilt)"),
             ],
         },
         Case {
@@ -83,6 +92,7 @@ pub fn cases() -> Vec<Case<Sessions>> {
                 (MySql, "Unknown(NotChecked)"),
                 (MariaDb, "Unknown(NotChecked)"),
                 (Sqlite, "Known(())"),
+                (Engine::SqlServer, "No(NotBuilt)"),
             ],
         },
         Case {
@@ -93,6 +103,7 @@ pub fn cases() -> Vec<Case<Sessions>> {
                 (MySql, "No(SessionsDiffer)"),
                 (MariaDb, "No(SessionsDiffer)"),
                 (Sqlite, "Known(())"),
+                (Engine::SqlServer, "No(NotBuilt)"),
             ],
         },
         Case {
@@ -107,6 +118,7 @@ pub fn cases() -> Vec<Case<Sessions>> {
                 (MySql, "No(VersionTooOld { needed: Version { major: 8, minor: 0, patch: 17 } })"),
                 (MariaDb, "Known(())"),
                 (Sqlite, "Known(())"),
+                (Engine::SqlServer, "No(NotBuilt)"),
             ],
         },
         Case {
@@ -117,6 +129,7 @@ pub fn cases() -> Vec<Case<Sessions>> {
                 (MySql, "No(EditFormatDiffers)"),
                 (MariaDb, "No(EditFormatDiffers)"),
                 (Sqlite, "Known(())"),
+                (Engine::SqlServer, "No(NotBuilt)"),
             ],
         },
     ]
