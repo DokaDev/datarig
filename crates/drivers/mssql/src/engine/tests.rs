@@ -63,6 +63,11 @@ fn a_server_before_sql_server_2017_is_refused() {
     );
     assert_eq!(at("14.0.1000.169"), Ok(()));
     assert_eq!(at("17.0.1000.7"), Ok(()));
+    // Azure SQL Database and Managed Instance report 12.0 whatever engine they run.
+    for azure in [5, 8] {
+        assert_eq!(supported(&facts_of(Some("12.0.2000.8"), Some(azure), None)), Ok(()), "{azure}");
+    }
+    assert!(supported(&facts_of(Some("12.0.2000.8"), Some(3), None)).is_err());
     // A version that is not known is let through.
     assert_eq!(supported(&facts_of(Some("next"), Some(3), None)), Ok(()));
 }

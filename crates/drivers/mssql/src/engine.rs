@@ -90,8 +90,13 @@ pub(crate) fn facts_of(product: Option<&str>, engine_edition: Option<i32>, editi
 }
 
 /// Whether the driver works with the server of `facts`: SQL Server 2017 (14.0) or newer. A
-/// version that is not known is let through, as the rules of a version not known answer.
+/// version that is not known is let through, as the rules of a version not known answer, and so
+/// is Azure SQL Database and Managed Instance, which always run the current engine and report
+/// `12.0` whatever it is.
 pub(crate) fn supported(facts: &ServerFacts) -> Result<(), DbError> {
+    if facts.provider == Fact::Known(Provider::AzureDatabase) {
+        return Ok(());
+    }
     match &facts.version {
         Fact::Known(v) if *v < OLDEST => Err(DbError::VersionUnsupported {
             server: format!("SQL Server {}", facts.version_text.as_deref().unwrap_or_default()),
