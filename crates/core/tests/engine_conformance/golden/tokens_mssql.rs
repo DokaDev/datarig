@@ -1,5 +1,7 @@
 //! T-SQL text (SQL Server's), recorded: each text of [`TSQL_SYNTAX`] lexed, split and quoted in
-//! every dialect the app reads today, so that reading SQL Server text later moves none of them.
+//! every dialect the app reads today, so that reading SQL Server text later moves none of them;
+//! then, after them, each of these texts and of the split and quoting tables as SQL Server's own
+//! lexer reads it (written out, or as a digest of the same dump).
 //! A change of any token, cut or quoted text is a change of `golden/tokens_mssql.txt`;
 //! `DATARIG_BLESS=1` writes the file anew.
 
@@ -69,13 +71,46 @@ fn tokens() -> String {
             out.push_str(&format!("  {d:?}\n    {}\n", dump(src, d)));
         }
     }
+    // SQL Server's, after the others'.
+    for src in TSQL_SYNTAX {
+        out.push_str(&format!("mssql text {src:?}\n    {}\n", mssql_dump(src)));
+    }
+    let tables = crate::text::split_cases().into_iter().chain(crate::text::quoting_cases()).map(|c| c.input);
+    let mut seen: Vec<&str> = Vec::new();
+    for src in tables {
+        if !seen.contains(&src) {
+            seen.push(src);
+            out.push_str(&format!("mssql {src:?}: {:016x}\n", digest(&mssql_dump(src))));
+        }
+    }
     out
+}
+
+/// The tokens of `src` as SQL Server's lexer reads them, where it stops reading, and the
+/// text quoted as a name and as a string.
+fn mssql_dump(src: &str) -> String {
+    use datarig_core::sql::{ident, lexer};
+    let toks: Vec<String> =
+        lexer::mssql::lex(src).iter().map(|t| format!("{:?}@{}..{}", t.kind, t.start, t.end)).collect();
+    format!(
+        "lex {}\n    unreadable {:?}\n    quote {} | {}",
+        toks.join(" "),
+        lexer::mssql::unreadable(src),
+        ident::mssql::quote_ident(src),
+        ident::mssql::quote_literal(src)
+    )
+}
+
+/// FNV-1a of `s`: a short stable digest of a dump.
+fn digest(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 #[test]
 fn tsql_tokens_are_todays() {
     let got = tokens();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_conformance/golden/tokens_mssql.txt");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_conformance/golden/tokens_mssql.txt");
     if std::env::var("DATARIG_BLESS").is_ok_and(|v| v == "1") {
         std::fs::write(&path, &got).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }

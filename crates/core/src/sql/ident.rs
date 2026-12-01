@@ -189,6 +189,7 @@ pub fn sql_ident(name: &str) -> String {
     Dialect::Postgres.quote_ident(name)
 }
 
+pub mod mssql;
 pub mod mysql;
 pub mod sqlite;
 
