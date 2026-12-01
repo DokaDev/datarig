@@ -521,3 +521,29 @@ fn a_sqlite_path_is_checked_on_the_form() {
     assert_eq!(f.errors(|_| false), Vec::new());
     assert!(f.to_profile().path.is_some_and(|p| p.ends_with("shop.db") && !p.starts_with(' ')));
 }
+
+/// A SQL Server profile: its form row (for both its names), its URL read both ways (`mssql://`
+/// as `sqlserver://`), the TLS mode it connects with when none is set, and its icon.
+#[test]
+fn the_form_shows_a_sql_server_row_and_reads_its_url() {
+    for key in ["sqlserver", "mssql"] {
+        let c = ConnectionConfig { driver: key.into(), ..ConnectionConfig::test_db() };
+        let f = ProfileForm::from_profile(&c, String::new(), None);
+        assert_eq!(DRIVERS[f.driver], ("sqlserver", "SQL Server"), "{key}");
+        assert!(f.drivers_enabled[f.driver], "its driver is in the app");
+        assert_eq!(f.to_profile().driver, key);
+    }
+    let mut f = ProfileForm::new_profile();
+    f.set_dsn("mssql://sa@db.example:1444/shop", |_| false);
+    assert_eq!(DRIVERS[f.driver].0, "sqlserver");
+    assert_eq!((f.host.text(), f.port.text(), f.database.text(), f.user.text()), ("db.example", "1444", "shop", "sa"));
+    assert_eq!(f.dsn.text(), "sqlserver://sa@db.example:1444/shop", "no parameters: TLS is a field");
+    assert_eq!(f.tls_mode(), TlsMode::Prefer, "the login encrypted whatever the server answers");
+    let p = f.to_profile();
+    assert_eq!(
+        (p.driver.as_str(), p.host.as_str(), p.port, p.database.as_str()),
+        ("sqlserver", "db.example", 1444, "shop")
+    );
+    assert_eq!(crate::icons::for_driver("sqlserver"), "\u{e82e}", "nf-dev-microsoftsqlserver");
+    assert_eq!(crate::icons::for_driver("mssql"), "\u{e82e}");
+}
