@@ -546,3 +546,67 @@ fn mysql_group_members_synthetic() {
     assert!(r.members[0].this && r.members[0].role.as_deref() == Some("PRIMARY"));
     assert_eq!(r.members[1].state, "RECOVERING");
 }
+
+/// The reads of MariaDB: no connection times, no thread counter, no group.
+const ALL_MARIADB: [Read; 3] = [Read::Clock, Read::Channels, Read::Replicas];
+
+/// A MariaDB server as its probe reads it; `process`: the account holds `PROCESS`.
+fn mariadb(process: bool) -> crate::monitor::MariaDbMonitor {
+    crate::monitor::MariaDbMonitor {
+        version: 110413,
+        performance_schema: false,
+        user: "root".into(),
+        process: if process { Readable::Yes } else { Readable::Unknown },
+        innodb_trx: if process { Readable::Yes } else { Readable::Refused },
+        metadata_locks: Readable::Unknown,
+        statements: Readable::Unknown,
+        threads: Readable::Unknown,
+        unconfirmed: false,
+        flavour: Flavour::Standard,
+    }
+}
+
+/// A MariaDB 11.4.13 replication connection `zz_mon` to a source that refuses it, recorded live:
+/// its name is the channel, its receiver connecting with the error, its applier waiting; the
+/// times MariaDB does not report are said so; its GTID positions are kept, never counted.
+#[test]
+fn mariadb_replication_connection_with_its_error() {
+    let r = decode::mariadb::replication(
+        &mariadb(true),
+        &mysql_answers(fixture!("replication/mariadb114_replica_error"), &ALL_MARIADB),
+    )
+    .unwrap();
+    let c = &r.upstream.as_ref().unwrap()[0];
+    assert_eq!((c.channel.as_deref(), c.source.as_deref()), (Some("zz_mon"), Some("127.0.0.1:1")));
+    assert_eq!((c.receiver.clone(), c.applier.clone()), (Running::Connecting, Running::Yes));
+    let e = c.errors.iter().find(|e| e.side == replication::Side::Receiver).expect("the receiver's error");
+    assert_eq!((e.code, e.at.as_deref()), (2003, None));
+    assert!(!c.gtids_only && c.applier_behind.is_none());
+    assert_eq!(r.replicas, Some(Vec::new()));
+    let parts: Vec<(Part, Need)> = r.hidden.iter().map(|h| (h.part, h.need.clone())).collect();
+    assert_eq!(parts, [(Part::ReplicationTimes, Need::NotReported)]);
+}
+
+/// No connection and no replica: not replicating, with nothing hidden. Refused: said with
+/// MariaDB's privilege, never read as not replicating.
+#[test]
+fn mariadb_replication_none_and_refused() {
+    let r = decode::mariadb::replication(
+        &mariadb(true),
+        &mysql_answers(fixture!("replication/mariadb114_none"), &ALL_MARIADB),
+    )
+    .unwrap();
+    assert_eq!((r.upstream, r.replicas.clone(), r.hidden.is_empty()), (Some(Vec::new()), Some(Vec::new()), true));
+    let r = decode::mariadb::replication(
+        &mariadb(false),
+        &mysql_answers(fixture!("replication/mariadb114_unprivileged"), &ALL_MARIADB),
+    )
+    .unwrap();
+    assert_eq!(r.upstream, None);
+    assert_eq!(r.role(), Role::Unknown);
+    let parts: Vec<(Part, Need)> = r.hidden.iter().map(|h| (h.part, h.need.clone())).collect();
+    assert_eq!(
+        parts,
+        [(Part::ReplicationSources, Need::Grant("SLAVE MONITOR")), (Part::Replicas, Need::Grant("PROCESS"))]
+    );
+}

@@ -1,0 +1,5 @@
+[
+ [["1796101483451127", null]],
+ {"code": 1227, "error": "Access denied; you need (at least one of) the SLAVE MONITOR privilege(s) for this operation"},
+ []
+]

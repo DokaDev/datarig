@@ -3,9 +3,8 @@
 The Monitor tab shows what a connection's server says about its load and its sessions:
 PostgreSQL 12 or later, MySQL 8.0.17 or later (Amazon Aurora MySQL from version 3) and
 MariaDB 10.6 or later, self-managed or a managed service. On an older server the tab says there
-is no server monitor there and why; `r` tries again. On MariaDB the monitor reads the server,
-its sessions, counters and lock waits; its replication is not read yet, and cancelling or ending
-another session is refused (see [MariaDB](#mariadb)). It reads, and acts on the server only when you
+is no server monitor there and why; `r` tries again. On MariaDB cancelling or ending another
+session is refused (see [MariaDB](#mariadb)). It reads, and acts on the server only when you
 ask it to: `c` cancels a session's statement and `X` ends
 a session (see [Cancelling and ending sessions](#cancelling-and-ending-sessions)).
 
@@ -362,7 +361,12 @@ read as on MySQL; what differs:
   `PROCESS`), on every supported version.
 - Metadata lock waits, and which statement a session runs, need `performance_schema` on, which
   MariaDB ships off; the Server view says so when it is off.
-- Replication is not read yet, and `c` and `X` are refused: nothing is sent to another session.
+- Replication: each replication connection (`SHOW ALL REPLICAS STATUS`, which needs `SLAVE
+  MONITOR`) is a channel named by its connection name; its GTID positions (`Gtid_IO_Pos`,
+  `Gtid_Slave_Pos`) are shown as the server writes them, and when it last heard from its source
+  is not reported. This read is not bounded by `max_statement_time`; the monitor's own deadline
+  is. The replicas connected to it are its binary log dump threads.
+- `c` and `X` are refused: nothing is sent to another session.
 
 ## What the account sees
 

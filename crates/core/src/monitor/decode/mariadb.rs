@@ -8,7 +8,9 @@
 use super::mysql::{self, Server, probe_reads, version_number};
 use super::{Answer, DecodeError, Rows, malformed, name_values, one};
 use crate::monitor::format::{MARIADB_MIN_VERSION, MariaDbMonitor};
-use crate::monitor::model::{Extra, ExtraKey, Need, Own, ServerInfo, Snapshot, Timestamp, Want};
+use crate::monitor::model::{Extra, ExtraKey, Need, Own, Part, ServerInfo, Snapshot, Timestamp, Want};
+use crate::monitor::replication::Replication;
+use mysql::replication::Read;
 
 /// The columns of the server's clock row: `now` in microseconds since the Unix epoch, the
 /// version line, in order.
@@ -149,4 +151,53 @@ pub fn row_waits(m: &MariaDbMonitor) -> Option<Need> {
         crate::monitor::Readable::Yes => None,
         crate::monitor::Readable::Refused | crate::monitor::Readable::Unknown => Some(Need::Grant("PROCESS")),
     }
+}
+
+/// The columns of a replication connection's row of `SHOW ALL REPLICAS STATUS` that are read, in
+/// the order of MySQL's (`mysql::replication::REPLICA_STATUS`), by MariaDB's names: the
+/// connection's name is its channel, `Gtid_IO_Pos` what it received and `Gtid_Slave_Pos` what
+/// the server applied (MariaDB's GTID positions, one per domain). An empty name: MariaDB has no
+/// such column (the times of the last errors), read as NULL.
+pub const REPLICA_STATUS: &[&str] = &[
+    "Connection_name",
+    "Master_Host",
+    "Master_Port",
+    "Slave_IO_Running",
+    "Slave_IO_State",
+    "Slave_SQL_Running",
+    "Slave_SQL_Running_State",
+    "Seconds_Behind_Master",
+    "SQL_Delay",
+    "Last_IO_Errno",
+    "Last_IO_Error",
+    "",
+    "Last_SQL_Errno",
+    "Last_SQL_Error",
+    "",
+    "Gtid_IO_Pos",
+    "Gtid_Slave_Pos",
+    "Master_Log_File",
+    "Read_Master_Log_Pos",
+    "Relay_Master_Log_File",
+    "Exec_Master_Log_Pos",
+];
+
+/// A replication read's answers, read as MySQL's (`mysql::replication::read`): the clock (no
+/// `gtid_mode`: MariaDB's positions are not MySQL's GTID sets, so they are shown, never
+/// counted), the connections ([`REPLICA_STATUS`]) and the replicas' dump threads. MariaDB keeps
+/// no connection's times (said so) and no replication group; reading the connections needs
+/// `SLAVE MONITOR`.
+pub fn replication(m: &MariaDbMonitor, answers: &[(Read, Answer)]) -> Result<Replication, DecodeError> {
+    let mut r = mysql::replication::read(&m.family(), answers)?;
+    for h in &mut r.hidden {
+        match h.part {
+            Part::ReplicationSources => h.need = Need::Grant("SLAVE MONITOR"),
+            // Not asked: MariaDB does not report them.
+            Part::ReplicationTimes if !answers.iter().any(|(read, _)| *read == Read::ChannelTimes) => {
+                h.need = Need::NotReported;
+            }
+            _ => {}
+        }
+    }
+    Ok(r)
 }

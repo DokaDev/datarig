@@ -396,7 +396,8 @@ impl Monitor {
     }
 
     /// The rows of `sql` as text cells; with `columns`, only those, by name, in that order (a
-    /// column missing is the statement's own mistake: an error, never a NULL).
+    /// column missing is the statement's own mistake: an error, never a NULL; an empty name is a
+    /// column the server does not have, read as NULL).
     async fn named_rows(&mut self, sql: &str, columns: Option<&[&str]>) -> Result<Rows, mysql_async::Error> {
         let Some(columns) = columns else {
             return self.rows(sql).await;
@@ -406,8 +407,13 @@ impl Monitor {
         let names: Vec<String> = result.columns_ref().iter().map(|c| c.name_str().into_owned()).collect();
         let mut at = Vec::with_capacity(columns.len());
         for name in columns {
+            // A column the server does not have, read as NULL.
+            if name.is_empty() {
+                at.push(None);
+                continue;
+            }
             match names.iter().position(|n| n == name) {
-                Some(i) => at.push(i),
+                Some(i) => at.push(Some(i)),
                 None => {
                     // Read the rest of the answer so the connection stays usable.
                     result.drop_result().await?;
@@ -420,7 +426,7 @@ impl Monitor {
             .into_iter()
             .map(|row| {
                 let values = row.unwrap();
-                at.iter().map(|&i| text(values[i].clone())).collect()
+                at.iter().map(|i| i.and_then(|i| text(values[i].clone()))).collect()
             })
             .collect())
     }

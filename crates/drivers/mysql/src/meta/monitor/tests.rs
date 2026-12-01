@@ -644,3 +644,22 @@ fn mariadb_statements_name_only_what_mariadb_has() {
         &tick(&off.family(), &Want { server: false, ..want })[..]
     );
 }
+
+/// MariaDB's replication read: the clock without `gtid_mode`, its connections by name with the
+/// decoder's columns by MariaDB's names (the two it lacks read as NULL), its replicas from
+/// `information_schema`; nothing of MySQL's performance schema tables or group.
+#[test]
+fn mariadb_replication_reads_its_own_statements() {
+    use datarig_core::monitor::decode::mysql::replication::Read;
+    let statements = crate::engine::monitor_mariadb::replication();
+    let reads: Vec<Read> = statements.iter().map(|s| s.read).collect();
+    assert_eq!(reads, [Read::Clock, Read::Channels, Read::Replicas]);
+    assert!(statements[0].sql.ends_with("NULL AS gtid_mode"));
+    assert_eq!(statements[1].sql, "SHOW ALL REPLICAS STATUS");
+    let columns = statements[1].columns.expect("the decoder's columns");
+    assert_eq!(columns.len(), datarig_core::monitor::decode::mysql::replication::REPLICA_STATUS.len());
+    assert_eq!(columns.iter().filter(|c| c.is_empty()).count(), 2);
+    for s in &statements {
+        assert!(!s.sql.contains("performance_schema"), "{}", s.sql);
+    }
+}
