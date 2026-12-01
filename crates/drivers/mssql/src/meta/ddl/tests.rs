@@ -55,12 +55,20 @@ fn orders() -> TableParts {
         kind: TableKind { refused: None, history: Some(("zz s".into(), "zz_orders_history".into())) },
         columns: vec![id, code, note, half, virt, guid, from, to],
         indexes: vec![ix, pk, unique],
-        checks: vec![CheckConstraint {
-            name: "zz_orders_g".into(),
-            expression: "([g]<>'00000000-0000-0000-0000-000000000000')".into(),
-            columns: vec!["g".into()],
-            definition: "CHECK ([g]<>'00000000-0000-0000-0000-000000000000')".into(),
-        }],
+        checks: vec![
+            CheckConstraint {
+                name: "zz_orders_g".into(),
+                expression: "([g]<>'00000000-0000-0000-0000-000000000000')".into(),
+                columns: vec!["g".into()],
+                definition: "CHECK ([g]<>'00000000-0000-0000-0000-000000000000')".into(),
+            },
+            CheckConstraint {
+                name: "zz_orders_off".into(),
+                expression: "([id]>(0))".into(),
+                columns: vec!["id".into()],
+                definition: format!("CHECK ([id]>(0)) {}", CheckConstraint::MSSQL_DISABLED),
+            },
+        ],
         foreign_keys: vec![ForeignKey {
             name: "zz_orders_self".into(),
             columns: vec!["id".into()],
@@ -96,8 +104,12 @@ CREATE TABLE [zz s].[zz_orders] (
     CONSTRAINT [zz_orders_pk] PRIMARY KEY CLUSTERED ([id]),
     CONSTRAINT [zz_orders_code] UNIQUE NONCLUSTERED ([code] DESC),
     CONSTRAINT [zz_orders_g] CHECK ([g]<>'00000000-0000-0000-0000-000000000000'),
+    CONSTRAINT [zz_orders_off] CHECK ([id]>(0)),
     CONSTRAINT [zz_orders_self] FOREIGN KEY ([id]) REFERENCES [zz s].[zz_orders] ([id])
 ) WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = [zz s].[zz_orders_history]));
+GO
+
+ALTER TABLE [zz s].[zz_orders] NOCHECK CONSTRAINT [zz_orders_off];
 GO
 
 CREATE NONCLUSTERED INDEX [zz_orders_note] ON [zz s].[zz_orders] ([code]) INCLUDE ([note]) WHERE ([note] IS NOT NULL);

@@ -198,8 +198,8 @@ async fn table_script(conn: &mut Conn, schema: &str, name: &str, id: i32) -> Res
     write_table(&parts)
 }
 
-/// A table's DDL: its `CREATE TABLE` with its columns and constraints, its other indexes, then
-/// its triggers' text; each statement followed by `GO`. A trigger whose text the server does not
+/// A table's DDL: its `CREATE TABLE` with its columns and constraints, its disabled checks
+/// disabled, its other indexes, then its triggers' text; each statement followed by `GO`. A trigger whose text the server does not
 /// give fails the whole ([`DbError::DefinitionNotGiven`]): a table's DDL without one of its
 /// triggers would be another table.
 pub(crate) fn write_table(t: &TableParts) -> Result<String, DbError> {
@@ -220,7 +220,8 @@ pub(crate) fn write_table(t: &TableParts) -> Result<String, DbError> {
         items.extend(ix.constraint().map(|c| format!("CONSTRAINT {} {c}", quote_ident(&ix.name))));
     }
     for c in &t.checks {
-        items.push(format!("CONSTRAINT {} {}", quote_ident(&c.name), c.definition));
+        let definition = c.definition.strip_suffix(CheckConstraint::MSSQL_DISABLED).unwrap_or(&c.definition);
+        items.push(format!("CONSTRAINT {} {}", quote_ident(&c.name), definition.trim_end()));
     }
     for fk in &t.foreign_keys {
         items.push(format!("CONSTRAINT {} {}", quote_ident(&fk.name), fk.definition));
@@ -235,6 +236,10 @@ pub(crate) fn write_table(t: &TableParts) -> Result<String, DbError> {
         ));
     }
     let mut statements = vec![format!("{create};")];
+    // A disabled check is kept, and not checked.
+    for c in t.checks.iter().filter(|c| !c.enforced()) {
+        statements.push(format!("ALTER TABLE {table} NOCHECK CONSTRAINT {};", quote_ident(&c.name)));
+    }
     for ix in t.indexes.iter().filter(|i| !i.primary && !i.unique_constraint) {
         statements.push(format!("{};", ix.statement(&t.schema, &t.name)));
         if ix.disabled {

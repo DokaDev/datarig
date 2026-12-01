@@ -451,7 +451,9 @@ async fn the_ddl_of_tables_views_and_routines_runs_again_to_the_same_ddl() {
              note varchar(100) SPARSE NULL, \
              g uniqueidentifier ROWGUIDCOL NOT NULL CONSTRAINT zz_ddl_g DEFAULT (newid()), \
              stamp rowversion, \
-             CONSTRAINT zz_ddl_code_u UNIQUE CLUSTERED (code DESC))",
+             CONSTRAINT zz_ddl_code_u UNIQUE CLUSTERED (code DESC), \
+             CONSTRAINT zz_ddl_off CHECK (id > 0))",
+        "ALTER TABLE zz_meta_ddl.zz_ddl NOCHECK CONSTRAINT zz_ddl_off",
         "CREATE INDEX zz_ddl_ix ON zz_meta_ddl.zz_ddl (n) INCLUDE (note) WHERE n > 10",
         "CREATE TRIGGER zz_meta_ddl.zz_ddl_t ON zz_meta_ddl.zz_ddl AFTER DELETE AS SET NOCOUNT ON;",
         "CREATE TABLE zz_meta_ddl.zz_h (id int NOT NULL CONSTRAINT zz_h_pk PRIMARY KEY, \
@@ -482,6 +484,8 @@ async fn the_ddl_of_tables_views_and_routines_runs_again_to_the_same_ddl() {
         "CONSTRAINT [zz_ddl_pk] PRIMARY KEY NONCLUSTERED ([id])",
         "CONSTRAINT [zz_ddl_code_u] UNIQUE CLUSTERED ([code] DESC)",
         "CONSTRAINT [zz_ddl_n] CHECK ([n]>=(0))",
+        "CONSTRAINT [zz_ddl_off] CHECK ([id]>(0))\n",
+        "ALTER TABLE [zz_meta_ddl].[zz_ddl] NOCHECK CONSTRAINT [zz_ddl_off];\nGO\n",
         "CREATE NONCLUSTERED INDEX [zz_ddl_ix] ON [zz_meta_ddl].[zz_ddl] ([n]) INCLUDE ([note]) WHERE ([n]>(10));\nGO\n",
         "CREATE TRIGGER zz_meta_ddl.zz_ddl_t ON zz_meta_ddl.zz_ddl AFTER DELETE AS SET NOCOUNT ON;\nGO\n",
     ] {
