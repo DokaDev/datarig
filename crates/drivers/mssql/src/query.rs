@@ -327,9 +327,14 @@ async fn hold(
     max_rows: Option<u64>,
 ) -> Held {
     let (then, last) = loop {
-        let Some(cmd) = io.recv().await else {
+        let cmd = match io.recv_or_stop().await {
+            Some(Watched::Done(cmd)) => cmd,
+            // Cancelled while it waits for the app: its statement is stopped.
+            Some(Watched::Stopped) => {
+                return Held { then: Next::Wait, last: None, rest: Err(Read::Stopped), stop: false };
+            }
             // The app dropped the session: its statement is stopped.
-            return Held { then: Next::End, last: None, rest: Err(Read::Stopped), stop: false };
+            None => return Held { then: Next::End, last: None, rest: Err(Read::Stopped), stop: false },
         };
         match cmd {
             DbCommand::FetchMore { id: asked } if asked == id => {
@@ -364,10 +369,10 @@ async fn held_end(s: &mut Served, id: u64, index: usize, held: Held) -> Next {
     let (sets, messages) = match held.rest {
         Ok(rest) => rest,
         Err(read) => {
-            let Ran::Stop(next) = broke(s, id, read).await else { return held.then };
-            return match held.then {
-                Next::End => Next::End,
-                _ => next,
+            // The command that ended the result is still served, unless the session ends.
+            return match broke(s, id, read).await {
+                Ran::Stop(Next::End) => Next::End,
+                Ran::Went | Ran::Stop(_) => held.then,
             };
         }
     };

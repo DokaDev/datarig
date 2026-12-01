@@ -123,6 +123,24 @@ impl Io {
         (self.alive.strong_count() > 0).then_some(cmd)
     }
 
+    /// The next command, unless the run is stopped first (a cancel while a result is held:
+    /// nothing else is sent to say so). `None` once the app dropped the session.
+    pub(crate) async fn recv_or_stop(&mut self) -> Option<Watched<DbCommand>> {
+        loop {
+            if self.stopping() {
+                return Some(Watched::Stopped);
+            }
+            tokio::select! {
+                biased;
+                () = self.wake.notified() => {}
+                cmd = self.rx.recv() => {
+                    let cmd = cmd?;
+                    return (self.alive.strong_count() > 0).then_some(Watched::Done(cmd));
+                }
+            }
+        }
+    }
+
     /// Waits for `fut` unless the run is stopped first ([`Watched::Stopped`]: `fut` is dropped).
     pub(crate) async fn watched<F: Future>(&self, fut: F) -> Watched<F::Output> {
         if self.stopping() {

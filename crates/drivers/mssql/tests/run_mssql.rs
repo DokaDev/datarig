@@ -319,6 +319,19 @@ async fn a_cancel_stops_the_statement_and_the_session_goes_on() {
     }
     let events = run(&session, &mut rx, 7, &["SELECT 7"]).await;
     assert_eq!(answered(&events), vec![vec![text("7")]]);
+    // A cancel while a result is held and the app asks for nothing: its request is stopped.
+    let big = "SELECT TOP 250 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns";
+    session.send(execute(8, &[big]));
+    let events = answer(&mut rx, 8).await;
+    assert!(matches!(events.last(), Some(DbEvent::Page { more: true, .. })), "{events:?}");
+    session.cancel();
+    let events = answer(&mut rx, 8).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { cancelled: true, .. })), "{events:?}");
+    // A held result whose rest fails: the command that ended it is still answered.
+    session.send(execute(9, &[&format!("{big} THROW 50000, 'zz after the rows', 1")]));
+    let _ = answer(&mut rx, 9).await;
+    let events = run(&session, &mut rx, 10, &["SELECT 10"]).await;
+    assert_eq!(answered(&events), vec![vec![text("10")]]);
     session.close();
 }
 
