@@ -297,8 +297,8 @@ impl App {
         self.i18n.msg(&m).to_string()
     }
 
-    /// Why an action on session `id` is refused, in full.
-    fn refusal_msg(&self, refusal: &Refusal, id: i64) -> Msg {
+    /// Why an action on session `id` of a server read as `format` is refused, in full.
+    fn refusal_msg(&self, refusal: &Refusal, format: &MonitorFormat, id: i64) -> Msg {
         let id = id.to_string();
         match refusal {
             Refusal::ReadOnly => Label::MonitorActRefuseReadOnly.into(),
@@ -308,6 +308,7 @@ impl App {
             Refusal::Background => Msg::MonitorActRefuseBackground { id },
             Refusal::PooledIdle => Label::MonitorActRefusePooledIdle.into(),
             Refusal::Untracked => Msg::MonitorActRefuseUntracked { id },
+            Refusal::Unconfirmed if core_act::performance_schema_off(format) => Label::MonitorActRefusePsOff.into(),
             Refusal::Unconfirmed => Label::MonitorActRefuseUnconfirmed.into(),
             Refusal::Engine(why) => super::super::engine_why::why_text(why),
         }
@@ -356,8 +357,8 @@ impl App {
             return Some(super::super::menu::Off::new(Label::MonitorActOffStale, self.monitor_stale()));
         }
         match self.monitor_decision(kind) {
-            Ok((Decision::Refuse(r), row, _, _)) => {
-                let notice = Notice::new(self.refusal_msg(&r, row.key.id), Level::Warning);
+            Ok((Decision::Refuse(r), row, format, _)) => {
+                let notice = Notice::new(self.refusal_msg(&r, &format, row.key.id), Level::Warning);
                 Some(super::super::menu::Off::new(refusal_short(&r), notice))
             }
             _ => None,
@@ -386,7 +387,9 @@ impl App {
         // names no statement and could stop whichever one the tab runs by then.
         let own_name = own.and_then(|q| self.tabs.get(q)).map(|q| crate::widgets::tabbar::document_name(self, q));
         let ask = match decision {
-            Decision::Refuse(r) => return self.flash(Notice::new(self.refusal_msg(&r, row.key.id), Level::Warning)),
+            Decision::Refuse(r) => {
+                return self.flash(Notice::new(self.refusal_msg(&r, &format, row.key.id), Level::Warning));
+            }
             Decision::Offer(ask) => ask,
         };
         let Some(target) = core_act::target(&format, &row) else { return };
@@ -577,6 +580,7 @@ impl App {
             _ => String::new(),
         };
         let Some(m) = self.monitor_mut(tab) else { return };
+        let ps_off = m.format().is_some_and(core_act::performance_schema_off);
         let Some(e) = m.actions.iter_mut().find(|e| e.request == request && e.answer.is_none()) else { return };
         let id = e.row.id.to_string();
         let cancel = e.kind == ActionKind::Cancel;
@@ -590,6 +594,7 @@ impl App {
                     NotSent::ReadOnly => Label::MonitorActNotSentReadOnly.into(),
                     NotSent::OwnConnection => Label::MonitorActNotSentOwn.into(),
                     NotSent::Unidentified => Msg::MonitorActUnidentified { id },
+                    NotSent::Unconfirmed if ps_off => Label::MonitorActPsOff.into(),
                     NotSent::Unconfirmed => Label::MonitorActUnconfirmed.into(),
                     NotSent::Refused(_) => Msg::MonitorActRefused { why: refused },
                     NotSent::Engine(why) => super::super::engine_why::why_text(&why),
