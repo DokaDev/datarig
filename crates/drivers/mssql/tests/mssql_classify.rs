@@ -97,8 +97,14 @@ struct Sides {
     probe: String,
 }
 
-/// Runs `sql` inside a transaction: how many log records it wrote, once rolled back.
-async fn logged(s: &mut Sides, id: u64, sql: &str) -> String {
+/// Runs `sql` inside a transaction: how many log records it wrote, once rolled back. A read is
+/// run once before, outside the transaction: what the server does the first time it reads a
+/// table (statistics made or brought up to date, which it logs) is not the statement's doing.
+async fn logged(s: &mut Sides, id: u64, sql: &str, warm: bool) -> String {
+    if warm {
+        let ran = run(&s.session, &mut s.rx, id + 4, sql).await;
+        assert!(!matches!(ran, DbEvent::Failed { .. }), "{sql:?} runs: {ran:?}");
+    }
     assert!(matches!(run(&s.session, &mut s.rx, id, "BEGIN TRAN").await, DbEvent::Done { .. }));
     let ran = run(&s.session, &mut s.rx, id + 1, sql).await;
     assert!(!matches!(ran, DbEvent::Failed { .. }), "{sql:?} runs: {ran:?}");
@@ -126,7 +132,7 @@ async fn what_the_classifier_takes_for_a_read_writes_no_log() {
     // The check sees a write.
     let write = "CREATE TABLE zz_classify_write (a int)";
     assert_eq!(Classifier::classify_once(language, write).class, Class::Ddl);
-    assert_ne!(logged(&mut s, 3, write).await, "0", "a write writes log records");
+    assert_ne!(logged(&mut s, 3, write, false).await, "0", "a write writes log records");
     for (i, sql) in READS.iter().enumerate() {
         let r = Classifier::classify_once(language, sql);
         assert!(
@@ -134,7 +140,7 @@ async fn what_the_classifier_takes_for_a_read_writes_no_log() {
             "{sql:?} is a plain read: {r:?}"
         );
         let id = 10 + 10 * i as u64;
-        assert_eq!(logged(&mut s, id, sql).await, "0", "{sql:?} wrote log records");
+        assert_eq!(logged(&mut s, id, sql, true).await, "0", "{sql:?} wrote log records");
     }
     s.session.close();
     s.admin.close();
