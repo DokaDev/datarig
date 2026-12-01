@@ -244,6 +244,7 @@ fn ddl_and_server_commands() {
     assert_eq!(danger("ALTER TABLE t DROP COLUMN a"), Some(Danger::DropColumn));
     assert_eq!(danger("ALTER TABLE t DROP CONSTRAINT c"), Some(Danger::Drop));
     assert_eq!(danger("ALTER TABLE t ADD b int"), None);
+    assert_eq!(danger("ALTER TABLE t ALTER COLUMN amount decimal(10, 0)"), Some(Danger::AlterColumnType));
     assert_eq!(
         class("ALTER TABLE t ADD CONSTRAINT f FOREIGN KEY (a) REFERENCES u (a) ON DELETE CASCADE ON UPDATE NO ACTION"),
         Class::Ddl
@@ -444,6 +445,26 @@ fn counts_and_order() {
         Ok("SELECT COUNT_BIG(*) FROM (\nSELECT a FROM t\n) AS datarig_count")
     );
     assert_eq!(count_query("WITH c AS (SELECT 1 AS a) SELECT a FROM c"), Err(NotRepeatable::NotSelect));
+    // An order chooses no rows: left out, as a `FROM` takes none.
+    assert_eq!(
+        count_query("SELECT a FROM t ORDER BY a /* c */;").as_deref(),
+        Ok("SELECT COUNT_BIG(*) FROM (\nSELECT a FROM t\n) AS datarig_count")
+    );
+    assert_eq!(
+        count_query("SELECT TOP 5 a FROM t ORDER BY a").as_deref(),
+        Ok("SELECT COUNT_BIG(*) FROM (\nSELECT TOP 5 a FROM t ORDER BY a\n) AS datarig_count")
+    );
+    assert_eq!(
+        count_query("SELECT a FROM t ORDER BY a OFFSET 5 ROWS").as_deref(),
+        Ok("SELECT COUNT_BIG(*) FROM (\nSELECT a FROM t ORDER BY a OFFSET 5 ROWS\n) AS datarig_count")
+    );
+    assert_eq!(
+        count_query("SELECT a FROM (SELECT TOP 5 a FROM t ORDER BY a) AS x").as_deref(),
+        Ok("SELECT COUNT_BIG(*) FROM (\nSELECT a FROM (SELECT TOP 5 a FROM t ORDER BY a) AS x\n) AS datarig_count")
+    );
+    for sql in ["SELECT a FROM t FOR XML PATH", "SELECT a FROM t FOR JSON AUTO", "SELECT a FROM t OPTION (MAXDOP 1)"] {
+        assert_eq!(count_query(sql), Err(NotRepeatable::NotSelect), "{sql:?}");
+    }
     assert!(ordered("SELECT a FROM t ORDER BY a"));
     assert!(!ordered("SELECT a FROM (SELECT TOP 5 a FROM t ORDER BY a) AS x"));
 }

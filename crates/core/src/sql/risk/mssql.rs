@@ -645,6 +645,9 @@ fn ddl(ws: &[W]) -> Risk {
                 Some(Danger::DropColumn)
             } else if ws.iter().skip(1).any(|w| w.is("DROP")) {
                 Some(Danger::Drop)
+            } else if ws.windows(2).any(|p| p[0].is("ALTER") && p[1].is("COLUMN")) {
+                // A new type may round or cut every value of the column.
+                Some(Danger::AlterColumnType)
             } else {
                 None
             };
@@ -826,15 +829,34 @@ pub fn ordered(sql: &str) -> bool {
 }
 
 /// The query that counts the rows of `sql`, when it may run again ([`repeatable`]) and may
-/// stand in a `FROM` (not a `WITH`, which T-SQL does not take in parentheses).
+/// stand in a `FROM`: not a `WITH`, which T-SQL does not take in parentheses, nor a query with
+/// `OPTION` or `FOR` (`XML`, `JSON`, `BROWSE`) at its top. An `ORDER BY` at its top is left
+/// out (T-SQL takes none in a `FROM` but with `TOP` or `OFFSET`, and the order counts nothing);
+/// with `TOP` or `OFFSET` it is kept, as it chooses the rows.
 pub fn count_query(sql: &str) -> Result<String, NotRepeatable> {
     repeatable(sql)?;
-    let toks = lex(sql);
-    if toks.iter().find(|t| !t.is_trivia()).is_some_and(|t| t.text(sql).eq_ignore_ascii_case("WITH")) {
+    let toks: Vec<Token> = lex(sql).into_iter().filter(|t| !t.is_trivia() && t.kind != Tok::Semi).collect();
+    let mut depth = 0usize;
+    let mut top = Vec::new();
+    for t in &toks {
+        match t.kind {
+            Tok::LParen => depth += 1,
+            Tok::RParen => depth = depth.saturating_sub(1),
+            _ if depth == 0 && t.is_word() => top.push(*t),
+            _ => {}
+        }
+    }
+    let is = |t: &Token, w: &str| t.text(sql).eq_ignore_ascii_case(w);
+    if top.first().is_some_and(|t| is(t, "WITH")) || top.iter().any(|t| is(t, "OPTION") || is(t, "FOR")) {
         return Err(NotRepeatable::NotSelect);
     }
-    let end = toks.iter().rev().find(|t| !t.is_trivia() && t.kind != Tok::Semi).map_or(0, |t| t.end);
-    let start = toks.iter().find(|t| !t.is_trivia()).map_or(0, |t| t.start);
+    let chooses = top.iter().any(|t| is(t, "TOP") || is(t, "OFFSET"));
+    let order = top.windows(2).find(|p| is(&p[0], "ORDER") && is(&p[1], "BY")).map(|p| p[0].start);
+    let end = match order {
+        Some(at) if !chooses => toks.iter().rev().find(|t| t.end <= at).map_or(0, |t| t.end),
+        _ => toks.last().map_or(0, |t| t.end),
+    };
+    let start = toks.first().map_or(0, |t| t.start);
     let text = format!("SELECT COUNT_BIG(*) FROM (\n{}\n) AS datarig_count", &sql[start..end]);
     repeatable(&text)?;
     Ok(text)
