@@ -575,6 +575,8 @@ pub enum Need {
     /// The server's version or connection confirmed by the session's own facts: a read that
     /// may stall an older server is not sent to one that may not be the version read.
     Unconfirmed,
+    /// Nothing: the server does not report it (MariaDB keeps no replication channel's times).
+    NotReported,
 }
 
 /// What a monitor tick reads ([`crate::driver::DbCommand::MonitorTick`]): the counters always,

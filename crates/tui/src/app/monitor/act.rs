@@ -292,6 +292,7 @@ impl App {
             Need::Setting(s) => Msg::MonitorNeedSetting { setting: (*s).to_string() },
             Need::Version(v) => Msg::MonitorNeedVersion { version: (*v).to_string() },
             Need::Unconfirmed => return self.i18n.label(Label::MonitorNeedUnconfirmed).to_string(),
+            Need::NotReported => return self.i18n.label(Label::MonitorNeedNotReported).to_string(),
         };
         self.i18n.msg(&m).to_string()
     }

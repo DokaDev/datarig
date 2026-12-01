@@ -1,0 +1,5 @@
+[
+ [["1796101483146007", null]],
+ [["zz_mon", "127.0.0.1", "1", "Connecting", "Connecting to master", "Yes", "Slave has read all relay log; waiting for more updates", null, "0", "2003", "error connecting to master 'zz_none@127.0.0.1:1' - retry-time: 60  maximum-retries: 100000  message: Can't connect to server on '127.0.0.1' (111 \"Connection refused\")", null, "0", "", null, "", "", "", "4", "", "4"]],
+ []
+]

@@ -21,5 +21,5 @@ and a URL starts with `mariadb://` (or `mysql://`). CI runs the driver's tests a
 | JSON columns | Yes | A `LONGTEXT` column with its own `json_valid` check is shown as JSON in table tabs and console results, and copied and exported as JSON. |
 | Invisible columns | Yes | Marked `invisible` in the structure and named in a table tab. `Space r u` reads them too (off by default, kept per table), and copies and exports then carry them. |
 | Cancel a running statement | Partly | Needs `performance_schema` on, which is off by default; otherwise the tab's connection is closed instead. |
-| Server monitor | Yes | Server, sessions, counters and lock waits ([Server monitor](monitoring.md#mariadb)); replication is not read yet. |
+| Server monitor | Yes | Server, sessions, counters, lock waits and replication ([Server monitor](monitoring.md#mariadb)). |
 | Cancel or end sessions from the monitor | No | Refused: nothing is sent to another session. |

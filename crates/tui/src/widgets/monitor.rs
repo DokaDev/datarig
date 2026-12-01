@@ -554,6 +554,7 @@ impl Cx<'_> {
             Need::Setting(s) => self.msg(Msg::MonitorNeedSetting { setting: (*s).to_string() }),
             Need::Version(v) => self.msg(Msg::MonitorNeedVersion { version: (*v).to_string() }),
             Need::Unconfirmed => self.label(Label::MonitorNeedUnconfirmed),
+            Need::NotReported => self.label(Label::MonitorNeedNotReported),
         }
     }
 

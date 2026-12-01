@@ -427,16 +427,16 @@ impl Reads for MariaDbMonitor {
             .map_err(|e| e.into_db(datarig_core::monitor::format::MARIADB_OLDEST))
     }
 
-    /// Not built yet: its replication statements and columns are its own.
     fn replication(&self) -> Option<Vec<crate::meta::monitor::replication::Statement>> {
-        None
+        Some(monitor_mariadb::replication())
     }
 
     fn decode_replication(
         &self,
-        _: &[(datarig_core::monitor::decode::mysql::replication::Read, Answer)],
+        answers: &[(datarig_core::monitor::decode::mysql::replication::Read, Answer)],
     ) -> Result<Replication, DbError> {
-        Err(DbError::NotSupported)
+        datarig_core::monitor::decode::mariadb::replication(self, answers)
+            .map_err(|e| e.into_db(datarig_core::monitor::format::MARIADB_OLDEST))
     }
 }
 

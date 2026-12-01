@@ -15,6 +15,7 @@ use datarig_core::engine::Why;
 use datarig_core::monitor::action::{self, ActionOutcome, Denied, NotSent, Stale, Via};
 use datarig_core::monitor::locks::{self, Blame, Holder, Tree};
 use datarig_core::monitor::rate::{self, Pending, Rate};
+use datarig_core::monitor::replication::Running;
 use datarig_core::monitor::{
     ActionKind, ActionTarget, Confirmation, FollowUp, FullText, Hidden, MariaDbMonitor, MonitorFormat, MySqlMonitor,
     Need, Part, Proof, QUERY_CHARS, Readable, Replication, SessionKey, SessionRow, SessionState, SessionsWanted,
@@ -295,8 +296,9 @@ async fn mariadb_monitor(url: &str, tag: &str, read_only: bool) -> (Conn, MariaD
 /// On MariaDB, as an account with every privilege: the probe reads MariaDB; a tick reads the
 /// server's line by name, the counters and the sessions (the monitor's own marked), under
 /// `max_statement_time`; a row held in an open transaction and an update waiting for it are read
-/// as a row lock wait naming its holder; the account without `PROCESS` is told what it cannot
-/// see. The replication read is not built yet. Nothing to check on MySQL.
+/// as a row lock wait naming its holder; a replication connection to no source is read by its
+/// name with its error; the account without `PROCESS` is told what it cannot see. Nothing to
+/// check on MySQL.
 #[tokio::test(flavor = "multi_thread")]
 async fn mariadb_monitor_reads_the_server_sessions_and_lock_waits() {
     let test = "mariadb_monitor_reads_the_server_sessions_and_lock_waits";
@@ -368,8 +370,33 @@ async fn mariadb_monitor_reads_the_server_sessions_and_lock_waits() {
     let _ = holder.disconnect().await;
     waiting.await.unwrap().expect("the update went on once the row was free");
 
-    let replication = mon.replication().await;
-    assert!(matches!(replication, Err(DbError::NotSupported)), "{replication:?}");
+    // A replication connection of its own to a source that refuses it (no source exists): read
+    // by its name, its receiver not running, its error said; removed when the test ends.
+    let channel = format!("zz_it_mdb_{pid}");
+    // Dropped in reverse: stopped first, then removed.
+    let _reset_channel = Cleanup { url: admin_url.clone(), sql: format!("RESET SLAVE '{channel}' ALL") };
+    let _stop_channel = Cleanup { url: admin_url.clone(), sql: format!("STOP SLAVE '{channel}'") };
+    admin
+        .query_drop(format!(
+            "CHANGE MASTER '{channel}' TO MASTER_HOST = '127.0.0.1', MASTER_PORT = 1, MASTER_USER = 'zz_none', \
+             MASTER_CONNECT_RETRY = 60"
+        ))
+        .await
+        .unwrap();
+    admin.query_drop(format!("START SLAVE '{channel}'")).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let upstream = loop {
+        let r = mon.replication().await.expect("replication");
+        let c = r.upstream.unwrap_or_default().into_iter().find(|c| c.channel.as_deref() == Some(channel.as_str()));
+        if let Some(c) = c.filter(|c| !c.errors.is_empty()) {
+            assert!(r.hidden.iter().any(|h| h.part == Part::ReplicationTimes && h.need == Need::NotReported));
+            break c;
+        }
+        assert!(Instant::now() < deadline, "no error on {channel} yet");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(upstream.source.as_deref(), Some("127.0.0.1:1"));
+    assert_ne!(upstream.receiver, Running::Yes);
 
     // The account without `PROCESS`: its own sessions only, and the lock waits not read.
     let plain = as_user(&url, &user, "zz-pass");
