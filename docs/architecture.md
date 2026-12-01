@@ -31,7 +31,7 @@ datarig-tui ──▶ datarig-driver-postgres ──▶ datarig-core
 ## Dependency rules
 
 1. **Dependencies point one way: `tui → core ← driver-*`** (and `tui → ssh → core`, `driver-* → tls → core`, `update → core`, `tui → i18n`, `tui → export-formats → core`). Core depends on no driver crate, no UI crate (ratatui, crossterm) and not on `datarig-i18n`. A driver crate depends on core and tls only and knows no other driver.
-2. **The UI does not know driver types.** `datarig-tui` talks to a driver only through `Box<dyn Driver>` and a `Session`'s command and event channels, and turns menus and panels on and off with `Capabilities`. The only place that names a concrete type (`PgDriver`, `MyDriver`) is the registry, `crates/tui/src/drivers.rs`.
+2. **The UI does not know driver types.** `datarig-tui` talks to a driver only through `Box<dyn Driver>` and a `Session`'s command and event channels, and turns menus and panels on and off with `Capabilities`. The only place that names a concrete type (`PgDriver`, `MyDriver`, `SqliteDriver`) is the registry, `crates/tui/src/drivers.rs`.
 3. **Keep visibility narrow.** Only what is used outside a crate is `pub`; the rest is `pub(crate)` or private. A driver crate exports its driver type only.
 4. **Versions and lints live at the root.** Versions go to `[workspace.dependencies]` and lints to `[workspace.lints]`; each crate takes them with `x.workspace = true` and `[lints] workspace = true`, and turns on only the features it needs.
 
@@ -672,7 +672,20 @@ Held by CI budgets (`docs/perf.md`).
 
 What an engine is, and every rule that differs between engines, is decided in a few seam
 modules; the rest of the code asks them and never names an engine. The engines today are
-PostgreSQL, MySQL and MariaDB.
+PostgreSQL, MySQL, MariaDB and SQLite.
+
+Why the engine rules and the classification of statements live in core, not in each driver:
+the app judges a statement before it sends anything. Whether a text reads or writes, whether a
+read-only profile refuses it, whether it asks first, whether a measured plan must be rolled
+back, and what a table read or an export may send are decided from the text and the session's
+facts alone, by pure functions with no connection and no I/O. The same functions answer for
+every engine, with the engine's own rules looked up in one place, so a rule that differs
+between engines is a row of a table, not a branch in a driver. A driver only carries out what
+was decided (and refuses, as a second line, what reaches it that it must not run). This keeps
+the safety rules the same whichever driver serves a profile, lets the app refuse before a
+round trip, and makes every rule testable without a server: the classifier corpora, the
+conformance tables below and the seam scanner run in `cargo test` on any machine, and the
+live suites only confirm what a real server does with what was decided.
 
 - **Identity** (`crates/core/src/engine/id.rs`): `EngineId` names the engines, and
   `engine::expected(driver)` (`crates/core/src/engine.rs`) is the one reader of a profile's
