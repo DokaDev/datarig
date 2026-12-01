@@ -330,14 +330,15 @@ pub fn split_mssql(src: &str) -> Vec<Statement> {
 
 /// What a run of SQL Server text `src` sends, one SQL batch each, as statements (`body_end` and
 /// `end` at the batch's last token, its `;` with it): its [`mssql_batches`], or, when a `GO`
-/// line is one the app does not cut by, the text as one from its first code to its end (blanks
-/// left out), which keeps that line for the run to be refused by ([`mssql_batches`] of it).
+/// line is one the app does not cut by, the whole text as one (blanks around it left out, the
+/// comments kept: the line may be inside one), which keeps that line for the run to be refused
+/// by ([`mssql_batches`] of it).
 pub fn mssql_runs(src: &str) -> Vec<Statement> {
     let whole = |start: usize, end: usize| Statement { start, body_end: end, end };
     match mssql_batches(src) {
         Ok(batches) => batches.into_iter().map(|b| whole(b.start, b.end)).collect(),
         Err(_) => {
-            let first = super::lexer::mssql::lex(src).into_iter().find(|t| !t.is_trivia());
+            let first = super::lexer::mssql::lex(src).into_iter().find(|t| t.kind != Tok::Whitespace);
             first.map(|t| whole(t.start, src.trim_end().len())).into_iter().collect()
         }
     }
