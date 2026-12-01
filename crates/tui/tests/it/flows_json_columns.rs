@@ -214,3 +214,17 @@ fn a_catalogue_that_comes_after_the_rows_marks_them_too() {
     profile_keys(&mut h);
     console_json(&mut h, "after");
 }
+
+/// Rows a tab kept when it was bound again (another profile or database) were read elsewhere:
+/// a catalogue that comes after the binding does not mark them.
+#[test]
+fn rows_kept_from_another_binding_are_not_marked() {
+    let mut h = mariadb_console();
+    console_page(&mut h);
+    let (id, profile) = (h.app.tab().id, h.app.tab().profile);
+    let context = h.app.tab().context.clone();
+    h.app.tabs.bind_in(id, profile, context);
+    profile_keys(&mut h);
+    let Results::Rows(rs) = &h.app.tab().results else { panic!("rows") };
+    assert!(rs.columns.iter().all(|c| !c.meta.json), "rows of the old binding stay text");
+}

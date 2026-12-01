@@ -3,7 +3,9 @@
 //! ([`KeyCatalog::json`]) when a result comes and when the catalogue does, so console results,
 //! copies and exports treat them as JSON as table tabs do. Their kind stays text. A column the
 //! catalogue does not know (not read yet, failed, or read before the check was added) stays
-//! text: only an exact check marks.
+//! text: only an exact check marks. Only a result read under the tab's binding as it is now is
+//! marked: rows a tab kept when it was bound to another profile or database are another
+//! server's, which this catalogue does not describe.
 //!
 //! [`KeyCatalog::json`]: datarig_core::driver::KeyCatalog::json
 
@@ -17,7 +19,11 @@ impl App {
     pub(super) fn json_columns_mark(&mut self, id: TabId) {
         let Some(t) = self.tabs.get(id) else { return };
         let Some(keys) = self.tab_keys(t).catalog() else { return };
+        let database = self.other_database(t);
         let json = |rs: &crate::widgets::grid::ResultSet| -> Vec<usize> {
+            if !rs.edit.read_under(t.binding, database) {
+                return Vec::new();
+            }
             let marked = |m: &datarig_core::driver::ColumnMeta| {
                 !m.json && m.kind == ValueKind::Text && keys.json(m.origin.as_ref())
             };
