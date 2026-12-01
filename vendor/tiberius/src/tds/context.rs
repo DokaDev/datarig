@@ -28,6 +28,25 @@ pub(crate) struct Context {
     /// [`Config::lossy_utf16_decoding`](crate::Config::lossy_utf16_decoding) at
     /// connect time. Defaults to `false` (strict decoding).
     lossy_utf16: bool,
+    // datarig: the transaction changes the server reported, in order, until taken.
+    transaction_events: Vec<TransactionEvent>,
+    // datarig: the server's answer to the prelogin's encryption option, and the level the
+    // connection then took (`None` before the prelogin).
+    server_encryption: Option<crate::EncryptionLevel>,
+    negotiated_encryption: Option<crate::EncryptionLevel>,
+}
+
+/// datarig: a transaction change the server reported (an ENVCHANGE token), in the order it came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransactionEvent {
+    /// A transaction began (`BEGIN TRANSACTION`, an implicit transaction, or a DTC enlistment).
+    Begin,
+    /// The transaction was committed.
+    Commit,
+    /// The transaction was rolled back.
+    Rollback,
+    /// The transaction was defected (a bound session left it).
+    Defect,
 }
 
 impl Context {
@@ -50,6 +69,9 @@ impl Context {
             spn: None,
             command_timeout: None,
             lossy_utf16: false,
+            transaction_events: Vec::new(),
+            server_encryption: None,
+            negotiated_encryption: None,
         }
     }
 
@@ -120,6 +142,34 @@ impl Context {
 
     pub fn set_transaction_descriptor(&mut self, desc: [u8; 8]) {
         self.transaction_desc = desc;
+    }
+
+    /// datarig: records a transaction change the server reported.
+    pub(crate) fn push_transaction_event(&mut self, event: TransactionEvent) {
+        self.transaction_events.push(event);
+    }
+
+    /// datarig: the transaction changes reported since the last call, in order.
+    pub(crate) fn take_transaction_events(&mut self) -> Vec<TransactionEvent> {
+        std::mem::take(&mut self.transaction_events)
+    }
+
+    /// datarig: records the prelogin's encryption answer and the level taken.
+    pub(crate) fn set_encryption(
+        &mut self,
+        server: crate::EncryptionLevel,
+        negotiated: crate::EncryptionLevel,
+    ) {
+        self.server_encryption = Some(server);
+        self.negotiated_encryption = Some(negotiated);
+    }
+
+    pub(crate) fn server_encryption(&self) -> Option<crate::EncryptionLevel> {
+        self.server_encryption
+    }
+
+    pub(crate) fn negotiated_encryption(&self) -> Option<crate::EncryptionLevel> {
+        self.negotiated_encryption
     }
 
     /// Records the protocol version negotiated with the server (from the

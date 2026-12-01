@@ -101,8 +101,19 @@ impl PreloginMessage {
     ))]
     pub fn negotiated_encryption(&self, expected: EncryptionLevel) -> Result<EncryptionLevel> {
         let level = match (expected, self.encryption) {
-            (EncryptionLevel::NotSupported, EncryptionLevel::NotSupported) => {
+            // datarig: as MS-TDS 2.2.6.5 says: a client without encryption and a server
+            // that has none or does not insist get no encryption at all (upstream took `On`
+            // for `(NotSupported, Off)` and `(Off, NotSupported)`), and a server that requires
+            // it ends the connection.
+            (EncryptionLevel::NotSupported, EncryptionLevel::NotSupported)
+            | (EncryptionLevel::NotSupported, EncryptionLevel::Off)
+            | (EncryptionLevel::Off, EncryptionLevel::NotSupported) => {
                 EncryptionLevel::NotSupported
+            }
+            (EncryptionLevel::NotSupported, _) => {
+                return Err(Error::Protocol(
+                    "Server requires encryption, which the client does not do.".into(),
+                ))
             }
             (EncryptionLevel::Off, EncryptionLevel::Off) => EncryptionLevel::Off,
             (EncryptionLevel::On, EncryptionLevel::Off)

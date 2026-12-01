@@ -69,6 +69,25 @@ pub struct Config {
         feature = "vendored-openssl"
     ))]
     pub(crate) client_cert: Option<ClientCertificate>,
+    // datarig: the caller's TLS client configuration (`tls_client_config`).
+    #[cfg(feature = "rustls")]
+    pub(crate) tls: Option<CallerTls>,
+}
+
+/// datarig: the TLS client configuration and the server name of a connection, given by the
+/// caller (`Config::tls_client_config`); the rustls backend uses them as they are.
+#[cfg(feature = "rustls")]
+#[derive(Clone)]
+pub(crate) struct CallerTls {
+    pub(crate) config: std::sync::Arc<tokio_rustls::rustls::ClientConfig>,
+    pub(crate) name: tokio_rustls::rustls::pki_types::ServerName<'static>,
+}
+
+#[cfg(feature = "rustls")]
+impl std::fmt::Debug for CallerTls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallerTls").field("name", &self.name).finish()
+    }
 }
 
 /// How the server certificate is trusted.
@@ -190,6 +209,8 @@ impl std::fmt::Debug for ExtraCa {
     feature = "native-tls",
     feature = "vendored-openssl"
 ))]
+// datarig: not read by the rustls backend, which takes the caller's configuration.
+#[cfg_attr(feature = "rustls", allow(dead_code))]
 #[derive(Clone, Debug)]
 pub(crate) struct ClientCertificate {
     pub(crate) source: ClientCertSource,
@@ -215,7 +236,8 @@ pub(crate) enum ClientCertSource {
     /// are therefore never read, so silence dead-code exactly there rather than
     /// unconditionally — this keeps the derived `Debug` (which no longer counts
     /// as a read) while still compiling clean under `-Dwarnings`.
-    #[cfg_attr(not(any(feature = "rustls", feature = "native-tls")), allow(dead_code))]
+    // datarig: nor by the rustls backend, which takes the caller's configuration.
+    #[cfg_attr(not(feature = "native-tls"), allow(dead_code))]
     CertAndKey { cert: PathBuf, key: PathBuf },
     /// A PKCS#12 / PFX bundle path together with its decryption password. Only
     /// supported by the `native-tls` and `vendored-openssl` backends.
@@ -262,6 +284,8 @@ impl Default for Config {
                 feature = "vendored-openssl"
             ))]
             client_cert: None,
+            #[cfg(feature = "rustls")]
+            tls: None,
         }
     }
 }
@@ -514,6 +538,18 @@ impl Config {
     /// - Defaults to the local workstation id (the machine hostname).
     pub fn client_name(&mut self, name: impl ToString) {
         self.client_name = Some(name.to_string());
+    }
+
+    /// datarig: the TLS client configuration and the server name the TLS handshake uses, as
+    /// they are: the configuration's verifier decides what is checked of the server's
+    /// certificate. Without one, a connection that needs TLS fails.
+    #[cfg(feature = "rustls")]
+    pub fn tls_client_config(
+        &mut self,
+        config: std::sync::Arc<tokio_rustls::rustls::ClientConfig>,
+        name: tokio_rustls::rustls::pki_types::ServerName<'static>,
+    ) {
+        self.tls = Some(CallerTls { config, name });
     }
 
     /// Sets the authentication method.
@@ -780,6 +816,8 @@ impl Config {
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
+    // datarig: not read by the rustls backend, which takes the caller's configuration.
+    #[cfg_attr(feature = "rustls", allow(dead_code))]
     pub(crate) fn get_client_certificate(&self) -> Option<&ClientCertificate> {
         self.client_cert.as_ref()
     }
@@ -796,6 +834,8 @@ impl Config {
         feature = "native-tls",
         feature = "vendored-openssl"
     ))]
+    // datarig: not read by the rustls backend, which takes the caller's configuration.
+    #[cfg_attr(feature = "rustls", allow(dead_code))]
     pub(crate) fn get_hostname_in_certificate(&self) -> &str {
         self.hostname_in_certificate
             .as_deref()

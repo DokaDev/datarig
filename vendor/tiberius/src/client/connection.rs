@@ -189,6 +189,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             .await?;
 
         let encryption = prelogin.negotiated_encryption(config.encryption)?;
+        // datarig: the server's answer and the level taken, for the caller.
+        connection
+            .context_mut()
+            .set_encryption(prelogin.encryption, encryption);
         event!(
             Level::DEBUG,
             "Handshake stage: prelogin complete, negotiated encryption = {:?}",

@@ -8,6 +8,8 @@ pub mod xml;
 
 pub(crate) use collation::*;
 pub(crate) use context::*;
+// datarig: the transaction changes, public.
+pub use context::TransactionEvent;
 pub(crate) use numeric::*;
 
 /// The amount of bytes a packet header consists of

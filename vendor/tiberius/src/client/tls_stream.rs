@@ -13,11 +13,8 @@ use futures_util::io::{AsyncRead, AsyncWrite};
 pub(crate) const TDS_ALPN_PROTOCOL_NAME: &str = "tds/8.0";
 
 // Backend-agnostic CA loader shared by all three TLS backends.
-#[cfg(any(
-    feature = "rustls",
-    feature = "native-tls",
-    feature = "vendored-openssl"
-))]
+// datarig: not by the rustls backend, which takes the caller's configuration.
+#[cfg(any(feature = "native-tls", feature = "vendored-openssl"))]
 mod certs;
 
 #[cfg(feature = "native-tls")]

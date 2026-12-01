@@ -46,6 +46,11 @@ pub enum Error {
     #[error("Error forming TLS connection: {}", _0)]
     /// An error in the TLS handshake.
     Tls(String),
+    // datarig: the rustls error that failed the handshake, kept whole for the caller to word.
+    #[cfg(feature = "rustls")]
+    #[error("TLS handshake failed: {}", _0)]
+    /// The TLS handshake failed with this rustls error.
+    TlsHandshake(TlsError),
     #[cfg(any(all(unix, feature = "integrated-auth-gssapi"), doc))]
     #[cfg_attr(docsrs, doc(cfg(all(unix, feature = "integrated-auth-gssapi"))))]
     /// An error from the GSSAPI library.
@@ -71,6 +76,22 @@ pub enum Error {
     #[error("BULK UPLOAD input failure: {0}")]
     /// Invalid input in Bulk Upload
     BulkInput(Cow<'static, str>),
+}
+
+// datarig: `Error` is `Clone + PartialEq + Eq`; rustls's error is `Clone + PartialEq` only.
+/// A rustls error inside [`Error::TlsHandshake`].
+#[cfg(feature = "rustls")]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TlsError(pub tokio_rustls::rustls::Error);
+
+#[cfg(feature = "rustls")]
+impl Eq for TlsError {}
+
+#[cfg(feature = "rustls")]
+impl std::fmt::Display for TlsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 impl Error {

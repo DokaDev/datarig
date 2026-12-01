@@ -710,6 +710,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         Ok(())
     }
 
+    /// datarig: the transaction changes the server reported (ENVCHANGE tokens) since the last
+    /// call, in the order they came: those of the responses read so far.
+    pub fn take_transaction_events(&mut self) -> Vec<crate::TransactionEvent> {
+        self.connection.context_mut().take_transaction_events()
+    }
+
+    /// datarig: whether the server last reported a transaction as open on this connection
+    /// (a `BEGIN` change not yet followed by a commit, rollback or defect).
+    pub fn in_transaction(&self) -> bool {
+        self.connection.context().transaction_descriptor() != [0; 8]
+    }
+
+    /// datarig: the server's answer to the prelogin's encryption option.
+    pub fn server_encryption(&self) -> Option<crate::EncryptionLevel> {
+        self.connection.context().server_encryption()
+    }
+
+    /// datarig: the encryption the connection took after the prelogin: `Off` (the login
+    /// only), `On` (everything), `NotSupported` (nothing), `Strict` (TDS 8.0: TLS first).
+    pub fn negotiated_encryption(&self) -> Option<crate::EncryptionLevel> {
+        self.connection.context().negotiated_encryption()
+    }
+
     /// Closes this database connection explicitly.
     pub async fn close(self) -> crate::Result<()> {
         self.connection.close().await

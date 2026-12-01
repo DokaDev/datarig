@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 use std::{convert::TryFrom, sync::Arc};
+// datarig: the transaction changes kept for the caller.
+use crate::tds::TransactionEvent;
 use tracing::{event, Level};
 
 /// Wraps a token stream so each server round-trip is bounded by a deadline.
@@ -386,11 +388,22 @@ where
             }
             TokenEnvChange::BeginTransaction(desc) => {
                 self.conn.context_mut().set_transaction_descriptor(desc);
+                // datarig: the change is kept for the caller.
+                self.conn
+                    .context_mut()
+                    .push_transaction_event(TransactionEvent::Begin);
             }
             TokenEnvChange::CommitTransaction
             | TokenEnvChange::RollbackTransaction
             | TokenEnvChange::DefectTransaction => {
                 self.conn.context_mut().set_transaction_descriptor([0; 8]);
+                // datarig: the change is kept for the caller.
+                let event = match change {
+                    TokenEnvChange::CommitTransaction => TransactionEvent::Commit,
+                    TokenEnvChange::RollbackTransaction => TransactionEvent::Rollback,
+                    _ => TransactionEvent::Defect,
+                };
+                self.conn.context_mut().push_transaction_event(event);
             }
             _ => (),
         }
