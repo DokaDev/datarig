@@ -584,7 +584,8 @@ async fn the_explain_actions_show_mysqls_tree_as_a_plan() {
     let sql = "SELECT u.id, COUNT(*) FROM users u JOIN orders o ON o.user_id = u.id GROUP BY u.id ORDER BY 2 DESC;";
     if mariadb(&url).await {
         // The session said its JSON plans by the time it said it is connected: the plan action
-        // asks `EXPLAIN FORMAT=JSON` and shows a plan; `ANALYZE`, pressed after, runs nothing.
+        // asks `EXPLAIN FORMAT=JSON` and shows a plan; with `ANALYZE`, `ANALYZE FORMAT=JSON` and
+        // its measured plan.
         let id = first(&app);
         let json = datarig_core::driver::ExplainFormat::MariaDbJson;
         assert_eq!(app.conns.get(id).unwrap().explain, Some(Some(json)));
@@ -602,17 +603,18 @@ async fn the_explain_actions_show_mysqls_tree_as_a_plan() {
         assert!(!p.plan.analyzed && p.plan.nodes.len() > 2, "{:?}", p.plan.nodes);
         let sent = t.exec.run.statements.last().map(|s| s.sql.clone()).unwrap_or_default();
         assert!(sent.starts_with("EXPLAIN FORMAT=JSON SELECT"), "{sent}");
-        let before = sent;
         app.focus = Focus::Editor;
         for c in " ea".chars() {
             press(&mut app, c);
         }
-        while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
-            app.on_app_event(ev);
-        }
-        let last = app.tab().exec.run.statements.last().map(|s| s.sql.clone()).unwrap_or_default();
-        assert_eq!(last, before, "no ANALYZE is sent");
-        not_on_mariadb("the_explain_actions_show_mysqls_tree_as_a_plan", "its JSON plan, never ANALYZE");
+        pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.plan.as_ref().is_some_and(|p| p.plan.analyzed)).await;
+        let t = app.tab();
+        assert_eq!(t.exec.view, datarig_tui::app::tabs::ResultView::Plan, "{:?}", app.status);
+        let p = t.exec.plan.as_ref().unwrap();
+        assert!(p.plan.nodes.iter().any(|n| n.actual.is_some()), "measured: {:?}", p.plan.nodes);
+        let last = t.exec.run.statements.last().map(|s| s.sql.clone()).unwrap_or_default();
+        assert!(last.starts_with("ANALYZE FORMAT=JSON SELECT"), "{last}");
+        not_on_mariadb("the_explain_actions_show_mysqls_tree_as_a_plan", "its JSON plans, not the tree");
         return;
     }
     for (keys, analyzed) in [(" ex", false), (" ea", true)] {

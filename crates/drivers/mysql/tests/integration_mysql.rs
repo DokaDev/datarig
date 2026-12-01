@@ -9144,45 +9144,57 @@ async fn a_group_count_without_a_time_limit_gives_up_behind_a_lock() {
     off_behind_a_lock("a_group_count_without_a_time_limit_gives_up_behind_a_lock", true).await;
 }
 
-/// `ANALYZE <statement>`: MariaDB runs the statement (with `FORMAT=JSON` too), and the
-/// classifier judges it as that statement in every reading; MySQL refuses the text. `ANALYZE
+/// `ANALYZE <statement>`: MariaDB runs the statement (with `FORMAT=JSON` too) to measure it, so
+/// it is undone as `EXPLAIN ANALYZE` is: sent in a transaction of its own that is rolled back,
+/// the table keeps its rows. MySQL refuses the text (inside the same transaction). A table the
+/// rollback does not reach (MyISAM) refuses it unsent, and so does a read-only session. `ANALYZE
 /// TABLE` runs on both.
 #[tokio::test(flavor = "multi_thread")]
-async fn analyze_of_a_statement_runs_it_on_mariadb() {
-    let test = "analyze_of_a_statement_runs_it_on_mariadb";
-    let Some(url) = my_url(test) else { return };
+async fn analyze_of_a_statement_is_rolled_back_on_mariadb() {
+    let test = "analyze_of_a_statement_is_rolled_back_on_mariadb";
+    let Some((url, admin)) = urls(test) else { return };
     let maria = mariadb(&url).await;
     let t = Table::make(&url, "analyze", &["CREATE TABLE {t} (id INT PRIMARY KEY, v INT)"]).await;
     let q = t.q();
     let mut side_c = side(&url).await;
+    side_c.query_drop(format!("INSERT INTO {q} VALUES (1, 1), (2, 1), (3, 1)")).await.unwrap();
     let mut c = Conn::open(&url, SessionRole::Query, false, test).await;
     let mut id = 0;
     for prefix in ["ANALYZE ", "ANALYZE FORMAT=JSON "] {
-        let stmt = format!("DELETE FROM {q}");
-        let sql = format!("{prefix}{stmt}");
-        for judge in [Judge::mysql(MySqlMode::default()), Judge::mariadb(MySqlMode::default())] {
-            let (r, bare) = (
-                datarig_core::sql::risk::mysql::classify(&sql, judge),
-                datarig_core::sql::risk::mysql::classify(&stmt, judge),
-            );
-            assert_eq!(
-                (r.confirm(false), r.read_only().is_ok()),
-                (bare.confirm(false), bare.read_only().is_ok()),
-                "{sql}"
-            );
-        }
-        side_c.query_drop(format!("DELETE FROM {q}")).await.unwrap();
-        side_c.query_drop(format!("INSERT INTO {q} VALUES (1, 1), (2, 1), (3, 1)")).await.unwrap();
-        id += 1;
-        let evs = c.run(id, &[sql.as_str()]).await;
-        let failed = matches!(evs.last(), Some(DbEvent::Failed { .. }));
-        let left: Vec<(i32, i32)> = side_c.query(format!("SELECT id, v FROM {q} ORDER BY id")).await.unwrap();
-        if maria {
-            assert!(!failed && left.is_empty(), "{sql}: {evs:?} {left:?}");
-        } else {
-            assert!(failed && left.len() == 3, "{sql}: {evs:?} {left:?}");
+        for stmt in [format!("DELETE FROM {q}"), format!("UPDATE {q} SET v = 2")] {
+            let sql = format!("{prefix}{stmt}");
+            for judge in [Judge::mysql(MySqlMode::default()), Judge::mariadb(MySqlMode::default())] {
+                let r = datarig_core::sql::risk::mysql::classify(&sql, judge);
+                assert!(r.rolls_back() && r.rollback_matters(), "{sql}");
+            }
+            id += 1;
+            let evs = c.run(id, &[sql.as_str()]).await;
+            let failed = matches!(evs.last(), Some(DbEvent::Failed { .. }));
+            let left: Vec<(i32, i32)> = side_c.query(format!("SELECT id, v FROM {q} ORDER BY id")).await.unwrap();
+            assert_eq!(left, [(1, 1), (2, 1), (3, 1)], "{sql}: rolled back: {evs:?}");
+            assert_eq!(failed, !maria, "{sql}: {evs:?}");
+            assert!(!evs.iter().any(|e| matches!(e, DbEvent::TxOpen(true))), "{sql}: no transaction left: {evs:?}");
         }
     }
+    // A table the rollback does not reach: refused, nothing sent.
+    let fill = "INSERT INTO {t} VALUES (1, 1), (2, 1)";
+    let m =
+        Table::make(&admin, "analyze_myisam", &["CREATE TABLE {t} (id INT PRIMARY KEY, v INT) ENGINE=MyISAM", fill])
+            .await;
+    id += 1;
+    let evs = c.run(id, &[&format!("ANALYZE FORMAT=JSON DELETE FROM {}", m.q())]).await;
+    match evs.last() {
+        Some(DbEvent::Failed { error: DbError::NotUndoable(tables), .. }) => {
+            assert_eq!(tables, &[format!("shop.{} (MyISAM)", m.name)]);
+        }
+        other => panic!("{other:?}"),
+    }
+    id += 1;
+    assert_eq!(rows_in(&mut c, id, &m.q()).await, "2");
+    // A read-only session refuses the write before anything.
+    let mut ro = Conn::open(&url, SessionRole::Query, true, test).await;
+    let evs = ro.run(1, &[&format!("ANALYZE UPDATE {q} SET v = 3")]).await;
+    assert!(matches!(evs.last(), Some(DbEvent::Failed { error: DbError::ReadWriteRefused, .. })), "{evs:?}");
     let sql = format!("ANALYZE TABLE {q}");
     assert_eq!(
         datarig_core::sql::risk::mysql::classify(&sql, Judge::mysql(MySqlMode::default())).class,
@@ -9191,6 +9203,46 @@ async fn analyze_of_a_statement_runs_it_on_mariadb() {
     id += 1;
     let evs = c.run(id, &[sql.as_str()]).await;
     assert!(!matches!(evs.last(), Some(DbEvent::Failed { .. })), "{evs:?}");
+    side_c.disconnect().await.unwrap();
+}
+
+/// MariaDB's measured plans as each server version writes them (CI runs 11.4 and 10.11): the
+/// answer of `ANALYZE FORMAT=JSON` of a read, a join with a sort, a subquery and a write is one
+/// row of one column `ANALYZE`, read as a measured plan with its rows and loops. The version and
+/// the shape are printed as a `MARIADB` line, so a run on another version records what it saw.
+#[tokio::test(flavor = "multi_thread")]
+async fn mariadb_measured_plans_are_read_on_this_version() {
+    let test = "mariadb_measured_plans_are_read_on_this_version";
+    let Some(url) = my_url(test) else { return };
+    if !mariadb(&url).await {
+        return only_on_mariadb(test);
+    }
+    let t = Table::make(&url, "measured", &["CREATE TABLE {t} (id INT PRIMARY KEY, v INT, KEY (v))"]).await;
+    let q = t.q();
+    let mut side_c = side(&url).await;
+    side_c.query_drop(format!("INSERT INTO {q} VALUES (1, 1), (2, 1), (3, 2), (4, 3)")).await.unwrap();
+    let version: String = side_c.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let mut c = Conn::open(&url, SessionRole::Query, false, test).await;
+    let f = datarig_core::driver::ExplainFormat::MariaDbJson;
+    let statements = [
+        format!("SELECT * FROM {q} WHERE v = 1"),
+        format!("SELECT a.v, COUNT(*) FROM {q} a JOIN {q} b ON b.v = a.v GROUP BY a.v ORDER BY 2 DESC"),
+        format!("SELECT * FROM {q} WHERE id IN (SELECT v FROM {q})"),
+        format!("UPDATE {q} SET v = v + 1 WHERE id > 2"),
+    ];
+    for (n, stmt) in statements.iter().enumerate() {
+        let sql = f.explain_sql(stmt, true);
+        assert!(sql.starts_with("ANALYZE FORMAT=JSON "), "{sql}");
+        let evs = c.run(100 + n as u64, &[sql.as_str()]).await;
+        let (columns, rows, _) = page_of(&evs);
+        let names: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+        let (plan, _) = f.plan_of(columns, rows).unwrap_or_else(|| panic!("{version}: {stmt}: {names:?} {rows:?}"));
+        assert!(plan.analyzed, "{version}: {stmt}");
+        assert!(plan.nodes.iter().any(|n| n.actual.is_some()), "{version}: {stmt}: measured rows");
+        let _ = writeln!(std::io::stderr(), "MARIADB {test}: {version}: {names:?}, {} nodes: {stmt}", plan.nodes.len());
+    }
+    let left: Vec<(i32, i32)> = side_c.query(format!("SELECT id, v FROM {q} ORDER BY id")).await.unwrap();
+    assert_eq!(left, [(1, 1), (2, 1), (3, 2), (4, 3)], "the measured write was rolled back");
     side_c.disconnect().await.unwrap();
 }
 

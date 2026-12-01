@@ -189,8 +189,7 @@ fn sqlite_plans_are_never_measured_nor_estimated() {
     assert_eq!(PLAN.again("EXPLAIN SELECT 1", d), Err(crate::sql::plan::explain::NotJson::Unreadable));
     assert_eq!(PLAN.again_text("EXPLAIN SELECT 1", d), Err(crate::sql::plan::explain::NotJson::Unreadable));
     // The other formats answer as before.
-    assert_eq!(ExplainFormat::MariaDbJson.analyse_refused(), Some(Why::NotBuilt));
-    for f in [ExplainFormat::PostgresJson, ExplainFormat::MySqlTree] {
+    for f in [ExplainFormat::PostgresJson, ExplainFormat::MySqlTree, ExplainFormat::MariaDbJson] {
         assert_eq!(f.analyse_refused(), None);
     }
     for f in [ExplainFormat::PostgresJson, ExplainFormat::MySqlTree, ExplainFormat::MariaDbJson] {

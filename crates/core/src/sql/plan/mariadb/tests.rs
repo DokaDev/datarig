@@ -144,7 +144,9 @@ fn a_measured_plan_and_other_text_are_not_read() {
 fn the_format_asks_with_explain_format_json() {
     let f = ExplainFormat::MariaDbJson;
     assert_eq!(f.explain_sql("SELECT 1", false), "EXPLAIN FORMAT=JSON SELECT 1");
-    assert!(!f.is_text() && !f.reports_statement_times() && !f.has_buffers());
+    assert_eq!(f.explain_sql("SELECT 1", true), "ANALYZE FORMAT=JSON SELECT 1");
+    // A measured plan has the optimizer's time and its root's.
+    assert!(!f.is_text() && f.reports_statement_times() && !f.has_buffers());
     assert!(!f.says_no_plan("EXPLAIN", "{}"));
 }
 
@@ -164,10 +166,11 @@ fn measured_fixtures() -> Vec<(String, String)> {
         .collect()
 }
 
-/// A measured plan is never read as a plain one, in the column MariaDB names it or any other:
-/// no plan, no estimate, as before measured plans were read.
+/// A measured plan is never read as a plain one: no estimate, and not a plan in `EXPLAIN`'s
+/// column. In the column `ANALYZE` names it (`ANALYZE FORMAT=JSON`), it is the measured plan;
+/// a plain plan there is none.
 #[test]
-fn measured_plans_are_not_plain_plans() {
+fn measured_plans_are_read_in_analyzes_column_only() {
     let f = ExplainFormat::MariaDbJson;
     let all = measured_fixtures();
     assert_eq!(all.len(), 15);
@@ -175,9 +178,13 @@ fn measured_plans_are_not_plain_plans() {
         assert_eq!(parse(&text), Err(PlanError::NotAPlan), "{name}");
         assert_eq!(f.read(&text), Err(PlanError::NotAPlan), "{name}");
         assert_eq!(f.estimated_rows(&text), None, "{name}");
-        for column in ["EXPLAIN", "ANALYZE"] {
-            assert!(!f.holds(column, "longtext", &text), "{name} in {column}");
-        }
+        assert!(!f.holds("EXPLAIN", "longtext", &text), "{name} in EXPLAIN");
+        let plan = f.plan_in("ANALYZE", "longtext", &text).unwrap_or_else(|| panic!("{name} in ANALYZE"));
+        assert_eq!(Ok(plan), parse_measured(&text), "{name}");
+        assert!(f.holds("analyze", "longtext", &text), "{name}: the name in any case");
+    }
+    for (name, text) in fixtures() {
+        assert!(!f.holds("ANALYZE", "longtext", &text), "plain {name} in ANALYZE");
     }
 }
 

@@ -538,10 +538,11 @@ fn mariadb_fixture(name: &str) -> String {
 }
 
 /// A MariaDB server gives its JSON plan: the plan action asks `EXPLAIN FORMAT=JSON` and shows the
-/// answer as a plan. `ANALYZE`, which runs the statement, is not offered there and sends
-/// nothing; a measured plan the user typed stays the server's text.
+/// answer as a plan. With `ANALYZE` it asks `ANALYZE FORMAT=JSON` and shows the measured plan
+/// it answers in its column `ANALYZE`; a measured plan in a column `EXPLAIN` stays the server's
+/// text.
 #[test]
-fn a_mariadb_server_gives_its_json_plan_and_no_analyze() {
+fn a_mariadb_server_gives_its_json_plan_and_its_measured_plan() {
     let mut h = mysql();
     for ev in server_said(true, Some((11, 4, 13))) {
         h.meta_db("local-my", ev);
@@ -556,8 +557,15 @@ fn a_mariadb_server_gives_its_json_plan_and_no_analyze() {
     h.app.focus = Focus::Editor;
     edit(&mut h, JOIN);
     h.sent();
-    h.keys(" ea");
-    assert!(runs(&mut h).is_empty(), "no ANALYZE is sent");
+    let (id, sql) = keyed(&mut h, JOIN, " ea");
+    assert_eq!(sql, format!("ANALYZE FORMAT=JSON {JOIN}"));
+    let mut page = tree_page(id, &mariadb_fixture("analyze_join_group_sort.json"));
+    if let DbEvent::Page { columns: Some(c), .. } = &mut page {
+        c[0] = meta("ANALYZE", "TEXT", false, false);
+    }
+    h.db(page);
+    assert_eq!(h.app.tab().exec.view, ResultView::Plan, "read as a measured plan");
+    assert!(h.app.tab().exec.plan.as_ref().is_some_and(|p| p.plan.analyzed));
     // A measured plan typed by hand: the server's text, not read.
     let measured =
         r#"{"query_block": {"select_id": 1, "r_loops": 1, "table": {"table_name": "c", "rows": 3, "r_rows": 3}}}"#;

@@ -28,14 +28,14 @@ pub enum Ask {
 }
 
 /// The plan format a session of the engine says its server gives, at a version that gives
-/// one: PostgreSQL's JSON, MySQL's tree (8.0.16 on), SQLite's `EXPLAIN QUERY PLAN`, none on
-/// MariaDB.
+/// one: PostgreSQL's JSON, MySQL's tree (8.0.16 on), MariaDB's JSON, SQLite's
+/// `EXPLAIN QUERY PLAN`.
 fn format(e: Engine) -> Option<ExplainFormat> {
     match e {
         Pg => Some(ExplainFormat::PostgresJson),
         MySql | MySqlAnsiQuotes | MySqlNoBackslashEscapes => Some(ExplainFormat::MySqlTree),
         Engine::Sqlite => Some(ExplainFormat::SqliteQueryPlan),
-        MariaDb => None,
+        MariaDb => Some(ExplainFormat::MariaDbJson),
         other => panic!("{other:?} is not a column of the plan table"),
     }
 }
@@ -85,7 +85,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
             expect: &[
                 (Pg, "EXPLAIN (FORMAT JSON) SELECT 1"),
                 (MySql, "EXPLAIN FORMAT=TREE SELECT 1"),
-                (MariaDb, "no format"),
+                (MariaDb, "EXPLAIN FORMAT=JSON SELECT 1"),
                 (MySqlAnsiQuotes, "EXPLAIN FORMAT=TREE SELECT 1"),
                 (Sqlite, "EXPLAIN QUERY PLAN SELECT 1"),
             ],
@@ -96,7 +96,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
             expect: &[
                 (Pg, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1"),
                 (MySql, "EXPLAIN ANALYZE FORMAT=TREE SELECT 1"),
-                (MariaDb, "no format"),
+                (MariaDb, "ANALYZE FORMAT=JSON SELECT 1"),
                 (MySqlAnsiQuotes, "EXPLAIN ANALYZE FORMAT=TREE SELECT 1"),
                 (Sqlite, "refused: NotOnEngine"),
             ],
@@ -107,7 +107,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
             expect: &[
                 (Pg, "text false | statement times true | buffers true"),
                 (MySql, "text true | statement times false | buffers false"),
-                (MariaDb, "no format"),
+                (MariaDb, "text false | statement times true | buffers false"),
                 (MySqlAnsiQuotes, "text true | statement times false | buffers false"),
                 (Sqlite, "text true | statement times false | buffers false"),
             ],
@@ -115,13 +115,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
         Case {
             name: "no plan for the statement",
             input: Ask::SaysNoPlan { column: "EXPLAIN", text: "-> <not executable by iterator executor>" },
-            expect: &[
-                (Pg, "false"),
-                (MySql, "true"),
-                (MariaDb, "no format"),
-                (MySqlAnsiQuotes, "true"),
-                (Sqlite, "false"),
-            ],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, "false"), (MySqlAnsiQuotes, "true"), (Sqlite, "false")],
         },
         Case {
             name: "explain asked again as json",

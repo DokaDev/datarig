@@ -1226,10 +1226,11 @@ fn each_call_comes_once_looked_up_when_either_engine_looks_it_up() {
     assert_eq!(called(sql, MYSQL), Some(vec![("COALESCE".to_string(), true), ("NOW".to_string(), false)]));
 }
 
-/// MariaDB's `ANALYZE <statement>` (`FORMAT=JSON` too) runs the statement: it is judged as the
-/// statement it runs, in every reading and judged on one engine or both (a MySQL reading may be
-/// a MariaDB server's until the session says). `ANALYZE TABLE` stays maintenance, and `EXPLAIN
-/// ANALYZE` is as before.
+/// MariaDB's `ANALYZE <statement>` (`FORMAT=JSON` too) runs the statement to measure it: it is
+/// judged as `EXPLAIN ANALYZE` of that statement is (the statement's own class, writes and
+/// dangers, rolled back), in every reading and judged on one engine or both (a MySQL reading may
+/// be a MariaDB server's until the session says). `ANALYZE TABLE` stays maintenance, and
+/// `EXPLAIN ANALYZE` is as before.
 #[test]
 fn analyze_of_a_statement_is_judged_as_that_statement() {
     for judge in [MYSQL, MARIADB, MYSQL.with_sibling(), MARIADB.with_sibling()] {
@@ -1243,16 +1244,18 @@ fn analyze_of_a_statement_is_judged_as_that_statement() {
             "WITH c AS (SELECT 1) DELETE FROM zz_t",
         ] {
             let bare = classify(stmt, judge);
+            let explain = classify(&format!("EXPLAIN ANALYZE {stmt}"), judge);
             for prefix in ["ANALYZE ", "ANALYZE FORMAT=JSON ", "analyze format = json ", "ANALYZE FORMAT=TRADITIONAL "]
             {
                 let sql = format!("{prefix}{stmt}");
                 let r = classify(&sql, judge);
                 for writes in [false, true] {
-                    assert_eq!(r.confirm(writes), bare.confirm(writes), "{judge:?} {sql} (writes {writes})");
+                    assert_eq!(r.confirm(writes), explain.confirm(writes), "{judge:?} {sql} (writes {writes})");
                 }
-                assert_eq!(r.read_only().is_ok(), bare.read_only().is_ok(), "{judge:?} {sql}");
+                assert_eq!(r.read_only().is_ok(), explain.read_only().is_ok(), "{judge:?} {sql}");
                 assert_eq!((r.class, r.writes, r.danger), (bare.class, bare.writes, bare.danger), "{judge:?} {sql}");
-                assert!(!r.rolls_back(), "{judge:?} {sql}: nothing undoes it");
+                assert!(r.rolls_back(), "{judge:?} {sql}: rolled back as EXPLAIN ANALYZE is");
+                assert_eq!(r.rollback_matters(), bare.class != Class::Read, "{judge:?} {sql}");
             }
         }
         for sql in ["ANALYZE TABLE zz_t", "ANALYZE NO_WRITE_TO_BINLOG TABLE zz_t", "ANALYZE LOCAL TABLE zz_t, zz_u"] {
@@ -1285,9 +1288,9 @@ fn analyze_takes_one_statement_only() {
     }
 }
 
-/// The calls of the statement `ANALYZE` names are read on that statement alone: a plain read
-/// after `ANALYZE FORMAT=JSON` runs on a read-only profile, as the read does (`FORMAT=JSON (` is
-/// no call), and a call that is no built-in is still seen.
+/// The calls of the statement `ANALYZE` names are read on that statement alone, as `EXPLAIN
+/// ANALYZE` of it reads them: a plain read after `ANALYZE FORMAT=JSON` runs on a read-only
+/// profile (`FORMAT=JSON (` is no call), and a call that is no built-in is still seen.
 #[test]
 fn the_statement_analyze_names_is_read_on_its_own() {
     for judge in [MYSQL, MARIADB] {
@@ -1296,10 +1299,10 @@ fn the_statement_analyze_names_is_read_on_its_own() {
             ("ANALYZE FORMAT=JSON WITH c AS (SELECT 1) SELECT * FROM c", "WITH c AS (SELECT 1) SELECT * FROM c"),
             ("ANALYZE SELECT zz_f(1)", "SELECT zz_f(1)"),
         ] {
-            let (r, b) = (classify(sql, judge), classify(bare, judge));
+            let (r, b) = (classify(sql, judge), classify(&format!("EXPLAIN ANALYZE {bare}"), judge));
             assert_eq!(
-                (r.class, r.read_only().is_ok(), r.confirm(false)),
-                (b.class, b.read_only().is_ok(), b.confirm(false)),
+                (r.class, r.read_only().is_ok(), r.confirm(false), r.danger),
+                (b.class, b.read_only().is_ok(), b.confirm(false), b.danger),
                 "{judge:?} {sql}"
             );
         }
@@ -1333,17 +1336,19 @@ fn analyze_format_takes_a_name_or_a_string() {
 
 /// Judged on both engines, the statement `ANALYZE` names keeps the stricter engine's verdict: a
 /// call that only MariaDB reads as a stored function (`ANY_VALUE`) is an unchecked call on
-/// both judges with their sibling, as in the bare statement.
+/// both judges with their sibling, as in the bare statement and its `EXPLAIN ANALYZE`.
 #[test]
 fn analyze_judged_on_both_engines_keeps_the_stricter_verdict() {
     for judge in [MYSQL.with_sibling(), MARIADB.with_sibling()] {
         for prefix in ["ANALYZE ", "ANALYZE FORMAT=JSON "] {
             let bare = classify("SELECT ANY_VALUE(a) FROM t GROUP BY b", judge);
+            let explain = classify("EXPLAIN ANALYZE SELECT ANY_VALUE(a) FROM t GROUP BY b", judge);
             let r = classify(&format!("{prefix}SELECT ANY_VALUE(a) FROM t GROUP BY b"), judge);
             assert!(bare.read_only().is_err(), "{judge:?}: the bare statement is refused");
+            assert_eq!((r.class, r.read_only().is_ok()), (bare.class, bare.read_only().is_ok()), "{judge:?} {prefix}");
             assert_eq!(
-                (r.class, r.read_only().is_ok(), r.confirm(false)),
-                (bare.class, bare.read_only().is_ok(), bare.confirm(false)),
+                (r.class, r.read_only().is_ok(), r.confirm(false), r.danger),
+                (explain.class, explain.read_only().is_ok(), explain.confirm(false), explain.danger),
                 "{judge:?} {prefix}"
             );
         }

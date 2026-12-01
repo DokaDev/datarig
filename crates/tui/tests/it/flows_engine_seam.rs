@@ -258,12 +258,13 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_asked_as_its_json_af
     let error = DbError::Server("ERROR 1064 (42000): You have an error in your SQL syntax".into());
     h.tab_db(h.app.tabs.active_index(), DbEvent::Failed { id, error, cancelled: false });
     assert!(h.app.tab().exec.running.is_none());
-    // Connected: the plan is asked as MariaDB's JSON; `ANALYZE` is not asked.
+    // Connected: the plan is asked as MariaDB's JSON, with `ANALYZE` as its measured JSON.
     h.keys(" ex");
     assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]]);
     done(&mut h);
     h.keys(" ea");
-    assert!(executes(&mut h).is_empty() && !h.app.is_queued(h.app.tab().id), "no ANALYZE");
+    assert_eq!(executes(&mut h), [["ANALYZE FORMAT=JSON SELECT * FROM c"]]);
+    done(&mut h);
     // A new attempt: the word comes again before `Connected`, and a plan asked for after it is
     // asked in MariaDB's JSON.
     h.app.dispatch(Action::DisconnectCurrent);
@@ -478,10 +479,10 @@ fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
     assert_eq!(plan_asked(&mut h), "sent: EXPLAIN FORMAT=TREE SELECT 1", "offered, as MySQL's tree");
 }
 
-/// On MariaDB a plan with `ANALYZE` is not built: the key and the command line say why, in
-/// English and Korean, and nothing is asked of the server.
+/// On MariaDB a plan with `ANALYZE` is asked as `ANALYZE FORMAT=JSON`, by the key and the
+/// command line alike, and the measured plan it answers is shown as a plan.
 #[test]
-fn explain_analyze_on_mariadb_says_why() {
+fn explain_analyze_on_mariadb_is_asked_as_analyze_format_json() {
     let mut h = seam_profile("mysql", true);
     open_meta(&mut h);
     for ev in connect_words(Engine::MariaDb, true) {
@@ -495,27 +496,25 @@ fn explain_analyze_on_mariadb_says_why() {
     done(&mut h);
     edit(&mut h, "SELECT * FROM c;");
     h.sent();
-    let query = h.app.tab().exec.query_id;
-    let said = |h: &mut Harness| h.app.transient.take().map(|(n, _)| n.msg);
     h.keys(" ea");
-    let why = said(&mut h);
-    assert_eq!(why, Some(Label::EngineWhyNotBuilt.into()), "the key says why");
-    let why = why.unwrap();
-    assert_eq!(datarig_i18n::I18n::new(Lang::En).msg(&why).to_string(), "datarig does not do this on this engine");
-    assert!(
-        !datarig_i18n::I18n::new(Lang::Ko).msg(&why).to_string().contains("datarig does not"),
-        "said in Korean too"
+    assert_eq!(executes(&mut h), [["ANALYZE FORMAT=JSON SELECT * FROM c"]], "the key");
+    // The measured plan, in the column MariaDB names it.
+    let text = r#"{"query_optimization": {"r_total_time_ms": 0.05}, "query_block": {"select_id": 1, "cost": 0.01, "r_loops": 1, "r_total_time_ms": 0.04, "table": {"table_name": "c", "access_type": "ALL", "loops": 1, "r_loops": 1, "rows": 3, "r_rows": 3, "cost": 0.01, "r_table_time_ms": 0.01, "r_other_time_ms": 0.01, "filtered": 100, "r_filtered": 100}}}"#;
+    let id = h.app.tab().exec.query_id;
+    let columns = vec![datarig_core::driver::ColumnMeta::new(
+        "ANALYZE".into(),
+        "longtext".into(),
+        datarig_core::driver::ValueKind::Text,
+        None,
+    )];
+    h.tab_db(
+        0,
+        DbEvent::Page { id, columns: Some(columns), rows: vec![vec![Some(text.into())]], more: false, elapsed: MS },
     );
-    assert!(executes(&mut h).is_empty() && !h.app.is_queued(h.app.tab().id), "nothing asked");
+    let plan = h.app.tab().exec.plan.as_ref().map(|p| p.plan.analyzed);
+    assert_eq!(plan, Some(true), "shown as a measured plan");
     h.command("explain analyze");
-    let error = h.cmdline().and_then(|c| c.error.clone()).map(|n| n.msg);
-    let why = error.or_else(|| said(&mut h));
-    assert_eq!(why, Some(Label::EngineWhyNotBuilt.into()), "the command line says why");
-    assert!(executes(&mut h).is_empty() && !h.app.is_queued(h.app.tab().id), "nothing asked");
-    assert_eq!(h.app.tab().exec.query_id, query, "nothing is run");
-    // The plan without `ANALYZE` is still asked as MariaDB's JSON.
-    h.keys(" ex");
-    assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]]);
+    assert_eq!(executes(&mut h), [["ANALYZE FORMAT=JSON SELECT * FROM c"]], "the command line");
 }
 
 /// A server that takes no edits (MySQL before 8.0.17), said before `Connected`, is the profile's
