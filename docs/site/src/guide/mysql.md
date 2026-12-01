@@ -302,8 +302,6 @@ After a typed password is refused, datarig shows the error instead of asking aga
 
 ## Not supported
 
-- Plans with `ANALYZE` on MariaDB: its plan is asked as JSON (`EXPLAIN FORMAT=JSON`) and shown
-  as a plan, but never measured. MariaDB is reached through the MySQL driver.
 - Editing data on MySQL before 8.0.17.
 - A `USE` typed in a console is not followed by the tab's header and completion; use `:use`.
 - The estimates are the server's (`TABLE_ROWS`), which can be far off for InnoDB.

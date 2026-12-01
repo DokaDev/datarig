@@ -366,11 +366,9 @@ impl ExplainFormat {
             // Named, as from 8.3 on the session's `explain_format` picks the form otherwise.
             ExplainFormat::MySqlTree if analyze => format!("EXPLAIN ANALYZE FORMAT=TREE {statement}"),
             ExplainFormat::MySqlTree => format!("EXPLAIN FORMAT=TREE {statement}"),
-            // Never with `ANALYZE`, which runs the statement: the app refuses it first.
-            ExplainFormat::MariaDbJson => {
-                debug_assert!(!analyze, "MariaDB's plans are not asked with ANALYZE");
-                format!("EXPLAIN FORMAT=JSON {statement}")
-            }
+            // `ANALYZE` runs the statement: the driver undoes it as MySQL's `EXPLAIN ANALYZE`.
+            ExplainFormat::MariaDbJson if analyze => format!("ANALYZE FORMAT=JSON {statement}"),
+            ExplainFormat::MariaDbJson => format!("EXPLAIN FORMAT=JSON {statement}"),
             // Never runs the statement; the library has no measured form.
             ExplainFormat::SqliteQueryPlan => {
                 debug_assert!(!analyze, "SQLite's plans are not asked with ANALYZE");
@@ -398,6 +396,8 @@ impl ExplainFormat {
             ExplainFormat::MariaDbJson if column.eq_ignore_ascii_case("EXPLAIN") && mariadb::is_plan(text) => {
                 mariadb::parse(text).ok()
             }
+            // `ANALYZE FORMAT=JSON` names its column so: the measured plan.
+            ExplainFormat::MariaDbJson if column.eq_ignore_ascii_case("ANALYZE") => mariadb::parse_measured(text).ok(),
             ExplainFormat::MariaDbJson => None,
             // Its plans are rows of four columns, never one text ([`ExplainFormat::plan_of`]).
             ExplainFormat::SqliteQueryPlan if column == sqlite::HEAD && sqlite::is_plan(text) => {
@@ -510,27 +510,24 @@ impl ExplainFormat {
     /// without them (MySQL's tree) the measured total is the roots' times.
     pub fn reports_statement_times(self) -> bool {
         match self {
-            ExplainFormat::PostgresJson => true,
+            // MariaDB's: a measured plan's optimizer time and its root's.
+            ExplainFormat::PostgresJson | ExplainFormat::MariaDbJson => true,
             ExplainFormat::MySqlTree => false,
-            ExplainFormat::MariaDbJson => false,
             ExplainFormat::SqliteQueryPlan => false,
         }
     }
 
-    /// The format has a measured form (`ANALYZE`) the app asks for: MariaDB's JSON has one it
-    /// does not ask for yet, SQLite none at all, so the plan action with `ANALYZE` is not
-    /// offered there.
+    /// The format has a measured form (`ANALYZE`) the app asks for: SQLite has none, so the plan
+    /// action with `ANALYZE` is not offered there.
     pub fn analyses(self) -> bool {
         self.analyse_refused().is_none()
     }
 
-    /// Why the plan action with `ANALYZE` is refused in this format, if it is: MariaDB's
-    /// measured JSON is not asked for yet ([`Why::NotBuilt`]); SQLite measures nothing
-    /// ([`Why::NotOnEngine`]).
+    /// Why the plan action with `ANALYZE` is refused in this format, if it is: SQLite measures
+    /// nothing ([`Why::NotOnEngine`]).
     pub fn analyse_refused(self) -> Option<Why> {
         match self {
-            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree => None,
-            ExplainFormat::MariaDbJson => Some(Why::NotBuilt),
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => None,
             ExplainFormat::SqliteQueryPlan => Some(Why::NotOnEngine),
         }
     }
