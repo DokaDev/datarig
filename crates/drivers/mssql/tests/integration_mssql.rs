@@ -169,9 +169,9 @@ async fn each_tls_mode_connects_and_says_what_the_server_is() {
         assert_eq!(facts.provider, Fact::Known(Provider::Standard), "{mode}");
         assert_eq!(facts.topology, Fact::Known(Topology::Direct), "{mode}");
         let EngineFacts::SqlServer(m) = &facts.detail else { panic!("{facts:?}") };
-        // The Developer edition, as the image runs it.
+        // The Developer edition, as the image runs it (2025 names it "Enterprise Developer").
         assert_eq!(m.engine_edition, Some(3), "{mode}");
-        assert!(m.edition.as_deref().is_some_and(|e| e.starts_with("Developer")), "{mode}: {m:?}");
+        assert!(m.edition.as_deref().is_some_and(|e| e.contains("Developer Edition")), "{mode}: {m:?}");
         let _ = writeln!(std::io::stderr(), "LIVE {mode}: {:?} {m:?} {encryption:?}", facts.version_text);
         let want = match encrypted {
             "TRUE" => Encryption::Tls { version: TlsVersion::Tls12, verified: Verified::No },
