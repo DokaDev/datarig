@@ -32,6 +32,8 @@ mod form;
 mod golden;
 #[path = "engine_conformance/golden/tokens.rs"]
 mod golden_tokens;
+#[path = "engine_conformance/golden/tokens_mssql.rs"]
+mod golden_tokens_mssql;
 #[path = "engine_conformance/golden/values.rs"]
 mod golden_values;
 #[path = "engine_conformance/monitor.rs"]
