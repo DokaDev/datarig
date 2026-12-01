@@ -4,7 +4,7 @@
 
 use super::Editor;
 use datarig_core::sql::lexer::{LexState, Tok, Token, lex_from};
-use datarig_core::sql::split::{Statement, split_from, statement_at};
+use datarig_core::sql::split::{Statement, runs_from, runs_need_whole_text, split_from, statement_at};
 
 /// The lexer's state at the start of a line: between tokens, or inside a token that spans
 /// lines (a block comment, a string, a dollar body, a quoted identifier) that starts at `line`,
@@ -143,10 +143,30 @@ impl Editor {
         (base, region, state, toks, cursor - base, last == n)
     }
 
+    /// What a run of the whole text sends ([`runs_from`]), in a language whose units are found
+    /// only in the whole text ([`runs_need_whole_text`]: SQL Server's `GO` batches), worked out
+    /// once per version of the text.
+    pub(super) fn whole_runs(&mut self) -> &[Statement] {
+        if self.whole_runs.as_ref().is_none_or(|(v, _)| *v != self.version) {
+            let runs = runs_from(&self.text(), self.lang.dialect(), LexState::default());
+            self.whole_runs = Some((self.version, runs));
+        }
+        self.whole_runs.as_ref().map_or(&[], |(_, r)| r)
+    }
+
     /// The statement under the cursor as [`statement_at`] finds it in the split whole text: its
     /// byte range in the text (to the end of its `;`) and its body. Found in lines around the
-    /// cursor, taking more lines until the answer cannot depend on text outside them.
+    /// cursor, taking more lines until the answer cannot depend on text outside them. In SQL
+    /// Server text, the `GO` batch under the cursor ([`Editor::whole_runs`]): a variable lives
+    /// for its batch.
     pub fn current_statement(&mut self) -> Option<(usize, usize, String)> {
+        if runs_need_whole_text(self.lang.dialect()) {
+            let c = self.offset();
+            let runs = self.whole_runs();
+            let st = runs[statement_at(runs, c)?];
+            let body = self.slice(self.pos_bytes(st.start), self.pos_bytes(st.end));
+            return Some((st.start, st.end, body));
+        }
         let mut k = self.region.max(1);
         loop {
             let (base, region, state, toks, c, to_end) = self.region_around(k);

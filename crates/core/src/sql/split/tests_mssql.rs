@@ -145,3 +145,21 @@ fn every_two_cases_are_cut_into_the_two() {
         }
     }
 }
+
+/// What a run sends: each batch whole, its `;` and its statements with it; text with a `GO` line
+/// the app does not cut by as one piece from its first code to its end, with that line (and a
+/// comment open at its end) in it.
+#[test]
+fn a_run_sends_whole_batches_or_the_text_it_refuses_as_one() {
+    let runs = |src: &str| -> Vec<String> {
+        mssql_runs(src).iter().map(|s| (s.end == s.body_end).then(|| s.body(src).to_string()).unwrap()).collect()
+    };
+    assert_eq!(
+        runs("-- top\nDECLARE @x int = 1; SELECT @x;\ngo\n\nSELECT 2\n"),
+        ["DECLARE @x int = 1; SELECT @x;", "SELECT 2"]
+    );
+    assert_eq!(runs("SELECT 1\nGO 2\n"), ["SELECT 1\nGO 2"]);
+    assert_eq!(runs("-- c\nSELECT 1 /* open\nGO\n"), ["SELECT 1 /* open\nGO"]);
+    assert_eq!(runs("GO x\n"), ["GO x"]);
+    assert!(runs("-- only\n/* a comment */\nGO\n").is_empty());
+}

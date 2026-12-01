@@ -328,6 +328,50 @@ pub fn split_mssql(src: &str) -> Vec<Statement> {
     out
 }
 
+/// What a run of SQL Server text `src` sends, one SQL batch each, as statements (`body_end` and
+/// `end` at the batch's last token, its `;` with it): its [`mssql_batches`], or, when a `GO`
+/// line is one the app does not cut by, the text as one from its first code to its end (blanks
+/// left out), which keeps that line for the run to be refused by ([`mssql_batches`] of it).
+pub fn mssql_runs(src: &str) -> Vec<Statement> {
+    let whole = |start: usize, end: usize| Statement { start, body_end: end, end };
+    match mssql_batches(src) {
+        Ok(batches) => batches.into_iter().map(|b| whole(b.start, b.end)).collect(),
+        Err(_) => {
+            let first = super::lexer::mssql::lex(src).into_iter().find(|t| !t.is_trivia());
+            first.map(|t| whole(t.start, src.trim_end().len())).into_iter().collect()
+        }
+    }
+}
+
+/// What a run of text in dialect `d` sends, one unit each, the text starting where the lexer's
+/// state is `state`: its statements ([`split_from`]), or in SQL Server its `GO` batches whole
+/// ([`mssql_runs`]: a variable lives for its batch).
+pub fn runs_from(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
+    match d {
+        Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite => split_from(src, d, state),
+        Dialect::Mssql => mssql_runs(src),
+    }
+}
+
+/// Whether the units a run of text in dialect `d` sends ([`runs_from`]) are found only in the
+/// whole text: a SQL Server batch ends at the next `GO` line, however far. Otherwise a unit is
+/// found in the lines around it.
+pub fn runs_need_whole_text(d: Dialect) -> bool {
+    match d {
+        Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite => false,
+        Dialect::Mssql => true,
+    }
+}
+
+/// Why a run of `sql` in dialect `d` is not sent: in SQL Server, a `GO` line the app does not
+/// cut batches at ([`mssql_batches`]). Each batch runs once: `GO 2` is not run twice, nor once.
+pub fn run_refusal(sql: &str, d: Dialect) -> Option<GoRefusal> {
+    match d {
+        Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite => None,
+        Dialect::Mssql => mssql_batches(sql).err(),
+    }
+}
+
 /// A comment that is, or holds, an executable comment (MySQL's and MariaDB's `/*! … */`,
 /// MariaDB's `/*M! … */`, versioned too). Kept in a statement whatever the text's dialect: the
 /// server may be of another kind than the reading.
