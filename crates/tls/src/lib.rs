@@ -310,7 +310,8 @@ fn system_verifier(provider: &Arc<CryptoProvider>) -> Result<Arc<dyn ServerCertV
 }
 
 /// `prefer` and `require`: the server's certificate is not checked; the signatures of the
-/// handshake are (a server that cannot sign with its certificate's key fails).
+/// handshake are (a server that cannot sign with its certificate's key fails), also with a
+/// version 1 certificate's key (`v1_signature`).
 #[derive(Debug)]
 struct Unverified(Arc<CryptoProvider>);
 
@@ -332,7 +333,11 @@ impl ServerCertVerifier for Unverified {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        let algorithms = &self.0.signature_verification_algorithms;
+        match der::v1_public_key(cert) {
+            Some(key) => v1_signature(message, key, dss, algorithms),
+            None => rustls::crypto::verify_tls12_signature(message, cert, dss, algorithms),
+        }
     }
 
     fn verify_tls13_signature(
@@ -341,11 +346,40 @@ impl ServerCertVerifier for Unverified {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        let algorithms = &self.0.signature_verification_algorithms;
+        match der::v1_public_key(cert) {
+            Some(key) => rustls::crypto::verify_tls13_signature_with_raw_key(message, &key.into(), dss, algorithms),
+            None => rustls::crypto::verify_tls13_signature(message, cert, dss, algorithms),
+        }
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// A TLS 1.2 handshake signature checked with the public key of a version 1 certificate, which
+/// rustls's own check refuses to read (`UnsupportedCertVersion`): SQL Server makes one for itself
+/// when it is given none. Only where the certificate is not checked; its key still has to sign
+/// the handshake. Each algorithm the scheme may mean is tried, as rustls does.
+fn v1_signature(
+    message: &[u8],
+    key: &[u8],
+    dss: &DigitallySignedStruct,
+    algorithms: &rustls::crypto::WebPkiSupportedAlgorithms,
+) -> Result<HandshakeSignatureValid, rustls::Error> {
+    let bad = || rustls::Error::InvalidCertificate(CertificateError::BadSignature);
+    let key = rustls::pki_types::SubjectPublicKeyInfoDer::from(key);
+    let entity = webpki::RawPublicKeyEntity::try_from(&key).map_err(|_| bad())?;
+    let candidates = algorithms
+        .mapping
+        .iter()
+        .find(|(scheme, _)| *scheme == dss.scheme)
+        .map(|(_, algs)| *algs)
+        .ok_or(rustls::Error::PeerMisbehaved(rustls::PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme))?;
+    match candidates.iter().any(|alg| entity.verify_signature(*alg, message, dss.signature()).is_ok()) {
+        true => Ok(HandshakeSignatureValid::assertion()),
+        false => Err(bad()),
     }
 }
 

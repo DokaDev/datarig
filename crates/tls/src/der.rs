@@ -59,6 +59,25 @@ pub(crate) fn validity(der: &[u8]) -> Option<(i64, i64)> {
     Some((time(t1, b1)?, time(t2, b2)?))
 }
 
+/// The `subjectPublicKeyInfo` of a version 1 certificate (one without the `[0] version` field,
+/// as SQL Server's own self-signed certificate is), whole (its tag and length too); `None` for
+/// any other version: `TBSCertificate ::= SEQUENCE { serialNumber, signature, issuer, validity,
+/// subject, subjectPublicKeyInfo SEQUENCE, … }`.
+pub(crate) fn v1_public_key(der: &[u8]) -> Option<&[u8]> {
+    let (certificate, _) = element(der, 0x30)?;
+    let (tbs, _) = element(certificate, 0x30)?;
+    if tbs.first() == Some(&0xa0) {
+        return None;
+    }
+    let (_, _, tbs) = any(tbs)?; // serialNumber
+    let (_, _, tbs) = any(tbs)?; // signature
+    let (_, _, tbs) = any(tbs)?; // issuer
+    let (_, _, tbs) = any(tbs)?; // validity
+    let (_, _, tbs) = any(tbs)?; // subject
+    let (_, after) = element(tbs, 0x30)?;
+    Some(&tbs[..tbs.len() - after.len()])
+}
+
 /// A `UTCTime` (`YYMMDDHHMMSSZ`, years 1950–2049) or `GeneralizedTime` (`YYYYMMDDHHMMSSZ`) in
 /// seconds since the Unix epoch.
 fn time(tag: u8, text: &[u8]) -> Option<i64> {
