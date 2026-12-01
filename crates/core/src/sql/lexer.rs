@@ -535,6 +535,7 @@ pub fn changes_schema_in(sql: &str, d: Dialect) -> bool {
         .is_some_and(|t| t.is_word() && words.iter().any(|w| t.text(sql).eq_ignore_ascii_case(w)))
 }
 
+pub mod mssql;
 pub mod mysql;
 pub mod sqlite;
 
