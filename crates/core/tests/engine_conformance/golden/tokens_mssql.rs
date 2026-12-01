@@ -86,16 +86,23 @@ fn tokens() -> String {
     out
 }
 
-/// The tokens of `src` as SQL Server's lexer reads them, where it stops reading, and the
-/// text quoted as a name and as a string.
+/// The tokens of `src` as SQL Server's lexer reads them, where it stops reading, its batches
+/// (or why it is not cut into batches), its statements, and the text quoted as a name and as a
+/// string.
 fn mssql_dump(src: &str) -> String {
-    use datarig_core::sql::{ident, lexer};
+    use datarig_core::sql::{ident, lexer, split};
     let toks: Vec<String> =
         lexer::mssql::lex(src).iter().map(|t| format!("{:?}@{}..{}", t.kind, t.start, t.end)).collect();
+    let batches = split::mssql_batches(src)
+        .map(|bs| bs.iter().map(|b| format!("{}..{}", b.start, b.end)).collect::<Vec<_>>().join(" "));
+    let stmts: Vec<String> =
+        split::split_mssql(src).iter().map(|s| format!("{}..{}..{}", s.start, s.body_end, s.end)).collect();
     format!(
-        "lex {}\n    unreadable {:?}\n    quote {} | {}",
+        "lex {}\n    unreadable {:?}\n    batches {:?}\n    split {}\n    quote {} | {}",
         toks.join(" "),
         lexer::mssql::unreadable(src),
+        batches,
+        stmts.join(" "),
         ident::mssql::quote_ident(src),
         ident::mssql::quote_literal(src)
     )

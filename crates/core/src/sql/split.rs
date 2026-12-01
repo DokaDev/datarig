@@ -142,6 +142,189 @@ pub fn split_sqlite(src: &str) -> Vec<Statement> {
     out
 }
 
+/// A batch of SQL Server text: what lies between two `GO` lines (or the text's start or end),
+/// sent to the server as one SQL batch ([`mssql_batches`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Batch {
+    /// First byte of code (not a blank or a comment).
+    pub start: usize,
+    /// End of its last token of code (exclusive).
+    pub end: usize,
+}
+
+impl Batch {
+    pub fn text<'a>(&self, src: &'a str) -> &'a str {
+        &src[self.start..self.end]
+    }
+}
+
+/// Why SQL Server text is not cut into batches: a line whose first word is `GO` that is not a
+/// separator the app sends batches by. Each holds the byte its line starts at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoRefusal {
+    /// `GO n`: a count (the client tools run the batch before it `n` times).
+    Count { at: usize },
+    /// A `GO` line (alone or with a count) inside a string, a name or a block comment: client
+    /// tools disagree on whether it ends a batch there.
+    InsideText { at: usize },
+    /// `GO` followed by something other than blanks, a count or a `--` comment.
+    NotAlone { at: usize },
+}
+
+/// What a line whose first word is `GO` is, by its text alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GoLine {
+    /// `GO`, then blanks and an optional `--` comment.
+    Separator,
+    /// `GO n`.
+    Count,
+    /// `GO` and something else.
+    NotAlone,
+}
+
+/// The lines of `src`: the byte each starts at and its end (before its `\n`, `\r\n` or `\r`).
+fn lines(src: &str) -> Vec<(usize, usize)> {
+    let bytes = src.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => {
+                out.push((start, i));
+                start = i + 1;
+            }
+            b'\r' => {
+                out.push((start, i));
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push((start, bytes.len()));
+    out
+}
+
+/// Whether `line` starts, after blanks, with the word `GO` (any case), and what it is then.
+fn go_line(line: &str) -> Option<GoLine> {
+    use super::lexer::mssql::is_space;
+    let blank = |c: char| is_space(c) || c == '\u{feff}';
+    let rest = line.trim_start_matches(blank);
+    let word = rest.get(..2).filter(|w| w.eq_ignore_ascii_case("GO"))?;
+    let after = &rest[word.len()..];
+    if after
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '@' | '#' | '$') || !c.is_ascii())
+    {
+        return None;
+    }
+    let after = after.trim_start_matches(blank);
+    let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+    let tail = after[digits..].trim_start_matches(blank);
+    let ends = tail.is_empty() || tail.starts_with("--");
+    Some(match (digits, ends) {
+        (0, true) => GoLine::Separator,
+        (_, true) => GoLine::Count,
+        _ => GoLine::NotAlone,
+    })
+}
+
+/// The `GO` separator lines of `src` as byte ranges (the whole line, without its line end), or
+/// why the text is not cut. Read by text and checked against the lexer: a `GO` line counts only
+/// where no string, name or block comment is open at its start.
+fn go_lines(src: &str) -> Result<Vec<(usize, usize)>, GoRefusal> {
+    let toks = super::lexer::mssql::lex(src);
+    let inside = |at: usize| {
+        let i = toks.partition_point(|t| t.end <= at);
+        toks.get(i).is_some_and(|t| t.start < at && t.kind != Tok::Whitespace)
+    };
+    let mut out = Vec::new();
+    for (start, end) in lines(src) {
+        let Some(kind) = go_line(&src[start..end]) else { continue };
+        if inside(start) {
+            // Text inside a string, a name or a comment that only starts with the word is
+            // not a `GO` line to any tool.
+            if kind == GoLine::NotAlone {
+                continue;
+            }
+            return Err(GoRefusal::InsideText { at: start });
+        }
+        match kind {
+            GoLine::Separator => out.push((start, end)),
+            GoLine::Count => return Err(GoRefusal::Count { at: start }),
+            GoLine::NotAlone => return Err(GoRefusal::NotAlone { at: start }),
+        }
+    }
+    Ok(out)
+}
+
+/// The batches of SQL Server text `src`, cut at `GO` lines as SQL Server's client tools cut
+/// them: a line that holds `GO` alone (any case, blanks around it, a `--` comment after it).
+/// The `GO` line is sent with no batch. A batch of blanks and comments only is none. Text with
+/// a `GO` line the app does not cut by ([`GoRefusal`]) is refused whole: nothing of it is sent.
+pub fn mssql_batches(src: &str) -> Result<Vec<Batch>, GoRefusal> {
+    let gos = go_lines(src)?;
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (go_start, go_end) in gos.into_iter().chain([(src.len(), src.len())]) {
+        let code: Vec<_> =
+            super::lexer::mssql::lex(&src[from..go_start]).into_iter().filter(|t| !t.is_trivia()).collect();
+        if let (Some(first), Some(last)) = (code.first(), code.last()) {
+            out.push(Batch { start: from + first.start, end: from + last.end });
+        }
+        from = go_end;
+    }
+    Ok(out)
+}
+
+/// The statements of SQL Server text `src`: cut at `;` outside strings, names and comments,
+/// and at `GO` lines, which belong to no statement. T-SQL does not need a `;` between
+/// statements, so one of these may hold more than one statement: it is judged whole. Never
+/// refuses: a `GO` line that [`mssql_batches`] refuses is cut at here, except one inside a
+/// string, a name or a block comment.
+pub fn split_mssql(src: &str) -> Vec<Statement> {
+    let toks = super::lexer::mssql::lex(src);
+    let inside = |at: usize| {
+        let i = toks.partition_point(|t| t.end <= at);
+        toks.get(i).is_some_and(|t| t.start < at && t.kind != Tok::Whitespace)
+    };
+    let gos: Vec<(usize, usize)> =
+        lines(src).into_iter().filter(|&(s, e)| go_line(&src[s..e]).is_some() && !inside(s)).collect();
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut body_end = 0;
+    let mut g = 0;
+    for t in &toks {
+        while g < gos.len() && gos[g].1 <= t.start {
+            g += 1;
+        }
+        if g < gos.len() && t.start >= gos[g].0 {
+            // A token of a `GO` line ends the statement before it.
+            if let Some(s) = start.take() {
+                out.push(Statement { start: s, body_end, end: body_end });
+            }
+            continue;
+        }
+        if t.kind == Tok::Semi {
+            if let Some(s) = start.take() {
+                out.push(Statement { start: s, body_end, end: t.end });
+            }
+        } else if !t.is_trivia() {
+            start.get_or_insert(t.start);
+            body_end = t.end;
+        }
+    }
+    if let Some(s) = start {
+        out.push(Statement { start: s, body_end, end: body_end });
+    }
+    out
+}
+
 /// A comment that is, or holds, an executable comment (MySQL's and MariaDB's `/*! … */`,
 /// MariaDB's `/*M! … */`, versioned too). Kept in a statement whatever the text's dialect: the
 /// server may be of another kind than the reading.
@@ -188,3 +371,5 @@ pub fn segment_at_from(src: &str, cursor: usize, d: Dialect, state: LexState) ->
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_mssql;
