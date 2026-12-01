@@ -11,13 +11,14 @@ use datarig_core::driver::TxRule;
 use datarig_core::driver::{
     ConnectOptions, DbCommand, DbError, DbEvent, Driver, OwnSession, PagingMode, Session, SessionRole,
 };
+use datarig_core::engine::Why;
 use datarig_core::monitor::action::{self, ActionOutcome, Denied, NotSent, Stale, Via};
 use datarig_core::monitor::locks::{self, Blame, Holder, Tree};
 use datarig_core::monitor::rate::{self, Pending, Rate};
 use datarig_core::monitor::{
-    ActionKind, ActionTarget, Confirmation, FollowUp, FullText, Hidden, MonitorFormat, MySqlMonitor, Need, Part, Proof,
-    QUERY_CHARS, Readable, SessionKey, SessionRow, SessionState, SessionsWanted, Snapshot, StatementStamp,
-    TEXT_MIN_AGE_US, TextAsk, Timestamp, Tx, Wait, WaitClass, Want,
+    ActionKind, ActionTarget, Confirmation, FollowUp, FullText, Hidden, MariaDbMonitor, MonitorFormat, MySqlMonitor,
+    Need, Part, Proof, QUERY_CHARS, Readable, Replication, SessionKey, SessionRow, SessionState, SessionsWanted,
+    Snapshot, StatementStamp, TEXT_MIN_AGE_US, TextAsk, Timestamp, Tx, Wait, WaitClass, Want,
 };
 use datarig_core::monitor::{CounterKind, GaugeKind};
 use datarig_core::profile::ConnectionConfig;
@@ -175,6 +176,16 @@ impl Conn {
         }
     }
 
+    async fn replication(&mut self) -> Result<Replication, DbError> {
+        self.next += 1;
+        let request = self.next;
+        self.session.send(DbCommand::MonitorReplication { request, limit: Duration::from_secs(5) });
+        match self.wait(|e| matches!(e, DbEvent::MonitorReplication { request: r, .. } if *r == request), 30).await {
+            DbEvent::MonitorReplication { result, .. } => result,
+            _ => unreachable!(),
+        }
+    }
+
     async fn tick(&mut self, want: Want) -> Result<Snapshot, DbError> {
         self.next += 1;
         let request = self.next;
@@ -257,39 +268,152 @@ fn not_on_mariadb(test: &str, reason: &str) {
     let _ = writeln!(std::io::stderr(), "MARIADB {test}: {reason}");
 }
 
-/// Why MariaDB has no monitor.
-const NO_MONITOR: &str = "no monitor is offered, it reads MySQL's own tables and statements";
+/// Why a test of MySQL's monitor does not run on MariaDB.
+const MYSQL_READS: &str = "it checks MySQL's own reads (performance_schema.processlist, data_lock_waits, \
+                           the MySQL-only grants); MariaDB's monitor is checked by the mariadb_monitor tests";
 
-/// On MariaDB, which the monitor does not read: the monitor session says the server is not
-/// supported, and a tick and both actions sent anyway are refused unsent (the session they
-/// name goes on). Says so on stderr and gives true; false on MySQL.
-async fn refuses_monitor(url: &str, test: &str, read_only: bool) -> bool {
+/// On MariaDB: says so on stderr, with why, and gives true; false on MySQL. A test of what only
+/// MySQL's monitor reads stops there.
+async fn refuses_monitor(url: &str, test: &str, _read_only: bool) -> bool {
     if !mariadb(url).await {
         return false;
     }
-    let tag = format!("monm{}", std::process::id());
-    let opts = ConnectOptions::new(500, SessionRole::Monitor, &tag).read_only(read_only);
+    not_on_mariadb(test, MYSQL_READS);
+    true
+}
+
+/// A monitor session on MariaDB (`read_only` as the profile says): its format.
+async fn mariadb_monitor(url: &str, tag: &str, read_only: bool) -> (Conn, MariaDbMonitor) {
+    let opts = ConnectOptions::new(500, SessionRole::Monitor, tag).read_only(read_only);
     let mut c = Conn::open_with(url, SessionRole::Monitor, opts).await;
     match c.wait(|e| matches!(e, DbEvent::Monitor(_)), 20).await {
-        DbEvent::Monitor(Err(DbError::MonitorUnsupported(server))) => {
-            assert!(server.starts_with("MariaDB "), "{server}");
-        }
+        DbEvent::Monitor(Ok(MonitorFormat::MariaDb(m))) => (c, m),
         other => panic!("probe: {other:?}"),
     }
-    let tick = c.tick(TICK).await;
-    assert!(matches!(tick, Err(DbError::NotSupported)), "{tick:?}");
-    let mut other = side(url).await;
+}
+
+/// On MariaDB, as an account with every privilege: the probe reads MariaDB; a tick reads the
+/// server's line by name, the counters and the sessions (the monitor's own marked), under
+/// `max_statement_time`; a row held in an open transaction and an update waiting for it are read
+/// as a row lock wait naming its holder; the account without `PROCESS` is told what it cannot
+/// see. The replication read is not built yet. Nothing to check on MySQL.
+#[tokio::test(flavor = "multi_thread")]
+async fn mariadb_monitor_reads_the_server_sessions_and_lock_waits() {
+    let test = "mariadb_monitor_reads_the_server_sessions_and_lock_waits";
+    let Some((url, admin_url)) = urls(test) else { return };
+    if !mariadb(&url).await {
+        return;
+    }
+    let pid = std::process::id();
+    let (table, user) = (format!("shop.zz_it_mdb_{pid}"), format!("zz_it_mdb_u_{pid}"));
+    let mut admin = side(&admin_url).await;
+    let _drop_table = Cleanup { url: admin_url.clone(), sql: format!("DROP TABLE IF EXISTS {table}") };
+    let _drop_user = Cleanup { url: admin_url.clone(), sql: format!("DROP USER IF EXISTS '{user}'@'%'") };
+    admin.query_drop(format!("CREATE TABLE {table} (id INT PRIMARY KEY, v INT) ENGINE=InnoDB")).await.unwrap();
+    admin.query_drop(format!("INSERT INTO {table} VALUES (1, 0)")).await.unwrap();
+    admin.query_drop(format!("CREATE USER '{user}'@'%' IDENTIFIED BY 'zz-pass'")).await.unwrap();
+
+    let (mut mon, m) = mariadb_monitor(&admin_url, &format!("mdb{pid}"), false).await;
+    assert!(m.version >= 100600 && m.process == Readable::Yes && m.innodb_trx == Readable::Yes, "{m:?}");
+    // A statement's whole text asked before any tick: under MariaDB's own limit.
+    let ask = TextAsk {
+        session: SessionKey { id: i64::from(u32::MAX), started: None },
+        query_started: None,
+        start: String::new(),
+        seen: Timestamp(0),
+    };
+    let text = mon.ask(ask).await;
+    assert!(text.is_ok(), "{text:?}");
+    let all = Want {
+        sessions: Some(SessionsWanted { idle: true }),
+        locks: true,
+        server: true,
+        limit: Duration::from_secs(5),
+    };
+    let s = mon.tick(all).await.expect("tick");
+    let server = s.server.as_ref().expect("the server");
+    assert!(
+        server.version.contains("MariaDB") && server.started.is_some() && server.max_connections.is_some(),
+        "{server:?}"
+    );
+    let sessions = s.sessions.as_ref().expect("sessions");
+    assert!(sessions.rows.iter().any(|r| r.monitor), "the monitor's own session is marked");
+    assert!(s.locks.as_ref().is_some_and(|l| l.waits.is_empty()), "{:?}", s.locks);
+
+    let mut holder = side(&admin_url).await;
+    let holder_id: i64 = holder.query_first("SELECT CONNECTION_ID()").await.unwrap().unwrap();
+    holder.query_drop("BEGIN").await.unwrap();
+    holder.query_drop(format!("UPDATE {table} SET v = 1 WHERE id = 1")).await.unwrap();
+    let mut waiter = side(&admin_url).await;
+    let waiter_id: i64 = waiter.query_first("SELECT CONNECTION_ID()").await.unwrap().unwrap();
+    waiter.query_drop("SET innodb_lock_wait_timeout = 20").await.unwrap();
+    let update = format!("UPDATE {table} SET v = 2 WHERE id = 1");
+    let waiting = tokio::spawn(async move {
+        let r = waiter.query_drop(update).await;
+        let _ = waiter.query_drop("ROLLBACK").await;
+        let _ = waiter.disconnect().await;
+        r
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let wait = loop {
+        let s = mon.tick(all).await.expect("tick");
+        if let Some(w) = s.locks.as_ref().and_then(|l| l.waits_of(waiter_id).next().cloned()) {
+            break w;
+        }
+        assert!(Instant::now() < deadline, "no wait of {waiter_id}: {:?}", s.locks);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(wait.holders.iter().map(|h| h.holder.clone()).collect::<Vec<_>>(), [Holder::Session(holder_id)]);
+    holder.query_drop("ROLLBACK").await.unwrap();
+    let _ = holder.disconnect().await;
+    waiting.await.unwrap().expect("the update went on once the row was free");
+
+    let replication = mon.replication().await;
+    assert!(matches!(replication, Err(DbError::NotSupported)), "{replication:?}");
+
+    // The account without `PROCESS`: its own sessions only, and the lock waits not read.
+    let plain = as_user(&url, &user, "zz-pass");
+    let (mut mon_u, u) = mariadb_monitor(&plain, &format!("mdbu{pid}"), false).await;
+    assert_eq!((u.process, u.innodb_trx), (Readable::Unknown, Readable::Refused));
+    let s = mon_u.tick(all).await.expect("tick");
+    assert!(
+        s.hidden.iter().any(|h| h.part == Part::OtherSessions && h.need == Need::Grant("PROCESS")),
+        "{:?}",
+        s.hidden
+    );
+    assert!(
+        s.hidden.iter().any(|h| h.part == Part::RowLockWaits && h.need == Need::Grant("PROCESS")),
+        "{:?}",
+        s.hidden
+    );
+    let _ = admin.disconnect().await;
+}
+
+/// On MariaDB, a cancel and an end of another session are refused before anything is sent (the
+/// session goes on); a read-only profile is told first. Nothing to check on MySQL.
+#[tokio::test(flavor = "multi_thread")]
+async fn mariadb_monitor_actions_are_refused_unsent() {
+    let test = "mariadb_monitor_actions_are_refused_unsent";
+    let Some((url, _)) = urls(test) else { return };
+    if !mariadb(&url).await {
+        return;
+    }
+    let pid = std::process::id();
+    let mut other = side(&url).await;
     let id: i64 = other.query_first("SELECT CONNECTION_ID()").await.unwrap().expect("an id");
-    let target = ActionTarget { key: SessionKey { id, started: None }, user: None, thread: None, stamp: None };
-    for kind in [ActionKind::Cancel, ActionKind::Terminate] {
-        let outcome = c.act(kind, &target).await;
-        assert!(matches!(outcome, ActionOutcome::Failed(DbError::NotSupported)), "{kind:?}: {outcome:?}");
+    for read_only in [false, true] {
+        let (mut mon, _) = mariadb_monitor(&url, &format!("mdba{pid}"), read_only).await;
+        let row = mon.row_when(id, |_| true).await;
+        let target =
+            ActionTarget { key: row.key, user: row.user.clone(), thread: row.thread, stamp: row.statement.clone() };
+        for kind in [ActionKind::Cancel, ActionKind::Terminate] {
+            let want = if read_only { NotSent::ReadOnly } else { NotSent::Engine(Why::NotBuilt) };
+            assert_eq!(mon.act(kind, &target).await, ActionOutcome::NotSent(want), "{kind:?}");
+        }
     }
     let alive: Option<i64> = other.query_first("SELECT 1").await.expect("the named session goes on");
     assert_eq!(alive, Some(1));
     let _ = other.disconnect().await;
-    not_on_mariadb(test, NO_MONITOR);
-    true
 }
 
 /// The server error code of `r`, if it failed with one.

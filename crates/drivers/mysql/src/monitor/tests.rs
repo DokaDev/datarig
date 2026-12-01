@@ -502,7 +502,18 @@ async fn mariadb_rules_send_nothing() {
     use datarig_core::engine::MARIADB_MONITOR;
     use datarig_core::monitor::MariaDbMonitor;
     let m = my(Flavour::Standard);
-    let mariadb = MonitorFormat::MariaDb(MariaDbMonitor { version: 110413, flavour: Flavour::Standard });
+    let mariadb = MonitorFormat::MariaDb(MariaDbMonitor {
+        version: 110413,
+        performance_schema: false,
+        user: "zz_admin".into(),
+        process: Readable::Yes,
+        innodb_trx: Readable::Yes,
+        metadata_locks: Readable::Unknown,
+        statements: Readable::Unknown,
+        threads: Readable::Yes,
+        unconfirmed: false,
+        flavour: Flavour::Standard,
+    });
     for (read_only, why) in [(false, NotSent::Engine(Why::NotBuilt)), (true, NotSent::ReadOnly)] {
         for kind in [ActionKind::Cancel, ActionKind::Terminate] {
             let mut fake = Fake::new(vec![running(), ok()]);

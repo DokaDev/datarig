@@ -12,18 +12,22 @@ mod mysql;
 
 pub(crate) use family::{Family, family};
 
+use crate::monitor::{Marker, Reads};
 use crate::session::{Tracked, my_error};
 use datarig_core::driver::{Capabilities, DbError, EditFormat, ExplainFormat, MySqlEdit};
 use datarig_core::engine::mysql_family::line_names_mariadb;
 use datarig_core::engine::{
     EngineFacts, EngineId, Fact, MyFacts, PingIdentity, ServerFacts, Support, Topology, Version, Why, said_words,
 };
-use datarig_core::monitor::{MonitorFormat, MySqlMonitor};
+use datarig_core::monitor::decode::{Answer, Rows};
+use datarig_core::monitor::{MariaDbMonitor, MonitorFormat, MySqlMonitor};
+use datarig_core::monitor::{Own, Replication, Snapshot, Want};
 use datarig_core::sql::dialect::{Dialect, DollarQuotes, Language, MySqlMode};
 use datarig_core::sql::risk::mysql::{Judge, Judged};
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Row, Value};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The engines the driver serves.
 pub(crate) const ENGINES: &[EngineId] = &[EngineId::MySql, EngineId::MariaDb];
@@ -377,6 +381,66 @@ pub(crate) fn skips_mysql_version_comments(d: Dialect) -> bool {
 pub(crate) fn monitor_format(my: MySqlMonitor) -> MonitorFormat {
     MonitorFormat::MySql(my)
 }
+
+/// The format the monitor's probe found, with what the session found when it opened
+/// ([`crate::monitor::set_up`] for MySQL): without the connection's `marker` no action is
+/// offered nor sent.
+pub(crate) fn monitor_set_up(probed: MonitorFormat, marker: Option<&Marker>, facts: &ServerFacts) -> MonitorFormat {
+    match probed {
+        MonitorFormat::MySql(my) => monitor_format(crate::monitor::set_up(my, marker, facts)),
+        MonitorFormat::MariaDb(m) => MonitorFormat::MariaDb(MariaDbMonitor { unconfirmed: marker.is_none(), ..m }),
+        // Never a MySQL-family probe's answer.
+        pg @ MonitorFormat::Postgres(_) => pg,
+    }
+}
+
+/// How the monitor reads the server read as `format`: MySQL's statements, or MariaDB's; `None`
+/// for a format no MySQL-family probe gives.
+pub(crate) fn monitor_reads(format: &MonitorFormat) -> Option<&dyn Reads> {
+    match format {
+        MonitorFormat::MySql(my) => Some(my),
+        MonitorFormat::MariaDb(m) => Some(m),
+        MonitorFormat::Postgres(_) => None,
+    }
+}
+
+/// MariaDB's monitor statements and how the monitor reads with them.
+impl Reads for MariaDbMonitor {
+    fn family(&self) -> MySqlMonitor {
+        MariaDbMonitor::family(self)
+    }
+
+    fn limit(&self, limit: Duration) -> String {
+        monitor_mariadb::limit(limit)
+    }
+
+    fn tick(&self, want: &Want) -> Vec<String> {
+        monitor_mariadb::tick(self, want)
+    }
+
+    fn locks(&self) -> Vec<String> {
+        monitor_mariadb::locks(self)
+    }
+
+    fn decode_tick(&self, want: &Want, rows: &[Rows], locks: Option<&[Answer]>, own: Own) -> Result<Snapshot, DbError> {
+        datarig_core::monitor::decode::mariadb::tick(self, want, rows, locks, own)
+            .map_err(|e| e.into_db(datarig_core::monitor::format::MARIADB_OLDEST))
+    }
+
+    /// Not built yet: its replication statements and columns are its own.
+    fn replication(&self) -> Option<Vec<crate::meta::monitor::replication::Statement>> {
+        None
+    }
+
+    fn decode_replication(
+        &self,
+        _: &[(datarig_core::monitor::decode::mysql::replication::Read, Answer)],
+    ) -> Result<Replication, DbError> {
+        Err(DbError::NotSupported)
+    }
+}
+
+pub(crate) mod monitor_mariadb;
 
 #[cfg(test)]
 pub(crate) mod tests;

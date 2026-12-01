@@ -1,9 +1,11 @@
 # Server monitor
 
 The Monitor tab shows what a connection's server says about its load and its sessions:
-PostgreSQL 12 or later and MySQL 8.0.17 or later (Amazon Aurora MySQL from version 3),
-self-managed or a managed service. On an older server, or on MariaDB, the tab says there is no
-server monitor there and why; `r` tries again. It reads, and acts on the server only when you
+PostgreSQL 12 or later, MySQL 8.0.17 or later (Amazon Aurora MySQL from version 3) and
+MariaDB 10.6 or later, self-managed or a managed service. On an older server the tab says there
+is no server monitor there and why; `r` tries again. On MariaDB the monitor reads the server,
+its sessions, counters and lock waits; its replication is not read yet, and cancelling or ending
+another session is refused (see [MariaDB](#mariadb)). It reads, and acts on the server only when you
 ask it to: `c` cancels a session's statement and `X` ends
 a session (see [Cancelling and ending sessions](#cancelling-and-ending-sessions)).
 
@@ -347,6 +349,20 @@ statement, and the dialog warns that it may serve another client by the time it 
 newest six actions, each with when it was sent, what it was, the session and the start of its
 statement, the server's answer and what the reads after it showed. It is kept for the tab's life
 and never written to disk.
+
+## MariaDB
+
+MariaDB keeps the tables MySQL's monitor reads of the process list and InnoDB, so most views
+read as on MySQL; what differs:
+
+- The session list comes from `information_schema.PROCESSLIST`, which takes the server's thread
+  list mutex while it is read; each statement of the monitor runs under `max_statement_time`
+  (the tick's limit), `SHOW` included.
+- Row lock waits come from `information_schema.INNODB_LOCK_WAITS` with `INNODB_TRX` (both need
+  `PROCESS`), on every supported version.
+- Metadata lock waits, and which statement a session runs, need `performance_schema` on, which
+  MariaDB ships off; the Server view says so when it is off.
+- Replication is not read yet, and `c` and `X` are refused: nothing is sent to another session.
 
 ## What the account sees
 

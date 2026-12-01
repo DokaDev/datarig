@@ -6,6 +6,7 @@
 //! is a [`DecodeError`], never a default: a wrong reading must not look like an idle server.
 //! NULL is read as "not there" only where the statement says it may be.
 
+pub mod mariadb;
 pub mod mysql;
 pub mod pg;
 
@@ -68,6 +69,21 @@ impl DecodeError {
             DecodeError::ProbeFailed(message) | DecodeError::Failed(message) => DbError::Server(message.into()),
             e @ DecodeError::Malformed { .. } => DbError::Connection(Fault::other(e.to_string())),
         }
+    }
+}
+
+/// The format a MySQL-family probe's answers ([`mysql::probe`]'s seven) give: MariaDB's for a
+/// version line that names MariaDB ([`mariadb::probe`]), else MySQL's; a refusal as the
+/// session's error, a server too old naming its own product's oldest version.
+pub fn family_probe(answers: &[Answer]) -> Result<super::MonitorFormat, DbError> {
+    use super::format::{MARIADB_OLDEST, MYSQL_OLDEST};
+    match mysql::probe(answers) {
+        Ok(my) => Ok(super::MonitorFormat::MySql(my)),
+        // Only a line that names MariaDB is not read as MySQL.
+        Err(DecodeError::NotRead(_)) => {
+            mariadb::probe(answers).map(super::MonitorFormat::MariaDb).map_err(|e| e.into_db(MARIADB_OLDEST))
+        }
+        Err(e) => Err(e.into_db(MYSQL_OLDEST)),
     }
 }
 

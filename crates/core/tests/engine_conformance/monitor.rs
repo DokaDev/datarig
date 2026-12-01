@@ -3,9 +3,8 @@
 //! that call for them, and the grants and service accounts a refusal names; and what the
 //! monitor's views call things on each engine (`MonitorRules::terms`); and where MySQL's row lock
 //! waits are read (`format::confirms_server`, `MySqlMonitor::lock_waits`); and whether an action
-//! may be asked at all (`action::rules_for`). MariaDB has no monitor rules in its registry row
-//! (its probe is refused at any version), so it has no route and no terms; its own rules
-//! (`engine::MARIADB_MONITOR`) refuse every action.
+//! may be asked at all (`action::rules_for`). MariaDB's rules refuse every action, so it has no
+//! route; its terms are MySQL's, whose reads it shares.
 
 use crate::Case;
 use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
@@ -49,9 +48,20 @@ fn mysql(flavour: Flavour) -> MonitorFormat {
     })
 }
 
-/// MariaDB's monitor rules: none, and why.
-fn mariadb() -> String {
-    none(EngineId::MariaDb)
+/// A MariaDB server of `flavour`, as its probe reads it.
+fn mariadb_format(flavour: Flavour) -> MonitorFormat {
+    MonitorFormat::MariaDb(MariaDbMonitor {
+        version: 110413,
+        performance_schema: false,
+        user: "zz_admin".into(),
+        process: Readable::Yes,
+        innodb_trx: Readable::Yes,
+        metadata_locks: Readable::Unknown,
+        statements: Readable::Unknown,
+        threads: Readable::Yes,
+        unconfirmed: false,
+        flavour,
+    })
 }
 
 /// The monitor rules of an engine that has none: why.
@@ -68,7 +78,7 @@ pub fn route_of(e: Engine, flavour: &Flavour) -> String {
     let format = match e {
         Pg => pg(*flavour),
         MySql => mysql(*flavour),
-        MariaDb => return mariadb(),
+        MariaDb => mariadb_format(*flavour),
         Engine::Sqlite => return none(EngineId::Sqlite),
         other => panic!("{other:?} is not a column of the monitor routes table"),
     };
@@ -86,7 +96,7 @@ pub fn route_of(e: Engine, flavour: &Flavour) -> String {
     )
 }
 
-const MARIADB: &str = "No(NotBuilt)";
+const MARIADB: &str = "Err(NotBuilt)";
 
 /// What an engine without a monitor answers.
 const NO_MONITOR: &str = "No(NotOnEngine)";
@@ -194,7 +204,7 @@ pub fn acts_of(e: Engine, flavour: &Flavour) -> String {
             let Ok(own) = format.rules() else { panic!("{e:?} has monitor rules") };
             (format, own)
         }
-        MariaDb => (MonitorFormat::MariaDb(MariaDbMonitor { version: 110413, flavour: *flavour }), MARIADB_MONITOR),
+        MariaDb => (mariadb_format(*flavour), MARIADB_MONITOR),
         Engine::Sqlite => return none(EngineId::Sqlite),
         other => panic!("{other:?} is not a column of the monitor actions table"),
     };
@@ -297,22 +307,32 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
         Case {
             name: "session id",
             input: "session id",
-            expect: &[(Pg, "Pid"), (MySql, "Id"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "Pid"), (MySql, "Id"), (MariaDb, "Id"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "role",
             input: "role",
-            expect: &[(Pg, "Recovery"), (MySql, "ReadOnlyFlag"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[
+                (Pg, "Recovery"),
+                (MySql, "ReadOnlyFlag"),
+                (MariaDb, "ReadOnlyFlag"),
+                (Sqlite, "No(NotOnEngine)"),
+            ],
         },
         Case {
             name: "version line",
             input: "version line",
-            expect: &[(Pg, "UpToBuild"), (MySql, "NumberThenProduct"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[
+                (Pg, "UpToBuild"),
+                (MySql, "NumberThenProduct"),
+                (MariaDb, "NumberThenProduct"),
+                (Sqlite, "No(NotOnEngine)"),
+            ],
         },
         Case {
             name: "waits asked",
             input: "waits asked",
-            expect: &[(Pg, "Longest"), (MySql, "All"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "Longest"), (MySql, "All"), (MariaDb, "All"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "charts",
@@ -320,59 +340,59 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
             expect: &[
                 (Pg, "RowsAndStates"),
                 (MySql, "StatementsAndCommands"),
-                (MariaDb, MARIADB),
+                (MariaDb, "StatementsAndCommands"),
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
         Case {
             name: "start in seconds",
             input: "start in seconds",
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, "true"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "end says rollback",
             input: "end says rollback",
-            expect: &[(Pg, "true"), (MySql, "false"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "true"), (MySql, "false"), (MariaDb, "false"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication channels",
             input: "replication channels",
-            expect: &[(Pg, "Streams"), (MySql, "Named"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "Streams"), (MySql, "Named"), (MariaDb, "Named"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication receiver",
             input: "replication receiver",
-            expect: &[(Pg, "WalReceiver"), (MySql, "Receiver"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "WalReceiver"), (MySql, "Receiver"), (MariaDb, "Receiver"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication last message",
             input: "replication last message",
-            expect: &[(Pg, "Message"), (MySql, "Heartbeat"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "Message"), (MySql, "Heartbeat"), (MariaDb, "Heartbeat"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication receiver line always",
             input: "replication receiver line always",
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, "true"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication applier",
             input: "replication applier",
-            expect: &[(Pg, "Replay"), (MySql, "Applier"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "Replay"), (MySql, "Applier"), (MariaDb, "Applier"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication applied on applier line",
             input: "replication applied on applier line",
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, "true"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication zero lag note",
             input: "replication zero lag note",
-            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "false"), (MySql, "true"), (MariaDb, "true"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication lag bytes",
             input: "replication lag bytes",
-            expect: &[(Pg, "Behind"), (MySql, "Fetched"), (MariaDb, MARIADB), (Sqlite, "No(NotOnEngine)")],
+            expect: &[(Pg, "Behind"), (MySql, "Fetched"), (MariaDb, "Fetched"), (Sqlite, "No(NotOnEngine)")],
         },
         Case {
             name: "replication replica",
@@ -380,7 +400,7 @@ pub fn term_cases() -> Vec<Case<&'static str>> {
             expect: &[
                 (Pg, "NameClientStateSync"),
                 (MySql, "ClientUserState"),
-                (MariaDb, MARIADB),
+                (MariaDb, "ClientUserState"),
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
@@ -413,11 +433,18 @@ fn lock_wait_facts(e: Engine, version: u32) -> ServerFacts {
 
 /// Whether a monitor session of column `e` whose probe reads `version` reads the row lock
 /// waits, or why not: on MySQL as the driver sets it up (`format::confirms_server`) and the
-/// decoder says it. PostgreSQL's lock read has no such gate; MariaDB has no monitor.
+/// decoder says it. PostgreSQL's lock read has no such gate; MariaDB's
+/// (`information_schema.INNODB_LOCK_WAITS`) none of version or connection either, only `PROCESS`.
 pub fn row_lock_waits(e: Engine, version: &u32) -> String {
     match e {
         Pg | Engine::PgVersionUnknown => return "pg_locks, no gate".to_string(),
-        MariaDb | Engine::MariaDbVersionUnknown | Engine::MariaDbVersionsDisagree => return mariadb(),
+        MariaDb | Engine::MariaDbVersionUnknown | Engine::MariaDbVersionsDisagree => {
+            let MonitorFormat::MariaDb(m) = mariadb_format(Flavour::Standard) else { unreachable!("a MariaDB format") };
+            return match datarig_core::monitor::decode::mariadb::row_waits(&m) {
+                None => MARIADB_LOCKS.to_string(),
+                Some(need) => format!("not read: {need:?}"),
+            };
+        }
         Engine::Sqlite | Engine::SqliteVersionUnknown => return none(EngineId::Sqlite),
         _ => {}
     }
@@ -437,6 +464,7 @@ pub fn row_lock_waits(e: Engine, version: &u32) -> String {
 const TOO_OLD: &str = "not read: Version(\"MySQL 8.0.38 or later in 8.0, or 8.4 or later\")";
 const UNCONFIRMED: &str = "not read: Unconfirmed";
 const PG_LOCKS: &str = "pg_locks, no gate";
+const MARIADB_LOCKS: &str = "INNODB_LOCK_WAITS, no gate but PROCESS";
 
 /// The probe's version on every session shape: read only where the fix is in and the facts
 /// confirm the server; the version is said first.
@@ -452,9 +480,9 @@ pub fn row_lock_wait_cases() -> Vec<Case<u32>> {
             (Engine::MySqlVersionsDisagree, if mysql == "read" { UNCONFIRMED } else { mysql }),
             (Engine::MySqlEnginesDisagree, if mysql == "read" { UNCONFIRMED } else { mysql }),
             (Engine::MySqlNotChecked, if mysql == "read" { UNCONFIRMED } else { mysql }),
-            (MariaDb, MARIADB),
-            (Engine::MariaDbVersionUnknown, MARIADB),
-            (Engine::MariaDbVersionsDisagree, MARIADB),
+            (MariaDb, MARIADB_LOCKS),
+            (Engine::MariaDbVersionUnknown, MARIADB_LOCKS),
+            (Engine::MariaDbVersionsDisagree, MARIADB_LOCKS),
             (Engine::Sqlite, NO_MONITOR),
             (Engine::SqliteVersionUnknown, NO_MONITOR),
         ]),

@@ -574,3 +574,73 @@ fn a_version_whose_number_overflows_never_reads_the_row_lock_waits() {
         }
     }
 }
+
+/// MariaDB's statements never name what only MySQL has (`performance_schema.processlist`,
+/// `data_lock_waits`, `max_execution_time`, `@@super_read_only`, `@@gtid_mode`), with the
+/// performance schema on or off: its process list is `information_schema`'s, its settings are
+/// read by name, its limit is `max_statement_time`, its row lock waits InnoDB's.
+#[test]
+fn mariadb_statements_name_only_what_mariadb_has() {
+    use datarig_core::monitor::MariaDbMonitor;
+    let off = MariaDbMonitor {
+        version: 110413,
+        performance_schema: false,
+        user: "root".into(),
+        process: Readable::Yes,
+        innodb_trx: Readable::Yes,
+        metadata_locks: Readable::Unknown,
+        statements: Readable::Unknown,
+        threads: Readable::Unknown,
+        unconfirmed: false,
+        flavour: Flavour::Standard,
+    };
+    let on = MariaDbMonitor {
+        performance_schema: true,
+        metadata_locks: Readable::Yes,
+        statements: Readable::Yes,
+        threads: Readable::Yes,
+        ..off.clone()
+    };
+    let want = Want {
+        sessions: Some(SessionsWanted { idle: true }),
+        locks: true,
+        server: true,
+        limit: std::time::Duration::from_millis(2500),
+    };
+    for m in [&off, &on] {
+        let mut all = crate::engine::monitor_mariadb::tick(m, &want);
+        all.extend(crate::engine::monitor_mariadb::locks(m));
+        all.push(crate::engine::monitor_mariadb::limit(want.limit));
+        for s in &all {
+            for mysql_only in [
+                "performance_schema.processlist",
+                "data_lock_waits",
+                "max_execution_time",
+                "@@super_read_only",
+                "@@gtid_mode",
+            ] {
+                assert!(!s.contains(mysql_only), "{mysql_only} in {s}");
+            }
+        }
+        assert!(all.iter().any(|s| s.contains("FROM information_schema.PROCESSLIST p")));
+        assert!(all.iter().any(|s| s.contains("information_schema.INNODB_LOCK_WAITS")));
+    }
+    assert_eq!(crate::engine::monitor_mariadb::limit(want.limit), "SET SESSION max_statement_time = 2.500");
+    assert_eq!(
+        crate::engine::monitor_mariadb::limit(std::time::Duration::ZERO),
+        "SET SESSION max_statement_time = 0.001"
+    );
+    // The metadata lock waits only with the performance schema showing them.
+    assert_eq!(crate::engine::monitor_mariadb::locks(&off).len(), 1);
+    assert_eq!(crate::engine::monitor_mariadb::locks(&on).len(), 2);
+    // Without `INNODB_TRX` the row lock waits are not read.
+    let unprivileged = MariaDbMonitor { innodb_trx: Readable::Refused, ..off.clone() };
+    assert!(crate::engine::monitor_mariadb::locks(&unprivileged).is_empty());
+    // A tick's statements: MySQL's counters and sessions as the family reads, then the server's
+    // three.
+    assert_eq!(crate::engine::monitor_mariadb::tick(&off, &want).len(), 2 + 1 + 3);
+    assert_eq!(
+        &crate::engine::monitor_mariadb::tick(&off, &want)[..3],
+        &tick(&off.family(), &Want { server: false, ..want })[..]
+    );
+}

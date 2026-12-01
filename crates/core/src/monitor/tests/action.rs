@@ -1017,8 +1017,19 @@ fn a_read_only_profile_is_refused_before_the_rules_are_looked_up() {
 #[test]
 fn mariadb_rules_refuse_every_action() {
     use crate::engine::MARIADB_MONITOR;
-    use crate::monitor::MariaDbMonitor;
-    let mariadb = MonitorFormat::MariaDb(MariaDbMonitor { version: 110413, flavour: Flavour::Standard });
+    use crate::monitor::{MariaDbMonitor, Readable};
+    let mariadb = MonitorFormat::MariaDb(MariaDbMonitor {
+        version: 110413,
+        performance_schema: false,
+        user: "zz_admin".into(),
+        process: Readable::Yes,
+        innodb_trx: Readable::Yes,
+        metadata_locks: Readable::Unknown,
+        statements: Readable::Unknown,
+        threads: Readable::Yes,
+        unconfirmed: false,
+        flavour: Flavour::Standard,
+    });
     let (my, my_list) = my_root();
     let row = by_id(&my_list, 18986).clone();
     assert!(rules_for_with(Ok(MARIADB_MONITOR), &mariadb).is_err_and(|w| w == Why::NotBuilt));
