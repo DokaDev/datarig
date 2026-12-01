@@ -4,8 +4,8 @@
 //! SQL login, what the server is, the session's options), and a query session runs statements
 //! (`query`), cancels them and follows the transaction the server reports (`session`), its
 //! values written as the server writes them (`values`); a metadata session reads the schema
-//! tree, the key metadata and a table's structure from the catalogue (`meta`). A read-only
-//! profile does not connect.
+//! tree, the key metadata, a table's structure and an object's DDL from the catalogue (`meta`).
+//! A read-only profile does not connect.
 //!
 //! * TDS 7.x carries the TLS handshake inside its PRELOGIN packets, so the handshake is
 //!   tiberius's, run with the rustls configuration and server name of a `datarig_tls::Connector`

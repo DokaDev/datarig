@@ -54,6 +54,10 @@ pub(crate) struct Column {
     pub(crate) computed: Option<(String, bool)>,
     /// Its collation when it is not the database's.
     pub(crate) collation: Option<String>,
+    pub(crate) sparse: bool,
+    pub(crate) rowguidcol: bool,
+    /// A temporal table's period column: `Some(true)` its start, `Some(false)` its end.
+    pub(crate) period: Option<bool>,
     /// Left out of `SELECT *` (a period column declared `HIDDEN`).
     pub(crate) hidden: bool,
 }
@@ -88,6 +92,13 @@ fn column_of(r: &Row) -> Column {
         identity: flag(r, 5).then(|| (name(r, 6), name(r, 7))),
         computed: text(r, 8).map(|d| (d, flag(r, 9))),
         collation,
+        sparse: flag(r, 12),
+        rowguidcol: flag(r, 13),
+        period: match int(r, 14) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        },
         hidden: flag(r, 15),
     }
 }

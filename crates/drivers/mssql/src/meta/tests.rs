@@ -64,6 +64,10 @@ fn the_metadata_session_answers_the_trees_reads_and_no_statement() {
         DbCommand::LoadDatabases,
         DbCommand::LoadStructure { schema: "dbo".into(), table: "t".into() },
         DbCommand::LoadTableKeys { id: 1, schema: "dbo".into(), table: "t".into() },
+        DbCommand::LoadDdl {
+            id: 1,
+            object: datarig_core::driver::ddl::DdlObject::Named { name: "t".into(), schema: None },
+        },
     ] {
         assert!(serves(&cmd), "{cmd:?}");
     }

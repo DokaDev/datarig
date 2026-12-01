@@ -8,9 +8,10 @@
 //! others a statement may name.
 
 use super::{
-    CancelRules, CatalogueRules, CountInTx, EngineId, EngineSpec, Fact, FilterCalls, FormFields, InputRules, NameMatch,
-    OpenVerdict, PresetSettings, ReadOnlyProof, ResultTables, RiskRules, ServerFacts, SessionRules, SortRules, Support,
-    TextRules, Transport, TxRules, TxStatement, TxVerdict, ValueRules, Why,
+    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, Fact,
+    FilterCalls, FormFields, InputRules, NameMatch, OpenVerdict, PresetSettings, ReadOnlyProof, ResultTables,
+    RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict,
+    ValueRules, Why,
 };
 use crate::driver::{Hierarchy, ReadIn, ServerMessage, SessionRole, ValueKind};
 use crate::edit::input::{self, TypeName};
@@ -46,7 +47,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     export: Fact::No(Why::NotBuilt),
     edit: Fact::No(Why::NotBuilt),
     catalogue: &MssqlCatalogue,
-    ddl: Fact::No(Why::NotBuilt),
+    ddl: Fact::Known(&MssqlDdl),
     sort: &MssqlSort,
     filter: Fact::No(Why::NotBuilt),
     plan: Fact::No(Why::NotBuilt),
@@ -375,6 +376,24 @@ impl InputRules for MssqlInput {
     /// Never a kind of SQL Server's values: it has no type of a span of time.
     fn interval(&self, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Err(Invalid::NotTime)
+    }
+}
+
+/// How SQL Server's DDL is shown: a view's, a procedure's, a function's and a trigger's text as
+/// the server keeps it, a table's statements written from the catalogue, each followed by `GO`.
+struct MssqlDdl;
+
+impl DdlRules for MssqlDdl {
+    /// Its table's: the table's DDL writes its indexes (one that keeps a constraint is the
+    /// table's own), and an index's name is its table's alone.
+    fn index_ddl(&self) -> DdlOfIndex {
+        DdlOfIndex::Table
+    }
+
+    /// As read: every session of the app reads text under `QUOTED_IDENTIFIER ON`; a module made
+    /// under other settings says so in a comment before its text.
+    fn to_console(&self) -> DdlToConsole {
+        DdlToConsole::AsRead
     }
 }
 

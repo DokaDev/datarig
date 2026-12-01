@@ -1,5 +1,5 @@
 //! The metadata session's reads: the schema tree, the completion catalogue, the key metadata,
-//! and a table's structure and keys ([`structure`]).
+//! a table's structure and keys ([`structure`]), and an object's DDL ([`ddl`]).
 //!
 //! A session works in its profile's database alone (no `USE`): the tree lists that database
 //! only, its schemas but the server's own (`sys`, `INFORMATION_SCHEMA` and the schemas of the
@@ -21,6 +21,7 @@ use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use std::collections::BTreeMap;
 use tiberius::{Row, ToSql};
 
+mod ddl;
 pub(crate) mod structure;
 
 /// A statement waited for a lock longer than the session's `LOCK_TIMEOUT` (0: not at all).
@@ -303,6 +304,7 @@ pub(crate) fn serves(cmd: &DbCommand) -> bool {
             | DbCommand::LoadDatabases
             | DbCommand::LoadStructure { .. }
             | DbCommand::LoadTableKeys { .. }
+            | DbCommand::LoadDdl { .. }
     )
 }
 
@@ -325,6 +327,7 @@ pub(crate) async fn answer(conn: &mut Conn, home: &str, cmd: DbCommand) -> DbEve
         DbCommand::LoadTableKeys { id, schema, table } => {
             DbEvent::TableKeys { id, result: structure::order_keys(conn, &schema, &table).await }
         }
+        DbCommand::LoadDdl { id, object } => DbEvent::Ddl { id, result: ddl::ddl(conn, home, &object).await },
         cmd => cmd.not_supported(),
     }
 }
