@@ -6,7 +6,9 @@
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`
-//! and `zz_meta_lock` of the profile's database, dropped before and after.
+//! and `zz_meta_lock` of the profile's database, dropped before and after. The tests run one at
+//! a time ([`SERIAL`]): a schema change one leaves uncommitted would make another's catalogue
+//! read give up.
 
 use datarig_core::driver::keys::KeyCatalog;
 use datarig_core::driver::structure::{
@@ -21,6 +23,9 @@ use datarig_driver_mssql::MssqlDriver;
 use std::io::Write;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+/// Held by each test while it runs.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn url(test: &str) -> Option<String> {
     match std::env::var("DATARIG_TEST_MSSQL_URL").ok().filter(|v| !v.is_empty()) {
@@ -156,6 +161,7 @@ async fn structure(m: &Session, rx: &mut UnboundedReceiver<DbEvent>, table: &str
 #[tokio::test]
 async fn the_metadata_session_reads_the_tree_keys_and_structure() {
     let Some(url) = url("the_metadata_session_reads_the_tree_keys_and_structure") else { return };
+    let _serial = SERIAL.lock().await;
     let (q, mut qrx) = open(&url, SessionRole::Query).await;
     make_fixture(&q, &mut qrx).await;
     let (m, mut rx) = open(&url, SessionRole::Meta).await;
@@ -346,6 +352,7 @@ async fn the_metadata_session_reads_the_tree_keys_and_structure() {
 #[tokio::test]
 async fn a_read_behind_another_sessions_schema_lock_gives_up_at_once() {
     let Some(url) = url("a_read_behind_another_sessions_schema_lock_gives_up_at_once") else { return };
+    let _serial = SERIAL.lock().await;
     let (q, mut qrx) = open(&url, SessionRole::Query).await;
     run(&q, &mut qrx, 1, "IF SCHEMA_ID(N'zz_meta_lock') IS NOT NULL BEGIN DROP TABLE IF EXISTS zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock') END").await;
     run(&q, &mut qrx, 2, "CREATE SCHEMA zz_meta_lock").await;
