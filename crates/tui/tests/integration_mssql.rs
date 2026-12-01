@@ -144,11 +144,16 @@ async fn a_sql_server_profile_is_made_tested_saved_and_connected_from_the_form()
     }
     assert_eq!(DRIVERS[form(&app).driver].0, "sqlserver", "the form lists SQL Server");
     focus(&mut app, Field::Dsn);
-    for c in url.chars() {
-        key(&mut app, KeyCode::Char(c));
-    }
+    // The form's URL cleared, then the server's pasted, as a URL is.
+    key(&mut app, KeyCode::End);
+    ctrl(&mut app, 'u');
+    app.handle_event(Event::Paste(url.clone()));
     let password = datarig_core::profile::dsn::parse(&url).expect("a URL").password.unwrap_or_default();
     assert!(password.is_empty() || !form(&app).dsn.text().contains(&password), "the password leaves the URL");
+    focus(&mut app, Field::Name);
+    for c in "zz-mssql".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
     ctrl(&mut app, 't');
     pump(&mut app, &mut rx, 30, |a| a.conn_test.as_ref().is_some_and(|t| !matches!(t.state, TestState::Running))).await;
     match &app.conn_test.as_ref().unwrap().state {
@@ -156,7 +161,13 @@ async fn a_sql_server_profile_is_made_tested_saved_and_connected_from_the_form()
         other => panic!("the test connection failed: {other:?}"),
     }
     ctrl(&mut app, 's');
-    assert!(app.overlays.form().is_none(), "saved and closed (status {:?})", app.status);
+    assert!(
+        app.overlays.form().is_none(),
+        "saved and closed (status {:?}, notices {:?}, errors {:?})",
+        app.status,
+        app.notices,
+        app.overlays.form().map(|f| f.errors(|_| false))
+    );
     let saved = app.profiles.iter().find(|p| p.driver == "sqlserver").expect("saved").clone();
     assert_eq!(saved.database, "shop");
     let id = saved.id;

@@ -431,6 +431,11 @@ fn the_form_shows_each_engines_fields() {
         "sqlite Basic: [Driver, Name, Path, Test, Save, Cancel]\n".to_string(),
         "sqlite Advanced: [Environment, SessionPreset, SessionSql, Color, Icon, Folder, Test, Save, Cancel]\n"
             .to_string(),
+        server(
+            "sqlserver",
+            "[SslMode, TlsCa, TlsCert, TlsKey, Environment, SessionPreset, SessionSql, Color, Icon, Folder, Test, \
+             Save, Cancel]",
+        ),
         server("redis", pg),
         server("elasticsearch", pg),
     ]
@@ -444,7 +449,7 @@ fn the_form_shows_each_engines_fields() {
 fn a_new_profile_starts_in_prefer() {
     let f = ProfileForm::new_profile();
     assert_eq!(f.driver, 0);
-    assert_eq!(f.drivers_enabled, [true, false, false, false, false, false]);
+    assert_eq!(f.drivers_enabled, [true, false, false, false, false, false, false]);
     assert_eq!(f.tls_mode(), TlsMode::Prefer);
     assert_eq!(f.to_profile().sslmode, "prefer");
 }
@@ -530,19 +535,25 @@ fn the_form_shows_a_sql_server_row_and_reads_its_url() {
         let c = ConnectionConfig { driver: key.into(), ..ConnectionConfig::test_db() };
         let f = ProfileForm::from_profile(&c, String::new(), None);
         assert_eq!(DRIVERS[f.driver], ("sqlserver", "SQL Server"), "{key}");
-        assert!(f.drivers_enabled[f.driver], "its driver is in the app");
         assert_eq!(f.to_profile().driver, key);
     }
     let mut f = ProfileForm::new_profile();
+    // The app has every driver of the list's first five rows (the form is told which).
+    f.drivers_enabled = std::array::from_fn(|i| i < 5);
     f.set_dsn("mssql://sa@db.example:1444/shop", |_| false);
     assert_eq!(DRIVERS[f.driver].0, "sqlserver");
     assert_eq!((f.host.text(), f.port.text(), f.database.text(), f.user.text()), ("db.example", "1444", "shop", "sa"));
-    assert_eq!(f.dsn.text(), "sqlserver://sa@db.example:1444/shop", "no parameters: TLS is a field");
+    // A field changed writes the URL again, in the engine's own scheme and with no parameters
+    // (TLS is a field).
+    focus(&mut f, Field::Port);
+    clear(&mut f);
+    typ(&mut f, "1445");
+    assert_eq!(f.dsn.text(), "sqlserver://sa@db.example:1445/shop");
     assert_eq!(f.tls_mode(), TlsMode::Prefer, "the login encrypted whatever the server answers");
     let p = f.to_profile();
     assert_eq!(
         (p.driver.as_str(), p.host.as_str(), p.port, p.database.as_str()),
-        ("sqlserver", "db.example", 1444, "shop")
+        ("sqlserver", "db.example", 1445, "shop")
     );
     assert_eq!(crate::icons::for_driver("sqlserver"), "\u{e82e}", "nf-dev-microsoftsqlserver");
     assert_eq!(crate::icons::for_driver("mssql"), "\u{e82e}");

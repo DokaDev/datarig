@@ -1,0 +1,29 @@
+---
+source: crates/tui/tests/it/ui_snapshots.rs
+assertion_line: 899
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 console 1 ×                                          "
+"│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾╭ Edit connection: shop-mssql ─────────────────────────────────────────────╮ │"
+"│ │  Basic   SSH   Advanced                            Ctrl+N/Ctrl+P section │e│"
+"│ │                                                                          │ │"
+"│ │ SSL mode          require ▾   ←/→ change · Enter list                    │ │"
+"│ │ CA file                                     PEM; checks the server's ce… │ │"
+"│ │ Client c╭ SSL mode ────────────────────────────────────────────╮erver a… │ │"
+"│ │ Client k│ › type to filter                                     │hrase    │ │"
+"│ │ Environm│                                                      │ rules   │ │"
+"│ │ Startup │ disable      no encryption; refused if required      │         │ │"
+"│ │ Own star│ prefer       the login encrypted (Encrypt off)       │       × │ │"
+"│ │         │ require      Encrypt + TrustServerCertificate        │er adds  │ │"
+"│ │ Colour  │ verify-ca    encrypted, signed by the CA file (need… │ list    │t│"
+"│ │ Icon    │ verify-full  Encrypt on: CA-signed, host matches     │st       │ │"
+"│ │ Folder  ╰──────────────── Enter pick · ↑↓ select · Esc cancel ─╯         │ │"
+"│ │                                                                          │ │"
+"│ │                    Test    Save    Cancel                                │t│"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ ╰─ Tab/↑↓ move · Ctrl+N/P section · Ctrl+T test · Ctrl+S save · Esc canc… ─╯ │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" NORMAL  local-pg │ Connected to local-pg                                    EN "
