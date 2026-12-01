@@ -7,6 +7,8 @@
 # - the transaction changes the server reports (`Client::take_transaction_events`,
 #   `Client::in_transaction`) and the prelogin's encryption answer
 #   (`Client::server_encryption`, `Client::negotiated_encryption`);
+# - a cancel (`Client::cancel_query`) reads the server's answer by packets until the
+#   acknowledgement, so it works after the request's future or result stream was dropped;
 # - no host name of the machine in the login (`gethostname` / `GetComputerNameW`, `unsafe`, and
 #   `libc` removed): the caller names the client.
 # Every other upstream API behaves as published. This file lost the `[[example]]` and `[[test]]`

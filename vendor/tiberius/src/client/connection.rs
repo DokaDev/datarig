@@ -435,7 +435,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// The Attention message carries no payload, so it is written to the wire
     /// as a single end-of-message packet. Draining the acknowledgement leaves
     /// the connection clean and ready to be reused for further queries.
-    pub(crate) async fn cancel_request(&mut self) -> crate::Result<TokenDone> {
+    ///
+    /// datarig: the answer is read packet by packet, not token by token (see below), so the
+    /// cancel works after a result stream was dropped, also in the middle of a token.
+    pub(crate) async fn cancel_request(&mut self) -> crate::Result<()> {
         // Consistency with the other write paths (`send`,
         // `send_sensitive_login`, `flush_stream`): if a previous multi-packet
         // write was interrupted, the connection is already desynced with a
@@ -461,7 +464,34 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.flush_sink().await?;
         self.poisoned = false;
 
-        TokenStream::new(self).flush_done_attention().await
+        // datarig: upstream read the answer as tokens from where the last reader stopped, and
+        // ended at the first end of a message: a result stream dropped in the middle of a token
+        // left that read out of step, and when the acknowledgement came as a message of its own
+        // (as SQL Server sends it), the cancel failed ("Never got a DONE token acknowledging the
+        // Attention signal."). The rest of the cancelled response is not wanted, so what was
+        // read of it is dropped, and packets are read until a message ends with the
+        // acknowledging DONE (`DONE_ATTN`), which is always a message's last token. A future
+        // dropped while it reads leaves the connection unusable (`poisoned`), never out of step.
+        self.buf.truncate(0);
+        self.poisoned = true;
+        loop {
+            let packet = match self.try_next().await? {
+                Some(packet) => packet,
+                None => {
+                    return Err(crate::Error::Protocol(
+                        "The connection closed before the server acknowledged the cancel.".into(),
+                    ))
+                }
+            };
+            let last = packet.is_last();
+            let (_, payload) = packet.into_parts();
+            if last && ends_with_attention_ack(&payload) {
+                self.buf.truncate(0);
+                self.flushed = true;
+                self.poisoned = false;
+                return Ok(());
+            }
+        }
     }
 
     /// Cleans the packet stream from previous use. It is important to use the
@@ -1203,6 +1233,18 @@ mod tests {
     fn no_encryption_without_tls_backend_is_ok() {
         assert!(check_tls_backend_available(EncryptionLevel::Off).is_ok());
         assert!(check_tls_backend_available(EncryptionLevel::NotSupported).is_ok());
+    }
+}
+
+/// datarig: whether a message's last packet ends with a DONE token (TDS 7.2 and later: type,
+/// status, current command, an 8-byte row count) whose status has `DONE_ATTN` (0x20): the
+/// server's acknowledgement of an Attention signal.
+fn ends_with_attention_ack(payload: &[u8]) -> bool {
+    const DONE: u8 = 0xfd;
+    const DONE_ATTN: u16 = 0x20;
+    match payload.len().checked_sub(13).map(|at| &payload[at..]) {
+        Some([DONE, lo, hi, ..]) => u16::from_le_bytes([*lo, *hi]) & DONE_ATTN != 0,
+        _ => false,
     }
 }
 

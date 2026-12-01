@@ -67,6 +67,8 @@ impl TokenDone {
     /// `true` when the server has set the `DONE_ATTN` status bit, indicating
     /// this DONE token acknowledges a client Attention signal (MS-TDS
     /// section 2.2.7.6).
+    // datarig: unused since the cancel reads its acknowledgement by packets.
+    #[allow(dead_code)]
     pub(crate) fn is_attention(&self) -> bool {
         self.status.contains(DoneStatus::Attention)
     }

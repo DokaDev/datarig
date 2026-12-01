@@ -129,12 +129,12 @@ async fn each_tls_mode_logs_in_and_gets_what_it_asked_for() {
             std::io::stderr(),
             "PROBE {mode:?}: server answered {answer:?}, took {got:?}, the server says encrypt_option {on_server}"
         );
-        // SQL Server always has a certificate (its own, self-signed): it answers OFF unless
-        // it forces encryption.
-        assert!(matches!(answer, Some(EncryptionLevel::Off | EncryptionLevel::Required)), "{mode:?}: {answer:?}");
+        // A server that does not force encryption answers in kind (`NOT_SUP` to `NOT_SUP`,
+        // `OFF` to `OFF`, `ON` to `ON`); one that forces it answers `REQ`, which `disable` must
+        // not have reached here with.
         match (mode, answer) {
             // Nothing encrypted, the login neither.
-            (TlsMode::Disable, Some(EncryptionLevel::Off)) => {
+            (TlsMode::Disable, Some(EncryptionLevel::NotSupported | EncryptionLevel::Off)) => {
                 assert_eq!(got, Some(EncryptionLevel::NotSupported));
                 assert_eq!(on_server, "FALSE");
             }
@@ -143,10 +143,11 @@ async fn each_tls_mode_logs_in_and_gets_what_it_asked_for() {
                 assert_eq!(got, Some(EncryptionLevel::Off));
                 assert_eq!(on_server, "FALSE");
             }
-            (_, _) => {
+            (TlsMode::Prefer | TlsMode::Require, Some(EncryptionLevel::On | EncryptionLevel::Required)) => {
                 assert_eq!(got, Some(EncryptionLevel::On), "{mode:?}");
                 assert_eq!(on_server, "TRUE", "{mode:?}");
             }
+            (mode, answer) => panic!("{mode:?}: the server answered {answer:?}"),
         }
         assert_eq!(one(&mut client, "SELECT DB_NAME()").await.as_deref(), Some(env.user.database.as_str()));
     }

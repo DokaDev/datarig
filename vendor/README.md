@@ -437,6 +437,19 @@ Every change in the source is marked with a `datarig:` comment.
 - `src/client.rs`: `Client::take_transaction_events`, `Client::in_transaction`,
   `Client::server_encryption` and `Client::negotiated_encryption`.
 
+**Cancel**:
+
+- `src/client/connection.rs`: `cancel_request` (behind `Client::cancel_query`) reads the
+  server's answer to the Attention signal packet by packet, until a message ends with the
+  acknowledging DONE (`DONE_ATTN`, always a message's last token): what was read of the
+  cancelled response is dropped. Upstream read tokens from where the last reader stopped and
+  stopped at the first end of a message, so against SQL Server 2022 and 2025 a cancel after the
+  request's future was dropped failed ("Never got a DONE token acknowledging the Attention
+  signal."), and a result stream dropped in the middle of a token would have left that read out
+  of step. A cancel whose future is dropped while it reads leaves the connection unusable. It
+  returns `()`; `TokenStream::flush_done_attention` is removed and `TokenDone::is_attention`
+  is unused.
+
 **No host name**:
 
 - `src/tds/codec/login.rs`: the login's client host name is empty unless the caller sets it
