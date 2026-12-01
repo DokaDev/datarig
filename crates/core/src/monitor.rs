@@ -34,7 +34,7 @@ pub mod replication;
 pub use action::{
     ActionKind, ActionOutcome, ActionTarget, Ask, Confirmation, Decision, FollowUp, Refusal, StatementStamp, Warning,
 };
-pub use format::{Flavour, MonitorFormat, MySqlMonitor, PgMonitor, Probe, Readable, Route};
+pub use format::{Flavour, MariaDbMonitor, MonitorFormat, MySqlMonitor, PgMonitor, Probe, Readable, Route};
 pub use locks::{Blame, Edge, Holder, LockHolder, LockList, LockObject, LockWait, Prepared, Tree, Waits};
 pub use model::{
     Blocker, Counter, CounterKind, Epoch, Extra, ExtraKey, FullText, Gauge, GaugeKind, Hidden, MAX_WAITERS, Need, Own,

@@ -382,6 +382,11 @@ fn monitor_routes_on_every_engine() {
 }
 
 #[test]
+fn monitor_actions_on_every_engine() {
+    run("monitor actions", &monitor::acts_cases(), monitor::acts_of);
+}
+
+#[test]
 fn monitor_terms_on_every_engine() {
     // Every field of the terms has its case.
     let pg = &datarig_core::engine::EngineId::Postgres.spec().monitor;
@@ -483,6 +488,7 @@ fn every_case_names_every_engine() {
         named("plan", &plan::plan_cases()),
         named_versioned("plan format", &plan::plan_format_cases()),
         named("monitor routes", &monitor::route_cases()),
+        named("monitor actions", &monitor::acts_cases()),
         named("monitor terms", &monitor::term_cases()),
         named_versioned("row lock waits", &monitor::row_lock_wait_cases()),
         named("catalogue rules", &catalogue::catalogue_cases()),

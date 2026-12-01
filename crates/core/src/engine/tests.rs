@@ -659,6 +659,15 @@ fn the_monitor_group_is_known_where_a_format_exists() {
         assert!(rules.reads(format), "{engine:?}");
     }
     assert!(matches!(&EngineId::MariaDb.spec().monitor, Fact::No(Why::NotBuilt)));
+    let mariadb =
+        MonitorFormat::MariaDb(crate::monitor::MariaDbMonitor { version: 110413, flavour: Provider::AmazonRds });
+    assert_eq!((mariadb.engine(), mariadb.flavour()), (EngineId::MariaDb, Provider::AmazonRds));
+    assert!(mariadb.rules().is_err_and(|w| w == Why::NotBuilt));
+    assert!(
+        super::MARIADB_MONITOR.reads(&mariadb)
+            && !super::MARIADB_MONITOR.reads(&pg)
+            && !super::MARIADB_MONITOR.reads(&my)
+    );
 }
 
 /// A PostgreSQL session says no plan format and no edits of its server (its driver's answer

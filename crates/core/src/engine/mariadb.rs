@@ -7,10 +7,16 @@ use super::mysql_family::{
     family_read_only_calls,
 };
 use super::{
-    EditRules, EngineFacts, EngineId, EngineSpec, Fact, FilterCalls, MYSQL_FAMILY, PlanRules, RiskRules, ServerFacts,
-    Support, Transport, Why,
+    ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
+    SessionIdName, VersionLine, WaitsAsked,
+};
+use super::{
+    EditRules, EngineFacts, EngineId, EngineSpec, Fact, FilterCalls, MYSQL_FAMILY, MonitorRules, MonitorTerms,
+    PlanRules, RiskRules, Routes, ServerFacts, Support, Transport, Why,
 };
 use crate::driver::{EditFormat, ExplainFormat, Hierarchy};
+use crate::monitor::action::{ActionKind, ActionRoute, ActionTarget, Ask, Denied, Guidance, NativeError, Via, Warning};
+use crate::monitor::{Flavour, MonitorFormat, SessionRow};
 use crate::profile::dsn::Scheme;
 use crate::sql::dialect::{Dialect, Language};
 use crate::sql::risk::Classifier;
@@ -41,7 +47,8 @@ pub static SPEC: EngineSpec = EngineSpec {
     sort: &FamilySort,
     filter: Fact::Known(&FamilyFilter),
     plan: Fact::Known(&MariadbPlan),
-    // Its system tables differ from MySQL's: its probe is refused at any version.
+    // Its system tables differ from MySQL's: its probe is refused at any version. Its rules
+    // ([`MARIADB_MONITOR`]) come here with its probe.
     monitor: Fact::No(Why::NotBuilt),
 };
 
@@ -110,5 +117,113 @@ impl PlanRules for MariadbPlan {
             // Never the facts of a MariaDB greeting.
             EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => Fact::Unknown(Why::EnginesDisagree),
         }
+    }
+}
+
+/// MariaDB's monitor rules. Not in its registry row yet (its probe is not built, so no
+/// MariaDB format is read); once it is, the monitor's views read MariaDB and every action on
+/// another session is still refused ([`MonitorRules::acts`]), before anything is sent.
+pub static MARIADB_MONITOR: &dyn MonitorRules = &MariadbMonitorRules;
+
+/// What a monitor may do to the other sessions of MariaDB's servers: nothing yet.
+struct MariadbMonitorRules;
+
+/// What the monitor's views call things on MariaDB's servers: connections by id, the role by
+/// `read_only`, the version with its product's name, starts to the millisecond
+/// (`PROCESSLIST.TIME_MS`), replication connections by name with their I/O and SQL threads.
+const MARIADB_TERMS: MonitorTerms = MonitorTerms {
+    session_id: SessionIdName::Id,
+    role: RoleWords::ReadOnlyFlag,
+    version_line: VersionLine::NumberThenProduct,
+    waits_asked: WaitsAsked::All,
+    charts: Charts::StatementsAndCommands,
+    start_in_seconds: false,
+    end_says_rollback: false,
+    replication: ReplicationTerms {
+        channels: ChannelWords::Named,
+        receiver: ReceiverName::Receiver,
+        last_message: LastMessage::Heartbeat,
+        receiver_line_always: true,
+        applier: ApplierName::Applier,
+        applied_on_applier_line: true,
+        zero_lag_note: true,
+        lag_bytes: LagBytes::Fetched,
+        replica: ReplicaWho::ClientUserState,
+    },
+};
+
+/// MariaDB's action route: `KILL`, which needs `CONNECTION ADMIN` (or `SUPER`) for other
+/// accounts' sessions. No provider's procedures: no action is sent.
+static MARIADB_ROUTES: Routes = Routes {
+    standard: ActionRoute {
+        flavour: Flavour::Standard,
+        fallback: None,
+        guidance: Guidance { grants: &["CONNECTION ADMIN"], service_users: &[] },
+    },
+    providers: &[],
+};
+
+/// Every question but [`MonitorRules::reads`] and [`MonitorRules::acts`] answers on the side
+/// that offers and sends nothing: none of them is asked while `acts` refuses.
+impl MonitorRules for MariadbMonitorRules {
+    fn reads(&self, f: &MonitorFormat) -> bool {
+        match f {
+            MonitorFormat::MariaDb(_) => true,
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => false,
+        }
+    }
+
+    /// Never yet: cancelling and ending other sessions is not built.
+    fn acts(&self, f: &MonitorFormat) -> Result<(), Why> {
+        match f {
+            MonitorFormat::MariaDb(_) => Err(Why::NotBuilt),
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => Err(Why::EnginesDisagree),
+        }
+    }
+
+    /// Always: the monitor connection's own check is not built.
+    fn unconfirmed(&self, _: &MonitorFormat) -> bool {
+        true
+    }
+
+    /// Never: how a session is told apart from a later one is not built.
+    fn identifies(&self, _: &MonitorFormat, _: &SessionRow) -> bool {
+        false
+    }
+
+    /// Yes: the stricter side.
+    fn end_needs_start(&self) -> bool {
+        true
+    }
+
+    /// Always: the connection is not known to reach the server directly.
+    fn pooled(&self, _: &MonitorFormat) -> bool {
+        true
+    }
+
+    /// A dialog with every warning of the family's servers and of a pooler.
+    fn ask(&self, _: &MonitorFormat, _: &SessionRow, _: ActionKind) -> Ask {
+        Ask::Modal {
+            warnings: vec![
+                Warning::WeakIdentity,
+                Warning::MySqlMaintenance,
+                Warning::MySqlMayLeaveHalfDone,
+                Warning::MySqlTerminateKeepsNonTx,
+                Warning::PoolerSharedBackend,
+            ],
+        }
+    }
+
+    fn routes(&self) -> &'static Routes {
+        &MARIADB_ROUTES
+    }
+
+    /// Never read: no action is sent.
+    fn denied(&self, _: &MonitorFormat, _: &ActionTarget, _: Via, _: NativeError) -> Option<Denied> {
+        None
+    }
+
+    fn terms(&self) -> &'static MonitorTerms {
+        &MARIADB_TERMS
     }
 }

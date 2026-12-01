@@ -13,6 +13,7 @@
 pub enum MonitorFormat {
     Postgres(PgMonitor),
     MySql(MySqlMonitor),
+    MariaDb(MariaDbMonitor),
 }
 
 /// The oldest PostgreSQL the monitor reads (`server_version_num`).
@@ -140,6 +141,15 @@ impl MySqlMonitor {
     pub fn lock_waits_fixed(&self) -> bool {
         (LOCK_WAITS_VERSION..80100).contains(&self.version) || self.version >= 80400
     }
+}
+
+/// A MariaDB server, as its probe found it. No probe gives it yet: MariaDB's monitor is not
+/// offered, and its actions are refused ([`crate::monitor::action::rules_for`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MariaDbMonitor {
+    /// `major * 10000 + minor * 100 + patch` of the server's version (110413 for 11.4.13).
+    pub version: u32,
+    pub flavour: Flavour,
 }
 
 /// Whether a MySQL monitor session's own facts confirm the server its probe read at `version`

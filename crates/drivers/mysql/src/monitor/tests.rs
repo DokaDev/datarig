@@ -494,3 +494,32 @@ async fn an_action_without_the_engines_rules_sends_nothing() {
     let (outcome, _) = acting_with(Ok(*mysql), &m, false, Some(&marker()), ActionKind::Cancel, &negative, vec![]).await;
     assert_eq!(outcome, ActionOutcome::NotSent(NotSent::Stale(Stale::SessionGone)));
 }
+
+/// On a MariaDB format, MariaDB's monitor rules refuse a cancel and an end before anything is
+/// sent; a read-only profile is told first.
+#[tokio::test]
+async fn mariadb_rules_send_nothing() {
+    use datarig_core::engine::MARIADB_MONITOR;
+    use datarig_core::monitor::MariaDbMonitor;
+    let m = my(Flavour::Standard);
+    let mariadb = MonitorFormat::MariaDb(MariaDbMonitor { version: 110413, flavour: Flavour::Standard });
+    for (read_only, why) in [(false, NotSent::Engine(Why::NotBuilt)), (true, NotSent::ReadOnly)] {
+        for kind in [ActionKind::Cancel, ActionKind::Terminate] {
+            let mut fake = Fake::new(vec![running(), ok()]);
+            let outcome = act_with(
+                |_| Ok(MARIADB_MONITOR),
+                &mut fake,
+                &m,
+                &mariadb,
+                read_only,
+                Some(&marker()),
+                kind,
+                &target(),
+                &mut false,
+            )
+            .await;
+            assert_eq!(outcome, ActionOutcome::NotSent(why.clone()), "{kind:?}");
+            assert!(fake.sent.is_empty(), "{:?}", fake.sent);
+        }
+    }
+}
