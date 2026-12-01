@@ -6,6 +6,20 @@ use crate::Case;
 use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
 use datarig_core::engine::Fact;
 
+/// `CatalogueRules::invisible` of engine `e`: whether a table read may name the columns
+/// `SELECT *` leaves out.
+pub fn invisible(e: Engine, _: &()) -> String {
+    format!("{:?}", e.dialect().engine().spec().catalogue.invisible())
+}
+
+pub fn invisible_cases() -> Vec<Case<()>> {
+    vec![Case {
+        name: "a table read names its invisible columns",
+        input: (),
+        expect: &[(Pg, "No(NotOnEngine)"), (MySql, "Known(())"), (MariaDb, "Known(())"), (Sqlite, "No(NotBuilt)")],
+    }]
+}
+
 /// A question of the engine's DDL rules.
 pub enum DdlQuestion {
     /// `DdlRules::index_ddl`.

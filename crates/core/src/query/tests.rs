@@ -228,6 +228,38 @@ fn table_reads_are_todays_on_every_engine() {
     assert_eq!(got.len(), want.len());
 }
 
+/// A read given invisible columns names them after `*`, in the target's quotes, in the grid's
+/// statement and the capped one alike; the filter is where it was, and the statement is still a
+/// plain read the app may run again or page. A query that names them keeps them through serde.
+#[test]
+fn a_read_names_the_invisible_columns_it_is_given() {
+    let names = vec!["secret".to_string(), "a`b\"c".to_string()];
+    let backticks = "SELECT *, `secret`, `a``b\"c` FROM `shop`.`users`";
+    let double = r#"SELECT *, "secret", "a`b""c" FROM "shop"."users""#;
+    let engines = [
+        (Dialect::Postgres, double),
+        (MY, backticks),
+        (Dialect::MariaDb(MySqlMode::default()), backticks),
+        (Dialect::Sqlite, double),
+    ];
+    for (d, want) in engines {
+        let t = target(d);
+        let q = Query { with_invisible: names.clone(), ..query(Some("id = 1"), Vec::new()) };
+        let c = compile(&q, &t);
+        assert_eq!(c.sql, format!("{want} WHERE (id = 1)"));
+        assert_eq!(&c.sql[c.filter_span.clone().expect("a filter")], "id = 1");
+        let capped = compile_capped(&Query { limit: Some(5), ..q.clone() }, &t).sql;
+        assert_eq!(capped, format!("{want} WHERE (id = 1) LIMIT 5"));
+        for sql in [c.sql, capped] {
+            let risk = Classifier::classify_once(Language::Sql(d), &sql);
+            assert_eq!((risk.class, risk.danger), (Class::Read, None), "{sql}");
+            assert_eq!(Classifier::new(Language::Sql(d)).repeatable(&sql), Ok(()), "{sql}");
+        }
+        let s = serde_json::to_string(&q).unwrap();
+        assert_eq!(serde_json::from_str::<Query>(&s).unwrap(), q);
+    }
+}
+
 #[test]
 fn query_round_trips_through_serde() {
     let q = Query {

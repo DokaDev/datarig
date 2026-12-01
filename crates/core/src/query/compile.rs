@@ -19,7 +19,21 @@ pub struct Compiled {
     pub total: bool,
 }
 
-/// `q` as the statement the grid runs: `SELECT * FROM <table> [WHERE (<filter>)] [ORDER BY …]`.
+/// `SELECT * FROM <schema>.<table>` in dialect `d`, naming `invisible` (columns `SELECT *` leaves
+/// out, [`Query::with_invisible`]) after `*`: `SELECT *, <a>, <b> FROM …`. Without them, the
+/// plain `SELECT *` every table read always was.
+pub fn select_from(d: Dialect, schema: &str, table: &str, invisible: &[ColName]) -> String {
+    let mut sql = String::from("SELECT *");
+    for name in invisible {
+        sql.push_str(", ");
+        sql.push_str(&d.force_quote_ident(name));
+    }
+    sql.push_str(&format!(" FROM {}.{}", d.force_quote_ident(schema), d.force_quote_ident(table)));
+    sql
+}
+
+/// `q` as the statement the grid runs: `SELECT * FROM <table> [WHERE (<filter>)] [ORDER BY …]`,
+/// with the invisible columns it names after `*` ([`select_from`]).
 /// Neither `limit` nor `offset` is written: the pager reads the rows a page at a time and stops
 /// at the cap (on MySQL a `LIMIT` in the text would override the cap the driver sets per page).
 pub fn compile(q: &Query, t: &Target) -> Compiled {
@@ -35,7 +49,7 @@ pub fn compile_capped(q: &Query, t: &Target) -> Compiled {
 fn build(q: &Query, t: &Target, capped: bool) -> Compiled {
     let d = t.dialect;
     let Source::Table(table) = &q.source;
-    let mut sql = format!("SELECT * FROM {}.{}", d.force_quote_ident(&table.schema), d.force_quote_ident(&table.name));
+    let mut sql = select_from(d, &table.schema, &table.name, &q.with_invisible);
     let mut filter_span = None;
     if let Some(f) = q.filter.as_ref().filter(|f| !f.text.trim().is_empty()) {
         sql.push_str(" WHERE (");

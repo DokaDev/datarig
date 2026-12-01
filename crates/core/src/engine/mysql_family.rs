@@ -523,6 +523,11 @@ impl CatalogueRules for FamilyCatalogue {
     fn short_type(&self, ty: &str) -> String {
         ty.to_string()
     }
+
+    /// Yes: an `INVISIBLE` column (MySQL 8.0.23 and later, MariaDB) is named by its name.
+    fn invisible(&self) -> Fact<()> {
+        Fact::Known(())
+    }
 }
 
 /// How the DDL of MySQL's and MariaDB's objects is shown and opened in a console.

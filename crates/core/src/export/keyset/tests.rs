@@ -231,3 +231,23 @@ fn keyset_chunk_select_is_plain() {
         }
     }
 }
+
+/// A keyset export of a read that names invisible columns names them in every chunk, after `*`:
+/// the key's places in the result are the table's own, before them.
+#[test]
+fn a_keyset_names_the_invisible_columns_it_is_given() {
+    let columns = [meta("id", "int", ValueKind::Integer)];
+    let names = vec!["secret".to_string(), "a`b".to_string()];
+    for (d, select) in [
+        (my(), "SELECT *, `secret`, `a``b` FROM `shop`.`users`"),
+        (PG, r#"SELECT *, "secret", "a`b" FROM "shop"."users""#),
+    ] {
+        let k = Keyset::new(d, "shop", "users", &["id".into()], &columns, &["id".into()], false)
+            .unwrap()
+            .with_invisible(names.clone());
+        let order = if d == PG { r#""id""# } else { "`id`" };
+        assert_eq!(k.first(), format!("{select} ORDER BY {order} LIMIT 10000"));
+        let after = k.after(&[Some("7".into()), Some("x".into()), None]).unwrap();
+        assert!(after.starts_with(&format!("{select} WHERE ")), "{after}");
+    }
+}

@@ -113,6 +113,8 @@ pub struct Keyset {
     pub key: Vec<KeyColumn>,
     /// Rows a chunk reads.
     pub chunk: u64,
+    /// Columns `SELECT *` leaves out that each chunk names after `*` ([`Keyset::with_invisible`]).
+    pub with_invisible: Vec<String>,
 }
 
 impl Keyset {
@@ -141,12 +143,25 @@ impl Keyset {
         if key.is_empty() {
             return Err(NotKeyset::NoKey);
         }
-        Ok(Self { dialect, schema: schema.to_string(), table: table.to_string(), key, chunk: CHUNK_ROWS })
+        Ok(Self {
+            dialect,
+            schema: schema.to_string(),
+            table: table.to_string(),
+            key,
+            chunk: CHUNK_ROWS,
+            with_invisible: Vec::new(),
+        })
+    }
+
+    /// The keyset whose chunks also name `names`, columns `SELECT *` leaves out, after `*` (as
+    /// [`crate::query::Query::with_invisible`]): the result has the table's columns, then those.
+    pub fn with_invisible(mut self, names: Vec<String>) -> Self {
+        self.with_invisible = names;
+        self
     }
 
     fn select(&self) -> String {
-        let d = self.dialect;
-        format!("SELECT * FROM {}.{}", d.force_quote_ident(&self.schema), d.force_quote_ident(&self.table))
+        crate::query::select_from(self.dialect, &self.schema, &self.table, &self.with_invisible)
     }
 
     fn order(&self) -> String {
