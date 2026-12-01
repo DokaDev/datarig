@@ -165,6 +165,11 @@ impl MonitorRules for PgMonitorRules {
         }
     }
 
+    /// Never: PostgreSQL has no performance schema.
+    fn performance_schema_off(&self, _: &MonitorFormat) -> bool {
+        false
+    }
+
     /// When its state and its start are shown (without `pg_read_all_stats`, other roles'
     /// sessions show neither).
     fn identifies(&self, f: &MonitorFormat, row: &SessionRow) -> bool {

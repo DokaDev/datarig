@@ -192,6 +192,14 @@ impl MonitorRules for MariadbMonitorRules {
         }
     }
 
+    /// `@@performance_schema` off (MariaDB's default), as the probe read it.
+    fn performance_schema_off(&self, f: &MonitorFormat) -> bool {
+        match f {
+            MonitorFormat::MariaDb(m) => !m.performance_schema,
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => false,
+        }
+    }
+
     /// Always: the id, with the thread where it is read (the driver refuses a target with
     /// neither its start nor its thread).
     fn identifies(&self, f: &MonitorFormat, _: &SessionRow) -> bool {

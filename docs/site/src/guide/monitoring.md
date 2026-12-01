@@ -367,7 +367,8 @@ read as on MySQL; what differs:
   is. The replicas connected to it are its binary log dump threads.
 - `c` and `X` work as on MySQL, with the same checks and questions. The monitor's connection is
   confirmed to reach the server directly, and a session told apart from a later one, through the
-  performance schema: with it off (as MariaDB ships) both are refused and nothing is sent. On
+  performance schema: with it off (as MariaDB ships) both are refused, nothing is sent, and the
+  refusal says performance_schema is off and needs turning on. On
   Amazon RDS for MariaDB a refused `KILL` goes through `mysql.rds_kill_query` and
   `mysql.rds_kill`. A refused action names `CONNECTION ADMIN`, the grant that allows it.
 

@@ -460,6 +460,13 @@ pub fn denied_with(
     rules_for_with(lookup, format).ok()?.denied(format, target, via, error)
 }
 
+/// The server of `format` has its performance schema off, as the monitor's probe read it: the
+/// cause of [`Refusal::Unconfirmed`] and [`NotSent::Unconfirmed`] the user is told. Words only:
+/// no decision reads it.
+pub fn performance_schema_off(format: &MonitorFormat) -> bool {
+    rules_for(format).is_ok_and(|rules| rules.performance_schema_off(format))
+}
+
 /// Why nothing was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotSent {

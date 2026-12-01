@@ -16,19 +16,6 @@ pub enum MonitorFormat {
     MariaDb(MariaDbMonitor),
 }
 
-impl MonitorFormat {
-    /// MySQL and MariaDB: the probe read `@@performance_schema` off, so the monitor connection's
-    /// marker cannot be looked up there (its actions are refused as unconfirmed, and the words
-    /// say this cause).
-    pub fn performance_schema_off(&self) -> bool {
-        match self {
-            MonitorFormat::Postgres(_) => false,
-            MonitorFormat::MySql(m) => !m.performance_schema,
-            MonitorFormat::MariaDb(m) => !m.performance_schema,
-        }
-    }
-}
-
 /// The oldest PostgreSQL the monitor reads (`server_version_num`).
 pub const PG_MIN_VERSION: u32 = 120000;
 

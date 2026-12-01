@@ -308,7 +308,7 @@ impl App {
             Refusal::Background => Msg::MonitorActRefuseBackground { id },
             Refusal::PooledIdle => Label::MonitorActRefusePooledIdle.into(),
             Refusal::Untracked => Msg::MonitorActRefuseUntracked { id },
-            Refusal::Unconfirmed if format.performance_schema_off() => Label::MonitorActRefusePsOff.into(),
+            Refusal::Unconfirmed if core_act::performance_schema_off(format) => Label::MonitorActRefusePsOff.into(),
             Refusal::Unconfirmed => Label::MonitorActRefuseUnconfirmed.into(),
             Refusal::Engine(why) => super::super::engine_why::why_text(why),
         }
@@ -580,7 +580,7 @@ impl App {
             _ => String::new(),
         };
         let Some(m) = self.monitor_mut(tab) else { return };
-        let ps_off = m.format().is_some_and(MonitorFormat::performance_schema_off);
+        let ps_off = m.format().is_some_and(core_act::performance_schema_off);
         let Some(e) = m.actions.iter_mut().find(|e| e.request == request && e.answer.is_none()) else { return };
         let id = e.row.id.to_string();
         let cancel = e.kind == ActionKind::Cancel;

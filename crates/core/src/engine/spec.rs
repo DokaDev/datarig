@@ -291,6 +291,10 @@ pub trait MonitorRules: Sync {
     /// actions could reach another session.
     fn unconfirmed(&self, f: &MonitorFormat) -> bool;
 
+    /// The probe read the server's performance schema off, so the connection's marker cannot be
+    /// looked up there: the cause of [`MonitorRules::unconfirmed`] the user is told (words only).
+    fn performance_schema_off(&self, f: &MonitorFormat) -> bool;
+
     /// Whether the account can tell the session of `row` apart from a later one given its id.
     fn identifies(&self, f: &MonitorFormat, row: &SessionRow) -> bool;
 
