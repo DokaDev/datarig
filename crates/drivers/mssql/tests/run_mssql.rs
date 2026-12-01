@@ -31,7 +31,9 @@ fn env(test: &str) -> Option<Env> {
         (Some(url), Some(admin)) => Some(Env { url, admin }),
         _ => {
             if std::env::var("DATARIG_REQUIRE_MSSQL").is_ok_and(|v| v == "1") {
-                panic!("DATARIG_TEST_MSSQL_URL and DATARIG_TEST_MSSQL_ADMIN_URL must be set when DATARIG_REQUIRE_MSSQL=1");
+                panic!(
+                    "DATARIG_TEST_MSSQL_URL and DATARIG_TEST_MSSQL_ADMIN_URL must be set when DATARIG_REQUIRE_MSSQL=1"
+                );
             }
             let _ = writeln!(std::io::stderr(), "SKIPPED {test}: see integration_mssql.rs for the server to start");
             None
@@ -184,7 +186,8 @@ async fn a_run_of_several_statements_says_each_ones_start_and_end() {
 async fn a_batch_of_statements_keeps_its_variables_and_says_what_the_server_said() {
     let Some(env) = env("a_batch_of_statements_keeps_its_variables_and_says_what_the_server_said") else { return };
     let (session, mut rx) = open(&env.url, 100).await;
-    let events = run(&session, &mut rx, 1, &["DECLARE @x int = 5 PRINT 'zz said' SELECT @x AS x SELECT 2 AS later"]).await;
+    let events =
+        run(&session, &mut rx, 1, &["DECLARE @x int = 5 PRINT 'zz said' SELECT @x AS x SELECT 2 AS later"]).await;
     assert_eq!(answered(&events), vec![vec![text("5")]]);
     let info = events.iter().find_map(|e| match e {
         DbEvent::Info { info, .. } => Some(info.clone()),
@@ -226,6 +229,30 @@ async fn a_result_comes_page_by_page_and_stops_at_its_cap() {
 }
 
 #[tokio::test]
+async fn a_capped_write_runs_to_its_end_and_a_capped_read_stops() {
+    let Some(env) = env("a_capped_write_runs_to_its_end_and_a_capped_read_stops") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let _ = run(&session, &mut rx, 1, &["CREATE TABLE #zz_o (id int)"]).await;
+    let write = "INSERT INTO #zz_o OUTPUT inserted.id \
+         SELECT TOP 300 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_columns";
+    session.send(execute_max(2, &[write], Some(10)));
+    let events = answer(&mut rx, 2).await;
+    assert_eq!(answered(&events).len(), 10, "the rows past the cap are not shown");
+    let events = run(&session, &mut rx, 3, &["SELECT COUNT(*) FROM #zz_o"]).await;
+    assert_eq!(answered(&events), vec![vec![text("300")]], "every row was written");
+    // A read's rest is stopped: a result far longer than its cap answers at once.
+    let read = "SELECT a.object_id FROM sys.all_columns a CROSS JOIN sys.all_columns b CROSS JOIN sys.all_columns c";
+    let asked = std::time::Instant::now();
+    session.send(execute_max(4, &[read], Some(10)));
+    let events = answer(&mut rx, 4).await;
+    assert_eq!(answered(&events).len(), 10);
+    assert!(asked.elapsed() < Duration::from_secs(10), "stopped, not read to its end");
+    let events = run(&session, &mut rx, 5, &["SELECT 5"]).await;
+    assert_eq!(answered(&events), vec![vec![text("5")]]);
+    session.close();
+}
+
+#[tokio::test]
 async fn transactions_are_the_servers_nested_and_ended_by_a_failure() {
     let Some(env) = env("transactions_are_the_servers_nested_and_ended_by_a_failure") else { return };
     let (session, mut rx) = open(&env.url, 100).await;
@@ -238,13 +265,15 @@ async fn transactions_are_the_servers_nested_and_ended_by_a_failure() {
     assert_eq!(tx(&run(&session, &mut rx, 5, &["BEGIN TRAN"]).await), ["open true"]);
     let events = run(&session, &mut rx, 6, &["SET XACT_ABORT ON SELECT CAST('x' AS int)"]).await;
     assert!(matches!(events.last(), Some(DbEvent::Failed { .. })), "{events:?}");
-    assert_eq!(tx(&events), ["rolled back", "open false"]);
-    // A ROLLBACK with none open is the server's error, and nothing changes.
-    let events = run(&session, &mut rx, 7, &["SET XACT_ABORT OFF ROLLBACK"]).await;
-    assert!(matches!(events.last(), Some(DbEvent::Failed { error: DbError::Server(_), .. })), "{events:?}");
-    assert!(tx(&events).is_empty());
-    let events = run(&session, &mut rx, 8, &["SELECT @@TRANCOUNT"]).await;
+    // What the failure did to the transaction comes right after the run's answer.
+    let events = run(&session, &mut rx, 7, &["SELECT @@TRANCOUNT"]).await;
+    assert_eq!(tx(&events), ["rolled back", "open false"], "{events:?}");
     assert_eq!(answered(&events), vec![vec![text("0")]]);
+    // A ROLLBACK with none open is the server's error, and nothing changes.
+    let events = run(&session, &mut rx, 8, &["SET XACT_ABORT OFF ROLLBACK"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { error: DbError::Server(_), .. })), "{events:?}");
+    let events = run(&session, &mut rx, 9, &["SELECT @@TRANCOUNT"]).await;
+    assert!(tx(&events).is_empty(), "{events:?}");
     session.close();
 }
 
@@ -327,7 +356,7 @@ async fn values_are_shown_as_the_server_writes_them() {
          CAST(1.5 AS real), CAST(1 AS bit), N'Ω', CAST('abc' AS varchar(10)), CAST('2024-02-29' AS date), \
          CAST('23:59:59.1234567' AS time(7)), CAST('0001-01-01T00:00:00.1' AS datetime2(1)), \
          CAST('2024-02-29T12:34:56.1234567+05:30' AS datetimeoffset), CAST('2024-02-29T12:34:56.997' AS datetime), \
-         CAST('2024-02-29T12:35' AS smalldatetime), CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), \
+         CAST('2024-02-29 12:35:00' AS smalldatetime), CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier), \
          CAST(0x00FF AS varbinary(4)), CAST(N'<a b=\"1\"/>' AS xml), CAST(CAST(7 AS int) AS sql_variant), \
          CAST(N'/1/2/' AS hierarchyid), CAST(NULL AS datetime2)";
     let events = run(&session, &mut rx, 1, &[sql]).await;
@@ -342,20 +371,20 @@ async fn values_are_shown_as_the_server_writes_them() {
         "-214748.3648",
         "0.1",
         "1.5",
-        "1",
+        "true",
         "Ω",
         "abc",
         "2024-02-29",
         "23:59:59.1234567",
         "0001-01-01 00:00:00.1",
-        "2024-02-29 12:34:56.1234567 +05:30",
+        "2024-02-29 12:34:56.1234567+05:30",
         "2024-02-29 12:34:56.997",
         "2024-02-29 12:35:00",
         "6F9619FF-8B86-D011-B42D-00C04FC964FF",
         "0x00FF",
         "<a b=\"1\"/>",
         "7",
-        "0x5AC0",
+        "0x5B40",
     ];
     let mut want: Vec<Cell> = expected.iter().map(|v| text(v)).collect();
     want.push(None);

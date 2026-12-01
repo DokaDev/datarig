@@ -450,6 +450,16 @@ Every change in the source is marked with a `datarig:` comment.
   returns `()`; `TokenStream::flush_done_attention` is removed and `TokenDone::is_attention`
   is unused.
 
+**Results**:
+
+- `src/tds/stream/query.rs`: `QueryStream::take_counts` and `QueryStream::take_messages`, the
+  row counts of the DONE tokens that carry one and the INFO tokens' messages (`PRINT`) the stream
+  passed over, in order; upstream dropped both, so a batch's rows changed and the server's words
+  could not be read. `src/tds/codec/token/token_done.rs`: `TokenDone::count`.
+- `src/tds/codec/column_data/money.rs`: `money` and `smallmoney` are decoded as a `Numeric` of
+  scale 4, the value exactly; upstream made them an `f64`, which loses digits past 2^53
+  ten-thousandths (about 900 billion). Its two decode tests follow.
+
 **No host name**:
 
 - `src/tds/codec/login.rs`: the login's client host name is empty unless the caller sets it

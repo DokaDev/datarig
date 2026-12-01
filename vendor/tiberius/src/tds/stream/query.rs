@@ -92,6 +92,10 @@ pub struct QueryStream<'a> {
     token_stream: Peekable<BoxStream<'a, crate::Result<ReceivedToken>>>,
     columns: Option<Arc<Vec<Column>>>,
     result_set_index: Option<usize>,
+    // datarig: the row counts of the statements done so far (DONE tokens with a count), and
+    // the server's messages (INFO tokens), in order.
+    counts: Vec<u64>,
+    messages: Vec<String>,
 }
 
 impl<'a> Debug for QueryStream<'a> {
@@ -111,7 +115,35 @@ impl<'a> QueryStream<'a> {
             token_stream: token_stream.peekable(),
             columns: None,
             result_set_index: None,
+            counts: Vec::new(),
+            messages: Vec::new(),
         }
+    }
+
+    /// datarig: keeps what a token the stream passes over says beside the rows: a statement's
+    /// row count, a message of the server's.
+    fn note(&mut self, token: &ReceivedToken) {
+        match token {
+            ReceivedToken::Done(d) | ReceivedToken::DoneInProc(d) | ReceivedToken::DoneProc(d) => {
+                if let Some(n) = d.count() {
+                    self.counts.push(n);
+                }
+            }
+            ReceivedToken::Info(info) => self.messages.push(info.message.clone()),
+            _ => {}
+        }
+    }
+
+    /// datarig: the row counts the server reported for the statements done since the last
+    /// call (DONE tokens with a count: rows changed, or rows a result had), in order.
+    pub fn take_counts(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.counts)
+    }
+
+    /// datarig: the server's messages (`PRINT`, `RAISERROR` of severity 10 or less) read since
+    /// the last call, in order.
+    pub fn take_messages(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.messages)
     }
 
     /// Moves the stream forward until having result metadata, stream end or an
@@ -127,7 +159,9 @@ impl<'a> QueryStream<'a> {
             match item {
                 Some(ReceivedToken::NewResultset(_)) => break,
                 Some(_) => {
-                    self.token_stream.try_next().await?;
+                    if let Some(token) = self.token_stream.try_next().await? {
+                        self.note(&token);
+                    }
                 }
                 None => break,
             }
@@ -423,7 +457,10 @@ impl<'a> Stream for QueryStream<'a> {
 
                     Poll::Ready(Some(Ok(QueryItem::Row(row))))
                 }
-                _ => continue,
+                token => {
+                    this.note(&token);
+                    continue;
+                }
             };
         }
     }

@@ -1,17 +1,16 @@
 //! The driver as the app sees it ([`MssqlDriver`]): a session is a task of its own with one
-//! connection, which says what the server is and that it connected, and answers every command
-//! it is sent as one it does not do yet; the test connection logs in, reads what the server is
-//! and closes.
+//! connection, which says what the server is and that it connected, then serves its commands
+//! ([`crate::session`]); the test connection logs in, reads what the server is and closes.
 //!
 //! A read-only profile does not connect ([`DbError::ReadOnlyNotOffered`]): nothing is sent, as
 //! the engine's rules refuse every session of one (`SessionRules::read_only_open`).
 
 use crate::connect::{self, CONNECT_GUARD, LoggedIn};
 use crate::engine::{ENGINES, capabilities, identity};
+use crate::session::{self, MssqlCanceller, Served};
 use crate::target::Target;
 use datarig_core::driver::{
-    Canceller, Capabilities, ConnectOptions, DbCommand, DbError, DbEvent, Driver, PingError, PingInfo, Session,
-    SessionRole,
+    Capabilities, ConnectOptions, DbCommand, DbError, DbEvent, Driver, PingError, PingInfo, Session, SessionRole,
 };
 use datarig_core::engine::{EngineId, OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
@@ -21,20 +20,13 @@ use datarig_core::transport::DialerRef;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// The SQL Server driver.
 pub struct MssqlDriver;
-
-/// A session that runs nothing has nothing to cancel.
-struct NoCancel;
-
-impl Canceller for NoCancel {
-    fn cancel(&self, _: u64) {}
-}
 
 impl Driver for MssqlDriver {
     fn capabilities(&self) -> Capabilities {
@@ -56,9 +48,11 @@ impl Driver for MssqlDriver {
     ) -> Session {
         let (tx, rx) = unbounded_channel();
         let cfg = cfg.clone();
+        let canceller = Arc::new(MssqlCanceller::new());
+        let held = Arc::downgrade(&canceller);
         tokio::spawn(async move {
             let connected = AtomicBool::new(false);
-            let session = run_session(&cfg, role, opts, events.clone(), rx, &connected);
+            let session = run_session(&cfg, role, opts, events.clone(), rx, held, &connected);
             if AssertUnwindSafe(caught(session)).catch_unwind().await.is_err() {
                 let error = internal_error();
                 let _ = events.send(match connected.load(Ordering::SeqCst) {
@@ -67,7 +61,7 @@ impl Driver for MssqlDriver {
                 });
             }
         });
-        Session::new(capabilities(), role, tx, Arc::new(NoCancel))
+        session::session(role, tx, canceller)
     }
 
     /// Logs in, reads what the server is (refused when it is too old) and closes.
@@ -130,7 +124,8 @@ async fn run_session(
     role: SessionRole,
     opts: ConnectOptions,
     events: UnboundedSender<DbEvent>,
-    mut rx: UnboundedReceiver<DbCommand>,
+    rx: UnboundedReceiver<DbCommand>,
+    canceller: Weak<MssqlCanceller>,
     connected: &AtomicBool,
 ) {
     let failed = |error: DbError, auth: bool| {
@@ -164,17 +159,19 @@ async fn run_session(
         Ok(Err((error, auth))) => return failed(error, auth),
         Err(_) => return failed(DbError::NoAnswer(CONNECT_GUARD), false),
     };
+    let Some(canceller) = canceller.upgrade() else {
+        // The app dropped the session while it opened.
+        let _ = conn.close().await;
+        return;
+    };
     connected.store(true, Ordering::SeqCst);
     // What the server is, first: every step of opening the session that can fail is behind it.
     let _ = events.send(DbEvent::Server(Arc::new(facts)));
     let _ = events.send(DbEvent::Encryption(encryption));
     let _ = events.send(DbEvent::Connected);
-    // Nothing runs on SQL Server yet: every command is answered as one the session does not do.
-    while let Some(cmd) = rx.recv().await {
-        let _ = events.send(cmd.not_supported());
-    }
-    // The app closed the session.
-    let _ = conn.close().await;
+    let served = Served::new(conn, events, rx, opts.page_size, &canceller);
+    drop(canceller);
+    session::serve(served, role).await;
 }
 
 #[cfg(test)]

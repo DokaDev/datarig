@@ -129,11 +129,15 @@ fn server_text(t: &tiberius::error::TokenError) -> String {
     format!("Msg {}, Level {}, State {}: {}", t.code(), t.class(), t.state(), t.message())
 }
 
-/// A client error as a [`DbError`]: the server's own message, an io failure by its kind, anything
-/// else in its words.
+/// A statement waited for a lock longer than the session's `LOCK_TIMEOUT`.
+const LOCK_TIMEOUT: u32 = 1222;
+
+/// A client error as a [`DbError`]: the server's own message (a lock wait past the session's
+/// limit as such), an io failure by its kind, anything else in its words.
 pub(crate) fn db_error(e: &tiberius::error::Error) -> DbError {
     use tiberius::error::Error;
     match e {
+        Error::Server(t) if t.code() == LOCK_TIMEOUT => DbError::LockTimeout(server_text(t)),
         Error::Server(t) => DbError::Server(server_text(t).into()),
         Error::Io { kind, message } => DbError::Connection(Fault::new(FaultKind::Io(*kind), message.clone())),
         e => DbError::Connection(Fault::other(e.to_string())),
