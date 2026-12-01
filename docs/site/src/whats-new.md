@@ -3,6 +3,44 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.45.0 (2026-12-01)
+
+MariaDB catches up with MySQL: the server monitor reads MariaDB 10.6 and later and can cancel statements and end sessions, plans with ANALYZE work, JSON columns show as JSON everywhere, and a table tab can show its invisible columns on MySQL and MariaDB.
+
+### Added
+
+- The server monitor reads MariaDB 10.6 and later: the server, its sessions, counters and lock
+  waits, as on MySQL.
+- On MariaDB the server monitor's Replication view reads each replication connection by its
+  name, with its threads, errors, lag and GTID positions, and the replicas connected to the
+  server.
+- On MariaDB the server monitor cancels a session's statement (`c`) and ends a session (`X`) as
+  on MySQL, with the same checks and questions. It needs `performance_schema` on, which MariaDB
+  ships off; otherwise both are refused and nothing is sent.
+- On MariaDB, the plan with `ANALYZE` (`Space e a`, `:explain analyze`) now works: it is asked as
+  `ANALYZE FORMAT=JSON` and shown as a measured plan. A write it runs is rolled back, and it is
+  refused unsent when the rollback would not reach a table, as `EXPLAIN ANALYZE` on MySQL is.
+- On MySQL and MariaDB, a table tab can read its invisible columns too (`Space r u`, the
+  grid's menu, or the command line). It is off by default and kept per table; the tab's copies
+  and exports then carry those columns as well.
+
+### Changed
+
+- On MariaDB, an `ANALYZE <statement>` you type yourself (`ANALYZE UPDATE …`, with or without
+  `FORMAT=JSON`) is now rolled back like a plan with `ANALYZE`: it measures the statement and
+  keeps none of its changes. `ANALYZE TABLE` is not affected.
+- On MySQL and MariaDB, when the server has `performance_schema` off (MariaDB ships it off), the
+  Monitor tab now says that this is why cancel `c` and end `X` send nothing, and that turning
+  `performance_schema` on lets them act. Other causes (the account cannot read it, a proxy in
+  between) keep the general words.
+- Table view settings saved after turning on a table's invisible columns are written as
+  `table-view.toml` version 2, which earlier versions of datarig do not read.
+
+### Fixed
+
+- On MariaDB, a JSON column is now shown as JSON in console results too, not only in table
+  tabs, and copies and JSON exports write its values as JSON instead of as strings.
+
 ## 0.44.0 (2026-11-30)
 
 SQLite is now an engine of its own: open a database file, browse its schema, run statements page by page, filter, count and export tables, edit rows, and see query plans. Based on work by @fsmw in #296.
