@@ -3327,22 +3327,38 @@ fn mariadb_format() -> MonitorFormat {
 }
 
 /// On MariaDB the monitor reads and shows its sessions (with MySQL's words: ids, whole-second
-/// starts), and refuses a cancel and an end with its reason, sending nothing.
+/// starts), and asks a cancel and an end as on MySQL; with the performance schema off its
+/// sessions are not told apart from later ones and the connection not confirmed, so both are
+/// refused with the reason and nothing is sent.
 #[test]
-fn a_mariadb_monitor_shows_sessions_and_refuses_actions_unsent() {
-    let mut rows = mysql_rows("SELECT count(*) FROM order_items");
-    for r in &mut rows {
-        r.thread = None;
-        r.statement = None;
+fn a_mariadb_monitor_asks_as_mysql_and_refuses_unconfirmed() {
+    use datarig_core::monitor::format::Readable;
+    let MonitorFormat::MariaDb(m) = mariadb_format() else { unreachable!("a MariaDB format") };
+    let on = MonitorFormat::MariaDb(datarig_core::monitor::MariaDbMonitor {
+        performance_schema: true,
+        statements: Readable::Yes,
+        threads: Readable::Yes,
+        ..m.clone()
+    });
+    let rows = mysql_rows("SELECT count(*) FROM order_items");
+    let mut my = sessions_on(Harness::connected(Lang::En), mysql_format(), rows.clone());
+    let mut h = sessions_on(Harness::connected(Lang::En), on, rows.clone());
+    select(&mut my, 4211);
+    select(&mut h, 4211);
+    for key in ["c", "X"] {
+        my.keys(key);
+        h.keys(key);
+        assert_eq!((asked(&h), h.overlay_kind()), (asked(&my), my.overlay_kind()), "{key}");
+        h.key(KeyCode::Esc);
+        my.key(KeyCode::Esc);
     }
-    let mut h = sessions_on(Harness::connected(Lang::En), mariadb_format(), rows);
-    assert!(monitor(&h).selected_row().is_some(), "the sessions are listed");
-    let screen = h.screen(120, 40);
-    assert!(screen.contains(" id ") || screen.contains("id "), "MySQL's words for the id: {screen}");
+    assert!(actions_sent(&mut h).is_empty(), "nothing before the answer");
+    let off = MonitorFormat::MariaDb(datarig_core::monitor::MariaDbMonitor { unconfirmed: true, ..m });
+    let mut h = sessions_on(Harness::connected(Lang::En), off, rows);
     select(&mut h, 4211);
     for key in ["c", "X"] {
         h.keys(key);
-        assert_eq!(said(&h), "datarig does not do this on this engine", "{key}");
+        assert!(!said(&h).is_empty(), "{key}");
         assert!(asked(&h).is_none(), "{key}");
         assert_eq!(h.overlay_kind(), None, "{key}");
     }

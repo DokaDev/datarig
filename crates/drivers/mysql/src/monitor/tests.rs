@@ -495,42 +495,51 @@ async fn an_action_without_the_engines_rules_sends_nothing() {
     assert_eq!(outcome, ActionOutcome::NotSent(NotSent::Stale(Stale::SessionGone)));
 }
 
-/// On a MariaDB format, MariaDB's monitor rules refuse a cancel and an end before anything is
-/// sent; a read-only profile is told first.
+/// On a MariaDB format, MariaDB's monitor rules send as MySQL's: the read of the target right
+/// before, then `KILL QUERY` or `KILL`; a read-only profile and an unconfirmed connection send
+/// nothing.
 #[tokio::test]
-async fn mariadb_rules_send_nothing() {
+async fn mariadb_rules_send_as_mysqls() {
     use datarig_core::engine::MARIADB_MONITOR;
     use datarig_core::monitor::MariaDbMonitor;
     let m = my(Flavour::Standard);
     let mariadb = MonitorFormat::MariaDb(MariaDbMonitor {
         version: 110413,
-        performance_schema: false,
-        user: "zz_admin".into(),
-        process: Readable::Yes,
-        innodb_trx: Readable::Yes,
-        metadata_locks: Readable::Unknown,
-        statements: Readable::Unknown,
-        threads: Readable::Yes,
+        performance_schema: m.performance_schema,
+        user: m.user.clone(),
+        process: m.process,
+        innodb_trx: m.innodb_trx,
+        metadata_locks: m.metadata_locks,
+        statements: m.statements,
+        threads: m.threads,
         unconfirmed: false,
         flavour: Flavour::Standard,
     });
-    for (read_only, why) in [(false, NotSent::Engine(Why::NotBuilt)), (true, NotSent::ReadOnly)] {
-        for kind in [ActionKind::Cancel, ActionKind::Terminate] {
-            let mut fake = Fake::new(vec![running(), ok()]);
-            let outcome = act_with(
-                |_| Ok(MARIADB_MONITOR),
-                &mut fake,
-                &m,
-                &mariadb,
-                read_only,
-                Some(&marker()),
-                kind,
-                &target(),
-                &mut false,
-            )
-            .await;
-            assert_eq!(outcome, ActionOutcome::NotSent(why.clone()), "{kind:?}");
-            assert!(fake.sent.is_empty(), "{:?}", fake.sent);
-        }
+    for (kind, kill) in [(ActionKind::Cancel, "KILL QUERY 63114"), (ActionKind::Terminate, "KILL 63114")] {
+        let act = |read_only: bool, marker: Option<Marker>| {
+            let mariadb = mariadb.clone();
+            let m = m.clone();
+            async move {
+                let mut fake = Fake::new(vec![running(), ok()]);
+                let outcome = act_with(
+                    |_| Ok(MARIADB_MONITOR),
+                    &mut fake,
+                    &m,
+                    &mariadb,
+                    read_only,
+                    marker.as_ref(),
+                    kind,
+                    &target(),
+                    &mut false,
+                )
+                .await;
+                (outcome, fake.sent)
+            }
+        };
+        let (outcome, sent) = act(false, Some(marker())).await;
+        assert_eq!(outcome, ActionOutcome::Acknowledged { via: Via::Standard }, "{kind:?}");
+        assert_eq!(sent, [sql::guard(&m, 63114, TOKEN), kill.to_owned()]);
+        assert_eq!(act(true, Some(marker())).await, (ActionOutcome::NotSent(NotSent::ReadOnly), Vec::new()));
+        assert_eq!(act(false, None).await, (ActionOutcome::NotSent(NotSent::Unconfirmed), Vec::new()));
     }
 }

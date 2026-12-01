@@ -22,4 +22,4 @@ and a URL starts with `mariadb://` (or `mysql://`). CI runs the driver's tests a
 | Invisible columns | Yes | Marked `invisible` in the structure and named in a table tab. `Space r u` reads them too (off by default, kept per table), and copies and exports then carry them. |
 | Cancel a running statement | Partly | Needs `performance_schema` on, which is off by default; otherwise the tab's connection is closed instead. |
 | Server monitor | Yes | Server, sessions, counters, lock waits and replication ([Server monitor](monitoring.md#mariadb)). |
-| Cancel or end sessions from the monitor | No | Refused: nothing is sent to another session. |
+| Cancel or end sessions from the monitor | Yes | As on MySQL; needs `performance_schema` on, which is off by default ([Server monitor](monitoring.md#mariadb)). |

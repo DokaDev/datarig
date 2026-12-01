@@ -11,8 +11,7 @@ use datarig_core::driver::TxRule;
 use datarig_core::driver::{
     ConnectOptions, DbCommand, DbError, DbEvent, Driver, OwnSession, PagingMode, Session, SessionRole,
 };
-use datarig_core::engine::Why;
-use datarig_core::monitor::action::{self, ActionOutcome, Denied, NotSent, Stale, Via};
+use datarig_core::monitor::action::{self, ActionOutcome, Decision, Denied, NotSent, Stale, Via};
 use datarig_core::monitor::locks::{self, Blame, Holder, Tree};
 use datarig_core::monitor::rate::{self, Pending, Rate};
 use datarig_core::monitor::replication::Running;
@@ -416,31 +415,72 @@ async fn mariadb_monitor_reads_the_server_sessions_and_lock_waits() {
     let _ = admin.disconnect().await;
 }
 
-/// On MariaDB, a cancel and an end of another session are refused before anything is sent (the
-/// session goes on); a read-only profile is told first. Nothing to check on MySQL.
+/// On MariaDB with the performance schema on, as an account with every privilege: a cancel
+/// stops only the statement of a session the test opened as its own zz_ account (the session
+/// goes on), and an end ends it; a read-only profile sends nothing. The only sessions acted on
+/// are the test's own. Nothing to check on MySQL.
 #[tokio::test(flavor = "multi_thread")]
-async fn mariadb_monitor_actions_are_refused_unsent() {
-    let test = "mariadb_monitor_actions_are_refused_unsent";
-    let Some((url, _)) = urls(test) else { return };
+async fn mariadb_monitor_cancels_and_ends_its_own_test_session() {
+    let test = "mariadb_monitor_cancels_and_ends_its_own_test_session";
+    let Some((url, admin_url)) = urls(test) else { return };
     if !mariadb(&url).await {
         return;
     }
     let pid = std::process::id();
-    let mut other = side(&url).await;
-    let id: i64 = other.query_first("SELECT CONNECTION_ID()").await.unwrap().expect("an id");
-    for read_only in [false, true] {
-        let (mut mon, _) = mariadb_monitor(&url, &format!("mdba{pid}"), read_only).await;
+    let user = format!("zz_it_mdbk_{pid}");
+    let mut admin = side(&admin_url).await;
+    let _drop_user = Cleanup { url: admin_url.clone(), sql: format!("DROP USER IF EXISTS '{user}'@'%'") };
+    admin.query_drop(format!("CREATE USER '{user}'@'%' IDENTIFIED BY 'zz-pass'")).await.unwrap();
+    let ps: Option<String> = admin.query_first("SELECT @@performance_schema").await.unwrap();
+    let (mut mon, m) = mariadb_monitor(&admin_url, &format!("mdbk{pid}"), false).await;
+    let format = MonitorFormat::MariaDb(m.clone());
+    if ps.as_deref() != Some("1") || m.unconfirmed {
+        // As MariaDB ships: nothing is offered nor sent.
+        let mut other = side(&as_user(&url, &user, "zz-pass")).await;
+        let id: i64 = other.query_first("SELECT CONNECTION_ID()").await.unwrap().expect("an id");
         let row = mon.row_when(id, |_| true).await;
         let target =
             ActionTarget { key: row.key, user: row.user.clone(), thread: row.thread, stamp: row.statement.clone() };
-        for kind in [ActionKind::Cancel, ActionKind::Terminate] {
-            let want = if read_only { NotSent::ReadOnly } else { NotSent::Engine(Why::NotBuilt) };
-            assert_eq!(mon.act(kind, &target).await, ActionOutcome::NotSent(want), "{kind:?}");
-        }
+        assert!(matches!(action::decide(&format, &row, false, ActionKind::Terminate), Decision::Refuse(_)));
+        let outcome = mon.act(ActionKind::Terminate, &target).await;
+        assert!(matches!(outcome, ActionOutcome::NotSent(_)), "{outcome:?}");
+        let alive: Option<i64> = other.query_first("SELECT 1").await.expect("the session goes on");
+        assert_eq!(alive, Some(1));
+        let _ = other.disconnect().await;
+        not_on_mariadb(test, "the performance schema is off: no action is offered or sent");
+        return;
     }
-    let alive: Option<i64> = other.query_first("SELECT 1").await.expect("the named session goes on");
+    let target_url = as_user(&url, &user, "zz-pass");
+    let mut other = side(&target_url).await;
+    let id: i64 = other.query_first("SELECT CONNECTION_ID()").await.unwrap().expect("an id");
+    let sleeping = tokio::spawn(async move {
+        let r: Result<Option<i64>, _> = other.query_first("SELECT SLEEP(30)").await;
+        (other, r)
+    });
+    let row = mon.sleeping(id).await;
+    assert_eq!(row.user.as_deref(), Some(user.as_str()), "only the test's own session");
+    assert!(matches!(action::decide(&format, &row, false, ActionKind::Cancel), Decision::Offer(_)));
+    let target = action::target(&format, &row).expect("a target");
+    let started = Instant::now();
+    assert_eq!(mon.act(ActionKind::Cancel, &target).await, ActionOutcome::Acknowledged { via: Via::Standard });
+    let (mut other, _) = sleeping.await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(20), "the statement was stopped");
+    let alive: Option<i64> = other.query_first("SELECT 1").await.expect("the session goes on");
     assert_eq!(alive, Some(1));
-    let _ = other.disconnect().await;
+
+    // A read-only profile: nothing is sent.
+    let (mut read_only, _) = mariadb_monitor(&admin_url, &format!("mdbr{pid}"), true).await;
+    let row = read_only.row_when(id, |_| true).await;
+    let target = action::target(&format, &row).expect("a target");
+    assert_eq!(read_only.act(ActionKind::Terminate, &target).await, ActionOutcome::NotSent(NotSent::ReadOnly));
+    let alive: Option<i64> = other.query_first("SELECT 1").await.expect("the session goes on");
+    assert_eq!(alive, Some(1));
+
+    let row = mon.row_when(id, |_| true).await;
+    let target = action::target(&format, &row).expect("a target");
+    assert_eq!(mon.act(ActionKind::Terminate, &target).await, ActionOutcome::Acknowledged { via: Via::Standard });
+    assert!(other.query_first::<i64, _>("SELECT 1").await.is_err(), "the session was ended");
+    let _ = admin.disconnect().await;
 }
 
 /// The server error code of `r`, if it failed with one.

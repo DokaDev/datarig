@@ -1010,47 +1010,58 @@ fn a_read_only_profile_is_refused_before_the_rules_are_looked_up() {
     }
 }
 
-/// MariaDB's monitor rules read only a MariaDB format and refuse every action on it
-/// ([`Why::NotBuilt`]) before any other question: no offer, no target, no route, no reading
-/// of a refusal. Through the registry, which has no MariaDB rules yet, the same. A read-only
-/// profile is told first.
+/// MariaDB's monitor rules answer as MySQL's on the same reads: every decision on every row of
+/// MySQL 8.4's session list, both kinds, read-only or not, the target, and an unconfirmed
+/// connection refused; the standard route and RDS's procedures; refusals read with MariaDB's
+/// grant. Crossed with the other engines' formats and rules: the engines disagree.
 #[test]
-fn mariadb_rules_refuse_every_action() {
+fn mariadb_rules_answer_as_mysqls() {
     use crate::engine::MARIADB_MONITOR;
-    use crate::monitor::{MariaDbMonitor, Readable};
-    let mariadb = MonitorFormat::MariaDb(MariaDbMonitor {
-        version: 110413,
-        performance_schema: false,
-        user: "zz_admin".into(),
-        process: Readable::Yes,
-        innodb_trx: Readable::Yes,
-        metadata_locks: Readable::Unknown,
-        statements: Readable::Unknown,
-        threads: Readable::Yes,
-        unconfirmed: false,
-        flavour: Flavour::Standard,
-    });
+    use crate::monitor::MariaDbMonitor;
     let (my, my_list) = my_root();
-    let row = by_id(&my_list, 18986).clone();
-    assert!(rules_for_with(Ok(MARIADB_MONITOR), &mariadb).is_err_and(|w| w == Why::NotBuilt));
-    assert!(rules_for(&mariadb).is_err_and(|w| w == Why::NotBuilt));
+    let MonitorFormat::MySql(m) = &my else { unreachable!("a MySQL format") };
+    let mariadb_of = |unconfirmed: bool, flavour: Flavour| {
+        MonitorFormat::MariaDb(MariaDbMonitor {
+            version: 110413,
+            performance_schema: m.performance_schema,
+            user: m.user.clone(),
+            process: m.process,
+            innodb_trx: m.innodb_trx,
+            metadata_locks: m.metadata_locks,
+            statements: m.statements,
+            threads: m.threads,
+            unconfirmed,
+            flavour,
+        })
+    };
+    let mariadb = mariadb_of(false, Flavour::Standard);
+    assert!(rules_for(&mariadb).is_ok());
+    for row in &my_list.rows {
+        for kind in BOTH {
+            for read_only in [false, true] {
+                assert_eq!(
+                    decide(&mariadb, row, read_only, kind),
+                    decide(&my, row, read_only, kind),
+                    "{} {kind:?} {read_only}",
+                    row.key.id
+                );
+            }
+        }
+        assert_eq!(target(&mariadb, row), target(&my, row));
+    }
+    let row = by_id(&my_list, 18986);
+    let unconfirmed = mariadb_of(true, Flavour::Standard);
     for kind in BOTH {
-        let refused = Decision::Refuse(Refusal::Engine(Why::NotBuilt));
-        assert_eq!(decide_with(|_| Ok(MARIADB_MONITOR), &mariadb, &row, false, kind), refused, "{kind:?}");
-        assert_eq!(decide(&mariadb, &row, false, kind), refused, "{kind:?}");
-        assert_eq!(
-            decide_with(|_| Ok(MARIADB_MONITOR), &mariadb, &row, true, kind),
-            Decision::Refuse(Refusal::ReadOnly)
-        );
+        assert_eq!(decide(&unconfirmed, row, false, kind), Decision::Refuse(Refusal::Unconfirmed));
     }
-    assert_eq!(target_with(Ok(MARIADB_MONITOR), &mariadb, &row), None);
-    assert_eq!(route_with(Ok(MARIADB_MONITOR), &mariadb), Err(Why::NotBuilt));
-    for error in
-        [NativeError::MySql { errno: MYSQL_KILL_DENIED }, NativeError::Pg { sqlstate: PG_INSUFFICIENT_PRIVILEGE }]
-    {
-        assert_eq!(denied_with(Ok(MARIADB_MONITOR), &mariadb, &who("alice"), Via::Standard, error), None);
-    }
-    // Crossed with the other engines' formats and rules: the engines disagree.
+    let standard = route(&mariadb).unwrap();
+    assert_eq!((standard.fallback, standard.guidance.grants), (None, &["CONNECTION ADMIN"][..]));
+    let rds = route(&mariadb_of(false, Flavour::AmazonRds)).unwrap();
+    assert_eq!(rds.fallback.map(|f| (f.cancel, f.terminate)), Some(("mysql.rds_kill_query", "mysql.rds_kill")));
+    let kill_denied = NativeError::MySql { errno: MYSQL_KILL_DENIED };
+    assert_eq!(denied(&mariadb, &who("alice"), Via::Standard, kill_denied), Some(Denied::Grant(&["CONNECTION ADMIN"])));
+    let rds_format = mariadb_of(false, Flavour::AmazonRds);
+    assert_eq!(denied(&rds_format, &who("rdsadmin"), Via::Standard, kill_denied), Some(Denied::ServiceSession));
     let pg = pg_format(Route::Direct);
     for format in [&pg, &my] {
         assert!(rules_for_with(Ok(MARIADB_MONITOR), format).is_err_and(|w| w == Why::EnginesDisagree));

@@ -172,7 +172,7 @@ const MYSQL_TERMS: MonitorTerms = MonitorTerms {
 };
 
 const MYSQL_STANDARD: Guidance = Guidance { grants: &["CONNECTION_ADMIN"], service_users: &[] };
-const RDS_MYSQL: Fallback =
+pub(super) const RDS_MYSQL: Fallback =
     Fallback { cancel: "mysql.rds_kill_query", terminate: "mysql.rds_kill", on: &[MYSQL_KILL_DENIED] };
 const AZURE_MYSQL: Fallback =
     Fallback { cancel: "mysql.az_kill_query", terminate: "mysql.az_kill", on: &[MYSQL_KILL_DENIED] };
@@ -257,33 +257,16 @@ impl MonitorRules for MysqlMonitorRules {
     /// a weak stamp first, then of table maintenance or of changes left half done. An end: a
     /// dialog that says non-transactional changes stay.
     fn ask(&self, f: &MonitorFormat, row: &SessionRow, kind: ActionKind) -> Ask {
-        match (f, kind) {
-            (MonitorFormat::MySql(_), ActionKind::Cancel) => {
-                let mut warnings = Vec::new();
-                if row.statement.as_ref().is_some_and(StatementStamp::weak) {
-                    warnings.push(Warning::WeakIdentity);
-                }
-                let text = row.query.as_ref();
-                if text.is_some_and(|q| maintenance(&q.text)) {
-                    warnings.push(Warning::MySqlMaintenance);
-                } else if !text.is_some_and(|q| !q.shortened && plain_read(&q.text)) {
-                    warnings.push(Warning::MySqlMayLeaveHalfDone);
-                }
-                if warnings.is_empty() { Ask::Line } else { Ask::Modal { warnings } }
-            }
-            (MonitorFormat::MySql(_), ActionKind::Terminate) => {
-                Ask::Modal { warnings: vec![Warning::MySqlTerminateKeepsNonTx] }
-            }
-            (MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_), ActionKind::Cancel | ActionKind::Terminate) => {
-                Ask::Modal {
-                    warnings: vec![
-                        Warning::WeakIdentity,
-                        Warning::MySqlMaintenance,
-                        Warning::MySqlMayLeaveHalfDone,
-                        Warning::MySqlTerminateKeepsNonTx,
-                    ],
-                }
-            }
+        match f {
+            MonitorFormat::MySql(_) => family_ask(row, kind),
+            MonitorFormat::Postgres(_) | MonitorFormat::MariaDb(_) => Ask::Modal {
+                warnings: vec![
+                    Warning::WeakIdentity,
+                    Warning::MySqlMaintenance,
+                    Warning::MySqlMayLeaveHalfDone,
+                    Warning::MySqlTerminateKeepsNonTx,
+                ],
+            },
         }
     }
 
@@ -328,6 +311,29 @@ impl MonitorRules for MysqlMonitorRules {
             },
             _ => None,
         }
+    }
+}
+
+/// How an action of `kind` on `row` of a family server (MySQL's or MariaDB's) is asked. A
+/// cancel: a line for a plain read whose whole text is shown, else a dialog that warns of a weak
+/// stamp first, then of table maintenance or of changes left half done. An end: a dialog that
+/// says non-transactional changes stay.
+pub(super) fn family_ask(row: &SessionRow, kind: ActionKind) -> Ask {
+    match kind {
+        ActionKind::Cancel => {
+            let mut warnings = Vec::new();
+            if row.statement.as_ref().is_some_and(StatementStamp::weak) {
+                warnings.push(Warning::WeakIdentity);
+            }
+            let text = row.query.as_ref();
+            if text.is_some_and(|q| maintenance(&q.text)) {
+                warnings.push(Warning::MySqlMaintenance);
+            } else if !text.is_some_and(|q| !q.shortened && plain_read(&q.text)) {
+                warnings.push(Warning::MySqlMayLeaveHalfDone);
+            }
+            if warnings.is_empty() { Ask::Line } else { Ask::Modal { warnings } }
+        }
+        ActionKind::Terminate => Ask::Modal { warnings: vec![Warning::MySqlTerminateKeepsNonTx] },
     }
 }
 

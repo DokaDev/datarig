@@ -3,8 +3,8 @@
 //! that call for them, and the grants and service accounts a refusal names; and what the
 //! monitor's views call things on each engine (`MonitorRules::terms`); and where MySQL's row lock
 //! waits are read (`format::confirms_server`, `MySqlMonitor::lock_waits`); and whether an action
-//! may be asked at all (`action::rules_for`). MariaDB's rules refuse every action, so it has no
-//! route; its terms are MySQL's, whose reads it shares.
+//! may be asked at all (`action::rules_for`). MariaDB's terms are MySQL's, whose reads it
+//! shares; its route is `KILL`, and Amazon RDS's procedures where RDS refuses it.
 
 use crate::Case;
 use crate::Engine::{self, MariaDb, MySql, Pg, Sqlite};
@@ -96,8 +96,6 @@ pub fn route_of(e: Engine, flavour: &Flavour) -> String {
     )
 }
 
-const MARIADB: &str = "Err(NotBuilt)";
-
 /// What an engine without a monitor answers.
 const NO_MONITOR: &str = "No(NotOnEngine)";
 
@@ -109,7 +107,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
             expect: &[
                 (Pg, "Standard | fallback none | grants [\"pg_signal_backend\"] | service []"),
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
-                (MariaDb, MARIADB),
+                (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
@@ -125,7 +123,10 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                     MySql,
                     "AmazonRds | fallback mysql.rds_kill_query / mysql.rds_kill on [1095] | grants [\"CONNECTION_ADMIN\"] | service [\"rdsadmin\"]",
                 ),
-                (MariaDb, MARIADB),
+                (
+                    MariaDb,
+                    "AmazonRds | fallback mysql.rds_kill_query / mysql.rds_kill on [1095] | grants [\"CONNECTION ADMIN\"] | service [\"rdsadmin\"]",
+                ),
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
@@ -141,7 +142,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                     MySql,
                     "AmazonAurora | fallback mysql.rds_kill_query / mysql.rds_kill on [1095] | grants [\"CONNECTION_ADMIN\"] | service [\"rdsadmin\"]",
                 ),
-                (MariaDb, MARIADB),
+                (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
@@ -155,7 +156,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                 ),
                 // Not listed for MySQL: the standard route.
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
-                (MariaDb, MARIADB),
+                (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
@@ -168,7 +169,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                     "GoogleAlloyDb | fallback none | grants [\"alloydbsuperuser\", \"pg_signal_backend\"] | service []",
                 ),
                 (MySql, "Standard | fallback none | grants [\"CONNECTION_ADMIN\"] | service []"),
-                (MariaDb, MARIADB),
+                (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
@@ -184,7 +185,7 @@ pub fn route_cases() -> Vec<Case<Flavour>> {
                     MySql,
                     "AzureDatabase | fallback mysql.az_kill_query / mysql.az_kill on [1095] | grants [\"CONNECTION_ADMIN\"] | service [\"azure_superuser\"]",
                 ),
-                (MariaDb, MARIADB),
+                (MariaDb, "Standard | fallback none | grants [\"CONNECTION ADMIN\"] | service []"),
                 (Sqlite, "No(NotOnEngine)"),
             ],
         },
@@ -215,7 +216,7 @@ pub fn acts_of(e: Engine, flavour: &Flavour) -> String {
     format!("registry {} | own rules {}", answer(rules_for(&format)), answer(rules_for_with(Ok(own), &format)))
 }
 
-/// Actions are asked on PostgreSQL and MySQL on every provider; on MariaDB never yet.
+/// Actions are asked on PostgreSQL, MySQL and MariaDB on every provider.
 pub fn acts_cases() -> Vec<Case<Flavour>> {
     let case = |name, input| Case {
         name,
@@ -223,7 +224,7 @@ pub fn acts_cases() -> Vec<Case<Flavour>> {
         expect: &[
             (Pg, "registry Ok | own rules Ok"),
             (MySql, "registry Ok | own rules Ok"),
-            (MariaDb, "registry Err(NotBuilt) | own rules Err(NotBuilt)"),
+            (MariaDb, "registry Ok | own rules Ok"),
             (Sqlite, NO_MONITOR),
         ],
     };

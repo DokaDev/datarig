@@ -3,8 +3,7 @@
 The Monitor tab shows what a connection's server says about its load and its sessions:
 PostgreSQL 12 or later, MySQL 8.0.17 or later (Amazon Aurora MySQL from version 3) and
 MariaDB 10.6 or later, self-managed or a managed service. On an older server the tab says there
-is no server monitor there and why; `r` tries again. On MariaDB cancelling or ending another
-session is refused (see [MariaDB](#mariadb)). It reads, and acts on the server only when you
+is no server monitor there and why; `r` tries again. It reads, and acts on the server only when you
 ask it to: `c` cancels a session's statement and `X` ends
 a session (see [Cancelling and ending sessions](#cancelling-and-ending-sessions)).
 
@@ -366,7 +365,11 @@ read as on MySQL; what differs:
   `Gtid_Slave_Pos`) are shown as the server writes them, and when it last heard from its source
   is not reported. This read is not bounded by `max_statement_time`; the monitor's own deadline
   is. The replicas connected to it are its binary log dump threads.
-- `c` and `X` are refused: nothing is sent to another session.
+- `c` and `X` work as on MySQL, with the same checks and questions. The monitor's connection is
+  confirmed to reach the server directly, and a session told apart from a later one, through the
+  performance schema: with it off (as MariaDB ships) both are refused and nothing is sent. On
+  Amazon RDS for MariaDB a refused `KILL` goes through `mysql.rds_kill_query` and
+  `mysql.rds_kill`. A refused action names `CONNECTION ADMIN`, the grant that allows it.
 
 ## What the account sees
 
