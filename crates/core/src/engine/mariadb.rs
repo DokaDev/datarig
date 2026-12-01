@@ -1,6 +1,7 @@
 //! MariaDB's row of the registry. Its profiles use MySQL's URL form and session presets, and
 //! a form row and icon of their own.
 
+use super::mysql::{RDS_MYSQL, family_ask};
 use super::mysql_family::{
     DEFAULT_MODE, FAMILY_FORM, FamilyCancel, FamilyCatalogue, FamilyDdl, FamilyExport, FamilyFilter, FamilySession,
     FamilySort, FamilyText, FamilyTx, FamilyValues, family_classifier, family_duplicates_choice, family_filter_calls,
@@ -15,7 +16,10 @@ use super::{
     PlanRules, RiskRules, Routes, ServerFacts, Support, Transport, Why,
 };
 use crate::driver::{EditFormat, ExplainFormat, Hierarchy};
-use crate::monitor::action::{ActionKind, ActionRoute, ActionTarget, Ask, Denied, Guidance, NativeError, Via, Warning};
+use crate::monitor::action::{
+    ActionKind, ActionRoute, ActionTarget, Ask, Denied, Guidance, MYSQL_EXECUTE_DENIED, MYSQL_KILL_DENIED,
+    MYSQL_NEEDS_PRIVILEGE, NativeError, Via, Warning,
+};
 use crate::monitor::{Flavour, MonitorFormat, SessionRow};
 use crate::profile::dsn::Scheme;
 use crate::sql::dialect::{Dialect, Language};
@@ -118,8 +122,7 @@ impl PlanRules for MariadbPlan {
     }
 }
 
-/// MariaDB's monitor rules (its registry row's): the monitor's views read MariaDB, and every
-/// action on another session is refused ([`MonitorRules::acts`]), before anything is sent.
+/// MariaDB's monitor rules (its registry row's).
 pub static MARIADB_MONITOR: &dyn MonitorRules = &MariadbMonitorRules;
 
 /// What a monitor may do to the other sessions of MariaDB's servers: nothing yet.
@@ -149,19 +152,22 @@ const MARIADB_TERMS: MonitorTerms = MonitorTerms {
     },
 };
 
-/// MariaDB's action route: `KILL`, which needs `CONNECTION ADMIN` (or `SUPER`) for other
-/// accounts' sessions. No provider's procedures: no action is sent.
+/// MariaDB's action routes: `KILL`, which needs `CONNECTION ADMIN` (or `SUPER`) for other
+/// accounts' sessions, and on Amazon RDS, which refuses it there, its procedures (MySQL's).
 static MARIADB_ROUTES: Routes = Routes {
-    standard: ActionRoute {
-        flavour: Flavour::Standard,
-        fallback: None,
-        guidance: Guidance { grants: &["CONNECTION ADMIN"], service_users: &[] },
-    },
-    providers: &[],
+    standard: ActionRoute { flavour: Flavour::Standard, fallback: None, guidance: MARIADB_STANDARD },
+    providers: &[ActionRoute {
+        flavour: Flavour::AmazonRds,
+        fallback: Some(RDS_MYSQL),
+        guidance: Guidance { grants: MARIADB_STANDARD.grants, service_users: &["rdsadmin"] },
+    }],
 };
 
-/// Every question but [`MonitorRules::reads`] and [`MonitorRules::acts`] answers on the side
-/// that offers and sends nothing: none of them is asked while `acts` refuses.
+const MARIADB_STANDARD: Guidance = Guidance { grants: &["CONNECTION ADMIN"], service_users: &[] };
+
+/// As on MySQL, whose session reads and statements MariaDB's monitor shares: an action is sent
+/// only on a connection confirmed direct when it opened (its marker, which needs the performance
+/// schema on), to a session told apart by its thread, after a read right before it.
 impl MonitorRules for MariadbMonitorRules {
     fn reads(&self, f: &MonitorFormat) -> bool {
         match f {
@@ -170,44 +176,56 @@ impl MonitorRules for MariadbMonitorRules {
         }
     }
 
-    /// Never yet: cancelling and ending other sessions is not built.
+    /// Always on its own servers.
     fn acts(&self, f: &MonitorFormat) -> Result<(), Why> {
         match f {
-            MonitorFormat::MariaDb(_) => Err(Why::NotBuilt),
+            MonitorFormat::MariaDb(_) => Ok(()),
             MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => Err(Why::EnginesDisagree),
         }
     }
 
-    /// Always: the monitor connection's own check is not built.
-    fn unconfirmed(&self, _: &MonitorFormat) -> bool {
-        true
+    /// When the connection's marker was not found on its own id when it opened.
+    fn unconfirmed(&self, f: &MonitorFormat) -> bool {
+        match f {
+            MonitorFormat::MariaDb(m) => m.unconfirmed,
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => true,
+        }
     }
 
-    /// Never: how a session is told apart from a later one is not built.
-    fn identifies(&self, _: &MonitorFormat, _: &SessionRow) -> bool {
+    /// Always: the id, with the thread where it is read (the driver refuses a target with
+    /// neither its start nor its thread).
+    fn identifies(&self, f: &MonitorFormat, _: &SessionRow) -> bool {
+        match f {
+            MonitorFormat::MariaDb(_) => true,
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => false,
+        }
+    }
+
+    /// No: an unconfirmed connection sends nothing at all ([`MonitorRules::unconfirmed`]).
+    fn end_needs_start(&self) -> bool {
         false
     }
 
-    /// Yes: the stricter side.
-    fn end_needs_start(&self) -> bool {
-        true
+    /// Never: a connection not confirmed direct is [`MonitorRules::unconfirmed`].
+    fn pooled(&self, f: &MonitorFormat) -> bool {
+        match f {
+            MonitorFormat::MariaDb(_) => false,
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => true,
+        }
     }
 
-    /// Always: the connection is not known to reach the server directly.
-    fn pooled(&self, _: &MonitorFormat) -> bool {
-        true
-    }
-
-    /// A dialog with every warning of the family's servers and of a pooler.
-    fn ask(&self, _: &MonitorFormat, _: &SessionRow, _: ActionKind) -> Ask {
-        Ask::Modal {
-            warnings: vec![
-                Warning::WeakIdentity,
-                Warning::MySqlMaintenance,
-                Warning::MySqlMayLeaveHalfDone,
-                Warning::MySqlTerminateKeepsNonTx,
-                Warning::PoolerSharedBackend,
-            ],
+    /// As on MySQL ([`family_ask`]).
+    fn ask(&self, f: &MonitorFormat, row: &SessionRow, kind: ActionKind) -> Ask {
+        match f {
+            MonitorFormat::MariaDb(_) => family_ask(row, kind),
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => Ask::Modal {
+                warnings: vec![
+                    Warning::WeakIdentity,
+                    Warning::MySqlMaintenance,
+                    Warning::MySqlMayLeaveHalfDone,
+                    Warning::MySqlTerminateKeepsNonTx,
+                ],
+            },
         }
     }
 
@@ -215,9 +233,29 @@ impl MonitorRules for MariadbMonitorRules {
         &MARIADB_ROUTES
     }
 
-    /// Never read: no action is sent.
-    fn denied(&self, _: &MonitorFormat, _: &ActionTarget, _: Via, _: NativeError) -> Option<Denied> {
-        None
+    /// The provider's own session; the grant that allows `KILL` (MariaDB refuses another
+    /// account's session, and a more privileged one, with the same code); the provider's
+    /// procedure the account may not call.
+    fn denied(&self, f: &MonitorFormat, target: &ActionTarget, via: Via, e: NativeError) -> Option<Denied> {
+        let m = match f {
+            MonitorFormat::MariaDb(m) => m,
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => return None,
+        };
+        let errno = match e {
+            NativeError::MySql { errno } => errno,
+            NativeError::Pg { .. } => return None,
+        };
+        let guidance = self.routes().of(m.flavour).guidance;
+        let service = target.user.as_deref().is_some_and(|u| guidance.service_users.contains(&u));
+        match errno {
+            MYSQL_KILL_DENIED | MYSQL_NEEDS_PRIVILEGE if service => Some(Denied::ServiceSession),
+            MYSQL_KILL_DENIED | MYSQL_NEEDS_PRIVILEGE => Some(Denied::Grant(guidance.grants)),
+            MYSQL_EXECUTE_DENIED => match via {
+                Via::Procedure(name) => Some(Denied::ProcedureDenied(name)),
+                Via::Standard => None,
+            },
+            _ => None,
+        }
     }
 
     fn terms(&self) -> &'static MonitorTerms {
