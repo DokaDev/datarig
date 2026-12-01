@@ -77,6 +77,9 @@ impl Server {
             if self.tls12_only { &[&rustls::version::TLS12] } else { rustls::DEFAULT_VERSIONS };
         let chain = CertificateDer::pem_slice_iter(self.cert.as_bytes()).collect::<Result<Vec<_>, _>>().unwrap();
         let key = PrivateKeyDer::from_pem_slice(self.key.as_bytes()).unwrap();
+        // As it is: rustls's own check that the key is the certificate's cannot read a
+        // version 1 certificate, and one test pairs a certificate with another key.
+        let key = provider.key_provider.load_private_key(key).unwrap();
         let builder =
             rustls::ServerConfig::builder_with_provider(provider.clone()).with_protocol_versions(versions).unwrap();
         let builder = match &self.clients {
@@ -90,7 +93,17 @@ impl Server {
                 builder.with_client_cert_verifier(verifier)
             }
         };
-        builder.with_single_cert(chain, key).unwrap()
+        builder.with_cert_resolver(Arc::new(Fixed(Arc::new(rustls::sign::CertifiedKey::new(chain, key)))))
+    }
+}
+
+/// The server's one certificate and key.
+#[derive(Debug)]
+struct Fixed(Arc<rustls::sign::CertifiedKey>);
+
+impl rustls::server::ResolvesServerCert for Fixed {
+    fn resolve(&self, _: rustls::server::ClientHello<'_>) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.clone())
     }
 }
 
@@ -275,6 +288,110 @@ fn files_that_cannot_be_used_are_errors_naming_the_file() {
     let bad = Connector::new(&settings("verify-full", Some(&ca_file), None), "not a host").err();
     assert_eq!(bad, Some(TlsProblem::HostNotCheckable { host: "not a host".into() }));
     assert!(Connector::new(&settings("verify-ca", Some(&ca_file), None), "not a host").is_ok());
+}
+
+/// DER: a tag, its length and `content`.
+fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    match content.len() {
+        n @ 0..=0x7f => out.push(n as u8),
+        n @ 0x80..=0xff => out.extend([0x81, n as u8]),
+        n => out.extend([0x82, (n >> 8) as u8, n as u8]),
+    }
+    out.extend_from_slice(content);
+    out
+}
+
+/// A version 1 certificate (no `[0] version`, no extensions) for `key`, self-signed by `signer`
+/// (ECDSA P-256 with SHA-256), as PEM: what SQL Server makes for itself when given none. rcgen
+/// writes version 3 only.
+fn v1_certificate(key: &KeyPair, signer: &KeyPair) -> String {
+    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
+    let ecdsa_sha256 = tlv(0x30, &tlv(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]));
+    let name = tlv(0x30, &tlv(0x31, &tlv(0x30, &[tlv(0x06, &[0x55, 0x04, 0x03]), tlv(0x0c, b"sqlserver")].concat())));
+    let validity = tlv(0x30, &[tlv(0x17, b"250101000000Z"), tlv(0x18, b"20991231000000Z")].concat());
+    let tbs = tlv(
+        0x30,
+        &[
+            tlv(0x02, &[0x01]),
+            ecdsa_sha256.clone(),
+            name.clone(),
+            validity,
+            name,
+            rcgen::PublicKeyData::subject_public_key_info(key),
+        ]
+        .concat(),
+    );
+    let rng = ring::rand::SystemRandom::new();
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &signer.serialize_der(), &rng).unwrap();
+    let signature = pair.sign(&rng, &tbs).unwrap();
+    let bits = [&[0u8][..], signature.as_ref()].concat();
+    let der = tlv(0x30, &[tbs, ecdsa_sha256, tlv(0x03, &bits)].concat());
+    let body = base64(&der);
+    let lines: Vec<&str> = body.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap()).collect();
+    format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"))
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { ABC[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_version_1_certificate_is_taken_unchecked_and_its_key_must_sign() {
+    // SQL Server's own self-signed certificate is version 1, which rustls's check of the
+    // handshake signature cannot read. The modes that check nothing of it still check that
+    // its key signed the handshake, over TLS 1.3 and 1.2.
+    let key = KeyPair::generate().unwrap();
+    let cert = v1_certificate(&key, &key);
+    assert!(der::v1_public_key(&CertificateDer::from_pem_slice(cert.as_bytes()).unwrap()).is_some());
+    for tls12_only in [false, true] {
+        let server = Server { tls12_only, ..Server::new((cert.clone(), key.serialize_pem())) };
+        let version = if tls12_only { TlsVersion::Tls12 } else { TLS13 };
+        for mode in ["prefer", "require"] {
+            let got = talk(&server, &settings(mode, None, None), "db.test").await;
+            assert_eq!(
+                got,
+                Ok(Encryption::Tls { version, verified: Verified::No }),
+                "{mode}, TLS 1.2 only: {tls12_only}"
+            );
+        }
+        // The certificate names one key, the server signs with another: refused.
+        let other = KeyPair::generate().unwrap();
+        let server = Server { tls12_only, ..Server::new((v1_certificate(&key, &key), other.serialize_pem())) };
+        assert!(
+            talk(&server, &settings("require", None, None), "db.test").await.is_err(),
+            "TLS 1.2 only: {tls12_only}"
+        );
+        // A check of the chain does not take it.
+        let dir = Dir::new(&format!("v1-{tls12_only}"));
+        let ca = dir.file("ca.pem", &cert);
+        let server = Server { tls12_only, ..Server::new((cert.clone(), key.serialize_pem())) };
+        assert!(talk(&server, &settings("verify-ca", Some(&ca), None), "db.test").await.is_err());
+    }
+    // A version 3 certificate: none read this way.
+    let (v3, _) = Ca::new("v3").leaf(&["db.test"], |_| {});
+    assert_eq!(der::v1_public_key(&CertificateDer::from_pem_slice(v3.as_bytes()).unwrap()), None);
+}
+
+#[test]
+fn the_client_configuration_is_the_connectors_own() {
+    // A client that runs the handshake itself (SQL Server's) gets the configuration the
+    // connector's handshake uses and the name its certificate is checked against.
+    let connector = Connector::new(&settings("verify-full", None, None), "[::1]").unwrap().unwrap();
+    let (config, name) = connector.client_config();
+    assert!(Arc::ptr_eq(&config, &connector.config));
+    assert_eq!(name, ServerName::try_from("::1").unwrap());
+    assert!(!config.enable_sni, "no SNI for an IP address");
+    let connector = Connector::new(&settings("require", None, None), "db.test").unwrap().unwrap();
+    assert_eq!(connector.client_config().1, ServerName::try_from("db.test").unwrap());
 }
 
 #[test]
