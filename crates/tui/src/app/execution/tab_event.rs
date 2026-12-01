@@ -1257,6 +1257,7 @@ impl App {
         }
         if first_page {
             self.type_kinds_for_tab(id);
+            self.json_columns_mark(id);
         }
         if let (Some(target), Some(t)) = (rows_for, self.tabs.get_mut(id)) {
             let (in_block, epoch) = (t.exec.in_block, t.exec.tx_epoch);

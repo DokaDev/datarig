@@ -140,4 +140,9 @@ impl Family for MySql {
     fn json_checks(&self) -> &'static str {
         ""
     }
+
+    /// None, as [`Family::json_checks`].
+    fn catalogue_json_checks(&self) -> &'static str {
+        ""
+    }
 }

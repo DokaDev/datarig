@@ -1199,6 +1199,48 @@ async fn a_filter_on_a_column_named_current_role_reads_the_column() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A JSON column in a console result: MariaDB's (a `LONGTEXT` with its own `json_valid` check,
+/// marked by the profile's key catalogue) is shown and exported as JSON as MySQL's (a type of its
+/// own) always was; a text column is not. Makes `shop.zz_it_jsoncol_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_json_column_in_a_console_result_exports_as_json() {
+    let Some((url, admin)) = urls("a_json_column_in_a_console_result_exports_as_json") else { return };
+    let t = format!("shop.zz_it_jsoncol_{}", std::process::id());
+    let _t = Made::make(
+        &admin,
+        &[
+            format!("CREATE TABLE {t} (id INT PRIMARY KEY, doc JSON, note LONGTEXT)"),
+            format!(r#"INSERT INTO {t} VALUES (1, '{{"a": [1, 2]}}', '{{"a": 1}}'), (2, NULL, NULL)"#),
+        ],
+        &[format!("DROP TABLE IF EXISTS {t}")],
+    )
+    .await;
+    let (mut app, mut rx) = app_on(&url, "jsoncol", None).await;
+    let id = first(&app);
+    // The profile's keys are read after it connected: the run waits for them.
+    pump(&mut app, &mut rx, 30, |a| a.conns.keys_in(Some(id), None).catalog().is_some()).await;
+    run(&mut app, &mut rx, &format!("SELECT id, doc, note FROM {t} ORDER BY id")).await;
+    let Results::Rows(rs) = &app.tab().results else { panic!("rows: {:?}", notes(&app)) };
+    let json: Vec<bool> = rs.columns.iter().map(|c| c.meta.json).collect();
+    assert_eq!(json, [false, true, false]);
+    let dir = std::env::temp_dir().join(format!("datarig-it-myjsoncol-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rows.json");
+    let req = app.export_request(&format!("json fetched {}", path.display())).unwrap();
+    app.start_export(req);
+    let tab = app.tab().id;
+    pump(&mut app, &mut rx, 60, |a| !a.exporting(tab)).await;
+    let file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let want = serde_json::json!([
+        {"id": 1, "doc": {"a": [1, 2]}, "note": "{\"a\": 1}"},
+        {"id": 2, "doc": null, "note": null},
+    ]);
+    assert_eq!(file, want);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A test of a table shape MySQL does not have says so on stderr when the server is MySQL.
 fn only_on_mariadb(test: &str) {
     let _ = writeln!(std::io::stderr(), "MYSQL {test}: MariaDB-only shape");

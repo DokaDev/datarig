@@ -273,6 +273,12 @@ impl EditState {
         self.bound = bound;
     }
 
+    /// Whether the rows were read under tab binding `binding` in `database` (`None`: the
+    /// profile's own): the tab has not been bound to another profile or database since.
+    pub(super) fn read_under(&self, binding: u64, database: Option<&str>) -> bool {
+        self.bound.as_ref().is_some_and(|b| b.binding == binding && b.database.as_deref() == database)
+    }
+
     /// How many new rows an Apply added (shown after the rows read, before the new rows).
     pub fn applied_new(&self) -> usize {
         self.applied.as_ref().map_or(0, |a| a.new.len())

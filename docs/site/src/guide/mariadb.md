@@ -18,7 +18,7 @@ and a URL starts with `mariadb://` (or `mysql://`). CI runs the driver's tests a
 | Show and open DDL | Yes | As for MySQL. |
 | Query plans | Yes | Asked as JSON (`EXPLAIN FORMAT=JSON`), never with `ANALYZE` ([Plans](plans.md)). |
 | Row estimates | Partly | Only for a read of one table; otherwise no estimate. |
-| JSON columns | Yes | A `LONGTEXT` column with its own `json_valid` check is shown as JSON in a table tab. |
+| JSON columns | Yes | A `LONGTEXT` column with its own `json_valid` check is shown as JSON in table tabs and console results, and copied and exported as JSON. |
 | Invisible columns | Yes | Marked `invisible` in the structure and named in a table tab; reads and exports still leave them out. |
 | Cancel a running statement | Partly | Needs `performance_schema` on, which is off by default; otherwise the tab's connection is closed instead. |
 | Server monitor | No | Not built for MariaDB: its system tables differ from MySQL's. |

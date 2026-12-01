@@ -47,10 +47,12 @@ pub enum Element {
 impl Kind {
     /// The kind of a result column, from the kind of value the driver says it holds. A kind the
     /// driver does not name ([`ValueKind::Other`]), or a type of the database's own named like
-    /// an array, is read from the type's name ([`Kind::of`]), as it always was.
+    /// an array, is read from the type's name ([`Kind::of`]), as it always was. A text column
+    /// marked as holding JSON documents ([`ColumnMeta::json`]: MariaDB's JSON) is JSON.
     pub fn of_column(c: &ColumnMeta) -> Kind {
         match c.kind {
             ValueKind::Array(_) => Kind::from(c.kind),
+            ValueKind::Text if c.json => Kind::Json,
             ValueKind::Other => Kind::of(&c.type_name, c.numeric, c.json),
             // Whatever its kind: a type of the database's own (a domain over a number, say) may
             // be named like an array, and such a name always made it one.

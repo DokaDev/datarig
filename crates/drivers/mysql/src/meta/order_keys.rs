@@ -125,10 +125,13 @@ type CheckRow = (Option<String>, Option<String>, Option<String>);
 /// writes the check of its JSON type. Any other check (one that does more, a table's, another
 /// column's) leaves it text.
 fn json_checked(checks: &[CheckRow], name: &str) -> bool {
-    let want = format!("json_valid({})", quoted(name));
-    checks.iter().any(|(check, level, clause)| {
-        check.as_deref() == Some(name) && level.as_deref() == Some("Column") && clause.as_deref() == Some(want.as_str())
-    })
+    checks.iter().any(|(check, level, clause)| json_check(check.as_deref(), level.as_deref(), clause.as_deref(), name))
+}
+
+/// Whether a check (its name, level and clause) is column `name`'s own JSON check, as
+/// [`json_checked`] reads it; the profile's key catalogue reads them so too.
+pub(crate) fn json_check(check: Option<&str>, level: Option<&str>, clause: Option<&str>, name: &str) -> bool {
+    check == Some(name) && level == Some("Column") && clause == Some(format!("json_valid({})", quoted(name)).as_str())
 }
 
 /// `name` as MariaDB writes it in a check's clause: in backticks, a backtick doubled.

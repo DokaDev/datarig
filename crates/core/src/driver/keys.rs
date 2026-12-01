@@ -102,12 +102,16 @@ pub enum Generated {
     AutoIncrement,
 }
 
-/// A column of a table: its name, its keys and how it is generated.
+/// A column of a table: its name, its keys, how it is generated and whether it holds JSON
+/// documents though its type is text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnKeys {
     pub name: String,
     pub marks: KeyMarks,
     pub generated: Generated,
+    /// MariaDB's JSON column, as [`CatalogColumn::json`] says it: a type that is JSON itself is
+    /// not marked.
+    pub json: bool,
 }
 
 /// A table (or view): its schema, name and columns by number.
@@ -194,7 +198,9 @@ impl KeyCatalog {
     pub fn add_table(&mut self, id: u32, schema: &str, name: &str, columns: impl IntoIterator<Item = (i16, String)>) {
         let columns = columns
             .into_iter()
-            .map(|(n, name)| (n, ColumnKeys { name, marks: KeyMarks::default(), generated: Generated::No }))
+            .map(|(n, name)| {
+                (n, ColumnKeys { name, marks: KeyMarks::default(), generated: Generated::No, json: false })
+            })
             .collect();
         let (s, n) = (self.names.table_key(schema), self.names.table_key(name));
         self.by_name.entry(s).or_default().entry(n).or_default().push(id);
@@ -254,6 +260,20 @@ impl KeyCatalog {
         if let Some(c) = self.tables.get_mut(&id).and_then(|t| t.columns.get_mut(&column)) {
             c.generated = g;
         }
+    }
+
+    /// Column `column` of table `id` holds JSON documents though its type is text (unknown
+    /// tables and columns are skipped).
+    pub fn set_json(&mut self, id: u32, column: i16) {
+        if let Some(c) = self.tables.get_mut(&id).and_then(|t| t.columns.get_mut(&column)) {
+            c.json = true;
+        }
+    }
+
+    /// Whether the column a result column comes from holds JSON documents though its type is
+    /// text (`false` without an origin, or for a column the catalogue does not know).
+    pub fn json(&self, origin: Option<&ColumnOrigin>) -> bool {
+        origin.and_then(|o| self.column(o)).is_some_and(|c| c.json)
     }
 
     /// The keys of the column a result column comes from (none without an origin).
