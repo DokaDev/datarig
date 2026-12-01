@@ -77,6 +77,32 @@ services:
       timeout: 3s
       retries: 60
 
+  # SQL Server 2022, Developer edition (licensed for development and test), pinned by digest.
+  # There is no ARM64 image: on Apple silicon Docker Desktop runs it under Rosetta
+  # (`platform: linux/amd64`). The image has no init directory: once it is healthy, load
+  # init-mssql/*.sql with `bash .github/scripts/load-mssql-test-db.sh datarig-mssql` (from the
+  # repository's root). Only with `--profile sqlserver`:
+  # `docker compose --profile sqlserver up -d sqlserver`.
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f
+    platform: linux/amd64
+    container_name: datarig-mssql
+    profiles: ["sqlserver"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      # The sa password (8 characters or more, three kinds); the app uses the datarig login.
+      MSSQL_SA_PASSWORD: Datarig-sa-1
+    ports:
+      - "51433:1433"
+    volumes:
+      - datarig-mssqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -b -Q 'SELECT 1' -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
   # A pooler in front of `postgres` the way many companies run one: transaction mode without
   # prepared statement support (`max_prepared_statements = 0`, PgBouncer's default before
   # 1.22), round robin over three server connections so consecutive transactions of one client
@@ -120,3 +146,4 @@ volumes:
   datarig-pgdata:
   datarig-mysqldata:
   datarig-mariadbdata:
+  datarig-mssqldata:

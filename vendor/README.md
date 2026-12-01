@@ -376,6 +376,111 @@ Drop this copy and its `[patch.crates-io]` entry once the ssh-key release russh 
 an OpenSSH P-256 key with a scalar shorter than 32 bytes (the test above passes without the
 copy).
 
+## tiberius 0.13.0
+
+| | |
+|---|---|
+| Upstream | [`tiberius`](https://crates.io/crates/tiberius) 0.13.0 from crates.io ([prisma/tiberius](https://github.com/prisma/tiberius)) |
+| License | MIT OR Apache-2.0 (`tiberius/LICENSE-MIT.txt`, `tiberius/LICENSE-APACHE.txt`) |
+| Package checksum | sha256 `e07324791de2bdaed058af4aa433a0b5ec5c0beac407a9797419c19805df2415` (the crates.io index `cksum` of the `.crate` file) |
+| Upstream commit | `7fd75bb7070fe6ea41374698abf78928bb983bda` (`tiberius/.cargo_vcs_info.json`, as published; it says the tree was `dirty` when packaged) |
+| Used through | `[patch.crates-io]` in `Cargo.toml`, with `default-features = false` and `tds80` and `rustls` (no `native-tls`, `vendored-openssl`, `winauth`, GSSAPI, `sspi-rs` nor value conversion features); the workspace `exclude`s `vendor` |
+
+### Why it is vendored
+
+SQL Server's TDS 7.x carries the TLS handshake inside its PRELOGIN packets, so the client must
+run the handshake itself: datarig-tls cannot do it over the raw stream as it does for the other
+engines. tiberius's `rustls` feature then brings its own TLS policy: tokio-rustls with its
+default features (the `aws-lc-rs` provider, C and assembly built with every build), the
+system's roots through `rustls-native-certs`, and its own trust switches (`trust_cert`, CA
+files), not the profile's TLS mode with datarig-tls's verifiers. It also gives the caller no
+way to see the transaction changes the server reports, nor what the server answered to the
+PRELOGIN's encryption option, and it sends the machine's host name, read with two `unsafe`
+calls, in every login.
+
+### What is changed
+
+Every change in the source is marked with a `datarig:` comment.
+
+**TLS from the caller**:
+
+- `src/client/config.rs`: `Config::tls_client_config(config, name)`, the rustls
+  `ClientConfig` and server name the handshake uses as they are (datarig-tls's
+  `Connector::client_config`); the struct `CallerTls` that keeps them. Without them a connection
+  that needs TLS fails (`Error::Tls`). The upstream trust and client certificate settings stay
+  and are not read by this backend (their dead-code warnings allowed under `rustls`).
+- `src/client/tls_stream/rustls_tls_stream.rs`: `TlsStream::new` runs the handshake with the
+  caller's configuration (with the `tds/8.0` ALPN protocol added for TDS 8.0 strict mode, as
+  upstream); upstream's crypto provider choice (aws-lc-rs), root store, trust bypass and client
+  certificate loading, and their tests, are removed. A rustls error that fails the handshake is
+  `Error::TlsHandshake` (the rustls error whole, for the caller to word); any other io error is
+  `Error::Io` as upstream.
+- `src/client/tls_stream.rs`: the shared CA loader (`certs`) is built for the other backends
+  only.
+- `src/error.rs`: `Error::TlsHandshake(TlsError)` and `TlsError`, a rustls error with `Eq`
+  (`Error` is `Eq`).
+- `src/tds/codec/pre_login.rs`: the encryption the connection takes from the PRELOGIN's answer
+  follows MS-TDS 2.2.6.5 where upstream did not: a client without encryption (`NOT_SUP`) and a
+  server answering `OFF`, and a client asking `OFF` of a server answering `NOT_SUP`, get no
+  encryption at all (upstream took `ON` and so needed a TLS handshake neither asked for); a
+  client without encryption and a server that requires it fail (`Error::Protocol`).
+- `Cargo.toml`: the `rustls` feature takes `tokio-rustls` (default features off, `tls12`) and
+  `tokio-util` only; `rustls-native-certs`, `rustls-webpki`, `webpki-roots` and the
+  `rustls-webpki-roots` feature are removed.
+
+**What the server reports**:
+
+- `src/tds/context.rs`, `src/tds/stream/token.rs`, `src/tds.rs`, `src/lib.rs`: the public enum
+  `TransactionEvent` (`Begin`, `Commit`, `Rollback`, `Defect`), one kept for each transaction
+  ENVCHANGE token the token stream reads, in order; the PRELOGIN's encryption answer and the
+  level taken (`src/client/connection.rs` records them).
+- `src/client.rs`: `Client::take_transaction_events`, `Client::in_transaction`,
+  `Client::server_encryption` and `Client::negotiated_encryption`.
+
+**No host name**:
+
+- `src/tds/codec/login.rs`: the login's client host name is empty unless the caller sets it
+  (`Config::client_name`); upstream read the machine's name with `gethostname` (Unix) or
+  `GetComputerNameW` (Windows), both `unsafe`. `Cargo.toml` drops `libc`.
+
+Two `unsafe` blocks stay: the `BufMut` implementations of `BytesMutWithDataColumns` and
+`BytesMutWithTypeInfo` (`src/tds/codec/token/token_row/bytes_mut_with_data_columns.rs`,
+`src/tds/codec/column_data/bytes_mut_with_type_info.rs`), which forward each call to the
+wrapped `BytesMut` and add nothing of their own.
+
+Packaging: `Cargo.toml`'s generated header comment is replaced by a note about this copy; its
+`[[example]]` and `[[test]]` targets and `[dev-dependencies]` are removed. `Cargo.toml.orig` is
+upstream's, unchanged. `tests/`, `examples/`, `docker/` (test server images and certificates),
+`docker-compose.yml`, `flake.nix`, `flake.lock`, `rust-toolchain`, `deny.toml`, `.github/`,
+`.envrc`, `.editorconfig`, `.gitleaks.toml` and the `Cargo.lock` of the published package are
+left out. `.rustfmt.toml` (upstream's) is kept, so the workspace's formatting settings do not
+rewrite upstream's code. Everything else is as published.
+
+`crates/drivers/mssql/tests/probe_mssql.rs` checks the changes against SQL Server 2022 and 2025
+(CI's `integration (SQL Server)` jobs): a login over each TLS mode and what the server says it
+got, a certificate refused by datarig-tls's verifier, the transaction changes, and a cancel
+after a dropped request or result stream.
+
+### Re-syncing with upstream
+
+1. Fetch the new release (`cargo fetch` after bumping the version, or
+   `https://static.crates.io/crates/tiberius/tiberius-<version>.crate`) and check its sha256
+   against the `cksum` in the crates.io index.
+2. Unpack it over `tiberius/`; remove what Packaging above leaves out; in `Cargo.toml` remove
+   the `[[example]]` and `[[test]]` targets and the `[dev-dependencies]`, and put the note back
+   in place of the generated header.
+3. Reapply the `datarig:` changes listed above (`git diff` of this directory against the
+   previous release shows them).
+4. Update the version, checksum and commit in the table above, then run the workspace checks
+   with `DATARIG_TEST_MSSQL_URL` and `DATARIG_TEST_MSSQL_ADMIN_URL` set (dev/README.md).
+
+### When to drop it
+
+Drop this copy and its `[patch.crates-io]` entry once a tiberius release takes the caller's
+rustls configuration without a crypto provider of its own **and** reports the transaction
+changes and the PRELOGIN answer, and switch `datarig-driver-mssql` to those APIs. Until then,
+follow each upstream release that fixes a bug or a security issue by re-syncing as above.
+
 ## Third-party code built into the binary: pg_query 6.2.0
 
 Not vendored (a normal crates.io dependency of `datarig-core`), but it compiles C code into

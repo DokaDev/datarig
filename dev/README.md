@@ -2,7 +2,7 @@
 
 Docker Compose services for developing and testing datarig: PostgreSQL 17 (with the test data
 the integration tests expect), MySQL 8.4 and MariaDB 11.4 (with the data the MySQL driver's
-tests expect), PgBouncer and an OpenSSH bastion. Every credential here is a throwaway for local
+tests expect), SQL Server 2022, PgBouncer and an OpenSSH bastion. Every credential here is a throwaway for local
 testing.
 
 ## Start
@@ -18,6 +18,7 @@ Optional services (compose profiles):
 ```sh
 docker compose --profile pooler up -d pgbouncer
 docker compose --profile mariadb up -d mariadb
+docker compose --profile sqlserver up -d sqlserver
 
 sh ssh/make-fixture.sh      # SSH keys for the bastion, written to ssh/.fixture (git-ignored)
 docker compose --profile ssh up -d --build ssh-bastion
@@ -30,6 +31,7 @@ docker compose --profile ssh up -d --build ssh-bastion
 | PostgreSQL 17 (`datarig-pg`) | 55432 | `datarig` / `datarig` | `datarig` | scram-sha-256 authentication |
 | MySQL 8.4 (`datarig-mysql`) | 53306 | `datarig` / `datarig` | `datarig` (tables in `shop`) | root password `datarig-root` |
 | MariaDB 11.4 (`datarig-mariadb`, profile `mariadb`) | 53316 | `datarig` / `datarig` | `datarig` (tables in `shop`) | root password `datarig-root`; performance_schema on |
+| SQL Server 2022 (`datarig-mssql`, profile `sqlserver`) | 51433 | `datarig` / `Datarig-pw-1` | `shop` (and `datarig`) | sa password `Datarig-sa-1`; Developer edition; see below |
 | PgBouncer 1.25 (`datarig-pgbouncer`, profile `pooler`) | 56432 | `datarig` / `datarig` | `datarig` | transaction mode, no prepared statements, round robin over three server connections, `options` dropped |
 | OpenSSH bastion (`datarig-ssh-bastion`, profile `ssh`) | 127.0.0.1:52222 | `tunnel` (key) / `pw` (password `datarig-pw`) | | forwards only to `postgres:5432`, `pgbouncer:5432` and `mysql:3306` |
 
@@ -38,6 +40,22 @@ docker compose --profile ssh up -d --build ssh-bastion
 - MySQL: `mysql://datarig:datarig@127.0.0.1:53306/shop` (the user may use `shop` and its own
   `datarig`)
 - MariaDB: `mysql://datarig:datarig@127.0.0.1:53316/shop` (likewise)
+
+### SQL Server
+
+The image is `linux/amd64` only: on Apple silicon Docker Desktop runs it under Rosetta. It has
+no init directory, so the databases and the login are loaded once the server is healthy (from
+the repository's root; loading again changes nothing):
+
+```sh
+docker compose -f dev/docker-compose.yml --profile sqlserver up -d sqlserver
+docker compose -f dev/docker-compose.yml --profile sqlserver ps sqlserver   # wait for healthy
+bash .github/scripts/load-mssql-test-db.sh datarig-mssql
+```
+
+`init-mssql/*.sql` makes the databases `shop` and `datarig` and the login `datarig`, a member of
+`db_owner` in both and of nothing on the server. The Developer edition is licensed for
+development and test only.
 
 ## Data
 
@@ -67,12 +85,14 @@ make only `zz_`-named tables, databases and accounts, and drop them.
 | `DATARIG_TEST_MYSQL_URL` | `mysql://datarig:datarig@127.0.0.1:53306/shop` |
 | `DATARIG_TEST_MYSQL_ADMIN_URL` | `mysql://root:datarig-root@127.0.0.1:53306/` (looks at the driver's sessions from the side, makes test accounts) |
 | `DATARIG_TEST_MYSQL_CLIENT` | `docker exec -i datarig-mysql mysql -udatarig -pdatarig shop` (the MySQL client of the lexer and classifier tests) |
+| `DATARIG_TEST_MSSQL_URL` | `mssql://datarig:Datarig-pw-1@127.0.0.1:51433/shop` |
+| `DATARIG_TEST_MSSQL_ADMIN_URL` | `mssql://sa:Datarig-sa-1@127.0.0.1:51433/master` (looks at the test's sessions from the side) |
 | `DATARIG_TEST_PG_TLS_URL` | `postgres://datarig:datarig@localhost:55433/datarig` (the TLS servers below) |
 | `DATARIG_TEST_MYSQL_TLS_URL` | `mysql://datarig:datarig@localhost:53307/datarig` |
 | `DATARIG_TEST_MYSQL_TLS_ADMIN_URL` | `mysql://root:datarig-root@localhost:53307/` |
 | `DATARIG_TEST_TLS_CERTS` | the directory `tls/make-certs.sh` printed |
 | `DATARIG_TEST_MYSQL_SSLMODE` | the TLS mode of the MySQL suite's profiles (default `DISABLED`; CI runs it again with `PREFERRED`) |
-| `DATARIG_REQUIRE_PG`, `DATARIG_REQUIRE_POOLER`, `DATARIG_REQUIRE_SSH`, `DATARIG_REQUIRE_MYSQL`, `DATARIG_REQUIRE_TLS` | `1` makes a missing service a failure instead of a skip |
+| `DATARIG_REQUIRE_PG`, `DATARIG_REQUIRE_POOLER`, `DATARIG_REQUIRE_SSH`, `DATARIG_REQUIRE_MYSQL`, `DATARIG_REQUIRE_MSSQL`, `DATARIG_REQUIRE_TLS` | `1` makes a missing service a failure instead of a skip |
 
 The MySQL tests run against MariaDB too: point `DATARIG_TEST_MYSQL_URL` and
 `DATARIG_TEST_MYSQL_ADMIN_URL` at port 53316 and set `DATARIG_TEST_MYSQL_CLIENT` to
@@ -108,12 +128,12 @@ sh tls/down.sh                # removes them
 ## Stop and reset
 
 ```sh
-docker compose --profile pooler --profile ssh --profile mariadb down      # stop; the data stays in named volumes
-docker compose --profile pooler --profile ssh --profile mariadb down -v   # also delete the volumes: the next start loads the init scripts again
+docker compose --profile pooler --profile ssh --profile mariadb --profile sqlserver down      # stop; the data stays in named volumes
+docker compose --profile pooler --profile ssh --profile mariadb --profile sqlserver down -v   # also delete the volumes: the next start loads the init scripts again
 ```
 
-The data lives in the named volumes `datarig-pgdata`, `datarig-mysqldata` and
-`datarig-mariadbdata`. CI does not use this file: `.github/workflows/ci.yml` starts the same
+The data lives in the named volumes `datarig-pgdata`, `datarig-mysqldata`,
+`datarig-mariadbdata` and `datarig-mssqldata`. CI does not use this file: `.github/workflows/ci.yml` starts the same
 images as service containers.
 
 ## Vim test cases

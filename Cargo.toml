@@ -6,6 +6,7 @@ members = [
     "crates/i18n",
     "crates/drivers/postgres",
     "crates/drivers/mysql",
+    "crates/drivers/mssql",
     "crates/drivers/sqlite",
     "crates/ssh",
     "crates/tls",
@@ -27,14 +28,15 @@ homepage = "https://github.com/DokaDev/datarig"
 readme = "README.md"
 keywords = ["database", "postgresql", "mysql", "tui", "sql"]
 categories = ["command-line-utilities", "database"]
-# Not on crates.io yet: the drivers need the patched tokio-postgres and mysql_async of `vendor/`
-# ([patch.crates-io] below), which a published crate cannot carry.
+# Not on crates.io yet: the drivers need the patched tokio-postgres, mysql_async and tiberius of
+# `vendor/` ([patch.crates-io] below), which a published crate cannot carry.
 publish = false
 
 [workspace.dependencies]
-# Internal crates (dependency direction: tui → core ← driver-postgres/driver-mysql, tui → ssh → core;
+# Internal crates (dependency direction: tui → core ← driver-postgres/driver-mysql/driver-mssql, tui → ssh → core;
 # tui → i18n (the UI text; core has none), tui → export-formats → core; bench → all).
 datarig-core = { path = "crates/core" }
+datarig-driver-mssql = { path = "crates/drivers/mssql" }
 datarig-driver-mysql = { path = "crates/drivers/mysql" }
 datarig-driver-postgres = { path = "crates/drivers/postgres" }
 datarig-driver-sqlite = { path = "crates/drivers/sqlite" }
@@ -124,7 +126,15 @@ shell-words = "1.1"
 # the input with datarig's own lexer before it replaces anything.
 sqlformat = "0.5"
 syn = { version = "2.0", default-features = false, features = ["full", "parsing", "visit"] }
+# SQL Server (crates/drivers/mssql), vendored (see [patch.crates-io]): TDS 7.4 and 8.0
+# (`tds80`), TLS through the `rustls` feature, which in the vendored copy takes datarig-tls's
+# rustls configuration and checks nothing itself (no aws-lc-rs, no native roots). Not
+# `native-tls`, `vendored-openssl`, `winauth`, GSSAPI or `sspi-rs` (SQL Server logins only), nor
+# `chrono` / `time` / decimal conversions (values are read as the driver decodes them).
+tiberius = { version = "0.13", default-features = false, features = ["tds80", "rustls"] }
 tokio = "1"
+# tokio streams as futures-io ones, for tiberius (in the tree through it).
+tokio-util = "0.7"
 # OSC 11: whether the terminal's background is light or dark (for theme families).
 terminal-colorsaurus = "1.0.3"
 tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"] }
@@ -149,10 +159,13 @@ todo = "warn"
 # does not decode from binary); tokio-postgres always asks for binary. mysql_async connects only
 # over a socket of its own, and the MySQL driver connects over a stream it opened (an SSH
 # tunnel's channel). ssh-key (russh's key formats, pinned by russh to this exact version)
-# refused an OpenSSH P-256 key whose scalar is shorter than 32 bytes. See vendor/README.md.
+# refused an OpenSSH P-256 key whose scalar is shorter than 32 bytes. tiberius's TLS takes its
+# own crypto provider (aws-lc-rs) and certificate checks; the copy takes datarig-tls's. See
+# vendor/README.md.
 [patch.crates-io]
 mysql_async = { path = "vendor/mysql_async" }
 ssh-key = { path = "vendor/ssh-key" }
+tiberius = { path = "vendor/tiberius" }
 tokio-postgres = { path = "vendor/tokio-postgres" }
 
 # libpg_query's parse tree is decoded (prost) and serialized (serde) by code generated in the

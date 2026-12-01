@@ -419,6 +419,67 @@ jobs:
           fi
           done
 
+  # The SQL Server driver's tests against SQL Server 2022 and 2025 (Developer edition, licensed
+  # for development and test), each in a job of its own, on Linux x86_64 only (there is no ARM64
+  # image). The server is started by a step (start-mssql.sh), which waits for it, says which
+  # sqlcmd the image ships, and loads dev/init-mssql/*.sql with it. For a docs-only pull request
+  # the steps are skipped one by one, as in `clippy`.
+  integration-mssql:
+    name: integration (SQL Server ${{ matrix.version }})
+    needs: changes
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '2022'
+            image: mcr.microsoft.com/mssql/server:2022-latest@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f
+          - version: '2025'
+            image: mcr.microsoft.com/mssql/server:2025-latest@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9
+    env:
+      DATARIG_TEST_MSSQL_URL: mssql://datarig:Datarig-pw-1@127.0.0.1:11433/shop
+      DATARIG_TEST_MSSQL_ADMIN_URL: mssql://sa:Datarig-sa-1@127.0.0.1:11433/master
+      DATARIG_REQUIRE_MSSQL: "1"
+      CODE: ${{ needs.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        if: env.CODE == 'true'
+      - name: Host ports below the ephemeral range
+        if: env.CODE == 'true'
+        run: bash .github/scripts/host-ports.sh 11433
+      - uses: Swatinem/rust-cache@v2
+        if: env.CODE == 'true'
+      - name: C compiler and libclang for pg_query
+        if: env.CODE == 'true'
+        run: bash .github/scripts/pg-query-build-deps.sh
+      - name: SQL Server ${{ matrix.version }}, loaded with dev/init-mssql/*.sql
+        if: env.CODE == 'true'
+        run: bash .github/scripts/start-mssql.sh "$IMAGE" 11433
+        env:
+          IMAGE: ${{ matrix.image }}
+      # The probes print what they found (`PROBE` lines): shown, not captured.
+      - name: The SQL Server driver's tests
+        if: env.CODE == 'true'
+        run: cargo test -p datarig-driver-mssql --locked --no-fail-fast -- --nocapture
+      # Nothing named zz is left: no database, login, or object or user in a test database.
+      - name: The tests left the SQL Server clean
+        if: ${{ env.CODE == 'true' && !cancelled() }}
+        run: |
+          left=$(docker exec zz_datarig_mssql "$MSSQL_SQLCMD" -C -S localhost -U sa -P Datarig-sa-1 -b -h -1 -W -Q "
+            SET NOCOUNT ON;
+            SELECT name FROM sys.databases WHERE name LIKE 'zz%'
+            UNION ALL SELECT name FROM sys.server_principals WHERE name LIKE 'zz%'
+            UNION ALL SELECT 'shop.' + name FROM shop.sys.objects WHERE name LIKE 'zz%'
+            UNION ALL SELECT 'shop.' + name FROM shop.sys.database_principals WHERE name LIKE 'zz%'
+            UNION ALL SELECT 'shop.' + name FROM shop.sys.schemas WHERE name LIKE 'zz%'
+            UNION ALL SELECT 'datarig.' + name FROM datarig.sys.objects WHERE name LIKE 'zz%'
+            UNION ALL SELECT 'datarig.' + name FROM datarig.sys.database_principals WHERE name LIKE 'zz%'
+            UNION ALL SELECT 'datarig.' + name FROM datarig.sys.schemas WHERE name LIKE 'zz%'")
+          if [ -n "$left" ]; then
+            echo "left on the server: $left"
+            exit 1
+          fi
+
   # Performance budgets (docs/perf.md): round trips per statement through a latency proxy
   # (exact counts, also through the SSH bastion), memory while paging 4,000,000 rows (flat past
   # the window of rows kept in memory), keystroke-to-frame time in a 5 MB file, idle memory, CPU

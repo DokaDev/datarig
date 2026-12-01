@@ -138,6 +138,14 @@ impl Connector {
         tokio_rustls::TlsConnector::from(self.config.clone()).connect(self.name.clone(), stream)
     }
 
+    /// The client's configuration and the name the server's certificate is checked against,
+    /// for a client that runs the handshake itself: SQL Server's TDS 7.x carries the TLS
+    /// handshake inside its PRELOGIN packets, so the SQL Server driver hands these to its
+    /// client instead of a stream.
+    pub fn client_config(&self) -> (Arc<ClientConfig>, ServerName<'static>) {
+        (self.config.clone(), self.name.clone())
+    }
+
     /// What a connection made by [`Self::connect`] got.
     pub fn encryption<S>(&self, stream: &TlsStream<S>) -> Encryption {
         let version = match stream.get_ref().1.protocol_version() {

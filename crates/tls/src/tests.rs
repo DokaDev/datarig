@@ -278,6 +278,19 @@ fn files_that_cannot_be_used_are_errors_naming_the_file() {
 }
 
 #[test]
+fn the_client_configuration_is_the_connectors_own() {
+    // A client that runs the handshake itself (SQL Server's) gets the configuration the
+    // connector's handshake uses and the name its certificate is checked against.
+    let connector = Connector::new(&settings("verify-full", None, None), "[::1]").unwrap().unwrap();
+    let (config, name) = connector.client_config();
+    assert!(Arc::ptr_eq(&config, &connector.config));
+    assert_eq!(name, ServerName::try_from("::1").unwrap());
+    assert!(!config.enable_sni, "no SNI for an IP address");
+    let connector = Connector::new(&settings("require", None, None), "db.test").unwrap().unwrap();
+    assert_eq!(connector.client_config().1, ServerName::try_from("db.test").unwrap());
+}
+
+#[test]
 fn disable_makes_no_connector() {
     assert!(Connector::new(&TlsSettings::plain(), "db.test").unwrap().is_none());
 }
