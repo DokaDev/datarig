@@ -562,6 +562,8 @@ impl FilterSql for MssqlFilter {
 
     /// `N'…'`, `'` doubled (a backslash is an ordinary character); a line break or a NUL as
     /// `NCHAR(n)` joined to the rest with `+`, in parentheses, so that the text stays on one line.
+    /// The first part is cast to `nvarchar(max)`: a join of shorter strings is cut at 4,000
+    /// characters.
     fn text_literal(&self, _: &Target, s: &str) -> String {
         if !s.contains(LINE_BREAKS) && !s.contains('\0') {
             return ident::mssql::quote_literal(s);
@@ -577,6 +579,9 @@ impl FilterSql for MssqlFilter {
         }
         if !rest.is_empty() {
             parts.push(ident::mssql::quote_literal(rest));
+        }
+        if let Some(first) = parts.first_mut() {
+            *first = format!("CAST({first} AS nvarchar(max))");
         }
         format!("({})", parts.join(" + "))
     }
