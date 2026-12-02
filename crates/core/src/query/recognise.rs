@@ -164,7 +164,7 @@ impl Reader<'_> {
     fn primary(&self, toks: &[Token]) -> Option<Cond> {
         let (first, last) = (toks.first()?, toks.last()?);
         if let Some(inner) = self.group(toks) {
-            return self.or(inner).map(null_aware);
+            return self.or(inner).map(null_aware).map(|c| self.or_null(c));
         }
         Some(self.predicate(toks).unwrap_or_else(|| Cond::Raw(self.src[first.start..last.end].to_string())))
     }
@@ -178,7 +178,24 @@ impl Reader<'_> {
     fn spaceship(&self) -> bool {
         match self.syntax.null_safe {
             NullSafe::Spaceship => true,
-            NullSafe::DistinctFrom => false,
+            NullSafe::DistinctFrom | NullSafe::OrNull => false,
+        }
+    }
+
+    /// SQL Server's NULL-safe inequality, `(col <> value OR col IS NULL)` ([`NullSafe::OrNull`]),
+    /// as the condition it writes so; any other condition as it is.
+    fn or_null(&self, c: Cond) -> Cond {
+        if self.syntax.null_safe != NullSafe::OrNull {
+            return c;
+        }
+        let Cond::Any(parts) = &c else { return c };
+        match parts.as_slice() {
+            [Cond::Cmp { col, op: CmpOp::Ne, value }, Cond::IsNull { col: other, negated: false }]
+                if col == other && *value != Value::Null =>
+            {
+                Cond::NotDistinct { col: col.clone(), value: value.clone(), negated: true }
+            }
+            _ => c,
         }
     }
 
@@ -447,8 +464,32 @@ impl Reader<'_> {
         }
         let e = toks.get(escape + 1).filter(|t| t.kind == Tok::Str)?;
         let bang = self.word(toks.get(escape), "ESCAPE") && escape + 2 == toks.len();
-        (bang && self.d.unquote_literal(self.text(e))? == "!").then_some(raw)
+        if !bang || self.d.unquote_literal(self.text(e))? != "!" {
+            return None;
+        }
+        match self.syntax.bracket_sets {
+            // A set of characters is kept as written; an escaped `[` is the app's plain one.
+            true if holds_set(&raw) => None,
+            true => Some(raw.replace("![", "[")),
+            false => Some(raw),
+        }
     }
+}
+
+/// Whether pattern `p` (escaped with `!`) holds a `[` that is not escaped: a set of characters
+/// where [`FilterSyntax::bracket_sets`] says so (where the app's patterns escape every `[`).
+fn holds_set(p: &str) -> bool {
+    let mut chars = p.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '!' => {
+                chars.next();
+            }
+            '[' => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether `t` (of text `src`) is the word `w`, in any case.

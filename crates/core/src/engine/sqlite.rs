@@ -424,9 +424,15 @@ impl SortRules for SqliteSort {
         NameMatch::AnyCase
     }
 
-    /// There is no `OFFSET` without a `LIMIT`: a negative one stands for none.
-    fn offset_alone(&self, offset: u64) -> String {
-        format!(" LIMIT -1 OFFSET {offset}")
+    /// `LIMIT`, and `OFFSET` after it. There is no `OFFSET` without a `LIMIT`: a negative one
+    /// stands for none.
+    fn cap(&self, sql: &str, limit: Option<u64>, offset: Option<u64>) -> String {
+        match (limit, offset) {
+            (Some(n), Some(m)) => format!("{sql} LIMIT {n} OFFSET {m}"),
+            (Some(n), None) => format!("{sql} LIMIT {n}"),
+            (None, Some(m)) => format!("{sql} LIMIT -1 OFFSET {m}"),
+            (None, None) => sql.to_string(),
+        }
     }
 
     /// Always quoted: a bare name may be a keyword the library reads as one.
@@ -532,6 +538,10 @@ static SQLITE_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     m_bang: false,
     shape: FilterShape::Tokens,
     ci_collations: false,
+    bracket_sets: false,
+    unknown_calls_asked: false,
+    bool_words: true,
+    iso_dates: false,
 };
 
 impl FilterSql for SqliteFilter {

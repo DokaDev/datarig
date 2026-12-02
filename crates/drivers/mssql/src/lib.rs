@@ -17,6 +17,7 @@ mod connect;
 mod driver;
 mod engine;
 mod meta;
+mod own;
 mod query;
 mod session;
 mod target;

@@ -8,22 +8,25 @@
 //! others a statement may name.
 
 use super::{
-    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, Fact,
-    FilterCalls, FormFields, InputRules, NameMatch, OpenVerdict, PresetSettings, ReadOnlyProof, ResultTables,
-    RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict,
-    TypedName, ValueRules, Why,
+    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, ExportRules,
+    Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like, NameMatch,
+    NullSafe, OpenVerdict, PresetSettings, ReadOnlyProof, ResultTables, RiskRules, ServerFacts, SessionRules,
+    SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict, TypedName, ValueRules, Why,
 };
-use crate::driver::{Hierarchy, ReadIn, ServerMessage, SessionRole, ValueKind};
+use crate::driver::{ColumnMeta, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
 use crate::edit::input::{self, TypeName};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
+use crate::export::keyset::{self, NotKeyset};
 use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
 use crate::profile::dsn::Scheme;
 use crate::profile::session::Wait;
-use crate::query::Nulls;
+use crate::query::{
+    CaseMode, ColumnKind, Compares, GROUP_PREVIEW, LINE_BREAKS, NoEquality, Nulls, RenderError, Target, base_type,
+};
 use crate::sql::dialect::{Dialect, DollarQuotes, Language};
 use crate::sql::ident;
-use crate::sql::risk::Classifier;
 use crate::sql::risk::mysql::Judged;
+use crate::sql::risk::{Classifier, mssql};
 use std::time::Duration;
 
 pub static SPEC: EngineSpec = EngineSpec {
@@ -44,12 +47,12 @@ pub static SPEC: EngineSpec = EngineSpec {
     session: &MssqlSession,
     cancel: &MssqlCancel,
     values: &MssqlValues,
-    export: Fact::No(Why::NotBuilt),
+    export: Fact::Known(&MssqlExport),
     edit: Fact::No(Why::NotBuilt),
     catalogue: &MssqlCatalogue,
     ddl: Fact::Known(&MssqlDdl),
     sort: &MssqlSort,
-    filter: Fact::No(Why::NotBuilt),
+    filter: Fact::Known(&MssqlFilter),
     plan: Fact::No(Why::NotBuilt),
     monitor: Fact::No(Why::NotBuilt),
 };
@@ -100,7 +103,8 @@ impl RiskRules for MssqlRisk {
         None
     }
 
-    /// None either way: no filter is written on SQL Server yet.
+    /// None either way: a filter's calls are judged by the classifier, as any statement's (a
+    /// built-in on its list reads, any other is not known).
     fn filter_calls(&self) -> FilterCalls {
         FilterCalls { allowed: &[], refused: &[] }
     }
@@ -453,9 +457,16 @@ impl SortRules for MssqlSort {
         NameMatch::Exact
     }
 
-    /// `OFFSET n ROWS`, which the server takes only after an `ORDER BY`.
-    fn offset_alone(&self, offset: u64) -> String {
-        format!(" OFFSET {offset} ROWS")
+    /// `OFFSET m ROWS`, then `FETCH NEXT n ROWS ONLY` for a limit (T-SQL has no `LIMIT`). The
+    /// server takes them only after an `ORDER BY`: a statement that sorts nothing is given
+    /// `ORDER BY (SELECT NULL)`, which keeps the rows in no order, as it read them.
+    fn cap(&self, sql: &str, limit: Option<u64>, offset: Option<u64>) -> String {
+        if limit.is_none() && offset.is_none() {
+            return sql.to_string();
+        }
+        let order = if mssql::ordered(sql) { "" } else { " ORDER BY (SELECT NULL)" };
+        let fetch = limit.map_or(String::new(), |n| format!(" FETCH NEXT {n} ROWS ONLY"));
+        format!("{sql}{order} OFFSET {} ROWS{fetch}", offset.unwrap_or(0))
     }
 
     /// Always in brackets: a bare name may be a keyword.
@@ -472,3 +483,253 @@ impl SortRules for MssqlSort {
 /// The words the server reads, written bare, as a value of the moment or of the session rather
 /// than as a column of that name.
 const BARE_CALLS: [&str; 5] = ["CURRENT_TIMESTAMP", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER"];
+
+/// How SQL Server's tables are read for an export.
+struct MssqlExport;
+
+impl ExportRules for MssqlExport {
+    /// Integers, exact decimals (`decimal`, `numeric`) and Unicode text (`nchar`, `nvarchar`),
+    /// each of which compares with its literal as its index orders it. Text of a code page
+    /// (`char`, `varchar`) is not: compared with a Unicode literal it is converted, and under a
+    /// SQL collation (`SQL_Latin1_General_CP1_CI_AS`) converted text sorts otherwise than the
+    /// index does. A float rounds, and a date or time is written as text the session's date
+    /// format reads.
+    fn key_kind(&self, c: &ColumnMeta, _: bool) -> Result<Kind, NotKeyset> {
+        let ty = base_type(&c.type_name);
+        match c.kind {
+            ValueKind::Integer => Ok(Kind::Number),
+            ValueKind::Decimal if matches!(ty.as_str(), "decimal" | "numeric") => Ok(Kind::Number),
+            ValueKind::Text if matches!(ty.as_str(), "nchar" | "nvarchar") => Ok(Kind::Text),
+            _ => Err(NotKeyset::Kind(c.name.clone())),
+        }
+    }
+
+    /// The row compare written out (`k1 > v1 OR (k1 = v1 AND k2 > v2)`): T-SQL has no row
+    /// values. `None` when a value is not of its column's kind as written: a number not written
+    /// bare, text not written as a Unicode string.
+    fn after(&self, names: &[String], values: &[String], kinds: &[Kind]) -> Option<String> {
+        let exact = |(v, k): (&String, &Kind)| match k {
+            Kind::Number => export::sql_number(v),
+            Kind::Text => v.starts_with("N'") && Dialect::Mssql.unquote_literal(v).is_some(),
+            _ => false,
+        };
+        if names.is_empty() || names.len() != values.len() || !values.iter().zip(kinds).all(exact) {
+            return None;
+        }
+        Some(keyset::expanded(names, values))
+    }
+
+    /// Always: text comes as the server's characters, a code page's decoded by its collation
+    /// (never with a character replaced).
+    fn text_read_whole(&self, _: Option<&SessionValues>) -> bool {
+        true
+    }
+
+    /// Never: the server waits for a reader as long as it takes.
+    fn drops_slow_readers(&self) -> bool {
+        false
+    }
+}
+
+/// How SQL Server's filter text is written.
+struct MssqlFilter;
+
+static MSSQL_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
+    numbers_as_doubles: false,
+    zoned_instants: false,
+    null_safe: NullSafe::OrNull,
+    ilike: false,
+    hex_strings: false,
+    pg_strings: false,
+    // `&`, `|` and `^` bind tighter than a comparison: a level holding one is kept whole.
+    loose_ops: true,
+    not_caution: false,
+    interval_and: false,
+    plans_subqueries: false,
+    m_bang: false,
+    shape: FilterShape::Tokens,
+    ci_collations: false,
+    bracket_sets: true,
+    unknown_calls_asked: true,
+    bool_words: false,
+    iso_dates: true,
+};
+
+impl FilterSql for MssqlFilter {
+    fn syntax(&self) -> &'static FilterSyntax {
+        &MSSQL_FILTER_SYNTAX
+    }
+
+    /// `N'…'`, `'` doubled (a backslash is an ordinary character); a line break or a NUL as
+    /// `NCHAR(n)` joined to the rest with `+`, in parentheses, so that the text stays on one line.
+    /// The first part is cast to `nvarchar(max)`: a join of shorter strings is cut at 4,000
+    /// characters.
+    fn text_literal(&self, _: &Target, s: &str) -> String {
+        if !s.contains(LINE_BREAKS) && !s.contains('\0') {
+            return ident::mssql::quote_literal(s);
+        }
+        let mut parts = Vec::new();
+        let mut rest = s;
+        while let Some(at) = rest.find(['\n', '\r', '\0']) {
+            if at > 0 {
+                parts.push(ident::mssql::quote_literal(&rest[..at]));
+            }
+            parts.push(format!("NCHAR({})", u32::from(rest.as_bytes()[at])));
+            rest = &rest[at + 1..];
+        }
+        if !rest.is_empty() {
+            parts.push(ident::mssql::quote_literal(rest));
+        }
+        if let Some(first) = parts.first_mut() {
+            *first = format!("CAST({first} AS nvarchar(max))");
+        }
+        format!("({})", parts.join(" + "))
+    }
+
+    /// `0x…`, a binary literal.
+    fn bytes_literal(&self, _: &Target, b: &[u8]) -> String {
+        format!("0x{}", crate::query::hex(b, true))
+    }
+
+    /// `a = v`, and `(a <> v OR a IS NULL)` for the inequality, which every version reads (`IS
+    /// [NOT] DISTINCT FROM` came with SQL Server 2022).
+    fn null_safe(&self, col: &str, lit: &str, negated: bool) -> String {
+        match (negated, lit == "NULL") {
+            (false, true) => format!("{col} IS NULL"),
+            (true, true) => format!("{col} IS NOT NULL"),
+            (false, false) => format!("{col} = {lit}"),
+            (true, false) => format!("({col} <> {lit} OR {col} IS NULL)"),
+        }
+    }
+
+    /// `LIKE`, whose case is the column's collation's (most compare without case); without
+    /// case, `LOWER(…) LIKE LOWER(…)`. A `[` of the pattern is escaped too: T-SQL reads it as
+    /// the start of a set of characters.
+    fn like(&self, t: &Target, c: &Like<'_>) -> Result<String, RenderError> {
+        let p = self.text_literal(t, &bracket_escaped(c.pattern, c.escape));
+        let e = ident::mssql::quote_literal(&c.escape.to_string());
+        let col = MssqlSort.name(t.dialect, c.col);
+        let not = if c.negated { "NOT " } else { "" };
+        Ok(match c.case {
+            CaseMode::Server => format!("{col} {not}LIKE {p} ESCAPE {e}"),
+            CaseMode::Insensitive => format!("LOWER({col}) {not}LIKE LOWER({p}) ESCAPE {e}"),
+        })
+    }
+
+    /// Numbers, text of the types that compare (not `text`, `ntext`, `xml`), bytes (`binary`,
+    /// `varbinary`; not `image` nor a CLR type), dates and times, with an order; bits and
+    /// `uniqueidentifier` for equality alone. A `sql_variant` compares by the kind of its value
+    /// first, which a literal does not choose.
+    fn compares(&self, m: &ColumnMeta, _: bool) -> Result<Compares, NoEquality> {
+        let ty = base_type(&m.type_name);
+        match m.kind {
+            ValueKind::Integer
+            | ValueKind::Decimal
+            | ValueKind::Float
+            | ValueKind::Date
+            | ValueKind::Time
+            | ValueKind::Timestamp
+            | ValueKind::TimestampTz => Ok(Compares::Order),
+            ValueKind::Bool => Ok(Compares::Equality),
+            ValueKind::Text if matches!(ty.as_str(), "text" | "ntext" | "xml") => Err(NoEquality),
+            ValueKind::Text => Ok(Compares::Order),
+            ValueKind::Bytes if matches!(ty.as_str(), "binary" | "varbinary") => Ok(Compares::Order),
+            ValueKind::Other if ty == "uniqueidentifier" => Ok(Compares::Equality),
+            _ => Err(NoEquality),
+        }
+    }
+
+    /// Every value measured in bytes (`DATALENGTH`), sent only when it is at most
+    /// [`GROUP_PREVIEW`] bytes long; the rows counted as `bigint`.
+    fn group_parts(&self, _: &ColumnMeta, quoted: &str) -> GroupParts {
+        let c = quoted;
+        let len = format!("DATALENGTH({c})");
+        GroupParts {
+            preview: format!("CASE WHEN {len} <= {GROUP_PREVIEW} THEN {c} END"),
+            length: len,
+            count: "COUNT_BIG(*)",
+        }
+    }
+
+    /// Always: a Unicode string holds every character.
+    fn plain_text(&self, _: Option<&SessionValues>) -> bool {
+        true
+    }
+
+    fn keywords(&self) -> &'static [&'static str] {
+        MSSQL_CONDITION_KEYWORDS
+    }
+
+    /// None: no read names a column `SELECT *` leaves out ([`CatalogueRules::invisible`]).
+    fn catalogue_meta(&self, _: &str, _: &str) -> Option<ColumnMeta> {
+        None
+    }
+
+    /// Never: the server has no time zone of a session's.
+    fn catalogue_zoned(&self, _: &str) -> bool {
+        false
+    }
+
+    /// By the catalogue type: numbers (a bit too: it takes `1` and `0`), text, bytes; dates
+    /// and the rest [`ColumnKind::Other`], whose values are written as strings the server
+    /// converts.
+    fn catalogue_kind(&self, type_name: &str) -> ColumnKind {
+        match base_type(type_name).as_str() {
+            "tinyint" | "smallint" | "int" | "bigint" | "bit" | "decimal" | "numeric" | "money" | "smallmoney"
+            | "float" | "real" => ColumnKind::Number,
+            "char" | "varchar" | "nchar" | "nvarchar" | "text" | "ntext" | "sysname" => ColumnKind::Text,
+            "binary" | "varbinary" | "image" | "timestamp" | "rowversion" => ColumnKind::Bytes,
+            _ => ColumnKind::Other,
+        }
+    }
+}
+
+/// Pattern `p` (escaped with `escape`) with each `[` it holds unescaped escaped too: in T-SQL a
+/// `[` starts a set of characters (`[a-c]`).
+fn bracket_escaped(p: &str, escape: char) -> String {
+    let mut out = String::with_capacity(p.len());
+    let mut chars = p.chars();
+    while let Some(c) = chars.next() {
+        if c == escape {
+            out.push(c);
+            out.extend(chars.next());
+        } else {
+            if c == '[' {
+                out.push(escape);
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The keywords a condition is written with on SQL Server, sorted ([`FilterSql::keywords`]).
+const MSSQL_CONDITION_KEYWORDS: &[&str] = &[
+    "ALL",
+    "AND",
+    "ANY",
+    "AS",
+    "BETWEEN",
+    "CASE",
+    "CAST",
+    "COLLATE",
+    "CURRENT_TIMESTAMP",
+    "CURRENT_USER",
+    "ELSE",
+    "END",
+    "ESCAPE",
+    "EXISTS",
+    "FROM",
+    "IN",
+    "IS",
+    "LIKE",
+    "NOT",
+    "NULL",
+    "OR",
+    "SESSION_USER",
+    "SOME",
+    "SYSTEM_USER",
+    "THEN",
+    "USER",
+    "WHEN",
+];

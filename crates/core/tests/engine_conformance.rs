@@ -774,7 +774,7 @@ fn sql_cells_and_keyset_chunks_under_other_mysql_modes() {
 #[test]
 fn export_rules_on_every_engine() {
     use datarig_core::driver::{ArrayElement, ColumnMeta, SessionValues, ValueKind};
-    use datarig_core::engine::{EngineId, Fact, Why};
+    use datarig_core::engine::{EngineId, Fact};
     use datarig_core::export::Kind;
     // Type name, kind, then PostgreSQL's answer and the MySQL family's without and with text
     // read whole.
@@ -824,8 +824,6 @@ fn export_rules_on_every_engine() {
     for id in EngineId::ALL {
         let rules = match (id, &id.spec().export) {
             (_, Fact::Known(rules)) => *rules,
-            // Not built yet.
-            (EngineId::SqlServer, Fact::No(Why::NotBuilt)) => continue,
             (_, Fact::No(why) | Fact::Unknown(why)) => panic!("{id:?}: tables are read for an export, not {why:?}"),
         };
         let after = |(n, v, k): &(Vec<String>, Vec<String>, Vec<Kind>)| rules.after(n, v, k);
@@ -848,6 +846,52 @@ fn export_rules_on_every_engine() {
                 &sqlite_text_in_a_number_key,
                 &sqlite_text_in_a_bytes_key,
             ] {
+                assert_eq!(after(not_its_kind), None, "{not_its_kind:?}");
+            }
+            assert_eq!(whole, [true; 5]);
+            assert!(!rules.drops_slow_readers());
+            continue;
+        }
+        // SQL Server: integers, exact decimals and Unicode text, whatever the session; text of a
+        // code page is no key (a Unicode literal converts it, and a SQL collation then sorts it
+        // otherwise than its index). The values as its literals write them.
+        if *id == EngineId::SqlServer {
+            let mssql_kinds: &[(&str, ValueKind, &str)] = &[
+                ("int", ValueKind::Integer, "Number"),
+                ("bigint", ValueKind::Integer, "Number"),
+                ("decimal", ValueKind::Decimal, "Number"),
+                ("numeric(10, 2)", ValueKind::Decimal, "Number"),
+                ("money", ValueKind::Decimal, "-"),
+                ("float", ValueKind::Float, "-"),
+                ("nvarchar", ValueKind::Text, "Text"),
+                ("nchar(4)", ValueKind::Text, "Text"),
+                ("varchar", ValueKind::Text, "-"),
+                ("char", ValueKind::Text, "-"),
+                ("ntext", ValueKind::Text, "-"),
+                ("varbinary", ValueKind::Bytes, "-"),
+                ("uniqueidentifier", ValueKind::Other, "-"),
+                ("datetime2", ValueKind::Timestamp, "-"),
+                ("date", ValueKind::Date, "-"),
+                ("bit", ValueKind::Bool, "-"),
+            ];
+            for (type_name, kind, want) in mssql_kinds {
+                let c = ColumnMeta::new("c".into(), type_name.to_string(), *kind, None);
+                for text_ok in [false, true] {
+                    let got = rules.key_kind(&c, text_ok).map_or("-".to_string(), |k| format!("{k:?}"));
+                    assert_eq!(got, *want, "{id:?} {type_name} text_ok {text_ok}");
+                }
+            }
+            let unicode = (s(&["k", "t"]), s(&["1", "N'x'"]), vec![Kind::Number, Kind::Text]);
+            let three =
+                (s(&["a", "b", "c"]), s(&["1", "N'it''s'", "-2.50"]), vec![Kind::Number, Kind::Text, Kind::Number]);
+            assert_eq!(after(&one).as_deref(), Some("k > 1"));
+            assert_eq!(after(&unicode).as_deref(), Some("k > 1 OR (k = 1 AND (t > N'x'))"));
+            assert_eq!(
+                after(&three).as_deref(),
+                Some("a > 1 OR (a = 1 AND (b > N'it''s' OR (b = N'it''s' AND (c > -2.50))))")
+            );
+            // Text not written as a Unicode string, and bytes, are no key's values.
+            for not_its_kind in [&two, &bytes, &bytes_as_text, &sqlite_text_in_a_number_key] {
                 assert_eq!(after(not_its_kind), None, "{not_its_kind:?}");
             }
             assert_eq!(whole, [true; 5]);

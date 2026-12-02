@@ -25,7 +25,7 @@
 
 use crate::connect::{Conn, db_error};
 use crate::engine::capabilities;
-use crate::{meta, query};
+use crate::{meta, own, query};
 use datarig_core::driver::{CancelMark, Canceller, DbCommand, DbError, DbEvent, ServerEnd, Session, SessionRole};
 use std::future::Future;
 use std::sync::{Arc, Weak};
@@ -208,20 +208,29 @@ impl Served {
     /// signal, read to its acknowledgement, then whether a transaction is still open. `None`
     /// when the session is lost, after run `id` was answered with `answer`.
     pub(crate) async fn stop(&mut self, id: u64, answer: &DbError) -> Option<()> {
+        match self.halt(id).await {
+            Ok(()) => Some(()),
+            Err(reason) => self.lost(id, answer.clone(), reason),
+        }
+    }
+
+    /// [`Served::stop`] without an answer: why the session is lost, when it is (nothing sent).
+    pub(crate) async fn halt(&mut self, id: u64) -> Result<(), DbError> {
         let acknowledged = tokio::time::timeout(CANCEL_ACK_WAIT, self.conn.cancel_query()).await;
         let _ = self.conn.take_transaction_events();
         match acknowledged {
             Ok(Ok(())) => {}
-            Ok(Err(e)) => return self.lost(id, answer.clone(), db_error(&e)),
-            Err(_) => return self.lost(id, answer.clone(), DbError::NoAnswer(CANCEL_ACK_WAIT)),
+            Ok(Err(e)) => return Err(db_error(&e)),
+            Err(_) => return Err(DbError::NoAnswer(CANCEL_ACK_WAIT)),
         }
-        match query::trancount(&mut self.conn).await {
-            Ok(n) => {
-                self.tx_now(id, n > 0, false);
-                Some(())
-            }
-            Err(e) => self.lost(id, answer.clone(), e),
-        }
+        let n = query::trancount(&mut self.conn).await?;
+        self.tx_now(id, n > 0, false);
+        Ok(())
+    }
+
+    /// Whether a transaction is open, as last said.
+    pub(crate) fn tx_open(&self) -> bool {
+        self.io.open
     }
 
     /// Run `id` failed with `e`. The server's error comes once its response was read to its
@@ -332,6 +341,16 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
             Next::Wait
         }
         (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
+        (SessionRole::Query, DbCommand::Count { id, sql, limit }) => own::count(s, id, &sql, limit).await,
+        (SessionRole::Query, DbCommand::GroupCount { id, sql, limit }) => own::group_count(s, id, &sql, limit).await,
+        (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
+            let result = datarig_core::sql::risk::mssql::repeatable(&sql).map_err(DbError::NotRepeatable);
+            s.io.send(DbEvent::RepeatChecked { id, result });
+            Next::Wait
+        }
+        (SessionRole::Query, DbCommand::Export { id, sql, guard, sink, batch }) => {
+            own::export(s, id, &sql, guard, sink, batch).await
+        }
         (SessionRole::Meta, cmd) if meta::serves(&cmd) => {
             let event = meta::answer(&mut s.conn, home, cmd).await;
             s.io.send(event);

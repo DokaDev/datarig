@@ -70,7 +70,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     Engine::Sqlite,
                     "SELECT * FROM \"shop\".\"orders\" ORDER BY \"id\" LIMIT 10000 | SELECT * FROM \"shop\".\"orders\" WHERE \"id\" > 42 ORDER BY \"id\" LIMIT 10000",
                 ),
-                (Engine::SqlServer, "not keyset Kind(\"id\")"),
+                (
+                    Engine::SqlServer,
+                    "SELECT * FROM [shop].[orders] ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | SELECT * FROM [shop].[orders] WHERE [id] > 42 ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY",
+                ),
             ],
         },
         Case {
@@ -99,7 +102,39 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     Engine::Sqlite,
                     "SELECT * FROM \"shop\".\"lines\" ORDER BY \"order_id\", \"code\" LIMIT 10000 | SELECT * FROM \"shop\".\"lines\" WHERE (\"order_id\", \"code\") > (7, 'it''s') ORDER BY \"order_id\", \"code\" LIMIT 10000",
                 ),
-                (Engine::SqlServer, "not keyset Kind(\"order_id\")"),
+                (Engine::SqlServer, "not keyset Kind(\"code\")"),
+            ],
+        },
+        Case {
+            name: "two column key of unicode text",
+            input: Table {
+                schema: "shop",
+                table: "lines",
+                columns: &[("order_id", "int", V::Integer), ("code", "nvarchar", V::Text), ("qty", "int", V::Integer)],
+                key: &["order_id", "code"],
+                last: &[Some("7"), Some("it's"), Some("1")],
+            },
+            expect: &[
+                (
+                    Pg,
+                    "SELECT * FROM \"shop\".\"lines\" ORDER BY \"order_id\", \"code\" LIMIT 10000 | SELECT * FROM \"shop\".\"lines\" WHERE (\"order_id\", \"code\") OPERATOR(pg_catalog.>) (7, 'it''s') ORDER BY \"order_id\", \"code\" LIMIT 10000",
+                ),
+                (
+                    MySql,
+                    "SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000",
+                ),
+                (
+                    MariaDb,
+                    "SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000",
+                ),
+                (
+                    Engine::Sqlite,
+                    "SELECT * FROM \"shop\".\"lines\" ORDER BY \"order_id\", \"code\" LIMIT 10000 | SELECT * FROM \"shop\".\"lines\" WHERE (\"order_id\", \"code\") > (7, 'it''s') ORDER BY \"order_id\", \"code\" LIMIT 10000",
+                ),
+                (
+                    Engine::SqlServer,
+                    "SELECT * FROM [shop].[lines] ORDER BY [order_id], [code] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | SELECT * FROM [shop].[lines] WHERE [order_id] > 7 OR ([order_id] = 7 AND ([code] > N'it''s')) ORDER BY [order_id], [code] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY",
+                ),
             ],
         },
         Case {
@@ -128,7 +163,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     Engine::Sqlite,
                     "SELECT * FROM \"My Schema\".\"a`b\"\"c\" ORDER BY \"Key\" LIMIT 10000 | SELECT * FROM \"My Schema\".\"a`b\"\"c\" WHERE \"Key\" > 1 ORDER BY \"Key\" LIMIT 10000",
                 ),
-                (Engine::SqlServer, "not keyset Kind(\"Key\")"),
+                (
+                    Engine::SqlServer,
+                    "SELECT * FROM [My Schema].[a`b\"c] ORDER BY [Key] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | SELECT * FROM [My Schema].[a`b\"c] WHERE [Key] > 1 ORDER BY [Key] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY",
+                ),
             ],
         },
         Case {
@@ -200,7 +238,10 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk"),
                 (Sqlite, "SELECT * FROM \"s\".\"t\" ORDER BY \"id\" LIMIT 10000 | no next chunk"),
-                (Engine::SqlServer, "not keyset Kind(\"id\")"),
+                (
+                    Engine::SqlServer,
+                    "SELECT * FROM [s].[t] ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | no next chunk",
+                ),
             ],
         },
         Case {

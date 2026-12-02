@@ -1,0 +1,325 @@
+//! The app's own reads of a table on a query session: `Count`, `GroupCount` and `Export`.
+//!
+//! Each is one statement the classifier reads as a plain read; a count, a value count and an
+//! export but one the user confirmed are on the allowlist of statements the app runs again
+//! ([`mssql::repeatable`]). None runs while a transaction is open
+//! ([`DbError::TxWouldRollBack`], nothing sent): there an error the server ends the batch for (a
+//! conversion error, or any error under `XACT_ABORT ON`) rolls the whole transaction back, which
+//! no savepoint stops. Outside one each is a statement of its own, which reads the rows
+//! committed as it runs.
+//!
+//! A count and a value count wait for a lock another session holds at most
+//! [`COUNT_LOCK_WAIT`], a chunk of a keyset export at most [`LOCK_WAIT_SECS`] (a shorter wait
+//! of the session's own stays): `SET LOCK_TIMEOUT` before the statement, and the session's own
+//! wait (`@@LOCK_TIMEOUT`, read first) set again after it, whatever it came to. A count's time
+//! limit stops it as a cancel does, with TDS's attention signal ([`DbError::TimedOut`]).
+//!
+//! An export sends its rows to the export's channel a batch at a time, waiting for room before
+//! it reads on (the server waits meanwhile); when nobody reads the channel any more (the file
+//! failed) the statement is stopped there and the answer says it was not read to its end.
+
+use crate::connect::db_error;
+use crate::query::{Item, Read, item};
+use crate::session::{Io, Next, Served, Watched, ends_session};
+use datarig_core::driver::{
+    COUNT_LOCK_WAIT, Cell, DbError, DbEvent, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink,
+    GroupCounts,
+};
+use datarig_core::export::keyset::LOCK_WAIT_SECS;
+use datarig_core::sql::risk::{Class, mssql};
+use std::time::Duration;
+
+/// Why an own read has no answer of rows.
+struct Own {
+    error: DbError,
+    /// It was cancelled.
+    cancelled: bool,
+    /// The session is lost, for this reason, once the read is answered.
+    lost: Option<DbError>,
+}
+
+impl Own {
+    /// Refused or failed, the session as it was.
+    fn refused(error: DbError) -> Self {
+        Self { error, cancelled: false, lost: None }
+    }
+
+    /// A failure of the connection's request `e`: the session is lost when the server closes it.
+    fn failed(e: &tiberius::error::Error) -> Self {
+        let error = db_error(e);
+        let lost = ends_session(e).then(|| error.clone());
+        Self { error, cancelled: false, lost }
+    }
+}
+
+/// What stopped a statement before the end of its response.
+enum Stop {
+    Cancel,
+    /// Its time limit passed.
+    Late(Duration),
+    Failed(tiberius::error::Error),
+}
+
+/// `DbCommand::Count`: the rows `sql` (the app's `SELECT COUNT_BIG(*) FROM (…)`) counts.
+pub(crate) async fn count(s: &mut Served, id: u64, sql: &str, limit: Option<Duration>) -> Next {
+    let counted = match checked(s, sql, true) {
+        Err(e) => Err(Own::refused(e)),
+        Ok(()) => rows(s, id, sql, COUNT_LOCK_WAIT, limit).await.and_then(|rows| {
+            let n = rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref());
+            n.and_then(|n| n.parse::<u64>().ok()).ok_or_else(|| Own::refused(DbError::NoResult))
+        }),
+    };
+    answer(s, id, counted, |result, _| DbEvent::Counted { id, result, snapshot: false })
+}
+
+/// `DbCommand::GroupCount`: the values and their rows `sql` (the app's group count) reads.
+pub(crate) async fn group_count(s: &mut Served, id: u64, sql: &str, limit: Option<Duration>) -> Next {
+    let counted = match checked(s, sql, true) {
+        Err(e) => Err(Own::refused(e)),
+        Ok(()) => rows(s, id, sql, COUNT_LOCK_WAIT, limit)
+            .await
+            .and_then(|rows| GroupCounts::from_rows(rows).map_err(Own::refused)),
+    };
+    answer(s, id, counted, |result, _| DbEvent::GroupCounted { id, result, snapshot: false })
+}
+
+/// `DbCommand::Export`: every row of `sql` into `sink`, `batch` rows (and about
+/// [`EXPORT_BATCH_BYTES`]) at a time. A chunk of a keyset export gives up behind a lock after
+/// [`LOCK_WAIT_SECS`]; any other waits as the session does.
+pub(crate) async fn export(
+    s: &mut Served,
+    id: u64,
+    sql: &str,
+    guard: ExportGuard,
+    sink: ExportSink,
+    batch: usize,
+) -> Next {
+    let read = match checked(s, sql, guard == ExportGuard::Repeatable) {
+        Err(e) => Err(Own::refused(e)),
+        Ok(()) if guard == ExportGuard::Keyset => {
+            let wait = Duration::from_secs(u64::from(LOCK_WAIT_SECS));
+            match waits(s, wait).await {
+                Err(own) => Err(own),
+                Ok(prev) => {
+                    let read = streamed(s, id, sql, &sink, batch).await;
+                    restored(s, prev, read).await
+                }
+            }
+        }
+        Ok(()) => streamed(s, id, sql, &sink, batch).await,
+    };
+    // The answer comes once nothing is sent to the sink any more.
+    drop(sink);
+    answer(s, id, read, |result, cancelled| DbEvent::Exported { id, result, cancelled })
+}
+
+/// Whether `sql` may run as an own read now: no transaction open, a plain read as the classifier
+/// judges it, and (`repeat`) on the allowlist of statements the app runs again.
+fn checked(s: &Served, sql: &str, repeat: bool) -> Result<(), DbError> {
+    if s.tx_open() {
+        return Err(DbError::TxWouldRollBack);
+    }
+    let r = mssql::classify(sql);
+    if r.class != Class::Read || r.writes || r.danger.is_some() {
+        return Err(DbError::NotSupported);
+    }
+    if repeat {
+        mssql::repeatable(sql).map_err(DbError::NotRepeatable)?;
+    }
+    Ok(())
+}
+
+/// Sends the answer `event` makes of `result` (and whether it was a cancel); then, when the
+/// session is lost, says so and ends it.
+fn answer<T>(
+    s: &mut Served,
+    id: u64,
+    result: Result<T, Own>,
+    event: impl FnOnce(Result<T, DbError>, bool) -> DbEvent,
+) -> Next {
+    match result {
+        Ok(v) => {
+            s.io.send(event(Ok(v), false));
+            s.tx_after(id);
+            Next::Wait
+        }
+        Err(Own { error, cancelled, lost: None }) => {
+            s.io.send(event(Err(error), cancelled));
+            Next::Wait
+        }
+        Err(Own { error, cancelled, lost: Some(reason) }) => {
+            s.io.send(event(Err(error), cancelled));
+            s.io.send(DbEvent::Lost { error: reason });
+            Next::End
+        }
+    }
+}
+
+/// The rows of `sql`'s first result set (the rest read and dropped), the session's lock wait at
+/// most `wait` for it, stopped after `limit`.
+async fn rows(
+    s: &mut Served,
+    id: u64,
+    sql: &str,
+    wait: Duration,
+    limit: Option<Duration>,
+) -> Result<Vec<Vec<Cell>>, Own> {
+    let prev = waits(s, wait).await?;
+    let read = match limit {
+        None => read_all(s, sql).await,
+        Some(l) => tokio::time::timeout(l, read_all(s, sql)).await.unwrap_or(Err(Stop::Late(l))),
+    };
+    let read = match read {
+        Ok(rows) => Ok(rows),
+        Err(stop) => Err(stopped(s, id, stop).await),
+    };
+    restored(s, prev, read).await
+}
+
+/// Every row of the first result set of `sql`'s response, read to its end.
+async fn read_all(s: &mut Served, sql: &str) -> Result<Vec<Vec<Cell>>, Stop> {
+    let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
+        Watched::Done(Ok(stream)) => stream,
+        Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
+        Watched::Stopped => return Err(Stop::Cancel),
+    };
+    let (mut rows, mut sets) = (Vec::new(), 0);
+    loop {
+        match item(&s.io, &mut stream).await {
+            Read::Got(Item::Set(_)) => sets += 1,
+            Read::Got(Item::Row(row)) if sets == 1 => rows.push(row),
+            Read::Got(Item::Row(_)) => {}
+            Read::Got(Item::End) => return Ok(rows),
+            Read::Stopped => return Err(Stop::Cancel),
+            Read::Failed(e) => return Err(Stop::Failed(e)),
+        }
+    }
+}
+
+/// Every row of `sql` into `sink` (see [`export`]); its response stopped when the sink closed.
+async fn streamed(s: &mut Served, id: u64, sql: &str, sink: &ExportSink, batch: usize) -> Result<ExportRead, Own> {
+    match sent(s, sql, sink, batch).await {
+        Ok((read, true)) => Ok(read),
+        // The file failed: the rest of the response is stopped.
+        Ok((read, false)) => match s.halt(id).await {
+            Ok(()) => Ok(read),
+            Err(reason) => Err(Own { error: DbError::Closed, cancelled: false, lost: Some(reason) }),
+        },
+        Err(Err(own)) => Err(own),
+        Err(Ok(stop)) => Err(stopped(s, id, stop).await),
+    }
+}
+
+/// The rows of `sql` sent to `sink`: what was read, and whether the response was read to its
+/// end (`false`: the sink closed first, and the response is where it stopped). A statement with
+/// no result set is refused.
+async fn sent(
+    s: &mut Served,
+    sql: &str,
+    sink: &ExportSink,
+    batch: usize,
+) -> Result<(ExportRead, bool), Result<Stop, Own>> {
+    let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
+        Watched::Done(Ok(stream)) => stream,
+        Watched::Done(Err(e)) => return Err(Ok(Stop::Failed(e))),
+        Watched::Stopped => return Err(Ok(Stop::Cancel)),
+    };
+    let batch = batch.max(1);
+    let mut read = ExportRead { rows: 0, last: None, complete: true };
+    let (mut out, mut bytes, mut sets): (Vec<Vec<Cell>>, usize, u32) = (Vec::new(), 0, 0);
+    loop {
+        let next = item(&s.io, &mut stream).await;
+        let ended = matches!(next, Read::Got(Item::End));
+        match next {
+            Read::Got(Item::Set(columns)) => {
+                sets += 1;
+                if sets == 1 && !send(&s.io, sink, ExportBatch::Columns(columns)).await.map_err(Ok)? {
+                    read.complete = false;
+                    return Ok((read, false));
+                }
+            }
+            Read::Got(Item::Row(row)) if sets == 1 => {
+                bytes += row.iter().flatten().map(String::len).sum::<usize>();
+                out.push(row);
+            }
+            Read::Got(Item::Row(_) | Item::End) => {}
+            Read::Stopped => return Err(Ok(Stop::Cancel)),
+            Read::Failed(e) => return Err(Ok(Stop::Failed(e))),
+        }
+        if !out.is_empty() && (ended || out.len() >= batch || bytes >= EXPORT_BATCH_BYTES) {
+            let rows = std::mem::take(&mut out);
+            bytes = 0;
+            read.rows += rows.len() as u64;
+            read.last = rows.last().cloned();
+            if !send(&s.io, sink, ExportBatch::Rows(rows)).await.map_err(Ok)? {
+                read.complete = false;
+                return Ok((read, ended));
+            }
+        }
+        if ended {
+            if sets == 0 {
+                return Err(Err(Own::refused(DbError::NotSupported)));
+            }
+            return Ok((read, true));
+        }
+    }
+}
+
+/// Sends `batch` to `sink` once it has room: `false` when nobody reads it any more.
+async fn send(io: &Io, sink: &ExportSink, batch: ExportBatch) -> Result<bool, Stop> {
+    match io.watched(sink.send(batch)).await {
+        Watched::Done(sent) => Ok(sent.is_ok()),
+        Watched::Stopped => Err(Stop::Cancel),
+    }
+}
+
+/// Why a statement stopped, its response stopped too where it is not at its end: the attention
+/// signal after a cancel, a time limit or a failure that is not the server's (which comes once
+/// the response was read to its end).
+async fn stopped(s: &mut Served, id: u64, stop: Stop) -> Own {
+    let (error, cancelled) = match stop {
+        Stop::Cancel => (DbError::Cancelled, true),
+        Stop::Late(limit) => (DbError::TimedOut(limit), false),
+        Stop::Failed(e) if ends_session(&e) || matches!(e, tiberius::error::Error::Server(_)) => {
+            return Own::failed(&e);
+        }
+        Stop::Failed(e) => (db_error(&e), false),
+    };
+    match s.halt(id).await {
+        Ok(()) => Own { error, cancelled, lost: None },
+        Err(reason) => Own { error, cancelled, lost: Some(reason) },
+    }
+}
+
+/// Sets the session's lock wait to at most `wait` for an own read: the wait it had
+/// (`@@LOCK_TIMEOUT` in milliseconds, -1 for none), set again after it ([`restored`]).
+async fn waits(s: &mut Served, wait: Duration) -> Result<i32, Own> {
+    let row = s.conn.simple_query("SELECT @@LOCK_TIMEOUT").await.map_err(|e| Own::failed(&e))?;
+    let prev = row.into_row().await.map_err(|e| Own::failed(&e))?.and_then(|r| r.get::<i32, _>(0)).unwrap_or(-1);
+    let ms = i32::try_from(wait.as_millis()).unwrap_or(i32::MAX);
+    let ms = if prev >= 0 { prev.min(ms) } else { ms };
+    batch(s, &format!("SET LOCK_TIMEOUT {ms}")).await?;
+    Ok(prev)
+}
+
+/// The session's lock wait set again to `prev` after an own read that came to `read`. A lost
+/// session is left as it is.
+async fn restored<T>(s: &mut Served, prev: i32, read: Result<T, Own>) -> Result<T, Own> {
+    if matches!(read, Err(Own { lost: Some(_), .. })) {
+        return read;
+    }
+    match (batch(s, &format!("SET LOCK_TIMEOUT {prev}")).await, read) {
+        (Ok(()), read) => read,
+        (Err(own), Ok(_)) => Err(own),
+        (Err(own), Err(mut first)) => {
+            first.lost = own.lost;
+            Err(first)
+        }
+    }
+}
+
+/// Runs `sql`, a statement of the driver's own that returns no rows.
+async fn batch(s: &mut Served, sql: &str) -> Result<(), Own> {
+    let stream = s.conn.simple_query(sql).await.map_err(|e| Own::failed(&e))?;
+    stream.into_results().await.map(drop).map_err(|e| Own::failed(&e))
+}
