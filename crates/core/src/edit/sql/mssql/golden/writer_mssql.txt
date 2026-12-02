@@ -1,0 +1,50 @@
+key: SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE [id] = 1 AND [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [total] = 2.50
+key: SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE [id] = 2 AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [done] = 1
+key: SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE [id] = 3 AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [total] = 2.50
+key: SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE [id] = 4 AND [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [total] = 2.50 AND [done] = 1
+key: DELETE FROM [dbo].[orders] WHERE [id] = 4 AND [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [total] = 2.50 AND [done] = 1
+key: UPDATE [dbo].[orders] SET [name] = N'it''s \ x', [total] = 2.75 WHERE [id] = 1 AND [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [total] = 2.50
+key: UPDATE [dbo].[orders] SET [raw] = 0x00FF, [at] = N'2026-03-04T05:06:07.123', [done] = 0 WHERE [id] = 2 AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [done] = 1
+key: UPDATE [dbo].[orders] SET [code] = NULL, [total] = DEFAULT WHERE [id] = 3 AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [total] = 2.50
+key: INSERT INTO [dbo].[orders] DEFAULT VALUES
+key: INSERT INTO [dbo].[orders] ([name], [code], [raw], [at], [total], [done], [score]) VALUES (N'q', N'b', 0x00, N'2026-01-02T00:00:00.000', 1, 1, 2.5)
+values: SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [total] = 2.50 AND [done] = 1
+values: SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [total] = 2.50 AND [done] = 1
+values: DELETE FROM [dbo].[orders] WHERE [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [total] = 2.50 AND [done] = 1
+values: UPDATE [dbo].[orders] SET [name] = N'z' WHERE [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [total] = 2.50 AND [done] = 1
+count: SELECT COUNT_BIG(*) FROM [dbo].[orders] WHERE [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [total] = 2.50 AND [done] = 1
+count: SELECT COUNT_BIG(*) FROM [dbo].[orders] WHERE [name] = N'it''s A' AND [name] COLLATE Latin1_General_100_BIN2 = N'it''s A' AND DATALENGTH(CAST([name] AS nvarchar(max))) = DATALENGTH(N'it''s A') AND [code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ') AND [raw] = 0x0AFF AND DATALENGTH([raw]) = DATALENGTH(0x0AFF) AND [at] = N'2026-01-02T10:00:00.997' AND [total] = 2.50 AND [done] = 1
+exactness "tinyint" read as "tinyint": Exact
+exactness "int" read as "int": Exact
+exactness "bigint" read as "int": Exact
+exactness "bit" read as "bit": Exact
+exactness "decimal(10,2)" read as "decimal": Exact
+exactness "money" read as "money": Exact
+exactness "date" read as "date": Exact
+exactness "time(7)" read as "time": Exact
+exactness "datetime" read as "datetime": Exact
+exactness "smalldatetime" read as "datetime": Exact
+exactness "datetime2(3)" read as "datetime2": Exact
+exactness "uniqueidentifier" read as "uniqueidentifier": Exact
+exactness "char(10)" read as "char": Exact
+exactness "varchar(max)" read as "varchar": Exact
+exactness "nchar(5)" read as "nchar": Exact
+exactness "nvarchar(50)" read as "nvarchar": Exact
+exactness "sysname" read as "nvarchar": Exact
+exactness "binary(4)" read as "binary": Exact
+exactness "varbinary(max)" read as "varbinary": Exact
+exactness "timestamp" read as "varbinary": Exact
+exactness "float" read as "float": Inexact(Approximate)
+exactness "real" read as "float": Inexact(Approximate)
+exactness "datetimeoffset(7)" read as "datetimeoffset": Inexact(Unknown)
+exactness "xml" read as "xml": Inexact(Document)
+exactness "text" read as "text": Inexact(Unknown)
+exactness "ntext" read as "ntext": Inexact(Unknown)
+exactness "image" read as "image": Inexact(Unknown)
+exactness "sql_variant" read as "sql_variant": Inexact(Opaque)
+exactness "geography" read as "": Inexact(Opaque)
+exactness "geometry" read as "": Inexact(Opaque)
+exactness "hierarchyid" read as "": Inexact(Opaque)
+exactness "point" read as "": Inexact(Opaque)
+exactness "Email" read as "nvarchar": Inexact(Unknown)
+offers [Primary, Unique, Values], tails [""], language Sql(Mssql), refuses triggers true

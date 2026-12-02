@@ -159,6 +159,11 @@ impl<F: Family> EditSql for F {
         Language::Sql(self.dialect())
     }
 
+    /// No: a write's count is its own rows.
+    fn refuses_triggers(&self) -> bool {
+        false
+    }
+
     fn table(&self, t: &TableRef) -> String {
         let d = self.dialect();
         format!("{}.{}", d.force_quote_ident(&t.schema), d.force_quote_ident(&t.name))
@@ -207,6 +212,11 @@ impl<F: Family> EditSql for F {
     fn check(&self, t: &TableRef, w: &Where) -> String {
         let nowait = if self.nowait() { " NOWAIT" } else { "" };
         format!("SELECT 1 FROM {} WHERE {} FOR UPDATE{nowait}", self.table(t), w.as_str())
+    }
+
+    /// None: the check locks its rows by a clause of its own, or the transaction does.
+    fn check_hint(&self) -> &'static str {
+        ""
     }
 
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {

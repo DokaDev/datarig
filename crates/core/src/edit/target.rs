@@ -1,6 +1,6 @@
 //! The table a result's rows are, and how each of its rows is found again.
 
-use super::sql::{ColumnInfo, EditSql, Exactness, Offer};
+use super::sql::{ColumnInfo, EditSql, Exactness, Inexact, Offer};
 use crate::driver::keys::{NotInsertable, single_table};
 use crate::driver::structure::{ColumnFill, Index, RelationKind, StructureColumn, StructureGroup, TableStructure};
 use crate::driver::{ColumnMeta, EditFormat, KeyCatalog, ValueKind};
@@ -35,6 +35,9 @@ pub enum ReadOnly {
     /// Rows would be found by their values, but none of the result's columns compares
     /// exactly.
     NoExactColumn,
+    /// The table has a trigger, and the format refuses such a table
+    /// ([`EditSql::refuses_triggers`]).
+    Triggers,
 }
 
 /// One result column of a result that may be editable: the table column it is.
@@ -151,6 +154,8 @@ pub enum ColumnReason {
     IdentityAlways,
     /// The same table column is shown more than once: one copy would contradict the other.
     Repeated,
+    /// Its values are shown in a form the format does not write back ([`Inexact::Opaque`]).
+    Opaque,
 }
 
 /// A result column that is a column of the table.
@@ -170,8 +175,11 @@ impl TableColumn {
         if self.repeated {
             return Err(ColumnReason::Repeated);
         }
+        if self.exact == Exactness::Inexact(Inexact::Opaque) {
+            return Err(ColumnReason::Opaque);
+        }
         match (&self.column.fill, w) {
-            (ColumnFill::Stored(_) | ColumnFill::Virtual(_), _) => Err(ColumnReason::Generated),
+            (ColumnFill::Stored(_) | ColumnFill::Virtual(_) | ColumnFill::ServerSet, _) => Err(ColumnReason::Generated),
             (ColumnFill::IdentityAlways, Write::Update) => Err(ColumnReason::IdentityAlways),
             _ => Ok(()),
         }
@@ -300,11 +308,15 @@ impl EditSource {
     /// column are a choice only when the table surely may hold such rows (no key at all, none
     /// that names a column not listed, no key group the server would not list) and the result
     /// shows every column, each exactly; with columns the server may not list
-    /// ([`Duplicates::Unseen`]) they are refused, saying why.
+    /// ([`Duplicates::Unseen`]) they are refused, saying why. A table with a trigger, enabled
+    /// or not, is refused when the format says so ([`EditSql::refuses_triggers`]).
     pub fn target(&self, s: &TableStructure, f: &dyn EditSql) -> Result<EditTarget, ReadOnly> {
         use StructureGroup as G;
         if !matches!(s.kind, RelationKind::Table | RelationKind::PartitionedTable) {
             return Err(ReadOnly::NotATable(s.kind));
+        }
+        if f.refuses_triggers() && !s.triggers.is_empty() {
+            return Err(ReadOnly::Triggers);
         }
         let columns = self
             .columns

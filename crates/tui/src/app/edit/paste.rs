@@ -35,6 +35,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, mpsc};
 
+/// Whether the table fills a column of `fill` itself (computes, numbers or sets it): a pasted
+/// row leaves it to the table.
+fn filled_by_table(fill: &ColumnFill) -> bool {
+    matches!(fill, ColumnFill::Stored(_) | ColumnFill::Virtual(_) | ColumnFill::IdentityAlways | ColumnFill::ServerSet)
+}
+
 /// A paste that changes more rows than this asks first.
 pub const ASK_ROWS: usize = 1_000;
 /// The longest a read of the system clipboard may take.
@@ -1293,62 +1299,61 @@ impl App {
         let refuse = |m: Msg, short: Msg| Err((text(m), Some(text(short))));
         // Copied from this table: each value to its own column, never by position.
         let mut generated = 0;
-        let map: Vec<Option<usize>> = if copy.columns.iter().any(from_here) {
-            let mut map = Vec::with_capacity(w);
-            for (j, m) in copy.columns.iter().enumerate() {
-                let column = named(m);
-                if !from_here(m) {
-                    return refuse(
-                        Msg::EditPasteRowsComputed { column: column.clone() },
-                        Msg::EditPasteRowsComputedShort { column },
-                    );
+        let map: Vec<Option<usize>> =
+            if copy.columns.iter().any(from_here) {
+                let mut map = Vec::with_capacity(w);
+                for (j, m) in copy.columns.iter().enumerate() {
+                    let column = named(m);
+                    if !from_here(m) {
+                        return refuse(
+                            Msg::EditPasteRowsComputed { column: column.clone() },
+                            Msg::EditPasteRowsComputedShort { column },
+                        );
+                    }
+                    if copy.columns[..j].iter().any(|o| o.origin == m.origin) {
+                        return refuse(
+                            Msg::EditPasteRowsTwice { column: column.clone() },
+                            Msg::EditPasteRowsTwiceShort { column },
+                        );
+                    }
+                    let Some(c) = rs.columns.iter().position(|c| c.meta.origin == m.origin) else {
+                        return refuse(
+                            Msg::EditPasteRowsNotShown { column: column.clone() },
+                            Msg::EditPasteRowsNotShownShort { column },
+                        );
+                    };
+                    // A column the table computes, numbers or sets itself: left to it.
+                    let fill = target.columns.get(c).and_then(Option::as_ref).map(|tc| &tc.column.fill);
+                    if fill.is_some_and(filled_by_table) {
+                        generated += 1;
+                        map.push(None);
+                    } else {
+                        map.push(Some(c));
+                    }
                 }
-                if copy.columns[..j].iter().any(|o| o.origin == m.origin) {
-                    return refuse(
-                        Msg::EditPasteRowsTwice { column: column.clone() },
-                        Msg::EditPasteRowsTwiceShort { column },
-                    );
-                }
-                let Some(c) = rs.columns.iter().position(|c| c.meta.origin == m.origin) else {
-                    return refuse(
-                        Msg::EditPasteRowsNotShown { column: column.clone() },
-                        Msg::EditPasteRowsNotShownShort { column },
-                    );
-                };
-                // A column the table computes or numbers itself: left to it.
-                let fill = target.columns.get(c).and_then(Option::as_ref).map(|tc| &tc.column.fill);
-                if matches!(fill, Some(ColumnFill::Stored(_) | ColumnFill::Virtual(_) | ColumnFill::IdentityAlways)) {
-                    generated += 1;
-                    map.push(None);
-                } else {
-                    map.push(Some(c));
-                }
-            }
-            map
-        } else if let Some(m) =
-            copy.columns.iter().find(|m| {
+                map
+            } else if let Some(m) = copy.columns.iter().find(|m| {
                 // Fail-safe: unreachable while a result of several tables is read-only.
                 same_db
                     && m.origin.is_some()
                     && rs.columns.iter().enumerate().any(|(c, col)| {
                         col.meta.origin == m.origin && target.columns.get(c).is_none_or(Option::is_none)
                     })
-            })
-        {
-            let column = named(m);
-            return refuse(
-                Msg::EditPasteRowsComputed { column: column.clone() },
-                Msg::EditPasteRowsComputedShort { column },
-            );
-        } else if w > t.grid.shown_cols(ncols).len() {
-            let (width, room) = (w.to_string(), t.grid.shown_cols(ncols).len().to_string());
-            let short = Msg::EditPasteRowsTooWideShort { width: width.clone(), room: room.clone() };
-            return refuse(Msg::EditPasteRowsTooWide { width, room }, short);
-        } else {
-            // From another table or result: by position among the shown columns (a hidden
-            // column is left to its default).
-            t.grid.shown_cols(ncols).into_iter().take(w).map(Some).collect()
-        };
+            }) {
+                let column = named(m);
+                return refuse(
+                    Msg::EditPasteRowsComputed { column: column.clone() },
+                    Msg::EditPasteRowsComputedShort { column },
+                );
+            } else if w > t.grid.shown_cols(ncols).len() {
+                let (width, room) = (w.to_string(), t.grid.shown_cols(ncols).len().to_string());
+                let short = Msg::EditPasteRowsTooWideShort { width: width.clone(), room: room.clone() };
+                return refuse(Msg::EditPasteRowsTooWide { width, room }, short);
+            } else {
+                // From another table or result: by position among the shown columns (a hidden
+                // column is left to its default).
+                t.grid.shown_cols(ncols).into_iter().take(w).map(Some).collect()
+            };
         // The new rows go after the last row: past the rows read while the server has more.
         if rs.more {
             if matches!(t.exec.paging, Paging::Open { .. }) {

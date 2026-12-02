@@ -98,6 +98,11 @@ impl EditSql for Postgres {
         Language::Sql(D)
     }
 
+    /// No: a write's count is its own rows.
+    fn refuses_triggers(&self) -> bool {
+        false
+    }
+
     fn table(&self, t: &TableRef) -> String {
         format!("{}.{}", D.force_quote_ident(&t.schema), D.force_quote_ident(&t.name))
     }
@@ -134,6 +139,11 @@ impl EditSql for Postgres {
 
     fn check(&self, t: &TableRef, w: &Where) -> String {
         format!("SELECT 1 FROM {} WHERE {} FOR UPDATE NOWAIT", self.table(t), w.as_str())
+    }
+
+    /// None: the check locks its rows by a clause of its own, or the transaction does.
+    fn check_hint(&self) -> &'static str {
+        ""
     }
 
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {

@@ -643,6 +643,8 @@ fn column_detail(c: &StructureColumn) -> String {
         ColumnFill::IdentityAlways => detail.push("identity always".into()),
         ColumnFill::IdentityByDefault => detail.push("identity".into()),
         ColumnFill::AutoIncrement => detail.push("auto_increment".into()),
+        // Its type (`timestamp`) or its period says it.
+        ColumnFill::ServerSet => {}
     }
     // Left out of `SELECT *` (MySQL and MariaDB `INVISIBLE`).
     if c.invisible {

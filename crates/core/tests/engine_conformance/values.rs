@@ -288,6 +288,21 @@ pub fn input_cases() -> Vec<Case<Typed>> {
             ],
         },
         Case {
+            name: "text outside ASCII in a type of a code page",
+            input: typed("varchar(10)", V::Text, "é한"),
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok"), (Engine::SqlServer, "CodePage")],
+        },
+        Case {
+            name: "text outside ASCII in a Unicode type",
+            input: typed("nvarchar(10)", V::Text, "é한"),
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok"), (Engine::SqlServer, "ok")],
+        },
+        Case {
+            name: "ASCII text in a type of a code page",
+            input: typed("char(3)", V::Text, "a~b"),
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok"), (Engine::SqlServer, "ok")],
+        },
+        Case {
             name: "uuid",
             input: typed("uuid", V::Other, "not-a-uuid"),
             expect: &[(Pg, "NotUuid"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok"), (Engine::SqlServer, "ok")],

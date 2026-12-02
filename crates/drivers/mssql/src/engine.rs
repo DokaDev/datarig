@@ -2,7 +2,7 @@
 //! ([`ENGINES`]), what it offers ([`capabilities`]) and what a server is, as it answers at
 //! connect ([`FACTS_SQL`], [`facts_of`]).
 
-use datarig_core::driver::{Capabilities, DbError, ExplainFormat};
+use datarig_core::driver::{Capabilities, DbError, EditFormat, ExplainFormat};
 use datarig_core::engine::{
     EngineFacts, EngineId, EngineSpec, Fact, MssqlFacts, PingIdentity, Provider, ServerFacts, Topology, Version, Why,
 };
@@ -18,8 +18,9 @@ pub(crate) fn spec() -> &'static EngineSpec {
 /// What the driver offers: statements run on a query session, a held result read to its end at
 /// once (it keeps its request, and the locks its statement took, open on the server); the
 /// schema tree, the key metadata, a table's structure and an object's DDL read on the metadata
-/// session (`meta`), in the profile's database alone; plans in the XML showplan (`query::plan`).
-/// Manual commit follows the engine's rules.
+/// session (`meta`), in the profile's database alone; plans in the XML showplan (`query::plan`);
+/// a result's rows edited in SQL Server's format (`apply`). Manual commit follows the engine's
+/// rules.
 pub(crate) fn capabilities() -> Capabilities {
     let manual_commit = match EngineId::SqlServer.spec().tx.manual_commit() {
         Fact::Known(()) => true,
@@ -37,7 +38,7 @@ pub(crate) fn capabilities() -> Capabilities {
         reads_held_to_end: true,
         export: true,
         manual_commit,
-        edit: None,
+        edit: Some(EditFormat::Mssql),
         monitor: false,
     }
 }

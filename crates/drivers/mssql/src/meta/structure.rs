@@ -374,6 +374,8 @@ fn structure_column(c: &Column) -> StructureColumn {
             (Some((e, false)), _) => ColumnFill::Virtual(e.clone()),
             // An identity takes a value only under `SET IDENTITY_INSERT … ON`.
             (None, Some(_)) => ColumnFill::IdentityAlways,
+            // A `rowversion` (its type is `timestamp`) or a period column: the server sets it.
+            (None, None) if c.period.is_some() || c.type_name == "timestamp" => ColumnFill::ServerSet,
             (None, None) => ColumnFill::Default,
         },
         enum_labels: Vec::new(),

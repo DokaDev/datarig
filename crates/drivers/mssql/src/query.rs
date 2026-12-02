@@ -22,7 +22,10 @@
 //!   that returns rows (`OUTPUT`) is never cut short. A cancel stops it.
 //! * The plan action's text (`SET SHOWPLAN_XML ON`, the statement, `OFF`, cut by `GO` lines) is
 //!   sent as the driver's own three batches ([`plan`]).
+//! * The last statement, when it reads one table, is described first, so that its result's
+//!   columns name the table column each comes from ([`origins`]): a result that may be edited.
 
+use crate::origins;
 use crate::session::{Io, Next, Served, Watched};
 use crate::values;
 use datarig_core::driver::{Cell, ColumnMeta, DbCommand, DbError, DbEvent, Outcome, StatementInfo};
@@ -191,10 +194,19 @@ pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_
     Next::Wait
 }
 
-/// Runs statement `index` of run `id` (`last`: the run's answer is its).
+/// Runs statement `index` of run `id` (`last`: the run's answer is its), the last one described
+/// first when it reads one table ([`origins`]).
 async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str, max_rows: Option<u64>) -> Ran {
+    let described = match last && origins::wanted(sql) {
+        false => None,
+        true => match split(origins::described(&mut s.conn, &s.io, sql).await) {
+            Ok(described) => described,
+            Err(read) => return broke(s, id, read).await,
+        },
+    };
     let start = Instant::now();
-    match response(&mut s.conn, &mut s.io, (id, index, start), last, sql, max_rows).await {
+    let at = (id, index, start);
+    match response(&mut s.conn, &mut s.io, at, last, sql, max_rows, described.as_ref()).await {
         Response::Ended { info, answer } => {
             s.tx_after(id);
             if let Some(info) = info {
@@ -229,7 +241,8 @@ enum Response {
     Broke(Read<std::convert::Infallible>),
 }
 
-/// Sends statement `index` of run `id` and reads its response (see the module's docs).
+/// Sends statement `index` of run `id` and reads its response (see the module's docs); its
+/// result's columns are given the origins `described` names.
 async fn response(
     conn: &mut crate::connect::Conn,
     io: &mut Io,
@@ -237,6 +250,7 @@ async fn response(
     last: bool,
     sql: &str,
     max_rows: Option<u64>,
+    described: Option<&origins::Described>,
 ) -> Response {
     let mut stream = match io.watched(conn.simple_query(sql)).await {
         Watched::Done(Ok(stream)) => stream,
@@ -245,7 +259,12 @@ async fn response(
     };
     // The first item: the first result set's columns, or the end of a response without one.
     let columns = match split(item(io, &mut stream).await) {
-        Ok(Item::Set(columns)) => columns,
+        Ok(Item::Set(mut columns)) => {
+            if let Some(d) = described {
+                d.attach(&mut columns);
+            }
+            columns
+        }
         Ok(Item::End | Item::Row(_)) => {
             let (counts, messages) = (stream.take_counts(), stream.take_messages());
             let outcome = match counts.is_empty() {

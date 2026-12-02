@@ -1,0 +1,216 @@
+//! SQL Server's edits.
+//!
+//! A value is written as the copy as SQL writes it (`export::sql_value`): a number bare, a `bit`
+//! as `1` or `0`, bytes as `0x…`, anything else as a Unicode string (`N'…'`) the server converts
+//! to the column's type. A date and time is written with a `T` between them (ISO 8601), which
+//! every `DATEFORMAT` and language reads the same (`2026-01-02 10:00:00` is the 1st of February
+//! to a `datetime` under `DATEFORMAT ydm`).
+//!
+//! A row is compared with `=` (which an index serves), NULL with `IS NULL`. Text is also compared
+//! under a binary collation, code point by code point (a `_CI` collation matches `'A'` for
+//! `'a'`), and by its length in UTF-16 bytes, since `=` pads the shorter text with spaces under
+//! every collation (`'a' = 'a '`); bytes by their length too. A `datetimeoffset` compares as the
+//! instant it is (`10:00+01:00` is `09:00+00:00`), a float may round, and a CLR type
+//! (`geography`, `hierarchyid`) or a `sql_variant` is shown in a form of its own: none of them
+//! finds a row, and the last two are not written.
+//!
+//! Each row is checked first, in the Apply's transaction, with a read that takes an update lock
+//! on it held to the transaction's end (`WITH (UPDLOCK, ROWLOCK)`); the driver runs the Apply
+//! with `LOCK_TIMEOUT 0`, so a row another session holds fails it at once. A table with a trigger is refused: the
+//! server's count of a write would hold the counts of the trigger's statements. One of several
+//! rows the same in every column is not written (`UPDATE TOP (1)` does not start as the planner
+//! reads a write).
+
+use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value};
+use crate::driver::ValueKind;
+use crate::edit::plan::Where;
+use crate::edit::target::{TableColumn, TableRef};
+use crate::export::{Kind, sql_value};
+use crate::sql::dialect::{Dialect, Language};
+
+const D: Dialect = Dialect::Mssql;
+
+/// The binary collation text is compared under: code point by code point, on every version.
+const BINARY: &str = "Latin1_General_100_BIN2";
+
+/// The hint after the table a check reads: an update lock on each row it reads, held to the
+/// transaction's end, and row locks only.
+const HINT: &str = " WITH (UPDLOCK, ROWLOCK)";
+
+pub struct Mssql;
+
+/// Column types (as the catalogue names them, without their length) whose values, as the
+/// result shows them, compare equal only to themselves.
+const EXACT: &[&str] = &[
+    "tinyint",
+    "smallint",
+    "int",
+    "bigint",
+    "bit",
+    "decimal",
+    "numeric",
+    "money",
+    "smallmoney",
+    "date",
+    "time",
+    "datetime2",
+    "datetime",
+    "smalldatetime",
+    "uniqueidentifier",
+    "binary",
+    "varbinary",
+    "timestamp",
+];
+
+/// Text types: compared under [`BINARY`] and by their length.
+const TEXT: &[&str] = &["char", "varchar", "nchar", "nvarchar", "sysname"];
+
+/// The catalogue's type of `c`, without its length, lower case (`nvarchar(50)` is `nvarchar`).
+fn base(c: &TableColumn) -> String {
+    base_of(&c.column.type_name)
+}
+
+fn base_of(ty: &str) -> String {
+    ty.split('(').next().unwrap_or_default().trim().to_ascii_lowercase()
+}
+
+impl Mssql {
+    /// Value `v` of column `c` as a literal of its kind: a date and time with a `T`.
+    fn literal(&self, c: &TableColumn, v: &str) -> String {
+        let v = match c.kind {
+            ValueKind::Timestamp | ValueKind::TimestampTz => iso(v),
+            _ => v.to_string(),
+        };
+        sql_value(D, Kind::from(c.kind), Some(&v))
+    }
+}
+
+/// `YYYY-MM-DD hh:mm:ss…` as `YYYY-MM-DDThh:mm:ss…`; any other text as it is.
+fn iso(v: &str) -> String {
+    let b = v.as_bytes();
+    let dated = b.len() > 11 && b[4] == b'-' && b[7] == b'-' && b[10] == b' ';
+    if dated { format!("{}T{}", &v[..10], &v[11..]) } else { v.to_string() }
+}
+
+impl EditSql for Mssql {
+    fn offers(&self) -> &'static [Offer] {
+        &[Offer::Primary, Offer::Unique, Offer::Values]
+    }
+
+    fn edit_format(&self) -> crate::driver::EditFormat {
+        crate::driver::EditFormat::Mssql
+    }
+
+    /// The types of [`EXACT`] and [`TEXT`] (`binary`, `varbinary` and `timestamp`, the
+    /// `rowversion`, as their bytes); a value the result reads as a CLR type (the wire's UDT: no
+    /// type name) or a `sql_variant` is [`Inexact::Opaque`]; floats, `xml`, `datetimeoffset`,
+    /// `text`, `ntext`, `image` (which `=` does not take) and any other type (a type of the
+    /// user's) are not.
+    fn exactness(&self, c: &ColumnInfo) -> Exactness {
+        let clr = c.kind == ValueKind::Bytes && c.result_type.is_empty();
+        if clr || c.result_type == "sql_variant" {
+            return Exactness::Inexact(Inexact::Opaque);
+        }
+        let base = base_of(&c.column.type_name);
+        if EXACT.contains(&base.as_str()) || TEXT.contains(&base.as_str()) {
+            return Exactness::Exact;
+        }
+        let inexact = match base.as_str() {
+            "float" | "real" => Inexact::Approximate,
+            "xml" => Inexact::Document,
+            "geography" | "geometry" => Inexact::Geometry,
+            _ => Inexact::Unknown,
+        };
+        Exactness::Inexact(inexact)
+    }
+
+    fn language(&self) -> Language {
+        Language::Sql(D)
+    }
+
+    /// Yes: see the module docs.
+    fn refuses_triggers(&self) -> bool {
+        true
+    }
+
+    fn table(&self, t: &TableRef) -> String {
+        format!("{}.{}", D.force_quote_ident(&t.schema), D.force_quote_ident(&t.name))
+    }
+
+    fn column(&self, name: &str) -> String {
+        D.force_quote_ident(name)
+    }
+
+    fn value(&self, c: &TableColumn, v: &Value) -> String {
+        match v {
+            Value::Text(s) => self.literal(c, s),
+            Value::Null => "NULL".into(),
+            Value::Default => "DEFAULT".into(),
+        }
+    }
+
+    /// `col = value`, which an index serves (and matches a superset); for text also under
+    /// [`BINARY`] and by its length in UTF-16 bytes, for bytes by their length; `col IS NULL`.
+    fn eq_exact(&self, c: &TableColumn, v: Option<&str>) -> String {
+        let col = self.column(&c.column.name);
+        let Some(v) = v else { return format!("{col} IS NULL") };
+        let lit = self.literal(c, v);
+        let base = base(c);
+        if TEXT.contains(&base.as_str()) {
+            return format!(
+                "{col} = {lit} AND {col} COLLATE {BINARY} = {lit} \
+                 AND DATALENGTH(CAST({col} AS nvarchar(max))) = DATALENGTH({lit})"
+            );
+        }
+        if matches!(base.as_str(), "binary" | "varbinary" | "timestamp") {
+            return format!("{col} = {lit} AND DATALENGTH({col}) = DATALENGTH({lit})");
+        }
+        format!("{col} = {lit}")
+    }
+
+    fn count(&self, t: &TableRef, w: &Where) -> String {
+        format!("SELECT COUNT_BIG(*) FROM {} WHERE {}", self.table(t), w.as_str())
+    }
+
+    /// The rows, each locked for an update to the transaction's end ([`HINT`]).
+    fn check(&self, t: &TableRef, w: &Where) -> String {
+        format!("SELECT 1 FROM {}{HINT} WHERE {}", self.table(t), w.as_str())
+    }
+
+    fn check_hint(&self) -> &'static str {
+        HINT
+    }
+
+    /// Every row it finds; none of several (see the module docs).
+    fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {
+        if scope == Scope::One {
+            return None;
+        }
+        let set: Vec<String> = set.iter().map(|(c, v)| format!("{} = {v}", self.column(&c.column.name))).collect();
+        Some(format!("UPDATE {} SET {} WHERE {}", self.table(t), set.join(", "), w.as_str()))
+    }
+
+    /// Every row it finds; none of several (see the module docs).
+    fn delete(&self, t: &TableRef, w: &Where, scope: Scope) -> Option<String> {
+        if scope == Scope::One {
+            return None;
+        }
+        Some(format!("DELETE FROM {} WHERE {}", self.table(t), w.as_str()))
+    }
+
+    fn tails(&self) -> &'static [&'static str] {
+        &[""]
+    }
+
+    fn insert(&self, t: &TableRef, cells: &[(&TableColumn, String)]) -> String {
+        if cells.is_empty() {
+            return format!("INSERT INTO {} DEFAULT VALUES", self.table(t));
+        }
+        let cols: Vec<String> = cells.iter().map(|(c, _)| self.column(&c.column.name)).collect();
+        let vals: Vec<&str> = cells.iter().map(|(_, v)| v.as_str()).collect();
+        format!("INSERT INTO {} ({}) VALUES ({})", self.table(t), cols.join(", "), vals.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests;

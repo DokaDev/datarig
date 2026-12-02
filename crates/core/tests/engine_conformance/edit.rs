@@ -53,7 +53,7 @@ pub fn choice(e: Engine, s: &Sessions) -> String {
         (EngineId::MariaDb, true) => EditFormat::MariaDb,
         (EngineId::MySql | EngineId::MariaDb, false) => EditFormat::MySql(MySqlEdit { nowait: false }),
         (EngineId::Sqlite, _) => EditFormat::Sqlite,
-        (EngineId::SqlServer, _) => unreachable!("SQL Server has no edit rules yet"),
+        (EngineId::SqlServer, _) => EditFormat::Mssql,
     };
     format!("{:?}", rules.duplicates_choice(read.as_ref(), applies.as_ref(), format))
 }

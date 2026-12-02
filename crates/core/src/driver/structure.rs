@@ -71,6 +71,9 @@ pub enum ColumnFill {
     /// MySQL's `AUTO_INCREMENT`: the next number of the table's counter when the column is not
     /// given (or given 0 or NULL); a value may be given instead.
     AutoIncrement,
+    /// Set by the server as each row is written, never given a value: SQL Server's
+    /// `rowversion` and a temporal table's period columns (`GENERATED ALWAYS AS ROW START`).
+    ServerSet,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

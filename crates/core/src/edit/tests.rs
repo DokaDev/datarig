@@ -441,3 +441,45 @@ fn a_primary_key_the_rows_are_stored_by_finds_rows_without_an_index() {
     let t = resolve(&["id", "name"], &cols, &s).unwrap();
     assert!(matches!(t.identity, Identity::Values { .. }), "{:?}", t.identity);
 }
+
+/// A format that refuses a table with a trigger (SQL Server's) refuses it, enabled or not; any
+/// other format takes it.
+#[test]
+fn a_table_with_a_trigger_is_refused_where_the_format_says_so() {
+    use crate::driver::structure::{Trigger, TriggerTiming};
+    let mut s = table(&[("id", true), ("name", false)], Some(&["id"]));
+    s.triggers.push(Trigger {
+        name: "audit".into(),
+        timing: TriggerTiming::After,
+        events: Vec::new(),
+        for_each_row: false,
+        function: String::new(),
+        enabled: false,
+        update_columns: Vec::new(),
+        condition: None,
+        definition: String::new(),
+    });
+    let cols = [int("id", 1), col("name", ValueKind::Text, Some(2))];
+    let src = source(PG, Some(&catalog(&["id", "name"])), &cols, "SELECT * FROM app.t").unwrap();
+    let refusing = Fake { triggers: true, ..ALL };
+    assert_eq!(src.target(&s, &refusing), Err(ReadOnly::Triggers));
+    assert!(src.target(&s, &ALL).is_ok());
+    s.triggers.clear();
+    assert!(src.target(&s, &refusing).is_ok());
+}
+
+/// A column the server sets as each row is written (SQL Server's `rowversion`, a period
+/// column) is never set, and a new row needs no value for it, shown or not.
+#[test]
+fn a_column_the_server_sets_is_never_given_a_value() {
+    let mut s = table(&[("id", true), ("stamp", true), ("valid_from", true)], Some(&["id"]));
+    s.columns[1].fill = ColumnFill::ServerSet;
+    s.columns[2].fill = ColumnFill::ServerSet;
+    let cols = [int("id", 1), col("stamp", ValueKind::Bytes, Some(2))];
+    let t = resolve(&["id", "stamp", "valid_from"], &cols, &s).unwrap();
+    assert_eq!(t.allows(1, Write::Update), Err(ColumnReason::Generated));
+    assert_eq!(t.allows(1, Write::Insert), Err(ColumnReason::Generated));
+    assert!(t.unshown_required.is_empty(), "{:?}", t.unshown_required);
+    assert!(!needs_value(&s.columns[1]));
+    assert_eq!(default_shown(&s.columns[1], PG), DefaultShown::Generated);
+}

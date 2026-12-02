@@ -65,6 +65,11 @@ impl EditSql for Sqlite {
         Language::Sql(D)
     }
 
+    /// No: a write's count is its own rows.
+    fn refuses_triggers(&self) -> bool {
+        false
+    }
+
     fn table(&self, t: &TableRef) -> String {
         format!("{}.{}", D.force_quote_ident(&t.schema), D.force_quote_ident(&t.name))
     }
@@ -106,6 +111,11 @@ impl EditSql for Sqlite {
     /// write.
     fn check(&self, t: &TableRef, w: &Where) -> String {
         format!("SELECT 1 FROM {} WHERE {}", self.table(t), w.as_str())
+    }
+
+    /// None: the check locks its rows by a clause of its own, or the transaction does.
+    fn check_hint(&self) -> &'static str {
+        ""
     }
 
     /// Every row it finds; none of several (see the module docs).

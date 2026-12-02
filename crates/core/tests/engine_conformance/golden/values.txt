@@ -102,6 +102,18 @@ input Pg "char with trailing spaces": ok
 input MySql "char with trailing spaces": TrailingSpaces
 input MariaDb "char with trailing spaces": TrailingSpaces
 input Sqlite "char with trailing spaces": ok
+input Pg "text outside ASCII in a type of a code page": ok
+input MySql "text outside ASCII in a type of a code page": ok
+input MariaDb "text outside ASCII in a type of a code page": ok
+input Sqlite "text outside ASCII in a type of a code page": ok
+input Pg "text outside ASCII in a Unicode type": ok
+input MySql "text outside ASCII in a Unicode type": ok
+input MariaDb "text outside ASCII in a Unicode type": ok
+input Sqlite "text outside ASCII in a Unicode type": ok
+input Pg "ASCII text in a type of a code page": ok
+input MySql "ASCII text in a type of a code page": ok
+input MariaDb "ASCII text in a type of a code page": ok
+input Sqlite "ASCII text in a type of a code page": ok
 input Pg "uuid": NotUuid
 input MySql "uuid": ok
 input MariaDb "uuid": ok
@@ -908,6 +920,9 @@ input SqlServer "bits": NotBits { form: Digits }
 input SqlServer "mysql bits": NotBits { form: Digits }
 input SqlServer "text too long": TooLong { max: 3 }
 input SqlServer "char with trailing spaces": TrailingSpaces
+input SqlServer "text outside ASCII in a type of a code page": CodePage
+input SqlServer "text outside ASCII in a Unicode type": ok
+input SqlServer "ASCII text in a type of a code page": ok
 input SqlServer "uuid": ok
 input SqlServer "enum label": NotLabel
 input SqlServer "json": ok
