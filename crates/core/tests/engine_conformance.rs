@@ -964,8 +964,7 @@ fn edit_rules_on_every_engine() {
             ],
             EngineId::MariaDb => &[((10, 6, 0), "Known(MariaDb)"), ((11, 4, 13), "Known(MariaDb)")],
             EngineId::Sqlite => &[((3, 46, 0), "Known(Sqlite)")],
-            // Not built yet.
-            EngineId::SqlServer => &[((16, 0, 4135), "No(NotBuilt)")],
+            EngineId::SqlServer => &[((14, 0, 1000), "Known(Mssql)"), ((16, 0, 4135), "Known(Mssql)")],
         };
         for &((major, minor, patch), want) in servers {
             let v = Version::new(major, minor, patch);

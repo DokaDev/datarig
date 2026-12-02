@@ -431,11 +431,14 @@ fn verify(f: &dyn EditSql, t: &TableRef, sql: &str, kind: Kind) -> Result<(), Pl
     }
     let first = toks.first().filter(|t| t.is_word()).map(|t| t.text(sql).to_ascii_uppercase()).unwrap_or_default();
     let r = Classifier::classify_once(lang, sql);
-    // A read of the table's rows that `w` matches.
-    let reads = |w: &Where| sql.contains(&format!(" FROM {} WHERE {}", f.table(t), w.as_str()));
+    // A read of the table's rows that `w` matches, the table named with `hint` after it.
+    let reads = |w: &Where, hint: &str| sql.contains(&format!(" FROM {}{hint} WHERE {}", f.table(t), w.as_str()));
     let ok = match kind {
-        Kind::Count(w) => first == "SELECT" && r.class == Class::Read && !r.writes && reads(w),
-        Kind::Check(w) => first == "SELECT" && matches!(r.class, Class::Read | Class::Write) && !r.writes && reads(w),
+        Kind::Count(w) => first == "SELECT" && r.class == Class::Read && !r.writes && reads(w, ""),
+        Kind::Check(w) => {
+            let read = matches!(r.class, Class::Read | Class::Write) && !r.writes;
+            first == "SELECT" && read && reads(w, f.check_hint())
+        }
         Kind::Update(w, scope) => {
             let head = format!("UPDATE {} SET ", f.table(t));
             // What it sets: values only, from no other table.

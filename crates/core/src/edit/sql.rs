@@ -3,11 +3,13 @@
 //! checks every statement they write before it keeps it.
 
 mod mariadb;
+mod mssql;
 mod mysql;
 mod pg;
 mod sqlite;
 
 pub use mariadb::MariaDb;
+pub use mssql::Mssql;
 pub use mysql::MySql;
 pub use pg::Postgres;
 pub use sqlite::Sqlite;
@@ -50,6 +52,10 @@ pub enum Inexact {
     Geometry,
     /// A type the format does not know compares exactly.
     Unknown,
+    /// A value the result shows in a form of its own, not one the format writes back as the
+    /// value (SQL Server's CLR types, shown as their bytes; a `sql_variant`, whose value would
+    /// be written as text): it is neither compared nor set ([`super::ColumnReason::Opaque`]).
+    Opaque,
 }
 
 /// A table column a result column comes from, as a format judges it.
@@ -102,6 +108,10 @@ pub trait EditSql {
     /// The language its statements are written in (the planner reads them back in it).
     fn language(&self) -> Language;
 
+    /// Whether a table with a trigger is refused ([`super::ReadOnly::Triggers`]): the count the
+    /// server gives for a write may then hold the trigger's own.
+    fn refuses_triggers(&self) -> bool;
+
     /// The format it writes ([`format`] gives it back for it).
     fn edit_format(&self) -> crate::driver::EditFormat;
 
@@ -124,6 +134,10 @@ pub trait EditSql {
     /// A read of the rows of `t` that match `w`, one row each, that locks them, failing at once
     /// when another session holds one.
     fn check(&self, t: &TableRef, w: &Where) -> String;
+
+    /// What a check names right after the table, exactly: a table hint that locks the rows it
+    /// reads (SQL Server's `WITH (UPDLOCK, ROWLOCK)`), or nothing.
+    fn check_hint(&self) -> &'static str;
 
     /// Set `set` (column, SQL value) in the rows of `t` that match `w`, or in one of them; `None`
     /// when the format cannot change just one.
@@ -150,5 +164,6 @@ pub fn format(f: crate::driver::EditFormat) -> Box<dyn EditSql> {
         crate::driver::EditFormat::MySql(m) => Box::new(MySql(m)),
         crate::driver::EditFormat::MariaDb => Box::new(MariaDb),
         crate::driver::EditFormat::Sqlite => Box::new(Sqlite),
+        crate::driver::EditFormat::Mssql => Box::new(Mssql),
     }
 }

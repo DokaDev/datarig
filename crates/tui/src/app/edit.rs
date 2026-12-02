@@ -1872,6 +1872,7 @@ impl App {
             Why::Rows(ReadOnly::TableChanged) => label(Label::EditWhyTableChanged),
             Why::Rows(ReadOnly::NoIdentity) => label(Label::EditWhyNoIdentity),
             Why::Rows(ReadOnly::NoExactColumn) => label(Label::EditWhyNoExactColumn),
+            Why::Rows(ReadOnly::Triggers) => label(Label::EditWhyTriggers),
             Why::Structure(error) => self.i18n.msg(&Msg::EditWhyStructureFailed { error: error.clone() }).to_string(),
         }
     }
@@ -2069,5 +2070,6 @@ fn column_reason(r: ColumnReason, column: String) -> Msg {
         ColumnReason::Generated => Msg::EditWhyGenerated { column },
         ColumnReason::IdentityAlways => Msg::EditWhyIdentityAlways { column },
         ColumnReason::Repeated => Msg::EditWhyRepeated { column },
+        ColumnReason::Opaque => Msg::EditWhyOpaque { column },
     }
 }

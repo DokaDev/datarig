@@ -161,6 +161,8 @@ fn column_line(r: &RelationDdl, i: usize) -> String {
         ColumnFill::IdentityByDefault => s.push_str(&identity(false)),
         // A MySQL column: not in a PostgreSQL catalog.
         ColumnFill::AutoIncrement => s.push_str(" AUTO_INCREMENT"),
+        // A SQL Server column: not in a PostgreSQL catalog.
+        ColumnFill::ServerSet => {}
     }
     // A named `NOT NULL` constraint is a line of its own.
     if c.not_null && !r.not_null_constraints.iter().any(|(_, col, _)| *col == c.name) {

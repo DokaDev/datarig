@@ -134,6 +134,9 @@ pub enum EditFormat {
     MariaDb,
     /// SQLite (`=`, text also under `BINARY`; every version the library compiled in has it).
     Sqlite,
+    /// SQL Server (`=`, text also under a binary collation and its length, rows locked with
+    /// `UPDLOCK` as they are checked; every supported version has it).
+    Mssql,
 }
 
 /// What a MySQL server offers for edits beyond the family's ([`EditFormat::MySql`]).

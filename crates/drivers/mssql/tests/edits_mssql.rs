@@ -1,0 +1,566 @@
+//! Edits of a result's rows on a real SQL Server (2022 and 2025 in CI's `integration (SQL
+//! Server)` jobs), as the app makes them: the key metadata and a table's structure read on the
+//! metadata session, the rows read on the query session (each column with the table column the
+//! server describes it as), the statements written by `edit`, and the Apply in one transaction.
+//!
+//! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
+//! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schema `zz_edit` of
+//! the profile's database, dropped before and after each test. The tests run one at a time
+//! ([`SERIAL`]).
+
+use datarig_core::driver::keys::KeyCatalog;
+use datarig_core::driver::structure::TableStructure;
+use datarig_core::driver::{
+    AppliedStep, ApplyError, ApplyFailure, ApplyTx, Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent,
+    Driver, EditFormat, PagingMode, Session, SessionRole, TxRule,
+};
+use datarig_core::edit::{
+    self, Choice, ColumnReason, EditBatch, EditTarget, Facts, Identity, Origin, PlanError, ReadOnly, Step, Value,
+    Write as W, count_statements,
+};
+use datarig_core::engine::{EngineId, Fact, Why};
+use datarig_core::profile::ConnectionConfig;
+use datarig_core::sql::dialect::Dialect;
+use datarig_driver_mssql::MssqlDriver;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+/// Held by each test while it runs.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const D: Dialect = Dialect::Mssql;
+
+fn url(test: &str) -> Option<String> {
+    match std::env::var("DATARIG_TEST_MSSQL_URL").ok().filter(|v| !v.is_empty()) {
+        Some(url) => Some(url),
+        None => {
+            if std::env::var("DATARIG_REQUIRE_MSSQL").is_ok_and(|v| v == "1") {
+                panic!("DATARIG_TEST_MSSQL_URL must be set when DATARIG_REQUIRE_MSSQL=1");
+            }
+            let _ = writeln!(std::io::stderr(), "SKIPPED {test}: see integration_mssql.rs for the server to start");
+            None
+        }
+    }
+}
+
+fn profile(url: &str) -> ConnectionConfig {
+    ConnectionConfig {
+        name: "zz_mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.to_string()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    }
+}
+
+/// The next event, within 30 seconds.
+async fn next(rx: &mut UnboundedReceiver<DbEvent>) -> DbEvent {
+    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("an event in time").expect("an event")
+}
+
+/// A session of `role`, opened: the events after `Connected` stay in the channel.
+async fn open(url: &str, role: SessionRole) -> (Session, UnboundedReceiver<DbEvent>) {
+    let (events, mut rx) = unbounded_channel();
+    let opts = ConnectOptions::new(100, role, "zz-edit");
+    let session = MssqlDriver.connect(&profile(url), role, opts, events);
+    loop {
+        match next(&mut rx).await {
+            DbEvent::Connected => return (session, rx),
+            DbEvent::ConnectFailed { error, .. } => panic!("the session opens: {error:?}"),
+            _ => {}
+        }
+    }
+}
+
+/// A query session and what it is sent.
+struct Query {
+    session: Session,
+    rx: UnboundedReceiver<DbEvent>,
+    next: u64,
+}
+
+impl Query {
+    async fn open(url: &str) -> Self {
+        let (session, rx) = open(url, SessionRole::Query).await;
+        Self { session, rx, next: 1 }
+    }
+
+    fn id(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    /// Runs `sql` (one batch): its answer, `Err` when it failed.
+    async fn try_run(&mut self, sql: &str) -> Result<(Option<Vec<ColumnMeta>>, Vec<Vec<Cell>>), DbError> {
+        let id = self.id();
+        let statements = vec![sql.to_string()];
+        self.session.send(DbCommand::Execute {
+            id,
+            statements,
+            paging: PagingMode::Hold,
+            tx: TxRule::Auto,
+            max_rows: None,
+        });
+        loop {
+            match next(&mut self.rx).await {
+                DbEvent::Done { id: i, .. } if i == id => return Ok((None, Vec::new())),
+                DbEvent::Page { id: i, columns, rows, more: false, .. } if i == id => return Ok((columns, rows)),
+                DbEvent::Failed { id: i, error, .. } if i == id => return Err(error),
+                _ => {}
+            }
+        }
+    }
+
+    /// Runs `sql`; it must succeed.
+    async fn run(&mut self, sql: &str) {
+        if let Err(e) = self.try_run(sql).await {
+            panic!("{sql}: {e:?}");
+        }
+    }
+
+    /// The rows of `sql`, with its columns.
+    async fn rows(&mut self, sql: &str) -> (Vec<ColumnMeta>, Vec<Vec<Cell>>) {
+        let (columns, rows) = self.try_run(sql).await.unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        (columns.unwrap_or_else(|| panic!("{sql}: a result")), rows)
+    }
+
+    /// The first value of `sql`'s first row.
+    async fn one(&mut self, sql: &str) -> Option<String> {
+        self.rows(sql).await.1.first().and_then(|r| r.first().cloned()).flatten()
+    }
+
+    /// The rows `sql` (the app's count) counts, as the app counts them.
+    async fn count(&mut self, sql: &str) -> u64 {
+        let id = self.id();
+        self.session.send(DbCommand::Count { id, sql: sql.to_string(), limit: None });
+        loop {
+            if let DbEvent::Counted { id: i, result, .. } = next(&mut self.rx).await
+                && i == id
+            {
+                return result.unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+            }
+        }
+    }
+
+    async fn apply(&mut self, steps: Vec<Step>) -> Result<Vec<AppliedStep>, ApplyFailure> {
+        let id = self.id();
+        self.session.send(DbCommand::ApplyEdits { id, steps, tx: ApplyTx::Commit });
+        loop {
+            if let DbEvent::Applied { id: got, result } = next(&mut self.rx).await {
+                assert_eq!(got, id);
+                return result;
+            }
+        }
+    }
+}
+
+/// The tables of the tests, each made in a batch of its own.
+const FIXTURE: &[&str] = &[
+    "CREATE SCHEMA zz_edit",
+    "CREATE TABLE zz_edit.zz_keyed (\
+         id int IDENTITY(1, 1) NOT NULL CONSTRAINT zz_keyed_pk PRIMARY KEY, \
+         name nvarchar(50) NULL, \
+         code varchar(10) COLLATE Latin1_General_CI_AS NULL, \
+         at datetime NULL, \
+         total decimal(10, 2) NOT NULL CONSTRAINT zz_keyed_total DEFAULT (0) CONSTRAINT zz_keyed_plus CHECK (total >= 0), \
+         half AS (total / 2), \
+         stamp rowversion, \
+         shape geography NULL, \
+         small smalldatetime NULL, \
+         zoned datetimeoffset(3) NULL, \
+         raw varbinary(8) NULL)",
+    "INSERT INTO zz_edit.zz_keyed (name, code, at, total, shape) VALUES \
+         (N'one', 'a', '2026-01-02T10:00:00.997', 1.50, geography::Point(47.65, -122.34, 4326)), \
+         (N'two', 'b', NULL, 2.00, NULL), (N'three', 'c', NULL, 3.00, NULL)",
+    "CREATE TABLE zz_edit.zz_unique (code nvarchar(10) NOT NULL CONSTRAINT zz_unique_code UNIQUE, n int NULL)",
+    "INSERT INTO zz_edit.zz_unique VALUES (N'x', 1), (N'y', 2)",
+    "CREATE TABLE zz_edit.zz_nullable (code nvarchar(10) NULL CONSTRAINT zz_nullable_code UNIQUE, n int NULL)",
+    "INSERT INTO zz_edit.zz_nullable VALUES (N'x', 1), (NULL, 2)",
+    "CREATE TABLE zz_edit.zz_loose (code varchar(10) COLLATE Latin1_General_CI_AS NULL, n int NULL, f float NULL)",
+    "INSERT INTO zz_edit.zz_loose VALUES ('a', 1, 0.5), ('A', 1, 0.5), ('a ', 1, 0.5), ('b', 5, NULL), ('b', 5, NULL)",
+    "CREATE TABLE zz_edit.zz_twins (code varchar(10) NULL, n int NULL)",
+    "INSERT INTO zz_edit.zz_twins VALUES ('b', 5), ('b', 5)",
+    "CREATE TABLE zz_edit.zz_audited (id int NOT NULL CONSTRAINT zz_audited_pk PRIMARY KEY, n int NULL)",
+    "CREATE TABLE zz_edit.zz_log (n int NULL)",
+    "CREATE TRIGGER zz_edit.zz_audited_log ON zz_edit.zz_audited AFTER UPDATE AS \
+         INSERT INTO zz_edit.zz_log SELECT n FROM inserted",
+    "INSERT INTO zz_edit.zz_audited VALUES (1, 1)",
+    "CREATE VIEW zz_edit.zz_view AS SELECT id, name FROM zz_edit.zz_keyed",
+    "CREATE TABLE zz_edit.zz_hist (\
+         id int NOT NULL CONSTRAINT zz_hist_pk PRIMARY KEY, v int NULL, \
+         valid_from datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL, \
+         valid_to datetime2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL, \
+         PERIOD FOR SYSTEM_TIME (valid_from, valid_to)) \
+     WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = zz_edit.zz_hist_history))",
+    "INSERT INTO zz_edit.zz_hist (id, v) VALUES (1, 1)",
+];
+
+/// Drops what the tests make, when there.
+const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
+         ALTER TABLE zz_edit.zz_hist SET (SYSTEM_VERSIONING = OFF); \
+     DROP VIEW IF EXISTS zz_edit.zz_view; \
+     DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
+         zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history; \
+     IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
+
+/// What a test works with: the fixture made, a query session that reads and applies, the key
+/// metadata read after the fixture was made, and a metadata session for structures.
+struct Edits {
+    q: Query,
+    meta: Session,
+    meta_rx: UnboundedReceiver<DbEvent>,
+    catalog: KeyCatalog,
+}
+
+impl Edits {
+    async fn open(url: &str) -> Self {
+        let mut q = Query::open(url).await;
+        q.run(DROP).await;
+        for sql in FIXTURE {
+            q.run(sql).await;
+        }
+        let (meta, mut meta_rx) = open(url, SessionRole::Meta).await;
+        let catalog = loop {
+            if let DbEvent::Keys(keys) = next(&mut meta_rx).await {
+                break keys.expect("the keys");
+            }
+        };
+        Self { q, meta, meta_rx, catalog }
+    }
+
+    async fn structure(&mut self, table: &str) -> TableStructure {
+        self.meta.send(DbCommand::LoadStructure { schema: "zz_edit".into(), table: table.into() });
+        loop {
+            if let DbEvent::Structure { result, .. } = next(&mut self.meta_rx).await {
+                return *result.expect("the structure");
+            }
+        }
+    }
+
+    /// The edit target of the rows `sql` reads of `table`, with them, or why it has none.
+    async fn target(&mut self, table: &str, sql: &str) -> Result<(EditTarget, Vec<Vec<Cell>>), ReadOnly> {
+        let (columns, rows) = self.q.rows(sql).await;
+        let source = edit::source(D, Some(&self.catalog), &columns, sql)?;
+        let s = self.structure(table).await;
+        let mut t = source.target(&s, &edit::Mssql)?;
+        let Fact::Known(rules) = EngineId::SqlServer.spec().edit else { panic!("SQL Server takes edits") };
+        t.choice_on(rules.duplicates_choice(None, None, EditFormat::Mssql), EditFormat::Mssql);
+        Ok((t, rows))
+    }
+
+    /// The steps of batch `b` on target `t`, the rows found by their values counted first.
+    async fn steps(&mut self, t: &EditTarget, b: &EditBatch) -> Result<Vec<Step>, PlanError> {
+        let whole = |_: usize, _: usize| true;
+        let mut matches = BTreeMap::new();
+        for (row, sql) in count_statements(t, b, &edit::Mssql, &whole)? {
+            matches.insert(row, self.q.count(&sql).await);
+        }
+        let choices: BTreeMap<usize, Choice> = BTreeMap::new();
+        let invalid: BTreeSet<(Origin, usize)> = BTreeSet::new();
+        let facts =
+            Facts { whole: &whole, matches: &matches, choices: &choices, invalid: &invalid, invalid_for: b.revision() };
+        edit::plan(t, b, &edit::Mssql, &facts).map(|p| p.steps)
+    }
+}
+
+fn text(s: &str) -> Value {
+    Value::Text(s.into())
+}
+
+/// Runs `body` with the fixture made, and drops the fixture after, whatever `body` came to: on
+/// a session of its own, once the test's sessions closed (the server rolls back what they left).
+async fn with_fixture(test: &str, body: impl AsyncFnOnce(&mut Edits, &str)) {
+    let Some(url) = url(test) else { return };
+    let _serial = SERIAL.lock().await;
+    let mut e = Edits::open(&url).await;
+    let result = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(body(&mut e, &url))).await;
+    drop(e);
+    Query::open(&url).await.run(DROP).await;
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// How a row is found: by the primary key, else by a unique key of `NOT NULL` columns, else by
+/// its values; a unique key on a column that takes NULL is no key; a view, a table of another
+/// database, a table with a trigger and a read with a lock hint are not edited.
+#[tokio::test]
+async fn a_row_is_found_by_a_key_or_its_values_and_some_rows_not_at_all() {
+    with_fixture("a_row_is_found_by_a_key_or_its_values_and_some_rows_not_at_all", async |e, _| {
+        let (t, _) = e.target("zz_keyed", "SELECT * FROM zz_edit.zz_keyed").await.unwrap();
+        assert_eq!(t.identity, Identity::Key { primary: true, columns: vec![0] });
+        let (t, _) = e.target("zz_unique", "SELECT n, code FROM [zz_edit].[zz_unique]").await.unwrap();
+        assert_eq!(t.identity, Identity::Key { primary: false, columns: vec![1] });
+        let (t, _) = e.target("zz_nullable", "SELECT * FROM zz_edit.zz_nullable").await.unwrap();
+        assert!(matches!(t.identity, Identity::Values { ref columns, .. } if columns == &[0, 1]), "{:?}", t.identity);
+        // A float does not compare exactly: left out of the values.
+        let (t, _) = e.target("zz_loose", "SELECT * FROM zz_edit.zz_loose").await.unwrap();
+        assert!(matches!(t.identity, Identity::Values { ref columns, .. } if columns == &[0, 1]), "{:?}", t.identity);
+        let view = e.target("zz_view", "SELECT * FROM zz_edit.zz_view").await;
+        assert!(matches!(view, Err(ReadOnly::Source(_))), "{view:?}");
+        let triggered = e.target("zz_audited", "SELECT * FROM zz_edit.zz_audited").await;
+        assert_eq!(triggered.err(), Some(ReadOnly::Triggers));
+        // The wire names no table: a result the server does not describe has no origins.
+        let (columns, _) = e.q.rows("SELECT * FROM zz_edit.zz_keyed WITH (NOLOCK)").await;
+        assert!(columns.iter().all(|c| c.origin.is_none()), "{columns:?}");
+        let db = e.q.one("SELECT DB_NAME()").await.unwrap();
+        let (columns, _) = e.q.rows(&format!("SELECT id FROM [{db}].zz_edit.zz_keyed")).await;
+        assert!(columns.iter().all(|c| c.origin.is_none()), "{columns:?}");
+    })
+    .await;
+}
+
+/// What each column takes: an identity, a computed column and a `rowversion` are set by the
+/// server, a CLR type is never written; a new row leaves them out, and a temporal table's
+/// hidden period columns need no value.
+#[tokio::test]
+async fn columns_the_server_sets_or_shows_in_a_form_of_its_own_are_not_written() {
+    with_fixture("columns_the_server_sets_or_shows_in_a_form_of_its_own_are_not_written", async |e, _| {
+        let (t, _) = e.target("zz_keyed", "SELECT * FROM zz_edit.zz_keyed").await.unwrap();
+        let at = |name: &str| t.columns.iter().position(|c| c.as_ref().is_some_and(|c| c.column.name == name)).unwrap();
+        assert_eq!(t.allows(at("id"), W::Update).err(), Some(ColumnReason::IdentityAlways));
+        assert_eq!(t.allows(at("half"), W::Update).err(), Some(ColumnReason::Generated));
+        assert_eq!(t.allows(at("stamp"), W::Update).err(), Some(ColumnReason::Generated));
+        assert_eq!(t.allows(at("stamp"), W::Insert).err(), Some(ColumnReason::Generated));
+        assert_eq!(t.allows(at("shape"), W::Update).err(), Some(ColumnReason::Opaque));
+        assert!(t.allows(at("name"), W::Update).is_ok());
+        let (t, _) = e.target("zz_hist", "SELECT * FROM zz_edit.zz_hist").await.unwrap();
+        assert!(t.unshown_required.is_empty(), "{:?}", t.unshown_required);
+        let mut b = EditBatch::new();
+        b.add(0, None, vec![text("2"), text("20")]);
+        let steps = e.steps(&t, &b).await.unwrap();
+        assert_eq!(steps.len(), 1);
+        e.q.apply(steps).await.unwrap();
+        assert_eq!(
+            e.q.one("SELECT CAST(v AS nvarchar(10)) FROM zz_edit.zz_hist WHERE id = 2").await.as_deref(),
+            Some("20")
+        );
+    })
+    .await;
+}
+
+/// An update, a delete and new rows by the primary key, in one transaction: the server numbers
+/// the identity and sets the `rowversion`; dates and times (`T` between them), bytes and text
+/// are written as they were shown, and found again as they were read.
+#[tokio::test]
+async fn an_edit_by_the_primary_key_updates_deletes_and_inserts() {
+    with_fixture("an_edit_by_the_primary_key_updates_deletes_and_inserts", async |e, _| {
+        let sql = "SELECT id, name, code, at, total, small, zoned, raw FROM zz_edit.zz_keyed ORDER BY id";
+        let (t, rows) = e.target("zz_keyed", sql).await.unwrap();
+        let orig = |r: usize| rows[r].clone();
+        let stamp = e.q.one("SELECT stamp FROM zz_edit.zz_keyed WHERE id = 1").await;
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("it's ünï"), orig);
+        b.set(&[(0, 3)], &text("2026-03-04 05:06:07.123"), orig);
+        b.set(&[(2, 5)], &text("2026-03-04 05:06:00"), orig);
+        b.set(&[(2, 6)], &text("2026-03-04 05:06:07.123+09:00"), orig);
+        b.set(&[(2, 7)], &text("0x00FF"), orig);
+        b.delete(&[1], orig);
+        b.add(
+            3,
+            None,
+            vec![
+                Value::Default,
+                text("four"),
+                text("d"),
+                Value::Null,
+                Value::Default,
+                Value::Null,
+                Value::Null,
+                Value::Null,
+            ],
+        );
+        let steps = e.steps(&t, &b).await.unwrap();
+        let applied = e.q.apply(steps).await.unwrap();
+        assert!(applied.iter().all(|a| a.count == 1), "{applied:?}");
+        let (_, rows) =
+            e.q.rows("SELECT id, name, CONVERT(nvarchar(30), at, 126), total FROM zz_edit.zz_keyed ORDER BY id").await;
+        let got: Vec<Vec<Cell>> = rows;
+        assert_eq!(got.len(), 3);
+        assert_eq!(
+            got[0],
+            vec![
+                Some("1".into()),
+                Some("it's ünï".into()),
+                Some("2026-03-04T05:06:07.123".into()),
+                Some("1.50".into())
+            ]
+        );
+        assert_eq!(got[1][0].as_deref(), Some("3"));
+        assert_eq!(got[2], vec![Some("4".into()), Some("four".into()), None, Some("0.00".into())]);
+        let after = e.q.one("SELECT stamp FROM zz_edit.zz_keyed WHERE id = 1").await;
+        assert_ne!(stamp, after, "the server set the rowversion");
+        let (_, rows) = e.q.rows("SELECT small, zoned, raw FROM zz_edit.zz_keyed WHERE id = 3").await;
+        let want = ["2026-03-04 05:06:00", "2026-03-04 05:06:07.123+09:00", "0x00FF"];
+        assert_eq!(rows, vec![want.iter().map(|v| Some(v.to_string())).collect::<Vec<Cell>>()]);
+        // Found again by the values as read: the changed ones are checked too.
+        let (t, rows) = e.target("zz_keyed", sql).await.unwrap();
+        let mut b = EditBatch::new();
+        for c in [5, 6, 7] {
+            b.set(&[(2, c)], &Value::Null, |r| rows[r].clone());
+        }
+        let steps = e.steps(&t, &b).await.unwrap();
+        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+    })
+    .await;
+}
+
+/// A value for an identity column of a new row is refused by the server (`IDENTITY_INSERT` is
+/// off), and nothing of the Apply is kept.
+#[tokio::test]
+async fn an_identity_given_a_value_writes_nothing() {
+    with_fixture("an_identity_given_a_value_writes_nothing", async |e, _| {
+        let (t, rows) = e.target("zz_keyed", "SELECT id, name FROM zz_edit.zz_keyed ORDER BY id").await.unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("changed"), |r| rows[r].clone());
+        b.add(3, None, vec![text("99"), text("x")]);
+        let steps = e.steps(&t, &b).await.unwrap();
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert!(
+            matches!(failed, ApplyFailure { step: Some(2), why: ApplyError::Db(DbError::Server(_)) }),
+            "{failed:?}"
+        );
+        assert_eq!(e.q.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
+        assert_eq!(e.q.one("SELECT CAST(COUNT(*) AS nvarchar(10)) FROM zz_edit.zz_keyed").await.as_deref(), Some("3"));
+    })
+    .await;
+}
+
+/// A row another session changed since it was read writes nothing (the check finds no row),
+/// and a failure after a write rolls the whole Apply back.
+#[tokio::test]
+async fn a_changed_row_or_a_later_failure_writes_nothing() {
+    with_fixture("a_changed_row_or_a_later_failure_writes_nothing", async |e, url| {
+        let sql = "SELECT id, name, total FROM zz_edit.zz_keyed ORDER BY id";
+        let (t, rows) = e.target("zz_keyed", sql).await.unwrap();
+        let orig = |r: usize| rows[r].clone();
+        let mut other = Query::open(url).await;
+        other.run("UPDATE zz_edit.zz_keyed SET name = N'elsewhere' WHERE id = 2").await;
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("mine"), orig);
+        b.set(&[(1, 1)], &text("mine too"), orig);
+        let steps = e.steps(&t, &b).await.unwrap();
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert_eq!(failed, ApplyFailure { step: Some(1), why: ApplyError::Count { got: 0 } });
+        assert_eq!(e.q.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
+        // Row 1 written, then row 3 refused by its check constraint: row 1 is not kept.
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("mine"), orig);
+        b.set(&[(2, 2)], &text("-1.00"), orig);
+        let steps = e.steps(&t, &b).await.unwrap();
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert!(
+            matches!(failed, ApplyFailure { step: Some(3), why: ApplyError::Db(DbError::Server(_)) }),
+            "{failed:?}"
+        );
+        assert_eq!(e.q.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
+        assert_eq!(e.q.one("SELECT CAST(@@TRANCOUNT AS nvarchar(10))").await.as_deref(), Some("0"));
+    })
+    .await;
+}
+
+/// A row another session holds fails the Apply at once (no wait), nothing is written, and the
+/// session's own lock wait and counts are as they were after it.
+#[tokio::test]
+async fn a_row_another_session_holds_fails_at_once() {
+    with_fixture("a_row_another_session_holds_fails_at_once", async |e, url| {
+        let (t, rows) = e.target("zz_keyed", "SELECT id, name FROM zz_edit.zz_keyed ORDER BY id").await.unwrap();
+        e.q.run("SET LOCK_TIMEOUT 5000").await;
+        e.q.run("SET NOCOUNT ON").await;
+        let mut other = Query::open(url).await;
+        other.run("BEGIN TRANSACTION").await;
+        other.run("UPDATE zz_edit.zz_keyed SET total = total WHERE id = 1").await;
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("mine"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        let start = Instant::now();
+        let failed = e.q.apply(steps.clone()).await.unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+        assert!(
+            matches!(failed, ApplyFailure { step: Some(0), why: ApplyError::Db(DbError::LockTimeout(_)) }),
+            "{failed:?}"
+        );
+        other.run("ROLLBACK").await;
+        let settings = "SELECT CONCAT(@@LOCK_TIMEOUT, N' ', @@OPTIONS & 512, N' ', @@TRANCOUNT)";
+        assert_eq!(e.q.one(settings).await.as_deref(), Some("5000 512 0"));
+        // Free again, the same steps apply with the session's counts off.
+        e.q.apply(steps).await.unwrap();
+        assert_eq!(e.q.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("mine"));
+        assert_eq!(e.q.one(settings).await.as_deref(), Some("5000 512 0"));
+    })
+    .await;
+}
+
+/// The check takes an update lock on the row it reads, held to the transaction's end: another
+/// session still reads the row, but cannot lock it for an update; the next row stays free.
+#[tokio::test]
+async fn the_check_locks_its_row_for_an_update() {
+    with_fixture("the_check_locks_its_row_for_an_update", async |e, url| {
+        let (t, rows) = e.target("zz_keyed", "SELECT id, name FROM zz_edit.zz_keyed ORDER BY id").await.unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("mine"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        e.q.run("BEGIN TRANSACTION").await;
+        let (_, got) = e.q.rows(&steps[0].sql).await;
+        assert_eq!(got.len(), 1);
+        let mut other = Query::open(url).await;
+        other.run("SET LOCK_TIMEOUT 0").await;
+        assert_eq!(other.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
+        let locked = other.try_run("SELECT name FROM zz_edit.zz_keyed WITH (UPDLOCK) WHERE id = 1").await;
+        assert!(matches!(locked, Err(DbError::LockTimeout(_))), "{locked:?}");
+        other.run("SELECT name FROM zz_edit.zz_keyed WITH (UPDLOCK) WHERE id = 2").await;
+        e.q.run("ROLLBACK").await;
+        other.run("SELECT name FROM zz_edit.zz_keyed WITH (UPDLOCK) WHERE id = 1").await;
+    })
+    .await;
+}
+
+/// Rows without a key are found by their values, compared exactly: a case-insensitive column
+/// finds `'a'`, never `'A'` nor `'a '`. A row that matches several is refused: they may differ
+/// in a column not shown or not compared exactly, and rows the same in every column are not
+/// offered one or all.
+#[tokio::test]
+async fn rows_found_by_their_values_compare_exactly() {
+    with_fixture("rows_found_by_their_values_compare_exactly", async |e, _| {
+        let (t, rows) = e.target("zz_loose", "SELECT code, n FROM zz_edit.zz_loose ORDER BY code, n").await.unwrap();
+        let at = rows.iter().position(|r| r[0].as_deref() == Some("a")).unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(at, 1)], &text("2"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        e.q.apply(steps).await.unwrap();
+        let (_, changed) =
+            e.q.rows("SELECT code, CAST(DATALENGTH(code) AS nvarchar(5)) FROM zz_edit.zz_loose WHERE n = 2").await;
+        assert_eq!(changed, vec![vec![Some("a".into()), Some("1".into())]]);
+        let twice = rows.iter().position(|r| r[0].as_deref() == Some("b")).unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(twice, 1)], &text("6"), |r| rows[r].clone());
+        let refused = e.steps(&t, &b).await.unwrap_err();
+        assert_eq!(refused, PlanError::Ambiguous { row: twice, matches: 2 });
+        let (t, rows) = e.target("zz_twins", "SELECT * FROM zz_edit.zz_twins").await.unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("6"), |r| rows[r].clone());
+        let refused = e.steps(&t, &b).await.unwrap_err();
+        assert_eq!(refused, PlanError::Withheld { row: 0, matches: 2, why: Why::NotBuilt });
+    })
+    .await;
+}
+
+/// Inside the user's transaction nothing is sent: an error the server ends the batch for would
+/// roll all of it back.
+#[tokio::test]
+async fn an_apply_inside_the_users_transaction_is_refused() {
+    with_fixture("an_apply_inside_the_users_transaction_is_refused", async |e, _| {
+        let (t, rows) = e.target("zz_keyed", "SELECT id, name FROM zz_edit.zz_keyed ORDER BY id").await.unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("mine"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        e.q.run("BEGIN TRANSACTION").await;
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert_eq!(failed, ApplyFailure { step: None, why: ApplyError::Db(DbError::TxWouldRollBack) });
+        e.q.run("ROLLBACK").await;
+        assert_eq!(e.q.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
+    })
+    .await;
+}

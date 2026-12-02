@@ -35,6 +35,9 @@ pub enum ReadOnly {
     /// Rows would be found by their values, but none of the result's columns compares
     /// exactly.
     NoExactColumn,
+    /// The table has a trigger, and the format refuses such a table
+    /// ([`EditSql::refuses_triggers`]).
+    Triggers,
 }
 
 /// One result column of a result that may be editable: the table column it is.
@@ -151,6 +154,9 @@ pub enum ColumnReason {
     IdentityAlways,
     /// The same table column is shown more than once: one copy would contradict the other.
     Repeated,
+    /// Its values are shown in a form the format does not write back
+    /// ([`super::Inexact::Opaque`]).
+    Opaque,
 }
 
 /// A result column that is a column of the table.

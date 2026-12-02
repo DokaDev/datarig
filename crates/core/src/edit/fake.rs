@@ -45,9 +45,12 @@ pub struct Fake {
     pub broken: Broken,
     /// It can change just one of several rows.
     pub one: bool,
+    /// It refuses a table with a trigger.
+    pub triggers: bool,
 }
 
-pub const ALL: Fake = Fake { offers: &[Offer::Primary, Offer::Unique, Offer::Values], broken: Broken::No, one: true };
+pub const ALL: Fake =
+    Fake { offers: &[Offer::Primary, Offer::Unique, Offer::Values], broken: Broken::No, one: true, triggers: false };
 
 impl Fake {
     pub const fn offering(offers: &'static [Offer]) -> Self {
@@ -113,6 +116,10 @@ impl EditSql for Fake {
         Language::Sql(D)
     }
 
+    fn refuses_triggers(&self) -> bool {
+        self.triggers
+    }
+
     fn table(&self, t: &TableRef) -> String {
         if self.broken == Broken::OtherTable {
             return "app.other".into();
@@ -154,6 +161,11 @@ impl EditSql for Fake {
             _ => {}
         }
         format!("SELECT 1 FROM {} WHERE {} FOR UPDATE NOWAIT", self.table(t), w.as_str())
+    }
+
+    /// None: the check locks its rows by a clause of its own, or the transaction does.
+    fn check_hint(&self) -> &'static str {
+        ""
     }
 
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {
