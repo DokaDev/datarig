@@ -568,6 +568,49 @@ fn a_typed_name_and_the_explorer_find_the_same_tab() {
     assert!(asked(&h.sent()).is_empty());
 }
 
+/// A typed name the driver cannot read as a name says how the profile's engine writes one: on
+/// MySQL a database's name and backticks, on SQL Server a schema's too and brackets or double
+/// quotes (in Korean as well).
+#[test]
+fn a_typed_name_that_is_not_one_says_how_the_engine_writes_names() {
+    const MYSQL: &str = "this is not a name: write name or database.name, each part bare or quoted with backticks";
+    const MSSQL: &str = "this is not a name: write name, schema.name or database.schema.name, each part bare or \
+                         quoted with brackets [ ] or double quotes";
+    for (driver, lang, said, not_said) in [
+        ("mysql", Lang::En, MYSQL, MSSQL),
+        ("sqlserver", Lang::En, MSSQL, MYSQL),
+        ("sqlserver", Lang::Ko, "name, schema.name database.schema.name [ ]", "database.name"),
+    ] {
+        let mut p = datarig_core::profile::ConnectionConfig::test_db();
+        p.driver = driver.into();
+        let cfg = datarig_core::config::Config { connections: vec![p], ..Default::default() };
+        let mut h = Harness::with_driver(&cfg, lang, FakeDriver::default());
+        // The fake driver serves the profile whatever its engine, from its metadata session on.
+        let fake = h.driver.clone();
+        h.app.set_drivers(std::sync::Arc::new(move |_: &str| {
+            Some(std::sync::Arc::new(fake.clone()) as std::sync::Arc<dyn datarig_core::driver::Driver>)
+        }));
+        h.app.attach_workspace("");
+        h.db(DbEvent::Connected);
+        h.app.focus = Focus::Editor;
+        h.command("ddl a b c");
+        let id = h.app.tab().doc.ddl.as_ref().expect("a DDL tab").request.expect("asked");
+        h.db(answer(id, Err(DbError::NotAName)));
+        let screen = h.screen(240, 30);
+        let line = screen.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+        // The Korean words are checked by their names, whose order the language keeps.
+        let found = |words: &str| match lang {
+            Lang::Ko => {
+                let mut rest = line.as_str();
+                words.split(' ').all(|w| rest.find(w).map(|at| rest = &rest[at + w.len()..]).is_some())
+            }
+            _ => line.contains(words),
+        };
+        assert!(found(said), "{driver} {lang:?}: {screen}");
+        assert!(!line.contains(not_said), "{driver} {lang:?}: {screen}");
+    }
+}
+
 /// MySQL text written with backslash escapes (a default server's mode).
 const ESCAPES: Dialect = Dialect::MySql(MySqlMode {
     ansi_quotes: false,
