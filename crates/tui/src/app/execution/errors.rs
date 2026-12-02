@@ -55,6 +55,27 @@ impl App {
         self.i18n.msg(&m).to_string()
     }
 
+    /// Why SQL Server's plan action sent nothing, naming the objects a rollback may not undo
+    /// with why, in the UI's language.
+    fn plan_refused_text(&self, r: &datarig_core::sql::plan::mssql::Refusal) -> String {
+        use datarig_core::sql::plan::mssql::{Refusal, Undone};
+        let objects = match r {
+            Refusal::Planned => return self.i18n.label(Label::DbPlanRefusedPlanned).to_string(),
+            Refusal::Measured => return self.i18n.label(Label::DbPlanRefusedMeasured).to_string(),
+            Refusal::NotUndone(objects) => objects,
+        };
+        let why = |u: &Undone| match u {
+            Undone::Trigger => Label::DbNotUndoableTrigger,
+            Undone::View => Label::DbPlanRefusedView,
+            Undone::Synonym => Label::DbPlanRefusedSynonym,
+            Undone::OtherDatabase => Label::DbPlanRefusedOtherDatabase,
+            Undone::Hidden => Label::DbPlanRefusedHidden,
+        };
+        let named: Vec<String> =
+            objects.iter().map(|(name, u)| format!("{name} ({})", self.i18n.label(why(u)))).collect();
+        self.i18n.msg(&Msg::DbPlanRefusedNotUndone { objects: named.join(", ") }).to_string()
+    }
+
     /// A database failure as the UI says it: the server's own message as it is (it is data),
     /// anything else in words, with its raw detail in the error log.
     pub(in crate::app) fn db_error_text(&self, e: &DbError) -> String {
@@ -79,6 +100,7 @@ impl App {
             DbError::RowsNotRead(n) => return self.i18n.msg(&Msg::DbRowsNotRead { count: *n }).to_string(),
             DbError::NotUndoable(t) if t.is_empty() => Label::DbNotUndoableUnread,
             DbError::NotUndoable(t) => return self.not_undoable_text(t),
+            DbError::PlanRefused(r) => return self.plan_refused_text(r),
             DbError::StatementLogged(None) => Label::DbStatementLoggedUnread,
             DbError::StatementLogged(Some(format)) => {
                 return self.i18n.msg(&Msg::DbStatementLogged { format: format.clone() }).to_string();

@@ -1,0 +1,22 @@
+scan|SELECT * FROM dbo.zz_plan_c
+seek|SELECT * FROM dbo.zz_plan_c WHERE id = 5
+lookup|SELECT * FROM dbo.zz_plan_o WHERE c_id = 7
+join_group_sort|SELECT c.city, SUM(o.amount) FROM dbo.zz_plan_c c JOIN dbo.zz_plan_o o ON o.c_id = c.id WHERE c.city IN (N'city1', N'city2') GROUP BY c.city ORDER BY 2 DESC
+hash_join|SELECT COUNT(*) FROM dbo.zz_plan_o o1 JOIN dbo.zz_plan_o o2 ON o1.amount = o2.amount WHERE o1.id < 50
+subquery_in|SELECT TOP (5) * FROM dbo.zz_plan_c WHERE id IN (SELECT c_id FROM dbo.zz_plan_o WHERE amount > 90)
+not_exists|SELECT * FROM dbo.zz_plan_c c WHERE NOT EXISTS (SELECT 1 FROM dbo.zz_plan_o o WHERE o.c_id = c.id AND o.amount = 96)
+union|SELECT id FROM dbo.zz_plan_c WHERE id < 3 UNION SELECT c_id FROM dbo.zz_plan_o WHERE id < 3
+cte_recursive|WITH s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 20) SELECT SUM(n) FROM s
+window|SELECT id, c_id, RANK() OVER (PARTITION BY c_id ORDER BY amount DESC) r FROM dbo.zz_plan_o WHERE c_id < 4
+derived|SELECT d.city, d.n FROM (SELECT city, COUNT(*) n FROM dbo.zz_plan_c GROUP BY city) d WHERE d.n > 10
+never_executed|SELECT * FROM dbo.zz_plan_c c JOIN dbo.zz_plan_o o ON o.c_id = c.id WHERE c.id = -1
+scalar_sub|SELECT id, (SELECT MAX(amount) FROM dbo.zz_plan_o o WHERE o.c_id = c.id) FROM dbo.zz_plan_c c WHERE id < 5
+page|SELECT * FROM dbo.zz_plan_o WHERE amount > 10 ORDER BY id OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY
+parallel|SELECT o1.c_id, COUNT_BIG(*) FROM dbo.zz_plan_o o1 CROSS JOIN dbo.zz_plan_o o2 GROUP BY o1.c_id OPTION (USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'))
+columnstore|SELECT c_id, SUM(amount) FROM dbo.zz_plan_s GROUP BY c_id
+update|UPDATE dbo.zz_plan_o SET amount = amount WHERE c_id = 3
+update_join|UPDATE o SET amount = o.amount FROM dbo.zz_plan_o o JOIN dbo.zz_plan_c c ON c.id = o.c_id WHERE c.id = 3
+delete|DELETE FROM dbo.zz_plan_o WHERE c_id = -5
+insert_select|INSERT INTO dbo.zz_plan_o (c_id, amount) SELECT id + 100, 1 FROM dbo.zz_plan_c WHERE id < 0
+insert_values|INSERT INTO dbo.zz_plan_o (c_id, amount) VALUES (1, 2)
+merge|MERGE dbo.zz_plan_c AS t USING (SELECT 1 AS id) AS s ON t.id = s.id WHEN MATCHED THEN UPDATE SET name = t.name;

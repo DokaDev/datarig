@@ -310,5 +310,27 @@ pub fn classifier_cases() -> Vec<Case<&'static str>> {
                 (Engine::SqlServer, "Write None read-only Class(Write)"),
             ],
         },
+        Case {
+            name: "sql server's plan of a write",
+            input: "SET SHOWPLAN_XML ON\nGO\nDELETE FROM t\nGO\nSET SHOWPLAN_XML OFF",
+            expect: &[
+                (Pg, "Unknown Some(Unparsed) read-only Unparsed"),
+                (MySql, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (MariaDb, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (Sqlite, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (Engine::SqlServer, "Read None read-only ok"),
+            ],
+        },
+        Case {
+            name: "sql server's measured plan of a write",
+            input: "SET STATISTICS XML ON\nGO\nDELETE FROM t\nGO\nSET STATISTICS XML OFF",
+            expect: &[
+                (Pg, "Unknown Some(Unparsed) read-only Unparsed"),
+                (MySql, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (MariaDb, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (Sqlite, "Unknown Some(Unrecognized) read-only Unrecognized"),
+                (Engine::SqlServer, "Write Some(DeleteAll) read-only Class(Write)"),
+            ],
+        },
     ]
 }
