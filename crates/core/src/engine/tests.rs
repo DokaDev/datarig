@@ -903,3 +903,30 @@ fn sql_server_filters_escape_sets_and_read_back() {
     let text = Cond::Cmp { col: "name".into(), op: CmpOp::Eq, value: Value::Text("a\r\nb\0".into()) };
     assert_eq!(render(&text, &t).unwrap(), "[name] = (N'a' + NCHAR(13) + NCHAR(10) + N'b' + NCHAR(0))");
 }
+
+/// SQL Server reads a date and time written `2026-01-02 03:04:05` for a `datetime` by the
+/// session's date format: a value of a date or time column is written as every format reads
+/// it alike (`T` before the time, a date alone without dashes); text stays as typed.
+#[test]
+fn sql_server_dates_read_alike_under_every_date_format() {
+    use crate::query::{CmpOp, ColumnFacts, ColumnKind, Cond, Target, Value, render};
+    let t = Target::new(
+        crate::sql::dialect::Dialect::Mssql,
+        vec![ColumnFacts::new("at", ColumnKind::Other), ColumnFacts::new("name", ColumnKind::Text)],
+    );
+    let eq = |col: &str, v: &str| Cond::Cmp { col: col.into(), op: CmpOp::Eq, value: Value::Text(v.into()) };
+    for (value, written) in [
+        ("2026-01-02 03:04:05", "N'2026-01-02T03:04:05'"),
+        ("2026-01-02 03:04:05.123", "N'2026-01-02T03:04:05.123'"),
+        ("2026-01-02 03:04:05.1234567", "N'2026-01-02T03:04:05.1234567'"),
+        ("2026-01-02", "N'20260102'"),
+        // Read alike already, or no date: as typed.
+        ("2026-01-02T03:04:05", "N'2026-01-02T03:04:05'"),
+        ("2026-01-02 03:04:05.1234567 +01:00", "N'2026-01-02 03:04:05.1234567 +01:00'"),
+        ("03:04:05", "N'03:04:05'"),
+        ("2026-1-2", "N'2026-1-2'"),
+    ] {
+        assert_eq!(render(&eq("at", value), &t).unwrap(), format!("[at] = {written}"), "{value}");
+    }
+    assert_eq!(render(&eq("name", "2026-01-02"), &t).unwrap(), "[name] = N'2026-01-02'");
+}

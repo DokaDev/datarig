@@ -420,3 +420,31 @@ async fn a_filters_patterns_match_brackets_percent_and_underscore_as_text() {
     }
     run(&s, &mut rx, 99, DROP).await.unwrap();
 }
+
+/// A date and time a filter compares with a `datetime` finds its row whatever date format the
+/// session reads text by (the login's language sets it: `dmy` for British English).
+#[tokio::test]
+async fn a_filters_date_and_time_find_their_row_under_every_date_format() {
+    let Some(url) = url("a_filters_date_and_time_find_their_row_under_every_date_format") else { return };
+    let (s, mut rx) = open(&url).await;
+    run(&s, &mut rx, 1, DROP).await.unwrap();
+    run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_names (id int NOT NULL PRIMARY KEY, at datetime NOT NULL)")
+        .await
+        .unwrap();
+    run(&s, &mut rx, 3, "INSERT INTO dbo.zz_own_names VALUES (1, '20260102 03:04:05.123'), (2, '20260102')")
+        .await
+        .unwrap();
+    let shown = run(&s, &mut rx, 4, "SELECT at FROM dbo.zz_own_names ORDER BY id").await.unwrap();
+    let shown: Vec<String> = shown.into_iter().map(|r| r[0].clone().expect("a value")).collect();
+    let t = target(&[("id", ColumnKind::Number), ("at", ColumnKind::Other)]);
+    for (id, format) in (10..).step_by(10).zip(["mdy", "dmy", "ydm"]) {
+        run(&s, &mut rx, id, &format!("SET DATEFORMAT {format}")).await.unwrap();
+        let values = [(shown[0].as_str(), "1"), (shown[1].as_str(), "2"), (&shown[1][..10], "2")];
+        for (n, (value, want)) in (id + 1..).zip(values) {
+            let cond = Cond::Cmp { col: "at".into(), op: CmpOp::Eq, value: Value::Text(value.into()) };
+            let sql = format!("SELECT id FROM dbo.zz_own_names WHERE {}", render(&cond, &t).unwrap());
+            assert_eq!(run(&s, &mut rx, n, &sql).await, Ok(vec![vec![text(want)]]), "{format}: {sql}");
+        }
+    }
+    run(&s, &mut rx, 99, DROP).await.unwrap();
+}
