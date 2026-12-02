@@ -109,6 +109,11 @@ selection, as one undo step. It never runs on its own.
 - `Ctrl+E` (or `Ctrl+Enter` where the terminal reports it) runs the statement under the cursor,
   or the selection. Several statements run in a row: each outcome is listed in a Messages tab,
   and every row result gets a result tab of its own (see [Results](results.md)).
+- In SQL Server text, a run takes the `GO` batch under the cursor, or each batch of the
+  selection, whole: a variable lives for its batch. Its statements are checked one by one as
+  anywhere else, and the batch asks or is refused when one of them would. A `GO` line with a
+  count (`GO 2`), with more on it, or inside a string or a comment is refused with the reason,
+  and nothing of the text is sent.
 - `Ctrl+C` cancels. When a PostgreSQL cancel cannot reach the server (a tunnel that refuses it,
   a network failure), datarig closes the tab's connection and says why. What became of the
   statement is then unknown: it may run to its end and commit if it was not in a transaction

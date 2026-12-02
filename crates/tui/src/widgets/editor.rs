@@ -198,6 +198,9 @@ pub struct Editor {
     /// The lexer state at the start of each line; `states[..valid]` are current.
     states: Vec<LineState>,
     valid: usize,
+    /// The units a run of the whole text sends where they are found only in the whole text
+    /// ([`Editor::whole_runs`]), and the version of the text they are of.
+    whole_runs: Option<(u64, Vec<datarig_core::sql::split::Statement>)>,
     /// Lines searched first around the cursor (smaller in tests).
     region: usize,
     /// `[editor] auto_pairs`: brackets and quotes typed in Insert mode get their closing
@@ -285,6 +288,7 @@ impl Editor {
             lang: Language::default(),
             states: Vec::new(),
             valid: 0,
+            whole_runs: None,
             region: REGION_LINES,
             auto_pairs: false,
             soft_tab_backspace: false,

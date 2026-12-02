@@ -282,6 +282,9 @@ impl App {
     /// STDIN` and `COPY … TO STDOUT` need the COPY protocol, which the app does not carry yet
     /// (sent, the first broke the tab's connection).
     pub(super) fn unsupported(&self, tab: TabId, statements: &[String]) -> Option<Notice> {
+        if let Some(refused) = go_refusal(statements, self.tab_dialect(tab)) {
+            return Some(refused);
+        }
         let classifier = self.classifier(tab).fresh();
         let sql = statements.iter().find(|sql| classifier.clone().classify(sql).stdio)?;
         let sql = super::runlog::excerpt(sql, 60);
@@ -592,4 +595,22 @@ pub fn blocked_msg(why: &ReadOnlyBlock) -> Msg {
         ReadOnlyBlock::Class(_) => Label::SafetyBlockedUnknown,
     };
     Msg::Label(label)
+}
+
+/// Statements of dialect `d` refused whole with the reason, nothing sent: SQL Server text with a
+/// `GO` line the app does not cut batches at (a count, more on the line, one inside a string, a
+/// name or a comment). Each batch runs once: `GO 2` is not run twice, nor once.
+fn go_refusal(statements: &[String], d: Dialect) -> Option<Notice> {
+    use datarig_core::sql::split::{GoRefusal, run_refusal};
+    statements.iter().find_map(|sql| {
+        let why = run_refusal(sql, d)?;
+        let (GoRefusal::Count { at } | GoRefusal::InsideText { at } | GoRefusal::NotAlone { at }) = why;
+        let go = super::runlog::excerpt(sql[at..].lines().next().unwrap_or_default().trim(), 40);
+        let msg = match why {
+            GoRefusal::Count { .. } => Msg::SafetyGoCount { go },
+            GoRefusal::InsideText { .. } => Msg::SafetyGoInsideText { go },
+            GoRefusal::NotAlone { .. } => Msg::SafetyGoNotAlone { go },
+        };
+        Some(Notice::new(msg, Level::Error))
+    })
 }

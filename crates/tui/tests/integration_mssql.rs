@@ -182,3 +182,90 @@ async fn a_sql_server_profile_is_made_tested_saved_and_connected_from_the_form()
     pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
     assert_eq!(cell(&app).as_deref(), Some("shop"));
 }
+
+/// The active tab's status as the status bar says it.
+fn tab_status(app: &App) -> String {
+    app.tab().status.as_ref().map(|n| n.render(&app.i18n).to_string()).unwrap_or_default()
+}
+
+/// `text` in the active tab's editor, the cursor at `row`, `col`.
+fn edit(app: &mut App, text: &str, row: usize, col: usize) {
+    let mut e = datarig_tui::widgets::editor::Editor::new(text);
+    e.set_language(app.tab_language(app.tab().id));
+    e.row = row;
+    e.col = col;
+    app.tab_mut().editor = e;
+}
+
+/// The rows of `#zz_go`.
+async fn count(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>) -> Option<String> {
+    app.run(vec!["SELECT COUNT(*) FROM #zz_go".into()]);
+    pump(app, rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    cell(app)
+}
+
+/// The editor's text runs one `GO` batch at a time: the batch under the cursor keeps the
+/// variable it declares; a `GO` line with a count is refused before anything is sent; an error
+/// inside a batch is the server's to handle (the statements after it in the batch still run,
+/// unless `XACT_ABORT` is on, which ends the batch and its transaction); a transaction spans
+/// batches. Only a temporary table is made.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_runs_one_go_batch_at_a_time() {
+    let Some(url) = url("the_editor_runs_one_go_batch_at_a_time") else { return };
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+
+    // The cursor at the end of the second batch: the whole batch runs, its variable with it.
+    edit(&mut app, "SELECT 0\nGO\nDECLARE @x int = 1; SELECT @x + 1", 2, 30);
+    app.execute_current();
+    pump(&mut app, &mut rx, 30, idle).await;
+    assert_eq!(cell(&app).as_deref(), Some("2"), "status {}", tab_status(&app));
+
+    app.run(vec!["CREATE TABLE #zz_go (id int)".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+
+    // `GO 2`: refused, nothing sent (the batch is not run once, nor twice).
+    edit(&mut app, "INSERT INTO #zz_go VALUES (1)\nGO 2", 0, 0);
+    app.execute_current();
+    pump(&mut app, &mut rx, 30, idle).await;
+    let refused = tab_status(&app);
+    assert_eq!(count(&mut app, &mut rx).await.as_deref(), Some("0"), "after the GO 2 run, status: {refused:?}");
+    assert!(refused.contains("GO 2"), "{refused}");
+
+    // An error inside a batch: the server goes on with the statements after it.
+    app.run(vec!["INSERT INTO #zz_go VALUES (10); SELECT 1/0; INSERT INTO #zz_go VALUES (11)".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    assert!(tab_status(&app).contains("Divide by zero"), "{}", tab_status(&app));
+    assert_eq!(count(&mut app, &mut rx).await.as_deref(), Some("2"));
+    // With XACT_ABORT on, the error ends the batch and rolls its transaction back.
+    app.run(vec![
+        "SET XACT_ABORT ON; BEGIN TRAN; INSERT INTO #zz_go VALUES (20); SELECT 1/0; INSERT INTO #zz_go VALUES (21); COMMIT"
+            .into(),
+    ]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    assert!(tab_status(&app).contains("Divide by zero"), "{}", tab_status(&app));
+    assert_eq!(count(&mut app, &mut rx).await.as_deref(), Some("2"));
+    app.run(vec!["SET XACT_ABORT OFF".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+
+    // A transaction spans batches: opened in one, written in the next, rolled back by a later run.
+    app.focus = datarig_tui::app::Focus::Editor;
+    edit(&mut app, "BEGIN TRAN\nGO\nINSERT INTO #zz_go VALUES (30)", 0, 0);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('V'), KeyModifiers::SHIFT)));
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT)));
+    app.execute_current();
+    pump(&mut app, &mut rx, 30, idle).await;
+    assert_eq!(count(&mut app, &mut rx).await.as_deref(), Some("3"), "status {}", tab_status(&app));
+    app.run(vec!["ROLLBACK".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    assert_eq!(count(&mut app, &mut rx).await.as_deref(), Some("2"), "status {}", tab_status(&app));
+}

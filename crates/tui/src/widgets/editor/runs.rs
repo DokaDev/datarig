@@ -24,7 +24,7 @@
 use super::lexing::REGION_LINES;
 use super::{Editor, Sel};
 use datarig_core::sql::lexer::{Delimiter, Tok};
-use datarig_core::sql::split::{is_executable_comment, split_from};
+use datarig_core::sql::split::{is_executable_comment, runs_from, runs_need_whole_text, split_from};
 use std::collections::{HashMap, HashSet};
 
 /// Hints kept at most; past it the oldest go.
@@ -212,7 +212,8 @@ impl Editor {
         // Split as the whole text is where the selection starts (a MySQL `DELIMITER` above it).
         let state = self.state_at(start);
         self.exit_visual();
-        let stmts = split_from(&sel, self.lang.dialect(), state);
+        // In SQL Server, each `GO` batch whole: a variable lives for its batch.
+        let stmts = runs_from(&sel, self.lang.dialect(), state);
         let spans = match base {
             Some(base) => stmts.iter().map(|s| Span::new(base + s.start, base + s.end, s.end > s.body_end)).collect(),
             None => Vec::new(),
@@ -402,6 +403,9 @@ impl Editor {
     /// start) and up to the last `;` (unless to its end); more lines when a span is not inside
     /// that.
     pub(super) fn check_spans(&mut self, active: bool, pick: impl Fn(&Span) -> bool) {
+        if runs_need_whole_text(self.lang.dialect()) {
+            return self.check_whole_spans(active, pick);
+        }
         // Spans that only moved: checked up to their first token.
         let moved = |s: &Span| !s.edited && s.checked && s.moved_from.is_some();
         let mut quick: Vec<(usize, Span)> = Vec::new();
@@ -520,6 +524,28 @@ impl Editor {
                         (end, closed, true, bound, None, delim);
                 }
                 _ => s.edited = true,
+            }
+        }
+        self.runs.hints.retain(|h| !h.span.edited);
+    }
+
+    /// [`Editor::check_spans`] where a run's units are found only in the whole text (SQL
+    /// Server's `GO` batches): a span that may have changed holds while it is still a unit of
+    /// the whole text ([`Editor::whole_runs`]).
+    fn check_whole_spans(&mut self, active: bool, pick: impl Fn(&Span) -> bool) {
+        let open = |s: &Span| !s.edited && (!s.checked || s.moved_from.is_some());
+        let run = |a: bool| self.runs.active.iter().filter(move |_| a).flat_map(|(_, s)| s.iter());
+        if !self.runs.hints.iter().any(|h| open(&h.span) && pick(&h.span)) && !run(active).any(open) {
+            return;
+        }
+        let batches: HashSet<(usize, usize)> = self.whole_runs().iter().map(|b| (b.start, b.end)).collect();
+        let hints = self.runs.hints.iter_mut().map(|h| &mut h.span).filter(|s| pick(s));
+        let run = self.runs.active.iter_mut().filter(|_| active).flat_map(|(_, s)| s.iter_mut());
+        for s in hints.chain(run).filter(|s| open(s)) {
+            if batches.contains(&(s.start, s.end)) {
+                (s.checked, s.moved_from) = (true, None);
+            } else {
+                s.edited = true;
             }
         }
         self.runs.hints.retain(|h| !h.span.edited);

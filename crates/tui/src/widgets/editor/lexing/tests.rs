@@ -494,3 +494,68 @@ fn mysql_terminators_far_below_their_delimiter_are_one_token() {
     let mut pg = Editor::new(&text);
     assert!(!pg.splits_token(off), "PostgreSQL: two operators");
 }
+
+/// SQL Server text runs one `GO` batch at a time (a variable lives for its batch): the cursor's
+/// batch is what a run takes and what is marked, the closest one before it on a `GO` line or
+/// blanks; a selection runs each batch in it whole.
+#[test]
+fn sql_server_runs_take_whole_go_batches() {
+    let text = "DECLARE @x int = 1; SELECT @x\nGO\n\nSELECT 2;\nSELECT 3 -- three\n";
+    let mut e = mysql_editor(text, Dialect::Mssql);
+    e.row = 0;
+    e.col = 25;
+    assert_eq!(e.current_statement(), Some((0, 29, "DECLARE @x int = 1; SELECT @x".into())));
+    e.row = 4;
+    e.col = 0;
+    assert_eq!(e.current_statement().map(|s| s.2).as_deref(), Some("SELECT 2;\nSELECT 3"));
+    for (row, col) in [(1, 1), (2, 0)] {
+        e.row = row;
+        e.col = col;
+        assert_eq!(e.current_statement().map(|s| s.0), Some(0), "{row}:{col}");
+    }
+    e.row = 0;
+    e.col = 0;
+    crate::widgets::editor::tests::typ(&mut e, "VG");
+    let (stmts, spans) = e.run_statements();
+    assert_eq!(stmts, ["DECLARE @x int = 1; SELECT @x", "SELECT 2;\nSELECT 3"]);
+    assert_eq!(spans.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>(), [(0, 29), (34, 52)]);
+}
+
+/// SQL Server text with a `GO` line the app does not cut by (a count, more on the line, one
+/// inside open text) is not cut at all: a run takes its code whole, which the app refuses.
+#[test]
+fn sql_server_text_with_a_go_line_not_cut_by_is_taken_whole() {
+    for text in
+        ["INSERT INTO t VALUES (1)\nGO 2\nSELECT 1\n", "SELECT 1\nGO;\nSELECT 2", "SELECT '\nGO\n' AS s\nGO\nSELECT 3"]
+    {
+        let whole = text.trim_end();
+        let mut e = mysql_editor(text, Dialect::Mssql);
+        e.row = 2;
+        assert_eq!(e.current_statement(), Some((0, whole.len(), whole.into())), "{text:?}");
+        e.row = 0;
+        crate::widgets::editor::tests::typ(&mut e, "VG");
+        assert_eq!(e.run_statements().0, [whole], "{text:?}");
+    }
+}
+
+/// The other engines still run the statements cut at `;` (a `GO` line is text to them).
+#[test]
+fn other_engines_still_run_statements_cut_at_semicolons() {
+    let text = "DECLARE @x int = 1; SELECT @x\nGO\n\nSELECT 2;\nSELECT 3 -- three\n";
+    let maria = Dialect::MariaDb(MySqlMode::default());
+    for d in [Dialect::Postgres, MYSQL, maria, Dialect::Sqlite] {
+        let mut e = mysql_editor(text, d);
+        e.row = 0;
+        e.col = 25;
+        assert_eq!(e.current_statement(), Some((20, 43, "SELECT @x\nGO\n\nSELECT 2".into())), "{d:?}");
+        e.row = 4;
+        e.col = 0;
+        assert_eq!(e.current_statement().map(|s| s.2).as_deref(), Some("SELECT 3"), "{d:?}");
+        e.row = 0;
+        e.col = 0;
+        crate::widgets::editor::tests::typ(&mut e, "VG");
+        let (stmts, spans) = e.run_statements();
+        assert_eq!(stmts, ["DECLARE @x int = 1", "SELECT @x\nGO\n\nSELECT 2", "SELECT 3"], "{d:?}");
+        assert_eq!(spans.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>(), [(0, 19), (20, 43), (44, 52)], "{d:?}");
+    }
+}

@@ -570,3 +570,26 @@ fn an_executable_comment_put_before_a_statement_is_an_edit_of_it() {
         assert_eq!(e.run_hints().count(), 0, "{keys_:?}: {:?}", e.text());
     }
 }
+
+/// SQL Server: each batch of a run gets one hint, which holds while the batch is still a batch
+/// of the text (text typed above moves it) and goes with a change that makes it another (a `GO`
+/// line typed inside it).
+#[test]
+fn a_sql_server_batch_gets_one_hint_until_it_is_another_batch() {
+    use datarig_core::sql::dialect::{Dialect, Language};
+    let mut e = Editor::new("DECLARE @x int = 1; SELECT @x\nGO\nSELECT 2;\nSELECT 3");
+    e.set_language(Language::Sql(Dialect::Mssql));
+    keys(&mut e, "ggVG");
+    let stmts = run(&mut e, 1);
+    assert_eq!(stmts.len(), 2);
+    e.finish_run(1, vec![hint("a"), hint("b")]);
+    assert_eq!(e.run_hints().count(), 2);
+    keys(&mut e, "ggO-- top\x1b");
+    let texts: Vec<String> = e.run_hints().map(|(_, h)| h.text.clone()).collect();
+    assert_eq!(texts, ["a", "b"], "moved by text typed above");
+    // `GO` typed on a line of its own between `SELECT 2;` and `SELECT 3`.
+    keys(&mut e, "Gk");
+    keys(&mut e, "oGO\x1b");
+    let texts: Vec<String> = e.run_hints().map(|(_, h)| h.text.clone()).collect();
+    assert_eq!(texts, ["a"]);
+}
