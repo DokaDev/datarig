@@ -306,6 +306,55 @@ pub fn wrap_exact(s: &str, w: usize) -> Vec<String> {
     out
 }
 
+/// A tab in a statement shown whole reaches the next multiple of this many columns, as in the
+/// editor.
+const STATEMENT_TAB: usize = 4;
+
+/// Statement `sql` as it is sent, in rows of at most `w` columns, nothing of it left out: its own
+/// lines (without the blank lines at its start and end, the blanks at their ends and the `\r` of
+/// a `\r\n`), a tab as blanks to the next multiple of four columns, and a control character or
+/// one that takes no column (a zero width space, a direction mark) as U+FFFD, so that each
+/// shows; a line wider than `w` is wrapped at blanks ([`wrap_exact`]). Each row comes with the
+/// columns it is indented by: its line's own indent (up to a quarter of `w`), which the rows a
+/// line wraps to keep, under where its text starts.
+pub fn statement_rows(sql: &str, w: usize) -> Vec<(usize, String)> {
+    let lines: Vec<String> = sql.split('\n').map(|l| statement_line(l.strip_suffix('\r').unwrap_or(l))).collect();
+    let blank = |l: &String| l.trim_matches(' ').is_empty();
+    let Some(first) = lines.iter().position(|l| !blank(l)) else { return Vec::new() };
+    let last = lines.iter().rposition(|l| !blank(l)).unwrap_or(first);
+    let mut out = Vec::new();
+    for l in &lines[first..=last] {
+        let l = l.trim_end_matches(' ');
+        if l.is_empty() {
+            out.push((0, String::new()));
+            continue;
+        }
+        let lead = (l.len() - l.trim_start_matches(' ').len()).min(w / 4);
+        out.extend(wrap_exact(&l[lead..], w.saturating_sub(lead)).into_iter().map(|r| (lead, r)));
+    }
+    out
+}
+
+/// Line `l` of a statement as [`statement_rows`] shows it.
+fn statement_line(l: &str) -> String {
+    let mut out = String::with_capacity(l.len());
+    let mut col = 0;
+    for g in l.graphemes(true) {
+        if g == "\t" {
+            let n = STATEMENT_TAB - col % STATEMENT_TAB;
+            out.push_str(&" ".repeat(n));
+            col += n;
+        } else if g.chars().any(char::is_control) || grapheme_width(g) == 0 {
+            out.push('\u{FFFD}');
+            col += 1;
+        } else {
+            out.push_str(g);
+            col += grapheme_width(g);
+        }
+    }
+    out
+}
+
 /// `v` with one decimal under 10 and none above (`4.2`, `11`), without a trailing `.0`.
 fn short_number(v: f64) -> String {
     let one = (v * 10.0).round() / 10.0;

@@ -218,7 +218,70 @@ pub struct Confirm {
     /// The answer ends open transactions that can be ended first: `r` rolls them back, `c`
     /// commits them, then the answer goes on (only once the server confirmed each).
     pub tx: Option<TxChoices>,
+    /// The statement the answer sends, shown whole under the question.
+    pub statement: Option<ConfirmStatement>,
     pub buttons: Buttons,
+}
+
+/// The statement a question's answer sends, shown whole ([`crate::text::statement_rows`]) after
+/// its text; the question's body scrolls when it does not fit.
+pub struct ConfirmStatement {
+    pub sql: String,
+    pub body: Body,
+}
+
+impl ConfirmStatement {
+    pub fn new(sql: String) -> Self {
+        ConfirmStatement { sql, body: Body::default() }
+    }
+}
+
+/// The body of a question that shows statements whole, scrolled when it does not fit: the row
+/// on top, the last row that can be on top and how many rows show at once (as last drawn), and
+/// the rows of its statements, which do not change while it is open, for the width they were
+/// laid out at.
+#[derive(Default)]
+pub struct Body {
+    pub scroll: usize,
+    pub max_scroll: usize,
+    pub page: usize,
+    rows: Option<(usize, Vec<StatementRows>)>,
+}
+
+/// The rows of a statement shown whole, each with the columns it is indented by
+/// ([`crate::text::statement_rows`]).
+pub type StatementRows = Vec<(usize, String)>;
+
+impl Body {
+    /// `j`/`k` and `Down`/`Up` scroll by a row, `PgDn`/`PgUp` by what shows at once, `Home`/`End`
+    /// to either end; `false` for another key.
+    pub fn scroll_key(&mut self, code: KeyCode) -> bool {
+        let to = match code {
+            KeyCode::Char('j') | KeyCode::Down => self.scroll.saturating_add(1),
+            KeyCode::Char('k') | KeyCode::Up => self.scroll.saturating_sub(1),
+            KeyCode::PageDown => self.scroll.saturating_add(self.page.max(1)),
+            KeyCode::PageUp => self.scroll.saturating_sub(self.page.max(1)),
+            KeyCode::Home => 0,
+            KeyCode::End => self.max_scroll,
+            _ => return false,
+        };
+        self.scroll = to.min(self.max_scroll);
+        true
+    }
+
+    /// The rows of each of `statements` in `w` columns ([`crate::text::statement_rows`]), laid
+    /// out again only for another width.
+    pub fn lay_out<'a>(&mut self, statements: impl Iterator<Item = &'a str>, w: usize) -> &[StatementRows] {
+        if self.rows.as_ref().is_none_or(|(at, _)| *at != w) {
+            self.rows = Some((w, statements.map(|s| crate::text::statement_rows(s, w)).collect()));
+        }
+        self.rows()
+    }
+
+    /// The rows of each statement as last laid out.
+    pub fn rows(&self) -> &[StatementRows] {
+        self.rows.as_ref().map_or(&[], |(_, r)| r)
+    }
 }
 
 /// What a question whose answer ends open transactions offers besides yes and no
@@ -330,8 +393,9 @@ pub struct IconsAsk {
 }
 
 /// The question before statements that may do harm run: every
-/// such statement of the run is listed, and nothing runs until the user says so. **Cancel has
-/// the focus**: `Enter` runs only once "Run" has it; `y` runs, `n`/`Esc` cancel.
+/// such statement of the run is listed whole, and nothing runs until the user says so. **Cancel
+/// has the focus**: `Enter` runs only once "Run" has it; `y` runs, `n`/`Esc` cancel; the list
+/// scrolls when it does not fit.
 pub struct RunConfirm {
     /// The tab, profile and tab generation the run was asked for: it runs only if they are
     /// still the same when confirmed.
@@ -352,6 +416,8 @@ pub struct RunConfirm {
     /// What a yes approves: what it shows, and for a statement offered to run as it is, what
     /// the user said yes to for it before.
     pub approved: Vec<super::safety::Dangerous>,
+    /// The list of the statements, scrolled.
+    pub body: Body,
     pub buttons: Buttons,
 }
 

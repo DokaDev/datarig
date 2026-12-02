@@ -56,6 +56,7 @@ fn a_confirmations_buttons_put_the_safe_one_first_and_enter_on_it() {
         folder: None,
         path: None,
         tx: None,
+        statement: None,
         buttons: Buttons::default(),
     };
     let (b, enter) = confirm(ConfirmAction::Quit, Label::QuitKeys).buttons();
@@ -132,4 +133,36 @@ fn a_press_counts_from_when_the_dialog_came_on_top() {
     p.press(down, Some(1), later + ARM_DELAY * 3);
     p.disarm();
     assert_eq!(p.press(up, Some(1), later + ARM_DELAY * 3), None, "disarmed");
+}
+
+#[test]
+fn a_body_scrolls_within_what_it_holds() {
+    let mut b = Body { max_scroll: 10, page: 4, ..Body::default() };
+    for (code, to) in [
+        (KeyCode::Char('j'), 1),
+        (KeyCode::Down, 2),
+        (KeyCode::PageDown, 6),
+        (KeyCode::PageDown, 10),
+        (KeyCode::Char('j'), 10),
+        (KeyCode::Char('k'), 9),
+        (KeyCode::Up, 8),
+        (KeyCode::PageUp, 4),
+        (KeyCode::PageUp, 0),
+        (KeyCode::Up, 0),
+        (KeyCode::End, 10),
+        (KeyCode::Home, 0),
+    ] {
+        assert!(b.scroll_key(code), "{code:?}");
+        assert_eq!(b.scroll, to, "{code:?}");
+    }
+    for code in [KeyCode::Char('y'), KeyCode::Enter, KeyCode::Tab, KeyCode::Left, KeyCode::Char('l')] {
+        assert!(!b.scroll_key(code), "{code:?}");
+    }
+    // Laid out again only for another width.
+    let sql = ["SELECT 1,\n  2", "DELETE FROM t"];
+    assert_eq!(b.lay_out(sql.into_iter(), 40).iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(b.lay_out(std::iter::empty(), 40).len(), 2, "the same width: kept");
+    let narrow = b.lay_out(sql.into_iter(), 4);
+    assert!(narrow.iter().all(|r| r.len() > 2), "another width: again, {narrow:?}");
+    assert!(narrow.iter().flatten().all(|(i, t)| i + crate::text::width(t) <= 4), "{narrow:?}");
 }

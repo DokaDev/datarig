@@ -500,6 +500,7 @@ impl App {
                     folder: None,
                     path: None,
                     tx: None,
+                    statement: None,
                     buttons: Default::default(),
                 }));
             }

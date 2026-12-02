@@ -29,7 +29,7 @@
 "export.confirm.title" = "Export every row?"
 "export.confirm.text" = "Export every row as {format} to {path}?"
 "export.confirm.keys" = "y export · Enter/n cancel"
-"export.confirm.rerun" = "This runs the statement again: it is not a plain read the app repeats on its own ({why}). {sql}"
+"export.confirm.rerun" = "This runs the statement again: it is not a plain read the app repeats on its own ({why})."
 "export.confirm.lock" = "Until its last row is written, the statement keeps its read lock on the tables it reads (a schema change on them waits) and one snapshot."
 "export.confirm.estimate" = { one = "The table has about {count} row (the server's estimate).", other = "The table has about {count} rows (the server's estimate)." }
 "export.confirm.in_tx" = "It reads inside your open transaction, and sees what it changed so far."

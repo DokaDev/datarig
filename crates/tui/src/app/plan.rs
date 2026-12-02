@@ -644,18 +644,18 @@ impl App {
         self.tab_status(id, Notice::new(Label::PlanAsPlanChecking, Level::Info));
     }
 
-    /// Ask whether to run `p` again, saying what runs.
+    /// Ask whether to run `p` again, showing the statement that runs whole.
     fn ask_as_plan(&mut self, p: AsPlan) {
-        let excerpt = super::runlog::excerpt(&p.json, 60);
         let (title, text) = if p.analyze {
-            (Label::PlanAsPlanAnalyzeTitle, Msg::PlanAsPlanAnalyzeText { sql: excerpt })
+            (Label::PlanAsPlanAnalyzeTitle, Label::PlanAsPlanAnalyzeText)
         } else {
-            (Label::PlanAsPlanAgainTitle, Msg::PlanAsPlanAgainText { sql: excerpt })
+            (Label::PlanAsPlanAgainTitle, Label::PlanAsPlanAgainText)
         };
+        let sql = p.json.clone();
         self.pending_as_plan = Some(AsPlan { check: None, ..p });
-        self.confirm(title, title, Label::PlanAsPlanAnalyzeKeys, ConfirmAction::ExplainAgain);
+        self.confirm(title, text, Label::PlanAsPlanAnalyzeKeys, ConfirmAction::ExplainAgain);
         if let Some(c) = self.overlays.confirm_mut().filter(|c| c.action == ConfirmAction::ExplainAgain) {
-            c.text = text;
+            c.statement = Some(super::overlay::ConfirmStatement::new(sql));
         }
     }
 

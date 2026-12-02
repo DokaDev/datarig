@@ -224,6 +224,25 @@ fn a_file_at_the_path_asks_and_enter_keeps_it() {
     assert!(text.starts_with("id,name\n0,") && text.lines().count() == 11, "{text}");
 }
 
+/// The question shows the statement it runs again whole: every line of it, as it is sent.
+#[test]
+fn the_question_shows_the_whole_statement_it_runs_again() {
+    let dir = scratch("rerun-lines");
+    let mut h = Harness::connected(Lang::En);
+    let sql = "SELECT random() AS id,\n       'x' AS name\nFROM generate_series(1, 5000)";
+    h.app.tab_mut().editor = Editor::new(sql);
+    first_page(&mut h, 100, true);
+    h.sent();
+    h.command(&format!("export {}", dir.join("r.csv").display()));
+    assert_eq!(h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::ExportStart));
+    let screen = h.screen(160, 45);
+    for line in sql.lines() {
+        assert!(screen.contains(&format!("│   {line}")), "{line}\n{screen}");
+    }
+    h.key(KeyCode::Char('n'));
+    assert!(export_sent(&mut h).is_none());
+}
+
 #[test]
 fn a_statement_off_the_allowlist_asks_and_says_it_runs_again() {
     let dir = scratch("rerun");

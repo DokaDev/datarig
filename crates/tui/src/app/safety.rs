@@ -387,17 +387,19 @@ impl App {
             as_is,
             generation,
             approved,
+            body: Default::default(),
             buttons: Default::default(),
         }));
     }
 
     /// Keys of the run confirmation: `y` runs, `n`/`Esc` cancel, `Enter` does what has the
-    /// focus (Cancel at first), `Tab`/arrows/`h`/`l` move the focus. Held keys do nothing.
+    /// focus (Cancel at first), `Tab`, `Left`/`Right` and `h`/`l` move the focus; the statements
+    /// scroll ([`super::overlay::Body::scroll_key`]). Held keys only scroll.
     pub(super) fn run_confirm_key(&mut self, key: KeyEvent, repeat: bool) {
-        if repeat {
+        let Some(c) = self.overlays.run_confirm_mut() else { return };
+        if c.body.scroll_key(key.code) || repeat {
             return;
         }
-        let Some(c) = self.overlays.run_confirm_mut() else { return };
         match key.code {
             KeyCode::Char('y') => self.run_confirm_answered(true),
             KeyCode::Char('n') | KeyCode::Esc => self.run_confirm_answered(false),

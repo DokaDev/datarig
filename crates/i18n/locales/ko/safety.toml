@@ -5,7 +5,6 @@
 "safety.confirm.cancel" = "취소"
 "safety.confirm.run" = "실행"
 "safety.confirm.target" = "대상: {target}"
-"safety.confirm.more" = "… 그리고 {count}개 더"
 "safety.confirm.cancelled" = "실행하지 않음: 확인 창에서 취소함"
 "safety.confirm.moved" = "실행하지 않음: 확인하기 전에 탭의 연결이 바뀜"
 "safety.why.drop" = "삭제(DROP)"

@@ -43,6 +43,15 @@
   [Paging and locks](#paging-and-locks)).
 - `EXPLAIN ANALYZE` of a write is rolled back (see [Plans](plans.md)).
 
+The confirmation lists each statement that asks under why it asks, whole and as it is sent:
+every line of it, a line wider than the dialog wrapped under itself, a tab as spaces and a
+control or invisible character as `�`. When the list does not fit, it says how many lines are
+above and below it, and `j`/`k` (or `↑`/`↓` and the mouse wheel) scroll it a line at a time,
+`PgUp`/`PgDn` a page, `Home`/`End` to either end. The answer keys stay the same: `y` runs,
+`Enter` presses the focused button (Cancel at first), `n` or `Esc` cancels. The questions asked
+before viewing a plan as a plan and before an export that runs its statement again show that
+statement whole in the same way.
+
 ```text
 {{#include ../screens/run-confirm.txt}}
 ```

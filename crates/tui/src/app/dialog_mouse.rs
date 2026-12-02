@@ -236,8 +236,16 @@ impl App {
         std::mem::replace(&mut f.hover, h) != h
     }
 
-    /// A button of a confirmation presses its key (`y`, `n`, `r`, `o`, `Esc`).
+    /// A button of a confirmation presses its key (`y`, `n`, `r`, `o`, `Esc`); the wheel
+    /// scrolls one that shows a statement.
     fn confirm_mouse(&mut self, m: MouseEvent) {
+        if self.overlays.confirm().is_some_and(|c| c.statement.is_some()) {
+            match m.kind {
+                MouseEventKind::ScrollDown => return self.confirm_key(press(KeyCode::Down), false),
+                MouseEventKind::ScrollUp => return self.confirm_key(press(KeyCode::Up), false),
+                _ => {}
+            }
+        }
         let now = self.now();
         let Some(c) = self.overlays.confirm_mut() else { return };
         let Some(i) = c.buttons.press(m.kind, m.column, m.row, now) else { return };
@@ -245,8 +253,13 @@ impl App {
         self.confirm_key(press(code), false);
     }
 
-    /// Cancel or Run answers the run confirmation.
+    /// Cancel or Run answers the run confirmation; the wheel scrolls its statements.
     fn run_confirm_mouse(&mut self, m: MouseEvent) {
+        match m.kind {
+            MouseEventKind::ScrollDown => return self.run_confirm_key(press(KeyCode::Down), false),
+            MouseEventKind::ScrollUp => return self.run_confirm_key(press(KeyCode::Up), false),
+            _ => {}
+        }
         let now = self.now();
         let Some(c) = self.overlays.run_confirm_mut() else { return };
         let Some(i) = c.buttons.press(m.kind, m.column, m.row, now) else { return };
