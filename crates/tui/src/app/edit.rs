@@ -1644,6 +1644,7 @@ impl App {
             I::TooLong { max } => Msg::EditInvalidTooLong { max: max.to_string() },
             I::Rounded { type_name, stored } => Msg::EditInvalidRounded { type_name, stored },
             I::TrailingSpaces => Label::EditInvalidTrailingSpaces.into(),
+            I::CodePage => Label::EditInvalidCodePage.into(),
         };
         Err(self.i18n.msg(&msg).to_string())
     }

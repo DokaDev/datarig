@@ -50,6 +50,10 @@ pub enum Invalid {
     Rounded { type_name: String, stored: String },
     /// Text ending in spaces for a MySQL `CHAR` column, which drops them.
     TrailingSpaces,
+    /// Text with a character outside ASCII for a SQL Server column of a code page (`char`,
+    /// `varchar`, `text`): the server stores a character its code page lacks as `?`, and says
+    /// nothing.
+    CodePage,
 }
 
 /// The form a result shows bytes in.

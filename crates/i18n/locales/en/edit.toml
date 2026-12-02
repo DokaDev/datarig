@@ -83,6 +83,7 @@
 "edit.invalid.too_long" = "longer than {max} characters"
 "edit.invalid.rounded" = "{type_name} would store it rounded, as {stored}"
 "edit.invalid.trailing_spaces" = "ends in spaces, which a CHAR column drops"
+"edit.invalid.code_page" = "holds a character outside ASCII, which a varchar column may store as ?"
 "edit.nothing_pending" = "No pending changes"
 "edit.preview.title" = "Apply changes: {table}"
 "edit.preview.updates" = { one = "{count} update", other = "{count} updates" }
