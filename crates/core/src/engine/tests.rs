@@ -901,7 +901,10 @@ fn sql_server_filters_escape_sets_and_read_back() {
     let bool_value = Cond::Cmp { col: "id".into(), op: CmpOp::Eq, value: Value::Bool(true) };
     assert_eq!(render(&bool_value, &t).unwrap(), "[id] = 1");
     let text = Cond::Cmp { col: "name".into(), op: CmpOp::Eq, value: Value::Text("a\r\nb\0".into()) };
-    assert_eq!(render(&text, &t).unwrap(), "[name] = (N'a' + NCHAR(13) + NCHAR(10) + N'b' + NCHAR(0))");
+    assert_eq!(
+        render(&text, &t).unwrap(),
+        "[name] = (CAST(N'a' AS nvarchar(max)) + NCHAR(13) + NCHAR(10) + N'b' + NCHAR(0))"
+    );
 }
 
 /// SQL Server reads a date and time written `2026-01-02 03:04:05` for a `datetime` by the

@@ -447,3 +447,30 @@ async fn a_filters_date_and_time_find_their_row_under_every_date_format() {
     }
     run(&s, &mut rx, 99, "DROP TABLE IF EXISTS dbo.zz_own_dates").await.unwrap();
 }
+
+/// Text with a line break, longer than 4,000 characters, finds its row: its parts are joined as
+/// `nvarchar(max)`, which a join of shorter strings would cut at 4,000.
+#[tokio::test]
+async fn a_filters_long_text_with_a_line_break_finds_its_row() {
+    let Some(url) = url("a_filters_long_text_with_a_line_break_finds_its_row") else { return };
+    let (s, mut rx) = open(&url).await;
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_own_long").await.unwrap();
+    run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_long (id int NOT NULL PRIMARY KEY, body nvarchar(max) NOT NULL)")
+        .await
+        .unwrap();
+    let long = format!("{}\n{}", "a".repeat(3000), "b".repeat(3000));
+    let cut: String = long.chars().take(4000).collect();
+    let t = target(&[("id", ColumnKind::Number), ("body", ColumnKind::Text)]);
+    let literal = |v: &str| {
+        let cond = Cond::Cmp { col: "body".into(), op: CmpOp::Eq, value: Value::Text(v.into()) };
+        render(&cond, &t).unwrap().trim_start_matches("[body] = ").to_string()
+    };
+    let insert = format!("INSERT INTO dbo.zz_own_long VALUES (1, {}), (2, {})", literal(&long), literal(&cut));
+    run(&s, &mut rx, 3, &insert).await.unwrap();
+    let lengths = run(&s, &mut rx, 4, "SELECT LEN(body) FROM dbo.zz_own_long ORDER BY id").await.unwrap();
+    assert_eq!(lengths, [vec![text("6001")], vec![text("4000")]]);
+    let cond = Cond::Cmp { col: "body".into(), op: CmpOp::Eq, value: Value::Text(long) };
+    let sql = format!("SELECT id FROM dbo.zz_own_long WHERE {}", render(&cond, &t).unwrap());
+    assert_eq!(run(&s, &mut rx, 5, &sql).await, Ok(vec![vec![text("1")]]));
+    run(&s, &mut rx, 99, "DROP TABLE IF EXISTS dbo.zz_own_long").await.unwrap();
+}
