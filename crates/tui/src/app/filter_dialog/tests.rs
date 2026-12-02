@@ -3,10 +3,10 @@
 //! tokens' byte ranges: none may panic on any text, however unfinished (a trailing backslash, a
 //! string, quoted name, comment or dollar quote left open, an executable comment cut short, a
 //! multi-byte character at the end). Every text here is built from an alphabet of the characters
-//! the lexer's rules turn on, all of them up to a length and a fixed sample of longer ones, and
-//! fed in PostgreSQL and in MySQL and MariaDB under each sql mode that changes how text is
-//! lexed. The core's own entry points (the checks of the table bar, the reader of a condition)
-//! are fed by the core's no-panic tests.
+//! the lexers' rules turn on, all of them up to a length and a fixed sample of longer ones, and
+//! fed in the dialect of every engine of the engine registry, MySQL and MariaDB under each sql
+//! mode that changes how text is lexed. The core's own entry points (the checks of the table bar,
+//! the reader of a condition) are fed by the core's no-panic tests.
 
 use super::apply::{breaks_lost, term_at};
 use super::draft::{ColumnInfo, Op, Where, catalogue_meta, kind_of_type, parse_input, parse_list, zoned_type};
@@ -14,13 +14,16 @@ use super::values::mentions;
 use crate::app::table_filter::order_completion;
 use crate::widgets::filter_dialog::{highlight, short_type};
 use datarig_core::driver::{ColumnMeta, ValueKind};
+use datarig_core::engine::EngineId;
 use datarig_core::query::{ColumnFacts, ColumnKind, Target};
 use datarig_core::sql::dialect::{Dialect, DollarQuotes, MySqlMode};
 
-/// The characters the lexer's rules turn on, and one of two, three and four bytes.
+/// The characters the lexers' rules turn on (a byte order mark, a vertical tab and a form feed
+/// are blanks to some engines and not to others), and one of two, three and four bytes.
 const ALPHABET: &[&str] = &[
     "\\", "'", "\"", "`", "$", "/", "*", "!", "M", "-", "#", "@", "\n", "\r", " ", ";", "x", "0", "e", ".", "(", ")",
-    ",", ":", "=", "<", ">", "&", "|", "%", "_", "\t", "\0", "N", "U", "é", "あ", "🐘",
+    ",", ":", "=", "<", ">", "&", "|", "%", "_", "\t", "\0", "N", "U", "[", "]", "?", "\u{feff}", "\x0b", "\x0c", "é",
+    "あ", "🐘",
 ];
 
 /// Openings of the longer constructs, put before the generated text.
@@ -52,6 +55,8 @@ const PREFIXES: &[&str] = &[
     "id, ",
     "\\G",
     "\\N",
+    "[a",
+    "$a::b(",
 ];
 
 /// Every text of up to two characters of [`ALPHABET`], every one character after each prefix,
@@ -87,23 +92,28 @@ pub(crate) fn texts() -> Vec<String> {
     out
 }
 
-/// PostgreSQL, MySQL in every sql mode the lexer reads differently (dollar quotes read, not
-/// read and not known), and MariaDB with and without `ANSI_QUOTES` and `NO_BACKSLASH_ESCAPES`,
-/// its dollar quotes not read and not known (a server whose reports name MySQL too).
+/// The dialect of every engine of the registry ([`EngineId::ALL`]): MySQL in every sql mode the
+/// lexer reads differently (dollar quotes read, not read and not known), MariaDB with and without
+/// `ANSI_QUOTES` and `NO_BACKSLASH_ESCAPES`, its dollar quotes not read and not known (a server
+/// whose reports name MySQL too); an engine that reads text one way, once.
 pub(crate) fn dialects() -> Vec<Dialect> {
-    let mut out = vec![Dialect::Postgres];
-    for bits in 0..4u8 {
-        let mode = |dollar_quotes| MySqlMode {
-            ansi_quotes: bits & 1 != 0,
-            no_backslash_escapes: bits & 2 != 0,
-            dollar_quotes,
-            ignore_space: false,
-        };
-        for dollar in [DollarQuotes::NotRead, DollarQuotes::Read, DollarQuotes::NotKnown] {
-            out.push(Dialect::MySql(mode(dollar)));
-        }
-        for dollar in [DollarQuotes::NotRead, DollarQuotes::NotKnown] {
-            out.push(Dialect::MariaDb(mode(dollar)));
+    let mut out = Vec::new();
+    for e in EngineId::ALL {
+        let engine = e.spec().language.dialect();
+        for bits in 0..4u8 {
+            for dollar_quotes in [DollarQuotes::NotRead, DollarQuotes::Read, DollarQuotes::NotKnown] {
+                let mode = MySqlMode {
+                    ansi_quotes: bits & 1 != 0,
+                    no_backslash_escapes: bits & 2 != 0,
+                    dollar_quotes,
+                    ignore_space: false,
+                };
+                let d = engine.with_mode(mode);
+                let maria_dollars = matches!(d, Dialect::MariaDb(m) if m.dollar_quotes == DollarQuotes::Read);
+                if !maria_dollars && !out.contains(&d) {
+                    out.push(d);
+                }
+            }
         }
     }
     out
@@ -128,6 +138,9 @@ pub(crate) fn cursors(text: &str) -> impl Iterator<Item = usize> + '_ {
 
 #[test]
 fn the_filter_dialogs_lexer_callers_never_panic() {
+    for e in EngineId::ALL {
+        assert!(dialects().iter().any(|d| d.engine() == *e), "{e:?} is fed none of the texts");
+    }
     let column =
         |name: &str, ty: &str, kind| ColumnInfo::from_meta(&ColumnMeta::new(name.into(), ty.into(), kind, None));
     let fields = [

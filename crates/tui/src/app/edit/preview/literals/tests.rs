@@ -84,3 +84,21 @@ fn one_column_set_and_found_by_is_told_apart() {
         assert_eq!(text_literals(&sql, MY), [text(Part::Where, "note", "\u{AC00}")], "{verb}");
     }
 }
+
+/// The reader of the literals cuts a statement by its own tokens: on any text, however
+/// unfinished, in the dialect of every engine, alone and as an `UPDATE`'s value or an `INSERT`'s
+/// values, it never panics; nor does the writing of a value, cut at any width.
+#[test]
+fn reading_and_writing_the_literals_of_any_text_never_panics() {
+    use crate::app::filter_dialog::tests::{dialects, texts};
+    for text in texts() {
+        for d in dialects() {
+            let _ = text_literals(&text, d);
+            let _ = text_literals(&format!("UPDATE t SET c = {text}"), d);
+            let _ = text_literals(&format!("INSERT INTO t (c) VALUES ({text}"), d);
+        }
+        for max in [0, 1, 2, 8] {
+            let _ = (text_pair("c", &text, max), quoted(&text, max), quoted_escaped(&text, max));
+        }
+    }
+}
