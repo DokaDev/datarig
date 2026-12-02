@@ -1,22 +1,35 @@
-//! The driver as the app sees it ([`MssqlDriver`]): until it connects, every session and every
-//! test connection fails with [`DbError::NotBuilt`] before anything is sent.
+//! The driver as the app sees it ([`MssqlDriver`]): a session is a task of its own with one
+//! connection, which says what the server is and that it connected, and answers every command
+//! it is sent as one it does not do yet; the test connection logs in, reads what the server is
+//! and closes.
+//!
+//! A read-only profile does not connect ([`DbError::ReadOnlyNotOffered`]): nothing is sent, as
+//! the engine's rules refuse every session of one (`SessionRules::read_only_open`).
 
-use crate::engine::{ENGINES, capabilities};
+use crate::connect::{self, CONNECT_GUARD, LoggedIn};
+use crate::engine::{ENGINES, capabilities, identity};
+use crate::target::Target;
 use datarig_core::driver::{
-    Canceller, Capabilities, ConnectOptions, DbError, DbEvent, Driver, PingError, PingInfo, Session, SessionRole,
+    Canceller, Capabilities, ConnectOptions, DbCommand, DbError, DbEvent, Driver, PingError, PingInfo, Session,
+    SessionRole,
 };
-use datarig_core::engine::EngineId;
+use datarig_core::engine::{EngineId, OpenVerdict, ReadOnlyProof};
+use datarig_core::fault::Fault;
+use datarig_core::panics::caught;
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::transport::DialerRef;
+use futures::FutureExt;
 use futures::future::BoxFuture;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// The SQL Server driver.
 pub struct MssqlDriver;
 
-/// A session that never ran anything has nothing to cancel.
+/// A session that runs nothing has nothing to cancel.
 struct NoCancel;
 
 impl Canceller for NoCancel {
@@ -32,28 +45,136 @@ impl Driver for MssqlDriver {
         ENGINES
     }
 
-    /// Fails at once: nothing is sent, and the commands sent go nowhere.
+    /// A query or metadata session; a monitor session fails at once (not built), and a session
+    /// of a read-only profile too, before anything is sent.
     fn connect(
         &self,
-        _: &ConnectionConfig,
+        cfg: &ConnectionConfig,
         role: SessionRole,
-        _: ConnectOptions,
+        opts: ConnectOptions,
         events: UnboundedSender<DbEvent>,
     ) -> Session {
-        let (tx, _rx) = unbounded_channel();
-        let _ = events.send(DbEvent::ConnectFailed { error: DbError::NotBuilt, auth: false });
+        let (tx, rx) = unbounded_channel();
+        let cfg = cfg.clone();
+        tokio::spawn(async move {
+            let connected = AtomicBool::new(false);
+            let session = run_session(&cfg, role, opts, events.clone(), rx, &connected);
+            if AssertUnwindSafe(caught(session)).catch_unwind().await.is_err() {
+                let error = internal_error();
+                let _ = events.send(match connected.load(Ordering::SeqCst) {
+                    true => DbEvent::Lost { error },
+                    false => DbEvent::ConnectFailed { error, auth: false },
+                });
+            }
+        });
         Session::new(capabilities(), role, tx, Arc::new(NoCancel))
     }
 
-    /// Fails at once: nothing is sent.
+    /// Logs in, reads what the server is (refused when it is too old) and closes.
     fn ping(
         &self,
-        _: &ConnectionConfig,
-        _: Duration,
-        _: Option<DialerRef>,
+        cfg: &ConnectionConfig,
+        timeout: Duration,
+        dialer: Option<DialerRef>,
     ) -> BoxFuture<'static, Result<PingInfo, PingError>> {
-        Box::pin(async { Err(PingError::Failed(DbError::NotBuilt)) })
+        let cfg = cfg.clone();
+        Box::pin(async move {
+            let target = Target::of(&cfg).map_err(PingError::Failed)?;
+            let start = Instant::now();
+            let attempt = async {
+                let LoggedIn { mut conn, encryption } =
+                    connect::login(&target, dialer.as_ref(), "datarig-test").await.map_err(|(e, _)| e)?;
+                let read = connect::facts(&mut conn).await;
+                let _ = conn.close().await;
+                let (facts, line) = read?;
+                Ok::<_, DbError>((line, encryption, identity(&facts)))
+            };
+            // A panic in the attempt fails the test like any other error.
+            match AssertUnwindSafe(caught(tokio::time::timeout(timeout, attempt))).catch_unwind().await {
+                Ok(Ok(Ok((server_version, encryption, identity)))) => {
+                    Ok(PingInfo { server_version, latency: start.elapsed(), encryption, identity })
+                }
+                Ok(Ok(Err(e))) => Err(PingError::Failed(e)),
+                Ok(Err(_)) => Err(PingError::Timeout(timeout)),
+                Err(_) => Err(PingError::Failed(internal_error())),
+            }
+        })
     }
+}
+
+/// What a panic in the driver reads as. Its message is left out: it could quote anything the
+/// task held, a password among it.
+fn internal_error() -> DbError {
+    DbError::Connection(Fault::other("internal error in the SQL Server driver (it panicked)"))
+}
+
+/// Why a session of `role` does not open before anything is sent: a monitor session (not
+/// built), or one of a read-only profile (`read_only`), which the engine's rules refuse.
+fn refused_at_once(role: SessionRole, read_only: bool) -> Option<DbError> {
+    if role == SessionRole::Monitor {
+        return Some(DbError::NotSupported);
+    }
+    if !read_only {
+        return None;
+    }
+    match crate::engine::spec().session.read_only_open(role, ReadOnlyProof::NotAsked) {
+        OpenVerdict::Open => None,
+        OpenVerdict::Refused(_) | OpenVerdict::OpenPerTransaction | OpenVerdict::OpenUnconfirmed(_) => {
+            Some(DbError::ReadOnlyNotOffered)
+        }
+    }
+}
+
+async fn run_session(
+    cfg: &ConnectionConfig,
+    role: SessionRole,
+    opts: ConnectOptions,
+    events: UnboundedSender<DbEvent>,
+    mut rx: UnboundedReceiver<DbCommand>,
+    connected: &AtomicBool,
+) {
+    let failed = |error: DbError, auth: bool| {
+        let _ = events.send(DbEvent::ConnectFailed { error, auth });
+    };
+    if let Some(error) = refused_at_once(role, opts.read_only) {
+        return failed(error, false);
+    }
+    let target = match Target::of(cfg) {
+        Ok(target) => target,
+        Err(error) => return failed(error, false),
+    };
+    let open = async {
+        let LoggedIn { mut conn, encryption } =
+            connect::login(&target, opts.dialer.as_ref(), &opts.application_name).await?;
+        let settled = async {
+            let (facts, _) = connect::facts(&mut conn).await?;
+            connect::settle(&mut conn, role, opts.lock_wait, &opts.session_sql).await?;
+            Ok::<_, DbError>(facts)
+        };
+        match settled.await {
+            Ok(facts) => Ok((conn, encryption, facts)),
+            Err(error) => {
+                let _ = conn.close().await;
+                Err((error, false))
+            }
+        }
+    };
+    let (conn, encryption, facts) = match tokio::time::timeout(CONNECT_GUARD, open).await {
+        Ok(Ok(opened)) => opened,
+        Ok(Err((error, auth))) => return failed(error, auth),
+        Err(_) => return failed(DbError::NoAnswer(CONNECT_GUARD), false),
+    };
+    connected.store(true, Ordering::SeqCst);
+    // What the server is, first: every step of opening the session that can fail is behind it.
+    let _ = events.send(DbEvent::Server(Arc::new(facts)));
+    let _ = events.send(DbEvent::Encryption(encryption));
+    let _ = events.send(DbEvent::Connected);
+    // Nothing runs on SQL Server yet: every command is answered as one the session does not do.
+    while let Some(cmd) = rx.recv().await {
+        let _ = events.send(cmd.not_supported());
+    }
+    // The app closed the session.
+    let _ = conn.close().await;
 }
 
 #[cfg(test)]

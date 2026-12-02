@@ -86,6 +86,7 @@ impl App {
             DbError::Closed => Label::DbClosed,
             DbError::NotSupported => Label::DbNotSupported,
             DbError::NotBuilt => Label::DbNotBuilt,
+            DbError::ReadOnlyNotOffered => Label::DbReadOnlyNotOffered,
             DbError::ServerTooOld => Label::DbServerTooOld,
             DbError::SchemaChanged => Label::DbSchemaChanged,
             DbError::NoResult => Label::DbNoResult,

@@ -1,13 +1,21 @@
 //! What the driver knows of the engine it serves, SQL Server: the engines it serves
-//! ([`ENGINES`]) and what it offers ([`capabilities`]).
+//! ([`ENGINES`]), what it offers ([`capabilities`]) and what a server is, as it answers at
+//! connect ([`FACTS_SQL`], [`facts_of`]).
 
-use datarig_core::driver::Capabilities;
-use datarig_core::engine::{EngineId, Fact};
+use datarig_core::driver::{Capabilities, DbError};
+use datarig_core::engine::{
+    EngineFacts, EngineId, EngineSpec, Fact, MssqlFacts, PingIdentity, Provider, ServerFacts, Topology, Version, Why,
+};
 
 /// The engines the driver serves.
 pub(crate) const ENGINES: &[EngineId] = &[EngineId::SqlServer];
 
-/// What the driver offers: nothing yet, as it opens no connection. Manual commit follows the
+/// The engine's row of the registry.
+pub(crate) fn spec() -> &'static EngineSpec {
+    EngineId::SqlServer.spec()
+}
+
+/// What the driver offers: a connection and nothing it runs yet. Manual commit follows the
 /// engine's rules.
 pub(crate) fn capabilities() -> Capabilities {
     let manual_commit = match EngineId::SqlServer.spec().tx.manual_commit() {
@@ -29,3 +37,85 @@ pub(crate) fn capabilities() -> Capabilities {
         monitor: false,
     }
 }
+
+/// What the server says it is, in one row: its version number (`16.0.4135.4`), which engine runs
+/// the database (`SERVERPROPERTY('EngineEdition')`), the edition's name and its version line.
+pub(crate) const FACTS_SQL: &str = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)), \
+     CAST(SERVERPROPERTY('EngineEdition') AS int), CAST(SERVERPROPERTY('Edition') AS nvarchar(128)), @@VERSION";
+
+/// The oldest version the driver works with: SQL Server 2017.
+pub(crate) const OLDEST: Version = Version::new(14, 0, 0);
+
+/// `SERVERPROPERTY('EngineEdition')` of Azure SQL Database.
+const AZURE_SQL_DATABASE: i32 = 5;
+
+/// `SERVERPROPERTY('EngineEdition')` of Azure SQL Managed Instance.
+const AZURE_SQL_MANAGED_INSTANCE: i32 = 8;
+
+/// The version `ProductVersion` names: its first three numbers (`16.0.4135.4` is 16.0.4135);
+/// `None` for anything else.
+pub(crate) fn product_version(text: &str) -> Option<Version> {
+    let mut parts = text.split('.');
+    let mut number = || -> Option<u16> {
+        let p = parts.next()?;
+        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())).then(|| p.parse().ok()).flatten()
+    };
+    let (major, minor, patch) = (number()?, number()?, number()?);
+    // A fourth number at most (the revision), and nothing after it.
+    match parts.next() {
+        None => {}
+        Some(revision) if !revision.is_empty() && revision.bytes().all(|b| b.is_ascii_digit()) => {}
+        Some(_) => return None,
+    }
+    parts.next().is_none().then_some(Version::new(major, minor, patch))
+}
+
+/// The facts of a server that answered [`FACTS_SQL`] with `product` (its version number),
+/// `engine_edition` and `edition`: reached directly (TDS has no pooler between that keeps no
+/// session), Azure SQL Database and Managed Instance as Azure's.
+pub(crate) fn facts_of(product: Option<&str>, engine_edition: Option<i32>, edition: Option<String>) -> ServerFacts {
+    let version = product.and_then(product_version).map_or(Fact::Unknown(Why::VersionUnknown), Fact::Known);
+    let provider = match engine_edition {
+        Some(AZURE_SQL_DATABASE | AZURE_SQL_MANAGED_INSTANCE) => Fact::Known(Provider::AzureDatabase),
+        Some(_) => Fact::Known(Provider::Standard),
+        None => Fact::Unknown(Why::NotChecked),
+    };
+    ServerFacts {
+        version,
+        version_text: product.map(str::to_string),
+        provider,
+        topology: Fact::Known(Topology::Direct),
+        detail: EngineFacts::SqlServer(MssqlFacts { edition, engine_edition }),
+    }
+}
+
+/// Whether the driver works with the server of `facts`: SQL Server 2017 (14.0) or newer. A
+/// version that is not known is let through, as the rules of a version not known answer, and so
+/// is Azure SQL Database and Managed Instance, which always run the current engine and report
+/// `12.0` whatever it is.
+pub(crate) fn supported(facts: &ServerFacts) -> Result<(), DbError> {
+    if facts.provider == Fact::Known(Provider::AzureDatabase) {
+        return Ok(());
+    }
+    match &facts.version {
+        Fact::Known(v) if *v < OLDEST => Err(DbError::VersionUnsupported {
+            server: format!("SQL Server {}", facts.version_text.as_deref().unwrap_or_default()),
+            needed: "SQL Server 2017 (14.0)".to_string(),
+        }),
+        Fact::Known(_) | Fact::No(_) | Fact::Unknown(_) => Ok(()),
+    }
+}
+
+/// The first line of the server's version line (`@@VERSION` runs over several), blanks around it
+/// trimmed.
+pub(crate) fn first_line(line: &str) -> String {
+    line.lines().next().unwrap_or_default().trim().to_string()
+}
+
+/// What a test connection learns of the server of `facts`.
+pub(crate) fn identity(facts: &ServerFacts) -> PingIdentity {
+    PingIdentity { engine: Fact::Known(EngineId::SqlServer), version: facts.version.clone() }
+}
+
+#[cfg(test)]
+mod tests;
