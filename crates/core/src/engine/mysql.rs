@@ -3,7 +3,7 @@
 use super::mysql_family::{
     DEFAULT_MODE, FAMILY_FORM, FamilyCancel, FamilyCatalogue, FamilyDdl, FamilyExport, FamilyFilter, FamilySession,
     FamilySort, FamilyText, FamilyTx, FamilyValues, family_classifier, family_duplicates_choice, family_filter_calls,
-    family_read_only_calls,
+    family_read_only_calls, family_stored_call_hint,
 };
 use super::{
     ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
@@ -80,6 +80,11 @@ impl RiskRules for MysqlRisk {
             Judged::Own => false,
             Judged::WithSibling => true,
         }
+    }
+
+    /// On a session judged on its own engine's lists ([`family_stored_call_hint`]).
+    fn stored_call_hint(&self, j: Judged, function: &str) -> bool {
+        family_stored_call_hint(j, function)
     }
 }
 

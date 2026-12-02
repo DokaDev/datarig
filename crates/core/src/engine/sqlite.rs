@@ -122,6 +122,11 @@ impl RiskRules for SqliteRisk {
     fn refuses_m_bang(&self, _: Judged) -> bool {
         false
     }
+
+    /// Never: SQLite has no stored functions.
+    fn stored_call_hint(&self, _: Judged, _: &str) -> bool {
+        false
+    }
 }
 
 /// How long a session may take to answer the rollback of an idle transaction: the library

@@ -287,6 +287,12 @@ impl RiskRules for PgRisk {
     fn refuses_m_bang(&self, _: Judged) -> bool {
         false
     }
+
+    /// Never: the environment may allow the call, and the refusal says how
+    /// ([`crate::sql::risk::ReadOnlyContext::hint`]).
+    fn stored_call_hint(&self, _: Judged, _: &str) -> bool {
+        false
+    }
 }
 
 /// How long the session may take to answer the `ROLLBACK` the app sends for an idle

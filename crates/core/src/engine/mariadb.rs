@@ -5,7 +5,7 @@ use super::mysql::{RDS_MYSQL, family_ask};
 use super::mysql_family::{
     DEFAULT_MODE, FAMILY_FORM, FamilyCancel, FamilyCatalogue, FamilyDdl, FamilyExport, FamilyFilter, FamilySession,
     FamilySort, FamilyText, FamilyTx, FamilyValues, family_classifier, family_duplicates_choice, family_filter_calls,
-    family_read_only_calls,
+    family_read_only_calls, family_stored_call_hint,
 };
 use super::{
     ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
@@ -79,6 +79,11 @@ impl RiskRules for MariadbRisk {
     /// Always: MariaDB runs what the comment holds.
     fn refuses_m_bang(&self, _: Judged) -> bool {
         true
+    }
+
+    /// On a session judged on its own engine's lists ([`family_stored_call_hint`]).
+    fn stored_call_hint(&self, j: Judged, function: &str) -> bool {
+        family_stored_call_hint(j, function)
     }
 }
 
