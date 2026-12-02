@@ -113,10 +113,11 @@ async fn planned(s: &mut Served, id: u64, sql: &str) -> Result<String, Own> {
 /// off.
 async fn showplan(s: &mut Served, id: u64, sql: &str) -> Result<String, Own> {
     batch(s, "SET SHOWPLAN_XML ON").await?;
+    // Stopped with the attention signal alone: nothing is asked of a session still planning.
     let read = match tokio::time::timeout(ESTIMATE_LIMIT, read_all(s, sql)).await {
         Ok(Ok(rows)) => Ok(rows),
-        Ok(Err(stop)) => Err(stopped(s, id, stop).await),
-        Err(_) => Err(stopped(s, id, Stop::Late(ESTIMATE_LIMIT)).await),
+        Ok(Err(stop)) => Err(stopped_only(s, stop).await),
+        Err(_) => Err(stopped_only(s, Stop::Late(ESTIMATE_LIMIT)).await),
     };
     if let Err(own @ Own { lost: Some(_), .. }) = read {
         return Err(own);
@@ -128,6 +129,12 @@ async fn showplan(s: &mut Served, id: u64, sql: &str) -> Result<String, Own> {
             Err(first) => (first.error, first.cancelled),
         };
         return Err(Own { error, cancelled, lost: Some(off.error) });
+    }
+    // A stopped plan: now whether a transaction is open.
+    if let Err(first) = &read
+        && let Err(reason) = s.settle(id).await
+    {
+        return Err(Own { error: first.error.clone(), cancelled: first.cancelled, lost: Some(reason) });
     }
     let rows = read?;
     rows.into_iter().next().and_then(|r| r.into_iter().next().flatten()).ok_or_else(|| Own::refused(DbError::NoResult))
@@ -327,6 +334,21 @@ async fn send(io: &Io, sink: &ExportSink, batch: ExportBatch) -> Result<bool, St
 /// signal after a cancel, a time limit or a failure that is not the server's (which comes once
 /// the response was read to its end).
 async fn stopped(s: &mut Served, id: u64, stop: Stop) -> Own {
+    // The server's error ended the response: nothing was stopped.
+    let ended = matches!(&stop, Stop::Failed(e) if ends_session(e) || matches!(e, tiberius::error::Error::Server(_)));
+    let own = stopped_only(s, stop).await;
+    if ended || own.lost.is_some() {
+        return own;
+    }
+    match s.settle(id).await {
+        Ok(()) => own,
+        Err(reason) => Own { lost: Some(reason), ..own },
+    }
+}
+
+/// [`stopped`] without asking whether a transaction is open after it: the attention signal
+/// alone, for a session that may still be planning ([`Served::attend`]).
+async fn stopped_only(s: &mut Served, stop: Stop) -> Own {
     let (error, cancelled) = match stop {
         Stop::Cancel => (DbError::Cancelled, true),
         Stop::Late(limit) => (DbError::TimedOut(limit), false),
@@ -335,7 +357,7 @@ async fn stopped(s: &mut Served, id: u64, stop: Stop) -> Own {
         }
         Stop::Failed(e) => (db_error(&e), false),
     };
-    match s.halt(id).await {
+    match s.attend().await {
         Ok(()) => Own { error, cancelled, lost: None },
         Err(reason) => Own { error, cancelled, lost: Some(reason) },
     }

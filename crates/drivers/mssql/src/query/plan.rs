@@ -85,7 +85,7 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
         true => match plan::measures(req.statement) {
             Err(r) => Some(r),
             Ok(false) => None,
-            Ok(true) => match not_undone(s, id, req.statement).await {
+            Ok(true) => match not_undone(s, req.statement).await {
                 Ok(objects) if objects.is_empty() => None,
                 Ok(objects) => Some(Refusal::NotUndone(objects)),
                 Err(came) => return failed(s, id, came).await,
@@ -100,14 +100,14 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
     if let Some(u) = undo
         && let Err(e) = exec(s, &u.begin()).await
     {
-        let came = broken(s, id, Read::Failed(e)).await;
+        let came = broken(s, Read::Failed(e)).await;
         return failed(s, id, came).await;
     }
     // From here on the end runs, whatever comes, unless the session is lost.
     let option = if req.analyze { "STATISTICS XML" } else { "SHOWPLAN_XML" };
     let came = match exec(s, &format!("SET {option} ON")).await {
-        Ok(()) => planned(s, id, req.statement).await,
-        Err(e) => broken(s, id, Read::Failed(e)).await,
+        Ok(()) => planned(s, req.statement).await,
+        Err(e) => broken(s, Read::Failed(e)).await,
     };
     match &came {
         Came::Lost(..) => return failed(s, id, came).await,
@@ -176,15 +176,12 @@ async fn failed(s: &mut Served, id: u64, came: Came) -> Ran {
     Ran::Stop(if answered.is_some() { Next::Wait } else { Next::End })
 }
 
-/// The run's answer `error` once its response was stopped, then the transaction as the server
-/// has it.
+/// The run's answer `error` once its response was stopped and the option is off, then the
+/// transaction as the server has it.
 async fn answer_after_stop(s: &mut Served, id: u64, error: DbError, cancelled: bool) -> Option<()> {
     s.io.send(DbEvent::Failed { id, error, cancelled });
-    match super::trancount(&mut s.conn).await {
-        Ok(_) => {
-            s.tx_after(id);
-            Some(())
-        }
+    match s.settle(id).await {
+        Ok(()) => Some(()),
         Err(reason) => {
             s.io.send(DbEvent::Lost { error: reason });
             None
@@ -193,15 +190,16 @@ async fn answer_after_stop(s: &mut Served, id: u64, error: DbError, cancelled: b
 }
 
 /// A response that did not come to its end (`read`: cancelled, or failed): stopped where it is
-/// unless the server's error ended it already or the session is gone.
-async fn broken(s: &mut Served, id: u64, read: Read<std::convert::Infallible>) -> Came {
+/// (the attention signal alone: nothing is asked while the option may be on) unless the server's
+/// error ended it already or the session is gone.
+async fn broken(s: &mut Served, read: Read<std::convert::Infallible>) -> Came {
     match read {
-        Read::Stopped => match s.halt(id).await {
+        Read::Stopped => match s.attend().await {
             Ok(()) => Came::Cancelled,
             Err(reason) => Came::Lost(DbError::Cancelled, reason),
         },
         Read::Failed(e) if matches!(e, tiberius::error::Error::Server(_)) || ends_session(&e) => Came::Failed(e),
-        Read::Failed(e) => match s.halt(id).await {
+        Read::Failed(e) => match s.attend().await {
             Ok(()) => Came::Failed(e),
             Err(reason) => Came::Lost(db_error(&e), reason),
         },
@@ -216,10 +214,10 @@ async fn exec(s: &mut Served, sql: &str) -> Result<(), tiberius::error::Error> {
 
 /// The statement's batch, read to its end: the plan's result kept, every other result set
 /// dropped. A cancel stops the response (the attention signal, read to its acknowledgement).
-async fn planned(s: &mut Served, id: u64, sql: &str) -> Came {
+async fn planned(s: &mut Served, sql: &str) -> Came {
     match read_plan(s, sql).await {
         Ok(came) => came,
-        Err(read) => broken(s, id, read).await,
+        Err(read) => broken(s, read).await,
     }
 }
 
@@ -255,7 +253,7 @@ async fn read_plan(s: &mut Served, sql: &str) -> Result<Came, Read<std::convert:
 
 /// What a measured write would change that a rollback may not undo, from the catalogue: the
 /// objects `sql` names, looked up as the server does ([`plan::names`]).
-async fn not_undone(s: &mut Served, id: u64, sql: &str) -> Result<Vec<(String, Undone)>, Came> {
+async fn not_undone(s: &mut Served, sql: &str) -> Result<Vec<(String, Undone)>, Came> {
     let (names, other) = plan::names(sql);
     if !other.is_empty() {
         return Ok(other.into_iter().map(|n| (n, Undone::OtherDatabase)).collect());
@@ -265,7 +263,7 @@ async fn not_undone(s: &mut Served, id: u64, sql: &str) -> Result<Vec<(String, U
     }
     let rows = match catalogue(s, &not_undone_sql(&names)).await {
         Ok(rows) => rows,
-        Err(read) => return Err(broken(s, id, read).await),
+        Err(read) => return Err(broken(s, read).await),
     };
     let why = |k: &str| match k {
         "V" => Undone::View,
