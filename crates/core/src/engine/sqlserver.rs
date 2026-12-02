@@ -8,12 +8,15 @@
 //! others a statement may name.
 
 use super::{
-    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, ExportRules,
-    Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like, NameMatch,
-    NullSafe, OpenVerdict, PresetSettings, ReadOnlyProof, ResultTables, RiskRules, ServerFacts, SessionRules,
-    SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict, TypedName, ValueRules, Why,
+    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineFacts, EngineId, EngineSpec,
+    ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like,
+    NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, ReadOnlyProof, ResultTables, RiskRules, ServerFacts,
+    SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict, TypedName, ValueRules,
+    Why,
 };
-use crate::driver::{ColumnMeta, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
+use crate::driver::{
+    ColumnMeta, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
+};
 use crate::edit::input::{self, TypeName};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::{self, NotKeyset};
@@ -53,7 +56,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     ddl: Fact::Known(&MssqlDdl),
     sort: &MssqlSort,
     filter: Fact::Known(&MssqlFilter),
-    plan: Fact::No(Why::NotBuilt),
+    plan: Fact::Known(&MssqlPlan),
     monitor: Fact::No(Why::NotBuilt),
 };
 
@@ -64,6 +67,23 @@ const MSSQL_FORM: FormFields = FormFields { statement_cache: false, server_key: 
 /// Why a session of a read-only profile does not open on SQL Server, whatever its connection
 /// proved (see the module's docs).
 pub const READ_ONLY_REFUSED: &str = "datarig cannot keep a SQL Server session read-only yet";
+
+/// Which plan format SQL Server gives: the XML showplan on every version the driver works with
+/// (2017 on), known or not, and on Azure SQL Database and Managed Instance. Measured with
+/// `STATISTICS XML` ([`ExplainFormat::MssqlShowplanXml`]).
+struct MssqlPlan;
+
+impl PlanRules for MssqlPlan {
+    fn format(&self, f: &ServerFacts) -> Fact<ExplainFormat> {
+        match &f.detail {
+            EngineFacts::SqlServer(_) => Fact::Known(ExplainFormat::MssqlShowplanXml),
+            // Never the facts of a SQL Server session.
+            EngineFacts::Postgres(_) | EngineFacts::MySql(_) | EngineFacts::MariaDb(_) | EngineFacts::Sqlite(_) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
+        }
+    }
+}
 
 /// How SQL Server's text is read.
 struct MssqlText;

@@ -1,4 +1,5 @@
-//! The app's own reads of a table on a query session: `Count`, `GroupCount` and `Export`.
+//! The app's own reads of a table on a query session: `Count`, `GroupCount`, `Export`, and the
+//! planner's `Estimate` (the read planned, never run).
 //!
 //! Each is one statement the classifier reads as a plain read; a count, a value count and an
 //! export but one the user confirmed are on the allowlist of statements the app runs again
@@ -22,8 +23,8 @@ use crate::connect::db_error;
 use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, Watched, ends_session};
 use datarig_core::driver::{
-    COUNT_LOCK_WAIT, Cell, DbError, DbEvent, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink,
-    GroupCounts,
+    COUNT_LOCK_WAIT, Cell, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead,
+    ExportSink, GroupCounts,
 };
 use datarig_core::export::keyset::LOCK_WAIT_SECS;
 use datarig_core::sql::risk::{Class, mssql};
@@ -81,6 +82,55 @@ pub(crate) async fn group_count(s: &mut Served, id: u64, sql: &str, limit: Optio
             .and_then(|rows| GroupCounts::from_rows(rows).map_err(Own::refused)),
     };
     answer(s, id, counted, |result, _| DbEvent::GroupCounted { id, result, snapshot: false })
+}
+
+/// `DbCommand::Estimate`: the rows the planner expects `sql` (the app's read of a table) to
+/// return, from its plan: `SET SHOWPLAN_XML ON`, `sql` planned and never run, then `OFF`
+/// whatever the plan came to (a session left planning would run nothing more, so one where the
+/// `OFF` fails is lost). Waits at most [`COUNT_LOCK_WAIT`] for a lock and [`ESTIMATE_LIMIT`] in
+/// all; only while no transaction is open, else nothing is sent ([`DbError::NotSupported`]).
+pub(crate) async fn estimate(s: &mut Served, id: u64, sql: &str) -> Next {
+    let estimated = match checked(s, sql, true) {
+        Err(DbError::TxWouldRollBack) => Err(Own::refused(DbError::NotSupported)),
+        Err(e) => Err(Own::refused(e)),
+        Ok(()) => planned(s, id, sql).await.and_then(|text| {
+            let format = crate::engine::capabilities().explain;
+            format.and_then(|f| f.estimated_rows(&text)).ok_or_else(|| Own::refused(DbError::NoResult))
+        }),
+    };
+    answer(s, id, estimated, |result, _| DbEvent::Estimated { id, result })
+}
+
+/// The showplan of `sql` (see [`estimate`]), the session's lock wait at most
+/// [`COUNT_LOCK_WAIT`] for it, set again after it.
+async fn planned(s: &mut Served, id: u64, sql: &str) -> Result<String, Own> {
+    let prev = waits(s, COUNT_LOCK_WAIT).await?;
+    let read = showplan(s, id, sql).await;
+    restored(s, prev, read).await
+}
+
+/// `sql`'s showplan: the option on, `sql` planned (stopped after [`ESTIMATE_LIMIT`]), the option
+/// off.
+async fn showplan(s: &mut Served, id: u64, sql: &str) -> Result<String, Own> {
+    batch(s, "SET SHOWPLAN_XML ON").await?;
+    let read = match tokio::time::timeout(ESTIMATE_LIMIT, read_all(s, sql)).await {
+        Ok(Ok(rows)) => Ok(rows),
+        Ok(Err(stop)) => Err(stopped(s, id, stop).await),
+        Err(_) => Err(stopped(s, id, Stop::Late(ESTIMATE_LIMIT)).await),
+    };
+    if let Err(own @ Own { lost: Some(_), .. }) = read {
+        return Err(own);
+    }
+    // Off whatever the plan came to; a session where that fails is lost.
+    if let Err(off) = batch(s, "SET SHOWPLAN_XML OFF").await {
+        let (error, cancelled) = match read {
+            Ok(_) => (off.error.clone(), false),
+            Err(first) => (first.error, first.cancelled),
+        };
+        return Err(Own { error, cancelled, lost: Some(off.error) });
+    }
+    let rows = read?;
+    rows.into_iter().next().and_then(|r| r.into_iter().next().flatten()).ok_or_else(|| Own::refused(DbError::NoResult))
 }
 
 /// `DbCommand::Export`: every row of `sql` into `sink`, `batch` rows (and about

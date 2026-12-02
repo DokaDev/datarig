@@ -78,6 +78,9 @@ prost = { version = "0.13", default-features = false, features = ["no-recursion-
 # their lines, for the file:line of each finding. Both already in the tree through the derives.
 proc-macro2 = { version = "1.0", default-features = false, features = ["span-locations"] }
 postgres-protocol = "0.6"
+# SQL Server's plans (`sql::plan::mssql`): the `SHOWPLAN_XML` documents read as events, no
+# serde, no encodings other than UTF-8 (the driver gives the plan as text). No feature.
+quick-xml = { version = "0.42", default-features = false }
 ratatui = "0.30"
 # SQLite files (crates/drivers/sqlite): the library compiled in (`bundled`: one SQLite version on
 # every OS, no system library; the C compiler pg_query needs builds it), the authorizer and the

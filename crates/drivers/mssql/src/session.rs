@@ -343,6 +343,7 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
         (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
         (SessionRole::Query, DbCommand::Count { id, sql, limit }) => own::count(s, id, &sql, limit).await,
         (SessionRole::Query, DbCommand::GroupCount { id, sql, limit }) => own::group_count(s, id, &sql, limit).await,
+        (SessionRole::Query, DbCommand::Estimate { id, sql }) => own::estimate(s, id, &sql).await,
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::mssql::repeatable(&sql).map_err(DbError::NotRepeatable);
             s.io.send(DbEvent::RepeatChecked { id, result });

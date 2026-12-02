@@ -21,6 +21,8 @@ keyring.workspace = true
 pg_query.workspace = true
 # Only for its feature: see the workspace manifest.
 prost.workspace = true
+# SQL Server's plans: see the workspace manifest.
+quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 shell-words.workspace = true
