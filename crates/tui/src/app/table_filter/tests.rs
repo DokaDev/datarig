@@ -22,12 +22,13 @@ fn the_filter_completions_never_panic() {
 
 /// The completion of a condition through the table tab's own entry, which completes the
 /// statement the condition goes into and maps what it finds back into the condition, at every
-/// place of the cursor in any text, on a table tab of a PostgreSQL, a MySQL and a MariaDB
-/// profile whose session reads its text in each dialect of the family, never panics.
+/// place of the cursor in any text, on a table tab of a profile of every engine of the registry
+/// whose session reads its text in each dialect the profile admits, never panics.
 #[test]
 fn the_where_completion_entry_never_panics() {
+    use datarig_core::engine::EngineId;
     use datarig_core::sql::dialect::Language;
-    for driver in ["postgres", "mysql", "mariadb"] {
+    for driver in EngineId::ALL.iter().map(|e| e.spec().key) {
         let profile = datarig_core::profile::ConnectionConfig {
             name: "local".into(),
             driver: driver.into(),

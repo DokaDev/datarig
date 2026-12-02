@@ -605,6 +605,12 @@ fn in_connections(kind: &RowKind) -> bool {
     )
 }
 
+/// Whether the fake driver stands in for driver name `name`: every name an engine of the registry
+/// serves (its key or an alias), never one no engine serves.
+fn serves(name: &str) -> bool {
+    datarig_core::engine::expected(name).named().is_some()
+}
+
 impl Harness {
     /// Connecting to the test DB profile (`local-pg`) in the workspace: its node open, the
     /// first tab on it, the editor focused (feed `Connected` next).
@@ -622,10 +628,7 @@ impl Harness {
         let store = Arc::new(MemoryStore::new());
         app.set_secret_store(store.clone() as Arc<dyn SecretStore>);
         let fake = driver.clone();
-        app.set_drivers(Arc::new(move |name: &str| {
-            matches!(name, "postgres" | "postgresql" | "pg" | "mysql" | "mariadb" | "sqlite")
-                .then(|| Arc::new(fake.clone()) as Arc<dyn Driver>)
-        }));
+        app.set_drivers(Arc::new(move |name: &str| serves(name).then(|| Arc::new(fake.clone()) as Arc<dyn Driver>)));
         app.attach_workspace(SAMPLE_SQL);
         // The first statement.
         if app.tabs.len() == 1 {
@@ -650,10 +653,8 @@ impl Harness {
     /// events).
     pub fn with_fake_driver(mut self) -> Self {
         let fake = self.driver.clone();
-        self.app.set_drivers(Arc::new(move |name: &str| {
-            matches!(name, "postgres" | "postgresql" | "pg" | "mysql" | "mariadb" | "sqlite")
-                .then(|| Arc::new(fake.clone()) as Arc<dyn Driver>)
-        }));
+        self.app
+            .set_drivers(Arc::new(move |name: &str| serves(name).then(|| Arc::new(fake.clone()) as Arc<dyn Driver>)));
         self
     }
 
