@@ -405,10 +405,15 @@ impl InputRules for MssqlInput {
         Err(Invalid::NotBits { form: BitsForm::Digits })
     }
 
-    /// No trailing blanks in a fixed-length type (they are padding there), and no longer than
-    /// the type.
+    /// No trailing blanks in a fixed-length type (they are padding there), no longer than the
+    /// type, and in a type of a code page (`char`, `varchar`, `text`) ASCII alone: the server
+    /// stores a character the column's code page lacks as `?`, and says nothing (which code page
+    /// a column has is not read yet).
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(&c.column.type_name);
+        if matches!(ty.name.as_str(), "char" | "varchar" | "text") && !s.is_ascii() {
+            return Err(Invalid::CodePage);
+        }
         if input::fixed_text(&ty) && s.ends_with(' ') {
             return Err(Invalid::TrailingSpaces);
         }
