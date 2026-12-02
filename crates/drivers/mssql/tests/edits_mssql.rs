@@ -564,3 +564,25 @@ async fn an_apply_inside_the_users_transaction_is_refused() {
     })
     .await;
 }
+
+/// A session with implicit transactions on: the Apply's own transaction is the only one it
+/// opens, its commit keeps the changes, and the option is on again after it.
+#[tokio::test]
+async fn an_apply_commits_under_implicit_transactions() {
+    with_fixture("an_apply_commits_under_implicit_transactions", async |e, url| {
+        e.q.run("SET IMPLICIT_TRANSACTIONS ON").await;
+        // The read opens a transaction of its own: ended before the Apply.
+        let (t, rows) = e.target("zz_keyed", "SELECT id, name FROM zz_edit.zz_keyed ORDER BY id").await.unwrap();
+        e.q.run("COMMIT").await;
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("mine"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        e.q.apply(steps).await.unwrap();
+        let settings = "SELECT CONCAT(@@TRANCOUNT, N' ', @@OPTIONS & 2)";
+        assert_eq!(e.q.one(settings).await.as_deref(), Some("0 2"));
+        let mut other = Query::open(url).await;
+        other.run("SET LOCK_TIMEOUT 0").await;
+        assert_eq!(other.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("mine"));
+    })
+    .await;
+}
