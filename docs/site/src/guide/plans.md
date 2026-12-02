@@ -113,6 +113,10 @@ node the server gives no cost (a sort, a subquery's head) shows its children's t
 {{#include ../screens/plan-tree-mysql.txt}}
 ```
 
+### On MariaDB
+
+A MariaDB plan gives a row estimate only for a read of one table.
+
 ## SQLite
 
 SQLite's `EXPLAIN QUERY PLAN` never runs the statement, and lists its steps (`SCAN t`,
@@ -150,8 +154,4 @@ function of your own.
 
 ## Not supported
 
-- Plans with `ANALYZE` on MariaDB: datarig asks MariaDB for its plan as JSON
-  (`EXPLAIN FORMAT=JSON`), never for a measured one (`ANALYZE`, which runs the statement), and
-  the action is not offered there. An `ANALYZE FORMAT=JSON` you run yourself shows the server's
-  text. A MariaDB plan gives a row estimate only for a read of one table.
 - Comparing two plans of a statement (before and after a change).

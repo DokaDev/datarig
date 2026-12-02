@@ -27,6 +27,7 @@
 - [MySQL and MariaDB](guide/mysql.md)
   - [MariaDB](guide/mariadb.md)
 - [SQLite](guide/sqlite.md)
+- [SQL Server](guide/sqlserver.md)
 - [Themes](guide/themes.md)
 - [Updates](guide/updates.md)
 

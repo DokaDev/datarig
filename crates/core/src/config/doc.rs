@@ -312,7 +312,8 @@ pub const KEYS: &[KeyDoc] = &[
         "connections",
         "driver",
         "\"postgres\"",
-        "`\"postgres\"` (also `\"postgresql\"`, `\"pg\"`), `\"mysql\"` (also `\"mariadb\"`)",
+        "`\"postgres\"` (also `\"postgresql\"`, `\"pg\"`), `\"mysql\"`, `\"mariadb\"`, `\"sqlite\"` (also \
+         `\"sqlite3\"`), `\"sqlserver\"` (also `\"mssql\"`)",
         "The kind of database, in any case (`\"MySQL\"` is `\"mysql\"`).",
     ),
     key("connections", "host", "\"127.0.0.1\"", "a host name or address", "The server's host."),

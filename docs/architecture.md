@@ -673,7 +673,7 @@ Held by CI budgets (`docs/perf.md`).
 
 What an engine is, and every rule that differs between engines, is decided in a few seam
 modules; the rest of the code asks them and never names an engine. The engines today are
-PostgreSQL, MySQL, MariaDB and SQLite.
+PostgreSQL, MySQL, MariaDB, SQLite and SQL Server.
 
 Why the engine rules and the classification of statements live in core, not in each driver:
 the app judges a statement before it sends anything. Whether a text reads or writes, whether a
@@ -712,19 +712,19 @@ live suites only confirm what a real server does with what was decided.
   that does not parse is `Unknown(VersionUnknown)`, and a MySQL-family server whose greeting
   and `VERSION()` name different versions or engines is `Unknown(VersionsDisagree)` or
   `Unknown(EnginesDisagree)`: a rule gated on a version then refuses what needs the version.
-- **The registry** (`EngineId::spec`, `crates/core/src/engine.rs`): one `EngineSpec` per
-  engine (`crates/core/src/engine/spec.rs`), written in full in `engine/postgres.rs`,
-  `engine/mysql.rs` and `engine/mariadb.rs` (the rules MySQL and MariaDB share are in
-  `engine/mysql_family.rs`). Its data says what is fixed per engine: the driver name and its
-  aliases, the family, the URL schemes, the transport, the preset key, the form row, the
-  hierarchy, the language a session starts in and the form's engine-only fields. Its rule
-  groups are traits with no default body, so each engine answers every rule itself: `text`
-  (dollar quotes, error positions), `risk` (the classifier, the read-only call list), `tx`
-  (statements in a transaction), `session` (idle limits, opening read-only, the preset settings
-  the app reads), `cancel`, `values`, `catalogue` and `sort`; and, each a `Fact` so that an
-  engine may have none, `export`, `edit`, `ddl`, `filter`, `plan` and `monitor` (MariaDB has no
-  plan, edit or monitor rules: `No(NotBuilt)`). A rule asked of a session's facts takes the
-  `ServerFacts`, so one engine's answer may differ by version.
+- **The registry** (`EngineId::spec`, `crates/core/src/engine.rs`): one `EngineSpec` per engine
+  (`crates/core/src/engine/spec.rs`), written in full in `engine/postgres.rs`, `engine/mysql.rs`,
+  `engine/mariadb.rs`, `engine/sqlite.rs` and `engine/sqlserver.rs` (the rules MySQL and MariaDB
+  share are in `engine/mysql_family.rs`). Its data says what is fixed per engine: the driver name
+  and its aliases, the family, the URL schemes, the transport, the preset key, the form row, the
+  hierarchy, the language a session starts in and the form's engine-only fields. Its rule groups
+  are traits with no default body, so each engine answers every rule itself: `text` (dollar
+  quotes, error positions), `risk` (the classifier, the read-only call list), `tx` (statements in
+  a transaction), `session` (idle limits, opening read-only, the preset settings the app reads),
+  `cancel`, `values`, `catalogue` and `sort`; and, each a `Fact` so that an engine may have none,
+  `export`, `edit`, `ddl`, `filter`, `plan` and `monitor` (SQLite has no monitor,
+  `No(NotOnEngine)`, and SQL Server none yet, `No(NotBuilt)`). A rule asked of a session's facts
+  takes the `ServerFacts`, so one engine's answer may differ by version.
 - **What a tab is judged by** (`Rules`, `crates/core/src/engine/rules.rs`): `Unbound` for a
   tab bound to no profile, `Expected` before a session of its profile said what its server is,
   `Server` with those facts afterwards. Its classifier, its dialect and its judge come from
@@ -1052,9 +1052,9 @@ The build fails, naming the file, the key and the problem, when a locale misses 
 
 ## Adding an engine
 
-A new engine (SQLite, #290) or an engine of a family that gets rules of its own (MariaDB, #368)
-is added in the seam, and the rest of the code follows. Each step below fails to build, or
-fails a test, until it is done.
+A new engine (SQLite, #290; SQL Server, #344) or an engine of a family that gets rules of its
+own (MariaDB, #368) is added in the seam, and the rest of the code follows. Each step below fails
+to build, or fails a test, until it is done.
 
 1. **The variant**: add it to `EngineId` (`crates/core/src/engine/id.rs`) and to
    `EngineId::ALL` (registry order: a preset key's first engine is the one its presets follow), and
@@ -1100,7 +1100,10 @@ fails a test, until it is done.
     the CI `integration` jobs. An engine of files (`Transport::File`, SQLite) has no server to
     reach: its tests make their files in a scratch folder under the system's temporary folder,
     need no URL and no `DATARIG_REQUIRE_*` variable, never print `SKIPPED`, and run in the `test`
-    job on every OS.
+    job on every OS. SQL Server's tests take `DATARIG_TEST_MSSQL_URL` (and
+    `DATARIG_TEST_MSSQL_ADMIN_URL` for what needs a server administrator), fail without them when
+    `DATARIG_REQUIRE_MSSQL=1`, and run in a job of their own, `integration-mssql`, against SQL
+    Server 2022 and 2025 on Linux x86_64.
 
 The scanner checks the rest: a new engine named outside the seam, a match that sends it to a
 default branch, or a rule given a default body fails `crates/core/tests/engine_seam.rs`, and
