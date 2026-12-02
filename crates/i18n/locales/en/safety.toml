@@ -79,7 +79,7 @@
 "safety.hint.extensions_failed" = "The functions of the allowed extensions could not be read for this database"
 "safety.hint.not_installed" = { one = "This database does not have the allowed extension {list}", other = "This database does not have {count} of the allowed extensions: {list}" }
 "safety.hint.shared_name" = "Another function has this name, so the server may pick it: call the extension's function with its schema (no other function of that schema may have its name)"
-"safety.hint.stored_function" = "{function} is not a {engine} built-in: it is a stored or loadable function, which read-only {engine} profiles refuse"
+"safety.hint.stored_function" = "Read-only {engine} profiles refuse {function} as a stored or loadable function: it is not one of the {engine} built-ins they check"
 "safety.why_outside_tx" = "runs outside a transaction, at once: can't be rolled back"
 "safety.why_commits_itself" = "commits by itself: runs outside, at once; can't be rolled back"
 "safety.why_implicit_commit" = { one = "first commits the open transaction: {count} statement ({rows})", other = "first commits the open transaction: {count} statements ({rows})" }

@@ -72,8 +72,9 @@ impl Classifier {
     }
 
     /// The engine a read-only profile names when it refuses a call of `function` (as written)
-    /// as not a built-in, saying it is a stored or loadable function there, as the engine's rules
-    /// say ([`crate::engine::RiskRules::stored_call_hint`]); `None` when it says nothing of it.
+    /// as not a built-in, saying the engine's read-only profiles refuse it as a stored or loadable
+    /// function, as the engine's rules say ([`crate::engine::RiskRules::stored_call_hint`]);
+    /// `None` when it says nothing of it.
     pub fn stored_call_engine(&self, function: &str) -> Option<EngineId> {
         let engine = self.language().dialect().engine();
         engine.spec().risk.stored_call_hint(self.judged(), function).then_some(engine)

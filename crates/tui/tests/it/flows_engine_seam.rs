@@ -1675,11 +1675,12 @@ fn an_agreeing_session_keeps_one_engines_rules() {
     }
 }
 
-/// On a read-only profile, a call of a function that is not a built-in of the session's engine
-/// is refused saying it is a stored or loadable function there, which the engine's read-only
-/// profiles refuse: the engine as the session said it (MariaDB behind the MySQL driver key too).
-/// Nothing is added where the function may be a built-in after all: on a session whose reports
-/// name both engines (a built-in of one of them), and for a built-in only newer servers have.
+/// On a read-only profile, a call of a function that is not one of the built-ins the session's
+/// engine checks is refused saying the engine's read-only profiles refuse it as a stored or
+/// loadable function: the engine as the session said it (MariaDB behind the MySQL driver key
+/// too). Nothing is added where the function may be a built-in after all: on a session whose
+/// reports name both engines (a built-in of one of them), and for a built-in only newer servers
+/// have.
 #[test]
 fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
     let refused = |function: &str, sql: &str, hint: &str| Msg::SafetyReadOnlyBlocked {
@@ -1702,8 +1703,8 @@ fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
         run_all(&mut h, sql);
         assert!(executes(&mut h).is_empty(), "{name}: nothing sent");
         let hint = format!(
-            ". date_trunc is not a {name} built-in: it is a stored or loadable function, which read-only \
-             {name} profiles refuse"
+            ". Read-only {name} profiles refuse date_trunc as a stored or loadable function: it is not one of \
+             the {name} built-ins they check"
         );
         assert_eq!(tab_status(&h), Some(refused("date_trunc", sql, &hint)), "{name}");
         for function in newer {

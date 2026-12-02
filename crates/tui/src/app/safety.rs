@@ -131,7 +131,7 @@ impl App {
             } else if let ReadOnlyBlock::UnknownFunction(function) = &why
                 && let Some(engine) = classifier.stored_call_engine(function)
             {
-                // A call nothing lets run on the engine: what it is there.
+                // A call nothing lets run on the engine: how its read-only profiles take it.
                 let engine = super::profiles::engine_name(engine).to_string();
                 let hint = Msg::SafetyHintStoredFunction { function: function.clone(), engine };
                 let hint = self.i18n.msg(&hint).to_string();
