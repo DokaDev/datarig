@@ -6,9 +6,10 @@
 //! once (the statements of a trigger another table's cascade fires) fails with their sum.
 //!
 //! The session's lock wait is set to none for the Apply (`SET LOCK_TIMEOUT 0`: a row another
-//! session holds fails the step at once, nothing waits) and its counts on (`SET NOCOUNT OFF`),
-//! and both are set back as they were (`@@LOCK_TIMEOUT`, `@@OPTIONS`, read first) whatever the
-//! Apply came to. The transaction is committed after the last step, and rolled back when a step
+//! session holds fails the step at once, nothing waits), its counts on (`SET NOCOUNT OFF`) and
+//! its implicit transactions off (`SET IMPLICIT_TRANSACTIONS OFF`: with them on, `BEGIN
+//! TRANSACTION` opens two levels and one `COMMIT` ends one), and all three are set back as they
+//! were (`@@LOCK_TIMEOUT`, `@@OPTIONS`, read first) whatever the Apply came to. The transaction is committed after the last step, and rolled back when a step
 //! fails, gives another count or is cancelled, or the commit is refused: nothing is written
 //! then. A connection lost during the commit leaves it unknown ([`DbError::CommitUnknown`]); an
 //! undo the server refuses ends the session ([`DbError::ApplyNotUndone`]): closing it rolls the
@@ -26,11 +27,12 @@ use crate::session::{Io, Next, Served, Watched, ends_session};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
 use datarig_core::edit::{Expect, Step};
 
-/// The session's transactions, lock wait and counts, read before an Apply.
-const SETTINGS: &str = "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT, CAST(@@OPTIONS & 512 AS int)";
+/// The session's transactions, lock wait, counts and implicit transactions, read before an
+/// Apply.
+const SETTINGS: &str = "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT, CAST(@@OPTIONS & 512 AS int), CAST(@@OPTIONS & 2 AS int)";
 
 /// What the Apply's transaction starts with.
-const START: &str = "SET LOCK_TIMEOUT 0; SET NOCOUNT OFF; BEGIN TRANSACTION";
+const START: &str = "SET LOCK_TIMEOUT 0; SET NOCOUNT OFF; SET IMPLICIT_TRANSACTIONS OFF; BEGIN TRANSACTION";
 
 fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
     ApplyFailure { step, why: ApplyError::Db(error) }
@@ -44,18 +46,20 @@ fn wanted(expect: Expect) -> u64 {
 }
 
 /// What the session had before an Apply: a transaction open, its lock wait (milliseconds, -1
-/// for none) and whether its counts were off.
+/// for none), whether its counts were off and whether its implicit transactions were on.
 struct Before {
     open: bool,
     wait: i32,
     nocount: bool,
+    implicit: bool,
 }
 
 impl Before {
     /// The batch that sets the session back as it was.
     fn restore(&self) -> String {
         let nocount = if self.nocount { "; SET NOCOUNT ON" } else { "" };
-        format!("SET LOCK_TIMEOUT {}{nocount}", self.wait)
+        let implicit = if self.implicit { "; SET IMPLICIT_TRANSACTIONS ON" } else { "" };
+        format!("SET LOCK_TIMEOUT {}{nocount}{implicit}", self.wait)
     }
 }
 
@@ -77,7 +81,12 @@ async fn batch(conn: &mut Conn, sql: &str) -> Result<(), tiberius::error::Error>
 async fn before(conn: &mut Conn) -> Result<Before, tiberius::error::Error> {
     let row = conn.simple_query(SETTINGS).await?.into_row().await?;
     let get = |i: usize| row.as_ref().and_then(|r| r.try_get::<i32, _>(i).ok().flatten());
-    Ok(Before { open: get(0).unwrap_or(1) > 0, wait: get(1).unwrap_or(-1), nocount: get(2).unwrap_or(0) != 0 })
+    Ok(Before {
+        open: get(0).unwrap_or(1) > 0,
+        wait: get(1).unwrap_or(-1),
+        nocount: get(2).unwrap_or(0) != 0,
+        implicit: get(3).unwrap_or(0) != 0,
+    })
 }
 
 /// Runs one step, unless the run is stopped first: the rows of its first result set (a check),
