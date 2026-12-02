@@ -302,8 +302,9 @@ fn literals(values: &str) -> Option<(Vec<String>, Vec<String>)> {
 }
 
 /// The values the code has for a key, where it keeps them in a list: `(path, names)`. Keys whose
-/// values are a match in the parser only (`driver`, `paging`, `confirm`, `commit`, `language`)
-/// have no list; for them every listed literal must read, as for all keys.
+/// values are a match in the parser only (`paging`, `confirm`, `commit`, `language`) have no
+/// list; for them every listed literal must read, as for all keys. `driver` is held to the
+/// engine registry by a test of its own.
 fn code_values() -> Vec<(String, Vec<String>)> {
     use datarig_core::profile::dsn::Scheme;
     use datarig_core::profile::session::Dbms;
@@ -382,6 +383,29 @@ fn documented_values_are_the_ones_the_code_takes() {
         names.sort();
         assert_eq!(listed, names, "{path}");
     }
+}
+
+/// The driver row names every engine of the registry by its key, in registry order, each with
+/// the other names it is known by (its aliases) in parentheses after it, and nothing else.
+#[test]
+fn the_driver_row_names_every_engine_the_registry_takes() {
+    use datarig_core::engine::EngineId;
+    let k = KEYS.iter().find(|k| k.path() == "connections.driver").expect("the driver row");
+    let quoted = |n: &str| format!("`\"{n}\"`");
+    let want: Vec<String> = EngineId::ALL
+        .iter()
+        .map(|id| {
+            let spec = id.spec();
+            match spec.aliases {
+                [] => quoted(spec.key),
+                aliases => {
+                    let also: Vec<String> = aliases.iter().map(|a| quoted(a)).collect();
+                    format!("{} (also {})", quoted(spec.key), also.join(", "))
+                }
+            }
+        })
+        .collect();
+    assert_eq!(k.values, want.join(", "));
 }
 
 /// `n` seconds of a duration as the values texts write one (`"1m"`, `"24h"`).
