@@ -503,3 +503,62 @@ async fn the_estimate_of_a_filtered_read() {
     })
     .await;
 }
+
+/// A cancel while the server plans (its compile waiting behind another session's schema lock)
+/// stops the plan, and the estimate, without asking anything of a session still planning: the
+/// option is off first, and the session runs plain statements again.
+#[tokio::test]
+async fn a_cancelled_plan_ends_cleanly() {
+    let Some(url) = url("a_cancelled_plan_ends_cleanly") else { return };
+    let objects = [("TABLE", "dbo.zz_plan_cx")];
+    cleaned(&url, &objects, async {
+        let (s, mut rx) = open(&url).await;
+        let (other, mut orx) = open(&url).await;
+        drop_all(&s, &mut rx, 1, &objects).await;
+        ok(&s, &mut rx, 10, "CREATE TABLE dbo.zz_plan_cx (id int PRIMARY KEY, v int)").await;
+        // The other session holds the table's schema lock until it rolls back.
+        ok(&other, &mut orx, 1, "BEGIN TRANSACTION").await;
+        ok(&other, &mut orx, 2, "ALTER TABLE dbo.zz_plan_cx ADD w int").await;
+        let read = "SELECT * FROM [dbo].[zz_plan_cx] WHERE [id] > 1 ORDER BY [id]";
+        let cancelled = |ev: &DbEvent, id: u64| match ev {
+            DbEvent::Failed { id: i, error, cancelled } if *i == id => Some(*cancelled && *error == DbError::Cancelled),
+            DbEvent::Estimated { id: i, result } if *i == id => Some(*result == Err(DbError::Cancelled)),
+            DbEvent::Page { id: i, .. } | DbEvent::Done { id: i, .. } if *i == id => Some(false),
+            _ => None,
+        };
+        let commands = [
+            DbCommand::Execute {
+                id: 20,
+                statements: vec![PLAN.explain_sql(read, false)],
+                paging: PagingMode::Hold,
+                tx: TxRule::Auto,
+                max_rows: None,
+            },
+            DbCommand::Estimate { id: 21, sql: read.to_string() },
+        ];
+        for cmd in commands {
+            let id = match &cmd {
+                DbCommand::Execute { id, .. } | DbCommand::Estimate { id, .. } => *id,
+                _ => unreachable!(),
+            };
+            s.send(cmd);
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            s.cancel();
+            let came = loop {
+                let ev = next(&mut rx).await;
+                if let DbEvent::Lost { error } = &ev {
+                    panic!("run {id}: the session is lost: {error:?}");
+                }
+                if let Some(c) = cancelled(&ev, id) {
+                    break c;
+                }
+            };
+            assert!(came, "run {id} was cancelled");
+            let plain = run(&s, &mut rx, id + 100, "SELECT CAST(@@TRANCOUNT AS int)").await.unwrap();
+            assert_eq!(plain.rows, [[Some("0".to_string())]], "run {id}: the session runs statements again");
+            assert_eq!(plain.columns[0].name, "", "run {id}: a value, not a plan");
+        }
+        ok(&other, &mut orx, 3, "ROLLBACK TRANSACTION").await;
+    })
+    .await;
+}
