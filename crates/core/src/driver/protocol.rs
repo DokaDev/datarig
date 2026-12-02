@@ -374,6 +374,11 @@ pub enum DbError {
     /// session's isolation is `SERIALIZABLE` (InnoDB then reads every row with a shared lock) or
     /// not known. It was not sent.
     LockingRead,
+    /// SQL Server: a read of the app's own (a count, a value count, an export) is not run while
+    /// a transaction is open: an error the server ends the batch for (a conversion error, or any
+    /// error under `XACT_ABORT ON`) would roll the whole transaction back, which no savepoint
+    /// stops. It was not sent.
+    TxWouldRollBack,
     /// Statement `index` (from 0) of what the query session starts with
     /// ([`super::ConnectOptions::session_sql`]), `statement`, failed: the session was closed
     /// before `Connected`. Why, as the server said it.
@@ -479,6 +484,7 @@ impl DbError {
             | DbError::NotAPlainRead
             | DbError::NextTransactionSet
             | DbError::LockingRead
+            | DbError::TxWouldRollBack
             | DbError::CancelUnconfirmed
             | DbError::PooledIdentity
             | DbError::CancelNotTaken(

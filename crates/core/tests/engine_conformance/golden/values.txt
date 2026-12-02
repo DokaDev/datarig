@@ -238,6 +238,10 @@ keyset Pg "two column key": SELECT * FROM "shop"."lines" ORDER BY "order_id", "c
 keyset MySql "two column key": SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000
 keyset MariaDb "two column key": SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000
 keyset Sqlite "two column key": SELECT * FROM "shop"."lines" ORDER BY "order_id", "code" LIMIT 10000 | SELECT * FROM "shop"."lines" WHERE ("order_id", "code") > (7, 'it''s') ORDER BY "order_id", "code" LIMIT 10000
+keyset Pg "two column key of unicode text": SELECT * FROM "shop"."lines" ORDER BY "order_id", "code" LIMIT 10000 | SELECT * FROM "shop"."lines" WHERE ("order_id", "code") OPERATOR(pg_catalog.>) (7, 'it''s') ORDER BY "order_id", "code" LIMIT 10000
+keyset MySql "two column key of unicode text": SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000
+keyset MariaDb "two column key of unicode text": SELECT * FROM `shop`.`lines` ORDER BY `order_id`, `code` LIMIT 10000 | SELECT * FROM `shop`.`lines` WHERE `order_id` > 7 OR (`order_id` = 7 AND (`code` > 'it''s')) ORDER BY `order_id`, `code` LIMIT 10000
+keyset Sqlite "two column key of unicode text": SELECT * FROM "shop"."lines" ORDER BY "order_id", "code" LIMIT 10000 | SELECT * FROM "shop"."lines" WHERE ("order_id", "code") > (7, 'it''s') ORDER BY "order_id", "code" LIMIT 10000
 keyset Pg "names that need quotes": SELECT * FROM "My Schema"."a`b""c" ORDER BY "Key" LIMIT 10000 | SELECT * FROM "My Schema"."a`b""c" WHERE "Key" OPERATOR(pg_catalog.>) 1 ORDER BY "Key" LIMIT 10000
 keyset MySql "names that need quotes": SELECT * FROM `My Schema`.`a``b"c` ORDER BY `Key` LIMIT 10000 | SELECT * FROM `My Schema`.`a``b"c` WHERE `Key` > 1 ORDER BY `Key` LIMIT 10000
 keyset MariaDb "names that need quotes": SELECT * FROM `My Schema`.`a``b"c` ORDER BY `Key` LIMIT 10000 | SELECT * FROM `My Schema`.`a``b"c` WHERE `Key` > 1 ORDER BY `Key` LIMIT 10000
@@ -933,12 +937,13 @@ literal SqlServer "timestamp read in a fixed zone": N'2024-01-01 10:00:00' | NUL
 literal SqlServerVersionUnknown "timestamp read in a fixed zone": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
 literal SqlServer "timestamp read in a zone with daylight saving": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
 literal SqlServerVersionUnknown "timestamp read in a zone with daylight saving": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
-keyset SqlServer "number key": not keyset Kind("id")
-keyset SqlServer "two column key": not keyset Kind("order_id")
-keyset SqlServer "names that need quotes": not keyset Kind("Key")
+keyset SqlServer "number key": SELECT * FROM [shop].[orders] ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | SELECT * FROM [shop].[orders] WHERE [id] > 42 ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+keyset SqlServer "two column key": not keyset Kind("code")
+keyset SqlServer "two column key of unicode text": SELECT * FROM [shop].[lines] ORDER BY [order_id], [code] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | SELECT * FROM [shop].[lines] WHERE [order_id] > 7 OR ([order_id] = 7 AND ([code] > N'it''s')) ORDER BY [order_id], [code] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
+keyset SqlServer "names that need quotes": SELECT * FROM [My Schema].[a`b"c] ORDER BY [Key] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | SELECT * FROM [My Schema].[a`b"c] WHERE [Key] > 1 ORDER BY [Key] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
 keyset SqlServer "text key with a backslash": not keyset Kind("code")
 keyset SqlServer "bytes key": not keyset Kind("b")
-keyset SqlServer "null key value": not keyset Kind("id")
+keyset SqlServer "null key value": SELECT * FROM [s].[t] ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | no next chunk
 keyset SqlServer "zoned timestamp key": not keyset Kind("at")
 keyset SqlServer "enum key": not keyset Kind("e")
 keyset SqlServer "float key": not keyset Kind("f")

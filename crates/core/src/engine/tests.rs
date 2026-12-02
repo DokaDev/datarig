@@ -566,18 +566,13 @@ fn duplicates_choice_on_every_engine() {
 }
 
 /// Every engine of the registry writes a table's filter by its own rules: the filter group is
-/// known on each but SQL Server, where it is not built yet, and the rules of each answer the
-/// syntax its servers read.
+/// known on each, and the rules of each answer the syntax its servers read.
 #[test]
 fn the_filter_group_is_known_on_every_engine() {
     for &id in EngineId::ALL {
         let family = match id {
-            EngineId::Postgres | EngineId::Sqlite => false,
+            EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => false,
             EngineId::MySql | EngineId::MariaDb => true,
-            EngineId::SqlServer => {
-                assert!(matches!(id.spec().filter, Fact::No(Why::NotBuilt)), "{id:?}");
-                continue;
-            }
         };
         let Fact::Known(rules) = id.spec().filter else { panic!("{id:?}: a table's filter is written there") };
         let syntax = rules.syntax();
@@ -868,4 +863,43 @@ fn a_sqlite_column_stored_as_it_comes_is_not_compared() {
         assert!(f.compares(&col(ty), false).is_err(), "{ty:?}");
     }
     assert!(f.compares(&col("NUMERIC"), false).is_ok());
+}
+
+/// SQL Server: a pattern escapes `[` (T-SQL reads it as the start of a set of characters) as it
+/// escapes `%`, `_` and the escape character, and reads back as the condition it was written
+/// for; a set the user wrote is kept as written. The NULL-safe inequality, a condition that
+/// always holds and text with line breaks are written as every version reads them, on one line.
+#[test]
+fn sql_server_filters_escape_sets_and_read_back() {
+    use crate::query::{
+        CaseMode, CmpOp, ColumnFacts, ColumnKind, Cond, Target, Value, like_contains, like_starts_with, recognise,
+        render,
+    };
+    let t = Target::new(
+        crate::sql::dialect::Dialect::Mssql,
+        vec![ColumnFacts::new("name", ColumnKind::Text), ColumnFacts::new("id", ColumnKind::Number)],
+    );
+    let like = |pattern: String, case| Cond::Like { col: "name".into(), pattern, negated: false, case };
+    let starts = like(like_starts_with("a[b%_c!"), CaseMode::Server);
+    let sql = render(&starts, &t).unwrap();
+    assert_eq!(sql, "[name] LIKE N'a![b!%!_c!!%' ESCAPE N'!'");
+    assert_eq!(recognise(&sql, &t), Some(starts));
+    let contains = like(like_contains("x[y]"), CaseMode::Insensitive);
+    let sql = render(&contains, &t).unwrap();
+    assert_eq!(sql, "LOWER([name]) LIKE LOWER(N'%x![y]%') ESCAPE N'!'");
+    assert_eq!(recognise(&sql, &t), Some(contains));
+    for set in ["[name] LIKE N'[a-c]%' ESCAPE N'!'", "[name] LIKE N'!![a]' ESCAPE N'!'"] {
+        assert!(matches!(recognise(set, &t), Some(Cond::Raw(_))), "{set}");
+    }
+    let ne = Cond::NotDistinct { col: "id".into(), value: Value::Number("1".into()), negated: true };
+    let sql = render(&ne, &t).unwrap();
+    assert_eq!(sql, "([id] <> 1 OR [id] IS NULL)");
+    assert_eq!(recognise(&sql, &t), Some(ne));
+    let eq = Cond::NotDistinct { col: "id".into(), value: Value::Number("1".into()), negated: false };
+    assert_eq!(render(&eq, &t).unwrap(), "[id] = 1");
+    assert_eq!(render(&Cond::Any(vec![Cond::All(vec![]), Cond::Any(vec![])]), &t).unwrap(), "(1 = 1 OR 1 = 0)");
+    let bool_value = Cond::Cmp { col: "id".into(), op: CmpOp::Eq, value: Value::Bool(true) };
+    assert_eq!(render(&bool_value, &t).unwrap(), "[id] = 1");
+    let text = Cond::Cmp { col: "name".into(), op: CmpOp::Eq, value: Value::Text("a\r\nb\0".into()) };
+    assert_eq!(render(&text, &t).unwrap(), "[name] = (N'a' + NCHAR(13) + NCHAR(10) + N'b' + NCHAR(0))");
 }

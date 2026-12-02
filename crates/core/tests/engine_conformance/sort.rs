@@ -189,7 +189,7 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (MySql, "SELECT * FROM `s`.`t` LIMIT 18446744073709551615 OFFSET 20"),
                 (MariaDb, "SELECT * FROM `s`.`t` LIMIT 18446744073709551615 OFFSET 20"),
                 (Sqlite, "SELECT * FROM \"s\".\"t\" LIMIT -1 OFFSET 20"),
-                (Engine::SqlServer, "SELECT * FROM [s].[t] OFFSET 20 ROWS"),
+                (Engine::SqlServer, "SELECT * FROM [s].[t] ORDER BY (SELECT NULL) OFFSET 20 ROWS"),
             ],
         },
         Case {
@@ -200,7 +200,10 @@ pub fn sort_cases() -> Vec<Case<Input>> {
                 (MySql, "SELECT * FROM `s`.`t` LIMIT 10 OFFSET 20"),
                 (MariaDb, "SELECT * FROM `s`.`t` LIMIT 10 OFFSET 20"),
                 (Sqlite, "SELECT * FROM \"s\".\"t\" LIMIT 10 OFFSET 20"),
-                (Engine::SqlServer, "SELECT * FROM [s].[t] LIMIT 10 OFFSET 20"),
+                (
+                    Engine::SqlServer,
+                    "SELECT * FROM [s].[t] ORDER BY (SELECT NULL) OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY",
+                ),
             ],
         },
     ]
@@ -219,18 +222,45 @@ pub fn bare_call(e: Engine, name: &&'static str) -> String {
 }
 
 /// A word SQLite reads bare as a call too (`CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`).
-/// SQL Server: no filter is read there yet.
 const CALL_EVERYWHERE: &[(Engine, &str)] = &[
     (Pg, "column"),
     (MySql, "as written"),
     (MariaDb, "as written"),
     (Sqlite, "as written"),
-    (Engine::SqlServer, "None"),
+    (Engine::SqlServer, "column"),
 ];
-const CALL: &[(Engine, &str)] =
-    &[(Pg, "column"), (MySql, "as written"), (MariaDb, "as written"), (Sqlite, "column"), (Engine::SqlServer, "None")];
+/// And SQL Server too (`CURRENT_TIMESTAMP`).
+const CALL_EVERYWHERE_MSSQL: &[(Engine, &str)] = &[
+    (Pg, "column"),
+    (MySql, "as written"),
+    (MariaDb, "as written"),
+    (Sqlite, "as written"),
+    (Engine::SqlServer, "as written"),
+];
+const CALL: &[(Engine, &str)] = &[
+    (Pg, "column"),
+    (MySql, "as written"),
+    (MariaDb, "as written"),
+    (Sqlite, "column"),
+    (Engine::SqlServer, "column"),
+];
+/// A word SQL Server reads bare as a call too (`CURRENT_USER`), or a name in another case than
+/// the column's, which SQL Server matches exactly (`CURRENT_ROLE`).
+const CALL_MSSQL: &[(Engine, &str)] = &[
+    (Pg, "column"),
+    (MySql, "as written"),
+    (MariaDb, "as written"),
+    (Sqlite, "column"),
+    (Engine::SqlServer, "as written"),
+];
 const COLUMN: &[(Engine, &str)] =
-    &[(Pg, "column"), (MySql, "column"), (MariaDb, "column"), (Sqlite, "column"), (Engine::SqlServer, "None")];
+    &[(Pg, "column"), (MySql, "column"), (MariaDb, "column"), (Sqlite, "column"), (Engine::SqlServer, "column")];
+/// A column's name SQL Server reads bare as a call (`USER`, `SESSION_USER`).
+const COLUMN_MSSQL: &[(Engine, &str)] =
+    &[(Pg, "column"), (MySql, "column"), (MariaDb, "column"), (Sqlite, "column"), (Engine::SqlServer, "as written")];
+
+/// The words SQL Server reads bare as a call, and a name in another case than the column's.
+const MSSQL_AS_WRITTEN: [&str; 5] = ["current_timestamp", "current_user", "CURRENT_ROLE", "user", "session_user"];
 
 /// The words MySQL or MariaDB may read bare as a call (each on every session of either: one
 /// set for both), and words that stay column names.
@@ -253,8 +283,17 @@ pub fn bare_call_cases() -> Vec<Case<&'static str>> {
         .into_iter()
         .map(|name| {
             let sqlite = ["current_date", "current_time", "current_timestamp"].contains(&name);
-            Case { name, input: name, expect: if sqlite { CALL_EVERYWHERE } else { CALL } }
+            let expect = match (sqlite, MSSQL_AS_WRITTEN.contains(&name)) {
+                (true, true) => CALL_EVERYWHERE_MSSQL,
+                (true, false) => CALL_EVERYWHERE,
+                (false, true) => CALL_MSSQL,
+                (false, false) => CALL,
+            };
+            Case { name, input: name, expect }
         })
-        .chain(columns.into_iter().map(|name| Case { name, input: name, expect: COLUMN }))
+        .chain(columns.into_iter().map(|name| {
+            let expect = if MSSQL_AS_WRITTEN.contains(&name) { COLUMN_MSSQL } else { COLUMN };
+            Case { name, input: name, expect }
+        }))
         .collect()
 }

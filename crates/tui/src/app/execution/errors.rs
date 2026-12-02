@@ -113,6 +113,7 @@ impl App {
             DbError::NotAPlainRead => Label::DbNotAPlainRead,
             DbError::NextTransactionSet => Label::DbNextTransactionSet,
             DbError::LockingRead => Label::DbLockingRead,
+            DbError::TxWouldRollBack => Label::DbTxWouldRollBack,
             DbError::PooledIdentity => Label::SessionPooledIdentity,
             DbError::SessionSql { index, statement, error } => {
                 let m = Msg::DbSessionSql {

@@ -91,7 +91,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"ROW_COUNT\") | read-only allowing my_function UnknownFunction(\"ROW_COUNT\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"ROW_COUNT\") | read-only allowing my_function UnknownFunction(\"ROW_COUNT\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"ROW_COUNT\"])]) | read-only filter refused UncheckedCalls([\"ROW_COUNT\"])",
                 ),
             ],
         },
@@ -117,7 +117,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"FOUND_ROWS\") | read-only allowing my_function UnknownFunction(\"FOUND_ROWS\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"FOUND_ROWS\") | read-only allowing my_function UnknownFunction(\"FOUND_ROWS\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"FOUND_ROWS\"])]) | read-only filter refused UncheckedCalls([\"FOUND_ROWS\"])",
                 ),
             ],
         },
@@ -143,7 +143,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"LAST_INSERT_ID\") | read-only allowing my_function UnknownFunction(\"LAST_INSERT_ID\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"LAST_INSERT_ID\") | read-only allowing my_function UnknownFunction(\"LAST_INSERT_ID\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"LAST_INSERT_ID\"])]) | read-only filter refused UncheckedCalls([\"LAST_INSERT_ID\"])",
                 ),
             ],
         },
@@ -169,7 +169,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"NOW\") | read-only allowing my_function UnknownFunction(\"NOW\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"NOW\") | read-only allowing my_function UnknownFunction(\"NOW\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"NOW\"])]) | read-only filter refused UncheckedCalls([\"NOW\"])",
                 ),
             ],
         },
@@ -195,7 +195,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter Clear | read-only filter Clear",
                 ),
             ],
         },
@@ -221,7 +221,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"RAND\") | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"RAND\") | filter Clear | read-only filter Clear",
                 ),
             ],
         },
@@ -247,7 +247,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"random\") | read-only allowing my_function UnknownFunction(\"random\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"random\") | read-only allowing my_function UnknownFunction(\"random\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"random\"])]) | read-only filter refused UncheckedCalls([\"random\"])",
                 ),
             ],
         },
@@ -273,7 +273,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"SLEEP\") | read-only allowing my_function UnknownFunction(\"SLEEP\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"SLEEP\") | read-only allowing my_function UnknownFunction(\"SLEEP\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"SLEEP\"])]) | read-only filter refused UncheckedCalls([\"SLEEP\"])",
                 ),
             ],
         },
@@ -299,7 +299,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"pg_sleep\") | read-only allowing my_function UnknownFunction(\"pg_sleep\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"pg_sleep\") | read-only allowing my_function UnknownFunction(\"pg_sleep\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"pg_sleep\"])]) | read-only filter refused UncheckedCalls([\"pg_sleep\"])",
                 ),
             ],
         },
@@ -325,7 +325,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"BIN_TO_UUID\") | read-only allowing my_function UnknownFunction(\"BIN_TO_UUID\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"BIN_TO_UUID\") | read-only allowing my_function UnknownFunction(\"BIN_TO_UUID\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"BIN_TO_UUID\"])]) | read-only filter refused UncheckedCalls([\"BIN_TO_UUID\"])",
                 ),
             ],
         },
@@ -351,7 +351,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"NEXTVAL\") | read-only allowing my_function UnknownFunction(\"NEXTVAL\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"NEXTVAL\") | read-only allowing my_function UnknownFunction(\"NEXTVAL\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"NEXTVAL\"])]) | read-only filter refused UncheckedCalls([\"NEXTVAL\"])",
                 ),
             ],
         },
@@ -377,7 +377,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only Class(Write) | read-only allowing my_function Class(Write) | hint None | re-run Writes | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only Class(Write) | read-only allowing my_function Class(Write) | hint None | re-run Writes | filter refused Shape { problem: Sequence, at: Some(0..4) } | read-only filter refused Shape { problem: Sequence, at: Some(0..4) }",
                 ),
             ],
         },
@@ -403,7 +403,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"SETVAL\") | read-only allowing my_function UnknownFunction(\"SETVAL\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"SETVAL\") | read-only allowing my_function UnknownFunction(\"SETVAL\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"SETVAL\"])]) | read-only filter refused UncheckedCalls([\"SETVAL\"])",
                 ),
             ],
         },
@@ -429,7 +429,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Shape { problem: Sequence, at: Some(3..10) } | read-only filter refused Shape { problem: Sequence, at: Some(3..10) }",
                 ),
             ],
         },
@@ -455,7 +455,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"uuidv7\"])]) | read-only filter refused UncheckedCalls([\"uuidv7\"])",
                 ),
             ],
         },
@@ -481,7 +481,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"uuidv7\"])]) | read-only filter refused UncheckedCalls([\"uuidv7\"])",
                 ),
             ],
         },
@@ -507,7 +507,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"my_function\"])]) | read-only filter refused UncheckedCalls([\"my_function\"])",
                 ),
             ],
         },
@@ -533,7 +533,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     Engine::SqlServer,
-                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"my_function\"])]) | read-only filter refused UncheckedCalls([\"my_function\"])",
                 ),
             ],
         },
