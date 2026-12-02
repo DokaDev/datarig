@@ -269,3 +269,140 @@ async fn the_editor_runs_one_go_batch_at_a_time() {
     pump(&mut app, &mut rx, 30, idle).await;
     assert_eq!(count(&mut app, &mut rx).await.as_deref(), Some("2"), "status {}", tab_status(&app));
 }
+
+/// Runs `batches` in order on a query session of the driver's own, each of which must succeed.
+async fn setup(url: &str, batches: &[&str]) {
+    use datarig_core::driver::{ConnectOptions, DbCommand, DbEvent, Driver, PagingMode, SessionRole, TxRule};
+    let (events, mut rx) = unbounded_channel();
+    let cfg = ConnectionConfig {
+        name: "zz-setup".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.to_string()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let opts = ConnectOptions::new(100, SessionRole::Query, "zz-setup");
+    let session = datarig_driver_mssql::MssqlDriver.connect(&cfg, SessionRole::Query, opts, events);
+    let next = async |rx: &mut UnboundedReceiver<DbEvent>| {
+        tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("in time").expect("an event")
+    };
+    loop {
+        match next(&mut rx).await {
+            DbEvent::Connected => break,
+            DbEvent::ConnectFailed { error, .. } => panic!("the setup session opens: {error:?}"),
+            _ => {}
+        }
+    }
+    for (id, sql) in (1u64..).zip(batches) {
+        session.send(DbCommand::Execute {
+            id,
+            statements: vec![sql.to_string()],
+            paging: PagingMode::Hold,
+            tx: TxRule::Auto,
+            max_rows: None,
+        });
+        loop {
+            match next(&mut rx).await {
+                DbEvent::Done { id: i, .. } | DbEvent::Page { id: i, .. } if i == id => break,
+                DbEvent::Failed { id: i, error, .. } if i == id => panic!("{sql}: {error:?}"),
+                _ => {}
+            }
+        }
+    }
+    session.close();
+}
+
+/// Drops the tree test's objects, when there.
+const DROP_TREE: &str = "DROP VIEW IF EXISTS zz_tui.zz_big; DROP TABLE IF EXISTS zz_tui.zz_orders, zz_tui.zz_users; \
+     IF SCHEMA_ID(N'zz_tui') IS NOT NULL EXEC (N'DROP SCHEMA zz_tui')";
+
+/// The screen as text, the same on every machine: the workspace's header cut after the
+/// profile's name and database (it shows the server's address, whose port differs).
+fn screen(app: &mut App, w: u16, h: u16) -> String {
+    const HEADER: &str = "││ it-mssql / shop";
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    t.draw(|f| datarig_tui::screens::draw(f, app)).unwrap();
+    let buf = t.backend().buffer();
+    (0..h)
+        .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string())
+        .map(|line| match line.find(HEADER) {
+            Some(at) => line[..at + HEADER.len()].to_string(),
+            None => line,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Put the explorer's cursor on the first line that shows `text`.
+fn select(app: &mut App, text: &str) {
+    app.focus = datarig_tui::app::Focus::Tree;
+    let rows = app.explorer_rows();
+    let at = rows.iter().position(|r| app.explorer_line_text(r).contains(text)).unwrap_or_else(|| {
+        panic!("no line {text:?}: {:?}", rows.iter().map(|r| app.explorer_line_text(r)).collect::<Vec<_>>())
+    });
+    app.explorer.select(&rows, at);
+}
+
+fn shows(app: &App, text: &str) -> bool {
+    app.explorer_rows().iter().any(|r| app.explorer_line_text(r).contains(text))
+}
+
+/// The explorer shows the profile's database alone, its schemas (not the server's own), a
+/// schema's tables and views, and a table's structure.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
+    let Some(url) = url("the_explorer_shows_the_databases_tree_and_a_tables_structure") else { return };
+    setup(
+        &url,
+        &[
+            DROP_TREE,
+            "CREATE SCHEMA zz_tui",
+            "CREATE TABLE zz_tui.zz_users (id int IDENTITY NOT NULL CONSTRAINT zz_users_pk PRIMARY KEY, \
+                 email nvarchar(100) NOT NULL CONSTRAINT zz_users_email UNIQUE)",
+            "CREATE TABLE zz_tui.zz_orders (id int NOT NULL CONSTRAINT zz_orders_pk PRIMARY KEY, \
+                 user_id int NOT NULL CONSTRAINT zz_orders_user REFERENCES zz_tui.zz_users (id), \
+                 total decimal(10, 2) NOT NULL CONSTRAINT zz_orders_total CHECK (total >= 0), \
+                 half AS (total / 2))",
+            "CREATE INDEX zz_orders_user_ix ON zz_tui.zz_orders (user_id)",
+            "CREATE VIEW zz_tui.zz_big AS SELECT id, total FROM zz_tui.zz_orders WHERE total > 100",
+            "CREATE TRIGGER zz_tui.zz_orders_audit ON zz_tui.zz_orders AFTER UPDATE AS SET NOCOUNT ON;",
+        ],
+    )
+    .await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    select(&mut app, "it-mssql");
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    pump(&mut app, &mut rx, 30, |a| shows(a, "shop")).await;
+    select(&mut app, "shop");
+    key(&mut app, KeyCode::Right);
+    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_tui")).await;
+    for system in ["INFORMATION_SCHEMA", "db_owner"] {
+        assert!(!shows(&app, system), "{system} is the server's");
+    }
+    select(&mut app, "zz_tui");
+    key(&mut app, KeyCode::Right);
+    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_orders")).await;
+    select(&mut app, "zz_orders");
+    key(&mut app, KeyCode::Right);
+    pump(&mut app, &mut rx, 30, |a| shows(a, "Columns (4)")).await;
+    for group in ["Indexes", "Triggers", "Foreign Keys", "Check"] {
+        if shows(&app, group) {
+            select(&mut app, group);
+            key(&mut app, KeyCode::Right);
+        }
+    }
+    select(&mut app, "zz_orders");
+    insta::assert_snapshot!("mssql_tree_120x40", screen(&mut app, 120, 40));
+    insta::assert_snapshot!("mssql_tree_80x24", screen(&mut app, 80, 24));
+    drop(app);
+    setup(&url, &[DROP_TREE]).await;
+}

@@ -1,0 +1,383 @@
+//! The metadata session against a real SQL Server (2022 and 2025 in CI's `integration (SQL
+//! Server)` jobs): what it says when it opens (the schemas, the completion catalogue, the keys),
+//! the tables and views of a schema with their estimates, the profile's database alone, a
+//! table's structure and keys (identity, computed, sparse, temporal, heap, clustered
+//! columnstore, a disabled check), and a read that would wait for a lock giving up at once.
+//!
+//! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
+//! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`
+//! and `zz_meta_lock` of the profile's database, dropped before and after. The tests run one at
+//! a time ([`SERIAL`]): a schema change one leaves uncommitted would make another's catalogue
+//! read give up.
+
+use datarig_core::driver::keys::KeyCatalog;
+use datarig_core::driver::structure::{
+    ColumnFill, FkAction, RelationKind, TableStructure, TriggerEvent, TriggerTiming,
+};
+use datarig_core::driver::{
+    ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, SchemaObjects, Session, SessionRole, TxRule,
+};
+use datarig_core::profile::ConnectionConfig;
+use datarig_core::sql::complete::Catalog;
+use datarig_driver_mssql::MssqlDriver;
+use std::io::Write;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+/// Held by each test while it runs.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn url(test: &str) -> Option<String> {
+    match std::env::var("DATARIG_TEST_MSSQL_URL").ok().filter(|v| !v.is_empty()) {
+        Some(url) => Some(url),
+        None => {
+            if std::env::var("DATARIG_REQUIRE_MSSQL").is_ok_and(|v| v == "1") {
+                panic!("DATARIG_TEST_MSSQL_URL must be set when DATARIG_REQUIRE_MSSQL=1");
+            }
+            let _ = writeln!(std::io::stderr(), "SKIPPED {test}: see integration_mssql.rs for the server to start");
+            None
+        }
+    }
+}
+
+fn profile(url: &str) -> ConnectionConfig {
+    ConnectionConfig {
+        name: "zz_mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.to_string()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    }
+}
+
+/// The next event, within 30 seconds.
+async fn next(rx: &mut UnboundedReceiver<DbEvent>) -> DbEvent {
+    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("an event in time").expect("an event")
+}
+
+/// A session of `role`, opened: the events after `Connected` stay in the channel.
+async fn open(url: &str, role: SessionRole) -> (Session, UnboundedReceiver<DbEvent>) {
+    let (events, mut rx) = unbounded_channel();
+    let opts = ConnectOptions::new(100, role, "zz-meta");
+    let session = MssqlDriver.connect(&profile(url), role, opts, events);
+    loop {
+        match next(&mut rx).await {
+            DbEvent::Connected => return (session, rx),
+            DbEvent::ConnectFailed { error, .. } => panic!("the session opens: {error:?}"),
+            _ => {}
+        }
+    }
+}
+
+/// Runs `sql` (one batch) on query session `q`; it must succeed.
+async fn run(q: &Session, rx: &mut UnboundedReceiver<DbEvent>, id: u64, sql: &str) {
+    q.send(DbCommand::Execute {
+        id,
+        statements: vec![sql.to_string()],
+        paging: PagingMode::Hold,
+        tx: TxRule::Auto,
+        max_rows: None,
+    });
+    loop {
+        match next(rx).await {
+            DbEvent::Done { id: i, .. } | DbEvent::Page { id: i, .. } if i == id => return,
+            DbEvent::Failed { id: i, error, .. } if i == id => panic!("{sql}: {error:?}"),
+            _ => {}
+        }
+    }
+}
+
+/// Drops schema `schema` and what this file makes in it, when there.
+async fn drop_fixture(q: &Session, rx: &mut UnboundedReceiver<DbEvent>, schema: &str) {
+    let sql = format!(
+        "IF OBJECT_ID(N'{schema}.zz_hist', N'U') IS NOT NULL \
+             ALTER TABLE {schema}.zz_hist SET (SYSTEM_VERSIONING = OFF); \
+         DROP VIEW IF EXISTS {schema}.zz_big; \
+         DROP TABLE IF EXISTS {schema}.zz_orders, {schema}.zz_users, {schema}.zz_heap, {schema}.zz_facts, \
+             {schema}.zz_hist, {schema}.zz_hist_history; \
+         IF SCHEMA_ID(N'{schema}') IS NOT NULL EXEC (N'DROP SCHEMA {schema}')"
+    );
+    run(q, rx, 900, &sql).await;
+}
+
+/// The fixture: tables with identity, computed, sparse, rowversion, temporal and collated
+/// columns, a heap, a clustered columnstore, a view and a trigger.
+async fn make_fixture(q: &Session, rx: &mut UnboundedReceiver<DbEvent>) {
+    drop_fixture(q, rx, "zz_meta").await;
+    let batches = [
+        "CREATE SCHEMA zz_meta",
+        "CREATE TABLE zz_meta.zz_users (\
+             id int IDENTITY(10, 5) NOT NULL CONSTRAINT zz_users_pk PRIMARY KEY CLUSTERED, \
+             email nvarchar(200) COLLATE Latin1_General_CS_AS NOT NULL CONSTRAINT zz_users_email UNIQUE, \
+             note varchar(max) SPARSE NULL, \
+             created datetime2(3) NOT NULL CONSTRAINT zz_users_created DEFAULT (sysutcdatetime()), \
+             CONSTRAINT zz_users_email_at CHECK (email LIKE N'%@%'))",
+        "ALTER TABLE zz_meta.zz_users NOCHECK CONSTRAINT zz_users_email_at",
+        "CREATE TABLE zz_meta.zz_orders (\
+             id bigint NOT NULL, line smallint NOT NULL, \
+             user_id int NOT NULL CONSTRAINT zz_orders_user FOREIGN KEY REFERENCES zz_meta.zz_users (id) \
+                 ON DELETE CASCADE, \
+             total decimal(12, 2) NOT NULL CONSTRAINT zz_orders_total CHECK (total >= 0), \
+             half AS (total / 2) PERSISTED, \
+             code AS (upper(CAST(id AS varchar(20)))), \
+             stamp rowversion, \
+             CONSTRAINT zz_orders_pk PRIMARY KEY NONCLUSTERED (id, line DESC))",
+        "CREATE INDEX zz_orders_user_ix ON zz_meta.zz_orders (user_id) INCLUDE (total) WHERE total > 100",
+        "CREATE TABLE zz_meta.zz_heap (a int NULL, b nchar(10) NULL)",
+        "CREATE TABLE zz_meta.zz_facts (k int NOT NULL, v float NULL)",
+        "CREATE CLUSTERED COLUMNSTORE INDEX zz_facts_cci ON zz_meta.zz_facts",
+        "CREATE TABLE zz_meta.zz_hist (\
+             id int NOT NULL CONSTRAINT zz_hist_pk PRIMARY KEY, v int NULL, \
+             valid_from datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL, \
+             valid_to datetime2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL, \
+             PERIOD FOR SYSTEM_TIME (valid_from, valid_to)) \
+         WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = zz_meta.zz_hist_history))",
+        "CREATE VIEW zz_meta.zz_big AS SELECT id, total FROM zz_meta.zz_orders WHERE total > 100",
+        "CREATE TRIGGER zz_meta.zz_orders_audit ON zz_meta.zz_orders AFTER INSERT, UPDATE AS SET NOCOUNT ON;",
+        "INSERT INTO zz_meta.zz_users (email) VALUES (N'a@x'), (N'b@x')",
+        // A row of a clustered columnstore stays in its delta store.
+        "INSERT INTO zz_meta.zz_facts VALUES (1, 1.5)",
+    ];
+    for (i, sql) in (1u64..).zip(batches) {
+        run(q, rx, i, sql).await;
+    }
+}
+
+/// The answer to a metadata command, the events before it skipped.
+async fn meta<T>(rx: &mut UnboundedReceiver<DbEvent>, pick: impl Fn(DbEvent) -> Option<T>) -> T {
+    loop {
+        if let Some(t) = pick(next(rx).await) {
+            return t;
+        }
+    }
+}
+
+async fn structure(m: &Session, rx: &mut UnboundedReceiver<DbEvent>, table: &str) -> TableStructure {
+    m.send(DbCommand::LoadStructure { schema: "zz_meta".into(), table: table.into() });
+    let result = meta(rx, |e| match e {
+        DbEvent::Structure { result, .. } => Some(result),
+        _ => None,
+    })
+    .await;
+    *result.unwrap_or_else(|e| panic!("the structure of {table}: {e:?}"))
+}
+
+#[tokio::test]
+async fn the_metadata_session_reads_the_tree_keys_and_structure() {
+    let Some(url) = url("the_metadata_session_reads_the_tree_keys_and_structure") else { return };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    make_fixture(&q, &mut qrx).await;
+    let (m, mut rx) = open(&url, SessionRole::Meta).await;
+
+    // What it says when it opens: the schemas, the catalogue, the keys.
+    let schemas = meta(&mut rx, |e| match e {
+        DbEvent::Schemas(r) => Some(r),
+        _ => None,
+    })
+    .await
+    .expect("the schemas");
+    assert!(schemas.contains(&"dbo".to_string()) && schemas.contains(&"zz_meta".to_string()), "{schemas:?}");
+    for system in ["sys", "INFORMATION_SCHEMA", "db_owner", "db_datareader"] {
+        assert!(!schemas.contains(&system.to_string()), "{system} is the server's: {schemas:?}");
+    }
+    let catalog: Catalog = meta(&mut rx, |e| match e {
+        DbEvent::Catalog(r) => Some(r),
+        _ => None,
+    })
+    .await
+    .expect("the catalogue");
+    let orders = catalog.relations.iter().find(|r| r.schema == "zz_meta" && r.name == "zz_orders").expect("zz_orders");
+    let cols: Vec<(&str, &str)> = orders.columns.iter().map(|c| (c.name.as_str(), c.type_name.as_str())).collect();
+    assert_eq!(
+        cols,
+        [
+            ("id", "bigint"),
+            ("line", "smallint"),
+            ("user_id", "int"),
+            ("total", "decimal(12,2)"),
+            ("half", "decimal(16,6)"),
+            ("code", "varchar(20)"),
+            ("stamp", "timestamp"),
+        ]
+    );
+    let big = catalog.relations.iter().find(|r| r.name == "zz_big").expect("the view");
+    assert!(big.is_view && big.columns.len() == 2);
+    let keys: KeyCatalog = meta(&mut rx, |e| match e {
+        DbEvent::Keys(r) => Some(r),
+        _ => None,
+    })
+    .await
+    .expect("the keys");
+    let marks = |t: &str, c: &str| keys.marks_by_name("zz_meta", t, c);
+    assert!(marks("zz_orders", "id").pk && marks("zz_orders", "line").pk);
+    assert!(marks("zz_orders", "user_id").fk && !marks("zz_orders", "total").any());
+    assert!(marks("zz_users", "email").unique && marks("zz_users", "id").pk);
+
+    // The profile's database alone.
+    m.send(DbCommand::LoadDatabases);
+    let databases = meta(&mut rx, |e| match e {
+        DbEvent::Databases(r) => Some(r),
+        _ => None,
+    })
+    .await
+    .expect("the databases");
+    assert_eq!(databases, ["shop"]);
+
+    // The tables and views of a schema, the tables with their estimates.
+    m.send(DbCommand::LoadObjects { schema: "zz_meta".into() });
+    let objects: SchemaObjects = meta(&mut rx, |e| match e {
+        DbEvent::Objects { result, .. } => Some(result),
+        _ => None,
+    })
+    .await
+    .expect("the objects");
+    assert_eq!(objects.tables, ["zz_facts", "zz_heap", "zz_hist", "zz_hist_history", "zz_orders", "zz_users"]);
+    assert_eq!(objects.views, ["zz_big"]);
+    assert_eq!(objects.stats.get("zz_users").and_then(|s| s.rows), Some(2));
+    assert!(objects.stats.get("zz_users").and_then(|s| s.bytes).is_some_and(|b| b > 0));
+    assert!(objects.stats.get("zz_facts").and_then(|s| s.bytes).is_some_and(|b| b > 0), "its delta store counts");
+
+    // A table's structure: identity, a collation of its own, sparse, a named default.
+    let users = structure(&m, &mut rx, "zz_users").await;
+    assert_eq!(users.kind, RelationKind::Table);
+    let col = |s: &TableStructure, n: &str| s.columns.iter().find(|c| c.name == n).cloned().expect(n);
+    let types: Vec<(String, String)> = users.columns.iter().map(|c| (c.name.clone(), c.type_name.clone())).collect();
+    assert_eq!(
+        types,
+        [
+            ("id".into(), "int".into()),
+            ("email".into(), "nvarchar(200)".into()),
+            ("note".into(), "varchar(max)".into()),
+            ("created".into(), "datetime2(3)".into())
+        ]
+    );
+    assert_eq!(col(&users, "id").fill, ColumnFill::IdentityAlways);
+    assert_eq!(col(&users, "created").default.as_deref(), Some("(sysutcdatetime())"));
+    assert!(col(&users, "created").not_null && !col(&users, "note").not_null);
+    assert_eq!(col(&users, "email").collation.map(|c| c.name), Some("Latin1_General_CS_AS".to_string()));
+    assert_eq!(col(&users, "id").collation, None);
+    let pk = users.primary_key.clone().expect("a primary key");
+    assert_eq!((pk.name.as_str(), pk.columns.as_slice()), ("zz_users_pk", ["id".to_string()].as_slice()));
+    assert_eq!(pk.definition, "PRIMARY KEY CLUSTERED ([id])");
+    assert_eq!(users.unique_constraints.len(), 1);
+    assert_eq!(users.unique_constraints[0].definition, "UNIQUE NONCLUSTERED ([email])");
+    assert_eq!(users.estimated_rows, Some(2));
+    // A disabled check is kept, and said not to be enforced.
+    let at = users.checks.iter().find(|c| c.name == "zz_users_email_at").expect("the disabled check");
+    assert!(!at.enforced(), "{at:?}");
+
+    // Computed columns, a descending key, a foreign key, a check, a filtered index, a trigger.
+    let orders = structure(&m, &mut rx, "zz_orders").await;
+    assert_eq!(col(&orders, "half").fill, ColumnFill::Stored("([total]/(2))".into()));
+    assert_eq!(col(&orders, "code").fill, ColumnFill::Virtual("(upper(CONVERT([varchar](20),[id])))".into()));
+    let pk = orders.primary_key.clone().expect("a primary key");
+    assert_eq!(pk.definition, "PRIMARY KEY NONCLUSTERED ([id], [line] DESC)");
+    let fk = &orders.foreign_keys[0];
+    assert_eq!(
+        (fk.name.as_str(), fk.ref_schema.as_str(), fk.ref_table.as_str()),
+        ("zz_orders_user", "zz_meta", "zz_users")
+    );
+    assert_eq!((fk.on_delete, fk.on_update), (FkAction::Cascade, FkAction::NoAction));
+    assert_eq!(fk.definition, "FOREIGN KEY ([user_id]) REFERENCES [zz_meta].[zz_users] ([id]) ON DELETE CASCADE");
+    let check = &orders.checks[0];
+    assert_eq!((check.name.as_str(), check.expression.as_str()), ("zz_orders_total", "([total]>=(0))"));
+    assert_eq!(check.columns, ["total"]);
+    let ix = orders.indexes.iter().find(|i| i.name == "zz_orders_user_ix").expect("the index");
+    assert_eq!(
+        (ix.columns.as_slice(), ix.include.as_slice()),
+        (["[user_id]".to_string()].as_slice(), ["[total]".to_string()].as_slice())
+    );
+    assert_eq!(ix.predicate.as_deref(), Some("([total]>(100))"));
+    assert_eq!(ix.method, "nonclustered");
+    assert!(!ix.unique && !ix.primary && !ix.constraint);
+    let pk_ix = orders.indexes.iter().find(|i| i.primary).expect("the primary key's index");
+    assert_eq!(pk_ix.options, ["", "DESC"]);
+    let t = &orders.triggers[0];
+    assert_eq!(t.name, "zz_orders_audit");
+    assert_eq!(
+        (t.timing, t.events.as_slice()),
+        (TriggerTiming::After, [TriggerEvent::Insert, TriggerEvent::Update].as_slice())
+    );
+    assert!(t.enabled && !t.for_each_row);
+
+    // A heap has no index; a clustered columnstore is one.
+    let heap = structure(&m, &mut rx, "zz_heap").await;
+    assert!(heap.indexes.is_empty() && heap.primary_key.is_none());
+    assert_eq!(col(&heap, "b").type_name, "nchar(10)");
+    let facts = structure(&m, &mut rx, "zz_facts").await;
+    assert_eq!(facts.indexes.iter().map(|i| i.method.as_str()).collect::<Vec<_>>(), ["clustered columnstore"]);
+
+    // A temporal table's period columns are hidden from `SELECT *`.
+    let hist = structure(&m, &mut rx, "zz_hist").await;
+    assert!(col(&hist, "valid_from").invisible && col(&hist, "valid_to").invisible && !col(&hist, "v").invisible);
+
+    // A view: its columns.
+    let view = structure(&m, &mut rx, "zz_big").await;
+    assert_eq!(view.kind, RelationKind::View);
+    assert_eq!(view.columns.len(), 2);
+
+    // The keys that make an order total.
+    m.send(DbCommand::LoadTableKeys { id: 7, schema: "zz_meta".into(), table: "zz_users".into() });
+    let keys = meta(&mut rx, |e| match e {
+        DbEvent::TableKeys { id: 7, result } => Some(result),
+        _ => None,
+    })
+    .await
+    .expect("the keys");
+    assert_eq!(keys.primary_key, ["id"]);
+    assert_eq!(keys.unique_not_null, [["email".to_string()]]);
+    assert_eq!(keys.columns.map(|c| c.len()), Some(4));
+
+    // A table that is not there.
+    m.send(DbCommand::LoadStructure { schema: "zz_meta".into(), table: "zz_none".into() });
+    let missing = meta(&mut rx, |e| match e {
+        DbEvent::Structure { result, .. } => Some(result),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(missing, Err(DbError::NotFound)), "{missing:?}");
+
+    // It never runs statements.
+    m.send(DbCommand::Execute {
+        id: 3,
+        statements: vec!["DELETE FROM zz_meta.zz_users".into()],
+        paging: PagingMode::Hold,
+        tx: TxRule::Auto,
+        max_rows: None,
+    });
+    let refused = meta(&mut rx, |e| match e {
+        DbEvent::Failed { id: 3, error, .. } => Some(error),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(refused, DbError::NotSupported));
+
+    drop(m);
+    drop_fixture(&q, &mut qrx, "zz_meta").await;
+}
+
+#[tokio::test]
+async fn a_read_behind_another_sessions_schema_lock_gives_up_at_once() {
+    let Some(url) = url("a_read_behind_another_sessions_schema_lock_gives_up_at_once") else { return };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    run(&q, &mut qrx, 1, "IF SCHEMA_ID(N'zz_meta_lock') IS NOT NULL BEGIN DROP TABLE IF EXISTS zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock') END").await;
+    run(&q, &mut qrx, 2, "CREATE SCHEMA zz_meta_lock").await;
+    run(&q, &mut qrx, 3, "CREATE TABLE zz_meta_lock.zz_t (a int NOT NULL)").await;
+    let (m, mut rx) = open(&url, SessionRole::Meta).await;
+    // A schema change another session has not committed holds the table's schema lock.
+    run(&q, &mut qrx, 4, "BEGIN TRAN; ALTER TABLE zz_meta_lock.zz_t ADD b int NULL").await;
+    let start = Instant::now();
+    m.send(DbCommand::LoadStructure { schema: "zz_meta_lock".into(), table: "zz_t".into() });
+    let result = meta(&mut rx, |e| match e {
+        DbEvent::Structure { result, .. } => Some(result),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(result, Err(DbError::Locked)), "{result:?}");
+    assert!(start.elapsed() < Duration::from_secs(5), "it did not wait: {:?}", start.elapsed());
+    run(&q, &mut qrx, 5, "ROLLBACK").await;
+    drop(m);
+    run(&q, &mut qrx, 6, "DROP TABLE zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock')").await;
+}

@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/integration_mssql.rs
+expression: "screen(&mut app, 120, 40)"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×
+│  ＋  New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ it-mssql / shop
+│  ▾ ●   it-mssql            ││  1                                                                                     │
+│    ▾ shop default          ││                                                                                        │
+│      ▸ dbo                 ││                                                                                        │
+│      ▸ guest               ││                                                                                        │
+│      ▾ zz_tui              ││                                                                                        │
+│        ▾ Tables            ││                                                                                        │
+│          ▾ zz_orders       ││                                                                                        │
+│            ▸ Columns (4)   ││                                                                                        │
+│            ▸ Primary Key   ││                                                                                        │
+│            ▾ Foreign Keys …││                                                                                        │
+│              ▸ zz_orders_u…││                                                                                        │
+│            ▾ Indexes (2)   ││                                                                                        │
+│              ▸ zz_orders_pk││                                                                                        │
+│              ▸ zz_orders_u…││                                                                                        │
+│              Unique Constr…││                                                                                        │
+│            ▾ Check Constra…││                                                                                        │
+│              ▸ zz_orders_t…││                                                                                        │
+│            ▾ Triggers (1)  ││                                                                                        │
+│                zz_orders_a…││                                                                                        │
+│          ▸ zz_users        ││                                                                                        │
+│        ▾ Views             ││                                                                                        │
+│          ▸ zz_big          ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  it-mssql │ zz_orders  ~0 rows · ~0 B      │ Enter open · Tab next pane · : commands · Space ? help · q quit EN

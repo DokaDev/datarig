@@ -25,7 +25,7 @@
 
 use crate::connect::{Conn, db_error};
 use crate::engine::capabilities;
-use crate::query;
+use crate::{meta, query};
 use datarig_core::driver::{CancelMark, Canceller, DbCommand, DbError, DbEvent, ServerEnd, Session, SessionRole};
 use std::future::Future;
 use std::sync::{Arc, Weak};
@@ -74,6 +74,8 @@ pub(crate) fn session(role: SessionRole, tx: UnboundedSender<DbCommand>, cancell
 pub(crate) struct Served {
     pub(crate) conn: Conn,
     pub(crate) io: Io,
+    /// The database the profile names (empty: the login's default one).
+    pub(crate) database: String,
 }
 
 /// A session's events, commands and cancel, and what it last said of the transaction.
@@ -168,6 +170,7 @@ impl Served {
         rx: UnboundedReceiver<DbCommand>,
         page: usize,
         canceller: &Arc<MssqlCanceller>,
+        database: String,
     ) -> Self {
         let io = Io {
             events,
@@ -178,7 +181,7 @@ impl Served {
             page: page.max(1),
             open: false,
         };
-        Self { conn, io }
+        Self { conn, io, database }
     }
 
     /// Reports the transaction opening or closing after a statement of run `id` that went well.
@@ -276,8 +279,21 @@ pub(crate) fn ends_session(e: &tiberius::error::Error) -> bool {
     }
 }
 
-/// Serves the commands of a session opened on `conn`, until the app drops it.
+/// Serves the commands of a session opened on `conn`, until the app drops it. A metadata
+/// session first says what the explorer and completion start with ([`meta::opened`]).
 pub(crate) async fn serve(mut s: Served, role: SessionRole) {
+    let mut home = String::new();
+    if role == SessionRole::Meta {
+        let io = &s.io;
+        match meta::opened(&mut s.conn, &s.database, |e| io.send(e)).await {
+            Ok(h) => home = h,
+            Err(error) => {
+                io.send(DbEvent::Schemas(Err(error.clone())));
+                io.send(DbEvent::Catalog(Err(error.clone())));
+                io.send(DbEvent::Keys(Err(error)));
+            }
+        }
+    }
     let mut next = Next::Wait;
     loop {
         let cmd = match std::mem::replace(&mut next, Next::Wait) {
@@ -291,15 +307,15 @@ pub(crate) async fn serve(mut s: Served, role: SessionRole) {
         if cmd.cancelled_before_start(&s.io.mark, &s.io.events) {
             continue;
         }
-        next = answer(&mut s, role, cmd).await;
+        next = answer(&mut s, role, &home, cmd).await;
     }
     // The app closed the session.
     let _ = s.conn.close().await;
 }
 
-/// Answers one command. A command this session does not serve gets the protocol's "not
-/// supported" answer.
-async fn answer(s: &mut Served, role: SessionRole, cmd: DbCommand) -> Next {
+/// Answers one command (a metadata session's in database `home`). A command this session does
+/// not serve gets the protocol's "not supported" answer.
+async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -> Next {
     let (_, cmd) = cmd.unwrap_judged();
     match (role, cmd) {
         (SessionRole::Query, DbCommand::Execute { id, statements, paging: _, tx, max_rows }) => {
@@ -316,6 +332,11 @@ async fn answer(s: &mut Served, role: SessionRole, cmd: DbCommand) -> Next {
             Next::Wait
         }
         (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
+        (SessionRole::Meta, cmd) if meta::serves(&cmd) => {
+            let event = meta::answer(&mut s.conn, home, cmd).await;
+            s.io.send(event);
+            Next::Wait
+        }
         (_, cmd) => {
             s.io.send(cmd.not_supported());
             Next::Wait
