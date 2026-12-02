@@ -168,6 +168,7 @@ impl App {
                 return self.i18n.msg(&Msg::DbAmbiguous { kinds: kinds.join(", "), kind }).to_string();
             }
             DbError::DefinitionHidden => Label::DbDefinitionHidden,
+            DbError::DefinitionNotGiven => Label::DbDefinitionNotGiven,
             DbError::NotAName => Label::DbNotAName,
             DbError::NoDatabase => Label::DbNoDatabase,
             DbError::KindUnsupported(kind) => {

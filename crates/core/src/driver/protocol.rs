@@ -215,6 +215,9 @@ pub enum DbError {
     /// shows a routine's only to its definer, or to a user with `SHOW_ROUTINE` or `SELECT` on
     /// every database).
     DefinitionHidden,
+    /// The object exists, and the server gives no text of its definition (SQL Server: one made
+    /// `WITH ENCRYPTION`, or a user without `VIEW DEFINITION` on it).
+    DefinitionNotGiven,
     /// A name the user typed to look up is not one (MySQL: `name` or `database.name`, each part
     /// bare or quoted).
     NotAName,
@@ -451,6 +454,7 @@ impl DbError {
             | DbError::NotFound
             | DbError::Ambiguous(_)
             | DbError::DefinitionHidden
+            | DbError::DefinitionNotGiven
             | DbError::NotAName
             | DbError::NoDatabase
             | DbError::KindUnsupported(_)

@@ -17,8 +17,8 @@ pub(crate) fn spec() -> &'static EngineSpec {
 
 /// What the driver offers: statements run on a query session, a held result read to its end at
 /// once (it keeps its request, and the locks its statement took, open on the server); the
-/// schema tree, the key metadata and a table's structure read on the metadata session (`meta`),
-/// in the profile's database alone. Manual commit follows the engine's rules.
+/// schema tree, the key metadata, a table's structure and an object's DDL read on the metadata
+/// session (`meta`), in the profile's database alone. Manual commit follows the engine's rules.
 pub(crate) fn capabilities() -> Capabilities {
     let manual_commit = match EngineId::SqlServer.spec().tx.manual_commit() {
         Fact::Known(()) => true,
@@ -31,7 +31,7 @@ pub(crate) fn capabilities() -> Capabilities {
         // The profile's database alone: a session does not move to another (no `USE`).
         contexts: false,
         structure: true,
-        ddl: false,
+        ddl: true,
         explain: None,
         reads_held_to_end: true,
         export: false,
