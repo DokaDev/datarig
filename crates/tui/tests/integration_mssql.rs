@@ -99,3 +99,86 @@ async fn a_profile_connects_from_the_explorer_and_runs_statements() {
     pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
     assert_eq!(cell(&app).as_deref(), Some("b"));
 }
+
+fn key(app: &mut App, code: KeyCode) {
+    app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+}
+
+fn ctrl(app: &mut App, c: char) {
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)));
+}
+
+fn form(app: &App) -> &datarig_tui::app::profiles::ProfileForm {
+    app.overlays.form().expect("the profile form is open")
+}
+
+/// Tab to field `f` of the open form.
+fn focus(app: &mut App, f: datarig_tui::app::profiles::Field) {
+    for _ in 0..40 {
+        if form(app).focus == f {
+            return;
+        }
+        key(app, KeyCode::Tab);
+    }
+    panic!("no field {f:?} in {:?}", form(app).fields());
+}
+
+/// A new SQL Server profile made in the form from its URL: the driver row, the test connection
+/// (what the server is, the login encrypted), the save, and the profile connects and runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sql_server_profile_is_made_tested_saved_and_connected_from_the_form() {
+    use datarig_tui::app::TestState;
+    use datarig_tui::app::profiles::{DRIVERS, Field};
+    let Some(url) = url("a_sql_server_profile_is_made_tested_saved_and_connected_from_the_form") else { return };
+    let mut app = App::new(&Config::default(), None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    key(&mut app, KeyCode::Char('n'));
+    focus(&mut app, Field::Driver);
+    for _ in 0..DRIVERS.len() {
+        if DRIVERS[form(&app).driver].0 == "sqlserver" {
+            break;
+        }
+        key(&mut app, KeyCode::Right);
+    }
+    assert_eq!(DRIVERS[form(&app).driver].0, "sqlserver", "the form lists SQL Server");
+    focus(&mut app, Field::Dsn);
+    // The form's URL cleared, then the server's pasted, as a URL is.
+    key(&mut app, KeyCode::End);
+    ctrl(&mut app, 'u');
+    app.handle_event(Event::Paste(url.clone()));
+    let password = datarig_core::profile::dsn::parse(&url).expect("a URL").password.unwrap_or_default();
+    assert!(password.is_empty() || !form(&app).dsn.text().contains(&password), "the password leaves the URL");
+    focus(&mut app, Field::Name);
+    for c in "zz-mssql".chars() {
+        key(&mut app, KeyCode::Char(c));
+    }
+    ctrl(&mut app, 't');
+    pump(&mut app, &mut rx, 30, |a| a.conn_test.as_ref().is_some_and(|t| !matches!(t.state, TestState::Running))).await;
+    match &app.conn_test.as_ref().unwrap().state {
+        TestState::Ok(info) => assert!(info.server_version.contains("SQL Server"), "{}", info.server_version),
+        other => panic!("the test connection failed: {other:?}"),
+    }
+    ctrl(&mut app, 's');
+    assert!(
+        app.overlays.form().is_none(),
+        "saved and closed (status {:?}, notices {:?}, errors {:?})",
+        app.status,
+        app.notices,
+        app.overlays.form().map(|f| f.errors(|_| false))
+    );
+    let saved = app.profiles.iter().find(|p| p.driver == "sqlserver").expect("saved").clone();
+    assert_eq!(saved.database, "shop");
+    let id = saved.id;
+    app.focus = datarig_tui::app::Focus::Tree;
+    let rows = app.explorer_rows();
+    let at =
+        rows.iter().position(|r| matches!(r.kind, datarig_tui::app::explorer::RowKind::Profile(p) if p == id)).unwrap();
+    app.explorer.select(&rows, at);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    app.run(vec!["SELECT DB_NAME()".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("shop"));
+}

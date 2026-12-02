@@ -862,6 +862,45 @@ fn with_sqlite(lang: Lang) -> Harness {
     h
 }
 
+/// The profiles of [`with_profiles`] and a SQL Server's.
+fn with_sqlserver(lang: Lang) -> Harness {
+    let mut h = with_profiles(lang);
+    h.app.profiles.push(datarig_core::profile::ConnectionConfig {
+        name: "shop-mssql".into(),
+        driver: "sqlserver".into(),
+        host: "db.example".into(),
+        port: 1433,
+        user: "sa".into(),
+        database: "shop".into(),
+        sslmode: "require".into(),
+        ..datarig_core::profile::ConnectionConfig::default()
+    });
+    h
+}
+
+/// A SQL Server profile's form: a server's fields and its `sqlserver://` URL, the SSH tab, and
+/// the TLS modes with SQL Server's own words beside them (`Encrypt`, `TrustServerCertificate`).
+/// The explorer shows SQL Server's icon.
+#[test]
+fn profile_form_sqlserver() {
+    use datarig_core::config::IconsSetting;
+    for lang in [Lang::En, Lang::Ko] {
+        let tag = lang_tag(lang);
+        for (w, hh) in [(80, 24), (120, 40)] {
+            let mut h = with_sqlserver(lang);
+            h.app.icons = IconsSetting::On;
+            h.explore("shop-mssql");
+            assert_screen!(format!("explorer_sqlserver_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+            h.keys("e");
+            assert_screen!(format!("profile_form_sqlserver_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+            h.ctrl('n');
+            h.ctrl('n');
+            h.key(KeyCode::Enter);
+            assert_screen!(format!("profile_form_sqlserver_sslmode_list_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+        }
+    }
+}
+
 /// A SQLite profile's form: its file in place of a server's fields, no DSN and no SSH tab; its
 /// Advanced section without TLS or a server's settings; a path that is not absolute said on its
 /// field. The explorer shows SQLite's icon.

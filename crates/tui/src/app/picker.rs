@@ -22,6 +22,7 @@ use super::*;
 use crate::theme;
 use crate::widgets::list_picker::{Entry, ListPicker, Outcome};
 use datarig_core::policy::{self, Environment};
+use datarig_core::profile::dsn::Scheme;
 use datarig_core::profile::ssh::SshAuth;
 use datarig_core::secret::SourceKind;
 use datarig_core::tls::TlsMode;
@@ -574,14 +575,25 @@ impl App {
                 (entries, Some(f.driver))
             }
             Field::SslMode => {
-                let hints = [
-                    Label::FormSslmodeDisable,
-                    Label::FormSslmodePrefer,
-                    Label::FormSslmodeRequire,
-                    Label::FormSslmodeVerifyCa,
-                    Label::FormSslmodeVerifyFull,
-                ];
                 let scheme = f.scheme();
+                // SQL Server's clients name no such modes: what each one is in their words
+                // (`Encrypt`, `TrustServerCertificate`).
+                let hints = match scheme {
+                    Scheme::Postgres | Scheme::MySql => [
+                        Label::FormSslmodeDisable,
+                        Label::FormSslmodePrefer,
+                        Label::FormSslmodeRequire,
+                        Label::FormSslmodeVerifyCa,
+                        Label::FormSslmodeVerifyFull,
+                    ],
+                    Scheme::SqlServer => [
+                        Label::FormSslmodeMssqlDisable,
+                        Label::FormSslmodeMssqlPrefer,
+                        Label::FormSslmodeMssqlRequire,
+                        Label::FormSslmodeVerifyCa,
+                        Label::FormSslmodeMssqlVerifyFull,
+                    ],
+                };
                 let entries = TlsMode::ALL
                     .iter()
                     .zip(hints)

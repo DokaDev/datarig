@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/ui_snapshots.rs
+assertion_line: 824
 expression: backend
 ---
 "╭ Explorer ──────────────────╮ 1 console 1 ×                                                                            "
@@ -23,10 +24,10 @@ expression: backend
 "│         │ Password storage  Ke│ MySQL                                                │                     │         │"
 "│         │ Password          ••│ MariaDB                                              │n                    │         │"
 "│         │ Database          da│ SQLite                                               │                     │         │"
-"│         │                     │ Redis          not yet supported                     │                     │         │"
-"│         │ DSN               po│ Elasticsearch  not yet supported                     │                     │         │"
+"│         │                     │ SQL Server     not yet supported                     │                     │         │"
+"│         │ DSN               po│ Redis          not yet supported                     │                     │         │"
+"│         │                     │ Elasticsearch  not yet supported                     │                     │         │"
 "│         │                     ╰──────────────── Enter pick · ↑↓ select · Esc cancel ─╯                     │         │"
-"│         │                                                                                                  │         │"
 "│         │                    Test    Save    Cancel                                                        │         │"
 "│         │                                                                                                  │         │"
 "│         │                                                                                                  │         │"
