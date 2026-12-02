@@ -3,6 +3,74 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.46.0 (2026-12-02)
+
+SQL Server is now an engine of its own: sign in with a SQL login, run T-SQL one GO batch at a time, browse the schema and DDL, filter, count and export tables, see and measure query plans, and edit rows. Not in this release yet: read-only SQL Server profiles, Windows or Entra ID sign-in, switching databases, manual commit, the server monitor, and more than one result set per batch.
+
+### Added
+
+- SQL Server 2017 and newer runs statements: a profile with `driver = "sqlserver"` (or an
+  `mssql://` URL) logs in with a SQL login and runs the editor's text one `GO` batch at a time,
+  so a `DECLARE`d variable reaches the statements after it in its batch; each statement in a
+  batch is still checked before the batch runs, and a `GO` line with a count (`GO 2`) is refused
+  with the reason instead of running its batch once.
+  Results come page by page, a running statement can be cancelled, and the transaction the
+  server reports, nested or rolled back by a failure, shows as open or closed. Azure SQL
+  Database and Managed Instance connect too but are not tested yet.
+- The profile form has a SQL Server row with its own icon: a pasted `sqlserver://` or `mssql://`
+  URL fills the fields, and the TLS mode list says what each mode is in SQL Server's own words
+  (`Encrypt`, `TrustServerCertificate`).
+- SQL Server schema tree: the explorer shows the profile's database with its schemas (the
+  server's own left out), their tables and views with the server's estimates of rows and size,
+  each table's columns (identity, computed, sparse and hidden period columns), primary and
+  foreign keys, indexes (columnstore too), unique and check constraints and triggers, key marks
+  on columns, and completion of its names.
+- SQL Server DDL: the DDL view shows a view's, a procedure's, a function's and a trigger's text
+  as the server keeps it, and a table's statements written from the catalogue (columns with
+  identity, computed, sparse and period columns, keys, checks, foreign keys, indexes, a temporal
+  table's history table, triggers), each followed by `GO`. A module made `WITH ENCRYPTION` says
+  that the server gives no text for it.
+- SQL Server DDL: `:ddl` with a text that is not a name says how SQL Server writes one: `name`,
+  `schema.name` or `database.schema.name`, each part bare, in brackets or in double quotes.
+- SQL Server tables can be filtered, sorted, counted and exported. The filter bar, the filter
+  dialog and filter by value write T-SQL (`N'…'` text, `0x…` bytes, a pattern's `[`, `%` and `_`
+  matched as typed; "contains" ignores case, "starts with" follows the column's collation), a
+  limit is `OFFSET … ROWS FETCH NEXT … ROWS ONLY`, and a call of a function of your own in a
+  filter is asked about first. Row and value counts give up behind another session's lock
+  after 2 seconds. A table keyed by integers, exact decimals or Unicode text is exported in
+  chunks by its key. Counts and exports are not run while a transaction is open in the tab,
+  where an error could roll the whole transaction back.
+- SQL Server query plans: `Space e x` shows a statement's plan from the server's XML showplan
+  (`SET SHOWPLAN_XML`, nothing run), and `Space e a` measures it (`SET STATISTICS XML`): the
+  statement runs inside a transaction that is rolled back, and DDL, procedures and writes a
+  rollback may not undo (a table with a trigger, a view, a synonym, another database's table,
+  or any write of an account without `VIEW DEFINITION`) are refused with nothing sent. A
+  filtered table gives the planner's row estimate.
+- SQL Server: a result's rows can be edited, deleted and added, and the changes applied in one
+  transaction. A row is found by its table's primary key, a unique key of `NOT NULL` columns,
+  or its values, each compared exactly (text under a binary collation and by its length, so a
+  case-insensitive column never matches `'A'` for `'a'`); each row is locked as it is checked,
+  and a row another session holds or changed since it was read writes nothing, without waiting.
+  An identity, a computed column, a `rowversion` and a temporal table's period columns are left
+  to the server, a CLR type (`geography`, `hierarchyid`) or a `sql_variant` is not written, and
+  a view or a table with a trigger is not edited. A typed value with a character outside ASCII
+  is refused for a `char`, `varchar` or `text` column, whose code page could store it as `?`.
+  Changes are not applied while a transaction is open in the tab.
+
+### Changed
+
+- A read-only MySQL or MariaDB profile that refuses a call of a function that is not a built-in
+  (such as `date_trunc`) now also says that profiles of that engine refuse it as a stored or
+  loadable function: it is not one of the engine's built-ins they check.
+
+### Fixed
+
+- PostgreSQL and MySQL connections with TLS mode `prefer` or `require` now connect to a server
+  whose certificate is an X.509 version 1 certificate (an older self-signed kind); they failed
+  during the TLS handshake. The certificate is still not checked in these modes, and the
+  server must still sign the handshake with its key; the modes that check the certificate do
+  not accept such a certificate.
+
 ## 0.45.0 (2026-12-01)
 
 MariaDB catches up with MySQL: the server monitor reads MariaDB 10.6 and later and can cancel statements and end sessions, plans with ANALYZE work, JSON columns show as JSON everywhere, and a table tab can show its invisible columns on MySQL and MariaDB.
