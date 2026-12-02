@@ -7,8 +7,8 @@
 //! and `_` as text.
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
-//! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Each test makes `dbo.zz_own_…` tables
-//! and drops them (and any a failed run left).
+//! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Each test makes `dbo.zz_own_…` tables of
+//! its own (the tests run side by side) and drops them, and any a failed run left.
 
 use datarig_core::driver::{
     Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent, Driver, ExportBatch, ExportGuard, PagingMode,
@@ -106,9 +106,6 @@ fn text(v: &str) -> Cell {
     Some(v.to_string())
 }
 
-/// The tables the tests make, dropped.
-const DROP: &str = "DROP TABLE IF EXISTS dbo.zz_own_count, dbo.zz_own_lines, dbo.zz_own_names, dbo.zz_own_lock";
-
 fn table(name: &str) -> TableName {
     TableName { database: None, schema: "dbo".into(), name: name.into() }
 }
@@ -151,7 +148,7 @@ async fn counted(
 async fn a_count_and_a_value_count_read_outside_a_transaction_only() {
     let Some(url) = url("a_count_and_a_value_count_read_outside_a_transaction_only") else { return };
     let (s, mut rx) = open(&url).await;
-    run(&s, &mut rx, 1, DROP).await.expect("dropped");
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_own_count").await.expect("dropped");
     run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_count (id int NOT NULL PRIMARY KEY, name nvarchar(20) NULL)")
         .await
         .unwrap();
@@ -213,7 +210,7 @@ async fn a_count_and_a_value_count_read_outside_a_transaction_only() {
     );
     run(&s, &mut rx, 12, "ROLLBACK").await.unwrap();
     assert_eq!(counted(&s, &mut rx, 13, &count, None).await, (Ok(5), false));
-    run(&s, &mut rx, 14, DROP).await.unwrap();
+    run(&s, &mut rx, 14, "DROP TABLE IF EXISTS dbo.zz_own_count").await.unwrap();
 }
 
 /// A count behind a row another session locks gives up after the app's wait for a lock, or at
@@ -224,7 +221,7 @@ async fn a_count_gives_up_behind_a_lock_and_at_its_limit() {
     let Some(url) = url("a_count_gives_up_behind_a_lock_and_at_its_limit") else { return };
     let (s, mut rx) = open(&url).await;
     let (other, mut orx) = open(&url).await;
-    run(&s, &mut rx, 1, DROP).await.unwrap();
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_own_lock").await.unwrap();
     run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_lock (id int NOT NULL PRIMARY KEY, v int NOT NULL)").await.unwrap();
     run(&s, &mut rx, 3, "INSERT INTO dbo.zz_own_lock VALUES (1, 1), (2, 2)").await.unwrap();
     run(&s, &mut rx, 4, "SET LOCK_TIMEOUT 60000").await.unwrap();
@@ -244,7 +241,7 @@ async fn a_count_gives_up_behind_a_lock_and_at_its_limit() {
     );
     run(&other, &mut orx, 2, "ROLLBACK").await.unwrap();
     assert_eq!(counted(&s, &mut rx, 8, &count, None).await, (Ok(2), false));
-    run(&s, &mut rx, 9, DROP).await.unwrap();
+    run(&s, &mut rx, 9, "DROP TABLE IF EXISTS dbo.zz_own_lock").await.unwrap();
 }
 
 /// Every row of `sql`'s export, run `id`, with a sink of room for `room` batches: the columns,
@@ -281,7 +278,7 @@ async fn an_export_by_a_composite_key_reads_on_while_another_session_writes() {
     let Some(url) = url("an_export_by_a_composite_key_reads_on_while_another_session_writes") else { return };
     let (s, mut rx) = open(&url).await;
     let (other, mut orx) = open(&url).await;
-    run(&s, &mut rx, 1, DROP).await.unwrap();
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_own_lines").await.unwrap();
     run(
         &s,
         &mut rx,
@@ -331,7 +328,7 @@ async fn an_export_by_a_composite_key_reads_on_while_another_session_writes() {
     let behind = vec![text("1"), text("0")];
     assert_eq!(sorted.len(), 9);
     assert_eq!(keys, sorted.into_iter().filter(|k| *k != behind).collect::<Vec<_>>());
-    run(&s, &mut rx, 99, DROP).await.unwrap();
+    run(&s, &mut rx, 99, "DROP TABLE IF EXISTS dbo.zz_own_lines").await.unwrap();
 }
 
 /// An export reads only: a write is refused unsent (the rows stay), and so is an export inside
@@ -341,22 +338,24 @@ async fn an_export_by_a_composite_key_reads_on_while_another_session_writes() {
 async fn an_export_refuses_a_write_and_stops_when_the_file_fails() {
     let Some(url) = url("an_export_refuses_a_write_and_stops_when_the_file_fails") else { return };
     let (s, mut rx) = open(&url).await;
-    run(&s, &mut rx, 1, DROP).await.unwrap();
-    run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_count (id int NOT NULL PRIMARY KEY)").await.unwrap();
-    run(&s, &mut rx, 3, "INSERT INTO dbo.zz_own_count SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_columns a CROSS JOIN sys.all_columns b").await.unwrap();
-    for (id, sql) in [(4, "DELETE FROM dbo.zz_own_count"), (5, "SELECT * INTO dbo.zz_own_lock FROM dbo.zz_own_count")] {
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_own_export, dbo.zz_own_export_copy").await.unwrap();
+    run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_export (id int NOT NULL PRIMARY KEY)").await.unwrap();
+    run(&s, &mut rx, 3, "INSERT INTO dbo.zz_own_export SELECT TOP (5000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_columns a CROSS JOIN sys.all_columns b").await.unwrap();
+    for (id, sql) in
+        [(4, "DELETE FROM dbo.zz_own_export"), (5, "SELECT * INTO dbo.zz_own_export_copy FROM dbo.zz_own_export")]
+    {
         let (rows, read, _) = exported(&s, &mut rx, id, sql, ExportGuard::Confirmed).await;
         assert_eq!((rows.len(), read), (0, Err(DbError::NotSupported)), "{sql}");
     }
     assert_eq!(
-        run(&s, &mut rx, 6, "SELECT COUNT(*), OBJECT_ID(N'dbo.zz_own_lock') FROM dbo.zz_own_count").await,
+        run(&s, &mut rx, 6, "SELECT COUNT(*), OBJECT_ID(N'dbo.zz_own_export_copy') FROM dbo.zz_own_export").await,
         Ok(vec![vec![text("5000"), None]])
     );
     // The file fails after the first batch.
     let (sink, mut batches) = tokio::sync::mpsc::channel(1);
     s.send(DbCommand::Export {
         id: 7,
-        sql: "SELECT * FROM dbo.zz_own_count ORDER BY id".into(),
+        sql: "SELECT * FROM dbo.zz_own_export ORDER BY id".into(),
         guard: ExportGuard::Repeatable,
         sink,
         batch: 10,
@@ -371,13 +370,13 @@ async fn an_export_refuses_a_write_and_stops_when_the_file_fails() {
         }
     };
     assert!(!read.complete && read.rows < 5000, "{read:?}");
-    assert_eq!(run(&s, &mut rx, 8, "SELECT COUNT(*) FROM dbo.zz_own_count").await, Ok(vec![vec![text("5000")]]));
+    assert_eq!(run(&s, &mut rx, 8, "SELECT COUNT(*) FROM dbo.zz_own_export").await, Ok(vec![vec![text("5000")]]));
     // Inside a transaction: refused.
     run(&s, &mut rx, 9, "BEGIN TRANSACTION").await.unwrap();
-    let (_, read, _) = exported(&s, &mut rx, 10, "SELECT * FROM dbo.zz_own_count", ExportGuard::Repeatable).await;
+    let (_, read, _) = exported(&s, &mut rx, 10, "SELECT * FROM dbo.zz_own_export", ExportGuard::Repeatable).await;
     assert_eq!(read, Err(DbError::TxWouldRollBack));
     run(&s, &mut rx, 11, "ROLLBACK").await.unwrap();
-    run(&s, &mut rx, 12, DROP).await.unwrap();
+    run(&s, &mut rx, 12, "DROP TABLE IF EXISTS dbo.zz_own_export, dbo.zz_own_export_copy").await.unwrap();
 }
 
 /// A filter's patterns match `[`, `%` and `_` as the text typed (T-SQL reads `[` as the start
@@ -386,7 +385,7 @@ async fn an_export_refuses_a_write_and_stops_when_the_file_fails() {
 async fn a_filters_patterns_match_brackets_percent_and_underscore_as_text() {
     let Some(url) = url("a_filters_patterns_match_brackets_percent_and_underscore_as_text") else { return };
     let (s, mut rx) = open(&url).await;
-    run(&s, &mut rx, 1, DROP).await.unwrap();
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_own_names").await.unwrap();
     run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_names (id int NOT NULL PRIMARY KEY, name nvarchar(20) COLLATE Latin1_General_100_CS_AS NULL)").await.unwrap();
     run(
         &s,
@@ -418,7 +417,7 @@ async fn a_filters_patterns_match_brackets_percent_and_underscore_as_text() {
         let got = run(&s, &mut rx, id, &sql).await.unwrap_or_else(|e| panic!("{sql}: {e:?}"));
         assert_eq!(got, want.iter().map(|v| vec![text(v)]).collect::<Vec<_>>(), "{sql}");
     }
-    run(&s, &mut rx, 99, DROP).await.unwrap();
+    run(&s, &mut rx, 99, "DROP TABLE IF EXISTS dbo.zz_own_names").await.unwrap();
 }
 
 /// A date and time a filter compares with a `datetime` finds its row whatever date format the
@@ -427,14 +426,14 @@ async fn a_filters_patterns_match_brackets_percent_and_underscore_as_text() {
 async fn a_filters_date_and_time_find_their_row_under_every_date_format() {
     let Some(url) = url("a_filters_date_and_time_find_their_row_under_every_date_format") else { return };
     let (s, mut rx) = open(&url).await;
-    run(&s, &mut rx, 1, DROP).await.unwrap();
-    run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_names (id int NOT NULL PRIMARY KEY, at datetime NOT NULL)")
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_own_dates").await.unwrap();
+    run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_dates (id int NOT NULL PRIMARY KEY, at datetime NOT NULL)")
         .await
         .unwrap();
-    run(&s, &mut rx, 3, "INSERT INTO dbo.zz_own_names VALUES (1, '20260102 03:04:05.123'), (2, '20260102')")
+    run(&s, &mut rx, 3, "INSERT INTO dbo.zz_own_dates VALUES (1, '20260102 03:04:05.123'), (2, '20260102')")
         .await
         .unwrap();
-    let shown = run(&s, &mut rx, 4, "SELECT at FROM dbo.zz_own_names ORDER BY id").await.unwrap();
+    let shown = run(&s, &mut rx, 4, "SELECT at FROM dbo.zz_own_dates ORDER BY id").await.unwrap();
     let shown: Vec<String> = shown.into_iter().map(|r| r[0].clone().expect("a value")).collect();
     let t = target(&[("id", ColumnKind::Number), ("at", ColumnKind::Other)]);
     for (id, format) in (10..).step_by(10).zip(["mdy", "dmy", "ydm"]) {
@@ -442,9 +441,9 @@ async fn a_filters_date_and_time_find_their_row_under_every_date_format() {
         let values = [(shown[0].as_str(), "1"), (shown[1].as_str(), "2"), (&shown[1][..10], "2")];
         for (n, (value, want)) in (id + 1..).zip(values) {
             let cond = Cond::Cmp { col: "at".into(), op: CmpOp::Eq, value: Value::Text(value.into()) };
-            let sql = format!("SELECT id FROM dbo.zz_own_names WHERE {}", render(&cond, &t).unwrap());
+            let sql = format!("SELECT id FROM dbo.zz_own_dates WHERE {}", render(&cond, &t).unwrap());
             assert_eq!(run(&s, &mut rx, n, &sql).await, Ok(vec![vec![text(want)]]), "{format}: {sql}");
         }
     }
-    run(&s, &mut rx, 99, DROP).await.unwrap();
+    run(&s, &mut rx, 99, "DROP TABLE IF EXISTS dbo.zz_own_dates").await.unwrap();
 }
