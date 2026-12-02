@@ -19,7 +19,7 @@ use crate::query::{
     base_type, hex,
 };
 use crate::sql::dialect::{Dialect, DollarQuotes, Language, MySqlMode};
-use crate::sql::risk::mysql::Judged;
+use crate::sql::risk::mysql::{Judged, NEWER_THAN_OLDEST};
 use crate::sql::risk::{Class, Classifier, Danger};
 use std::ops::RangeInclusive;
 use std::time::Duration;
@@ -401,6 +401,17 @@ pub(super) fn family_read_only_calls() -> Support {
 /// See [`family_read_only_calls`].
 pub(super) fn family_filter_calls() -> FilterCalls {
     FilterCalls { allowed: MYSQL_FILTER_CALLS, refused: MYSQL_REFUSED_CALLS }
+}
+
+/// See [`family_read_only_calls`]: a call refused as not a built-in is refused as a stored or
+/// loadable function on a session judged on its own engine's lists, unless it is a built-in only
+/// newer servers have ([`NEWER_THAN_OLDEST`], and the engine's own `newer`); judged on both
+/// engines' lists, it may be a built-in of one of them.
+pub(super) fn family_stored_call_hint(j: Judged, function: &str, newer: &[&str]) -> bool {
+    match j {
+        Judged::Own => !NEWER_THAN_OLDEST.iter().chain(newer).any(|n| n.eq_ignore_ascii_case(function)),
+        Judged::WithSibling => false,
+    }
 }
 
 /// How MySQL's and MariaDB's values are typed and shown.

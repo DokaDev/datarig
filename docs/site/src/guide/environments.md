@@ -155,7 +155,9 @@ whose environment was deleted or renamed away runs nothing until another one is 
 
 A read-only PostgreSQL profile refuses calls of functions that are not built-ins. An
 environment (or `[policy.default]`) may allow some in the config file; the environment form has
-no fields for them, and saving the form keeps them as written. MySQL profiles ignore both keys.
+no fields for them, and saving the form keeps them as written. MySQL and MariaDB profiles ignore
+both keys: their read-only profiles refuse every function that is not one of the engine's
+built-ins they check, as a stored or loadable function, and the refusal says so.
 
 - `read_only_functions` lists functions as you would write them in a statement, quoted as in
   SQL: `"st_x"`, `"public.crypt"`, `"\"MyFn\""`. An entry without a schema allows that name in

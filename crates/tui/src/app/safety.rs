@@ -128,6 +128,14 @@ impl App {
                 let hint = hint_msg(&cx.hint(name), name, self.environment_name(pid));
                 let hint = self.i18n.msg(&hint).to_string();
                 what = self.i18n.msg(&Msg::SafetyBlockedWithHint { what, hint }).to_string();
+            } else if let ReadOnlyBlock::UnknownFunction(function) = &why
+                && let Some(engine) = classifier.stored_call_engine(function)
+            {
+                // A call nothing lets run on the engine: how its read-only profiles take it.
+                let engine = super::profiles::engine_name(engine).to_string();
+                let hint = Msg::SafetyHintStoredFunction { function: function.clone(), engine };
+                let hint = self.i18n.msg(&hint).to_string();
+                what = self.i18n.msg(&Msg::SafetyBlockedWithHint { what, hint }).to_string();
             }
             let sql = super::runlog::excerpt(sql, 60);
             Some(Notice::new(Msg::SafetyReadOnlyBlocked { environment: environment.clone(), what, sql }, Level::Error))

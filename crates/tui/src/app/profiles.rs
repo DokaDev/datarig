@@ -43,6 +43,12 @@ pub const DRIVERS: [(&str, &str); 6] = [
     ("elasticsearch", "Elasticsearch"),
 ];
 
+/// Engine `e` as the profile form names it ([`DRIVERS`]).
+pub(crate) fn engine_name(e: engine::EngineId) -> &'static str {
+    let key = e.spec().form_key;
+    DRIVERS.iter().find(|d| d.0 == key).map_or(key, |d| d.1)
+}
+
 /// The form's sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {

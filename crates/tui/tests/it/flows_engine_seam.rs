@@ -1675,6 +1675,51 @@ fn an_agreeing_session_keeps_one_engines_rules() {
     }
 }
 
+/// On a read-only profile, a call of a function that is not one of the built-ins the session's
+/// engine checks is refused saying the engine's read-only profiles refuse it as a stored or
+/// loadable function: the engine as the session said it (MariaDB behind the MySQL driver key
+/// too). Nothing is added where the function may be a built-in after all: on a session whose
+/// reports name both engines (a built-in of one of them), and for a built-in only newer servers
+/// have.
+#[test]
+fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
+    let refused = |function: &str, sql: &str, hint: &str| Msg::SafetyReadOnlyBlocked {
+        environment: "prod".into(),
+        what: format!(
+            "this statement calls {function}, which is not a built-in, and a read-only profile refuses \
+             functions whose effects cannot be checked{hint}"
+        ),
+        sql: datarig_tui::app::runlog::excerpt(sql, 60),
+    };
+    let sql = "SELECT date_trunc('day', a) FROM t";
+    // Each engine, and built-ins only its newer servers have.
+    let engines = [
+        (Engine::MySql, "MySQL", &["VECTOR_DIM"][..]),
+        (Engine::MariaDb, "MariaDB", &["VECTOR_DIM", "JSON_PRETTY"][..]),
+    ];
+    for (engine, name, newer) in engines {
+        let lang = engine.said().expect("a MySQL-family language");
+        let mut h = two_engines(true, facts_of(engine), lang);
+        run_all(&mut h, sql);
+        assert!(executes(&mut h).is_empty(), "{name}: nothing sent");
+        let hint = format!(
+            ". Read-only {name} profiles refuse date_trunc as a stored or loadable function: it is not one of \
+             the {name} built-ins they check"
+        );
+        assert_eq!(tab_status(&h), Some(refused("date_trunc", sql, &hint)), "{name}");
+        for function in newer {
+            let newer = format!("SELECT {function}(v) FROM t");
+            run_all(&mut h, &newer);
+            assert!(executes(&mut h).is_empty(), "{name}: {newer}: nothing sent");
+            assert_eq!(tab_status(&h), Some(refused(function, &newer, "")), "{name}: {newer}: no hint");
+        }
+        let mut h = two_engines(true, disagreeing_facts(engine), lang);
+        run_all(&mut h, sql);
+        assert!(executes(&mut h).is_empty(), "{name} greeting, two engines: nothing sent");
+        assert_eq!(tab_status(&h), Some(refused("date_trunc", sql, "")), "{name} greeting, two engines: no hint");
+    }
+}
+
 /// On a profile that asks before a dangerous statement, a session whose reports name two
 /// engines asks when either engine's rules ask: `DO` of a call one engine reads as the user's
 /// code (MariaDB has no `BIN_TO_UUID`; MySQL reads a quoted `DATABASE` as a stored function).

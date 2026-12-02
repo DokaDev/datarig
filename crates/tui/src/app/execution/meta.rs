@@ -198,10 +198,7 @@ impl App {
             return;
         }
         // The engine as the profile form names it.
-        let word = |e: datarig_core::engine::EngineId| {
-            let key = e.spec().form_key;
-            crate::app::profiles::DRIVERS.iter().find(|d| d.0 == key).map_or(key, |d| d.1).to_string()
-        };
+        let word = |e| crate::app::profiles::engine_name(e).to_string();
         let msg = Msg::DbEngineSibling { name: name.to_string(), named: word(named), engine: word(engine) };
         let notice = Notice::new(msg, Level::Info);
         let c = self.conns.entry(id);

@@ -7,6 +7,7 @@ use super::mysql::{self, Judge, Judged};
 use super::repeat::{self, NotRepeatable};
 use super::sqlite;
 use super::{Form, Prepared, ReadOnlyBlock, ReadOnlyContext, Risk, TxStep};
+use crate::engine::EngineId;
 use crate::sql::dialect::{Dialect, Language, MySqlMode};
 
 /// The classifier of one session's statements, with what the session prepared so far (see
@@ -68,6 +69,15 @@ impl Classifier {
     /// ([`crate::engine::RiskRules::refuses_m_bang`]).
     pub fn refuses_m_bang(&self) -> bool {
         self.language().dialect().engine().spec().risk.refuses_m_bang(self.judged())
+    }
+
+    /// The engine a read-only profile names when it refuses a call of `function` (as written)
+    /// as not a built-in, saying the engine's read-only profiles refuse it as a stored or loadable
+    /// function, as the engine's rules say ([`crate::engine::RiskRules::stored_call_hint`]);
+    /// `None` when it says nothing of it.
+    pub fn stored_call_engine(&self, function: &str) -> Option<EngineId> {
+        let engine = self.language().dialect().engine();
+        engine.spec().risk.stored_call_hint(self.judged(), function).then_some(engine)
     }
 
     /// The language it classifies.
