@@ -23,3 +23,12 @@ fn only_a_plain_reads_rest_is_stopped() {
     assert!(!stoppable("EXEC p"));
     assert!(!stoppable("SELECT dbo.f(a) FROM t"));
 }
+
+/// The catalogue is asked about each name the write holds as a literal of its own, a quote
+/// inside doubled: a name never becomes SQL.
+#[test]
+fn the_names_a_write_is_checked_by_are_literals() {
+    let sql = plan::not_undone_sql(&["[dbo].[a'b]".to_string(), "[x]".to_string()]);
+    assert!(sql.contains("(VALUES (N'[dbo].[a''b]'), (N'[x]')) AS v(n)"), "{sql}");
+    assert!(sql.contains("OBJECT_ID(v.n)") && sql.ends_with("OPTION (MAXRECURSION 100)"), "{sql}");
+}

@@ -1,7 +1,8 @@
 //! Query plans: what a database did (or would do) for one statement, as a tree of nodes, in a
 //! model that does not depend on the database ([`Plan`], [`PlanNode`]). PostgreSQL's
 //! `EXPLAIN (FORMAT JSON)` is one source ([`pg`]), MySQL's tree text another ([`mysql`]),
-//! MariaDB's JSON ([`mariadb`]) and SQLite's `EXPLAIN QUERY PLAN` rows ([`sqlite`]) others; the
+//! MariaDB's JSON ([`mariadb`]), SQLite's `EXPLAIN QUERY PLAN` rows ([`sqlite`]) and SQL
+//! Server's XML showplan ([`mssql`]) others; the
 //! format a driver gives picks the reader ([`ExplainFormat::read`]). [`text`] writes a plan the
 //! way `psql` shows a text `EXPLAIN`, from the model alone: nothing is asked of the server again.
 //!
@@ -24,6 +25,7 @@ use crate::sql::risk::mysql::Judge;
 pub mod explain;
 pub mod json;
 pub mod mariadb;
+pub mod mssql;
 pub mod mysql;
 pub mod pg;
 pub mod sqlite;
@@ -195,6 +197,8 @@ pub struct RowsOff {
 pub enum PlanError {
     /// Not JSON.
     Json,
+    /// Not XML (SQL Server's showplan).
+    Xml,
     /// JSON, but not a plan of the source.
     NotAPlan,
     /// More than [`MAX_NODES`] nodes.
@@ -374,6 +378,8 @@ impl ExplainFormat {
                 debug_assert!(!analyze, "SQLite's plans are not asked with ANALYZE");
                 format!("EXPLAIN QUERY PLAN {statement}")
             }
+            // Three batches the driver sends itself; with `ANALYZE` it undoes the statement.
+            ExplainFormat::MssqlShowplanXml => mssql::request_sql(statement, analyze),
         }
     }
 
@@ -404,6 +410,10 @@ impl ExplainFormat {
                 sqlite::parse(text).ok()
             }
             ExplainFormat::SqliteQueryPlan => None,
+            ExplainFormat::MssqlShowplanXml if column == mssql::COLUMN && mssql::is_plan(text) => {
+                mssql::parse(text).ok()
+            }
+            ExplainFormat::MssqlShowplanXml => None,
         }
     }
 
@@ -413,7 +423,10 @@ impl ExplainFormat {
     /// draws them ([`sqlite::text_of`]).
     pub fn plan_of(self, columns: &[ColumnMeta], rows: &[Vec<Cell>]) -> Option<(Plan, String)> {
         match self {
-            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => {
+            ExplainFormat::PostgresJson
+            | ExplainFormat::MySqlTree
+            | ExplainFormat::MariaDbJson
+            | ExplainFormat::MssqlShowplanXml => {
                 let ([c], [row]) = (columns, rows) else { return None };
                 let text = row.first()?.as_deref()?;
                 self.plan_in(&c.name, &c.type_name, text).map(|p| (p, text.to_string()))
@@ -432,7 +445,10 @@ impl ExplainFormat {
     /// `INSERT … VALUES`: no step to plan).
     pub fn no_plan_in(self, columns: &[ColumnMeta], rows: &[Vec<Cell>]) -> bool {
         match self {
-            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => {
+            ExplainFormat::PostgresJson
+            | ExplainFormat::MySqlTree
+            | ExplainFormat::MariaDbJson
+            | ExplainFormat::MssqlShowplanXml => {
                 let ([c], [row]) = (columns, rows) else { return false };
                 row.first().and_then(|t| t.as_deref()).is_some_and(|text| self.says_no_plan(&c.name, text))
             }
@@ -442,7 +458,8 @@ impl ExplainFormat {
 
     /// A result of one column holding `text` is the server saying it has no plan of this format
     /// for the statement (MySQL: `-> <not executable by iterator executor>`, a single-table
-    /// `UPDATE` or `DELETE`, an `INSERT … VALUES`).
+    /// `UPDATE` or `DELETE`, an `INSERT … VALUES`; SQL Server: a showplan of statements without
+    /// a plan, a `DECLARE`).
     pub fn says_no_plan(self, column: &str, text: &str) -> bool {
         match self {
             ExplainFormat::PostgresJson => false,
@@ -451,6 +468,7 @@ impl ExplainFormat {
             }
             ExplainFormat::MariaDbJson => false,
             ExplainFormat::SqliteQueryPlan => false,
+            ExplainFormat::MssqlShowplanXml => column == mssql::COLUMN && mssql::is_empty_showplan(text),
         }
     }
 
@@ -471,6 +489,7 @@ impl ExplainFormat {
             ExplainFormat::MySqlTree => mysql::parse(text),
             ExplainFormat::MariaDbJson => mariadb::parse(text),
             ExplainFormat::SqliteQueryPlan => sqlite::parse(text),
+            ExplainFormat::MssqlShowplanXml => mssql::parse(text),
         }
     }
 
@@ -483,6 +502,7 @@ impl ExplainFormat {
             ExplainFormat::MariaDbJson => false,
             // Kept as the shell draws its rows ([`sqlite::text_of`]).
             ExplainFormat::SqliteQueryPlan => true,
+            ExplainFormat::MssqlShowplanXml => false,
         }
     }
 
@@ -490,7 +510,10 @@ impl ExplainFormat {
     /// one is read whole, never page by page.
     pub fn plan_in_rows(self) -> bool {
         match self {
-            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => false,
+            ExplainFormat::PostgresJson
+            | ExplainFormat::MySqlTree
+            | ExplainFormat::MariaDbJson
+            | ExplainFormat::MssqlShowplanXml => false,
             ExplainFormat::SqliteQueryPlan => true,
         }
     }
@@ -502,7 +525,7 @@ impl ExplainFormat {
         match self {
             ExplainFormat::MySqlTree => line.trim_start_matches(' ').starts_with("-> "),
             ExplainFormat::SqliteQueryPlan => true,
-            ExplainFormat::PostgresJson | ExplainFormat::MariaDbJson => false,
+            ExplainFormat::PostgresJson | ExplainFormat::MariaDbJson | ExplainFormat::MssqlShowplanXml => false,
         }
     }
 
@@ -510,8 +533,9 @@ impl ExplainFormat {
     /// without them (MySQL's tree) the measured total is the roots' times.
     pub fn reports_statement_times(self) -> bool {
         match self {
-            // MariaDB's: a measured plan's optimizer time and its root's.
-            ExplainFormat::PostgresJson | ExplainFormat::MariaDbJson => true,
+            // MariaDB's: a measured plan's optimizer time and its root's. SQL Server's: its
+            // compile time and the measured statement's elapsed time.
+            ExplainFormat::PostgresJson | ExplainFormat::MariaDbJson | ExplainFormat::MssqlShowplanXml => true,
             ExplainFormat::MySqlTree => false,
             ExplainFormat::SqliteQueryPlan => false,
         }
@@ -527,7 +551,10 @@ impl ExplainFormat {
     /// nothing ([`Why::NotOnEngine`]).
     pub fn analyse_refused(self) -> Option<Why> {
         match self {
-            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => None,
+            ExplainFormat::PostgresJson
+            | ExplainFormat::MySqlTree
+            | ExplainFormat::MariaDbJson
+            | ExplainFormat::MssqlShowplanXml => None,
             ExplainFormat::SqliteQueryPlan => Some(Why::NotOnEngine),
         }
     }
@@ -536,7 +563,10 @@ impl ExplainFormat {
     /// ([`ExplainFormat::estimated_rows`] may answer): SQLite's estimate nothing.
     pub fn estimates(self) -> bool {
         match self {
-            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MariaDbJson => true,
+            ExplainFormat::PostgresJson
+            | ExplainFormat::MySqlTree
+            | ExplainFormat::MariaDbJson
+            | ExplainFormat::MssqlShowplanXml => true,
             ExplainFormat::SqliteQueryPlan => false,
         }
     }
@@ -546,7 +576,8 @@ impl ExplainFormat {
     /// `LIMIT` is not read from it ([`limits_rows`]).
     pub fn shows_limit(self) -> bool {
         match self {
-            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree => true,
+            // SQL Server's: a `TOP` or an `OFFSET … FETCH` is a `Top` node over what it keeps.
+            ExplainFormat::PostgresJson | ExplainFormat::MySqlTree | ExplainFormat::MssqlShowplanXml => true,
             ExplainFormat::MariaDbJson => false,
             // No estimate at all ([`ExplainFormat::estimates`]).
             ExplainFormat::SqliteQueryPlan => false,
@@ -561,6 +592,7 @@ impl ExplainFormat {
             ExplainFormat::MySqlTree => false,
             ExplainFormat::MariaDbJson => false,
             ExplainFormat::SqliteQueryPlan => false,
+            ExplainFormat::MssqlShowplanXml => false,
         }
     }
 
@@ -589,6 +621,11 @@ impl ExplainFormat {
                 ExplainFormat::SqliteQueryPlan,
                 Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
             ) => Err(explain::NotJson::Unreadable),
+            // T-SQL has no `EXPLAIN` to ask again.
+            (
+                ExplainFormat::MssqlShowplanXml,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
+            ) => Err(explain::NotJson::Unreadable),
         }
     }
 
@@ -612,6 +649,11 @@ impl ExplainFormat {
             // it came.
             (
                 ExplainFormat::SqliteQueryPlan,
+                Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
+            ) => Err(explain::NotJson::Unreadable),
+            // T-SQL has no `EXPLAIN` to ask again.
+            (
+                ExplainFormat::MssqlShowplanXml,
                 Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql,
             ) => Err(explain::NotJson::Unreadable),
         }

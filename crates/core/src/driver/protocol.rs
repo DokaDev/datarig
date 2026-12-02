@@ -355,6 +355,11 @@ pub enum DbError {
     /// `schema.table (engine)`; none when the text could not be read for its names (an
     /// executable comment, a text too long).
     NotUndoable(Vec<String>),
+    /// SQL Server: the plan action's batch was not sent, for why
+    /// ([`crate::sql::plan::mssql::Refusal`]): a statement the plan alone would not leave
+    /// unrun, a statement `ANALYZE` does not measure, or a write whose changes the rollback may
+    /// not undo.
+    PlanRefused(crate::sql::plan::mssql::Refusal),
     /// MySQL: an Apply changes one of several rows the same in every column
     /// ([`crate::edit::Step::one`], written with `LIMIT 1`) while the session's binary log takes
     /// statements as they are written (`binlog_format` here; `None` when it could not be read):
@@ -480,6 +485,7 @@ impl DbError {
             | DbError::ApplyKept
             | DbError::ApplyNotesOff
             | DbError::NotUndoable(_)
+            | DbError::PlanRefused(_)
             | DbError::StatementLogged(_)
             | DbError::NotAPlainRead
             | DbError::NextTransactionSet

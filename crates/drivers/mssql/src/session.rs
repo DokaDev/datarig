@@ -216,13 +216,26 @@ impl Served {
 
     /// [`Served::stop`] without an answer: why the session is lost, when it is (nothing sent).
     pub(crate) async fn halt(&mut self, id: u64) -> Result<(), DbError> {
+        self.attend().await?;
+        self.settle(id).await
+    }
+
+    /// The attention signal, read to its acknowledgement, and nothing asked after it: a session
+    /// still planning (`SHOWPLAN_XML`) would answer a question with a plan, so its option goes off
+    /// first and [`Served::settle`] comes after. Why the session is lost, when it is.
+    pub(crate) async fn attend(&mut self) -> Result<(), DbError> {
         let acknowledged = tokio::time::timeout(CANCEL_ACK_WAIT, self.conn.cancel_query()).await;
         let _ = self.conn.take_transaction_events();
         match acknowledged {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(db_error(&e)),
-            Err(_) => return Err(DbError::NoAnswer(CANCEL_ACK_WAIT)),
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(db_error(&e)),
+            Err(_) => Err(DbError::NoAnswer(CANCEL_ACK_WAIT)),
         }
+    }
+
+    /// Whether a transaction is still open, as the server says (`@@TRANCOUNT`), said for run `id`
+    /// when it changed. Why the session is lost, when it is.
+    pub(crate) async fn settle(&mut self, id: u64) -> Result<(), DbError> {
         let n = query::trancount(&mut self.conn).await?;
         self.tx_now(id, n > 0, false);
         Ok(())
@@ -343,6 +356,7 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
         (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
         (SessionRole::Query, DbCommand::Count { id, sql, limit }) => own::count(s, id, &sql, limit).await,
         (SessionRole::Query, DbCommand::GroupCount { id, sql, limit }) => own::group_count(s, id, &sql, limit).await,
+        (SessionRole::Query, DbCommand::Estimate { id, sql }) => own::estimate(s, id, &sql).await,
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::mssql::repeatable(&sql).map_err(DbError::NotRepeatable);
             s.io.send(DbEvent::RepeatChecked { id, result });

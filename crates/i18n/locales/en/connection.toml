@@ -73,6 +73,13 @@
 "db.not_undoable.triggers_hidden" = "its triggers are not visible to this account"
 "db.not_undoable_no_trigger" = "not run: EXPLAIN ANALYZE runs the statement, and whether a rollback undoes all it would change in {tables} cannot be checked (triggers are listed only to an account with the TRIGGER privilege). EXPLAIN without ANALYZE shows the plan; to measure it, use an account granted the TRIGGER privilege on those tables directly (a grant through a role is not seen)"
 "db.not_undoable" = "not run: EXPLAIN ANALYZE runs the statement, and a rollback cannot undo what it would change in {tables} (not InnoDB, a view, or a table with triggers). EXPLAIN without ANALYZE shows the plan"
+"db.plan_refused.planned" = "not sent: the plan is asked of a batch of SELECT, INSERT, UPDATE, DELETE, MERGE, DECLARE, SET @variable and EXEC statements only. A SET of an option or a USE would take effect even while SQL Server only plans"
+"db.plan_refused.measured" = "not sent: ANALYZE runs the statement inside a transaction rolled back after it, so it measures one SELECT, INSERT, UPDATE, DELETE or MERGE that only reads or writes rows. The plan without ANALYZE shows the others"
+"db.plan_refused.not_undone" = "not sent: ANALYZE runs the statement inside a transaction rolled back after it, and the rollback may not undo what it would change in {objects}. The plan without ANALYZE shows it"
+"db.plan_refused.view" = "a view"
+"db.plan_refused.synonym" = "a synonym"
+"db.plan_refused.other_database" = "another database's"
+"db.plan_refused.hidden" = "its catalogue is not all visible to this account: no VIEW DEFINITION"
 "db.statement_logged" = "\"just one\" of identical rows is changed with LIMIT 1, and this session's binary log keeps statements as written (binlog_format = {format}): a replica picks its own row and could change a different one. Change all of them, or log rows (binlog_format = ROW or MIXED)"
 "db.statement_logged_unread" = "\"just one\" of identical rows is changed with LIMIT 1, which a replica repeats safely only when the binary log keeps rows, and this session's binlog_format could not be read"
 "db.rows_not_read" = { one = "the statement ran and returned rows after all: only its first row was read, the rest cannot be fetched", other = "the statement ran and returned rows after all: only its first {count} rows were read, the rest cannot be fetched" }

@@ -36,7 +36,7 @@
 
 use super::repeat::NotRepeatable;
 use super::session_set::{SessionSet, SetProblem, judge};
-use super::{Class, Danger, Form, MAX_BYTES, NoWhere, Risk};
+use super::{Class, Danger, Explain, Form, MAX_BYTES, NoWhere, Risk};
 use crate::sql::lexer::mssql::{lex, unreadable};
 use crate::sql::lexer::{Tok, Token};
 use crate::sql::split::{mssql_batches, split_mssql};
@@ -409,14 +409,35 @@ fn cut(ws: &[W], from: usize) -> usize {
     ws.len()
 }
 
-/// The risk of `sql`: one statement or several (their worst).
+/// The risk of `sql`: one statement or several (their worst). The plan action's text
+/// ([`crate::sql::plan::mssql::request`]) is its statement's plan: a read that runs nothing
+/// ([`Explain::Plan`]), or with `ANALYZE` the statement's own risk, run inside a transaction
+/// the driver rolls back ([`Explain::Analyze`]).
 pub fn classify(sql: &str) -> Risk {
+    if let Some(r) = crate::sql::plan::mssql::request(sql) {
+        return match r.analyze {
+            false => Risk { explain: Explain::Plan, ..Risk::of(Class::Read) },
+            true => Risk { explain: Explain::Analyze, ..classify(r.statement) },
+        };
+    }
     match statements(sql) {
         Err(Unread::Unreadable) => Risk::danger(Class::Unknown, Danger::Unparsed),
         Err(Unread::TooLong) => Risk::danger(Class::Unknown, Danger::TooComplex),
         Err(Unread::Go) => unrecognized(),
         Ok(stmts) => stmts.iter().map(|ws| statement(ws)).reduce(Risk::merge).unwrap_or_else(unrecognized),
     }
+}
+
+/// The first word of each statement of `sql` as [`classify`] cuts them, upper case (`(` for one
+/// that starts with a parenthesis), and whether a variable comes right after it (`SET @x`);
+/// `None` when the text is not read as statements.
+pub fn heads(sql: &str) -> Option<Vec<(String, bool)>> {
+    let stmts = statements(sql).ok()?;
+    let head = |ws: &Vec<W>| {
+        let first = if ws[0].kind == Tok::LParen { "(".to_string() } else { ws[0].text.to_ascii_uppercase() };
+        (first, ws.get(1).is_some_and(|w| w.kind == Tok::Variable))
+    };
+    Some(stmts.iter().filter(|ws| !ws.is_empty()).map(head).collect())
 }
 
 /// A `WITH` clause, read from its `WITH`.

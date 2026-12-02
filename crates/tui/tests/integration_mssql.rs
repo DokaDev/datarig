@@ -1,6 +1,6 @@
 //! The explorer -> a real SQL Server, driven through `App` like the binary does (2022 and 2025
 //! in CI's `integration (SQL Server)` jobs): a profile connects and runs statements, a batch of
-//! several among them.
+//! several among them; the plan action shows a statement's plan.
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for the driver's tests; unset, each test prints `SKIPPED` (with
 //! `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only a temporary table is made.
@@ -420,4 +420,77 @@ async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
     insta::assert_snapshot!("mssql_ddl_80x24", screen(&mut app, 80, 24));
     drop(app);
     setup(&url, &[DROP_TREE]).await;
+}
+
+/// The plan action on SQL Server: the statement under the cursor planned (never run) and shown
+/// as a tree; with `ANALYZE` a read measured and a write measured and rolled back; `ANALYZE` of
+/// DDL refused with why, nothing sent. Only temporary tables are made (a table of the database
+/// would take schema locks the explorer's test, running beside it, does not wait for).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_is_asked_as_a_showplan_and_shown_as_a_tree() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::tabs::ResultView;
+    let Some(url) = url("a_plan_is_asked_as_a_showplan_and_shown_as_a_tree") else { return };
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    app.run(vec!["CREATE TABLE #zz_plan (id int PRIMARY KEY, v int)".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    app.run(vec![
+        "INSERT INTO #zz_plan SELECT TOP (40) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)), 1 FROM sys.all_objects"
+            .into(),
+    ]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    let total = async |app: &mut App, rx: &mut UnboundedReceiver<AppEvent>| {
+        app.run(vec!["SELECT SUM(v) FROM #zz_plan".into()]);
+        pump(app, rx, 30, |a| idle(a) && cell(a).is_some()).await;
+        cell(app)
+    };
+    let before = total(&mut app, &mut rx).await;
+    assert_eq!(before.as_deref(), Some("40"));
+
+    edit(&mut app, "SELECT id, v FROM #zz_plan WHERE id < 10 ORDER BY v", 0, 0);
+    app.dispatch(Action::Explain(false));
+    pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.plan.is_some()).await;
+    assert_eq!(
+        app.tab().shown_sql(),
+        "SET SHOWPLAN_XML ON\nGO\nSELECT id, v FROM #zz_plan WHERE id < 10 ORDER BY v\nGO\nSET SHOWPLAN_XML OFF"
+    );
+    assert_eq!(app.tab().exec.view, ResultView::Plan, "shown as a plan");
+    let plan = &app.tab().exec.plan.as_ref().unwrap().plan;
+    assert!(!plan.analyzed);
+    let ops: Vec<&str> = plan.nodes.iter().map(|n| n.op.as_str()).collect();
+    assert!(ops.iter().any(|op| op.starts_with("Clustered Index Seek")), "{ops:?}");
+
+    // A write's plan: planned, never run.
+    edit(&mut app, "UPDATE #zz_plan SET v = v + 1 WHERE id < 5", 0, 0);
+    app.dispatch(Action::Explain(false));
+    pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().shown_sql().contains("UPDATE")).await;
+    assert!(app.tab().exec.plan.as_ref().is_some_and(|p| !p.plan.analyzed));
+    assert_eq!(total(&mut app, &mut rx).await, before, "never run");
+
+    // With ANALYZE: measured, and the write rolled back.
+    edit(&mut app, "UPDATE #zz_plan SET v = v + 1 WHERE id < 5", 0, 0);
+    app.dispatch(Action::Explain(true));
+    pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().shown_sql().starts_with("SET STATISTICS XML ON")).await;
+    let plan = &app.tab().exec.plan.as_ref().expect("a measured plan").plan;
+    assert!(plan.analyzed && plan.nodes.iter().any(|n| n.actual.is_some_and(|a| a.rows * a.loops == 4.0)));
+    assert_eq!(total(&mut app, &mut rx).await, before, "rolled back");
+
+    // ANALYZE of DDL: refused with why, nothing made.
+    edit(&mut app, "SELECT * INTO #zz_plan_made FROM #zz_plan", 0, 0);
+    app.dispatch(Action::Explain(true));
+    pump(&mut app, &mut rx, 30, |a| idle(a) && tab_status(a).contains("not sent")).await;
+    assert!(tab_status(&app).contains("measures one SELECT, INSERT, UPDATE, DELETE or MERGE"), "{}", tab_status(&app));
+    app.run(vec!["SELECT CASE WHEN OBJECT_ID(N'tempdb..#zz_plan_made') IS NULL THEN 0 ELSE 1 END".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("0"));
 }

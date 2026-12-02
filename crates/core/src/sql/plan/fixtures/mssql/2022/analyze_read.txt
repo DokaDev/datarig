@@ -1,0 +1,342 @@
+analyze_scan: 1 nodes, estimate Some(200), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Clustered Index Scan [dbo].[zz_plan_c].[zz_plan_c_pk] rows=Some(200.0) cost=Some("0.0035") actual=200x1 ms=Some(0.0)/Some(0.0)
+    | Actual Rows Read: 200
+    | Logical Reads: 3
+  = Optimisation: TRIVIAL
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_seek: 1 nodes, estimate Some(1), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Clustered Index Seek [dbo].[zz_plan_c].[zz_plan_c_pk] rows=Some(1.0) cost=Some("0.0033") actual=1x1 ms=Some(0.0)/Some(0.0)
+    | Seek Keys: [zz_plan_c].[id] = CONVERT_IMPLICIT(int,[@1],0)
+    | Actual Rows Read: 1
+    | Logical Reads: 2
+  = Optimisation: TRIVIAL
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+  = Parameters:
+  =   @1 = (5)
+analyze_lookup: 1 nodes, estimate Some(10), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(10.0) cost=Some("0.0092") actual=10x1 ms=Some(0.0)/Some(0.0)
+    | Estimated Rows Read: 2000
+    | Predicate: [shop].[dbo].[zz_plan_o].[c_id]=(7)
+    | Actual Rows Read: 2000
+    | Logical Reads: 8
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+  = Parameters:
+  =   @1 = (7)
+analyze_join_group_sort: 7 nodes, estimate Some(2), more plans 0, analyzed true, timed true, measure Time, planning Some(3.0), execution Some(2.0)
+  Sort rows=Some(2.0) cost=Some("0.077") actual=2x1 ms=Some(2.0)/Some(0.0)
+    | Order By: [Expr1002] DESC
+    Compute Scalar rows=Some(2.0) cost=Some("0.0656") ms=Some(2.0)/Some(0.0)
+      Stream Aggregate (Aggregate) rows=Some(2.0) cost=Some("0.0656") actual=2x1 ms=Some(2.0)/Some(0.0)
+        | Group By: [c].[city]
+        Sort rows=Some(580.0) cost=Some("0.0652") actual=580x1 ms=Some(2.0)/Some(1.0)
+          | Order By: [c].[city] ASC
+          Hash Match (Inner Join) rows=Some(580.0) cost=Some("0.0456") actual=580x1 ms=Some(1.0)/Some(1.0)
+            | Hash Keys Build: [c].[id]
+            | Hash Keys Probe: [o].[c_id]
+            | Probe Residual: [shop].[dbo].[zz_plan_c].[id] as [c].[id]=[shop].[dbo].[zz_plan_o].[c_id] as [o].[c_id]
+            Index Seek [dbo].[zz_plan_c].[zz_plan_c_city] [c] rows=Some(58.0) cost=Some("0.0033") actual=58x1 ms=Some(0.0)/Some(0.0)
+              | Seek Keys: [c].[city] = N'city1' OR [c].[city] = N'city2'
+              | Actual Rows Read: 58
+              | Logical Reads: 4
+            Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] [o] rows=Some(2000.0) cost=Some("0.0092") actual=2000x1 ms=Some(0.0)/Some(0.0)
+              | Actual Rows Read: 2000
+              | Logical Reads: 8
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = Memory grant: 1672 KB, 352 KB used
+  = CPU time: 2 ms
+analyze_hash_join: 5 nodes, estimate Some(1), more plans 0, analyzed true, timed true, measure Time, planning Some(1.0), execution Some(0.0)
+  Compute Scalar rows=Some(1.0) cost=Some("0.0457") ms=Some(0.0)/Some(0.0)
+    Stream Aggregate (Aggregate) rows=Some(1.0) cost=Some("0.0457") actual=1x1 ms=Some(0.0)/Some(0.0)
+      Hash Match (Inner Join) rows=Some(1010.32) cost=Some("0.0451") actual=1029x1 ms=Some(0.0)/Some(0.0)
+        | Hash Keys Build: [o1].[amount]
+        | Hash Keys Probe: [o2].[amount]
+        | Probe Residual: [shop].[dbo].[zz_plan_o].[amount] as [o2].[amount]=[shop].[dbo].[zz_plan_o].[amount] as [o1].[amount]
+        Clustered Index Seek [dbo].[zz_plan_o].[zz_plan_o_pk] [o1] rows=Some(49.0) cost=Some("0.0033") actual=49x1 ms=Some(0.0)/Some(0.0)
+          | Seek Keys: [o1].[id] < (50)
+          | Actual Rows Read: 49
+          | Logical Reads: 2
+        Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] [o2] rows=Some(2000.0) cost=Some("0.0092") actual=2000x1 ms=Some(0.0)/Some(0.0)
+          | Actual Rows Read: 2000
+          | Logical Reads: 8
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = Memory grant: 1080 KB, 320 KB used
+  = CPU time: 0 ms
+analyze_subquery_in: 5 nodes, estimate Some(5), more plans 0, analyzed true, timed true, measure Time, planning Some(3.0), execution Some(0.0)
+  Top rows=Some(5.0) cost=Some("0.0256") actual=5x1 ms=Some(0.0)/Some(0.0)
+    | Top Expression: (5)
+    Nested Loops (Inner Join) rows=Some(5.0) cost=Some("0.0256") actual=5x1 ms=Some(0.0)/Some(0.0) early-stop
+      | Estimated Rows Without Row Goal: 92.4321
+      | Outer References: [zz_plan_o].[c_id]
+      Hash Match (Flow Distinct) rows=Some(5.0) cost=Some("0.0215") actual=5x1 ms=Some(0.0)/Some(0.0) early-stop
+        | Estimated Rows Without Row Goal: 92.4321
+        | Hash Keys Build: [zz_plan_o].[c_id]
+        | Build Residual: [shop].[dbo].[zz_plan_o].[c_id] = [shop].[dbo].[zz_plan_o].[c_id]
+        Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(6.20605) cost=Some("0.0036") actual=5x1 ms=Some(0.0)/Some(0.0) early-stop
+          | Estimated Rows Read: 2000
+          | Estimated Rows Without Row Goal: 120
+          | Predicate: [shop].[dbo].[zz_plan_o].[amount]>(90)
+          | Actual Rows Read: 95
+          | Logical Reads: 2
+      Clustered Index Seek [dbo].[zz_plan_c].[zz_plan_c_pk] rows=Some(1.0) cost=Some("0.0041") actual=1x5 ms=Some(0.0)/Some(0.0)
+        | Estimated Executions: 5.98
+        | Seek Keys: [zz_plan_c].[id] = [shop].[dbo].[zz_plan_o].[c_id]
+        | Actual Rows Read: 5
+        | Logical Reads: 10
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = Memory grant: 1040 KB, 320 KB used
+  = CPU time: 0 ms
+analyze_not_exists: 4 nodes, estimate Some(181), more plans 0, analyzed true, timed true, measure Time, planning Some(2.0), execution Some(0.0)
+  Merge Join (Left Anti Semi Join) rows=Some(180.835) cost=Some("0.0312") actual=180x1 ms=Some(0.0)/Some(0.0)
+    Clustered Index Scan [dbo].[zz_plan_c].[zz_plan_c_pk] [c] rows=Some(200.0) cost=Some("0.0035") actual=200x1 ms=Some(0.0)/Some(0.0)
+      | Actual Rows Read: 200
+      | Logical Reads: 3
+    Sort (Distinct Sort) rows=Some(19.1648) cost=Some("0.0216") actual=20x1 ms=Some(0.0)/Some(0.0)
+      | Order By: [o].[c_id] ASC
+      Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] [o] rows=Some(20.0) cost=Some("0.0092") actual=20x1 ms=Some(0.0)/Some(0.0)
+        | Estimated Rows Read: 2000
+        | Predicate: [shop].[dbo].[zz_plan_o].[amount] as [o].[amount]=(96)
+        | Actual Rows Read: 2000
+        | Logical Reads: 8
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = Memory grant: 1024 KB, 16 KB used
+  = CPU time: 0 ms
+analyze_union: 4 nodes, estimate Some(4), more plans 0, analyzed true, timed true, measure Time, planning Some(1.0), execution Some(0.0)
+  Merge Join (Union) rows=Some(3.97554) cost=Some("0.0176") actual=3x1 ms=Some(0.0)/Some(0.0)
+    Clustered Index Seek [dbo].[zz_plan_c].[zz_plan_c_pk] rows=Some(2.0) cost=Some("0.0033") actual=2x1 ms=Some(0.0)/Some(0.0)
+      | Seek Keys: [zz_plan_c].[id] < (3)
+      | Actual Rows Read: 2
+      | Logical Reads: 2
+    Stream Aggregate (Aggregate) rows=Some(1.9955) cost=Some("0.0087") actual=2x1 ms=Some(0.0)/Some(0.0)
+      | Group By: [zz_plan_o].[c_id]
+      Index Scan [dbo].[zz_plan_o].[zz_plan_o_c] rows=Some(2.0) cost=Some("0.0077") actual=2x1 ms=Some(0.0)/Some(0.0)
+        | Estimated Rows Read: 2000
+        | Predicate: [shop].[dbo].[zz_plan_o].[id]<(3)
+        | Actual Rows Read: 2000
+        | Logical Reads: 6
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_cte_recursive: 13 nodes, estimate Some(1), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Compute Scalar rows=Some(1.0) cost=Some("0") ms=Some(0.0)/Some(0.0)
+    Stream Aggregate (Aggregate) rows=Some(1.0) cost=Some("0") actual=1x1 ms=Some(0.0)/Some(0.0)
+      Index Spool (Lazy Spool) rows=Some(4.0) cost=Some("0") actual=20x1 ms=Some(0.0)/Some(0.0)
+        | Logical Reads: 41
+        Concatenation rows=Some(4.0) cost=Some("0") actual=20x1 ms=Some(0.0)/Some(0.0)
+          Compute Scalar rows=Some(1.0) cost=Some("0") ms=Some(0.0)/Some(0.0)
+            | Estimated Executions: 5
+            Constant Scan rows=Some(1.0) cost=Some("0") actual=1x1 ms=Some(0.0)/Some(0.0)
+          Assert rows=Some(4.0) cost=Some("0") actual=19x1 ms=Some(0.0)/Some(0.0)
+            | Estimated Executions: 5
+            | Predicate: CASE WHEN [Expr1011]>(100) THEN (0) ELSE NULL END
+            Nested Loops (Inner Join) rows=Some(4.0) cost=Some("0") actual=19x1 ms=Some(0.0)/Some(0.0)
+              | Estimated Executions: 5
+              | Outer References: [Expr1011], [Recr1001]
+              Compute Scalar rows=Some(1.0) cost=Some("0") ms=Some(0.0)/Some(0.0)
+                | Estimated Executions: 5
+                Table Spool (Lazy Spool) rows=Some(1.0) cost=Some("0") actual=20x1 ms=Some(0.0)/Some(0.0)
+                  | Estimated Executions: 5
+              Compute Scalar rows=Some(1.0) cost=Some("0") ms=Some(0.0)/Some(0.0)
+                | Estimated Executions: 4
+                Filter rows=Some(1.0) cost=Some("0") actual=0.95x20 ms=Some(0.0)/Some(0.0)
+                  | Estimated Executions: 4
+                  | Predicate: [Recr1001]<(20)
+                  Constant Scan rows=Some(1.0) cost=Some("0") actual=1x19 ms=Some(0.0)/Some(0.0)
+                    | Estimated Executions: 4
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_window: 5 nodes, estimate Some(30), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Sequence Project (Compute Scalar) rows=Some(30.0) cost=Some("0.0217") actual=30x1 ms=Some(0.0)/Some(0.0)
+    Segment rows=Some(30.0) cost=Some("0.0217") actual=30x1 ms=Some(0.0)/Some(0.0)
+      | Group By: [zz_plan_o].[c_id], [zz_plan_o].[amount]
+      Segment rows=Some(30.0) cost=Some("0.0217") actual=30x1 ms=Some(0.0)/Some(0.0)
+        | Group By: [zz_plan_o].[c_id]
+        Sort rows=Some(30.0) cost=Some("0.0217") actual=30x1 ms=Some(0.0)/Some(0.0)
+          | Order By: [zz_plan_o].[c_id] ASC, [zz_plan_o].[amount] DESC
+          Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(30.0) cost=Some("0.0092") actual=30x1 ms=Some(0.0)/Some(0.0)
+            | Estimated Rows Read: 2000
+            | Predicate: [shop].[dbo].[zz_plan_o].[c_id]<(4)
+            | Actual Rows Read: 2000
+            | Logical Reads: 8
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = Memory grant: 1024 KB, 16 KB used
+  = CPU time: 0 ms
+analyze_derived: 4 nodes, estimate Some(7), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Filter rows=Some(6.99909) cost=Some("0.0036") actual=7x1 ms=Some(0.0)/Some(0.0)
+    | Predicate: [Expr1002]>(10)
+    Compute Scalar rows=Some(7.0) cost=Some("0.0036") ms=Some(0.0)/Some(0.0)
+      Stream Aggregate (Aggregate) rows=Some(7.0) cost=Some("0.0036") actual=7x1 ms=Some(0.0)/Some(0.0)
+        | Group By: [zz_plan_c].[city]
+        Index Scan [dbo].[zz_plan_c].[zz_plan_c_city] rows=Some(200.0) cost=Some("0.0035") actual=200x1 ms=Some(0.0)/Some(0.0)
+          | Actual Rows Read: 200
+          | Logical Reads: 2
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_never_executed: 5 nodes, estimate Some(1), more plans 0, analyzed true, timed true, measure Time, planning Some(1.0), execution Some(0.0)
+  Nested Loops (Inner Join) rows=Some(1.0) cost=Some("0.0099") actual=0x1 ms=Some(0.0)/Some(0.0)
+    Clustered Index Seek [dbo].[zz_plan_c].[zz_plan_c_pk] [c] rows=Some(1.0) cost=Some("0.0033") actual=0x1 ms=Some(0.0)/Some(0.0)
+      | Seek Keys: [c].[id] = (-1)
+      | Logical Reads: 2
+    Nested Loops (Inner Join) rows=Some(1.0) cost=Some("0.0066") actual=0x0 ms=Some(0.0)/Some(0.0)
+      | Outer References: [o].[id]
+      Index Seek [dbo].[zz_plan_o].[zz_plan_o_c] [o] rows=Some(1.0) cost=Some("0.0033") actual=0x0 ms=Some(0.0)/Some(0.0)
+        | Seek Keys: [o].[c_id] = (-1)
+      Clustered Index Seek [dbo].[zz_plan_o].[zz_plan_o_pk] [o] rows=Some(1.0) cost=Some("0.0033") actual=0x0 ms=Some(0.0)/Some(0.0)
+        | Seek Keys: [o].[id] = [shop].[dbo].[zz_plan_o].[id] as [o].[id]
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_scalar_sub: 5 nodes, estimate Some(4), more plans 0, analyzed true, timed true, measure Time, planning Some(2.0), execution Some(0.0)
+  Compute Scalar rows=Some(4.0) cost=Some("0.0264") ms=Some(0.0)/Some(0.0)
+    Nested Loops (Left Outer Join) rows=Some(4.0) cost=Some("0.0264") actual=4x1 ms=Some(0.0)/Some(0.0)
+      | Outer References: [c].[id]
+      Clustered Index Seek [dbo].[zz_plan_c].[zz_plan_c_pk] [c] rows=Some(4.0) cost=Some("0.0033") actual=4x1 ms=Some(0.0)/Some(0.0)
+        | Seek Keys: [c].[id] < (5)
+        | Actual Rows Read: 4
+        | Logical Reads: 2
+      Stream Aggregate (Aggregate) rows=Some(1.0) cost=Some("0.0231") actual=1x4 ms=Some(0.0)/Some(0.0)
+        | Estimated Executions: 4
+        Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] [o] rows=Some(10.0) cost=Some("0.016") actual=10x4 ms=Some(0.0)/Some(0.0)
+          | Estimated Executions: 4
+          | Estimated Rows Read: 2000
+          | Predicate: [shop].[dbo].[zz_plan_o].[c_id] as [o].[c_id]=[shop].[dbo].[zz_plan_c].[id] as [c].[id] AND [shop].[dbo].[zz_plan_o].[c_id] as [o].[c_id]<(5)
+          | Actual Rows Read: 8000
+          | Logical Reads: 32
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_page: 2 nodes, estimate Some(50), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Top rows=Some(50.0) cost=Some("0.0035") actual=50x1 ms=Some(0.0)/Some(0.0)
+    | Top Expression: (50)
+    Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(50.0) cost=Some("0.0034") actual=50x1 ms=Some(0.0)/Some(0.0) early-stop
+      | Estimated Rows Read: 2000
+      | Estimated Rows Without Row Goal: 1770
+      | Predicate: [shop].[dbo].[zz_plan_o].[amount]>(10)
+      | Actual Rows Read: 60
+      | Logical Reads: 2
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_parallel: 8 nodes, estimate Some(200), more plans 0, analyzed true, timed true, measure Time, planning Some(1.0), execution Some(4.0)
+  Parallelism (Gather Streams) rows=Some(200.0) cost=Some("0.1146") actual=200x1 ms=Some(5.0)/Some(2.0)
+    | Parallel: true
+    Stream Aggregate (Aggregate) rows=Some(200.0) cost=Some("0.086") actual=200x1 ms=Some(3.0)/Some(0.0)
+      | Parallel: true
+      | Group By: [o1].[c_id]
+      | Threads: 8
+      Parallelism (Repartition Streams) rows=Some(2000.0) cost=Some("0.0856") actual=2000x1 ms=Some(3.0)/Some(2.0)
+        | Parallel: true
+        | Partition Columns: [o1].[c_id]
+        | Order By: [o1].[c_id] ASC
+        | Threads: 8
+        Nested Loops (Inner Join) rows=Some(2000.0) cost=Some("0.0454") actual=2000x1 ms=Some(1.0)/Some(0.0)
+          | Parallel: true
+          | Threads: 8
+          Parallelism (Distribute Streams) rows=Some(1.0) cost=Some("0.0374") actual=8x1 ms=Some(1.0)/Some(1.0)
+            | Parallel: true
+            | Threads: 8
+            Stream Aggregate (Aggregate) rows=Some(1.0) cost=Some("0.0089") actual=1x1 ms=Some(0.0)/Some(0.0)
+              Index Scan [dbo].[zz_plan_o].[zz_plan_o_c] [o2] rows=Some(2000.0) cost=Some("0.0077") actual=2000x1 ms=Some(0.0)/Some(0.0)
+                | Actual Rows Read: 2000
+                | Logical Reads: 6
+          Index Scan [dbo].[zz_plan_o].[zz_plan_o_c] [o1] rows=Some(2000.0) cost=Some("0.0059") actual=2000x1 ms=Some(0.0)/Some(0.0)
+            | Parallel: true
+            | Actual Rows Read: 2000
+            | Logical Reads: 13
+            | Threads: 8
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = Degree of parallelism: 8
+  = Memory grant: 6472 KB, 6472 KB used
+  = CPU time: 12 ms
+analyze_columnstore: 3 nodes, estimate Some(200), more plans 0, analyzed true, timed true, measure Time, planning Some(1.0), execution Some(1.0)
+  Compute Scalar rows=Some(200.0) cost=Some("0.0076") actual=200x1 ms=Some(0.0)/Some(0.0)
+    | Execution Mode: Batch
+    Hash Match (Aggregate) rows=Some(200.0) cost=Some("0.0076") actual=200x1 ms=Some(0.0)/Some(0.0)
+      | Execution Mode: Batch
+      | Hash Keys Build: [zz_plan_s].[c_id]
+      | Build Residual: [shop].[dbo].[zz_plan_s].[c_id] = [shop].[dbo].[zz_plan_s].[c_id]
+      Clustered Index Scan [dbo].[zz_plan_s].[zz_plan_s_cs] rows=Some(2000.0) cost=Some("0.0041") actual=2000x1 ms=Some(0.0)/Some(0.0)
+        | Execution Mode: Batch
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = Memory grant: 3112 KB, 688 KB used
+  = CPU time: 1 ms
+analyze_update: 2 nodes, estimate Some(10), more plans 0, analyzed true, timed true, measure Time, planning Some(1.0), execution Some(0.0)
+  Clustered Index Update (Update) [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(10.0) cost=Some("0.0202") actual=10x1 ms=Some(0.0)/Some(0.0)
+    Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(10.0) cost=Some("0.0092") actual=10x1 ms=Some(0.0)/Some(0.0)
+      | Estimated Rows Read: 2000
+      | Predicate: [shop].[dbo].[zz_plan_o].[c_id]=(3)
+      | Actual Rows Read: 2000
+      | Logical Reads: 8
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+  = Parameters:
+  =   @1 = (3)
+analyze_update_join: 4 nodes, estimate Some(10), more plans 0, analyzed true, timed true, measure Time, planning Some(1.0), execution Some(0.0)
+  Clustered Index Update (Update) [dbo].[zz_plan_o].[zz_plan_o_pk] [o] rows=Some(10.0) cost=Some("0.0235") actual=10x1 ms=Some(0.0)/Some(0.0)
+    Nested Loops (Inner Join) rows=Some(10.0) cost=Some("0.0135") actual=10x1 ms=Some(0.0)/Some(0.0)
+      Clustered Index Seek [dbo].[zz_plan_c].[zz_plan_c_pk] [c] rows=Some(1.0) cost=Some("0.0033") actual=1x1 ms=Some(0.0)/Some(0.0)
+        | Seek Keys: [c].[id] = (3)
+        | Actual Rows Read: 1
+        | Logical Reads: 2
+      Clustered Index Scan [dbo].[zz_plan_o].[zz_plan_o_pk] [o] rows=Some(10.0) cost=Some("0.0092") actual=10x1 ms=Some(0.0)/Some(0.0)
+        | Estimated Rows Read: 2000
+        | Predicate: [shop].[dbo].[zz_plan_o].[c_id] as [o].[c_id]=(3)
+        | Actual Rows Read: 2000
+        | Logical Reads: 8
+  = Optimisation: FULL, ended early: GoodEnoughPlanFound
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_delete: 2 nodes, estimate Some(1), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Clustered Index Delete (Delete) [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(1.0) cost=Some("0.0233") actual=0x1 ms=Some(0.0)/Some(0.0)
+    Index Seek [dbo].[zz_plan_o].[zz_plan_o_c] rows=Some(1.0) cost=Some("0.0033") actual=0x1 ms=Some(0.0)/Some(0.0)
+      | Seek Keys: [zz_plan_o].[c_id] = CONVERT_IMPLICIT(int,[@1],0)
+      | Logical Reads: 2
+  = Optimisation: TRIVIAL
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+  = Parameters:
+  =   @1 = (-5)
+analyze_insert_select: 4 nodes, estimate Some(1), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Clustered Index Insert (Insert) [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(1.0) cost=Some("0.0233") actual=0x1 ms=Some(0.0)/Some(0.0)
+    Compute Scalar rows=Some(1.0) cost=Some("0.0033") ms=Some(0.0)/Some(0.0)
+      Compute Scalar rows=Some(1.0) cost=Some("0.0033") actual=0x1 ms=Some(0.0)/Some(0.0)
+        Clustered Index Seek [dbo].[zz_plan_c].[zz_plan_c_pk] rows=Some(1.0) cost=Some("0.0033") actual=0x1 ms=Some(0.0)/Some(0.0)
+          | Seek Keys: [zz_plan_c].[id] < (0)
+          | Logical Reads: 2
+  = Optimisation: TRIVIAL
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+analyze_insert_values: 3 nodes, estimate Some(1), more plans 0, analyzed true, timed true, measure Time, planning Some(0.0), execution Some(0.0)
+  Clustered Index Insert (Insert) [dbo].[zz_plan_o].[zz_plan_o_pk] rows=Some(1.0) cost=Some("0.02") actual=1x1 ms=Some(0.0)/Some(0.0)
+    | Logical Reads: 2
+    Compute Scalar rows=Some(1.0) cost=Some("0") actual=1x1 ms=Some(0.0)/Some(0.0)
+      Constant Scan rows=Some(1.0) cost=Some("0") actual=1x1 ms=Some(0.0)/Some(0.0)
+  = Optimisation: TRIVIAL
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms
+  = Parameters:
+  =   @2 = (2)
+  =   @1 = (1)
+analyze_merge: 3 nodes, estimate Some(1), more plans 0, analyzed true, timed true, measure Time, planning Some(1.0), execution Some(0.0)
+  Clustered Index Merge (Merge) [dbo].[zz_plan_c].[zz_plan_c_pk] [t] rows=Some(1.0) cost=Some("0.0133") actual=1x1 ms=Some(0.0)/Some(0.0)
+    Compute Scalar rows=Some(1.0) cost=Some("0.0033") actual=1x1 ms=Some(0.0)/Some(0.0)
+      Clustered Index Seek [dbo].[zz_plan_c].[zz_plan_c_pk] [t] rows=Some(1.0) cost=Some("0.0033") actual=1x1 ms=Some(0.0)/Some(0.0)
+        | Seek Keys: [t].[id] = (1)
+        | Actual Rows Read: 1
+        | Logical Reads: 2
+  = Optimisation: TRIVIAL
+  = Cardinality estimation model: 160
+  = CPU time: 0 ms

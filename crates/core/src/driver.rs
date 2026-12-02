@@ -113,6 +113,11 @@ pub enum ExplainFormat {
     /// their parents, read by `sql::plan::sqlite`. No cost, no row estimate, no measured form
     /// (the library measures nothing): never asked with `ANALYZE`.
     SqliteQueryPlan,
+    /// SQL Server's XML showplan: `SET SHOWPLAN_XML ON` around the statement (planned, never
+    /// run), or with `ANALYZE` `SET STATISTICS XML ON` (run inside a transaction the driver rolls
+    /// back, and measured); one row of one column holding the document, read by
+    /// `sql::plan::mssql`.
+    MssqlShowplanXml,
 }
 
 /// The SQL a driver's sessions take for edits of a result's rows (`Capabilities::edit`): how a

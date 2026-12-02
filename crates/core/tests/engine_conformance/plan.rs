@@ -30,15 +30,14 @@ pub enum Ask {
 
 /// The plan format a session of the engine says its server gives, at a version that gives
 /// one: PostgreSQL's JSON, MySQL's tree (8.0.16 on), MariaDB's JSON, SQLite's
-/// `EXPLAIN QUERY PLAN`.
+/// `EXPLAIN QUERY PLAN`, SQL Server's XML showplan.
 fn format(e: Engine) -> Option<ExplainFormat> {
     match e {
         Pg => Some(ExplainFormat::PostgresJson),
         MySql | MySqlAnsiQuotes | MySqlNoBackslashEscapes => Some(ExplainFormat::MySqlTree),
         Engine::Sqlite => Some(ExplainFormat::SqliteQueryPlan),
         MariaDb => Some(ExplainFormat::MariaDbJson),
-        // No plan is read on SQL Server yet.
-        Engine::SqlServer => None,
+        Engine::SqlServer => Some(ExplainFormat::MssqlShowplanXml),
         other => panic!("{other:?} is not a column of the plan table"),
     }
 }
@@ -91,7 +90,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MariaDb, "EXPLAIN FORMAT=JSON SELECT 1"),
                 (MySqlAnsiQuotes, "EXPLAIN FORMAT=TREE SELECT 1"),
                 (Sqlite, "EXPLAIN QUERY PLAN SELECT 1"),
-                (Engine::SqlServer, "no format"),
+                (Engine::SqlServer, "SET SHOWPLAN_XML ON\nGO\nSELECT 1\nGO\nSET SHOWPLAN_XML OFF"),
             ],
         },
         Case {
@@ -103,7 +102,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MariaDb, "ANALYZE FORMAT=JSON SELECT 1"),
                 (MySqlAnsiQuotes, "EXPLAIN ANALYZE FORMAT=TREE SELECT 1"),
                 (Sqlite, "refused: NotOnEngine"),
-                (Engine::SqlServer, "no format"),
+                (Engine::SqlServer, "SET STATISTICS XML ON\nGO\nSELECT 1\nGO\nSET STATISTICS XML OFF"),
             ],
         },
         Case {
@@ -115,7 +114,7 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MariaDb, "text false | statement times true | buffers false"),
                 (MySqlAnsiQuotes, "text true | statement times false | buffers false"),
                 (Sqlite, "text true | statement times false | buffers false"),
-                (Engine::SqlServer, "no format"),
+                (Engine::SqlServer, "text false | statement times true | buffers false"),
             ],
         },
         Case {
@@ -127,7 +126,34 @@ pub fn plan_cases() -> Vec<Case<Ask>> {
                 (MariaDb, "false"),
                 (MySqlAnsiQuotes, "true"),
                 (Sqlite, "false"),
-                (Engine::SqlServer, "no format"),
+                (Engine::SqlServer, "false"),
+            ],
+        },
+        Case {
+            name: "no plan for the statements of a sql server batch",
+            input: Ask::SaysNoPlan {
+                column: "Microsoft SQL Server 2005 XML Showplan",
+                text: "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementType=\"ASSIGN\"/></Statements></Batch></BatchSequence></ShowPlanXML>",
+            },
+            expect: &[
+                (Pg, "false"),
+                (MySql, "false"),
+                (MariaDb, "false"),
+                (MySqlAnsiQuotes, "false"),
+                (Sqlite, "false"),
+                (Engine::SqlServer, "true"),
+            ],
+        },
+        Case {
+            name: "explain asked again as the sql server showplan",
+            input: Ask::Again { format: ExplainFormat::MssqlShowplanXml, sql: "EXPLAIN SELECT 1" },
+            expect: &[
+                (Pg, "Unreadable | text Unreadable"),
+                (MySql, "Unreadable | text Unreadable"),
+                (MariaDb, "Unreadable | text Unreadable"),
+                (MySqlAnsiQuotes, "Unreadable | text Unreadable"),
+                (Sqlite, "Unreadable | text Unreadable"),
+                (Engine::SqlServer, "Unreadable | text Unreadable"),
             ],
         },
         Case {
@@ -448,8 +474,8 @@ pub fn plan_format_cases() -> Vec<Case<Server>> {
                 (Engine::MariaDbVersionsDisagree, "Known(MariaDbJson)"),
                 (Sqlite, "Known(SqliteQueryPlan)"),
                 (SqliteVersionUnknown, "Known(SqliteQueryPlan)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
-                (Engine::SqlServerVersionUnknown, "No(NotBuilt)"),
+                (Engine::SqlServer, "Known(MssqlShowplanXml)"),
+                (Engine::SqlServerVersionUnknown, "Known(MssqlShowplanXml)"),
             ],
         },
         Case {
@@ -467,8 +493,8 @@ pub fn plan_format_cases() -> Vec<Case<Server>> {
                 (Engine::MariaDbVersionsDisagree, "Known(MariaDbJson)"),
                 (Sqlite, "Known(SqliteQueryPlan)"),
                 (SqliteVersionUnknown, "Known(SqliteQueryPlan)"),
-                (Engine::SqlServer, "No(NotBuilt)"),
-                (Engine::SqlServerVersionUnknown, "No(NotBuilt)"),
+                (Engine::SqlServer, "Known(MssqlShowplanXml)"),
+                (Engine::SqlServerVersionUnknown, "Known(MssqlShowplanXml)"),
             ],
         },
     ]

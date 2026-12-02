@@ -20,6 +20,8 @@
 //!   stopped (as when a held result ends early) when the statement is a plain read as the
 //!   classifier judges it; any other is read and dropped, so that it runs to its end: a write
 //!   that returns rows (`OUTPUT`) is never cut short. A cancel stops it.
+//! * The plan action's text (`SET SHOWPLAN_XML ON`, the statement, `OFF`, cut by `GO` lines) is
+//!   sent as the driver's own three batches ([`plan`]).
 
 use crate::session::{Io, Next, Served, Watched};
 use crate::values;
@@ -177,7 +179,12 @@ pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_
             s.io.send(DbEvent::Started { id, index });
         }
         let cap = if index == last { max_rows } else { None };
-        if let Ran::Stop(next) = statement(s, id, index, index == last, sql, cap).await {
+        // The plan action's text: three batches of the driver's own.
+        let ran = match datarig_core::sql::plan::mssql::request(sql) {
+            Some(req) => plan::run(s, id, index, index == last, req).await,
+            None => statement(s, id, index, index == last, sql, cap).await,
+        };
+        if let Ran::Stop(next) = ran {
             return next;
         }
     }
@@ -399,7 +406,9 @@ fn stoppable(sql: &str) -> bool {
     r.class == Class::Read && r.danger.is_none() && !r.writes && r.unchecked_call.is_none()
 }
 
-/// How many transactions are open on the connection (`@@TRANCOUNT`).
+/// How many transactions are open on the connection (`@@TRANCOUNT`). An answer that is not a
+/// number (a session still planning answers with a plan) is no answer: the session's state is
+/// not known.
 pub(crate) async fn trancount(conn: &mut crate::connect::Conn) -> Result<i32, DbError> {
     let row = conn
         .simple_query("SELECT @@TRANCOUNT")
@@ -408,7 +417,10 @@ pub(crate) async fn trancount(conn: &mut crate::connect::Conn) -> Result<i32, Db
         .into_row()
         .await
         .map_err(|e| crate::connect::db_error(&e))?;
-    Ok(row.and_then(|r| r.get::<i32, _>(0)).unwrap_or(0))
+    match row.map(|r| r.try_get::<i32, _>(0)) {
+        Some(Ok(Some(n))) => Ok(n),
+        Some(Ok(None) | Err(_)) | None => Err(DbError::NoResult),
+    }
 }
 
 /// The first word of a statement, upper case (comments before it are skipped).
@@ -420,6 +432,8 @@ fn keyword(sql: &str) -> String {
         .map(|t| t.text(sql).to_ascii_uppercase())
         .unwrap_or_default()
 }
+
+mod plan;
 
 #[cfg(test)]
 mod tests;

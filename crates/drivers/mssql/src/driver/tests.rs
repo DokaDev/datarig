@@ -13,7 +13,7 @@ fn it_serves_sql_server_and_runs_statements_whose_held_results_are_read_to_their
     // The profile's database alone.
     assert!(!caps.contexts);
     assert!(caps.export && !caps.monitor);
-    assert_eq!((caps.explain, caps.edit), (None, None));
+    assert_eq!((caps.explain, caps.edit), (Some(datarig_core::driver::ExplainFormat::MssqlShowplanXml), None));
     // Manual commit is the engine's rule, not the driver's.
     assert!(matches!(EngineId::SqlServer.spec().tx.manual_commit(), Fact::No(_)));
 }
