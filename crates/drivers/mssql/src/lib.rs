@@ -13,10 +13,12 @@
 //! * The PRELOGIN asks for the encryption the mode needs, and a server's answer that does not
 //!   give it fails the connection.
 
+mod apply;
 mod connect;
 mod driver;
 mod engine;
 mod meta;
+mod origins;
 mod own;
 mod query;
 mod session;

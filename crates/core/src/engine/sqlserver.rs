@@ -8,14 +8,14 @@
 //! others a statement may name.
 
 use super::{
-    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineFacts, EngineId, EngineSpec,
-    ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like,
-    NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, ReadOnlyProof, ResultTables, RiskRules, ServerFacts,
-    SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict, TypedName, ValueRules,
-    Why,
+    CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineFacts, EngineId,
+    EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
+    InputRules, Like, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, ReadOnlyProof, ResultTables,
+    RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict,
+    TypedName, ValueRules, Why,
 };
 use crate::driver::{
-    ColumnMeta, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
+    ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
 };
 use crate::edit::input::{self, TypeName};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
@@ -51,7 +51,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     cancel: &MssqlCancel,
     values: &MssqlValues,
     export: Fact::Known(&MssqlExport),
-    edit: Fact::No(Why::NotBuilt),
+    edit: Fact::Known(&MssqlEdits),
     catalogue: &MssqlCatalogue,
     ddl: Fact::Known(&MssqlDdl),
     sort: &MssqlSort,
@@ -82,6 +82,29 @@ impl PlanRules for MssqlPlan {
                 Fact::Unknown(Why::EnginesDisagree)
             }
         }
+    }
+}
+
+/// Which edits of a result's rows SQL Server takes.
+struct MssqlEdits;
+
+impl EditRules for MssqlEdits {
+    /// SQL Server's, on every version the driver serves: the statements need nothing a version
+    /// lacks.
+    fn writer(&self, f: &ServerFacts) -> Fact<EditFormat> {
+        match &f.detail {
+            EngineFacts::SqlServer(_) => Fact::Known(EditFormat::Mssql),
+            // Never the facts of a SQL Server session.
+            EngineFacts::Postgres(_) | EngineFacts::MySql(_) | EngineFacts::MariaDb(_) | EngineFacts::Sqlite(_) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
+        }
+    }
+
+    /// Not built: a row found by its values that matches several rows is refused, whatever
+    /// they hold.
+    fn duplicates_choice(&self, _: Option<&ServerFacts>, _: Option<&ServerFacts>, _: EditFormat) -> Support {
+        Fact::No(Why::NotBuilt)
     }
 }
 

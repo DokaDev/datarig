@@ -25,7 +25,7 @@
 
 use crate::connect::{Conn, db_error};
 use crate::engine::capabilities;
-use crate::{meta, own, query};
+use crate::{apply, meta, own, query};
 use datarig_core::driver::{CancelMark, Canceller, DbCommand, DbError, DbEvent, ServerEnd, Session, SessionRole};
 use std::future::Future;
 use std::sync::{Arc, Weak};
@@ -357,6 +357,7 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
         (SessionRole::Query, DbCommand::Count { id, sql, limit }) => own::count(s, id, &sql, limit).await,
         (SessionRole::Query, DbCommand::GroupCount { id, sql, limit }) => own::group_count(s, id, &sql, limit).await,
         (SessionRole::Query, DbCommand::Estimate { id, sql }) => own::estimate(s, id, &sql).await,
+        (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx).await,
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::mssql::repeatable(&sql).map_err(DbError::NotRepeatable);
             s.io.send(DbEvent::RepeatChecked { id, result });
