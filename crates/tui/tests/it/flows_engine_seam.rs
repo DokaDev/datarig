@@ -1691,8 +1691,12 @@ fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
         sql: datarig_tui::app::runlog::excerpt(sql, 60),
     };
     let sql = "SELECT date_trunc('day', a) FROM t";
-    let newer = "SELECT VECTOR_DIM(v) FROM t";
-    for (engine, name) in [(Engine::MySql, "MySQL"), (Engine::MariaDb, "MariaDB")] {
+    // Each engine, and built-ins only its newer servers have.
+    let engines = [
+        (Engine::MySql, "MySQL", &["VECTOR_DIM"][..]),
+        (Engine::MariaDb, "MariaDB", &["VECTOR_DIM", "JSON_PRETTY"][..]),
+    ];
+    for (engine, name, newer) in engines {
         let lang = engine.said().expect("a MySQL-family language");
         let mut h = two_engines(true, facts_of(engine), lang);
         run_all(&mut h, sql);
@@ -1702,9 +1706,12 @@ fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
              {name} profiles refuse"
         );
         assert_eq!(tab_status(&h), Some(refused("date_trunc", sql, &hint)), "{name}");
-        run_all(&mut h, newer);
-        assert!(executes(&mut h).is_empty(), "{name}: {newer}: nothing sent");
-        assert_eq!(tab_status(&h), Some(refused("VECTOR_DIM", newer, "")), "{name}: {newer}: no hint");
+        for function in newer {
+            let newer = format!("SELECT {function}(v) FROM t");
+            run_all(&mut h, &newer);
+            assert!(executes(&mut h).is_empty(), "{name}: {newer}: nothing sent");
+            assert_eq!(tab_status(&h), Some(refused(function, &newer, "")), "{name}: {newer}: no hint");
+        }
         let mut h = two_engines(true, disagreeing_facts(engine), lang);
         run_all(&mut h, sql);
         assert!(executes(&mut h).is_empty(), "{name} greeting, two engines: nothing sent");

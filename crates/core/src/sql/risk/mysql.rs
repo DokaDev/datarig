@@ -101,7 +101,8 @@
 //! ([`NoWhere::OtherTables`]). `ALTER TABLE … ENGINE = BLACKHOLE` empties the table.
 
 pub use super::mariadb::{
-    MARIADB_CONSTRUCTORS, MARIADB_TABLES, MARIADB_TIGHT_CALLS, MARIADB_WORD_CALLS, NOT_ON_MARIADB,
+    MARIADB_CONSTRUCTORS, MARIADB_NEWER_THAN_OLDEST, MARIADB_TABLES, MARIADB_TIGHT_CALLS, MARIADB_WORD_CALLS,
+    NOT_ON_MARIADB,
 };
 use super::repeat::NotRepeatable;
 use super::session_set::{Owner, SessionSet, SetProblem};

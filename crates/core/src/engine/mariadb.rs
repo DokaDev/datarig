@@ -24,7 +24,7 @@ use crate::monitor::{Flavour, MonitorFormat, SessionRow};
 use crate::profile::dsn::Scheme;
 use crate::sql::dialect::{Dialect, Language};
 use crate::sql::risk::Classifier;
-use crate::sql::risk::mysql::Judged;
+use crate::sql::risk::mysql::{Judged, MARIADB_NEWER_THAN_OLDEST};
 
 pub static SPEC: EngineSpec = EngineSpec {
     id: EngineId::MariaDb,
@@ -81,9 +81,10 @@ impl RiskRules for MariadbRisk {
         true
     }
 
-    /// On a session judged on its own engine's lists ([`family_stored_call_hint`]).
+    /// On a session judged on its own engine's lists ([`family_stored_call_hint`]), less the
+    /// built-ins of MariaDB versions after the oldest.
     fn stored_call_hint(&self, j: Judged, function: &str) -> bool {
-        family_stored_call_hint(j, function)
+        family_stored_call_hint(j, function, MARIADB_NEWER_THAN_OLDEST)
     }
 }
 

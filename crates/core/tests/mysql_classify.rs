@@ -13,7 +13,9 @@
 //! (split on blanks, no shell). Skipped without it, unless `DATARIG_REQUIRE_MYSQL=1`.
 
 use datarig_core::sql::dialect::{Dialect, DollarQuotes, Language, MySqlMode};
-use datarig_core::sql::risk::mysql::{BUILTINS, MARIADB_CONSTRUCTORS, NEWER_THAN_OLDEST, NOT_ON_MARIADB};
+use datarig_core::sql::risk::mysql::{
+    BUILTINS, MARIADB_CONSTRUCTORS, MARIADB_NEWER_THAN_OLDEST, NEWER_THAN_OLDEST, NOT_ON_MARIADB,
+};
 use datarig_core::sql::risk::{Class, Classifier};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -382,16 +384,15 @@ fn words_and_table_functions_count_as_the_server_reads_them() {
 }
 
 /// On MariaDB: the names of [`BUILTINS`] that `unknown` (this server looks them up as stored
-/// functions) are those of `NOT_ON_MARIADB`, less the functions MariaDB added after 10.6, which
-/// this server has; and the read check of a MariaDB session takes a call of each as an unchecked
+/// functions) are those of `NOT_ON_MARIADB`, less the functions MariaDB added after 10.6
+/// (`MARIADB_NEWER_THAN_OLDEST`), which this server has; and the read check of a MariaDB session takes a call of each as an unchecked
 /// call, which a read-only profile refuses.
 fn functions_mariadb_does_not_provide(unknown: &[&str]) {
-    const ADDED_AFTER_10_6: &[&str] =
-        &["FORMAT_PICO_TIME", "JSON_OVERLAPS", "JSON_PRETTY", "JSON_SCHEMA_VALID", "RANDOM_BYTES"];
     let listed: Vec<&str> = NOT_ON_MARIADB.lines().collect();
     let not_listed: Vec<&&str> = unknown.iter().filter(|n| !listed.contains(n)).collect();
     assert!(not_listed.is_empty(), "add to NOT_ON_MARIADB: {not_listed:?}");
-    let has: Vec<&&str> = listed.iter().filter(|n| !unknown.contains(n) && !ADDED_AFTER_10_6.contains(n)).collect();
+    let has: Vec<&&str> =
+        listed.iter().filter(|n| !unknown.contains(n) && !MARIADB_NEWER_THAN_OLDEST.contains(n)).collect();
     assert!(has.is_empty(), "functions of this server, drop from NOT_ON_MARIADB: {has:?}");
     let session = Language::Sql(Dialect::MariaDb(MODE));
     for name in &listed {

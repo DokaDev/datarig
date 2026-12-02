@@ -84,7 +84,7 @@ impl RiskRules for MysqlRisk {
 
     /// On a session judged on its own engine's lists ([`family_stored_call_hint`]).
     fn stored_call_hint(&self, j: Judged, function: &str) -> bool {
-        family_stored_call_hint(j, function)
+        family_stored_call_hint(j, function, &[])
     }
 }
 

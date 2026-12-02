@@ -9,10 +9,16 @@ use super::mysql::FamilyTables;
 /// connects to (10.6 on), upper case, one per line in byte order. MariaDB looks an unqualified
 /// call of one up as a stored function of the current database, so on MariaDB such a call is
 /// an unchecked call, as any function that is not a built-in. They are the names MariaDB 11.4
-/// does not know as functions, and those MariaDB added after 10.6 (`FORMAT_PICO_TIME`,
-/// `JSON_OVERLAPS`, `JSON_PRETTY`, `JSON_SCHEMA_VALID`, `RANDOM_BYTES`). A test runs each on
-/// MariaDB.
+/// does not know as functions, and those MariaDB added after 10.6
+/// ([`MARIADB_NEWER_THAN_OLDEST`]). A test runs each on MariaDB.
 pub const NOT_ON_MARIADB: &str = include_str!("mysql_builtins_not_mariadb.txt");
+
+/// The names of [`NOT_ON_MARIADB`] that are built-ins of the MariaDB versions after 10.6: a
+/// stored function's name on the oldest server, so a call of one is an unchecked call on every
+/// server, as MySQL's [`NEWER_THAN_OLDEST`](super::mysql::NEWER_THAN_OLDEST). A test runs each
+/// on MariaDB.
+pub const MARIADB_NEWER_THAN_OLDEST: &[&str] =
+    &["FORMAT_PICO_TIME", "JSON_OVERLAPS", "JSON_PRETTY", "JSON_SCHEMA_VALID", "RANDOM_BYTES"];
 
 /// MariaDB's geometry constructors of [`NOT_ON_MARIADB`], with the fewest and the most
 /// arguments its grammar reads them with: called with another number of arguments (`POINT()`),

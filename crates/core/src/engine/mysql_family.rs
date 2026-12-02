@@ -405,11 +405,11 @@ pub(super) fn family_filter_calls() -> FilterCalls {
 
 /// See [`family_read_only_calls`]: a call refused as not a built-in is a stored or loadable
 /// function on a session judged on its own engine's lists, unless it is a built-in only newer
-/// servers have ([`NEWER_THAN_OLDEST`]); judged on both engines' lists, it may be a built-in of
-/// one of them.
-pub(super) fn family_stored_call_hint(j: Judged, function: &str) -> bool {
+/// servers have ([`NEWER_THAN_OLDEST`], and the engine's own `newer`); judged on both engines'
+/// lists, it may be a built-in of one of them.
+pub(super) fn family_stored_call_hint(j: Judged, function: &str, newer: &[&str]) -> bool {
     match j {
-        Judged::Own => !NEWER_THAN_OLDEST.iter().any(|n| n.eq_ignore_ascii_case(function)),
+        Judged::Own => !NEWER_THAN_OLDEST.iter().chain(newer).any(|n| n.eq_ignore_ascii_case(function)),
         Judged::WithSibling => false,
     }
 }
