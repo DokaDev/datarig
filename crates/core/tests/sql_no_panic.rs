@@ -15,8 +15,8 @@ use datarig_core::driver::keys::{insert_source, single_table, update_source};
 use datarig_core::driver::structure::{CheckConstraint, ColumnFill, StructureColumn};
 use datarig_core::driver::{Cell, ColumnMeta, ColumnOrigin, EditFormat, KeyCatalog, MySqlEdit, ValueKind};
 use datarig_core::edit::{
-    EditBatch, EditSql, EditTarget, Exactness, Facts, Identity, TableColumn, TableRef, Value as EditValue,
-    format as edit_sql, plan, plan_problems,
+    EditBatch, EditSql, EditTarget, Exactness, Expect, Facts, Identity, Origin, Plan, TableColumn, TableRef,
+    Value as EditValue, format as edit_sql, plan, plan_problems,
 };
 use datarig_core::engine::EngineId;
 use datarig_core::policy::Policy;
@@ -588,10 +588,11 @@ fn table_column(name: &str, kind: ValueKind) -> Option<TableColumn> {
 }
 
 /// The plan of edits in format `f` of a table whose schema, name and second column are named
-/// `src`, keyed by its first column: a row's cell set to `src`, a row deleted and a new row
-/// given `src`. Every statement the plan writes is read back as it is made (the table's name,
-/// one statement of its kind). Whether the plan was made.
-fn plan_edits(src: &str, f: &dyn EditSql) -> bool {
+/// `src`, keyed by its first column: a row's cell set to `src` (it held another value, so the
+/// update is a change), a row deleted and a new row given `src`. Every statement the plan writes
+/// is read back as it is made (the table's name, one statement of its kind). The plan, when it
+/// was made.
+fn plan_edits(src: &str, f: &dyn EditSql) -> Option<Plan> {
     let target = EditTarget {
         table: TableRef { schema: src.into(), name: src.into() },
         columns: vec![table_column("id", ValueKind::Integer), table_column(src, ValueKind::Text)],
@@ -601,7 +602,7 @@ fn plan_edits(src: &str, f: &dyn EditSql) -> bool {
         withheld: None,
         choice_format: None,
     };
-    let row = |r: usize| -> Vec<Cell> { vec![Some(r.to_string()), Some(src.to_string())] };
+    let row = |r: usize| -> Vec<Cell> { vec![Some(r.to_string()), Some(format!("{src}x"))] };
     let mut b = EditBatch::new();
     b.set(&[(0, 1)], &EditValue::Text(src.into()), row);
     b.delete(&[1], row);
@@ -614,15 +615,20 @@ fn plan_edits(src: &str, f: &dyn EditSql) -> bool {
         invalid_for: b.revision(),
     };
     let _ = plan_problems(&target, &b, f, &facts);
-    plan(&target, &b, f, &facts).is_ok()
+    plan(&target, &b, f, &facts).ok()
 }
 
 #[test]
 fn edit_plans_never_panic() {
     let formats: Vec<_> = one_per_engine().into_iter().map(|d| (d, edit_sql(edit_format(d)))).collect();
-    // Plain names and a plain value make every statement, each read back.
+    // Plain names and a plain value make every statement, each read back: the update of the
+    // first row, the delete of the second and the insert of the new row.
     for (d, f) in &formats {
-        assert!(plan_edits("note", f.as_ref()), "{d:?}");
+        let made = plan_edits("note", f.as_ref()).unwrap_or_else(|| panic!("{d:?}: no plan"));
+        let writes = |origin| made.steps.iter().any(|s| s.origin == origin && matches!(s.expect, Expect::Affected(_)));
+        assert!(writes(Origin::Row(0)), "{d:?}: no update: {made:?}");
+        assert!(writes(Origin::Row(1)), "{d:?}: no delete: {made:?}");
+        assert!(made.steps.iter().any(|s| matches!(s.origin, Origin::New(_))), "{d:?}: no insert: {made:?}");
     }
     for src in checked_texts() {
         for (_, f) in &formats {
