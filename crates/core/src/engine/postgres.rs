@@ -10,7 +10,8 @@ use super::{
     EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
     InputRules, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings,
     Provider, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, RiskRules, Routes, ServerFacts, SessionRules,
-    SortRules, Support, TextRules, Transport, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, ValueRules,
+    SortRules, Support, TextRules, Transport, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, TypedName,
+    ValueRules,
 };
 use crate::driver::{
     ArrayElement, ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues,
@@ -773,6 +774,11 @@ impl DdlRules for PgDdl {
     /// As read: the text is rebuilt from the catalogue's parts.
     fn to_console(&self) -> DdlToConsole {
         DdlToConsole::AsRead
+    }
+
+    /// Read by the server (`to_regclass`, `to_regproc`): a name it cannot read is not found.
+    fn typed_name(&self) -> TypedName {
+        TypedName::ServerReads
     }
 }
 

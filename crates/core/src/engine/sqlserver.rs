@@ -11,7 +11,7 @@ use super::{
     CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineId, EngineSpec, Fact,
     FilterCalls, FormFields, InputRules, NameMatch, OpenVerdict, PresetSettings, ReadOnlyProof, ResultTables,
     RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict,
-    ValueRules, Why,
+    TypedName, ValueRules, Why,
 };
 use crate::driver::{Hierarchy, ReadIn, ServerMessage, SessionRole, ValueKind};
 use crate::edit::input::{self, TypeName};
@@ -394,6 +394,12 @@ impl DdlRules for MssqlDdl {
     /// under other settings says so in a comment before its text.
     fn to_console(&self) -> DdlToConsole {
         DdlToConsole::AsRead
+    }
+
+    /// Brackets or double quotes (every session reads text under `QUOTED_IDENTIFIER ON`), with a
+    /// schema between a database and a name.
+    fn typed_name(&self) -> TypedName {
+        TypedName::Brackets
     }
 }
 

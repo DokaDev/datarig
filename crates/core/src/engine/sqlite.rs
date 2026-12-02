@@ -8,7 +8,7 @@ use super::{
     EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
     InputRules, Like, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
     ResultTables, RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement,
-    TxVerdict, ValueRules, Why,
+    TxVerdict, TypedName, ValueRules, Why,
 };
 use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
@@ -390,6 +390,12 @@ impl DdlRules for SqliteDdl {
     /// As read: SQLite has no modes that change how the text reads.
     fn to_console(&self) -> DdlToConsole {
         DdlToConsole::AsRead
+    }
+
+    /// Backticks, one of the quotes SQLite reads: an attached database is the only level above
+    /// a table.
+    fn typed_name(&self) -> TypedName {
+        TypedName::Backticks
     }
 }
 

@@ -40,7 +40,7 @@ pub use spec::{
     EngineSpec, ExportRules, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules,
     LagBytes, LastMessage, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, PlanRules, PresetSettings,
     ReceiverName, ReplicaWho, ReplicationTerms, ResultTables, RiskRules, RoleWords, Routes, SessionIdName,
-    SessionRules, SortRules, TextRules, Transport, TxRules, ValueRules, VersionLine, WaitsAsked,
+    SessionRules, SortRules, TextRules, Transport, TxRules, TypedName, ValueRules, VersionLine, WaitsAsked,
 };
 pub use sqlserver::READ_ONLY_REFUSED as MSSQL_READ_ONLY_REFUSED;
 pub use tx::{CountInTx, DdlLock, TxAsk, TxNote, TxRefusal, TxStatement, TxVerdict};
