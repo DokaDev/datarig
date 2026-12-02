@@ -246,6 +246,11 @@ pub fn check_filter(
                     }
                 }
             }
+            if syntax.unknown_calls_asked
+                && let Some(written) = risk.unchecked_call.clone()
+            {
+                calls.push(Call { written, allowed: false, refused: false });
+            }
             calls
         }
     };

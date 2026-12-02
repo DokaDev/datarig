@@ -136,8 +136,8 @@ fn render_at(c: &Cond, t: &Target, f: &dyn FilterSql, place: Place) -> Result<St
     Ok(match c {
         Cond::All(cs) if cs.len() == 1 => render_at(&cs[0], t, f, place)?,
         Cond::Any(cs) if cs.len() == 1 => render_at(&cs[0], t, f, place)?,
-        Cond::All(cs) if cs.is_empty() => "TRUE".to_string(),
-        Cond::Any(cs) if cs.is_empty() => "FALSE".to_string(),
+        Cond::All(cs) if cs.is_empty() => bool_sql(f, true).to_string(),
+        Cond::Any(cs) if cs.is_empty() => bool_sql(f, false).to_string(),
         Cond::All(cs) => {
             let parts = cs.iter().map(|c| render_at(c, t, f, Place::Operand)).collect::<Result<Vec<_>, _>>()?;
             let s = parts.join(" AND ");
@@ -182,6 +182,16 @@ fn render_at(c: &Cond, t: &Target, f: &dyn FilterSql, place: Place) -> Result<St
     })
 }
 
+/// A condition that always holds (`true`) or never does, as the filter rules `f` write it.
+fn bool_sql(f: &dyn FilterSql, b: bool) -> &'static str {
+    match (f.syntax().bool_words, b) {
+        (true, true) => "TRUE",
+        (true, false) => "FALSE",
+        (false, true) => "1 = 1",
+        (false, false) => "1 = 0",
+    }
+}
+
 /// `s` in parentheses, unless it is in a pair around the whole of it already.
 fn grouped(d: Dialect, s: String) -> String {
     if d.unparenthesized(&s).len() < s.trim().len() { s } else { format!("({s})") }
@@ -192,8 +202,8 @@ fn literal(t: &Target, f: &dyn FilterSql, c: Option<&ColumnFacts>, v: &Value) ->
     let syntax = f.syntax();
     match v {
         Value::Null => "NULL".to_string(),
-        Value::Bool(true) => "TRUE".to_string(),
-        Value::Bool(false) => "FALSE".to_string(),
+        Value::Bool(b) if syntax.bool_words => bool_sql(f, *b).to_string(),
+        Value::Bool(b) => u8::from(*b).to_string(),
         // MySQL reads a number with an exponent as a double, and compares a number column with a
         // string as two doubles: a number for a number column is written as its exact decimal
         // (a number that has none is refused before, `RenderError::NotExact`).

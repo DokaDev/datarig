@@ -65,7 +65,7 @@ fn build(q: &Query, t: &Target, capped: bool) -> Compiled {
         sql.push_str(&keys.join(", "));
     }
     if capped {
-        sql.push_str(&cap_clause(q, d));
+        sql = d.engine().spec().sort.cap(&sql, q.limit, q.offset);
     }
     let total = !order.is_empty() && total(&order, t);
     Compiled { sql, filter_span, order, total }
@@ -75,17 +75,7 @@ fn build(q: &Query, t: &Target, capped: bool) -> Compiled {
 /// now), with `q`'s `LIMIT` and `OFFSET` written after it as [`compile_capped`] writes them:
 /// the same rows in the same order, only capped.
 pub fn capped(sql: &str, q: &Query, d: Dialect) -> String {
-    format!("{sql}{}", cap_clause(q, d))
-}
-
-/// `q`'s `LIMIT` and `OFFSET` as SQL (with a leading space), empty when it sets neither.
-fn cap_clause(q: &Query, d: Dialect) -> String {
-    match (q.limit, q.offset) {
-        (Some(n), Some(m)) => format!(" LIMIT {n} OFFSET {m}"),
-        (Some(n), None) => format!(" LIMIT {n}"),
-        (None, Some(m)) => d.engine().spec().sort.offset_alone(m),
-        (None, None) => String::new(),
-    }
+    d.engine().spec().sort.cap(sql, q.limit, q.offset)
 }
 
 /// The user's keys of `order`, then (with [`Target::tie_break`]) the columns of the primary key

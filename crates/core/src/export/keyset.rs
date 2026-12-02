@@ -1,6 +1,6 @@
 //! Reading every row of a table in chunks by its key (keyset pagination), for an export: each
 //! chunk is a short statement of its own, `SELECT * … WHERE key > (the last key read) ORDER BY
-//! key LIMIT n`, so no statement holds a lock or a snapshot for the whole export (a long
+//! key LIMIT n` (on SQL Server `OFFSET 0 ROWS FETCH NEXT n ROWS ONLY`), so no statement holds a lock or a snapshot for the whole export (a long
 //! `SELECT *` would keep the table's lock and, on MySQL, its metadata lock for as long as the
 //! file takes to write).
 //!
@@ -26,7 +26,8 @@ use crate::sql::dialect::Dialect;
 
 /// How long a chunk waits for a lock (an `ALTER TABLE` in the way) before it gives up, in
 /// seconds. The drivers bound it when they send it: MySQL's with an optimizer hint, MariaDB's with
-/// `SET STATEMENT`, PostgreSQL's with `lock_timeout` in their own transaction. The chunk's text
+/// `SET STATEMENT`, PostgreSQL's with `lock_timeout` in their own transaction, SQL Server's with
+/// `SET LOCK_TIMEOUT` before it (and the session's own after it). The chunk's text
 /// is a plain `SELECT` for every engine, so that the driver reads it as a read.
 pub const LOCK_WAIT_SECS: u32 = 5;
 
@@ -164,14 +165,16 @@ impl Keyset {
         crate::query::select_from(self.dialect, &self.schema, &self.table, &self.with_invisible)
     }
 
-    fn order(&self) -> String {
+    /// Read `from` (the table, and which rows) in the key's order, a chunk of rows at most.
+    fn chunk(&self, from: String) -> String {
         let cols: Vec<String> = self.key.iter().map(|k| self.dialect.force_quote_ident(&k.name)).collect();
-        format!(" ORDER BY {} LIMIT {}", cols.join(", "), self.chunk)
+        let sorted = format!("{from} ORDER BY {}", cols.join(", "));
+        self.dialect.engine().spec().sort.cap(&sorted, Some(self.chunk), None)
     }
 
     /// The first chunk.
     pub fn first(&self) -> String {
-        format!("{}{}", self.select(), self.order())
+        self.chunk(self.select())
     }
 
     /// The chunk after the row `last` (a row of the result, the last one read); `None` when a
@@ -194,7 +197,7 @@ impl Keyset {
             kinds.push(k.kind);
         }
         let cond = rules.after(&names, &values, &kinds)?;
-        Some(format!("{} WHERE {cond}{}", self.select(), self.order()))
+        Some(self.chunk(format!("{} WHERE {cond}", self.select())))
     }
 }
 

@@ -607,9 +607,10 @@ pub trait SortRules: Sync {
     /// How the server matches an unquoted name with a column.
     fn names(&self) -> NameMatch;
 
-    /// The clause (with a leading space) that skips the first `offset` rows and reads every
-    /// row after them.
-    fn offset_alone(&self, offset: u64) -> String;
+    /// Statement `sql` (one read, sorted or not) capped: at most `limit` rows (`None`: every
+    /// one) after its first `offset` rows (`None`: none skipped). `sql` itself when neither is
+    /// given.
+    fn cap(&self, sql: &str, limit: Option<u64>, offset: Option<u64>) -> String;
 
     /// Column `name` as the table's filter, value filter, order and their completions write it
     /// in dialect `d`: read back by the server as that column, never as anything else.
@@ -719,6 +720,16 @@ pub struct FilterSyntax {
     /// A collation whose name ends in `_ci` compares without case: `LIKE` on such a column is
     /// already a pattern without case.
     pub ci_collations: bool,
+    /// `[` in a `LIKE` pattern starts a set of characters (`[a-c]`): a pattern written here
+    /// escapes it, and one read that holds it unescaped is kept as written.
+    pub bracket_sets: bool,
+    /// A call the classifier does not know as a built-in is a function of the user's, which may
+    /// do what its code does: the filter asks before it runs, naming the first such call. (The
+    /// engines whose filter lists calls of their own ask by those lists.)
+    pub unknown_calls_asked: bool,
+    /// The server reads `TRUE` and `FALSE`: a boolean is written so, else as `1` and `0`, and a
+    /// condition that always holds (or never does) as `1 = 1` (`1 = 0`).
+    pub bool_words: bool,
 }
 
 /// How a NULL-safe equality is written ([`FilterSyntax::null_safe`]).
@@ -729,6 +740,9 @@ pub enum NullSafe {
     /// `a <=> v`, and `NOT (a <=> v)` for the inequality (also read as `IS [NOT] DISTINCT
     /// FROM`).
     Spaceship,
+    /// `a = v`, and `(a <> v OR a IS NULL)` for the inequality (the value is never NULL), which
+    /// every version reads (SQL Server has `IS [NOT] DISTINCT FROM` from 2022 on only).
+    OrNull,
 }
 
 /// How the statement a filter is put in is checked to be one read of the table

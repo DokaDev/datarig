@@ -786,9 +786,15 @@ impl SortRules for FamilySort {
         NameMatch::AnyCase
     }
 
-    /// There is no `OFFSET` without a `LIMIT`: the largest one stands for none.
-    fn offset_alone(&self, offset: u64) -> String {
-        format!(" LIMIT {} OFFSET {offset}", u64::MAX)
+    /// `LIMIT`, and `OFFSET` after it. There is no `OFFSET` without a `LIMIT`: the largest one
+    /// stands for none.
+    fn cap(&self, sql: &str, limit: Option<u64>, offset: Option<u64>) -> String {
+        match (limit, offset) {
+            (Some(n), Some(m)) => format!("{sql} LIMIT {n} OFFSET {m}"),
+            (Some(n), None) => format!("{sql} LIMIT {n}"),
+            (None, Some(m)) => format!("{sql} LIMIT {} OFFSET {m}", u64::MAX),
+            (None, None) => sql.to_string(),
+        }
     }
 
     /// Always quoted: a bare name may be a function the server calls without parentheses
@@ -837,6 +843,9 @@ static FAMILY_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     m_bang: true,
     shape: FilterShape::Tokens,
     ci_collations: true,
+    bracket_sets: false,
+    unknown_calls_asked: false,
+    bool_words: true,
 };
 
 impl FilterSql for FamilyFilter {

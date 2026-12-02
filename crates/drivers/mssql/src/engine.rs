@@ -34,7 +34,7 @@ pub(crate) fn capabilities() -> Capabilities {
         ddl: true,
         explain: None,
         reads_held_to_end: true,
-        export: false,
+        export: true,
         manual_commit,
         edit: None,
         monitor: false,

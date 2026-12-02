@@ -973,8 +973,11 @@ impl SortRules for PgSort {
         NameMatch::Exact
     }
 
-    fn offset_alone(&self, offset: u64) -> String {
-        format!(" OFFSET {offset}")
+    /// `LIMIT` and `OFFSET`, each when given.
+    fn cap(&self, sql: &str, limit: Option<u64>, offset: Option<u64>) -> String {
+        let limit = limit.map_or(String::new(), |n| format!(" LIMIT {n}"));
+        let offset = offset.map_or(String::new(), |m| format!(" OFFSET {m}"));
+        format!("{sql}{limit}{offset}")
     }
 
     /// Quoted only when a bare name would not read back as the same column.
@@ -1005,6 +1008,9 @@ static PG_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     m_bang: false,
     shape: FilterShape::ParseTree,
     ci_collations: false,
+    bracket_sets: false,
+    unknown_calls_asked: false,
+    bool_words: true,
 };
 
 impl FilterSql for PgFilter {

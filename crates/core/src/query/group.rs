@@ -141,6 +141,6 @@ fn statement(d: Dialect, rules: &dyn FilterSql, table: &TableName, column: &Colu
     let from = format!("{}.{}", d.force_quote_ident(&table.schema), d.force_quote_ident(&table.name));
     let filter = other.map_or(String::new(), |o| format!(" WHERE ({o})"));
     let GroupParts { preview, length, count } = rules.group_parts(column, &c);
-    let limit = GROUP_VALUES + 1;
-    format!("SELECT {preview}, {length}, {count} FROM {from}{filter} GROUP BY {c} ORDER BY {count} DESC LIMIT {limit}")
+    let sorted = format!("SELECT {preview}, {length}, {count} FROM {from}{filter} GROUP BY {c} ORDER BY {count} DESC");
+    d.engine().spec().sort.cap(&sorted, Some(GROUP_VALUES as u64 + 1), None)
 }

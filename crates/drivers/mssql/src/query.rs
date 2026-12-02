@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use tiberius::{QueryItem, QueryStream};
 
 /// What the next item of a response is.
-enum Item {
+pub(crate) enum Item {
     Row(Vec<Cell>),
     /// The columns of the next result set.
     Set(Vec<ColumnMeta>),
@@ -39,7 +39,7 @@ enum Item {
 }
 
 /// What a step of reading came to.
-enum Read<T> {
+pub(crate) enum Read<T> {
     Got(T),
     /// The run was stopped: the response is to be stopped too.
     Stopped,
@@ -47,7 +47,7 @@ enum Read<T> {
 }
 
 /// The next item of `stream`, unless the run is stopped first.
-async fn item(io: &Io, stream: &mut QueryStream<'_>) -> Read<Item> {
+pub(crate) async fn item(io: &Io, stream: &mut QueryStream<'_>) -> Read<Item> {
     let next = async {
         Ok::<_, tiberius::error::Error>(match stream.try_next().await? {
             Some(QueryItem::Row(row)) => Item::Row(values::cells(row)),
