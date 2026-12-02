@@ -15,8 +15,9 @@ pub(crate) fn spec() -> &'static EngineSpec {
     EngineId::SqlServer.spec()
 }
 
-/// What the driver offers: a connection and nothing it runs yet. Manual commit follows the
-/// engine's rules.
+/// What the driver offers: statements run on a query session, a held result read to its end at
+/// once (it keeps its request, and the locks its statement took, open on the server). Manual
+/// commit follows the engine's rules.
 pub(crate) fn capabilities() -> Capabilities {
     let manual_commit = match EngineId::SqlServer.spec().tx.manual_commit() {
         Fact::Known(()) => true,
@@ -30,7 +31,7 @@ pub(crate) fn capabilities() -> Capabilities {
         structure: false,
         ddl: false,
         explain: None,
-        reads_held_to_end: false,
+        reads_held_to_end: true,
         export: false,
         manual_commit,
         edit: None,

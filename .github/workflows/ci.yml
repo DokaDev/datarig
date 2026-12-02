@@ -461,6 +461,10 @@ jobs:
       - name: The SQL Server driver's tests
         if: env.CODE == 'true'
         run: cargo test -p datarig-driver-mssql --locked --no-fail-fast -- --nocapture
+      # The app against the server, driven as the binary is (crates/tui/tests/integration_mssql.rs).
+      - name: The app's SQL Server tests
+        if: env.CODE == 'true'
+        run: cargo test -p datarig-tui --test integration_mssql --locked --no-fail-fast
       # Nothing named zz is left: no database, login, or object or user in a test database.
       - name: The tests left the SQL Server clean
         if: ${{ env.CODE == 'true' && !cancelled() }}

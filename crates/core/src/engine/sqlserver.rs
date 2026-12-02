@@ -123,8 +123,9 @@ const TX_ROLLBACK_ANSWER_WAIT: Duration = Duration::from_secs(60);
 struct MssqlTx;
 
 impl TxRules for MssqlTx {
-    /// Nothing is refused, asked about or noted yet: no statement runs on SQL Server before its
-    /// sessions do.
+    /// Nothing is refused, asked about or noted: what cannot run in a transaction (`CREATE
+    /// DATABASE`, `BACKUP`, `RESTORE`, …) the server refuses itself, and nothing commits by
+    /// itself.
     fn statement(&self, _: &TxStatement) -> TxVerdict {
         TxVerdict::default()
     }

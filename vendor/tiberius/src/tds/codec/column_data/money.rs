@@ -1,4 +1,4 @@
-use crate::{error::Error, sql_read_bytes::SqlReadBytes, ColumnData};
+use crate::{error::Error, sql_read_bytes::SqlReadBytes, tds::Numeric, ColumnData};
 use bytes::BufMut;
 use std::fmt::Display;
 
@@ -218,13 +218,17 @@ where
     R: SqlReadBytes + Unpin,
 {
     let res = match len {
-        0 => ColumnData::F64(None),
-        4 => ColumnData::F64(Some(src.read_i32_le().await? as f64 / 1e4)),
-        8 => ColumnData::F64(Some({
-            let high = src.read_i32_le().await? as i64;
-            let low = src.read_u32_le().await? as f64;
-
-            ((high << 32) as f64 + low) / 1e4
+        // datarig: the value exactly, a decimal of four places; upstream made it an `f64`, which
+        // loses digits past 2^53 ten-thousandths (about 900 billion).
+        0 => ColumnData::Numeric(None),
+        4 => ColumnData::Numeric(Some(Numeric::new_with_scale(
+            src.read_i32_le().await?.into(),
+            MONEY_SCALE as u8,
+        ))),
+        8 => ColumnData::Numeric(Some({
+            let high = i64::from(src.read_i32_le().await?);
+            let low = i64::from(src.read_u32_le().await?);
+            Numeric::new_with_scale(((high << 32) | low).into(), MONEY_SCALE as u8)
         })),
         _ => {
             return Err(Error::Protocol(
@@ -250,8 +254,8 @@ mod tests {
 
         let data = decode(&mut buf.into_sql_read_bytes(), 4).await.unwrap();
         match data {
-            ColumnData::F64(Some(v)) => assert!((v - 1.2345).abs() < 1e-9, "v={}", v),
-            other => panic!("expected F64, got {:?}", other),
+            ColumnData::Numeric(Some(v)) => assert_eq!(v.to_string(), "1.2345"),
+            other => panic!("expected Numeric, got {:?}", other),
         }
     }
 
@@ -265,8 +269,8 @@ mod tests {
 
         let data = decode(&mut buf.into_sql_read_bytes(), 8).await.unwrap();
         match data {
-            ColumnData::F64(Some(v)) => assert!((v - 429499.7296).abs() < 1e-6, "v={}", v),
-            other => panic!("expected F64, got {:?}", other),
+            ColumnData::Numeric(Some(v)) => assert_eq!(v.to_string(), "429499.7296"),
+            other => panic!("expected Numeric, got {:?}", other),
         }
     }
 

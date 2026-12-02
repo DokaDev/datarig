@@ -1,8 +1,9 @@
 //! SQL Server driver on tiberius (vendored, `vendor/tiberius`).
 //!
 //! The driver ([`MssqlDriver`]) connects (`connect`: the stream, TLS by the profile's mode, the
-//! SQL login, what the server is, the session's options) and runs nothing yet: the sessions'
-//! statements follow. A read-only profile does not connect.
+//! SQL login, what the server is, the session's options), and a query session runs statements
+//! (`query`), cancels them and follows the transaction the server reports (`session`), its
+//! values written as the server writes them (`values`). A read-only profile does not connect.
 //!
 //! * TDS 7.x carries the TLS handshake inside its PRELOGIN packets, so the handshake is
 //!   tiberius's, run with the rustls configuration and server name of a `datarig_tls::Connector`
@@ -13,7 +14,10 @@
 mod connect;
 mod driver;
 mod engine;
+mod query;
+mod session;
 mod target;
 pub mod tls;
+mod values;
 
 pub use driver::MssqlDriver;

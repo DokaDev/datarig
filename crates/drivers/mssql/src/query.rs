@@ -1,0 +1,425 @@
+//! `Execute`: the statements of a run, one after another, each sent as one batch (T-SQL needs no
+//! `;` between statements, so one of them may hold several: a `DECLARE` and the statements that
+//! use its variable).
+//!
+//! * The batch's first result set is its result; the result sets after it are read and dropped,
+//!   and said ([`StatementInfo::more_results`]), with the server's messages (`PRINT`).
+//! * A batch without a result set answers how many rows it changed (the counts the server
+//!   reported, summed), else its first word.
+//! * A statement before the last runs to its end: its rows come page by page (`StepRows`), then
+//!   its outcome (`Finished`). The last one answers the run: its first page (`Page`) or its
+//!   outcome (`Done`).
+//! * A result with more rows than a page is held: its response stays where it stopped, and
+//!   `FetchMore` reads on from there, until the result is read to its end, `ClosePortal` closes
+//!   it, or another command comes (which ends it first, as the cap does). A held response keeps its request open on the server, with the
+//!   locks its statement took, so the app reads such a result to its end at once
+//!   (`reads_held_to_end`).
+//! * Paging without holding (`PagingMode::NoHold`) is not built: such a result is held too, and
+//!   read to its end at once as any other.
+//! * `max_rows`: no row past it is shown; the result ends there. The rest of the response is
+//!   stopped (as when a held result ends early) when the statement is a plain read as the
+//!   classifier judges it; any other is read and dropped, so that it runs to its end: a write
+//!   that returns rows (`OUTPUT`) is never cut short. A cancel stops it.
+
+use crate::session::{Io, Next, Served, Watched};
+use crate::values;
+use datarig_core::driver::{Cell, ColumnMeta, DbCommand, DbError, DbEvent, Outcome, StatementInfo};
+use datarig_core::sql::lexer::{Tok, lex_in};
+use datarig_core::sql::risk::{Class, Classifier};
+use futures::TryStreamExt;
+use std::time::{Duration, Instant};
+use tiberius::{QueryItem, QueryStream};
+
+/// What the next item of a response is.
+enum Item {
+    Row(Vec<Cell>),
+    /// The columns of the next result set.
+    Set(Vec<ColumnMeta>),
+    End,
+}
+
+/// What a step of reading came to.
+enum Read<T> {
+    Got(T),
+    /// The run was stopped: the response is to be stopped too.
+    Stopped,
+    Failed(tiberius::error::Error),
+}
+
+/// The next item of `stream`, unless the run is stopped first.
+async fn item(io: &Io, stream: &mut QueryStream<'_>) -> Read<Item> {
+    let next = async {
+        Ok::<_, tiberius::error::Error>(match stream.try_next().await? {
+            Some(QueryItem::Row(row)) => Item::Row(values::cells(row)),
+            Some(QueryItem::Metadata(meta)) => Item::Set(values::columns(meta.columns())),
+            None => Item::End,
+        })
+    };
+    match io.watched(next).await {
+        Watched::Done(Ok(item)) => Read::Got(item),
+        Watched::Done(Err(e)) => Read::Failed(e),
+        Watched::Stopped => Read::Stopped,
+    }
+}
+
+/// A page of the current result set.
+struct Page {
+    rows: Vec<Vec<Cell>>,
+    /// The row read past the page, when the result set has more and may show them.
+    ahead: Option<Vec<Cell>>,
+    /// The result set ended at the next one (its columns read).
+    next_set: bool,
+    /// The page ends at the result's cap, the response not read past it.
+    capped: bool,
+}
+
+/// The next page of the current result set: `ahead` first, then up to a page of rows in all, at
+/// most `left` (`None`: no limit). The item after them is read only when the result may show it.
+async fn read_page(io: &Io, stream: &mut QueryStream<'_>, ahead: Option<Vec<Cell>>, left: Option<u64>) -> Read<Page> {
+    let take = left.map_or(io.page, |l| io.page.min(usize::try_from(l).unwrap_or(usize::MAX)));
+    let mut rows: Vec<Vec<Cell>> = ahead.into_iter().take(take).collect();
+    loop {
+        if rows.len() >= take && left.is_some_and(|l| l <= rows.len() as u64) {
+            return Read::Got(Page { rows, ahead: None, next_set: false, capped: true });
+        }
+        match item(io, stream).await {
+            Read::Got(Item::Row(row)) if rows.len() < take => rows.push(row),
+            Read::Got(Item::Row(row)) => {
+                return Read::Got(Page { rows, ahead: Some(row), next_set: false, capped: false });
+            }
+            Read::Got(Item::Set(_)) => return Read::Got(Page { rows, ahead: None, next_set: true, capped: false }),
+            Read::Got(Item::End) => return Read::Got(Page { rows, ahead: None, next_set: false, capped: false }),
+            Read::Stopped => return Read::Stopped,
+            Read::Failed(e) => return Read::Failed(e),
+        }
+    }
+}
+
+/// The rest of a response, read and dropped: the rows left of its first result set (unless
+/// `next_set`: the columns of the next one were read already), and the result sets after it. How
+/// many of those had rows.
+async fn rest(io: &Io, stream: &mut QueryStream<'_>, mut next_set: bool) -> Read<u32> {
+    let mut sets = 0;
+    let mut counted = false;
+    loop {
+        match item(io, stream).await {
+            Read::Got(Item::Row(_)) => {
+                if next_set && !counted {
+                    sets += 1;
+                    counted = true;
+                }
+            }
+            Read::Got(Item::Set(_)) => (next_set, counted) = (true, false),
+            Read::Got(Item::End) => return Read::Got(sets),
+            Read::Stopped => return Read::Stopped,
+            Read::Failed(e) => return Read::Failed(e),
+        }
+    }
+}
+
+/// What the server said beside a statement's result: its messages and the result sets dropped.
+fn info(messages: Vec<String>, more_results: u32) -> Option<StatementInfo> {
+    let message = (!messages.is_empty()).then(|| messages.join("\n"));
+    (message.is_some() || more_results > 0).then_some(StatementInfo {
+        insert_id: None,
+        warnings: 0,
+        message,
+        more_results,
+        not_undone: Vec::new(),
+    })
+}
+
+/// How a statement of a run ended.
+enum Ran {
+    /// It was answered as it should; the run goes on with the next statement.
+    Went,
+    /// The run ends here (its answer sent, or a result held and ended), then this.
+    Stop(Next),
+}
+
+/// A failure while a statement's response is read (the stream dropped): the run's answer, and
+/// what comes after.
+async fn broke(s: &mut Served, id: u64, read: Read<std::convert::Infallible>) -> Ran {
+    let answered = match read {
+        Read::Stopped => match s.stop(id, &DbError::Cancelled).await {
+            Some(()) => {
+                s.io.send(DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+                Some(())
+            }
+            None => None,
+        },
+        Read::Failed(e) => s.failed(id, &e).await,
+        Read::Got(never) => match never {},
+    };
+    Ran::Stop(if answered.is_some() { Next::Wait } else { Next::End })
+}
+
+/// Splits a read into what it got, or the failure as a read of nothing.
+fn split<T>(read: Read<T>) -> Result<T, Read<std::convert::Infallible>> {
+    match read {
+        Read::Got(v) => Ok(v),
+        Read::Stopped => Err(Read::Stopped),
+        Read::Failed(e) => Err(Read::Failed(e)),
+    }
+}
+
+pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_rows: Option<u64>) -> Next {
+    let Some(last) = statements.len().checked_sub(1) else {
+        s.io.send(DbEvent::Done { id, outcome: Outcome::Command(String::new()), elapsed: Duration::ZERO });
+        return Next::Wait;
+    };
+    for (index, sql) in statements.iter().enumerate() {
+        if last > 0 {
+            if index > 0 && s.io.stopping() {
+                s.io.send(DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+                return Next::Wait;
+            }
+            s.io.send(DbEvent::Started { id, index });
+        }
+        let cap = if index == last { max_rows } else { None };
+        if let Ran::Stop(next) = statement(s, id, index, index == last, sql, cap).await {
+            return next;
+        }
+    }
+    Next::Wait
+}
+
+/// Runs statement `index` of run `id` (`last`: the run's answer is its).
+async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str, max_rows: Option<u64>) -> Ran {
+    let start = Instant::now();
+    match response(&mut s.conn, &mut s.io, (id, index, start), last, sql, max_rows).await {
+        Response::Ended { info, answer } => {
+            s.tx_after(id);
+            if let Some(info) = info {
+                s.io.send(DbEvent::Info { id, index, info });
+            }
+            s.io.send(answer(start.elapsed()));
+            Ran::Went
+        }
+        Response::Capped { columns, rows } => {
+            // A read: the rest of its response is stopped.
+            if s.stop(id, &DbError::Closed).await.is_none() {
+                return Ran::Stop(Next::End);
+            }
+            s.io.send(DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed: start.elapsed() });
+            Ran::Went
+        }
+        Response::Held(held) => Ran::Stop(held_end(s, id, index, *held).await),
+        Response::Broke(read) => broke(s, id, read).await,
+    }
+}
+
+/// What a statement's response came to, read with the connection borrowed.
+enum Response {
+    /// Read to its end: what the server said beside, and the statement's answer (given how long
+    /// it took).
+    Ended { info: Option<StatementInfo>, answer: Box<dyn FnOnce(Duration) -> DbEvent + Send> },
+    /// A read whose result reached its cap: the rest of its response is to be stopped.
+    Capped { columns: Vec<ColumnMeta>, rows: Vec<Vec<Cell>> },
+    /// Its result was held, and ended.
+    Held(Box<Held>),
+    /// It failed or was stopped, its stream dropped.
+    Broke(Read<std::convert::Infallible>),
+}
+
+/// Sends statement `index` of run `id` and reads its response (see the module's docs).
+async fn response(
+    conn: &mut crate::connect::Conn,
+    io: &mut Io,
+    (id, index, start): (u64, usize, Instant),
+    last: bool,
+    sql: &str,
+    max_rows: Option<u64>,
+) -> Response {
+    let mut stream = match io.watched(conn.simple_query(sql)).await {
+        Watched::Done(Ok(stream)) => stream,
+        Watched::Done(Err(e)) => return Response::Broke(Read::Failed(e)),
+        Watched::Stopped => return Response::Broke(Read::Stopped),
+    };
+    // The first item: the first result set's columns, or the end of a response without one.
+    let columns = match split(item(io, &mut stream).await) {
+        Ok(Item::Set(columns)) => columns,
+        Ok(Item::End | Item::Row(_)) => {
+            let (counts, messages) = (stream.take_counts(), stream.take_messages());
+            let outcome = match counts.is_empty() {
+                true => Outcome::Command(keyword(sql)),
+                false => Outcome::Affected(counts.iter().sum()),
+            };
+            let answer: Box<dyn FnOnce(Duration) -> DbEvent + Send> = match last {
+                true => Box::new(move |elapsed| DbEvent::Done { id, outcome, elapsed }),
+                false => Box::new(move |elapsed| DbEvent::Finished { id, index, outcome, elapsed }),
+            };
+            return Response::Ended { info: info(messages, 0), answer };
+        }
+        Err(read) => return Response::Broke(read),
+    };
+    let mut page = match split(read_page(io, &mut stream, None, max_rows).await) {
+        Ok(page) => page,
+        Err(read) => return Response::Broke(read),
+    };
+    let read = stoppable(sql);
+    if last && page.capped && read {
+        return Response::Capped { columns, rows: page.rows };
+    }
+    if last && page.ahead.is_some() {
+        // More rows than a page: held.
+        if let Some(info) = info(stream.take_messages(), 0) {
+            io.send(DbEvent::Info { id, index, info });
+        }
+        let shown = page.rows.len() as u64;
+        io.send(DbEvent::Page { id, columns: Some(columns), rows: page.rows, more: true, elapsed: start.elapsed() });
+        let held = hold(io, (id, read), stream, page.ahead, shown, max_rows).await;
+        return Response::Held(Box::new(held));
+    }
+    let mut columns = Some(columns);
+    if !last {
+        // A statement before the last: read to its end, page by page.
+        while page.ahead.is_some() {
+            io.send(DbEvent::StepRows { id, index, columns: columns.take(), rows: page.rows, more: true });
+            page = match split(read_page(io, &mut stream, page.ahead, None).await) {
+                Ok(page) => page,
+                Err(read) => return Response::Broke(read),
+            };
+        }
+        io.send(DbEvent::StepRows { id, index, columns: columns.take(), rows: page.rows, more: false });
+        page.rows = Vec::new();
+    }
+    // The first result set is read (or the cap of what may not be stopped reached): the rest of
+    // the response is read and dropped, so that the statement runs to its end (a write with
+    // `OUTPUT` is never cut short).
+    let sets = match split(rest(io, &mut stream, page.next_set).await) {
+        Ok(sets) => sets,
+        Err(read) => return Response::Broke(read),
+    };
+    let info = info(stream.take_messages(), sets);
+    let rows = page.rows;
+    let command = keyword(sql);
+    let answer: Box<dyn FnOnce(Duration) -> DbEvent + Send> = match last {
+        true => Box::new(move |elapsed| DbEvent::Page { id, columns, rows, more: false, elapsed }),
+        false => Box::new(move |elapsed| DbEvent::Finished { id, index, outcome: Outcome::Command(command), elapsed }),
+    };
+    Response::Ended { info, answer }
+}
+
+/// How a held result ended ([`hold`]).
+struct Held {
+    /// What the session does next.
+    then: Next,
+    /// The result's last page, when the app read it to its end, and when it was asked for.
+    last: Option<(Page, Instant)>,
+    /// The rest of the response, read and dropped: how many result sets after the first had
+    /// rows, and the server's messages; or why it was not.
+    rest: Result<(u32, Vec<String>), Read<std::convert::Infallible>>,
+    /// The rest of the response is to be stopped, not read (a read's).
+    stop: bool,
+}
+
+/// A held result: its next pages as the app asks for them, until it is read to its end, closed,
+/// or another command comes (to be served once the response ended). The rest of the response is
+/// read and dropped (see `statement`); a read's (`read`) is stopped when the result ends early,
+/// and every statement's when the app dropped the session.
+async fn hold(
+    io: &mut Io,
+    (id, read): (u64, bool),
+    mut stream: QueryStream<'_>,
+    mut ahead: Option<Vec<Cell>>,
+    mut shown: u64,
+    max_rows: Option<u64>,
+) -> Held {
+    let (then, last) = loop {
+        let cmd = match io.recv_or_stop().await {
+            Some(Watched::Done(cmd)) => cmd,
+            // Cancelled while it waits for the app: its statement is stopped.
+            Some(Watched::Stopped) => {
+                return Held { then: Next::Wait, last: None, rest: Err(Read::Stopped), stop: false };
+            }
+            // The app dropped the session: its statement is stopped.
+            None => return Held { then: Next::End, last: None, rest: Err(Read::Stopped), stop: false },
+        };
+        match cmd {
+            DbCommand::FetchMore { id: asked } if asked == id => {
+                let start = Instant::now();
+                let left = max_rows.map(|m| m.saturating_sub(shown));
+                let page = match split(read_page(io, &mut stream, ahead.take(), left).await) {
+                    Ok(page) => page,
+                    Err(failed) => return Held { then: Next::Wait, last: None, rest: Err(failed), stop: false },
+                };
+                shown += page.rows.len() as u64;
+                if page.ahead.is_some() {
+                    ahead = page.ahead;
+                    io.send(DbEvent::Page { id, columns: None, rows: page.rows, more: true, elapsed: start.elapsed() });
+                    continue;
+                }
+                break (Next::Wait, Some((page, start)));
+            }
+            DbCommand::ClosePortal { id: closed } if closed == id => break (Next::Wait, None),
+            other => break (Next::Serve(other), None),
+        }
+    };
+    let (next_set, capped) = last.as_ref().map_or((false, false), |(p, _)| (p.next_set, p.capped));
+    if read && (last.is_none() || capped) {
+        return Held { then, last, rest: Ok((0, stream.take_messages())), stop: true };
+    }
+    let rest = split(rest(io, &mut stream, next_set).await).map(|sets| (sets, stream.take_messages()));
+    Held { then, last, rest, stop: false }
+}
+
+/// The end of a held result ([`Held`]): what it did to the transaction, its last page.
+async fn held_end(s: &mut Served, id: u64, index: usize, held: Held) -> Next {
+    let (sets, messages) = match held.rest {
+        Ok(rest) => rest,
+        Err(read) => {
+            // The command that ended the result is still served, unless the session ends.
+            return match broke(s, id, read).await {
+                Ran::Stop(Next::End) => Next::End,
+                Ran::Went | Ran::Stop(_) => held.then,
+            };
+        }
+    };
+    if held.stop {
+        if s.stop(id, &DbError::Closed).await.is_none() {
+            return Next::End;
+        }
+    } else {
+        s.tx_after(id);
+    }
+    if let Some((last, start)) = held.last {
+        if let Some(info) = info(messages, sets) {
+            s.io.send(DbEvent::Info { id, index, info });
+        }
+        s.io.send(DbEvent::Page { id, columns: None, rows: last.rows, more: false, elapsed: start.elapsed() });
+    }
+    held.then
+}
+
+/// Whether the rest of `sql`'s response may be stopped once its result is not wanted: only a
+/// plain read's, as the classifier judges it (a write's would undo the write).
+fn stoppable(sql: &str) -> bool {
+    let r = Classifier::classify_once(crate::engine::spec().language, sql);
+    r.class == Class::Read && r.danger.is_none() && !r.writes && r.unchecked_call.is_none()
+}
+
+/// How many transactions are open on the connection (`@@TRANCOUNT`).
+pub(crate) async fn trancount(conn: &mut crate::connect::Conn) -> Result<i32, DbError> {
+    let row = conn
+        .simple_query("SELECT @@TRANCOUNT")
+        .await
+        .map_err(|e| crate::connect::db_error(&e))?
+        .into_row()
+        .await
+        .map_err(|e| crate::connect::db_error(&e))?;
+    Ok(row.and_then(|r| r.get::<i32, _>(0)).unwrap_or(0))
+}
+
+/// The first word of a statement, upper case (comments before it are skipped).
+fn keyword(sql: &str) -> String {
+    lex_in(sql, crate::engine::spec().language.dialect())
+        .into_iter()
+        .find(|t| !t.is_trivia())
+        .filter(|t| matches!(t.kind, Tok::Keyword | Tok::Ident))
+        .map(|t| t.text(sql).to_ascii_uppercase())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests;

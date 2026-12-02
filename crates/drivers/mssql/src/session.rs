@@ -1,0 +1,327 @@
+//! One session: the task that owns its connection, and the loop that answers its commands in
+//! order. The app's side holds only the command channel and the canceller
+//! ([`MssqlCanceller`]).
+//!
+//! **Transactions** are the server's: the transaction changes it reports (ENVCHANGE tokens) on
+//! every response, read after each statement, and after a statement that failed or was
+//! cancelled its `@@TRANCOUNT` (a rollback a failure caused is reported only with the next
+//! response), never a guess from the text. Nesting is the
+//! server's (`@@TRANCOUNT`: only the outermost `COMMIT` ends a transaction, a `ROLLBACK` ends
+//! all of it). A transaction the server rolled back as a statement failed (`XACT_ABORT`, a
+//! deadlock, a batch-aborting error) is said so ([`DbEvent::TxClosedBy`]). A transaction the
+//! server dooms inside a batch is rolled back by the server when the batch ends, so none is left
+//! between two runs.
+//!
+//! **Cancel.** A cancel belongs to its run ([`CancelMark`]): asked while the run waits, it stops
+//! it before it starts; asked while it runs, the session stops reading, sends TDS's attention
+//! signal on its own connection and reads to the server's acknowledgement, then asks the server
+//! whether a transaction is still open (what the cancelled response said of it was not read).
+//! A session the app dropped stops its statement the same way. A cancel the server does not
+//! acknowledge loses the session.
+//!
+//! **Errors.** A statement that waited for a lock past `LOCK_TIMEOUT` (1222) is a lock wait
+//! timeout; an error of severity 20 or more, or one of the connection, ends the session: the
+//! server closes it.
+
+use crate::connect::{Conn, db_error};
+use crate::engine::capabilities;
+use crate::query;
+use datarig_core::driver::{CancelMark, Canceller, DbCommand, DbError, DbEvent, ServerEnd, Session, SessionRole};
+use std::future::Future;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use tokio::sync::Notify;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+/// How long the server may take to acknowledge a cancel.
+const CANCEL_ACK_WAIT: Duration = Duration::from_secs(30);
+
+/// Stops the run a session is at. The app's side holds the only strong reference: the session's
+/// task holds a weak one, so it sees when the app dropped the session (dropping it wakes the
+/// task).
+pub(crate) struct MssqlCanceller {
+    mark: Arc<CancelMark>,
+    wake: Arc<Notify>,
+}
+
+impl MssqlCanceller {
+    pub(crate) fn new() -> Self {
+        Self { mark: Arc::default(), wake: Arc::default() }
+    }
+}
+
+impl Canceller for MssqlCanceller {
+    fn cancel(&self, run: u64) {
+        if self.mark.ask(run) {
+            self.wake.notify_one();
+        }
+    }
+}
+
+impl Drop for MssqlCanceller {
+    fn drop(&mut self) {
+        self.wake.notify_one();
+    }
+}
+
+/// The session the app holds: its command channel and its canceller, with the capabilities.
+pub(crate) fn session(role: SessionRole, tx: UnboundedSender<DbCommand>, canceller: Arc<MssqlCanceller>) -> Session {
+    Session::new(capabilities(), role, tx, canceller)
+}
+
+/// What a session's loop works with: its connection, and the rest ([`Io`]), apart so that a
+/// result stream borrowing the connection leaves the rest usable.
+pub(crate) struct Served {
+    pub(crate) conn: Conn,
+    pub(crate) io: Io,
+}
+
+/// A session's events, commands and cancel, and what it last said of the transaction.
+pub(crate) struct Io {
+    events: UnboundedSender<DbEvent>,
+    rx: UnboundedReceiver<DbCommand>,
+    mark: Arc<CancelMark>,
+    wake: Arc<Notify>,
+    alive: Weak<MssqlCanceller>,
+    /// Rows per page.
+    pub(crate) page: usize,
+    /// A transaction is open, as last said.
+    open: bool,
+}
+
+/// What a future the session waits for came to, unless the run was stopped meanwhile.
+pub(crate) enum Watched<T> {
+    Done(T),
+    /// The run was cancelled, or the app dropped the session.
+    Stopped,
+}
+
+/// What comes after a command was answered.
+pub(crate) enum Next {
+    /// The next command from the app.
+    Wait,
+    /// This command, which came while a result was held and ended it.
+    Serve(DbCommand),
+    /// The session ends: its connection closes.
+    End,
+}
+
+impl Io {
+    pub(crate) fn send(&self, event: DbEvent) {
+        // A closed channel: the app dropped the session, and waits for nothing.
+        let _ = self.events.send(event);
+    }
+
+    /// Whether the run must stop: it was cancelled, or the app dropped the session.
+    pub(crate) fn stopping(&self) -> bool {
+        self.alive.strong_count() == 0 || self.mark.asked()
+    }
+
+    /// The next command, `None` once the app dropped the session.
+    pub(crate) async fn recv(&mut self) -> Option<DbCommand> {
+        let cmd = self.rx.recv().await?;
+        (self.alive.strong_count() > 0).then_some(cmd)
+    }
+
+    /// The next command, unless the run is stopped first (a cancel while a result is held:
+    /// nothing else is sent to say so). `None` once the app dropped the session.
+    pub(crate) async fn recv_or_stop(&mut self) -> Option<Watched<DbCommand>> {
+        loop {
+            if self.stopping() {
+                return Some(Watched::Stopped);
+            }
+            tokio::select! {
+                biased;
+                () = self.wake.notified() => {}
+                cmd = self.rx.recv() => {
+                    let cmd = cmd?;
+                    return (self.alive.strong_count() > 0).then_some(Watched::Done(cmd));
+                }
+            }
+        }
+    }
+
+    /// Waits for `fut` unless the run is stopped first ([`Watched::Stopped`]: `fut` is dropped).
+    pub(crate) async fn watched<F: Future>(&self, fut: F) -> Watched<F::Output> {
+        if self.stopping() {
+            return Watched::Stopped;
+        }
+        let mut fut = std::pin::pin!(fut);
+        loop {
+            tokio::select! {
+                biased;
+                out = &mut fut => return Watched::Done(out),
+                () = self.wake.notified() => {
+                    if self.stopping() {
+                        return Watched::Stopped;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Served {
+    pub(crate) fn new(
+        conn: Conn,
+        events: UnboundedSender<DbEvent>,
+        rx: UnboundedReceiver<DbCommand>,
+        page: usize,
+        canceller: &Arc<MssqlCanceller>,
+    ) -> Self {
+        let io = Io {
+            events,
+            rx,
+            mark: canceller.mark.clone(),
+            wake: canceller.wake.clone(),
+            alive: Arc::downgrade(canceller),
+            page: page.max(1),
+            open: false,
+        };
+        Self { conn, io }
+    }
+
+    /// Reports the transaction opening or closing after a statement of run `id` that went well.
+    pub(crate) fn tx_after(&mut self, id: u64) {
+        let _ = self.conn.take_transaction_events();
+        let open = self.conn.in_transaction();
+        self.tx_now(id, open, false);
+    }
+
+    /// The transaction is `open` now; `rolled_back`: the server ended it as a statement failed.
+    fn tx_now(&mut self, id: u64, open: bool, rolled_back: bool) {
+        if open == self.io.open {
+            return;
+        }
+        if !open && rolled_back {
+            self.io.send(DbEvent::TxClosedBy { id, how: ServerEnd::RolledBack });
+        }
+        self.io.open = open;
+        self.io.send(DbEvent::Block(open));
+        self.io.send(DbEvent::TxOpen(open));
+    }
+
+    /// Stops what the connection runs (its result stream is dropped already): the attention
+    /// signal, read to its acknowledgement, then whether a transaction is still open. `None`
+    /// when the session is lost, after run `id` was answered with `answer`.
+    pub(crate) async fn stop(&mut self, id: u64, answer: &DbError) -> Option<()> {
+        let acknowledged = tokio::time::timeout(CANCEL_ACK_WAIT, self.conn.cancel_query()).await;
+        let _ = self.conn.take_transaction_events();
+        match acknowledged {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return self.lost(id, answer.clone(), db_error(&e)),
+            Err(_) => return self.lost(id, answer.clone(), DbError::NoAnswer(CANCEL_ACK_WAIT)),
+        }
+        match query::trancount(&mut self.conn).await {
+            Ok(n) => {
+                self.tx_now(id, n > 0, false);
+                Some(())
+            }
+            Err(e) => self.lost(id, answer.clone(), e),
+        }
+    }
+
+    /// Run `id` failed with `e`. The server's error comes once its response was read to its
+    /// end; any other (a value that could not be read) leaves the response where it stopped, so
+    /// it is stopped first. Then the server is asked whether a transaction is still open: it
+    /// says that it rolled one back on a batch-aborting error only with its next response. When
+    /// the error ends the session (the server closed it, or the connection broke), the session
+    /// is lost after the run's answer: `None`.
+    pub(crate) async fn failed(&mut self, id: u64, e: &tiberius::error::Error) -> Option<()> {
+        let error = db_error(e);
+        if ends_session(e) {
+            return self.lost(id, error.clone(), error);
+        }
+        if !matches!(e, tiberius::error::Error::Server(_)) {
+            self.stop(id, &error).await?;
+        }
+        let open = query::trancount(&mut self.conn).await;
+        let _ = self.conn.take_transaction_events();
+        match open {
+            Ok(n) => {
+                self.io.send(DbEvent::Failed { id, error, cancelled: false });
+                self.tx_now(id, n > 0, true);
+                Some(())
+            }
+            Err(lost) => self.lost(id, error, lost),
+        }
+    }
+
+    /// The run's answer (`answer`; a cancel when it is [`DbError::Cancelled`]), then the session
+    /// is lost for `reason`.
+    fn lost(&mut self, id: u64, answer: DbError, reason: DbError) -> Option<()> {
+        let cancelled = matches!(answer, DbError::Cancelled);
+        self.io.send(DbEvent::Failed { id, error: answer, cancelled });
+        self.io.send(DbEvent::Lost { error: reason });
+        None
+    }
+}
+
+/// Server errors of this severity or more close the connection.
+const FATAL_SEVERITY: u8 = 20;
+
+/// Whether the server closes the connection on an error of severity `class`.
+pub(crate) fn fatal(class: u8) -> bool {
+    class >= FATAL_SEVERITY
+}
+
+/// Whether `e` ends the session: an error the server closes the connection on, or one of the
+/// connection itself.
+pub(crate) fn ends_session(e: &tiberius::error::Error) -> bool {
+    use tiberius::error::Error;
+    match e {
+        Error::Server(t) => fatal(t.class()),
+        Error::Io { .. } | Error::Protocol(_) | Error::Tls(_) | Error::TlsHandshake(_) => true,
+        _ => false,
+    }
+}
+
+/// Serves the commands of a session opened on `conn`, until the app drops it.
+pub(crate) async fn serve(mut s: Served, role: SessionRole) {
+    let mut next = Next::Wait;
+    loop {
+        let cmd = match std::mem::replace(&mut next, Next::Wait) {
+            Next::Serve(cmd) => cmd,
+            Next::End => break,
+            Next::Wait => match s.io.recv().await {
+                Some(cmd) => cmd,
+                None => break,
+            },
+        };
+        if cmd.cancelled_before_start(&s.io.mark, &s.io.events) {
+            continue;
+        }
+        next = answer(&mut s, role, cmd).await;
+    }
+    // The app closed the session.
+    let _ = s.conn.close().await;
+}
+
+/// Answers one command. A command this session does not serve gets the protocol's "not
+/// supported" answer.
+async fn answer(s: &mut Served, role: SessionRole, cmd: DbCommand) -> Next {
+    let (_, cmd) = cmd.unwrap_judged();
+    match (role, cmd) {
+        (SessionRole::Query, DbCommand::Execute { id, statements, paging: _, tx, max_rows }) => {
+            if matches!(tx, datarig_core::driver::TxRule::Manual { .. }) {
+                // Manual commit is not offered on SQL Server: nothing runs.
+                s.io.send(DbEvent::Failed { id, error: DbError::NotSupported, cancelled: false });
+                return Next::Wait;
+            }
+            query::execute(s, id, &statements, max_rows).await
+        }
+        // No result is held: an empty last page, and nothing to close.
+        (SessionRole::Query, DbCommand::FetchMore { id }) => {
+            s.io.send(DbEvent::Page { id, columns: None, rows: Vec::new(), more: false, elapsed: Duration::ZERO });
+            Next::Wait
+        }
+        (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
+        (_, cmd) => {
+            s.io.send(cmd.not_supported());
+            Next::Wait
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,11 +3,12 @@ use datarig_core::engine::Fact;
 use datarig_core::transport::TcpDialer;
 
 #[test]
-fn it_serves_sql_server_and_offers_nothing_it_runs_yet() {
+fn it_serves_sql_server_and_runs_statements_whose_held_results_are_read_to_their_end() {
     let d = MssqlDriver;
     assert_eq!(d.engines(), &[EngineId::SqlServer]);
     let caps = d.capabilities();
-    assert!(!caps.server_paging && !caps.reads_held_to_end && !caps.manual_commit);
+    assert!(caps.reads_held_to_end);
+    assert!(!caps.server_paging && !caps.manual_commit);
     assert!(!caps.introspection && !caps.key_metadata && !caps.structure && !caps.ddl && !caps.contexts);
     assert!(!caps.export && !caps.monitor);
     assert_eq!((caps.explain, caps.edit), (None, None));

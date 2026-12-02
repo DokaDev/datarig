@@ -17,7 +17,7 @@ datarig-core.workspace = true
 datarig-tls.workspace = true
 futures.workspace = true
 tiberius.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "net", "time"] }
+tokio = { workspace = true, features = ["sync", "rt", "net", "time", "macros"] }
 tokio-util = { workspace = true, features = ["compat"] }
 
 [dev-dependencies]

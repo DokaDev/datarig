@@ -247,9 +247,9 @@ first_frame_ms_p95_max = 250.0
 # library's own size comes with the driver's sessions. With SQLite's sessions the binary is
 # 31.192 MiB on the CI's Linux x86_64. A scratch link of the SQL Server client (tiberius, vendored:
 # a TLS login, a batch whose every value is decoded, a cancel) brings it to 31.776 MiB there
-# (+0.584 MiB), within 32 MiB: the budget is raised when the SQL Server driver is linked, with what
-# it measures then.
-binary_mib_max = 32.0
+# (+0.584 MiB), within 32 MiB. With the SQL Server driver's sessions (statements, results,
+# cancel) the binary is 32.051 MiB there: 33 MiB, as features may grow it.
+binary_mib_max = 33.0
 
 [plan]
 # A plan of 666 nodes (40 joins deep with a subplan each, parallel workers, a CTE, an Append

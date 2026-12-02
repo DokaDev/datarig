@@ -1,0 +1,204 @@
+//! Values and column types as the protocol carries them, written as the server writes them
+//! (`CONVERT` style 121, ISO 8601 with a space): every value exactly, never through a float it
+//! was not.
+//!
+//! * Numbers in decimal: `decimal`, `numeric`, `money` and `smallmoney` with every digit of their
+//!   scale; `float` and `real` as the shortest text that reads back as them.
+//! * `bit` as `true` or `false`, as a cell typed into it is read.
+//! * Dates and times from the wire's day and tick counts: `datetime` to the millisecond as the
+//!   server rounds its 1/300 s ticks, `smalldatetime` to the minute, `time`, `datetime2` and
+//!   `datetimeoffset` with the digits of their scale, the offset after the time.
+//! * `uniqueidentifier` in upper case, as the server writes it.
+//! * Bytes as `0x` and upper-case digits; CLR types (`geography`, `geometry`, `hierarchyid`)
+//!   arrive as their bytes and are shown so.
+//! * `sql_variant` as the value it holds.
+
+use datarig_core::driver::{Cell, ColumnMeta, ValueKind};
+use tiberius::numeric::Numeric;
+use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
+use tiberius::{Column, ColumnData, ColumnType};
+
+/// The columns of a result: each one's type as the server names it and the kind it gives. The
+/// wire does not say which table a column is of.
+pub(crate) fn columns(columns: &[Column]) -> Vec<ColumnMeta> {
+    columns
+        .iter()
+        .map(|c| {
+            let (type_name, kind) = type_of(c.column_type());
+            ColumnMeta::new(c.name().to_string(), type_name.to_string(), kind, None)
+        })
+        .collect()
+}
+
+/// The type's name and kind of a column of type `t`. The wire's variable-length forms
+/// (`intn`, `floatn`, `datetimen`, `money` of 4 bytes) name the widest type of their family.
+pub(crate) fn type_of(t: ColumnType) -> (&'static str, ValueKind) {
+    use ColumnType as T;
+    use ValueKind as K;
+    match t {
+        T::Null => ("", K::Other),
+        T::Bit | T::Bitn => ("bit", K::Bool),
+        T::Int1 => ("tinyint", K::Integer),
+        T::Int2 => ("smallint", K::Integer),
+        T::Int4 | T::Intn => ("int", K::Integer),
+        T::Int8 => ("bigint", K::Integer),
+        T::Float4 => ("real", K::Float),
+        T::Float8 | T::Floatn => ("float", K::Float),
+        T::Money => ("money", K::Decimal),
+        T::Money4 => ("smallmoney", K::Decimal),
+        T::Decimaln => ("decimal", K::Decimal),
+        T::Numericn => ("numeric", K::Decimal),
+        T::Datetime4 => ("smalldatetime", K::Timestamp),
+        T::Datetime | T::Datetimen => ("datetime", K::Timestamp),
+        T::Daten => ("date", K::Date),
+        T::Timen => ("time", K::Time),
+        T::Datetime2 => ("datetime2", K::Timestamp),
+        T::DatetimeOffsetn => ("datetimeoffset", K::TimestampTz),
+        T::Guid => ("uniqueidentifier", K::Other),
+        T::BigVarBin => ("varbinary", K::Bytes),
+        T::BigBinary => ("binary", K::Bytes),
+        T::Image => ("image", K::Bytes),
+        T::Udt => ("", K::Bytes),
+        T::BigVarChar => ("varchar", K::Text),
+        T::BigChar => ("char", K::Text),
+        T::NVarchar => ("nvarchar", K::Text),
+        T::NChar => ("nchar", K::Text),
+        T::Text => ("text", K::Text),
+        T::NText => ("ntext", K::Text),
+        T::Xml => ("xml", K::Text),
+        T::SSVariant => ("sql_variant", K::Other),
+    }
+}
+
+/// The cells of a row.
+pub(crate) fn cells(row: tiberius::Row) -> Vec<Cell> {
+    row.into_iter().map(|v| cell(&v)).collect()
+}
+
+/// One value as the server writes it; `None` for NULL.
+pub(crate) fn cell(v: &ColumnData<'_>) -> Cell {
+    match v {
+        ColumnData::U8(n) => n.map(|n| n.to_string()),
+        ColumnData::I16(n) => n.map(|n| n.to_string()),
+        ColumnData::I32(n) => n.map(|n| n.to_string()),
+        ColumnData::I64(n) => n.map(|n| n.to_string()),
+        ColumnData::F32(f) => f.map(|f| float(f64::from(f), f.to_string())),
+        ColumnData::F64(f) => f.map(|f| float(f, f.to_string())),
+        ColumnData::Bit(b) => b.map(|b| b.to_string()),
+        ColumnData::String(s) => s.as_ref().map(|s| s.to_string()),
+        ColumnData::Guid(g) => g.map(|g| g.to_string().to_ascii_uppercase()),
+        ColumnData::Binary(b) => b.as_ref().map(|b| crate::engine::spec().values.bytes_shown(b)),
+        ColumnData::Numeric(n) => n.map(numeric),
+        ColumnData::Xml(x) => x.as_ref().map(|x| x.to_string()),
+        ColumnData::DateTime(d) => d.map(datetime),
+        ColumnData::SmallDateTime(d) => d.map(smalldatetime),
+        ColumnData::Time(t) => t.map(time),
+        ColumnData::Date(d) => d.map(date),
+        ColumnData::DateTime2(d) => d.map(datetime2),
+        ColumnData::DateTimeOffset(d) => d.map(datetimeoffset),
+    }
+}
+
+/// A float as `shown` (the shortest text that reads back as it), but with an exponent when
+/// the plain form would run to many zeros (`1e300`, `1e-10`).
+fn float(f: f64, shown: String) -> String {
+    let a = f.abs();
+    if f.is_finite() && a != 0.0 && !(1e-5..1e16).contains(&a) { format!("{f:e}") } else { shown }
+}
+
+/// A decimal with every digit of its scale, no point when it has none.
+pub(crate) fn numeric(n: Numeric) -> String {
+    let digits = n.value().unsigned_abs().to_string();
+    let scale = usize::from(n.scale());
+    let sign = if n.value() < 0 { "-" } else { "" };
+    if scale == 0 {
+        return format!("{sign}{digits}");
+    }
+    let digits = format!("{digits:0>width$}", width = scale + 1);
+    let (int, frac) = digits.split_at(digits.len() - scale);
+    format!("{sign}{int}.{frac}")
+}
+
+/// The civil date `days` after 1970-01-01 (negative: before), proleptic Gregorian.
+fn civil(days: i64) -> (i64, u32, u32) {
+    // Howard Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, u32::try_from(month).unwrap_or(1), u32::try_from(day).unwrap_or(1))
+}
+
+/// Days from 0001-01-01 to 1970-01-01.
+const FROM_YEAR_ONE: i64 = 719_162;
+
+/// Days from 1900-01-01 to 1970-01-01.
+const FROM_1900: i64 = 25_567;
+
+fn ymd(days_since_1970: i64) -> String {
+    let (y, m, d) = civil(days_since_1970);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+pub(crate) fn date(d: Date) -> String {
+    ymd(i64::from(d.days()) - FROM_YEAR_ONE)
+}
+
+/// `hh:mm:ss`, then `.` and `scale` digits of the second when the scale has any.
+pub(crate) fn time(t: Time) -> String {
+    let scale = u32::from(t.scale());
+    let per_second = 10u64.pow(scale);
+    let secs = t.increments() / per_second;
+    let frac = t.increments() % per_second;
+    let hms = format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60);
+    if scale == 0 { hms } else { format!("{hms}.{frac:0width$}", width = scale as usize) }
+}
+
+pub(crate) fn datetime2(d: DateTime2) -> String {
+    format!("{} {}", date(d.date()), time(d.time()))
+}
+
+/// The offset after the time, `+hh:mm` (the date and time are the offset's local ones).
+pub(crate) fn datetimeoffset(d: DateTimeOffset) -> String {
+    // The wire carries the UTC date and time and the offset in minutes.
+    let dt = d.datetime2();
+    let offset = i64::from(d.offset());
+    let scale = u32::from(dt.time().scale());
+    let per_minute = 60 * 10i64.pow(scale);
+    let utc = i64::from(dt.date().days()) * 1440 * per_minute + i64::try_from(dt.time().increments()).unwrap_or(0);
+    let local = utc + offset * per_minute;
+    let per_day = 1440 * per_minute;
+    let days = local.div_euclid(per_day);
+    let increments = u64::try_from(local.rem_euclid(per_day)).unwrap_or(0);
+    let shown = format!("{} {}", ymd(days - FROM_YEAR_ONE), time(Time::new(increments, dt.time().scale())));
+    let sign = if offset < 0 { '-' } else { '+' };
+    format!("{shown}{sign}{:02}:{:02}", offset.abs() / 60, offset.abs() % 60)
+}
+
+/// To the millisecond, as the server rounds its ticks of 1/300 s (`.997`, `.000`).
+pub(crate) fn datetime(d: DateTime) -> String {
+    let ms = (u64::from(d.seconds_fragments()) * 10 + 1) / 3;
+    let secs = ms / 1000;
+    format!(
+        "{} {:02}:{:02}:{:02}.{:03}",
+        ymd(i64::from(d.days()) - FROM_1900),
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60,
+        ms % 1000
+    )
+}
+
+/// To the minute (the seconds always `00`).
+pub(crate) fn smalldatetime(d: SmallDateTime) -> String {
+    let minutes = d.seconds_fragments();
+    format!("{} {:02}:{:02}:00", ymd(i64::from(d.days()) - FROM_1900), minutes / 60, minutes % 60)
+}
+
+#[cfg(test)]
+mod tests;
