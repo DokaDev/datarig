@@ -109,6 +109,7 @@ impl Op {
             Op::NeOrNull => match syntax.null_safe {
                 NullSafe::DistinctFrom => "IS DISTINCT FROM",
                 NullSafe::Spaceship => "NOT (… <=> …)",
+                NullSafe::OrNull => "<> … OR IS NULL",
             },
             Op::Contains if syntax.ilike => "ILIKE '%…%'",
             Op::Contains => "LIKE '%…%'",
