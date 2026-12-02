@@ -421,38 +421,50 @@ async fn analyze_refuses_what_a_rollback_may_not_undo() {
     .await;
 }
 
-/// A cancel stops a measured statement where it is: the option off and the rollback still run,
-/// and the session runs plain statements again.
+/// A cancel stops a measured statement where it is (waiting for rows another session holds
+/// locked): the option off and the rollback still run, and the session runs plain statements
+/// again.
 #[tokio::test]
 async fn a_cancelled_measure_ends_cleanly() {
     let Some(url) = url("a_cancelled_measure_ends_cleanly") else { return };
-    let (s, mut rx) = open(&url).await;
-    let slow = "SELECT COUNT_BIG(*) FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c";
-    s.send(DbCommand::Execute {
-        id: 1,
-        statements: vec![PLAN.explain_sql(slow, true)],
-        paging: PagingMode::Hold,
-        tx: TxRule::Auto,
-        max_rows: None,
-    });
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    s.cancel();
-    loop {
-        match next(&mut rx).await {
-            DbEvent::Failed { id: 1, error, cancelled } => {
-                assert!(cancelled && error == DbError::Cancelled, "{error:?}");
-                break;
+    let objects = [("TABLE", "dbo.zz_plan_cm")];
+    cleaned(&url, &objects, async {
+        let (s, mut rx) = open(&url).await;
+        let (other, mut orx) = open(&url).await;
+        drop_all(&s, &mut rx, 1, &objects).await;
+        ok(&s, &mut rx, 10, "CREATE TABLE dbo.zz_plan_cm (id int PRIMARY KEY, v int)").await;
+        ok(&s, &mut rx, 11, "INSERT INTO dbo.zz_plan_cm VALUES (1, 1), (2, 2)").await;
+        // The other session holds the rows locked until it rolls back.
+        ok(&other, &mut orx, 1, "BEGIN TRANSACTION").await;
+        ok(&other, &mut orx, 2, "UPDATE dbo.zz_plan_cm SET v = v + 1").await;
+        s.send(DbCommand::Execute {
+            id: 20,
+            statements: vec![PLAN.explain_sql("SELECT SUM(v) FROM dbo.zz_plan_cm", true)],
+            paging: PagingMode::Hold,
+            tx: TxRule::Auto,
+            max_rows: None,
+        });
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        s.cancel();
+        loop {
+            match next(&mut rx).await {
+                DbEvent::Failed { id: 20, error, cancelled } => {
+                    assert!(cancelled && error == DbError::Cancelled, "{error:?}");
+                    break;
+                }
+                DbEvent::Page { id: 20, .. } | DbEvent::Done { id: 20, .. } => {
+                    panic!("the statement ended before the cancel")
+                }
+                DbEvent::Lost { error } => panic!("the session is lost: {error:?}"),
+                _ => {}
             }
-            DbEvent::Page { id: 1, .. } | DbEvent::Done { id: 1, .. } => {
-                panic!("the statement ended before the cancel")
-            }
-            DbEvent::Lost { error } => panic!("the session is lost: {error:?}"),
-            _ => {}
         }
-    }
-    assert_eq!(one(&s, &mut rx, 2, "SELECT CAST(@@TRANCOUNT AS int)").await, "0");
-    let plain = run(&s, &mut rx, 3, "SELECT 1").await.unwrap();
-    assert_eq!((plain.rows.len(), plain.infos), (1, 0), "no measured plan follows a plain statement");
+        assert_eq!(one(&s, &mut rx, 21, "SELECT CAST(@@TRANCOUNT AS int)").await, "0");
+        let plain = run(&s, &mut rx, 22, "SELECT 1").await.unwrap();
+        assert_eq!((plain.rows.len(), plain.infos), (1, 0), "no measured plan follows a plain statement");
+        ok(&other, &mut orx, 3, "ROLLBACK TRANSACTION").await;
+    })
+    .await;
 }
 
 /// The planner's estimate of a table's read (`DbCommand::Estimate`): its plan's rows, the read
