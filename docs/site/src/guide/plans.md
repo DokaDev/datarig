@@ -1,15 +1,15 @@
 # Query plans (EXPLAIN)
 
 datarig shows a statement's query plan as a tree and as several other views. It works on
-PostgreSQL, on MySQL 8.0.16 and later, on MariaDB and on SQLite (its steps only, without
-`ANALYZE`).
+PostgreSQL, on MySQL 8.0.16 and later, on MariaDB, on SQLite (its steps only, without
+`ANALYZE`) and on SQL Server.
 
 ## Getting a plan
 
-| Keys | Command | PostgreSQL | MySQL | MariaDB | SQLite |
-|---|---|---|---|---|---|
-| `Space e x` | `:explain` | `EXPLAIN (FORMAT JSON)` | `EXPLAIN FORMAT=TREE` | `EXPLAIN FORMAT=JSON` | `EXPLAIN QUERY PLAN` |
-| `Space e a` | `:explain analyze` | `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` | `EXPLAIN ANALYZE FORMAT=TREE` (8.0.18 and later) | `ANALYZE FORMAT=JSON` | refused |
+| Keys | Command | PostgreSQL | MySQL | MariaDB | SQLite | SQL Server |
+|---|---|---|---|---|---|---|
+| `Space e x` | `:explain` | `EXPLAIN (FORMAT JSON)` | `EXPLAIN FORMAT=TREE` | `EXPLAIN FORMAT=JSON` | `EXPLAIN QUERY PLAN` | `SET SHOWPLAN_XML ON` around it |
+| `Space e a` | `:explain analyze` | `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` | `EXPLAIN ANALYZE FORMAT=TREE` (8.0.18 and later) | `ANALYZE FORMAT=JSON` | refused | `SET STATISTICS XML ON` around it |
 
 Both work on the statement under the cursor, through the same checks as any run. An
 `EXPLAIN (FORMAT JSON …)` on PostgreSQL, or an `EXPLAIN ANALYZE` or `EXPLAIN FORMAT=TREE` on
@@ -30,6 +30,16 @@ MySQL, that you type yourself shows as a plan the same way.
   the same refusals. So is an `ANALYZE <statement>` you type yourself (`ANALYZE UPDATE …`, with
   or without `FORMAT=JSON`): its writes are rolled back, and the tab says so. `ANALYZE TABLE`
   is not affected.
+- **SQL Server**: the statement runs inside a transaction of its own that is rolled back (inside
+  your open transaction, rolled back to a savepoint). Only one `SELECT`, `INSERT`, `UPDATE`,
+  `DELETE` or `MERGE` that reads or writes rows is measured: DDL (`SELECT … INTO` too), a
+  procedure, a batch of several statements and a transaction or session statement are refused,
+  nothing sent. A write is refused, saying which, when it names a table with a trigger that is
+  on (or a table one of its cascading foreign keys reaches has one: a trigger may commit, or act
+  outside the transaction), a view, an inline function or a synonym, or another database's
+  table; so is every measured write of an account that cannot see the whole catalogue (without
+  `VIEW DEFINITION` on the database a trigger could be missed). As on the other engines, an identity value or a sequence number a measured write took
+  is not given back.
 
 ### A text `EXPLAIN` you ran
 
@@ -112,6 +122,31 @@ them; the Raw view and a copy give that text. With no numbers to weigh the steps
 shown in Tree, Boxes and Raw only, and the line of views says "steps only". An
 `EXPLAIN QUERY PLAN` you type shows as a plan the same way. SQLite measures nothing, so the plan
 with `ANALYZE` is refused, and a filtered table offers no row estimate (the exact count works).
+
+## SQL Server
+
+The plan is SQL Server's XML showplan. datarig turns the option on in a batch of its own, sends
+the statement's batch, and turns the option off again whatever the statement came to; a session
+where that fails is closed. With `SET SHOWPLAN_XML` the server plans the batch and runs none of
+it. A batch with a statement that would take effect even so (a `SET` of an option, a `USE`) is
+refused: the plan is asked of `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DECLARE`,
+`SET @variable` and `EXEC` statements. A batch of several statements shows the first plan.
+
+Each node is an operator as the server names it, its logical operation after it when that says
+more (`Hash Match (Inner Join)`), with what it reads (the table, its index and its alias), its
+estimated rows per execution, its subtree's cost and its conditions (seek keys, predicates,
+residuals). A measured plan sums each node's rows and executions over the threads that ran it
+(an operator of a parallel part that runs once runs once on every thread, and counts once),
+and takes the longest thread's time: in row mode an operator's time covers its children, in
+batch mode only its own. The statement's compile time is the planning time, its elapsed time
+the execution time. Warnings, missing indexes and the parameters the plan was compiled for are
+listed after the tree. The Raw view writes the plan as text; `Y` copies the XML as the server
+sent it.
+
+A filtered table's row estimate is the root's estimate of the plan of the rows' statement,
+planned and never run (a limit, `OFFSET … FETCH`, counts), with the same checks as the other
+engines: only while no transaction is open in the tab, and never for a filter that calls a
+function of your own.
 
 ## Not supported
 
