@@ -32,6 +32,10 @@ use crate::sql::risk::mysql::Judged;
 use crate::sql::risk::{Classifier, mssql};
 use std::time::Duration;
 
+mod code_page;
+
+use code_page::CodePage;
+
 pub static SPEC: EngineSpec = EngineSpec {
     id: EngineId::SqlServer,
     key: "sqlserver",
@@ -405,19 +409,34 @@ impl InputRules for MssqlInput {
         Err(Invalid::NotBits { form: BitsForm::Digits })
     }
 
-    /// No trailing blanks in a fixed-length type (they are padding there), no longer than the
-    /// type, and in a type of a code page (`char`, `varchar`, `text`) ASCII alone: the server
-    /// stores a character the column's code page lacks as `?`, and says nothing (which code page
-    /// a column has is not read yet).
+    /// No trailing blanks in a fixed-length type (they are padding there) and no longer than the
+    /// type. In a type of a code page (`char`, `varchar`, `text`, or a type of the user's over
+    /// one) only the characters the column's code page gives back unchanged ([`CodePage`]): the
+    /// server stores one it lacks as `?` or as a character like it, and says nothing. Where the
+    /// code page is not known, ASCII alone. There `char(n)` and `varchar(n)` hold `n` bytes of
+    /// the code page.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(&c.column.type_name);
-        if matches!(ty.name.as_str(), "char" | "varchar" | "text") && !s.is_ascii() {
-            return Err(Invalid::CodePage);
-        }
+        let Some(page) = code_page(c, &ty) else {
+            if input::fixed_text(&ty) && s.ends_with(' ') {
+                return Err(Invalid::TrailingSpaces);
+            }
+            return input::text_length(&ty, s);
+        };
+        let bytes = page.bytes(s).map_err(|character| match page.number() {
+            Some(code_page) => Invalid::NotInCodePage { character, code_page },
+            None => Invalid::CodePage,
+        })?;
         if input::fixed_text(&ty) && s.ends_with(' ') {
             return Err(Invalid::TrailingSpaces);
         }
-        input::text_length(&ty, s)
+        match ty.args[..] {
+            // Longer than the type: in characters where each takes one byte.
+            [max] if matches!(ty.name.as_str(), "char" | "varchar") && bytes > max as usize => {
+                Err(if bytes == s.chars().count() { Invalid::TooLong { max } } else { Invalid::TooManyBytes { max } })
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Left to the server.
@@ -428,6 +447,17 @@ impl InputRules for MssqlInput {
     /// Never a kind of SQL Server's values: it has no type of a span of time.
     fn interval(&self, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Err(Invalid::NotTime)
+    }
+}
+
+/// The code page column `c` keeps its text in: the one its structure names (for a type of the
+/// user's over `char` or `varchar` too), else one not known for `char`, `varchar` and `text`.
+/// `None` for a Unicode type (`nchar`, `nvarchar`, `ntext`) and any other.
+fn code_page(c: &TableColumn, ty: &TypeName) -> Option<CodePage> {
+    match c.column.collation.as_ref().and_then(|k| k.charset.as_deref()) {
+        Some(number) => Some(CodePage::numbered(number)),
+        None if matches!(ty.name.as_str(), "char" | "varchar" | "text") => Some(CodePage::Ascii),
+        None => None,
     }
 }
 

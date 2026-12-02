@@ -258,6 +258,11 @@ async fn the_metadata_session_reads_the_tree_keys_and_structure() {
     assert!(col(&users, "created").not_null && !col(&users, "note").not_null);
     assert_eq!(col(&users, "email").collation.map(|c| c.name), Some("Latin1_General_CS_AS".to_string()));
     assert_eq!(col(&users, "id").collation, None);
+    // Every text column says its collation, the database's too; a type of a code page that code
+    // page (a Unicode type none).
+    assert_eq!(col(&users, "email").collation.and_then(|c| c.charset), None);
+    let note = col(&users, "note").collation.expect("the database's collation");
+    assert!(note.charset.as_deref().and_then(|p| p.parse::<u32>().ok()).is_some_and(|p| p > 0), "{note:?}");
     let pk = users.primary_key.clone().expect("a primary key");
     assert_eq!((pk.name.as_str(), pk.columns.as_slice()), ("zz_users_pk", ["id".to_string()].as_slice()));
     assert_eq!(pk.definition, "PRIMARY KEY CLUSTERED ([id])");

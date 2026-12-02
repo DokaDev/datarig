@@ -54,6 +54,13 @@ pub(crate) struct Column {
     pub(crate) computed: Option<(String, bool)>,
     /// Its collation when it is not the database's.
     pub(crate) collation: Option<String>,
+    /// The collation its text is kept and compared by (the database's when the column names
+    /// none); `None` for a type without one.
+    pub(crate) text_collation: Option<String>,
+    /// For a type of a code page (`char`, `varchar`, `text`, or a type of the user's over one),
+    /// that of its collation (`1252`, `65001` for a `_UTF8` one; `0` when the server did not
+    /// say); `None` for any other type.
+    pub(crate) code_page: Option<i32>,
     pub(crate) sparse: bool,
     pub(crate) rowguidcol: bool,
     /// A temporal table's period column: `Some(true)` its start, `Some(false)` its end.
@@ -70,7 +77,8 @@ pub(crate) async fn columns(conn: &mut Conn, id: i32) -> Result<Vec<Column>, DbE
              CAST(ic.increment_value AS nvarchar(40)), cc.definition, CAST(cc.is_persisted AS int), \
              c.collation_name, CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)), \
              CAST(c.is_sparse AS int), CAST(c.is_rowguidcol AS int), CAST(c.generated_always_type AS int), \
-             CAST(c.is_hidden AS int), {TYPE_COLUMNS} \
+             CAST(c.is_hidden AS int), {TYPE_COLUMNS}, \
+             CAST(COLLATIONPROPERTY(c.collation_name, 'CodePage') AS int) \
          FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
              LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
              LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
@@ -81,9 +89,10 @@ pub(crate) async fn columns(conn: &mut Conn, id: i32) -> Result<Vec<Column>, DbE
 }
 
 fn column_of(r: &Row) -> Column {
-    // Where [`TYPE_COLUMNS`] start.
+    // Where [`TYPE_COLUMNS`] start (the system type's name second), and the code page after them.
     let ty = 16;
     let collation = text(r, 10).filter(|c| text(r, 11).as_deref() != Some(c.as_str()));
+    let code_page = matches!(name(r, ty + 1).as_str(), "char" | "varchar" | "text").then(|| int(r, ty + 7));
     Column {
         name: name(r, 1),
         type_name: type_at(r, ty),
@@ -92,6 +101,8 @@ fn column_of(r: &Row) -> Column {
         identity: flag(r, 5).then(|| (name(r, 6), name(r, 7))),
         computed: text(r, 8).map(|d| (d, flag(r, 9))),
         collation,
+        text_collation: text(r, 10),
+        code_page,
         sparse: flag(r, 12),
         rowguidcol: flag(r, 13),
         period: match int(r, 14) {
@@ -379,7 +390,12 @@ fn structure_column(c: &Column) -> StructureColumn {
             (None, None) => ColumnFill::Default,
         },
         enum_labels: Vec::new(),
-        collation: c.collation.clone().map(|name| Collation { name, charset: None, deterministic: true }),
+        // The code page of a type of one is the character set of its values.
+        collation: c.text_collation.clone().map(|name| Collation {
+            name,
+            charset: c.code_page.map(|p| p.to_string()),
+            deterministic: true,
+        }),
         invisible: c.hidden,
     }
 }

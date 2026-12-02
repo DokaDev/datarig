@@ -51,9 +51,15 @@ pub enum Invalid {
     /// Text ending in spaces for a MySQL `CHAR` column, which drops them.
     TrailingSpaces,
     /// Text with a character outside ASCII for a SQL Server column of a code page (`char`,
-    /// `varchar`, `text`): the server stores a character its code page lacks as `?`, and says
-    /// nothing.
+    /// `varchar`, `text`) whose code page is not known, or not one the app has the table of: the
+    /// server stores a character its code page lacks as `?`, and says nothing.
     CodePage,
+    /// A character the SQL Server column's code page `code_page` does not give back unchanged:
+    /// the server would store it as `?` or as a character like it, and say nothing.
+    NotInCodePage { character: char, code_page: u32 },
+    /// More than the `max` bytes a SQL Server `char(n)` or `varchar(n)` holds of its code page
+    /// (a character may take more than one).
+    TooManyBytes { max: u32 },
 }
 
 /// The form a result shows bytes in.

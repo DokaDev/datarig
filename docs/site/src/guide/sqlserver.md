@@ -97,9 +97,16 @@ rules on SQL Server:
   the query runs again.
 - **Open transactions.** Nothing is sent while a transaction is open in the tab: on SQL Server
   an error in it could roll the whole transaction back. Commit or roll back first.
-- **Code pages.** A value with a character outside ASCII typed into a `char`, `varchar` or
-  `text` column is refused: the column's code page may lack it, and the server would store `?`
-  without a word.
+- **Code pages.** A `char`, `varchar` or `text` column (or a type of your own over one) keeps
+  its text in its collation's code page, and the server stores a character the code page lacks
+  as `?` or as a character like it (`é` becomes `e` in a Korean column) without a word. A typed
+  value is taken when the column's code page holds each of its characters: every character
+  under a `_UTF8` collation, `é` and `€` under a Latin1 one (code page 1252), Hangul under a
+  Korean one (949). Otherwise it is refused, naming the first character the code page lacks.
+  The Windows code pages 874 and 1250 to 1258, 932 (Japanese) and 949 (Korean) are checked
+  character by character; under any other (936 and 950, Chinese; 437 and 850) a value outside
+  ASCII is refused. `varchar(n)` holds `n` bytes of the code page, so a character that takes
+  two counts twice.
 
 ## Not supported
 
