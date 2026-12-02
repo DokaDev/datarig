@@ -26,6 +26,7 @@ guide/postgresql.html PostgreSQL in datarig: supported versions, connecting thro
 guide/mysql.html MySQL and MariaDB in datarig: supported versions, what works and what does not, paging and locks, read-only profiles and editing data.
 guide/mariadb.html MariaDB in datarig: the versions CI tests, and what datarig does there, from filters and exports to plans and the server monitor.
 guide/sqlite.html SQLite in datarig: one database file per profile, read-only profiles and locks, and what datarig does there, from filters and edits to plans.
+guide/sqlserver.html SQL Server in datarig: supported versions, SQL logins, GO batches, and what datarig does there, from filters and edits to plans and what it refuses.
 guide/themes.html Themes for datarig: built-in colour themes, light and dark backgrounds, 256-colour terminals and your own theme files.
 guide/updates.html How datarig tells you about a new release and what changed after an update, and how to turn both off.
 reference/keybindings.html Every key binding of datarig, the keyboard-first terminal database client, by context.

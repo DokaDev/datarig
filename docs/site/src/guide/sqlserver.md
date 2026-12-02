@@ -1,0 +1,113 @@
+# SQL Server
+
+SQL Server 2017 (14.0) and newer is reached over TDS: a profile has `driver = "sqlserver"` (or
+`"mssql"`), and a URL starts with `sqlserver://` (or `mssql://`), port 1433 unless it names
+another ([Configuration](../reference/configuration.md)). An older server is refused when it
+answers, with the version it needs. CI runs the driver's tests against SQL Server 2022 and 2025.
+Azure SQL Database and Azure SQL Managed Instance are allowed but untested: CI does not reach
+them, and nobody has tried datarig there yet
+([#678](https://github.com/DokaDev/datarig/issues/678)).
+
+**Signing in.** A profile signs in with a SQL login, a user name and its password, and nothing
+else: Windows sign-in, Kerberos and Microsoft Entra ID are not offered
+([#673](https://github.com/DokaDev/datarig/issues/673)). TLS follows the profile's mode, as for
+the other engines ([TLS and SSL](tls.md)); the form says what each mode is in SQL Server's words
+(`Encrypt`, `TrustServerCertificate`). SSH tunnels work as for PostgreSQL and MySQL.
+
+**One database.** A profile works in its own database (the login's default database when the
+profile names none). The explorer lists that database alone, and datarig offers no way to move a
+tab to another ([#675](https://github.com/DokaDev/datarig/issues/675)).
+
+**Read-only profiles are refused.** A read-only profile does not connect, and nothing is sent:
+no setting of a SQL Server session keeps it read-only, the way PostgreSQL's and MySQL's settings
+do ([#671](https://github.com/DokaDev/datarig/issues/671)).
+
+**`GO` batches.** Text is sent one `GO` batch at a time: a run takes the batch under the cursor,
+or each batch of the selection, whole, so that a variable lives for its batch. Each statement of
+a batch is checked as on any engine, and the batch asks or is refused when one of them would. A
+`GO` line with a count (`GO 2`) is refused, as is one with more on it or one inside a string or
+a comment, and nothing of the text is sent ([SQL editor](editor.md#running-statements)).
+
+**Several result sets.** A batch that gives several result sets shows the first, and says how
+many more were read and not shown. Showing them all is
+[#705](https://github.com/DokaDev/datarig/issues/705).
+
+## What datarig does on SQL Server
+
+| What | On SQL Server | Notes |
+|------|---------------|-------|
+| Connect | Yes | SQL Server 2017 and newer; TLS by the profile's mode, SSH tunnels. Azure SQL Database and Managed Instance untested. |
+| Sign in | Partly | A SQL login only: no Windows sign-in, Kerberos or Entra ID. |
+| Databases | Partly | The profile's database only: no switching to another. |
+| Read-only profiles | No | Refused before anything is sent. |
+| Read tables and run statements | Yes | One `GO` batch at a time, each statement judged by SQL Server's own rules; `GO 2` is refused. |
+| Several result sets | Partly | The first is shown, and the rest are counted in a note. |
+| Filter a table | Yes | `LIKE` takes the case rule of the column's collation, which most often ignores case ([Filtering](filtering.md)). |
+| Export | Yes | CSV, JSON and SQL; a table whose key is whole numbers, decimals or Unicode text in chunks ([Export](export.md)). |
+| Copy as SQL | Yes | Text as Unicode strings (`N'…'`), bytes as `0x…`. |
+| Edit and apply | Yes | One transaction per apply that never waits for another session's lock; a table with triggers is refused. How rows are found is below ([Editing data](editing.md)). |
+| Manual commit | No | Not built for SQL Server yet ([#677](https://github.com/DokaDev/datarig/issues/677)). A `BEGIN TRAN` you type is followed. |
+| Show and open DDL | Yes | A view's, procedure's, function's or trigger's text as the server keeps it; a table written from the catalogue. An encrypted module is refused. |
+| Query plans | Yes | The XML showplan; with `ANALYZE` measured with `STATISTICS XML` and rolled back, with the refusals below ([Plans](plans.md#sql-server)). |
+| Row estimates | Yes | The root's estimate of the plan, never run. |
+| Startup SQL | Partly | Only `SET` of `DEADLOCK_PRIORITY`, `LOCK_TIMEOUT`, `NOCOUNT`, `XACT_ABORT` and `TRANSACTION ISOLATION LEVEL` ([Startup SQL](startup-sql.md)). |
+| Cancel a running statement | Yes | TDS's attention signal on the session's own connection; the tab's connection stays open. |
+| Server monitor | No | Not built for SQL Server yet ([#672](https://github.com/DokaDev/datarig/issues/672)). |
+
+## Plans and `ANALYZE`
+
+`Space e x` asks for the plan with `SET SHOWPLAN_XML ON`: the server plans the batch and runs
+none of it. A batch with a statement that would take effect even so (a `SET` of an option, a
+`USE`) is refused.
+
+`Space e a` measures the statement with `SET STATISTICS XML ON`, inside a transaction of its own
+that is rolled back (inside your open transaction, rolled back to a savepoint). Only one
+`SELECT`, `INSERT`, `UPDATE`, `DELETE` or `MERGE` is measured. Refused, with nothing sent:
+
+- DDL (`SELECT … INTO` too), a procedure, a batch of several statements, and a transaction or
+  session statement;
+- a write that names a table with a trigger that is on, or reaches one through a cascading
+  foreign key, a view, an inline function, a synonym, or another database's table;
+- every measured write of an account that cannot see the whole catalogue (without
+  `VIEW DEFINITION` on the database a trigger could be missed).
+
+An identity value or a sequence number a measured write took is not given back.
+[Query plans](plans.md#sql-server) says how the plan is read.
+
+## Editing rows
+
+A result's rows are edited as on the other engines ([Editing data](editing.md)), with these
+rules on SQL Server:
+
+- **Finding a row.** A row is found by the table's primary key, or a `NOT NULL` unique key,
+  when the result shows all its columns and each compares exactly; else by the values of its
+  columns that compare exactly. A `datetimeoffset` (it compares as the instant), `text`,
+  `ntext`, `image`, a CLR type and a `sql_variant` do not. Text is compared under a binary
+  collation and by its length, since `=` alone ignores trailing spaces. An update also checks
+  that each changed column that compares exactly still holds the value read, and a delete every
+  column that compares exactly.
+- **Locks.** Each row is read again by its key under an update lock before it changes, and the
+  Apply never waits for another session's lock: a locked row fails it, and nothing is applied.
+- **Counts.** Each statement must touch exactly one row. A table with triggers is refused, since
+  the rows a change touches could not be counted; a row found by its values that matches several
+  rows is not written; and a row whose change the server counts otherwise than once fails the
+  Apply.
+- **Left to the server.** An identity, `rowversion` or temporal period column is never written.
+  The server returns no rows, so a new row's identity and other defaults stay `default` until
+  the query runs again.
+- **Open transactions.** Nothing is sent while a transaction is open in the tab: on SQL Server
+  an error in it could roll the whole transaction back. Commit or roll back first.
+- **Code pages.** A value with a character outside ASCII typed into a `char`, `varchar` or
+  `text` column is refused: the column's code page may lack it, and the server would store `?`
+  without a word.
+
+## Not supported
+
+- Read-only profiles ([#671](https://github.com/DokaDev/datarig/issues/671)).
+- Signing in other than with a SQL login
+  ([#673](https://github.com/DokaDev/datarig/issues/673)).
+- Databases other than the profile's ([#675](https://github.com/DokaDev/datarig/issues/675)).
+- Manual commit ([#677](https://github.com/DokaDev/datarig/issues/677)).
+- The server monitor ([#672](https://github.com/DokaDev/datarig/issues/672)).
+- Every result set of a batch after the first
+  ([#705](https://github.com/DokaDev/datarig/issues/705)).
