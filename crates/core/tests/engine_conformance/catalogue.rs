@@ -32,6 +32,8 @@ pub enum DdlQuestion {
     IndexDdl,
     /// `DdlRules::to_console`.
     ToConsole,
+    /// `DdlRules::typed_name`.
+    TypedName,
 }
 
 /// `CatalogueRules::result_tables` of engine `e`.
@@ -45,6 +47,7 @@ pub fn ddl(e: Engine, q: &DdlQuestion) -> String {
         Fact::Known(rules) => match q {
             DdlQuestion::IndexDdl => format!("{:?}", rules.index_ddl()),
             DdlQuestion::ToConsole => format!("{:?}", rules.to_console()),
+            DdlQuestion::TypedName => format!("{:?}", rules.typed_name()),
         },
         Fact::No(why) => format!("No({why:?})"),
         Fact::Unknown(why) => format!("Unknown({why:?})"),
@@ -86,6 +89,17 @@ pub fn ddl_cases() -> Vec<Case<DdlQuestion>> {
                 (MariaDb, "Requoted"),
                 (Sqlite, "AsRead"),
                 (Engine::SqlServer, "AsRead"),
+            ],
+        },
+        Case {
+            name: "a typed name's quotes",
+            input: DdlQuestion::TypedName,
+            expect: &[
+                (Pg, "ServerReads"),
+                (MySql, "Backticks"),
+                (MariaDb, "Backticks"),
+                (Sqlite, "Backticks"),
+                (Engine::SqlServer, "Brackets"),
             ],
         },
     ]

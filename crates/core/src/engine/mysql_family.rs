@@ -5,8 +5,8 @@ use super::{
     CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineFacts, EngineId, ExportRules,
     Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like, NameMatch,
     NullSafe, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, ServerFacts,
-    SessionRules, SortRules, Support, TextRules, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, ValueRules,
-    Version, Why,
+    SessionRules, SortRules, Support, TextRules, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, TypedName,
+    ValueRules, Version, Why,
 };
 use crate::driver::{ColumnMeta, EditFormat, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
 use crate::edit::input::{self, TypeName};
@@ -561,6 +561,11 @@ impl DdlRules for FamilyDdl {
     /// database.
     fn to_console(&self) -> DdlToConsole {
         DdlToConsole::Requoted
+    }
+
+    /// Backticks: a database is the only level above a table.
+    fn typed_name(&self) -> TypedName {
+        TypedName::Backticks
     }
 }
 

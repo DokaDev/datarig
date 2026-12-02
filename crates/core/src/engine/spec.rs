@@ -516,6 +516,9 @@ pub trait DdlRules: Sync {
 
     /// How the text of a DDL tab opens in a console.
     fn to_console(&self) -> DdlToConsole;
+
+    /// How a name typed for its DDL is written, as the words for one that is not a name say.
+    fn typed_name(&self) -> TypedName;
 }
 
 /// What the DDL of an index is ([`DdlRules::index_ddl`]).
@@ -525,6 +528,22 @@ pub enum DdlOfIndex {
     Own,
     /// The statement of its table, which defines it.
     Table,
+}
+
+/// How a name typed for its DDL (`:ddl name`) is written ([`DdlRules::typed_name`]): what the
+/// words for one the driver cannot read as a name ([`DbError::NotAName`]) tell the user to write.
+///
+/// [`DbError::NotAName`]: crate::driver::DbError::NotAName
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypedName {
+    /// `name` or `database.name`, each part bare or in backticks.
+    Backticks,
+    /// `name`, `schema.name` or `database.schema.name`, each part bare, in brackets or in double
+    /// quotes.
+    Brackets,
+    /// Read by the server itself: a name it cannot read is not found, never refused as not a
+    /// name.
+    ServerReads,
 }
 
 /// How the text of a DDL tab opens in a console ([`DdlRules::to_console`]).

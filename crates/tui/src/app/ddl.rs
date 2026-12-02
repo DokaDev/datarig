@@ -19,7 +19,7 @@ use super::*;
 use datarig_core::driver::ddl::{DdlObject, DdlSource};
 use datarig_core::driver::structure::StructureGroup;
 use datarig_core::driver::{DbError, SessionContext};
-use datarig_core::engine::{DdlOfIndex, DdlRules, DdlToConsole, Fact};
+use datarig_core::engine::{DdlOfIndex, DdlRules, DdlToConsole, Fact, TypedName};
 use datarig_core::sql::ddl::ddl_text;
 use datarig_core::sql::dialect::Language;
 
@@ -56,6 +56,19 @@ impl App {
         match self.ddl_rules(id) {
             Fact::Known(rules) => rules.index_ddl(),
             Fact::No(_) | Fact::Unknown(_) => DdlOfIndex::Own,
+        }
+    }
+
+    /// The words for a name typed for profile `id` that is not a name: how its engine writes one
+    /// ([`DdlRules::typed_name`]). Without DDL rules ([`App::ddl_on`] says no DDL is read there),
+    /// the words with backticks.
+    fn not_a_name(&self, id: ProfileId) -> Label {
+        match self.ddl_rules(id) {
+            Fact::Known(rules) => match rules.typed_name() {
+                TypedName::Brackets => Label::DbNotANameMssql,
+                TypedName::Backticks | TypedName::ServerReads => Label::DbNotAName,
+            },
+            Fact::No(_) | Fact::Unknown(_) => Label::DbNotAName,
         }
     }
 
@@ -279,6 +292,10 @@ impl App {
                 self.set_ddl(tab, DdlState::Loaded, Some(Read { name, text, database, written_in }));
             }
             Err(DbError::Locked) => self.set_ddl(tab, DdlState::Locked, None),
+            Err(DbError::NotAName) => {
+                let text = self.i18n.label(self.not_a_name(id)).to_string();
+                self.set_ddl(tab, DdlState::Failed(text), None);
+            }
             Err(e) => {
                 let text = self.db_error_text(&e);
                 self.set_ddl(tab, DdlState::Failed(text), None);
