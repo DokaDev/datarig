@@ -13,6 +13,7 @@ const SQLITE_GLYPH: &str = "\u{e7c4}";
 const PG: Option<&[EngineId]> = Some(&[EngineId::Postgres]);
 const MY: Option<&[EngineId]> = Some(&[EngineId::MySql, EngineId::MariaDb]);
 const SQLITE: Option<&[EngineId]> = Some(&[EngineId::Sqlite]);
+const MSSQL: Option<&[EngineId]> = Some(&[EngineId::SqlServer]);
 
 /// What every reader of a profile's driver name answers for it.
 #[derive(Debug, PartialEq, Eq)]
@@ -70,10 +71,10 @@ fn answers(driver: &str) -> Answers {
 /// other reader already read it.
 #[test]
 fn the_five_parsers_answer_as_before() {
-    use Scheme::{MySql as MyScheme, Postgres as PgScheme};
+    use Scheme::{MySql as MyScheme, Postgres as PgScheme, SqlServer as SqlScheme};
     let (pg, my) = (Some(Dbms::Postgres), Some(Dbms::MySql));
     #[rustfmt::skip]
-    let table: [Row; 21] = [
+    let table: [Row; 24] = [
         ("postgres",      PG,   PgScheme, 5432, pg,   PG_GLYPH,       0, "PostgreSQL",    false),
         ("postgresql",    PG,   PgScheme, 5432, pg,   PG_GLYPH,       0, "PostgreSQL",    false),
         ("PostgreSQL",    PG,   PgScheme, 5432, pg,   PG_GLYPH,       0, "PostgreSQL",    false), // was the unknown icon
@@ -91,6 +92,10 @@ fn the_five_parsers_answer_as_before() {
         ("sqlite",        SQLITE, PgScheme, 5432, Some(Dbms::Sqlite), SQLITE_GLYPH, 3, "SQLite", false),
         ("SQLite",        SQLITE, PgScheme, 5432, Some(Dbms::Sqlite), SQLITE_GLYPH, 3, "SQLite", false),
         ("sqlite3",       SQLITE, PgScheme, 5432, Some(Dbms::Sqlite), SQLITE_GLYPH, 3, "SQLite", false),
+        // SQL Server's engine, URL form, port and presets; no form row nor icon yet.
+        ("sqlserver",     MSSQL, SqlScheme, 1433, Some(Dbms::SqlServer), UNKNOWN_DRIVER, 0, "PostgreSQL", false),
+        ("SQLServer",     MSSQL, SqlScheme, 1433, Some(Dbms::SqlServer), UNKNOWN_DRIVER, 0, "PostgreSQL", false),
+        ("mssql",         MSSQL, SqlScheme, 1433, Some(Dbms::SqlServer), UNKNOWN_DRIVER, 0, "PostgreSQL", false),
         ("oracle",        None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
         ("",              None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
         (" mysql",        None, PgScheme, 5432, None, UNKNOWN_DRIVER, 0, "PostgreSQL",    false),
@@ -102,6 +107,7 @@ fn the_five_parsers_answer_as_before() {
         let tls_name = match scheme {
             PgScheme => "disable",
             MyScheme => "PREFERRED",
+            SqlScheme => "prefer",
         };
         // The form follows its driver row: a name no engine serves opens on the first row.
         let (form_dbms, form_scheme) = match form_index {

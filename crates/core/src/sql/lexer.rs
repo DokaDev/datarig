@@ -151,7 +151,7 @@ impl LexState {
     /// The state after token `t` of `src`, lexed in dialect `d` from this state.
     pub fn after(self, t: &Token, src: &str, d: Dialect) -> Self {
         match d {
-            Dialect::Postgres | Dialect::Sqlite => self,
+            Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => self,
             Dialect::MySql(_) | Dialect::MariaDb(_) => mysql::after(self, t, src),
         }
     }
@@ -378,6 +378,8 @@ pub fn lex_from(src: &str, d: Dialect, state: LexState) -> Vec<Token> {
         Dialect::MySql(mode) | Dialect::MariaDb(mode) => mysql::lex(src, mode, state),
         // SQLite's text has no state of the client's: every line reads the same.
         Dialect::Sqlite => sqlite::lex(src),
+        // Nor does SQL Server's: a `GO` line is a word to the lexer.
+        Dialect::Mssql => mssql::lex(src),
     }
 }
 
@@ -521,12 +523,14 @@ pub fn changes_schema(sql: &str) -> bool {
 /// [`changes_schema`] for statement `sql` in dialect `d`. MySQL: DDL (`CREATE`, `ALTER`,
 /// `DROP`, `RENAME`, `TRUNCATE`) and `CALL` (its `DO` evaluates expressions), the opening of an
 /// executable comment before it skipped too (`/*!40101 ALTER … */`). SQLite: `CREATE`,
-/// `ALTER` and `DROP`.
+/// `ALTER` and `DROP`. SQL Server: those and `EXEC`, as a procedure may change the schema
+/// (`sp_rename`).
 pub fn changes_schema_in(sql: &str, d: Dialect) -> bool {
     let words: &[&str] = match d {
         Dialect::Postgres => &["CREATE", "ALTER", "DROP", "DO", "CALL"],
         Dialect::MySql(_) | Dialect::MariaDb(_) => &["CREATE", "ALTER", "DROP", "RENAME", "TRUNCATE", "CALL"],
         Dialect::Sqlite => &["CREATE", "ALTER", "DROP"],
+        Dialect::Mssql => &["CREATE", "ALTER", "DROP", "EXEC", "EXECUTE"],
     };
     lex_in(sql, d)
         .iter()

@@ -1101,14 +1101,14 @@ fn disagreeing(greeting: crate::engine::EngineId) -> Classifier {
     use crate::sql::dialect::Language;
     let (handshake, line, d) = match greeting {
         EngineId::MySql => (Version::new(8, 4, 6), "11.4.13-MariaDB", Dialect::MySql(MODE)),
-        EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite => {
+        EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => {
             (Version::new(11, 4, 13), "8.4.6", Dialect::MariaDb(MODE))
         }
     };
     let my = MyFacts::new(handshake, greeting);
     let detail = match greeting {
         EngineId::MySql => EngineFacts::MariaDb(my),
-        EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite => EngineFacts::MySql(my),
+        EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => EngineFacts::MySql(my),
     };
     let facts = ServerFacts {
         version: Fact::Unknown(Why::EnginesDisagree),
@@ -1148,7 +1148,9 @@ fn a_disagreeing_session_is_refused_what_either_engine_refuses() {
     for &(greeting, sql) in ONE_ENGINE_REFUSES.iter().chain(&[(EngineId::MySql, "SELECT NOW()")]) {
         let (own, other) = match greeting {
             EngineId::MySql => (classify(sql, MYSQL), classify(sql, MARIADB)),
-            EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite => (classify(sql, MARIADB), classify(sql, MYSQL)),
+            EngineId::MariaDb | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => {
+                (classify(sql, MARIADB), classify(sql, MYSQL))
+            }
         };
         let got = disagreeing(greeting).classify(sql);
         let case = format!("{greeting:?} greeting: {sql}");

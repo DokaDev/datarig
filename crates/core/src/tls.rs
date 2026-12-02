@@ -31,15 +31,16 @@ impl TlsMode {
     pub const ALL: [TlsMode; 5] =
         [TlsMode::Disable, TlsMode::Prefer, TlsMode::Require, TlsMode::VerifyCa, TlsMode::VerifyFull];
 
-    /// The mode's name for a profile of `scheme`: libpq's `sslmode` values for PostgreSQL,
-    /// the mysql client's `--ssl-mode` values for MySQL.
+    /// The mode's name for a profile of `scheme`: libpq's `sslmode` values for PostgreSQL (and
+    /// SQL Server, whose clients have no names of datarig's modes), the mysql client's
+    /// `--ssl-mode` values for MySQL.
     pub fn name(self, scheme: Scheme) -> &'static str {
         match (scheme, self) {
-            (Scheme::Postgres, TlsMode::Disable) => "disable",
-            (Scheme::Postgres, TlsMode::Prefer) => "prefer",
-            (Scheme::Postgres, TlsMode::Require) => "require",
-            (Scheme::Postgres, TlsMode::VerifyCa) => "verify-ca",
-            (Scheme::Postgres, TlsMode::VerifyFull) => "verify-full",
+            (Scheme::Postgres | Scheme::SqlServer, TlsMode::Disable) => "disable",
+            (Scheme::Postgres | Scheme::SqlServer, TlsMode::Prefer) => "prefer",
+            (Scheme::Postgres | Scheme::SqlServer, TlsMode::Require) => "require",
+            (Scheme::Postgres | Scheme::SqlServer, TlsMode::VerifyCa) => "verify-ca",
+            (Scheme::Postgres | Scheme::SqlServer, TlsMode::VerifyFull) => "verify-full",
             (Scheme::MySql, TlsMode::Disable) => "DISABLED",
             (Scheme::MySql, TlsMode::Prefer) => "PREFERRED",
             (Scheme::MySql, TlsMode::Require) => "REQUIRED",
@@ -52,7 +53,7 @@ impl TlsMode {
     /// client reads them); `None` for anything else.
     pub fn parse(scheme: Scheme, text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|m| match scheme {
-            Scheme::Postgres => m.name(scheme) == text,
+            Scheme::Postgres | Scheme::SqlServer => m.name(scheme) == text,
             Scheme::MySql => m.name(scheme).eq_ignore_ascii_case(text),
         })
     }
@@ -67,9 +68,11 @@ impl TlsMode {
     /// MySQL: `PREFERRED`, the mysql client's default — except for a profile that pins the
     /// server's public key (`pinned_key`): its password goes encrypted with that key, which a
     /// TLS connection does not do, so it stays unencrypted (`DISABLED`) until a mode is chosen.
+    /// SQL Server: `prefer`, the login encrypted whatever the server answers.
     pub fn default_for(scheme: Scheme, pinned_key: bool) -> Self {
         match scheme {
             Scheme::Postgres => TlsMode::Disable,
+            Scheme::SqlServer => TlsMode::Prefer,
             Scheme::MySql if pinned_key => TlsMode::Disable,
             Scheme::MySql => TlsMode::Prefer,
         }

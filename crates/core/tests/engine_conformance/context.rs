@@ -89,6 +89,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"ROW_COUNT\") | read-only allowing my_function UnknownFunction(\"ROW_COUNT\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"ROW_COUNT\"))",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"ROW_COUNT\") | read-only allowing my_function UnknownFunction(\"ROW_COUNT\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -110,6 +114,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"FOUND_ROWS\") | read-only allowing my_function UnknownFunction(\"FOUND_ROWS\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"FOUND_ROWS\"))",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"FOUND_ROWS\") | read-only allowing my_function UnknownFunction(\"FOUND_ROWS\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -133,6 +141,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"LAST_INSERT_ID\") | read-only allowing my_function UnknownFunction(\"LAST_INSERT_ID\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"LAST_INSERT_ID\"))",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"LAST_INSERT_ID\") | read-only allowing my_function UnknownFunction(\"LAST_INSERT_ID\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -154,6 +166,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"NOW\") | read-only allowing my_function UnknownFunction(\"NOW\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"NOW\"))",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"NOW\") | read-only allowing my_function UnknownFunction(\"NOW\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -177,6 +193,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter Clear | read-only filter Clear",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -198,6 +218,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"RAND\") | read-only allowing my_function UnknownFunction(\"RAND\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"RAND\"))",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"RAND\") | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -221,6 +245,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run Volatile(\"random\") | filter Clear | read-only filter Clear",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"random\") | read-only allowing my_function UnknownFunction(\"random\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -242,6 +270,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"SLEEP\") | read-only allowing my_function UnknownFunction(\"SLEEP\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"SLEEP\"))",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"SLEEP\") | read-only allowing my_function UnknownFunction(\"SLEEP\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -265,6 +297,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"pg_sleep\") | read-only allowing my_function UnknownFunction(\"pg_sleep\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"pg_sleep\"))",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"pg_sleep\") | read-only allowing my_function UnknownFunction(\"pg_sleep\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -286,6 +322,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"BIN_TO_UUID\") | read-only allowing my_function UnknownFunction(\"BIN_TO_UUID\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"BIN_TO_UUID\"))",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"BIN_TO_UUID\") | read-only allowing my_function UnknownFunction(\"BIN_TO_UUID\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -309,6 +349,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"NEXTVAL\") | read-only allowing my_function UnknownFunction(\"NEXTVAL\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"NEXTVAL\"))",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"NEXTVAL\") | read-only allowing my_function UnknownFunction(\"NEXTVAL\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -330,6 +374,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Shape { problem: Sequence, at: Some(0..4) } | read-only filter refused Shape { problem: Sequence, at: Some(0..4) }",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only Class(Write) | read-only allowing my_function Class(Write) | hint None | re-run Writes | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -353,6 +401,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"SETVAL\") | read-only allowing my_function UnknownFunction(\"SETVAL\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"SETVAL\"))",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"SETVAL\") | read-only allowing my_function UnknownFunction(\"SETVAL\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -374,6 +426,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Shape { problem: Sequence, at: Some(3..10) } | read-only filter refused Shape { problem: Sequence, at: Some(3..10) }",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run ok | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -397,6 +453,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"uuidv7\"))",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -418,6 +478,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"uuidv7\"))",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"uuidv7\") | read-only allowing my_function UnknownFunction(\"uuidv7\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },
@@ -441,6 +505,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"my_function\"))",
                 ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
+                ),
             ],
         },
         Case {
@@ -462,6 +530,10 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (
                     Engine::Sqlite,
                     "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter Clear | read-only filter refused ReadOnly(UnknownFunction(\"my_function\"))",
+                ),
+                (
+                    Engine::SqlServer,
+                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter refused Engine(NotBuilt) | read-only filter refused Engine(NotBuilt)",
                 ),
             ],
         },

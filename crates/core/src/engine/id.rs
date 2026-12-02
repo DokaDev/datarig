@@ -8,6 +8,7 @@ pub enum EngineId {
     MySql,
     MariaDb,
     Sqlite,
+    SqlServer,
 }
 
 /// The engines a profile's driver name allows before any server answered.

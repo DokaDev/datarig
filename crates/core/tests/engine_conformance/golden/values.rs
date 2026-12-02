@@ -129,7 +129,40 @@ fn values() -> String {
             }
         }
     }
+    sql_server(&mut out);
     out
+}
+
+/// SQL Server's answers, after the others' (which stay as they were before it).
+fn sql_server(out: &mut String) {
+    let e = Engine::SqlServer;
+    for case in crate::values::input_cases() {
+        out.push_str(&format!("input {e:?} {:?}: {}\n", case.name, crate::values::input(e, &case.input)));
+    }
+    for case in crate::values::cells_cases() {
+        out.push_str(&format!("cells {e:?} {:?}: {}\n", case.name, crate::values::cells(e, &case.input)));
+    }
+    for case in crate::values::literal_cases() {
+        for e in [Engine::SqlServer, Engine::SqlServerVersionUnknown] {
+            out.push_str(&format!("literal {e:?} {:?}: {}\n", case.name, crate::values::literal(e, &case.input)));
+        }
+    }
+    for case in crate::export::keyset_cases() {
+        out.push_str(&format!("keyset {e:?} {:?}: {}\n", case.name, crate::export::keyset(e, &case.input)));
+    }
+    let d = e.dialect();
+    for default in DEFAULTS {
+        for not_null in [true, false] {
+            let shown = default_shown(&column(not_null, Some(default), ColumnFill::Default), d);
+            out.push_str(&format!("default {e:?} {default:?} not null {not_null}: {shown:?}\n"));
+        }
+    }
+    for fill in fills() {
+        for not_null in [true, false] {
+            let shown = default_shown(&column(not_null, None, fill.clone()), d);
+            out.push_str(&format!("default {e:?} none {fill:?} not null {not_null}: {shown:?}\n"));
+        }
+    }
 }
 
 #[test]

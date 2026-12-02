@@ -878,3 +878,169 @@ default AnsiQuotes none Stored("a + 1") not null true: Generated
 default AnsiQuotes none Stored("a + 1") not null false: Generated
 default AnsiQuotes none Virtual("a + 1") not null true: Generated
 default AnsiQuotes none Virtual("a + 1") not null false: Generated
+input SqlServer "integer": ok
+input SqlServer "integer with a point": NotWholeNumber
+input SqlServer "tinyint out of range": OutOfRange { type_name: "tinyint" }
+input SqlServer "smallint out of range": OutOfRange { type_name: "smallint" }
+input SqlServer "negative unsigned": ok
+input SqlServer "decimal too many digits": TooManyDigits { precision: 5, scale: 2 }
+input SqlServer "decimal": ok
+input SqlServer "real": ok
+input SqlServer "float": ok
+input SqlServer "double": ok
+input SqlServer "bool": ok
+input SqlServer "bool as a number": NotBool
+input SqlServer "day not in the calendar": NotDate
+input SqlServer "zero date": NotDate
+input SqlServer "timestamp": ok
+input SqlServer "timestamp with an offset": ok
+input SqlServer "zoned timestamp without an offset": NotTimestamp
+input SqlServer "timestamp too precise": TooPrecise { digits: 3 }
+input SqlServer "time past a day": NotTime
+input SqlServer "time of day": NotTime
+input SqlServer "postgres bytes": NotBytes { form: ZeroX }
+input SqlServer "mysql bytes": ok
+input SqlServer "bits": NotBits { form: Digits }
+input SqlServer "mysql bits": NotBits { form: Digits }
+input SqlServer "text too long": TooLong { max: 3 }
+input SqlServer "char with trailing spaces": TrailingSpaces
+input SqlServer "uuid": ok
+input SqlServer "enum label": NotLabel
+input SqlServer "json": ok
+cells SqlServer "float": 0.1
+cells SqlServer "double": 0.1
+cells SqlServer "timestamp in a fixed offset": N'2026-11-18 10:00:00' | N'0000-00-00 00:00:00'
+cells SqlServer "timestamp in utc": N'2026-11-18 10:00:00'
+cells SqlServer "timestamp in the server's zone": N'2026-11-18 10:00:00'
+cells SqlServer "timestamp in a zone with daylight saving": N'2026-11-18 10:00:00'
+cells SqlServer "timestamp read in unknown values": N'2026-11-18 10:00:00'
+cells SqlServer "timestamp read in changed values": N'2026-11-18 10:00:00'
+cells SqlServer "text in utf8mb4": N'it''s'
+cells SqlServer "text spelled as another kind is shown": N'0x0A' | N'Inf' | N'-Inf' | N'0x0'
+cells SqlServer "text in latin1": N'x'
+cells SqlServer "text read in unknown values": N'x'
+cells SqlServer "text read in changed values": N'x'
+cells SqlServer "bytes": 0x0A | NotShownWhole
+cells SqlServer "auto_increment": 0 | 5
+cells SqlServer "auto_increment read in unknown values": 0
+cells SqlServer "auto_increment text": N'0'
+cells SqlServer "null": NULL
+cells SqlServer "negative zero": N'-0' | N'-0.0' | 0 | NULL
+cells SqlServer "bits": N'b''101''' | N'101' | NULL
+cells SqlServer "postgres bytes": NotShownWhole
+cells SqlServer "bool": 1 | N'1'
+literal SqlServer "timestamp read in a fixed zone": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
+literal SqlServerVersionUnknown "timestamp read in a fixed zone": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
+literal SqlServer "timestamp read in a zone with daylight saving": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
+literal SqlServerVersionUnknown "timestamp read in a zone with daylight saving": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
+keyset SqlServer "number key": not keyset Kind("id")
+keyset SqlServer "two column key": not keyset Kind("order_id")
+keyset SqlServer "names that need quotes": not keyset Kind("Key")
+keyset SqlServer "text key with a backslash": not keyset Kind("code")
+keyset SqlServer "bytes key": not keyset Kind("b")
+keyset SqlServer "null key value": not keyset Kind("id")
+keyset SqlServer "zoned timestamp key": not keyset Kind("at")
+keyset SqlServer "enum key": not keyset Kind("e")
+keyset SqlServer "float key": not keyset Kind("f")
+default SqlServer "'ACTIVE'::character varying" not null true: Expression("'ACTIVE'::character varying")
+default SqlServer "'ACTIVE'::character varying" not null false: Expression("'ACTIVE'::character varying")
+default SqlServer "'it''s'::text" not null true: Expression("'it''s'::text")
+default SqlServer "'it''s'::text" not null false: Expression("'it''s'::text")
+default SqlServer "'{}'::jsonb" not null true: Expression("'{}'::jsonb")
+default SqlServer "'{}'::jsonb" not null false: Expression("'{}'::jsonb")
+default SqlServer "'{a,b}'::text[]" not null true: Expression("'{a,b}'::text[]")
+default SqlServer "'{a,b}'::text[]" not null false: Expression("'{a,b}'::text[]")
+default SqlServer "'2020-01-01'::date" not null true: Expression("'2020-01-01'::date")
+default SqlServer "'2020-01-01'::date" not null false: Expression("'2020-01-01'::date")
+default SqlServer "0" not null true: Value("0")
+default SqlServer "0" not null false: Value("0")
+default SqlServer "1.5" not null true: Value("1.5")
+default SqlServer "1.5" not null false: Value("1.5")
+default SqlServer "(-1)" not null true: Value("-1")
+default SqlServer "(-1)" not null false: Value("-1")
+default SqlServer "'-1'::integer" not null true: Expression("'-1'::integer")
+default SqlServer "'-1'::integer" not null false: Expression("'-1'::integer")
+default SqlServer "(0)::numeric" not null true: Expression("(0)::numeric")
+default SqlServer "(0)::numeric" not null false: Expression("(0)::numeric")
+default SqlServer "(-1)::numeric" not null true: Expression("(-1)::numeric")
+default SqlServer "(-1)::numeric" not null false: Expression("(-1)::numeric")
+default SqlServer "('x'::text)::character varying" not null true: Expression("('x'::text)::character varying")
+default SqlServer "('x'::text)::character varying" not null false: Expression("('x'::text)::character varying")
+default SqlServer "(0) + 1" not null true: Expression("(0) + 1")
+default SqlServer "(0) + 1" not null false: Expression("(0) + 1")
+default SqlServer "('now'::text)::date" not null true: Expression("('now'::text)::date")
+default SqlServer "('now'::text)::date" not null false: Expression("('now'::text)::date")
+default SqlServer "'now'::timestamp with time zone" not null true: Expression("'now'::timestamp with time zone")
+default SqlServer "'now'::timestamp with time zone" not null false: Expression("'now'::timestamp with time zone")
+default SqlServer "'infinity'::date" not null true: Expression("'infinity'::date")
+default SqlServer "'infinity'::date" not null false: Expression("'infinity'::date")
+default SqlServer "'now'::text" not null true: Expression("'now'::text")
+default SqlServer "'now'::text" not null false: Expression("'now'::text")
+default SqlServer "'today'::character varying" not null true: Expression("'today'::character varying")
+default SqlServer "'today'::character varying" not null false: Expression("'today'::character varying")
+default SqlServer "true" not null true: Value("true")
+default SqlServer "true" not null false: Value("true")
+default SqlServer "NULL::character varying" not null true: Expression("NULL::character varying")
+default SqlServer "NULL::character varying" not null false: Expression("NULL::character varying")
+default SqlServer "now()" not null true: Expression("now()")
+default SqlServer "now()" not null false: Expression("now()")
+default SqlServer "CURRENT_TIMESTAMP" not null true: Expression("CURRENT_TIMESTAMP")
+default SqlServer "CURRENT_TIMESTAMP" not null false: Expression("CURRENT_TIMESTAMP")
+default SqlServer "('a'::text || 'b'::text)" not null true: Expression("'a'::text || 'b'::text")
+default SqlServer "('a'::text || 'b'::text)" not null false: Expression("'a'::text || 'b'::text")
+default SqlServer "gen_random_uuid()" not null true: Expression("gen_random_uuid()")
+default SqlServer "gen_random_uuid()" not null false: Expression("gen_random_uuid()")
+default SqlServer "nextval('shop.users_id_seq'::regclass)" not null true: Expression("nextval('shop.users_id_seq'::regclass)")
+default SqlServer "nextval('shop.users_id_seq'::regclass)" not null false: Expression("nextval('shop.users_id_seq'::regclass)")
+default SqlServer "NEXTVAL('s'::regclass)" not null true: Expression("NEXTVAL('s'::regclass)")
+default SqlServer "NEXTVAL('s'::regclass)" not null false: Expression("NEXTVAL('s'::regclass)")
+default SqlServer "'ACTIVE'" not null true: Value("ACTIVE")
+default SqlServer "'ACTIVE'" not null false: Value("ACTIVE")
+default SqlServer "'it\\'s'" not null true: Expression("'it\\'s'")
+default SqlServer "'it\\'s'" not null false: Expression("'it\\'s'")
+default SqlServer "1.50" not null true: Value("1.50")
+default SqlServer "1.50" not null false: Value("1.50")
+default SqlServer "CURRENT_TIMESTAMP(3)" not null true: Expression("CURRENT_TIMESTAMP(3)")
+default SqlServer "CURRENT_TIMESTAMP(3)" not null false: Expression("CURRENT_TIMESTAMP(3)")
+default SqlServer "CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" not null true: Expression("CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP")
+default SqlServer "CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" not null false: Expression("CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP")
+default SqlServer "NULL ON UPDATE CURRENT_TIMESTAMP" not null true: Expression("NULL ON UPDATE CURRENT_TIMESTAMP")
+default SqlServer "NULL ON UPDATE CURRENT_TIMESTAMP" not null false: Expression("NULL ON UPDATE CURRENT_TIMESTAMP")
+default SqlServer "(rand())" not null true: Expression("rand()")
+default SqlServer "(rand())" not null false: Expression("rand()")
+default SqlServer "(1.5)" not null true: Value("1.5")
+default SqlServer "(1.5)" not null false: Value("1.5")
+default SqlServer "'a'::text" not null true: Expression("'a'::text")
+default SqlServer "'a'::text" not null false: Expression("'a'::text")
+default SqlServer "'a ON UPDATE b'" not null true: Value("a ON UPDATE b")
+default SqlServer "'a ON UPDATE b'" not null false: Value("a ON UPDATE b")
+default SqlServer "'a ON UPDATE b' ON UPDATE CURRENT_TIMESTAMP" not null true: Expression("'a ON UPDATE b' ON UPDATE CURRENT_TIMESTAMP")
+default SqlServer "'a ON UPDATE b' ON UPDATE CURRENT_TIMESTAMP" not null false: Expression("'a ON UPDATE b' ON UPDATE CURRENT_TIMESTAMP")
+default SqlServer "(_utf8mb4'')" not null true: Expression("_utf8mb4''")
+default SqlServer "(_utf8mb4'')" not null false: Expression("_utf8mb4''")
+default SqlServer "(_utf8mb4'it\\'s')" not null true: Expression("(_utf8mb4'it\\'s')")
+default SqlServer "(_utf8mb4'it\\'s')" not null false: Expression("(_utf8mb4'it\\'s')")
+default SqlServer "'a\\\\b'" not null true: Value("a\\\\b")
+default SqlServer "'a\\\\b'" not null false: Value("a\\\\b")
+default SqlServer "'a\\b'" not null true: Value("a\\b")
+default SqlServer "'a\\b'" not null false: Value("a\\b")
+default SqlServer "('a\\\\b')" not null true: Value("a\\\\b")
+default SqlServer "('a\\\\b')" not null false: Value("a\\\\b")
+default SqlServer "\"x\"" not null true: Expression("\"x\"")
+default SqlServer "\"x\"" not null false: Expression("\"x\"")
+default SqlServer "'x'" not null true: Value("x")
+default SqlServer "'x'" not null false: Value("x")
+default SqlServer "(nextval(s))" not null true: Expression("nextval(s)")
+default SqlServer "(nextval(s))" not null false: Expression("nextval(s)")
+default SqlServer none Default not null true: Needed
+default SqlServer none Default not null false: Null
+default SqlServer none IdentityAlways not null true: Generated
+default SqlServer none IdentityAlways not null false: Generated
+default SqlServer none IdentityByDefault not null true: Generated
+default SqlServer none IdentityByDefault not null false: Generated
+default SqlServer none AutoIncrement not null true: Generated
+default SqlServer none AutoIncrement not null false: Generated
+default SqlServer none Stored("a + 1") not null true: Generated
+default SqlServer none Stored("a + 1") not null false: Generated
+default SqlServer none Virtual("a + 1") not null true: Generated
+default SqlServer none Virtual("a + 1") not null false: Generated

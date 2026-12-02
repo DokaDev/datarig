@@ -35,6 +35,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -45,6 +46,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -55,6 +57,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -65,6 +68,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -75,6 +79,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -85,6 +90,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -95,6 +101,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -105,6 +112,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -115,6 +123,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -125,6 +134,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -135,6 +145,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -145,6 +156,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -155,6 +167,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -165,6 +178,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -175,6 +189,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Outside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -185,6 +200,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "ReadOutside implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -195,6 +211,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -205,6 +222,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Outside implicit_commit=true no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -215,6 +233,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
         Case {
@@ -225,6 +244,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 (MySql, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (MariaDb, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
                 (Sqlite, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
+                (Engine::SqlServer, "Opens implicit_commit=false no_tx_block=false adds_enum_value=false"),
             ],
         },
     ]
@@ -262,6 +282,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, NOTHING),
                 (MariaDb, NOTHING),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -272,6 +293,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, NOTHING),
                 (MariaDb, NOTHING),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -282,6 +304,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, NOTHING),
                 (MariaDb, NOTHING),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -292,6 +315,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, "refused=None ask=Some(ImplicitCommit) notes=[] ends_tx=true"),
                 (MariaDb, "refused=None ask=Some(ImplicitCommit) notes=[] ends_tx=true"),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -302,6 +326,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, "refused=None ask=None notes=[] ends_tx=true"),
                 (MariaDb, "refused=None ask=None notes=[] ends_tx=true"),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -312,6 +337,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, "refused=None ask=None notes=[MysqlDdl] ends_tx=true"),
                 (MariaDb, "refused=None ask=None notes=[MysqlDdl] ends_tx=true"),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -322,6 +348,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, NOTHING),
                 (MariaDb, NOTHING),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -332,6 +359,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, NOTHING),
                 (MariaDb, NOTHING),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -342,6 +370,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, "refused=Some(LockTables) ask=None notes=[] ends_tx=false"),
                 (MariaDb, "refused=Some(LockTables) ask=None notes=[] ends_tx=false"),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -352,6 +381,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, "refused=None ask=None notes=[] ends_tx=true"),
                 (MariaDb, "refused=None ask=None notes=[] ends_tx=true"),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -362,6 +392,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, "refused=None ask=Some(ImplicitCommit) notes=[] ends_tx=true"),
                 (MariaDb, "refused=None ask=Some(ImplicitCommit) notes=[] ends_tx=true"),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
         Case {
@@ -372,6 +403,7 @@ pub fn statement_cases() -> Vec<Case<TxInput>> {
                 (MySql, NOTHING),
                 (MariaDb, NOTHING),
                 (Sqlite, "refused=None ask=None notes=[] ends_tx=false"),
+                (Engine::SqlServer, "refused=None ask=None notes=[] ends_tx=false"),
             ],
         },
     ]

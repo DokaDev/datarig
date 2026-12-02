@@ -70,6 +70,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     Engine::Sqlite,
                     "SELECT * FROM \"shop\".\"orders\" ORDER BY \"id\" LIMIT 10000 | SELECT * FROM \"shop\".\"orders\" WHERE \"id\" > 42 ORDER BY \"id\" LIMIT 10000",
                 ),
+                (Engine::SqlServer, "not keyset Kind(\"id\")"),
             ],
         },
         Case {
@@ -98,6 +99,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     Engine::Sqlite,
                     "SELECT * FROM \"shop\".\"lines\" ORDER BY \"order_id\", \"code\" LIMIT 10000 | SELECT * FROM \"shop\".\"lines\" WHERE (\"order_id\", \"code\") > (7, 'it''s') ORDER BY \"order_id\", \"code\" LIMIT 10000",
                 ),
+                (Engine::SqlServer, "not keyset Kind(\"order_id\")"),
             ],
         },
         Case {
@@ -126,6 +128,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     Engine::Sqlite,
                     "SELECT * FROM \"My Schema\".\"a`b\"\"c\" ORDER BY \"Key\" LIMIT 10000 | SELECT * FROM \"My Schema\".\"a`b\"\"c\" WHERE \"Key\" > 1 ORDER BY \"Key\" LIMIT 10000",
                 ),
+                (Engine::SqlServer, "not keyset Kind(\"Key\")"),
             ],
         },
         Case {
@@ -154,6 +157,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     Engine::Sqlite,
                     "SELECT * FROM \"s\".\"t\" ORDER BY \"code\" LIMIT 10000 | SELECT * FROM \"s\".\"t\" WHERE \"code\" > 'a\\b' ORDER BY \"code\" LIMIT 10000",
                 ),
+                (Engine::SqlServer, "not keyset Kind(\"code\")"),
             ],
         },
         Case {
@@ -179,6 +183,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     "SELECT * FROM `s`.`t` ORDER BY `b` LIMIT 10000 | SELECT * FROM `s`.`t` WHERE `b` > X'0A' ORDER BY `b` LIMIT 10000",
                 ),
                 (Engine::Sqlite, "not keyset Kind(\"b\")"),
+                (Engine::SqlServer, "not keyset Kind(\"b\")"),
             ],
         },
         Case {
@@ -195,6 +200,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 (MySql, "SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk"),
                 (MariaDb, "SELECT * FROM `s`.`t` ORDER BY `id` LIMIT 10000 | no next chunk"),
                 (Sqlite, "SELECT * FROM \"s\".\"t\" ORDER BY \"id\" LIMIT 10000 | no next chunk"),
+                (Engine::SqlServer, "not keyset Kind(\"id\")"),
             ],
         },
         Case {
@@ -214,6 +220,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 (MySql, "not keyset Kind(\"at\")"),
                 (MariaDb, "not keyset Kind(\"at\")"),
                 (Sqlite, "not keyset Kind(\"at\")"),
+                (Engine::SqlServer, "not keyset Kind(\"at\")"),
             ],
         },
         Case {
@@ -236,6 +243,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                     Sqlite,
                     "SELECT * FROM \"s\".\"t\" ORDER BY \"e\" LIMIT 10000 | SELECT * FROM \"s\".\"t\" WHERE \"e\" > 'a' ORDER BY \"e\" LIMIT 10000",
                 ),
+                (Engine::SqlServer, "not keyset Kind(\"e\")"),
             ],
         },
         Case {
@@ -252,6 +260,7 @@ pub fn keyset_cases() -> Vec<Case<Table>> {
                 (MySql, "not keyset Kind(\"f\")"),
                 (MariaDb, "not keyset Kind(\"f\")"),
                 (Sqlite, "not keyset Kind(\"f\")"),
+                (Engine::SqlServer, "not keyset Kind(\"f\")"),
             ],
         },
     ]

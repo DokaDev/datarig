@@ -56,6 +56,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "id | `id` | 'id'"),
                 (MariaDb, "id | `id` | 'id'"),
                 (Sqlite, "\"id\" | \"id\" | 'id'"),
+                (Engine::SqlServer, "[id] | [id] | N'id'"),
             ],
         },
         Case {
@@ -66,6 +67,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "Id | `Id` | 'Id'"),
                 (MariaDb, "Id | `Id` | 'Id'"),
                 (Sqlite, "\"Id\" | \"Id\" | 'Id'"),
+                (Engine::SqlServer, "[Id] | [Id] | N'Id'"),
             ],
         },
         Case {
@@ -76,6 +78,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "`Mixed Col` | `Mixed Col` | 'Mixed Col'"),
                 (MariaDb, "`Mixed Col` | `Mixed Col` | 'Mixed Col'"),
                 (Sqlite, "\"Mixed Col\" | \"Mixed Col\" | 'Mixed Col'"),
+                (Engine::SqlServer, "[Mixed Col] | [Mixed Col] | N'Mixed Col'"),
             ],
         },
         Case {
@@ -86,6 +89,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "`select` | `select` | 'select'"),
                 (MariaDb, "`select` | `select` | 'select'"),
                 (Sqlite, "\"select\" | \"select\" | 'select'"),
+                (Engine::SqlServer, "[select] | [select] | N'select'"),
             ],
         },
         Case {
@@ -96,6 +100,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "`a\"b` | `a\"b` | 'a\"b'"),
                 (MariaDb, "`a\"b` | `a\"b` | 'a\"b'"),
                 (Sqlite, "\"a\"\"b\" | \"a\"\"b\" | 'a\"b'"),
+                (Engine::SqlServer, "[a\"b] | [a\"b] | N'a\"b'"),
             ],
         },
         Case {
@@ -107,6 +112,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "`a``b` | `a``b` | 'a`b'"),
                 (MySqlAnsiQuotes, "`a``b` | `a``b` | 'a`b'"),
                 (Sqlite, "\"a`b\" | \"a`b\" | 'a`b'"),
+                (Engine::SqlServer, "[a`b] | [a`b] | N'a`b'"),
             ],
         },
         Case {
@@ -117,6 +123,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "`it's` | `it's` | 'it''s'"),
                 (MariaDb, "`it's` | `it's` | 'it''s'"),
                 (Sqlite, "\"it's\" | \"it's\" | 'it''s'"),
+                (Engine::SqlServer, "[it's] | [it's] | N'it''s'"),
             ],
         },
         Case {
@@ -128,6 +135,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "`back\\slash` | `back\\slash` | 'back\\\\slash'"),
                 (MySqlNoBackslashEscapes, "`back\\slash` | `back\\slash` | 'back\\slash'"),
                 (Sqlite, "\"back\\slash\" | \"back\\slash\" | 'back\\slash'"),
+                (Engine::SqlServer, "[back\\slash] | [back\\slash] | N'back\\slash'"),
             ],
         },
         Case {
@@ -139,6 +147,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "`a\0b` | `a\0b` | 'a\\0b'"),
                 (MySqlNoBackslashEscapes, "`a\0b` | `a\0b` | 'a\0b'"),
                 (Sqlite, "\"a\0b\" | \"a\0b\" | 'a\0b'"),
+                (Engine::SqlServer, "[a\0b] | [a\0b] | N'a\0b'"),
             ],
         },
         Case {
@@ -149,6 +158,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "`café` | `café` | 'café'"),
                 (MariaDb, "`café` | `café` | 'café'"),
                 (Sqlite, "\"café\" | \"café\" | 'café'"),
+                (Engine::SqlServer, "[café] | [café] | N'café'"),
             ],
         },
         Case {
@@ -159,6 +169,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "`1a` | `1a` | '1a'"),
                 (MariaDb, "`1a` | `1a` | '1a'"),
                 (Sqlite, "\"1a\" | \"1a\" | '1a'"),
+                (Engine::SqlServer, "[1a] | [1a] | N'1a'"),
             ],
         },
         Case {
@@ -169,6 +180,7 @@ pub fn quoting_cases() -> Vec<Case<&'static str>> {
                 (MySql, "a$b | `a$b` | 'a$b'"),
                 (MariaDb, "a$b | `a$b` | 'a$b'"),
                 (Sqlite, "\"a$b\" | \"a$b\" | 'a$b'"),
+                (Engine::SqlServer, "[a$b] | [a$b] | N'a$b'"),
             ],
         },
     ]
@@ -184,6 +196,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MySql, "SELECT 1 | SELECT 2 / "),
                 (MariaDb, "SELECT 1 | SELECT 2 / "),
                 (Sqlite, "SELECT 1 | SELECT 2 / "),
+                (Engine::SqlServer, "SELECT 1 | SELECT 2 / "),
             ],
         },
         Case {
@@ -194,6 +207,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MySql, "SELECT 'a;b' | SELECT 2 / Str \"'a;b'\""),
                 (MariaDb, "SELECT 'a;b' | SELECT 2 / Str \"'a;b'\""),
                 (Sqlite, "SELECT 'a;b' | SELECT 2 / Str \"'a;b'\""),
+                (Engine::SqlServer, "SELECT 'a;b' | SELECT 2 / Str \"'a;b'\""),
             ],
         },
         Case {
@@ -205,6 +219,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "SELECT \"a;b\" | SELECT 2 / Str \"\\\"a;b\\\"\""),
                 (MySqlAnsiQuotes, "SELECT \"a;b\" | SELECT 2 / QuotedIdent \"\\\"a;b\\\"\""),
                 (Sqlite, "SELECT \"a;b\" | SELECT 2 / QuotedIdent \"\\\"a;b\\\"\""),
+                (Engine::SqlServer, "SELECT \"a;b\" | SELECT 2 / QuotedIdent \"\\\"a;b\\\"\""),
             ],
         },
         Case {
@@ -216,6 +231,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "SELECT `a;b` FROM t | SELECT 2 / QuotedIdent \"`a;b`\""),
                 (MySqlAnsiQuotes, "SELECT `a;b` FROM t | SELECT 2 / QuotedIdent \"`a;b`\""),
                 (Sqlite, "SELECT `a;b` FROM t | SELECT 2 / QuotedIdent \"`a;b`\""),
+                (Engine::SqlServer, "SELECT `a | b` FROM t | SELECT 2 / "),
             ],
         },
         Case {
@@ -227,6 +243,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "SELECT 'a\\'; SELECT 2; -- ' / Str \"'a\\\\'; SELECT 2; -- '\""),
                 (MySqlNoBackslashEscapes, "SELECT 'a\\' | SELECT 2 / Str \"'a\\\\'\", LineComment \"-- '\""),
                 (Sqlite, "SELECT 'a\\' | SELECT 2 / Str \"'a\\\\'\", LineComment \"-- '\""),
+                (Engine::SqlServer, "SELECT 'a\\' | SELECT 2 / Str \"'a\\\\'\", LineComment \"-- '\""),
             ],
         },
         Case {
@@ -238,6 +255,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MariaDb, "SELECT $$a | b$$ | SELECT 2 / "),
                 (MySqlDollarNotKnown, "SELECT $$a | b$$ | SELECT 2 / "),
                 (Sqlite, "SELECT $$a | b$$ | SELECT 2 / "),
+                (Engine::SqlServer, "SELECT $$a | b$$ | SELECT 2 / "),
             ],
         },
         Case {
@@ -254,6 +272,10 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                     "CREATE PROCEDURE p() BEGIN SELECT 1; END | SELECT 2 / Directive \"DELIMITER //\", Directive \"DELIMITER ;\"",
                 ),
                 (Sqlite, "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1 | END//\nDELIMITER | SELECT 2 / "),
+                (
+                    Engine::SqlServer,
+                    "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1 | END//\nDELIMITER | SELECT 2 / ",
+                ),
             ],
         },
         Case {
@@ -264,6 +286,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MySql, "SELECT 1 /*!50000 | SELECT 2 */ | SELECT 3 / ExecComment \"/*!50000\""),
                 (MariaDb, "SELECT 1 /*!50000 | SELECT 2 */ | SELECT 3 / ExecComment \"/*!50000\""),
                 (Sqlite, "SELECT 1 | SELECT 3 / BlockComment \"/*!50000 ; SELECT 2 */\""),
+                (Engine::SqlServer, "SELECT 1 | SELECT 3 / BlockComment \"/*!50000 ; SELECT 2 */\""),
             ],
         },
         Case {
@@ -274,6 +297,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MySql, "SELECT 1 /*M!100000 ; SELECT 2 */ | SELECT 3 / BlockComment \"/*M!100000 ; SELECT 2 */\""),
                 (MariaDb, "SELECT 1 /*M!100000 ; SELECT 2 */ | SELECT 3 / BlockComment \"/*M!100000 ; SELECT 2 */\""),
                 (Sqlite, "SELECT 1 | SELECT 3 / BlockComment \"/*M!100000 ; SELECT 2 */\""),
+                (Engine::SqlServer, "SELECT 1 | SELECT 3 / BlockComment \"/*M!100000 ; SELECT 2 */\""),
             ],
         },
         Case {
@@ -284,6 +308,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MySql, "SELECT 1 # c;\nFROM t | SELECT 2 / LineComment \"# c;\""),
                 (MariaDb, "SELECT 1 # c;\nFROM t | SELECT 2 / LineComment \"# c;\""),
                 (Sqlite, "SELECT 1 # c | FROM t | SELECT 2 / "),
+                (Engine::SqlServer, "SELECT 1 # c | FROM t | SELECT 2 / "),
             ],
         },
         Case {
@@ -294,6 +319,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MySql, "SELECT 1 --c | SELECT 2 / "),
                 (MariaDb, "SELECT 1 --c | SELECT 2 / "),
                 (Sqlite, "SELECT 1 | SELECT 2 / LineComment \"--c;\""),
+                (Engine::SqlServer, "SELECT 1 | SELECT 2 / LineComment \"--c;\""),
             ],
         },
         Case {
@@ -304,6 +330,7 @@ pub fn split_cases() -> Vec<Case<&'static str>> {
                 (MySql, "SELECT 1 | */ | SELECT 2 / BlockComment \"/* a /* b */\""),
                 (MariaDb, "SELECT 1 | */ | SELECT 2 / BlockComment \"/* a /* b */\""),
                 (Sqlite, "SELECT 1 | */ | SELECT 2 / BlockComment \"/* a /* b */\""),
+                (Engine::SqlServer, "SELECT 1 | SELECT 2 / BlockComment \"/* a /* b */ ; */\""),
             ],
         },
     ]
@@ -337,22 +364,22 @@ pub fn error_offset_cases() -> Vec<Case<ErrorAt>> {
         Case {
             name: "a position in the filter, after a wide character",
             input: ErrorAt { sql: PG_SQL, text: "ERROR: column \"idd\" does not exist", position: Some(37 + 9) },
-            expect: &[(Pg, "46"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "46"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "a position before the filter",
             input: ErrorAt { sql: PG_SQL, text: "ERROR: permission denied", position: Some(15) },
-            expect: &[(Pg, "14"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "14"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "a position past the statement",
             input: ErrorAt { sql: PG_SQL, text: "ERROR", position: Some(999) },
-            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "position 0",
             input: ErrorAt { sql: PG_SQL, text: "ERROR", position: Some(0) },
-            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "quoted once",
@@ -361,17 +388,17 @@ pub fn error_offset_cases() -> Vec<Case<ErrorAt>> {
                 text: "ERROR 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'idd = 2)' at line 1",
                 position: None,
             },
-            expect: &[(Pg, "-"), (MySql, "46..54"), (MariaDb, "46..54"), (Sqlite, "-")],
+            expect: &[(Pg, "-"), (MySql, "46..54"), (MariaDb, "46..54"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "quoted twice",
             input: ErrorAt { sql: MY_SQL, text: "ERROR 1064 (42000): x near '= ' at line 1", position: None },
-            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "quoted, not found",
             input: ErrorAt { sql: MY_SQL, text: "ERROR 1064 (42000): x near 'zzz' at line 1", position: None },
-            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "quoted, found again overlapping",
@@ -380,12 +407,12 @@ pub fn error_offset_cases() -> Vec<Case<ErrorAt>> {
                 text: "ERROR 1064 (42000): x near 'aa' at line 1",
                 position: None,
             },
-            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "nothing quoted",
             input: ErrorAt { sql: MY_SQL, text: "ERROR 1064 (42000): x near '' at line 1", position: None },
-            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "no quote",
@@ -394,12 +421,12 @@ pub fn error_offset_cases() -> Vec<Case<ErrorAt>> {
                 text: "ERROR 1054 (42S22): Unknown column 'x' in 'where clause'",
                 position: None,
             },
-            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-")],
+            expect: &[(Pg, "-"), (MySql, "-"), (MariaDb, "-"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
         Case {
             name: "a position and a quote",
             input: ErrorAt { sql: MY_SQL, text: "ERROR 1064 (42000): x near 'idd = 2)' at line 1", position: Some(3) },
-            expect: &[(Pg, "2"), (MySql, "46..54"), (MariaDb, "46..54"), (Sqlite, "-")],
+            expect: &[(Pg, "2"), (MySql, "46..54"), (MariaDb, "46..54"), (Sqlite, "-"), (Engine::SqlServer, "-")],
         },
     ]
 }

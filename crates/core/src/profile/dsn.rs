@@ -1,5 +1,6 @@
 //! Connection URLs: PostgreSQL's (`postgres://user:pass@host:port/db?k=v`) and MySQL's
-//! (`mysql://user:pass@host:port/db`, also written `mariadb://`), told apart by their
+//! (`mysql://user:pass@host:port/db`, also written `mariadb://`) and SQL Server's
+//! (`sqlserver://user:pass@host:port/db`, also written `mssql://`), told apart by their
 //! [`Scheme`].
 //!
 //! Only the URL form is handled here (the profile form keeps it in sync with the individual
@@ -16,6 +17,8 @@ pub enum Scheme {
     Postgres,
     /// `mysql://`, `mariadb://`.
     MySql,
+    /// `sqlserver://`, `mssql://`.
+    SqlServer,
 }
 
 impl Scheme {
@@ -24,6 +27,7 @@ impl Scheme {
         match self {
             Self::Postgres => "postgres://",
             Self::MySql => "mysql://",
+            Self::SqlServer => "sqlserver://",
         }
     }
 
@@ -32,6 +36,7 @@ impl Scheme {
         match self {
             Self::Postgres => 5432,
             Self::MySql => 3306,
+            Self::SqlServer => 1433,
         }
     }
 }
@@ -67,7 +72,8 @@ impl fmt::Debug for Dsn {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DsnError {
-    /// Does not start with `postgres://`, `postgresql://`, `mysql://` or `mariadb://`.
+    /// Does not start with `postgres://`, `postgresql://`, `mysql://`, `mariadb://`,
+    /// `sqlserver://` or `mssql://`.
     Scheme,
     /// Port is not a number in 1..=65535.
     Port(String),
@@ -134,6 +140,8 @@ pub fn parse(input: &str) -> Result<Dsn, DsnError> {
         ("postgresql://", Scheme::Postgres),
         ("mysql://", Scheme::MySql),
         ("mariadb://", Scheme::MySql),
+        ("sqlserver://", Scheme::SqlServer),
+        ("mssql://", Scheme::SqlServer),
     ];
     let (rest, scheme) =
         schemes.iter().find_map(|(p, k)| Some((strip_prefix_ci(s, p)?, *k))).ok_or(DsnError::Scheme)?;

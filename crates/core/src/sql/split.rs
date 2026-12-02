@@ -40,6 +40,8 @@ pub fn split_from(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
         Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) => {}
         // A trigger's body is cut as the library cuts it; its text has no state of the client's.
         Dialect::Sqlite => return split_sqlite(src),
+        // A `GO` line ends a statement too; its text has no state of the client's.
+        Dialect::Mssql => return split_mssql(src),
     }
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
@@ -282,7 +284,8 @@ pub fn mssql_batches(src: &str) -> Result<Vec<Batch>, GoRefusal> {
     Ok(out)
 }
 
-/// The statements of SQL Server text `src`: cut at `;` outside strings, names and comments,
+/// The statements of SQL Server text `src` ([`split_in`] of [`Dialect::Mssql`]): cut at `;`
+/// outside strings, names and comments,
 /// and at `GO` lines, which belong to no statement. T-SQL does not need a `;` between
 /// statements, so one of these may hold more than one statement: it is judged whole. Never
 /// refuses: a `GO` line that [`mssql_batches`] refuses is cut at here, except one inside a

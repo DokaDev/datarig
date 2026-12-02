@@ -98,7 +98,9 @@ impl EditRules for MariadbEdits {
         match &f.detail {
             EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => Fact::Known(EditFormat::MariaDb),
             // Never the facts of a MariaDB greeting.
-            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => Fact::Unknown(Why::EnginesDisagree),
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
         }
     }
 
@@ -123,7 +125,9 @@ impl PlanRules for MariadbPlan {
         match &f.detail {
             EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => Fact::Known(ExplainFormat::MariaDbJson),
             // Never the facts of a MariaDB greeting.
-            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) => Fact::Unknown(Why::EnginesDisagree),
+            EngineFacts::Postgres(_) | EngineFacts::Sqlite(_) | EngineFacts::SqlServer(_) => {
+                Fact::Unknown(Why::EnginesDisagree)
+            }
         }
     }
 }

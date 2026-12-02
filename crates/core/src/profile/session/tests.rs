@@ -19,7 +19,12 @@ fn presets() -> Vec<SessionPreset> {
 
 fn mapped() -> Policy {
     Policy {
-        session: SessionMap { postgres: Some("reporting".into()), mysql: Some("my_ro".into()), sqlite: None },
+        session: SessionMap {
+            postgres: Some("reporting".into()),
+            mysql: Some("my_ro".into()),
+            sqlite: None,
+            sqlserver: None,
+        },
         ..Policy::default()
     }
 }
@@ -129,7 +134,7 @@ fn an_unknown_preset_is_an_error_never_none() {
         Err(SessionError::NotFound { preset: "gone".into(), by: PickedBy::Profile })
     );
     let rules = Policy {
-        session: SessionMap { postgres: Some("gone".into()), mysql: None, sqlite: None },
+        session: SessionMap { postgres: Some("gone".into()), mysql: None, sqlite: None, sqlserver: None },
         ..Policy::default()
     };
     assert_eq!(
@@ -153,7 +158,7 @@ fn a_preset_of_the_other_database_is_an_error() {
     );
     // An environment's mapping pointing at the other database's preset too.
     let rules = Policy {
-        session: SessionMap { postgres: Some("my_ro".into()), mysql: None, sqlite: None },
+        session: SessionMap { postgres: Some("my_ro".into()), mysql: None, sqlite: None, sqlserver: None },
         ..Policy::default()
     };
     assert!(matches!(
@@ -478,6 +483,7 @@ fn a_preset_family_reads_its_first_engines_language() {
             (Dbms::Postgres, Language::Sql(Dialect::Postgres)),
             (Dbms::MySql, Language::Sql(Dialect::MySql(MySqlMode::default()))),
             (Dbms::Sqlite, Language::Sql(Dialect::Sqlite)),
+            (Dbms::SqlServer, Language::Sql(Dialect::Mssql)),
         ]
     );
 }

@@ -69,7 +69,7 @@ impl PlanRules for SqlitePlan {
         match &f.detail {
             EngineFacts::Sqlite(_) => Fact::Known(ExplainFormat::SqliteQueryPlan),
             // Never the facts of a SQLite session.
-            EngineFacts::Postgres(_) | EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => {
+            EngineFacts::Postgres(_) | EngineFacts::MySql(_) | EngineFacts::MariaDb(_) | EngineFacts::SqlServer(_) => {
                 Fact::Unknown(Why::EnginesDisagree)
             }
         }
@@ -447,7 +447,7 @@ impl EditRules for SqliteEdits {
         match &f.detail {
             EngineFacts::Sqlite(_) => Fact::Known(EditFormat::Sqlite),
             // Never the facts of a SQLite session.
-            EngineFacts::Postgres(_) | EngineFacts::MySql(_) | EngineFacts::MariaDb(_) => {
+            EngineFacts::Postgres(_) | EngineFacts::MySql(_) | EngineFacts::MariaDb(_) | EngineFacts::SqlServer(_) => {
                 Fact::Unknown(Why::EnginesDisagree)
             }
         }

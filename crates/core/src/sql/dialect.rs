@@ -28,6 +28,9 @@ pub enum Dialect {
     MariaDb(MySqlMode),
     /// SQLite, read as the library reads it: one way, with no mode of the session's.
     Sqlite,
+    /// SQL Server (T-SQL), read as a session with the options the app sets at connect reads it
+    /// (`QUOTED_IDENTIFIER ON`): one way.
+    Mssql,
 }
 
 /// What of a MySQL or MariaDB session changes how its text is read and how strings are written:
@@ -82,25 +85,29 @@ impl Dialect {
             Self::MySql(_) => EngineId::MySql,
             Self::MariaDb(_) => EngineId::MariaDb,
             Self::Sqlite => EngineId::Sqlite,
+            Self::Mssql => EngineId::SqlServer,
         }
     }
 
     /// The character the app quotes an identifier with (PostgreSQL: `"`). Inside a quoted name
-    /// it is written twice.
+    /// it is written twice (SQL Server: `[`, closed by `]`, which is written twice).
     pub fn ident_quote(self) -> char {
         match self {
             Self::Postgres | Self::Sqlite => '"',
             Self::MySql(_) | Self::MariaDb(_) => '`',
+            Self::Mssql => '[',
         }
     }
 
     /// Every character an identifier may be quoted with when it is read (PostgreSQL: `"` only;
     /// MySQL: `` ` ``, and `"` under `ANSI_QUOTES`; a dialect may accept more than the one it
-    /// writes with, [`Dialect::ident_quote`]; SQLite: `"`, `` ` `` and `[`, closed by `]`).
+    /// writes with, [`Dialect::ident_quote`]; SQLite: `"`, `` ` `` and `[`, closed by `]`; SQL
+    /// Server: `[`, closed by `]`, and `"` under `QUOTED_IDENTIFIER ON`, which the app sets).
     pub fn ident_quotes(self) -> &'static [char] {
         match self {
             Self::Postgres => &['"'],
             Self::Sqlite => &['"', '`', '['],
+            Self::Mssql => &['[', '"'],
             Self::MySql(m) | Self::MariaDb(m) if m.ansi_quotes => &['`', '"'],
             Self::MySql(_) | Self::MariaDb(_) => &['`'],
         }
@@ -115,12 +122,13 @@ impl Dialect {
     /// Whether `name` must be quoted to be read back as that same name: it is not what the
     /// server folds a bare name to, or it is a keyword that cannot stand bare
     /// (PostgreSQL: [`ident::needs_quotes`]; MySQL: [`ident::mysql::needs_quotes`]). SQLite:
-    /// always, as a bare keyword may be read as the keyword ([`ident::sqlite`]).
+    /// always, as a bare keyword may be read as the keyword ([`ident::sqlite`]); SQL Server too,
+    /// in brackets ([`ident::mssql`]).
     pub fn needs_quotes(self, name: &str) -> bool {
         match self {
             Self::Postgres => ident::needs_quotes(name),
             Self::MySql(_) | Self::MariaDb(_) => ident::mysql::needs_quotes(name),
-            Self::Sqlite => true,
+            Self::Sqlite | Self::Mssql => true,
         }
     }
 
@@ -137,6 +145,7 @@ impl Dialect {
             Self::Postgres => format!("\"{}\"", name.replace('"', "\"\"")),
             Self::MySql(_) | Self::MariaDb(_) => format!("`{}`", name.replace('`', "``")),
             Self::Sqlite => ident::sqlite::quote_ident(name),
+            Self::Mssql => ident::mssql::quote_ident(name),
         }
     }
 
@@ -145,11 +154,13 @@ impl Dialect {
     /// `standard_conforming_strings` is (a plain string reads a backslash as an escape when it is
     /// off). MySQL: `'` doubled, and (unless `NO_BACKSLASH_ESCAPES`, see [`MySqlMode`]) a
     /// backslash doubled and a NUL written `\0`, as the server reads a backslash as an escape.
+    /// SQL Server: `N'…'`, `'` doubled, so that no character is lost to a code page.
     pub fn quote_literal(self, s: &str) -> String {
         match self {
             Self::Postgres if s.contains('\\') => {
                 return format!("E'{}'", s.replace('\\', "\\\\").replace('\'', "''"));
             }
+            Self::Mssql => return ident::mssql::quote_literal(s),
             Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => {}
         }
         let open = LiteralOpen { prefix: 0, quote: '\'', backslash: self.backslash_strings() };
@@ -158,19 +169,19 @@ impl Dialect {
 
     /// A backslash escapes the next character in a plain `'…'` string (MySQL unless
     /// `NO_BACKSLASH_ESCAPES`; in PostgreSQL only with `standard_conforming_strings = off`,
-    /// which [`Dialect::quote_literal`] writes around; never in SQLite).
+    /// which [`Dialect::quote_literal`] writes around; never in SQLite and SQL Server).
     fn backslash_strings(self) -> bool {
         match self {
-            Self::Postgres | Self::Sqlite => false,
+            Self::Postgres | Self::Sqlite | Self::Mssql => false,
             Self::MySql(m) | Self::MariaDb(m) => !m.no_backslash_escapes,
         }
     }
 
     /// The characters a string literal may be quoted with (PostgreSQL: `'`; MySQL: `'`, and
-    /// `"` unless `ANSI_QUOTES` makes it a name's quote; SQLite: `'`).
+    /// `"` unless `ANSI_QUOTES` makes it a name's quote; SQLite and SQL Server: `'`).
     pub fn string_quotes(self) -> &'static [char] {
         match self {
-            Self::Postgres | Self::Sqlite => &['\''],
+            Self::Postgres | Self::Sqlite | Self::Mssql => &['\''],
             Self::MySql(m) | Self::MariaDb(m) if m.ansi_quotes => &['\''],
             Self::MySql(_) | Self::MariaDb(_) => &['\'', '"'],
         }
@@ -183,6 +194,7 @@ impl Dialect {
     /// that is not a string. PostgreSQL: `'…'` and `N'…'` (no backslash escapes), `E'…'`
     /// (backslash escapes). MySQL: `'…'`, `"…"` (without `ANSI_QUOTES`) and `N'…'`, a backslash
     /// escaping unless `NO_BACKSLASH_ESCAPES`. SQLite: `'…'` only, without backslash escapes.
+    /// SQL Server: `'…'` and `N'…'`, without backslash escapes.
     pub fn literal_open(self, before: &str, token: &str) -> Option<LiteralOpen> {
         let mut chars = token.chars();
         let first = chars.next()?;
@@ -194,19 +206,19 @@ impl Dialect {
         let backslash = match (prefix, first.to_ascii_uppercase()) {
             (0, _) => self.backslash_strings(),
             (_, 'N') => match self {
-                Self::Postgres | Self::MySql(_) | Self::MariaDb(_) => self.backslash_strings(),
+                Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Mssql => self.backslash_strings(),
                 Self::Sqlite => return None,
             },
             (_, 'E') => match self {
                 Self::Postgres => true,
-                Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => return None,
+                Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => return None,
             },
             _ => return None,
         };
         // PostgreSQL's `U&'…'` is `U`, `&` and a string to the lexer.
         let postgres = match self {
             Self::Postgres => true,
-            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => false,
+            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => false,
         };
         if postgres
             && prefix == 0
@@ -273,7 +285,7 @@ impl Dialect {
                         e => out.push(e),
                     },
                     // No backslash escapes: never asked.
-                    Self::Sqlite => {
+                    Self::Sqlite | Self::Mssql => {
                         out.push(c);
                         out.push(e);
                     }
@@ -305,27 +317,29 @@ impl Dialect {
             Self::MySql(_) => Self::MySql(MySqlMode::default()),
             Self::MariaDb(_) => Self::MariaDb(MySqlMode::default()),
             Self::Sqlite => Self::Sqlite,
+            Self::Mssql => Self::Mssql,
         }
     }
 
     /// The dialect a column default `sql` the driver wrote in this dialect is read in: MySQL's
     /// and MariaDB's expression default (the driver puts it in parentheses) is the server's own
     /// text, in its default mode ([`Dialect::printed`]); a literal one the driver wrote in the
-    /// session's mode. PostgreSQL's and SQLite's are read as they are.
+    /// session's mode. PostgreSQL's, SQLite's and SQL Server's are read as they are.
     pub fn default_reading(self, sql: &str) -> Self {
         match self {
-            Self::Postgres | Self::Sqlite => self,
+            Self::Postgres | Self::Sqlite | Self::Mssql => self,
             Self::MySql(_) | Self::MariaDb(_) if sql.trim_start().starts_with('(') => self.printed(),
             Self::MySql(_) | Self::MariaDb(_) => self,
         }
     }
 
-    /// The same engine's dialect read in sql mode `mode` (PostgreSQL and SQLite have no such
-    /// mode: itself).
+    /// The same engine's dialect read in sql mode `mode` (PostgreSQL, SQLite and SQL Server have
+    /// no such mode: itself).
     pub fn with_mode(self, mode: MySqlMode) -> Self {
         match self {
             Self::Postgres => Self::Postgres,
             Self::Sqlite => Self::Sqlite,
+            Self::Mssql => Self::Mssql,
             Self::MySql(_) => Self::MySql(mode),
             Self::MariaDb(_) => Self::MariaDb(mode),
         }
@@ -334,7 +348,8 @@ impl Dialect {
     /// Every way a session in this dialect may read filter text `text`, the session's own
     /// first: PostgreSQL's plain strings with a backslash also as `standard_conforming_strings
     /// = off` reads them; MySQL's and MariaDB's text also in each other sql mode that reads it
-    /// differently (`risk::mysql::other_readings`). SQLite reads text one way only.
+    /// differently (`risk::mysql::other_readings`). SQLite and SQL Server read text one way
+    /// only.
     pub fn filter_readings(self, text: &str) -> Vec<lexer::Lexing> {
         let mut out = vec![lexer::Lexing::In(self)];
         match self {
@@ -347,17 +362,18 @@ impl Dialect {
                 let others = super::risk::mysql::other_readings(text, mode);
                 out.extend(others.into_iter().map(|m| lexer::Lexing::In(self.with_mode(m))));
             }
-            Self::Sqlite => {}
+            Self::Sqlite | Self::Mssql => {}
         }
         out
     }
 
     /// Whether a string has no backslash escapes in this dialect: a backslash in it is an
-    /// ordinary character (MySQL and MariaDB under `NO_BACKSLASH_ESCAPES`, SQLite always).
+    /// ordinary character (MySQL and MariaDB under `NO_BACKSLASH_ESCAPES`, SQLite and SQL Server
+    /// always).
     pub fn raw_strings(self) -> bool {
         match self {
             Self::Postgres => false,
-            Self::Sqlite => true,
+            Self::Sqlite | Self::Mssql => true,
             Self::MySql(mode) | Self::MariaDb(mode) => mode.no_backslash_escapes,
         }
     }
@@ -366,11 +382,12 @@ impl Dialect {
     /// case (`Shop` is `shop`; other letters stay as written). MySQL keeps it as written
     /// (whether names that differ in case are the same table is the server's
     /// `lower_case_table_names`). SQLite keeps it as written and matches names without ASCII
-    /// case.
+    /// case. SQL Server keeps it as written (whether names that differ in case are the same is
+    /// the collation's).
     pub fn fold(self, name: &str) -> String {
         match self {
             Self::Postgres => name.to_ascii_lowercase(),
-            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => name.to_string(),
+            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => name.to_string(),
         }
     }
 
@@ -385,6 +402,7 @@ impl Dialect {
             Self::Postgres | Self::MySql(_) | Self::MariaDb(_) => {}
             // `[x]` closes with `]`.
             Self::Sqlite => return ident::sqlite::unquote(token),
+            Self::Mssql => return ident::mssql::unquote(token),
         }
         let closed = token.len() >= 2 && token.ends_with(q);
         closed.then(|| self.unescape_ident(q, &token[q.len_utf8()..token.len() - q.len_utf8()]))
@@ -396,7 +414,16 @@ impl Dialect {
     pub fn unquote_lenient(self, token: &str) -> String {
         let q = self.opening_quote(token).unwrap_or(self.ident_quote());
         if q == '[' {
-            return token.trim_start_matches('[').trim_end_matches(']').to_string();
+            return match self {
+                // `]` doubled inside: the one at the end closes it.
+                Self::Mssql => {
+                    let inner = token.strip_prefix('[').unwrap_or(token);
+                    inner.strip_suffix(']').unwrap_or(inner).replace("]]", "]")
+                }
+                Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => {
+                    token.trim_start_matches('[').trim_end_matches(']').to_string()
+                }
+            };
         }
         self.unescape_ident(q, token.trim_matches(q))
     }
@@ -409,12 +436,14 @@ impl Dialect {
 
     /// The words the lexer reads as keywords (the highlighter shows them, completion offers
     /// them): sorted, upper case. PostgreSQL: [`lexer::KEYWORDS`]; MySQL:
-    /// [`lexer::mysql::KEYWORDS`]; SQLite: [`lexer::sqlite::KEYWORDS`].
+    /// [`lexer::mysql::KEYWORDS`]; SQLite: [`lexer::sqlite::KEYWORDS`]; SQL Server:
+    /// [`lexer::mssql::KEYWORDS`].
     pub fn keywords(self) -> &'static [&'static str] {
         match self {
             Self::Postgres => lexer::KEYWORDS,
             Self::MySql(_) | Self::MariaDb(_) => lexer::mysql::KEYWORDS,
             Self::Sqlite => lexer::sqlite::KEYWORDS,
+            Self::Mssql => lexer::mssql::KEYWORDS,
         }
     }
 
@@ -429,7 +458,8 @@ impl Dialect {
     /// without the `$user` schema) after the session's schema, as an extension's objects there
     /// resolve unqualified; `pg_catalog` is implicitly first on the server and is not listed.
     /// MySQL: the session's database (a database is the schema), none without one. SQLite: the
-    /// session's schema (`main`).
+    /// session's schema (`main`). SQL Server: the session's schema (its user's default, `dbo`
+    /// for most), none without one.
     pub fn default_path(self, schema: Option<&str>) -> Vec<String> {
         match self {
             Self::Postgres => {
@@ -439,7 +469,9 @@ impl Dialect {
                 }
                 path
             }
-            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => schema.into_iter().map(str::to_string).collect(),
+            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => {
+                schema.into_iter().map(str::to_string).collect()
+            }
         }
     }
 
@@ -447,16 +479,16 @@ impl Dialect {
     /// the line, which MySQL needs).
     pub fn comment_marker(self) -> &'static str {
         match self {
-            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => "--",
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => "--",
         }
     }
 
     /// The line comment marker `text` starts with, when a line comment starts there: what the
-    /// editor strips to uncomment a line. PostgreSQL and SQLite: `--`. MySQL: `#`, or `--`
+    /// editor strips to uncomment a line. PostgreSQL, SQLite and SQL Server: `--`. MySQL: `#`, or `--`
     /// followed by a blank, a control character or the end (`--1` is code: minus minus one).
     pub fn line_comment_at(self, text: &str) -> Option<&'static str> {
         match self {
-            Self::Postgres | Self::Sqlite => text.starts_with("--").then_some("--"),
+            Self::Postgres | Self::Sqlite | Self::Mssql => text.starts_with("--").then_some("--"),
             Self::MySql(_) | Self::MariaDb(_) if text.starts_with('#') => Some("#"),
             Self::MySql(_) | Self::MariaDb(_) => text
                 .strip_prefix("--")
@@ -466,10 +498,11 @@ impl Dialect {
     }
 
     /// The dialect `sqlformat` lays text of this dialect out as (MySQL: the generic one; it has
-    /// none of MySQL's own; SQLite too).
+    /// none of MySQL's own; SQLite too). SQL Server: its own, which reads `[x]` and `@x`.
     pub fn sqlformat_dialect(self) -> sqlformat::Dialect {
         match self {
             Self::Postgres => sqlformat::Dialect::PostgreSql,
+            Self::Mssql => sqlformat::Dialect::SQLServer,
             Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => sqlformat::Dialect::Generic,
         }
     }
@@ -587,7 +620,7 @@ impl Dialect {
             |t: &lexer::Token, w: &str| matches!(t.kind, Tok::Keyword | Tok::Ident) && text(t).eq_ignore_ascii_case(w);
         // MySQL: a string's character set introducer (`_utf8mb4'x'`) goes.
         let introducers = match self {
-            Self::Postgres | Self::Sqlite => false,
+            Self::Postgres | Self::Sqlite | Self::Mssql => false,
             Self::MySql(_) | Self::MariaDb(_) => true,
         };
         let introducer = |i: &lexer::Token, s: &lexer::Token| {
@@ -616,7 +649,7 @@ impl Dialect {
                 // An introducer the lexer took into the string's token.
                 let t = match self {
                     Self::MySql(_) | Self::MariaDb(_) if t.starts_with('_') => &t[t.find(self.string_quotes())?..],
-                    Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => t,
+                    Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => t,
                 };
                 (Constant::Value(self.unquote_literal(t)?), rest)
             }
@@ -645,7 +678,7 @@ impl Dialect {
         };
         let whole = match self {
             Self::Postgres => rest.is_empty() || cast(rest),
-            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => rest.is_empty(),
+            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => rest.is_empty(),
         };
         // `'now'::date` is the time of the insert: no constant (fail-safe: any type but text).
         let special = |v: &str| {
@@ -660,7 +693,7 @@ impl Dialect {
         });
         let postgres = match self {
             Self::Postgres => true,
-            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => false,
+            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => false,
         };
         if postgres && to_other && matches!(&value, Constant::Value(v) if special(v)) {
             return None;
@@ -677,7 +710,7 @@ impl Dialect {
                     lexer::lex_in(default, self).into_iter().filter(|t| !t.is_trivia()).collect();
                 matches!(toks.as_slice(), [f, p, ..] if f.text(default).eq_ignore_ascii_case("nextval") && p.kind == lexer::Tok::LParen)
             }
-            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => false,
+            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => false,
         }
     }
 
@@ -685,7 +718,7 @@ impl Dialect {
     /// MySQL without what an `UPDATE` sets (`CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`).
     pub fn insert_default(self, default: &str) -> &str {
         match self {
-            Self::Postgres | Self::Sqlite => default,
+            Self::Postgres | Self::Sqlite | Self::Mssql => default,
             Self::MySql(_) | Self::MariaDb(_) => {
                 // `ON UPDATE` as words, not inside a string.
                 let toks: Vec<lexer::Token> =

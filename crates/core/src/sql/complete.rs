@@ -219,7 +219,7 @@ fn find_rel<'a>(
     };
     match d {
         Dialect::Postgres => found(false, false),
-        Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite => found(true, true)
+        Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql => found(true, true)
             .or_else(|| found(false, true))
             .or_else(|| found(true, false))
             .or_else(|| found(false, false)),
@@ -654,7 +654,7 @@ fn literal_values<'c>(
     let mut before: Vec<&Token> = toks.iter().filter(|t| t.end <= lit.start && !t.is_trivia()).collect();
     // A MySQL charset introducer (`_utf8mb4'…'`) is the literal's.
     let introducers = match d {
-        Dialect::Postgres | Dialect::Sqlite => false,
+        Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => false,
         Dialect::MySql(_) | Dialect::MariaDb(_) => true,
     };
     if introducers
@@ -1015,7 +1015,7 @@ fn closed(d: Dialect, t: &Token, src: &str) -> bool {
     // closed runs to the end.
     let mysql = match d {
         Dialect::Postgres => false,
-        Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite => true,
+        Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite | Dialect::Mssql => true,
     };
     if t.kind == Tok::Str || (mysql && matches!(t.kind, Tok::QuotedIdent | Tok::BlockComment)) {
         return lex_from(&format!("{s} "), d, LexState::default()).first().is_some_and(|u| u.end == s.len());
