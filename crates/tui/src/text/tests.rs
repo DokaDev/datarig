@@ -212,6 +212,17 @@ fn whole_parts_never_cut_a_part() {
 }
 
 #[test]
+fn wrap_exact_cuts_a_long_word_in_one_pass() {
+    // A literal of 200 000 characters without a blank (a value in an INSERT): its pieces at once.
+    let s = format!("x = '{}'", "0123456789abcdef".repeat(12_500));
+    let parts = wrap_exact(&s, 70);
+    assert_eq!(parts.concat(), s);
+    assert_eq!(parts[0], "x =");
+    assert!(parts[1..parts.len() - 1].iter().all(|p| width(p) == 70));
+    assert!(width(parts.last().unwrap()) <= 70);
+}
+
+#[test]
 fn statement_rows_keep_every_line_and_character() {
     let rows = |sql: &str, w: usize| statement_rows(sql, w);
     let at = |v: &[(usize, &str)]| v.iter().map(|(i, t)| (*i, t.to_string())).collect::<Vec<_>>();

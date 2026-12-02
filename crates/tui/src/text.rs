@@ -262,42 +262,40 @@ pub fn wrap_words(s: &str, w: usize) -> Vec<String> {
 
 /// Wrap one line at blanks to `w` columns keeping every character: the pieces joined give `s`
 /// back. A run of blanks where it breaks starts the next piece; a word wider than `w`, or one
-/// that follows only blanks, is broken like [`wrap`] (tabs kept as they are).
+/// that follows only blanks, is broken like [`wrap`] (tabs kept as they are). One pass over `s`,
+/// however long a word is.
 pub fn wrap_exact(s: &str, w: usize) -> Vec<String> {
     let w = w.max(2);
     let mut out: Vec<String> = Vec::new();
     let mut line = String::new();
-    // The words, each with the blanks before it.
-    let mut runs: Vec<&str> = Vec::new();
+    // The width of `line`.
+    let mut lw = 0;
     let mut rest = s;
+    // Each word, with the blanks before it.
     while !rest.is_empty() {
         let lead = rest.len() - rest.trim_start_matches(' ').len();
         let end = lead + rest[lead..].find(' ').unwrap_or(rest.len() - lead);
         let (run, tail) = rest.split_at(end);
-        runs.push(run);
         rest = tail;
-    }
-    for run in runs {
-        if width(&line) + width(run) <= w {
+        let rw = width(run);
+        if lw + rw <= w {
             line.push_str(run);
+            lw += rw;
             continue;
         }
         if !line.trim().is_empty() {
             out.push(std::mem::take(&mut line));
+            lw = 0;
         }
-        line.push_str(run);
         // Too wide on its own: cut at grapheme boundaries, the last part goes on.
-        while width(&line) > w {
-            let mut acc = 0;
-            let at = line
-                .grapheme_indices(true)
-                .find(|(_, g)| {
-                    acc += grapheme_width(g);
-                    acc > w
-                })
-                .map_or(line.len(), |(i, _)| i);
-            let next = line.split_off(at.max(line.chars().next().map_or(0, char::len_utf8)));
-            out.push(std::mem::replace(&mut line, next));
+        for g in run.graphemes(true) {
+            let gw = grapheme_width(g);
+            if lw + gw > w && !line.is_empty() {
+                out.push(std::mem::take(&mut line));
+                lw = 0;
+            }
+            line.push_str(g);
+            lw += gw;
         }
     }
     if !line.is_empty() || out.is_empty() {
