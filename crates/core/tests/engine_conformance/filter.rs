@@ -236,7 +236,7 @@ pub fn render_cases() -> Vec<Case<Input>> {
                 (MySql, "`born` BETWEEN _utf8mb4 X'323032362D30312D3031' AND _utf8mb4 X'323032362D31322D3331'"),
                 (MariaDb, "`born` BETWEEN _utf8mb4 X'323032362D30312D3031' AND _utf8mb4 X'323032362D31322D3331'"),
                 (Sqlite, "\"born\" BETWEEN '2026-01-01' AND '2026-12-31'"),
-                (Engine::SqlServer, "[born] BETWEEN N'2026-01-01' AND N'2026-12-31'"),
+                (Engine::SqlServer, "[born] BETWEEN N'20260101' AND N'20261231'"),
             ],
         },
         Case {

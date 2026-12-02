@@ -730,6 +730,11 @@ pub struct FilterSyntax {
     /// The server reads `TRUE` and `FALSE`: a boolean is written so, else as `1` and `0`, and a
     /// condition that always holds (or never does) as `1 = 1` (`1 = 0`).
     pub bool_words: bool,
+    /// A date and time compared with a column of no kind of its own (a date or time among
+    /// them) is written as the server reads it alike under every date format: `T` before the
+    /// time, a date alone without dashes. SQL Server reads `2026-01-02 03:04:05` for a
+    /// `datetime` by the session's `DATEFORMAT`, which the login's language sets.
+    pub iso_dates: bool,
 }
 
 /// How a NULL-safe equality is written ([`FilterSyntax::null_safe`]).

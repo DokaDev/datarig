@@ -552,6 +552,7 @@ static MSSQL_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     bracket_sets: true,
     unknown_calls_asked: true,
     bool_words: false,
+    iso_dates: true,
 };
 
 impl FilterSql for MssqlFilter {

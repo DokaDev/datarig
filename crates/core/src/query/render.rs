@@ -243,9 +243,31 @@ fn literal(t: &Target, f: &dyn FilterSql, c: Option<&ColumnFacts>, v: &Value) ->
             Some(Some(utc)) => format!("CONVERT_TZ({}, '+00:00', @@session.time_zone)", f.text_literal(t, &utc)),
             _ => f.text_literal(t, s),
         },
+        Value::Text(s) if syntax.iso_dates && c.is_some_and(|c| c.kind == ColumnKind::Other) => {
+            f.text_literal(t, &iso_date(s).unwrap_or_else(|| s.clone()))
+        }
         Value::Text(s) => f.text_literal(t, s),
         Value::Bytes(b) => f.bytes_literal(t, b),
     }
+}
+
+/// Date `s` (`2026-01-02`), or date and time (`2026-01-02 03:04:05[.f…]`, at most seven
+/// digits of a second), in the form every date format reads alike: `20260102`,
+/// `2026-01-02T03:04:05[.f…]`; `None` for any other text.
+fn iso_date(s: &str) -> Option<String> {
+    let shaped = |text: &str, shape: &str| {
+        text.len() == shape.len()
+            && text.bytes().zip(shape.bytes()).all(|(b, c)| if c == b'9' { b.is_ascii_digit() } else { b == c })
+    };
+    if shaped(s, "9999-99-99") {
+        return Some(s.replace('-', ""));
+    }
+    let (whole, fraction) = s.split_once('.').unwrap_or((s, ""));
+    let fraction_ok = match s.contains('.') {
+        false => true,
+        true => (1..=7).contains(&fraction.len()) && fraction.bytes().all(|b| b.is_ascii_digit()),
+    };
+    (shaped(whole, "9999-99-99 99:99:99") && fraction_ok).then(|| format!("{}T{}", &s[..10], &s[11..]))
 }
 
 /// A date and time with a time zone offset, `YYYY-MM-DD HH:MM:SS[.ffffff]±HH:MM`: the date and
