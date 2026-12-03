@@ -9,9 +9,16 @@ against MariaDB 11.4 and 10.11, and [MariaDB](mariadb.md) lists what datarig doe
 engine, and in a test connection. A proxy in front of the server may write the greeting itself,
 so the engine is the one `VERSION()` names. When `VERSION()` gives no answer, the connection
 fails with an error that says what the greeting names, and nothing else is run on the session.
-When the two name different engines (MySQL and MariaDB), the session connects as it always has,
-with the settings the greeting implies, and its version counts as not known; so it does when
-they name different versions of the same engine. The profile's driver name (`mysql` or
+When the two name different engines (MySQL and MariaDB), the session connects and its version
+counts as not known; so it does when they name different versions of the same engine. The
+session's own settings follow `VERSION()`, as the server it names is the one that runs them: the
+read-only and isolation settings of its transactions are named as that engine and version name
+them (MariaDB before 11.1 has only `tx_read_only` and `tx_isolation`), and the time limit of the
+metadata and monitor sessions is that engine's (`max_statement_time` on MariaDB,
+`max_execution_time` on MySQL). So a MariaDB server behind a proxy that greets as MySQL
+connects, and so does the reverse. Some reads datarig writes as the greeting implies, such as a
+table's structure and the check before a result is run again or counted, may still fail there
+with the server's error. The profile's driver name (`mysql` or
 `mariadb`) never decides which engine the server is. It decides how the profile reads before it
 connects: a `mariadb` profile has its own MariaDB row and icon in the connection form, its
 statements are checked by MariaDB's rules and a plan is asked as MariaDB's

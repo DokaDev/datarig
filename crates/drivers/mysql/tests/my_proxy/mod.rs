@@ -6,7 +6,9 @@
 //! text, or the connection is closed in its place. It can also leave every new session with a
 //! `sql_select_limit` of 0 ([`Proxy::zero_select_limit`]), or with results sent in another
 //! character set ([`Proxy::results_charset`]), as a proxy or an `init_connect` that sets it
-//! would. Everything else, authentication included, passes through unchanged.
+//! would; and it can answer a statement that names a variable the server is to lack itself, as
+//! such a server does ([`Proxy::refuse_names`]). Everything else, authentication included,
+//! passes through unchanged.
 
 use datarig_core::profile::dsn;
 use std::sync::{Arc, Mutex};
@@ -20,6 +22,9 @@ const CLIENT_SSL: u16 = 0x0800;
 
 /// A `COM_QUERY` packet's first byte.
 const COM_QUERY: u8 = 0x03;
+
+/// `ER_UNKNOWN_SYSTEM_VARIABLE`.
+const UNKNOWN_SYSTEM_VARIABLE: u16 = 1193;
 
 /// What happens, once, to the next `COM_QUERY` that starts with a given text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +48,8 @@ struct Greeting {
     id_offset: u32,
     /// The statement the session gets once it logged in, before its first one.
     after_login: Option<String>,
+    /// Variables the server is to lack ([`Proxy::refuse_names`]).
+    refused: Vec<String>,
 }
 
 type Faults = Arc<Mutex<Vec<(String, Fault)>>>;
@@ -100,6 +107,14 @@ impl Proxy {
         self.greeting.lock().unwrap().after_login = Some(format!("SET character_set_results = {charset}"));
     }
 
+    /// Every connection from now on answers a `COM_QUERY` whose text holds one of `names` itself,
+    /// as a server without those variables does: `ERROR 1193 (HY000): Unknown system variable`,
+    /// naming the first of `names` the text holds. The statement never reaches the server (it
+    /// is in [`Proxy::queries`]).
+    pub fn refuse_names(&self, names: &[&str]) {
+        self.greeting.lock().unwrap().refused = names.iter().map(|n| n.to_string()).collect();
+    }
+
     /// The next `COM_QUERY` (on any connection) whose text starts with `start` meets `fault`,
     /// once.
     pub fn fault_start(&self, start: &str, fault: Fault) {
@@ -150,6 +165,15 @@ async fn write_packet(w: &mut OwnedWriteHalf, seq: u8, payload: &[u8]) -> std::i
     w.write_all(payload).await
 }
 
+/// The error packet a server without variable `name` answers a statement naming it with.
+fn unknown_variable(name: &str) -> Vec<u8> {
+    let mut out = vec![0xFF];
+    out.extend_from_slice(&UNKNOWN_SYSTEM_VARIABLE.to_le_bytes());
+    out.extend_from_slice(b"#HY000");
+    out.extend_from_slice(format!("Unknown system variable '{name}'").as_bytes());
+    out
+}
+
 /// The greeting `payload` (protocol 10) as `how` rewrites it, without `CLIENT_SSL`.
 fn rewrite(payload: &[u8], how: &Greeting) -> Vec<u8> {
     let Some(nul) = payload.iter().skip(1).position(|b| *b == 0).map(|p| p + 1) else {
@@ -187,6 +211,9 @@ async fn relay(
     let (seq, payload) = read_packet(&mut sr).await?;
     let how = greeting.lock().unwrap().clone();
     write_packet(&mut cw, seq, &rewrite(&payload, &how)).await?;
+    // The relay answers the client itself too ([`Proxy::refuse_names`]).
+    let cw = Arc::new(tokio::sync::Mutex::new(cw));
+    let to_client = cw.clone();
     // The server's next packet, when the relay waits for one of its own statement's answers:
     // taken here and never sent to the client.
     let swallow: Arc<Mutex<Option<oneshot::Sender<()>>>> = Arc::default();
@@ -197,11 +224,11 @@ async fn relay(
                 let _ = taken.send(());
                 continue;
             }
-            if write_packet(&mut cw, seq, &payload).await.is_err() {
+            if write_packet(&mut *to_client.lock().await, seq, &payload).await.is_err() {
                 break;
             }
         }
-        let _ = cw.shutdown().await;
+        let _ = to_client.lock().await.shutdown().await;
     });
     // A packet that continues the one before (that one was `0xFFFFFF` bytes) is no command.
     let mut continued = false;
@@ -221,6 +248,10 @@ async fn relay(
         if !continued && seq == 0 && payload.first() == Some(&COM_QUERY) {
             let text = String::from_utf8_lossy(&payload[1..]).to_string();
             queries.lock().unwrap().push(text.clone());
+            if let Some(name) = how.refused.iter().find(|n| text.contains(n.as_str())) {
+                write_packet(&mut *cw.lock().await, seq + 1, &unknown_variable(name)).await?;
+                continue;
+            }
             let fault = {
                 let mut faults = faults.lock().unwrap();
                 let met = faults.iter().position(|(start, _)| text.starts_with(start.as_str()));

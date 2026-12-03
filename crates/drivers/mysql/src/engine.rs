@@ -151,15 +151,8 @@ impl Greeting {
         family::check(self.family(), self.handshake)
     }
 
-    /// The session variable that makes its server's transactions read-only, on its engine at
-    /// version `v` ([`session_version`]): `tx_read_only` on MariaDB before 11.1 or of a version
-    /// not known.
-    pub(crate) fn read_only_var(&self, v: &Fact<Version>) -> &'static str {
-        self.family().read_only_var(v)
-    }
-
     /// The session variable of its server's transactions' isolation level, on its engine at
-    /// version `v` ([`session_version`]): `tx_isolation` on MariaDB before 11.1 or of a
+    /// version `v` ([`greeting_version`]): `tx_isolation` on MariaDB before 11.1 or of a
     /// version not known.
     pub(crate) fn isolation_var(&self, v: &Fact<Version>) -> &'static str {
         self.family().isolation_var(v)
@@ -228,12 +221,60 @@ pub(crate) fn opened_facts(
     })
 }
 
-/// The version a session on the server of `facts` names its settings by, on its greeting's
-/// engine ([`Greeting::of`]). When the greeting and the version line name one engine, the
+/// What a session's own settings are named by: the engine of the family and the version of it
+/// they are named for ([`SessionNames::of`]). The names of its transactions' read-only and
+/// isolation settings, and its statement time limit, are that engine's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SessionNames {
+    engine: EngineId,
+    version: Fact<Version>,
+}
+
+impl SessionNames {
+    /// The names a session on the server of `facts` sets itself up with: those of the engine
+    /// its version line names, as the server that runs the session's statements has them.
+    /// Behind a proxy the greeting is the proxy's, and the line is the server's own. When the
+    /// greeting names the same engine, the version is the one the facts know, which may be none
+    /// (the two numbers differ, or the line has none): then the names are those every version
+    /// of the engine has. When the greeting names the other engine, its number says nothing of
+    /// the server's, so the version is the number the line starts with (none when it starts
+    /// with none).
+    pub(crate) fn of(facts: &ServerFacts) -> SessionNames {
+        let version = match facts.reports_disagree() {
+            true => match facts.version_text.as_deref().and_then(Version::parse) {
+                Some(v) => Fact::Known(v),
+                None => Fact::Unknown(Why::EnginesDisagree),
+            },
+            false => facts.version.clone(),
+        };
+        SessionNames { engine: facts.engine(), version }
+    }
+
+    /// The rules of the engine the names are of.
+    pub(crate) fn family(&self) -> &'static dyn Family {
+        family(self.engine)
+    }
+
+    /// The session variable that makes the session's transactions read-only: `tx_read_only` on
+    /// MariaDB before 11.1 or of a version not known.
+    pub(crate) fn read_only_var(&self) -> &'static str {
+        self.family().read_only_var(&self.version)
+    }
+
+    /// The session variable of the session's transactions' isolation level: `tx_isolation` on
+    /// MariaDB before 11.1 or of a version not known.
+    pub(crate) fn isolation_var(&self) -> &'static str {
+        self.family().isolation_var(&self.version)
+    }
+}
+
+/// The version the greeting's engine ([`Greeting::of`]) names a session's variables at, in the
+/// reads the session still writes in its greeting's form (the allowlist's question,
+/// [`crate::query::check_sql`]). When the greeting and the version line name one engine, the
 /// version the facts know, which may be none (the two numbers differ, or the line has none):
 /// then the names are those every version of the engine has. When they name two engines, the
 /// greeting's number, so the names are the ones the greeting implies.
-pub(crate) fn session_version(facts: &ServerFacts) -> Fact<Version> {
+pub(crate) fn greeting_version(facts: &ServerFacts) -> Fact<Version> {
     match facts.reports_disagree() {
         true => Fact::Known(Greeting::of(facts).handshake),
         false => facts.version.clone(),

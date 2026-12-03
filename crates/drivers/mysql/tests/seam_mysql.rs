@@ -107,16 +107,6 @@ async fn mariadb(url: &str) -> bool {
     *MARIADB.get_or_init(|| line.contains("MariaDB"))
 }
 
-/// Whether the server is a MariaDB older than 11.1, which names the transaction settings only
-/// `tx_read_only` and `tx_isolation`.
-async fn older_tx_names_only(url: &str) -> bool {
-    let mut c = side(url).await;
-    let line: String = c.query_first("SELECT VERSION()").await.unwrap().expect("a version");
-    let _ = c.disconnect().await;
-    let v = datarig_core::engine::Version::parse(&line).expect("the version line starts with its number");
-    line.contains("MariaDB") && v < datarig_core::engine::Version::new(11, 1, 0)
-}
-
 /// What MariaDB says otherwise, on stderr (as the `SKIPPED` lines).
 fn on_mariadb(test: &str, what: &str) {
     let _ = writeln!(std::io::stderr(), "MARIADB {test}: {what}");
@@ -882,32 +872,20 @@ fn said_dollar_quotes(evs: &[DbEvent]) -> DollarQuotes {
 
 /// A proxy in front of the server of `url` whose sessions' two reports give different dollar
 /// answers: on MySQL (8.1 or later) its greeting names MySQL 8.0.36, which does not read them;
-/// on MariaDB ([`Disagreeing::arm`]) it answers `VERSION()` with a MySQL 8.4 line, which does.
+/// on MariaDB it greets as MySQL 8.4.6, which does.
 struct Disagreeing {
     proxy: Proxy,
-    maria: bool,
 }
 
 impl Disagreeing {
     async fn start(url: &str) -> Disagreeing {
-        let maria = mariadb(url).await;
         let proxy = Proxy::start(&upstream(url)).await;
-        if !maria {
-            proxy.greet_as("8.0.36");
-        }
-        Disagreeing { proxy, maria }
-    }
-
-    /// Set up the next session's version read (once per session).
-    fn arm(&self) {
-        if self.maria {
-            self.proxy.fault_start("SELECT VERSION()", Fault::Instead("SELECT '8.4.6'".into()));
-        }
+        proxy.greet_as(if mariadb(url).await { "8.4.6" } else { "8.0.36" });
+        Disagreeing { proxy }
     }
 
     /// A query session through the proxy, and what it said before `Connected`.
     async fn open(&self, url: &str, test: &str) -> (Conn, Vec<DbEvent>) {
-        self.arm();
         Conn::start(&self.proxy.url(url), SessionRole::Query, test).await
     }
 }
@@ -994,7 +972,6 @@ async fn a_dollar_opener_is_refused_on_every_send_path_when_the_reports_disagree
     let Some(url) = my_url(test) else { return };
     let way = Disagreeing::start(&url).await;
     // Sent while the session still opens: it waits for the session's facts, then is refused.
-    way.arm();
     let (tx, mut rx) = unbounded_channel();
     let tag = format!("seam{}-{test}", std::process::id());
     let at = way.proxy.url(&url);
@@ -1191,7 +1168,6 @@ async fn a_startup_statement_with_a_dollar_opener_is_refused_when_the_reports_di
     let Some(url) = my_url(test) else { return };
     let opener = "SET @zz_x12_startup = '$$'";
     let way = Disagreeing::start(&url).await;
-    way.arm();
     let got = open_with_startup(&way.proxy, &url, test, opener).await;
     match &got {
         Err(DbError::SessionSql { index: 0, statement, error }) => {
@@ -1203,7 +1179,6 @@ async fn a_startup_statement_with_a_dollar_opener_is_refused_when_the_reports_di
     assert!(way.proxy.queries().iter().all(|q| !q.contains('$')), "{:?}", way.proxy.queries());
     // No opener: it runs.
     let plain = "SET @zz_x12_startup = 'price$'";
-    way.arm();
     let got = open_with_startup(&way.proxy, &url, test, plain).await;
     assert!(got.is_ok(), "{got:?}");
     assert!(way.proxy.queries().iter().any(|q| q == plain), "sent");
@@ -1224,13 +1199,6 @@ async fn a_line_of_the_other_engine_without_a_number_leaves_dollar_quotes_unknow
     let test = "a_line_of_the_other_engine_without_a_number_leaves_dollar_quotes_unknown";
     let Some(url) = my_url(test) else { return };
     let maria = mariadb(&url).await;
-    if maria && older_tx_names_only(&url).await {
-        on_mariadb(
-            test,
-            "below 11.1 it has no transaction_isolation, so a session behind MySQL's greeting does not connect",
-        );
-        return;
-    }
     let proxy = Proxy::start(&upstream(&url)).await;
     let (greeting, line) =
         if maria { ("8.4.6", "MariaDB-custom") } else { ("5.5.5-11.4.13-MariaDB", "8.0.mysql_aurora.3.04.0") };

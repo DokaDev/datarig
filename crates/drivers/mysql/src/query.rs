@@ -1704,7 +1704,7 @@ async fn hold_mode(conn: &mut Conn, link: &mut Link, env: &Env<'_>, s: &mut Stat
     if !std::mem::take(&mut s.unheld) || link.tainted() {
         return Ok(None);
     }
-    let hold = crate::session::hold_read_only(&env.greeting, &crate::engine::session_version(env.facts));
+    let hold = crate::session::hold_read_only(&crate::engine::SessionNames::of(env.facts));
     match link.guard(None, conn.query_drop(hold)).await? {
         Ok(()) => {
             s.tracked.update(conn);
@@ -2366,7 +2366,7 @@ async fn asked_server(
         Ok(names) => names,
         Err(why) => return Ok(Err(DbError::NotRepeatable(why))),
     };
-    let ask = check_sql(&names, s.dialect, &env.greeting, &crate::engine::session_version(env.facts));
+    let ask = check_sql(&names, s.dialect, &env.greeting, &crate::engine::greeting_version(env.facts));
     env.busy.store(true, Ordering::SeqCst);
     type Answer = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
     let answer = match ask.as_slice() {
@@ -2520,13 +2520,14 @@ fn name_parts(name: &str) -> Vec<String> {
 }
 
 /// The question [`asked_server`] asks for `names` (every name a statement writes, as
-/// `risk::mysql::names` gives them) on the server of greeting `g`: the session's transaction
-/// isolation (its variable named by version `v`, [`crate::engine::session_version`]) and the time limit of a `SELECT`, and the first of them that is a view or a table of
-/// the server's own (`information_schema.TABLES` rows other than `BASE TABLE` and MariaDB's
-/// `SYSTEM VERSIONED`), compared without case; on MariaDB the session's lock wait too
-/// ([`Asked::lock`]). A name may be a table of the current database, a database's table
-/// (`db.t`), a column of a table (`t.c`, `db.t.c`) or an alias: every reading that can name a
-/// table is asked about. In one statement or more, as the family writes it
+/// `risk::mysql::names` gives them) on the server of greeting `g`, in the greeting's form: the
+/// session's transaction isolation (its variable named by version `v`,
+/// [`crate::engine::greeting_version`]) and the time limit of a `SELECT`, and the first of them
+/// that is a view or a table of the server's own (`information_schema.TABLES` rows other than
+/// `BASE TABLE` and MariaDB's `SYSTEM VERSIONED`), compared without case; on MariaDB the
+/// session's lock wait too ([`Asked::lock`]). A name may be a table of the current database, a
+/// database's table (`db.t`), a column of a table (`t.c`, `db.t.c`) or an alias: every reading
+/// that can name a table is asked about. In one statement or more, as the family writes it
 /// ([`Family::check_sql`]).
 pub(crate) fn check_sql(names: &[String], d: Dialect, g: &Greeting, v: &Fact<Version>) -> Vec<String> {
     let cond = name_condition(names, d);
