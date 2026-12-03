@@ -16,7 +16,8 @@ colour and icon.
   folder.
 - A connection URL can be pasted into the form, for example
   `postgres://me@db.internal:5432/app?sslmode=verify-full`. MySQL URLs start with `mysql://`
-  (or `mariadb://`). A URL with several hosts is refused.
+  (or `mariadb://`), SQL Server URLs with `sqlserver://` (or `mssql://`). A URL with several
+  hosts is refused. A SQLite profile has no URL: it names its file ([SQLite](sqlite.md)).
 - **Test** (`t` in the explorer, `Space c t` for the active tab's connection) connects once
   and shows the server version, the latency, how the connection is encrypted and, through a
   tunnel, the tunnel's time.
@@ -132,7 +133,7 @@ order are kept), and you can write it by hand. Every key is listed on the
 ```toml
 [[connections]]
 name = "prod-replica"
-driver = "postgres"            # postgres | mysql
+driver = "postgres"            # postgres | mysql | mariadb | sqlite | sqlserver
 host = "db.internal"
 port = 5432
 user = "readonly"

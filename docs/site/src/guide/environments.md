@@ -3,7 +3,8 @@
 ## What datarig checks
 
 - **What asks.** Every statement is parsed before it is sent, with PostgreSQL's own parser
-  (libpg_query) for PostgreSQL and datarig's MySQL classifier for MySQL, never with a regular
+  (libpg_query) for PostgreSQL and datarig's own classifiers, which read the statement's tokens
+  as the engine does, for MySQL, MariaDB, SQLite and SQL Server, never with a regular
   expression. These open a confirmation with Cancel focused: `DROP`, `TRUNCATE`, an `UPDATE` or
   `DELETE` without a real `WHERE`, `ALTER TABLE … DROP COLUMN`, `ALTER … TYPE`, `MERGE` that
   updates or deletes, `DO` and `CALL`, `COPY` to or from server files or programs, server-side
@@ -28,8 +29,9 @@
   notation such as `t.f`, or one that shares a built-in's name in another schema of the search
   path). It does not stop what such a function does outside the session or the database, such as
   opening a connection of its own or writing a file: that is why calls of functions that are not
-  built-ins are refused before sending. (MySQL works differently; see
-  [MySQL](mysql.md#read-only-profiles).)
+  built-ins are refused before sending. (MySQL, SQLite and SQL Server work differently; see
+  [MySQL](mysql.md#read-only-profiles) and [SQLite](sqlite.md). A read-only SQL Server profile
+  does not connect: see [SQL Server](sqlserver.md).)
 - **Editing data.** A read-only environment refuses [editing a result](editing.md) ("Read-only:
   the connection's environment is read-only"), and so does a tab whose session opened while it
   was. With `confirm = "writes"` an Apply shows its statements in the Apply dialog before

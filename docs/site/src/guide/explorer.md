@@ -83,6 +83,11 @@ opens its `CREATE` statements in a read-only tab; `F` on a trigger shows its fun
   triggers, row-level security and policies, comments and grants. Not included: rows, sequence
   values, rules, extended statistics, security labels. Every name is qualified.
 - On MySQL it is the server's own `SHOW CREATE` text (see [MySQL](mysql.md#show-ddl)).
+- On SQLite it is the `CREATE` text the file keeps, a table's followed by its indexes and
+  triggers (see [SQLite](sqlite.md)).
+- On SQL Server a view's, procedure's, function's or trigger's text is the one the server keeps;
+  a table's is written from the catalogue, and its first lines say so (see
+  [SQL Server](sqlserver.md)).
 - The text can be moved in, searched and yanked; edits are refused. `o` opens it in a new
   console on the same connection, and `r` reads it again.
 - Reading never waits on another session: when the object, or a table its definition reads, is

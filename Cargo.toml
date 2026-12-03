@@ -33,8 +33,8 @@ categories = ["command-line-utilities", "database"]
 publish = false
 
 [workspace.dependencies]
-# Internal crates (dependency direction: tui → core ← driver-postgres/driver-mysql/driver-mssql, tui → ssh → core;
-# tui → i18n (the UI text; core has none), tui → export-formats → core; bench → all).
+# Internal crates (dependency direction: tui → core ← driver-postgres/driver-mysql/driver-mssql/driver-sqlite,
+# tui → ssh → core; tui → i18n (the UI text; core has none), tui → export-formats → core; bench → all).
 datarig-core = { path = "crates/core" }
 datarig-driver-mssql = { path = "crates/drivers/mssql" }
 datarig-driver-mysql = { path = "crates/drivers/mysql" }
