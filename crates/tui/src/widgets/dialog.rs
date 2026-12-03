@@ -440,7 +440,7 @@ pub(crate) fn draw_tx_summary(app: &mut App, area: Rect, buf: &mut Buffer) {
     let Some(s) = app.overlays.tx_summary() else { return };
     // Its transaction ended (or its tab went): it closes, never left on top unseen.
     let Some(tx) = app.tabs.get(s.tab).filter(|t| t.exec.user_tx()).and_then(|t| t.exec.tx.clone()) else {
-        app.overlays.close(OverlayKind::TxSummary);
+        app.tx_summary_gone();
         return;
     };
     let Some(t) = app.tabs.get(s.tab) else { return };

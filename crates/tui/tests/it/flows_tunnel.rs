@@ -756,3 +756,66 @@ fn a_lost_tunnel_drops_what_its_sessions_found_the_server_to_be() {
     assert_eq!(h.app.conns.get(id).and_then(|c| c.facts.clone()), None);
     assert!(!judged_by_facts(&mut h, 0, id), "the closed session's facts are not used");
 }
+
+/// What the active tab's transient notice says.
+fn transient(h: &Harness) -> Option<datarig_i18n::Msg> {
+    h.app.transient.as_ref().map(|(n, _)| n.msg.clone())
+}
+
+/// A question of a tunnel that closes by itself, its attempt given up while it asks (here a
+/// reconnect's attempt, the connection given up), leaves the answer keys ignored in the
+/// results for a moment: a `y` meant for it copies no cell and says it was ignored; a moment
+/// later `y` copies the cell again. The host key question and the tunnel's password prompt
+/// alike.
+#[test]
+fn a_y_as_a_tunnel_question_closes_by_itself_is_ignored() {
+    use datarig_tui::app::action::Action;
+    for host_key in [true, false] {
+        let what = if host_key { "host key" } else { "password" };
+        let (mut h, id) = harness();
+        let generation = connect(&mut h, id);
+        tunnel(&mut h, id, generation, TunnelEvent::Opened(Arc::new(FakeTunnel::default())));
+        h.db(DbEvent::Connected);
+        // A result in the console, the cursor on its first cell.
+        h.app.focus = datarig_tui::app::Focus::Editor;
+        h.keys("i");
+        h.type_text("select 1");
+        h.key(KeyCode::Esc);
+        h.ctrl('e');
+        let index = h.app.tabs.active_index();
+        h.tab_db(index, DbEvent::Connected);
+        let (columns, rows) = edge_rows();
+        let run = h.app.tab().exec.query_id;
+        h.tab_db(index, DbEvent::Page { id: run, columns: Some(columns), rows, more: false, elapsed: Duration::ZERO });
+        let clip = FakeClipboard::attach(&mut h, false, &[]);
+        // A new attempt asks through a new tunnel.
+        h.app.dispatch(Action::ReconnectCurrent);
+        if h.overlay_kind().is_some() {
+            h.keys("y");
+        }
+        let generation = h.app.conns.get(id).unwrap().generation;
+        assert_eq!(h.app.tunnel_requests.last(), Some(&(id, generation)), "{what}");
+        h.app.focus = datarig_tui::app::Focus::Results;
+        let (ktx, _krx) = oneshot::channel();
+        let (stx, _srx) = oneshot::channel();
+        let ask = match host_key {
+            true => TunnelAsk::HostKey(question(Vec::new()), ktx),
+            false => TunnelAsk::Secret(SecretAsk::Password { wrong: false }, stx),
+        };
+        tunnel(&mut h, id, generation, TunnelEvent::Ask(ask));
+        assert!(h.overlay_kind().is_some(), "{what}: asked");
+        // The attempt is given up: the question closes without a key of the user's.
+        h.app.dispatch(Action::DisconnectCurrent);
+        assert_eq!(h.app.conns.state(id), NodeState::Disconnected, "{what}");
+        assert_eq!(h.overlay_kind(), None, "{what}: closed");
+        assert_eq!(h.app.focus, datarig_tui::app::Focus::Results, "{what}");
+        h.key(KeyCode::Char('y'));
+        assert_eq!(clip.last(), None, "{what}: nothing copied");
+        let said = h.app.i18n.label(datarig_i18n::Label::SshAskClosed).to_string();
+        let ignored = datarig_i18n::Msg::EditAskIgnored { said, key: "y".into() };
+        assert_eq!(transient(&h), Some(ignored), "{what}");
+        h.advance(datarig_tui::app::edit::ANSWER_GUARD);
+        h.key(KeyCode::Char('y'));
+        assert!(clip.last().is_some(), "{what}: a moment later y copies the cell");
+    }
+}

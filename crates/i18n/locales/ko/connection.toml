@@ -209,6 +209,7 @@
 "ssh.host_key_changed_warning" = "누군가 연결을 가로채고 있을 수 있습니다. 서버의 키가 바뀐 것을 확실히 알 때만 저장된 키를 바꾸세요."
 "ssh.host_key_where" = "신뢰한 키는 datarig 전용 known_hosts에 저장합니다. ~/.ssh/known_hosts는 바꾸지 않습니다."
 "ssh.host_key_keys" = "y 신뢰 · n/Esc/Enter 취소"
+"ssh.ask_closed" = "연결 시도가 끝나 SSH 질문을 닫았습니다"
 "ssh.prompt_password" = "{target}의 SSH 비밀번호"
 "ssh.prompt_passphrase" = "키 파일 암호: {path}"
 "ssh.prompt_answer" = "{target} SSH 로그인"

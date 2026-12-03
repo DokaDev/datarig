@@ -49,6 +49,7 @@
 "tx.summary_keys" = "c commit · r roll back · j/k scroll · Esc close"
 "tx.summary_keys_rollback" = "r roll back · j/k scroll · Esc close"
 "tx.summary_empty" = "Nothing that may write has run in it yet"
+"tx.summary_closed" = "The transaction ended; its summary closed"
 "tx.summary_footer" = { one = "{count} change · {rows} · open {time} · idle {idle}", other = "{count} changes · {rows} · open {time} · idle {idle}" }
 "tx.rule_changed" = "The commit rule changed: the open transaction stays open until you commit or roll back"
 "tx.ddl_lock_exclusive" = "Statement {step} holds an ACCESS EXCLUSIVE lock on {target} until you commit or roll back: other sessions' reads of it wait"

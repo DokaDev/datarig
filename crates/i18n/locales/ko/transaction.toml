@@ -46,6 +46,7 @@
 "tx.summary_title" = "열린 트랜잭션 ({how})"
 "tx.summary_keys" = "c 커밋 · r 롤백 · j/k 스크롤 · Esc 닫기"
 "tx.summary_keys_rollback" = "r 롤백 · j/k 스크롤 · Esc 닫기"
+"tx.summary_closed" = "트랜잭션이 끝나 요약을 닫았습니다"
 "tx.summary_empty" = "아직 변경할 수 있는 문장이 실행되지 않았습니다"
 "tx.summary_footer" = "변경 {count}건 · {rows} · 열린 지 {time} · 유휴 {idle}"
 "tx.rule_changed" = "커밋 규칙이 바뀌었습니다. 열린 트랜잭션은 커밋하거나 롤백할 때까지 그대로 열려 있습니다"

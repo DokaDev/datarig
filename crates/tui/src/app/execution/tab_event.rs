@@ -1291,7 +1291,7 @@ impl App {
         if self.overlays.tx_summary().is_some_and(|s| s.tab == id)
             && !self.tabs.get(id).is_some_and(|t| t.exec.user_tx())
         {
-            self.overlays.close(OverlayKind::TxSummary);
+            self.tx_summary_gone();
         }
         if rows_for == Some(None) {
             self.read_held_on(id);
