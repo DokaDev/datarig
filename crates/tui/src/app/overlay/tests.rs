@@ -45,6 +45,144 @@ fn stack_keeps_rank_order_and_replaces_same_kind() {
     assert!(o.is_empty());
 }
 
+fn question(action: ConfirmAction) -> Overlay {
+    Overlay::Confirm(Confirm {
+        title: Label::QuitTitle,
+        text: Label::QuitTx.into(),
+        details: Vec::new(),
+        keys: Label::QuitKeys,
+        action,
+        folder: None,
+        path: None,
+        tx: None,
+        statement: None,
+        buttons: Buttons::default(),
+    })
+}
+
+fn action(o: &Overlays) -> Option<ConfirmAction> {
+    o.confirm().map(|c| c.action)
+}
+
+/// A dialog that opens by itself never takes the place of an open one, nor opens over it,
+/// whatever its kind: it waits, and the dialogs waiting open one at a time, in the order they
+/// came, once nothing is open. A dialog the user opens still replaces one of its kind.
+#[test]
+fn a_dialog_that_opens_by_itself_waits_until_nothing_is_open() {
+    let mut o = Overlays::default();
+    o.push(question(ConfirmAction::Quit));
+    o.push_own(question(ConfirmAction::TrustHostKey), false);
+    o.push_own(Overlay::IconsAsk(IconsAsk::default()), false);
+    assert_eq!(kinds(&o), [OverlayKind::Confirm], "the higher one waits too");
+    assert_eq!(action(&o), Some(ConfirmAction::Quit), "not replaced");
+    assert!(!o.release(), "the way is not clear");
+    o.close(OverlayKind::Confirm);
+    assert!(o.release());
+    assert_eq!(action(&o), Some(ConfirmAction::TrustHostKey), "the first that waited");
+    assert!(!o.release(), "one at a time");
+    o.close(OverlayKind::Confirm);
+    assert!(o.release());
+    assert_eq!(o.top().map(Overlay::kind), Some(OverlayKind::IconsAsk));
+    o.close(OverlayKind::IconsAsk);
+    assert!(!o.release() && o.is_empty());
+    // While a background event is handled, what opens opens by itself.
+    o.push(question(ConfirmAction::Quit));
+    let was = o.set_background(true);
+    o.push(question(ConfirmAction::Copy));
+    o.set_background(was);
+    assert_eq!(action(&o), Some(ConfirmAction::Quit));
+    o.push(question(ConfirmAction::DeleteFolder));
+    assert_eq!((kinds(&o).len(), action(&o)), (1, Some(ConfirmAction::DeleteFolder)), "the user's replaces");
+    o.close(OverlayKind::Confirm);
+    assert!(o.release());
+    assert_eq!(action(&o), Some(ConfirmAction::Copy));
+}
+
+/// What finishes building a dialog right after its push reaches that dialog, open or waiting,
+/// never another open dialog of its kind; the same question asked again while it waits
+/// replaces the one that waits.
+#[test]
+fn a_dialog_that_waits_is_built_where_it_waits() {
+    let mut o = Overlays::default();
+    o.push_own(question(ConfirmAction::TrustHostKey), false);
+    let was = o.set_background(true);
+    o.push(question(ConfirmAction::Copy));
+    o.pushed_confirm_mut().unwrap().text = Label::CopyConfirmTitle.into();
+    o.push(question(ConfirmAction::Copy));
+    o.set_background(was);
+    let open = o.confirm().unwrap();
+    let asked: Msg = Label::QuitTx.into();
+    assert_eq!((open.action, &open.text), (ConfirmAction::TrustHostKey, &asked), "untouched");
+    assert!(o.asked(OverlayKind::Confirm) && !o.asked(OverlayKind::RunConfirm));
+    o.close(OverlayKind::Confirm);
+    assert!(o.release());
+    assert_eq!(action(&o), Some(ConfirmAction::Copy));
+    o.close(OverlayKind::Confirm);
+    assert!(!o.release(), "asked again: one question waited, not two");
+    // Opened at once, it is the open one.
+    o.push(question(ConfirmAction::Quit));
+    o.pushed_confirm_mut().unwrap().text = Label::CopyConfirmTitle.into();
+    let built: Msg = Label::CopyConfirmTitle.into();
+    assert_eq!(o.confirm().map(|c| &c.text), Some(&built));
+}
+
+/// Nor does it open over a question of the status bar; a question of the profile form's test
+/// may open over the form, and over nothing else.
+#[test]
+fn a_dialog_that_opens_by_itself_waits_for_the_status_bar_and_a_test_for_its_form() {
+    let mut o = Overlays::default();
+    o.set_held(true);
+    o.push_own(question(ConfirmAction::TrustHostKey), false);
+    assert!(o.is_empty() && !o.release(), "held");
+    o.set_held(false);
+    assert!(o.release() && o.confirm().is_some());
+    o.close(OverlayKind::Confirm);
+    o.push(Overlay::ProfileForm(Box::new(ProfileForm::new_profile())));
+    assert!(!o.free_for_own(false) && o.free_for_own(true));
+    o.push_own(question(ConfirmAction::TrustHostKey), true);
+    assert_eq!(o.top().map(Overlay::kind), Some(OverlayKind::Confirm), "over the form");
+    o.push(commands());
+    o.close(OverlayKind::Confirm);
+    o.push_own(question(ConfirmAction::TrustHostKey), true);
+    assert_eq!(o.top().map(Overlay::kind), Some(OverlayKind::Commands), "not over the command line");
+    o.close(OverlayKind::Commands);
+    assert!(o.release());
+    assert_eq!(o.top().map(Overlay::kind), Some(OverlayKind::Confirm));
+}
+
+/// The dialog on top that opened by itself takes keys once it has been on screen for
+/// `ARM_DELAY`: from its first frame, started over by a key that comes before then (so a key
+/// held across its coming never answers it), and again when it comes on top once more. One the
+/// user opened takes them at once.
+#[test]
+fn a_dialog_that_opens_by_itself_takes_keys_a_moment_after_it_shows() {
+    let t0 = Instant::now();
+    let mut o = Overlays::default();
+    o.push(question(ConfirmAction::Quit));
+    assert!(!o.top_unarmed(t0), "the user's");
+    o.close(OverlayKind::Confirm);
+    o.push_own(question(ConfirmAction::TrustHostKey), false);
+    assert!(o.top_unarmed(t0 + ARM_DELAY * 10), "not drawn yet");
+    o.top_drawn(t0);
+    o.top_drawn(t0 + ARM_DELAY / 2);
+    assert!(o.top_unarmed(t0 + ARM_DELAY / 2));
+    assert!(!o.top_unarmed(t0 + ARM_DELAY), "drawn first at t0");
+    // A key held across its coming: each repeat starts the moment over.
+    let mut t = t0;
+    for _ in 0..20 {
+        t += ARM_DELAY / 4;
+        assert!(o.top_unarmed(t), "held across its coming");
+        o.top_too_soon(t);
+    }
+    assert!(o.top_unarmed(t + ARM_DELAY / 2));
+    assert!(!o.top_unarmed(t + ARM_DELAY));
+    // Covered by one the user opens, then on top again: its moment starts over.
+    o.push(commands());
+    assert!(!o.top_unarmed(t + ARM_DELAY), "the command line is the user's");
+    o.close(OverlayKind::Commands);
+    assert!(o.top_unarmed(t + ARM_DELAY * 5), "on top again, not drawn since");
+}
+
 #[test]
 fn a_confirmations_buttons_put_the_safe_one_first_and_enter_on_it() {
     let confirm = |action, keys| Confirm {

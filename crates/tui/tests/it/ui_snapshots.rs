@@ -1119,6 +1119,7 @@ fn password_prompt_en_ko() {
         let mut h = launched(lang, &sample_config(None));
         h.key(KeyCode::Enter);
         h.db(DbEvent::ConnectFailed { error: "password missing".into(), auth: true });
+        h.seen();
         h.type_text("秘密");
         let mut t = h.draw(80, 24);
         assert_screen!(format!("password_prompt_{}_80x24", lang_tag(lang)), lang, &t);

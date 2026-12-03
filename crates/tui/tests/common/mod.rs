@@ -782,6 +782,16 @@ impl Harness {
         self.app.on_tick(self.clock.now());
     }
 
+    /// The dialog (or the status bar's question) that opened by itself has been on screen a
+    /// moment: as from a frame now, the clock moved on by `ARM_DELAY` (no timer run), so it
+    /// takes keys.
+    pub fn seen(&mut self) {
+        let now = self.clock.now();
+        self.app.overlays.top_drawn(now);
+        self.app.status_ask_drawn(now);
+        self.clock.advance(datarig_tui::app::overlay::ARM_DELAY);
+    }
+
     /// Let debounce timers (auto-completion) fire.
     pub fn settle(&mut self) {
         self.app.on_tick(Instant::now() + Duration::from_secs(1));

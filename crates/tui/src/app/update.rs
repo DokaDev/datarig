@@ -25,6 +25,7 @@ impl App {
         self.sweep_exports();
         self.keychain_offer_check();
         self.forms_follow_keychain();
+        self.show_waiting();
     }
 
     fn handle_event_here(&mut self, ev: Event) {
@@ -68,6 +69,13 @@ impl App {
         {
             self.end_tab_drag();
         }
+        // A dialog that opened by itself takes no key and no paste until it has been on screen
+        // a moment (a click waits as long): one typed or held as it came up was meant for what
+        // was there before.
+        if matches!(ev, Event::Key(_) | Event::Paste(_)) && self.overlays.top_unarmed(self.now()) {
+            self.too_soon(&ev);
+            return self.after_input();
+        }
         // The status bar's question takes the press, the click and the paste: only `y` does
         // it, anything else cancels it, and nothing goes on to what is under it. So does an
         // Apply waiting for its counts, which any of them stops: none can be taken by the
@@ -79,6 +87,8 @@ impl App {
                     let k = keyboard::normalize(k);
                     match keyboard::key_use(&k) {
                         KeyUse::Ignore => {}
+                        // One that opened by itself takes no key yet.
+                        _ if asked && self.status_ask_too_soon() => {}
                         u if asked => self.status_ask_key(k, u == KeyUse::Repeat),
                         _ => self.apply_wait_cancel(),
                     }
@@ -148,6 +158,24 @@ impl App {
         self.after_input();
     }
 
+    /// A key or a paste came before the dialog on top, one that opened by itself, takes them
+    /// ([`overlay::Overlays::top_unarmed`]): it does nothing, a key says so, and the dialog waits
+    /// its moment again from now (so a held key never answers it). A key's release is no input.
+    /// A password prompt's keys are not named: they may be the start of the password.
+    fn too_soon(&mut self, ev: &Event) {
+        let secret = self.overlays.top().is_some_and(|o| o.kind() == OverlayKind::Password);
+        let key = match ev {
+            Event::Key(k) if keyboard::key_use(k) == KeyUse::Ignore => return,
+            Event::Key(k) if !secret => Some(KeyChord::from_event(&keyboard::normalize(*k)).label()),
+            _ => None,
+        };
+        self.overlays.top_too_soon(self.now());
+        if let Some(key) = key {
+            let said = self.i18n.label(Label::DialogJustOpened).to_string();
+            self.flash(Notice::new(Msg::EditAskIgnored { said, key }, Level::Info));
+        }
+    }
+
     /// The last input event changed nothing (a mouse move): no frame is needed for it.
     pub fn take_idle_event(&mut self) -> bool {
         std::mem::take(&mut self.idle_event)
@@ -159,16 +187,20 @@ impl App {
         self.idle_event = idle;
     }
 
+    /// A background event: what it opens opens by itself ([`App::by_itself`]).
     pub fn on_app_event(&mut self, ev: AppEvent) {
-        self.on_app_event_here(ev);
-        self.tips_follow();
-        self.sweep_grid_search();
-        self.sync_grid_summary();
-        self.sweep_cell_edit();
-        self.sweep_as_plan();
-        self.sweep_exports();
-        self.keychain_offer_check();
-        self.forms_follow_keychain();
+        self.by_itself(|app| {
+            app.on_app_event_here(ev);
+            app.tips_follow();
+            app.sweep_grid_search();
+            app.sync_grid_summary();
+            app.sweep_cell_edit();
+            app.sweep_as_plan();
+            app.sweep_exports();
+            app.keychain_offer_check();
+            app.forms_follow_keychain();
+        });
+        self.show_waiting();
     }
 
     fn on_app_event_here(&mut self, ev: AppEvent) {

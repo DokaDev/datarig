@@ -613,7 +613,7 @@ impl App {
                 let (csv, plain) = (csv.ok(), plain.ok());
                 let text = last.text;
                 let ask = CsvAsk { tab, result, bound, revision, at, text, csv, plain };
-                self.ask = Some(StatusAsk { forms, tone: Level::Warning, action: AskAction::Csv(Box::new(ask)) });
+                self.status_ask(forms, AskAction::Csv(Box::new(ask)));
                 return;
             }
             Err(e) => {
@@ -721,7 +721,7 @@ impl App {
             let forms = self.paste_ask_forms(rows, &plan);
             let vis = self.tab().grid.vis_rev;
             let action = AskAction::Paste(Box::new(PasteAsk { tab, result, bound, revision, vis, plan, last, again }));
-            self.ask = Some(StatusAsk { forms, tone: Level::Warning, action });
+            self.status_ask(forms, action);
             return;
         }
         self.paste_do(plan, last, again);

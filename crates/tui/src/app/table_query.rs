@@ -1285,10 +1285,7 @@ impl App {
 
     /// Ask whether table tab `id`'s filter may call `calls` (the query waits in its state).
     fn ask_filter_calls(&mut self, id: TabId, calls: Vec<String>) {
-        self.tab_mut().popup = None;
-        self.overlays.close(OverlayKind::Commands);
-        self.overlays.close(OverlayKind::WhichKey);
-        self.key_state.clear();
+        self.make_way_for_question();
         self.overlays.push(Overlay::Confirm(super::overlay::Confirm {
             title: Label::TableFilterCallsTitle,
             text: Msg::TableFilterCallsText { calls: calls.join(", ") },
@@ -1445,10 +1442,7 @@ impl App {
 
     /// Ask whether table tab `id`'s read may lock rows (`locks`; the query waits in its state).
     fn ask_table_locks(&mut self, id: TabId, locks: Locks) {
-        self.tab_mut().popup = None;
-        self.overlays.close(OverlayKind::Commands);
-        self.overlays.close(OverlayKind::WhichKey);
-        self.key_state.clear();
+        self.make_way_for_question();
         let state = self
             .i18n
             .label(match locks {

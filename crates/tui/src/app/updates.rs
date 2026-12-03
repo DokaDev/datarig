@@ -212,14 +212,19 @@ impl App {
             buttons: Buttons::default(),
         };
         self.overlays.close(OverlayKind::UpdateNotice);
-        self.overlays.push(Overlay::UpdateNotice(notice));
+        // At launch, or once What's new closed, it opens by itself, over the new-profile form
+        // the launch opens; `:update` opens it at once.
+        match self.overlays.in_background() {
+            true => self.overlays.push_own(Overlay::UpdateNotice(notice), true),
+            false => self.overlays.push(Overlay::UpdateNotice(notice)),
+        }
     }
 
-    /// What's new closed: the notice that waited for it.
+    /// What's new closed: the notice that waited for it, which opens by itself.
     pub(super) fn whats_new_closed(&mut self) {
         if let Some(v) = self.updates.pending.take() {
             let cache = Cache::load(&self.paths);
-            self.open_update_notice(v, &cache);
+            self.by_itself(|app| app.open_update_notice(v, &cache));
         }
     }
 

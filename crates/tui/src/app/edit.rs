@@ -1924,7 +1924,7 @@ impl App {
             Label::EditDiscardKeys,
             ConfirmAction::LeaveEdits(leave),
         );
-        if let Some(c) = self.overlays.confirm_mut() {
+        if let Some(c) = self.overlays.pushed_confirm_mut() {
             c.text = text;
         }
         true

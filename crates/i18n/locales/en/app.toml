@@ -49,6 +49,7 @@
 "dialog.keys_scroll" = "j/k scroll · {keys}"
 "dialog.more_above" = { one = "↑ {count} more line", other = "↑ {count} more lines" }
 "dialog.more_below" = { one = "↓ {count} more line", other = "↓ {count} more lines" }
+"dialog.just_opened" = "This dialog just opened"
 "dialog.button.cancel" = "Cancel"
 "dialog.button.quit" = "Quit"
 "dialog.button.stay" = "Stay"

@@ -2089,10 +2089,12 @@ async fn waiting_runs_of_two_tabs_are_asked_about_in_turn() {
     assert!(executes(&mut h).is_empty(), "nothing sent before the answers");
     let first = h.app.overlays.run_confirm().map(|c| c.statements.clone()).expect("the first question");
     assert_eq!(first, ["DO BIN_TO_UUID(a)"]);
+    h.seen();
     h.keys("y");
     assert_eq!(executes(&mut h), [["DO BIN_TO_UUID(a)"]]);
     let second = h.app.overlays.run_confirm().map(|c| c.statements.clone()).expect("the second question");
     assert_eq!(second, ["DO BIN_TO_UUID(b)"]);
+    h.seen();
     h.keys("y");
     assert_eq!(executes(&mut h), [["DO BIN_TO_UUID(b)"]]);
 }
@@ -2138,6 +2140,7 @@ async fn a_question_for_one_profile_holds_another_profiles_run_only_until_it_is_
     h.meta_db("other", DbEvent::Language(mysql(MySqlMode::default())));
     h.meta_db("other", DbEvent::Connected);
     assert!(executes(&mut h).is_empty(), "nothing sent while the question is open");
+    h.seen();
     h.keys("n");
     assert_eq!(executes(&mut h), [["SELECT 1"]], "other's run is sent once the question is answered");
     assert!(!h.app.is_queued(other_tab));

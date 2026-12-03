@@ -1284,6 +1284,49 @@ impl App {
         self.overlays.modal()
     }
 
+    /// The status bar asks a question, or an Apply waits for its counts: a dialog that opens by
+    /// itself waits for them.
+    fn status_holds(&self) -> bool {
+        self.ask.is_some() || self.apply_wait.is_some()
+    }
+
+    /// Run `f` as a background event does (a connection's or a worker's event, a timer, the
+    /// launch, or what waited behind a question the user answered): a dialog it opens opens by
+    /// itself ([`overlay::Overlays`]): it waits while another is open, and takes keys only a
+    /// moment after it shows.
+    pub(crate) fn by_itself(&mut self, f: impl FnOnce(&mut Self)) {
+        let was = self.overlays.set_background(true);
+        self.overlays.set_held(self.status_holds());
+        f(self);
+        self.overlays.set_background(was);
+    }
+
+    /// A dialog that opens by itself may open now ([`overlay::Overlays::free_for_own`];
+    /// `over_form`: a question of the test the profile form runs, which may open over the form).
+    pub(crate) fn may_open_by_itself(&mut self, over_form: bool) -> bool {
+        self.overlays.set_held(self.status_holds());
+        self.overlays.free_for_own(over_form)
+    }
+
+    /// After every event: what waits to open by itself opens, one at a time, once nothing stands
+    /// in its way. The dialogs that waited first, then the tunnels' questions and prompts, then
+    /// the database password prompts waiting their turn.
+    pub(crate) fn show_waiting(&mut self) {
+        if self.overlays.in_background() {
+            return;
+        }
+        let before = self.overlays.iter().count();
+        self.overlays.set_held(self.status_holds());
+        self.overlays.release();
+        self.next_host_key();
+        self.next_secret_wait();
+        self.next_db_prompt();
+        // One opened: a frame shows it, whatever the event was.
+        if self.overlays.iter().count() > before {
+            self.idle_event = false;
+        }
+    }
+
     /// Hangul was read as QWERTY keys a moment ago (the status bar shows the
     /// Hangul/Latin indicator `status.hangul`).
     pub fn hangul_hint_active(&self) -> bool {

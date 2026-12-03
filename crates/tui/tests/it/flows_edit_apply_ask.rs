@@ -478,6 +478,7 @@ fn input_while_the_apply_waits_stops_it_and_never_becomes_its_y() {
     assert!(h.app.apply_wait.is_some(), "still waiting");
     h.db(DbEvent::Counted { id, result: Ok(1), snapshot: false });
     assert!(asked(&h).is_some());
+    h.seen();
     h.key(KeyCode::Char('y'));
     assert!(applies(&mut h).is_some());
 }
@@ -670,6 +671,7 @@ fn identical_rows_open_the_dialog_and_the_tab_says_the_apply_asks() {
     h.keys(" da");
     let asked_counts = counts(&mut h);
     h.db(DbEvent::Counted { id: asked_counts[0].0, result: Ok(2), snapshot: false });
+    h.seen();
     assert_eq!(h.overlay_kind(), Some(OverlayKind::EditPreview), "the choice is made in the dialog");
     let v = h.app.edit_preview_view().unwrap();
     assert!(matches!(&v.lines[..], [PreviewLine::Choose { keys, .. }] if keys == "[1] just one   [a] all 2"));
@@ -684,6 +686,7 @@ fn identical_rows_open_the_dialog_and_the_tab_says_the_apply_asks() {
     h.keys(" da");
     let asked_counts = counts(&mut h);
     h.db(DbEvent::Counted { id: asked_counts[0].0, result: Ok(2), snapshot: false });
+    h.seen();
     let s = screen(&mut h, 120, 40);
     assert!(s.contains("1 just one · a all · y apply · c copy SQL"), "{s}");
     h.key(KeyCode::Char('y'));

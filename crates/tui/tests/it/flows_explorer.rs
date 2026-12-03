@@ -367,9 +367,11 @@ fn password_prompts_wait_for_each_other() {
     h.meta_db("v6", fail());
     h.meta_db("分析-replica", fail());
     assert_eq!(h.prompt().map(|p| p.profile.as_str()), Some("v6"), "the first one asks");
+    h.seen();
     h.type_text("pw");
     h.key(KeyCode::Enter);
     assert_eq!(h.prompt().map(|p| p.profile.as_str()), Some("分析-replica"), "then the next one");
+    h.seen();
     h.key(KeyCode::Esc);
     assert!(h.prompt().is_none());
     assert_eq!(h.connecting().map(|c| c.0).as_deref(), Some("v6"), "v6 tries again with the typed password");

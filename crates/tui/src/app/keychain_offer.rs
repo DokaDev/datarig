@@ -37,15 +37,16 @@ impl App {
     }
 
     /// After each event: look at the keychain calls timed since, then ask if one most likely
-    /// waited for the user and nothing is in the way.
+    /// waited for the user and nothing is in the way. The offer opens by itself
+    /// ([`App::by_itself`]).
     pub(super) fn keychain_offer_check(&mut self) {
         let seen = std::mem::take(&mut *self.keychain_seen.lock().unwrap_or_else(|e| e.into_inner()));
         if !seen.is_empty() {
             self.keychain_calls_seen(seen);
         }
-        if self.keychain_offer_due && !self.overlays.modal() && self.conns.connecting().next().is_none() {
+        if self.keychain_offer_due && self.conns.connecting().next().is_none() && self.may_open_by_itself(false) {
             self.keychain_offer_due = false;
-            self.open_keychain_offer();
+            self.by_itself(Self::open_keychain_offer);
         }
     }
 
@@ -113,12 +114,8 @@ impl App {
     }
 
     /// A key of the offer: `y` switches, `n` declines, `Esc`/`Enter` keep (nothing recorded).
-    /// Keys typed as it came up are not taken (it opens by itself).
+    /// It opens by itself: keys typed as it came up never reach here.
     pub(super) fn keychain_offer_key(&mut self, code: KeyCode) {
-        let shown = self.overlays.confirm().and_then(|c| c.buttons.press.shown_at);
-        if shown.is_none_or(|t| self.now().saturating_duration_since(t) < super::overlay::ARM_DELAY) {
-            return;
-        }
         match code {
             KeyCode::Char('y') => {
                 self.overlays.close(OverlayKind::Confirm);

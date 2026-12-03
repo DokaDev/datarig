@@ -156,7 +156,8 @@ fn a_host_key_question_is_a_confirmation_that_cancel_answers() {
     assert_eq!(c.action, ConfirmAction::TrustHostKey);
     let screen = h.screen(100, 30);
     assert!(screen.contains("Unknown SSH host") && screen.contains("SHA256:presented"), "{screen}");
-    // Enter keeps the host untrusted (Cancel is the default).
+    // Once the question has been seen, Enter answers it with Cancel (the default).
+    h.seen();
     h.key(KeyCode::Enter);
     assert_eq!(rx.try_recv(), Ok(false));
     assert!(h.app.overlays.confirm().is_none());
@@ -172,6 +173,7 @@ fn a_host_key_question_is_a_confirmation_that_cancel_answers() {
     let screen = h.screen(100, 30);
     assert!(screen.contains("SSH host key changed"), "{screen}");
     assert!(screen.contains("SHA256:stored") && screen.contains("line 7"), "{screen}");
+    h.seen();
     h.key(KeyCode::Char('y'));
     assert_eq!(rx.try_recv(), Ok(true));
 }
@@ -185,6 +187,7 @@ fn a_tunnel_password_is_prompted_and_saved_once_the_tunnel_opened() {
     let p = h.prompt().expect("prompted");
     assert!(matches!(p.purpose, PromptPurpose::Tunnel));
     assert!(h.screen(100, 30).contains("SSH password for ec2-user@bastion.example.com"));
+    h.seen();
     h.type_text("s3cret");
     h.key(KeyCode::Enter);
     assert_eq!(rx.try_recv().unwrap().map(|s| s.0), Some("s3cret".to_string()));
@@ -202,6 +205,7 @@ fn esc_during_the_tunnel_cancels_it_and_what_it_asked() {
     let (tx, mut rx) = oneshot::channel();
     tunnel(&mut h, id, generation, TunnelEvent::Ask(TunnelAsk::Secret(SecretAsk::Password { wrong: false }, tx)));
     assert!(h.prompt().is_some());
+    h.seen();
     h.key(KeyCode::Esc);
     assert!(h.prompt().is_none());
     assert!(matches!(rx.try_recv(), Ok(None)), "cancelled");
@@ -291,6 +295,8 @@ fn a_test_connection_goes_through_a_throwaway_tunnel_stage_by_stage() {
     test_tunnel(&mut h, seq, TunnelEvent::Ask(TunnelAsk::Secret(SecretAsk::Password { wrong: false }, tx)));
     let p = h.prompt().expect("asked");
     assert_eq!(p.save_to, None, "a test saves nothing");
+    assert!(h.form_open(), "over the form that runs the test");
+    h.seen();
     h.type_text("pw");
     h.key(KeyCode::Enter);
     assert_eq!(rx.try_recv().unwrap().map(|s| s.0), Some("pw".to_string()));
@@ -637,6 +643,7 @@ fn a_host_key_question_takes_clicks() {
     tunnel(&mut h, id, generation, TunnelEvent::Ask(TunnelAsk::HostKey(question(Vec::new()), tx)));
     let (_, trust) = buttons(&mut h);
     assert!(h.screen(100, 30).contains("[ Cancel ]     Trust"));
+    h.seen();
     h.mouse(MouseEventKind::Moved, trust.x + 1, trust.y);
     h.key(KeyCode::Enter);
     assert_eq!(rx.try_recv(), Ok(false), "Enter cancels after the pointer was on Trust");
@@ -661,58 +668,67 @@ fn a_host_key_question_takes_clicks() {
     assert_eq!(rx.try_recv(), Ok(true));
 }
 
-/// A host key question uncovered by a dialog that closes (here the password prompt above it)
-/// does not take a press at once: its buttons arm only after it was on top a moment.
+/// A prompt that comes while another question is open waits behind it (it never covers it),
+/// and comes up once that one is answered: a press on it at once is not taken, nor a key typed
+/// at once; a moment later both are.
 #[test]
-fn a_question_uncovered_by_a_closing_dialog_ignores_a_press_at_once() {
+fn a_prompt_that_waited_behind_a_question_ignores_a_press_at_once() {
     use ratatui::crossterm::event::{MouseButton, MouseEventKind};
     let (mut h, id) = harness();
     let generation = connect(&mut h, id);
     let (ktx, mut krx) = oneshot::channel();
     tunnel(&mut h, id, generation, TunnelEvent::Ask(TunnelAsk::HostKey(question(Vec::new()), ktx)));
-    let (stx, _srx) = oneshot::channel();
+    let (stx, mut srx) = oneshot::channel();
     tunnel(&mut h, id, generation, TunnelEvent::Ask(TunnelAsk::Secret(SecretAsk::Password { wrong: false }, stx)));
-    assert_eq!(h.overlay_kind(), Some(OverlayKind::Password), "the prompt is on top of the question");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "the question stays on top");
+    assert!(h.prompt().is_none(), "the prompt waits behind it");
     h.draw(100, 30);
     h.advance(Duration::from_secs(5));
-    h.type_text("pw");
-    h.key(KeyCode::Enter);
-    assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "the question is on top now");
-    h.draw(100, 30);
     let trust = h.app.overlays.confirm().unwrap().buttons.rects[1];
-    h.mouse(MouseEventKind::Down(MouseButton::Left), trust.x + 1, trust.y);
-    h.mouse(MouseEventKind::Up(MouseButton::Left), trust.x + 1, trust.y);
-    assert!(krx.try_recv().is_err(), "trusted by a press the moment the question came on top");
-    // A moment later it does.
-    h.advance(Duration::from_millis(500));
     h.mouse(MouseEventKind::Down(MouseButton::Left), trust.x + 1, trust.y);
     h.mouse(MouseEventKind::Up(MouseButton::Left), trust.x + 1, trust.y);
     assert_eq!(krx.try_recv(), Ok(true));
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Password), "the prompt comes up");
+    h.draw(100, 30);
+    let ok = h.prompt().unwrap().buttons.rects[0];
+    h.type_text("pw");
+    h.mouse(MouseEventKind::Down(MouseButton::Left), ok.x + 1, ok.y);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), ok.x + 1, ok.y);
+    assert!(srx.try_recv().is_err(), "a press the moment it came up is not taken");
+    assert_eq!(h.prompt().map(|p| p.input.text().to_string()), Some(String::new()), "nor what was typed");
+    // A moment later both are.
+    h.advance(Duration::from_millis(500));
+    h.type_text("pw");
+    h.mouse(MouseEventKind::Down(MouseButton::Left), ok.x + 1, ok.y);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), ok.x + 1, ok.y);
+    assert_eq!(srx.try_recv().unwrap().map(|s| s.0), Some("pw".to_string()));
 }
 
-/// A question covered and uncovered only while the screen was too small to draw (no frame of
-/// it covered) still waits the arming delay once the screen grows back.
+/// A question that comes up while the screen is too small to draw it takes no key: once the
+/// screen grows back it waits its moment from the first frame that shows it, keys and presses
+/// alike.
 #[test]
-fn a_question_covered_only_while_the_screen_is_too_small_waits_again() {
+fn a_question_that_came_while_the_screen_was_too_small_waits_once_shown() {
     use ratatui::crossterm::event::{MouseButton, MouseEventKind};
     let (mut h, id) = harness();
     let generation = connect(&mut h, id);
+    h.draw(40, 10);
     let (ktx, mut krx) = oneshot::channel();
     tunnel(&mut h, id, generation, TunnelEvent::Ask(TunnelAsk::HostKey(question(Vec::new()), ktx)));
-    h.draw(100, 30);
+    h.draw(40, 10);
     h.advance(Duration::from_secs(5));
     h.draw(40, 10);
-    let (stx, _srx) = oneshot::channel();
-    tunnel(&mut h, id, generation, TunnelEvent::Ask(TunnelAsk::Secret(SecretAsk::Password { wrong: false }, stx)));
-    h.draw(40, 10);
-    h.type_text("pw");
-    h.key(KeyCode::Enter);
-    h.draw(40, 10);
+    h.key(KeyCode::Char('y'));
+    assert!(krx.try_recv().is_err(), "never shown: no key answers it");
     h.draw(100, 30);
     let trust = h.app.overlays.confirm().unwrap().buttons.rects[1];
     h.mouse(MouseEventKind::Down(MouseButton::Left), trust.x + 1, trust.y);
     h.mouse(MouseEventKind::Up(MouseButton::Left), trust.x + 1, trust.y);
-    assert!(krx.try_recv().is_err(), "trusted at once after the screen grew back");
+    h.key(KeyCode::Char('y'));
+    assert!(krx.try_recv().is_err(), "answered at once after the screen grew back");
+    h.advance(Duration::from_millis(500));
+    h.key(KeyCode::Char('y'));
+    assert_eq!(krx.try_recv(), Ok(true));
 }
 
 /// A metadata session that runs although the server did not keep it read-only is said by
@@ -818,4 +834,166 @@ fn a_y_as_a_tunnel_question_closes_by_itself_is_ignored() {
         h.key(KeyCode::Char('y'));
         assert!(clip.last().is_some(), "{what}: a moment later y copies the cell");
     }
+}
+
+/// The sample profiles, `local-pg` and `v6` through tunnels; connecting headless with the fake
+/// driver. Their ids.
+fn two_tunnels() -> (Harness, ProfileId, ProfileId) {
+    let mut cfg = sample_config(None);
+    cfg.connections[0].ssh = Some(tunnel_settings());
+    cfg.connections[2].ssh = Some(SshSettings { host: "jump.example.com".into(), ..tunnel_settings() });
+    let mut h = Harness::launched(&cfg, Lang::En, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver();
+    h.app.set_tunnels(Arc::new(Recorded));
+    let (a, b) = (h.app.profiles[0].id, h.app.profiles[2].id);
+    (h, a, b)
+}
+
+/// Connect profile `name` (`id`): its tunnel is asked for. The attempt's generation.
+fn connect_named(h: &mut Harness, name: &str, id: ProfileId) -> u64 {
+    h.explore(name);
+    h.key(KeyCode::Enter);
+    let generation = h.app.conns.get(id).unwrap().generation;
+    assert_eq!(h.app.tunnel_requests.last(), Some(&(id, generation)), "{name}");
+    generation
+}
+
+/// Tunnel `id` (attempt `generation`) asks its question; its answer.
+fn ask_host_key(h: &mut Harness, id: ProfileId, generation: u64) -> oneshot::Receiver<bool> {
+    let (tx, rx) = oneshot::channel();
+    tunnel(h, id, generation, TunnelEvent::Ask(TunnelAsk::HostKey(question(Vec::new()), tx)));
+    rx
+}
+
+/// The tunnel's question shows.
+fn host_key_shown(h: &Harness) -> bool {
+    h.overlay_kind() == Some(OverlayKind::Confirm)
+        && h.app.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TrustHostKey)
+}
+
+/// What the status bar's notice of the moment says.
+fn notice(h: &Harness) -> Option<datarig_i18n::Msg> {
+    h.app.transient.as_ref().map(|(n, _)| n.msg.clone())
+}
+
+/// `key` typed as the dialog on top came up: said ignored.
+fn ignored(h: &Harness, key: &str) -> datarig_i18n::Msg {
+    let said = h.app.i18n.label(datarig_i18n::Label::DialogJustOpened).to_string();
+    datarig_i18n::Msg::EditAskIgnored { said, key: key.into() }
+}
+
+/// Two tunnels ask a question each: one shows, the other waits. The one shown closes by itself
+/// (its attempt ends): the other comes up at once, and takes no key typed as it came up, which
+/// is said, however soon after it was drawn. A moment after it showed it takes keys as before.
+#[test]
+fn a_question_that_comes_up_after_another_closed_takes_no_key_at_once() {
+    use datarig_tui::app::action::Action;
+    let (mut h, a, b) = two_tunnels();
+    let gen_a = connect_named(&mut h, "local-pg", a);
+    let gen_b = connect_named(&mut h, "v6", b);
+    let mut rx_b = ask_host_key(&mut h, b, gen_b);
+    let mut rx_a = ask_host_key(&mut h, a, gen_a);
+    assert!(host_key_shown(&h), "the first question shows");
+    h.seen();
+    // `v6`'s attempt ends (the explorer's cursor is on it): its question closes by itself, and
+    // `local-pg`'s comes up.
+    h.app.dispatch(Action::Disconnect);
+    assert_eq!(rx_b.try_recv(), Err(oneshot::error::TryRecvError::Closed), "the closed one is dropped unanswered");
+    assert!(host_key_shown(&h), "the next one comes up");
+    h.key(KeyCode::Char('y'));
+    assert_eq!(rx_a.try_recv(), Err(oneshot::error::TryRecvError::Empty), "not answered");
+    assert!(host_key_shown(&h), "still asks");
+    assert_eq!(notice(&h), Some(ignored(&h, "y")));
+    h.draw(120, 30);
+    h.key(KeyCode::Char('y'));
+    assert_eq!(rx_a.try_recv(), Err(oneshot::error::TryRecvError::Empty), "drawn just now: not yet");
+    h.advance(datarig_tui::app::overlay::ARM_DELAY);
+    h.key(KeyCode::Char('y'));
+    assert_eq!(rx_a.try_recv(), Ok(true), "a moment later y answers it");
+    assert_eq!(h.overlay_kind(), None);
+}
+
+/// A connection's question that comes while a question of the user's is open never takes its
+/// place nor opens over it: the run confirmation (and a yes/no question alike) stays, and the
+/// connection's question comes up only once it closes; it then takes no key at once.
+#[test]
+fn a_question_that_comes_while_another_is_open_waits_behind_it() {
+    use datarig_tui::app::action::Action;
+    for run_confirm in [true, false] {
+        let what = if run_confirm { "run confirmation" } else { "quit question" };
+        let (mut h, a, b) = two_tunnels();
+        let gen_a = connect_named(&mut h, "local-pg", a);
+        tunnel(&mut h, a, gen_a, TunnelEvent::Opened(Arc::new(FakeTunnel::default())));
+        h.db(DbEvent::Connected);
+        let gen_b = connect_named(&mut h, "v6", b);
+        // A statement in `local-pg`'s console.
+        h.app.focus = datarig_tui::app::Focus::Editor;
+        h.keys("i");
+        let sql = if run_confirm { "DROP TABLE shop.orders" } else { "select 1" };
+        h.type_text(sql);
+        h.key(KeyCode::Esc);
+        h.ctrl('e');
+        if !run_confirm {
+            let index = h.app.tabs.active_index();
+            h.tab_db(index, DbEvent::Connected);
+            // It runs: quitting asks first.
+            h.app.dispatch(Action::Quit);
+        }
+        let open = if run_confirm { OverlayKind::RunConfirm } else { OverlayKind::Confirm };
+        assert_eq!(h.overlay_kind(), Some(open), "{what}");
+        h.seen();
+        h.sent();
+        let mut rx = ask_host_key(&mut h, b, gen_b);
+        assert_eq!(h.overlay_kind(), Some(open), "{what}: it stays");
+        assert!(!host_key_shown(&h), "{what}: the connection's question waits");
+        if run_confirm {
+            assert!(h.app.overlays.confirm().is_none(), "{what}: not even under it");
+        } else {
+            assert_eq!(h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::Quit), "{what}: not replaced");
+        }
+        h.draw(120, 30);
+        // `y` runs the statement; `n` stays (it does not quit).
+        h.key(KeyCode::Char(if run_confirm { 'y' } else { 'n' }));
+        if run_confirm {
+            assert!(h.app.overlays.run_confirm().is_none(), "{what}: answered");
+        } else {
+            assert!(!h.app.quit, "{what}: answered");
+        }
+        assert!(host_key_shown(&h), "{what}: comes up once it closed");
+        h.key(KeyCode::Char('y'));
+        assert_eq!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty), "{what}: a second y answers nothing");
+        h.seen();
+        h.key(KeyCode::Char('n'));
+        assert_eq!(rx.try_recv(), Ok(false), "{what}: answered once seen");
+    }
+}
+
+/// A key held down across the moment a connection's question comes up (the terminal repeating
+/// it, as presses or as repeats) is never taken by it, however long it is held; once it is let
+/// go, a moment later the question takes keys.
+#[test]
+fn a_key_held_as_a_question_comes_up_never_answers_it() {
+    use ratatui::crossterm::event::{KeyEventKind, KeyModifiers};
+    let (mut h, id) = harness();
+    let generation = connect(&mut h, id);
+    // Typing in the console's editor.
+    h.app.focus = datarig_tui::app::Focus::Editor;
+    h.keys("i");
+    let step = Duration::from_millis(30);
+    let mut rx = None;
+    for i in 0..100 {
+        if i == 20 {
+            rx = Some(ask_host_key(&mut h, id, generation));
+        }
+        let kind = if i % 2 == 0 { KeyEventKind::Press } else { KeyEventKind::Repeat };
+        h.key_kind(KeyCode::Char('y'), KeyModifiers::NONE, kind);
+        h.draw(120, 30);
+        h.advance(step);
+    }
+    let mut rx = rx.unwrap();
+    assert_eq!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty), "never answered");
+    assert!(host_key_shown(&h));
+    // Let go: a moment later `y` answers it.
+    h.advance(datarig_tui::app::overlay::ARM_DELAY);
+    h.key(KeyCode::Char('y'));
+    assert_eq!(rx.try_recv(), Ok(true));
 }

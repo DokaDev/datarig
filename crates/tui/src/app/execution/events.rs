@@ -6,15 +6,19 @@ impl App {
     /// A driver event of the active tab's profile, as the headless tests feed them:
     /// connection, tree and catalog events belong to the profile's metadata session, statement
     /// events to the active tab's query session.
+    /// What it opens opens by itself ([`App::by_itself`]).
     pub fn on_db_event(&mut self, ev: DbEvent) {
-        self.on_db_event_here(ev);
-        self.tips_follow();
-        // Rows that came in (a page while every row is fetched) grow a whole-column selection.
-        self.sync_grid_summary();
-        self.sweep_cell_edit();
-        self.sweep_as_plan();
-        self.sweep_exports();
-        self.keychain_offer_check();
+        self.by_itself(|app| {
+            app.on_db_event_here(ev);
+            app.tips_follow();
+            // Rows that came in (a page while every row is fetched) grow a whole-column selection.
+            app.sync_grid_summary();
+            app.sweep_cell_edit();
+            app.sweep_as_plan();
+            app.sweep_exports();
+            app.keychain_offer_check();
+        });
+        self.show_waiting();
     }
 
     pub(super) fn on_db_event_here(&mut self, ev: DbEvent) {

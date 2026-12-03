@@ -843,8 +843,11 @@ impl App {
         self.conns.is_current(profile, generation) && self.conns.get(profile).is_some_and(|c| c.tunnel_wait.is_some())
     }
 
-    /// The next host key question, when no other shows.
-    fn next_host_key(&mut self) {
+    /// The next host key question, once nothing stands in its way: it opens by itself
+    /// ([`App::may_open_by_itself`]), so it waits behind any open dialog (but the profile form,
+    /// for the test the form runs) and takes keys only a moment after it shows. The one shown is
+    /// the first waiting, and none is dropped while it shows.
+    pub(super) fn next_host_key(&mut self) {
         if self.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TrustHostKey) {
             return;
         }
@@ -853,6 +856,10 @@ impl App {
                 break;
             }
             self.host_keys.pop_front();
+        }
+        let Some(over_form) = self.host_keys.front().map(|w| matches!(w.owner, Owner::Test(_))) else { return };
+        if !self.may_open_by_itself(over_form) {
+            return;
         }
         let Some(w) = self.host_keys.front() else { return };
         let q = &w.question;
@@ -881,7 +888,7 @@ impl App {
             details.push(Label::SshHostKeyChangedWarning.into());
         }
         details.push(Label::SshHostKeyWhere.into());
-        self.overlays.push(Overlay::Confirm(Confirm {
+        let confirm = Confirm {
             title,
             text,
             details,
@@ -892,7 +899,8 @@ impl App {
             tx: None,
             statement: None,
             buttons: Default::default(),
-        }));
+        };
+        self.overlays.push_own(Overlay::Confirm(confirm), over_form);
     }
 
     /// Profile `id`'s attempt ended: the questions its tunnel asked are answered "no" and
@@ -934,7 +942,8 @@ impl App {
         self.next_host_key();
     }
 
-    /// The next secret the tunnel waits for, when no prompt shows.
+    /// The next secret the tunnel waits for, once nothing stands in its way: its prompt opens by
+    /// itself ([`App::may_open_by_itself`]), as the tunnel's questions do.
     pub(super) fn next_secret_wait(&mut self) {
         if self.overlays.prompt().is_some() {
             return;
@@ -944,6 +953,10 @@ impl App {
                 break;
             }
             self.secret_waits.pop_front();
+        }
+        let Some(over_form) = self.secret_waits.front().map(|w| matches!(w.owner, Owner::Test(_))) else { return };
+        if !self.may_open_by_itself(over_form) {
+            return;
         }
         let Some(w) = self.secret_waits.front() else { return };
         let ssh = w.settings.clone();
@@ -995,7 +1008,7 @@ impl App {
                 _ => Notice::new(Msg::SshPromptWhy { name: w.name.clone() }, Level::Info),
             },
         };
-        self.overlays.push(Overlay::Password(PasswordPrompt {
+        let prompt = PasswordPrompt {
             id,
             profile: w.name.clone(),
             input: TextInput::default(),
@@ -1010,7 +1023,8 @@ impl App {
             echo,
             checkbox: Default::default(),
             buttons: Default::default(),
-        }));
+        };
+        self.overlays.push_own(Overlay::Password(prompt), over_form);
     }
 
     /// `Enter` (`answer`) or `Esc` (`None`) in a tunnel's prompt.

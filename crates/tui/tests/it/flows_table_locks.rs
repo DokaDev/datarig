@@ -135,6 +135,7 @@ fn the_first_read_waits_for_the_state_a_new_session_says() {
     session(&mut h, DbEvent::Connected);
     assert!(asks(&h));
     assert!(runs(&mut h).is_empty());
+    h.seen();
     h.key(KeyCode::Char('y'));
     assert_eq!(runs(&mut h), vec![vec![ALL.to_string()]]);
 
@@ -504,6 +505,7 @@ fn a_read_that_opens_its_session_is_asked_about_on_it() {
     assert!(asks(&h), "{}", h.screen(120, 30));
     assert_ne!(h.app.tab().exec.generation, before, "asked on the session it goes to");
     assert!(runs(&mut h).is_empty(), "nothing sent while it asks");
+    h.seen();
     h.key(KeyCode::Enter);
     assert!(!asks(&h));
     assert!(runs(&mut h).is_empty());
@@ -546,6 +548,7 @@ fn a_read_that_waited_for_the_connection_asks_on_the_new_session() {
     session(&mut h, DbEvent::Connected);
     assert!(asks(&h), "asked on the session it goes to");
     assert!(runs(&mut h).is_empty(), "nothing sent before the yes");
+    h.seen();
     h.keys("y");
     assert_eq!(runs(&mut h), vec![vec![format!("{ALL} WHERE (my_fn(id) > 0)")]]);
 }

@@ -198,10 +198,7 @@ impl App {
         } else {
             (Msg::ScriptsConflictChanged { name }, Label::ScriptsConflictKeys)
         };
-        self.tab_mut().popup = None;
-        self.overlays.close(OverlayKind::Commands);
-        self.overlays.close(OverlayKind::WhichKey);
-        self.key_state.clear();
+        self.make_way_for_question();
         self.overlays.push(Overlay::Confirm(Confirm {
             title: Label::ScriptsConflictTitle,
             text,

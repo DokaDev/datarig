@@ -474,7 +474,7 @@ impl App {
             Label::EditDiscardKeys,
             ConfirmAction::DiscardEdits { tab, result },
         );
-        if let Some(c) = self.overlays.confirm_mut() {
+        if let Some(c) = self.overlays.pushed_confirm_mut() {
             c.text = Msg::EditDiscardText { count };
         }
     }

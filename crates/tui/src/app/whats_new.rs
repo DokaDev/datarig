@@ -236,7 +236,8 @@ impl App {
             return;
         }
         let title = self.i18n.msg(&Msg::WhatsNewTitleVersion { version: running.to_string() });
-        self.overlays.push(Overlay::WhatsNew(WhatsNewView::new(title, sections, None)));
+        // It opens by itself, over the new-profile form the launch opens.
+        self.overlays.push_own(Overlay::WhatsNew(WhatsNewView::new(title, sections, None)), true);
     }
 
     /// Keys of What's new: `j`/`k` and the arrows scroll a row, `Ctrl+D`/`Ctrl+U` half a page,

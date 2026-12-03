@@ -549,7 +549,7 @@ impl App {
         if count > LARGE_COPY && !confirmed {
             self.pending_copy = Some((Intent::of(self.tab()), req));
             self.confirm(Label::CopyConfirmTitle, Label::CopyConfirmTitle, Label::CopyConfirmKeys, ConfirmAction::Copy);
-            if let Some(c) = self.overlays.confirm_mut() {
+            if let Some(c) = self.overlays.pushed_confirm_mut() {
                 c.text = Msg::CopyConfirmText { count: count as u64 };
             }
             return;
@@ -1095,7 +1095,7 @@ impl App {
         self.pending_fetch_copy = Some((Intent::of(self.tab()), format));
         self.confirm(Label::CopyFetchTitle, Label::CopyFetchTitle, Label::CopyFetchKeys, ConfirmAction::FetchThenCopy);
         let format = self.i18n.label(format.label()).to_string();
-        if let Some(c) = self.overlays.confirm_mut() {
+        if let Some(c) = self.overlays.pushed_confirm_mut() {
             c.text = Msg::CopyFetchText { count, format };
         }
     }

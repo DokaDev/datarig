@@ -462,12 +462,12 @@ impl App {
 
     /// The runs that waited for profile `id` to connect, in order, once it is connected: each
     /// judged again as it is sent ([`App::run_approved_as`]). One at a time: a run that asks
-    /// first stops here, and the rest wait in order for the answer (no question replaces
-    /// another).
+    /// first stops here (its question open, or waiting to open), and the rest wait in order for
+    /// the answer (no question replaces another).
     pub(super) fn send_waiting(&mut self, id: ProfileId) {
         let Some(name) = self.profile(id).map(|p| p.name.clone()) else { return };
         let mut left = self.conns.get(id).map_or(0, |c| c.pending.len());
-        while left > 0 && self.overlays.run_confirm().is_none() {
+        while left > 0 && !self.overlays.asked(OverlayKind::RunConfirm) {
             left -= 1;
             let Some(c) = self.conns.get_mut(id).filter(|c| c.connected && !c.pending.is_empty()) else { return };
             let q = c.pending.remove(0);

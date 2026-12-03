@@ -626,7 +626,7 @@ impl App {
         let before = self.dangerous(id, pid, std::slice::from_ref(&sql));
         let read_in = self.tab_dialect(id);
         self.ask_before_run_as(id, pid, vec![sql], vec![item], true, read_in);
-        if let Some(c) = self.overlays.run_confirm_mut() {
+        if let Some(c) = self.overlays.pushed_run_confirm_mut() {
             c.approved.extend(before);
         }
     }
@@ -677,9 +677,10 @@ impl App {
     /// transaction its answer would end is one the app can end (the user's block on a session
     /// that ends it on request), nothing runs or waits in those tabs (a running statement
     /// keeps today's question: cancelling it comes first), and no other answer waits for its
-    /// transactions to end. Its lines say what each holds.
+    /// transactions to end. Its lines say what each holds. The question is the one just asked
+    /// (open, or waiting to open).
     pub(super) fn offer_tx_choices(&mut self) {
-        let Some(action) = self.overlays.confirm().map(|c| c.action) else { return };
+        let Some(action) = self.overlays.pushed_confirm().map(|c| c.action) else { return };
         if self.pending_end.is_some() {
             return;
         }
@@ -718,7 +719,7 @@ impl App {
         }
         let n = at_risk.len() as u64;
         let ends = at_risk.iter().filter_map(|id| self.tabs.get(*id).map(|t| (*id, t.exec.tx_epoch))).collect();
-        if let Some(c) = self.overlays.confirm_mut() {
+        if let Some(c) = self.overlays.pushed_confirm_mut() {
             let failed_ids = failed_tabs.iter().map(|(_, id)| *id).collect();
             c.tx = Some(super::overlay::TxChoices { commit, failed: failed_ids, ends });
             // Several tabs' transactions: said so.

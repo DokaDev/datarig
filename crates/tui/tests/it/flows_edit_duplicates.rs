@@ -201,6 +201,8 @@ fn apply_counted(h: &mut Harness, n: u64) {
     let asked = counts(h);
     assert_eq!(asked.len(), 1, "one count");
     h.db(DbEvent::Counted { id: asked[0].0, result: Ok(n), snapshot: false });
+    // What the counts open opens by itself: it takes keys once seen a moment.
+    h.seen();
 }
 
 /// The counts sent, with their ids; no Apply is sent with them.
