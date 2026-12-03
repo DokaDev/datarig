@@ -120,9 +120,10 @@ rules on SQL Server:
   server's. Under 936 and 950 it does not for some characters (936's `0xA2E3` is a private-use
   character on the server and `€` in the table; about a hundred such characters in 936, about
   five thousand in 950, most in their user-defined areas), so there a value with any character
-  outside ASCII counts as not shown whole: the grid still shows it as decoded, but copying it as
-  SQL, an SQL export, a filter by its value and an edit that must find its row again refuse it
-  and say so. ASCII values work as anywhere else. A column under 437 or 850, which have no table
+  outside ASCII counts as not shown whole: the grid still shows it as decoded, but every copy
+  and export of it refuses it and says so (Copy as SQL, the TSV, CSV, JSON and other text copies,
+  and the SQL, CSV, JSON and other exports), and so do a filter by its value and an edit that
+  must find its row again. ASCII values work as anywhere else. A column under 437 or 850, which have no table
   here, cannot be read at all. `nchar`, `nvarchar` and `ntext` are not affected.
 
 ## Not supported

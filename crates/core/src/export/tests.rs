@@ -726,3 +726,17 @@ fn a_column_read_whole_only_in_ascii_refuses_other_characters() {
     assert_eq!(cells.column_refused(0), Some(refused.clone()));
     assert_eq!(cells.cell(0, "0x41"), Err(refused));
 }
+
+/// The text formats' one cause of refusal: a value of a column read whole only in ASCII that
+/// holds another character. A column without the mark is never refused here, whatever else
+/// keeps its values from being shown whole (a MySQL `FLOAT`).
+#[test]
+fn only_the_code_page_refuses_a_value_in_the_text_formats() {
+    let refused = Some(Refused { column: "zh".into(), why: NotWhole::NotShownWhole });
+    assert_eq!(code_page_refused("zh", true, "\u{20ac}"), refused);
+    assert_eq!(code_page_refused("zh", true, "x\u{7bb8}"), refused);
+    assert_eq!(code_page_refused("zh", true, "abc 1;\"'"), None);
+    assert_eq!(code_page_refused("zh", true, ""), None);
+    assert_eq!(code_page_refused("zh", false, "\u{20ac}"), None);
+    assert_eq!(code_page_refused("ratio", false, "0.1"), None);
+}

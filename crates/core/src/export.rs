@@ -820,6 +820,15 @@ pub fn sql_cells(
     Ok(cells)
 }
 
+/// Why value `v` of column `name` is not written in any format, its code page alone: the
+/// column's values are read whole only while all ASCII ([`SqlColumn::ascii_whole_only`]) and `v`
+/// holds another character ([`NotWhole::NotShownWhole`]). The one cause the text formats (TSV,
+/// CSV, JSON and the others that write a value as it is shown) refuse a value for: every other
+/// value not shown whole (a MySQL `FLOAT`, say) is written there as shown.
+pub fn code_page_refused(name: &str, ascii_whole_only: bool, v: &str) -> Option<Refused> {
+    (ascii_whole_only && !v.is_ascii()).then(|| Refused { column: name.to_string(), why: NotWhole::NotShownWhole })
+}
+
 impl SqlCells {
     /// Value `v` of column `i` as the writer takes it (a `TIMESTAMP` with its offset), or why it
     /// is not copied ([`sql_cells`]). A column past the last one is refused, its name empty.

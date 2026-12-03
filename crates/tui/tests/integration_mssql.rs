@@ -494,3 +494,69 @@ async fn a_plan_is_asked_as_a_showplan_and_shown_as_a_tree() {
     pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
     assert_eq!(cell(&app).as_deref(), Some("0"));
 }
+
+/// Type `text` on the command line and run it.
+fn command(app: &mut App, text: &str) {
+    ctrl(app, 'k');
+    for c in text.chars() {
+        key(app, KeyCode::Char(c));
+    }
+    key(app, KeyCode::Enter);
+}
+
+/// Text of a `varchar` column in code page 936, whose table does not agree with the server's for
+/// some characters: the bytes 0xA2E3, which the server holds as the private-use U+E76C, are
+/// shown as decoded (`€`), and a CSV export of them is refused (it wrote `€` before) and leaves
+/// no file holding it. An ASCII value of such a column is exported as before. Only a temporary
+/// table is made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_csv_export_refuses_text_its_code_page_does_not_read_whole() {
+    let Some(url) = url("a_csv_export_refuses_text_its_code_page_does_not_read_whole") else { return };
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    // The server's own bytes, assigned from a `varbinary` column (a literal would be converted).
+    for sql in [
+        "CREATE TABLE #zz_code_page (id int, zh varchar(4) COLLATE Chinese_PRC_CI_AS, b varbinary(4))",
+        "INSERT INTO #zz_code_page (id, b) VALUES (1, 0xA2E3)",
+        "UPDATE #zz_code_page SET zh = b WHERE id = 1",
+    ] {
+        app.run(vec![sql.into()]);
+        pump(&mut app, &mut rx, 30, idle).await;
+    }
+    app.run(vec!["SELECT zh FROM #zz_code_page".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("\u{20ac}"), "shown as decoded");
+    let dir = std::env::temp_dir().join(format!("datarig-code-page-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("zh.csv");
+    command(&mut app, &format!("export fetched {}", path.display()));
+    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+    let status = tab_status(&app);
+    let written: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|f| (f.path().display().to_string(), std::fs::read_to_string(f.path()).unwrap_or_default()))
+        .collect();
+    assert!(!path.exists(), "refused, not written: {written:?} ({status})");
+    assert!(written.iter().all(|(_, text)| !text.contains('\u{20ac}')), "{written:?}");
+    assert!(status.contains("column “zh” has a value that is not shown whole"), "{status}");
+    // ASCII in the same code page: exported.
+    app.run(vec!["SELECT CAST('abc' AS varchar(4)) COLLATE Chinese_PRC_CI_AS AS zh".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some_and(|v| v != "\u{20ac}")).await;
+    assert_eq!(cell(&app).as_deref(), Some("abc"));
+    let path = dir.join("ascii.csv");
+    command(&mut app, &format!("export fetched {}", path.display()));
+    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+    assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("zh\nabc\n"), "{}", tab_status(&app));
+    let _ = std::fs::remove_dir_all(&dir);
+}

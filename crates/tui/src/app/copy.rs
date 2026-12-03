@@ -694,14 +694,39 @@ impl App {
                 CopyFormat::Xml => Some(export::Format::Xml),
                 CopyFormat::SqlIn | CopyFormat::SqlInsert | CopyFormat::SqlUpdate => None,
             };
+            // A value its code page does not let be read whole is copied in no format: the text
+            // formats refuse it for that cause alone ([`export::code_page_refused`]), the SQL
+            // ones with their own rules.
+            let marks: Vec<(&str, bool)> = b
+                .cols
+                .iter()
+                .map(|&c| (rs.columns[c].meta.name.as_str(), rs.columns[c].meta.ascii_whole_only))
+                .collect();
+            let code_page = |rows: &[export::Row]| {
+                rows.iter().find_map(|r| {
+                    r.iter()
+                        .zip(&marks)
+                        .find_map(|(v, (name, ascii))| v.and_then(|v| export::code_page_refused(name, *ascii, v)))
+                })
+            };
+            let mut text_refused: Option<export::Refused> = None;
             let written: Result<String, Fault> = match (format, req.format) {
                 (Some(f), _) => {
                     let mut w = export::Writer::new(f, &columns);
-                    stream(&mut |rows, _| w.rows(rows)).map(|()| w.finish())
+                    stream(&mut |rows, _| {
+                        if text_refused.is_none() {
+                            match code_page(rows) {
+                                Some(r) => text_refused = Some(r),
+                                None => w.rows(rows),
+                            }
+                        }
+                    })
+                    .map(|()| w.finish())
                 }
                 (None, CopyFormat::Tsv | CopyFormat::TsvPlain) => {
                     let mut cell = String::new();
                     stream(&mut |rows, _| {
+                        text_refused = text_refused.take().or_else(|| code_page(rows));
                         cell = rows.first().and_then(|r| r[0]).unwrap_or_default().to_string();
                     })
                     .map(|()| cell)
@@ -838,6 +863,10 @@ impl App {
                     .map(|()| if defaults { parts.join("\n") } else { w.finish() })
                 }
             };
+            if let (Ok(_), Some(r)) = (&written, text_refused) {
+                let (column, reason) = (r.column, self.not_whole_reason(&r.why));
+                return self.flash(Notice::new(Msg::CopyNotWhole { column, reason }, Level::Warning));
+            }
             match written {
                 Ok(_) if refused.is_some() => {
                     let notice = refused.as_ref().map(|r| self.not_whole(r));
