@@ -3,6 +3,38 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.47.2 (2026-12-03)
+
+A quality patch: SQL Server results that hold a value its code page cannot decode, MySQL and MariaDB behind a proxy that greets as the other engine, and clearer PostgreSQL messages for a missing password and pooler settings.
+
+### Fixed
+
+- SQL Server: a `char`, `varchar` or `text` value whose bytes the app's table for its code page
+  does not decode (949's and 950's user-defined areas, a few bytes of 932 and 936) failed the
+  whole result, and a column under code page 437 or 850 could not be read at all. Such a value
+  is now shown as its bytes marked not decoded, the rest of the result reads as usual, and Copy
+  as SQL, the text copies, every export, a filter by its value and an edit that must find its
+  row refuse it. Values all in ASCII under 437 and 850 read as anywhere else.
+- MySQL and MariaDB behind a proxy that greets as the other engine: each chunk of a table's
+  export now carries its lock wait in the server's own form, as a count does. On MariaDB behind
+  a MySQL greeting a chunk could wait for another session's lock as long as the session's own
+  lock wait (MariaDB read the bound as a comment); on MySQL behind a MariaDB greeting the export
+  failed with a syntax error.
+- MySQL and MariaDB behind a proxy that greets as the other engine: a table's structure, the
+  keys of the tables and the check before a result is run again or counted now follow the
+  server's own version answer, as the session's settings already did. They failed with the
+  server's error before (an unknown `partial_revokes` on MariaDB, MariaDB's form of the checks'
+  catalogue on MySQL). A count there carries its time limit and lock wait in the server's own
+  form, so the server applies them.
+- PostgreSQL: connecting to a profile with no saved password said "could not talk to the
+  server" in the status bar while the password prompt opened. It now says a password is needed.
+  Test connection says the same and opens the password prompt to test with what you type.
+- PostgreSQL behind a connection pooler: the notes about a setting made in each transaction
+  instead (a read-only profile's default, a schema tab's search path, a statement that cannot
+  run in a transaction, a session-level `SET search_path`) say that the setting was not applied
+  at connect, rather than that the server ignored it, which was wrong when the pooler refused
+  the startup options.
+
 ## 0.47.1 (2026-12-03)
 
 A quality patch: PostgreSQL through poolers that refuse startup options, filter refusals with their place, MariaDB behind a proxy that greets as MySQL, and SQL Server text that is copied only when it was read exactly.
