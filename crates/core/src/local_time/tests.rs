@@ -64,10 +64,13 @@ fn times_are_read_in_each_zone() {
 
 #[test]
 fn a_time_past_the_years_kept_is_the_nearest_one_kept() {
-    let far = Duration::from_secs(400_000 * 366 * 86_400);
+    // About the year 22000 and 18000 BC; a Windows clock holds only the years 1601 to 30827.
+    let far = Duration::from_secs(20_000 * 366 * 86_400);
     assert_eq!(timestamp(UNIX_EPOCH + far), Timestamp::MAX);
-    assert_eq!(timestamp(UNIX_EPOCH - far), Timestamp::MIN);
     assert_eq!(stamp_in(UNIX_EPOCH + far, TimeZone::UTC), "99991230-220000");
+    if let Some(early) = UNIX_EPOCH.checked_sub(far) {
+        assert_eq!(timestamp(early), Timestamp::MIN);
+    }
     assert_eq!(timestamp(at(1_709_602_689, 999)).as_millisecond(), 1_709_602_689_999);
 }
 
