@@ -323,6 +323,10 @@ impl App {
         let server_idle = self.idle_disconnect_of(cfg.id).filter(|_| role == SessionRole::Query);
         let opts = ConnectOptions::new(self.page_size, role, &self.instance)
             .read_only(self.session_read_only(cfg))
+            // A read-only session checks again what it is sent, with the functions the profile's
+            // environment allows now (MySQL, MariaDB); the app checks every run with the list of
+            // the moment.
+            .read_only_functions(self.rules_of(cfg.id).read_only_functions)
             .context(context)
             .statement_cache(cfg.statement_cache)
             .dialer(self.dialer_of(cfg))

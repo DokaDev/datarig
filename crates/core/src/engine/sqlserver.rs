@@ -149,6 +149,11 @@ impl RiskRules for MssqlRisk {
         Fact::No(Why::NotBuilt)
     }
 
+    /// No: SQL Server has no extensions.
+    fn read_only_extensions(&self) -> Support {
+        Fact::No(Why::NotOnEngine)
+    }
+
     /// Never: SQL Server's results are not checked for their text style.
     fn rerun_style(&self, _: &str) -> Option<bool> {
         None

@@ -1813,7 +1813,7 @@ fn read_only_functions_and_extensions_are_read_and_written() {
         r#"
 [policy.prod]
 read_only = true
-read_only_functions = ["st_x", "public.crypt", "\"MyFn\"", "App.Fn"]
+read_only_functions = ["st_x", "public.crypt", "\"MyFn\"", "App.Fn", "app.`My Fn`"]
 read_only_extensions = ["postgis", "PgCrypto"]
 
 [policy.default]
@@ -1822,15 +1822,22 @@ read_only_functions = ["st_y"]
     )
     .unwrap();
     let prod = cfg.policies.get(Some("prod")).unwrap();
-    let names: Vec<(Option<&str>, &str, &str)> =
-        prod.read_only_functions.iter().map(|f| (f.schema.as_deref(), f.name.as_str(), f.entry.as_str())).collect();
+    // As PostgreSQL reads each (none for backticks), as MySQL and MariaDB read it, as written.
+    let reading = |n: &crate::sql::risk::FunctionName| (n.schema.clone(), n.name.clone());
+    let names: Vec<_> = prod
+        .read_only_functions
+        .iter()
+        .map(|f| (f.postgres.as_ref().map(reading), reading(&f.mysql), f.entry.as_str()))
+        .collect();
+    let n = |schema: Option<&str>, name: &str| (schema.map(str::to_string), name.to_string());
     assert_eq!(
         names,
         [
-            (None, "st_x", "st_x"),
-            (Some("public"), "crypt", "public.crypt"),
-            (None, "MyFn", "\"MyFn\""),
-            (Some("app"), "fn", "App.Fn"),
+            (Some(n(None, "st_x")), n(None, "st_x"), "st_x"),
+            (Some(n(Some("public"), "crypt")), n(Some("public"), "crypt"), "public.crypt"),
+            (Some(n(None, "MyFn")), n(None, "MyFn"), "\"MyFn\""),
+            (Some(n(Some("app"), "fn")), n(Some("App"), "Fn"), "App.Fn"),
+            (None, n(Some("app"), "My Fn"), "app.`My Fn`"),
         ]
     );
     assert_eq!(prod.read_only_extensions, ["postgis", "PgCrypto"], "as written");

@@ -51,7 +51,7 @@ pub(super) async fn export(
 ) -> Result<Answer, Stop> {
     env.killer.clear();
     let r = risk::classify(sql, s.judge());
-    if env.read_only && (r.read_write || r.read_only().is_err()) {
+    if env.read_only && (r.read_write || r.read_only_in(&env.read_only_cx).is_err()) {
         return Ok((Err(DbError::ReadWriteRefused), false));
     }
     if r.class != Class::Read || r.writes {

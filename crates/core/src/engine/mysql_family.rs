@@ -396,9 +396,16 @@ pub const MYSQL_REFUSED_CALLS: &[&str] = &[
 ];
 
 /// The family's answers of [`RiskRules`](super::RiskRules) beside the classifier: the
-/// environment's read-only functions are PostgreSQL's alone, no result of the family is checked
-/// for its text style, and both engines' filters use the family's call lists.
+/// environment's read-only functions apply (matched as the family names a function:
+/// [`crate::sql::risk::AllowedFunction::matches_stored`]), its read-only extensions do not, no
+/// result of the family is checked for its text style, and both engines' filters use the
+/// family's call lists.
 pub(super) fn family_read_only_calls() -> Support {
+    Fact::Known(())
+}
+
+/// See [`family_read_only_calls`]: the family has no extensions.
+pub(super) fn family_read_only_extensions() -> Support {
     Fact::No(Why::NotOnEngine)
 }
 
@@ -407,10 +414,10 @@ pub(super) fn family_filter_calls() -> FilterCalls {
     FilterCalls { allowed: MYSQL_FILTER_CALLS, refused: MYSQL_REFUSED_CALLS }
 }
 
-/// See [`family_read_only_calls`]: a call refused as not a built-in is refused as a stored or
-/// loadable function on a session judged on its own engine's lists, unless it is a built-in only
-/// newer servers have ([`NEWER_THAN_OLDEST`], and the engine's own `newer`); judged on both
-/// engines' lists, it may be a built-in of one of them.
+/// See [`family_read_only_calls`]: a call refused as not a built-in, which the environment could
+/// not allow, is refused as a stored or loadable function on a session judged on its own engine's
+/// lists, unless it is a built-in only newer servers have ([`NEWER_THAN_OLDEST`], and the
+/// engine's own `newer`); judged on both engines' lists, it may be a built-in of one of them.
 pub(super) fn family_stored_call_hint(j: Judged, function: &str, newer: &[&str]) -> bool {
     match j {
         Judged::Own => !NEWER_THAN_OLDEST.iter().chain(newer).any(|n| n.eq_ignore_ascii_case(function)),

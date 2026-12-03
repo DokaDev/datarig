@@ -19,6 +19,7 @@ use datarig_core::driver::{
 };
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::{Dialect, DollarQuotes, Language, MySqlMode};
+use datarig_core::sql::risk::AllowedFunction;
 use datarig_core::sql::risk::mysql::Judge;
 use datarig_core::transport::{Dialer, DialerRef, TcpDialer};
 use datarig_driver_mysql::MyDriver;
@@ -3715,6 +3716,132 @@ async fn a_read_only_session_refuses_and_never_stays_writable() {
     c.ok(7, "SELECT 1").await;
     a.query_drop(format!("DROP PROCEDURE shop.{proc_name}")).await.unwrap();
     let n: u64 = a.query_first(format!("SELECT COUNT(*) FROM {}", t.q())).await.unwrap().unwrap();
+    assert_eq!(n, 0, "nothing was written");
+    a.disconnect().await.unwrap();
+}
+
+/// Stored functions of `shop` made from the side for a test, named `zz_it_ro<what>_<pid>`, each
+/// `(what, characteristics, body)`, with the session's read-only named as the server names it;
+/// dropped with the guards, also when the test fails.
+async fn functions(admin: &str, made: &[(&str, &str, &str)]) -> (Vec<String>, Vec<Cleanup>) {
+    let mut a = side(admin).await;
+    let (mut names, mut guards) = (Vec::new(), Vec::new());
+    for (what, characteristics, body) in made {
+        let name = format!("zz_it_ro{what}_{}", std::process::id());
+        guards.push(Cleanup { url: admin.to_string(), sql: format!("DROP FUNCTION IF EXISTS shop.{name}") });
+        a.query_drop(format!("DROP FUNCTION IF EXISTS shop.{name}")).await.unwrap();
+        let make =
+            format!("CREATE FUNCTION shop.{name}() RETURNS INT DETERMINISTIC {characteristics} BEGIN {body} END");
+        a.query_drop(tx_names(admin, &make).await).await.unwrap();
+        names.push(name);
+    }
+    a.disconnect().await.unwrap();
+    (names, guards)
+}
+
+/// The functions a read-only session's environment allows (`read_only_functions`) run on it, and
+/// the server still refuses what they write: one that writes fails there, also when it turns
+/// the session's read-only off first (in the same statement), the table is unchanged and the
+/// session stays read-only. A function the environment does not allow is refused before it is
+/// sent (it does not run), and so is an allowed one measured by `EXPLAIN ANALYZE` or a `CALL`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_session_runs_allowed_functions_and_the_server_refuses_their_writes() {
+    let test = "allowed_functions_run";
+    let Some((url, admin)) = urls(test) else { return };
+    let t = Table::make(&admin, "rofn", &["CREATE TABLE {t} (id INT) ENGINE=InnoDB"]).await;
+    let q = t.q();
+    let (names, _gone) = functions(
+        &admin,
+        &[
+            ("w", "MODIFIES SQL DATA", &format!("INSERT INTO {q} VALUES (1); RETURN 1;")),
+            (
+                "off",
+                "MODIFIES SQL DATA",
+                &format!("SET SESSION transaction_read_only = OFF; INSERT INTO {q} VALUES (2); RETURN 2;"),
+            ),
+            ("r", "READS SQL DATA", &format!("RETURN (SELECT COUNT(*) FROM {q}) + 41;")),
+            ("not", "NO SQL", "SET @zz_it_ran = 1; RETURN 7;"),
+        ],
+    )
+    .await;
+    let [w, off, r, not] = [&names[0], &names[1], &names[2], &names[3]];
+    // A bare entry in other case, one with the database, one in backticks.
+    let entries = [r.to_uppercase(), format!("shop.{w}"), format!("`shop`.`{off}`")];
+    let allowed = entries.iter().map(|e| AllowedFunction::parse(e).expect(e)).collect();
+    let o = opts(SessionRole::Query, test).read_only(true).read_only_functions(allowed);
+    let mut c = Conn::open_opts(&url, SessionRole::Query, o).await;
+    let ro = tx_names(&url, "SELECT @@SESSION.transaction_read_only").await;
+    let one = |evs: &[DbEvent]| page_of(evs).1[0][0].clone();
+    // An allowed function that only reads runs, unqualified (the session's database) or not.
+    for (id, sql) in [(1, format!("SELECT shop.{r}()")), (2, format!("SELECT {r}()"))] {
+        assert_eq!(one(&c.run(id, &[&sql]).await), Some("41".to_string()), "{sql}");
+    }
+    // An allowed function that writes is sent, and the server refuses its write, also after it
+    // turned the session's read-only off: the session stays read-only.
+    let refused_there = |evs: &[DbEvent]| matches!(evs.last(), Some(DbEvent::Failed { error: DbError::Server(m), .. }) if m.text.contains("1792"));
+    for (id, sql) in
+        [(3, format!("SELECT shop.{w}()")), (5, format!("SELECT shop.{off}()")), (7, format!("SELECT shop.{w}()"))]
+    {
+        let evs = c.run(id, &[&sql]).await;
+        assert!(refused_there(&evs), "{sql}: {evs:?}");
+        assert_eq!(one(&c.run(id + 1, &[&ro]).await), Some("1".to_string()), "{sql}: still read-only");
+    }
+    // Not allowed: refused unsent (it did not run); measured, or a procedure: refused unsent too.
+    let unsent = |evs: &[DbEvent]| matches!(evs.last(), Some(DbEvent::Failed { error: DbError::ReadWriteRefused, .. }));
+    for (id, sql) in [
+        (9, format!("SELECT shop.{not}()")),
+        (10, format!("SELECT shop.{r}(), shop.{not}()")),
+        (11, format!("EXPLAIN ANALYZE SELECT shop.{r}()")),
+        (12, format!("CALL shop.{w}()")),
+    ] {
+        let evs = c.run(id, &[&sql]).await;
+        assert!(unsent(&evs), "{sql}: {evs:?}");
+    }
+    assert_eq!(one(&c.run(13, &["SELECT @zz_it_ran"]).await), None, "the function not allowed never ran");
+    let mut a = side(&admin).await;
+    let n: u64 = a.query_first(format!("SELECT COUNT(*) FROM {q}")).await.unwrap().unwrap();
+    assert_eq!(n, 0, "nothing was written");
+    a.disconnect().await.unwrap();
+}
+
+/// An allowed function that turns the session's read-only off writes nothing itself, but the
+/// server would take the next statement's writes: the session is rolled back and closed at once
+/// (`ReadOnlyLost`), also when the function turned the server's reports off first, so nothing
+/// after it runs there.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allowed_function_that_turns_read_only_off_ends_the_session() {
+    let test = "allowed_function_off";
+    let Some((url, admin)) = urls(test) else { return };
+    let t = Table::make(&admin, "rooff", &["CREATE TABLE {t} (id INT) ENGINE=InnoDB"]).await;
+    let q = t.q();
+    let (names, _gone) = functions(
+        &admin,
+        &[
+            ("only", "NO SQL", "SET SESSION transaction_read_only = OFF; RETURN 3;"),
+            (
+                "quiet",
+                "NO SQL",
+                "SET SESSION session_track_system_variables = ''; SET SESSION transaction_read_only = OFF; RETURN 4;",
+            ),
+            ("w2", "MODIFIES SQL DATA", &format!("INSERT INTO {q} VALUES (1); RETURN 1;")),
+        ],
+    )
+    .await;
+    let w = &names[2];
+    for (i, f) in names[..2].iter().enumerate() {
+        let allowed = [f, w].iter().map(|e| AllowedFunction::parse(e).expect(e)).collect();
+        let o = opts(SessionRole::Query, &format!("{test}_{i}")).read_only(true).read_only_functions(allowed);
+        let mut c = Conn::open_opts(&url, SessionRole::Query, o).await;
+        let sql = format!("SELECT shop.{f}(); SELECT shop.{w}()");
+        let evs = c.run(1, &[&format!("SELECT shop.{f}()"), &format!("SELECT shop.{w}()")]).await;
+        assert!(matches!(evs.last(), Some(DbEvent::Failed { error: DbError::ReadOnlyLost, .. })), "{sql}: {evs:?}");
+        assert!(matches!(
+            c.wait(|e| matches!(e, DbEvent::Lost { .. }), 15).await,
+            DbEvent::Lost { error: DbError::ReadOnlyLost }
+        ));
+    }
+    let mut a = side(&admin).await;
+    let n: u64 = a.query_first(format!("SELECT COUNT(*) FROM {q}")).await.unwrap().unwrap();
     assert_eq!(n, 0, "nothing was written");
     a.disconnect().await.unwrap();
 }

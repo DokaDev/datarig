@@ -184,6 +184,12 @@ impl Expected {
         self.spec().map_or(Fact::No(Why::NotOnEngine), |s| s.risk.read_only_calls())
     }
 
+    /// Whether the environment's read-only extensions apply to the profile before a server
+    /// answered ([`RiskRules::read_only_extensions`]); not on a name no engine serves.
+    pub fn read_only_extensions(&self) -> Support {
+        self.spec().map_or(Fact::No(Why::NotOnEngine), |s| s.risk.read_only_extensions())
+    }
+
     /// The database whose session presets apply (`None`: no preset is for it).
     pub fn preset(&self) -> Option<Dbms> {
         self.spec().and_then(|s| Dbms::parse(s.preset_key))

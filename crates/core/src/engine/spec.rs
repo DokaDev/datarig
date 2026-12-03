@@ -107,8 +107,13 @@ pub trait RiskRules: Sync {
     fn new_classifier(&self, d: Dialect, j: Judged) -> Classifier;
 
     /// Whether the environment's list of functions a read-only profile may call
-    /// (`read_only_functions`, `read_only_extensions`) applies to the engine's sessions.
+    /// (`read_only_functions`) applies to the engine's sessions.
     fn read_only_calls(&self) -> Support;
+
+    /// Whether the environment's list of extensions whose functions a read-only profile may call
+    /// (`read_only_extensions`) applies to the engine's sessions: the app asks the metadata
+    /// session for their functions only where it does.
+    fn read_only_extensions(&self) -> Support;
 
     /// Whether statement `sql`, whose first page shows values written in the session's text
     /// style, is on the engine's re-run allowlist as far as its text tells, so that the app

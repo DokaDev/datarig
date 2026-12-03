@@ -205,6 +205,12 @@ pub struct ConnectOptions {
     /// when the server ignores that (a pooler), [`DbEvent::ReadOnlyPerTransaction`] follows
     /// `Connected`.
     pub read_only: bool,
+    /// On a read-only session, the functions that are not built-ins its environment lets run
+    /// (`read_only_functions`). MySQL and MariaDB: the query session checks every statement again
+    /// before it sends it, with these as the environment's allowed functions
+    /// ([`crate::sql::risk::Risk::read_only_in`]); a list that grows after the session opened
+    /// counts there only once it connects again. PostgreSQL, SQLite and SQL Server do not use it.
+    pub read_only_functions: Vec<crate::sql::risk::AllowedFunction>,
     /// The database and schema the session works in (`Capabilities::contexts`).
     pub context: SessionContext,
     /// Keep prepared statements between transactions (the profile's "server-side statement
@@ -265,6 +271,7 @@ impl ConnectOptions {
             page_size,
             application_name: format!("datarig-{}-{instance}", role.tag()),
             read_only: false,
+            read_only_functions: Vec::new(),
             context: SessionContext::default(),
             statement_cache: true,
             dialer: None,
@@ -292,6 +299,12 @@ impl ConnectOptions {
     /// The same options, read-only or not.
     pub fn read_only(self, read_only: bool) -> Self {
         Self { read_only, ..self }
+    }
+
+    /// The same options, with the functions a read-only session lets run although they are not
+    /// built-ins.
+    pub fn read_only_functions(self, read_only_functions: Vec<crate::sql::risk::AllowedFunction>) -> Self {
+        Self { read_only_functions, ..self }
     }
 
     /// The same options, in context `context`.

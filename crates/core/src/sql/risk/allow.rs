@@ -25,13 +25,15 @@ pub fn builtin_18(name: &str) -> bool {
     SORTED.get_or_init(|| BUILTINS_18.lines().collect()).binary_search(&name).is_ok()
 }
 
-/// What a read-only policy may let run beyond PostgreSQL 17's built-ins
-/// ([`super::Risk::read_only_in`]).
+/// What a read-only policy may let run beyond the built-ins the classifier checks
+/// ([`super::Risk::read_only_in`]). The default lets nothing more run than PostgreSQL 18's
+/// built-ins called in `pg_catalog`, on PostgreSQL.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadOnlyContext {
-    /// The functions the environment allows on read-only (`read_only_functions`).
+    /// The functions the environment allows on read-only (`read_only_functions`), on
+    /// PostgreSQL, MySQL and MariaDB.
     pub allowed: Vec<AllowedFunction>,
-    /// The functions of the extensions the environment allows on read-only
+    /// PostgreSQL: the functions of the extensions the environment allows on read-only
     /// (`read_only_extensions`), as the database's catalog lists them.
     pub extensions: ExtensionLookup,
     /// The extensions the environment allows (`read_only_extensions`), as written.
@@ -98,18 +100,26 @@ pub enum CallHint {
 }
 
 impl ReadOnlyContext {
-    /// Whether a call by `name` (its names as the parse tree gives them: `["f"]`, `["s", "f"]`,
-    /// `["db", "s", "f"]`) may run: a built-in PostgreSQL 18 adds called in `pg_catalog`
-    /// (also with a database), or an allowed function.
+    /// Whether a PostgreSQL call by `name` (its names as the parse tree gives them: `["f"]`,
+    /// `["s", "f"]`, `["db", "s", "f"]`) may run: a built-in PostgreSQL 18 adds called in
+    /// `pg_catalog` (also with a database), or an allowed function.
     pub fn lets_run(&self, name: &[String]) -> bool {
         let newer = matches!(name, [s, f] | [_, s, f] if s == "pg_catalog" && builtin_18(f));
         newer || self.allows(name)
     }
 
-    /// Whether the environment allows a call by `name`: in `read_only_functions`, or a
-    /// function of an extension in `read_only_extensions`.
+    /// Whether the environment allows a PostgreSQL call by `name`: in `read_only_functions`, or
+    /// a function of an extension in `read_only_extensions`.
     pub fn allows(&self, name: &[String]) -> bool {
         self.allowed.iter().any(|a| a.matches(name)) || self.extension_function(name)
+    }
+
+    /// Whether a MySQL or MariaDB call `call` may run: in `read_only_functions`
+    /// ([`AllowedFunction::matches_stored`]), and not measured by `EXPLAIN ANALYZE`
+    /// ([`StoredCall::measured`]). Nothing of PostgreSQL's applies (its built-ins, `pg_catalog`,
+    /// extensions).
+    pub fn lets_run_stored(&self, call: &StoredCall) -> bool {
+        !call.measured && self.allowed.iter().any(|a| a.matches_stored(call))
     }
 
     /// Whether a call by `name` is an allowed extension's function, whichever of the
@@ -131,7 +141,7 @@ impl ReadOnlyContext {
         same.peek().is_some() && same.all(|c| c.extension.is_some())
     }
 
-    /// What the refusal of a call by `name` should add to its reason.
+    /// What the refusal of a PostgreSQL call by `name` should add to its reason.
     pub fn hint(&self, name: &[String]) -> CallHint {
         if let [f] = name
             && builtin_18(f)
@@ -155,96 +165,165 @@ impl ReadOnlyContext {
     }
 }
 
-/// A function an environment lets a read-only policy call (`read_only_functions`): its name,
-/// folded as PostgreSQL folds it, with the schema when the entry gives one.
+/// A function an environment lets a read-only policy call (`read_only_functions`): its names as
+/// PostgreSQL reads them, as MySQL and MariaDB read them, and the entry as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllowedFunction {
-    /// The schema, when the entry names one (`public.crypt`).
-    pub schema: Option<String>,
-    /// The function's name.
-    pub name: String,
+    /// How PostgreSQL reads the entry: folded as PostgreSQL folds names (lower case unless
+    /// quoted). `None` for an entry with a name in backticks, which no PostgreSQL call is written
+    /// as: it never matches one.
+    pub postgres: Option<FunctionName>,
+    /// How MySQL and MariaDB read the entry: each name without its quotes, as written (a
+    /// database name is compared as written, a function's name whatever its case).
+    pub mysql: FunctionName,
     /// The entry as written in the config (shown, and written back unchanged).
     pub entry: String,
 }
 
+/// The names of an entry of `read_only_functions` ([`AllowedFunction`]) as one engine reads
+/// them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionName {
+    /// The schema (PostgreSQL) or the database (MySQL, MariaDB), when the entry names one
+    /// (`public.crypt`, `app.f`).
+    pub schema: Option<String>,
+    /// The function's name.
+    pub name: String,
+}
+
 impl AllowedFunction {
-    /// The entry `entry`, written as in a statement: `st_x`, `public.crypt`, `"MyFn"`,
-    /// `app."Fn"` (folded to lower case unless quoted, read by PostgreSQL's own parser). `None`
-    /// when it is not one or two names: empty, three names, arguments, anything else.
+    /// The entry `entry`: one name, or two separated by a `.` (a schema or database and the
+    /// function), each plain or quoted with `"` (`st_x`, `public.crypt`, `"MyFn"`, `app."Fn"`), or
+    /// with backticks as MySQL quotes (`` `my fn` ``, `` app.`Fn` ``). PostgreSQL reads one without
+    /// backticks with its own parser, folded to lower case unless quoted; MySQL and MariaDB read
+    /// each name as written, without its quotes. `None` when it is not one or two names (empty,
+    /// three names, arguments, anything else) or, without backticks, PostgreSQL's parser does not
+    /// read it as a function's name (a keyword such as `select`).
     pub fn parse(entry: &str) -> Option<Self> {
-        if !plain_name(entry.trim()) {
-            return None;
-        }
-        let stmts = super::parse(&format!("SELECT {entry}()"))?;
-        let [stmt] = stmts.as_slice() else { return None };
-        let (_, select) = super::node(stmt).filter(|(k, _)| *k == "SelectStmt")?;
-        let [target] = select["target_list"].as_array()?.as_slice() else { return None };
-        let (_, target) = super::node(target).filter(|(k, _)| *k == "ResTarget")?;
-        if target["name"].as_str().is_some_and(|n| !n.is_empty()) {
-            return None;
-        }
-        let (_, call) = super::node(&target["val"]).filter(|(k, _)| *k == "FuncCall")?;
-        let names: Vec<&str> = call["funcname"].as_array()?.iter().filter_map(super::text).collect();
-        match names.as_slice() {
-            [f] => Some(Self { schema: None, name: f.to_string(), entry: entry.to_string() }),
-            [s, f] => Some(Self { schema: Some(s.to_string()), name: f.to_string(), entry: entry.to_string() }),
-            _ => None,
-        }
+        let parts = names(entry.trim())?;
+        let backticks = parts.iter().any(|(_, quote)| *quote == Some('`'));
+        let postgres = if backticks { None } else { Some(postgres_name(entry)?) };
+        let mut unquoted = parts.into_iter().map(|(name, _)| name);
+        let mysql = match (unquoted.next(), unquoted.next()) {
+            (Some(name), None) => FunctionName { schema: None, name },
+            (Some(schema), Some(name)) => FunctionName { schema: Some(schema), name },
+            (None, _) => return None,
+        };
+        Some(Self { postgres, mysql, entry: entry.to_string() })
     }
 
-    /// Whether a call by `name` is this function: one without a schema matches the name
-    /// however it is qualified; one with a schema only a call qualified with that schema (also
-    /// with a database), never an unqualified one, which the search path resolves.
+    /// Whether a PostgreSQL call by `name` is this function: one without a schema matches the
+    /// name however it is qualified; one with a schema only a call qualified with that schema
+    /// (also with a database), never an unqualified one, which the search path resolves. An entry
+    /// PostgreSQL does not read (backticks) matches none.
     pub fn matches(&self, name: &[String]) -> bool {
+        let Some(own) = &self.postgres else { return false };
         let Some((f, qualifiers)) = name.split_last() else { return false };
-        if *f != self.name {
+        if *f != own.name {
             return false;
         }
-        match &self.schema {
+        match &own.schema {
             None => true,
             Some(s) => matches!(qualifiers, [q] | [_, q] if q == s),
         }
     }
+
+    /// Whether a MySQL or MariaDB call `call` is this function: its name the same whatever its
+    /// case (routine names are not case-sensitive; compared by ASCII case only, so a name that
+    /// differs otherwise never matches), and the database exactly as written. One without a
+    /// database matches the name unqualified (whichever function the server finds by it: a
+    /// loadable one, else the stored one of the session's database) and qualified with any
+    /// database; one with a database only a call qualified with that database, never an
+    /// unqualified one, whose database the text does not show. A call written with more names
+    /// than a database and its function (a package's function on MariaDB) matches none.
+    pub fn matches_stored(&self, call: &StoredCall) -> bool {
+        let Some((f, qualifiers)) = call.names.split_last() else { return false };
+        if !f.eq_ignore_ascii_case(&self.mysql.name) {
+            return false;
+        }
+        match (&self.mysql.schema, qualifiers) {
+            (None, [] | [_]) => true,
+            (Some(d), [q]) => q == d,
+            _ => false,
+        }
+    }
 }
 
-/// Whether `text` is one name or two separated by a `.`, nothing else: each a plain identifier
-/// (a letter or `_`, then letters, digits, `_` or `$`) or a quoted one (`"…"`, `""` for a
-/// quote inside), no blanks, comments or words around them. A keyword is left to the parser,
-/// which rejects it as a function name.
-fn plain_name(text: &str) -> bool {
+/// A call in MySQL or MariaDB text of a function that is not a built-in
+/// ([`Risk::stored_calls`](super::Risk::stored_calls)): a stored function, or a loadable one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredCall {
+    /// Its names without their quotes, as written: `["f"]`, `["db", "f"]`.
+    pub names: Vec<String>,
+    /// The call as the text writes it (`db.f`, `` `F` ``): what a refusal names.
+    pub written: String,
+    /// It runs inside `EXPLAIN ANALYZE` (or MariaDB's `ANALYZE` of a statement), whose rollback
+    /// does not undo a write to a table that is not transactional: nothing lets it run on a
+    /// read-only policy.
+    pub measured: bool,
+}
+
+/// PostgreSQL's reading of entry `entry` (one or two names, [`names`]): `SELECT <entry>()` read
+/// by PostgreSQL's own parser. `None` when that is not a call of a function by that name.
+fn postgres_name(entry: &str) -> Option<FunctionName> {
+    let stmts = super::parse(&format!("SELECT {entry}()"))?;
+    let [stmt] = stmts.as_slice() else { return None };
+    let (_, select) = super::node(stmt).filter(|(k, _)| *k == "SelectStmt")?;
+    let [target] = select["target_list"].as_array()?.as_slice() else { return None };
+    let (_, target) = super::node(target).filter(|(k, _)| *k == "ResTarget")?;
+    if target["name"].as_str().is_some_and(|n| !n.is_empty()) {
+        return None;
+    }
+    let (_, call) = super::node(&target["val"]).filter(|(k, _)| *k == "FuncCall")?;
+    let names: Vec<&str> = call["funcname"].as_array()?.iter().filter_map(super::text).collect();
+    match names.as_slice() {
+        [f] => Some(FunctionName { schema: None, name: f.to_string() }),
+        [s, f] => Some(FunctionName { schema: Some(s.to_string()), name: f.to_string() }),
+        _ => None,
+    }
+}
+
+/// The names of `text` when it is one name or two separated by a `.`, nothing else: each a plain
+/// identifier (a letter or `_`, then letters, digits, `_` or `$`), as written, or a quoted one
+/// (`"…"`, `""` for a quote inside; `` `…` ``, ``` `` ``` for a backtick inside), without its
+/// quotes, with the quote it was written in; no blanks, comments or words around them. A keyword
+/// is left to the parser, which rejects it as a function name.
+fn names(text: &str) -> Option<Vec<(String, Option<char>)>> {
     let mut chars = text.chars().peekable();
-    let mut parts = 0;
+    let mut out = Vec::new();
     loop {
         match chars.next() {
-            Some('"') => {
-                let mut empty = true;
+            Some(q @ ('"' | '`')) => {
+                let mut name = String::new();
                 loop {
                     match chars.next() {
-                        Some('"') if chars.peek() == Some(&'"') => {
+                        Some(c) if c == q && chars.peek() == Some(&q) => {
                             chars.next();
-                            empty = false;
+                            name.push(q);
                         }
-                        Some('"') => break,
-                        Some(_) => empty = false,
-                        None => return false,
+                        Some(c) if c == q => break,
+                        Some(c) => name.push(c),
+                        None => return None,
                     }
                 }
-                if empty {
-                    return false;
+                if name.is_empty() {
+                    return None;
                 }
+                out.push((name, Some(q)));
             }
             Some(c) if c.is_alphabetic() || c == '_' => {
-                while chars.peek().is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == '$') {
-                    chars.next();
+                let mut name = c.to_string();
+                while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_' || *c == '$') {
+                    name.push(c);
                 }
+                out.push((name, None));
             }
-            _ => return false,
+            _ => return None,
         }
-        parts += 1;
         match chars.next() {
-            None => return parts <= 2,
-            Some('.') if parts < 2 => {}
-            Some(_) => return false,
+            None => return (out.len() <= 2).then_some(out),
+            Some('.') if out.len() < 2 => {}
+            Some(_) => return None,
         }
     }
 }

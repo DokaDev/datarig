@@ -61,9 +61,11 @@
 //! and `transaction_read_only` turned off (`read_write`), `PREPARE` (its text is not read:
 //! [`Danger::DynamicSql`]) and `EXECUTE` ([`Danger::UnknownPrepared`]; prepared statements are not
 //! remembered on MySQL), and a call of any function that is not a built-in
-//! ([`Risk::unchecked_call`]): an unqualified name may be a loadable function, code of the server's
-//! that a read-only transaction does not stop, and a stored function (`db.f()` too) may take user
-//! locks, sleep or read what the text does not show. Only the built-ins of [`BUILTINS`] are
+//! ([`Risk::unchecked_call`]) unless the environment allows it (`read_only_functions`, matched by
+//! [`Risk::stored_calls`]; never inside `EXPLAIN ANALYZE`): an unqualified name may be a loadable
+//! function, code of the server's that a read-only transaction does not stop, and a stored function
+//! (`db.f()` too) may take user locks, sleep or read what the text does not show; the server still
+//! refuses the writes of one the environment allows. Only the built-ins of [`BUILTINS`] are
 //! allowed, less [`SERVER_FILES`] and [`SERVER_ACTIONS`], less those only newer servers have
 //! ([`NEWER_THAN_OLDEST`]), and on MariaDB less the functions it does not provide
 //! ([`NOT_ON_MARIADB`]: it looks a call of one up as a stored function). A built-in counts only
@@ -83,15 +85,16 @@
 //!
 //! **Known limits.** What a function that is not a built-in does cannot be proven from the text, so
 //! the confirm does not ask about one (`SELECT db.delete_everything()` is a read to it, as on
-//! PostgreSQL) and a read-only policy refuses it. Code the text does not name is not seen at all: a
-//! view's query, a trigger, a generated column's expression, a column's `DEFAULT` function, or a
-//! stored function a view calls; on a read-only profile the server's `transaction_read_only` still
-//! refuses their writes, but not their user locks or sleeps. A built-in that a later server version
-//! removes (`MD5`, `SHA1` on 9.x) is still read as one. `SLEEP()` and `BENCHMARK()` only take time,
-//! as a long query does: they are reads. The hard guarantee is a read-only profile: the driver
-//! keeps the session's `transaction_read_only` on, so the server rejects any write, whatever runs
-//! it; the server still lets a `LOCK TABLES … READ`, a `HANDLER`, a `SELECT … FOR SHARE`, `SET
-//! GLOBAL`, `KILL` and `FLUSH` through, which is why they are refused here.
+//! PostgreSQL) and a read-only policy refuses it unless the environment allows it. Code the text
+//! does not name is not seen at all: a view's query, a trigger, a generated column's expression, a
+//! column's `DEFAULT` function, or a stored function a view calls; on a read-only profile the
+//! server's `transaction_read_only` still refuses their writes, but not their user locks or sleeps.
+//! A built-in that a later server version removes (`MD5`, `SHA1` on 9.x) is still read as one.
+//! `SLEEP()` and `BENCHMARK()` only take time, as a long query does: they are reads. The hard
+//! guarantee is a read-only profile: the driver keeps the session's `transaction_read_only` on, so
+//! the server rejects any write, whatever runs it; the server still lets a `LOCK TABLES … READ`, a
+//! `HANDLER`, a `SELECT … FOR SHARE`, `SET GLOBAL`, `KILL` and `FLUSH` through, which is why they
+//! are refused here.
 //!
 //! "Effectively every row" ([`NoWhere`]) for `UPDATE` and `DELETE` (multi-table forms too): no
 //! `WHERE` (a `LIMIT` alone does not count), a `WHERE` that is always true (`TRUE`, a number other
@@ -106,7 +109,7 @@ pub use super::mariadb::{
 };
 use super::repeat::NotRepeatable;
 use super::session_set::{Owner, SessionSet, SetProblem};
-use super::{Class, Danger, Explain, MAX_BYTES, MAX_DEPTH, NoWhere, Risk, THREAD};
+use super::{Class, Danger, Explain, MAX_BYTES, MAX_DEPTH, NoWhere, Risk, StoredCall, THREAD};
 use crate::sql::dialect::{Dialect, DollarQuotes, MySqlMode};
 use crate::sql::lexer::{Tok, is_space, lex_in};
 
@@ -734,6 +737,8 @@ struct Call {
     name: String,
     /// Its name as the text writes it, with its database if any (`db.f`, `` `F` ``).
     written: String,
+    /// Its names without their quotes, as written (`["db", "f"]`, `["F"]`).
+    names: Vec<String>,
     /// Written with its database (`db.f()`): a stored function.
     qualified: bool,
     /// How many arguments it is given (`None`: not known).
@@ -1244,6 +1249,11 @@ fn calls(ws: &[W], judge: Judge) -> Vec<Call> {
             continue;
         }
         let written = ws[first..=i].iter().map(|w| w.text).collect();
+        let names = ws[first..=i]
+            .iter()
+            .filter(|w| w.kind != Tok::Dot)
+            .map(|w| if w.kind == Tok::QuotedIdent { unquote(w.text) } else { w.text.to_string() })
+            .collect();
         let quoted = w.kind == Tok::QuotedIdent;
         // `JSON_TABLE (doc, 'path' COLUMNS (…))`: the table function's own syntax. Only the real
         // clause counts: a bare `COLUMNS` directly inside, right after the path's string and
@@ -1259,7 +1269,7 @@ fn calls(ws: &[W], judge: Judge) -> Vec<Call> {
                         && ws.get(j + 1).is_some_and(|w| w.kind == Tok::LParen)
                 })
             });
-        out.push(Call { name, written, qualified, args: args[i + 1], quoted, gap: ws[i + 1].gap, columns });
+        out.push(Call { name, written, names, qualified, args: args[i + 1], quoted, gap: ws[i + 1].gap, columns });
     }
     out
 }
@@ -1347,11 +1357,17 @@ fn with_calls(mut risk: Risk, ws: &[W], judge: Judge) -> Risk {
             risk.danger = risk.danger.or(danger);
         } else if !schema && (risk.explain == Explain::Plan || !sequence_write(&c, judge)) {
             risk.runs_code = true;
-            risk.unchecked_call = risk.unchecked_call.or(Some(c.written));
+            risk.unchecked_call = risk.unchecked_call.or_else(|| Some(c.written.clone()));
             // `EXPLAIN ANALYZE` runs it: what it writes where the rollback does not reach (a
-            // MyISAM table) stays, so it asks like code it cannot see.
-            if risk.explain == Explain::Analyze {
+            // MyISAM table) stays, so it asks like code it cannot see, and nothing lets it run on
+            // a read-only policy.
+            let measured = risk.explain == Explain::Analyze;
+            if measured {
                 risk.danger = risk.danger.or(Some(Danger::AnalyzeRunsCode));
+            }
+            let call = StoredCall { names: c.names, written: c.written, measured };
+            if !risk.stored_calls.contains(&call) {
+                risk.stored_calls.push(call);
             }
         }
     }

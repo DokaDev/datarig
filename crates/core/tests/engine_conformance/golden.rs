@@ -123,9 +123,10 @@ fn the_filter_call_lists_are_todays() {
 }
 
 /// What each engine's classifier rules answer besides the classifier: whether the environment's
-/// read-only functions apply (PostgreSQL only), whether a styled first page is checked by a
-/// re-run (PostgreSQL only: the allowlist's answer), and that no family risk ever names a call
-/// for the read-only context to look up (so that context is PostgreSQL's alone).
+/// read-only functions apply (PostgreSQL, MySQL, MariaDB) and its read-only extensions
+/// (PostgreSQL only), whether a styled first page is checked by a re-run (PostgreSQL only: the
+/// allowlist's answer), and that a family risk names its calls only as the family names a
+/// function (never for PostgreSQL's rules to look up), every unchecked call kept.
 #[test]
 fn risk_rules_on_every_engine() {
     use datarig_core::engine::{EngineId, Fact, Why};
@@ -133,13 +134,14 @@ fn risk_rules_on_every_engine() {
     for id in EngineId::ALL {
         let risk = id.spec().risk;
         let pg = *id == EngineId::Postgres;
-        let want = match id {
-            EngineId::Postgres => Fact::Known(()),
+        let (functions, extensions) = match id {
+            EngineId::Postgres => (Fact::Known(()), Fact::Known(())),
+            EngineId::MySql | EngineId::MariaDb => (Fact::Known(()), Fact::No(Why::NotOnEngine)),
             // Read-only profiles do not open on SQL Server.
-            EngineId::SqlServer => Fact::No(Why::NotBuilt),
-            EngineId::MySql | EngineId::MariaDb | EngineId::Sqlite => Fact::No(Why::NotOnEngine),
+            EngineId::SqlServer => (Fact::No(Why::NotBuilt), Fact::No(Why::NotOnEngine)),
+            EngineId::Sqlite => (Fact::No(Why::NotOnEngine), Fact::No(Why::NotOnEngine)),
         };
-        assert_eq!(risk.read_only_calls(), want, "{id:?}");
+        assert_eq!((risk.read_only_calls(), risk.read_only_extensions()), (functions, extensions), "{id:?}");
         for (sql, again) in [("SELECT 1", true), ("SELECT random()", false), ("DELETE FROM t", false)] {
             assert_eq!(risk.rerun_style(sql), pg.then_some(again), "{id:?} {sql}");
         }
@@ -150,6 +152,8 @@ fn risk_rules_on_every_engine() {
             for judged in [Judged::Own, Judged::WithSibling] {
                 let risk = d.engine().spec().risk.new_classifier(d, judged).classify(sql);
                 assert!(risk.unchecked_calls.is_empty(), "{d:?} {judged:?} {sql}: {:?}", risk.unchecked_calls);
+                let kept = |w: &String| risk.stored_calls.iter().any(|c| &c.written == w);
+                assert!(risk.unchecked_call.as_ref().is_none_or(kept), "{d:?} {judged:?} {sql}: {risk:?}");
             }
         }
     }

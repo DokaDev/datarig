@@ -495,11 +495,11 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     MySql,
-                    "run None | read-only UnknownFunction(\"public.my_function\") | read-only allowing my_function UnknownFunction(\"public.my_function\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
+                    "run None | read-only UnknownFunction(\"public.my_function\") | read-only allowing my_function ok | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
                 ),
                 (
                     MariaDb,
-                    "run None | read-only UnknownFunction(\"public.my_function\") | read-only allowing my_function UnknownFunction(\"public.my_function\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
+                    "run None | read-only UnknownFunction(\"public.my_function\") | read-only allowing my_function ok | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
                 ),
                 (
                     Engine::Sqlite,
@@ -521,11 +521,11 @@ pub fn cases() -> Vec<Case<&'static str>> {
                 ),
                 (
                     MySql,
-                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
+                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function ok | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
                 ),
                 (
                     MariaDb,
-                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function UnknownFunction(\"my_function\") | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
+                    "run None | read-only UnknownFunction(\"my_function\") | read-only allowing my_function ok | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"MY_FUNCTION\"])]) | read-only filter refused UncheckedCalls([\"MY_FUNCTION\"])",
                 ),
                 (
                     Engine::Sqlite,
