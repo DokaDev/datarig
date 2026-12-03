@@ -324,6 +324,7 @@ fn update_says_what_is_known_and_never_up_to_date_after_a_failure() {
     let at = "last_attempt = 2025-10-08T08:00:00Z\n";
     let (_, t) = say(Some(&format!("{at}result = \"ok\"\nlatest = \"0.1.0\"\n")), &[], false);
     assert!(t.contains(&format!("datarig {} is up to date (checked ", Version::running())), "{t}");
+    assert!(t.contains("(checked 1 day ago)"), "24 hours and 53 minutes before the fake's clock: {t}");
     for (result, why) in [
         ("unreachable", "could not reach api.github.com"),
         ("timed_out", "did not answer in time"),
@@ -336,7 +337,7 @@ fn update_says_what_is_known_and_never_up_to_date_after_a_failure() {
         assert!(t.contains("Not checked: ") && t.contains(why) && !t.contains("up to date"), "{result}: {t}");
     }
     let (_, t) = say(Some(at), &[], false);
-    assert!(t.contains("the last check did not finish"), "{t}");
+    assert!(t.contains("the last check did not finish (1 day ago)"), "{t}");
     let (_, t) = say(Some("latest = 9\n"), &[], false);
     assert!(t.contains("Not checked: update.toml could not be read"), "{t}");
     // A newer release known: the notice, even skipped or closed.

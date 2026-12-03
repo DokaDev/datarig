@@ -96,6 +96,33 @@ fn a_missing_file_knows_nothing_and_the_state_round_trips() {
 }
 
 #[test]
+fn times_are_written_in_utc_to_the_second_and_read_at_their_offset() {
+    let d = dir("times");
+    let path = d.join(FILE);
+    let state = State {
+        last_attempt: Some(t("2026-11-06T09:12:00.987654321Z")),
+        reminded: Some((v("0.39.1"), t("0999-01-02T03:04:05+09:00"))),
+        ..State::default()
+    };
+    save(&path, &state).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    for line in
+        ["last_attempt = 2026-11-06T09:12:00Z", "reminded = { version = \"0.39.1\", at = 0999-01-01T18:04:05Z }"]
+    {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    let read = load(&path).unwrap();
+    assert_eq!(read.last_attempt, Some(t("2026-11-06T09:12:00Z")));
+    assert_eq!(read.reminded, Some((v("0.39.1"), t("0999-01-01T18:04:05Z"))));
+    let other = "last_attempt = 2026-11-06T18:12:00.5+09:00\nreminded = { version = \"0.39.1\", at = 2026-11-06 09:13:00-01:30 }\n";
+    std::fs::write(&path, other).unwrap();
+    let read = load(&path).unwrap();
+    assert_eq!(read.last_attempt, Some(t("2026-11-06T09:12:00.5Z")));
+    assert_eq!(read.reminded, Some((v("0.39.1"), t("2026-11-06T10:43:00Z"))));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn every_outcome_round_trips_and_one_a_newer_version_wrote_is_kept() {
     let d = dir("outcomes");
     let path = d.join(FILE);
@@ -174,6 +201,7 @@ fn the_check_is_due_once_a_day() {
     assert_eq!(decide(now, &hung, &on()), Decision::NotDue);
     // A clock that went back cannot hold checks off for ever.
     assert_eq!(decide(now, &at("2026-11-06T09:59:00Z"), &on()), Decision::NotDue);
+    assert_eq!(decide(now, &at("2026-11-06T10:00:00Z"), &on()), Decision::NotDue, "an hour ahead still counts");
     assert_eq!(decide(now, &at("2026-11-06T10:00:01Z"), &on()), Decision::Due);
     assert_eq!(decide(now, &at("2027-11-06T09:00:00Z"), &on()), Decision::Due);
 }
@@ -252,11 +280,17 @@ fn the_notice_tells_about_a_newer_release_until_skipped_and_again_a_week_after_c
     let mut s = base.clone();
     s.remind(v("0.39.1"), t("2026-11-01T09:00:01Z"));
     assert_eq!(notice_for(&s, on()), None);
+    s.remind(v("0.39.1"), t("2026-10-30T09:00:01Z"));
+    assert_eq!(notice_for(&s, on()), None, "a second short of seven days");
     s.remind(v("0.39.1"), t("2026-10-30T09:00:00Z"));
     assert_eq!(notice_for(&s, on()), Some(v("0.39.1")));
     s.remind(v("0.39.0"), t("2026-11-06T08:00:00Z"));
     assert_eq!(notice_for(&s, on()), Some(v("0.39.1")));
     // A close in the future (the clock went back) holds nothing off.
+    s.remind(v("0.39.1"), t("2026-11-06T10:00:00Z"));
+    assert_eq!(notice_for(&s, on()), None, "an hour ahead still counts");
+    s.remind(v("0.39.1"), t("2026-11-06T10:00:01Z"));
+    assert_eq!(notice_for(&s, on()), Some(v("0.39.1")));
     s.remind(v("0.39.1"), t("2026-11-08T09:00:00Z"));
     assert_eq!(notice_for(&s, on()), Some(v("0.39.1")));
     // Checks off: no notice. A second instance tells (it does not check).

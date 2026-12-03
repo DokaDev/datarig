@@ -1,4 +1,6 @@
-//! The local time zone.
+//! The local time zone, and the local time of day and file name stamps read in it.
+
+use std::time::SystemTime;
 
 use jiff::tz::TimeZone;
 
@@ -7,3 +9,18 @@ use jiff::tz::TimeZone;
 pub fn zone() -> TimeZone {
     TimeZone::try_system().or_else(|_| TimeZone::try_system_with_tz_env(None)).unwrap_or(TimeZone::UTC)
 }
+
+/// `at` in the local time zone as a stamp for a file's name: `20240305-070809`.
+pub fn file_stamp(at: SystemTime) -> String {
+    chrono::DateTime::<chrono::Local>::from(at).format("%Y%m%d-%H%M%S").to_string()
+}
+
+/// The local time of day at `at`: (hour, minute).
+pub fn time_of_day(at: SystemTime) -> (u32, u32) {
+    use chrono::Timelike;
+    let local = chrono::DateTime::<chrono::Local>::from(at);
+    (local.hour(), local.minute())
+}
+
+#[cfg(test)]
+mod tests;

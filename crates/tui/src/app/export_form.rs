@@ -304,7 +304,7 @@ impl App {
             completion: None,
             folder,
             stem: self.export_stem(),
-            stamp: chrono::Local::now().format("%Y%m%d-%H%M%S").to_string(),
+            stamp: datarig_core::local_time::file_stamp(std::time::SystemTime::now()),
             focus: ExportField::Scope,
             error: None,
             hits: Vec::new(),

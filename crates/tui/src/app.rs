@@ -363,9 +363,7 @@ pub type WallClock = Arc<dyn Fn() -> std::time::SystemTime + Send + Sync>;
 
 /// The local time of day by the system's clock and time zone.
 fn local_time_of_day() -> (u32, u32) {
-    use chrono::Timelike;
-    let now = chrono::Local::now();
-    (now.hour(), now.minute())
+    datarig_core::local_time::time_of_day(std::time::SystemTime::now())
 }
 
 #[derive(Default, Clone, Debug)]
