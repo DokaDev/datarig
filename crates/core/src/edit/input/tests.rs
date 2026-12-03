@@ -1,5 +1,5 @@
 use super::*;
-use crate::driver::structure::{ColumnFill, StructureColumn};
+use crate::driver::structure::{Collation, ColumnFill, StructureColumn};
 use crate::edit::Exactness;
 use crate::sql::dialect::{DollarQuotes, MySqlMode};
 
@@ -616,4 +616,61 @@ fn mysql_floats_of_fixed_digits_take_back_what_the_server_shows() {
     let float = column("float(20,15)", ValueKind::Float, &[]);
     assert_eq!(check_input(MY, &float, "0.100000001490116"), OK);
     assert!(matches!(check_input(MY, &float, "0.100000001490117"), Err(Invalid::Rounded { .. })));
+}
+
+/// A SQL Server text column of `type_name` whose structure names code page `code_page` (`None`:
+/// names none, as for a Unicode type).
+fn mssql_text(type_name: &str, code_page: Option<&str>) -> TableColumn {
+    let mut c = column(type_name, ValueKind::Text, &[]);
+    let charset = code_page.map(str::to_string);
+    c.column.collation = Some(Collation { name: "Latin1_General_100_CI_AS".into(), charset, deterministic: true });
+    c
+}
+
+/// SQL Server keeps a `char`, `varchar` or `text` column's text in its collation's code page, and
+/// stores a character the code page lacks as `?` or a character like it without a word: a
+/// value is taken where the code page gives back each of its characters, else the first it
+/// lacks is named. A `_UTF8` collation keeps every character; a code page not known, ASCII
+/// alone. `varchar(n)` holds `n` bytes of the code page.
+#[test]
+fn sql_server_text_is_taken_where_the_columns_code_page_keeps_it() {
+    const MS: Dialect = Dialect::Mssql;
+    let lacks = |character: char, code_page: u32| Err(Invalid::NotInCodePage { character, code_page });
+    let utf8 = mssql_text("varchar(10)", Some("65001"));
+    assert_eq!(check_input(MS, &utf8, "caf\u{e9} \u{d55c}"), OK);
+    assert_eq!(check_input(MS, &utf8, "\u{1f600}"), OK);
+    assert_eq!(check_input(MS, &utf8, "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}"), OK, "ten bytes");
+    assert_eq!(check_input(MS, &utf8, "\u{d55c}\u{d55c}\u{d55c}\u{d55c}"), Err(Invalid::TooManyBytes { max: 10 }));
+    assert_eq!(check_input(MS, &utf8, "abcdefghijk"), Err(Invalid::TooLong { max: 10 }));
+    let latin = mssql_text("varchar(10)", Some("1252"));
+    assert_eq!(check_input(MS, &latin, "caf\u{e9} \u{20ac}5"), OK);
+    assert_eq!(check_input(MS, &latin, "caf\u{e9} \u{d55c}"), lacks('\u{d55c}', 1252));
+    assert_eq!(check_input(MS, &latin, "\u{101}"), lacks('\u{101}', 1252), "best fit: stored as a");
+    let korean = mssql_text("varchar(10)", Some("949"));
+    assert_eq!(check_input(MS, &korean, "\u{d55c}\u{ae00} ok"), OK);
+    assert_eq!(check_input(MS, &korean, "caf\u{e9}"), lacks('\u{e9}', 949), "best fit: stored as e");
+    assert_eq!(
+        check_input(MS, &korean, "\u{d55c}\u{d55c}\u{d55c}\u{d55c}\u{d55c}a"),
+        Err(Invalid::TooManyBytes { max: 10 })
+    );
+    let fixed = mssql_text("char(4)", Some("949"));
+    assert_eq!(check_input(MS, &fixed, "\u{d55c}\u{ae00}"), OK);
+    assert_eq!(check_input(MS, &fixed, "\u{d55c} "), Err(Invalid::TrailingSpaces));
+    assert_eq!(check_input(MS, &fixed, "\u{d55c}\u{ae00}a"), Err(Invalid::TooManyBytes { max: 4 }));
+    let old = mssql_text("text", Some("1252"));
+    assert_eq!(check_input(MS, &old, "na\u{ef}ve"), OK);
+    assert_eq!(check_input(MS, &old, "\u{d55c}"), lacks('\u{d55c}', 1252));
+    // A type of the user's over varchar: by the code page its structure names.
+    let alias = mssql_text("code", Some("1252"));
+    assert_eq!(check_input(MS, &alias, "caf\u{e9}"), OK);
+    assert_eq!(check_input(MS, &alias, "\u{d55c}"), lacks('\u{d55c}', 1252));
+    // A code page not known, or one whose table is not taken (Chinese): ASCII alone.
+    for unknown in [mssql_text("varchar(10)", Some("0")), mssql_text("varchar(10)", Some("936"))] {
+        assert_eq!(check_input(MS, &unknown, "plain ~"), OK);
+        assert_eq!(check_input(MS, &unknown, "\u{4e2d}"), Err(Invalid::CodePage));
+    }
+    assert_eq!(check_input(MS, &column("varchar(10)", ValueKind::Text, &[]), "caf\u{e9}"), Err(Invalid::CodePage));
+    // A Unicode type keeps every character.
+    let unicode = mssql_text("nvarchar(10)", None);
+    assert_eq!(check_input(MS, &unicode, "caf\u{e9} \u{d55c}\u{1f600}"), OK);
 }

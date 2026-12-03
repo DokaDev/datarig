@@ -156,9 +156,12 @@ refused, with the reason, when it would be stored as something else. Some of the
 - "not a date (YYYY-MM-DD)", "not a date and time (YYYY-MM-DD HH:MM:SS)", "more than 3 digits of
   a second" (a PostgreSQL value with a time zone needs its offset, such as `+09`)
 - "longer than 20 characters", "ends in spaces, which a CHAR column drops" (MySQL)
-- "holds a character outside ASCII, which a varchar column may store as ?" (SQL Server: a
-  `char`, `varchar` or `text` column, whose code page may lack the character; the server would
-  store `?` and say nothing)
+- "“ā” (U+0101) is not in code page 1252, which would store it as ? or as another character"
+  (SQL Server: a `char`, `varchar` or `text` column whose code page lacks the character; the
+  server would store `?` or a character like it and say nothing), "takes more than 20 bytes in
+  the column's code page", and "holds a character outside ASCII, which a varchar column may
+  store as ?" where the app does not check the column's code page (see
+  [SQL Server](sqlserver.md))
 - "not bytes as shown: \x and hexadecimal digits in pairs" (MySQL: `0x` and upper-case digits)
 - "real would store it rounded, as …" (a floating-point value must read back as typed)
 - a MySQL `TIME` is typed `H:MM` or `H:MM:SS` (`838:59:59`, `-01:30:00`, `8:3:2`), or with days

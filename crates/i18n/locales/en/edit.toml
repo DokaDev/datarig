@@ -84,6 +84,8 @@
 "edit.invalid.rounded" = "{type_name} would store it rounded, as {stored}"
 "edit.invalid.trailing_spaces" = "ends in spaces, which a CHAR column drops"
 "edit.invalid.code_page" = "holds a character outside ASCII, which a varchar column may store as ?"
+"edit.invalid.not_in_code_page" = "“{character}” ({code_point}) is not in code page {code_page}, which would store it as ? or as another character"
+"edit.invalid.too_many_bytes" = "takes more than {max} bytes in the column's code page"
 "edit.nothing_pending" = "No pending changes"
 "edit.preview.title" = "Apply changes: {table}"
 "edit.preview.updates" = { one = "{count} update", other = "{count} updates" }

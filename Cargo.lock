@@ -1019,6 +1019,7 @@ name = "datarig-core"
 version = "0.46.0"
 dependencies = [
  "chrono",
+ "encoding_rs",
  "futures",
  "keyring",
  "pg_query",

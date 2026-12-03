@@ -1645,6 +1645,12 @@ impl App {
             I::Rounded { type_name, stored } => Msg::EditInvalidRounded { type_name, stored },
             I::TrailingSpaces => Label::EditInvalidTrailingSpaces.into(),
             I::CodePage => Label::EditInvalidCodePage.into(),
+            I::NotInCodePage { character, code_page } => Msg::EditInvalidNotInCodePage {
+                character: crate::text::escape_controls(&character.to_string()),
+                code_point: format!("U+{:04X}", u32::from(character)),
+                code_page: code_page.to_string(),
+            },
+            I::TooManyBytes { max } => Msg::EditInvalidTooManyBytes { max: max.to_string() },
         };
         Err(self.i18n.msg(&msg).to_string())
     }
