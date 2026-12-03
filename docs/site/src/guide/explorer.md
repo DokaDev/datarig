@@ -59,7 +59,8 @@ session. Because the explorer is narrow, the status bar shows the whole line und
 **A lookup never waits on another session.** A table another session locks (an `ALTER TABLE`,
 a `VACUUM FULL`, a migration waiting for its lock) says the structure is unavailable because
 the table is locked, without queueing behind that lock: at once when the lock is already there,
-after at most 2 s when it is taken while the structure is read.
+after at most 2 s when it is taken while the structure is read. On SQL Server it asks again a few
+times first, and says so after about 0.6 s ([SQL Server](sqlserver.md)).
 
 ## Filter
 

@@ -80,3 +80,22 @@ fn the_metadata_session_answers_the_trees_reads_and_no_statement() {
     };
     assert!(!serves(&run));
 }
+
+#[test]
+fn a_read_a_lock_stays_in_the_way_of_is_sent_again_after_each_pause_then_gives_up() {
+    let pauses: Vec<Option<Duration>> = (1..=5).map(|tries| pause_before_next(tries, true)).collect();
+    let ms = |n| Some(Duration::from_millis(n));
+    assert_eq!(pauses, vec![ms(50), ms(150), ms(400), None, None]);
+    assert!(LOCKED_PAUSES.iter().sum::<Duration>() < Duration::from_secs(1));
+}
+
+#[test]
+fn a_read_that_failed_otherwise_is_never_sent_again() {
+    for tries in 1..=5 {
+        assert_eq!(pause_before_next(tries, false), None, "try {tries}");
+    }
+    // Only the server's "lock request time out" is a lock in the way.
+    assert!(!lock_in_the_way(&tiberius::error::Error::Protocol("cut".into())));
+    let reset = tiberius::error::Error::Io { kind: std::io::ErrorKind::ConnectionReset, message: "reset".into() };
+    assert!(!lock_in_the_way(&reset));
+}

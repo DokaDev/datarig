@@ -32,6 +32,14 @@ a comment, and nothing of the text is sent ([SQL editor](editor.md#running-state
 many more were read and not shown. Showing them all is
 [#705](https://github.com/DokaDev/datarig/issues/705).
 
+**Lookups never wait for a lock.** The explorer's lookups (the schemas, the tables of a schema,
+a table's structure, the keys, a DDL) never wait inside the server for another session's lock.
+When a lock is in the way, datarig asks again three times within about 0.6 s, so a lock the
+server holds only for a moment (as it does while it updates the statistics of its own catalogue
+after tables were created or dropped) does not show. A schema change another session has not
+committed still makes the lookup say the object is locked, after those 0.6 s
+([#689](https://github.com/DokaDev/datarig/issues/689)).
+
 ## What datarig does on SQL Server
 
 | What | On SQL Server | Notes |
