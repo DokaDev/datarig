@@ -21,7 +21,6 @@ path = "src/main.rs"
 
 [dependencies]
 arboard.workspace = true
-chrono.workspace = true
 datarig-core.workspace = true
 datarig-export-formats.workspace = true
 datarig-i18n.workspace = true
@@ -33,6 +32,8 @@ datarig-driver-sqlite.workspace = true
 datarig-ssh.workspace = true
 crossterm.workspace = true
 futures.workspace = true
+# The update check's times.
+jiff.workspace = true
 log.workspace = true
 ratatui.workspace = true
 regex.workspace = true

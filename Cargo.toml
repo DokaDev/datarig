@@ -50,7 +50,6 @@ datarig-update = { path = "crates/update" }
 arboard = { version = "3.6", default-features = false }
 # The Parquet export's byte strings: one buffer per column of a row group, sliced (parquet's own).
 bytes = "1"
-chrono = "0.4.45"
 # known_hosts: hashed host names (`|1|salt|hash`, HMAC-SHA1) and their base64. Already in the
 # tree through russh.
 data-encoding = "2.11"
@@ -63,8 +62,9 @@ fallible-iterator = "0.2"
 futures = "0.3"
 hmac = "0.13"
 insta = "1.48.0"
-# Dates and times in the local time zone: the system's zone database on Linux and macOS (the
-# `TZ` variable, `/etc/localtime`), a copy bundled into the binary on Windows.
+# Dates and times: the local time zone from the system's zone database on Linux and macOS (the
+# `TZ` variable, `/etc/localtime`) and a copy bundled into the binary on Windows; the update
+# check's times.
 jiff = "1.1"
 keyring = "4.2.0"
 log = "0.4"

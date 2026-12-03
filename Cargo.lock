@@ -1018,7 +1018,6 @@ dependencies = [
 name = "datarig-core"
 version = "0.47.0"
 dependencies = [
- "chrono",
  "encoding_rs",
  "futures",
  "jiff",
@@ -1149,7 +1148,6 @@ name = "datarig-tui"
 version = "0.47.0"
 dependencies = [
  "arboard",
- "chrono",
  "crossterm",
  "datarig-core",
  "datarig-driver-mssql",
@@ -1162,6 +1160,7 @@ dependencies = [
  "datarig-update",
  "futures",
  "insta",
+ "jiff",
  "log",
  "mysql_async",
  "ratatui",

@@ -721,7 +721,7 @@ impl App {
     /// `~/Downloads/<name>-<YYYYMMDD-HHMMSS>.<ext>`: the table's name for a table tab, else the
     /// tab's.
     pub(super) fn default_export_path(&self, format: ExportFormat) -> PathBuf {
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let stamp = datarig_core::local_time::file_stamp(std::time::SystemTime::now());
         self.export_folder().join(format!("{}-{stamp}.{}", self.export_stem(), format.extension()))
     }
 
