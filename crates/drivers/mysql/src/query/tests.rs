@@ -701,3 +701,77 @@ fn only_user_written_text_is_checked_for_mariadb_comments() {
     let judged = DbCommand::Judged { judged: Judged::WithSibling, command: Box::new(count) };
     assert!(user_written(&judged).is_empty());
 }
+
+/// Every way of setting a session or its next transaction read-write is refused on a read-only
+/// session before it is sent, on both engines' rules.
+#[test]
+fn a_read_only_session_sends_nothing_that_sets_read_write() {
+    for sql in [
+        "SET TRANSACTION READ WRITE",
+        "SET SESSION TRANSACTION READ WRITE",
+        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ WRITE",
+        "SET transaction_read_only = 0",
+        "SET SESSION transaction_read_only = 0",
+        "SET SESSION transaction_read_only = OFF",
+        "SET LOCAL transaction_read_only = 0",
+        "SET @@transaction_read_only = 0",
+        "SET @@transaction_read_only := 0",
+        "SET @@SESSION.transaction_read_only = 0",
+        "SET @@session.transaction_read_only = FALSE",
+        "SET @@LOCAL.transaction_read_only = 0",
+        "SET SESSION transaction_read_only = DEFAULT",
+        "SET transaction_read_only = @x",
+        "SET tx_read_only = 0",
+        "SET @@tx_read_only = 0",
+        "SET SESSION tx_read_only = OFF",
+        "SET @@SESSION.tx_read_only = 0",
+        "SET `transaction_read_only` = 0",
+        "SET @@`transaction_read_only` = 0",
+        "SET NAMES utf8mb4, transaction_read_only = 0",
+        "SET @a = 1, @@transaction_read_only = 0",
+        "SET STATEMENT transaction_read_only = 0 FOR SELECT 1",
+        "SET STATEMENT tx_read_only = 0 FOR SELECT 1",
+        "SELECT /*+ SET_VAR(transaction_read_only = OFF) */ 1",
+        "START TRANSACTION READ WRITE",
+        "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ WRITE",
+        "BEGIN WORK; SET TRANSACTION READ WRITE",
+    ] {
+        for judge in [risk::Judge::mysql(MODE), risk::Judge::mariadb(MODE)] {
+            for judged in [Judged::Own, Judged::WithSibling] {
+                let r = risk::classify(sql, judge.judged(judged));
+                assert!(r.read_write || r.read_only().is_err(), "{sql} ({judge:?}, {judged:?}): {r:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_diagnostic_statement_is_one_and_nothing_else() {
+    let d = Dialect::MySql(MODE);
+    for sql in [
+        "SHOW WARNINGS",
+        "show errors",
+        "SHOW WARNINGS LIMIT 10",
+        "SHOW ERRORS LIMIT 2, 5",
+        "SHOW WARNINGS LIMIT 5 OFFSET 2",
+        "SHOW COUNT(*) WARNINGS",
+        "SHOW COUNT ( * ) ERRORS",
+        "/* note */ SHOW WARNINGS -- last",
+    ] {
+        assert!(diagnostic(sql, d), "{sql}");
+    }
+    for sql in [
+        "SHOW TABLES",
+        "SHOW WARNINGS LIMIT @n",
+        "SHOW WARNINGS LIMIT",
+        "SHOW WARNINGS;",
+        "SHOW WARNINGS /*! LIMIT 1 */",
+        "SHOW COUNT(*) WARNINGS LIMIT 1",
+        "SELECT @@warning_count",
+        "GET DIAGNOSTICS @n = NUMBER",
+        "SHOW WARNINGS; SELECT 1",
+        "",
+    ] {
+        assert!(!diagnostic(sql, d), "{sql}");
+    }
+}

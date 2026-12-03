@@ -113,7 +113,8 @@ estimate = { to_result = 2, total = 2 }
 insert = { to_result = 1, total = 1 }
 select_small_in_block = { to_result = 1, total = 1 }
 insert_in_block = { to_result = 1, total = 1 }
-ro_select_small = { to_result = 1, total = 1 }
+# A read-only session confirms its read-only mode after each statement, before it answers.
+ro_select_small = { to_result = 2, total = 2 }
 table_structure = { to_result = 1, total = 1 }
 table_ddl = { to_result = 1, total = 1 }
 

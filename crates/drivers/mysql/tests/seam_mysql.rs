@@ -1242,3 +1242,75 @@ async fn a_line_of_the_other_engine_without_a_number_leaves_dollar_quotes_unknow
     assert!(got.as_ref().is_err_and(dollar_refusal), "{got:?}");
     assert!(proxy.queries().iter().all(|q| !q.contains('$')), "{:?}", proxy.queries());
 }
+
+/// A read-only session confirms its read-only mode with one statement right after each
+/// statement of a run, before anything else is sent. A statement that leaves warnings keeps them
+/// for `SHOW WARNINGS`: the confirmation then comes right before the next statement that is not
+/// a diagnostic one. When the confirmation fails, the session is rolled back and closed
+/// (`ReadOnlyLost`), and nothing else is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_session_confirms_its_mode_after_each_statement() {
+    let test = "a_read_only_session_confirms_its_mode_after_each_statement";
+    let Some(url) = my_url(test) else { return };
+    let proxy = Proxy::start(&upstream(&url)).await;
+    let (tx, rx) = unbounded_channel();
+    let tag = format!("seam{}-{test}", std::process::id());
+    let o = ConnectOptions::new(PAGE, SessionRole::Query, &tag).read_only(true);
+    let session = MyDriver.connect(&profile(&proxy.url(&url)), SessionRole::Query, o, tx);
+    let mut c = Conn { session, rx };
+    loop {
+        match c.next(15).await {
+            DbEvent::Connected => break,
+            DbEvent::ConnectFailed { error, .. } => panic!("connect failed: {error:?}"),
+            _ => {}
+        }
+    }
+    let confirms = |q: &str| q.starts_with("SET SESSION ") && q.contains("_read_only = IF(@@SESSION.");
+    // What the session sent since `from`, without its own page limits.
+    let sent = |from: usize| -> Vec<String> {
+        proxy.queries()[from..].iter().filter(|q| !q.starts_with("SET SESSION sql_select_limit")).cloned().collect()
+    };
+    // Each statement of a run, then its confirmation.
+    let from = proxy.queries().len();
+    c.ok(1, "SELECT 1").await;
+    let evs = c.run(2, &["SELECT 2", "SELECT 3"]).await;
+    assert!(!matches!(evs.last(), Some(DbEvent::Failed { .. })), "{evs:?}");
+    let got = sent(from);
+    assert_eq!(got.len(), 6, "{got:?}");
+    for (i, statement) in ["SELECT 1", "SELECT 2", "SELECT 3"].iter().enumerate() {
+        assert_eq!(got[2 * i], *statement, "{got:?}");
+        assert!(confirms(&got[2 * i + 1]), "{got:?}");
+    }
+    let confirm = got[1].clone();
+    // A warning stays for `SHOW WARNINGS`; the next statement confirms first.
+    let from = proxy.queries().len();
+    c.ok(3, "SELECT CAST('1a' AS SIGNED)").await;
+    let evs = c.ok(4, "SHOW WARNINGS").await;
+    assert!(
+        matches!(evs.last(), Some(DbEvent::Page { rows, .. }) if rows.iter().any(|r| r.iter().any(|v| v.as_deref() == Some("1292")))),
+        "{evs:?}"
+    );
+    c.ok(5, "SELECT 4").await;
+    let got = sent(from);
+    assert_eq!(got.len(), 5, "{got:?}");
+    assert_eq!(got[0], "SELECT CAST('1a' AS SIGNED)", "{got:?}");
+    assert_eq!(got[1], "SHOW WARNINGS", "{got:?}");
+    assert!(confirms(&got[2]) && got[3] == "SELECT 4" && confirms(&got[4]), "{got:?}");
+    // A confirmation that fails ends the session.
+    proxy.fault_start(&confirm, Fault::Instead("SELECT zz_seam_no_such_column".into()));
+    let from = proxy.queries().len();
+    let evs = c.run(6, &["SELECT 5", "SELECT 6"]).await;
+    assert!(matches!(evs.last(), Some(DbEvent::Failed { error: DbError::ReadOnlyLost, .. })), "{evs:?}");
+    let lost = loop {
+        if let DbEvent::Lost { error } = c.next(15).await {
+            break error;
+        }
+    };
+    assert_eq!(lost, DbError::ReadOnlyLost);
+    assert!(!proxy.fault_pending());
+    let got = sent(from);
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(got[0], "SELECT 5", "{got:?}");
+    assert!(confirms(&got[1]), "{got:?}");
+    assert_eq!(got[2], "ROLLBACK", "{got:?}");
+}

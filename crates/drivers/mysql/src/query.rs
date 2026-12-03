@@ -66,13 +66,13 @@
 //! an executable comment that does, then turns it on again): the app refuses everything its
 //! read-only policy does not let through before it is sent, and the session refuses it again
 //! ([`DbError::ReadWriteRefused`]), with the functions the environment allowed when it connected
-//! (`read_only_functions`). The server refuses the writes of such a function, also after it turns
-//! read-only off (in the same statement), but not those of the statements after it: after every
-//! statement the session checks what the server says, and asks it after code of the server's ran
-//! (a function may turn the reports off first). A session that is not read-only any more (the
-//! tracked or asked variable, or no answer), or a transaction that is not read-only (the status
-//! flags), is rolled back and closed at once ([`DbError::ReadOnlyLost`]). Only an account without
-//! write privileges is read-only whatever runs.
+//! (`read_only_functions`). After every statement of the user's text, and every read of the
+//! app's made from it, before anything else runs on the session, the session holds its mode: one
+//! statement sets its read-only on again, only when it is on ([`crate::session::hold_read_only`]).
+//! A session that is not read-only any more (that statement fails or is not answered, or the
+//! tracked variable says so), or a transaction that is not read-only (the status flags), is
+//! rolled back and closed at once ([`DbError::ReadOnlyLost`]). Only an account without write
+//! privileges is read-only whatever runs.
 //!
 //! **Cancel**: `KILL QUERY` of the session's connection from a connection of its own
 //! (`session::Killer`), only while a statement of the session is on its way or running (`busy`);
@@ -250,6 +250,10 @@ struct State {
     /// what that code changes in the session (`SET time_zone`, `SET NAMES`, `SET sql_mode`) the
     /// server does not report, so the session asks once it ended ([`after`]).
     routine: bool,
+    /// A read-only session sent a statement of the user's text (or a read of the app's made from
+    /// it) and has not held its mode since ([`hold_mode`]): it does so before anything else runs
+    /// on it.
+    unheld: bool,
     /// The statement running now sets the next transaction's own settings, or may set them
     /// ([`sets_next_transaction`]): once it ended the session takes it ([`Tracked::next_once`]).
     sets_next: SetsNext,
@@ -535,6 +539,7 @@ pub(crate) async fn query_loop(
         values,
         isolation,
         routine: false,
+        unheld: false,
         sets_next: SetsNext::No,
         limit: Limit { current: select_limit, user: None },
         // Autocommit as the start-up statements left it (set up on, unless they turned it off).
@@ -590,6 +595,24 @@ pub(crate) async fn query_loop(
                 let _ = events.send(answer);
             }
             continue;
+        }
+        // A mode left to hold ([`after`]) is held before a command that sends anything; a run
+        // holds it before each of its statements that is not a diagnostic one.
+        if s.unheld
+            && let Next::Command(cmd) = &next
+            && sends_first(cmd)
+        {
+            let stop = match hold_mode(&mut conn, &mut link, &env, &mut s).await {
+                Ok(None) => None,
+                Ok(Some(error)) => Some(Stop::Lost(error)),
+                Err(closed) => Some(Stop::from(closed)),
+            };
+            if let Some(stop) = stop {
+                if let (Stop::Lost(error), Next::Command(cmd)) = (&stop, next) {
+                    unanswered(&events, cmd, error);
+                }
+                break stop;
+            }
         }
         let done = match next {
             Next::Command(DbCommand::Execute { id, statements, paging, tx, max_rows }) => {
@@ -798,6 +821,23 @@ fn judged_on_fewer(judged: Judged, session: Judged) -> bool {
 
 /// Answer a request the session took and did not get to before it was lost (`error`, why): a
 /// run fails with it, as a running statement does; a count or a check gets it as its result.
+/// Whether command `cmd` sends a statement of its own before any of the user's statements a run
+/// sends (each of those holds the session's mode itself, [`statement`]).
+fn sends_first(cmd: &DbCommand) -> bool {
+    matches!(
+        cmd,
+        DbCommand::Resume { .. }
+            | DbCommand::EndTx { .. }
+            | DbCommand::Count { .. }
+            | DbCommand::GroupCount { .. }
+            | DbCommand::Estimate { .. }
+            | DbCommand::CheckRepeat { .. }
+            | DbCommand::Export { .. }
+            | DbCommand::ApplyEdits { .. }
+            | DbCommand::ServerSession { .. }
+    )
+}
+
 fn unanswered(events: &UnboundedSender<DbEvent>, c: DbCommand, error: &DbError) {
     let ev = match c {
         DbCommand::Execute { id, .. } | DbCommand::Resume { id, .. } | DbCommand::EndTx { id, .. } => {
@@ -1079,6 +1119,15 @@ async fn statement<'a>(
         reply.fail(DbError::ReadWriteRefused, false);
         return Ok(None);
     }
+    // A mode left to hold ([`after`]) is held before anything of this statement is sent, unless
+    // it is a diagnostic statement, which reads what the one before left and runs nothing else.
+    if s.unheld
+        && !diagnostic(sql, s.dialect)
+        && let Some(error) = halt!(hold_mode(conn, link, env, s).await, Some(reply))
+    {
+        reply.fail(error.clone(), false);
+        return Err(Halted { stop: Stop::Lost(error), reply: None });
+    }
     // Manual commit: a transaction for the statement, as a request of its own. Not for one that
     // commits implicitly (it would end it at once) nor for transaction control of the user's.
     if step.opens && !s.tx.open && !risk.implicit_commit && risk.class != Class::Tx {
@@ -1219,12 +1268,20 @@ async fn statement<'a>(
     // Only what is sent may set the next transaction's own settings: a statement refused before
     // it was sent sets nothing.
     s.sets_next = sets_next_transaction(sql, s.dialect, s.judged);
+    s.unheld = env.read_only;
     let sent = halt!(link.guard(Some(env.killer), conn.query_iter(sql)).await, Some(reply));
     let mut qr = match sent {
         Ok(qr) => qr,
         Err(e) => {
             idle(env, link).await;
             if let Some(u) = &undo {
+                // The session holds its mode before the undo runs.
+                if !e.is_fatal()
+                    && let Some(error) = halt!(hold_mode(conn, link, env, s).await, Some(reply))
+                {
+                    reply.fail(error.clone(), false);
+                    return Err(Halted { stop: Stop::Lost(error), reply: None });
+                }
                 halt!(undone(conn, link, u).await, Some(reply));
             }
             return failed(conn, link, env, s, reply, &e, was_open, risk.implicit_commit).await;
@@ -1255,9 +1312,9 @@ async fn statement<'a>(
                 if env.asked.asked() {
                     halt!(stop_result(&mut qr, link, env).await, Some(reply));
                     drop(qr);
-                    if env.read_only && s.routine {
-                        // What the code did to the session's read-only is asked before anything
-                        // else runs on it.
+                    if env.read_only {
+                        // The session holds its mode before anything else runs on it.
+                        idle(env, link).await;
                         reply.fail(DbError::Cancelled, true);
                         if let Some(error) = halt!(after(conn, link, env, s, "", false, true, false).await, None) {
                             return Err(Halted { stop: Stop::Lost(error), reply: None });
@@ -1398,6 +1455,13 @@ async fn statement<'a>(
     };
     drop(qr);
     idle(env, link).await;
+    // The session holds its mode before the undo runs (else in [`after`]).
+    if undo.is_some()
+        && let Some(error) = halt!(hold_mode(conn, link, env, s).await, Some(reply))
+    {
+        reply.fail(error.clone(), false);
+        return Err(Halted { stop: Stop::Lost(error), reply: None });
+    }
     let kept = match &undo {
         Some(u) => halt!(undone(conn, link, u).await, Some(reply)),
         None => true,
@@ -1499,35 +1563,22 @@ async fn after(
     if ok {
         s.tracked.update(conn);
     }
+    // First of all a read-only session holds its mode after a statement of the user's text. One
+    // that left diagnostics (warnings, an error) keeps them for a diagnostic statement, which a
+    // statement of the session's own would clear: the mode is then held right before the
+    // session's next statement that is not a diagnostic one ([`diagnostic`]).
+    let diagnostics = !ok || conn.last_ok_packet().is_some_and(|p| p.warnings() > 0);
+    if !diagnostics && let Some(error) = hold_mode(conn, link, env, s).await? {
+        return Ok(Some(error));
+    }
     // Code of the server's that the statement ran (a procedure, a stored function) may have
     // changed the session without the server reporting it: asked, whether it succeeded or not.
     // A connection that runs nothing more is not asked: what the statement did is answered all
-    // the same, and the session ends after it. On a read-only session its read-only is asked too:
-    // a function the environment allows may turn it off, its reports first, and the server would
-    // then take the next statement's writes. Not known is not read-only.
+    // the same, and the session ends after it.
     let routine = std::mem::take(&mut s.routine);
     let sets_next = std::mem::take(&mut s.sets_next);
-    let mut read_only_unknown = false;
     if routine && link.tainted() {
         s.tracked.forget_values();
-    } else if routine && env.read_only {
-        let ask = crate::session::ask_values_read_only(&env.greeting, &crate::engine::session_version(env.facts));
-        let asked: Option<(String, String, String, String, Option<String>)> =
-            match link.guard(None, conn.query_first(ask)).await? {
-                Ok(row) => row,
-                Err(e) if e.is_fatal() => return Ok(Some(my_error(&e))),
-                Err(_) => None,
-            };
-        match asked {
-            Some((mode, zone, results, connection, read_only)) => {
-                s.tracked.set_asked((mode, zone, results, connection));
-                s.tracked.set_asked_read_only(read_only);
-            }
-            None => {
-                s.tracked.forget_values();
-                read_only_unknown = true;
-            }
-        }
     } else if routine {
         let asked: Option<(String, String, String, String)> =
             match link.guard(None, conn.query_first(crate::session::ASK_VALUES)).await? {
@@ -1636,11 +1687,35 @@ async fn after(
     let writable = status.is_some_and(|st| {
         st.contains(StatusFlags::SERVER_STATUS_IN_TRANS) && !st.contains(StatusFlags::SERVER_STATUS_IN_TRANS_READONLY)
     });
-    if env.read_only && (s.tracked.read_only == Some(false) || writable || read_only_unknown) {
+    if env.read_only && (s.tracked.read_only == Some(false) || writable) {
         let _ = link.guard(None, conn.query_drop("ROLLBACK")).await?;
         return Ok(Some(DbError::ReadOnlyLost));
     }
     Ok(None)
+}
+
+/// On a read-only session that sent a statement of the user's text (or a read of the app's made
+/// from it) since it last held its mode ([`State::unheld`]): one statement sets its read-only on
+/// again, only when it is on ([`crate::session::hold_read_only`]). When it fails or is not
+/// answered, the session is not read-only any more: rolled back, and the error that ends the
+/// session comes back. A connection that runs nothing more sends nothing: the session ends after
+/// what it answers.
+async fn hold_mode(conn: &mut Conn, link: &mut Link, env: &Env<'_>, s: &mut State) -> Result<Option<DbError>, Closed> {
+    if !std::mem::take(&mut s.unheld) || link.tainted() {
+        return Ok(None);
+    }
+    let hold = crate::session::hold_read_only(&env.greeting, &crate::engine::session_version(env.facts));
+    match link.guard(None, conn.query_drop(hold)).await? {
+        Ok(()) => {
+            s.tracked.update(conn);
+            Ok(None)
+        }
+        Err(e) if e.is_fatal() => Ok(Some(my_error(&e))),
+        Err(_) => {
+            let _ = link.guard(None, conn.query_drop("ROLLBACK")).await?;
+            Ok(Some(DbError::ReadOnlyLost))
+        }
+    }
 }
 
 /// After run `id`: a run that failed or was cancelled in the transaction a statement of it opened
@@ -2147,6 +2222,29 @@ fn lists(sql: &str, d: Dialect) -> bool {
             )
         ),
         Some("SHOW") => !matches!(w.get(1).map(String::as_str), Some("WARNINGS" | "ERRORS" | "COUNT")),
+        _ => false,
+    }
+}
+
+/// Whether `sql` is a diagnostic statement and nothing else: `SHOW WARNINGS` or `SHOW ERRORS`,
+/// with a `LIMIT` of numbers or none, or `SHOW COUNT(*) WARNINGS` or `ERRORS`. It reads what the
+/// statement before it left, and runs nothing else.
+fn diagnostic(sql: &str, d: Dialect) -> bool {
+    let toks: Vec<Token> = lex_in(sql, d).into_iter().filter(|t| !t.is_trivia()).collect();
+    let is = |t: &Token, w: &str| t.is_word() && t.text(sql).eq_ignore_ascii_case(w);
+    let which = |t: &Token| is(t, "WARNINGS") || is(t, "ERRORS");
+    match toks.as_slice() {
+        [show, count, l, star, r, w] if is(show, "SHOW") && is(count, "COUNT") => {
+            l.kind == Tok::LParen && star.text(sql) == "*" && r.kind == Tok::RParen && which(w)
+        }
+        [show, w, rest @ ..] if is(show, "SHOW") && which(w) => match rest {
+            [] => true,
+            [limit, args @ ..] => {
+                is(limit, "LIMIT")
+                    && !args.is_empty()
+                    && args.iter().all(|t| matches!(t.kind, Tok::Number | Tok::Comma) || is(t, "OFFSET"))
+            }
+        },
         _ => false,
     }
 }
@@ -2815,6 +2913,7 @@ async fn read_own_as(
     // Cancelled while it was admitted or set up, when nothing ran for the kill to stop: the read
     // is not sent. Looked at with the session busy, so a cancel after this sends its kill.
     let unsent = env.asked.asked();
+    s.unheld = env.read_only && !unsent;
     let read = match (unsent, want) {
         (true, _) => Ok(OwnGot::First(None)),
         (false, OwnWant::First) => {
@@ -2836,7 +2935,12 @@ async fn read_own_as(
     // Whether the user had asked when the answer came: what is done after it changes nothing.
     let cancelled = env.asked.asked();
     idle(env, link).await;
-    if own && !link.tainted() && !read.as_ref().is_err_and(|e| e.is_fatal()) {
+    let fatal = read.as_ref().is_err_and(|e| e.is_fatal());
+    // The session holds its mode before its own transaction ends (else in [`after`]).
+    if !fatal && let Some(error) = hold_mode(conn, link, env, s).await? {
+        return Err(Stop::Lost(error));
+    }
+    if own && !link.tainted() && !fatal {
         // Nothing to keep: a read.
         let _ = link.guard(None, conn.query_drop(ROLLBACK)).await?;
     }
