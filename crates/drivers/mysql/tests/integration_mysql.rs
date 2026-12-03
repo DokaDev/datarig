@@ -3852,6 +3852,228 @@ async fn an_allowed_function_that_turns_read_only_off_ends_the_session() {
     a.disconnect().await.unwrap();
 }
 
+/// What the tests of a read-only session's mode read, made from the side in `shop` (named
+/// `zz_it_ro<what>_<pid>` and `zz_it_rov<what>_<pid>`, `what` starting with `tag`): a table, and
+/// three views that read as one row each, each through a stored function of its own, which the
+/// statement's text does not show. The first turns the server's reports of the session's
+/// settings off and then the session's read-only off; the second adds a row to the table; the
+/// third turns the reports off and sets the next transaction read-write. Dropped with the guards,
+/// also when the test fails.
+async fn mode_objects(admin: &str, tag: &str) -> (Table, [String; 3], Vec<Cleanup>) {
+    let t = Table::make(admin, &format!("ro{tag}"), &["CREATE TABLE {t} (id INT) ENGINE=InnoDB"]).await;
+    let q = t.q();
+    let (settings, adds, next) = (format!("{tag}s"), format!("{tag}a"), format!("{tag}n"));
+    let add = format!("INSERT INTO {q} VALUES (1); RETURN 1;");
+    let (names, mut guards) = functions(
+        admin,
+        &[
+            (
+                settings.as_str(),
+                "NO SQL",
+                "SET SESSION session_track_system_variables = ''; SET SESSION transaction_read_only = OFF; RETURN 1;",
+            ),
+            (adds.as_str(), "MODIFIES SQL DATA", add.as_str()),
+            (
+                next.as_str(),
+                "NO SQL",
+                "SET SESSION session_track_system_variables = ''; SET TRANSACTION READ WRITE; RETURN 1;",
+            ),
+        ],
+    )
+    .await;
+    let mut a = side(admin).await;
+    let mut read = Vec::new();
+    for f in &names {
+        let v = f.replacen("zz_it_ro", "zz_it_rov", 1);
+        guards.push(Cleanup { url: admin.to_string(), sql: format!("DROP VIEW IF EXISTS shop.{v}") });
+        a.query_drop(format!("CREATE OR REPLACE VIEW shop.{v} AS SELECT shop.{f}() AS x")).await.unwrap();
+        read.push(format!("shop.{v}"));
+    }
+    a.disconnect().await.unwrap();
+    let read: [String; 3] = read.try_into().expect("three");
+    (t, read, guards)
+}
+
+/// The rows of table `q`, counted from the side.
+async fn rows_of(admin: &str, q: &str) -> u64 {
+    let mut a = side(admin).await;
+    let n: u64 = a.query_first(format!("SELECT COUNT(*) FROM {q}")).await.unwrap().unwrap();
+    a.disconnect().await.unwrap();
+    n
+}
+
+/// Whether run events `evs` end with the session not read-only any more.
+fn mode_lost(evs: &[DbEvent]) -> bool {
+    matches!(evs.last(), Some(DbEvent::Failed { error: DbError::ReadOnlyLost, .. }))
+}
+
+/// Whether session `c` says within `secs` seconds that it is lost for not being read-only any
+/// more (`None`: it said nothing more meanwhile; other events are dropped).
+async fn lost_within(c: &mut Conn, secs: u64) -> Option<bool> {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(left, c.rx.recv()).await {
+            Ok(Some(DbEvent::Lost { error })) => return Some(error == DbError::ReadOnlyLost),
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => return None,
+        }
+    }
+}
+
+/// On a session `c` still open, from run `id` on: a transaction's end (where MySQL takes the
+/// session's read-only for the next transaction), then a row added through view `adds`. A row
+/// the table holds after it is one the server took on a read-only session.
+async fn then_add(c: &mut Conn, id: u64, adds: &str) {
+    c.run(id, &["COMMIT"]).await;
+    c.run(id + 1, &[&format!("SELECT * FROM {adds}")]).await;
+}
+
+/// A read-only session holds its mode after each statement: a read of a view whose function
+/// turns the reports and then the session's read-only off ends the session at once
+/// (`ReadOnlyLost`, rolled back and closed), alone or in a run of several, so nothing after it
+/// runs there. Without that, MariaDB takes the next statement's write, and MySQL takes it once
+/// the transaction ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_session_holds_its_mode_after_each_statement() {
+    let test = "holds_mode";
+    let Some((url, admin)) = urls(test) else { return };
+    let (t, [settings, adds, _], _gone) = mode_objects(&admin, "hm").await;
+    // One statement a run.
+    let mut c = Conn::open(&url, SessionRole::Query, true, test).await;
+    let evs = c.run(1, &[&format!("SELECT * FROM {settings}")]).await;
+    let ended = mode_lost(&evs);
+    if !ended {
+        then_add(&mut c, 2, &adds).await;
+    }
+    assert_eq!(rows_of(&admin, &t.q()).await, 0, "nothing was written: {evs:?}");
+    assert!(ended, "{evs:?}");
+    assert!(matches!(
+        c.wait(|e| matches!(e, DbEvent::Lost { .. }), 15).await,
+        DbEvent::Lost { error: DbError::ReadOnlyLost }
+    ));
+    // Several in one run: the run stops at the first.
+    let mut c = Conn::open(&url, SessionRole::Query, true, test).await;
+    let read = format!("SELECT * FROM {settings}");
+    let add = format!("SELECT * FROM {adds}");
+    let evs = c.run(1, &[&read, "COMMIT", &add]).await;
+    assert_eq!(rows_of(&admin, &t.q()).await, 0, "nothing was written: {evs:?}");
+    assert!(mode_lost(&evs), "{evs:?}");
+    assert!(!evs.iter().any(|e| matches!(e, DbEvent::Started { index: 1, .. })), "{evs:?}");
+}
+
+/// A read of a view whose function turns the reports off and sets the next transaction
+/// read-write does not reach that transaction: the session holds its mode after the statement,
+/// so the server refuses the next statement's write, and the session stays open. MariaDB takes
+/// the setting in a function (every read of the session's read-only still says on); MySQL
+/// refuses it there (1568).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_session_holds_the_next_transactions_mode() {
+    let test = "holds_next";
+    let Some((url, admin)) = urls(test) else { return };
+    let (t, [_, adds, next], _gone) = mode_objects(&admin, "hn").await;
+    let mut c = Conn::open(&url, SessionRole::Query, true, test).await;
+    let first = c.run(1, &[&format!("SELECT * FROM {next}")]).await;
+    assert!(!mode_lost(&first), "{first:?}");
+    let evs = c.run(2, &[&format!("SELECT * FROM {adds}")]).await;
+    assert_eq!(rows_of(&admin, &t.q()).await, 0, "nothing was written: {first:?} {evs:?}");
+    assert!(
+        matches!(evs.last(), Some(DbEvent::Failed { error: DbError::Server(m), .. }) if m.text.contains("1792")),
+        "{evs:?}"
+    );
+    c.ok(3, "SELECT 1").await;
+}
+
+/// Each way a read-only session reads holds its mode after the read as a run's statement does,
+/// when the read reaches a view whose function turns the reports and then the session's
+/// read-only off: a statement before the last of a run with rows, a held result read to its
+/// end, a plan (which MariaDB works out by reading), a measured plan, an export, and the
+/// profile's start-up statements (the session does not open). Nothing after it runs there.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_read_of_a_read_only_session_holds_its_mode() {
+    let test = "every_read_holds";
+    let Some((url, admin)) = urls(test) else { return };
+    let (t, [settings, adds, _], _gone) = mode_objects(&admin, "er").await;
+    let maria = mariadb(&url).await;
+    let read = format!("SELECT * FROM {settings}");
+    // A statement before the last, with rows.
+    let mut c = Conn::open(&url, SessionRole::Query, true, test).await;
+    let evs = c.run(1, &[&read, "SELECT 1"]).await;
+    if !mode_lost(&evs) {
+        then_add(&mut c, 2, &adds).await;
+    }
+    assert_eq!(rows_of(&admin, &t.q()).await, 0, "before the last: {evs:?}");
+    assert!(mode_lost(&evs), "before the last: {evs:?}");
+    // A held result, read to its end.
+    let mut c = Conn::open(&url, SessionRole::Query, true, test).await;
+    let held = format!(
+        "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {}) \
+         SELECT i, (SELECT x FROM {settings}) AS x FROM n",
+        PAGE + 10
+    );
+    let evs = c.run_as(1, &[&held], PagingMode::Hold).await;
+    assert!(page_of(&evs).2, "held: {evs:?}");
+    c.session.send(DbCommand::FetchMore { id: 1 });
+    let ended = lost_within(&mut c, 10).await;
+    if ended.is_none() {
+        then_add(&mut c, 2, &adds).await;
+    }
+    assert_eq!(rows_of(&admin, &t.q()).await, 0, "held");
+    assert_eq!(ended, Some(true), "held");
+    // A plan (whether the server reads to work it out differs by server and version: either way
+    // nothing is written after it), and a measured one, which always reads.
+    let measured = if maria { format!("ANALYZE {read}") } else { format!("EXPLAIN ANALYZE {read}") };
+    for (plan, reads) in [(format!("EXPLAIN {read}"), false), (measured, true)] {
+        let mut c = Conn::open(&url, SessionRole::Query, true, test).await;
+        let evs = c.run(1, &[&plan]).await;
+        if !mode_lost(&evs) {
+            then_add(&mut c, 2, &adds).await;
+        }
+        assert_eq!(rows_of(&admin, &t.q()).await, 0, "{plan}: {evs:?}");
+        assert!(mode_lost(&evs) || !reads, "{plan}: {evs:?}");
+    }
+    // An export.
+    let mut c = Conn::open(&url, SessionRole::Query, true, test).await;
+    let (sink, mut batches) = tokio::sync::mpsc::channel(4);
+    c.session.send(DbCommand::Export {
+        id: 1,
+        sql: read.clone(),
+        guard: datarig_core::driver::ExportGuard::Confirmed,
+        sink,
+        batch: 100,
+    });
+    let drain = tokio::spawn(async move { while batches.recv().await.is_some() {} });
+    let mut ended = false;
+    loop {
+        match c.next(30).await {
+            DbEvent::Lost { error } => {
+                ended = error == DbError::ReadOnlyLost;
+                break;
+            }
+            DbEvent::Exported { .. } => {
+                then_add(&mut c, 2, &adds).await;
+                break;
+            }
+            _ => {}
+        }
+    }
+    drain.await.unwrap();
+    assert_eq!(rows_of(&admin, &t.q()).await, 0, "export");
+    assert!(ended, "export");
+    // The profile's start-up statements.
+    let started =
+        starting(&url, SessionRole::Query, test, true, &[&format!("SET @zz_it_ro = (SELECT x FROM {settings})")]).await;
+    let error = match started {
+        Ok((mut c, _)) => {
+            then_add(&mut c, 1, &adds).await;
+            None
+        }
+        Err(error) => Some(error),
+    };
+    assert_eq!(rows_of(&admin, &t.q()).await, 0, "start-up");
+    assert!(matches!(&error, Some(DbError::Connection(f)) if f.detail.contains("read-only")), "start-up: {error:?}");
+}
+
 /// A listing the server cuts at `sql_select_limit` (`SHOW`, `DESCRIBE`) comes whole, last or not,
 /// held or not; `SHOW WARNINGS` still lists the statement before.
 #[tokio::test(flavor = "multi_thread")]
