@@ -120,8 +120,14 @@ impl App {
     }
 
     /// Timer work (debounced auto-completion, connect timeout, which-key popup, idle paging
-    /// portals). Called on every tick with the current time.
+    /// portals). Called on every tick with the current time. What it opens opens by itself
+    /// ([`App::by_itself`]).
     pub fn on_tick(&mut self, now: Instant) {
+        self.by_itself(|app| app.on_tick_here(now));
+        self.show_waiting();
+    }
+
+    fn on_tick_here(&mut self, now: Instant) {
         self.which_key_tick(now);
         // At the tick's own time: the clock is not read again here.
         self.monitor_sync_at(now);

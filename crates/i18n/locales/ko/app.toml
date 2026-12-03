@@ -47,6 +47,7 @@
 "dialog.keys_scroll" = "j/k 스크롤 · {keys}"
 "dialog.more_above" = "↑ {count}줄 더 있음"
 "dialog.more_below" = "↓ {count}줄 더 있음"
+"dialog.just_opened" = "이 대화 상자가 방금 열렸습니다"
 "dialog.button.cancel" = "취소"
 "dialog.button.quit" = "종료"
 "dialog.button.stay" = "머무르기"

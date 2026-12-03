@@ -354,9 +354,6 @@ pub struct AsPlan {
     /// The allowlist's question to the server (`DbCommand::CheckRepeat`) this waits for
     /// instead of the user's answer.
     check: Option<u64>,
-    /// Its question opened by itself (on the server's answer): it takes keys only once the
-    /// dialog has been on screen for [`super::overlay::ARM_DELAY`].
-    own: bool,
     /// What the tab's status said before it said it was asking the server (put back when the
     /// question replaces that).
     before: Option<Notice>,
@@ -624,7 +621,6 @@ impl App {
             json: json.sql,
             analyze: json.analyze,
             check: None,
-            own: false,
             before: None,
         };
         // One wait at a time: one on another tab ends here, said there.
@@ -654,7 +650,7 @@ impl App {
         let sql = p.json.clone();
         self.pending_as_plan = Some(AsPlan { check: None, ..p });
         self.confirm(title, text, Label::PlanAsPlanAnalyzeKeys, ConfirmAction::ExplainAgain);
-        if let Some(c) = self.overlays.confirm_mut().filter(|c| c.action == ConfirmAction::ExplainAgain) {
+        if let Some(c) = self.overlays.pushed_confirm_mut().filter(|c| c.action == ConfirmAction::ExplainAgain) {
             c.statement = Some(super::overlay::ConfirmStatement::new(sql));
         }
     }
@@ -675,10 +671,12 @@ impl App {
         if !p.holds(self) {
             return self.tab_status(p.tab, Notice::new(Label::PlanAsPlanStale, Level::Warning));
         }
+        // The question opens by itself ([`App::by_itself`]).
+        let free = self.may_open_by_itself(false) && !self.key_context().is_text_input();
         match result {
             Ok(()) => self.run_in(p.tab, vec![p.json]),
             // Never over a dialog or into what the user types: the next press asks.
-            Err(_) if self.overlays.top().is_some() || self.key_context().is_text_input() => {
+            Err(_) if !free => {
                 let key = self.key_or_commands(Action::ExplainAsPlan);
                 let n = Notice::new(Msg::PlanAsPlanAskAgain { key }, Level::Warning);
                 self.tab_status(p.tab, n.clone());
@@ -693,7 +691,7 @@ impl App {
                 if self.tab().id == tab {
                     self.status = before;
                 }
-                self.ask_as_plan(AsPlan { own: true, ..p })
+                self.by_itself(|app| app.ask_as_plan(p))
             }
         }
     }
@@ -733,14 +731,6 @@ impl App {
         if let Some(p) = self.pending_as_plan.take() {
             self.tab_status(p.tab, Notice::new(Label::SafetyConfirmCancelled, Level::Warning));
         }
-    }
-
-    /// The question opened by itself and is not armed yet (on screen for
-    /// [`super::overlay::ARM_DELAY`]): a key that comes now is ignored, as a click would be.
-    pub(super) fn as_plan_unarmed(&self) -> bool {
-        let own = self.pending_as_plan.as_ref().is_some_and(|p| p.own);
-        let shown = self.overlays.confirm().and_then(|c| c.buttons.press.shown_at);
-        own && shown.is_none_or(|t| self.now().saturating_duration_since(t) < super::overlay::ARM_DELAY)
     }
 
     /// Running the `EXPLAIN` again was confirmed: it runs while its tab still shows the result

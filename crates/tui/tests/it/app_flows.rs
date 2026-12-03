@@ -1098,6 +1098,42 @@ fn transport_failures_are_worded() {
     }
 }
 
+/// A prompt the server asks for again comes up by itself: what is typed as it came up goes
+/// nowhere and no key of it is shown; a moment after it showed, it takes the password as before.
+#[test]
+fn a_password_prompt_that_comes_up_by_itself_takes_no_key_at_once() {
+    let mut h = launch(&sample_config(None), Startup::Normal);
+    h.key(KeyCode::Enter);
+    h.db(DbEvent::ConnectFailed { error: "password missing".into(), auth: true });
+    assert!(h.prompt().is_some(), "prompted");
+    h.draw(80, 24);
+    h.advance(datarig_tui::app::overlay::ARM_DELAY);
+    h.type_text("wrong");
+    h.key(KeyCode::Enter);
+    assert!(h.app.conns.attempt().unwrap().had_password);
+    let attempts = |h: &Harness| h.app.conns.get(h.app.profiles[0].id).map(|c| c.generation);
+    let before = attempts(&h);
+    // Refused: the prompt comes up again by itself.
+    h.db(DbEvent::ConnectFailed { error: "password authentication failed for user \"datarig\"".into(), auth: true });
+    assert!(h.prompt().is_some(), "prompted again");
+    h.draw(80, 24);
+    h.type_text("select");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.prompt().map(|p| p.input.text().to_string()), Some(String::new()), "nothing typed in it");
+    assert_eq!(attempts(&h), before, "nothing connects");
+    let named = |h: &Harness| {
+        h.app.transient.as_ref().is_some_and(|(n, _)| matches!(n.msg, datarig_i18n::Msg::EditAskIgnored { .. }))
+    };
+    assert!(!named(&h), "no key of it is shown");
+    h.advance(datarig_tui::app::overlay::ARM_DELAY);
+    h.type_text("datarig");
+    h.key(KeyCode::Enter);
+    assert!(h.prompt().is_none());
+    assert_ne!(attempts(&h), before, "a moment later it connects");
+    h.db(DbEvent::Connected);
+    assert!(h.app.conns.is_connected(h.app.profiles[0].id));
+}
+
 #[test]
 fn missing_password_prompts_and_saves_to_keychain_after_success() {
     let mut h = launch(&sample_config(None), Startup::Normal);
@@ -1111,6 +1147,7 @@ fn missing_password_prompts_and_saves_to_keychain_after_success() {
         screen.contains("No saved password for this profile") && screen.contains("[x] Save to OS keychain"),
         "{screen}"
     );
+    h.seen();
     h.type_text("秘密 pw");
     assert!(!h.screen(80, 24).contains("秘密"), "masked");
     h.key(KeyCode::Enter);
@@ -1120,6 +1157,7 @@ fn missing_password_prompts_and_saves_to_keychain_after_success() {
     // Wrong password: the prompt shows the server's error.
     h.db(DbEvent::ConnectFailed { error: "password authentication failed for user \"datarig\"".into(), auth: true });
     assert!(h.screen(80, 24).contains("password authentication failed"));
+    h.seen();
     h.type_text("datarig");
     h.key(KeyCode::Enter);
     h.db(DbEvent::Connected);
@@ -1131,6 +1169,7 @@ fn missing_password_prompts_and_saves_to_keychain_after_success() {
     let mut h = launch(&sample_config(None), Startup::Normal);
     h.key(KeyCode::Enter);
     h.db(DbEvent::ConnectFailed { error: "password missing".into(), auth: true });
+    h.seen();
     h.type_text("once");
     h.key(KeyCode::Tab);
     h.keys(" ");
@@ -1555,6 +1594,7 @@ fn auth_failure_prompts_for_password() {
     let t = h.draw(80, 24);
     let screen: String = (0..24).map(|y| row_text(t.backend().buffer(), y)).collect::<Vec<_>>().join("\n");
     assert!(screen.contains("Password for local-pg") && screen.contains("password authentication failed"), "{screen}");
+    h.seen();
     h.type_text("hunter2");
     let t = h.draw(80, 24);
     let screen: String = (0..24).map(|y| row_text(t.backend().buffer(), y)).collect::<Vec<_>>().join("\n");

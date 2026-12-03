@@ -410,8 +410,8 @@ impl App {
         if self.quitting.is_none() && self.form_edited() {
             // A question already up (or a password asked) is answered first: replacing it would
             // drop what its answer does.
-            let asked = self.overlays.confirm().is_some()
-                || self.overlays.run_confirm().is_some()
+            let asked = self.overlays.asked(OverlayKind::Confirm)
+                || self.overlays.asked(OverlayKind::RunConfirm)
                 || self.overlays.tx_summary().is_some()
                 || self.overlays.prompt().is_some_and(|p| !matches!(p.purpose, PromptPurpose::Test(_)));
             if asked {
@@ -458,10 +458,7 @@ impl App {
         if self.quitting.is_some() {
             return;
         }
-        self.tab_mut().popup = None;
-        self.overlays.close(OverlayKind::Commands);
-        self.overlays.close(OverlayKind::WhichKey);
-        self.key_state.clear();
+        self.make_way_for_question();
         let details = if unsaved { self.unsaved_error(None).into_iter().collect() } else { Vec::new() };
         self.overlays.push(Overlay::Confirm(Confirm {
             title: Label::QuitTitle,
@@ -548,14 +545,6 @@ impl App {
                 | ConfirmAction::OverwriteScript
                 | ConfirmAction::CloseTab(_)
         );
-        // A question that opened by itself takes no key typed as it came up (it is neither
-        // run nor dismissed unseen); once armed it answers as any question does.
-        if action == ConfirmAction::ExplainAgain && self.as_plan_unarmed() {
-            return;
-        }
-        if matches!(action, ConfirmAction::ExportStart | ConfirmAction::ExportReplace) && self.export_unarmed() {
-            return;
-        }
         match code {
             KeyCode::Char('y') | KeyCode::Enter if !repeat => {
                 self.overlays.close(OverlayKind::Confirm);

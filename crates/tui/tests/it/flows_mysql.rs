@@ -221,6 +221,7 @@ fn a_typed_password_mysql_refuses_shows_the_error_instead_of_asking_again() {
     h.key(KeyCode::Enter);
     h.meta_db("db-remote", denied());
     assert!(h.prompt().is_some(), "the stored password may be wrong: asked once");
+    h.seen();
     h.type_text("typed");
     h.key(KeyCode::Enter);
     h.meta_db("db-remote", denied());

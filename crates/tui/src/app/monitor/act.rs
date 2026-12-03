@@ -12,7 +12,7 @@
 //! action list (`L`) for the tab's life, in memory only.
 
 use super::*;
-use crate::app::edit::{AskAction, StatusAsk};
+use crate::app::edit::AskAction;
 use crate::app::overlay::{Confirm, ConfirmAction};
 use crate::app::tabs::{OwnAsk, SessionState as TabState};
 use crate::widgets::monitor::age;
@@ -421,7 +421,7 @@ impl App {
         self.overlays.close(OverlayKind::Commands);
         self.overlays.close(OverlayKind::WhichKey);
         self.key_state.clear();
-        self.ask = Some(StatusAsk { forms, tone: Level::Warning, action: AskAction::Monitor(Box::new(ask)) });
+        self.status_ask(forms, AskAction::Monitor(Box::new(ask)));
     }
 
     /// The dialog that asks for `pending` (kept on Monitor tab `tab` until answered): the

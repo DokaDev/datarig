@@ -247,6 +247,7 @@ fn connect_with_stored_sources() {
     let p = h.prompt().expect("the prompt opens");
     assert_eq!(p.save_to, Some(SourceKind::File), "saves to the secrets file");
     assert!(h.screen(80, 24).contains("Save to the secrets file"));
+    h.seen();
     h.type_text("fi");
     h.key(KeyCode::Enter);
     assert!(h.app.conns.attempt().unwrap().had_password);
@@ -316,6 +317,7 @@ fn a_prompt_profile_asks_on_every_connect() {
     // Wrong: asked again.
     h.db(DbEvent::ConnectFailed { error: "password authentication failed".into(), auth: true });
     assert!(h.prompt().is_some_and(|p| p.save_to.is_none()));
+    h.seen();
     h.type_text("right");
     h.key(KeyCode::Enter);
     h.db(DbEvent::Connected);
@@ -363,6 +365,7 @@ fn esc_in_the_password_prompt_cancels_the_connection() {
     h.db(DbEvent::ConnectFailed { error: "fe_sendauth: no password supplied".into(), auth: true });
     assert!(h.prompt().is_some(), "no saved password: asked");
     let old = h.app.conns.get(id).unwrap().generation;
+    h.seen();
     h.key(KeyCode::Esc);
     assert_eq!(h.app.conns.state(id), NodeState::Disconnected, "○, not ✕ or a spinner");
     assert!(h.node_error("local-pg").is_none());

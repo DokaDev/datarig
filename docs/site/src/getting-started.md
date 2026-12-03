@@ -95,6 +95,15 @@ have no mouse selection. Under the pointer, the tab bar's `×` turns red, tabs, 
 paging arrows and plan view names light up, and a grid cell and the inspector entry of its
 column light each other faintly.
 
+**Dialogs that open on their own.** Some questions come up without a key of yours: a
+connection's questions and prompts, a prompt the server asks for again, a run confirmation once
+the connection opened, What's new and the update notice at launch. Such a
+dialog never takes the place of one that is open, nor opens over it or over a question in the
+status bar: it waits behind it and opens once that one is answered. When it shows, it takes no
+key for a moment (as long as a click on a dialog waits): a key typed or held as it came up does
+nothing but say so ("This dialog just opened · y ignored"; a prompt does not show what was
+typed). Questions you open with a key take keys at once.
+
 **Settings.** `Space ,` (or `:settings`) opens the settings screen; every setting there is also
 `:set <setting>=<value>` (see the [commands reference](reference/commands.md)) and a key in the
 [config file](reference/configuration.md). The UI is in English or Korean:

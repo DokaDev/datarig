@@ -375,9 +375,7 @@ impl App {
         read_in: Dialect,
     ) {
         let Some((binding, generation)) = self.tabs.get(id).map(|t| (t.binding, t.exec.generation)) else { return };
-        self.overlays.close(OverlayKind::Commands);
-        self.overlays.close(OverlayKind::WhichKey);
-        self.key_state.clear();
+        self.make_way_for_question();
         let approved = items.clone();
         self.overlays.push(Overlay::RunConfirm(RunConfirm {
             tab: id,
@@ -425,12 +423,15 @@ impl App {
         }
         self.run_confirm_answer(run);
         // The runs that waited behind this question, one at a time: of every connected profile
-        // (one may have connected while it was open).
+        // (one may have connected while it was open). A question one of them asks opens by
+        // itself: a key meant for this one never answers it.
         let waiting: Vec<ProfileId> =
             self.conns.iter().filter(|(_, c)| c.connected && !c.pending.is_empty()).map(|(id, _)| id).collect();
-        for id in waiting {
-            self.send_waiting(id);
-        }
+        self.by_itself(|app| {
+            for id in waiting {
+                app.send_waiting(id);
+            }
+        });
     }
 
     /// [`App::run_confirm_answered`] for the question itself.

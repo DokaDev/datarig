@@ -4,9 +4,9 @@
 //! keyboard help < what's new < update notice < which-key < quick connect < tab list < filter dialog < context menu <
 //! saved-queries tree < name input <
 //! chooser < picker <
-//! confirmation < run confirmation < transaction summary < session view < icons question < busy notice < password prompt < command line), so a dialog that opens later but ranks lower —
-//! e.g. a password prompt raised by a connection event while the command line is open — goes
-//! below.
+//! confirmation < run confirmation < transaction summary < session view < icons question < busy notice < password prompt < command line), so a dialog that opens later but ranks lower goes
+//! below. A dialog that opens by itself (a password prompt raised by a connection event, say)
+//! never opens over another: it waits until none is open ([`Overlays`]).
 //!
 //! The completion popup is not here: it belongs to the editor.
 
@@ -21,6 +21,7 @@ use datarig_core::profile::folder::FolderPath;
 use datarig_i18n::{Label, Localized, Msg};
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 use ratatui::layout::{Position, Rect};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// How long a dialog's buttons and rows ignore presses after the dialog came on top: one that
@@ -560,6 +561,27 @@ pub enum OverlayKind {
     Commands,
 }
 
+impl OverlayKind {
+    /// A dialog of this kind asks something or tells something the user did not ask for (a
+    /// question, a prompt, a notice to read): raised by a background event, it opens by itself
+    /// ([`Overlays`]). A list, a form or the command line a background event opens or fills
+    /// again goes on with what the user asked for: it opens as theirs.
+    pub fn asks(self) -> bool {
+        matches!(
+            self,
+            OverlayKind::Confirm
+                | OverlayKind::RunConfirm
+                | OverlayKind::TxSummary
+                | OverlayKind::EditPreview
+                | OverlayKind::SessionView
+                | OverlayKind::IconsAsk
+                | OverlayKind::Password
+                | OverlayKind::UpdateNotice
+                | OverlayKind::WhatsNew
+        )
+    }
+}
+
 impl Overlay {
     pub fn kind(&self) -> OverlayKind {
         match self {
@@ -592,47 +614,229 @@ impl Overlay {
     }
 }
 
+/// The open dialogs, bottom to top, and the ones waiting to open.
+///
+/// A dialog that asks ([`OverlayKind::asks`]) opens by itself (`own`) when no key of the user's
+/// opened it: something in the background raised it (a connection's question, a reply of the
+/// server, a timer, the launch), or it waited behind another one that closed. Such a dialog
+/// - never takes the place of an open dialog, nor opens over one or over a question the status
+///   bar asks (`held`): it waits (`waiting`, in the order they came) and opens, one at a time,
+///   once nothing is open (but the profile form, for one that may open over it);
+/// - takes no key while it is on top until it has been on screen for [`ARM_DELAY`], as long as a
+///   click waits: `top_since` is when the dialog on top was first drawn there, started over by
+///   every key that comes before then, so a key typed or held as it came up never answers it.
 #[derive(Default)]
-pub struct Overlays(Vec<Overlay>);
+pub struct Overlays {
+    stack: Vec<Overlay>,
+    own: Vec<OverlayKind>,
+    top_since: Option<Instant>,
+    /// A background event is being handled: what opens now opens by itself.
+    background: bool,
+    /// The status bar asks a question, or an Apply waits for its counts.
+    held: bool,
+    /// Dialogs that opened by themselves and wait; `true` with one that may open over the
+    /// profile form.
+    waiting: VecDeque<(Overlay, bool)>,
+    /// Where the dialog pushed last went (its kind when it opened), for what finishes building
+    /// it ([`Overlays::pushed_confirm_mut`]).
+    last: Option<Pushed>,
+}
+
+/// Where a pushed dialog went.
+#[derive(Clone, Copy)]
+enum Pushed {
+    Open(OverlayKind),
+    Waiting,
+}
+
+/// `a` and `b` ask the same: the later one replaces the earlier while they wait, as it would
+/// an open one (a run confirmation each for its own run, a yes/no question by what it does).
+fn same_question(a: &Overlay, b: &Overlay) -> bool {
+    match (a, b) {
+        (Overlay::Confirm(x), Overlay::Confirm(y)) => x.action == y.action,
+        (Overlay::RunConfirm(_), _) => false,
+        _ => a.kind() == b.kind(),
+    }
+}
 
 impl Overlays {
-    /// Open `o`, replacing an open overlay of the same kind. A form shown for the first time
-    /// keeps its values to tell later whether it was edited.
-    pub fn push(&mut self, mut o: Overlay) {
+    /// Open `o`, replacing an open overlay of the same kind. One that asks
+    /// ([`OverlayKind::asks`]), opened while a background event is handled, opens by itself
+    /// ([`Overlays::push_own`]).
+    pub fn push(&mut self, o: Overlay) {
+        if self.background && o.kind().asks() {
+            return self.push_own(o, false);
+        }
+        self.push_user(o);
+    }
+
+    /// Open `o` as the user's, replacing an open overlay of the same kind. A form shown for the
+    /// first time keeps its values to tell later whether it was edited.
+    fn push_user(&mut self, mut o: Overlay) {
         if let Overlay::ProfileForm(f) = &mut o {
             f.mark_opened();
         }
         let kind = o.kind();
         self.close(kind);
-        let at = self.0.iter().position(|x| x.kind() > kind).unwrap_or(self.0.len());
-        self.0.insert(at, o);
+        let at = self.stack.iter().position(|x| x.kind() > kind).unwrap_or(self.stack.len());
+        self.stack.insert(at, o);
+        if at + 1 == self.stack.len() {
+            self.top_since = None;
+        }
+        self.last = Some(Pushed::Open(kind));
+    }
+
+    /// Open `o`, a dialog that opens by itself ([`Overlays`]): now when the way is clear
+    /// ([`Overlays::free_for_own`]), else it waits. `over_form`: it may open over the profile form
+    /// (a question of the test the form runs, or what the launch shows over the new-profile form
+    /// it opens).
+    pub fn push_own(&mut self, o: Overlay, over_form: bool) {
+        if !self.free_for_own(over_form) {
+            self.waiting.retain(|w| !same_question(&w.0, &o));
+            self.waiting.push_back((o, over_form));
+            self.last = Some(Pushed::Waiting);
+            return;
+        }
+        let kind = o.kind();
+        self.push_user(o);
+        self.own.push(kind);
+    }
+
+    /// Nothing stands in the way of a dialog that opens by itself: the status bar asks nothing
+    /// and no dialog is open (`over_form`: but the profile form).
+    fn way_clear(&self, over_form: bool) -> bool {
+        !self.held && self.stack.iter().all(|o| over_form && o.kind() == OverlayKind::ProfileForm)
+    }
+
+    /// A dialog that opens by itself may open now: its way is clear, and none that waits could
+    /// open before it.
+    pub fn free_for_own(&self, over_form: bool) -> bool {
+        self.way_clear(over_form) && !self.waiting.iter().any(|w| self.way_clear(w.1))
+    }
+
+    /// The first dialog waiting whose way is clear opens; whether one did.
+    pub fn release(&mut self) -> bool {
+        let Some(i) = self.waiting.iter().position(|w| self.way_clear(w.1)) else { return false };
+        let Some((o, _)) = self.waiting.remove(i) else { return false };
+        let kind = o.kind();
+        self.push_user(o);
+        self.own.push(kind);
+        true
+    }
+
+    /// A dialog of `kind` is open or waits to open.
+    pub fn asked(&self, kind: OverlayKind) -> bool {
+        self.is_open(kind) || self.waiting.iter().any(|w| w.0.kind() == kind)
+    }
+
+    /// The dialog pushed last, open or waiting: what finishes building it right after its push
+    /// reaches it, never another open dialog of its kind.
+    fn pushed_mut(&mut self) -> Option<&mut Overlay> {
+        match self.last? {
+            Pushed::Open(kind) => self.stack.iter_mut().find(|o| o.kind() == kind),
+            Pushed::Waiting => self.waiting.back_mut().map(|w| &mut w.0),
+        }
+    }
+
+    /// [`Overlays::pushed_mut`], a yes/no question.
+    pub fn pushed_confirm(&mut self) -> Option<&Confirm> {
+        self.pushed_confirm_mut().map(|c| &*c)
+    }
+
+    /// [`Overlays::pushed_mut`], a yes/no question.
+    pub fn pushed_confirm_mut(&mut self) -> Option<&mut Confirm> {
+        if let Some(Overlay::Confirm(c)) = self.pushed_mut() { Some(c) } else { None }
+    }
+
+    /// [`Overlays::pushed_mut`], a run confirmation.
+    pub fn pushed_run_confirm_mut(&mut self) -> Option<&mut RunConfirm> {
+        if let Some(Overlay::RunConfirm(c)) = self.pushed_mut() { Some(c) } else { None }
+    }
+
+    /// From now on (`on`) what opens opens by itself, or no longer; whether it did before.
+    pub fn set_background(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.background, on)
+    }
+
+    /// A background event is being handled.
+    pub fn in_background(&self) -> bool {
+        self.background
+    }
+
+    /// The status bar asks a question, or an Apply waits for its counts (`held`): nothing opens
+    /// by itself over it.
+    pub fn set_held(&mut self, held: bool) {
+        self.held = held;
     }
 
     pub fn close(&mut self, kind: OverlayKind) {
-        self.0.retain(|o| o.kind() != kind);
+        let top = self.stack.last().is_some_and(|o| o.kind() == kind);
+        let before = self.stack.len();
+        self.stack.retain(|o| o.kind() != kind);
+        if self.stack.len() != before {
+            self.closed(kind, top);
+        }
+    }
+
+    /// A dialog of `kind` went (`top`: it was the one on top).
+    fn closed(&mut self, kind: OverlayKind, top: bool) {
+        self.own.retain(|k| *k != kind);
+        if top {
+            self.top_since = None;
+        }
+    }
+
+    /// Remove the dialog of `kind` and hand it over.
+    fn take(&mut self, kind: OverlayKind) -> Option<Overlay> {
+        let i = self.stack.iter().position(|o| o.kind() == kind)?;
+        let top = i + 1 == self.stack.len();
+        let o = self.stack.remove(i);
+        self.closed(kind, top);
+        Some(o)
+    }
+
+    /// The dialog on top opened by itself and has not been on screen for [`ARM_DELAY`] at `now`
+    /// (or not been drawn yet): it takes no key.
+    pub fn top_unarmed(&self, now: Instant) -> bool {
+        let own = self.stack.last().is_some_and(|o| self.own.contains(&o.kind()));
+        own && self.top_since.is_none_or(|t| now.saturating_duration_since(t) < ARM_DELAY)
+    }
+
+    /// The dialog on top was drawn at `now`: its clock starts, unless it runs already.
+    pub fn top_drawn(&mut self, now: Instant) {
+        if !self.stack.is_empty() {
+            self.top_since.get_or_insert(now);
+        }
+    }
+
+    /// A key came at `now` before the dialog on top took keys: its clock starts over.
+    pub fn top_too_soon(&mut self, now: Instant) {
+        if let Some(t) = self.top_since.as_mut() {
+            *t = now;
+        }
     }
 
     pub fn is_open(&self, kind: OverlayKind) -> bool {
-        self.0.iter().any(|o| o.kind() == kind)
+        self.stack.iter().any(|o| o.kind() == kind)
     }
 
     /// The overlay that has the keyboard.
     pub fn top(&self) -> Option<&Overlay> {
-        self.0.last()
+        self.stack.last()
     }
 
     /// Bottom to top (drawing order).
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Overlay> {
-        self.0.iter()
+        self.stack.iter()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.stack.is_empty()
     }
 
     /// The top dialog's arming clock and arm start over (it just came on top).
     pub fn rearm_top(&mut self) {
-        match self.0.last_mut() {
+        match self.stack.last_mut() {
             Some(Overlay::Confirm(c)) => c.buttons.press = Press::default(),
             Some(Overlay::RunConfirm(c)) => c.buttons.press = Press::default(),
             Some(Overlay::TxSummary(s)) => s.buttons.press = Press::default(),
@@ -655,23 +859,23 @@ impl Overlays {
 
     /// A dialog that blocks the screen below it (everything but the cell viewer).
     pub fn modal(&self) -> bool {
-        self.0.iter().any(|o| o.kind() != OverlayKind::CellViewer)
+        self.stack.iter().any(|o| o.kind() != OverlayKind::CellViewer)
     }
 
     pub fn command_line(&self) -> Option<&CommandLine> {
-        self.0.iter().find_map(|o| if let Overlay::Commands(p) = o { Some(p) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::Commands(p) = o { Some(p) } else { None })
     }
 
     pub fn command_line_mut(&mut self) -> Option<&mut CommandLine> {
-        self.0.iter_mut().find_map(|o| if let Overlay::Commands(p) = o { Some(p) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::Commands(p) = o { Some(p) } else { None })
     }
 
     pub fn form(&self) -> Option<&ProfileForm> {
-        self.0.iter().find_map(|o| if let Overlay::ProfileForm(f) = o { Some(&**f) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::ProfileForm(f) = o { Some(&**f) } else { None })
     }
 
     pub fn form_mut(&mut self) -> Option<&mut ProfileForm> {
-        self.0.iter_mut().find_map(|o| if let Overlay::ProfileForm(f) = o { Some(&mut **f) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::ProfileForm(f) = o { Some(&mut **f) } else { None })
     }
 
     /// The profile form: the open form, or the one waiting under it (a tunnel form opened from
@@ -683,201 +887,198 @@ impl Overlays {
 
     /// Close the profile form and hand it over.
     pub fn take_form(&mut self) -> Option<Box<ProfileForm>> {
-        let i = self.0.iter().position(|o| o.kind() == OverlayKind::ProfileForm)?;
-        match self.0.remove(i) {
+        match self.take(OverlayKind::ProfileForm)? {
             Overlay::ProfileForm(f) => Some(f),
             _ => None,
         }
     }
 
     pub fn settings(&self) -> Option<&super::settings::SettingsScreen> {
-        self.0.iter().find_map(|o| if let Overlay::Settings(s) = o { Some(s) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::Settings(s) = o { Some(s) } else { None })
     }
 
     pub fn export_form(&self) -> Option<&super::export_form::ExportForm> {
-        self.0.iter().find_map(|o| if let Overlay::Export(f) = o { Some(&**f) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::Export(f) = o { Some(&**f) } else { None })
     }
 
     pub fn export_form_mut(&mut self) -> Option<&mut super::export_form::ExportForm> {
-        self.0.iter_mut().find_map(|o| if let Overlay::Export(f) = o { Some(&mut **f) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::Export(f) = o { Some(&mut **f) } else { None })
     }
 
     pub fn settings_mut(&mut self) -> Option<&mut super::settings::SettingsScreen> {
-        self.0.iter_mut().find_map(|o| if let Overlay::Settings(s) = o { Some(s) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::Settings(s) = o { Some(s) } else { None })
     }
 
     pub fn menu(&self) -> Option<&ContextMenu> {
-        self.0.iter().find_map(|o| if let Overlay::ContextMenu(m) = o { Some(m) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::ContextMenu(m) = o { Some(m) } else { None })
     }
 
     pub fn menu_mut(&mut self) -> Option<&mut ContextMenu> {
-        self.0.iter_mut().find_map(|o| if let Overlay::ContextMenu(m) = o { Some(m) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::ContextMenu(m) = o { Some(m) } else { None })
     }
 
     pub fn chooser(&self) -> Option<&Chooser> {
-        self.0.iter().find_map(|o| if let Overlay::Chooser(c) = o { Some(c) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::Chooser(c) = o { Some(c) } else { None })
     }
 
     pub fn chooser_mut(&mut self) -> Option<&mut Chooser> {
-        self.0.iter_mut().find_map(|o| if let Overlay::Chooser(c) = o { Some(c) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::Chooser(c) = o { Some(c) } else { None })
     }
 
     pub fn picker(&self) -> Option<&super::picker::Picker> {
-        self.0.iter().find_map(|o| if let Overlay::Picker(p) = o { Some(p) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::Picker(p) = o { Some(p) } else { None })
     }
 
     pub fn picker_mut(&mut self) -> Option<&mut super::picker::Picker> {
-        self.0.iter_mut().find_map(|o| if let Overlay::Picker(p) = o { Some(p) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::Picker(p) = o { Some(p) } else { None })
     }
 
     pub fn script_tree(&self) -> Option<&super::script_tree::ScriptTree> {
-        self.0.iter().find_map(|o| if let Overlay::ScriptTree(t) = o { Some(t) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::ScriptTree(t) = o { Some(t) } else { None })
     }
 
     pub fn script_tree_mut(&mut self) -> Option<&mut super::script_tree::ScriptTree> {
-        self.0.iter_mut().find_map(|o| if let Overlay::ScriptTree(t) = o { Some(t) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::ScriptTree(t) = o { Some(t) } else { None })
     }
 
     pub fn name_input(&self) -> Option<&NameInput> {
-        self.0.iter().find_map(|o| if let Overlay::NameInput(n) = o { Some(n) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::NameInput(n) = o { Some(n) } else { None })
     }
 
     pub fn name_input_mut(&mut self) -> Option<&mut NameInput> {
-        self.0.iter_mut().find_map(|o| if let Overlay::NameInput(n) = o { Some(n) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::NameInput(n) = o { Some(n) } else { None })
     }
 
     pub fn quick(&self) -> Option<&QuickConnect> {
-        self.0.iter().find_map(|o| if let Overlay::QuickConnect(q) = o { Some(q) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::QuickConnect(q) = o { Some(q) } else { None })
     }
 
     pub fn quick_mut(&mut self) -> Option<&mut QuickConnect> {
-        self.0.iter_mut().find_map(|o| if let Overlay::QuickConnect(q) = o { Some(q) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::QuickConnect(q) = o { Some(q) } else { None })
     }
 
     pub fn filter_dialog_mut(&mut self) -> Option<&mut super::filter_dialog::FilterDialog> {
-        self.0.iter_mut().find_map(|o| if let Overlay::FilterDialog(d) = o { Some(&mut **d) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::FilterDialog(d) = o { Some(&mut **d) } else { None })
     }
 
     pub fn tab_list(&self) -> Option<&super::tab_list::TabList> {
-        self.0.iter().find_map(|o| if let Overlay::TabList(l) = o { Some(l) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::TabList(l) = o { Some(l) } else { None })
     }
 
     pub fn tab_list_mut(&mut self) -> Option<&mut super::tab_list::TabList> {
-        self.0.iter_mut().find_map(|o| if let Overlay::TabList(l) = o { Some(l) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::TabList(l) = o { Some(l) } else { None })
     }
 
     pub fn prompt(&self) -> Option<&PasswordPrompt> {
-        self.0.iter().find_map(|o| if let Overlay::Password(p) = o { Some(p) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::Password(p) = o { Some(p) } else { None })
     }
 
     /// Close the password prompt and hand it over.
     pub fn take_prompt(&mut self) -> Option<PasswordPrompt> {
-        let i = self.0.iter().position(|o| o.kind() == OverlayKind::Password)?;
-        match self.0.remove(i) {
+        match self.take(OverlayKind::Password)? {
             Overlay::Password(p) => Some(p),
             _ => None,
         }
     }
 
     pub fn prompt_mut(&mut self) -> Option<&mut PasswordPrompt> {
-        self.0.iter_mut().find_map(|o| if let Overlay::Password(p) = o { Some(p) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::Password(p) = o { Some(p) } else { None })
     }
 
     pub fn help(&self) -> Option<&Help> {
-        self.0.iter().find_map(|o| if let Overlay::Help(h) = o { Some(h) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::Help(h) = o { Some(h) } else { None })
     }
 
     pub fn help_mut(&mut self) -> Option<&mut Help> {
-        self.0.iter_mut().find_map(|o| if let Overlay::Help(h) = o { Some(h) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::Help(h) = o { Some(h) } else { None })
     }
 
     pub fn which_key(&self) -> Option<&WhichKey> {
-        self.0.iter().find_map(|o| if let Overlay::WhichKey(w) = o { Some(w) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::WhichKey(w) = o { Some(w) } else { None })
     }
 
     pub fn which_key_mut(&mut self) -> Option<&mut WhichKey> {
-        self.0.iter_mut().find_map(|o| if let Overlay::WhichKey(w) = o { Some(w) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::WhichKey(w) = o { Some(w) } else { None })
     }
 
     pub fn confirm(&self) -> Option<&Confirm> {
-        self.0.iter().find_map(|o| if let Overlay::Confirm(c) = o { Some(c) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::Confirm(c) = o { Some(c) } else { None })
     }
 
     pub fn confirm_mut(&mut self) -> Option<&mut Confirm> {
-        self.0.iter_mut().find_map(|o| if let Overlay::Confirm(c) = o { Some(c) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::Confirm(c) = o { Some(c) } else { None })
     }
 
     pub fn run_confirm(&self) -> Option<&RunConfirm> {
-        self.0.iter().find_map(|o| if let Overlay::RunConfirm(c) = o { Some(c) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::RunConfirm(c) = o { Some(c) } else { None })
     }
 
     /// Close the run confirmation and hand it over.
     pub fn take_run_confirm(&mut self) -> Option<RunConfirm> {
-        let i = self.0.iter().position(|o| o.kind() == OverlayKind::RunConfirm)?;
-        match self.0.remove(i) {
+        match self.take(OverlayKind::RunConfirm)? {
             Overlay::RunConfirm(c) => Some(c),
             _ => None,
         }
     }
 
     pub fn icons_ask(&self) -> Option<&IconsAsk> {
-        self.0.iter().find_map(|o| if let Overlay::IconsAsk(c) = o { Some(c) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::IconsAsk(c) = o { Some(c) } else { None })
     }
 
     pub fn icons_ask_mut(&mut self) -> Option<&mut IconsAsk> {
-        self.0.iter_mut().find_map(|o| if let Overlay::IconsAsk(c) = o { Some(c) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::IconsAsk(c) = o { Some(c) } else { None })
     }
 
     pub fn run_confirm_mut(&mut self) -> Option<&mut RunConfirm> {
-        self.0.iter_mut().find_map(|o| if let Overlay::RunConfirm(c) = o { Some(c) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::RunConfirm(c) = o { Some(c) } else { None })
     }
 
     pub fn edit_preview(&self) -> Option<&super::edit::EditPreview> {
-        self.0.iter().find_map(|o| if let Overlay::EditPreview(p) = o { Some(&**p) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::EditPreview(p) = o { Some(&**p) } else { None })
     }
 
     pub fn edit_preview_mut(&mut self) -> Option<&mut super::edit::EditPreview> {
-        self.0.iter_mut().find_map(|o| if let Overlay::EditPreview(p) = o { Some(&mut **p) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::EditPreview(p) = o { Some(&mut **p) } else { None })
     }
 
     pub fn tx_summary(&self) -> Option<&TxSummary> {
-        self.0.iter().find_map(|o| if let Overlay::TxSummary(s) = o { Some(s) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::TxSummary(s) = o { Some(s) } else { None })
     }
 
     pub fn tx_summary_mut(&mut self) -> Option<&mut TxSummary> {
-        self.0.iter_mut().find_map(|o| if let Overlay::TxSummary(s) = o { Some(s) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::TxSummary(s) = o { Some(s) } else { None })
     }
 
     pub fn whats_new(&self) -> Option<&super::whats_new::WhatsNewView> {
-        self.0.iter().find_map(|o| if let Overlay::WhatsNew(w) = o { Some(w) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::WhatsNew(w) = o { Some(w) } else { None })
     }
 
     pub fn whats_new_mut(&mut self) -> Option<&mut super::whats_new::WhatsNewView> {
-        self.0.iter_mut().find_map(|o| if let Overlay::WhatsNew(w) = o { Some(w) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::WhatsNew(w) = o { Some(w) } else { None })
     }
 
     pub fn update_notice(&self) -> Option<&super::updates::UpdateNotice> {
-        self.0.iter().find_map(|o| if let Overlay::UpdateNotice(n) = o { Some(n) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::UpdateNotice(n) = o { Some(n) } else { None })
     }
 
     pub fn update_notice_mut(&mut self) -> Option<&mut super::updates::UpdateNotice> {
-        self.0.iter_mut().find_map(|o| if let Overlay::UpdateNotice(n) = o { Some(n) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::UpdateNotice(n) = o { Some(n) } else { None })
     }
 
     pub fn session_view(&self) -> Option<&SessionView> {
-        self.0.iter().find_map(|o| if let Overlay::SessionView(s) = o { Some(s) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::SessionView(s) = o { Some(s) } else { None })
     }
 
     pub fn session_view_mut(&mut self) -> Option<&mut SessionView> {
-        self.0.iter_mut().find_map(|o| if let Overlay::SessionView(s) = o { Some(s) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::SessionView(s) = o { Some(s) } else { None })
     }
 
     pub fn viewer(&self) -> Option<&Viewer> {
-        self.0.iter().find_map(|o| if let Overlay::CellViewer(v) = o { Some(v) } else { None })
+        self.stack.iter().find_map(|o| if let Overlay::CellViewer(v) = o { Some(v) } else { None })
     }
 
     pub fn viewer_mut(&mut self) -> Option<&mut Viewer> {
-        self.0.iter_mut().find_map(|o| if let Overlay::CellViewer(v) = o { Some(v) } else { None })
+        self.stack.iter_mut().find_map(|o| if let Overlay::CellViewer(v) = o { Some(v) } else { None })
     }
 }
 

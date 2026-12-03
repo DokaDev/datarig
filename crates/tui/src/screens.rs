@@ -162,6 +162,10 @@ pub fn draw_overlays(f: &mut Frame, app: &mut App, screen_cursor: Option<(u16, u
             OverlayKind::Commands => draw_command_line(app, area, f.buffer_mut()),
         };
     }
+    // The dialog on top is on screen from now: one that opened by itself takes keys a moment
+    // later.
+    let now = app.now();
+    app.overlays.top_drawn(now);
     if let Some(c) = hw_cursor {
         f.set_cursor_position(c);
     }

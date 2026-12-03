@@ -336,6 +336,7 @@ fn the_password_prompt_takes_clicks() {
     let mut h = launched();
     h.key(KeyCode::Enter);
     h.db(DbEvent::ConnectFailed { error: "password missing".into(), auth: true });
+    h.seen();
     h.type_text("abc");
     let (x, y) = find(&mut h, "•••");
     click(&mut h, (x + 1, y));

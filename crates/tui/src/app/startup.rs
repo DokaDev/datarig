@@ -19,7 +19,16 @@ impl App {
     /// profile named on the command line (an unknown name is reported in the workspace).
     /// Without `start`'s sender (headless tests) everything runs at once, and connection
     /// attempts are recorded but not made.
+    ///
+    /// The questions and notices the launch shows open by themselves ([`App::by_itself`]), one at
+    /// a time: the icons question first, then What's new and the update notice, over the
+    /// new-profile form the launch opens when there is no profile.
     pub fn launch(&mut self, startup: Startup) {
+        self.by_itself(|app| app.launch_here(startup));
+        self.show_waiting();
+    }
+
+    fn launch_here(&mut self, startup: Startup) {
         let migration = self.migration.take();
         let background = migration.is_some() && self.tx.is_some();
         if let Some(input) = migration.clone().filter(|_| !background) {
@@ -56,6 +65,11 @@ impl App {
                 let _ = tx.send(AppEvent::Migrated(report));
             });
         }
+        // Not with a config that has errors: the answer could not be saved (asked on the first
+        // launch after the file is fixed). Asked first, over the new-profile form if it opens.
+        if self.ask_icons && self.icons == IconsSetting::Auto && !self.config_broken {
+            self.overlays.push_own(Overlay::IconsAsk(overlay::IconsAsk::default()), true);
+        }
         match startup {
             Startup::Profile(_) if self.tx.is_some() => {
                 self.deferred_startup = Some(startup);
@@ -63,22 +77,20 @@ impl App {
             }
             s => self.run_startup(s),
         }
-        // Not with a config that has errors: the answer could not be saved (asked on the first
-        // launch after the file is fixed).
-        // Over the workspace, under the icons question (asked first).
+        // Over the workspace, after the icons question.
         self.whats_new_at_launch();
         self.updates_at_launch();
-        if self.ask_icons && self.icons == IconsSetting::Auto && !self.config_broken {
-            self.overlays.push(Overlay::IconsAsk(overlay::IconsAsk::default()));
-        }
     }
 
     /// The event loop drew its first frame: a deferred `datarig <profile>` may connect now
     /// (its keychain read cannot freeze a blank screen any more).
     pub fn first_frame_drawn(&mut self) {
-        self.drawn = true;
-        self.resume_startup();
-        self.updates_after_first_frame();
+        self.by_itself(|app| {
+            app.drawn = true;
+            app.resume_startup();
+            app.updates_after_first_frame();
+        });
+        self.show_waiting();
     }
 
     fn resume_startup(&mut self) {

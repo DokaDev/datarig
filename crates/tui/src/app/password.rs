@@ -241,13 +241,17 @@ impl App {
 
     /// Open the password prompt for `c`. `purpose` says what `Enter` does; the checkbox saves
     /// to the profile's store (keychain when it works, secrets file), never for `prompt`. While
-    /// another profile's prompt is open, a connect prompt waits for it (one at a time).
+    /// another profile's prompt is open, a connect prompt waits for it (one at a time). One that
+    /// opens by itself (a background event asked for it) waits while anything else is open too,
+    /// and a test's may open over the profile form that runs the test ([`App::by_itself`]).
     pub(super) fn open_prompt(&mut self, c: &ConnectionConfig, error: Notice, purpose: PromptPurpose) {
+        let own = self.overlays.in_background();
         if matches!(purpose, PromptPurpose::Connect)
-            && self.overlays.prompt().is_some_and(|p| {
-                (p.id != c.id && matches!(p.purpose, PromptPurpose::Connect))
-                    || matches!(p.purpose, PromptPurpose::Tunnel)
-            })
+            && ((own && !self.may_open_by_itself(false))
+                || self.overlays.prompt().is_some_and(|p| {
+                    (p.id != c.id && matches!(p.purpose, PromptPurpose::Connect))
+                        || matches!(p.purpose, PromptPurpose::Tunnel)
+                }))
         {
             self.prompt_queue.retain(|(id, _)| *id != c.id);
             self.prompt_queue.push_back((c.id, error));
@@ -267,7 +271,7 @@ impl App {
             SourceKind::File => (Some(SourceKind::File), Label::PromptPasswordSaveFile, true),
             _ => (None, Label::PromptPasswordNotSaved, false),
         };
-        self.overlays.push(Overlay::Password(PasswordPrompt {
+        let prompt = Overlay::Password(PasswordPrompt {
             id: c.id,
             profile: c.name.clone(),
             input: TextInput::default(),
@@ -282,7 +286,11 @@ impl App {
             echo: false,
             checkbox: Default::default(),
             buttons: Default::default(),
-        }));
+        });
+        match own {
+            true => self.overlays.push_own(prompt, testing),
+            false => self.overlays.push(prompt),
+        }
     }
 
     /// The next waiting password prompt, if its profile still needs it; else a secret an SSH
@@ -294,12 +302,17 @@ impl App {
         }
     }
 
-    fn next_db_prompt(&mut self) {
+    /// The first password prompt waiting its turn, once nothing stands in its way: it opens by
+    /// itself.
+    pub(super) fn next_db_prompt(&mut self) {
+        if self.prompt_queue.is_empty() || !self.may_open_by_itself(false) {
+            return;
+        }
         while let Some((id, error)) = self.prompt_queue.pop_front() {
             if let Some(c) = self.profile(id).cloned()
                 && !self.conns.is_connected(id)
             {
-                return self.open_prompt(&c, error, PromptPurpose::Connect);
+                return self.by_itself(|app| app.open_prompt(&c, error, PromptPurpose::Connect));
             }
         }
     }

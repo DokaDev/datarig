@@ -444,8 +444,8 @@ struct Job {
     spec: Spec,
     plan: Plan,
     stage: Stage,
-    /// The question opened by itself (after the structure came): it takes no key typed as it came
-    /// up.
+    /// Its question opens by itself (once the structure came, or without it): it waits behind
+    /// any open dialog and takes no key typed as it came up ([`App::by_itself`]).
     own: bool,
     started: Instant,
     rows: u64,
@@ -1022,9 +1022,10 @@ impl App {
         if rerun.is_none() && environment.is_none() {
             return self.export_launch(id);
         }
-        // Another question is open (this one comes once the table's structure came): not asked
-        // over it.
-        if self.overlays.confirm().is_some() {
+        // Another question is open, or (when this one opens by itself, once the table's
+        // structure came) any dialog: not asked over it.
+        let own = self.overlays.in_background() || self.exports.jobs.get(&id).is_some_and(|j| j.own);
+        if self.overlays.confirm().is_some() || (own && !self.may_open_by_itself(false)) {
             return self.drop_export(id, Notice::new(Label::ExportQuestionBusy, Level::Warning));
         }
         let Some(j) = self.exports.jobs.get_mut(&id) else { return };
@@ -1048,25 +1049,23 @@ impl App {
         let format = self.exports.jobs.get(&id).map(|j| self.i18n.label(j.request.format.label()).to_string());
         let path = self.exports.jobs.get(&id).map(|j| j.request.path.display().to_string());
         self.exports.asking = Some(id);
-        self.confirm(
-            Label::ExportConfirmTitle,
-            Label::ExportConfirmTitle,
-            Label::ExportConfirmKeys,
-            ConfirmAction::ExportStart,
-        );
-        if let Some(c) = self.overlays.confirm_mut().filter(|c| c.action == ConfirmAction::ExportStart) {
+        let ask = |app: &mut Self| {
+            app.confirm(
+                Label::ExportConfirmTitle,
+                Label::ExportConfirmTitle,
+                Label::ExportConfirmKeys,
+                ConfirmAction::ExportStart,
+            )
+        };
+        match own {
+            true => self.by_itself(ask),
+            false => ask(self),
+        }
+        if let Some(c) = self.overlays.pushed_confirm_mut().filter(|c| c.action == ConfirmAction::ExportStart) {
             c.text = Msg::ExportConfirmText { format: format.unwrap_or_default(), path: path.unwrap_or_default() };
             c.details = details;
             c.statement = Some(super::overlay::ConfirmStatement::new(sql));
         }
-    }
-
-    /// The question opened by itself (once the table's structure came) and takes no key typed
-    /// as it came up.
-    pub(super) fn export_unarmed(&self) -> bool {
-        let own = self.exports.asking.and_then(|id| self.exports.jobs.get(&id)).is_some_and(|j| j.own);
-        let shown = self.overlays.confirm().and_then(|c| c.buttons.press.shown_at);
-        own && shown.is_none_or(|t| self.now().saturating_duration_since(t) < super::overlay::ARM_DELAY)
     }
 
     /// The question about starting (or about the file in the way) was answered.
@@ -1538,28 +1537,32 @@ impl App {
         }
         // A statement still running for it needs no cancel: with nobody reading its channel the
         // session stops it at its next batch (a cancel sent now could reach the next statement).
+        // The question opens by itself: never over another dialog.
+        let free = self.may_open_by_itself(false);
         let notice = match outcome {
             // Cancelled before anything was written: nothing to ask.
             Outcome::Exists { .. } if job.as_ref().is_some_and(|j| j.cancelled) => {
                 Notice::new(Label::ExportCancelledEmpty, Level::Warning)
             }
-            // Another question is open: not asked over it.
-            Outcome::Exists { .. } if ours && self.overlays.confirm().is_some() => {
-                Notice::new(Label::ExportQuestionBusy, Level::Warning)
-            }
+            // Another dialog is open: not asked over it.
+            Outcome::Exists { .. } if ours && !free => Notice::new(Label::ExportQuestionBusy, Level::Warning),
             Outcome::Exists { path, rows } if ours => {
-                // Asked (it opens by itself: armed): replace it, or keep it.
+                // Asked (it opens by itself): replace it, or keep it.
                 if let Some(j) = job {
                     let job = Job { ctl: None, writer: None, stage: Stage::Asking, own: true, snapshot: rows, ..j };
                     self.exports.jobs.insert(tab, job);
                     self.exports.asking = Some(tab);
-                    self.confirm(
-                        Label::ExportReplaceTitle,
-                        Label::ExportReplaceTitle,
-                        Label::ExportReplaceKeys,
-                        ConfirmAction::ExportReplace,
-                    );
-                    if let Some(c) = self.overlays.confirm_mut().filter(|c| c.action == ConfirmAction::ExportReplace) {
+                    self.by_itself(|app| {
+                        app.confirm(
+                            Label::ExportReplaceTitle,
+                            Label::ExportReplaceTitle,
+                            Label::ExportReplaceKeys,
+                            ConfirmAction::ExportReplace,
+                        )
+                    });
+                    if let Some(c) =
+                        self.overlays.pushed_confirm_mut().filter(|c| c.action == ConfirmAction::ExportReplace)
+                    {
                         c.text = Msg::ExportReplaceText { path: path.display().to_string() };
                     }
                 }

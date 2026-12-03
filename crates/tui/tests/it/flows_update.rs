@@ -216,6 +216,7 @@ fn each_switch_that_turns_it_off_makes_no_request() {
     let (mut h, mut rx) = launch(&s.config(), Some(&s), &[], fetch.clone());
     assert!(h.app.read_only);
     assert_eq!(h.overlay_kind(), Some(OverlayKind::UpdateNotice));
+    h.seen();
     h.key(KeyCode::Char('s'));
     // Not kept here, and said so (the other instance keeps the file).
     let t = h.status(200, 24);
@@ -249,7 +250,7 @@ fn a_debug_build_never_makes_the_real_request() {
 /// Launched at `s` with `latest` already known: the notice is up.
 fn with_notice(s: &State, latest: &str) -> Harness {
     std::fs::write(s.file(), format!("latest = \"{latest}\"\nsummary = \"The summary line.\"\n")).unwrap();
-    let (h, _rx) = launch(&s.config(), Some(s), &[("DATARIG_NO_UPDATE_CHECK", "")], FakeFetch::new(newer()));
+    let (mut h, _rx) = launch(&s.config(), Some(s), &[("DATARIG_NO_UPDATE_CHECK", "")], FakeFetch::new(newer()));
     assert_eq!(
         h.overlay_kind(),
         Some(OverlayKind::UpdateNotice),
@@ -258,6 +259,8 @@ fn with_notice(s: &State, latest: &str) -> Harness {
         h.app.updates.switches,
         std::fs::read_to_string(s.file()).unwrap_or_default()
     );
+    // It opened by itself: it takes keys once seen a moment.
+    h.seen();
     h
 }
 

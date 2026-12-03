@@ -254,7 +254,7 @@ impl App {
             let details = self.unsaved_error(Some(id)).into_iter().collect();
             let text = if t.script().is_some() { Label::TabCloseUnsaved } else { Label::TabCloseConsoleUnsaved };
             self.confirm(Label::TabCloseTitle, text, Label::TabCloseKeys, ConfirmAction::CloseTab(id));
-            if let Some(c) = self.overlays.confirm_mut() {
+            if let Some(c) = self.overlays.pushed_confirm_mut() {
                 c.details = details;
             }
             return;
@@ -504,12 +504,23 @@ impl App {
         }
     }
 
-    /// Ask a yes/no question.
-    pub(super) fn confirm(&mut self, title: Label, text: Label, keys: Label, action: ConfirmAction) {
+    /// A question is about to open: the completion popup, the command line and the which-key
+    /// popup close, and a key sequence half typed is dropped (the question takes the keys). Not
+    /// for one that opens by itself ([`App::by_itself`]) and has to wait: it waits behind what
+    /// the user types.
+    pub(super) fn make_way_for_question(&mut self) {
+        if self.overlays.in_background() && !self.may_open_by_itself(false) {
+            return;
+        }
         self.tab_mut().popup = None;
         self.overlays.close(OverlayKind::Commands);
         self.overlays.close(OverlayKind::WhichKey);
         self.key_state.clear();
+    }
+
+    /// Ask a yes/no question.
+    pub(super) fn confirm(&mut self, title: Label, text: Label, keys: Label, action: ConfirmAction) {
+        self.make_way_for_question();
         self.overlays.push(Overlay::Confirm(Confirm {
             title,
             text: text.into(),

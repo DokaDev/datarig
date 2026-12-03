@@ -67,6 +67,7 @@ fn the_first_run_asks_once_with_a_preview_and_no_focused() {
     assert!(screen.contains(&datarig_tui::icons::preview()) && screen.contains(datarig_tui::icons::KEY_PK));
     assert!(screen.contains("[ No ]") && !screen.contains("[ Yes ]"), "No has the focus:\n{screen}");
     insta::assert_snapshot!("icons_ask_en_80x24", h.draw(80, 24).backend());
+    h.seen();
     h.key(KeyCode::Enter);
     assert!(!asking(&h.app) && !h.app.icons_on());
     assert_eq!(h.app.icons, IconsSetting::Off);
@@ -88,6 +89,7 @@ fn an_old_auto_is_asked_and_the_answer_replaces_it_in_place() {
     let (cfg, _) = config::load(Some(path.clone()));
     let mut h = launched(&cfg, Lang::En, true);
     assert!(asking(&h.app));
+    h.seen();
     h.key(KeyCode::Tab);
     assert!(h.screen(80, 24).contains("[ Yes ]"));
     h.key(KeyCode::Right);
@@ -107,6 +109,7 @@ fn an_old_auto_is_asked_and_the_answer_replaces_it_in_place() {
         let path = temp_config("keys", body);
         let (cfg, _) = config::load(Some(path.clone()));
         let mut h = launched(&cfg, Lang::En, true);
+        h.seen();
         h.key(key);
         assert_eq!((asking(&h.app), h.app.icons_on()), (false, on), "{key:?}");
         let text = std::fs::read_to_string(&path).unwrap();

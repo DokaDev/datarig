@@ -196,6 +196,7 @@ async fn a_keychain_that_does_not_answer_falls_back_to_the_prompt() {
     let p = h.prompt().unwrap();
     assert_eq!((p.save, p.save_to), (false, Some(SourceKind::Keychain)), "offered, never checked");
     assert!(screen.contains("[ ] Save to OS keychain (Space; it failed just now)"), "{screen}");
+    h.seen();
     h.type_text("typed-pw");
     h.key(KeyCode::Enter);
     assert_eq!(sent_passwords(&h), ["typed-pw"]);

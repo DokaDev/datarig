@@ -231,6 +231,7 @@ fn one_prompt_for_every_profile_waiting_and_the_secret_goes_to_the_presets_accou
     assert!(screen.contains("The tunnel “office” asks for this (for local-pg, v6)."), "{screen}");
     let p = h.prompt().expect("prompted");
     assert_eq!(p.save_to, Some(SourceKind::Keychain));
+    h.seen();
     h.type_text("s3cret");
     h.key(KeyCode::Enter);
     assert_eq!(rx.try_recv().unwrap().map(|s| s.0), Some("s3cret".to_string()));

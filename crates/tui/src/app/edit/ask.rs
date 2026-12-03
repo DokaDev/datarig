@@ -44,12 +44,17 @@ fn typed_key(key: &KeyEvent) -> Option<char> {
 }
 
 /// A question in the status bar, in place of its segments: the first of `forms` (longest first)
-/// that fits, in the tone of `tone`; what `y` does.
+/// that fits, in the tone of `tone`; what `y` does. One that opened by itself (`own`: a
+/// background event raised it, as the counts of an Apply that waited for them) takes no key
+/// until it has been on screen for [`super::overlay::ARM_DELAY`] (`shown`: since when, started
+/// over by a key that came before then).
 #[derive(Debug)]
 pub struct StatusAsk {
     pub forms: Vec<String>,
     pub tone: Level,
     pub action: AskAction,
+    pub own: bool,
+    pub shown: Option<Instant>,
 }
 
 /// What `y` does to a question of the status bar.
@@ -165,7 +170,44 @@ impl App {
             steps: plan.steps.clone(),
             tx: self.tx_seen(t),
         });
-        self.ask = Some(StatusAsk { forms, tone: Level::Warning, action });
+        self.status_ask(forms, action);
+    }
+
+    /// The status bar asks `forms` (longest first); `y` (or what `action` takes) answers. Asked
+    /// while a background event is handled, it opens by itself ([`StatusAsk`]).
+    pub(in crate::app) fn status_ask(&mut self, forms: Vec<String>, action: AskAction) {
+        let own = self.overlays.in_background();
+        self.ask = Some(StatusAsk { forms, tone: Level::Warning, action, own, shown: None });
+        // Nothing opens by itself over it.
+        self.overlays.set_held(true);
+    }
+
+    /// The status bar drew its question at `now`: its moment starts, unless it runs already.
+    /// Under a dialog it does not take keys: its moment starts once nothing covers it.
+    pub fn status_ask_drawn(&mut self, now: Instant) {
+        let covered = self.overlays.modal();
+        if let Some(a) = self.ask.as_mut() {
+            if covered {
+                a.shown = None;
+            } else {
+                a.shown.get_or_insert(now);
+            }
+        }
+    }
+
+    /// A key came while the status bar asks a question that opened by itself and has not been on
+    /// screen for [`super::overlay::ARM_DELAY`]: it does nothing (it neither answers nor cancels
+    /// the question), and the question's moment starts over. Whether that was so.
+    pub(in crate::app) fn status_ask_too_soon(&mut self) -> bool {
+        let now = self.now();
+        let Some(a) = self.ask.as_mut().filter(|a| a.own) else { return false };
+        if a.shown.is_some_and(|t| now.saturating_duration_since(t) >= super::super::overlay::ARM_DELAY) {
+            return false;
+        }
+        if let Some(t) = a.shown.as_mut() {
+            *t = now;
+        }
+        true
     }
 
     /// The question of an Apply of `rs`'s changes (`m`) in tab `t`, longest first: how many, to

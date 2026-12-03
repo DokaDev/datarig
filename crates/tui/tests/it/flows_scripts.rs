@@ -531,7 +531,8 @@ fn a_second_instance_is_workspace_read_only_and_scripts_check_for_changes() {
     assert!(first.screen(120, 30).contains("changed on disk"));
     assert!(dirs.read("shared.sql").unwrap().contains("from second"), "not overwritten");
     assert!(first.screen(120, 30).contains("shared *"), "the tab shows it is not saved");
-    // r: reload what the other instance wrote.
+    // r: reload what the other instance wrote (the question opened by itself: seen first).
+    first.seen();
     first.keys("r");
     assert!(first.app.tab().editor.text().contains("from second"));
     // Changed again; o: overwrite.

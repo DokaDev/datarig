@@ -643,6 +643,7 @@ fn a_procedure_that_commits_by_itself_can_run_outside_a_transaction() {
     assert!(screen.contains("     CALL shop.archive()"), "{screen}");
     insta::assert_snapshot!("manual_outside_procedure_en_80x24", h.draw(80, 24).backend());
     // Enter keeps it unrun.
+    h.seen();
     h.key(KeyCode::Enter);
     assert!(executes(&mut h).is_empty());
     assert_eq!(status(&h), Some(Msg::Label(Label::TxOutsideKept)));
@@ -652,6 +653,7 @@ fn a_procedure_that_commits_by_itself_can_run_outside_a_transaction() {
     let (id3, ..) = executes(&mut h).pop().unwrap();
     h.tab_db(0, DbEvent::Failed { id: id3, error: DbError::NeedsNoTransaction(error.into()), cancelled: false });
     h.tab_db(0, DbEvent::ManualRolledBack { id: id3, index: 0 });
+    h.seen();
     h.keys("y");
     let runs = executes(&mut h);
     assert_eq!(runs.len(), 1);
@@ -668,6 +670,7 @@ fn a_procedure_that_commits_by_itself_can_run_outside_a_transaction() {
     h.tab_db(0, DbEvent::ManualRolledBack { id: id4, index: 0 });
     assert_eq!(h.overlay_kind(), Some(OverlayKind::RunConfirm));
     h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    h.seen();
     h.keys("y");
     assert!(executes(&mut h).is_empty(), "stale: nothing runs");
     assert_eq!(status(&h), Some(Msg::Label(Label::SafetyConfirmMoved)));

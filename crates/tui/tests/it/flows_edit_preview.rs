@@ -352,6 +352,7 @@ fn the_changes_are_planned_once_per_revision_not_for_every_frame() {
     assert!(h.app.edit_preview_view().unwrap().apply);
     assert_eq!(builds(&h), at + 1, "once more for the answer");
     let before = builds(&h);
+    h.seen();
     h.key(KeyCode::Esc);
     type_cell(&mut h, "y@x");
     h.command("apply");
@@ -543,6 +544,7 @@ fn identical_rows_wait_for_one_or_all() {
     h.command("apply");
     let asked = counts(&mut h);
     h.db(DbEvent::Counted { id: asked[0].0, result: Ok(3), snapshot: false });
+    h.seen();
     assert_eq!(
         lines(&h),
         [PreviewLine::Choose {
@@ -561,6 +563,7 @@ fn identical_rows_wait_for_one_or_all() {
     h.command("apply");
     let asked = counts(&mut h);
     h.db(DbEvent::Counted { id: asked[0].0, result: Ok(3), snapshot: false });
+    h.seen();
     h.key(KeyCode::Char('1'));
     let one = lines(&h);
     assert!(matches!(&one[1], PreviewLine::Step { expect, risky: true, .. } if expect == "expect 3"), "{one:?}");
@@ -2261,6 +2264,7 @@ fn mysql_note_previewed(lang: Lang, rows: Vec<Vec<Option<String>>>, note: &str) 
     let why = || format!("{:.400?} {:.400?}", h.app.edit_preview_view().map(|v| v.lines), h.app.transient);
     assert_eq!(asked.len(), 1, "the row is counted: {}", why());
     h.db(DbEvent::Counted { id: asked[0].0, result: Ok(1), snapshot: false });
+    h.seen();
     h.app.transient = None;
     h
 }

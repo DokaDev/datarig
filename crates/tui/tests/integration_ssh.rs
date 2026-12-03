@@ -89,6 +89,14 @@ fn key(app: &mut App, code: KeyCode) {
     app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 
+/// The question that opened by itself has been on screen a moment (drawn, then as long as such a
+/// question waits before it takes a key).
+async fn seen(app: &mut App) {
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    t.draw(|f| datarig_tui::screens::draw(f, app)).unwrap();
+    tokio::time::sleep(datarig_tui::app::overlay::ARM_DELAY + Duration::from_millis(50)).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_profile_connects_through_the_bastion() {
     let Some(b) = bastion("a_profile_connects_through_the_bastion") else { return };
@@ -128,6 +136,7 @@ async fn a_profile_connects_through_the_bastion() {
     // The bastion is new: asked about, and trusted.
     pump(&mut app, &mut rx, 20, |a| a.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TrustHostKey))
         .await;
+    seen(&mut app).await;
     key(&mut app, KeyCode::Char('y'));
     pump(&mut app, &mut rx, 20, |a| a.conns.is_connected(id)).await;
     let known = std::fs::read_to_string(data.join("known_hosts")).expect("trusted in datarig's file");
@@ -205,6 +214,7 @@ async fn a_mysql_profile_connects_through_the_bastion() {
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 20, |a| a.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TrustHostKey))
         .await;
+    seen(&mut app).await;
     key(&mut app, KeyCode::Char('y'));
     pump(&mut app, &mut rx, 20, |a| a.conns.is_connected(id)).await;
 }
@@ -303,6 +313,7 @@ async fn the_next_statement_after_a_lost_tunnel_connects_again() {
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 20, |a| a.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TrustHostKey))
         .await;
+    seen(&mut app).await;
     key(&mut app, KeyCode::Char('y'));
     pump(&mut app, &mut rx, 20, |a| a.conns.is_connected(id) && !a.tabs.is_empty()).await;
     let run = |app: &mut App, sql: &str| {
@@ -410,6 +421,7 @@ async fn two_profiles_on_one_preset_share_one_ssh_connection() {
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 20, |a| a.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TrustHostKey))
         .await;
+    seen(&mut app).await;
     key(&mut app, KeyCode::Char('y'));
     pump(&mut app, &mut rx, 30, |app| app.conns.is_connected(a) && app.conns.is_connected(bid)).await;
     // Both read their catalogs through it.

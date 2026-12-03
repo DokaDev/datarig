@@ -97,11 +97,15 @@ impl App {
         if self.layout.too_small || self.profiles.is_empty() {
             return;
         }
-        let t = self.tab_mut();
-        t.popup = None;
-        t.completion_due = None;
-        self.overlays.close(OverlayKind::WhichKey);
-        self.overlays.close(OverlayKind::Commands);
+        // Opened by a background event (a switch goes on once its commit ended), it leaves the
+        // command line and the which-key popup the user types in open.
+        if !self.overlays.in_background() {
+            let t = self.tab_mut();
+            t.popup = None;
+            t.completion_due = None;
+            self.overlays.close(OverlayKind::WhichKey);
+            self.overlays.close(OverlayKind::Commands);
+        }
         self.overlays.push(Overlay::QuickConnect(QuickConnect {
             input: TextInput::default(),
             items: Vec::new(),
