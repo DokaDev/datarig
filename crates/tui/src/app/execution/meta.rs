@@ -259,15 +259,12 @@ impl App {
                 let typed_refused =
                     matches!(error, DbError::AccessDenied(_)) && self.conns.get(id).is_some_and(|c| c.prompted);
                 // The server asked for a password and none was sent: say so plainly.
-                let missing = auth && !typed_refused && !had_password && error.raw().contains("password");
+                let missing = auth
+                    && !typed_refused
+                    && !had_password
+                    && (matches!(error, DbError::PasswordNeeded) || error.raw().contains("password"));
                 let failed = Notice::new(Msg::ConnFailed { error: text }, Level::Error);
-                let reason = if !missing {
-                    failed.clone()
-                } else if self.secrets.unavailable.is_some() {
-                    Notice::new(Label::PromptPasswordNoKeychain, Level::Warning)
-                } else {
-                    Notice::new(Label::PromptPasswordMissing, Level::Warning)
-                };
+                let reason = if missing { self.password_missing_notice() } else { failed.clone() };
                 // Ask again, except for a command or an environment variable (those are fixed
                 // where they come from) and a refused typed password.
                 let ask = self.profile(id).cloned().filter(|c| {

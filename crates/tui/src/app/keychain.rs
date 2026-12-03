@@ -301,6 +301,7 @@ impl App {
             abort: None,
             tunnel: None,
             probe: false,
+            config: None,
         });
         self.report_test();
         let cfg = Box::new(c);

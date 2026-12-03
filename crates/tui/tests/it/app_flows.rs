@@ -1645,6 +1645,45 @@ fn test_connection_cancel_and_stale_results() {
     assert!(h.status(160, 45).contains("Connection OK · server 17.2 · 3ms"));
 }
 
+/// A server that asks for a password the profile has none of (PostgreSQL's client says so
+/// itself: the driver's `PasswordNeeded`): the status bar says a password is needed, never that
+/// the server could not be reached, after a connect and after a test. Both open the password
+/// prompt, the test's to test again with the typed password. A login the server refused itself
+/// (MySQL's 1045) is said in its words as before, and a test opens no prompt for it.
+#[test]
+fn a_missing_password_is_said_and_asked_for_on_connect_and_test() {
+    use datarig_core::driver::DbError;
+    use datarig_tui::app::PromptPurpose;
+    let needed = "a password is needed";
+    let mut h = Harness::new(Lang::En);
+    h.db(DbEvent::ConnectFailed { error: DbError::PasswordNeeded, auth: true });
+    assert!(matches!(h.prompt().map(|p| &p.purpose), Some(PromptPurpose::Connect)), "the prompt asks");
+    let status = h.status(160, 45);
+    assert!(status.contains(&format!("Connection failed: {needed}")), "{status}");
+    assert!(!status.contains("could not talk to the server"), "{status}");
+    let mut h = Harness::connected(Lang::En);
+    h.key(KeyCode::BackTab); // the explorer, on the profile
+    h.keys("t");
+    h.ping(Err(PingError::Failed(DbError::PasswordNeeded)));
+    let status = h.status(160, 45);
+    assert!(status.contains(&format!("Test failed: {needed}")), "{status}");
+    let p = h.prompt().expect("the password prompt opens for the test");
+    assert!(matches!(p.purpose, PromptPurpose::Test(_)), "to test with");
+    assert_eq!(p.profile, "local-pg");
+    // The typed password is tested.
+    h.seen();
+    h.type_text("hunter2");
+    h.key(KeyCode::Enter);
+    assert!(h.prompt().is_none());
+    assert_eq!(h.app.conn_test.as_ref().map(|t| t.state.clone()), Some(TestState::Running));
+    // The server's own refusal: its words, and no prompt.
+    let denied = "ERROR 1045 (28000): Access denied for user 'x'@'localhost' (using password: NO)";
+    h.ping(Err(PingError::Failed(DbError::AccessDenied(denied.into()))));
+    let status = h.status(160, 45);
+    assert!(status.contains("Test failed: ERROR 1045"), "{status}");
+    assert!(h.prompt().is_none(), "no prompt for a refusal of the server's own");
+}
+
 // ── context keymap ─────────────────────────────────────────────────
 
 use datarig_tui::app::Focus;

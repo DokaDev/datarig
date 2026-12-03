@@ -527,6 +527,7 @@ impl App {
             .filter(|f| own && f.profile_id() == cfg.id)
             .and_then(super::profiles::ProfileForm::typed_bastion_secret);
         let mut state = TestState::Running;
+        let config = Some(Box::new(cfg.clone()));
         let abort = match (self.driver(&cfg.driver), self.tunnels.clone(), self.tx.clone()) {
             (None, _, _) => {
                 state = TestState::Failed(
@@ -577,7 +578,7 @@ impl App {
                 None
             }
         };
-        self.conn_test = Some(ConnTest { seq, started: Instant::now(), state, abort, tunnel, probe: false });
+        self.conn_test = Some(ConnTest { seq, started: Instant::now(), state, abort, tunnel, probe: false, config });
         self.report_test();
     }
 

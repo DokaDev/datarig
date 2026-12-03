@@ -905,7 +905,9 @@ impl App {
             // Headless tests inject the result through `on_app_event`.
             (Some(_), None) => None,
         };
-        self.conn_test = Some(ConnTest { seq, started: Instant::now(), state, abort, tunnel: None, probe: false });
+        let config = Some(Box::new(cfg));
+        self.conn_test =
+            Some(ConnTest { seq, started: Instant::now(), state, abort, tunnel: None, probe: false, config });
         self.report_test();
     }
 
@@ -1026,6 +1028,7 @@ impl App {
             abort: Some(task.abort_handle()),
             tunnel: None,
             probe: false,
+            config: None,
         });
     }
 
@@ -1048,6 +1051,7 @@ impl App {
             abort: None,
             tunnel: None,
             probe: false,
+            config: None,
         });
         self.report_test();
     }
@@ -1062,12 +1066,25 @@ impl App {
             return;
         }
         t.abort = None;
+        // The server asked for a password and the test had none: the prompt asks for one for
+        // another test, as a connect asks (never for a password from a command or an
+        // environment variable, fixed where it comes from).
+        let ask = match &result {
+            Err(PingError::Failed(datarig_core::driver::DbError::PasswordNeeded)) => {
+                t.config.take().filter(|c| !matches!(c.source().kind(), SourceKind::Command | SourceKind::Env))
+            }
+            _ => None,
+        };
         t.state = match result {
             Ok(info) => TestState::Ok(info),
             Err(PingError::Timeout(d)) => TestState::Timeout(d),
             Err(PingError::Failed(_)) => TestState::Failed(failed),
         };
         self.report_test();
+        if let Some(c) = ask {
+            let (profile, reason) = ((*c).clone(), self.password_missing_notice());
+            self.open_prompt(&profile, reason, PromptPurpose::Test(c));
+        }
     }
 
     /// Open the profile form: a new profile (in the explorer's folder), or profile `idx` to

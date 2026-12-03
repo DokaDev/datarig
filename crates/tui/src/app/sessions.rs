@@ -865,6 +865,7 @@ impl App {
             abort: None,
             tunnel: None,
             probe: false,
+            config: None,
         });
         self.report_test();
     }
@@ -914,8 +915,15 @@ impl App {
                 pooled: None,
             });
         }
-        self.conn_test =
-            Some(ConnTest { seq, started: Instant::now(), state, abort: None, tunnel: None, probe: false });
+        self.conn_test = Some(ConnTest {
+            seq,
+            started: Instant::now(),
+            state,
+            abort: None,
+            tunnel: None,
+            probe: false,
+            config: None,
+        });
         self.report_test();
     }
 
