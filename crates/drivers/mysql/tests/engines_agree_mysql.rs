@@ -17,7 +17,8 @@
 mod my_proxy;
 
 use datarig_core::driver::{
-    ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, PingError, PingInfo, Session, SessionRole, TxRule,
+    ConnectOptions, DbCommand, DbError, DbEvent, Driver, ExportBatch, ExportGuard, PagingMode, PingError, PingInfo,
+    Session, SessionRole, TxRule,
 };
 use datarig_core::driver::{EditFormat, ExplainFormat, MySqlEdit, SessionStatement};
 use datarig_core::engine::{EngineId, Fact, ServerFacts, Topology, Version, Why, said_words};
@@ -1376,10 +1377,10 @@ fn counts_of_products() -> (String, String) {
     (count.to_string(), group_count(&g).expect("a group count"))
 }
 
-/// What a session sent of the count `sql` (any text ending with what follows its `SELECT`),
-/// asking `cmd` as run `id` (judged on both engines' rules when `both`, as the app asks on a
-/// session whose reports name two engines), and the answer.
-async fn count_sent(
+/// What a session sent of the read `sql`, a count or an export chunk (any text ending with what
+/// follows its `SELECT`), asking `cmd` as run `id` (judged on both engines' rules when `both`, as
+/// the app asks on a session whose reports name two engines), and the answer.
+async fn read_sent(
     s: &mut TwoEngines,
     id: u64,
     sql: &str,
@@ -1440,11 +1441,11 @@ async fn an_agreeing_sessions_count_without_a_time_limit_carries_the_lock_bound(
                 format!("SELECT /*+ MAX_EXECUTION_TIME(30000) SET_VAR(lock_wait_timeout=1) */ {rest}"),
             ),
         };
-        let (sent, got) = count_sent(&mut s, id + 1, sql, count_cmd(is_group, id + 1, sql, None), false).await;
+        let (sent, got) = read_sent(&mut s, id + 1, sql, count_cmd(is_group, id + 1, sql, None), false).await;
         assert_eq!(sent, [off], "without a time limit ({got:?})");
         assert!(got.is_ok(), "{got:?}");
         let thirty = Some(Duration::from_secs(30));
-        let (sent, got) = count_sent(&mut s, id + 2, sql, count_cmd(is_group, id + 2, sql, thirty), false).await;
+        let (sent, got) = read_sent(&mut s, id + 2, sql, count_cmd(is_group, id + 2, sql, thirty), false).await;
         assert_eq!(sent, [limited], "with a time limit, as before ({got:?})");
         assert!(got.is_ok(), "{got:?}");
     }
@@ -1518,7 +1519,7 @@ async fn a_disagreeing_sessions_counts_are_bounded_as_the_line_says() {
             let what = format!("{:?} {line} group {is_group}", setup.greeting);
             let (off, limited) = bounded_as(&line, sql);
             let from = s.proxy.queries().len();
-            let (sent, got) = count_sent(&mut s, id + 1, sql, count_cmd(is_group, id + 1, sql, None), true).await;
+            let (sent, got) = read_sent(&mut s, id + 1, sql, count_cmd(is_group, id + 1, sql, None), true).await;
             assert_eq!(sent, [off], "{what}: without a time limit ({got:?})");
             assert!(got.is_ok(), "{what}: {got:?}");
             // The question before it: the line's names of the isolation and the time limit.
@@ -1527,7 +1528,7 @@ async fn a_disagreeing_sessions_counts_are_bounded_as_the_line_says() {
             assert!(asked.iter().any(|q| q.contains(&isolation) && q.contains(limit)), "{what}: {asked:?}");
             assert!(asked.iter().all(|q| !q.contains(other_limit)), "{what}: {asked:?}");
             let thirty = Some(Duration::from_secs(30));
-            let (sent, got) = count_sent(&mut s, id + 2, sql, count_cmd(is_group, id + 2, sql, thirty), true).await;
+            let (sent, got) = read_sent(&mut s, id + 2, sql, count_cmd(is_group, id + 2, sql, thirty), true).await;
             assert_eq!(sent, [limited], "{what}: with a time limit ({got:?})");
             assert!(got.is_ok(), "{what}: {got:?}");
         }
@@ -1617,6 +1618,72 @@ async fn a_disagreeing_sessions_count_stops_at_its_time_limit() {
         b.disconnect().await.unwrap();
         assert_eq!(got, Err(DbError::TimedOut(limit)), "{what}: {took:?}");
         assert!(took < Duration::from_secs(1), "{what}: stopped at the limit, before the lock wait's: {took:?}");
+    }
+}
+
+/// A keyset export of chunk `sql`, as run `id`, and the channel its rows go to.
+fn chunk_cmd(id: u64, sql: &str) -> (DbCommand, tokio::sync::mpsc::Receiver<ExportBatch>) {
+    let (sink, rx) = tokio::sync::mpsc::channel(8);
+    (DbCommand::Export { id, sql: sql.into(), guard: ExportGuard::Keyset, sink, batch: 100 }, rx)
+}
+
+/// A keyset chunk's lock wait of 5 s as the engine version line `line` names writes it around
+/// chunk `sql`: MariaDB's `SET STATEMENT … FOR` before it (never longer than the session's own
+/// wait), MySQL's optimizer hint after its `SELECT`.
+fn chunk_bounded_as(line: &str, sql: &str) -> String {
+    let rest = sql.strip_prefix("SELECT ").expect("a SELECT");
+    match line.contains("MariaDB") {
+        true => format!("SET STATEMENT lock_wait_timeout = LEAST(@@SESSION.lock_wait_timeout, 5) FOR {sql}"),
+        false => format!("SELECT /*+ SET_VAR(lock_wait_timeout=5) */ {rest}"),
+    }
+}
+
+/// A keyset export chunk on a session whose greeting names the other engine carries its lock
+/// wait in the form of the engine the version line names, and the server applies it. Free, the
+/// chunk is exported. Behind a lock another session holds on the table (`LOCK TABLES … WRITE`),
+/// it gives up at its lock wait of 5 s (`LockTimeout`), long before the session's own wait of
+/// 30 s. Written in the form of the greeting, MariaDB reads MySQL's hint as a comment, so the
+/// chunk waits as long as the session's own wait, and MySQL refuses MariaDB's `SET STATEMENT`
+/// (`ERROR 1064`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disagreeing_sessions_export_chunk_stops_at_its_lock_wait() {
+    let test = "a_disagreeing_sessions_export_chunk_stops_at_its_lock_wait";
+    let Some(url) = my_url(test) else { return };
+    let server = Server::of(&url).await;
+    let t = OwnTable::make(&url, "chunk").await;
+    let chunk = format!("SELECT * FROM `shop`.`{}` ORDER BY `id` LIMIT 10000", t.name);
+    let wait = "SET SESSION lock_wait_timeout = 30";
+    for (n, (setup, line)) in behind_the_other_engine(&server).into_iter().enumerate() {
+        let what = format!("{:?} {line}", setup.greeting);
+        let (mut s, f) = TwoEngines::behind(&setup, &url, test, false, &[wait]).await;
+        assert_engines_disagree(&f, server.engine(), &line, &what);
+        let id = n as u64 * 10;
+        let (cmd, mut rx) = chunk_cmd(id + 1, &chunk);
+        let (free, got) = read_sent(&mut s, id + 1, &chunk, cmd, true).await;
+        assert_eq!(got, Ok("exported".to_string()), "{what}: free");
+        let mut rows = 0;
+        while let Some(batch) = rx.recv().await {
+            if let ExportBatch::Rows(r) = batch {
+                rows += r.len();
+            }
+        }
+        assert_eq!(rows, 1, "{what}: the table's row");
+        let mut b = side(&url).await;
+        b.query_drop(format!("LOCK TABLES {} WRITE", t.q())).await.unwrap();
+        let (cmd, _rx) = chunk_cmd(id + 2, &chunk);
+        let t0 = std::time::Instant::now();
+        let (locked, got) = read_sent(&mut s, id + 2, &chunk, cmd, true).await;
+        let took = t0.elapsed();
+        b.query_drop("UNLOCK TABLES").await.unwrap();
+        b.disconnect().await.unwrap();
+        assert!(matches!(got, Err(DbError::LockTimeout(_))), "{what}: {got:?} after {took:?}");
+        assert!(
+            took >= Duration::from_secs(4) && took < Duration::from_secs(10),
+            "{what}: stopped at the chunk's lock wait of 5 s, not the session's of 30 s: {took:?}"
+        );
+        let want = chunk_bounded_as(&line, &chunk);
+        assert_eq!(free, std::slice::from_ref(&want), "{what}: free");
+        assert_eq!(locked, [want], "{what}: behind the lock");
     }
 }
 
