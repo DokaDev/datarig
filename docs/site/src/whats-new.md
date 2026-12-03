@@ -3,6 +3,64 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.47.0 (2026-12-03)
+
+A quality release: read-only MySQL and MariaDB profiles run the functions you list, SQL Server takes the text its columns can hold, and confirmations show the whole statement.
+
+### Added
+
+- A read-only MySQL or MariaDB environment can allow functions that are not built-ins with
+  `read_only_functions`, as PostgreSQL environments already could: a bare name allows that
+  function unqualified and in any database, a name with its database only calls written with
+  that database, the function's name in any case, and names may be quoted with backticks as
+  MySQL writes them. The server still refuses their writes, and a function that turns the
+  session's read-only off ends the session. A refused call names `read_only_functions`, and
+  `:session` lists what is allowed. `CALL` and `EXPLAIN ANALYZE` of such a function stay
+  refused.
+
+### Fixed
+
+- A `y` pressed just as the Apply dialog closes by itself (its Apply done, or its result or
+  connection changed) or as an export's question closes (its result or session went) no longer
+  copies a cell over the clipboard: for about a second the answer keys do nothing in the results
+  and say so, as after a question on the status line. When `y` in the Apply dialog finds that it
+  no longer stands for what would be applied, the dialog says why it closed.
+- The confirmation before a run that may do harm, and the questions before viewing a plan as a
+  plan or exporting with a statement that runs again, show each statement whole, as it is sent:
+  every line of it, a long line wrapped. They showed only its first line, cut to the dialog's
+  width. A list that does not fit says how many lines are above and below it and scrolls with
+  `j`/`k`, `PgUp`/`PgDn` and `Home`/`End`.
+- MySQL and MariaDB: exporting every row of a table tab whose table has an `INVISIBLE` column
+  reads the table in chunks by its key, as for any other table, instead of running its whole
+  statement once.
+- A plan asked on a `mariadb` profile before its server has answered (never connected yet, or
+  right after a reconnect) is asked as MariaDB's `EXPLAIN FORMAT=JSON`, so it comes back as a
+  plan. It was asked as MySQL's `EXPLAIN FORMAT=TREE`, which MariaDB refuses with a syntax error.
+  After a reconnect a `mysql` profile whose server was found to be MariaDB does the same, until
+  the server answers again.
+- SQL Server: the explorer no longer says the tree, a table's structure or the keys are locked
+  when the server held a lock only for a moment, as it does while it updates the statistics of
+  its own catalogue after tables were created or dropped. A lookup asks again a few times
+  within about 0.6 s; a schema change another session has not committed still shows as locked.
+- SQL Server: a value with characters outside ASCII is taken for a `char`, `varchar` or `text`
+  column when the column's code page holds them (any character under a `_UTF8` collation, `é`
+  under Latin1, Hangul under a Korean collation), and refused, naming the character, only when
+  it doesn't. A type of your own over `varchar` is checked the same way, and `varchar(n)` is
+  checked in bytes of its code page.
+- Read-only MySQL and MariaDB sessions confirm their read-only mode after every statement, with a
+  short request of their own, so it holds for every statement as the profile says; a session
+  that has lost it is closed.
+- A question or dialog that opens on its own (a connection's question or prompt, a run
+  confirmation once the connection opened, What's new and the update notice at launch, and the
+  like) now waits a moment before it takes a key, as a click already did: a key typed or held as
+  it came up does nothing but say so. It no longer takes the place of, or opens over, a dialog or
+  a status bar question that is open: it waits behind it and opens once that one is answered.
+- A `y` pressed just as the SSH host key question or the tunnel's password prompt closes by
+  itself (its connection attempt ended) no longer copies a cell over the clipboard, and a `c`
+  pressed just as the transaction summary closes by itself (its transaction ended) no longer
+  opens the chart: for about a second the answer keys do nothing in the results and say so, as
+  after the Apply dialog.
+
 ## 0.46.0 (2026-12-02)
 
 SQL Server is now an engine of its own: sign in with a SQL login, run T-SQL one GO batch at a time, browse the schema and DDL, filter, count and export tables, see and measure query plans, and edit rows. Not in this release yet: read-only SQL Server profiles, Windows or Entra ID sign-in, switching databases, manual commit, the server monitor, and more than one result set per batch.
