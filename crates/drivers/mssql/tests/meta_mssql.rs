@@ -2,8 +2,8 @@
 //! Server)` jobs): what it says when it opens (the schemas, the completion catalogue, the keys),
 //! the tables and views of a schema with their estimates, the profile's database alone, a
 //! table's structure and keys (identity, computed, sparse, temporal, heap, clustered
-//! columnstore, a disabled check), a read that would wait for a lock giving up at once, and
-//! the DDL of tables, views and routines (a table's runs again to the same DDL).
+//! columnstore, a disabled check), a read that would wait for a lock giving up within a second,
+//! and the DDL of tables, views and routines (a table's runs again to the same DDL).
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`,
@@ -363,17 +363,28 @@ async fn the_metadata_session_reads_the_tree_keys_and_structure() {
     drop_fixture(&q, &mut qrx, "zz_meta").await;
 }
 
+/// A read behind a schema change another session has not committed is sent again a few times
+/// (the session never waits for a lock inside the server), then gives up: the table's structure
+/// and the keys of the tree answer that it is locked, each after the pauses between its tries
+/// (0.6 s in all) and well within a few seconds.
 #[tokio::test]
-async fn a_read_behind_another_sessions_schema_lock_gives_up_at_once() {
-    let Some(url) = url("a_read_behind_another_sessions_schema_lock_gives_up_at_once") else { return };
+async fn a_read_behind_another_sessions_schema_change_gives_up_within_a_second() {
+    let Some(url) = url("a_read_behind_another_sessions_schema_change_gives_up_within_a_second") else { return };
     let _serial = SERIAL.lock().await;
     let (q, mut qrx) = open(&url, SessionRole::Query).await;
     run(&q, &mut qrx, 1, "IF SCHEMA_ID(N'zz_meta_lock') IS NOT NULL BEGIN DROP TABLE IF EXISTS zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock') END").await;
     run(&q, &mut qrx, 2, "CREATE SCHEMA zz_meta_lock").await;
     run(&q, &mut qrx, 3, "CREATE TABLE zz_meta_lock.zz_t (a int NOT NULL)").await;
     let (m, mut rx) = open(&url, SessionRole::Meta).await;
+    let opened = meta(&mut rx, |e| match e {
+        DbEvent::Keys(result) => Some(result),
+        _ => None,
+    })
+    .await;
+    assert!(opened.is_ok(), "{opened:?}");
     // A schema change another session has not committed holds the table's schema lock.
     run(&q, &mut qrx, 4, "BEGIN TRAN; ALTER TABLE zz_meta_lock.zz_t ADD b int NULL").await;
+    let tried = Duration::from_millis(600);
     let start = Instant::now();
     m.send(DbCommand::LoadStructure { schema: "zz_meta_lock".into(), table: "zz_t".into() });
     let result = meta(&mut rx, |e| match e {
@@ -381,9 +392,28 @@ async fn a_read_behind_another_sessions_schema_lock_gives_up_at_once() {
         _ => None,
     })
     .await;
+    let took = start.elapsed();
     assert!(matches!(result, Err(DbError::Locked)), "{result:?}");
-    assert!(start.elapsed() < Duration::from_secs(5), "it did not wait: {:?}", start.elapsed());
+    assert!(took >= tried && took < Duration::from_secs(4), "{took:?}");
+    let start = Instant::now();
+    m.send(DbCommand::LoadKeys);
+    let keys = meta(&mut rx, |e| match e {
+        DbEvent::Keys(result) => Some(result),
+        _ => None,
+    })
+    .await;
+    let took = start.elapsed();
+    assert!(matches!(keys, Err(DbError::Locked)), "{keys:?}");
+    assert!(took >= tried && took < Duration::from_secs(4), "{took:?}");
     run(&q, &mut qrx, 5, "ROLLBACK").await;
+    // The change rolled back, the same reads answer.
+    m.send(DbCommand::LoadKeys);
+    let keys = meta(&mut rx, |e| match e {
+        DbEvent::Keys(result) => Some(result),
+        _ => None,
+    })
+    .await;
+    assert!(keys.is_ok(), "{keys:?}");
     drop(m);
     run(&q, &mut qrx, 6, "DROP TABLE zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock')").await;
 }

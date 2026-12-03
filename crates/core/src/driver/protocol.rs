@@ -203,7 +203,8 @@ pub enum DbError {
     NotRepeatable(NotRepeatable),
     /// A lock another session holds or asked for (an `ALTER TABLE`, a `VACUUM FULL`) was in the
     /// way of a lookup of the metadata session, which never waits for one: it gave up (at once,
-    /// or after a short `lock_timeout`). Asking again later may work.
+    /// after a short `lock_timeout`, or after a few tries less than a second apart). Asking again
+    /// later may work.
     Locked,
     /// The object a lookup names does not exist (any more): renamed or dropped since it was
     /// listed, or a name that names nothing.

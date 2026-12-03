@@ -10,8 +10,13 @@
 //! server's own (`sys.partitions`, `sys.allocation_units`): the explorer labels them
 //! approximate.
 //!
-//! The session was set up never to wait for a lock (`SET LOCK_TIMEOUT 0`): a read behind a
-//! schema change another session has not committed gives up at once ([`DbError::Locked`]).
+//! The session was set up never to wait for a lock (`SET LOCK_TIMEOUT 0`): a request that waits
+//! in the server's lock queue would make other sessions' requests (a user's schema change) queue
+//! behind it. A read a lock is in the way of is sent again a few times from here instead, after
+//! short pauses ([`LOCKED_PAUSES`], under a second in all): such a lock is often there for a
+//! moment only (the server updating the statistics of its own catalogue tables as a read of
+//! another session compiles, after schema changes). A read behind a schema change another
+//! session has not committed still gives up then ([`DbError::Locked`]).
 
 use crate::connect::{Conn, db_error};
 use datarig_core::driver::keys::{Generated, KeyCatalog, KeyKind};
@@ -19,6 +24,7 @@ use datarig_core::driver::structure::RelationStats;
 use datarig_core::driver::{DbCommand, DbError, DbEvent, SchemaObjects};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use std::collections::BTreeMap;
+use std::time::Duration;
 use tiberius::{Row, ToSql};
 
 mod ddl;
@@ -27,18 +33,51 @@ pub(crate) mod structure;
 /// A statement waited for a lock longer than the session's `LOCK_TIMEOUT` (0: not at all).
 const LOCK_TIMEOUT: u32 = 1222;
 
+/// The pauses before each new try of a read a lock was in the way of: three more tries, the
+/// last one about 0.6 s after the first.
+const LOCKED_PAUSES: [Duration; 3] =
+    [Duration::from_millis(50), Duration::from_millis(150), Duration::from_millis(400)];
+
+/// Whether a lock was in the way of the read that failed with `e` (the server gave up on it at
+/// once).
+fn lock_in_the_way(e: &tiberius::error::Error) -> bool {
+    matches!(e, tiberius::error::Error::Server(t) if t.code() == LOCK_TIMEOUT)
+}
+
 /// A failed read as the app hears it: a lock it would have waited for is [`DbError::Locked`].
 pub(crate) fn read_error(e: &tiberius::error::Error) -> DbError {
-    match e {
-        tiberius::error::Error::Server(t) if t.code() == LOCK_TIMEOUT => DbError::Locked,
-        e => db_error(e),
+    match lock_in_the_way(e) {
+        true => DbError::Locked,
+        false => db_error(e),
     }
 }
 
-/// The rows of `sql` with `params` (`@P1`, `@P2`, …), its first result.
+/// The pause before sending again a read whose try number `tries` (from 1) failed, `locked`
+/// when a lock was in its way: each of [`LOCKED_PAUSES`] in turn, then none (the read gives
+/// up), and none at once for any other failure.
+fn pause_before_next(tries: usize, locked: bool) -> Option<Duration> {
+    match locked {
+        true => LOCKED_PAUSES.get(tries.checked_sub(1)?).copied(),
+        false => None,
+    }
+}
+
+/// The rows of `sql` with `params` (`@P1`, `@P2`, …), its first result. Sent again while a lock
+/// is in its way ([`pause_before_next`]): each try is a statement of its own on a session that
+/// opens no transaction, so nothing is held during a pause.
 pub(crate) async fn rows(conn: &mut Conn, sql: &str, params: &[&dyn ToSql]) -> Result<Vec<Row>, DbError> {
-    let stream = conn.query(sql, params).await.map_err(|e| read_error(&e))?;
-    stream.into_first_result().await.map_err(|e| read_error(&e))
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let read = async { conn.query(sql, params).await?.into_first_result().await };
+        match read.await {
+            Ok(rows) => return Ok(rows),
+            Err(e) => match pause_before_next(tries, lock_in_the_way(&e)) {
+                Some(pause) => tokio::time::sleep(pause).await,
+                None => return Err(read_error(&e)),
+            },
+        }
+    }
 }
 
 /// Column `i` of `row` as text; `None` for `NULL` (or a value that is not text: the queries
