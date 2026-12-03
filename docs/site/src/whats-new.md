@@ -3,6 +3,42 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.47.1 (2026-12-03)
+
+A quality patch: PostgreSQL through poolers that refuse startup options, filter refusals with their place, MariaDB behind a proxy that greets as MySQL, and SQL Server text that is copied only when it was read exactly.
+
+### Changed
+
+- On Windows, PostgreSQL `timestamptz` values from before 1900 or in a past period of daylight
+  saving show the offsets PostgreSQL itself uses for them (the time zone database), not the ones
+  Windows gives. Values of today show as before, and nothing changes on macOS and Linux.
+
+### Fixed
+
+- A table filter with a token the server cannot read (a backslash outside a string on
+  PostgreSQL, SQLite and SQL Server, among others) is refused with that reason and the token
+  marked, as MySQL and MariaDB already did for a trailing backslash.
+- A table filter holding a parameter (PostgreSQL's `$1`; SQLite's `?`, `$a`, `@a` and the like,
+  also one left open such as `$a(`) is refused at the parameter before anything is sent, instead
+  of failing on the server or taking the parenthesis the app writes after the filter.
+- SQL Server: text read from a `char`, `varchar` or `text` column under code page 936 or 950
+  (Chinese collations) could show, copy and export other characters than the server holds
+  (936's `0xA2E3`, a private-use character on the server, came out as `€`). Such a value with any
+  character outside ASCII now counts as not shown whole: the grid still shows it, and Copy as
+  SQL, the TSV, CSV and JSON copies, the SQL, CSV and JSON exports (and the other formats), a
+  filter by its value and an edit that must find its row refuse it with that reason. ASCII
+  values, the other code pages and Unicode columns are not affected.
+- MySQL and MariaDB behind a proxy that greets as the other engine: every session now names its
+  settings as the server's own version answer says, not as the greeting does. A MariaDB server
+  behind a proxy that greets as MySQL connects (before 11.1 it could not connect at all), and its
+  tree and Monitor tab load (on every version they failed on an unknown `max_execution_time`);
+  a MySQL server behind a proxy that greets as MariaDB connects the same way.
+- PostgreSQL behind a connection pooler that refuses startup options (PgBouncer without
+  `options` in `ignore_startup_parameters`): the Monitor tab, a read-only profile and a tab in
+  a schema of its own now connect. The Monitor tab sends no startup options at all; the other
+  sessions connect once more without them, say so once, and are read-only and in their schema
+  in each transaction instead, as behind a pooler that ignores the options.
+
 ## 0.47.0 (2026-12-03)
 
 A quality release: read-only MySQL and MariaDB profiles run the functions you list, SQL Server takes the text its columns can hold, and confirmations show the whole statement.
