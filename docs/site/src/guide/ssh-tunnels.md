@@ -35,6 +35,12 @@ Host keys are checked against `~/.ssh/known_hosts` (read only, never written: ha
 against datarig's own `known_hosts` in its data directory, the only one datarig writes. An
 unknown or changed key is always asked about, never accepted silently.
 
+When the connection attempt ends while its host key question or its password prompt is open
+(the connection is given up, for example), the dialog closes and the host stays untrusted. For
+about a second after, the keys that answer questions (`y`, `n`, `c`, `1`) do nothing in the
+results and say so ("The connection attempt ended; its SSH question closed · y ignored"), so a
+`y` meant as the answer never copies a cell over the clipboard.
+
 ## Tunnel presets
 
 A tunnel preset is a named tunnel that profiles share, written as `[tunnels.<name>]`; a profile

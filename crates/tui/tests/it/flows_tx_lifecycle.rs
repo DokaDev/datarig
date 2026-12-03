@@ -633,6 +633,45 @@ fn the_summary_closes_when_its_transaction_ends() {
     assert_eq!(h.overlay_kind(), None);
 }
 
+/// The summary closes by itself when its transaction ends: a `c` pressed as it goes, meant to
+/// commit, does not open the chart of the rows under it but says it was ignored; a moment later
+/// `c` opens the chart again. So when the summary went because its tab's session was closed (it
+/// closes as it is drawn next).
+#[test]
+fn a_c_as_the_summary_closes_by_itself_is_ignored() {
+    use datarig_tui::app::tabs::ResultView;
+    for lost in [false, true] {
+        let what = if lost { "session closed" } else { "ended by the server" };
+        let mut h = connected();
+        write(&mut h, "UPDATE shop.users SET name = 'x' WHERE id < 4", 3);
+        // Rows to chart, read in the transaction.
+        let id = run(&mut h, "SELECT name, id FROM shop.users");
+        let columns = vec![meta("name", "text", false, false), meta("id", "int4", true, false)];
+        let rows = vec![vec![Some("a".into()), Some("1".into())], vec![Some("b".into()), Some("2".into())]];
+        h.tab_db(0, DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed: MS });
+        h.keys(" xs");
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::TxSummary), "{what}");
+        if lost {
+            h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+            h.draw(100, 30);
+        } else {
+            h.tab_db(0, DbEvent::Block(false));
+            h.tab_db(0, DbEvent::TxOpen(false));
+        }
+        assert_eq!(h.overlay_kind(), None, "{what}: closed");
+        h.app.focus = datarig_tui::app::Focus::Results;
+        h.keys("c");
+        assert_eq!(h.app.tab().exec.view, ResultView::Rows, "{what}: no chart");
+        let said = h.app.i18n.label(Label::TxSummaryClosed).to_string();
+        let ignored = Msg::EditAskIgnored { said, key: "c".into() };
+        assert_eq!(h.app.transient.as_ref().map(|t| t.0.msg.clone()), Some(ignored), "{what}");
+        assert!(ends(&mut h).is_empty(), "{what}: nothing ended");
+        h.advance(datarig_tui::app::edit::ANSWER_GUARD);
+        h.keys("c");
+        assert_eq!(h.app.tab().exec.view, ResultView::Chart, "{what}: a moment later c opens the chart");
+    }
+}
+
 #[test]
 fn an_idle_failed_transaction_is_told_to_roll_back() {
     let mut h = connected_in(Lang::En, Some(Duration::from_secs(60)));

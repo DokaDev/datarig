@@ -472,6 +472,14 @@ impl App {
         self.overlays.push(Overlay::TxSummary(s));
     }
 
+    /// The summary closes by itself: its transaction ended, or its tab went. Its keys are
+    /// ignored in the results for a moment ([`App::guard_answers`]), so a `c` meant to commit
+    /// never acts there (where it opens the chart) without saying the summary had closed.
+    pub(crate) fn tx_summary_gone(&mut self) {
+        self.overlays.close(OverlayKind::TxSummary);
+        self.guard_answers(Label::TxSummaryClosed);
+    }
+
     /// The summary's buttons, the one that changes nothing first: Close, Roll back, Commit (not
     /// for a failed transaction), each with the key it presses.
     pub fn tx_summary_buttons(&self) -> Vec<(Label, KeyCode)> {

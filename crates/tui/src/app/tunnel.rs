@@ -904,13 +904,16 @@ impl App {
         self.leave_shared_waits(id);
     }
 
-    /// The questions of the tunnels `of` selects are answered "no" and their dialogs close.
+    /// The questions of the tunnels `of` selects are answered "no" and their dialogs close. A
+    /// dialog that closes this way, without a key of the user's, leaves its answer keys ignored
+    /// for a moment ([`App::guard_answers`]): one pressed as it went is never the results'.
     pub(super) fn drop_asks(&mut self, of: impl Fn(Owner) -> bool) {
         let showing_key = self.host_keys.front().is_some_and(|w| of(w.owner))
             && self.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TrustHostKey);
         self.host_keys.retain(|w| !of(w.owner));
         if showing_key {
             self.overlays.close(OverlayKind::Confirm);
+            self.guard_answers(Label::SshAskClosed);
             self.next_host_key();
         }
         let showing_secret = self.secret_waits.front().is_some_and(|w| of(w.owner))
@@ -918,6 +921,7 @@ impl App {
         self.secret_waits.retain(|w| !of(w.owner));
         if showing_secret {
             self.overlays.close(OverlayKind::Password);
+            self.guard_answers(Label::SshAskClosed);
             self.next_secret_wait();
         }
     }

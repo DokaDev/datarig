@@ -53,6 +53,11 @@ the first write of each transaction only.
 They work for your own `BEGIN` too, and are in the action menu. They are refused while a
 statement runs in the tab, and a transaction that failed can only be rolled back.
 
+The summary closes by itself when its transaction ends without it (rolled back for sitting idle,
+its connection lost). For about a second after, the keys that answer questions (`c`, `y`, `n`,
+`1`) do nothing in the results and say so ("The transaction ended; its summary closed · c
+ignored"): a `c` meant to commit does not open the chart.
+
 While a transaction is open the tab shows `◆`, the explorer shows `◆` after its profile, and the
 status bar shows something like `TX open · 3 changes · 120 rows · 4:12`: the statements that may
 have written, the rows they changed and the time since it opened (with `idle 1:30` once it has

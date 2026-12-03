@@ -211,6 +211,7 @@
 "ssh.host_key_changed_warning" = "This can mean someone is intercepting the connection. Replace the stored key only if you know the server's key was changed."
 "ssh.host_key_where" = "Trusted keys are written to datarig's own known_hosts; ~/.ssh/known_hosts is never changed."
 "ssh.host_key_keys" = "y trust · n/Esc/Enter cancel"
+"ssh.ask_closed" = "The connection attempt ended; its SSH question closed"
 "ssh.prompt_password" = "SSH password for {target}"
 "ssh.prompt_passphrase" = "Passphrase for {path}"
 "ssh.prompt_answer" = "SSH login to {target}"
