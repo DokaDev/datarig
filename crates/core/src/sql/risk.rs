@@ -116,7 +116,10 @@ pub mod repeat;
 pub mod session_set;
 pub mod sqlite;
 
-pub use allow::{AllowedFunction, CallHint, CatalogFunction, ExtensionFunctions, ExtensionLookup, ReadOnlyContext};
+pub use allow::{
+    AllowedFunction, CallHint, CatalogFunction, ExtensionFunctions, ExtensionLookup, FunctionName, ReadOnlyContext,
+    StoredCall,
+};
 pub use classifier::Classifier;
 pub use session_set::{NotLocal, Owner, SessionSet, SetProblem};
 
@@ -323,8 +326,14 @@ pub struct Risk {
     /// the first of these), in the order written, each once: its names as the parse tree gives
     /// them (`["f"]`, `["s", "f"]`), already folded. What a read-only policy may still let run
     /// ([`Risk::read_only_in`]): PostgreSQL 18's built-ins called in `pg_catalog` and the
-    /// environment's allowed functions. MySQL leaves it empty.
+    /// environment's allowed functions. MySQL leaves it empty ([`Risk::stored_calls`]).
     pub unchecked_calls: Vec<Vec<String>>,
+    /// MySQL and MariaDB: every call of a function that is not a built-in (as for
+    /// [`Risk::unchecked_call`], whose text is the first of these), in the order written, each
+    /// once ([`StoredCall`]). What a read-only policy may still let run ([`Risk::read_only_in`]):
+    /// the environment's allowed functions, matched as MySQL and MariaDB name a function
+    /// ([`AllowedFunction::matches_stored`]). PostgreSQL, SQLite and SQL Server leave it empty.
+    pub stored_calls: Vec<StoredCall>,
     /// PostgreSQL: the server refuses to run it inside a transaction block (SQLSTATE 25001):
     /// `VACUUM`, `CREATE INDEX CONCURRENTLY`, `CREATE DATABASE`, `ALTER SYSTEM`, … (see
     /// [`no_tx_block`]). It takes effect at once and cannot be rolled back. Where whether it
@@ -487,6 +496,7 @@ impl Risk {
             implicit_commit: false,
             unchecked_call: None,
             unchecked_calls: Vec::new(),
+            stored_calls: Vec::new(),
             no_tx_block: false,
             adds_enum_value: false,
         }
@@ -505,13 +515,26 @@ impl Risk {
     }
 
     /// The first call a read-only policy refuses in `cx` ([`Risk::read_only_in`]), as written.
-    /// An unchecked call that is not in [`Risk::unchecked_calls`] (MySQL's, or one whose names
-    /// were not kept) is refused whatever `cx` says.
+    /// An unchecked call that is neither in [`Risk::unchecked_calls`] nor in
+    /// [`Risk::stored_calls`] (one whose names were not kept) is refused whatever `cx` says.
     fn refused_call(&self, cx: &ReadOnlyContext) -> Option<String> {
+        let kept = |first: &str| {
+            self.unchecked_calls.iter().any(|n| n.join(".") == first)
+                || self.stored_calls.iter().any(|c| c.written == first)
+        };
         match &self.unchecked_call {
-            Some(first) if !self.unchecked_calls.iter().any(|n| n.join(".") == *first) => Some(first.clone()),
-            _ => self.refused_call_name(cx).map(|name| name.join(".")),
+            Some(first) if !kept(first) => Some(first.clone()),
+            _ => self
+                .refused_call_name(cx)
+                .map(|name| name.join("."))
+                .or_else(|| self.refused_stored_call(cx).map(|c| c.written.clone())),
         }
+    }
+
+    /// The first call of [`Risk::stored_calls`] (MySQL, MariaDB) that [`Risk::read_only_in`]
+    /// refuses in `cx` ([`ReadOnlyContext::lets_run_stored`]).
+    pub fn refused_stored_call(&self, cx: &ReadOnlyContext) -> Option<&StoredCall> {
+        self.stored_calls.iter().find(|c| !cx.lets_run_stored(c))
     }
 
     /// The names of the first call [`Risk::read_only_in`] refuses in `cx` among
@@ -540,6 +563,7 @@ impl Risk {
             implicit_commit: self.implicit_commit || o.implicit_commit,
             unchecked_call: self.unchecked_call.or(o.unchecked_call),
             unchecked_calls: union(self.unchecked_calls, o.unchecked_calls),
+            stored_calls: union(self.stored_calls, o.stored_calls),
             no_tx_block: self.no_tx_block || o.no_tx_block,
             adds_enum_value: self.adds_enum_value || o.adds_enum_value,
         }
@@ -557,9 +581,10 @@ impl Risk {
     /// [`Risk::read_only`] where the calls of functions that are not PostgreSQL 17 built-ins
     /// ([`Risk::unchecked_calls`]) may still run when `cx` lets them: a built-in of
     /// PostgreSQL 18 called in `pg_catalog` ([`allow::BUILTINS_18`]) or a function the
-    /// environment allows ([`ReadOnlyContext::allowed`]). The first call that neither lets run
-    /// is refused, named as written. With the default context the answer is
-    /// [`Risk::read_only`]'s.
+    /// environment allows ([`ReadOnlyContext::allowed`]); and the calls of MySQL and MariaDB
+    /// functions that are not built-ins ([`Risk::stored_calls`]) when the environment allows
+    /// them, unless `EXPLAIN ANALYZE` runs them. The first call that none lets run is refused,
+    /// named as written. With the default context the answer is [`Risk::read_only`]'s.
     pub fn read_only_in(&self, cx: &ReadOnlyContext) -> Result<(), ReadOnlyBlock> {
         match self.danger {
             Some(Danger::Unparsed) => return Err(ReadOnlyBlock::Unparsed),
@@ -1588,7 +1613,7 @@ fn unknown_functions(v: &Value) -> Vec<Vec<String>> {
 }
 
 /// `a` then what `b` has that `a` does not.
-fn union(mut a: Vec<Vec<String>>, b: Vec<Vec<String>>) -> Vec<Vec<String>> {
+fn union<T: PartialEq>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
     for c in b {
         if !a.contains(&c) {
             a.push(c);

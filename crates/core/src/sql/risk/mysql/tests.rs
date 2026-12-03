@@ -608,6 +608,121 @@ fn built_ins_newer_than_the_oldest_server_are_unchecked_calls() {
     }
 }
 
+/// The environment's `read_only_functions` let a read-only policy call the functions they name
+/// on MySQL and MariaDB, as those servers name a function: the routine's name whatever its case
+/// (by ASCII case only), quoted or not, the database exactly as written; an entry without a
+/// database matches the name unqualified and with any database, one with a database only calls
+/// written with it. Every call must be allowed, and nothing else a read-only policy refuses
+/// runs: a write, a lock, a built-in that acts on the server, a procedure, `DO`, `EXPLAIN
+/// ANALYZE` (its rollback does not undo every write).
+#[test]
+fn allowed_functions_run_on_read_only_mysql_and_mariadb() {
+    use crate::sql::risk::{AllowedFunction, ReadOnlyContext};
+    let cx = |e: &[&str]| ReadOnlyContext {
+        allowed: e.iter().map(|e| AllowedFunction::parse(e).expect(e)).collect(),
+        ..Default::default()
+    };
+    let refused = |f: &str| Err(ReadOnlyBlock::UnknownFunction(f.to_string()));
+    for judge in [MYSQL, MARIADB, MYSQL.with_sibling(), MARIADB.with_sibling()] {
+        let ok = |sql: &str, e: &[&str]| classify(sql, judge).read_only_in(&cx(e));
+        // A bare entry: the name, unqualified or with any database, in any case, quoted or not.
+        for sql in [
+            "SELECT zz_f(1)",
+            "SELECT ZZ_F(1)",
+            "SELECT `Zz_F`(1)",
+            "SELECT shop.zz_f(1)",
+            "SELECT `shop`.`ZZ_F`(1)",
+            "SELECT a FROM t WHERE zz_f(a) > 0 ORDER BY zz_f(a)",
+            "SET @x = zz_f(1)",
+            "SELECT zz_f(1) INTO @x",
+        ] {
+            for entry in ["zz_f", "ZZ_F", "\"Zz_F\"", "`zz_f`"] {
+                assert_eq!(ok(sql, &[entry]), Ok(()), "{judge:?} {sql} {entry}");
+            }
+            assert!(ok(sql, &[]).is_err(), "{judge:?} {sql}: not allowed");
+            assert!(ok(sql, &["zz_g"]).is_err(), "{judge:?} {sql}: another name");
+        }
+        // An entry with a database: only calls written with that database, as written.
+        for sql in ["SELECT shop.zz_f()", "SELECT `shop`.zz_f()", "SELECT shop.`ZZ_F`()"] {
+            assert_eq!(ok(sql, &["shop.zz_f"]), Ok(()), "{judge:?} {sql}");
+            assert_eq!(ok(sql, &["`shop`.`Zz_f`"]), Ok(()), "{judge:?} {sql}");
+        }
+        assert_eq!(ok("SELECT zz_f()", &["shop.zz_f"]), refused("zz_f"), "{judge:?}: the database is not shown");
+        assert_eq!(ok("SELECT other.zz_f()", &["shop.zz_f"]), refused("other.zz_f"), "{judge:?}");
+        assert_eq!(ok("SELECT SHOP.zz_f()", &["shop.zz_f"]), refused("SHOP.zz_f"), "{judge:?}: as written");
+        assert_eq!(ok("SELECT shop.zz_f()", &["Shop.zz_f"]), refused("shop.zz_f"), "{judge:?}: as written");
+        // Names with blanks or quotes inside, in backticks.
+        assert_eq!(ok("SELECT `my fn`()", &["`my fn`"]), Ok(()), "{judge:?}");
+        assert_eq!(ok("SELECT app.`My Fn`()", &["app.`my fn`"]), Ok(()), "{judge:?}");
+        assert_eq!(ok("SELECT `a``b`()", &["`a``b`"]), Ok(()), "{judge:?}");
+        // A name that differs by more than ASCII case is another name.
+        assert!(ok("SELECT `\u{c4}`()", &["`\u{e4}`"]).is_err(), "{judge:?}");
+        // Every call counts, in every statement.
+        assert_eq!(ok("SELECT zz_f(), zz_g()", &["zz_f"]), refused("zz_g"), "{judge:?}");
+        assert_eq!(ok("SELECT zz_f(zz_g())", &["zz_g"]), refused("zz_f"), "{judge:?}");
+        assert_eq!(ok("SELECT zz_f(); SELECT shop.zz_g()", &["zz_f"]), refused("shop.zz_g"), "{judge:?}");
+        assert_eq!(ok("SELECT zz_f(), shop.zz_g()", &["zz_f", "zz_g"]), Ok(()), "{judge:?}");
+        // Nothing else a read-only policy refuses runs.
+        assert_eq!(ok("SELECT zz_f() FROM t FOR UPDATE", &["zz_f"]), Err(ReadOnlyBlock::Class(Class::Write)));
+        assert_eq!(ok("INSERT INTO t SELECT zz_f()", &["zz_f"]), Err(ReadOnlyBlock::Class(Class::Write)));
+        assert_eq!(ok("SELECT zz_f(), GET_LOCK('a', 1)", &["zz_f"]), Err(ReadOnlyBlock::ServerAction));
+        assert_eq!(ok("SELECT zz_f(), LOAD_FILE('/etc/hosts')", &["zz_f"]), Err(ReadOnlyBlock::ServerFile));
+        for sql in ["CALL zz_f()", "CALL shop.zz_f()", "CALL zz_p(zz_f())", "DO zz_f()"] {
+            assert_eq!(ok(sql, &["zz_f", "zz_p"]), Err(ReadOnlyBlock::Class(Class::Procedural)), "{judge:?} {sql}");
+        }
+        for sql in [
+            "EXPLAIN ANALYZE SELECT zz_f()",
+            "EXPLAIN ANALYZE FORMAT=TREE SELECT a FROM t WHERE zz_f(a)",
+            "ANALYZE SELECT zz_f()",
+            "ANALYZE FORMAT=JSON SELECT zz_f()",
+        ] {
+            assert_eq!(ok(sql, &["zz_f"]), refused("zz_f"), "{judge:?} {sql}");
+        }
+        // A plain `EXPLAIN` only plans it.
+        assert_eq!(ok("EXPLAIN SELECT zz_f()", &["zz_f"]), Ok(()), "{judge:?}");
+        // The rules of PostgreSQL never apply: its 18's built-ins in `pg_catalog`, its folding.
+        assert!(ok("SELECT pg_catalog.uuidv7()", &[]).is_err(), "{judge:?}");
+        assert!(ok("SELECT pg_catalog.uuidv7()", &["uuidv7"]).is_ok(), "{judge:?}");
+        assert!(ok("SELECT pg_catalog.uuidv7()", &["public.uuidv7"]).is_err(), "{judge:?}");
+    }
+    // Taking a sequence's next value on MariaDB is a write, whatever the list names.
+    for sql in ["SELECT NEXTVAL(zz_s)", "SELECT SETVAL(zz_s, 1)"] {
+        let r = classify(sql, MARIADB).read_only_in(&cx(&["nextval", "setval"]));
+        assert_eq!(r, Err(ReadOnlyBlock::Class(Class::Write)), "{sql}");
+    }
+}
+
+/// Each MySQL or MariaDB call of a function that is not a built-in is kept with its names, as
+/// written without quotes, once, in order; none of PostgreSQL's names are kept.
+#[test]
+fn stored_calls_keep_their_names() {
+    use crate::sql::risk::StoredCall;
+    let call = |names: &[&str], written: &str, measured: bool| StoredCall {
+        names: names.iter().map(|n| n.to_string()).collect(),
+        written: written.to_string(),
+        measured,
+    };
+    for judge in [MYSQL, MARIADB] {
+        let r = classify("SELECT `shop`.`ZZ_F`(1), zz_g(a), `shop`.`ZZ_F`(2), `a``b`() FROM t", judge);
+        assert_eq!(
+            r.stored_calls,
+            [
+                call(&["shop", "ZZ_F"], "`shop`.`ZZ_F`", false),
+                call(&["zz_g"], "zz_g", false),
+                call(&["a`b"], "`a``b`", false)
+            ],
+            "{judge:?}"
+        );
+        assert_eq!(r.unchecked_call.as_deref(), Some("`shop`.`ZZ_F`"));
+        assert!(r.unchecked_calls.is_empty(), "{judge:?}");
+        let r = classify("EXPLAIN ANALYZE SELECT zz_f()", judge);
+        assert_eq!(r.stored_calls, [call(&["zz_f"], "zz_f", true)], "{judge:?}");
+        assert!(classify("SELECT NOW(), CONCAT('a', 'b')", judge).stored_calls.is_empty(), "{judge:?}");
+        // In DDL only what acts on the server counts: a column's definition is no call.
+        assert!(classify("CREATE TABLE t (a DECIMAL(10, 2))", judge).stored_calls.is_empty(), "{judge:?}");
+    }
+}
+
 #[test]
 fn the_lists_of_names_the_grammar_reads_are_sorted_built_ins() {
     for list in [MYSQL_TIGHT_CALLS, MARIADB_TIGHT_CALLS, MYSQL_WORD_CALLS, MARIADB_WORD_CALLS] {

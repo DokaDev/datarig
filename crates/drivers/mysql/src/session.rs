@@ -432,6 +432,14 @@ pub(crate) fn init_sql(server: &Greeting, v: &Fact<Version>, s: &Settings) -> St
 pub(crate) const ASK_VALUES: &str = "SELECT @@SESSION.sql_mode, @@SESSION.time_zone, \
      IFNULL(@@SESSION.character_set_results, ''), @@SESSION.character_set_connection";
 
+/// [`ASK_VALUES`] on a read-only session of the server of greeting `server` at version `v`,
+/// with the session's read-only last: code of the server's may turn it off without a report
+/// (it may turn the reports off first).
+pub(crate) fn ask_values_read_only(server: &Greeting, v: &Fact<Version>) -> String {
+    let ro = server.read_only_var(v);
+    format!("{ASK_VALUES}, CAST(@@SESSION.{ro} AS CHAR)")
+}
+
 /// What the server reported of the session (its session state tracking), as far as the driver
 /// follows it; `None`: not reported yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -570,6 +578,13 @@ impl Tracked {
         self.time_zone = Some(zone);
         self.results_charset = Some(results);
         self.connection_charset = Some(connection);
+    }
+
+    /// What [`ask_values_read_only`] answered of the session's read-only (`None`: no value), as
+    /// the server wrote it: on only when it says so.
+    pub(crate) fn set_asked_read_only(&mut self, value: Option<String>) {
+        self.read_only = Some(value.as_deref().is_some_and(on));
+        self.read_only_reported = value;
     }
 
     /// The session's values are not known any more: reported as [`SessionValues::UNKNOWN`], which

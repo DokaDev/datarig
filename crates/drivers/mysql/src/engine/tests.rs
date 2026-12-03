@@ -331,7 +331,7 @@ const SET_UP_SERVERS: [(bool, (u16, u16, u16)); 7] = [
 /// line: whether the version is supported, the settings by role, read-only policy and limit,
 /// the read-only question and its message, and the question for what the server did not report.
 fn session_set_up_texts() -> String {
-    use crate::session::{Settings, ask_read_only, ask_unreported, init_sql, not_read_only};
+    use crate::session::{Settings, ask_read_only, ask_unreported, ask_values_read_only, init_sql, not_read_only};
     use datarig_core::driver::SessionRole;
     let mut out = String::new();
     let mut line = |what: String, text: String| {
@@ -374,6 +374,7 @@ fn session_set_up_texts() -> String {
         line(format!("not_read_only {name} reported OFF"), not_read_only(&server, &v, Some("OFF"), &answered));
         line(format!("not_read_only {name} reported none"), not_read_only(&server, &v, None, &(None, None, None)));
         line(format!("ask_unreported {name}"), ask_unreported(&server, &v));
+        line(format!("ask_values_read_only {name}"), ask_values_read_only(&server, &v));
     }
     out
 }
@@ -447,7 +448,7 @@ fn the_family_names_session_variables_by_version() {
 /// name on every version. Every statement of the set-up and the allowlist's question use them.
 #[test]
 fn session_variables_follow_the_facts() {
-    use crate::session::{Settings, ask_read_only, ask_unreported, init_sql, not_read_only};
+    use crate::session::{Settings, ask_read_only, ask_unreported, ask_values_read_only, init_sql, not_read_only};
     use datarig_core::driver::SessionRole;
     let (tx, transaction) = (("tx_read_only", "tx_isolation"), ("transaction_read_only", "transaction_isolation"));
     let known = |a, b, c| Fact::Known(Version::new(a, b, c));
@@ -494,12 +495,13 @@ fn session_variables_follow_the_facts() {
         assert!(set.ends_with(&format!("SESSION {ro} = ON")), "{what}: {set}");
         assert!(ask_read_only(&g, &v).starts_with(&format!("SELECT CAST(@@SESSION.{ro} AS CHAR)")), "{what}");
         assert!(ask_unreported(&g, &v).contains(&format!("CAST(@@SESSION.{ro} AS CHAR)")), "{what}");
+        assert!(ask_values_read_only(&g, &v).ends_with(&format!(", CAST(@@SESSION.{ro} AS CHAR)")), "{what}");
         let message = not_read_only(&g, &v, None, &(None, None, None));
         assert!(message.contains(&format!("(reported {ro}: none; asked: {ro} NULL")), "{what}: {message}");
         let check = crate::query::check_sql(&[], d, &g, &v).concat();
         assert!(check.contains(&format!("@@SESSION.{iso}")), "{what}: {check}");
         let other = if iso == "tx_isolation" { "transaction_" } else { "tx_" };
-        for text in [set, ask_read_only(&g, &v), ask_unreported(&g, &v), message, check] {
+        for text in [set, ask_read_only(&g, &v), ask_unreported(&g, &v), ask_values_read_only(&g, &v), message, check] {
             assert!(!text.contains(other), "{what}: {text}");
         }
     }

@@ -144,21 +144,24 @@ impl App {
 }
 
 impl App {
-    /// What a read-only policy lets run in tab `tab` of profile `pid` beyond PostgreSQL 17's
-    /// built-ins: what the environment allows (`read_only_functions`, `read_only_extensions`),
-    /// and PostgreSQL 18's built-ins called in `pg_catalog`, which need no server version.
-    /// Nothing more on a profile that is not PostgreSQL's.
+    /// What a read-only policy lets run in tab `tab` of profile `pid` beyond the built-ins the
+    /// classifier checks: the functions the environment allows (`read_only_functions`) where the
+    /// engine's rules say they apply (PostgreSQL, MySQL, MariaDB), the functions of the extensions
+    /// it allows (`read_only_extensions`) where those apply (PostgreSQL), and on PostgreSQL its
+    /// 18's built-ins called in `pg_catalog`, which need no server version.
     pub(super) fn read_only_context(&self, tab: TabId, pid: ProfileId) -> ReadOnlyContext {
-        let applies = self.profile(pid).is_some_and(|p| p.expected().read_only_calls() == Fact::Known(()));
-        if !applies {
-            return ReadOnlyContext::default();
-        }
+        let Some(p) = self.profile(pid) else { return ReadOnlyContext::default() };
+        let (functions, extensions) = (p.expected().read_only_calls(), p.expected().read_only_extensions());
         let rules = self.rules_of(pid);
-        ReadOnlyContext {
-            extensions: self.extension_lookup(tab, pid, &rules.read_only_extensions),
-            allowed: rules.read_only_functions,
-            wanted_extensions: rules.read_only_extensions,
+        let mut cx = ReadOnlyContext::default();
+        if functions == Fact::Known(()) {
+            cx.allowed = rules.read_only_functions;
         }
+        if extensions == Fact::Known(()) {
+            cx.extensions = self.extension_lookup(tab, pid, &rules.read_only_extensions);
+            cx.wanted_extensions = rules.read_only_extensions;
+        }
+        cx
     }
 
     /// What the catalog of tab `tab`'s database says of the extensions `wanted` that profile
@@ -202,7 +205,7 @@ impl App {
     /// session lost before it answered for this list reopens, to ask again once connected
     /// (the run that asks is still refused as pending).
     pub(super) fn ask_extension_functions(&mut self, pid: ProfileId) {
-        let applies = self.profile(pid).is_some_and(|p| p.expected().read_only_calls() == Fact::Known(()));
+        let applies = self.profile(pid).is_some_and(|p| p.expected().read_only_extensions() == Fact::Known(()));
         let rules = self.rules_of(pid);
         if !applies || !rules.read_only || rules.read_only_extensions.is_empty() {
             return;

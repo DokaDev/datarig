@@ -65,10 +65,14 @@
 //! off (`START TRANSACTION READ WRITE`, `SET SESSION transaction_read_only = OFF`, a procedure or
 //! an executable comment that does, then turns it on again): the app refuses everything its
 //! read-only policy does not let through before it is sent, and the session refuses it again
-//! ([`DbError::ReadWriteRefused`]). After every statement it checks what the server says: a
-//! session that is not read-only any more (the tracked variable), or a transaction that is not
-//! read-only (the status flags), is rolled back and closed at once ([`DbError::ReadOnlyLost`]).
-//! Only an account without write privileges is read-only whatever runs.
+//! ([`DbError::ReadWriteRefused`]), with the functions the environment allowed when it connected
+//! (`read_only_functions`). The server refuses the writes of such a function, also after it turns
+//! read-only off (in the same statement), but not those of the statements after it: after every
+//! statement the session checks what the server says, and asks it after code of the server's ran
+//! (a function may turn the reports off first). A session that is not read-only any more (the
+//! tracked or asked variable, or no answer), or a transaction that is not read-only (the status
+//! flags), is rolled back and closed at once ([`DbError::ReadOnlyLost`]). Only an account without
+//! write privileges is read-only whatever runs.
 //!
 //! **Cancel**: `KILL QUERY` of the session's connection from a connection of its own
 //! (`session::Killer`), only while a statement of the session is on its way or running (`busy`);
@@ -109,7 +113,7 @@ use datarig_core::sql::lexer::mysql::{has_dollar_opener, has_m_bang};
 use datarig_core::sql::lexer::{Tok, Token, lex_in};
 use datarig_core::sql::risk::mysql::{self as risk, Judge, Judged};
 use datarig_core::sql::risk::repeat::NotRepeatable;
-use datarig_core::sql::risk::{Class, Danger, Risk};
+use datarig_core::sql::risk::{AllowedFunction, Class, Danger, ReadOnlyContext, Risk};
 use futures::future::BoxFuture;
 use mysql_async::consts::StatusFlags;
 use mysql_async::prelude::Queryable;
@@ -154,6 +158,9 @@ pub(crate) struct Settings {
     pub(crate) page_size: usize,
     /// The session is read-only (the server said so when it opened).
     pub(crate) read_only: bool,
+    /// The functions that are not built-ins the read-only session lets run
+    /// ([`datarig_core::driver::ConnectOptions::read_only_functions`]).
+    pub(crate) read_only_functions: Vec<AllowedFunction>,
 }
 
 /// What a statement run needs besides the connection.
@@ -219,6 +226,9 @@ struct Env<'a> {
     failed: &'a AtomicBool,
     page_size: usize,
     read_only: bool,
+    /// What a read-only session lets run beyond the built-ins: the functions its environment
+    /// allowed when it connected.
+    read_only_cx: ReadOnlyContext,
     /// The server's greeting.
     greeting: Greeting,
     /// What the server is, as the session's connection found it (from the same greeting).
@@ -507,6 +517,7 @@ pub(crate) async fn query_loop(
         failed: &failed,
         page_size: settings.page_size,
         read_only: settings.read_only,
+        read_only_cx: ReadOnlyContext { allowed: settings.read_only_functions, ..ReadOnlyContext::default() },
         greeting,
         facts: &facts,
     };
@@ -1061,9 +1072,10 @@ async fn statement<'a>(
     let risk = risk::classify(sql, s.judge());
     s.routine = runs_server_code(sql, s.dialect, risk.runs_code);
     // A read-only session runs only what the app's read-only policy lets through (the app
-    // refuses the rest first): the server's read-only stops writes, not a procedure or an
-    // executable comment that turns it off, writes, and turns it on again.
-    if env.read_only && (risk.read_write || risk.read_only().is_err()) {
+    // refuses the rest first), with the functions the environment allowed when it connected:
+    // the server's read-only stops writes, not a procedure or an executable comment that turns
+    // it off, writes, and turns it on again.
+    if env.read_only && (risk.read_write || risk.read_only_in(&env.read_only_cx).is_err()) {
         reply.fail(DbError::ReadWriteRefused, false);
         return Ok(None);
     }
@@ -1243,6 +1255,15 @@ async fn statement<'a>(
                 if env.asked.asked() {
                     halt!(stop_result(&mut qr, link, env).await, Some(reply));
                     drop(qr);
+                    if env.read_only && s.routine {
+                        // What the code did to the session's read-only is asked before anything
+                        // else runs on it.
+                        reply.fail(DbError::Cancelled, true);
+                        if let Some(error) = halt!(after(conn, link, env, s, "", false, true, false).await, None) {
+                            return Err(Halted { stop: Stop::Lost(error), reply: None });
+                        }
+                        return Ok(None);
+                    }
                     forget_after_code(env, s);
                     reply.fail(DbError::Cancelled, true);
                     return Ok(None);
@@ -1481,11 +1502,32 @@ async fn after(
     // Code of the server's that the statement ran (a procedure, a stored function) may have
     // changed the session without the server reporting it: asked, whether it succeeded or not.
     // A connection that runs nothing more is not asked: what the statement did is answered all
-    // the same, and the session ends after it.
+    // the same, and the session ends after it. On a read-only session its read-only is asked too:
+    // a function the environment allows may turn it off, its reports first, and the server would
+    // then take the next statement's writes. Not known is not read-only.
     let routine = std::mem::take(&mut s.routine);
     let sets_next = std::mem::take(&mut s.sets_next);
+    let mut read_only_unknown = false;
     if routine && link.tainted() {
         s.tracked.forget_values();
+    } else if routine && env.read_only {
+        let ask = crate::session::ask_values_read_only(&env.greeting, &crate::engine::session_version(env.facts));
+        let asked: Option<(String, String, String, String, Option<String>)> =
+            match link.guard(None, conn.query_first(ask)).await? {
+                Ok(row) => row,
+                Err(e) if e.is_fatal() => return Ok(Some(my_error(&e))),
+                Err(_) => None,
+            };
+        match asked {
+            Some((mode, zone, results, connection, read_only)) => {
+                s.tracked.set_asked((mode, zone, results, connection));
+                s.tracked.set_asked_read_only(read_only);
+            }
+            None => {
+                s.tracked.forget_values();
+                read_only_unknown = true;
+            }
+        }
     } else if routine {
         let asked: Option<(String, String, String, String)> =
             match link.guard(None, conn.query_first(crate::session::ASK_VALUES)).await? {
@@ -1594,7 +1636,7 @@ async fn after(
     let writable = status.is_some_and(|st| {
         st.contains(StatusFlags::SERVER_STATUS_IN_TRANS) && !st.contains(StatusFlags::SERVER_STATUS_IN_TRANS_READONLY)
     });
-    if env.read_only && (s.tracked.read_only == Some(false) || writable) {
+    if env.read_only && (s.tracked.read_only == Some(false) || writable || read_only_unknown) {
         let _ = link.guard(None, conn.query_drop("ROLLBACK")).await?;
         return Ok(Some(DbError::ReadOnlyLost));
     }

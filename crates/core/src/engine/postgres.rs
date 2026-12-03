@@ -279,6 +279,11 @@ impl RiskRules for PgRisk {
         Fact::Known(())
     }
 
+    /// Always: the catalog lists each extension's functions.
+    fn read_only_extensions(&self) -> Support {
+        Fact::Known(())
+    }
+
     /// A statement on the re-run allowlist.
     fn rerun_style(&self, sql: &str) -> Option<bool> {
         Some(crate::sql::risk::repeat::repeatable(sql).is_ok())

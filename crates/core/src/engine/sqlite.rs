@@ -111,6 +111,11 @@ impl RiskRules for SqliteRisk {
         Fact::No(Why::NotOnEngine)
     }
 
+    /// No: a file has no extensions (loading one is refused).
+    fn read_only_extensions(&self) -> Support {
+        Fact::No(Why::NotOnEngine)
+    }
+
     /// Never: SQLite's results are not checked for their text style.
     fn rerun_style(&self, _: &str) -> Option<bool> {
         None

@@ -3,7 +3,7 @@
 use super::mysql_family::{
     DEFAULT_MODE, FAMILY_FORM, FamilyCancel, FamilyCatalogue, FamilyDdl, FamilyExport, FamilyFilter, FamilySession,
     FamilySort, FamilyText, FamilyTx, FamilyValues, family_classifier, family_duplicates_choice, family_filter_calls,
-    family_read_only_calls, family_stored_call_hint,
+    family_read_only_calls, family_read_only_extensions, family_stored_call_hint,
 };
 use super::{
     ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
@@ -63,6 +63,10 @@ impl RiskRules for MysqlRisk {
 
     fn read_only_calls(&self) -> Support {
         family_read_only_calls()
+    }
+
+    fn read_only_extensions(&self) -> Support {
+        family_read_only_extensions()
     }
 
     /// Never: the family's results are not checked for their text style.

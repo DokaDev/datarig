@@ -271,7 +271,11 @@ async fn run_session(
         SessionRole::Query => {
             let killer = canceller.killer.lock().ok().and_then(|g| g.clone());
             let Some(killer) = killer else { return };
-            let settings = crate::query::Settings { page_size: opts.page_size, read_only: opts.read_only };
+            let settings = crate::query::Settings {
+                page_size: opts.page_size,
+                read_only: opts.read_only,
+                read_only_functions: opts.read_only_functions.clone(),
+            };
             let (asked, busy) = (canceller.asked.clone(), canceller.busy.clone());
             crate::query::query_loop(
                 conn,

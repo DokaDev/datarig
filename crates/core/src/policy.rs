@@ -65,11 +65,11 @@
 //!   `{ postgres = "<name>", mysql = "<name>" }` (either may be left out; see
 //!   [`crate::profile::session`]). A profile may name its own (`session = "<name>"`) or none
 //!   (`session = "none"`). No default (none).
-//! * `read_only_functions` (PostgreSQL only): the functions a read-only policy lets run although
-//!   they are not built-ins, each written as in a statement (`"st_x"`, `"public.crypt"`,
-//!   `"\"MyFn\""`: [`AllowedFunction::parse`]). One without a schema is the name in any schema
-//!   and every overload; one with a schema only calls written with that schema. No default
-//!   (none).
+//! * `read_only_functions` (PostgreSQL, MySQL and MariaDB): the functions a read-only policy lets
+//!   run although they are not built-ins, each written as in a statement (`"st_x"`,
+//!   `"public.crypt"`, `"\"MyFn\""`, `` "`my fn`" ``: [`AllowedFunction::parse`]). One without a
+//!   schema (a database on MySQL and MariaDB) is the name in any schema and every overload; one
+//!   with a schema only calls written with that schema. No default (none).
 //! * `read_only_extensions` (PostgreSQL only): the extensions (`"postgis"`) whose functions a
 //!   read-only policy lets run, as the connected database's catalog lists them. No default
 //!   (none).
@@ -151,8 +151,8 @@ pub struct Policy {
     /// The session preset of each database its profiles start with (a profile may name its
     /// own, or none).
     pub session: SessionMap,
-    /// PostgreSQL: the functions a read-only policy lets run although they are not built-ins
-    /// (`read_only_functions`), as written.
+    /// PostgreSQL, MySQL and MariaDB: the functions a read-only policy lets run although they are
+    /// not built-ins (`read_only_functions`), as written.
     pub read_only_functions: Vec<AllowedFunction>,
     /// PostgreSQL: the extensions whose functions a read-only policy lets run
     /// (`read_only_extensions`), as written.

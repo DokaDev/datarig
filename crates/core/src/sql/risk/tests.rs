@@ -2006,7 +2006,7 @@ fn allowed_functions_match_by_name_and_schema() {
 /// What is not one or two names is not an entry.
 #[test]
 fn allowed_function_entries() {
-    let parsed = |e: &str| AllowedFunction::parse(e).map(|a| (a.schema, a.name));
+    let parsed = |e: &str| AllowedFunction::parse(e).and_then(|a| a.postgres).map(|p| (p.schema, p.name));
     assert_eq!(parsed("st_x"), Some((None, "st_x".into())));
     assert_eq!(parsed(" ST_X "), Some((None, "st_x".into())));
     assert_eq!(parsed("Public.Crypt"), Some((Some("public".into()), "crypt".into())));
@@ -2043,7 +2043,7 @@ fn allowed_function_entries() {
         "f::text",
         "select",
     ] {
-        assert_eq!(parsed(bad), None, "{bad:?}");
+        assert_eq!(AllowedFunction::parse(bad), None, "{bad:?}");
     }
 }
 
