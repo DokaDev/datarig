@@ -464,6 +464,11 @@ impl<'a> TokenColMetaData<'a> {
         self.columns.iter().map(|x| Column {
             name: x.col_name.to_string(),
             column_type: ColumnType::from(&x.base.ty),
+            // datarig: the collation is kept for the caller.
+            collation: match &x.base.ty {
+                TypeInfo::VarLenSized(cx) => cx.collation(),
+                _ => None,
+            },
         })
     }
 }

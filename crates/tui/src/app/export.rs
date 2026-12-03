@@ -1780,6 +1780,7 @@ impl App {
                         type_name: &m.type_name,
                         kind: m.kind,
                         auto_increment: insert && auto.is_some_and(|c| c.generated == Generated::AutoIncrement),
+                        ascii_whole_only: m.ascii_whole_only,
                     }
                 })
                 .collect();

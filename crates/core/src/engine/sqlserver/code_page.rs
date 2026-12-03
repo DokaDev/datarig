@@ -13,6 +13,11 @@
 //! (Japanese) and 949 (Korean). A `_UTF8` collation (65001) holds every character. Code pages
 //! 936 and 950 (Chinese), whose tables differ from the server's, and 437 and 850, which have
 //! none, hold ASCII alone here, as does a code page the server did not say.
+//!
+//! The same list says which text the driver reads whole ([`CodePage::decoded_with`]): text
+//! decoded with one of these tables is the server's; text decoded with any other (936's and
+//! 950's, which give other characters than the server's for some bytes) is the server's only
+//! while it is all ASCII.
 
 use encoding_rs::{EncoderResult, Encoding};
 
@@ -27,27 +32,51 @@ pub(crate) enum CodePage {
     Ascii,
 }
 
+/// The code pages whose tables agree with the server's, with their tables: the one list of
+/// them, for what is written and what is read.
+fn tables() -> [(u32, &'static Encoding); 12] {
+    [
+        (874, encoding_rs::WINDOWS_874),
+        (932, encoding_rs::SHIFT_JIS),
+        (949, encoding_rs::EUC_KR),
+        (1250, encoding_rs::WINDOWS_1250),
+        (1251, encoding_rs::WINDOWS_1251),
+        (1252, encoding_rs::WINDOWS_1252),
+        (1253, encoding_rs::WINDOWS_1253),
+        (1254, encoding_rs::WINDOWS_1254),
+        (1255, encoding_rs::WINDOWS_1255),
+        (1256, encoding_rs::WINDOWS_1256),
+        (1257, encoding_rs::WINDOWS_1257),
+        (1258, encoding_rs::WINDOWS_1258),
+    ]
+}
+
 impl CodePage {
     /// Code page `number`, as the structure of a table writes it (`1252`).
     pub(crate) fn numbered(number: &str) -> Self {
         let Ok(n) = number.parse::<u32>() else { return Self::Ascii };
-        let table = match n {
-            65001 => return Self::Utf8,
-            874 => encoding_rs::WINDOWS_874,
-            932 => encoding_rs::SHIFT_JIS,
-            949 => encoding_rs::EUC_KR,
-            1250 => encoding_rs::WINDOWS_1250,
-            1251 => encoding_rs::WINDOWS_1251,
-            1252 => encoding_rs::WINDOWS_1252,
-            1253 => encoding_rs::WINDOWS_1253,
-            1254 => encoding_rs::WINDOWS_1254,
-            1255 => encoding_rs::WINDOWS_1255,
-            1256 => encoding_rs::WINDOWS_1256,
-            1257 => encoding_rs::WINDOWS_1257,
-            1258 => encoding_rs::WINDOWS_1258,
-            _ => return Self::Ascii,
-        };
-        Self::Table(n, table)
+        if n == 65001 {
+            return Self::Utf8;
+        }
+        tables().into_iter().find(|(m, _)| *m == n).map_or(Self::Ascii, |(n, table)| Self::Table(n, table))
+    }
+
+    /// The code page of text the driver decoded with `table`: one whose table agrees with the
+    /// server's (or UTF-8), else ASCII alone.
+    pub(crate) fn decoded_with(table: &'static Encoding) -> Self {
+        if table == encoding_rs::UTF_8 {
+            return Self::Utf8;
+        }
+        tables().into_iter().find(|(_, t)| *t == table).map_or(Self::Ascii, |(n, table)| Self::Table(n, table))
+    }
+
+    /// Whether text of the code page is read whole whatever its characters: not only while it
+    /// is all ASCII.
+    pub(crate) fn read_whole(self) -> bool {
+        match self {
+            Self::Utf8 | Self::Table(..) => true,
+            Self::Ascii => false,
+        }
     }
 
     /// Its number, for one whose table the app takes.

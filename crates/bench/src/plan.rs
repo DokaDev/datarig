@@ -117,6 +117,7 @@ pub fn run(joins: usize, partitions: usize, n: usize) -> Result<Value, String> {
         styled: false,
         zoned: false,
         dated: Default::default(),
+        ascii_whole_only: false,
     }];
     app.on_db_event(DbEvent::Page {
         id: 0,

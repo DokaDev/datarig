@@ -109,7 +109,13 @@ pub(crate) fn admit(
     v: &str,
 ) -> Result<Value, NotAdmitted> {
     let (d, m) = (from.dialect, from.meta);
-    let cols = [export::SqlColumn { name: &m.name, type_name: &m.type_name, kind: m.kind, auto_increment: false }];
+    let cols = [export::SqlColumn {
+        name: &m.name,
+        type_name: &m.type_name,
+        kind: m.kind,
+        auto_increment: false,
+        ascii_whole_only: m.ascii_whole_only,
+    }];
     let cells = export::sql_cells(d, &cols, from.read_in, server_zone).map_err(NotAdmitted::NotWhole)?;
     let cell = cells.cell(0, v).map_err(NotAdmitted::NotWhole)?;
     let values = d.engine().spec().values;

@@ -456,6 +456,12 @@ Every change in the source is marked with a `datarig:` comment.
   row counts of the DONE tokens that carry one and the INFO tokens' messages (`PRINT`) the stream
   passed over, in order; upstream dropped both, so a batch's rows changed and the server's words
   could not be read. `src/tds/codec/token/token_done.rs`: `TokenDone::count`.
+- `src/row.rs`, `src/tds/codec/token/token_col_metadata.rs`, `src/tds/stream/query.rs`,
+  `src/tds/stream/command.rs`: `Column::collation`, the collation a result column's metadata
+  gives (a character column's; `None` for others and for a `Column::new`), which says the code
+  page its `char`, `varchar` and `text` values are decoded with. Upstream dropped it with the
+  metadata, so a caller could not tell which table decoded a value. Both result streams build
+  their columns with `TokenColMetaData::columns`, which keeps it.
 - `src/tds/codec/column_data/money.rs`: `money` and `smallmoney` are decoded as a `Numeric` of
   scale 4, the value exactly; upstream made them an `f64`, which loses digits past 2^53
   ten-thousandths (about 900 billion). Its two decode tests follow.

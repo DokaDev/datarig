@@ -649,6 +649,7 @@ impl App {
                             type_name: &m.type_name,
                             kind: m.kind,
                             auto_increment: insert && auto.is_some_and(|c| c.generated == Generated::AutoIncrement),
+                            ascii_whole_only: m.ascii_whole_only,
                         }
                     })
                     .collect();
@@ -933,8 +934,13 @@ impl App {
             .iter()
             .map(|&c| {
                 let m = &rs.columns[c].meta;
-                let col =
-                    export::SqlColumn { name: &m.name, type_name: &m.type_name, kind: m.kind, auto_increment: false };
+                let col = export::SqlColumn {
+                    name: &m.name,
+                    type_name: &m.type_name,
+                    kind: m.kind,
+                    auto_increment: false,
+                    ascii_whole_only: m.ascii_whole_only,
+                };
                 export::sql_cells(d, &[col], &rs.read_in, zone)
             })
             .collect();

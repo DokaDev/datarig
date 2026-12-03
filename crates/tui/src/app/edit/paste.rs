@@ -1507,6 +1507,7 @@ impl App {
                             type_name: &m.type_name,
                             kind: m.kind,
                             auto_increment: false,
+                            ascii_whole_only: m.ascii_whole_only,
                         }];
                         export::sql_cells(d, &cols, &rs.read_in, zone)
                     });

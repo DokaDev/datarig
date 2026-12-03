@@ -21,6 +21,7 @@ fn meta(name: &str, ty: &str, numeric: bool) -> ColumnMeta {
         styled: false,
         zoned: false,
         dated: Default::default(),
+        ascii_whole_only: false,
     }
 }
 

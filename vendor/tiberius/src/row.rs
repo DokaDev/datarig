@@ -1,6 +1,7 @@
 use crate::{
     error::Error,
     tds::codec::{ColumnData, FixedLenType, TokenRow, TypeInfo, VarLenType},
+    tds::collation::Collation,
     FromSql,
 };
 use std::{fmt::Display, sync::Arc};
@@ -11,12 +12,21 @@ use std::{fmt::Display, sync::Arc};
 pub struct Column {
     pub(crate) name: String,
     pub(crate) column_type: ColumnType,
+    // datarig: the collation of a character column, as its metadata gives it.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) collation: Option<Collation>,
 }
 
 impl Column {
     /// Construct a new Column.
     pub fn new(name: String, column_type: ColumnType) -> Self {
-        Self { name, column_type }
+        Self { name, column_type, collation: None }
+    }
+
+    /// datarig: the collation the column's metadata gives (a `char`, `varchar`, `text` or
+    /// `n…` column's), which says the code page its non-Unicode text is decoded with.
+    pub fn collation(&self) -> Option<Collation> {
+        self.collation
     }
 
     /// The name of the column.
