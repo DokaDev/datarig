@@ -686,8 +686,14 @@ fn value_rules_write_sql_on_every_engine() {
         (Kind::Bit, Some("b'101'"), ["'b''101'''", "b'101'", "'b''101'''", "N'b''101'''"]),
         (Kind::Bit, Some("101"), ["'101'", "'101'", "'101'", "N'101'"]),
     ];
-    let column =
-        |name, type_name, kind| SqlColumn { name, type_name, kind, auto_increment: false, ascii_whole_only: false };
+    let column = |name, type_name, kind| SqlColumn {
+        name,
+        type_name,
+        kind,
+        auto_increment: false,
+        ascii_whole_only: false,
+        undecodable: false,
+    };
     let columns = [
         column("t", "varchar", ValueKind::Text),
         column("b", "varbinary", ValueKind::Bytes),
@@ -745,6 +751,7 @@ fn sql_cells_and_keyset_chunks_under_other_mysql_modes() {
         kind: ValueKind::Text,
         auto_increment: false,
         ascii_whole_only: false,
+        undecodable: false,
     }];
     let copied = values::Copied {
         columns: TEXT,

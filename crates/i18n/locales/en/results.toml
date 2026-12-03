@@ -44,6 +44,7 @@
 "results.running" = "Running… the result shows here when it comes."
 "results.null" = "NULL"
 "results.not_read" = "(not read)"
+"results.not_decoded" = "(not decoded from its code page) {bytes}"
 "results.paging_stopped" = { one = "Showing {count} row · fetching stopped: narrow the query to see more", other = "Showing {count} rows · fetching stopped: narrow the query to see more" }
 "results.spill_capped" = { one = "Stopped at {count} row: the result's temporary file reached its limit of {limit}", other = "Stopped at {count} rows: the result's temporary file reached its limit of {limit}" }
 "results.spill_failed" = "Stopped fetching: the result's temporary file could not be written ({error})"

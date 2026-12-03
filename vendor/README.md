@@ -462,6 +462,13 @@ Every change in the source is marked with a `datarig:` comment.
   page its `char`, `varchar` and `text` values are decoded with. Upstream dropped it with the
   metadata, so a caller could not tell which table decoded a value. Both result streams build
   their columns with `TokenColMetaData::columns`, which keeps it.
+- `src/tds/codec/column_data/string.rs`, `src/tds/codec/column_data/var_len.rs`,
+  `src/tds/codec/column_data/text.rs`: a `char`, `varchar` or `text` value its collation's code
+  page does not decode (the code page has no table here, as 437 and 850, or the table does not
+  define the bytes, as 949's user-defined area) is `ColumnData::Binary` of its bytes
+  (`string::code_page_value`), which its column's character type tells from a binary value;
+  upstream failed the whole result with `Error::Encoding`, so no row of it could be read. A
+  `sql_variant` holding such a value still fails it.
 - `src/tds/codec/column_data/money.rs`: `money` and `smallmoney` are decoded as a `Numeric` of
   scale 4, the value exactly; upstream made them an `f64`, which loses digits past 2^53
   ten-thousandths (about 900 billion). Its two decode tests follow.

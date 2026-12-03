@@ -650,6 +650,7 @@ impl App {
                             kind: m.kind,
                             auto_increment: insert && auto.is_some_and(|c| c.generated == Generated::AutoIncrement),
                             ascii_whole_only: m.ascii_whole_only,
+                            undecodable: m.undecodable,
                         }
                     })
                     .collect();
@@ -697,16 +698,19 @@ impl App {
             // A value its code page does not let be read whole is copied in no format: the text
             // formats refuse it for that cause alone ([`export::code_page_refused`]), the SQL
             // ones with their own rules.
-            let marks: Vec<(&str, bool)> = b
+            let marks: Vec<(&str, bool, bool)> = b
                 .cols
                 .iter()
-                .map(|&c| (rs.columns[c].meta.name.as_str(), rs.columns[c].meta.ascii_whole_only))
+                .map(|&c| {
+                    let m = &rs.columns[c].meta;
+                    (m.name.as_str(), m.ascii_whole_only, m.undecodable)
+                })
                 .collect();
             let code_page = |rows: &[export::Row]| {
                 rows.iter().find_map(|r| {
-                    r.iter()
-                        .zip(&marks)
-                        .find_map(|(v, (name, ascii))| v.and_then(|v| export::code_page_refused(name, *ascii, v)))
+                    r.iter().zip(&marks).find_map(|(v, (name, ascii, undecodable))| {
+                        v.and_then(|v| export::code_page_refused(name, *ascii, *undecodable, v))
+                    })
                 })
             };
             let mut text_refused: Option<export::Refused> = None;
@@ -969,6 +973,7 @@ impl App {
                     kind: m.kind,
                     auto_increment: false,
                     ascii_whole_only: m.ascii_whole_only,
+                    undecodable: m.undecodable,
                 };
                 export::sql_cells(d, &[col], &rs.read_in, zone)
             })
@@ -1408,6 +1413,7 @@ impl App {
             export::NotWhole::AutoIncrementZero => self.i18n.label(Label::CopySqlWhyAutoIncrementZero).to_string(),
             export::NotWhole::NotShownWhole => self.i18n.label(Label::CopySqlWhyNotShownWhole).to_string(),
             export::NotWhole::ShownAlike => self.i18n.label(Label::CopySqlWhyShownAlike).to_string(),
+            export::NotWhole::NotDecoded => self.i18n.label(Label::CopySqlWhyNotDecoded).to_string(),
             export::NotWhole::SessionUnknown => self.i18n.label(Label::CopySqlWhySessionUnknown).to_string(),
             export::NotWhole::SessionChanged => self.i18n.label(Label::CopySqlWhySessionChanged).to_string(),
             export::NotWhole::NoOffsetLiteral(why) => {

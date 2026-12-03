@@ -32,6 +32,21 @@ pub struct Column {
     pub width: usize,
 }
 
+impl Column {
+    /// The bytes (`0x…`) value `v` of this column shows when it is one the driver could not
+    /// decode ([`ColumnMeta::undecodable`], [`datarig_core::driver::not_decoded`]): not its text.
+    pub fn not_decoded<'v>(&self, v: &'v str) -> Option<&'v str> {
+        self.meta.undecodable.then(|| datarig_core::driver::not_decoded_bytes(v)).flatten()
+    }
+
+    /// Value `v` of this column in words when the driver could not decode it (`(not decoded from
+    /// its code page) 0xC9A1`), for where a cell is read in full; `None` for any other value.
+    pub fn not_decoded_words(&self, v: &str, i18n: &I18n) -> Option<String> {
+        let bytes = self.not_decoded(v)?;
+        Some(i18n.msg(&Msg::ResultsNotDecoded { bytes: bytes.to_string() }).to_string())
+    }
+}
+
 /// A result: its columns and its rows ([`RowStore`]: a window in memory, the rest spilled).
 #[derive(Debug)]
 pub struct ResultSet {
@@ -1229,6 +1244,9 @@ pub fn render(
                 (Some(_), Some(Value::Default)) if !needed => draft_defaults.get(ci).and_then(Option::as_ref),
                 _ => None,
             };
+            // A value the driver could not decode: its bytes, in the look of a marker (as NULL).
+            let undecoded = pending.or(done).is_none()
+                && matches!(rs.cell(r, ci), CellRef::Here(Some(v)) if col.not_decoded(v).is_some());
             let (text, is_null, default) = match (pending.or(done), rs.cell(r, ci)) {
                 _ if rerun => (rerun_label.to_string(), true, true),
                 // Not the dim `default`: an Apply is refused until it has a value.
@@ -1255,7 +1273,7 @@ pub fn render(
                 Style::new().fg(th.fg_muted).add_modifier(Modifier::ITALIC)
             } else if default {
                 Style::new().fg(th.fg_muted).add_modifier(Modifier::DIM)
-            } else if is_null {
+            } else if is_null || undecoded {
                 Style::new().fg(th.null_fg).add_modifier(Modifier::ITALIC)
             } else {
                 Style::new().fg(th.fg)
@@ -1300,6 +1318,7 @@ pub fn viewer_text_of(rs: &ResultSet, row: usize, c: usize, i18n: &I18n) -> Opti
         Shown::NotRead => i18n.label(Label::ResultsNotRead).to_string(),
         Shown::Label(l) => i18n.label(l).to_string(),
         Shown::Text(None) => i18n.label(Label::ResultsNull).to_string(),
+        Shown::Text(Some(v)) if col.not_decoded(v).is_some() => col.not_decoded_words(v, i18n)?,
         Shown::Text(Some(v)) if col.meta.json => serde_json::from_str::<serde_json::Value>(v)
             .ok()
             .and_then(|j| serde_json::to_string_pretty(&j).ok())

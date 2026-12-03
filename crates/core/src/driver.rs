@@ -14,7 +14,7 @@ pub use protocol::{
     ColumnOrigin, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard,
     ExportRead, ExportSink, GROUP_ROW_OVERHEAD, GroupBudget, GroupCounts, GroupValue, Isolation, Outcome, OwnSession,
     PagingMode, ReadIn, SchemaObjects, ServerEnd, ServerMessage, SessionValues, StatementInfo, TxOutcome, TxRule,
-    TxStep, ValueKind,
+    TxStep, ValueKind, not_decoded, not_decoded_bytes,
 };
 pub use text_style::{DatePart, Dated, TextStyle};
 

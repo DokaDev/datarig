@@ -123,8 +123,17 @@ rules on SQL Server:
   outside ASCII counts as not shown whole: the grid still shows it as decoded, but every copy
   and export of it refuses it and says so (Copy as SQL, the TSV, CSV, JSON and other text copies,
   and the SQL, CSV, JSON and other exports), and so do a filter by its value and an edit that
-  must find its row again. ASCII values work as anywhere else. A column under 437 or 850, which have no table
-  here, cannot be read at all. `nchar`, `nvarchar` and `ntext` are not affected.
+  must find its row again. ASCII values work as anywhere else. `nchar`, `nvarchar` and `ntext`
+  are not affected.
+- **Values the table does not decode.** Some bytes a column holds are not in its code page's
+  table here: 949's and 950's user-defined areas (private-use characters on the server), a few
+  single bytes of 932 and 936, and every byte outside ASCII under 437 and 850, which have no
+  table here. Such a value is shown as the replacement character and its bytes (`�0xC9A1`)
+  in the look of NULL, and the cell viewer and the inspector say it was not decoded from its
+  code page; the other rows and columns of the result read as usual. It is never taken for
+  text: Copy as SQL, the text copies, every export, a filter by its value and an edit that must
+  find its row refuse it and say so. Under 437 and 850, values all in ASCII read, copy and
+  export as anywhere else. A `sql_variant` holding such a value still fails its result.
 
 ## Not supported
 

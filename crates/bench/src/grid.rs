@@ -44,6 +44,7 @@ pub fn rows(n: usize, cols: usize) -> (Vec<ColumnMeta>, Vec<Vec<Option<String>>>
             zoned: false,
             dated: Default::default(),
             ascii_whole_only: false,
+            undecodable: false,
         })
         .collect();
     let rows = (0..n)

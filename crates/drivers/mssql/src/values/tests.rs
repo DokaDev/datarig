@@ -91,6 +91,7 @@ fn text_of_a_code_page_not_known_to_agree_is_read_whole_only_in_ascii() {
             kind: type_of(t).1,
             auto_increment: false,
             ascii_whole_only: ascii_whole_only(t, collation),
+            undecodable: code_page_type(t),
         };
         let cells = sql_cells(Dialect::Mssql, &[col], &ReadIn::Unknown, None).expect("judged per value");
         assert_eq!(cells.cell(0, "plain ascii").as_deref(), Ok("plain ascii"), "{what}");
@@ -106,4 +107,52 @@ fn text_of_a_code_page_not_known_to_agree_is_read_whole_only_in_ascii() {
     assert!(!ascii_whole_only(ColumnType::NChar, k(0x0404, 0)));
     assert!(!ascii_whole_only(ColumnType::NText, k(0x0404, 0)));
     assert!(!ascii_whole_only(ColumnType::Int4, None));
+}
+
+/// A value of a `char`, `varchar` or `text` column that the vendored tiberius could not decode
+/// comes as its bytes: all ASCII, they are the text (the same characters in every code page, 437
+/// and 850 too, which have no table); any other are marked not decoded, never shown as text, and
+/// every copy refuses them. A decoded value, NULL and a value of any other type are as before.
+#[test]
+fn a_value_its_code_page_does_not_decode_is_marked_not_decoded() {
+    use datarig_core::driver::{ReadIn, not_decoded_bytes};
+    use datarig_core::export::{NotWhole, Refused, SqlColumn, code_page_refused, sql_cells};
+    use datarig_core::sql::dialect::Dialect;
+    let bytes = |b: &[u8]| ColumnData::Binary(Some(b.to_vec().into()));
+    // 949's user-defined area, 437's `é`.
+    assert_eq!(code_page_text(&bytes(&[0xC9, 0xA1])).as_deref(), Some("\u{FFFD}0xC9A1"));
+    assert_eq!(code_page_text(&bytes(&[0x82])).as_deref(), Some("\u{FFFD}0x82"));
+    assert_eq!(code_page_text(&bytes(b"abc")).as_deref(), Some("abc"));
+    assert_eq!(code_page_text(&bytes(b"")).as_deref(), Some(""));
+    assert_eq!(code_page_text(&ColumnData::Binary(None)), None);
+    assert_eq!(code_page_text(&ColumnData::String(Some("\u{ac00}".into()))).as_deref(), Some("\u{ac00}"));
+    assert_eq!(code_page_text(&ColumnData::String(None)), None);
+    assert_eq!(not_decoded_bytes("\u{FFFD}0xC9A1"), Some("0xC9A1"));
+    // Only text in a code page can be not decoded.
+    for (t, marked) in [
+        (ColumnType::BigVarChar, true),
+        (ColumnType::BigChar, true),
+        (ColumnType::Text, true),
+        (ColumnType::NVarchar, false),
+        (ColumnType::NText, false),
+        (ColumnType::BigVarBin, false),
+    ] {
+        assert_eq!(code_page_type(t), marked, "{t:?}");
+    }
+    // Of 949, a code page whose characters are copied: a value not decoded is refused, the
+    // others are copied.
+    let col = SqlColumn {
+        name: "v",
+        type_name: "varchar",
+        kind: ValueKind::Text,
+        auto_increment: false,
+        ascii_whole_only: false,
+        undecodable: true,
+    };
+    let cells = sql_cells(Dialect::Mssql, &[col], &ReadIn::Unknown, None).expect("judged per value");
+    let refused = Err(Refused { column: "v".into(), why: NotWhole::NotDecoded });
+    assert_eq!(cells.cell(0, "\u{FFFD}0xC9A1"), refused);
+    assert_eq!(cells.cell(0, "\u{ac00}").as_deref(), Ok("\u{ac00}"));
+    assert_eq!(code_page_refused("v", false, true, "\u{FFFD}0xC9A1"), refused.clone().err());
+    assert_eq!(code_page_refused("v", false, true, "\u{ac00}"), None);
 }

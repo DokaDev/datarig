@@ -391,9 +391,11 @@ struct Spec {
     /// were judged by them, refuses a stream whose columns differ in either.
     source_types: Vec<(ValueKind, String)>,
     /// Whether each of the source's columns (every column) is read whole only while all ASCII
-    /// (its code page, [`ColumnMeta::ascii_whole_only`]): a value of it with another character
-    /// fails the export in every format, and a stream whose columns differ in it is refused.
-    source_ascii: Vec<bool>,
+    /// (its code page, [`ColumnMeta::ascii_whole_only`]) and whether a value of it may be one the
+    /// driver could not decode ([`ColumnMeta::undecodable`]): a value of it with another
+    /// character, or not decoded, fails the export in every format, and a stream whose columns
+    /// differ in either is refused.
+    source_code_page: Vec<(bool, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1785,6 +1787,7 @@ impl App {
                         kind: m.kind,
                         auto_increment: insert && auto.is_some_and(|c| c.generated == Generated::AutoIncrement),
                         ascii_whole_only: m.ascii_whole_only,
+                        undecodable: m.undecodable,
                     }
                 })
                 .collect();
@@ -1848,7 +1851,7 @@ impl App {
             offsets,
             source: rs.columns.iter().map(|c| c.meta.name.clone()).collect(),
             source_types: rs.columns.iter().map(|c| (c.meta.kind, c.meta.type_name.clone())).collect(),
-            source_ascii: rs.columns.iter().map(|c| c.meta.ascii_whole_only).collect(),
+            source_code_page: rs.columns.iter().map(|c| (c.meta.ascii_whole_only, c.meta.undecodable)).collect(),
         })
     }
 }
@@ -2363,12 +2366,12 @@ fn db_rows<S: RowSink>(
 }
 
 /// Whether the columns `cols` of a statement read again are the source's: the same names and
-/// code page marks ([`Spec::source_ascii`]), and for an SQL format the same kinds and type names
-/// too.
+/// code page marks ([`Spec::source_code_page`]), and for an SQL format the same kinds and type
+/// names too.
 fn same_columns(spec: &Spec, cols: &[ColumnMeta]) -> bool {
     let names = cols.len() == spec.source.len()
         && cols.iter().zip(&spec.source).all(|(c, n)| c.name == *n)
-        && cols.iter().zip(&spec.source_ascii).all(|(c, a)| c.ascii_whole_only == *a);
+        && cols.iter().zip(&spec.source_code_page).all(|(c, m)| (c.ascii_whole_only, c.undecodable) == *m);
     names
         && (spec.sql.is_none()
             || cols.iter().zip(&spec.source_types).all(|(c, (kind, ty))| c.kind == *kind && c.type_name == *ty))
@@ -2377,8 +2380,8 @@ fn same_columns(spec: &Spec, cols: &[ColumnMeta]) -> bool {
 /// Write `rows` of the source as `spec` says: the picked columns, SQL's values as its rules
 /// write them (a value that is not written whole fails the export, with its column; a value
 /// written into the SQL text as what the server reads, [`SqlCells::literal`]). In every format,
-/// a value its code page does not let be read whole fails the export too
-/// ([`core_export::code_page_refused`]).
+/// a value its code page does not let be read whole, or that the driver could not decode, fails
+/// the export too ([`core_export::code_page_refused`]).
 fn write_rows<S: RowSink>(
     w: &mut S,
     spec: &Spec,
@@ -2394,9 +2397,9 @@ fn write_rows<S: RowSink>(
             .enumerate()
             .map(|(i, &c)| {
                 let v = r.get(c).and_then(|v| v.as_deref());
-                let ascii = spec.source_ascii.get(c).copied().unwrap_or(false);
+                let (ascii, undecodable) = spec.source_code_page.get(c).copied().unwrap_or((false, false));
                 if let Some(refused) = v.and_then(|v| {
-                    core_export::code_page_refused(spec.source.get(c).map_or("", String::as_str), ascii, v)
+                    core_export::code_page_refused(spec.source.get(c).map_or("", String::as_str), ascii, undecodable, v)
                 }) {
                     return Err(refused);
                 }

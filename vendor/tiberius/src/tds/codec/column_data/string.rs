@@ -1,6 +1,40 @@
 use std::borrow::Cow;
 
-use crate::{error::Error, sql_read_bytes::SqlReadBytes, tds::Collation, VarLenType};
+use crate::{error::Error, sql_read_bytes::SqlReadBytes, tds::Collation, ColumnData, VarLenType};
+
+/// datarig: a `char` or `varchar` value: [`code_page_value`] of its bytes.
+pub(crate) async fn decode_code_page<R>(
+    src: &mut R,
+    len: usize,
+    collation: Option<Collation>,
+) -> crate::Result<ColumnData<'static>>
+where
+    R: SqlReadBytes + Unpin,
+{
+    let Some(buf) = super::plp::decode(src, len).await? else {
+        return Ok(ColumnData::String(None));
+    };
+    let collation = collation
+        .as_ref()
+        .ok_or_else(|| Error::Protocol("string column missing collation".into()))?;
+    Ok(code_page_value(collation, buf))
+}
+
+/// datarig: the text of `buf`, a `char`, `varchar` or `text` value, decoded with the code page of
+/// its column's `collation`; when that code page has no table here, or the table does not define
+/// the bytes, the bytes themselves (`ColumnData::Binary`), which the column's character type says
+/// are text not decoded. Upstream failed the whole result with `Error::Encoding` instead.
+pub(crate) fn code_page_value(collation: &Collation, buf: Vec<u8>) -> ColumnData<'static> {
+    let text = collation.encoding().ok().and_then(|encoding| {
+        encoding
+            .decode_without_bom_handling_and_without_replacement(buf.as_ref())
+            .map(Cow::into_owned)
+    });
+    match text {
+        Some(text) => ColumnData::String(Some(text.into())),
+        None => ColumnData::Binary(Some(buf.into())),
+    }
+}
 
 pub(crate) async fn decode<R>(
     src: &mut R,

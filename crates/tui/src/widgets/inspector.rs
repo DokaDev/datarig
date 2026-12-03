@@ -47,11 +47,16 @@ pub(crate) fn column_marks(app: &App, rs: &ResultSet) -> Vec<KeyMarks> {
     rs.columns.iter().map(|c| keys.map(|k| k.marks(c.meta.origin.as_ref())).unwrap_or_default()).collect()
 }
 
-/// `text · 12 characters · 14 bytes` (or `text · NULL`).
-fn describe(i18n: &I18n, type_name: &str, value: Option<&str>) -> String {
-    match value {
-        None => format!("{type_name} · {}", i18n.label(Label::ResultsNull)),
-        Some(v) => {
+/// `text · 12 characters · 14 bytes` (or `text · NULL`; `varchar · 2 bytes` of a value not
+/// decoded, whose bytes `undecoded` shows as `0x…`: it has no characters).
+fn describe(i18n: &I18n, type_name: &str, value: Option<&str>, undecoded: Option<&str>) -> String {
+    match (value, undecoded) {
+        (None, _) => format!("{type_name} · {}", i18n.label(Label::ResultsNull)),
+        (Some(_), Some(hex)) => {
+            let bytes = i18n.msg(&Msg::DetailBytes { count: (hex.len().saturating_sub(2) / 2) as u64 });
+            format!("{type_name} · {bytes}")
+        }
+        (Some(v), None) => {
             let chars = i18n.msg(&Msg::DetailChars { count: v.chars().count() as u64 });
             if v.len() == v.chars().count() {
                 format!("{type_name} · {chars}")
@@ -178,14 +183,15 @@ fn draw_cell(app: &App, rs: &ResultSet, marks: &[KeyMarks], body: Rect, buf: &mu
         put(buf, x, y, &not_read, w, dim());
         return;
     }
-    put(buf, x, y, &describe(&app.i18n, &column.meta.type_name, value), w, dim());
+    let undecoded = value.and_then(|v| column.not_decoded(v));
+    put(buf, x, y, &describe(&app.i18n, &column.meta.type_name, value, undecoded), w, dim());
     y += 2;
     let bottom = body.y + body.height;
     if y >= bottom {
         return;
     }
     let text = viewer_text_of(rs, row, col, &app.i18n).map(|(_, t)| t).unwrap_or_default();
-    let style = if value.is_none() {
+    let style = if value.is_none() || undecoded.is_some() {
         Style::new().fg(th.null_fg).bg(th.bg).add_modifier(Modifier::ITALIC)
     } else {
         Style::new().fg(th.fg).bg(th.bg)
@@ -266,6 +272,11 @@ fn draw_row(app: &App, rs: &ResultSet, marks: &[KeyMarks], body: Rect, buf: &mut
         cx += put(buf, cx, y, &name, left, Style::new().fg(th.fg_muted).patch(bg).add_modifier(Modifier::BOLD));
         let left = w.saturating_sub((cx - x) as usize);
         match rs.shown(row, ci) {
+            Shown::Text(Some(v)) if column.not_decoded(v).is_some() => {
+                let words = column.not_decoded_words(v, &app.i18n).unwrap_or_default();
+                let style = Style::new().fg(th.null_fg).patch(bg).add_modifier(Modifier::ITALIC);
+                put(buf, cx, y, &clip(&words, left), left, style)
+            }
             Shown::Text(Some(v)) => {
                 put(buf, cx, y, &clip(&sanitize_cell(v), left), left, Style::new().fg(th.fg).patch(bg))
             }
@@ -286,6 +297,7 @@ pub(crate) fn preview(app: &App) -> Option<Localized> {
     let Results::Rows(rs) = &t.results else { return None };
     let column = rs.columns.get(t.grid.col)?;
     let value = match rs.shown(t.grid.row, t.grid.col) {
+        Shown::Text(Some(v)) if column.not_decoded(v).is_some() => column.not_decoded_words(v, &app.i18n)?,
         Shown::Text(Some(v)) => sanitize_cell(v),
         Shown::Text(None) => app.i18n.label(Label::ResultsNull).to_string(),
         Shown::Label(l) => app.i18n.label(l).to_string(),

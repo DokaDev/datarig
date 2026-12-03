@@ -1772,6 +1772,92 @@ fn a_value_its_code_page_does_not_read_whole_is_not_exported_as_text() {
     assert!(text.contains("\"abc\""), "{text}");
 }
 
+/// A result whose `ko` column may hold a value the driver could not decode (a SQL Server
+/// `varchar` of code page 949, whose characters are copied), its rows `rows`; nothing sent
+/// since.
+fn undecoded_result(h: &mut Harness, rows: &[(&str, &str)]) {
+    h.ctrl('e');
+    let id = h.app.tab().exec.query_id;
+    let index = h.app.tabs.active_index();
+    let ko = ColumnMeta { undecodable: true, ..meta("ko", "text", false, false) };
+    let columns = vec![meta("id", "int8", true, false), ko];
+    let rows = rows.iter().map(|(id, v)| vec![Some(id.to_string()), Some(v.to_string())]).collect();
+    h.tab_db(index, DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed: Duration::ZERO });
+    h.sent();
+}
+
+/// A value the driver could not decode (U+FFFD and its bytes) is drawn in the look of NULL, not
+/// as text, and the cell viewer says it in words; the decoded values beside it are drawn as text.
+/// No copy takes it: a TSV, CSV and JSON copy, an SQL `IN` copy and `y` on the cell refuse it,
+/// and so do a CSV and a JSON export, with the reason; nothing is copied or written. The decoded
+/// values alone are copied as before.
+#[test]
+fn a_value_not_decoded_is_marked_and_never_copied_or_exported() {
+    use datarig_tui::theme;
+    use datarig_tui::widgets::grid::viewer_text_of;
+    use ratatui::style::Modifier;
+    let dir = scratch("not-decoded");
+    let mut h = Harness::connected(Lang::En);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    let th = theme::DARK;
+    h.app.theme = std::sync::Arc::new(th.clone());
+    undecoded_result(&mut h, &[("1", "\u{ac00}"), ("2", "\u{FFFD}0xC9A1"), ("3", "0xC9A1")]);
+    h.key(KeyCode::Tab);
+    assert_eq!(h.app.focus, datarig_tui::app::Focus::Results);
+    let t = h.draw(80, 24);
+    let buf = t.backend().buffer();
+    let g = &h.app.tab().grid;
+    let look = |row: usize| {
+        let r = g.cell_rect(row, 1, 3).expect("on screen");
+        let text: String = (r.x + 1..r.x + r.width).map(|x| buf[(x, r.y)].symbol().to_string()).collect();
+        (text.trim_end().to_string(), buf[(r.x + 1, r.y)].fg, buf[(r.x + 1, r.y)].modifier.contains(Modifier::ITALIC))
+    };
+    assert_eq!(look(1), ("\u{FFFD}0xC9A1".to_string(), th.null_fg, true), "a marker, as NULL is");
+    assert_eq!(look(0), ("\u{ac00}".to_string(), th.fg, false), "decoded: text");
+    assert_eq!(look(2), ("0xC9A1".to_string(), th.fg, false), "text that spells bytes: text");
+    let datarig_tui::app::Results::Rows(rs) = &h.app.tab().results else { panic!("rows") };
+    let viewed = |row| viewer_text_of(rs, row, 1, &h.app.i18n).expect("a cell").1;
+    assert_eq!(viewed(1), "(not decoded from its code page) 0xC9A1");
+    assert_eq!(viewed(2), "0xC9A1");
+    let copies = || clip.texts.lock().unwrap().len();
+    let reason = "column “ko” has a value its code page could not decode (shown as its bytes)";
+    for format in ["tsv", "csv", "json"] {
+        let before = copies();
+        h.command(&format!("copy {format} all"));
+        let s = told(&h);
+        assert!(s.contains(&format!("Not copied: {reason}")), "{format}: {s}");
+        assert_eq!(copies(), before, "{format}: nothing copied");
+    }
+    // As SQL: an `IN` list of the column's cells.
+    h.keys("gg0lvjj");
+    let before = copies();
+    h.command("copy in selection");
+    assert!(told(&h).contains(&format!("Not copied as SQL: {reason}")), "{}", told(&h));
+    assert_eq!(copies(), before, "in: nothing copied");
+    // The cell itself.
+    h.key(KeyCode::Esc);
+    h.keys("ggjl");
+    h.keys("y");
+    assert!(told(&h).contains(&format!("Not copied: {reason}")), "{}", told(&h));
+    assert_eq!(copies(), before, "the cell: nothing copied");
+    for ext in ["json", "csv"] {
+        let path = dir.join(format!("ko.{ext}"));
+        h.command(&format!("export fetched {}", path.display()));
+        pump_until(&mut h, "the end", done);
+        let s = status(&h);
+        assert!(s.contains(reason), "{ext}: {s}");
+        assert!(!path.exists(), "{ext}: nothing written");
+        for f in std::fs::read_dir(&dir).unwrap().flatten() {
+            let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+            assert!(!text.contains("C9A1"), "{ext}: {} holds the bytes", f.path().display());
+        }
+    }
+    // The decoded values, text that spells bytes among them: as before.
+    undecoded_result(&mut h, &[("1", "\u{ac00}"), ("3", "0xC9A1")]);
+    h.command("copy tsv all");
+    assert_eq!(clip.last().as_deref(), Some("1\t\u{ac00}\n3\t0xC9A1"));
+}
+
 /// A MySQL `FLOAT` is not copied as SQL (its server sends it rounded), but the text formats
 /// write it as shown, as before: a TSV and a CSV copy and a CSV and a JSON export carry it.
 #[test]

@@ -20,7 +20,10 @@ where
         Intn => super::int::decode(src, len).await?,
         Floatn => super::float::decode(src, len).await?,
         Guid => super::guid::decode(src).await?,
-        BigChar | BigVarChar | NChar | NVarchar => {
+        // datarig: `char` and `varchar` through `string::decode_code_page`, which keeps a value
+        // its code page does not decode as its bytes.
+        BigChar | BigVarChar => super::string::decode_code_page(src, len, collation).await?,
+        NChar | NVarchar => {
             ColumnData::String(super::string::decode(src, ty, len, collation).await?)
         }
         Money => {

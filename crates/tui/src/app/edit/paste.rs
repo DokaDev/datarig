@@ -1508,6 +1508,7 @@ impl App {
                             kind: m.kind,
                             auto_increment: false,
                             ascii_whole_only: m.ascii_whole_only,
+                            undecodable: m.undecodable,
                         }];
                         export::sql_cells(d, &cols, &rs.read_in, zone)
                     });

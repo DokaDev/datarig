@@ -718,6 +718,9 @@ pub enum NotWhole {
     /// SQLite: a value shown as a value of another kind is shown too (`0x…` of bytes or of
     /// text that is not UTF-8, `Inf` of a float), which a column that is not `STRICT` may hold.
     ShownAlike,
+    /// A value the driver could not decode as text, shown as its bytes
+    /// ([`crate::driver::not_decoded`]).
+    NotDecoded,
 }
 
 /// A column a copy as SQL refuses, and why.
@@ -728,8 +731,10 @@ pub struct Refused {
 }
 
 /// A result column to copy as SQL: its name, its type and kind as the driver gives them,
-/// whether it is an `AUTO_INCREMENT` column of the table the rows go into, and whether its
-/// values are read whole only while they are ASCII ([`crate::driver::ColumnMeta::ascii_whole_only`]).
+/// whether it is an `AUTO_INCREMENT` column of the table the rows go into, whether its
+/// values are read whole only while they are ASCII ([`crate::driver::ColumnMeta::ascii_whole_only`]),
+/// and whether a value of it may be one the driver could not decode
+/// ([`crate::driver::ColumnMeta::undecodable`]).
 #[derive(Clone, Copy, Debug)]
 pub struct SqlColumn<'a> {
     pub name: &'a str,
@@ -737,6 +742,7 @@ pub struct SqlColumn<'a> {
     pub kind: crate::driver::ValueKind,
     pub auto_increment: bool,
     pub ascii_whole_only: bool,
+    pub undecodable: bool,
 }
 
 /// How each column's values are written as SQL ([`sql_cells`]).
@@ -756,8 +762,11 @@ pub(crate) enum Rule {
     /// refused ([`NotWhole::ShownAlike`]).
     OwnKind,
     /// As [`Rule::Plain`] for a value all in ASCII; a value with another character is not shown
-    /// whole ([`SqlColumn::ascii_whole_only`]).
+    /// whole ([`SqlColumn::ascii_whole_only`]), and one the driver could not decode says so.
     AsciiOnly,
+    /// As [`Rule::Plain`], but a value the driver could not decode is refused
+    /// ([`SqlColumn::undecodable`], [`NotWhole::NotDecoded`]).
+    Decoded,
 }
 
 /// The rules a copy as SQL writes each column of a result by ([`sql_cells`]).
@@ -801,8 +810,9 @@ pub fn fixed_offset(zone: &str, server_zone: Option<&str>) -> Option<String> {
 ///
 /// On every engine, a column whose values are read whole only in ASCII
 /// ([`SqlColumn::ascii_whole_only`]) refuses each value with another character
-/// ([`NotWhole::NotShownWhole`]); one its engine writes otherwise than as it is is refused
-/// whole.
+/// ([`NotWhole::NotShownWhole`]), and a column that may hold a value the driver could not decode
+/// ([`SqlColumn::undecodable`]) refuses each such value ([`NotWhole::NotDecoded`]); one its
+/// engine writes otherwise than as it is is refused whole.
 pub fn sql_cells(
     d: Dialect,
     columns: &[SqlColumn],
@@ -810,9 +820,10 @@ pub fn sql_cells(
     server_zone: Option<&str>,
 ) -> Result<SqlCells, Refused> {
     let mut cells = d.engine().spec().values.sql_cells(columns, read_in, server_zone)?;
-    for (rule, _) in cells.rules.iter_mut().zip(columns).filter(|(_, c)| c.ascii_whole_only) {
+    for (rule, c) in cells.rules.iter_mut().zip(columns).filter(|(_, c)| c.ascii_whole_only || c.undecodable) {
         *rule = match std::mem::replace(rule, Rule::Plain) {
-            Rule::Plain => Rule::AsciiOnly,
+            Rule::Plain if c.ascii_whole_only => Rule::AsciiOnly,
+            Rule::Plain => Rule::Decoded,
             Rule::Refuse(why) => Rule::Refuse(why),
             _ => Rule::Refuse(NotWhole::NotShownWhole),
         };
@@ -821,12 +832,21 @@ pub fn sql_cells(
 }
 
 /// Why value `v` of column `name` is not written in any format, its code page alone: the
-/// column's values are read whole only while all ASCII ([`SqlColumn::ascii_whole_only`]) and `v`
-/// holds another character ([`NotWhole::NotShownWhole`]). The one cause the text formats (TSV,
-/// CSV, JSON and the others that write a value as it is shown) refuse a value for: every other
-/// value not shown whole (a MySQL `FLOAT`, say) is written there as shown.
-pub fn code_page_refused(name: &str, ascii_whole_only: bool, v: &str) -> Option<Refused> {
-    (ascii_whole_only && !v.is_ascii()).then(|| Refused { column: name.to_string(), why: NotWhole::NotShownWhole })
+/// column may hold a value the driver could not decode ([`SqlColumn::undecodable`]) and `v` is
+/// one ([`NotWhole::NotDecoded`]), or the column's values are read whole only while all ASCII
+/// ([`SqlColumn::ascii_whole_only`]) and `v` holds another character
+/// ([`NotWhole::NotShownWhole`]). The one cause the text formats (TSV, CSV, JSON and the others
+/// that write a value as it is shown) refuse a value for: every other value not shown whole (a
+/// MySQL `FLOAT`, say) is written there as shown.
+pub fn code_page_refused(name: &str, ascii_whole_only: bool, undecodable: bool, v: &str) -> Option<Refused> {
+    let why = if (undecodable || ascii_whole_only) && crate::driver::not_decoded_bytes(v).is_some() {
+        NotWhole::NotDecoded
+    } else if ascii_whole_only && !v.is_ascii() {
+        NotWhole::NotShownWhole
+    } else {
+        return None;
+    };
+    Some(Refused { column: name.to_string(), why })
 }
 
 impl SqlCells {
@@ -847,8 +867,12 @@ impl SqlCells {
             Rule::AutoIncrement => Ok(v.into()),
             Rule::OwnKind if mysql_hex(v) || v == "Inf" || v == "-Inf" => Err(refused(NotWhole::ShownAlike)),
             Rule::OwnKind => Ok(v.into()),
+            Rule::AsciiOnly | Rule::Decoded if crate::driver::not_decoded_bytes(v).is_some() => {
+                Err(refused(NotWhole::NotDecoded))
+            }
             Rule::AsciiOnly if v.is_ascii() => Ok(v.into()),
             Rule::AsciiOnly => Err(refused(NotWhole::NotShownWhole)),
+            Rule::Decoded => Ok(v.into()),
         }
     }
 
