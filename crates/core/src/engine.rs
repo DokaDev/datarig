@@ -112,6 +112,15 @@ pub fn plan_of(f: &ServerFacts) -> Fact<ExplainFormat> {
     }
 }
 
+/// The plan format asked of a server of engine `e` before it said what it is
+/// ([`PlanRules::before_facts`]); `None` on an engine that gives no plan the app reads.
+pub fn plan_before_facts(e: EngineId) -> Option<ExplainFormat> {
+    match &e.spec().plan {
+        Fact::Known(rules) => Some(rules.before_facts()),
+        Fact::No(_) | Fact::Unknown(_) => None,
+    }
+}
+
 /// The plan format and the edits a session on the server of `f` says its server gives and
 /// takes, which the app records for the session's profile (`None` of either: none the app
 /// reads), as the rules of the engine the server's greeting names answer ([`plan_of`],

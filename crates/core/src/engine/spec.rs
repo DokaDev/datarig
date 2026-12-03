@@ -278,6 +278,10 @@ pub trait EditRules: Sync {
 pub trait PlanRules: Sync {
     /// The plan format the server of `f` gives, or why it gives none the app reads.
     fn format(&self, f: &ServerFacts) -> Fact<ExplainFormat>;
+
+    /// The plan format asked of a server of the engine before it said what it is: the one
+    /// [`PlanRules::format`] gives on the engine's current versions.
+    fn before_facts(&self) -> ExplainFormat;
 }
 
 /// What a monitor may do to the other sessions of an engine's servers, for a server its probe

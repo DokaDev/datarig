@@ -74,6 +74,10 @@ impl PlanRules for SqlitePlan {
             }
         }
     }
+
+    fn before_facts(&self) -> ExplainFormat {
+        ExplainFormat::SqliteQueryPlan
+    }
 }
 
 /// How SQLite's text is read.

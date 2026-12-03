@@ -87,6 +87,10 @@ impl PlanRules for MssqlPlan {
             }
         }
     }
+
+    fn before_facts(&self) -> ExplainFormat {
+        ExplainFormat::MssqlShowplanXml
+    }
 }
 
 /// Which edits of a result's rows SQL Server takes.
