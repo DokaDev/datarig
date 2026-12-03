@@ -891,18 +891,15 @@ impl App {
         let text_ok = rules.text_read_whole(t.exec.values.as_ref());
         let Results::Rows(rs) = &t.results else { return None };
         let metas: Vec<ColumnMeta> = rs.columns.iter().map(|c| c.meta.clone()).collect();
-        // The invisible columns the tab's read names: the table's other columns, then those
-        // (each one the structure says is invisible).
+        // The table's columns `SELECT *` reads (none the structure says is invisible), then the
+        // invisible ones the tab's read names (each one the structure says is invisible).
         let names = t.doc.table_query.as_ref().and_then(|q| q.shown.as_ref()).map(|q| q.with_invisible.clone());
         let names = names.unwrap_or_default();
-        let table_columns: Vec<String> = if names.is_empty() {
-            s.columns.iter().map(|c| c.name.clone()).collect()
-        } else {
-            if !names.iter().all(|n| s.columns.iter().any(|c| c.name == *n && c.invisible)) {
-                return None;
-            }
-            s.columns.iter().filter(|c| !c.invisible).map(|c| c.name.clone()).chain(names.iter().cloned()).collect()
-        };
+        if !names.iter().all(|n| s.columns.iter().any(|c| c.name == *n && c.invisible)) {
+            return None;
+        }
+        let visible = s.columns.iter().filter(|c| !c.invisible).map(|c| c.name.clone());
+        let table_columns: Vec<String> = visible.chain(names.iter().cloned()).collect();
         keyset::table_key(s)
             .and_then(|key| Keyset::new(d, schema, table, &key, &metas, &table_columns, text_ok))
             .ok()

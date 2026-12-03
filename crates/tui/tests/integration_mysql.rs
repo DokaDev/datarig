@@ -1407,6 +1407,56 @@ async fn a_table_tab_reads_its_invisible_columns_once_chosen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Every row of a table tab whose table has an `INVISIBLE` column it does not read (MySQL and
+/// MariaDB): read by the table's key in chunks, not by running the tab's statement again, and
+/// written with the columns `SELECT *` shows. 12,000 rows, more than the first chunk reads.
+/// Makes `shop.zz_it_invisexp_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_tab_with_an_invisible_column_exports_by_its_key() {
+    use datarig_tui::app::action::Action;
+    let Some((url, admin)) = urls("a_table_tab_with_an_invisible_column_exports_by_its_key") else { return };
+    let table = format!("zz_it_invisexp_{}", std::process::id());
+    let t = format!("shop.{table}");
+    let _t = Made::make(
+        &admin,
+        &[
+            format!("CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(40), secret INT NULL INVISIBLE)"),
+            format!(
+                "INSERT INTO {t} (id, v, secret) \
+                 WITH RECURSIVE d (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM d WHERE i < 99) \
+                 SELECT g.n, CONCAT('row ', g.n), g.n + 1000 \
+                 FROM (SELECT a.i + b.i * 100 + c.i * 10000 + 1 AS n FROM d a, d b, d c WHERE c.i < 2) g \
+                 WHERE g.n <= 12000"
+            ),
+        ],
+        &[format!("DROP TABLE IF EXISTS {t}")],
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("datarig-it-myinvisexp-{}", std::process::id()));
+    let (mut app, mut rx) = by_value_app(&url, &table, &dir);
+    app.dispatch(Action::RunStatement);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && held_rows(a).0 > 0).await;
+    assert_eq!(column_names(&app), ["id", "v"], "the columns `SELECT *` shows");
+    let path = dir.join("all.csv");
+    let req = app.export_request(&format!("all {}", path.display())).unwrap();
+    app.start_export(req);
+    let id = app.tab().id;
+    pump(&mut app, &mut rx, 60, |a| !a.exporting(id)).await;
+    let first = format!(
+        "Reads the table in chunks by its key for the export, the first one: \
+         SELECT * FROM `shop`.`{table}` ORDER BY `id` LIMIT 10000"
+    );
+    assert!(notes(&app).contains(&first), "{:?}", notes(&app));
+    let csv = std::fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines.remove(0), "id,v", "{}", &csv[..csv.len().min(200)]);
+    // More rows than the first chunk reads: the rest came in the next one, after its last key.
+    assert_eq!(lines.len(), 12_000);
+    assert_eq!((lines[0], lines[9_999], lines[11_999]), ("1,row 1", "10000,row 10000", "12000,row 12000"));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A table tab of a MariaDB system-versioned table (`WITH SYSTEM VERSIONING`, with history)
 /// works as one of any table: it pages, counts and filters by value. Makes
 /// `shop.zz_it_versioned_<pid>` and drops it.
