@@ -215,6 +215,132 @@ fn offsets_and_floats_are_written_as_postgres_writes_them() {
     assert_eq!(format_value(&Type::FLOAT8, &0.1f64.to_be_bytes(), false), "0.1");
 }
 
+/// Microseconds since 2000-01-01 00:00:00 UTC of a UTC date and time in the proleptic
+/// Gregorian calendar, year 0 being 1 BC (H. Hinnant's `days_from_civil`).
+#[cfg(unix)]
+const fn utc(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468 - 10_957;
+    (((days * 24 + h) * 60 + mi) * 60 + s) * 1_000_000
+}
+
+/// How a `timestamptz` is shown when the local time zone is the zone: (zone, instant, text).
+/// The offset is the zone's at that instant, local mean time before its first rule and
+/// daylight saving included; from 262143-01-01 UTC on, the value is shown in UTC.
+#[cfg(unix)]
+const ZONED: &[(&str, i64, &str)] = &[
+    ("UTC", utc(2024, 6, 1, 12, 0, 0), "2024-06-01 12:00:00+00"),
+    ("UTC", utc(1, 1, 1, 0, 0, 0), "0001-01-01 00:00:00+00"),
+    ("UTC", utc(-4713, 11, 24, 0, 0, 0), "4714-11-24 00:00:00+00 BC"),
+    ("UTC", utc(294_276, 12, 31, 23, 59, 59) + 999_999, "294276-12-31 23:59:59.999999+00"),
+    // Daylight saving: the last instant before each change and the first after it.
+    ("America/New_York", utc(2024, 3, 10, 6, 59, 59) + 999_999, "2024-03-10 01:59:59.999999-05"),
+    ("America/New_York", utc(2024, 3, 10, 7, 0, 0), "2024-03-10 03:00:00-04"),
+    ("America/New_York", utc(2024, 11, 3, 5, 59, 59), "2024-11-03 01:59:59-04"),
+    ("America/New_York", utc(2024, 11, 3, 6, 0, 0), "2024-11-03 01:00:00-05"),
+    // Local mean time until the zone's first rule (1883-11-18 17:00 UTC), back to the first
+    // day PostgreSQL stores.
+    ("America/New_York", utc(1883, 11, 18, 16, 59, 59), "1883-11-18 12:03:57-04:56:02"),
+    ("America/New_York", utc(1883, 11, 18, 17, 0, 0), "1883-11-18 12:00:00-05"),
+    ("America/New_York", utc(1900, 7, 1, 12, 0, 0), "1900-07-01 07:00:00-05"),
+    ("America/New_York", utc(1, 1, 1, 0, 0, 0), "0001-12-31 19:03:58-04:56:02 BC"),
+    ("America/New_York", utc(-43, 3, 15, 12, 0, 0), "0044-03-15 07:03:58-04:56:02 BC"),
+    ("America/New_York", utc(-4713, 11, 24, 0, 0, 0), "4714-11-23 19:03:58-04:56:02 BC"),
+    // The rule goes on past year 9999, on the same dates every 400 years.
+    ("America/New_York", utc(9999, 7, 1, 12, 0, 0), "9999-07-01 08:00:00-04"),
+    ("America/New_York", utc(9999, 12, 31, 23, 0, 0), "9999-12-31 18:00:00-05"),
+    ("America/New_York", utc(10_000, 3, 12, 6, 59, 59), "10000-03-12 01:59:59-05"),
+    ("America/New_York", utc(10_000, 3, 12, 7, 0, 0), "10000-03-12 03:00:00-04"),
+    ("America/New_York", utc(200_000, 7, 1, 12, 0, 0), "200000-07-01 08:00:00-04"),
+    // In UTC from 262143-01-01 UTC on.
+    ("America/New_York", utc(262_143, 1, 1, 0, 0, 0) - 1, "262142-12-31 18:59:59.999999-05"),
+    ("America/New_York", utc(262_143, 1, 1, 0, 0, 0), "262143-01-01 00:00:00+00"),
+    ("America/New_York", i64::MAX, "infinity"),
+    ("America/New_York", i64::MIN, "-infinity"),
+    ("Asia/Seoul", utc(2024, 6, 1, 0, 0, 0), "2024-06-01 09:00:00+09"),
+    ("Asia/Seoul", utc(1900, 1, 1, 0, 0, 0), "1900-01-01 08:27:52+08:27:52"),
+    ("Asia/Seoul", utc(262_142, 12, 31, 20, 0, 0), "262143-01-01 05:00:00+09"),
+    ("America/Sao_Paulo", utc(2024, 6, 1, 12, 0, 0), "2024-06-01 09:00:00-03"),
+    ("America/Sao_Paulo", utc(2018, 12, 1, 12, 0, 0), "2018-12-01 10:00:00-02"),
+    ("America/Sao_Paulo", utc(1900, 1, 1, 0, 0, 0), "1899-12-31 20:53:32-03:06:28"),
+    ("America/Sao_Paulo", utc(10_000, 1, 1, 0, 0, 0), "9999-12-31 21:00:00-03"),
+    ("Asia/Kolkata", utc(2024, 6, 1, 0, 0, 0), "2024-06-01 05:30:00+05:30"),
+    ("Asia/Kolkata", utc(1943, 1, 1, 0, 0, 0), "1943-01-01 06:30:00+06:30"),
+    ("Asia/Kolkata", utc(1900, 1, 1, 0, 0, 0), "1900-01-01 05:21:10+05:21:10"),
+    ("Asia/Kolkata", utc(1, 1, 1, 0, 0, 0), "0001-01-01 05:53:28+05:53:28"),
+    // Daylight saving of half an hour.
+    ("Australia/Lord_Howe", utc(2024, 4, 6, 14, 59, 59), "2024-04-07 01:59:59+11"),
+    ("Australia/Lord_Howe", utc(2024, 4, 6, 15, 0, 0), "2024-04-07 01:30:00+10:30"),
+    ("Australia/Lord_Howe", utc(2024, 10, 5, 15, 29, 59), "2024-10-06 01:59:59+10:30"),
+    ("Australia/Lord_Howe", utc(2024, 10, 5, 15, 30, 0), "2024-10-06 02:30:00+11"),
+    ("Australia/Lord_Howe", utc(1900, 1, 1, 0, 0, 0), "1900-01-01 10:00:00+10"),
+    ("Australia/Lord_Howe", utc(10_000, 1, 1, 0, 0, 0), "10000-01-01 11:00:00+11"),
+    ("Pacific/Chatham", utc(2024, 7, 1, 0, 0, 0), "2024-07-01 12:45:00+12:45"),
+    ("Pacific/Chatham", utc(2024, 1, 1, 0, 0, 0), "2024-01-01 13:45:00+13:45"),
+    ("Pacific/Chatham", utc(1900, 1, 1, 0, 0, 0), "1900-01-01 12:15:00+12:15"),
+    ("Pacific/Chatham", utc(1, 1, 1, 0, 0, 0), "0001-01-01 12:13:48+12:13:48"),
+    ("Pacific/Chatham", utc(9999, 12, 31, 12, 0, 0), "10000-01-01 01:45:00+13:45"),
+    // An offset west of UTC by less than an hour, and a zone with no local time at first
+    // (`-00` in the zone database), shown with offset zero.
+    ("Europe/Dublin", utc(1900, 1, 1, 0, 0, 0), "1899-12-31 23:34:39-00:25:21"),
+    ("Europe/Dublin", utc(2024, 1, 1, 0, 0, 0), "2024-01-01 00:00:00+00"),
+    ("Europe/Dublin", utc(2024, 7, 1, 0, 0, 0), "2024-07-01 01:00:00+01"),
+    ("Antarctica/Troll", utc(2000, 1, 1, 0, 0, 0), "2000-01-01 00:00:00+00"),
+    ("Antarctica/Troll", utc(2024, 1, 1, 0, 0, 0), "2024-01-01 00:00:00+00"),
+    ("Antarctica/Troll", utc(2024, 7, 1, 0, 0, 0), "2024-07-01 02:00:00+02"),
+];
+
+/// Set in the child processes of `timestamptz_is_shown_in_the_local_zone`, which print how
+/// the local zone shows each instant of [`ZONED`].
+#[cfg(unix)]
+const ZONED_CHILD: &str = "DATARIG_TEST_ZONED_CHILD";
+
+/// Each instant of [`ZONED`] as a child process shows it, with `TZ` set to `tz` or unset.
+#[cfg(unix)]
+fn shown_with_tz(tz: Option<&str>) -> Vec<String> {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", "values::tests::timestamptz_is_shown_in_the_local_zone", "--nocapture"]);
+    child.env(ZONED_CHILD, "1");
+    match tz {
+        Some(tz) => child.env("TZ", tz),
+        None => child.env_remove("TZ"),
+    };
+    let out = child.output().unwrap();
+    assert!(out.status.success(), "TZ={tz:?}: {}", String::from_utf8_lossy(&out.stderr));
+    let shown: Vec<String> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        // The test harness may write its own text before the first line on the same line.
+        .filter_map(|line| line.split_once("zoned\t"))
+        .map(|(_, shown)| shown.to_string())
+        .collect();
+    assert_eq!(shown.len(), ZONED.len(), "TZ={tz:?}");
+    shown
+}
+
+#[cfg(unix)]
+#[test]
+fn timestamptz_is_shown_in_the_local_zone() {
+    if std::env::var_os(ZONED_CHILD).is_some() {
+        for (_, micros, _) in ZONED {
+            println!("zoned\t{}", format_value(&Type::TIMESTAMPTZ, &micros.to_be_bytes(), false));
+        }
+        return;
+    }
+    assert_eq!(utc(-43, 3, 15, 0, 0, 0), -746_117 * 86_400_000_000, "0044-03-15 BC, as above");
+    let mut zones: Vec<&str> = ZONED.iter().map(|(zone, ..)| *zone).collect();
+    zones.dedup();
+    for zone in zones {
+        let shown = shown_with_tz(Some(zone));
+        for ((_, micros, want), got) in ZONED.iter().zip(&shown).filter(|((z, ..), _)| *z == zone) {
+            assert_eq!(got, want, "TZ={zone}, {micros} microseconds since 2000-01-01 UTC");
+        }
+    }
+    assert_eq!(shown_with_tz(Some("No/Such_Zone")), shown_with_tz(None), "a TZ that names no zone: the system's zone");
+}
+
 #[test]
 fn floats_are_the_servers_shortest_text() {
     let f8 = |v: f64| format_value(&Type::FLOAT8, &v.to_be_bytes(), false);
