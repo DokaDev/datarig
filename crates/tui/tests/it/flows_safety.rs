@@ -628,6 +628,22 @@ fn explain_analyze_of_a_write_says_it_was_rolled_back() {
     assert_eq!(status(&h), Some(Msg::Label(Label::SafetyExplainRolledBack)));
 }
 
+/// A pooler that refused the read-only startup option (the session connected again without
+/// it): said once the connection said what it is, once per profile; the connection stays up.
+#[test]
+fn a_pooler_that_refused_the_read_only_default_is_said_once() {
+    let mut h = connected(Some("prod"), Lang::En);
+    h.db(DbEvent::ReadOnlyPerTransaction);
+    h.db(DbEvent::StartupOptionsRefused);
+    assert_eq!(status(&h), Some(Msg::DbStartupOptionsRefused { name: "local-pg".into() }));
+    let screen = h.screen(160, 45);
+    assert!(screen.contains("local-pg: the connection pooler refused the startup options"), "{screen}");
+    h.app.status = None;
+    h.db(DbEvent::StartupOptionsRefused);
+    assert_eq!(status(&h), None, "said once");
+    assert_eq!(run(&mut h, "SELECT 1"), ["SELECT 1"], "it runs");
+}
+
 // ── adversarial probes ─────────────────────────────────────────
 
 fn done(h: &mut Harness) {

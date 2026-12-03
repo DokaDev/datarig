@@ -7,7 +7,9 @@
 //! unchanged (authentication included); a cancel request goes to the server as it is. A
 //! fault can be set for the next simple query of a given text, or starting with one
 //! ([`Proxy::fault`], [`Proxy::fault_start`]): it goes to the server as another statement, or the
-//! connection is closed in its place.
+//! connection is closed in its place. Told to ([`Proxy::refuse_options`]), it refuses a startup
+//! message that has `options` instead of dropping it, as PgBouncer does without `options` in
+//! `ignore_startup_parameters`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -72,6 +74,12 @@ pub struct Proxy {
     pub sent: Arc<Mutex<Vec<Sent>>>,
     /// How many startup messages had `options` (dropped).
     pub dropped: Arc<Mutex<usize>>,
+    /// How many startup messages had `options` and were refused ([`Proxy::refuse_options`]).
+    pub refused: Arc<Mutex<usize>>,
+    /// The `options` of every startup message that had them (dropped or refused), in order.
+    pub options: Arc<Mutex<Vec<String>>>,
+    /// A startup message with `options` is refused rather than passed on without them.
+    refusing: Arc<AtomicBool>,
     /// The rows each `Execute` asked for (0: all), in order.
     pub executes: Arc<Mutex<Vec<i32>>>,
     /// The fault set for the next simple query of a text ([`Proxy::fault`]).
@@ -91,6 +99,9 @@ impl Proxy {
         let addr = listener.local_addr().unwrap().to_string();
         let sent = Arc::new(Mutex::new(Vec::new()));
         let dropped = Arc::new(Mutex::new(0));
+        let refused = Arc::new(Mutex::new(0));
+        let refusing = Arc::new(AtomicBool::new(false));
+        let options = Arc::new(Mutex::new(Vec::new()));
         let executes = Arc::new(Mutex::new(Vec::new()));
         let faults: Faults = Arc::new(Mutex::new(Vec::new()));
         let held = Arc::new(watch::channel(false).0);
@@ -100,16 +111,25 @@ impl Proxy {
         let a = waiting.clone();
         let rewords: Rewords = Arc::default();
         let w = rewords.clone();
+        let start = Refusal { refusing: refusing.clone(), refused: refused.clone(), options: options.clone() };
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let (s, d, e, f, up, h) = (s.clone(), d.clone(), e.clone(), f.clone(), up.clone(), h.clone());
-                let (a, w) = (a.clone(), w.clone());
+                let (a, w, r) = (a.clone(), w.clone(), start.clone());
                 tokio::spawn(async move {
-                    let _ = relay(client, &up, s, d, e, f, h, a, w).await;
+                    let _ = relay(client, &up, s, d, e, f, h, a, w, r).await;
                 });
             }
         });
-        Proxy { addr, sent, dropped, executes, faults, held, waiting, rewords }
+        Proxy { addr, sent, dropped, refused, options, refusing, executes, faults, held, waiting, rewords }
+    }
+
+    /// From now on a startup message with `options` is refused, as PgBouncer refuses one whose
+    /// `options` sets a parameter it neither tracks nor ignores: `FATAL`, SQLSTATE `08P01`,
+    /// "unsupported startup parameter in options: <name>", and the connection closed before it
+    /// reaches the server (no authentication).
+    pub fn refuse_options(&self) {
+        self.refusing.store(true, Ordering::SeqCst);
     }
 
     /// Hold what the server answers back from the clients (`true`) until told otherwise
@@ -178,6 +198,44 @@ pub fn upstream(url: &str) -> String {
     url[at..end].to_string()
 }
 
+/// Whether startup messages with `options` are refused, how many were, and the `options` of
+/// each one that had them.
+#[derive(Clone)]
+struct Refusal {
+    refusing: Arc<AtomicBool>,
+    refused: Arc<Mutex<usize>>,
+    options: Arc<Mutex<Vec<String>>>,
+}
+
+/// The answer PgBouncer gives a startup message whose `options` (`value`) sets a parameter it
+/// neither tracks nor ignores: an `ErrorResponse` naming the first one, or the whole value when
+/// it is not of the `-c name=value` form.
+fn refusal(value: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(value);
+    let mut words = text.split_whitespace();
+    let setting = match (words.next(), words.next()) {
+        (Some("-c"), Some(w)) => Some(w),
+        (Some(w), _) => w.strip_prefix("--"),
+        (None, _) => None,
+    };
+    let name = setting.and_then(|w| w.split_once('=')).map(|(n, _)| n.to_string());
+    let message = match name {
+        Some(name) => format!("unsupported startup parameter in options: {name}"),
+        None => "unsupported options startup parameter: only '-c config=val' and '--config=val' are allowed".into(),
+    };
+    let mut body = Vec::new();
+    for (field, value) in [(b'S', "FATAL"), (b'C', "08P01"), (b'M', message.as_str())] {
+        body.push(field);
+        body.extend_from_slice(value.as_bytes());
+        body.push(0);
+    }
+    body.push(0);
+    let mut out = vec![b'E'];
+    out.extend_from_slice(&(body.len() as i32 + 4).to_be_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
 async fn read_startup(c: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let len = c.read_i32().await? as usize;
     let mut body = vec![0; len - 4];
@@ -210,12 +268,26 @@ async fn relay(
     held: Arc<watch::Sender<bool>>,
     waiting: Arc<AtomicBool>,
     rewords: Rewords,
+    start: Refusal,
 ) -> std::io::Result<()> {
     let mut body = read_startup(&mut client).await?;
     // SSLRequest / GSSENCRequest: "no", then the real startup message.
     while body.len() == 4 && matches!(i32::from_be_bytes(body[..4].try_into().unwrap()), 80877103 | 80877104) {
         client.write_all(b"N").await?;
         body = read_startup(&mut client).await?;
+    }
+    if i32::from_be_bytes(body[..4].try_into().unwrap()) == 196608 {
+        let fields: Vec<&[u8]> = body[4..].split(|b| *b == 0).collect();
+        if let Some(pair) = fields.chunks(2).find(|p| p[0] == b"options") {
+            let value = pair.get(1).copied().unwrap_or_default();
+            start.options.lock().unwrap().push(String::from_utf8_lossy(value).into_owned());
+            if start.refusing.load(Ordering::SeqCst) {
+                *start.refused.lock().unwrap() += 1;
+                client.write_all(&refusal(value)).await?;
+                let _ = client.shutdown().await;
+                return Ok(());
+            }
+        }
     }
     let mut server = TcpStream::connect(upstream).await?;
     let code = i32::from_be_bytes(body[..4].try_into().unwrap());

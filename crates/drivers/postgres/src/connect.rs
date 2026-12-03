@@ -95,16 +95,10 @@ impl Driver for PgDriver {
                 }
                 Ok((mut pgcfg, tls)) => {
                     pgcfg.application_name(&opts.application_name);
-                    // A monitor session only reads, whatever the profile allows.
-                    if opts.read_only || role == SessionRole::Monitor {
-                        read_only(&mut pgcfg);
-                    }
                     if let Some(db) = &opts.context.database {
                         pgcfg.dbname(db);
                     }
-                    if let Some(schema) = &opts.context.schema {
-                        add_option(&mut pgcfg, &format!("-c search_path={}", option_escape(&search_path(schema))));
-                    }
+                    let (pgcfg, plain) = startup(pgcfg, role, &opts);
                     let route = match opts.dialer.clone().map(|d| route(&pgcfg, d)).transpose() {
                         Ok(route) => route,
                         Err(error) => {
@@ -112,7 +106,7 @@ impl Driver for PgDriver {
                             return;
                         }
                     };
-                    run_session(pgcfg, tls, route, role, opts, events, rx, c2).await
+                    run_session(pgcfg, plain, tls, route, role, opts, events, rx, c2).await
                 }
             }
         });
@@ -220,9 +214,40 @@ fn without_tls_params(text: &str) -> String {
 /// for `READ WRITE` (which the app refuses under a read-only policy). As a startup option it is
 /// also what `RESET` and `DISCARD ALL` go back to. It goes after any options of a DSN, so it
 /// wins over one that says otherwise. It is a second layer: the query session makes each of its
-/// transactions `READ ONLY` itself, which holds even when a pooler drops the option or a
-/// statement turns the default off.
+/// transactions `READ ONLY` itself, which holds even when a pooler drops or refuses the option
+/// or a statement turns the default off.
 const READ_ONLY_OPTION: &str = "-c default_transaction_read_only=on";
+
+/// The session's connection settings with the startup options the app adds to `cfg`, and, when
+/// it adds any, the settings without them (a DSN's own options kept): what the session connects
+/// with once more when a connection pooler refused them ([`options_refused`]). A read-only
+/// profile's query and metadata sessions are read-only by default ([`READ_ONLY_OPTION`]); a
+/// session in a schema of its own has that schema as its search path. A monitor session adds
+/// none: each of its reads and actions is a `READ ONLY` transaction of its own, and it runs
+/// nothing else.
+fn startup(mut cfg: Config, role: SessionRole, opts: &ConnectOptions) -> (Config, Option<Config>) {
+    let plain = cfg.clone();
+    if opts.read_only && role != SessionRole::Monitor {
+        read_only(&mut cfg);
+    }
+    if let Some(schema) = &opts.context.schema {
+        add_option(&mut cfg, &format!("-c search_path={}", option_escape(&search_path(schema))));
+    }
+    let added = cfg.get_options() != plain.get_options();
+    (cfg, added.then_some(plain))
+}
+
+/// Whether a connect failed because a connection pooler refused the startup `options`
+/// parameter, as PgBouncer does unless `ignore_startup_parameters` lists it: SQLSTATE `08P01`
+/// (`code`) with the words `message` of either of its versions, "unsupported startup parameter
+/// in options: <name>" (a setting in it the pooler neither tracks nor ignores) or "unsupported
+/// startup parameter: options" (one that does not read `options` at all). Nothing else: a
+/// failure for a password, a database or anything the server says is the session's own.
+fn options_refused(code: &SqlState, message: &str) -> bool {
+    *code == SqlState::PROTOCOL_VIOLATION
+        && (message.starts_with("unsupported startup parameter in options: ")
+            || message == "unsupported startup parameter: options")
+}
 
 fn read_only(cfg: &mut Config) {
     add_option(cfg, READ_ONLY_OPTION);
@@ -442,13 +467,34 @@ fn is_auth_error(e: &tokio_postgres::Error) -> bool {
 /// handle that closes it (aborts the task that drives it).
 type Opened = (Client, oneshot::Receiver<DbError>, AbortHandle, tokio_postgres::SharedParameters);
 
+/// Why a connection did not open: what the server (or a pooler) answered the startup, or a
+/// failure before it (TLS settings, the tunnel's dial).
+enum NotOpened {
+    Startup(tokio_postgres::Error),
+    Before(DbError),
+}
+
+impl NotOpened {
+    /// The failure as the UI is told it, and whether it means "wrong or missing password".
+    fn told(self) -> (DbError, bool) {
+        match self {
+            NotOpened::Startup(e) => (db_error(&e), is_auth_error(&e)),
+            NotOpened::Before(e) => (e, false),
+        }
+    }
+}
+
 /// Open a connection, directly or through `route`, with `tls`.
 async fn open(cfg: &Config, tls: &PgTls, route: Option<&Route>) -> Result<Opened, (DbError, bool)> {
+    try_open(cfg, tls, route).await.map_err(NotOpened::told)
+}
+
+/// [`open`], its failure as it came.
+async fn try_open(cfg: &Config, tls: &PgTls, route: Option<&Route>) -> Result<Opened, NotOpened> {
     let (done_tx, done_rx) = oneshot::channel();
-    let fail = |e: tokio_postgres::Error| (db_error(&e), is_auth_error(&e));
     let (client, conn, params) = match route {
         None => {
-            let (client, conn) = cfg.connect(tls.clone()).await.map_err(fail)?;
+            let (client, conn) = cfg.connect(tls.clone()).await.map_err(NotOpened::Startup)?;
             let params = conn.shared_parameters();
             (client, tokio::spawn(watch(conn, done_tx)), params)
         }
@@ -456,14 +502,34 @@ async fn open(cfg: &Config, tls: &PgTls, route: Option<&Route>) -> Result<Opened
             // `connect_timeout` covers the socket of a direct connect; here, the dial.
             let timeout = cfg.get_connect_timeout().copied().unwrap_or(CONNECT_GUARD);
             // The certificate names the profile's host, not the tunnel's end.
-            let handshake = tls.to(route.name()).map_err(|e| (DbError::Tls(e.0), false))?;
-            let stream = route.dial(timeout).await.map_err(|e| (e, false))?;
-            let (client, conn) = cfg.connect_raw(stream, handshake).await.map_err(fail)?;
+            let handshake = tls.to(route.name()).map_err(|e| NotOpened::Before(DbError::Tls(e.0)))?;
+            let stream = route.dial(timeout).await.map_err(NotOpened::Before)?;
+            let (client, conn) = cfg.connect_raw(stream, handshake).await.map_err(NotOpened::Startup)?;
             let params = conn.shared_parameters();
             (client, tokio::spawn(watch(conn, done_tx)), params)
         }
     };
     Ok((client, done_rx, conn.abort_handle(), params))
+}
+
+/// Open the session's connection with `cfg`; when a connection pooler refused its startup
+/// options ([`options_refused`]) and `plain` is `cfg` without the app's own, once more with
+/// `plain`, and only once: a failure then is that attempt's. Whether it connected without them.
+async fn open_session(
+    cfg: &Config,
+    plain: Option<&Config>,
+    tls: &PgTls,
+    route: Option<&Route>,
+) -> Result<(Opened, bool), (DbError, bool)> {
+    match (try_open(cfg, tls, route).await, plain) {
+        (Ok(opened), _) => Ok((opened, false)),
+        (Err(NotOpened::Startup(e)), Some(plain))
+            if e.as_db_error().is_some_and(|db| options_refused(db.code(), db.message())) =>
+        {
+            open(plain, tls, route).await.map(|opened| (opened, true))
+        }
+        (Err(failed), _) => Err(failed.told()),
+    }
 }
 
 /// Drive a connection until it ends and send why.
@@ -482,6 +548,7 @@ where
 #[allow(clippy::too_many_arguments)]
 async fn run_session(
     cfg: Config,
+    plain: Option<Config>,
     tls: PgTls,
     route: Option<Route>,
     role: SessionRole,
@@ -493,19 +560,20 @@ async fn run_session(
     // `connect_timeout` only covers the socket; a server that accepts TCP but never answers
     // would otherwise keep this task alive forever (the UI gives up earlier, see
     // `app::CONNECT_TIMEOUT`).
-    let Ok(opened) = tokio::time::timeout(CONNECT_GUARD, open(&cfg, &tls, route.as_ref())).await else {
+    let opening = open_session(&cfg, plain.as_ref(), &tls, route.as_ref());
+    let Ok(opened) = tokio::time::timeout(CONNECT_GUARD, opening).await else {
         let _ = events.send(DbEvent::ConnectFailed { error: DbError::NoAnswer(CONNECT_GUARD), auth: false });
         return;
     };
-    let (client, ended, conn, params) = match opened {
+    let ((client, ended, conn, params), refused) = match opened {
         Ok(c) => c,
         Err((error, auth)) => {
             let _ = events.send(DbEvent::ConnectFailed { error, auth });
             return;
         }
     };
-    // A pooler may drop startup options, so the session's default may not be read-only. The
-    // query session does not depend on it (every transaction it opens is `READ ONLY`, see
+    // A pooler may drop or refuse startup options, so the session's default may not be
+    // read-only. The query session does not depend on it (every transaction it opens is `READ ONLY`, see
     // `query`), and the metadata session runs only the app's own catalog reads: the engine's
     // rules say whether the session opens, and whether the UI is told the server ignored the
     // option.
@@ -598,6 +666,9 @@ async fn run_session(
             path = per_transaction;
         }
         let _ = events.send(DbEvent::Context { database, schemas });
+    }
+    if refused {
+        let _ = events.send(DbEvent::StartupOptionsRefused);
     }
     match role {
         SessionRole::Meta => meta_loop(client, Link::new(rx, ended, conn, None), events).await,

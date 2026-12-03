@@ -86,6 +86,7 @@
 "db.schema_changed" = "the table changed while the query was running; run it again"
 "db.no_result" = "the query ended without a result; run it again"
 "db.read_only_per_transaction" = "{name}: the server ignored the read-only session default (a connection pooler?); each transaction is made READ ONLY instead"
+"db.startup_options_refused" = "{name}: the connection pooler refused the startup options, so what they set (read-only, a tab's schema) is set in each transaction instead; in a schema tab, statements that cannot run in a transaction (VACUUM, CREATE INDEX CONCURRENTLY) are refused"
 "db.engine_sibling" = "{name}: the profile is set to {named}; its server is {engine}"
 "db.statement_cache_off" = "{name}: the server-side statement cache is off for this connection: prepared statements kept vanishing (a connection pooler such as PgBouncer in transaction mode?). Turn it off in the profile's Advanced section to skip this"
 "db.locked" = "another session's lock was in the way and the lookup did not wait for it (try again)"

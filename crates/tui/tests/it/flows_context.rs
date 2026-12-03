@@ -272,6 +272,29 @@ fn a_path_set_per_transaction_is_said_in_the_runs_messages() {
     assert!(text.contains("each transaction sets search_path to shop"), "{text}");
 }
 
+/// A pooler that refused the startup options (the session connected again without them): the
+/// tab says so after what it said of the path, in the run's Messages and the status bar, once
+/// per profile, with what a schema tab then refuses.
+#[test]
+fn a_pooler_that_refused_the_startup_options_is_said_once_in_the_runs_messages() {
+    let mut h = Harness::connected(Lang::En);
+    h.command("use .shop");
+    h.ctrl('e');
+    let t = h.app.tab().id;
+    let generation = h.app.tab().exec.generation;
+    let db = |ev| AppEvent::Db { target: EventTarget::Tab(t), generation, ev };
+    h.app.on_app_event(db(DbEvent::ContextPerTransaction));
+    h.app.on_app_event(db(DbEvent::StartupOptionsRefused));
+    let want = Msg::DbStartupOptionsRefused { name: "local-pg".into() };
+    let said = |h: &Harness| h.app.tab().exec.run.notes.iter().filter(|n| n.msg == want).count();
+    assert_eq!(said(&h), 1, "{:?}", h.app.tab().exec.run.notes);
+    assert_eq!(h.app.tab().status.as_ref().map(|n| n.msg.clone()), Some(want.clone()));
+    let text = I18n::new(Lang::En).msg(&want).to_string();
+    assert!(text.contains("in a schema tab, statements that cannot run in a transaction"), "{text}");
+    h.app.on_app_event(db(DbEvent::StartupOptionsRefused));
+    assert_eq!(said(&h), 1, "said once per profile");
+}
+
 /// The session opens with the first run, whose outcome replaced the
 /// missing-schema status at once. The warning now stays: the run's Messages keep it and the
 /// editor's first line marks the schema (`nope?`) for as long as the server says so.

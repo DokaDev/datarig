@@ -208,6 +208,18 @@ impl App {
         self.status = Some(notice);
     }
 
+    /// A session of profile `profile` connected again without its startup options, which a
+    /// connection pooler refused: the notice that says so, the first time for the profile
+    /// while the app runs (`None` after that, or without a profile).
+    pub(in crate::app) fn options_refused_notice(&mut self, profile: Option<ProfileId>) -> Option<Notice> {
+        let profile = profile?;
+        let name = self.profile(profile).map(|p| p.name.clone())?;
+        if std::mem::replace(&mut self.conns.entry(profile).options_refused_noticed, true) {
+            return None;
+        }
+        Some(Notice::new(Msg::DbStartupOptionsRefused { name }, Level::Info))
+    }
+
     pub(super) fn meta_event(&mut self, id: ProfileId, ev: DbEvent) {
         let Some(name) = self.profile(id).map(|p| p.name.clone()) else { return };
         let text = self.event_error_text(&ev);
@@ -231,6 +243,13 @@ impl App {
             }
             // Only a query session has start-up statements.
             DbEvent::SessionPerTransaction { .. } => {}
+            // A connection pooler refused the startup options: said once per profile, after what
+            // the connection said of itself, which it covers.
+            DbEvent::StartupOptionsRefused => {
+                if let Some(notice) = self.options_refused_notice(Some(id)) {
+                    self.status = Some(notice);
+                }
+            }
             DbEvent::ConnectFailed { error, auth } => {
                 let had_password =
                     self.conns.get(id).and_then(|c| c.connecting.as_ref()).is_none_or(|a| a.had_password);

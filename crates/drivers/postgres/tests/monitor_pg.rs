@@ -9,6 +9,8 @@
 //! themselves.
 
 mod pg_clean;
+#[allow(dead_code)]
+mod pg_proxy;
 
 use datarig_core::driver::{ConnectOptions, DbCommand, DbError, DbEvent, Driver, OwnSession, Session, SessionRole};
 use datarig_core::driver::{PagingMode, TxRule};
@@ -16,7 +18,7 @@ use datarig_core::monitor::action::{self, ActionOutcome, Denied, NotSent, Stale,
 use datarig_core::monitor::locks::{self, Holder, Tree};
 use datarig_core::monitor::{
     ActionKind, ActionTarget, Blocker, Confirmation, FollowUp, FullText, GaugeKind, Hidden, MonitorFormat, Need, Part,
-    PgMonitor, Proof, QUERY_CHARS, Route, SessionKey, SessionRow, SessionState, SessionsWanted, Snapshot,
+    PgMonitor, Proof, QUERY_CHARS, Replication, Route, SessionKey, SessionRow, SessionState, SessionsWanted, Snapshot,
     StatementStamp, TextAsk, Timestamp, Tx, Visibility, Want,
 };
 use datarig_core::profile::ConnectionConfig;
@@ -197,6 +199,17 @@ impl Conn {
         self.session.send(DbCommand::MonitorTick { request, want });
         match self.wait(|e| matches!(e, DbEvent::MonitorSnapshot { request: r, .. } if *r == request), 30).await {
             DbEvent::MonitorSnapshot { result, .. } => result,
+            _ => unreachable!(),
+        }
+    }
+
+    /// What the server says about its replication.
+    async fn replication(&mut self, limit: Duration) -> Result<Replication, DbError> {
+        self.next += 1;
+        let request = self.next;
+        self.session.send(DbCommand::MonitorReplication { request, limit });
+        match self.wait(|e| matches!(e, DbEvent::MonitorReplication { request: r, .. } if *r == request), 30).await {
+            DbEvent::MonitorReplication { result, .. } => result,
             _ => unreachable!(),
         }
     }
@@ -546,6 +559,80 @@ async fn the_monitor_reads_through_a_pooler() {
         assert_eq!(client.one("SHOW transaction_read_only").await, "off");
     }
     drop(monitor);
+}
+
+/// What a monitor session sent (`sent`, through the proxy), checked: every message is in a
+/// block that `BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY` opened, in a message that starts
+/// with it, and a `COMMIT` ends; none is outside such a block. Returns how many blocks.
+fn read_only_blocks(sent: &[pg_proxy::Sent]) -> usize {
+    let (mut open, mut blocks) = (false, 0);
+    for s in sent {
+        let (pg_proxy::Sent::Query(text) | pg_proxy::Sent::Parse(text)) = s;
+        let upper = text.trim().to_uppercase();
+        if upper.starts_with("BEGIN") || upper.starts_with("START") {
+            assert!(!open, "a block in a block: {text}");
+            assert!(upper.starts_with("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY"), "not read-only: {text}");
+            open = true;
+        } else if upper == "COMMIT" {
+            assert!(open, "a COMMIT outside a block");
+            (open, blocks) = (false, blocks + 1);
+        } else {
+            assert!(open, "sent outside a read-only block: {text}");
+        }
+    }
+    assert!(!open, "a block left open: {sent:#?}");
+    blocks
+}
+
+/// Every read and action of the monitor is a `READ ONLY` transaction it opened itself, so it
+/// needs no read-only startup option and sends none (a pooler that refuses startup options
+/// lets it in): walked through every command it answers (its probe, ticks with sessions, locks
+/// and the server, a statement's whole text, replication, a follow-up, an action), nothing goes
+/// out but such blocks. On a read-only profile an action sends nothing at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_monitor_read_and_action_is_a_read_only_transaction_of_its_own() {
+    let Some(url) = pg_url("every_monitor_read_and_action_is_a_read_only_transaction_of_its_own") else { return };
+    let pid = std::process::id();
+    let tag = format!("monw{pid}");
+    let mut sleeper = Conn::open(&url, SessionRole::Query, &format!("{tag}s")).await;
+    let sleeping = sleeper.send("SELECT pg_sleep(60)");
+    let mut admin = Conn::open(&url, SessionRole::Query, &format!("monwa{pid}")).await;
+    for read_only in [false, true] {
+        let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+        proxy.refuse_options();
+        let purl = proxy.url(&url);
+        let (mut monitor, pg) = match read_only {
+            true => Conn::read_only_monitor(&purl, &tag).await,
+            false => Conn::monitor(&purl, &tag).await,
+        };
+        let row = monitor.sleeping(&format!("datarig-q-{tag}s")).await;
+        let s = monitor.tick(Want { locks: true, ..TICK }).await.expect("tick");
+        let seen = s.sessions.as_ref().expect("sessions were asked for").time;
+        monitor.text(&row, seen).await.expect("the whole text");
+        monitor.replication(Duration::from_secs(5)).await.expect("replication");
+        let target = target_of(&pg, &row);
+        monitor.follow(&target).await;
+        // An action on a session that is gone: its transaction goes out, nothing is signalled.
+        let gone = ActionTarget { key: SessionKey { id: i64::from(i32::MAX), ..target.key }, ..target.clone() };
+        let not_sent = if read_only { NotSent::ReadOnly } else { NotSent::Stale(Stale::SessionGone) };
+        assert_eq!(monitor.act(ActionKind::Cancel, &gone).await, ActionOutcome::NotSent(not_sent), "{read_only}");
+        drop(monitor);
+        assert_eq!(*proxy.options.lock().unwrap(), Vec::<String>::new(), "no startup options");
+        assert_eq!(*proxy.refused.lock().unwrap(), 0);
+        let sent = proxy.sent();
+        let blocks = read_only_blocks(&sent);
+        // The probe, two ticks or more to find the sleep, a tick, the text, replication, the
+        // follow-up, and the action when one is sent.
+        assert!(blocks >= 7 + usize::from(!read_only), "{read_only}: {blocks} blocks: {sent:#?}");
+        let signal = sent.iter().any(|s| format!("{s:?}").contains("pg_cancel_backend"));
+        assert_eq!(signal, !read_only, "the action's statement went out only when not read-only");
+    }
+    admin
+        .run(&format!(
+            "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name = 'datarig-q-{tag}s'"
+        ))
+        .await;
+    assert!(sleeper.answer(sleeping).await.is_err());
 }
 
 /// The other sessions answer a tick sent to them, so nothing waits for it.

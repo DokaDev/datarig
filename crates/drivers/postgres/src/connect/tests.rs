@@ -15,6 +15,82 @@ fn read_only_goes_after_the_dsn_options() {
     assert!(options.ends_with(READ_ONLY_OPTION), "the last setting wins: {options}");
 }
 
+/// The startup options each session sends: a read-only profile's query and metadata sessions
+/// the read-only default, a session in a schema of its own that schema's path, after a DSN's
+/// own options and in that order (as before a pooler could refuse them); a monitor session
+/// none of its own. With options of its own, the settings without them (the DSN's kept) are
+/// what a session connects with once more when a pooler refuses them.
+#[test]
+fn each_session_sends_the_startup_options_it_did_and_keeps_a_plain_config() {
+    use datarig_core::driver::SessionContext;
+    let path = "-c search_path=\"shop\",\\ public";
+    let in_shop = SessionContext { database: Some("other".into()), schema: Some("shop".into()) };
+    let database_only = SessionContext { database: Some("other".into()), schema: None };
+    for dsn in [None, Some("-c statement_timeout=5s")] {
+        let base = || {
+            let mut cfg = Config::new();
+            if let Some(o) = dsn {
+                cfg.options(o);
+            }
+            cfg
+        };
+        let with = |own: &[&str]| {
+            let all: Vec<&str> = dsn.into_iter().chain(own.iter().copied()).collect();
+            (!all.is_empty()).then(|| all.join(" "))
+        };
+        for (role, read_only, context, own) in [
+            (SessionRole::Query, false, SessionContext::default(), &[][..]),
+            (SessionRole::Query, true, SessionContext::default(), &[READ_ONLY_OPTION][..]),
+            (SessionRole::Query, false, in_shop.clone(), &[path][..]),
+            (SessionRole::Query, true, in_shop.clone(), &[READ_ONLY_OPTION, path][..]),
+            (SessionRole::Query, true, database_only.clone(), &[READ_ONLY_OPTION][..]),
+            (SessionRole::Meta, false, SessionContext::default(), &[][..]),
+            (SessionRole::Meta, true, in_shop.clone(), &[READ_ONLY_OPTION, path][..]),
+            (SessionRole::Monitor, false, SessionContext::default(), &[][..]),
+            (SessionRole::Monitor, true, SessionContext::default(), &[][..]),
+        ] {
+            let opts = ConnectOptions::new(500, role, "t").read_only(read_only).context(context.clone());
+            let (cfg, plain) = startup(base(), role, &opts);
+            let case = format!("{role:?} read-only {read_only} {context:?} DSN {dsn:?}");
+            assert_eq!(cfg.get_options().map(str::to_string), with(own), "{case}");
+            match plain {
+                Some(plain) => {
+                    assert!(!own.is_empty(), "{case}: nothing to leave out");
+                    assert_eq!(plain.get_options(), dsn, "{case}: the DSN's own stay");
+                }
+                None => assert!(own.is_empty(), "{case}: no settings to connect again with"),
+            }
+        }
+    }
+}
+
+/// Only a pooler's refusal of the startup options connects again without them: SQLSTATE
+/// `08P01` with either of PgBouncer's words for it. Another parameter it refuses, another
+/// failure of its own, a password, or the same words under another code do not.
+#[test]
+fn only_a_poolers_refusal_of_the_options_is_tried_again() {
+    let protocol = SqlState::PROTOCOL_VIOLATION;
+    for message in [
+        "unsupported startup parameter in options: default_transaction_read_only",
+        "unsupported startup parameter: options",
+    ] {
+        assert!(options_refused(&protocol, message), "{message}");
+        for other in [SqlState::INVALID_PASSWORD, SqlState::FEATURE_NOT_SUPPORTED, SqlState::TOO_MANY_CONNECTIONS] {
+            assert!(!options_refused(&other, message), "{other:?} {message}");
+        }
+    }
+    for message in [
+        "unsupported startup parameter: extra_float_digits",
+        "unsupported options startup parameter: only '-c config=val' and '--config=val' are allowed",
+        "no such database: shop",
+        "server login has been failing, try again later (server_login_retry)",
+        "password authentication failed for user \"u\"",
+        "Unsupported startup parameter: options",
+    ] {
+        assert!(!options_refused(&protocol, message), "{message}");
+    }
+}
+
 #[test]
 fn a_schema_is_quoted_and_escaped_as_one_startup_option() {
     assert_eq!(search_path("shop"), "\"shop\", public");

@@ -49,6 +49,32 @@ In datarig, `SHOW lock_timeout` and `current_setting('lock_timeout')` show the l
 Another client of the same pooled server connection sees the server's value, because nothing
 stays on it.
 
+## Startup options
+
+A read-only profile asks the server, as it connects, to make every transaction read-only, and
+a tab in a schema of its own (`:use .shop`) asks for that schema's search path. Both go in the
+`options` startup parameter. Poolers treat it in one of two ways:
+
+- **They drop it** (PgBouncer with `options` in `ignore_startup_parameters`). datarig says that
+  the server ignored the setting, and sets it in each transaction instead.
+- **They refuse it** (PgBouncer's default: "unsupported startup parameter"). datarig connects
+  once more without its own options, says so once per profile, and goes on as above. Options a
+  DSN gives itself are kept, so a pooler that refuses those still fails to connect.
+
+Either way:
+
+- A read-only profile stays read-only: every transaction datarig opens is `READ ONLY` on the
+  server.
+- In a schema tab, every statement runs in a transaction that sets the search path first.
+  Statements that cannot run in a transaction (`VACUUM`, `CREATE INDEX CONCURRENTLY`, a
+  procedure that commits) are refused there, and the tab says why. Run them in a tab without a
+  schema of its own, naming the schema.
+- Nothing is set for the session, so nothing stays on a server connection other clients
+  share.
+
+The Monitor tab sends no startup options: each of its reads and actions is a read-only
+transaction of its own, so it connects through either kind of pooler.
+
 ## Manual commit and pooling
 
 - In **transaction pooling**, from the first write to the commit one server connection is
