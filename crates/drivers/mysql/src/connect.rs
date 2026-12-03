@@ -260,9 +260,11 @@ async fn run_session(
     let link = Link::new(rx, wire);
     match role {
         SessionRole::Meta => {
+            // The catalogue reads are the server's, as its version line names it.
+            let catalogue = crate::engine::SessionNames::of(&facts).family();
             let version = crate::engine::structure_version(&facts);
-            crate::meta::meta_loop(conn, link, events, tracked, greeting, version, crate::engine::dollar_quotes(&facts))
-                .await
+            let dollar_quotes = crate::engine::dollar_quotes(&facts);
+            crate::meta::meta_loop(conn, link, events, tracked, greeting, catalogue, version, dollar_quotes).await
         }
         SessionRole::Monitor => {
             let marker = token.map(|token| crate::monitor::Marker { token, handshake: conn.id() });

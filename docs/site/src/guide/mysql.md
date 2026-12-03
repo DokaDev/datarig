@@ -16,10 +16,11 @@ read-only and isolation settings of its transactions are named as that engine an
 them (MariaDB before 11.1 has only `tx_read_only` and `tx_isolation`), and the time limit of the
 metadata and monitor sessions is that engine's (`max_statement_time` on MariaDB,
 `max_execution_time` on MySQL). So a MariaDB server behind a proxy that greets as MySQL
-connects, and so does the reverse. Some reads datarig writes as the greeting implies, such as a
-table's structure and the check before a result is run again or counted, may still fail there
-with the server's error. The profile's driver name (`mysql` or
-`mariadb`) never decides which engine the server is. It decides how the profile reads before it
+connects, and so does the reverse. The reads datarig answers from the server's catalogue follow
+`VERSION()` too: a table's structure, the keys of the tables, and the check before a result is
+run again or counted. A count's time limit and lock wait are written as that engine reads them,
+so the server applies them (MariaDB would read MySQL's hint as a comment). The profile's driver
+name (`mysql` or `mariadb`) never decides which engine the server is. It decides how the profile reads before it
 connects: a `mariadb` profile has its own MariaDB row and icon in the connection form, its
 statements are checked by MariaDB's rules and a plan is asked as MariaDB's
 (`EXPLAIN FORMAT=JSON`) until the server answers. After a reconnect, until the server answers

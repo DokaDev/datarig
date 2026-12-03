@@ -16,7 +16,7 @@
 //! An object's DDL is the server's own `SHOW CREATE …` (after a lookup, for a name the user
 //! typed): a read like the others, one statement each ([`ddl`]).
 
-use crate::engine::Greeting;
+use crate::engine::{Family, Greeting};
 use crate::link::{Link, Next};
 use crate::session::{Tracked, quit};
 use datarig_core::driver::structure::RelationStats;
@@ -96,12 +96,17 @@ async fn rows_of<T: FromRow>(conn: &mut Conn, sql: String) -> Result<Vec<T>, DbE
         .collect()
 }
 
+/// The metadata session's loop on `conn`: its text read in the dialect of its `greeting`, its
+/// catalogue read as the family `catalogue` of the engine the server's version line names has it
+/// (a table's structure at `version`, [`crate::engine::structure_version`]).
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn meta_loop(
     mut conn: Conn,
     mut link: Link,
     events: UnboundedSender<DbEvent>,
     tracked: Tracked,
     greeting: Greeting,
+    catalogue: &'static dyn Family,
     version: Version,
     dollar_quotes: DollarQuotes,
 ) {
@@ -114,7 +119,7 @@ pub(crate) async fn meta_loop(
     let _ = events.send(DbEvent::Schemas(schemas));
     let Ok(catalog) = link.guard(None, load_catalog(&mut conn, dialect)).await else { return };
     let _ = events.send(DbEvent::Catalog(catalog));
-    let Ok(keys) = link.guard(None, keys::load_keys(&mut conn, greeting.family())).await else { return };
+    let Ok(keys) = link.guard(None, keys::load_keys(&mut conn, catalogue)).await else { return };
     let _ = events.send(DbEvent::Keys(keys));
     loop {
         let cmd = match link.next().await {
@@ -145,15 +150,14 @@ pub(crate) async fn meta_loop(
                 cmd @ (DbCommand::LoadTypeKinds { .. } | DbCommand::LoadExtensionFunctions { .. }) => {
                     cmd.not_supported()
                 }
-                DbCommand::LoadKeys => DbEvent::Keys(keys::load_keys(&mut conn, greeting.family()).await),
+                DbCommand::LoadKeys => DbEvent::Keys(keys::load_keys(&mut conn, catalogue).await),
                 DbCommand::LoadStructure { schema, table } => {
                     let result =
-                        structure::load_structure(&mut conn, greeting, version, dialect, &schema, &table).await;
+                        structure::load_structure(&mut conn, catalogue, version, dialect, &schema, &table).await;
                     DbEvent::Structure { schema, table, result: result.map(Box::new) }
                 }
                 DbCommand::LoadTableKeys { id, schema, table } => {
-                    let family = greeting.family();
-                    let result = order_keys::load_order_keys(&mut conn, family, dialect, &schema, &table).await;
+                    let result = order_keys::load_order_keys(&mut conn, catalogue, dialect, &schema, &table).await;
                     DbEvent::TableKeys { id, result }
                 }
                 DbCommand::LoadDdl { id, object } => {

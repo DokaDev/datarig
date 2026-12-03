@@ -151,13 +151,6 @@ impl Greeting {
         family::check(self.family(), self.handshake)
     }
 
-    /// The session variable of its server's transactions' isolation level, on its engine at
-    /// version `v` ([`greeting_version`]): `tx_isolation` on MariaDB before 11.1 or of a
-    /// version not known.
-    pub(crate) fn isolation_var(&self, v: &Fact<Version>) -> &'static str {
-        self.family().isolation_var(v)
-    }
-
     /// The greeting the facts of a session keep (its engine too, when the version line names
     /// the other one).
     pub(crate) fn of(facts: &ServerFacts) -> Greeting {
@@ -223,7 +216,9 @@ pub(crate) fn opened_facts(
 
 /// What a session's own settings are named by: the engine of the family and the version of it
 /// they are named for ([`SessionNames::of`]). The names of its transactions' read-only and
-/// isolation settings, and its statement time limit, are that engine's.
+/// isolation settings, and its statement time limit, are that engine's. So are the reads of the
+/// app's own that the server answers from its catalogue, and their bounds: the allowlist's
+/// question, the time limit and lock wait of a count, a table's structure and the key reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SessionNames {
     engine: EngineId,
@@ -268,33 +263,30 @@ impl SessionNames {
     }
 }
 
-/// The version the greeting's engine ([`Greeting::of`]) names a session's variables at, in the
-/// reads the session still writes in its greeting's form (the allowlist's question,
-/// [`crate::query::check_sql`]). When the greeting and the version line name one engine, the
-/// version the facts know, which may be none (the two numbers differ, or the line has none):
-/// then the names are those every version of the engine has. When they name two engines, the
-/// greeting's number, so the names are the ones the greeting implies.
-pub(crate) fn greeting_version(facts: &ServerFacts) -> Fact<Version> {
-    match facts.reports_disagree() {
-        true => Fact::Known(Greeting::of(facts).handshake),
-        false => facts.version.clone(),
-    }
-}
+/// A version past every release: the form of a table's structure read that asks for every part
+/// its engine has ([`structure_version`]).
+const NEWEST_FORM: Version = Version::new(u16::MAX, u16::MAX, u16::MAX);
 
-/// The version a table's structure on the server of `facts` is read for
-/// ([`Family::structure`]): the version the facts know, which is then the greeting's number;
-/// when they know none (the greeting and the version line give two numbers, the line has none,
-/// or they name two engines), the greeting's number, so the read is the one the greeting
-/// implies. Its limit, behind something that greets with another MySQL than the server's: with
-/// an older greeting, below 8.0.13 a table with a functional key part fails the read (the part
-/// reads as a key part of nothing), and below 8.0.16 no CHECK constraints are listed, a global
-/// grant is counted though `partial_revokes` may take it back, and schema grants are compared
-/// by pattern; with a newer greeting, the read fails with the server's error only when the
-/// greeting's form names a catalogue part the server lacks (`EXPRESSION` from 8.0.13;
-/// `CHECK_CONSTRAINTS`, `ENFORCED` and `partial_revokes` from 8.0.16).
+/// The version a table's structure on the server of `facts` is read for ([`Family::structure`],
+/// of the engine its version line names, [`SessionNames::family`]): the version its session's
+/// names are taken at ([`SessionNames::of`]). When the greeting names the same engine, that is
+/// the version the facts know, which is then the greeting's number; when they know none (the
+/// greeting and the version line give two numbers, or the line has none), the greeting's
+/// number, so the read is the one the greeting implies. When the greeting names the other
+/// engine, its number says nothing of the server's: the number the line starts with, and with
+/// none every part the engine has ([`NEWEST_FORM`]), so a server that lacks one refuses the read
+/// with its own error and no part is left out unasked. Its limit, behind something that greets
+/// with another MySQL than the server's: with an older greeting, below 8.0.13 a table with a
+/// functional key part fails the read (the part reads as a key part of nothing), and below
+/// 8.0.16 no CHECK constraints are listed, a global grant is counted though `partial_revokes`
+/// may take it back, and schema grants are compared by pattern; with a newer greeting, the read
+/// fails with the server's error only when the greeting's form names a catalogue part the server
+/// lacks (`EXPRESSION` from 8.0.13; `CHECK_CONSTRAINTS`, `ENFORCED` and `partial_revokes` from
+/// 8.0.16).
 pub(crate) fn structure_version(facts: &ServerFacts) -> Version {
-    match &facts.version {
-        Fact::Known(v) => *v,
+    match SessionNames::of(facts).version {
+        Fact::Known(v) => v,
+        Fact::No(_) | Fact::Unknown(_) if facts.reports_disagree() => NEWEST_FORM,
         Fact::No(_) | Fact::Unknown(_) => Greeting::of(facts).handshake,
     }
 }

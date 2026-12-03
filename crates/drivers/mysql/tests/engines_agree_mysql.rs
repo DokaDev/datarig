@@ -1450,41 +1450,273 @@ async fn an_agreeing_sessions_count_without_a_time_limit_carries_the_lock_bound(
     }
 }
 
-/// On a session whose greeting names the other engine, a count and a group count are sent as
-/// before: without a time limit the text as written, with one in the greeting's form (which the
-/// other engine may not read: a MariaDB greeting's `SET STATEMENT` on a MySQL server). The lock
-/// wait bound in the greeting's form could break a count that works today, so it is not added.
-/// The answers are today's too.
+/// What a MariaDB 10.11 server answers `VERSION()` with, as a proxy in front of one passes it on.
+const OLDER_MARIADB_ANSWER: &str = "SELECT '10.11.9-MariaDB-ubu2204'";
+
+/// Greetings naming the other engine than the server's (a proxy's), each with the version line
+/// a session reads behind it: on MariaDB a MySQL 8.4.6 greeting with the server's own line, and
+/// with a 10.11 line from a proxy that answers as MariaDB 10.11 does (it has no `transaction_*`
+/// names); on MySQL greetings of MariaDB 11.4 and 10.11.
+fn behind_the_other_engine(server: &Server) -> [(Setup<'static>, String); 2] {
+    if server.mariadb {
+        [
+            (Setup { greeting: Some("8.4.6"), ..Setup::default() }, server.line.clone()),
+            (
+                Setup {
+                    greeting: Some("8.4.6"),
+                    answer: Some(OLDER_MARIADB_ANSWER),
+                    refuse: &OLDER_MARIADB_LACKS,
+                    ..Setup::default()
+                },
+                OLDER_MARIADB.to_string(),
+            ),
+        ]
+    } else {
+        [
+            (Setup { greeting: Some("5.5.5-11.4.13-MariaDB"), ..Setup::default() }, server.line.clone()),
+            (Setup { greeting: Some("5.5.5-10.11.9-MariaDB"), ..Setup::default() }, server.line.clone()),
+        ]
+    }
+}
+
+/// A count's time limit, and its lock wait alone, as the engine version line `line` names
+/// writes them around count `sql`: MariaDB's `SET STATEMENT … FOR` before it, MySQL's optimizer
+/// hints after its `SELECT`.
+fn bounded_as(line: &str, sql: &str) -> (String, String) {
+    let rest = sql.strip_prefix("SELECT ").or_else(|| sql.strip_prefix("SELECT\n")).expect("a SELECT");
+    match line.contains("MariaDB") {
+        true => (
+            format!("SET STATEMENT lock_wait_timeout = 1 FOR {sql}"),
+            format!("SET STATEMENT max_statement_time = 30, lock_wait_timeout = 1 FOR {sql}"),
+        ),
+        false => (
+            format!("SELECT /*+ SET_VAR(lock_wait_timeout=1) */ {rest}"),
+            format!("SELECT /*+ MAX_EXECUTION_TIME(30000) SET_VAR(lock_wait_timeout=1) */ {rest}"),
+        ),
+    }
+}
+
+/// On a session whose greeting names the other engine, the allowlist's question before a count
+/// names the session's isolation and time limit as the server's version line says, and a count
+/// and a group count are bounded in the line's engine's form, as on a session straight to the
+/// server: without a time limit by the lock wait alone, with one by the time limit too. Both are
+/// counted. Before, the question named the time limit as the greeting's engine does, which the
+/// server lacks (`ERROR 1193`, unknown system variable), and neither count reached the server.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_disagreeing_sessions_counts_are_sent_as_today() {
-    let test = "a_disagreeing_sessions_counts_are_sent_as_today";
+async fn a_disagreeing_sessions_counts_are_bounded_as_the_line_says() {
+    let test = "a_disagreeing_sessions_counts_are_bounded_as_the_line_says";
     let Some(url) = my_url(test) else { return };
     let server = Server::of(&url).await;
-    let mut s = TwoEngines::open(&url, test, false, &[]).await;
     let (count, group) = counts_of_products();
-    // The greeting's engine is the other one.
-    let limited = if server.mariadb {
-        "SELECT /*+ MAX_EXECUTION_TIME(30000) SET_VAR(lock_wait_timeout=1) */ "
-    } else {
-        "SET STATEMENT max_statement_time = 30, lock_wait_timeout = "
-    };
-    let mut answers = Vec::new();
-    for (id, (is_group, sql)) in [(false, &count), (true, &group)].into_iter().enumerate() {
-        let id = id as u64 * 10;
-        let (sent, got) = count_sent(&mut s, id + 1, sql, count_cmd(is_group, id + 1, sql, None), true).await;
-        assert!(sent.iter().all(|q| q == sql), "as written: {sent:?} ({got:?})");
-        answers.push(format!("{got:?}"));
-        let thirty = Some(Duration::from_secs(30));
-        let (sent, got) = count_sent(&mut s, id + 2, sql, count_cmd(is_group, id + 2, sql, thirty), true).await;
-        assert!(sent.iter().all(|q| q.starts_with(limited)), "the greeting's form: {sent:?} ({got:?})");
-        answers.push(format!("{got:?}"));
+    for (setup, line) in behind_the_other_engine(&server) {
+        let (names, limit) = line_names(&line);
+        let other_limit = if limit == "max_statement_time" { "max_execution_time" } else { "max_statement_time" };
+        let (mut s, f) = TwoEngines::behind(&setup, &url, test, false, &[]).await;
+        assert_engines_disagree(&f, server.engine(), &line, test);
+        for (id, (is_group, sql)) in [(false, &count), (true, &group)].into_iter().enumerate() {
+            let id = id as u64 * 10;
+            let what = format!("{:?} {line} group {is_group}", setup.greeting);
+            let (off, limited) = bounded_as(&line, sql);
+            let from = s.proxy.queries().len();
+            let (sent, got) = count_sent(&mut s, id + 1, sql, count_cmd(is_group, id + 1, sql, None), true).await;
+            assert_eq!(sent, [off], "{what}: without a time limit ({got:?})");
+            assert!(got.is_ok(), "{what}: {got:?}");
+            // The question before it: the line's names of the isolation and the time limit.
+            let asked: Vec<String> = s.proxy.queries()[from..].iter().filter(|q| !q.ends_with(sql)).cloned().collect();
+            let isolation = format!("@@SESSION.{}", names[1]);
+            assert!(asked.iter().any(|q| q.contains(&isolation) && q.contains(limit)), "{what}: {asked:?}");
+            assert!(asked.iter().all(|q| !q.contains(other_limit)), "{what}: {asked:?}");
+            let thirty = Some(Duration::from_secs(30));
+            let (sent, got) = count_sent(&mut s, id + 2, sql, count_cmd(is_group, id + 2, sql, thirty), true).await;
+            assert_eq!(sent, [limited], "{what}: with a time limit ({got:?})");
+            assert!(got.is_ok(), "{what}: {got:?}");
+        }
     }
-    // Today the allowlist's question, asked in the greeting's form, names a variable the server
-    // does not have, so neither count reaches the server: as before. The server refuses the
-    // first it lacks of the isolation (MySQL's name, which MariaDB has from 11.1 on) and the
-    // time limit.
-    let limit = if server.mariadb { "max_execution_time" } else { "max_statement_time" };
-    let unknown = if server.has("transaction_isolation") { limit } else { "transaction_isolation" };
-    let refused = format!("Err({})", unknown_variable(unknown));
-    assert_eq!(answers, vec![refused; 4], "{test}");
+}
+
+/// A table of the test's own in `shop`, dropped when the guard goes (a panic too), after any
+/// lock on it: the drop waits at most a few seconds for one.
+struct OwnTable {
+    url: String,
+    name: String,
+}
+
+impl OwnTable {
+    /// `shop.zz_x748_<what>_<pid>` with one row, on the server of `url`.
+    async fn make(url: &str, what: &str) -> OwnTable {
+        let name = format!("zz_x748_{what}_{}", std::process::id());
+        let mut c = side(url).await;
+        c.query_drop(format!("DROP TABLE IF EXISTS shop.{name}")).await.unwrap();
+        c.query_drop(format!("CREATE TABLE shop.{name} (id INT PRIMARY KEY)")).await.unwrap();
+        c.query_drop(format!("INSERT INTO shop.{name} VALUES (1)")).await.unwrap();
+        c.disconnect().await.unwrap();
+        OwnTable { url: url.to_string(), name }
+    }
+
+    /// `shop.<name>`.
+    fn q(&self) -> String {
+        format!("shop.{}", self.name)
+    }
+}
+
+impl Drop for OwnTable {
+    fn drop(&mut self) {
+        let (url, drop) = (self.url.clone(), format!("DROP TABLE IF EXISTS shop.{}", self.name));
+        let what = drop.clone();
+        let done = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+            rt.block_on(async move {
+                let mut c = side(&url).await;
+                c.query_drop("SET SESSION lock_wait_timeout = 10").await.map_err(|e| e.to_string())?;
+                c.query_drop(drop).await.map_err(|e| e.to_string())?;
+                c.disconnect().await.map_err(|e| e.to_string())
+            })
+        })
+        .join();
+        if !matches!(done, Ok(Ok(()))) {
+            let _ = writeln!(std::io::stderr(), "warning: {what}: {done:?}");
+        }
+    }
+}
+
+/// A plain client connection to the server of `url`.
+async fn side(url: &str) -> mysql_async::Conn {
+    let opts = mysql_async::Opts::from_url(url).expect("a mysql:// URL");
+    let opts = mysql_async::OptsBuilder::from_opts(opts).prefer_socket(false);
+    mysql_async::Conn::new(opts).await.expect("the side connection opens")
+}
+
+/// A count with a time limit on a session whose greeting names the other engine is stopped by
+/// the server at that limit: the limit is written as the engine the version line names reads
+/// it. Behind a lock another session holds on the table (`LOCK TABLES … WRITE`), a count with a
+/// limit of 400 ms is stopped then (`TimedOut`), before its lock wait of 1 s ends. MySQL's
+/// optimizer hint is a comment to MariaDB: written in the form of a MySQL greeting, the count
+/// would wait with no time limit (here up to the session's own lock wait of 3 s).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disagreeing_sessions_count_stops_at_its_time_limit() {
+    let test = "a_disagreeing_sessions_count_stops_at_its_time_limit";
+    let Some(url) = my_url(test) else { return };
+    let server = Server::of(&url).await;
+    let t = OwnTable::make(&url, "limit").await;
+    let counted = format!("SELECT COUNT(*) FROM (\nSELECT * FROM {} WHERE (id > 0)\n) AS datarig_count", t.q());
+    let wait = "SET SESSION lock_wait_timeout = 3";
+    for (n, (setup, line)) in behind_the_other_engine(&server).into_iter().enumerate() {
+        let what = format!("{:?} {line}", setup.greeting);
+        let (mut s, f) = TwoEngines::behind(&setup, &url, test, false, &[wait]).await;
+        assert_engines_disagree(&f, server.engine(), &line, &what);
+        let id = n as u64 * 10;
+        let free = s.ask_both(id + 1, count_cmd(false, id + 1, &counted, Some(Duration::from_secs(30)))).await;
+        assert_eq!(free, Ok("1".to_string()), "{what}: free");
+        let mut b = side(&url).await;
+        b.query_drop(format!("LOCK TABLES {} WRITE", t.q())).await.unwrap();
+        let limit = Duration::from_millis(400);
+        let t0 = std::time::Instant::now();
+        let got = s.ask_both(id + 2, count_cmd(false, id + 2, &counted, Some(limit))).await;
+        let took = t0.elapsed();
+        b.query_drop("UNLOCK TABLES").await.unwrap();
+        b.disconnect().await.unwrap();
+        assert_eq!(got, Err(DbError::TimedOut(limit)), "{what}: {took:?}");
+        assert!(took < Duration::from_secs(1), "{what}: stopped at the limit, before the lock wait's: {took:?}");
+    }
+}
+
+// ── A metadata session reads the server's catalogue as its version line says ─────────────────
+
+/// A metadata session and its events.
+struct Meta {
+    session: Session,
+    rx: tokio::sync::mpsc::UnboundedReceiver<DbEvent>,
+}
+
+impl Meta {
+    /// A metadata session on `url`, and the key catalogue it read as it opened.
+    async fn open(url: &str, test: &str) -> (Meta, Result<datarig_core::driver::keys::KeyCatalog, DbError>) {
+        let (tx, rx) = unbounded_channel();
+        let role = SessionRole::Meta;
+        let o = ConnectOptions::new(PAGE, role, &format!("x20{}-{test}", std::process::id()));
+        let session = MyDriver.connect(&profile(url, "mysql"), role, o, tx);
+        let mut m = Meta { session, rx };
+        let keys = m
+            .until(|ev| match ev {
+                DbEvent::ConnectFailed { error, .. } => panic!("{test}: connect failed: {error:?}"),
+                DbEvent::Keys(keys) => Some(keys.clone()),
+                _ => None,
+            })
+            .await;
+        (m, keys)
+    }
+
+    /// The first event `f` takes.
+    async fn until<T>(&mut self, f: impl Fn(&DbEvent) -> Option<T>) -> T {
+        loop {
+            let ev = tokio::time::timeout(Duration::from_secs(30), self.rx.recv())
+                .await
+                .expect("an event")
+                .expect("the session goes on");
+            if let Some(t) = f(&ev) {
+                return t;
+            }
+        }
+    }
+
+    /// The structure of `shop.<table>`, and its keys that make an order total (as run `id`).
+    async fn table(&mut self, id: u64, table: &str) -> (String, String) {
+        let (schema, table) = ("shop".to_string(), table.to_string());
+        self.session.send(DbCommand::LoadStructure { schema: schema.clone(), table: table.clone() });
+        let structure = self
+            .until(|ev| match ev {
+                DbEvent::Structure { result, .. } => Some(format!("{result:?}")),
+                _ => None,
+            })
+            .await;
+        self.session.send(DbCommand::LoadTableKeys { id, schema, table });
+        let keys = self
+            .until(|ev| match ev {
+                DbEvent::TableKeys { id: i, result } if *i == id => Some(format!("{result:?}")),
+                _ => None,
+            })
+            .await;
+        (structure, keys)
+    }
+}
+
+/// What a key catalogue says of `shop.<table>`, and of the server's names and zone.
+fn keys_of(keys: &Result<datarig_core::driver::keys::KeyCatalog, DbError>, table: &str) -> String {
+    match keys {
+        Ok(c) => {
+            let t = c.table_id("shop", table).and_then(|id| c.table(id));
+            format!("{t:?} {:?} {:?}", c.names(), c.server_zone())
+        }
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+/// A metadata session whose greeting names the other engine reads the server's catalogue as the
+/// server's version line says: the profile's key catalogue, a table's structure and the keys
+/// that make its order total are what a session straight to the server reads (`shop.products`
+/// has a check and a JSON column, which MariaDB keeps as text with a check of its own). Before,
+/// they were read as the greeting's engine has them: on MariaDB the structure read named
+/// `partial_revokes` (`ERROR 1193`) and the JSON column was not marked in the keys; on MySQL
+/// MariaDB's form of `CHECK_CONSTRAINTS` failed the key catalogue, the structure and the order
+/// keys (`ERROR 1054`, unknown column).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disagreeing_sessions_catalogue_reads_are_the_servers() {
+    let test = "a_disagreeing_sessions_catalogue_reads_are_the_servers";
+    let Some(url) = my_url(test) else { return };
+    let server = Server::of(&url).await;
+    let (mut direct, keys) = Meta::open(&url, test).await;
+    assert!(keys.is_ok(), "straight to the server: {keys:?}");
+    let want = (keys_of(&keys, "products"), direct.table(1, "products").await);
+    assert!(want.1.0.starts_with("Ok("), "straight to the server: {}", want.1.0);
+    assert!(want.1.1.starts_with("Ok("), "straight to the server: {}", want.1.1);
+    assert!(want.1.0.contains("price"), "the check is read: {}", want.1.0);
+    for (setup, line) in behind_the_other_engine(&server) {
+        let what = format!("{:?} {line}", setup.greeting);
+        let proxy = setup.proxy(&url).await;
+        let (mut m, keys) = Meta::open(&proxy.url(&url), test).await;
+        let got = (keys_of(&keys, "products"), m.table(1, "products").await);
+        assert_eq!(got.0, want.0, "{what}: the key catalogue");
+        assert_eq!(got.1.0, want.1.0, "{what}: the structure");
+        assert_eq!(got.1.1, want.1.1, "{what}: the order keys");
+    }
 }

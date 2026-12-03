@@ -9,11 +9,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MYSQL_84: Greeting = Greeting { mariadb: false, handshake: Version::new(8, 4, 6) };
 
-/// The version a session straight to the server of greeting `g` names its settings by.
-fn known(g: &Greeting) -> Fact<Version> {
-    Fact::Known(g.handshake)
-}
-
 /// The names a session straight to the server of greeting `g` takes for its settings.
 fn names(g: &Greeting) -> crate::engine::SessionNames {
     let report = crate::engine::VersionReport::agreeing(g);
@@ -638,7 +633,7 @@ fn the_open_transaction_keeps_its_level() {
 /// Both names of the variable are read: MySQL's (and MariaDB's from 11.1) and older MariaDB's.
 #[test]
 fn isolation_names_by_server() {
-    let named = |g: Greeting| g.isolation_var(&known(&g));
+    let named = |g: Greeting| names(&g).isolation_var();
     assert_eq!(named(MYSQL_84), "transaction_isolation");
     assert_eq!(named(Greeting { mariadb: true, handshake: Version::new(10, 11, 6) }), "tx_isolation");
     assert_eq!(named(Greeting { mariadb: true, handshake: Version::new(11, 1, 0) }), "transaction_isolation");

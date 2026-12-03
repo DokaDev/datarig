@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::family_of;
-use datarig_core::engine::{Fact, Version};
+use datarig_core::engine::Version;
 use datarig_core::sql::dialect::{DollarQuotes, MySqlMode};
 
 const MODE: MySqlMode = MySqlMode {
@@ -10,6 +10,11 @@ const MODE: MySqlMode = MySqlMode {
     ignore_space: false,
 };
 const MYSQL: Greeting = Greeting { mariadb: false, handshake: Version::new(8, 4, 0) };
+
+/// The names a session straight to the server of greeting `g` takes.
+fn names_of(g: &Greeting) -> SessionNames {
+    SessionNames::of(&crate::engine::facts(g, &crate::engine::VersionReport::agreeing(g), None))
+}
 
 #[test]
 fn outcomes_name_the_command_or_count_rows() {
@@ -140,13 +145,9 @@ fn names_are_split_unquoted_and_lower_case() {
 #[test]
 fn the_servers_question_asks_every_reading_of_a_name() {
     let d = Dialect::MySql(MODE);
-    let sql = check_sql(
-        &["users".into(), "u.email".into(), "shop.orders.id".into(), "o'k".into()],
-        d,
-        &MYSQL,
-        &Fact::Known(MYSQL.handshake),
-    )
-    .concat();
+    let sql =
+        check_sql(&["users".into(), "u.email".into(), "shop.orders.id".into(), "o'k".into()], d, &names_of(&MYSQL))
+            .concat();
     assert!(
         sql.starts_with(
             "SELECT /*+ SET_VAR(lock_wait_timeout=2) MAX_EXECUTION_TIME(10000) */ @@SESSION.transaction_isolation"
@@ -159,11 +160,11 @@ fn the_servers_question_asks_every_reading_of_a_name() {
     // A table is a base table or MariaDB's system-versioned one; anything else is not a table.
     assert!(sql.contains("t.TABLE_TYPE NOT IN ('BASE TABLE', 'SYSTEM VERSIONED')"), "{sql}");
     // Nothing named: nothing can be a view.
-    assert!(check_sql(&[], d, &MYSQL, &Fact::Known(MYSQL.handshake)).concat().contains("AND (FALSE)"));
+    assert!(check_sql(&[], d, &names_of(&MYSQL)).concat().contains("AND (FALSE)"));
     // Backslashes are written as the session reads them.
     let nbe = Dialect::MySql(MySqlMode { no_backslash_escapes: true, ..MODE });
-    assert!(check_sql(&["a\\b".into()], nbe, &MYSQL, &Fact::Known(MYSQL.handshake)).concat().contains("('a\\b')"));
-    assert!(check_sql(&["a\\b".into()], d, &MYSQL, &Fact::Known(MYSQL.handshake)).concat().contains("('a\\\\b')"));
+    assert!(check_sql(&["a\\b".into()], nbe, &names_of(&MYSQL)).concat().contains("('a\\b')"));
+    assert!(check_sql(&["a\\b".into()], d, &names_of(&MYSQL)).concat().contains("('a\\\\b')"));
 }
 
 #[test]
@@ -374,23 +375,23 @@ fn a_bounded_read_is_limited_for_its_statement_and_never_longer_than_the_session
 }
 
 /// A count or a group count without a time limit (`[results] count_timeout = "off"`) carries the
-/// lock wait bound alone on a session whose reports name one engine, in that engine's form, never
-/// longer than the session's own wait (MariaDB's, when asked; 0 stays not waiting): it gives up
-/// behind a lock as one with a time limit does, and no time limit is added. With a time limit it
-/// is the bounded read as before. A session whose reports name two engines sends it as written.
+/// lock wait bound alone, in the form of the engine its family is (the one the session's version
+/// line names), never longer than the session's own wait (MariaDB's, when asked; 0 stays not
+/// waiting): it gives up behind a lock as one with a time limit does, and no time limit is added.
+/// With a time limit it is the bounded read as before.
 #[test]
 fn a_count_without_a_time_limit_is_bounded_behind_a_lock() {
     let count = "SELECT COUNT(*) FROM (\nSELECT * FROM `t` WHERE (a > 1) LIMIT 10\n) AS datarig_count";
     let group = "SELECT\n`a`, COUNT(*) FROM `t` GROUP BY `a`";
     let asked = |lock| Asked { isolation: String::new(), statement: None, lock, sort_length: None };
     let none = asked(None);
-    let text = |sql, limit, asked: &Asked, mariadb, disagree| {
-        let (text, applied) = count_text(sql, limit, asked, family_of(mariadb), disagree);
+    let text = |sql, limit, asked: &Asked, mariadb| {
+        let (text, applied) = count_text(sql, limit, asked, family_of(mariadb));
         (text.into_owned(), applied)
     };
     // MySQL: the hint alone, whatever the session's own wait.
     assert_eq!(
-        text(count, None, &none, false, false),
+        text(count, None, &none, false),
         (
             "SELECT /*+ SET_VAR(lock_wait_timeout=1) */ COUNT(*) FROM (\nSELECT * FROM `t` WHERE (a > 1) LIMIT 10\n) \
              AS datarig_count"
@@ -399,38 +400,29 @@ fn a_count_without_a_time_limit_is_bounded_behind_a_lock() {
         )
     );
     assert_eq!(
-        text(group, None, &asked(Some(50)), false, false).0,
+        text(group, None, &asked(Some(50)), false).0,
         "SELECT /*+ SET_VAR(lock_wait_timeout=1) */ `a`, COUNT(*) FROM `t` GROUP BY `a`"
     );
     // MariaDB: `SET STATEMENT` with the lock wait alone, never longer than the session's.
     assert_eq!(
-        text(count, None, &asked(Some(50)), true, false),
+        text(count, None, &asked(Some(50)), true),
         (format!("SET STATEMENT lock_wait_timeout = 1 FOR {count}"), None)
     );
-    assert_eq!(
-        text(group, None, &asked(Some(0)), true, false).0,
-        format!("SET STATEMENT lock_wait_timeout = 0 FOR {group}")
-    );
-    assert_eq!(text(count, None, &none, true, false).0, format!("SET STATEMENT lock_wait_timeout = 0 FOR {count}"));
+    assert_eq!(text(group, None, &asked(Some(0)), true).0, format!("SET STATEMENT lock_wait_timeout = 0 FOR {group}"));
+    assert_eq!(text(count, None, &none, true).0, format!("SET STATEMENT lock_wait_timeout = 0 FOR {count}"));
     // A time limit of the session's own is not added.
     let short = Asked { statement: Some(Duration::from_secs(5)), ..asked(Some(50)) };
-    assert_eq!(text(count, None, &short, true, false).0, format!("SET STATEMENT lock_wait_timeout = 1 FOR {count}"));
-    assert!(
-        text(count, None, &short, false, false).0.starts_with("SELECT /*+ SET_VAR(lock_wait_timeout=1) */ COUNT(*)")
-    );
+    assert_eq!(text(count, None, &short, true).0, format!("SET STATEMENT lock_wait_timeout = 1 FOR {count}"));
+    assert!(text(count, None, &short, false).0.starts_with("SELECT /*+ SET_VAR(lock_wait_timeout=1) */ COUNT(*)"));
     // With a time limit: the bounded read, as before.
     for mariadb in [false, true] {
         for a in [&none, &short] {
             let thirty = Duration::from_secs(30);
             let (want, applied) = bounded_select(count, thirty, a, family_of(mariadb), "").unwrap();
-            assert_eq!(text(count, Some(thirty), a, mariadb, false), (want.clone(), Some(applied)));
-            assert_eq!(text(count, Some(thirty), a, mariadb, true), (want, Some(applied)), "disagreeing: as today");
+            assert_eq!(text(count, Some(thirty), a, mariadb), (want, Some(applied)));
         }
-        // Reports naming two engines: as written without a time limit.
-        assert_eq!(text(count, None, &asked(Some(50)), mariadb, true), (count.to_string(), None));
-        assert_eq!(text(group, None, &none, mariadb, true), (group.to_string(), None));
         // Only the app's own form, a text starting with `SELECT`, is bounded.
-        assert_eq!(text(" SELECT 1", None, &none, mariadb, false), (" SELECT 1".to_string(), None));
+        assert_eq!(text(" SELECT 1", None, &none, mariadb), (" SELECT 1".to_string(), None));
     }
 }
 
@@ -456,28 +448,16 @@ fn a_bounded_read_stopped_by_the_server_is_told_apart_from_a_cancel_and_a_lock_w
 #[test]
 fn mariadbs_bounded_read_fits_its_version_and_the_sessions_own_limits() {
     let d = Dialect::MySql(MODE);
-    let older = check_sql(
-        &[],
-        d,
-        &Greeting { mariadb: true, handshake: Version::new(10, 6, 0) },
-        &Fact::Known(Version::new(10, 6, 0)),
-    )
-    .remove(0);
+    let older = check_sql(&[], d, &names_of(&Greeting { mariadb: true, handshake: Version::new(10, 6, 0) })).remove(0);
     assert!(older.contains("@@SESSION.tx_isolation,"), "{older}");
     assert!(
         older.ends_with("@@SESSION.max_statement_time, @@SESSION.lock_wait_timeout, @@SESSION.max_sort_length"),
         "{older}"
     );
-    let newer = check_sql(
-        &[],
-        d,
-        &Greeting { mariadb: true, handshake: Version::new(11, 4, 0) },
-        &Fact::Known(Version::new(11, 4, 0)),
-    )
-    .remove(0);
+    let newer = check_sql(&[], d, &names_of(&Greeting { mariadb: true, handshake: Version::new(11, 4, 0) })).remove(0);
     assert!(newer.contains("@@SESSION.transaction_isolation,"), "{newer}");
     assert!(
-        check_sql(&[], d, &MYSQL, &Fact::Known(MYSQL.handshake))
+        check_sql(&[], d, &names_of(&MYSQL))
             .concat()
             .ends_with("@@SESSION.max_execution_time, NULL, @@SESSION.max_sort_length")
     );
@@ -538,7 +518,7 @@ fn mysql_own_read_text_is_unchanged() {
     let d = Dialect::MySql(MODE);
     let names: Vec<String> = vec!["shop.t".into(), "u".into()];
     assert_eq!(not_undone_sql(&names, d, family_of(false)), NOT_UNDONE_MYSQL);
-    assert_eq!(check_sql(&names, d, &MYSQL, &Fact::Known(MYSQL.handshake)), [CHECK_MYSQL]);
+    assert_eq!(check_sql(&names, d, &names_of(&MYSQL)), [CHECK_MYSQL]);
     // A keyset chunk: the hint after its `SELECT`, as the chunk was written before.
     let chunk = "SELECT * FROM `s`.`t` WHERE `id` > 7 ORDER BY `id` LIMIT 10000";
     assert_eq!(
@@ -565,12 +545,7 @@ fn mariadb_own_reads_are_bounded_by_set_statement() {
     let sql = not_undone_sql(&names, d, family_of(true));
     assert!(sql.starts_with(&format!("{bound}SELECT CONCAT(t.TABLE_SCHEMA")), "{sql}");
     assert!(!sql.contains("/*+"), "{sql}");
-    let ask = check_sql(
-        &names,
-        d,
-        &Greeting { mariadb: true, handshake: Version::new(11, 4, 0) },
-        &Fact::Known(Version::new(11, 4, 0)),
-    );
+    let ask = check_sql(&names, d, &names_of(&Greeting { mariadb: true, handshake: Version::new(11, 4, 0) }));
     assert_eq!(
         ask[0],
         "SELECT @@SESSION.transaction_isolation, @@SESSION.max_statement_time, @@SESSION.lock_wait_timeout, \

@@ -430,14 +430,13 @@ fn the_family_names_session_variables_by_version() {
     assert_eq!(family(EngineId::MariaDb).min_version(), Version::new(10, 6, 0));
     // Never this driver's engine: MySQL's rules.
     assert_eq!(family(EngineId::Postgres).engine(), EngineId::MySql);
-    // A greeting's server asks the family of its engine, by the greeting's version; so do the
-    // names of a session straight to it.
+    // A greeting's server asks the family of its engine; the names of a session straight to it
+    // are its engine's, by the greeting's version.
     for (mariadb, version) in SET_UP_SERVERS {
         let server = at(mariadb, version);
         let (major, minor, patch) = version;
         let known = Fact::Known(Version::new(major, minor, patch));
         assert_eq!(server.family().engine(), engine_of(mariadb));
-        assert_eq!(server.isolation_var(&known), server.family().isolation_var(&known));
         let n = SessionNames::of(&facts(&server, &VersionReport::agreeing(&server), None));
         assert_eq!(n.family().engine(), engine_of(mariadb));
         assert_eq!(n.read_only_var(), server.family().read_only_var(&known));
@@ -451,9 +450,9 @@ fn the_family_names_session_variables_by_version() {
 /// MariaDB's older names, which every version it serves has). When they name two, the greeting
 /// is a proxy's and its number says nothing of the server: the version is the number the line
 /// starts with. MySQL has one name on every version. Every statement of the set-up, the
-/// read-only checks and the statement time limit of the metadata and monitor sessions use them.
-/// The allowlist's question keeps the names the greeting implies ([`greeting_version`]), as the
-/// rest of what it writes in the greeting's form.
+/// read-only checks and the statement time limit of the metadata and monitor sessions use them,
+/// and so does the allowlist's question: its isolation and time limit are named as the server
+/// has them.
 #[test]
 fn session_variables_follow_the_version_line() {
     use crate::session::{
@@ -464,56 +463,41 @@ fn session_variables_follow_the_version_line() {
     let (tx, transaction) = (("tx_read_only", "tx_isolation"), ("transaction_read_only", "transaction_isolation"));
     let known = |a, b, c| Fact::Known(Version::new(a, b, c));
     let (maria_line, my_line) = (EngineId::MariaDb, EngineId::MySql);
-    // (greeting, line, the line's engine, the names' version, their names, the greeting's
-    // isolation name in the allowlist's question)
+    // (greeting, line, the line's engine, the names' version, their names)
     let rows = [
         // Reports naming one engine: the facts' version.
-        (maria(11, 4, 13), "11.4.13-MariaDB-ubu2404", maria_line, known(11, 4, 13), transaction, transaction.1),
-        (maria(11, 1, 0), "11.1.0-MariaDB", maria_line, known(11, 1, 0), transaction, transaction.1),
-        (maria(11, 0, 6), "11.0.6-MariaDB", maria_line, known(11, 0, 6), tx, tx.1),
-        (maria(10, 6, 0), "10.6.0-MariaDB", maria_line, known(10, 6, 0), tx, tx.1),
-        (maria(11, 8, 0), "11.4.13-MariaDB-ubu2404", maria_line, Fact::Unknown(Why::VersionsDisagree), tx, tx.1),
-        (maria(11, 4, 13), "5.5.5-11.4.13-MariaDB", maria_line, Fact::Unknown(Why::VersionsDisagree), tx, tx.1),
-        (maria(10, 11, 9), "11.4.13-MariaDB-ubu2404", maria_line, Fact::Unknown(Why::VersionsDisagree), tx, tx.1),
-        (maria(11, 4, 13), "x-MariaDB", maria_line, Fact::Unknown(Why::VersionUnknown), tx, tx.1),
-        (my(8, 4, 6), "8.4.6", my_line, known(8, 4, 6), transaction, transaction.1),
-        (my(8, 0, 0), "8.0.0", my_line, known(8, 0, 0), transaction, transaction.1),
-        (my(8, 4, 99), "8.4.6", my_line, Fact::Unknown(Why::VersionsDisagree), transaction, transaction.1),
-        (my(8, 4, 6), "x", my_line, Fact::Unknown(Why::VersionUnknown), transaction, transaction.1),
+        (maria(11, 4, 13), "11.4.13-MariaDB-ubu2404", maria_line, known(11, 4, 13), transaction),
+        (maria(11, 1, 0), "11.1.0-MariaDB", maria_line, known(11, 1, 0), transaction),
+        (maria(11, 0, 6), "11.0.6-MariaDB", maria_line, known(11, 0, 6), tx),
+        (maria(10, 6, 0), "10.6.0-MariaDB", maria_line, known(10, 6, 0), tx),
+        (maria(11, 8, 0), "11.4.13-MariaDB-ubu2404", maria_line, Fact::Unknown(Why::VersionsDisagree), tx),
+        (maria(11, 4, 13), "5.5.5-11.4.13-MariaDB", maria_line, Fact::Unknown(Why::VersionsDisagree), tx),
+        (maria(10, 11, 9), "11.4.13-MariaDB-ubu2404", maria_line, Fact::Unknown(Why::VersionsDisagree), tx),
+        (maria(11, 4, 13), "x-MariaDB", maria_line, Fact::Unknown(Why::VersionUnknown), tx),
+        (my(8, 4, 6), "8.4.6", my_line, known(8, 4, 6), transaction),
+        (my(8, 0, 0), "8.0.0", my_line, known(8, 0, 0), transaction),
+        (my(8, 4, 99), "8.4.6", my_line, Fact::Unknown(Why::VersionsDisagree), transaction),
+        (my(8, 4, 6), "x", my_line, Fact::Unknown(Why::VersionUnknown), transaction),
         // An Aurora line has no number the driver reads: unknown, as before.
-        (
-            my(8, 0, 32),
-            "8.0.mysql_aurora.3.04.0",
-            my_line,
-            Fact::Unknown(Why::VersionUnknown),
-            transaction,
-            transaction.1,
-        ),
+        (my(8, 0, 32), "8.0.mysql_aurora.3.04.0", my_line, Fact::Unknown(Why::VersionUnknown), transaction),
         // Reports naming two engines, a MySQL greeting in front of MariaDB: MariaDB's names at
         // the line's number, its older ones before 11.1 (a line in the greeting's form starts
         // with 5.5.5) or without a number.
-        (my(8, 4, 6), "11.4.13-MariaDB-ubu2404", maria_line, known(11, 4, 13), transaction, transaction.1),
-        (my(8, 4, 6), "11.1.0-MariaDB", maria_line, known(11, 1, 0), transaction, transaction.1),
-        (my(8, 4, 6), "11.0.6-MariaDB", maria_line, known(11, 0, 6), tx, transaction.1),
-        (my(8, 0, 40), "10.11.9-MariaDB-ubu2204", maria_line, known(10, 11, 9), tx, transaction.1),
-        (my(8, 0, 40), "5.5.5-10.11.9-MariaDB", maria_line, known(5, 5, 5), tx, transaction.1),
-        (my(11, 4, 13), "x-MariaDB", maria_line, Fact::Unknown(Why::EnginesDisagree), tx, transaction.1),
+        (my(8, 4, 6), "11.4.13-MariaDB-ubu2404", maria_line, known(11, 4, 13), transaction),
+        (my(8, 4, 6), "11.1.0-MariaDB", maria_line, known(11, 1, 0), transaction),
+        (my(8, 4, 6), "11.0.6-MariaDB", maria_line, known(11, 0, 6), tx),
+        (my(8, 0, 40), "10.11.9-MariaDB-ubu2204", maria_line, known(10, 11, 9), tx),
+        (my(8, 0, 40), "5.5.5-10.11.9-MariaDB", maria_line, known(5, 5, 5), tx),
+        (my(11, 4, 13), "x-MariaDB", maria_line, Fact::Unknown(Why::EnginesDisagree), tx),
         // A MariaDB greeting in front of MySQL: MySQL's names, whatever the greeting's number.
-        (maria(11, 4, 13), "8.4.6", my_line, known(8, 4, 6), transaction, transaction.1),
-        (maria(10, 11, 9), "8.4.6", my_line, known(8, 4, 6), transaction, tx.1),
-        (
-            maria(11, 4, 13),
-            "8.0.mysql_aurora.3.04.0",
-            my_line,
-            Fact::Unknown(Why::EnginesDisagree),
-            transaction,
-            transaction.1,
-        ),
-        (maria(11, 0, 6), "x", my_line, Fact::Unknown(Why::EnginesDisagree), transaction, tx.1),
+        (maria(11, 4, 13), "8.4.6", my_line, known(8, 4, 6), transaction),
+        (maria(10, 11, 9), "8.4.6", my_line, known(8, 4, 6), transaction),
+        (maria(11, 4, 13), "8.0.mysql_aurora.3.04.0", my_line, Fact::Unknown(Why::EnginesDisagree), transaction),
+        (maria(11, 0, 6), "x", my_line, Fact::Unknown(Why::EnginesDisagree), transaction),
     ];
     let settings = |role| Settings { role, read_only: false, select_limit: None, lock_wait: None, wait_timeout: None };
     let d = Dialect::MySql(MySqlMode::default());
-    for (g, line, engine, version, (ro, iso), greeting_iso) in rows {
+    for (g, line, engine, version, (ro, iso)) in rows {
         let what = format!("{g:?} {line}");
         let report = judge(&g, Some(Value::Bytes(line.as_bytes().to_vec()))).expect("a line");
         for own in [Some(true), Some(false), None] {
@@ -553,17 +537,17 @@ fn session_variables_follow_the_version_line() {
         for text in [set, monitor, query, asked, ask_unreported(&n), hold_read_only(&n), message] {
             assert!(!text.contains(other), "{what}: {text}");
         }
-        // The allowlist's question: the greeting's names, as before.
-        let check = crate::query::check_sql(&[], d, &g, &greeting_version(&facts(&g, &report, None))).concat();
-        assert!(check.contains(&format!("@@SESSION.{greeting_iso}")), "{what}: {check}");
-        let other = if greeting_iso == "tx_isolation" { "transaction_" } else { "tx_" };
+        // The allowlist's question: the line's names, its isolation and its time limit.
+        let check = crate::query::check_sql(&[], d, &n).concat();
+        assert!(check.contains(&format!("@@SESSION.{iso}")), "{what}: {check}");
         assert!(!check.contains(other), "{what}: {check}");
+        assert!(check.contains(&format!("@@SESSION.{limit}")) && !check.contains(other_limit), "{what}: {check}");
     }
 }
 
 /// Sessions of each kind of version the facts can hold, per engine of the greeting: known,
 /// a line whose number is not the greeting's, a line with no number and a line naming the other
-/// engine; with the version the facts hold on each.
+/// engine (with a number and without); with the version the facts hold on each.
 pub(crate) fn structure_version_rows() -> Vec<(Greeting, Arc<ServerFacts>, Fact<Version>)> {
     let session = |g: Greeting, line: &str| {
         let report = judge(&g, Some(Value::Bytes(line.as_bytes().to_vec()))).expect("a line");
@@ -588,30 +572,105 @@ pub(crate) fn structure_version_rows() -> Vec<(Greeting, Arc<ServerFacts>, Fact<
         (maria(10, 6, 0), session(maria(10, 6, 0), "MariaDB-custom"), no_number),
         // A line naming the other engine of the family.
         (my(8, 0, 16), session(my(8, 0, 16), "11.4.13-MariaDB-ubu2404"), two_engines.clone()),
-        (maria(11, 4, 13), session(maria(11, 4, 13), "8.4.6"), two_engines),
+        (my(8, 4, 6), session(my(8, 4, 6), "10.11.9-MariaDB-ubu2204"), two_engines.clone()),
+        (maria(11, 4, 13), session(maria(11, 4, 13), "8.4.6"), two_engines.clone()),
+        (maria(10, 11, 9), session(maria(10, 11, 9), "8.0.12"), two_engines.clone()),
+        (my(8, 4, 6), session(my(8, 4, 6), "x-MariaDB"), two_engines.clone()),
+        (maria(11, 4, 13), session(maria(11, 4, 13), "x"), two_engines),
     ]
 }
 
+/// A table's structure is read at the version its session's names are taken at
+/// ([`SessionNames::of`]). When the greeting and the version line name one engine: the version
+/// the facts know, and the greeting's number when they know none, as every structure read was
+/// written before the facts were asked. When the greeting names the other engine: the number the
+/// line starts with, and with none the newest form, which asks for every part the line's engine
+/// has.
 #[test]
-fn the_structure_version_is_the_facts_when_known_and_the_greetings_otherwise() {
+fn the_structure_version_is_the_lines_when_the_engines_disagree_and_else_the_greetings() {
     let rows = structure_version_rows();
     for (g, f, version) in &rows {
         assert_eq!(Greeting::of(f), *g, "{f:?}");
         assert_eq!(&f.version, version, "{f:?}");
-        // As every structure read was written before the facts were asked: by the greeting.
-        assert_eq!(structure_version(f), g.handshake, "{f:?}");
+        let line = f.version_text.as_deref().and_then(Version::parse);
+        let want = match (f.reports_disagree(), line) {
+            (false, _) => g.handshake,
+            (true, Some(line)) => line,
+            (true, None) => NEWEST_FORM,
+        };
+        assert_eq!(structure_version(f), want, "{f:?}");
         if let Fact::Known(v) = version {
             assert_eq!(structure_version(f), *v, "{f:?}");
         }
     }
     // Every kind of version on both engines: known (the greeting's number), two numbers, a line
-    // with no number and two engines.
+    // with no number and two engines, with a number on the line and without.
     for mariadb in [false, true] {
         let on = |want: &Fact<Version>| rows.iter().any(|(g, f, _)| g.mariadb == mariadb && &f.version == want);
         assert!(rows.iter().any(|(g, f, _)| g.mariadb == mariadb && f.version == Fact::Known(g.handshake)));
         for why in [Why::VersionsDisagree, Why::VersionUnknown, Why::EnginesDisagree] {
             assert!(on(&Fact::Unknown(why.clone())), "mariadb {mariadb}: {why:?}");
         }
+        for numbered in [false, true] {
+            let read = |f: &Arc<ServerFacts>| f.version_text.as_deref().and_then(Version::parse).is_some();
+            let found =
+                rows.iter().any(|(g, f, _)| g.mariadb == mariadb && f.reports_disagree() && read(f) == numbered);
+            assert!(found, "mariadb {mariadb}: two engines, a number on the line {numbered}");
+        }
+    }
+}
+
+/// On a session whose greeting names the other engine (a proxy's), the reads of the app's own
+/// that the server answers from its catalogue, and their bounds, are those a session straight to
+/// a server of the line's engine and number sends: the allowlist's question (its isolation and
+/// time limit named as that server has them), a count's text with a time limit and without one
+/// (its lock wait), the session's time limit as that server writes it, a table's structure, the
+/// profile's key catalogue and a table's order keys. The names in them are written in the
+/// greeting's dialect, as the rest of the session's text is.
+#[test]
+fn a_disagreeing_sessions_catalogue_reads_are_the_lines_servers() {
+    use crate::query::{Asked, check_sql, count_text};
+    use std::time::Duration;
+    // (greeting, the server's version line, the greeting of a server of the line's engine and
+    // number)
+    let rows = [
+        (my(8, 4, 6), "11.4.13-MariaDB-ubu2404", maria(11, 4, 13)),
+        (my(8, 4, 6), "10.11.9-MariaDB-ubu2204", maria(10, 11, 9)),
+        (my(8, 0, 40), "11.0.6-MariaDB", maria(11, 0, 6)),
+        (maria(11, 4, 13), "8.4.6", my(8, 4, 6)),
+        (maria(10, 11, 9), "8.0.15", my(8, 0, 15)),
+    ];
+    let names: Vec<String> = vec!["shop.t".into(), "u".into()];
+    let count = "SELECT COUNT(*) FROM (\nSELECT * FROM `t` WHERE (a > 1)\n) AS datarig_count";
+    for (g, line, straight) in rows {
+        let what = format!("{g:?} {line}");
+        let report = judge(&g, Some(Value::Bytes(line.into()))).expect("a line");
+        let f = facts(&g, &report, None);
+        assert!(f.reports_disagree(), "{what}");
+        let s = facts(&straight, &VersionReport::agreeing(&straight), None);
+        let (n, sn) = (SessionNames::of(&f), SessionNames::of(&s));
+        assert_eq!(n.family().engine(), engine_of(straight.mariadb), "{what}");
+        let d = dialect(&g, MySqlMode::default());
+        assert_eq!(check_sql(&names, d, &n), check_sql(&names, d, &sn), "{what}");
+        for limit in [None, Some(Duration::from_millis(400)), Some(Duration::from_secs(30))] {
+            for lock in [None, Some(0), Some(50)] {
+                let asked = Asked { isolation: String::new(), statement: None, lock, sort_length: None };
+                let (got, want) =
+                    (count_text(count, limit, &asked, n.family()), count_text(count, limit, &asked, sn.family()));
+                assert_eq!(got, want, "{what}: {limit:?} {lock:?}");
+            }
+        }
+        for v in ["0", "400", "0.400000"] {
+            assert_eq!(n.family().session_limit(v), sn.family().session_limit(v), "{what}: {v}");
+        }
+        assert_eq!(structure_version(&f), straight.handshake, "{what}");
+        let structure = |n: &SessionNames, f: &ServerFacts| {
+            crate::meta::structure::statement_at(n.family(), structure_version(f), d, "shop", "items")
+        };
+        assert_eq!(structure(&n, &f), structure(&sn, &s), "{what}");
+        assert_eq!(crate::meta::keys::statement(n.family()), crate::meta::keys::statement(sn.family()), "{what}");
+        let keys = |n: &SessionNames| crate::meta::order_keys::statement(n.family(), d, "shop", "items");
+        assert_eq!(keys(&n), keys(&sn), "{what}");
     }
 }
 
@@ -657,7 +716,7 @@ fn own_read_texts() -> String {
     for (mariadb, version) in OWN_READ_SERVERS {
         let server = at(mariadb, version);
         let name = server.label();
-        let v = greeting_version(&facts(&server, &VersionReport::agreeing(&server), None));
+        let n = SessionNames::of(&facts(&server, &VersionReport::agreeing(&server), None));
         for (mode_name, mode) in modes {
             let d = dialect(&server, mode);
             // How the names are written depends on the sql mode alone: plain names are recorded in
@@ -667,7 +726,7 @@ fn own_read_texts() -> String {
                 let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
                 let text = not_undone_sql(&names, d, server.family());
                 line(format!("not_undone {name} {mode_name} {names:?}"), format!("{text:?}"));
-                line(format!("check {name} {mode_name} {names:?}"), format!("{:?}", check_sql(&names, d, &server, &v)));
+                line(format!("check {name} {mode_name} {names:?}"), format!("{:?}", check_sql(&names, d, &n)));
             }
             for (schema, table) in
                 [("shop", "items"), ("o'k", "a\\b`c")].into_iter().filter(|(s, _)| plain || *s != "shop")
@@ -708,14 +767,18 @@ fn own_read_texts() -> String {
                 }
             }
         }
-        // A count's text without a time limit, on a session whose reports agree or not.
+        // A count's text without a time limit, on a session whose reports agree or not: one
+        // greeting as this server, its version line this engine's or the other one's.
+        let other_line = if mariadb { "8.4.6" } else { "11.4.13-MariaDB-ubu2404" };
+        let lines = [VersionReport::agreeing(&server), judge(&server, Some(Value::Bytes(other_line.into()))).unwrap()];
         for sql in sqls {
             for lock in [None, Some(0), Some(1), Some(50)] {
-                for disagree in [false, true] {
+                for (disagree, report) in [false, true].into_iter().zip(&lines) {
                     let asked = Asked { isolation: String::new(), statement: None, lock, sort_length: None };
+                    let f = SessionNames::of(&facts(&server, report, None)).family();
                     line(
                         format!("count_off {name} {sql:?} lock={lock:?} disagree={disagree}"),
-                        format!("{:?}", count_text(sql, None, &asked, server.family(), disagree)),
+                        format!("{:?}", count_text(sql, None, &asked, f)),
                     );
                 }
             }
