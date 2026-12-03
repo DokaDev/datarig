@@ -646,6 +646,11 @@ pub trait FilterSql: Sync {
     /// What the engine's filter text means, as data.
     fn syntax(&self) -> &'static FilterSyntax;
 
+    /// Where the server's lexer stops reading filter text `text` with an error: the first byte
+    /// of the first token it cannot read, which the filter refuses at its place. `None` when it
+    /// reads every token, or when the engine's filter refuses such tokens by a rule of its own.
+    fn unreadable(&self, text: &str) -> Option<usize>;
+
     /// `s` as a string literal the server reads as `s`, on one line.
     fn text_literal(&self, t: &Target, s: &str) -> String;
 
@@ -733,6 +738,9 @@ pub struct FilterSyntax {
     /// `[` in a `LIKE` pattern starts a set of characters (`[a-c]`): a pattern written here
     /// escapes it, and one read that holds it unescaped is kept as written.
     pub bracket_sets: bool,
+    /// A parameter token (`$1`; SQLite's `?`, `?1`, `:a`, `@a`, `$a`, `#a`) has no value to bind in
+    /// a filter: the filter refuses it at its place, before anything is sent.
+    pub unbound_params: bool,
     /// A call the classifier does not know as a built-in is a function of the user's, which may
     /// do what its code does: the filter asks before it runs, naming the first such call. (The
     /// engines whose filter lists calls of their own ask by those lists.)

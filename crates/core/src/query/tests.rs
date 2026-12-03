@@ -1136,9 +1136,92 @@ fn a_filter_that_ends_inside_a_token_is_refused_at_it() {
     for d in mysql_family().into_iter().filter(|d| matches!(d, Dialect::MySql(m) if m.no_backslash_escapes)) {
         assert_eq!(lexical(d, r"id = @'a\'"), Some((LexProblem::Ambiguous, r"@'a\'".into())), "{d:?}");
     }
-    // PostgreSQL reads a backslash outside a string as an operator of its own: the server says
-    // what is wrong.
-    assert!(!matches!(check(Dialect::Postgres, "id = 1 \\", false), Err(BarRefusal::Lexical { .. })));
+}
+
+/// A token the server's lexer cannot read is refused at it, before anything is sent: a
+/// backslash outside a string on PostgreSQL, SQLite and SQL Server (MySQL and MariaDB refuse it
+/// as taking the character after it, above), and the other characters each of them cannot read.
+#[test]
+fn a_token_the_server_cannot_read_is_refused_at_it() {
+    let unreadable = |at: std::ops::Range<usize>| Err(BarRefusal::Lexical { problem: LexProblem::Unreadable, at });
+    for d in [Dialect::Postgres, Dialect::Sqlite, Dialect::Mssql] {
+        for read_only in [false, true] {
+            for (text, at) in [("id = 1 \\", 7..8), ("\\", 0..1), ("id = 1 \\ AND id = 2", 7..8), ("(id = \\1)", 6..7)]
+            {
+                assert_eq!(check(d, text, read_only), unreadable(at), "{d:?} {text:?}");
+            }
+        }
+        // A NUL, in a string too.
+        assert_eq!(lexical(d, "name = 'a\u{0}b'"), Some((LexProblem::Unreadable, "'a\u{0}b'".into())), "{d:?}");
+        // What comes first in the text is said first.
+        assert_eq!(lexical(d, "id = 1; \\"), Some((LexProblem::Semicolon, ";".into())), "{d:?}");
+        assert_eq!(lexical(d, "name = 'a\\"), Some((LexProblem::Unterminated, "'a\\".into())), "{d:?}");
+    }
+    for (text, mark) in [("id = {1}", "{"), ("id = $ 1", "$"), ("id = 1 \u{1}", "\u{1}")] {
+        assert_eq!(lexical(Dialect::Postgres, text), Some((LexProblem::Unreadable, mark.into())), "{text:?}");
+    }
+    // Operators PostgreSQL reads (some of them no condition of this table: the server says so).
+    for text in ["tags ? 'a'", "id # 1 = 0", "id = `1`", "tags @> ARRAY[1]", "id::text = '1'"] {
+        assert!(!matches!(lexical(Dialect::Postgres, text), Some((LexProblem::Unreadable, _))), "{text:?}");
+    }
+    for (text, mark) in
+        [("id = x'1'", "x'1'"), ("id = 1 ^ 2", "^"), ("id = 1abc", "1abc"), ("id = # 1", "#"), ("id = :", ":")]
+    {
+        assert_eq!(lexical(Dialect::Sqlite, text), Some((LexProblem::Unreadable, mark.into())), "{text:?}");
+    }
+    for (text, mark) in [("id = ?", "?"), ("id = `1`", "`"), ("id = @", "@")] {
+        assert_eq!(lexical(Dialect::Mssql, text), Some((LexProblem::Unreadable, mark.into())), "{text:?}");
+    }
+    // MySQL and MariaDB keep their own rule for the backslash, and no other.
+    for d in mysql_family() {
+        assert_eq!(lexical(d, "id = 1 \\"), Some((LexProblem::Escape, "\\".into())), "{d:?}");
+        assert!(!matches!(lexical(d, "id = {1}"), Some((LexProblem::Unreadable, _))), "{d:?}");
+    }
+}
+
+/// A parameter has no value to bind in a filter: refused at it on SQLite (`?`, `?1`, `:a`,
+/// `@a`, `$a`, `#a`, and one left open with `(`, which would take the parenthesis the app writes
+/// after the filter) and on PostgreSQL (`$1`). MySQL, MariaDB and SQL Server do not read `$1` as
+/// a parameter: their check passes it to the server, as before; their `?` and an open `$a(` are
+/// refused as before.
+#[test]
+fn a_parameter_is_refused_at_it_where_the_engine_has_them() {
+    for (text, mark) in [
+        ("id = $a(", "$a("),
+        ("id = :x(", ":x("),
+        ("id = @x(", "@x("),
+        ("id = #x(", "#x("),
+        ("id = ?", "?"),
+        ("id = ?1", "?1"),
+        ("id = $1", "$1"),
+        ("id = :x", ":x"),
+        ("id = @x", "@x"),
+        ("id = $a(1) OR id = 2", "$a(1)"),
+        ("id IN (1, ?)", "?"),
+    ] {
+        for read_only in [false, true] {
+            let at = text.find(mark).map(|i| i..i + mark.len()).unwrap();
+            let want = Err(BarRefusal::Lexical { problem: LexProblem::Parameter, at });
+            assert_eq!(check(Dialect::Sqlite, text, read_only), want, "{text:?}");
+        }
+    }
+    assert_eq!(lexical(Dialect::Postgres, "id = $1"), Some((LexProblem::Parameter, "$1".into())));
+    assert_eq!(lexical(Dialect::Postgres, "id IN ($2, 3)"), Some((LexProblem::Parameter, "$2".into())));
+    // In a string or a name a parameter is text.
+    for d in [Dialect::Postgres, Dialect::Sqlite] {
+        assert!(check(d, "name = '$1 ?'", false).is_ok(), "{d:?}");
+    }
+    let mut others = mysql_family();
+    others.push(Dialect::Mssql);
+    for d in others {
+        assert!(check(d, "id = $1", false).is_ok(), "{d:?}: not a parameter there");
+        assert!(check(d, "id = $a(", false).is_err(), "{d:?}");
+        assert!(check(d, "id = ?", false).is_err(), "{d:?}");
+        assert!(!matches!(lexical(d, "id = $1"), Some((LexProblem::Parameter, _))), "{d:?}");
+    }
+    for text in ["id = $a(", "id = ?"] {
+        assert!(check(Dialect::Postgres, text, false).is_err(), "{text:?}");
+    }
 }
 
 #[test]

@@ -548,6 +548,9 @@ static SQLITE_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     shape: FilterShape::Tokens,
     ci_collations: false,
     bracket_sets: false,
+    // `?`, `?1`, `:a`, `@a`, `$a`, `#a`: the filter binds no value. One left open (`$a(`) would
+    // take the parenthesis the app writes after the filter.
+    unbound_params: true,
     unknown_calls_asked: false,
     bool_words: true,
     iso_dates: false,
@@ -556,6 +559,12 @@ static SQLITE_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
 impl FilterSql for SqliteFilter {
     fn syntax(&self) -> &'static FilterSyntax {
         &SQLITE_FILTER_SYNTAX
+    }
+
+    /// The library's own: a character it does not know (a backslash), a blob that is not whole
+    /// bytes of hex digits, a number followed by name characters, a NUL.
+    fn unreadable(&self, text: &str) -> Option<usize> {
+        crate::sql::lexer::sqlite::unreadable(text)
     }
 
     /// `'…'`, `'` doubled (a backslash is an ordinary character); a line break or a NUL as
