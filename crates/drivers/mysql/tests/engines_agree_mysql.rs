@@ -618,7 +618,9 @@ impl Query {
 /// A version line with no number in it leaves the version unknown and the session connects:
 /// `1` (what the text protocol sends for `SELECT 1`) under a MySQL greeting, a line that names
 /// MariaDB and no number under MariaDB's. Its words are the greeting's. Under MariaDB's greeting
-/// `1` names MySQL: the session connects with the engines disagreeing.
+/// `1` names MySQL, so the query session names its transaction settings as MySQL does: from 11.1
+/// on MariaDB has those names too and the session connects with the engines disagreeing; before
+/// 11.1 the server refuses them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_version_answer_without_a_number_connects_with_the_version_unknown() {
     let test = "a_version_answer_without_a_number_connects_with_the_version_unknown";
@@ -639,8 +641,13 @@ async fn a_version_answer_without_a_number_connects_with_the_version_unknown() {
     }
     if server.mariadb {
         let run = Setup { answer: Some("SELECT 1"), ..Setup::default() }.run(&url, SessionRole::Query, test).await;
-        let f = run.facts.unwrap_or_else(|| panic!("1 on MariaDB: {:?}", run.outcome));
-        assert_engines_disagree(&f, EngineId::MySql, "1", "1 on MariaDB");
+        assert_eq!(names_sent(&run.log, "1 on MariaDB"), TRANSACTION_NAMES);
+        if server.has("transaction_isolation") {
+            let f = run.facts.unwrap_or_else(|| panic!("1 on MariaDB: {:?}", run.outcome));
+            assert_engines_disagree(&f, EngineId::MySql, "1", "1 on MariaDB");
+        } else {
+            assert_eq!(run.outcome, Err(unknown_variable("transaction_isolation")), "1 on MariaDB");
+        }
     }
 }
 
