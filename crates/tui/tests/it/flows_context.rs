@@ -295,6 +295,68 @@ fn a_pooler_that_refused_the_startup_options_is_said_once_in_the_runs_messages()
     assert_eq!(said(&h), 1, "said once per profile");
 }
 
+/// A tab's schema goes in each transaction for one of two reasons: the server ignored the
+/// schema given at connect, or a pooler refused the startup options and the session connected
+/// again without them. What the tab says of it (the path set per transaction, a statement
+/// that cannot run in one, a session-level path) holds in both: the schema was not applied at
+/// connect, never that the server ignored it. `refused`: the second case.
+fn per_transaction_schema_notes(refused: bool) {
+    use datarig_core::driver::DbError;
+    use datarig_tui::app::tabs::ResultView;
+    let case = if refused { "refused" } else { "ignored" };
+    let path = Msg::ContextPerTransaction { schema: "shop".into() };
+    let no_tx = Msg::ContextNoTransaction { database: "datarig".into() };
+    let session = Msg::ContextSessionPath { schema: "shop".into() };
+    let refusal = Msg::DbStartupOptionsRefused { name: "local-pg".into() };
+    let mut h = Harness::connected(Lang::En);
+    h.command("use .shop");
+    run_sql(&mut h, "VACUUM shop.users");
+    assert!(h.app.tab().exec.running.is_some(), "sent");
+    let (t, generation, id) = (h.app.tab().id, h.app.tab().exec.generation, h.app.tab().exec.query_id);
+    let db = |ev| AppEvent::Db { target: EventTarget::Tab(t), generation, ev };
+    h.app.on_app_event(db(DbEvent::ContextPerTransaction));
+    if refused {
+        h.app.on_app_event(db(DbEvent::StartupOptionsRefused));
+    }
+    let error = DbError::NeedsNoTransaction("ERROR: VACUUM cannot run inside a transaction block".into());
+    h.app.on_app_event(db(DbEvent::Failed { id, error, cancelled: false }));
+    let said: Vec<Msg> = h.app.tab().exec.run.notes.iter().map(|n| n.msg.clone()).collect();
+    assert!(said.contains(&path) && said.contains(&no_tx), "{said:?}");
+    assert_eq!(said.contains(&refusal), refused, "{said:?}");
+    h.app.tab_mut().exec.view = ResultView::Messages;
+    let screen = h.screen(120, 34);
+    assert!(screen.contains("The schema given at connect was not applied"), "{screen}");
+    assert!(!screen.contains("ignored"), "{screen}");
+    assert_screen!(format!("context_per_transaction_{case}_en_120x34"), Lang::En, &h.draw(120, 34));
+    // A session-level path in a later run: warned, in the same words.
+    run_sql(&mut h, "SET search_path TO analytics");
+    assert!(h.app.tab().exec.run.notes.iter().any(|n| n.msg == session));
+    finish_command(&mut h, "SET");
+    h.app.tab_mut().exec.view = ResultView::Messages;
+    let screen = h.screen(160, 45);
+    assert!(screen.contains("(it was not applied at connect: a connection pooler?)"), "{screen}");
+    assert!(!screen.contains("server ignored"), "{screen}");
+    // The texts themselves, in both languages.
+    let en = I18n::new(Lang::En);
+    for m in [&path, &no_tx, &session] {
+        let text = en.msg(m).to_string();
+        assert!(text.contains("not applied") && !text.contains("server ignored"), "{text}");
+        // The Korean text says the same: not that the server (\u{c11c}\u{bc84}\u{ac00}) ignored it.
+        let ko = ko_msg(m);
+        assert!(!ko.contains("\u{c11c}\u{bc84}\u{ac00}") && ko != text, "{ko}");
+    }
+}
+
+#[test]
+fn the_per_transaction_schema_notes_hold_when_the_server_ignored_the_options() {
+    per_transaction_schema_notes(false);
+}
+
+#[test]
+fn the_per_transaction_schema_notes_hold_when_the_pooler_refused_the_options() {
+    per_transaction_schema_notes(true);
+}
+
 /// The session opens with the first run, whose outcome replaced the
 /// missing-schema status at once. The warning now stays: the run's Messages keep it and the
 /// editor's first line marks the schema (`nope?`) for as long as the server says so.
@@ -521,9 +583,12 @@ fn a_statement_that_needs_no_transaction_says_how_to_run_it() {
         assert!(status.contains(&format!(":use {db} without a schema")), "{status}");
         h.app.tab_mut().exec.view = datarig_tui::app::tabs::ResultView::Messages;
         let screen = h.screen(160, 45);
-        // Whole, wrapped: its last words too.
+        // Whole, wrapped: its last words too (the pane's lines joined again where they wrap).
+        let pane: Vec<&str> =
+            screen.lines().map(|l| l.rsplit("││").next().unwrap_or(l).trim_end_matches('│').trim()).collect();
+        let text = pane.join(" ");
         assert!(
-            screen.contains("cannot run inside one") && screen.contains("then qualify names with their schema"),
+            text.contains("cannot run inside one") && text.contains("then qualify names with their schema"),
             "{screen}"
         );
     }

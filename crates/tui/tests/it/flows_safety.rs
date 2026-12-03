@@ -634,6 +634,12 @@ fn explain_analyze_of_a_write_says_it_was_rolled_back() {
 fn a_pooler_that_refused_the_read_only_default_is_said_once() {
     let mut h = connected(Some("prod"), Lang::En);
     h.db(DbEvent::ReadOnlyPerTransaction);
+    // What the connection says of itself first holds here too: the default was not applied,
+    // not ignored by the server.
+    assert_eq!(status(&h), Some(Msg::DbReadOnlyPerTransaction { name: "local-pg".into() }));
+    let screen = h.screen(160, 45);
+    assert!(screen.contains("local-pg: the read-only session default was not applied"), "{screen}");
+    assert!(!screen.contains("ignored"), "{screen}");
     h.db(DbEvent::StartupOptionsRefused);
     assert_eq!(status(&h), Some(Msg::DbStartupOptionsRefused { name: "local-pg".into() }));
     let screen = h.screen(160, 45);
@@ -793,13 +799,24 @@ fn the_default_policy_asks_for_code_merges_rewrites_and_unreadable_text() {
 }
 
 /// A server that ignored the read-only session default (a pooler): the connection stays up,
-/// and the status bar says each transaction is made read-only instead.
+/// and the status bar says each transaction is made read-only instead. The words hold for a
+/// pooler that refused the default too: it was not applied.
 #[test]
 fn a_pooler_that_ignores_the_read_only_default_is_reported_not_refused() {
     let mut h = connected(Some("prod"), Lang::En);
     h.db(DbEvent::ReadOnlyPerTransaction);
-    assert_eq!(status(&h), Some(Msg::DbReadOnlyPerTransaction { name: "local-pg".into() }));
-    assert!(h.screen(160, 45).contains("local-pg: the server ignored the read-only session default"));
+    let said = Msg::DbReadOnlyPerTransaction { name: "local-pg".into() };
+    assert_eq!(status(&h), Some(said.clone()));
+    let text = h.app.i18n.msg(&said).to_string();
+    assert_eq!(
+        text,
+        "local-pg: the read-only session default was not applied (a connection pooler?); \
+         each transaction is made READ ONLY instead"
+    );
+    assert!(h.screen(160, 45).contains("local-pg: the read-only session default was not applied"));
+    // The Korean text says the same: not that the server (\u{c11c}\u{bc84}\u{ac00}) ignored it.
+    let ko = ko_msg(&said);
+    assert!(!ko.contains("\u{c11c}\u{bc84}\u{ac00}") && ko != text, "{ko}");
     assert_eq!(run(&mut h, "SELECT 1"), ["SELECT 1"], "it runs");
 }
 
