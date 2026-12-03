@@ -684,7 +684,12 @@ must be seen before `y`:
 Cancel has the focus: only `y` applies. The dialog shows how many updates, inserts and deletes,
 then the statements as the SQL view shows them; `j` and `k` scroll line by line, `c` copies them,
 `Enter`, `Esc` or `q` closes. It closes by itself when its result, its rows' connection or the
-changes change. Its footer says how the Apply stands to a transaction:
+changes change, and once its Apply is done; when `y` finds that it no longer stands for what
+would be applied, it closes saying why. Each time, as after a question on the status line, the
+keys that answer questions do nothing in the results for about a second and say so ("Applied 3
+changes · y ignored"): a second `y` never copies a cell over the clipboard. The question before
+an export does the same when it closes because its result or session went. Its footer says how
+the Apply stands to a transaction:
 
 - "Runs in one transaction; commits at the end." (automatic commit)
 - "Opens a transaction; nothing is committed." ([manual commit](manual-commit.md), none open)

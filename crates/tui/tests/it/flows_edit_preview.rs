@@ -1857,6 +1857,8 @@ fn a_copy_takes_the_values_shown() {
     }
     h.db(DbEvent::Applied { id, result: Ok(done) });
     h.app.transient = None;
+    // A moment after the dialog closed by itself (its answer keys are ignored until then).
+    h.advance(datarig_tui::app::edit::ANSWER_GUARD);
     h.keys("gg");
     h.keys("y");
     assert_eq!(clip.last(), None, "not copied");
@@ -2024,6 +2026,8 @@ fn paging_on_after_an_apply_is_refused() {
     let (id, steps, _) = applies(&mut h);
     h.db(DbEvent::Applied { id, result: Ok(stood(&steps)) });
     h.app.transient = None;
+    // A moment after the dialog closed by itself (its answer keys are ignored until then).
+    h.advance(datarig_tui::app::edit::ANSWER_GUARD);
     h.keys("n");
     let sent = h.sent();
     assert!(!sent.iter().any(|c| matches!(c, DbCommand::Resume { .. })), "{sent:?}");
@@ -2131,6 +2135,8 @@ fn the_chart_draws_nothing_while_the_rows_are_edited() {
     let (mut h, id, steps) = three_applying(ready(Lang::En));
     h.db(DbEvent::Applied { id, result: Ok(three_done(&steps)) });
     h.app.transient = None;
+    // A moment after the dialog closed by itself (its answer keys are ignored until then).
+    h.advance(datarig_tui::app::edit::ANSWER_GUARD);
     h.keys("c");
     let s = screen(&mut h, 160, 40);
     assert!(s.contains(why), "{s}");
@@ -2174,6 +2180,8 @@ fn a_copy_of_an_applied_default_says_default() {
     let (id, steps, _) = applies(&mut h);
     h.db(DbEvent::Applied { id, result: Ok(stood(&steps)) });
     h.app.transient = None;
+    // A moment after the dialog closed by itself (its answer keys are ignored until then).
+    h.advance(datarig_tui::app::edit::ANSWER_GUARD);
     h.keys("y");
     assert_eq!(clip.last(), None, "not copied");
     assert_eq!(said_text(&mut h), "Not copied: nickname shows “default”; run the query again to copy its value");
@@ -2509,4 +2517,97 @@ fn a_table_name_s_control_character_is_spelled_out_in_the_apply() {
     h.keys(" da");
     let v = h.app.edit_preview_view().expect("the dialog");
     assert_eq!(v.title.to_string(), r"Apply changes: shop.t\nx");
+}
+
+// ── A `y` as the dialog closes by itself ─────────────────────────────────────
+
+/// `y` in the grid copies the cursor's cell: `clip` got it.
+fn copies_the_cell(h: &mut Harness, clip: &FakeClipboard) -> bool {
+    let before = clip.all().len();
+    h.key(KeyCode::Char('y'));
+    clip.all().len() > before
+}
+
+/// A `y` (or another answer key) pressed as the dialog closes by itself is ignored for a moment
+/// and said, never the grid's (`y` copies the cell over the clipboard); a moment later it copies
+/// again. `close` closes the dialog and returns what it said.
+fn a_y_as_it_closes_is_ignored(mut h: Harness, what: &str, close: impl FnOnce(&mut Harness) -> Msg) {
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::EditPreview), "{what}");
+    let closed = close(&mut h);
+    assert_eq!(h.overlay_kind(), None, "{what}: closed");
+    assert_eq!(h.app.focus, Focus::Results, "{what}");
+    let closed = h.app.i18n.msg(&closed).to_string();
+    for key in ['y', 'y', 'n'] {
+        h.key(KeyCode::Char(key));
+        assert_eq!(clip.last(), None, "{what}: {key} copied nothing");
+        let ignored = Msg::EditAskIgnored { said: closed.clone(), key: key.to_string() };
+        assert_eq!(said(&mut h), Some(ignored), "{what}: {key}");
+    }
+    h.advance(datarig_tui::app::edit::ANSWER_GUARD);
+    h.keys("gg");
+    assert!(copies_the_cell(&mut h, &clip), "{what}: a moment later y copies the cell");
+}
+
+#[test]
+fn a_y_as_the_dialog_closes_after_its_apply_is_ignored() {
+    let mut h = ready(Lang::En);
+    type_cell(&mut h, "z@x");
+    h.keys("jD");
+    // The cursor on a row read, whose cells `y` copies.
+    h.keys("gg");
+    h.command("apply");
+    h.key(KeyCode::Char('y'));
+    let (id, steps, _) = applies(&mut h);
+    h.app.transient = None;
+    a_y_as_it_closes_is_ignored(h, "applied", |h| {
+        h.db(DbEvent::Applied { id, result: Ok(stood(&steps)) });
+        Msg::EditApplied { count: 2 }
+    });
+}
+
+#[test]
+fn a_y_as_the_dialog_closes_for_a_session_lost_is_ignored() {
+    let mut h = ready(Lang::En);
+    type_cell(&mut h, "z@x");
+    h.command("apply");
+    a_y_as_it_closes_is_ignored(h, "session lost", |h| {
+        h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+        Label::EditPreviewClosed.into()
+    });
+}
+
+/// `y` in the dialog finds that it no longer stands for what would be applied: the dialog
+/// closes saying why, and a second `y` is ignored.
+#[test]
+fn a_second_y_after_the_first_closed_the_dialog_is_ignored() {
+    // The tab's edit format is not the one the dialog was opened in.
+    let mut h = ready(Lang::En);
+    type_cell(&mut h, "z@x");
+    h.command("apply");
+    a_y_as_it_closes_is_ignored(h, "format", |h| {
+        let pid = h.app.profiles[0].id;
+        h.app.conns.get_mut(pid).expect("connected").edit = Some(Some(EditFormat::MariaDb));
+        h.key(KeyCode::Char('y'));
+        let Some(Msg::EditPreviewCantApply { reason }) = said(h) else { panic!("why it closed") };
+        assert!(applies_none(h), "nothing sent");
+        Msg::EditPreviewCantApply { reason }
+    });
+    // The profile's environment is not defined any more.
+    let mut h = ready(Lang::En);
+    type_cell(&mut h, "z@x");
+    h.command("apply");
+    a_y_as_it_closes_is_ignored(h, "environment", |h| {
+        h.app.profiles[0].policy = Some("nowhere".into());
+        h.key(KeyCode::Char('y'));
+        let closed = said(h).expect("why it closed");
+        assert!(matches!(closed, Msg::EnvironmentNotFound { .. }), "{closed:?}");
+        assert!(applies_none(h), "nothing sent");
+        closed
+    });
+}
+
+/// No Apply was sent.
+fn applies_none(h: &mut Harness) -> bool {
+    !h.sent().iter().any(|c| matches!(c, DbCommand::ApplyEdits { .. }))
 }

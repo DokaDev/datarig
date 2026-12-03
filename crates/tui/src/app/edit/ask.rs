@@ -12,7 +12,9 @@
 //! session, a transaction that began or ended, another tab or a run drops it, said.
 //!
 //! A question (or an Apply waiting for its counts) that ends without its answer, cancelled or
-//! dropped, or a wait whose answers ask nothing, leaves [`ANSWER_GUARD`] in which the keys that
+//! dropped, a wait whose answers ask nothing, or a dialog that closes without a key of the user's
+//! (the Apply dialog once its Apply is done, or when it no longer stands for what `y` would
+//! apply; an export's question whose result went) leaves [`ANSWER_GUARD`] in which the keys that
 //! answer questions do nothing in the results but say they were ignored, with what was said: one
 //! pressed as it went is never taken by the grid (where `y` copies over the clipboard).
 
@@ -289,8 +291,14 @@ impl App {
     /// said, and its answer keys are ignored for [`ANSWER_GUARD`].
     pub(in crate::app) fn ask_ended(&mut self, said: impl Into<Msg>) {
         let said = said.into();
-        self.ask_gone = Some((self.now() + ANSWER_GUARD, said.clone()));
+        self.guard_answers(said.clone());
         self.flash(Notice::new(said, Level::Info));
+    }
+
+    /// A question or a dialog that answers ended without its answer, having said `said`: its
+    /// answer keys are ignored for [`ANSWER_GUARD`].
+    pub(in crate::app) fn guard_answers(&mut self, said: impl Into<Msg>) {
+        self.ask_gone = Some((self.now() + ANSWER_GUARD, said.into()));
     }
 
     /// `key` is an answer key pressed in the results within [`ANSWER_GUARD`] of a question that

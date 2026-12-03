@@ -326,6 +326,33 @@ fn inside_the_users_transaction_it_reads_there_and_says_so() {
     assert!(!h.app.exporting(h.app.tab().id));
 }
 
+/// The question closes by itself when its session ends: a `y` pressed as it closes is ignored
+/// for a moment and said, never the grid's (`y` copies the cell over the clipboard); a moment
+/// later it copies again.
+#[test]
+fn a_y_as_the_question_closes_by_itself_is_ignored() {
+    let dir = scratch("closes");
+    let mut h = Harness::connected(Lang::En);
+    h.app.tab_mut().editor = Editor::new("SELECT random() AS id, 'x' AS name FROM generate_series(1, 5000)");
+    first_page(&mut h, 100, true);
+    h.app.focus = datarig_tui::app::Focus::Results;
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.sent();
+    h.command(&format!("export {}", dir.join("r.csv").display()));
+    assert_eq!(h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::ExportStart));
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert_eq!(h.overlay_kind(), None, "the question closed");
+    let closed = h.app.i18n.label(datarig_i18n::Label::ExportStale).to_string();
+    h.key(KeyCode::Char('y'));
+    assert_eq!(clip.last(), None, "nothing copied");
+    let ignored = datarig_i18n::Msg::EditAskIgnored { said: closed, key: "y".into() };
+    assert_eq!(h.app.transient.as_ref().map(|(n, _)| n.msg.clone()), Some(ignored));
+    assert!(export_sent(&mut h).is_none());
+    h.advance(datarig_tui::app::edit::ANSWER_GUARD);
+    h.key(KeyCode::Char('y'));
+    assert!(clip.last().is_some(), "a moment later y copies the cell");
+}
+
 #[test]
 fn a_lost_session_ends_the_export_with_the_rows_so_far() {
     let dir = scratch("lost");

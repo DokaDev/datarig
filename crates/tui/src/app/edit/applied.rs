@@ -224,8 +224,10 @@ impl App {
         let notice = match (&result, done) {
             _ if stale => Notice::new(Label::EditFailedUnknown, Level::Error),
             (_, Some(msg)) => {
+                // The dialog closes by itself: a second `y` may be on its way.
                 if self.overlays.edit_preview().is_some_and(|p| p.tab == tab && p.result == result_id) {
                     self.overlays.close(OverlayKind::EditPreview);
+                    self.guard_answers(msg.clone());
                 }
                 Notice::new(msg, Level::Success)
             }

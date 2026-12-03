@@ -1453,9 +1453,11 @@ impl App {
             let Some(j) = self.exports.jobs.get(&id) else { continue };
             match j.stage {
                 Stage::Structure { .. } | Stage::Asking => {
+                    // Its question closes by itself: its `y` may be on its way.
                     if self.exports.asking == Some(id) {
                         self.exports.asking = None;
                         self.overlays.close(OverlayKind::Confirm);
+                        self.guard_answers(Label::ExportStale);
                     }
                     self.forget_export(id, Notice::new(Label::ExportStale, Level::Warning));
                 }
