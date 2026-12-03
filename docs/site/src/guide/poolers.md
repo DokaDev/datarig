@@ -56,7 +56,7 @@ a tab in a schema of its own (`:use .shop`) asks for that schema's search path. 
 `options` startup parameter. Poolers treat it in one of two ways:
 
 - **They drop it** (PgBouncer with `options` in `ignore_startup_parameters`). datarig says that
-  the server ignored the setting, and sets it in each transaction instead.
+  the setting was not applied, and sets it in each transaction instead.
 - **They refuse it** (PgBouncer's default: "unsupported startup parameter"). datarig connects
   once more without its own options, says so once per profile, and goes on as above. Options a
   DSN gives itself are kept, so a pooler that refuses those still fails to connect.
