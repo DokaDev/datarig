@@ -75,6 +75,10 @@ impl PlanRules for PgPlan {
     fn format(&self, _: &ServerFacts) -> Fact<ExplainFormat> {
         Fact::Known(PG_PLAN)
     }
+
+    fn before_facts(&self) -> ExplainFormat {
+        PG_PLAN
+    }
 }
 
 /// What a monitor may do to the other sessions of PostgreSQL's servers.

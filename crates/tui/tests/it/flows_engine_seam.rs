@@ -324,10 +324,12 @@ fn plan_asked(h: &mut Harness) -> String {
 /// (PostgreSQL's JSON, run once a connection is picked); a profile no driver serves (offered, as
 /// PostgreSQL's, and nothing is asked: no driver connects it; on a session open already, a text
 /// `EXPLAIN` read as PostgreSQL's is offered as a plan, which only its JSON offers); on each
-/// engine, before its profile connected, before its session said a word (the driver's format),
-/// after its server (the format its facts say: MariaDB's JSON on MariaDB), after its language and once
-/// connected, after other facts and its own again (the last facts said are the profile's), after that session is lost (the word kept) and after a new attempt (the word
-/// forgotten until a session says it again).
+/// engine, and on MariaDB and MySQL reached by a `mariadb` profile, before its profile connected
+/// and before its session said a word (the format of the engine the profile's driver name names),
+/// after its server (the format its facts say: MariaDB's JSON on MariaDB), after its language and
+/// once connected, after other facts and its own again (the last facts said are the profile's),
+/// after that session is lost (the word kept) and after a new attempt (the word forgotten until a
+/// session says it again: the format of the engine its last session said meanwhile).
 #[test]
 fn tab_explain_answers_as_today() {
     let mut seen = Vec::new();
@@ -369,11 +371,17 @@ fn tab_explain_answers_as_today() {
         h.app.tab_language(h.app.tab().id).dialect().engine(),
         as_plan(&h)
     ));
-    for engine in ENGINES {
-        let mut h = seam_profile(engine.driver(), engine.mysql_driver());
-        seen.push(format!("{engine:?} never connected: {}", plan_asked(&mut h)));
+    // Each engine on its driver's key, and the two of the MySQL family on a `mariadb` profile.
+    let keyed = ENGINES.map(|e| (e, e.driver())).into_iter();
+    for (engine, key) in keyed.chain([(Engine::MariaDb, "mariadb"), (Engine::MySql, "mariadb")]) {
+        let name = match key == engine.driver() {
+            true => format!("{engine:?}"),
+            false => format!("{engine:?} on a {key} profile"),
+        };
+        let mut h = seam_profile(key, engine.mysql_driver());
+        seen.push(format!("{name} never connected: {}", plan_asked(&mut h)));
         open_meta(&mut h);
-        seen.push(format!("{engine:?} before any word: {}", plan_asked(&mut h)));
+        seen.push(format!("{name} before any word: {}", plan_asked(&mut h)));
         // Its words one by one: the format follows the facts (`engine::said_words`).
         for ev in connect_words(engine, true) {
             let word = match &ev {
@@ -384,7 +392,7 @@ fn tab_explain_answers_as_today() {
             };
             h.meta_db("seam", ev);
             if let Some(word) = word {
-                seen.push(format!("{engine:?} its session said {word}: {}", plan_asked(&mut h)));
+                seen.push(format!("{name} its session said {word}: {}", plan_asked(&mut h)));
             }
         }
         if engine.mysql_driver() {
@@ -399,19 +407,19 @@ fn tab_explain_answers_as_today() {
                 None => mysql_facts_saying(false, None, None),
             };
             h.meta_db("seam", saying(other));
-            seen.push(format!("{engine:?} after Explain({other:?}): {}", plan_asked(&mut h)));
+            seen.push(format!("{name} after Explain({other:?}): {}", plan_asked(&mut h)));
             h.meta_db("seam", saying(own));
-            seen.push(format!("{engine:?} after Explain({own:?}): {}", plan_asked(&mut h)));
+            seen.push(format!("{name} after Explain({own:?}): {}", plan_asked(&mut h)));
         }
         // The metadata session is lost.
         h.meta_db("seam", DbEvent::Lost { error: DbError::Closed });
-        seen.push(format!("{engine:?} its session lost: {}", plan_asked(&mut h)));
+        seen.push(format!("{name} its session lost: {}", plan_asked(&mut h)));
         // A new attempt.
         h.app.dispatch(Action::ReconnectCurrent);
         if h.overlay_kind().is_some() {
             h.keys("y");
         }
-        seen.push(format!("{engine:?} a new attempt: {}", plan_asked(&mut h)));
+        seen.push(format!("{name} a new attempt: {}", plan_asked(&mut h)));
     }
     let expected = [
         "no profile: bind: EXPLAIN (FORMAT JSON) SELECT 1",
@@ -441,9 +449,53 @@ fn tab_explain_answers_as_today() {
         "MariaDb after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
         "MariaDb after Explain(Some(MariaDbJson)): sent: EXPLAIN FORMAT=JSON SELECT 1",
         "MariaDb its session lost: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb a new attempt: sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MariaDb a new attempt: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile never connected: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile before any word: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile its session said its server: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile its session said its language: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile its session said connected: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MariaDb on a mariadb profile after Explain(Some(MariaDbJson)): sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile its session lost: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile a new attempt: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MySql on a mariadb profile never connected: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MySql on a mariadb profile before any word: sent: EXPLAIN FORMAT=JSON SELECT 1",
+        "MySql on a mariadb profile its session said its server: sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile its session said its language: sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile its session said connected: sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile after Explain(None): not offered",
+        "MySql on a mariadb profile after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile its session lost: sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile a new attempt: sent: EXPLAIN FORMAT=TREE SELECT 1",
     ];
     assert_eq!(seen, expected);
+}
+
+/// A profile whose driver key names MariaDB asks a plan in MariaDB's JSON before any session of
+/// it said what its server is: never connected, while its metadata session has said nothing, and
+/// again on a new attempt. Once its server said, the facts decide.
+#[test]
+fn a_mariadb_profile_asks_mariadbs_plan_before_its_server_said() {
+    let mut h = seam_profile("mariadb", true);
+    let json = "sent: EXPLAIN FORMAT=JSON SELECT 1";
+    assert_eq!(plan_asked(&mut h), json, "never connected");
+    open_meta(&mut h);
+    assert_eq!(plan_asked(&mut h), json, "before any word");
+    for ev in connect_words(Engine::MariaDb, true) {
+        h.meta_db("seam", ev);
+    }
+    assert_eq!(plan_asked(&mut h), json, "its server said");
+    h.app.dispatch(Action::ReconnectCurrent);
+    if h.overlay_kind().is_some() {
+        h.keys("y");
+    }
+    let pid = id(&h, "seam");
+    assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), None, "forgotten at the new attempt");
+    assert_eq!(plan_asked(&mut h), json, "a new attempt");
+    // A greeting of MySQL 8.4 says the tree.
+    h.meta_db("seam", mysql_facts_saying(false, Some(ExplainFormat::MySqlTree), Some(MYSQL_EDITS)));
+    assert_eq!(plan_asked(&mut h), "sent: EXPLAIN FORMAT=TREE SELECT 1", "the facts decide");
 }
 
 /// A MariaDB tab is offered the plan, and asks for it as MySQL's tree, when another session

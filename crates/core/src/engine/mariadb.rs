@@ -130,6 +130,10 @@ impl PlanRules for MariadbPlan {
             }
         }
     }
+
+    fn before_facts(&self) -> ExplainFormat {
+        ExplainFormat::MariaDbJson
+    }
 }
 
 /// MariaDB's monitor rules (its registry row's).

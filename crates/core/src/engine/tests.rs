@@ -650,6 +650,24 @@ fn the_plan_group_answers_every_facts_shape() {
     );
 }
 
+/// Before a server said what it is, each engine's plan is asked in the format a server of that
+/// engine gives on a version the app supports: MariaDB's JSON on MariaDB, never MySQL's tree.
+#[test]
+fn the_plan_before_facts_is_the_engines_own() {
+    let supported = |e: EngineId| match e {
+        EngineId::Postgres => Version::new(17, 2, 0),
+        EngineId::MySql => Version::new(8, 4, 6),
+        EngineId::MariaDb => Version::new(11, 4, 5),
+        EngineId::Sqlite => Version::new(3, 46, 0),
+        EngineId::SqlServer => Version::new(16, 0, 0),
+    };
+    for &e in EngineId::ALL {
+        let Fact::Known(format) = plan_of(&agreeing(e, supported(e))) else { panic!("{e:?} gives a plan") };
+        assert_eq!(plan_before_facts(e), Some(format), "{e:?}");
+    }
+    assert_eq!(plan_before_facts(EngineId::MariaDb), Some(ExplainFormat::MariaDbJson));
+}
+
 /// Each format a monitor's probe gives names its engine, whose monitor group is known and reads
 /// it.
 #[test]

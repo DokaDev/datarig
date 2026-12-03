@@ -1036,12 +1036,15 @@ impl App {
         self.tab_explain(tab).is_some()
     }
 
-    /// The plan format tab `tab`'s server gives: as a session of its profile said
-    /// (`engine::said_words`: none on MariaDB), else its driver's (`Capabilities::explain`). A
-    /// tab without a profile, or whose profile or driver is unknown, counts as PostgreSQL's
+    /// The plan format tab `tab`'s server gives: as a session of its profile's current attempt
+    /// said (`engine::said_words`), else the one asked of the engine the tab's text is read in
+    /// ([`App::tab_language`]: the engine a session of the profile last said, else the one its
+    /// driver name names), so a `mariadb` profile asks MariaDB's before its server answered. Only
+    /// when its driver gives a plan at all (`Capabilities::explain`). A tab without a profile, or
+    /// whose profile or driver is unknown, counts as PostgreSQL's
     /// ([`datarig_core::engine::UNBOUND_TAB_PLAN`]): its text is in the default language,
-    /// PostgreSQL ([`App::tab_language`]), so the plan actions stay offered as they always were
-    /// (running one asks for a connection first).
+    /// PostgreSQL, so the plan actions stay offered as they always were (running one asks for a
+    /// connection first).
     pub(crate) fn tab_explain(&self, tab: TabId) -> Option<datarig_core::driver::ExplainFormat> {
         let profile = self.tabs.get(tab).and_then(|t| t.profile);
         let Some(caps) = self.profile_capabilities(profile) else {
@@ -1049,7 +1052,8 @@ impl App {
         };
         // Only a driver with a format has servers that say theirs.
         let said = profile.and_then(|p| self.conns.get(p)).and_then(|c| c.explain);
-        caps.explain.and(said.unwrap_or(caps.explain))
+        let engine = || self.tab_language(tab).dialect().engine();
+        caps.explain.and(said.unwrap_or_else(|| datarig_core::engine::plan_before_facts(engine())))
     }
 
     /// The language of a tab bound to `profile` ([`App::tab_language`]), before the tab exists.

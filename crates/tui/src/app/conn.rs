@@ -210,9 +210,9 @@ pub struct ProfileConn {
     /// starts.
     pub facts: Option<std::sync::Arc<datarig_core::engine::ServerFacts>>,
     /// The plan format the current attempt's server gives, as a session of it said
-    /// (`engine::said_words` of its `DbEvent::Server`: none on MariaDB); `None` until one says,
-    /// or on an engine whose sessions say none, when the driver's
-    /// (`Capabilities::explain`) holds.
+    /// (`engine::said_words` of its `DbEvent::Server`); `None` until one says, or on an engine
+    /// whose sessions say none, when the format asked of the engine a tab's text is read in
+    /// holds (`App::tab_explain`).
     pub explain: Option<Option<datarig_core::driver::ExplainFormat>>,
     /// The edits the current attempt's server takes, as a session of it said
     /// (`engine::said_words` of its `DbEvent::Server`); `None` until one says, or on an engine

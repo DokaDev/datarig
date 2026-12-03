@@ -124,6 +124,11 @@ impl PlanRules for MysqlPlan {
             }
         }
     }
+
+    /// The tree: a server older than [`PLAN_SINCE`] answers it with its own error.
+    fn before_facts(&self) -> ExplainFormat {
+        ExplainFormat::MySqlTree
+    }
 }
 
 impl EditRules for MysqlEdits {

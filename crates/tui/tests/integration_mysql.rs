@@ -640,6 +640,82 @@ async fn the_explain_actions_show_mysqls_tree_as_a_plan() {
     }
 }
 
+/// A plan asked on a profile that never connected, whose driver name names the server's engine
+/// (`mariadb` on MariaDB, `mysql` on MySQL), is asked in that engine's format before the server
+/// said what it is, and comes back as a plan, not as the server's syntax error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_asked_before_connect_is_asked_as_the_profiles_engine() {
+    use datarig_core::workspace::{self, ExplorerState, TabState, WorkspaceState};
+    let Some((url, _)) = urls("a_plan_asked_before_connect_is_asked_as_the_profiles_engine") else { return };
+    let maria = mariadb(&url).await;
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let mut p = profile(&url);
+    p.driver = if maria { "mariadb" } else { "mysql" }.into();
+    // A console on the profile, kept from an earlier start: nothing connects it yet.
+    let dir = std::env::temp_dir().join(format!("datarig-it-myplan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let paths = datarig_core::paths::Paths { data: Some(dir.join("data")), state: Some(dir.join("state")) };
+    let tab = TabState {
+        id: workspace::new_id(),
+        kind: workspace::TabKind::Console,
+        script: None,
+        profile: Some(p.id),
+        cursor: (0, 0),
+        top: 0,
+        console: 0,
+        table: None,
+        ddl: None,
+        results: None,
+        database: None,
+        schema: None,
+        filter: None,
+        order: Vec::new(),
+        limit: None,
+    };
+    let ws =
+        WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
+    workspace::save(&dir.join("state"), &ws).unwrap();
+    let store = Arc::new(MemoryStore::new());
+    store.set(&p.id.account(), &pw).unwrap();
+    let cfg = Config { connections: vec![p], ..Config::default() };
+    let mut app = App::new(&cfg, None, Lang::En);
+    app.set_secret_store(store as Arc<dyn SecretStore>);
+    app.set_paths(paths);
+    app.whats_new_paused = true;
+    app.set_instance_tag(&format!("myplan{}", std::process::id()));
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    let id = first(&app);
+    assert_eq!(app.tab().profile, Some(id), "the console is on the profile");
+    assert!(!app.conns.is_connected(id), "never connected");
+    let mut editor = datarig_tui::widgets::editor::Editor::new("SELECT id FROM users WHERE id = 1;");
+    editor.set_language(app.tab_language(app.tab().id));
+    app.tab_mut().editor = editor;
+    app.focus = Focus::Editor;
+    for c in " ex".chars() {
+        press(&mut app, c);
+    }
+    // It waits for the profile to connect, written as it was asked.
+    let waits: Vec<String> =
+        app.conns.get(id).map(|c| c.pending.iter().flat_map(|q| q.statements.clone()).collect()).unwrap_or_default();
+    let want = if maria { "EXPLAIN FORMAT=JSON SELECT" } else { "EXPLAIN FORMAT=TREE SELECT" };
+    assert!(waits.len() == 1 && waits[0].starts_with(want), "asked before the server said: {waits:?}");
+    // Until it ran and ended, as a plan or as the server's error.
+    use datarig_tui::app::runlog::StatementOutcome::{Running, Waiting};
+    let ended = |a: &App| {
+        let run = &a.tab().exec.run.statements;
+        !run.is_empty() && run.iter().all(|s| !matches!(s.outcome, Waiting | Running))
+    };
+    pump(&mut app, &mut rx, 30, |a| idle(a) && ended(a)).await;
+    let sent = app.tab().exec.run.statements.last().map(|s| s.sql.clone()).unwrap_or_default();
+    assert_eq!(sent, waits[0], "sent as it was asked");
+    let t = app.tab();
+    let outcome = t.exec.run.statements.last().map(|s| s.outcome.clone());
+    assert!(t.exec.plan.is_some(), "a plan, not {outcome:?} ({:?})", app.status);
+    assert_eq!(t.exec.view, datarig_tui::app::tabs::ResultView::Plan);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A table tab's filter MySQL refuses as a syntax error: the text it quotes (`near '…'`) is
 /// found once in the statement, inside the filter, and marks it from there; the tab keeps no
 /// rows of it. Reads an existing table, makes no object.
