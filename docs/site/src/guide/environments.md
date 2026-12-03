@@ -11,8 +11,8 @@
   environment with `confirm = "writes"` asks before every write too.
 - **What is refused.** Before sending a statement, a read-only profile refuses anything that is
   not a read, transaction control or a safe session setting, and any call of a function by a
-  name that is not a built-in's, naming the function (on PostgreSQL an environment may allow
-  some: see [Allowing functions on read-only](#allowing-functions-on-read-only)). A cast of a quoted value written as a call
+  name that is not a built-in's, naming the function (on PostgreSQL, MySQL and MariaDB an
+  environment may allow some: see [Allowing functions on read-only](#allowing-functions-on-read-only)). A cast of a quoted value written as a call
   to a built-in type (`uuid('…')`, `pg_catalog.jsonb('{}')`) is a cast, not a call; with any
   other argument (`uuid(t.c)`) it is taken as a call, since a function of that name may run
   instead. Built-ins that act on the server (reading or listing its files, resetting or writing
@@ -126,7 +126,7 @@ policy = "prod"
 | Key | Values | Default |
 |---|---|---|
 | `read_only` | `true`, `false` | `false` |
-| `read_only_functions` | PostgreSQL: functions as written in a statement, `["st_x", "public.crypt"]` | none |
+| `read_only_functions` | PostgreSQL, MySQL, MariaDB: functions as written in a statement, `["st_x", "public.crypt"]` | none |
 | `read_only_extensions` | PostgreSQL: extension names, `["postgis", "pgcrypto"]` | none |
 | `confirm` | `"destructive"`, `"writes"` | `"destructive"` |
 | `commit` | `"auto"`, `"manual"` | `"auto"` |
@@ -162,16 +162,24 @@ whose environment was deleted or renamed away runs nothing until another one is 
 
 ### Allowing functions on read-only
 
-A read-only PostgreSQL profile refuses calls of functions that are not built-ins. An
-environment (or `[policy.default]`) may allow some in the config file; the environment form has
-no fields for them, and saving the form keeps them as written. MySQL and MariaDB profiles ignore
-both keys: their read-only profiles refuse every function that is not one of the engine's
-built-ins they check, as a stored or loadable function, and the refusal says so.
+A read-only profile refuses calls of functions that are not built-ins. An environment (or
+`[policy.default]`) may allow some in the config file; the environment form has no fields for
+them, and saving the form keeps them as written. `read_only_functions` applies to PostgreSQL,
+MySQL and MariaDB profiles, `read_only_extensions` to PostgreSQL profiles only. A SQLite file
+has no functions of its own to allow, and read-only SQL Server profiles do not connect yet.
 
 - `read_only_functions` lists functions as you would write them in a statement, quoted as in
-  SQL: `"st_x"`, `"public.crypt"`, `"\"MyFn\""`. An entry without a schema allows that name in
-  any schema and every overload of it, so you vouch for all of them; an entry with a schema
-  allows only calls written with that schema (`public.crypt(…)`, not `crypt(…)`).
+  SQL: `"st_x"`, `"public.crypt"`, `"\"MyFn\""`, and for MySQL and MariaDB also with backticks:
+  ``"app.`my fn`"``. An entry is one name, or a schema (a database on MySQL and MariaDB) and a
+  name. You vouch for every function an entry matches:
+
+  | An entry | PostgreSQL | MySQL and MariaDB |
+  |---|---|---|
+  | Without a schema or database (`"f"`) | `f` in any schema, every overload | `f(…)` unqualified (a loadable function of that name, else the stored function of the session's current database) and `db.f(…)` in any database |
+  | With one (`"app.f"`) | only calls written `app.f(…)`, not `f(…)` | only calls written `app.f(…)`, not `f(…)`, even when `app` is the current database |
+  | Letter case | folded as PostgreSQL folds names: lower case unless quoted | the function's name in any case (`F(…)`, `` `f`(…) ``), the database exactly as written (`"app.f"` does not match `APP.f(…)`) |
+  | Backticks | an entry with them never matches | quote a name, as in a statement |
+
 - `read_only_extensions` lists extensions: every function of each, in the connected database,
   as its catalog lists them when the connection opens. An extension's function runs only when
   no other function has its name (in the call's schema, or in any schema for a call without
@@ -187,10 +195,19 @@ built-ins they check, as a stored or loadable function, and the refusal says so.
   to.
 - A refused call says how to allow it, and `:session` lists what the profile's environment
   allows.
-- Allowed functions still run in the `READ ONLY` transaction, so the server refuses their
-  changes to data in the database. That does not stop what a function does outside the
-  session, such as opening connections of its own or writing files: never allow such a
-  function (`dblink_exec`, for example).
+- Allowed functions still run read-only, so the server refuses their changes to data in the
+  database: PostgreSQL in the `READ ONLY` transaction, MySQL and MariaDB with the session's
+  `transaction_read_only` on, also when the function turns it off before it writes. A function
+  that turns it off ends the session after the statement, before anything else runs there. That
+  does not stop what a function does outside the session, such as opening connections of its own
+  or writing files: never allow such a function (`dblink_exec`, for example, or a MySQL loadable
+  function you do not know). On MySQL and MariaDB the server does not stop a function's writes
+  to temporary tables, its user locks (`GET_LOCK`) or its waits (`SLEEP`) either.
+- On MySQL and MariaDB `CALL` of a procedure and `DO` of a function stay refused, and so does
+  an allowed function in a statement that `EXPLAIN ANALYZE` (or MariaDB's `ANALYZE`) measures,
+  whose rollback does not undo every write. A call written with more names than a database and
+  its function (a package's function on MariaDB) is never allowed. A table's filter checks its
+  own list of calls, so an allowed function may still be refused there.
 
 The built-ins PostgreSQL 18 adds (`uuidv7`, `uuidv4`, …) run on read-only profiles when the
 call names `pg_catalog`: `pg_catalog.uuidv7()`. On PostgreSQL 18 that is the built-in; on an

@@ -11,6 +11,7 @@ and a URL starts with `mariadb://` (or `mysql://`). CI runs the driver's tests a
 |------|------------|-------|
 | Connect | Yes | TLS, SSH tunnels and session presets as for MySQL. |
 | Read tables and run statements | Yes | MariaDB's own executable comments (`/*M! … */`) are judged as what they run. |
+| Read-only profiles | Yes | As for MySQL; functions that are not built-ins run only where `read_only_functions` allows them ([Environments](environments.md#allowing-functions-on-read-only)). |
 | Filter a table | Yes | As for MySQL ([Filtering](filtering.md)). |
 | Export | Yes | CSV, JSON and SQL ([Export](export.md)). |
 | Copy as SQL | Partly | A `TIMESTAMP` value is refused: MariaDB reads no offset in a timestamp. |

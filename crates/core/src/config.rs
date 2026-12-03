@@ -274,7 +274,7 @@ const COUNT_TIMEOUT_VALUES: &str = "\"30s\", \"2m\", \"1h\" (1s to 24h), \"off\"
 pub const COUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// `read_only_functions`' values, for errors.
-const FUNCTIONS: &str = "[\"st_x\", \"public.crypt\", \"\\\"MyFn\\\"\"]";
+const FUNCTIONS: &str = "[\"st_x\", \"public.crypt\", \"\\\"MyFn\\\"\", \"app.`my fn`\"]";
 
 /// `read_only_extensions`' values, for errors.
 const EXTENSIONS: &str = "[\"postgis\", \"pgcrypto\"]";

@@ -1366,6 +1366,144 @@ fn the_session_view_lists_what_read_only_allows() {
     assert!(!h.screen(120, 40).contains("allowed on read-only"), "none allowed: no line");
 }
 
+/// [`run`] with the editor in the active tab's language, as the app keeps it.
+fn run_in_tab(h: &mut Harness, sql: &str) -> Vec<String> {
+    let mut editor = Editor::new(sql);
+    editor.set_language(h.app.tab_language(h.app.tab().id));
+    h.app.tab_mut().editor = editor;
+    h.sent();
+    h.ctrl('e');
+    h.sent()
+        .into_iter()
+        .filter_map(|c| if let DbCommand::Execute { statements, .. } = c { Some(statements.join(";")) } else { None })
+        .collect()
+}
+
+/// Connected to a read-only MySQL profile (`mariadb`: MariaDB) in `prod`, which allows
+/// `functions` and the extensions `extensions` on read-only, its sessions saying their engine;
+/// a tab's query session open.
+fn connected_mysql(mariadb: bool, functions: &[&str], extensions: &[&str]) -> Harness {
+    use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
+    use datarig_core::sql::risk::AllowedFunction;
+    let driver = if mariadb { "mariadb" } else { "mysql" };
+    let p = ConnectionConfig {
+        name: "my".into(),
+        driver: driver.into(),
+        policy: Some("prod".into()),
+        ..ConnectionConfig::test_db()
+    };
+    let mut cfg = Config { connections: vec![p], ..Config::default() };
+    let rules = Policy {
+        read_only: true,
+        read_only_functions: functions.iter().map(|f| AllowedFunction::parse(f).expect("an entry")).collect(),
+        read_only_extensions: extensions.iter().map(|e| e.to_string()).collect(),
+        ..Policy::default()
+    };
+    cfg.policies.insert("prod", rules);
+    let fake = FakeDriver::default();
+    fake.mysql.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut h = Harness::with_driver(&cfg, Lang::En, fake);
+    let dialect = if mariadb { Dialect::MariaDb(MySqlMode::default()) } else { Dialect::MySql(MySqlMode::default()) };
+    h.meta_db("my", DbEvent::Language(Language::Sql(dialect)));
+    h.db(DbEvent::Connected);
+    h.app.focus = Focus::Editor;
+    run_in_tab(&mut h, "SELECT 1");
+    h.tab_db(0, DbEvent::Language(Language::Sql(dialect)));
+    done(&mut h);
+    h.sent();
+    h
+}
+
+/// The refusal the active tab shows, on the tab or in the status bar.
+fn refusal(h: &Harness) -> Option<Msg> {
+    h.app.tab().status.as_ref().or(h.app.status.as_ref()).map(|n| n.msg.clone())
+}
+
+/// A read-only MySQL or MariaDB environment's `read_only_functions` run although they are not
+/// built-ins, matched as those servers name a function (any case, backticks, a database as
+/// written); a call nothing allows is refused, named, saying how to allow it, as on PostgreSQL.
+/// One `EXPLAIN ANALYZE` measures stays refused whatever the list says, with the engine's own
+/// hint, and so does `CALL`.
+#[test]
+fn a_read_only_mysql_environment_runs_the_functions_it_allows() {
+    for (mariadb, engine) in [(false, "MySQL"), (true, "MariaDB")] {
+        let mut h = connected_mysql(mariadb, &["zz_f", "shop.zz_g", "`zz h`"], &[]);
+        for sql in ["SELECT zz_f(1)", "SELECT ZZ_F(1), other.zz_f(2)", "SELECT `shop`.zz_g()", "SELECT `zz h`()"] {
+            assert_eq!(run_in_tab(&mut h, sql), [sql], "{engine}: {sql}: allowed, sent");
+            done(&mut h);
+        }
+        for (sql, function) in [
+            ("SELECT zz_f(1), zz_x()", "zz_x"),
+            ("SELECT zz_g()", "zz_g"),
+            ("SELECT SHOP.zz_g()", "SHOP.zz_g"),
+            ("SELECT date_trunc('day', a) FROM t", "date_trunc"),
+        ] {
+            assert!(run_in_tab(&mut h, sql).is_empty(), "{engine}: {sql}: nothing is sent");
+            assert_eq!(refusal(&h), Some(refused_call("prod", function, sql)), "{engine}: {sql}");
+        }
+        let sql = "EXPLAIN ANALYZE SELECT zz_f(1)";
+        assert!(run_in_tab(&mut h, sql).is_empty(), "{engine}: {sql}: nothing is sent");
+        let hint = format!(
+            "Read-only {engine} profiles refuse zz_f as a stored or loadable function: it is not one of the \
+             {engine} built-ins they check"
+        );
+        assert_eq!(refusal(&h), Some(refused_call_with("prod", "zz_f", sql, &hint)), "{engine}: {sql}");
+        // A package's function (`db.pkg.f`): no entry matches it, so the refusal does not say to add one.
+        let sql = "SELECT shop.pkg.zz_f(1)";
+        assert!(run_in_tab(&mut h, sql).is_empty(), "{engine}: {sql}: nothing is sent");
+        let hint = format!(
+            "Read-only {engine} profiles refuse shop.pkg.zz_f as a stored or loadable function: it is not one \
+             of the {engine} built-ins they check"
+        );
+        assert_eq!(refusal(&h), Some(refused_call_with("prod", "shop.pkg.zz_f", sql, &hint)), "{engine}: {sql}");
+        assert!(run_in_tab(&mut h, "CALL zz_f()").is_empty(), "{engine}: a procedure stays refused");
+    }
+}
+
+/// Every session of a read-only MySQL or MariaDB profile gets the functions its environment
+/// allows, for the query session to check again what it is sent.
+#[test]
+fn the_sessions_of_a_read_only_mysql_profile_get_the_functions_it_allows() {
+    for mariadb in [false, true] {
+        let h = connected_mysql(mariadb, &["zz_f", "shop.zz_g", "`zz h`"], &[]);
+        let sessions = h.driver.sessions.lock().unwrap();
+        let lists: Vec<(SessionRole, bool, Vec<String>)> = sessions
+            .iter()
+            .map(|s| (s.role, s.opts.read_only, s.opts.read_only_functions.iter().map(|f| f.entry.clone()).collect()))
+            .collect();
+        let list = vec!["zz_f".to_string(), "shop.zz_g".to_string(), "`zz h`".to_string()];
+        assert_eq!(lists, [(SessionRole::Meta, true, list.clone()), (SessionRole::Query, true, list)], "{mariadb}");
+    }
+}
+
+/// A read-only MySQL or MariaDB profile never asks its metadata session for the functions of
+/// `read_only_extensions` (an extension is PostgreSQL's): its calls are refused saying how to
+/// allow them with `read_only_functions`, not waiting for extensions.
+#[test]
+fn a_read_only_mysql_environment_ignores_the_extensions_it_lists() {
+    for mariadb in [false, true] {
+        let mut h = connected_mysql(mariadb, &[], &["postgis"]);
+        assert!(asked_extensions(&mut h).is_empty(), "{mariadb}: never asked");
+        let sql = "SELECT zz_x(1)";
+        assert!(run_in_tab(&mut h, sql).is_empty(), "{mariadb}: nothing is sent");
+        assert_eq!(refusal(&h), Some(refused_call("prod", "zz_x", sql)), "{mariadb}");
+        assert!(asked_extensions(&mut h).is_empty(), "{mariadb}: never asked");
+    }
+}
+
+/// `:session` of a read-only MySQL or MariaDB profile lists the functions its environment allows
+/// there, as written, and no extensions (which do not apply there).
+#[test]
+fn the_mysql_session_view_lists_the_functions_read_only_allows() {
+    for mariadb in [false, true] {
+        let mut h = connected_mysql(mariadb, &["zz_f", "app.`My Fn`"], &["postgis"]);
+        h.command("session");
+        let screen = h.screen(120, 40);
+        assert!(screen.contains("Functions allowed on read-only: zz_f, app.`My Fn`"), "{mariadb}\n{screen}");
+        assert!(!screen.contains("Extensions allowed on read-only"), "{mariadb}\n{screen}");
+    }
+}
+
 /// `COPY … FROM/TO PROGRAM` runs a command on the server and `COPY … FROM/TO
 /// '<file>'` reads or writes a server file: they ask under the default policy (nothing is sent
 /// before the answer) and a read-only policy refuses them.

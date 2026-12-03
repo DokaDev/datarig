@@ -124,8 +124,8 @@ impl App {
             let why = classifier.read_only_in(&risk, &cx).err()?;
             let mut what = self.i18n.msg(&blocked_msg(&why)).to_string();
             // A call the context could let run: what would.
-            if let (ReadOnlyBlock::UnknownFunction(_), Some(name)) = (&why, risk.refused_call_name(&cx)) {
-                let hint = hint_msg(&cx.hint(name), name, self.environment_name(pid));
+            if let (ReadOnlyBlock::UnknownFunction(function), Some(hint)) = (&why, risk.refused_call_hint(&cx)) {
+                let hint = hint_msg(&hint, function, self.environment_name(pid));
                 let hint = self.i18n.msg(&hint).to_string();
                 what = self.i18n.msg(&Msg::SafetyBlockedWithHint { what, hint }).to_string();
             } else if let ReadOnlyBlock::UnknownFunction(function) = &why
@@ -553,11 +553,12 @@ fn risk_text(i18n: &I18n, d: &Dangerous, why: Why) -> String {
     parts.join(" · ")
 }
 
-/// What a refusal of a call by `name` adds ([`ReadOnlyContext::hint`]), for environment
-/// `environment` (`None`: the default rules).
-fn hint_msg(hint: &CallHint, name: &[String], environment: Option<String>) -> Msg {
+/// What a refusal of a call of `function` (as the reason names it) adds
+/// ([`datarig_core::sql::risk::Risk::refused_call_hint`]), for environment `environment`
+/// (`None`: the default rules).
+fn hint_msg(hint: &CallHint, function: &str, environment: Option<String>) -> Msg {
     match (hint, environment) {
-        (CallHint::NewerBuiltin, _) => Msg::SafetyHintNewerBuiltin { function: name.join(".") },
+        (CallHint::NewerBuiltin, _) => Msg::SafetyHintNewerBuiltin { function: function.to_string() },
         (CallHint::NotAllowed, Some(environment)) => Msg::SafetyHintNotAllowed { environment },
         (CallHint::NotAllowed, None) => Msg::Label(Label::SafetyHintNotAllowedDefault),
         (CallHint::ExtensionsPending, _) => Msg::Label(Label::SafetyHintExtensionsPending),
