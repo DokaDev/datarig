@@ -218,7 +218,8 @@ pub(crate) fn opened_facts(
 /// they are named for ([`SessionNames::of`]). The names of its transactions' read-only and
 /// isolation settings, and its statement time limit, are that engine's. So are the reads of the
 /// app's own that the server answers from its catalogue, and their bounds: the allowlist's
-/// question, the time limit and lock wait of a count, a table's structure and the key reads.
+/// question, the time limit and lock wait of a count, a table's structure and the key reads;
+/// and the lock wait of a keyset export's chunk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SessionNames {
     engine: EngineId,

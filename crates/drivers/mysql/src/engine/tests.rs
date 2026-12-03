@@ -624,9 +624,10 @@ fn the_structure_version_is_the_lines_when_the_engines_disagree_and_else_the_gre
 /// that the server answers from its catalogue, and their bounds, are those a session straight to
 /// a server of the line's engine and number sends: the allowlist's question (its isolation and
 /// time limit named as that server has them), a count's text with a time limit and without one
-/// (its lock wait), the session's time limit as that server writes it, a table's structure, the
-/// profile's key catalogue and a table's order keys. The names in them are written in the
-/// greeting's dialect, as the rest of the session's text is.
+/// (its lock wait), the session's time limit as that server writes it, a keyset export chunk's
+/// text (its lock wait), a table's structure, the profile's key catalogue and a table's order
+/// keys. The names in them are written in the greeting's dialect, as the rest of the session's
+/// text is.
 #[test]
 fn a_disagreeing_sessions_catalogue_reads_are_the_lines_servers() {
     use crate::query::{Asked, check_sql, count_text};
@@ -663,6 +664,9 @@ fn a_disagreeing_sessions_catalogue_reads_are_the_lines_servers() {
         for v in ["0", "400", "0.400000"] {
             assert_eq!(n.family().session_limit(v), sn.family().session_limit(v), "{what}: {v}");
         }
+        let chunk = "SELECT * FROM `shop`.`items` WHERE `id` > 7 ORDER BY `id` LIMIT 10000";
+        assert_eq!(n.family().keyset_text(chunk), sn.family().keyset_text(chunk), "{what}");
+        assert_ne!(n.family().keyset_text(chunk), Greeting::of(&f).family().keyset_text(chunk), "{what}");
         assert_eq!(structure_version(&f), straight.handshake, "{what}");
         let structure = |n: &SessionNames, f: &ServerFacts| {
             crate::meta::structure::statement_at(n.family(), structure_version(f), d, "shop", "items")
@@ -793,7 +797,13 @@ fn own_read_texts() -> String {
             " SELECT 1",
             "WITH x AS (SELECT 1) SELECT * FROM x",
         ] {
-            line(format!("keyset {name} {sql:?}"), format!("{:?}", server.family().keyset_text(sql)));
+            // On a session whose reports agree, and on one greeting as this server whose version
+            // line is the other engine's: the chunk's lock wait in the form of the line's engine.
+            for (disagree, report) in [false, true].into_iter().zip(&lines) {
+                let f = SessionNames::of(&facts(&server, report, None)).family();
+                let what = format!("keyset {name} {sql:?}{}", if disagree { " disagree=true" } else { "" });
+                line(what, format!("{:?}", f.keyset_text(sql)));
+            }
         }
         for (schema, table) in [("shop", "items"), ("o'k", "a\\b`c")] {
             let d = dialect(&server, MySqlMode::default());

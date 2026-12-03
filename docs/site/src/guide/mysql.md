@@ -18,8 +18,10 @@ metadata and monitor sessions is that engine's (`max_statement_time` on MariaDB,
 `max_execution_time` on MySQL). So a MariaDB server behind a proxy that greets as MySQL
 connects, and so does the reverse. The reads datarig answers from the server's catalogue follow
 `VERSION()` too: a table's structure, the keys of the tables, and the check before a result is
-run again or counted. A count's time limit and lock wait are written as that engine reads them,
-so the server applies them (MariaDB would read MySQL's hint as a comment). The profile's driver
+run again or counted. A count's time limit and lock wait, and the lock wait of each chunk of a
+table's [export](export.md), are written as that engine reads them, so the server applies them
+(MariaDB would read MySQL's hint as a comment and wait as long as the session's own lock wait;
+MySQL would refuse MariaDB's form). The profile's driver
 name (`mysql` or `mariadb`) never decides which engine the server is. It decides how the profile reads before it
 connects: a `mariadb` profile has its own MariaDB row and icon in the connection form, its
 statements are checked by MariaDB's rules and a plan is asked as MariaDB's

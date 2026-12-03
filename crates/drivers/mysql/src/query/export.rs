@@ -57,9 +57,12 @@ pub(super) async fn export(
     if r.class != Class::Read || r.writes {
         return Ok((Err(DbError::NotSupported), false));
     }
-    // What is sent: a keyset chunk with its lock wait bound, added once it was read as a read.
+    // What is sent: a keyset chunk with its lock wait bound, added once it was read as a read,
+    // in the form of the engine the version line names: behind a greeting of the other engine
+    // MariaDB reads MySQL's hint as a comment (no bound at all), and MySQL refuses MariaDB's
+    // `SET STATEMENT`.
     let text = match guard {
-        ExportGuard::Keyset => match env.greeting.family().keyset_text(sql) {
+        ExportGuard::Keyset => match env.names.family().keyset_text(sql) {
             Some(text) => text,
             None => return Ok((Err(DbError::NotSupported), false)),
         },

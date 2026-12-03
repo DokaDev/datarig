@@ -235,8 +235,8 @@ struct Env<'a> {
     facts: &'a ServerFacts,
     /// The engine the server's version line names, at the version the session's settings are
     /// named for: the reads of the app's own that the server answers from its catalogue (the
-    /// allowlist's question) and their bounds (a count's time limit and lock wait) are written as
-    /// it has them, behind a greeting of either engine.
+    /// allowlist's question) and their bounds (a count's time limit and lock wait, a keyset
+    /// export chunk's lock wait) are written as it has them, behind a greeting of either engine.
     names: SessionNames,
 }
 
