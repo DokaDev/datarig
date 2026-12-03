@@ -692,6 +692,31 @@ fn allowed_functions_run_on_read_only_mysql_and_mariadb() {
     }
 }
 
+/// A refused MySQL or MariaDB call says how to allow it ([`CallHint::NotAllowed`]) only where an
+/// entry of `read_only_functions` could: not for a call `EXPLAIN ANALYZE` measures, nor for one
+/// written with more names than a database and its function (a package's function on MariaDB),
+/// which no entry matches.
+#[test]
+fn a_refused_call_says_how_to_allow_it_only_where_an_entry_could() {
+    use crate::sql::risk::{CallHint, ReadOnlyContext};
+    let cx = ReadOnlyContext::default();
+    for judge in [MYSQL, MARIADB, MYSQL.with_sibling(), MARIADB.with_sibling()] {
+        let hint = |sql: &str| classify(sql, judge).refused_call_hint(&cx);
+        for sql in ["SELECT zz_f()", "SELECT shop.zz_f()", "SELECT `zz f`()", "SELECT pg_catalog.uuidv7()"] {
+            assert_eq!(hint(sql), Some(CallHint::NotAllowed), "{judge:?} {sql}");
+        }
+        for sql in [
+            "EXPLAIN ANALYZE SELECT zz_f()",
+            "SELECT shop.pkg.zz_f()",
+            "SELECT `shop`.`pkg`.`zz_f`(1)",
+            "SELECT 1",
+            "DELETE FROM t",
+        ] {
+            assert_eq!(hint(sql), None, "{judge:?} {sql}");
+        }
+    }
+}
+
 /// Each MySQL or MariaDB call of a function that is not a built-in is kept with its names, as
 /// written without quotes, once, in order; none of PostgreSQL's names are kept.
 #[test]

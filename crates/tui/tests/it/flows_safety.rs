@@ -1448,6 +1448,14 @@ fn a_read_only_mysql_environment_runs_the_functions_it_allows() {
              {engine} built-ins they check"
         );
         assert_eq!(refusal(&h), Some(refused_call_with("prod", "zz_f", sql, &hint)), "{engine}: {sql}");
+        // A package's function (`db.pkg.f`): no entry matches it, so the refusal does not say to add one.
+        let sql = "SELECT shop.pkg.zz_f(1)";
+        assert!(run_in_tab(&mut h, sql).is_empty(), "{engine}: {sql}: nothing is sent");
+        let hint = format!(
+            "Read-only {engine} profiles refuse shop.pkg.zz_f as a stored or loadable function: it is not one \
+             of the {engine} built-ins they check"
+        );
+        assert_eq!(refusal(&h), Some(refused_call_with("prod", "shop.pkg.zz_f", sql, &hint)), "{engine}: {sql}");
         assert!(run_in_tab(&mut h, "CALL zz_f()").is_empty(), "{engine}: a procedure stays refused");
     }
 }
