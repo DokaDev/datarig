@@ -238,6 +238,21 @@ fn it_runs_the_statement_of_the_result_not_the_editors_text() {
     assert_eq!(sent_one(&mut h).1, "EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) SELECT * FROM t");
 }
 
+/// The question shows the statement it runs whole: every line of it, as it is sent.
+#[test]
+fn the_question_shows_the_whole_statement_it_runs() {
+    let mut h = text_plan("EXPLAIN ANALYZE\nSELECT *\n  FROM t\n  WHERE a > 1;");
+    h.keys("P");
+    assert_eq!(h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::ExplainAgain));
+    let screen = h.screen(W, H);
+    h.keys("y");
+    let (_, sql) = sent_one(&mut h);
+    assert!(sql.lines().count() > 1, "{sql}");
+    for line in sql.lines() {
+        assert!(screen.contains(&format!("│   {line}")), "{line}\n{screen}");
+    }
+}
+
 #[test]
 fn analyze_asks_first_enter_keeps_and_y_runs() {
     let mut h = text_plan("EXPLAIN ANALYZE SELECT * FROM t;");

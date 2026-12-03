@@ -83,7 +83,7 @@ status.
   - Any other result runs its statement once and streams it: a plain `SELECT` that is safe to
     repeat goes ahead, anything else asks first. Environments with `read_only = true` or
     `confirm = "writes"` ask first too, because the statement holds a read lock and a snapshot
-    until the export finishes.
+    until the export finishes. The question shows the whole statement it runs.
 - An export only reads: a statement that writes or locks rows is refused unsent. Outside a
   transaction of yours each statement it runs is a read-only transaction of its own, whatever
   your session's level (`BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY` on PostgreSQL,

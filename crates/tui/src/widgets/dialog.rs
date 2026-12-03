@@ -110,8 +110,10 @@ fn button_rects(
     rects
 }
 
-/// A yes/no confirmation: its question in the warning color, its buttons (the safe one first,
-/// the one `Enter` presses focused) and its keys in the footer.
+/// A yes/no confirmation: its question in the warning color, the statement its answer sends
+/// whole (two columns in, after a blank line; the body scrolls when it does not fit, saying how
+/// many rows are above and below), its buttons (the safe one first, the one `Enter` presses
+/// focused) and its keys in the footer.
 pub(crate) fn draw_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
     let th = theme::cur();
     let when = (app.overlays.top().map(|o| o.kind()) == Some(OverlayKind::Confirm), app.now());
@@ -121,8 +123,12 @@ pub(crate) fn draw_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
         None => app.i18n.label(c.keys),
     };
     let (title, text) = (app.i18n.label(c.title), app.i18n.msg(&c.text));
-    // Four buttons (commit or roll back first) need more room.
-    let w = if c.tx.is_some() { area.width.saturating_sub(4).min(76) } else { area.width.saturating_sub(8).min(60) };
+    // Four buttons (commit or roll back first) need more room, and so does a statement.
+    let w = match (&c.tx, &c.statement) {
+        (Some(_), _) => area.width.saturating_sub(4).min(76),
+        (None, Some(_)) => area.width.saturating_sub(4).min(100),
+        (None, None) => area.width.saturating_sub(8).min(60),
+    };
     let width = (w as usize).saturating_sub(4);
     let mut lines = wrap_words(&text, width);
     for d in &c.details {
@@ -130,44 +136,103 @@ pub(crate) fn draw_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
     }
     let (buttons, focus) = c.buttons();
     let labels: Vec<Localized> = buttons.iter().map(|(l, _)| app.i18n.label(*l)).collect();
-    // As many lines as fit (the box has a border, a blank line above and below them, and the
+    // The statement's rows, after a blank line.
+    let sql_rows = match app.overlays.confirm_mut().and_then(|c| c.statement.as_mut()) {
+        Some(s) => {
+            let rows = s.body.lay_out(std::iter::once(s.sql.as_str()), width.saturating_sub(SQL_IN));
+            rows.iter().map(Vec::len).sum::<usize>() + 1
+        }
+        None => 0,
+    };
+    let total = lines.len() + sql_rows;
+    // As many rows as fit (the box has a border, a blank line above and below them, and the
     // buttons).
     let max = (area.height as usize).saturating_sub(5).max(1);
-    let n = lines.len().min(max);
+    let n = total.min(max);
+    let Some(c) = app.overlays.confirm() else { return };
+    let scroll = c.statement.as_ref().map_or(0, |s| s.body.scroll.min(total - n));
+    let keys = scroll_keys(app, keys, sql_rows > 0 && total > n);
     let rect = centered(area, w, n as u16 + 5);
     let inner = modal(rect, &title, &keys, buf);
-    for (i, l) in lines.iter().take(n).enumerate() {
-        put(
-            buf,
-            inner.x + 1,
-            inner.y + 1 + i as u16,
-            l,
-            (inner.width as usize).saturating_sub(2),
-            Style::new().fg(th.warning).bg(th.surface),
-        );
+    let (x, end) = (inner.x + 1, inner.x + inner.width.saturating_sub(1));
+    let rows = c.statement.as_ref().map_or(&[][..], |s| s.body.rows());
+    for (k, i) in (scroll..scroll + n).enumerate() {
+        let y = inner.y + 1 + k as u16;
+        if let Some(l) = lines.get(i) {
+            put(buf, x, y, l, end.saturating_sub(x) as usize, Style::new().fg(th.warning).bg(th.surface));
+        } else if let Some((indent, r)) = i.checked_sub(lines.len() + 1).and_then(|j| rows.first()?.get(j)) {
+            let at = x + (SQL_IN + indent) as u16;
+            put(buf, at, y, r, end.saturating_sub(at) as usize, Style::new().fg(th.fg).bg(th.surface));
+        }
+    }
+    if sql_rows > 0 {
+        more_marks(app, buf, (x, end), (inner.y, inner.y + 1 + n as u16), (scroll, total - n - scroll));
     }
     let Some(c) = app.overlays.confirm_mut() else { return };
+    if let Some(s) = c.statement.as_mut() {
+        (s.body.scroll, s.body.max_scroll, s.body.page) = (scroll, total - n, n);
+    }
     button_row(buf, inner, inner.y + 2 + n as u16, &labels, focus, &mut c.buttons, when);
 }
 
-/// The run confirmation: the connection (its name in its color) and its
-/// environment, each statement that asks with why, its target and its first line, then the buttons,
-/// Cancel first. As many statements as fit are listed; the rest are counted.
+/// The columns a statement shown whole starts in from the text of a confirmation.
+const SQL_IN: usize = 2;
+/// The columns the statements of the run confirmation start in, under their reasons.
+const RUN_SQL_IN: usize = 5;
+
+/// The keys of a dialog's footer, with how to scroll it when its body `scrolls`.
+fn scroll_keys(app: &App, keys: Localized, scrolls: bool) -> Localized {
+    match scrolls {
+        true => app.i18n.msg(&Msg::DialogKeysScroll { keys: keys.to_string() }),
+        false => keys,
+    }
+}
+
+/// How many rows of a dialog's body are out of view, `above` and `below` it: said on the blank
+/// rows over (`top`) and under (`bottom`) it, at their right end (the text runs from `x` to
+/// `end`).
+fn more_marks(
+    app: &App,
+    buf: &mut Buffer,
+    (x, end): (u16, u16),
+    (top, bottom): (u16, u16),
+    (above, below): (usize, usize),
+) {
+    let th = theme::cur();
+    for (count, y, up) in [(above, top, true), (below, bottom, false)] {
+        if count == 0 {
+            continue;
+        }
+        let count = count as u64;
+        let m = if up { Msg::DialogMoreAbove { count } } else { Msg::DialogMoreBelow { count } };
+        let text = app.i18n.msg(&m).to_string();
+        let cx = end.saturating_sub(crate::text::width(&text) as u16).max(x);
+        put(buf, cx, y, &text, end.saturating_sub(cx) as usize, Style::new().fg(th.fg_dim).bg(th.surface));
+    }
+}
+
+/// The run confirmation: the connection (its name in its color) and its environment, each
+/// statement that asks with why and its target, then the statement whole as it is sent (its own
+/// lines, a long one wrapped; [`crate::text::statement_rows`]), then the buttons, Cancel first.
+/// The list scrolls when it does not fit, saying how many rows are above and below.
 pub(crate) fn draw_run_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
     let th = theme::cur();
     let when = (app.overlays.top().map(|o| o.kind()) == Some(OverlayKind::RunConfirm), app.now());
+    let w = area.width.saturating_sub(4).min(120);
+    let iw = (w as usize).saturating_sub(4);
+    // The rows of each statement.
+    let Some(c) = app.overlays.run_confirm_mut() else { return };
+    let rows = c.body.lay_out(c.items.iter().map(|d| d.sql.as_str()), iw.saturating_sub(RUN_SQL_IN));
+    let counts: Vec<usize> = rows.iter().map(Vec::len).collect();
     let Some(c) = app.overlays.run_confirm() else { return };
     let title = match c.as_is {
         true => app.i18n.label(Label::TxOutsideTitle),
         false => app.i18n.msg(&Msg::SafetyConfirmTitle { count: c.items.len() as u64 }),
     };
-    let keys = app.i18n.label(Label::SafetyConfirmKeys);
-    let w = area.width.saturating_sub(4).min(120);
-    let iw = (w as usize).saturating_sub(4);
     let surface = |fg| Style::new().fg(fg).bg(th.surface);
     let total = c.statements.len();
-    // Each statement: why (and its target), then its first line.
-    let mut items: Vec<[Vec<(String, Style)>; 2]> = Vec::new();
+    // Each statement's head: why (and its target).
+    let mut heads: Vec<Vec<(String, Style)>> = Vec::new();
     for d in &c.items {
         let mut head = vec![
             (format!("{}/{total}  ", d.index + 1), surface(th.fg_dim)),
@@ -177,22 +242,29 @@ pub(crate) fn draw_run_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
             let target = app.i18n.msg(&Msg::SafetyConfirmTarget { target: t.clone() });
             head.push((format!("  {target}"), surface(th.fg)));
         }
-        let sql = crate::app::runlog::excerpt(&d.sql, iw.saturating_sub(6));
-        items.push([head, vec![(format!("     {sql}"), surface(th.fg_muted))]]);
+        heads.push(head);
     }
-    // Border (2), the connection, a blank line, the statements, a blank line, the buttons.
+    // The list: each head, then its statement's rows.
+    let list: Vec<(usize, Option<usize>)> = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(k, n)| std::iter::once((k, None)).chain((0..*n).map(move |j| (k, Some(j)))))
+        .collect();
+    // Border (2), the connection, a blank line, the list, a blank line, the buttons; a row of the
+    // screen stays above and below.
     let fixed = 6usize;
-    let room = (area.height as usize).saturating_sub(fixed + 1) / 2;
-    let shown = if items.len() <= room { items.len() } else { room.saturating_sub(1).max(1) };
-    let more = items.len() - shown.min(items.len());
-    let body = shown * 2 + usize::from(more > 0);
-    let rect = centered(area, w, (fixed + body) as u16);
+    let room = (area.height as usize).saturating_sub(fixed + 2).max(1);
+    let shown = list.len().min(room);
+    let max_scroll = list.len() - shown;
+    let scroll = c.body.scroll.min(max_scroll);
+    let keys = scroll_keys(app, app.i18n.label(Label::SafetyConfirmKeys), max_scroll > 0);
+    let rect = centered(area, w, (fixed + shown) as u16);
     let inner = modal(rect, &title, &keys, buf);
     let x = inner.x + 1;
+    let end = inner.x + inner.width.saturating_sub(1);
     let mut y = inner.y;
     let line = |buf: &mut Buffer, y: u16, parts: &[(String, Style)]| {
         let mut cx = x;
-        let end = inner.x + inner.width.saturating_sub(1);
         for (text, style) in parts {
             if cx >= end {
                 break;
@@ -217,20 +289,23 @@ pub(crate) fn draw_run_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
         line(buf, y, &parts);
     }
     y += 2;
-    for [head, sql] in items.iter().take(shown) {
-        line(buf, y, head);
-        line(buf, y + 1, sql);
-        y += 2;
+    let rows = c.body.rows();
+    for (i, (k, j)) in list.iter().enumerate().skip(scroll).take(shown) {
+        let at = y + (i - scroll) as u16;
+        match j.and_then(|j| rows.get(*k)?.get(j)) {
+            Some((indent, r)) => {
+                line(buf, at, &[(" ".repeat(RUN_SQL_IN + indent), surface(th.fg)), (r.clone(), surface(th.fg))])
+            }
+            None => line(buf, at, &heads[*k]),
+        }
     }
-    if more > 0 {
-        let text = app.i18n.msg(&Msg::SafetyConfirmMore { count: more as u64 });
-        line(buf, y, &[(text.to_string(), surface(th.fg_dim))]);
-        y += 1;
-    }
+    more_marks(app, buf, (x, end), (y - 1, y + shown as u16), (scroll, max_scroll - scroll));
+    y += shown as u16;
     // The buttons, Cancel first.
     let labels = [app.i18n.label(Label::SafetyConfirmCancel), app.i18n.label(Label::SafetyConfirmRun)];
     let focus = Some(usize::from(c.run_focused));
     let Some(c) = app.overlays.run_confirm_mut() else { return };
+    (c.body.scroll, c.body.max_scroll, c.body.page) = (scroll, max_scroll, shown);
     button_row(buf, inner, y + 1, &labels, focus, &mut c.buttons, when);
 }
 

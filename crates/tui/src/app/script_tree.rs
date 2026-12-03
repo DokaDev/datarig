@@ -478,6 +478,7 @@ impl App {
             folder: None,
             path: Some(path),
             tx: None,
+            statement: None,
             buttons: Default::default(),
         }));
     }

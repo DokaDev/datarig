@@ -472,6 +472,7 @@ impl App {
             folder: None,
             path: None,
             tx: None,
+            statement: None,
             buttons: Default::default(),
         }));
         // An open transaction is all there is to lose: commit or roll back first.
@@ -511,6 +512,12 @@ impl App {
     }
 
     pub(super) fn confirm_key(&mut self, key: KeyEvent, repeat: bool) {
+        // A question that shows a statement scrolls (held keys too).
+        if let Some(s) = self.overlays.confirm_mut().and_then(|c| c.statement.as_mut())
+            && s.body.scroll_key(key.code)
+        {
+            return;
+        }
         let Some((action, folder, path)) =
             self.overlays.confirm().map(|c| (c.action, c.folder.clone(), c.path.clone()))
         else {

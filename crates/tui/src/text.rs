@@ -262,46 +262,93 @@ pub fn wrap_words(s: &str, w: usize) -> Vec<String> {
 
 /// Wrap one line at blanks to `w` columns keeping every character: the pieces joined give `s`
 /// back. A run of blanks where it breaks starts the next piece; a word wider than `w`, or one
-/// that follows only blanks, is broken like [`wrap`] (tabs kept as they are).
+/// that follows only blanks, is broken like [`wrap`] (tabs kept as they are). One pass over `s`,
+/// however long a word is.
 pub fn wrap_exact(s: &str, w: usize) -> Vec<String> {
     let w = w.max(2);
     let mut out: Vec<String> = Vec::new();
     let mut line = String::new();
-    // The words, each with the blanks before it.
-    let mut runs: Vec<&str> = Vec::new();
+    // The width of `line`.
+    let mut lw = 0;
     let mut rest = s;
+    // Each word, with the blanks before it.
     while !rest.is_empty() {
         let lead = rest.len() - rest.trim_start_matches(' ').len();
         let end = lead + rest[lead..].find(' ').unwrap_or(rest.len() - lead);
         let (run, tail) = rest.split_at(end);
-        runs.push(run);
         rest = tail;
-    }
-    for run in runs {
-        if width(&line) + width(run) <= w {
+        let rw = width(run);
+        if lw + rw <= w {
             line.push_str(run);
+            lw += rw;
             continue;
         }
         if !line.trim().is_empty() {
             out.push(std::mem::take(&mut line));
+            lw = 0;
         }
-        line.push_str(run);
         // Too wide on its own: cut at grapheme boundaries, the last part goes on.
-        while width(&line) > w {
-            let mut acc = 0;
-            let at = line
-                .grapheme_indices(true)
-                .find(|(_, g)| {
-                    acc += grapheme_width(g);
-                    acc > w
-                })
-                .map_or(line.len(), |(i, _)| i);
-            let next = line.split_off(at.max(line.chars().next().map_or(0, char::len_utf8)));
-            out.push(std::mem::replace(&mut line, next));
+        for g in run.graphemes(true) {
+            let gw = grapheme_width(g);
+            if lw + gw > w && !line.is_empty() {
+                out.push(std::mem::take(&mut line));
+                lw = 0;
+            }
+            line.push_str(g);
+            lw += gw;
         }
     }
     if !line.is_empty() || out.is_empty() {
         out.push(line);
+    }
+    out
+}
+
+/// A tab in a statement shown whole reaches the next multiple of this many columns, as in the
+/// editor.
+const STATEMENT_TAB: usize = 4;
+
+/// Statement `sql` as it is sent, in rows of at most `w` columns, nothing of it left out: its own
+/// lines (without the blank lines at its start and end, the blanks at their ends and the `\r` of
+/// a `\r\n`), a tab as blanks to the next multiple of four columns, and a control character or
+/// one that takes no column (a zero width space, a direction mark) as U+FFFD, so that each
+/// shows; a line wider than `w` is wrapped at blanks ([`wrap_exact`]). Each row comes with the
+/// columns it is indented by: its line's own indent (up to a quarter of `w`), which the rows a
+/// line wraps to keep, under where its text starts.
+pub fn statement_rows(sql: &str, w: usize) -> Vec<(usize, String)> {
+    let lines: Vec<String> = sql.split('\n').map(|l| statement_line(l.strip_suffix('\r').unwrap_or(l))).collect();
+    let blank = |l: &String| l.trim_matches(' ').is_empty();
+    let Some(first) = lines.iter().position(|l| !blank(l)) else { return Vec::new() };
+    let last = lines.iter().rposition(|l| !blank(l)).unwrap_or(first);
+    let mut out = Vec::new();
+    for l in &lines[first..=last] {
+        let l = l.trim_end_matches(' ');
+        if l.is_empty() {
+            out.push((0, String::new()));
+            continue;
+        }
+        let lead = (l.len() - l.trim_start_matches(' ').len()).min(w / 4);
+        out.extend(wrap_exact(&l[lead..], w.saturating_sub(lead)).into_iter().map(|r| (lead, r)));
+    }
+    out
+}
+
+/// Line `l` of a statement as [`statement_rows`] shows it.
+fn statement_line(l: &str) -> String {
+    let mut out = String::with_capacity(l.len());
+    let mut col = 0;
+    for g in l.graphemes(true) {
+        if g == "\t" {
+            let n = STATEMENT_TAB - col % STATEMENT_TAB;
+            out.push_str(&" ".repeat(n));
+            col += n;
+        } else if g.chars().any(char::is_control) || grapheme_width(g) == 0 {
+            out.push('\u{FFFD}');
+            col += 1;
+        } else {
+            out.push_str(g);
+            col += grapheme_width(g);
+        }
     }
     out
 }

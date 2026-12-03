@@ -27,7 +27,7 @@
 "export.confirm.title" = "모든 행을 내보낼까요?"
 "export.confirm.text" = "모든 행을 {format} 형식으로 {path}에 내보낼까요?"
 "export.confirm.keys" = "y 내보내기 · Enter/n 취소"
-"export.confirm.rerun" = "이 문을 다시 실행합니다: 앱이 알아서 반복하는 단순 읽기가 아닙니다 ({why}). {sql}"
+"export.confirm.rerun" = "이 문을 다시 실행합니다: 앱이 알아서 반복하는 단순 읽기가 아닙니다 ({why})."
 "export.confirm.lock" = "마지막 행을 쓸 때까지 문이 읽는 테이블의 읽기 잠금(그 테이블의 스키마 변경은 기다림)과 하나의 스냅샷을 유지합니다."
 "export.confirm.estimate" = "테이블에는 약 {count}행이 있습니다 (서버의 추정치)."
 "export.confirm.in_tx" = "열려 있는 트랜잭션 안에서 읽으며, 지금까지 바꾼 내용도 보입니다."

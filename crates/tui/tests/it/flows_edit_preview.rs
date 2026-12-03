@@ -1507,6 +1507,7 @@ fn the_changes_are_not_dropped_while_they_are_applied() {
         folder: None,
         path: None,
         tx: None,
+        statement: None,
         buttons: Buttons::default(),
     }));
     h.key(KeyCode::Char('y'));

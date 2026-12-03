@@ -1036,7 +1036,7 @@ impl App {
         let (in_block, estimate) = (j.in_block, j.estimate);
         let mut details = Vec::new();
         if let Some(why) = rerun {
-            details.push(Msg::ExportConfirmRerun { why, sql: super::runlog::excerpt(&sql, 80) });
+            details.push(Msg::ExportConfirmRerun { why });
         }
         details.push(Msg::Label(Label::ExportConfirmLock));
         if let Some(count) = estimate {
@@ -1060,6 +1060,7 @@ impl App {
         if let Some(c) = self.overlays.confirm_mut().filter(|c| c.action == ConfirmAction::ExportStart) {
             c.text = Msg::ExportConfirmText { format: format.unwrap_or_default(), path: path.unwrap_or_default() };
             c.details = details;
+            c.statement = Some(super::overlay::ConfirmStatement::new(sql));
         }
     }
 

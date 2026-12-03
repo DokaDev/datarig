@@ -264,6 +264,108 @@ fn a_destructive_statement_asks_first_and_cancel_has_the_focus() {
     assert_eq!(executes(&mut h), [vec!["DROP TABLE shop.orders".to_string()]]);
 }
 
+/// The confirmation shows each statement whole, as it is sent: every line of it (a first line
+/// that looks harmless does not stand for the rest), and a line wider than the dialog wrapped
+/// under itself, never cut short.
+#[test]
+fn the_confirmation_shows_each_statement_whole() {
+    let mut h = connected(None, Lang::En);
+    let sql = "WITH old AS (\n  SELECT id FROM shop.orders\n)\nDELETE FROM shop.orders";
+    assert!(run(&mut h, sql).is_empty());
+    assert_eq!(asked(&h), Some(vec![0]));
+    let screen = h.screen(80, 24);
+    for line in
+        ["│      WITH old AS (", "│        SELECT id FROM shop.orders", "│      )", "│      DELETE FROM shop.orders"]
+    {
+        assert!(screen.contains(line), "{line}\n{screen}");
+    }
+    h.keys("n");
+    let long = "UPDATE shop.users SET name = 'a value long enough to need more than one row', note = 'the_end_of_it'";
+    assert!(run(&mut h, long).is_empty());
+    assert_eq!(asked(&h), Some(vec![0]));
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("note = 'the_end_of_it'"), "{screen}");
+    // What was shown is what runs.
+    h.keys("y");
+    assert_eq!(executes(&mut h), [vec![long.to_string()]]);
+}
+
+/// A statement of `sets` lines between its first and its last that asks before it runs.
+fn long_update(sets: usize) -> String {
+    let sets: Vec<String> = (1..=sets).map(|i| format!("  c{i} = {i}")).collect();
+    format!("UPDATE shop.users SET\n{}\nWHERE true", sets.join(",\n"))
+}
+
+/// A list longer than the dialog scrolls: `j`/`k` and the arrows by a row (held too, and the
+/// wheel), `PgDn`/`PgUp` by what shows, `Home`/`End` to either end, saying how many rows are
+/// above and below; the keys that answer stay: `Enter` cancels while Cancel has the focus, `y`
+/// runs the statement whole.
+#[test]
+fn a_long_statement_scrolls_and_the_answer_keys_stay() {
+    use ratatui::crossterm::event::{KeyEventKind, KeyModifiers, MouseEventKind};
+    let mut h = connected(None, Lang::En);
+    let sql = long_update(30);
+    assert!(run(&mut h, &sql).is_empty());
+    // The head and 32 rows; 15 show at 80x24.
+    let screen = h.screen(80, 24);
+    for want in ["│      UPDATE shop.users SET", "│        c13 = 13,", "↓ 18 more lines", "j/k scroll · y run"] {
+        assert!(screen.contains(want), "{want}\n{screen}");
+    }
+    assert!(!screen.contains("c14 = 14") && !screen.contains('↑'), "{screen}");
+    // The counts said above and below the list.
+    let marks = |h: &mut Harness| {
+        let s = h.screen(80, 24);
+        let count = |m: char| s.find(m).map(|i| s[i..].split_whitespace().nth(1).unwrap_or_default().to_string());
+        (count('↑'), count('↓'))
+    };
+    let n = |s: &str| Some(s.to_string());
+    h.keys("j");
+    assert_eq!(marks(&mut h), (n("1"), n("17")));
+    h.keys("kk");
+    assert_eq!(marks(&mut h), (None, n("18")), "not past the top");
+    h.key_kind(KeyCode::Char('j'), KeyModifiers::NONE, KeyEventKind::Repeat);
+    h.key(KeyCode::Down);
+    assert_eq!(marks(&mut h), (n("2"), n("16")), "held, and the arrow");
+    h.key(KeyCode::Up);
+    h.key(KeyCode::PageDown);
+    assert_eq!(marks(&mut h), (n("16"), n("2")), "a page");
+    h.key(KeyCode::PageDown);
+    assert_eq!(marks(&mut h), (n("18"), None), "not past the end");
+    h.key(KeyCode::PageUp);
+    assert_eq!(marks(&mut h), (n("3"), n("15")));
+    h.key(KeyCode::End);
+    assert_eq!(marks(&mut h), (n("18"), None));
+    h.mouse(MouseEventKind::ScrollUp, 40, 12);
+    assert_eq!(marks(&mut h), (n("17"), n("1")), "the wheel");
+    h.key(KeyCode::Home);
+    assert_eq!(marks(&mut h), (None, n("18")));
+    h.key(KeyCode::End);
+    let screen = h.screen(80, 24);
+    for want in ["│        c30 = 30", "│      WHERE true"] {
+        assert!(screen.contains(want), "{want}\n{screen}");
+    }
+    // Enter: Cancel still has the focus.
+    h.key(KeyCode::Enter);
+    assert_eq!(h.overlay_kind(), None);
+    assert!(executes(&mut h).is_empty());
+    // `y` runs it whole.
+    run(&mut h, &sql);
+    h.key(KeyCode::End);
+    h.keys("y");
+    assert_eq!(executes(&mut h), [vec![sql]]);
+}
+
+/// A short list does not scroll: no keys for it, no rows said to be out of view.
+#[test]
+fn a_short_list_does_not_scroll() {
+    let mut h = connected(None, Lang::En);
+    run(&mut h, "DROP TABLE shop.orders");
+    h.keys("jj");
+    let screen = h.screen(80, 24);
+    assert!(!screen.contains("j/k scroll") && !screen.contains('↑') && !screen.contains('↓'), "{screen}");
+    assert!(screen.contains("│      DROP TABLE shop.orders"), "{screen}");
+}
+
 #[test]
 fn enter_runs_only_once_run_has_the_focus() {
     let mut h = connected(None, Lang::En);
@@ -463,6 +565,29 @@ fn run_confirmation_snapshots() {
         }
         h.key(KeyCode::Tab);
         assert_screen!(format!("run_confirm_run_focused_{code}_80x24"), lang, h.draw(80, 24));
+    }
+}
+
+/// Statements wider and longer than the dialog, as the confirmation shows them: at 80x24 the
+/// list scrolls (shown from its top, and at its end), at 120x40 it fits.
+#[test]
+fn long_statement_confirmation_snapshots() {
+    let sql = "WITH stale AS (\n  SELECT id\n  FROM shop.orders\n  WHERE created_at < now() - interval '2 years'\n)\nDELETE FROM shop.orders o\nUSING stale s\nWHERE o.id = s.id OR o.note = 'a note long enough to be wider than the dialog at eighty columns';\n\nUPDATE shop.users SET\n  name = 'x',\n  note = '\u{4e2d}\u{6587} \u{5099}\u{8a3b}',\n\tstatus = 'archived'\nWHERE status = 'idle';";
+    for lang in [Lang::En, Lang::Ko] {
+        let code = if lang == Lang::En { "en" } else { "ko" };
+        let mut cfg = config(Some("careful"));
+        cfg.policies.insert("careful", Policy { confirm: Confirm::Writes, ..Policy::default() });
+        let mut h = Harness::with_config(&cfg, lang);
+        h.db(DbEvent::Connected);
+        run_all(&mut h, sql);
+        assert_eq!(asked(&h), Some(vec![0, 1]));
+        for (w, hgt) in [(80, 24), (120, 40)] {
+            h.key(KeyCode::Home);
+            assert_screen!(format!("run_confirm_long_{code}_{w}x{hgt}"), lang, h.draw(w, hgt));
+        }
+        h.draw(80, 24);
+        h.key(KeyCode::End);
+        assert_screen!(format!("run_confirm_long_end_{code}_80x24"), lang, h.draw(80, 24));
     }
 }
 

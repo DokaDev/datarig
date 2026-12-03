@@ -210,3 +210,39 @@ fn whole_parts_never_cut_a_part() {
     let ko = "WHERE  f \u{d544}\u{d130} \u{b7} s \u{c815}\u{b82c} \u{b7} Ctrl+R \u{ae30}\u{b85d}";
     assert_eq!(whole_parts(ko, width(ko) - 1), "WHERE  f \u{d544}\u{d130} \u{b7} s \u{c815}\u{b82c}");
 }
+
+#[test]
+fn wrap_exact_cuts_a_long_word_in_one_pass() {
+    // A literal of 200 000 characters without a blank (a value in an INSERT): its pieces at once.
+    let s = format!("x = '{}'", "0123456789abcdef".repeat(12_500));
+    let parts = wrap_exact(&s, 70);
+    assert_eq!(parts.concat(), s);
+    assert_eq!(parts[0], "x =");
+    assert!(parts[1..parts.len() - 1].iter().all(|p| width(p) == 70));
+    assert!(width(parts.last().unwrap()) <= 70);
+}
+
+#[test]
+fn statement_rows_keep_every_line_and_character() {
+    let rows = |sql: &str, w: usize| statement_rows(sql, w);
+    let at = |v: &[(usize, &str)]| v.iter().map(|(i, t)| (*i, t.to_string())).collect::<Vec<_>>();
+    // Its own lines with their indent; the blank lines at its ends and the blanks at line ends
+    // left out, a blank line inside kept.
+    let sql = "\n\n  WITH old AS (\r\n    SELECT id FROM t   \n\n  )\n  DELETE FROM t\n\n";
+    assert_eq!(
+        rows(sql, 40),
+        at(&[(2, "WITH old AS ("), (4, "SELECT id FROM t"), (0, ""), (2, ")"), (2, "DELETE FROM t")])
+    );
+    // A line wider than the rows wraps at blanks, nothing lost, under where its text starts.
+    let long = "  UPDATE t SET a = 'one two three', b = 'four'";
+    let r = rows(long, 20);
+    assert!(r.iter().all(|(i, t)| *i == 2 && i + width(t) <= 20), "{r:?}");
+    assert_eq!(r.iter().map(|(_, t)| t.as_str()).collect::<String>(), long.trim_start());
+    // Tabs to the next multiple of four columns; a control character or one of no width shows.
+    assert_eq!(rows("\tSELECT\t1", 40), at(&[(4, "SELECT  1")]));
+    assert_eq!(rows("SELECT 'a\u{7}b\u{200b}c\u{202e}d'", 40), at(&[(0, "SELECT 'a\u{fffd}b\u{fffd}c\u{fffd}d'")]));
+    // An indent deeper than a quarter of the rows keeps the rest as text.
+    assert_eq!(rows("            x", 20), at(&[(5, "       x")]));
+    // Nothing but blanks: no rows.
+    assert!(rows(" \n\t\n", 20).is_empty());
+}

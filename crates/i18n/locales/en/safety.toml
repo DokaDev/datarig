@@ -7,7 +7,6 @@
 "safety.confirm.cancel" = "Cancel"
 "safety.confirm.run" = "Run"
 "safety.confirm.target" = "target: {target}"
-"safety.confirm.more" = { one = "… and {count} more statement", other = "… and {count} more statements" }
 "safety.confirm.cancelled" = "Not run: cancelled at the confirmation"
 "safety.confirm.moved" = "Not run: the tab's connection changed before the confirmation"
 "safety.why.drop" = "drops it"

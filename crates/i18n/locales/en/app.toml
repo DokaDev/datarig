@@ -46,6 +46,9 @@
 "status.zoom" = "ZOOM"
 "status.tab_move" = "Moving the tab: h/l or ←/→ move · Enter keep · Esc cancel"
 "dialog.button.ok" = "OK"
+"dialog.keys_scroll" = "j/k scroll · {keys}"
+"dialog.more_above" = { one = "↑ {count} more line", other = "↑ {count} more lines" }
+"dialog.more_below" = { one = "↓ {count} more line", other = "↓ {count} more lines" }
 "dialog.button.cancel" = "Cancel"
 "dialog.button.quit" = "Quit"
 "dialog.button.stay" = "Stay"

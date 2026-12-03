@@ -53,7 +53,8 @@ options; with `EXPLAIN FORMAT=TREE` (never with `ANALYZE`) on MySQL. It never ha
   honestly, so a function wrongly declared `IMMUTABLE` or `STABLE` can still run while the
   statement is planned.
 - Anything else asks first, saying what runs again (`ANALYZE` runs the statement, rolled back;
-  an `EXECUTE`'s parameters or what a view hides are evaluated to plan it, not rolled back).
+  an `EXECUTE`'s parameters or what a view hides are evaluated to plan it, not rolled back) and
+  showing the whole statement it sends.
 - It is refused when the tab ran other statements since, when the result came with other
   statements, or when the tab's connection, database or session changed.
 - On MySQL, `INTO @v`, `FOR CONNECTION`, an `EXPLAIN` of a table and an executable comment are

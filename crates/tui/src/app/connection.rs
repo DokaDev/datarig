@@ -688,6 +688,7 @@ impl App {
             folder: None,
             path: None,
             tx: None,
+            statement: None,
             buttons: Default::default(),
         }));
         self.offer_tx_choices();
@@ -784,6 +785,7 @@ impl App {
             folder: Some(f),
             path: None,
             tx: None,
+            statement: None,
             buttons: Default::default(),
         }));
     }
