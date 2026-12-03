@@ -19,6 +19,7 @@ use datarig_tui::app::overlay::OverlayKind;
 use datarig_tui::app::table_query::Field;
 use datarig_tui::keymap::Ctx;
 use ratatui::crossterm::event::KeyCode;
+use ratatui::style::Modifier;
 use std::time::Duration;
 
 /// The statements of the runs sent since the last look.
@@ -114,12 +115,9 @@ fn a_filter_ending_inside_a_token_is_refused_and_the_tab_goes_on() {
         assert!(status(&h).starts_with("Filter refused: "), "{d:?}: {}", status(&h));
         let refusal = h.app.tab().doc.table_query.as_ref().and_then(|q| q.refusal.clone()).expect("refusal");
         assert_eq!(refusal.field, Field::Where, "{d:?}");
-        // MySQL and MariaDB read the backslash as taking the character after it, and the refusal
-        // marks it; an engine that cannot read it refuses the statement, with no place.
-        match d {
-            Dialect::MySql(_) | Dialect::MariaDb(_) => assert_eq!(refusal.at, Some(7..8), "{d:?}"),
-            _ => assert!(refusal.at.as_ref().is_none_or(|at| *at == (7..8)), "{d:?}: {:?}", refusal.at),
-        }
+        // MySQL and MariaDB read the backslash as taking the character after it, the other
+        // engines cannot read it: either way the refusal marks it.
+        assert_eq!(refusal.at, Some(7..8), "{d:?}");
         for text in UNFINISHED {
             h.command(&format!("where {text}"));
             assert!(runs(&mut h).is_empty(), "{d:?} {text:?}");
@@ -147,5 +145,57 @@ fn a_filter_ending_inside_a_token_is_refused_and_the_tab_goes_on() {
         // The tab still runs a filter.
         h.command("where id > 0");
         assert_eq!(runs(&mut h), vec![vec![format!("{all} WHERE (id > 0)")]], "{d:?}");
+    }
+}
+
+/// The cells of the screen line holding `text` that are underlined, as one string.
+fn underlined(h: &mut Harness, w: u16, hh: u16, text: &str) -> String {
+    let term = h.draw(w, hh);
+    let buf = term.backend().buffer();
+    let screen = h.screen(w, hh);
+    let y = screen.lines().position(|l| l.contains(text)).unwrap_or_else(|| panic!("{text:?} not on:\n{screen}"));
+    (0..w)
+        .filter(|&x| buf[(x, y as u16)].modifier.contains(Modifier::UNDERLINED))
+        .map(|x| buf[(x, y as u16)].symbol().to_string())
+        .collect()
+}
+
+/// A token the engine cannot read (the backslash on PostgreSQL, SQLite and SQL Server) and a
+/// parameter with no value to bind (SQLite's `$a(` and `?`, PostgreSQL's `$1`) are refused with
+/// their own reason, marked where they are: in the refusal of `:where`, and underlined in the
+/// filter dialog's `WHERE` field when applied from there. Nothing is sent.
+#[test]
+fn an_unreadable_token_and_a_parameter_are_refused_where_they_are() {
+    let unreadable = "the server cannot read the marked text";
+    let parameter = "a parameter has no value to bind in a filter";
+    for (e, text, mark, why) in [
+        (EngineId::Postgres, "id = 1 \\", "\\", unreadable),
+        (EngineId::Sqlite, "id = 1 \\", "\\", unreadable),
+        (EngineId::SqlServer, "id = 1 \\", "\\", unreadable),
+        (EngineId::Sqlite, "id = $a(", "$a(", parameter),
+        (EngineId::Sqlite, "id > ? AND id < 9", "?", parameter),
+        (EngineId::Postgres, "id = $1", "$1", parameter),
+    ] {
+        let d = e.spec().language.dialect();
+        let mut h = users(e, d);
+        h.command(&format!("where {text}"));
+        assert!(runs(&mut h).is_empty(), "{e:?} {text:?}");
+        assert_eq!(status(&h), format!("Filter refused: {why}"), "{e:?} {text:?}");
+        let refusal = h.app.tab().doc.table_query.as_ref().and_then(|q| q.refusal.clone()).expect("refusal");
+        let at = text.find(mark).map(|i| i..i + mark.len());
+        assert_eq!((refusal.field, refusal.at), (Field::Where, at), "{e:?} {text:?}");
+        // The same text applied from the filter dialog: the part refused is underlined.
+        h.key(KeyCode::Tab);
+        h.keys("f");
+        h.keys("Q");
+        h.keys("Q");
+        assert_eq!(h.app.key_context(), Ctx::FilterDialogText, "{e:?}");
+        h.key(KeyCode::End);
+        h.ctrl('u');
+        h.type_text(text);
+        h.key(KeyCode::Enter);
+        assert!(runs(&mut h).is_empty(), "{e:?} {text:?}");
+        assert_eq!(underlined(&mut h, 120, 34, text), mark, "{e:?} {text:?}\n{}", h.screen(120, 34));
+        assert!(h.screen(120, 34).contains(why), "{e:?} {text:?}\n{}", h.screen(120, 34));
     }
 }

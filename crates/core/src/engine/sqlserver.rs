@@ -637,6 +637,8 @@ static MSSQL_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     shape: FilterShape::Tokens,
     ci_collations: false,
     bracket_sets: true,
+    // `@a` is a variable, `$1` money: neither is a parameter of the filter's.
+    unbound_params: false,
     unknown_calls_asked: true,
     bool_words: false,
     iso_dates: true,
@@ -645,6 +647,12 @@ static MSSQL_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
 impl FilterSql for MssqlFilter {
     fn syntax(&self) -> &'static FilterSyntax {
         &MSSQL_FILTER_SYNTAX
+    }
+
+    /// The server's own: a character it does not know (a backslash, `?`, a backtick), a
+    /// variable without its name, a NUL.
+    fn unreadable(&self, text: &str) -> Option<usize> {
+        crate::sql::lexer::mssql::unreadable(text)
     }
 
     /// `N'…'`, `'` doubled (a backslash is an ordinary character); a line break or a NUL as

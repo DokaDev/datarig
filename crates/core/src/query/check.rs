@@ -6,8 +6,11 @@
 //!    (the text would leave the parentheses it is put in), no string or quoted name left open,
 //!    and no other token that would run on into what the app writes after the text (MySQL's
 //!    backslash outside a string at the end, which takes the next character; a quoted variable
-//!    name left open). The text is lexed with a blank after it, so a token can end past the
-//!    text: every part of the text a check reads is cut from it within its length.
+//!    name left open), no token the server's lexer cannot read (PostgreSQL's, SQLite's and SQL
+//!    Server's backslash outside a string, among others), and no parameter where the engine
+//!    has them (PostgreSQL's `$1`; SQLite's `?`, `:a`, `$a`, …): the filter binds no value.
+//!    Each is refused at its place. The text is lexed with a blank after it, so a token can end
+//!    past the text: every part of the text a check reads is cut from it within its length.
 //!    A text the server may read otherwise is read every way it may be: PostgreSQL's plain
 //!    strings with a backslash as `standard_conforming_strings = off` reads them, MySQL's text
 //!    in the other sql modes that read it differently. Another reading that leaves a string or
@@ -35,7 +38,7 @@
 //! attribute notation (`t.f`), a user-defined operator, and code a view or a policy runs.
 
 use super::{Filter, Query, Source, TableName, Target, compile, filter_sql};
-use crate::engine::{FilterCalls, FilterShape, FilterSyntax, Why};
+use crate::engine::{FilterCalls, FilterShape, FilterSql, Why};
 use crate::sql::dialect::Dialect;
 use crate::sql::lexer::{Lexing, Tok, Token, lex_backslash_strings, lex_in};
 use crate::sql::risk::{self, Class, Classifier, Danger, ReadOnlyBlock};
@@ -113,7 +116,7 @@ pub fn estimate_allowed(verdict: &FilterVerdict, text: &str, d: Dialect) -> Resu
 /// (`true`).
 pub fn has_subquery(text: &str, d: Dialect) -> bool {
     let Ok(rules) = filter_sql(d) else { return true };
-    let Ok(readings) = readings(text, d, rules.syntax()) else { return true };
+    let Ok(readings) = readings(text, d, rules) else { return true };
     readings.iter().any(|r| {
         let ws: Vec<&Token> = r.tokens.iter().filter(|t| !t.is_trivia()).collect();
         ws.windows(2).any(|w| {
@@ -149,6 +152,14 @@ pub enum LexProblem {
     /// The text reads as other tokens under a server setting (a backslash in a string):
     /// what runs depends on it.
     Ambiguous,
+    /// A token the server's lexer cannot read ([`FilterSql::unreadable`]): PostgreSQL's, SQLite's
+    /// and SQL Server's backslash outside a string, among others.
+    Unreadable,
+    /// A parameter, which has no value to bind in a filter
+    /// ([`crate::engine::FilterSyntax::unbound_params`]): PostgreSQL's `$1`, SQLite's `?`, `:a`,
+    /// `$a`, … (one left open, `$a(`, would take the parenthesis the app writes after the
+    /// filter).
+    Parameter,
 }
 
 /// How the compiled statement is not one read of the table with that filter.
@@ -184,8 +195,9 @@ pub fn check_filter(
     classifier: &Classifier,
     read_only: bool,
 ) -> Result<FilterVerdict, BarRefusal> {
-    let syntax = filter_sql(target.dialect).map_err(BarRefusal::Engine)?.syntax();
-    let readings = readings(text, target.dialect, syntax)?;
+    let rules = filter_sql(target.dialect).map_err(BarRefusal::Engine)?;
+    let syntax = rules.syntax();
+    let readings = readings(text, target.dialect, rules)?;
     let query =
         Query { filter: Some(Filter { text: text.to_string(), recognised: None }), ..Query::table(table.clone()) };
     let sql = compile(&query, target).sql;
@@ -317,24 +329,29 @@ struct Reading {
 /// rules.
 pub(super) fn lexical(text: &str, d: Dialect) -> Result<(), BarRefusal> {
     let rules = filter_sql(d).map_err(BarRefusal::Engine)?;
-    readings(text, d, rules.syntax()).map(|_| ())
+    readings(text, d, rules).map(|_| ())
 }
 
 /// The readings of `text` that the server may run ([`Dialect::filter_readings`]), after the
-/// lexical check of each by `syntax`, the engine's.
-fn readings(text: &str, d: Dialect, syntax: &FilterSyntax) -> Result<Vec<Reading>, BarRefusal> {
+/// lexical check of each by `rules`, the engine's.
+fn readings(text: &str, d: Dialect, rules: &dyn FilterSql) -> Result<Vec<Reading>, BarRefusal> {
     if text.trim().is_empty() {
         return Err(BarRefusal::Empty);
     }
     // A blank after the text: a string or a name left open runs over it.
     let ext = format!("{text} ");
+    // What the session's own reading refuses beyond the tokens' kinds: where the server's
+    // lexer stops reading the text, and parameters.
+    let own =
+        Own { unreadable: rules.unreadable(&ext).filter(|at| *at < text.len()), params: rules.syntax().unbound_params };
+    let syntax = rules.syntax();
     let all = d.filter_readings(text).into_iter().map(|lexing| match lexing {
         Lexing::In(read) => Reading { tokens: lex_in(&ext, read), dialect: read },
         Lexing::BackslashStrings => Reading { tokens: lex_backslash_strings(&ext), dialect: d },
     });
     let mut out: Vec<Reading> = Vec::new();
     for (i, r) in all.enumerate() {
-        match problems(&r.tokens, text, syntax.m_bang, i == 0) {
+        match problems(&r.tokens, text, syntax.m_bang, (i == 0).then_some(&own)) {
             Ok(()) => {}
             Err((problem, at, _)) if i == 0 => return Err(BarRefusal::Lexical { problem, at }),
             // A syntax error on the server: that reading does not run.
@@ -366,11 +383,27 @@ fn piece<'a>(t: &Token, text: &'a str) -> &'a str {
     &text[clamp(t, text)]
 }
 
+/// What the session's own reading of a filter refuses beyond the kinds of its tokens.
+struct Own {
+    /// Where the server's lexer stops reading the text ([`FilterSql::unreadable`]), within it.
+    unreadable: Option<usize>,
+    /// A parameter is refused ([`crate::engine::FilterSyntax::unbound_params`]).
+    params: bool,
+}
+
 /// The first token of one reading the filter may not hold: the problem, where, and whether the
 /// server would refuse the statement for it as a syntax error (a string or a parenthesis left
 /// open). `m_bang`: `/*M!` opens a comment the server runs; `own`: the reading is the
-/// session's (the first).
-fn problems(tokens: &[Token], text: &str, m_bang: bool, own: bool) -> Result<(), (LexProblem, Range<usize>, bool)> {
+/// session's (the first), with what it refuses besides.
+fn problems(
+    tokens: &[Token],
+    text: &str,
+    m_bang: bool,
+    own_reading: Option<&Own>,
+) -> Result<(), (LexProblem, Range<usize>, bool)> {
+    let own = own_reading.is_some();
+    let params = own_reading.is_some_and(|o| o.params);
+    let unreadable = own_reading.and_then(|o| o.unreadable);
     let mut open: Vec<Range<usize>> = Vec::new();
     for t in tokens.iter().filter(|t| t.start < text.len()) {
         let at = clamp(t, text);
@@ -391,6 +424,14 @@ fn problems(tokens: &[Token], text: &str, m_bang: bool, own: bool) -> Result<(),
             // another one such a token ends elsewhere than the session's does, and the text is
             // ambiguous (below).
             Tok::Op if own && t.end > text.len() && piece(t, text) == "\\" => LexProblem::Escape,
+            // A parameter has no value to bind; one left open takes the app's parenthesis. A
+            // prefix alone (SQLite's `:`, `@`, `$`, `#` without a name) is no parameter: the
+            // lexer cannot read it (below).
+            Tok::Param if params && (piece(t, text) == "?" || piece(t, text).chars().count() > 1) => {
+                LexProblem::Parameter
+            }
+            // Where the server's lexer stops reading the text (a NUL inside a token too).
+            _ if unreadable.is_some_and(|u| t.start <= u && u < t.end) => LexProblem::Unreadable,
             _ if own && t.end > text.len() && t.kind != Tok::Whitespace => LexProblem::Unterminated,
             Tok::LParen => {
                 open.push(at);

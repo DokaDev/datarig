@@ -1018,6 +1018,8 @@ static PG_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     shape: FilterShape::ParseTree,
     ci_collations: false,
     bracket_sets: false,
+    // `$1`: the filter binds no value.
+    unbound_params: true,
     unknown_calls_asked: false,
     bool_words: true,
     iso_dates: false,
@@ -1026,6 +1028,11 @@ static PG_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
 impl FilterSql for PgFilter {
     fn syntax(&self) -> &'static FilterSyntax {
         &PG_FILTER_SYNTAX
+    }
+
+    /// A backslash, `{`, `}`, a `$` alone or a control character outside a string.
+    fn unreadable(&self, text: &str) -> Option<usize> {
+        crate::sql::lexer::unreadable(text)
     }
 
     /// `'…'`, or an escape string (`E'…'`) when it holds a backslash or a line break: it reads

@@ -13,6 +13,8 @@
 "table.filter.why.unterminated" = "a string or a quoted name does not end"
 "table.filter.why.escape" = "a backslash at the end would take the character after it"
 "table.filter.why.ambiguous" = "a backslash in a string may be read otherwise, so what would run is not known"
+"table.filter.why.unreadable" = "the server cannot read the marked text"
+"table.filter.why.parameter" = "a parameter has no value to bind in a filter"
 "table.filter.why.not_one_select" = "not one condition on this table"
 "table.filter.why.source" = "it would read another table or other columns"
 "table.filter.why.set_operation" = "UNION, INTERSECT and EXCEPT are not allowed"

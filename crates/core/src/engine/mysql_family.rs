@@ -851,6 +851,8 @@ static FAMILY_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     shape: FilterShape::Tokens,
     ci_collations: true,
     bracket_sets: false,
+    // `$1` is a name; `?` is left to the checks after the lexical one, which refuse it.
+    unbound_params: false,
     unknown_calls_asked: false,
     bool_words: true,
     iso_dates: false,
@@ -859,6 +861,13 @@ static FAMILY_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
 impl FilterSql for FamilyFilter {
     fn syntax(&self) -> &'static FilterSyntax {
         &FAMILY_FILTER_SYNTAX
+    }
+
+    /// Not by the lexer: the filter refuses a backslash outside a string, which takes the
+    /// character after it, by a rule of its own ([`crate::query::LexProblem::Escape`]), and the
+    /// classifier refuses what the server cannot read.
+    fn unreadable(&self, _: &str) -> Option<usize> {
+        None
     }
 
     /// Plain only when the session's character set is known to be `utf8mb4` and it holds no

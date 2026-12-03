@@ -172,6 +172,8 @@ fn every_refusal_has_its_own_words() {
         BarRefusal::RefusedCalls(vec!["pg_sleep".into()]),
         BarRefusal::UncheckedCalls(vec!["my_fn".into()]),
         BarRefusal::ReadOnly(ReadOnlyBlock::ReadWrite),
+        lex(LexProblem::Unreadable),
+        lex(LexProblem::Parameter),
     ];
     let words: Vec<String> = all.iter().map(|r| refusal_why(&i18n, r)).collect();
     for (i, w) in words.iter().enumerate() {

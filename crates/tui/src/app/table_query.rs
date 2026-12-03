@@ -501,6 +501,8 @@ pub(super) fn refusal_why(i18n: &I18n, r: &BarRefusal) -> String {
             LexProblem::Unterminated => Label::TableFilterWhyUnterminated,
             LexProblem::Escape => Label::TableFilterWhyEscape,
             LexProblem::Ambiguous => Label::TableFilterWhyAmbiguous,
+            LexProblem::Unreadable => Label::TableFilterWhyUnreadable,
+            LexProblem::Parameter => Label::TableFilterWhyParameter,
         }),
         BarRefusal::Shape { problem, .. } => label(match problem {
             ShapeProblem::NotOneSelect => Label::TableFilterWhyNotOneSelect,

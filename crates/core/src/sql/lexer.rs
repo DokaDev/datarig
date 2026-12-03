@@ -383,6 +383,27 @@ pub fn lex_from(src: &str, d: Dialect, state: LexState) -> Vec<Token> {
     }
 }
 
+/// The characters PostgreSQL's scanner reads as operators (`op_chars` of scan.l) or as one
+/// character a rule of the grammar takes (`self`, but for those the lexer gives kinds of their
+/// own: `,`, `(`, `)`, `.`, `;`).
+const PG_OPERATOR_CHARS: &str = "~!@#^&|`?+-*/%<>=[]:";
+
+/// Where PostgreSQL stops reading `src` with an error: the first byte of the first character
+/// outside a string, a quoted name, a dollar-quoted string and a comment that its scanner takes
+/// only as a character of its own, which no rule of the grammar takes (a backslash, `{` or `}`,
+/// a `$` that starts no parameter nor dollar quote, a control character that is no blank), or
+/// of a NUL anywhere (a statement cannot carry one). `None` when it reads every token.
+pub fn unreadable(src: &str) -> Option<usize> {
+    let token = lex(src)
+        .into_iter()
+        .find(|t| t.kind == Tok::Op && !t.text(src).chars().all(|c| PG_OPERATOR_CHARS.contains(c)))
+        .map(|t| t.start);
+    match (token, src.find('\0')) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// [`lex`] as a server with `standard_conforming_strings = off` reads the text: a backslash
 /// escapes the next character in a plain `'…'` string too. Only the safety checks use it
 /// (`risk`), to see what such a server would run.
