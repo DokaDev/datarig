@@ -203,7 +203,8 @@ pub struct ConnectOptions {
     /// (its own `BEGIN READ ONLY`, or `SET TRANSACTION READ ONLY` first in the user's block),
     /// and the session starts with `default_transaction_read_only = on` as a second layer;
     /// when the server ignores that (a pooler), [`DbEvent::ReadOnlyPerTransaction`] follows
-    /// `Connected`.
+    /// `Connected`, and when a pooler refuses it, the session connects again without it and
+    /// says so ([`DbEvent::StartupOptionsRefused`]).
     pub read_only: bool,
     /// On a read-only session, the functions that are not built-ins its environment lets run
     /// (`read_only_functions`). MySQL and MariaDB: the query session checks every statement again

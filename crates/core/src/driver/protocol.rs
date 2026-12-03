@@ -1492,6 +1492,15 @@ pub enum DbEvent {
     /// session runs instead (never for the session, which could outlive the transaction on a
     /// pooled connection).
     ContextPerTransaction,
+    /// Sent after `Connected` of a PostgreSQL session, and after the `ReadOnlyPerTransaction`,
+    /// `ContextPerTransaction` and `Context` that follow it, when a connection pooler refused the
+    /// startup options the session was given (the read-only default, a schema's search path: a
+    /// pooler that neither tracks nor ignores them, as PgBouncer by default): the session
+    /// connected once more without them (a DSN's own options kept), and is read-only and in its
+    /// schema per transaction instead, as behind a pooler that drops them. A statement that
+    /// cannot run in a transaction then fails in a schema of its own
+    /// ([`DbError::NeedsNoTransaction`]).
+    StartupOptionsRefused,
     /// Sent right before `Encryption` and `Connected` of a PostgreSQL query session with
     /// start-up statements ([`super::ConnectOptions::session_sql`]) whose connection is not
     /// known to be direct (a pooler): they go first in each transaction as `SET LOCAL` instead

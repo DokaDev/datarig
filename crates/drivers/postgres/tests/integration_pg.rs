@@ -4837,6 +4837,149 @@ async fn behind_a_pooler_the_path_is_set_in_each_transaction() {
     assert!(!added.iter().any(|s| format!("{s:?}").contains("search_path")), "{added:?}");
 }
 
+/// A pooler that refuses the startup options (PgBouncer without `options` in
+/// `ignore_startup_parameters`): a read-only profile's metadata and query sessions, and a
+/// session in a schema of its own, are refused once with them and connect once more without
+/// them, which they say after what they say of themselves. Each transaction is then read-only
+/// and in the schema, nothing is set for the session, and a statement that cannot run in a
+/// transaction says so. A session with no option of the app's sends none and is told nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pooler_that_refuses_the_startup_options_gets_them_per_transaction() {
+    use datarig_core::driver::SessionContext;
+    let Some(url) = pg_url("a_pooler_that_refuses_the_startup_options_gets_them_per_transaction") else { return };
+    let pid = std::process::id();
+    let schema = format!("zz_refuse_{pid}");
+    let _guard = SchemaGuard::new(&url, &schema);
+    for sql in [
+        format!("CREATE SCHEMA {schema}"),
+        format!("CREATE TABLE {schema}.zz_rt (x int)"),
+        format!("INSERT INTO {schema}.zz_rt SELECT generate_series(1, 3)"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let read_only = "-c default_transaction_read_only=on";
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    proxy.refuse_options();
+    let purl = proxy.url(&url);
+    for (n, role) in [SessionRole::Meta, SessionRole::Query].into_iter().enumerate() {
+        let mut c = Conn::open_with(&purl, role, true).await;
+        c.wait(|e| matches!(e, DbEvent::ReadOnlyPerTransaction), 5).await;
+        c.wait(|e| matches!(e, DbEvent::StartupOptionsRefused), 5).await;
+        // Refused once with the option; the attempt without it carried no options at all.
+        assert_eq!(*proxy.options.lock().unwrap(), vec![read_only; n + 1], "{role:?}");
+        assert_eq!(*proxy.refused.lock().unwrap(), n + 1, "{role:?}");
+    }
+    let mut q = Conn::open_with(&purl, SessionRole::Query, true).await;
+    let shown = q.run(1, "SHOW default_transaction_read_only").await;
+    assert_eq!(cell(&shown).as_deref(), Some("off"), "nothing set for the session");
+    assert!(read_only_refusal(&q.run(2, &format!("INSERT INTO {schema}.zz_rt VALUES (9)")).await));
+    assert!(matches!(q.run(3, "BEGIN").await, DbEvent::Done { .. }));
+    assert!(read_only_refusal(&q.run(4, &format!("DELETE FROM {schema}.zz_rt")).await));
+    assert!(matches!(q.run(5, "ROLLBACK").await, DbEvent::Done { .. }));
+    drop(q);
+    // The profile's defaults: no option of the app's, so nothing is refused or said.
+    let refused = *proxy.refused.lock().unwrap();
+    let mut d = Conn::open(&purl, SessionRole::Query).await;
+    assert_eq!(cell(&d.run(1, "SELECT 1").await).as_deref(), Some("1"));
+    assert_eq!(*proxy.refused.lock().unwrap(), refused);
+    while let Ok(ev) = d.rx.try_recv() {
+        assert!(!matches!(ev, DbEvent::StartupOptionsRefused | DbEvent::ReadOnlyPerTransaction), "{ev:?}");
+    }
+    drop(d);
+    // A schema tab, through a proxy of its own (its wire is checked).
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    proxy.refuse_options();
+    let ctx = SessionContext { database: None, schema: Some(schema.clone()) };
+    let mut c = Conn::open_in(&proxy.url(&url), SessionRole::Query, false, ctx).await;
+    c.wait(|e| matches!(e, DbEvent::ContextPerTransaction), 5).await;
+    let DbEvent::Context { schemas, .. } = c.wait(|e| matches!(e, DbEvent::Context { .. }), 5).await else {
+        unreachable!()
+    };
+    assert_eq!(schemas, [schema.clone(), "public".to_string()], "asked with the path set");
+    c.wait(|e| matches!(e, DbEvent::StartupOptionsRefused), 5).await;
+    assert_eq!(*proxy.options.lock().unwrap(), [format!("-c search_path=\"{schema}\",\\ public")]);
+    assert_eq!(cell(&c.run(1, "SELECT count(*) FROM zz_rt").await).as_deref(), Some("3"));
+    assert!(matches!(c.run(2, "INSERT INTO zz_rt VALUES (4)").await, DbEvent::Done { .. }));
+    assert_eq!(cell(&c.run(3, "SHOW search_path").await), Some(format!("{schema}, public")));
+    let ev = c.run(4, "VACUUM zz_rt").await;
+    assert!(matches!(&ev, DbEvent::Failed { error: DbError::NeedsNoTransaction(_), .. }), "{ev:?}");
+    assert_eq!(cell(&c.run(5, "SELECT count(*) FROM zz_rt").await).as_deref(), Some("4"));
+    drop(c);
+    let sent = proxy.sent();
+    let blocks = pg_proxy::check_wire(&sent, "zz_rt");
+    assert!(blocks >= 4, "{blocks} blocks: {sent:#?}");
+}
+
+/// `url` with `password` in place of its own.
+fn with_password(url: &str, password: &str) -> String {
+    let (scheme, rest) = url.split_once("://").expect("a URL");
+    let (login, host) = rest.rsplit_once('@').expect("a URL with a user");
+    let user = login.split_once(':').map_or(login, |(u, _)| u);
+    format!("{scheme}://{user}:{password}@{host}")
+}
+
+/// `url` naming database `database` in place of its own.
+fn with_database(url: &str, database: &str) -> String {
+    let (head, query) = url.split_once('?').map_or((url, None), |(h, q)| (h, Some(q)));
+    let at = head.find("://").map_or(0, |i| i + 3);
+    let base = head[at..].find('/').map_or(head, |i| &head[..at + i]);
+    format!("{base}/{database}{}", query.map(|q| format!("?{q}")).unwrap_or_default())
+}
+
+/// How a session of `role` at `url` failed to connect: its error, and whether it was a password's.
+async fn connect_failure(url: &str, role: SessionRole, read_only: bool) -> (DbError, bool) {
+    let cfg = ConnectionConfig { name: "it".into(), dsn: Some(url.to_string()), ..ConnectionConfig::test_db() };
+    let (tx, mut rx) = unbounded_channel();
+    let _session = PgDriver.connect(&cfg, role, opts(role).read_only(read_only), tx);
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("no answer") {
+            Some(DbEvent::ConnectFailed { error, auth }) => return (error, auth),
+            Some(DbEvent::Connected) => panic!("connected"),
+            Some(_) => {}
+            None => panic!("closed without a failure"),
+        }
+    }
+}
+
+/// Only a pooler's refusal of the startup options connects once more, and only once, without
+/// the app's own options (a DSN's own stay): a failure then (refused again, a password) is the
+/// one told. A wrong password or a database that is not there, with the options, is told at
+/// once and not tried again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_startup_is_tried_again_once_and_only_for_the_options() {
+    let Some(url) = pg_url("a_refused_startup_is_tried_again_once_and_only_for_the_options") else { return };
+    let read_only = "-c default_transaction_read_only=on";
+    let refusing = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    refusing.refuse_options();
+    let purl = refusing.url(&url);
+    let sep = if purl.contains('?') { '&' } else { '?' };
+    let own = "-c statement_timeout=5000";
+    let dsn = format!("{purl}{sep}options=-c%20statement_timeout%3D5000");
+    // The DSN's own options are refused again, without the app's: that refusal is told.
+    let (error, auth) = connect_failure(&dsn, SessionRole::Query, true).await;
+    assert!(!auth && error.raw().contains("unsupported startup parameter in options: statement_timeout"), "{error:?}");
+    assert_eq!(*refusing.options.lock().unwrap(), [format!("{own} {read_only}"), own.to_string()]);
+    // With no option of the app's there is nothing to leave out: one try.
+    let (error, _) = connect_failure(&dsn, SessionRole::Query, false).await;
+    assert!(error.raw().contains("statement_timeout"), "{error:?}");
+    assert_eq!(refusing.options.lock().unwrap().len(), 3);
+    // Refused, then a wrong password: the password's failure is told.
+    let (error, auth) = connect_failure(&with_password(&purl, "zz-wrong"), SessionRole::Query, true).await;
+    assert!(auth, "{error:?}");
+    assert_eq!(refusing.options.lock().unwrap().len(), 4, "one try with the option, one without");
+    assert_eq!(*refusing.refused.lock().unwrap(), 4);
+    // Behind a pooler that passes the options on, other failures are not tried again.
+    let dropping = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let durl = dropping.url(&url);
+    let (error, auth) = connect_failure(&with_password(&durl, "zz-wrong"), SessionRole::Meta, true).await;
+    assert!(auth, "{error:?}");
+    assert_eq!(*dropping.dropped.lock().unwrap(), 1, "a password's failure is not tried again");
+    let missing = with_database(&durl, &format!("zz_missing_{}", std::process::id()));
+    let (error, auth) = connect_failure(&missing, SessionRole::Query, true).await;
+    assert!(!auth && error.raw().contains("does not exist"), "{error:?}");
+    assert_eq!(*dropping.dropped.lock().unwrap(), 2, "nor is a missing database");
+}
+
 /// Behind a pooler that drops the startup `options`, `COMMIT AND CHAIN` and
 /// `ROLLBACK AND CHAIN` open a new transaction, which gets `SET LOCAL search_path …` with its
 /// next statement like any new block (the old one's ended with it): unqualified names resolve in

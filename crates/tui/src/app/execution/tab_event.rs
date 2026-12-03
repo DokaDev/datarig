@@ -245,6 +245,11 @@ impl App {
             DbEvent::SessionPerTransaction { refused } => Some(self.session_per_transaction_notice(profile, refused)),
             _ => None,
         };
+        // A connection pooler refused the startup options: said once per profile.
+        let options_refused = match &ev {
+            DbEvent::StartupOptionsRefused => self.options_refused_notice(profile),
+            _ => None,
+        };
         // A statement run again for the user that the allowlist refused (the server's side of
         // it, asked right before): said as a refusal, with the reason.
         let released = self.tabs.get(id).is_some_and(|t| t.exec.paging == Paging::Released);
@@ -550,6 +555,13 @@ impl App {
                     t.exec.run.notes.push(m.clone());
                 }
                 per_transaction.clone()
+            }
+            // After what the session said of itself, which it covers. Said in the run's Messages.
+            DbEvent::StartupOptionsRefused => {
+                if let Some(m) = &options_refused {
+                    t.exec.run.notes.push(m.clone());
+                }
+                options_refused
             }
             DbEvent::ContextPerTransaction => {
                 let schema = t.context.schema.clone().unwrap_or_default();
