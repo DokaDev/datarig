@@ -99,7 +99,7 @@
 //! and what the server said of a statement beyond its outcome (`DbEvent::Info`: the id an
 //! `INSERT` generated, warnings, the server's own words, result sets it did not keep).
 
-use crate::engine::{Family, Greeting};
+use crate::engine::{Family, Greeting, SessionNames};
 use crate::link::{Closed, Link, Next};
 use crate::session::{Gate, Killer, Tracked, my_error};
 use crate::values::{column_meta, display};
@@ -107,7 +107,7 @@ use datarig_core::driver::{
     CancelFailure, CancelMark, Cell, ColumnMeta, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, Isolation, Outcome,
     OwnSession, PagingMode, ServerEnd, SessionValues, StatementInfo, TxOutcome, TxRule, TxStep,
 };
-use datarig_core::engine::{Fact, ServerFacts, Version};
+use datarig_core::engine::ServerFacts;
 use datarig_core::sql::dialect::{Dialect, DollarQuotes};
 use datarig_core::sql::lexer::mysql::{has_dollar_opener, has_m_bang};
 use datarig_core::sql::lexer::{Tok, Token, lex_in};
@@ -233,6 +233,11 @@ struct Env<'a> {
     greeting: Greeting,
     /// What the server is, as the session's connection found it (from the same greeting).
     facts: &'a ServerFacts,
+    /// The engine the server's version line names, at the version the session's settings are
+    /// named for: the reads of the app's own that the server answers from its catalogue (the
+    /// allowlist's question) and their bounds (a count's time limit and lock wait) are written as
+    /// it has them, behind a greeting of either engine.
+    names: SessionNames,
 }
 
 /// What statements change in the session, as the server confirmed it.
@@ -524,6 +529,7 @@ pub(crate) async fn query_loop(
         read_only_cx: ReadOnlyContext { allowed: settings.read_only_functions, ..ReadOnlyContext::default() },
         greeting,
         facts: &facts,
+        names: SessionNames::of(&facts),
     };
     let dollar_quotes = crate::engine::dollar_quotes(&facts);
     let dialect = crate::engine::dialect(&greeting, tracked.mode(dollar_quotes));
@@ -1704,7 +1710,7 @@ async fn hold_mode(conn: &mut Conn, link: &mut Link, env: &Env<'_>, s: &mut Stat
     if !std::mem::take(&mut s.unheld) || link.tainted() {
         return Ok(None);
     }
-    let hold = crate::session::hold_read_only(&crate::engine::SessionNames::of(env.facts));
+    let hold = crate::session::hold_read_only(&env.names);
     match link.guard(None, conn.query_drop(hold)).await? {
         Ok(()) => {
             s.tracked.update(conn);
@@ -2366,7 +2372,7 @@ async fn asked_server(
         Ok(names) => names,
         Err(why) => return Ok(Err(DbError::NotRepeatable(why))),
     };
-    let ask = check_sql(&names, s.dialect, &env.greeting, &crate::engine::greeting_version(env.facts));
+    let ask = check_sql(&names, s.dialect, &env.names);
     env.busy.store(true, Ordering::SeqCst);
     type Answer = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
     let answer = match ask.as_slice() {
@@ -2395,7 +2401,7 @@ async fn asked_server(
         Ok(Some((_, Some(view), _, _, _))) => Err(DbError::NotRepeatable(NotRepeatable::NotATable(view))),
         Ok(Some((isolation, None, statement, lock, sort))) => Ok(Asked {
             isolation: isolation.unwrap_or_default(),
-            statement: statement.as_deref().and_then(|v| env.greeting.family().session_limit(v)),
+            statement: statement.as_deref().and_then(|v| env.names.family().session_limit(v)),
             lock: lock.and_then(|v| v.trim().parse().ok()),
             sort_length: sort.and_then(|v| v.trim().parse().ok()),
         }),
@@ -2436,24 +2442,22 @@ pub(crate) fn bounded_select(
     f.bounded_select(sql, statement, asked.lock, hints)
 }
 
-/// The text a count or a group count of the app's own sends for `sql`, with the time limit it
+/// The text a count or a group count of the app's own sends for `sql` to a server of family `f`
+/// (the engine its version line names, whatever greets: the allowlist's question that comes
+/// first named that engine's time limit, which the other engine lacks), with the time limit it
 /// applies. With `limit`, [`bounded_select`]. Without one (`[results] count_timeout = "off"`),
-/// on a session whose reports name one engine, the lock wait bound alone
-/// ([`Family::lock_bounded_select`]): a lock another session holds ends it with `LockTimeout`,
-/// as with a limit, and no time limit is added. On a session whose reports name two engines
-/// (`disagree`) it is sent as written: the bound in the greeting's form may not read on the
-/// other engine. `sql` as written for a text that does not start with `SELECT`.
+/// the lock wait bound alone ([`Family::lock_bounded_select`]): a lock another session holds
+/// ends it with `LockTimeout`, as with a limit, and no time limit is added. `sql` as written for
+/// a text that does not start with `SELECT`.
 pub(crate) fn count_text<'a>(
     sql: &'a str,
     limit: Option<Duration>,
     asked: &Asked,
     f: &dyn Family,
-    disagree: bool,
 ) -> (std::borrow::Cow<'a, str>, Option<Duration>) {
     let bounded = match limit {
         Some(l) => bounded_select(sql, l, asked, f, "").map(|(text, applied)| (text, Some(applied))),
-        None if !disagree => f.lock_bounded_select(sql, asked.lock).map(|text| (text, None)),
-        None => None,
+        None => f.lock_bounded_select(sql, asked.lock).map(|text| (text, None)),
     };
     match bounded {
         Some((text, applied)) => (text.into(), applied),
@@ -2520,23 +2524,23 @@ fn name_parts(name: &str) -> Vec<String> {
 }
 
 /// The question [`asked_server`] asks for `names` (every name a statement writes, as
-/// `risk::mysql::names` gives them) on the server of greeting `g`, in the greeting's form: the
-/// session's transaction isolation (its variable named by version `v`,
-/// [`crate::engine::greeting_version`]) and the time limit of a `SELECT`, and the first of them
-/// that is a view or a table of the server's own (`information_schema.TABLES` rows other than
-/// `BASE TABLE` and MariaDB's `SYSTEM VERSIONED`), compared without case; on MariaDB the
-/// session's lock wait too ([`Asked::lock`]). A name may be a table of the current database, a
-/// database's table (`db.t`), a column of a table (`t.c`, `db.t.c`) or an alias: every reading
-/// that can name a table is asked about. In one statement or more, as the family writes it
-/// ([`Family::check_sql`]).
-pub(crate) fn check_sql(names: &[String], d: Dialect, g: &Greeting, v: &Fact<Version>) -> Vec<String> {
+/// `risk::mysql::names` gives them) on the server the session's names `n` are of (the engine
+/// its version line names, whatever greets): the session's transaction isolation (its variable
+/// as `n` names it) and the time limit of a `SELECT` as that engine names it, and the first of
+/// the names that is a view or a table of the server's own (`information_schema.TABLES` rows
+/// other than `BASE TABLE` and MariaDB's `SYSTEM VERSIONED`), compared without case; on MariaDB
+/// the session's lock wait too ([`Asked::lock`]). A name may be a table of the current
+/// database, a database's table (`db.t`), a column of a table (`t.c`, `db.t.c`) or an alias:
+/// every reading that can name a table is asked about. In one statement or more, as the family
+/// writes it ([`Family::check_sql`]).
+pub(crate) fn check_sql(names: &[String], d: Dialect, n: &SessionNames) -> Vec<String> {
     let cond = name_condition(names, d);
     let lookup = format!(
         "(SELECT CONCAT(t.TABLE_SCHEMA, '.', t.TABLE_NAME) \
          FROM information_schema.TABLES t WHERE t.TABLE_TYPE NOT IN ('BASE TABLE', 'SYSTEM VERSIONED') \
          AND ({cond}) LIMIT 1)"
     );
-    g.family().check_sql(g.isolation_var(v), &lookup)
+    n.family().check_sql(n.isolation_var(), &lookup)
 }
 
 /// The rows of `information_schema.TABLES t` that `names` may name, without case: a bare name a
@@ -2834,7 +2838,7 @@ async fn count(
         Err(why) => return Ok((Err(why), false)),
     };
     let snapshot = in_snapshot(s, &asked);
-    let (text, applied) = count_text(sql, limit, &asked, env.greeting.family(), env.facts.reports_disagree());
+    let (text, applied) = count_text(sql, limit, &asked, env.names.family());
     let result = read_own(conn, link, env, s, &text, was_open, applied).await?;
     let result = result.and_then(|counted| match counted {
         Some(n) => n.trim().parse::<u64>().map_err(|_| DbError::NoResult),

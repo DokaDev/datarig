@@ -57,7 +57,7 @@ pub(super) async fn group_count(
         Err(why) => return Ok((Err(why), false)),
     };
     let snapshot = in_snapshot(s, &asked);
-    let (text, applied) = count_text(sql, limit, &asked, env.greeting.family(), env.facts.reports_disagree());
+    let (text, applied) = count_text(sql, limit, &asked, env.names.family());
     let read = read_own_as(conn, link, env, s, &text, was_open, applied, OwnWant::Rows).await?;
     let counted = read.and_then(|got| match got {
         OwnGot::Rows(GroupRows { rows, prefixed, inexact }) => GroupCounts::from_rows(rows).map(|mut counts| {

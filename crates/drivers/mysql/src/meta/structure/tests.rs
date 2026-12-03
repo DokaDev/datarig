@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::family_of;
+use crate::engine::{Greeting, family_of};
 use datarig_core::engine::Version;
 use datarig_core::sql::dialect::{DollarQuotes, MySqlMode};
 
@@ -466,34 +466,49 @@ fn expressions_are_unescaped_once_on_mysql() {
     assert_eq!(parse_my(&plain).unwrap().checks[0].expression, r"`s` <> 'a\b'");
 }
 
-/// A session whose facts know no version reads the statement of its greeting's number, as one
-/// that knows it does; on MySQL that number decides which newer parts the read names, on
-/// MariaDB it decides none.
+/// A session whose facts know no version reads the statement of its greeting's number when its
+/// greeting and version line name one engine, as one that knows it does; on MySQL that number
+/// decides which newer parts the read names, on MariaDB it decides none. When the greeting names
+/// the other engine, the session reads the statement of the engine its line names, at the
+/// number the line starts with: the one a session straight to such a server reads, or with no
+/// number every part the engine has.
 #[test]
-fn an_unknown_version_reads_the_greetings_form() {
-    use crate::engine::structure_version;
+fn an_unknown_version_reads_the_greetings_form_and_another_engine_the_lines() {
     use crate::engine::tests::structure_version_rows;
-    let maria = statement(Greeting { mariadb: true, handshake: Version::new(11, 4, 13) }, Dialect::MySql(MY), "s", "t");
+    use crate::engine::{SessionNames, structure_version};
+    use datarig_core::engine::EngineId;
+    let d = Dialect::MySql(MY);
+    let maria = statement(Greeting { mariadb: true, handshake: Version::new(11, 4, 13) }, d, "s", "t");
     let mut unknown = 0;
     for (g, f, _) in structure_version_rows() {
-        let at = statement_at(g, structure_version(&f), Dialect::MySql(MY), "s", "t");
-        assert_eq!(at, statement(g, Dialect::MySql(MY), "s", "t"), "{f:?}");
+        let at = statement_at(SessionNames::of(&f).family(), structure_version(&f), d, "s", "t");
+        let line = f.version_text.as_deref().and_then(Version::parse);
+        // The engine and number read: the greeting's, or the line's when it names the other engine.
+        let (mariadb, v) = match (f.reports_disagree(), line) {
+            (false, _) => (g.mariadb, Some(g.handshake)),
+            (true, line) => (f.engine() == EngineId::MariaDb, line),
+        };
+        assert_ne!(f.reports_disagree(), g.mariadb == mariadb, "{f:?}");
+        if let Some(v) = v {
+            assert_eq!(at, statement(Greeting { mariadb, handshake: v }, d, "s", "t"), "{f:?}");
+        }
         let parts = ["x.EXPRESSION", "CHECK_CONSTRAINTS", "tc.ENFORCED", "@@GLOBAL.partial_revokes"]
             .map(|part| at.contains(part));
-        let want = match (g.mariadb, g.handshake) {
+        let want = match (mariadb, v) {
             (true, _) => {
                 // One statement on every version of MariaDB.
                 assert_eq!(at, maria, "{f:?}");
                 [false, true, false, false]
             }
-            (false, v) if v >= Version::new(8, 0, 16) => [true, true, true, true],
-            (false, v) if v >= Version::new(8, 0, 13) => [true, false, false, false],
-            (false, _) => [false, false, false, false],
+            (false, None) => [true, true, true, true],
+            (false, Some(v)) if v >= Version::new(8, 0, 16) => [true, true, true, true],
+            (false, Some(v)) if v >= Version::new(8, 0, 13) => [true, false, false, false],
+            (false, Some(_)) => [false, false, false, false],
         };
         assert_eq!(parts, want, "{f:?}");
         unknown += usize::from(!matches!(f.version, datarig_core::engine::Fact::Known(_)));
     }
-    assert_eq!(unknown, 7, "every unknown version is read");
+    assert_eq!(unknown, 11, "every unknown version is read");
 }
 
 /// Reading a table's estimates opens the table when the server has none cached: the structure
