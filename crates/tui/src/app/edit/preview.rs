@@ -196,11 +196,12 @@ impl App {
         self.judged_target(t, rs, &p.target, p.format).withheld.clone()
     }
 
-    /// After every event: the preview closes when it is no longer current, and says so.
+    /// After every event: the preview closes when it is no longer current, and says so; its
+    /// answer keys are ignored for a moment.
     pub(super) fn sweep_edit_preview(&mut self) {
         if self.overlays.edit_preview().is_some() && !self.edit_preview_current() {
             self.overlays.close(OverlayKind::EditPreview);
-            self.flash(Notice::new(Label::EditPreviewClosed, Level::Info));
+            self.ask_ended(Label::EditPreviewClosed);
         }
     }
 
@@ -357,7 +358,7 @@ impl App {
         if let Some(why) = self.edit_preview_choice_gone() {
             let reason = self.i18n.msg(&self.edit_preview_gone_words(&why)).to_string();
             self.overlays.close(OverlayKind::EditPreview);
-            return self.say_cant_apply(reason);
+            return self.ask_ended(Msg::EditPreviewCantApply { reason });
         }
         let Some(m) = self.edit_preview_model() else { return };
         let Planned::Ready(plan) = &m.planned else {
@@ -375,9 +376,17 @@ impl App {
             p.again = true;
             return;
         }
-        // Asked again: the connection, its environment, the format and the rows' binding.
-        if self.edit_gate().is_none_or(|(_, f, b)| b != bound || f != format) || !self.edit_preview_current() {
-            return self.overlays.close(OverlayKind::EditPreview);
+        // Asked again: the connection, its environment, the format and the rows' binding. The
+        // preview closes saying why, and its answer keys are ignored for a moment.
+        let gate = self.edit_check();
+        if !gate.as_ref().is_ok_and(|(_, f, b)| *b == bound && *f == format) || !self.edit_preview_current() {
+            self.overlays.close(OverlayKind::EditPreview);
+            let said = match gate {
+                Err(Some(off)) => off.notice,
+                _ => Notice::new(Label::EditPreviewClosed, Level::Info),
+            };
+            self.guard_answers(said.msg.clone());
+            return self.flash(said);
         }
         let tx = match self.tabs.get(tab) {
             Some(t) if self.manual_commit(tab) => ApplyTx::Keep { idle_timeout: self.manual_idle_timeout(t) },
