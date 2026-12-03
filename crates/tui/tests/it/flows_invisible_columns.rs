@@ -12,7 +12,8 @@ use datarig_core::config::Config;
 use datarig_core::driver::DbCommand;
 use datarig_core::driver::DbEvent;
 use datarig_core::driver::keys::{CatalogColumn, OrderKeys};
-use datarig_core::driver::{ColumnMeta, ValueKind};
+use datarig_core::driver::structure::{ColumnFill, KeyConstraint, RelationKind, StructureColumn, TableStructure};
+use datarig_core::driver::{ColumnMeta, ExportGuard, ValueKind};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
 use datarig_i18n::Lang;
@@ -266,4 +267,86 @@ fn the_choice_is_kept_per_table() {
     sent.append(&mut h.sent());
     assert_eq!(reads(&sent), ["SELECT *, `secret` FROM `shop`.`users`"], "chosen after a restart");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The table's structure as the metadata session reads it: `columns` (integers) keyed by `id`,
+/// those in `invisible` left out of `SELECT *`.
+fn structure(columns: &[&str], invisible: &[&str]) -> TableStructure {
+    let mut s = TableStructure::new(RelationKind::Table);
+    s.columns = columns
+        .iter()
+        .map(|name| StructureColumn {
+            name: (*name).into(),
+            type_name: "int".into(),
+            not_null: *name == "id",
+            default: None,
+            fill: ColumnFill::Default,
+            enum_labels: Vec::new(),
+            collation: None,
+            invisible: invisible.contains(name),
+        })
+        .collect();
+    s.primary_key =
+        Some(KeyConstraint { name: "PRIMARY".into(), columns: vec!["id".into()], definition: String::new() });
+    s
+}
+
+/// The active tab's run answered with a first page of rows of `columns`, the server holding more
+/// (its statement let go first).
+fn first_page(h: &mut Harness, columns: &[&str]) {
+    let index = h.app.tabs.active_index();
+    let id = h.app.tab().exec.query_id;
+    let metas = columns.iter().map(|n| ColumnMeta::new((*n).into(), "int".into(), ValueKind::Integer, None)).collect();
+    let rows = (1..=10).map(|i| columns.iter().map(|_| Some(i.to_string())).collect()).collect();
+    // A MySQL session lets the statement go before the page, as when it keeps no rows open.
+    h.tab_db(index, DbEvent::Released { id });
+    h.tab_db(index, DbEvent::Page { id, columns: Some(metas), rows, more: true, elapsed: Duration::ZERO });
+    h.sent();
+}
+
+/// Every row of the active tab exported to a file named `name`, the table's structure `s`: the
+/// first statement the export sends, and its guard.
+fn export_first(h: &mut Harness, name: &str, s: TableStructure) -> (String, ExportGuard) {
+    let path = std::env::temp_dir().join(format!("datarig-invisible-export-{}-{name}.csv", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    h.command(&format!("export {}", path.display()));
+    h.meta_db("local-my", DbEvent::Structure { schema: "shop".into(), table: "users".into(), result: Ok(Box::new(s)) });
+    assert_eq!(h.overlay_kind(), None, "{name}: an export of the table's own read asks nothing");
+    let start = std::time::Instant::now();
+    loop {
+        let sent = h.sent().into_iter().find_map(|c| match c {
+            DbCommand::Export { sql, guard, .. } => Some((sql, guard)),
+            _ => None,
+        });
+        if let Some(sent) = sent {
+            return sent;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{name}: no export was sent: {}", said(h));
+        h.app.pump_exports(Duration::from_millis(50));
+    }
+}
+
+/// Every row of a table tab is exported by the table's key, in chunks, whether its invisible
+/// columns are chosen or not: the result is compared with the table's visible columns (then the
+/// chosen ones), never with a column `SELECT *` leaves out.
+#[test]
+fn an_export_reads_the_table_by_its_key_with_or_without_its_invisible_columns() {
+    for driver in ["mysql", "mariadb"] {
+        let s = structure(&["id", "secret", "name"], &["secret"]);
+        let mut h = open(driver, Lang::En);
+        keys(&mut h, &["id", "secret", "name"], &["secret"]);
+        first_page(&mut h, &["id", "name"]);
+        let plain = export_first(&mut h, &format!("{driver}-plain"), s.clone());
+        let want = "SELECT * FROM `shop`.`users` ORDER BY `id` LIMIT 10000";
+        assert_eq!(plain, (want.to_string(), ExportGuard::Keyset), "{driver}: not chosen");
+
+        let mut h = open(driver, Lang::En);
+        keys(&mut h, &["id", "secret", "name"], &["secret"]);
+        answer(&mut h, &["id", "name"]);
+        choose(&mut h);
+        first_page(&mut h, &["id", "name", "secret"]);
+        let chosen = export_first(&mut h, &format!("{driver}-chosen"), s);
+        let want = "SELECT *, `secret` FROM `shop`.`users` ORDER BY `id` LIMIT 10000";
+        assert_eq!(chosen, (want.to_string(), ExportGuard::Keyset), "{driver}: chosen");
+    }
 }
