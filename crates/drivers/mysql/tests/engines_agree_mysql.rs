@@ -1,9 +1,9 @@
 //! A MySQL-family session reads the server's own version line (`SELECT VERSION() LIMIT 1`) before
 //! anything that depends on the engine, and its facts name the engine that line names: the
 //! greeting may be a proxy's. A greeting naming the other engine is not refused: the session
-//! says and sends what the greeting implies, as it did before the line was read, with the
-//! version and how it reaches the server unknown. A line that confirms no engine closes the
-//! session. Against a real MySQL or MariaDB loaded with `dev/init-mysql/*.sql` (CI runs this file
+//! says what the greeting implies, as it did before the line was read, with the version and how
+//! it reaches the server unknown, and names its settings as the line says (the server runs
+//! them). A line that confirms no engine closes the session. Against a real MySQL or MariaDB loaded with `dev/init-mysql/*.sql` (CI runs this file
 //! in both jobs), through the test proxy (`my_proxy`), which rewrites the greeting or the version
 //! answer.
 //!
@@ -130,11 +130,18 @@ impl Server {
         if self.mariadb { EngineId::MySql } else { EngineId::MariaDb }
     }
 
-    /// A MariaDB older than 11.1, which names the transaction settings only `tx_read_only` and
-    /// `tx_isolation`: a session behind MySQL's greeting, which names them as MySQL does, fails
-    /// to connect.
-    fn older_tx_names_only(&self) -> bool {
-        self.mariadb && self.version < Version::new(11, 1, 0)
+    /// Whether the server has session variable `name`: MySQL the newer names of the transaction
+    /// settings and `max_execution_time`; MariaDB the older names on every version, the newer
+    /// ones from 11.1 on, and `max_statement_time`.
+    fn has(&self, name: &str) -> bool {
+        match self.mariadb {
+            true => {
+                TX_NAMES.contains(&name)
+                    || name == "max_statement_time"
+                    || (TRANSACTION_NAMES.contains(&name) && self.version >= Version::new(11, 1, 0))
+            }
+            false => TRANSACTION_NAMES.contains(&name) || name == "max_execution_time",
+        }
     }
 
     /// The driver's key of the other engine.
@@ -210,17 +217,21 @@ struct Run {
     /// What it said before `Connected` but its facts, in debug text, or why it failed.
     outcome: Result<Vec<String>, String>,
     facts: Option<Arc<ServerFacts>>,
+    /// What it said before `Connected`, its facts first; none when it failed.
+    before: Vec<DbEvent>,
     /// The proxy's log once it connected or failed.
     log: Vec<String>,
 }
 
 /// How the proxy of a [`Run`] is set: the greeting it writes, the version answer it puts in place
-/// of the server's (a statement), the results charset it leaves the session with.
+/// of the server's (a statement), the results charset it leaves the session with, the session
+/// variables it answers for as a server without them ([`Proxy::refuse_names`]).
 #[derive(Clone, Copy, Default)]
 struct Setup<'a> {
     greeting: Option<&'a str>,
     answer: Option<&'a str>,
     charset: Option<&'a str>,
+    refuse: &'a [&'a str],
 }
 
 impl Setup<'_> {
@@ -235,6 +246,9 @@ impl Setup<'_> {
         if let Some(a) = self.answer {
             proxy.fault_start(VERSION_START, Fault::Instead(a.into()));
         }
+        if !self.refuse.is_empty() {
+            proxy.refuse_names(self.refuse);
+        }
         proxy
     }
 
@@ -242,14 +256,14 @@ impl Setup<'_> {
         let proxy = self.proxy(url).await;
         let opened = open(&proxy.url(url), "mysql", role, test).await;
         let log = proxy.queries();
-        let (outcome, facts) = match &opened {
-            Ok((_, before)) => {
+        let (outcome, facts, before) = match opened {
+            Ok((_session, before)) => {
                 let words = before.iter().filter(|e| !matches!(e, DbEvent::Server(_))).map(|e| format!("{e:?}"));
-                (Ok(words.collect()), Some(facts(before)))
+                (Ok(words.collect()), Some(facts(&before)), before)
             }
-            Err(e) => (Err(format!("{e:?}")), None),
+            Err(e) => (Err(format!("{e:?}")), None, Vec::new()),
         };
-        Run { outcome, facts, log }
+        Run { outcome, facts, before, log }
     }
 
     async fn ping(&self, url: &str) -> (Result<PingInfo, PingError>, Vec<String>) {
@@ -286,6 +300,34 @@ fn as_reference_but_dollar_quotes(run: &Run, reference: &Run, what: &str) {
     assert_eq!(run.outcome, not_known.map_err(Clone::clone), "{what}");
     let (got, want) = (legacy(&run.log), legacy(&reference.log));
     if what.contains("Query") || run.outcome.is_err() {
+        assert_eq!(got, want, "{what}");
+    } else {
+        assert_eq!(got.first(), want.first(), "{what}: the settings");
+    }
+}
+
+/// `run` connected as a session straight to the server, `direct`, does, but for the language
+/// it says: the greeting's engine's (`greeting`), with the dollar quotes not known. It sends the
+/// same statements past the version read, so its settings are the server's: all of them on a
+/// query session, the settings on the others (which go on reading once connected).
+fn as_direct_but_the_greetings_language(run: &Run, direct: &Run, greeting: EngineId, what: &str) {
+    let dialect = match greeting {
+        EngineId::MariaDb => "Sql(MariaDb(",
+        EngineId::MySql | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => "Sql(MySql(",
+    };
+    let words = direct.outcome.as_ref().unwrap_or_else(|e| panic!("{what}: straight to the server: {e}"));
+    let want: Vec<String> = words
+        .iter()
+        .map(|w| {
+            w.replace("Sql(MySql(", dialect)
+                .replace("Sql(MariaDb(", dialect)
+                .replace("dollar_quotes: Read", "dollar_quotes: NotKnown")
+                .replace("dollar_quotes: NotRead", "dollar_quotes: NotKnown")
+        })
+        .collect();
+    assert_eq!(run.outcome, Ok(want), "{what}");
+    let (got, want) = (legacy(&run.log), legacy(&direct.log));
+    if what.contains("Query") {
         assert_eq!(got, want, "{what}");
     } else {
         assert_eq!(got.first(), want.first(), "{what}: the settings");
@@ -576,7 +618,9 @@ impl Query {
 /// A version line with no number in it leaves the version unknown and the session connects:
 /// `1` (what the text protocol sends for `SELECT 1`) under a MySQL greeting, a line that names
 /// MariaDB and no number under MariaDB's. Its words are the greeting's. Under MariaDB's greeting
-/// `1` names MySQL: the session connects with the engines disagreeing.
+/// `1` names MySQL, so the query session names its transaction settings as MySQL does: from 11.1
+/// on MariaDB has those names too and the session connects with the engines disagreeing; before
+/// 11.1 the server refuses them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_version_answer_without_a_number_connects_with_the_version_unknown() {
     let test = "a_version_answer_without_a_number_connects_with_the_version_unknown";
@@ -597,8 +641,13 @@ async fn a_version_answer_without_a_number_connects_with_the_version_unknown() {
     }
     if server.mariadb {
         let run = Setup { answer: Some("SELECT 1"), ..Setup::default() }.run(&url, SessionRole::Query, test).await;
-        let f = run.facts.unwrap_or_else(|| panic!("1 on MariaDB: {:?}", run.outcome));
-        assert_engines_disagree(&f, EngineId::MySql, "1", "1 on MariaDB");
+        assert_eq!(names_sent(&run.log, "1 on MariaDB"), TRANSACTION_NAMES);
+        if server.has("transaction_isolation") {
+            let f = run.facts.unwrap_or_else(|| panic!("1 on MariaDB: {:?}", run.outcome));
+            assert_engines_disagree(&f, EngineId::MySql, "1", "1 on MariaDB");
+        } else {
+            assert_eq!(run.outcome, Err(unknown_variable("transaction_isolation")), "1 on MariaDB");
+        }
     }
 }
 
@@ -636,31 +685,34 @@ async fn a_blank_version_answer_is_unconfirmed_whatever_the_greeting() {
 }
 
 /// A greeting naming the other engine (a proxy's: MySQL's format in front of MariaDB, MariaDB's
-/// in front of MySQL) is not refused: every session ends as the same proxy with a version line
-/// that agrees with the greeting makes it end (connected with the same words, or failed on the
-/// greeting's settings with the same error) and sends the same statements past the version read.
-/// Its facts name the line's engine, with the version and how it reaches the server unknown. A
-/// test connection succeeds and names the line's engine. A MariaDB greeting without `5.5.5-`
-/// still names MariaDB. The dollar quotes the session says are not known: every greeting here
-/// gives the other answer than the server's line (MariaDB's greeting none, MySQL 8.4's line
-/// reads them; a MySQL-format greeting of 8.4.6 or 11.4.13 reads them, MariaDB's line none).
+/// in front of MySQL) is not refused: every session connects, says what the greeting implies
+/// (its plan format and edits, and the dialect its text is read in) and sets itself up as a
+/// session straight to the server does, its settings named as the server has them: behind a
+/// proxy the greeting is the proxy's, and the server is what runs the statements. Its facts name
+/// the line's engine, with the version and how it reaches the server unknown. A test connection
+/// succeeds and names the line's engine. A MariaDB greeting without `5.5.5-` still names
+/// MariaDB. The dollar quotes the session says are not known: every greeting here gives the
+/// other answer than the server's line (MariaDB's greeting none, MySQL 8.4's line reads them; a
+/// MySQL-format greeting of 8.4.6 or 11.4.13 reads them, MariaDB's line none).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_greeting_naming_the_other_engine_connects_as_today() {
-    let test = "a_greeting_naming_the_other_engine_connects_as_today";
+async fn a_greeting_naming_the_other_engine_connects_with_the_servers_settings() {
+    let test = "a_greeting_naming_the_other_engine_connects_with_the_servers_settings";
     let Some(url) = my_url(test) else { return };
     let server = Server::of(&url).await;
     for &(greeting, agreeing) in server.other_greetings() {
-        let answer = format!("SELECT '{agreeing}'");
         let subject = Setup { greeting: Some(greeting), ..Setup::default() };
-        let reference = Setup { greeting: Some(greeting), answer: Some(&answer), ..Setup::default() };
+        // What the greeting implies: the engine and number of a line that agrees with it.
+        let greeted = Version::parse(agreeing).expect("a number");
+        let (explain, edit, _) = words_of(server.other_engine(), greeted);
         for role in ROLES {
             let what = format!("{greeting} {role:?}");
             let run = subject.run(&url, role, test).await;
-            as_reference_but_dollar_quotes(&run, &reference.run(&url, role, test).await, &what);
+            let direct = Setup::default().run(&url, role, test).await;
+            as_direct_but_the_greetings_language(&run, &direct, server.other_engine(), &what);
             assert_eq!(run.log.get(..1), Some(&OPENING.map(String::from)[..]), "{what}");
-            if let Some(f) = &run.facts {
-                assert_engines_disagree(f, server.engine(), &server.line, &what);
-            }
+            let f = run.facts.as_ref().unwrap_or_else(|| panic!("{what}: {:?}", run.outcome));
+            assert_engines_disagree(f, server.engine(), &server.line, &what);
+            assert_eq!(words(&run.before), (explain, edit, DollarQuotes::NotKnown), "{what}");
         }
         let (pinged, log) = subject.ping(&url).await;
         let info = pinged.unwrap_or_else(|e| panic!("{greeting}: ping: {e:?}"));
@@ -679,11 +731,13 @@ async fn a_greeting_naming_the_other_engine_connects_as_today() {
 }
 
 /// A version line naming the other engine under the server's own greeting (a proxy that answers
-/// `VERSION()` itself) is followed: every session ends and sends what it does without the proxy
-/// changing the answer, its facts name the line's engine with the version and how it reaches
-/// the server unknown, and a test connection names the line's engine. The dollar quotes the
-/// session says are not known: the server's greeting and the other engine's line give opposite
-/// answers (MySQL 8.4 reads them, MariaDB does not).
+/// `VERSION()` itself) is followed: its facts name the line's engine with the version and how it
+/// reaches the server unknown, a test connection names the line's engine, and every session
+/// names its settings as the line says ([`line_names`]). Where the server has those names, the
+/// session ends and sends what it does without the proxy changing the answer (the dollar quotes
+/// it says are not known: the server's greeting and the other engine's line give opposite
+/// answers, MySQL 8.4 reads them, MariaDB does not); where it lacks one, the server refuses the
+/// settings (`ERROR 1193`, unknown system variable) and the session does not open.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rewritten_version_answer_follows_the_line() {
     let test = "a_rewritten_version_answer_follows_the_line";
@@ -692,12 +746,21 @@ async fn a_rewritten_version_answer_follows_the_line() {
     for &line in server.other_lines() {
         let answer = format!("SELECT '{line}'");
         let subject = Setup { answer: Some(&answer), ..Setup::default() };
+        let (names, limit) = line_names(line);
         for role in ROLES {
             let what = format!("{line} {role:?}");
             let run = subject.run(&url, role, test).await;
-            as_reference_but_dollar_quotes(&run, &Setup::default().run(&url, role, test).await, &what);
-            let f = run.facts.as_ref().unwrap_or_else(|| panic!("{what}: {:?}", run.outcome));
-            assert_engines_disagree(f, server.other_engine(), line, &what);
+            assert_eq!(names_sent(&run.log, &what), names, "{what}");
+            let limited = (role != SessionRole::Query).then_some(limit);
+            let lacking: Vec<&str> = names.into_iter().chain(limited).filter(|n| !server.has(n)).collect();
+            if lacking.is_empty() {
+                as_reference_but_dollar_quotes(&run, &Setup::default().run(&url, role, test).await, &what);
+                let f = run.facts.as_ref().unwrap_or_else(|| panic!("{what}: {:?}", run.outcome));
+                assert_engines_disagree(f, server.other_engine(), line, &what);
+                continue;
+            }
+            let refused = |n: &&str| run.outcome == Err(unknown_variable(n));
+            assert!(lacking.iter().any(refused), "{what}: {:?}, lacking {lacking:?}", run.outcome);
         }
         let (pinged, log) = subject.ping(&url).await;
         let info = pinged.unwrap_or_else(|e| panic!("{line}: ping: {e:?}"));
@@ -786,13 +849,23 @@ struct TwoEngines {
 impl TwoEngines {
     /// A query session on `url` behind a greeting of the other engine: read-only with the
     /// tests' start-up statement when `read_only`, else with start-up statements `startup`.
-    /// None on a MariaDB older than 11.1 behind MySQL's greeting: the session names its
-    /// transaction settings as MySQL does, which that server does not have, and the connect
-    /// fails (said in a `MARIADB` line).
-    async fn open(url: &str, test: &str, read_only: bool, startup: &[&str]) -> Option<TwoEngines> {
+    async fn open(url: &str, test: &str, read_only: bool, startup: &[&str]) -> TwoEngines {
         let server = Server::of(url).await;
-        let proxy = Proxy::start(&upstream(url)).await;
-        proxy.greet_as(server.other_greeting().0);
+        let setup = Setup { greeting: Some(server.other_greeting().0), ..Setup::default() };
+        let (s, f) = TwoEngines::behind(&setup, url, test, read_only, startup).await;
+        assert_engines_disagree(&f, server.engine(), &server.line, test);
+        s
+    }
+
+    /// [`TwoEngines::open`] through a proxy set as `setup`, with the facts the session said.
+    async fn behind(
+        setup: &Setup<'_>,
+        url: &str,
+        test: &str,
+        read_only: bool,
+        startup: &[&str],
+    ) -> (TwoEngines, Arc<ServerFacts>) {
+        let proxy = setup.proxy(url).await;
         let (tx, mut rx) = unbounded_channel();
         let tag = format!("x13{}-{test}", std::process::id());
         let o = match read_only {
@@ -809,19 +882,12 @@ impl TwoEngines {
         loop {
             match tokio::time::timeout(Duration::from_secs(15), rx.recv()).await.expect("an answer") {
                 Some(DbEvent::Connected) => break,
-                Some(DbEvent::ConnectFailed { error, .. }) if server.older_tx_names_only() => {
-                    assert_eq!(format!("{error:?}"), UNKNOWN_TRANSACTION_ISOLATION, "{test}");
-                    on_older_mariadb(test, &server);
-                    return None;
-                }
-                Some(DbEvent::ConnectFailed { error, .. }) => panic!("connect failed: {error:?}"),
+                Some(DbEvent::ConnectFailed { error, .. }) => panic!("{test}: connect failed: {error:?}"),
                 Some(ev) => before.push(ev),
                 None => panic!("event channel closed"),
             }
         }
-        assert!(!server.older_tx_names_only(), "{test}: connected behind MySQL's greeting");
-        assert_engines_disagree(&facts(&before), server.engine(), &server.line, test);
-        Some(TwoEngines { proxy, session, rx })
+        (TwoEngines { proxy, session, rx }, facts(&before))
     }
 
     /// The answer to command `cmd` (number `id`): its error, or the answer in debug text.
@@ -890,7 +956,7 @@ async fn a_disagreeing_session_is_judged_on_both_engines() {
     } else {
         "SELECT `DATABASE`() AS d"
     };
-    let Some(mut s) = TwoEngines::open(&url, test, true, &[]).await else { return };
+    let mut s = TwoEngines::open(&url, test, true, &[]).await;
     let resume = |id| DbCommand::Resume { id, sql: sql.into(), skip: 1, paging: PagingMode::NoHold, max_rows: None };
     let commands = [
         ("CheckRepeat", 1, DbCommand::CheckRepeat { id: 1, sql: sql.into() }),
@@ -925,7 +991,7 @@ async fn a_disagreeing_session_is_judged_on_both_engines() {
 async fn a_disagreeing_session_sends_no_mariadb_only_comment() {
     let test = "a_disagreeing_session_sends_no_mariadb_only_comment";
     let Some(url) = my_url(test) else { return };
-    let Some(mut s) = TwoEngines::open(&url, test, false, &[]).await else { return };
+    let mut s = TwoEngines::open(&url, test, false, &[]).await;
     let sql = "SELECT 1 /*M! , 2 */";
     let check = DbCommand::CheckRepeat { id: 2, sql: sql.into() };
     for (what, id, cmd) in [("Execute", 1, TwoEngines::execute(1, sql)), ("CheckRepeat", 2, check)] {
@@ -951,7 +1017,7 @@ async fn a_disagreeing_session_sends_no_mariadb_only_comment() {
 async fn the_next_transaction_state_after_success_and_after_failure() {
     let test = "the_next_transaction_state_after_success_and_after_failure";
     let Some(url) = my_url(test) else { return };
-    let Some(mut s) = TwoEngines::open(&url, test, false, &[]).await else { return };
+    let mut s = TwoEngines::open(&url, test, false, &[]).await;
     let waits = |got: &Result<String, DbError>| matches!(got, Err(DbError::NextTransactionSet));
     let mut id = 0;
     let mut step = |sql: &'static str| {
@@ -978,9 +1044,7 @@ async fn the_next_transaction_state_after_success_and_after_failure() {
         assert_eq!(waits(&got), then_waits, "after {sql} ({ran:?}): {got:?}");
     }
     // A start-up statement counts the same way.
-    let Some(mut s) = TwoEngines::open(&url, test, false, &["/*!80000 SET TRANSACTION READ ONLY */"]).await else {
-        return;
-    };
+    let mut s = TwoEngines::open(&url, test, false, &["/*!80000 SET TRANSACTION READ ONLY */"]).await;
     let got = s.ask_both(1, TwoEngines::count(1, "SELECT 1 AS a")).await;
     assert!(waits(&got), "after the start-up statement: {got:?}");
 }
@@ -1000,7 +1064,7 @@ fn judged_on_fewer(got: &Result<String, DbError>) -> bool {
 async fn a_command_judged_on_fewer_engines_than_the_session_is_not_sent() {
     let test = "a_command_judged_on_fewer_engines_than_the_session_is_not_sent";
     let Some(url) = my_url(test) else { return };
-    let Some(mut s) = TwoEngines::open(&url, test, false, &[]).await else { return };
+    let mut s = TwoEngines::open(&url, test, false, &[]).await;
     let (sink, _keep) = tokio::sync::mpsc::channel(4);
     let commands = [
         ("Execute", 1, TwoEngines::execute(1, "DO BIN_TO_UUID(UNHEX('00112233445566778899AABBCCDDEEFF'))")),
@@ -1066,21 +1130,6 @@ async fn a_command_on_an_agreeing_session_is_sent_as_before() {
     assert!(!judged_on_fewer(&got), "{got:?}");
 }
 
-/// How a MariaDB older than 11.1 refuses MySQL's name of the isolation level.
-const UNKNOWN_TRANSACTION_ISOLATION: &str =
-    "Server(\"ERROR 1193 (HY000): Unknown system variable 'transaction_isolation'\")";
-
-/// A test that cannot run on a MariaDB older than 11.1 behind MySQL's greeting says so on
-/// stderr, with why.
-fn on_older_mariadb(test: &str, server: &Server) {
-    let _ = writeln!(
-        std::io::stderr(),
-        "MARIADB {test}: {} has no transaction_isolation, so a session behind MySQL's greeting \
-         does not connect",
-        server.label()
-    );
-}
-
 // ── The names of the session's transaction settings ────────────────────────────────────────
 
 /// The older names of the transaction settings, which MariaDB has on every version the driver
@@ -1099,6 +1148,24 @@ fn names_sent(log: &[String], what: &str) -> [&'static str; 2] {
         (false, true) => TRANSACTION_NAMES,
         (tx, transaction) => panic!("{what}: tx_* sent {tx}, transaction_* sent {transaction}: {log:?}"),
     }
+}
+
+/// The names of the transaction settings, and the statement time limit, a session whose
+/// greeting names another engine than its version line `line` takes: those of the line's engine,
+/// at the number the line starts with (MariaDB's older names before 11.1, or with no number).
+fn line_names(line: &str) -> ([&'static str; 2], &'static str) {
+    match line.contains("MariaDB") {
+        true => {
+            let newer = Version::parse(line).is_some_and(|v| v >= Version::new(11, 1, 0));
+            (if newer { TRANSACTION_NAMES } else { TX_NAMES }, "max_statement_time")
+        }
+        false => (TRANSACTION_NAMES, "max_execution_time"),
+    }
+}
+
+/// How a session fails whose server lacks session variable `name`, in debug text.
+fn unknown_variable(name: &str) -> String {
+    format!("Server(\"ERROR 1193 (HY000): Unknown system variable '{name}'\")")
 }
 
 /// A session that connected without a word on its read-only: the server reported it, so it
@@ -1182,39 +1249,86 @@ async fn a_mariadb_of_unknown_version_takes_the_tx_names() {
     }
 }
 
-/// A session whose reports name two engines keeps the names its greeting implies, and ends as
-/// before: behind MySQL's own greeting with a MariaDB version line, MySQL's names, and every
-/// role connects; behind a MySQL greeting in front of MariaDB, the same names (MariaDB 11.4
-/// has them too), the query session connects, and the metadata and monitor sessions fail on
-/// MySQL's statement time limit, which MariaDB does not have.
+/// A MariaDB 10.11 version line, as a proxy in front of such a server passes it on.
+const OLDER_MARIADB: &str = "10.11.9-MariaDB-ubu2204";
+
+/// The names MariaDB before 11.1 lacks, in the order it refuses them in the settings.
+const OLDER_MARIADB_LACKS: [&str; 2] = ["transaction_isolation", "transaction_read_only"];
+
+/// A session whose greeting names the other engine (a proxy's) names its settings as the
+/// server's version line says, not as the greeting implies: the transaction settings by the
+/// line's engine and number (MariaDB's older `tx_*` names before 11.1), and the statement time
+/// limit of the metadata and monitor sessions by the line's engine (`max_statement_time` on
+/// MariaDB, `max_execution_time` on MySQL). Behind a proxy the greeting is the proxy's, and the
+/// server is what runs the statements: the greeting's names, which the server lacks, failed the
+/// session with `ERROR 1193` (unknown system variable), so the query session of a MariaDB before
+/// 11.1 never opened, nor did the metadata and monitor sessions of any MariaDB, and the tree and
+/// the monitor never loaded. Every role now connects with the server's read-only reported, and a
+/// read-only query session holds its mode after each statement by the line's name. On MariaDB:
+/// behind a MySQL 8.4.6 greeting with the server's own line, and with a 10.11 line from a proxy
+/// that answers as MariaDB 10.11 does (it has no `transaction_*` names); on MySQL: behind
+/// greetings of MariaDB 11.4 and 10.11.
 #[tokio::test(flavor = "multi_thread")]
-async fn disagreeing_reports_keep_the_greetings_session_names() {
-    let test = "disagreeing_reports_keep_the_greetings_session_names";
+async fn disagreeing_reports_name_the_settings_as_the_version_line_says() {
+    let test = "disagreeing_reports_name_the_settings_as_the_version_line_says";
     let Some(url) = my_url(test) else { return };
     let server = Server::of(&url).await;
-    let setup = if server.mariadb {
-        Setup { greeting: Some("8.4.6"), ..Setup::default() }
+    let older = format!("SELECT '{OLDER_MARIADB}'");
+    let setups = if server.mariadb {
+        [
+            (Setup { greeting: Some("8.4.6"), ..Setup::default() }, server.line.as_str()),
+            (
+                Setup {
+                    greeting: Some("8.4.6"),
+                    answer: Some(&older),
+                    refuse: &OLDER_MARIADB_LACKS,
+                    ..Setup::default()
+                },
+                OLDER_MARIADB,
+            ),
+        ]
     } else {
-        Setup { answer: Some("SELECT '11.4.13-MariaDB'"), ..Setup::default() }
+        [
+            (Setup { greeting: Some("5.5.5-11.4.13-MariaDB"), ..Setup::default() }, server.line.as_str()),
+            (Setup { greeting: Some("5.5.5-10.11.9-MariaDB"), ..Setup::default() }, server.line.as_str()),
+        ]
     };
-    for role in ROLES {
-        let what = format!("{:?} {:?} {role:?}", setup.greeting, setup.answer);
-        let run = setup.run(&url, role, test).await;
-        assert_eq!(names_sent(&run.log, &what), TRANSACTION_NAMES, "{what}");
-        if server.older_tx_names_only() {
-            let err = run.outcome.as_ref().err().unwrap_or_else(|| panic!("{what}: connected"));
-            assert!(err.contains("ERROR 1193 (HY000): Unknown system variable"), "{what}: {err}");
-            on_older_mariadb(test, &server);
-            continue;
+    for (setup, line) in setups {
+        let (names, limit) = line_names(line);
+        let other_limit = if limit == "max_statement_time" { "max_execution_time" } else { "max_statement_time" };
+        for role in ROLES {
+            let what = format!("{:?} {line} {role:?}", setup.greeting);
+            let run = setup.run(&url, role, test).await;
+            let f = run.facts.as_ref().unwrap_or_else(|| panic!("{what}: {:?}", run.outcome));
+            assert_engines_disagree(f, server.engine(), line, &what);
+            assert_eq!(names_sent(&run.log, &what), names, "{what}");
+            // The settings, right after the version read.
+            let set = run.log.get(1).unwrap_or_else(|| panic!("{what}: {:?}", run.log));
+            assert!(set.starts_with("SET NAMES utf8mb4, "), "{what}: {set}");
+            assert_eq!(set.contains(limit), role != SessionRole::Query, "{what}: {set}");
+            assert!(!set.contains(other_limit), "{what}: {set}");
+            read_only_reported(&run, &what);
         }
-        if server.mariadb && role != SessionRole::Query {
-            let unknown = "Server(\"ERROR 1193 (HY000): Unknown system variable 'max_execution_time'\")";
-            assert_eq!(run.outcome, Err(unknown.to_string()), "{what}");
-            continue;
+        // A read-only query session holds its mode after each statement, before the next one.
+        let what = format!("{:?} {line} read-only", setup.greeting);
+        let (mut s, _) = TwoEngines::behind(&setup, &url, test, true, &[]).await;
+        let from = s.proxy.queries().len();
+        for (id, sql) in [(1, "SELECT 1 AS a"), (2, "SELECT 2 AS b")] {
+            let got = s.ask_both(id, TwoEngines::execute(id, sql)).await;
+            assert!(got.as_deref().is_ok_and(|ev| ev.starts_with("Page")), "{what}: {got:?}");
         }
-        let f = run.facts.as_ref().unwrap_or_else(|| panic!("{what}: {:?}", run.outcome));
-        assert_eq!(format!("{:?}", f.version), "Unknown(EnginesDisagree)", "{what}: {f:?}");
-        read_only_reported(&run, &what);
+        let sent: Vec<String> = s.proxy.queries()[from..]
+            .iter()
+            .filter(|q| !q.starts_with("SET SESSION sql_select_limit"))
+            .cloned()
+            .collect();
+        let ro = names[0];
+        let hold = format!("SET SESSION {ro} = IF(@@SESSION.{ro} = 1, 'ON', 'not on')");
+        assert_eq!(
+            sent.get(..3),
+            Some(&["SELECT 1 AS a".to_string(), hold, "SELECT 2 AS b".to_string()][..]),
+            "{what}"
+        );
     }
 }
 
@@ -1346,7 +1460,7 @@ async fn a_disagreeing_sessions_counts_are_sent_as_today() {
     let test = "a_disagreeing_sessions_counts_are_sent_as_today";
     let Some(url) = my_url(test) else { return };
     let server = Server::of(&url).await;
-    let Some(mut s) = TwoEngines::open(&url, test, false, &[]).await else { return };
+    let mut s = TwoEngines::open(&url, test, false, &[]).await;
     let (count, group) = counts_of_products();
     // The greeting's engine is the other one.
     let limited = if server.mariadb {
@@ -1366,8 +1480,11 @@ async fn a_disagreeing_sessions_counts_are_sent_as_today() {
         answers.push(format!("{got:?}"));
     }
     // Today the allowlist's question, asked in the greeting's form, names a variable the server
-    // does not have, so neither count reaches the server: as before.
-    let unknown = if server.mariadb { "max_execution_time" } else { "max_statement_time" };
-    let refused = format!("Err(Server(\"ERROR 1193 (HY000): Unknown system variable '{unknown}'\"))");
+    // does not have, so neither count reaches the server: as before. The server refuses the
+    // first it lacks of the isolation (MySQL's name, which MariaDB has from 11.1 on) and the
+    // time limit.
+    let limit = if server.mariadb { "max_execution_time" } else { "max_statement_time" };
+    let unknown = if server.has("transaction_isolation") { limit } else { "transaction_isolation" };
+    let refused = format!("Err({})", unknown_variable(unknown));
     assert_eq!(answers, vec![refused; 4], "{test}");
 }

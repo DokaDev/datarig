@@ -349,7 +349,7 @@ fn session_set_up_texts() -> String {
         let server = at(mariadb, version);
         let name = server.label();
         // A session straight to the server: its reports agree on its version.
-        let v = session_version(&facts(&server, &VersionReport::agreeing(&server), None));
+        let n = SessionNames::of(&facts(&server, &VersionReport::agreeing(&server), None));
         line(format!("check {name}"), format!("{:?}", server.check()));
         for role in [SessionRole::Query, SessionRole::Meta, SessionRole::Monitor] {
             for read_only in [false, true] {
@@ -362,19 +362,19 @@ fn session_set_up_texts() -> String {
                                     "init_sql {name} {role:?} read_only={read_only} select_limit={select_limit:?} \
                                      lock_wait={lock_wait:?} wait_timeout={wait_timeout:?}"
                                 ),
-                                init_sql(&server, &v, &s),
+                                init_sql(&n, &s),
                             );
                         }
                     }
                 }
             }
         }
-        line(format!("ask_read_only {name}"), ask_read_only(&server, &v));
+        line(format!("ask_read_only {name}"), ask_read_only(&n));
         let answered = (Some("0".to_string()), Some("1".to_string()), Some("0".to_string()));
-        line(format!("not_read_only {name} reported OFF"), not_read_only(&server, &v, Some("OFF"), &answered));
-        line(format!("not_read_only {name} reported none"), not_read_only(&server, &v, None, &(None, None, None)));
-        line(format!("ask_unreported {name}"), ask_unreported(&server, &v));
-        line(format!("hold_read_only {name}"), hold_read_only(&server, &v));
+        line(format!("not_read_only {name} reported OFF"), not_read_only(&n, Some("OFF"), &answered));
+        line(format!("not_read_only {name} reported none"), not_read_only(&n, None, &(None, None, None)));
+        line(format!("ask_unreported {name}"), ask_unreported(&n));
+        line(format!("hold_read_only {name}"), hold_read_only(&n));
     }
     out
 }
@@ -430,84 +430,134 @@ fn the_family_names_session_variables_by_version() {
     assert_eq!(family(EngineId::MariaDb).min_version(), Version::new(10, 6, 0));
     // Never this driver's engine: MySQL's rules.
     assert_eq!(family(EngineId::Postgres).engine(), EngineId::MySql);
-    // A greeting's server asks the family of its engine, by the greeting's version.
+    // A greeting's server asks the family of its engine, by the greeting's version; so do the
+    // names of a session straight to it.
     for (mariadb, version) in SET_UP_SERVERS {
         let server = at(mariadb, version);
         let (major, minor, patch) = version;
         let known = Fact::Known(Version::new(major, minor, patch));
         assert_eq!(server.family().engine(), engine_of(mariadb));
-        assert_eq!(server.read_only_var(&known), server.family().read_only_var(&known));
         assert_eq!(server.isolation_var(&known), server.family().isolation_var(&known));
+        let n = SessionNames::of(&facts(&server, &VersionReport::agreeing(&server), None));
+        assert_eq!(n.family().engine(), engine_of(mariadb));
+        assert_eq!(n.read_only_var(), server.family().read_only_var(&known));
+        assert_eq!(n.isolation_var(), server.family().isolation_var(&known));
     }
 }
 
-/// The version a session's settings are named by: when its two reports name one engine, the
-/// version its facts know (none when the numbers differ or the line has none, and then
-/// MariaDB's older names, which every version it serves has); when they name two, the
-/// greeting's number, so every name is the one the greeting implies, as before. MySQL has one
-/// name on every version. Every statement of the set-up and the allowlist's question use them.
+/// The names a session's settings take ([`SessionNames::of`]) are those of the engine its
+/// version line names: the server's, whatever greets. When its two reports name one engine, at
+/// the version its facts know (none when the numbers differ or the line has none, and then
+/// MariaDB's older names, which every version it serves has). When they name two, the greeting
+/// is a proxy's and its number says nothing of the server: the version is the number the line
+/// starts with. MySQL has one name on every version. Every statement of the set-up, the
+/// read-only checks and the statement time limit of the metadata and monitor sessions use them.
+/// The allowlist's question keeps the names the greeting implies ([`greeting_version`]), as the
+/// rest of what it writes in the greeting's form.
 #[test]
-fn session_variables_follow_the_facts() {
-    use crate::session::{Settings, ask_read_only, ask_unreported, hold_read_only, init_sql, not_read_only};
+fn session_variables_follow_the_version_line() {
+    use crate::session::{
+        META_TIMEOUT_MS, MONITOR_TIMEOUT_MS, Settings, ask_read_only, ask_unreported, hold_read_only, init_sql,
+        not_read_only,
+    };
     use datarig_core::driver::SessionRole;
     let (tx, transaction) = (("tx_read_only", "tx_isolation"), ("transaction_read_only", "transaction_isolation"));
     let known = |a, b, c| Fact::Known(Version::new(a, b, c));
+    let (maria_line, my_line) = (EngineId::MariaDb, EngineId::MySql);
+    // (greeting, line, the line's engine, the names' version, their names, the greeting's
+    // isolation name in the allowlist's question)
     let rows = [
         // Reports naming one engine: the facts' version.
-        (maria(11, 4, 13), "11.4.13-MariaDB-ubu2404", known(11, 4, 13), transaction),
-        (maria(11, 1, 0), "11.1.0-MariaDB", known(11, 1, 0), transaction),
-        (maria(11, 0, 6), "11.0.6-MariaDB", known(11, 0, 6), tx),
-        (maria(10, 6, 0), "10.6.0-MariaDB", known(10, 6, 0), tx),
-        (maria(11, 8, 0), "11.4.13-MariaDB-ubu2404", Fact::Unknown(Why::VersionsDisagree), tx),
-        (maria(11, 4, 13), "5.5.5-11.4.13-MariaDB", Fact::Unknown(Why::VersionsDisagree), tx),
-        (maria(10, 11, 9), "11.4.13-MariaDB-ubu2404", Fact::Unknown(Why::VersionsDisagree), tx),
-        (maria(11, 4, 13), "x-MariaDB", Fact::Unknown(Why::VersionUnknown), tx),
-        (my(8, 4, 6), "8.4.6", known(8, 4, 6), transaction),
-        (my(8, 0, 0), "8.0.0", known(8, 0, 0), transaction),
-        (my(8, 4, 99), "8.4.6", Fact::Unknown(Why::VersionsDisagree), transaction),
-        (my(8, 4, 6), "x", Fact::Unknown(Why::VersionUnknown), transaction),
+        (maria(11, 4, 13), "11.4.13-MariaDB-ubu2404", maria_line, known(11, 4, 13), transaction, transaction.1),
+        (maria(11, 1, 0), "11.1.0-MariaDB", maria_line, known(11, 1, 0), transaction, transaction.1),
+        (maria(11, 0, 6), "11.0.6-MariaDB", maria_line, known(11, 0, 6), tx, tx.1),
+        (maria(10, 6, 0), "10.6.0-MariaDB", maria_line, known(10, 6, 0), tx, tx.1),
+        (maria(11, 8, 0), "11.4.13-MariaDB-ubu2404", maria_line, Fact::Unknown(Why::VersionsDisagree), tx, tx.1),
+        (maria(11, 4, 13), "5.5.5-11.4.13-MariaDB", maria_line, Fact::Unknown(Why::VersionsDisagree), tx, tx.1),
+        (maria(10, 11, 9), "11.4.13-MariaDB-ubu2404", maria_line, Fact::Unknown(Why::VersionsDisagree), tx, tx.1),
+        (maria(11, 4, 13), "x-MariaDB", maria_line, Fact::Unknown(Why::VersionUnknown), tx, tx.1),
+        (my(8, 4, 6), "8.4.6", my_line, known(8, 4, 6), transaction, transaction.1),
+        (my(8, 0, 0), "8.0.0", my_line, known(8, 0, 0), transaction, transaction.1),
+        (my(8, 4, 99), "8.4.6", my_line, Fact::Unknown(Why::VersionsDisagree), transaction, transaction.1),
+        (my(8, 4, 6), "x", my_line, Fact::Unknown(Why::VersionUnknown), transaction, transaction.1),
         // An Aurora line has no number the driver reads: unknown, as before.
-        (my(8, 0, 32), "8.0.mysql_aurora.3.04.0", Fact::Unknown(Why::VersionUnknown), transaction),
-        // Reports naming two engines: the greeting's number, the greeting's names.
-        (my(8, 4, 6), "11.4.13-MariaDB-ubu2404", known(8, 4, 6), transaction),
-        (my(8, 0, 40), "5.5.5-10.11.9-MariaDB", known(8, 0, 40), transaction),
-        (maria(11, 4, 13), "8.4.6", known(11, 4, 13), transaction),
-        (maria(10, 11, 9), "8.4.6", known(10, 11, 9), tx),
-        (maria(11, 4, 13), "8.0.mysql_aurora.3.04.0", known(11, 4, 13), transaction),
-        (maria(11, 0, 6), "x", known(11, 0, 6), tx),
+        (
+            my(8, 0, 32),
+            "8.0.mysql_aurora.3.04.0",
+            my_line,
+            Fact::Unknown(Why::VersionUnknown),
+            transaction,
+            transaction.1,
+        ),
+        // Reports naming two engines, a MySQL greeting in front of MariaDB: MariaDB's names at
+        // the line's number, its older ones before 11.1 (a line in the greeting's form starts
+        // with 5.5.5) or without a number.
+        (my(8, 4, 6), "11.4.13-MariaDB-ubu2404", maria_line, known(11, 4, 13), transaction, transaction.1),
+        (my(8, 4, 6), "11.1.0-MariaDB", maria_line, known(11, 1, 0), transaction, transaction.1),
+        (my(8, 4, 6), "11.0.6-MariaDB", maria_line, known(11, 0, 6), tx, transaction.1),
+        (my(8, 0, 40), "10.11.9-MariaDB-ubu2204", maria_line, known(10, 11, 9), tx, transaction.1),
+        (my(8, 0, 40), "5.5.5-10.11.9-MariaDB", maria_line, known(5, 5, 5), tx, transaction.1),
+        (my(11, 4, 13), "x-MariaDB", maria_line, Fact::Unknown(Why::EnginesDisagree), tx, transaction.1),
+        // A MariaDB greeting in front of MySQL: MySQL's names, whatever the greeting's number.
+        (maria(11, 4, 13), "8.4.6", my_line, known(8, 4, 6), transaction, transaction.1),
+        (maria(10, 11, 9), "8.4.6", my_line, known(8, 4, 6), transaction, tx.1),
+        (
+            maria(11, 4, 13),
+            "8.0.mysql_aurora.3.04.0",
+            my_line,
+            Fact::Unknown(Why::EnginesDisagree),
+            transaction,
+            transaction.1,
+        ),
+        (maria(11, 0, 6), "x", my_line, Fact::Unknown(Why::EnginesDisagree), transaction, tx.1),
     ];
-    let meta =
-        Settings { role: SessionRole::Meta, read_only: false, select_limit: None, lock_wait: None, wait_timeout: None };
+    let settings = |role| Settings { role, read_only: false, select_limit: None, lock_wait: None, wait_timeout: None };
     let d = Dialect::MySql(MySqlMode::default());
-    for (g, line, version, (ro, iso)) in rows {
+    for (g, line, engine, version, (ro, iso), greeting_iso) in rows {
         let what = format!("{g:?} {line}");
         let report = judge(&g, Some(Value::Bytes(line.as_bytes().to_vec()))).expect("a line");
         for own in [Some(true), Some(false), None] {
-            let f = facts(&g, &report, own);
-            assert_eq!(session_version(&f), version, "{what} {own:?}");
+            let n = SessionNames::of(&facts(&g, &report, own));
+            assert_eq!((n.engine, &n.version), (engine, &version), "{what} {own:?}");
         }
-        let v = session_version(&facts(&g, &report, None));
-        assert_eq!((g.read_only_var(&v), g.isolation_var(&v)), (ro, iso), "{what}");
-        let set = init_sql(&g, &v, &meta);
+        let n = SessionNames::of(&facts(&g, &report, None));
+        assert_eq!((n.read_only_var(), n.isolation_var()), (ro, iso), "{what}");
+        let set = init_sql(&n, &settings(SessionRole::Meta));
         assert!(set.contains(&format!("'sql_mode,{ro},sql_select_limit,")), "{what}: {set}");
         assert!(set.contains(&format!(",{iso}', ")), "{what}: {set}");
         assert!(set.contains(&format!("SESSION {iso} = @@SESSION.{iso}")), "{what}: {set}");
         assert!(set.ends_with(&format!("SESSION {ro} = ON")), "{what}: {set}");
-        assert!(ask_read_only(&g, &v).starts_with(&format!("SELECT CAST(@@SESSION.{ro} AS CHAR)")), "{what}");
-        assert!(ask_unreported(&g, &v).contains(&format!("CAST(@@SESSION.{ro} AS CHAR)")), "{what}");
-        assert_eq!(
-            hold_read_only(&g, &v),
-            format!("SET SESSION {ro} = IF(@@SESSION.{ro} = 1, 'ON', 'not on')"),
-            "{what}"
-        );
-        let message = not_read_only(&g, &v, None, &(None, None, None));
+        // The statement time limit of the metadata and monitor sessions: the line's engine's.
+        let (limit, other_limit) = match engine {
+            EngineId::MariaDb => ("max_statement_time", "max_execution_time"),
+            EngineId::MySql | EngineId::Postgres | EngineId::Sqlite | EngineId::SqlServer => {
+                ("max_execution_time", "max_statement_time")
+            }
+        };
+        let monitor = init_sql(&n, &settings(SessionRole::Monitor));
+        let query = init_sql(&n, &settings(SessionRole::Query));
+        for (text, ms) in [(&set, META_TIMEOUT_MS), (&monitor, MONITOR_TIMEOUT_MS)] {
+            assert!(text.contains(&family(engine).statement_timeout(ms)), "{what}: {text}");
+            assert!(text.contains(limit) && !text.contains(other_limit), "{what}: {text}");
+        }
+        assert!(!query.contains(limit) && !query.contains(other_limit), "{what}: {query}");
+        let asked = ask_read_only(&n);
+        assert!(asked.starts_with(&format!("SELECT CAST(@@SESSION.{ro} AS CHAR)")), "{what}");
+        // `super_read_only` is MySQL's alone.
+        assert_eq!(asked.contains("super_read_only"), engine == EngineId::MySql, "{what}: {asked}");
+        assert!(ask_unreported(&n).contains(&format!("CAST(@@SESSION.{ro} AS CHAR)")), "{what}");
+        assert_eq!(hold_read_only(&n), format!("SET SESSION {ro} = IF(@@SESSION.{ro} = 1, 'ON', 'not on')"), "{what}");
+        let message = not_read_only(&n, None, &(None, None, None));
         assert!(message.contains(&format!("(reported {ro}: none; asked: {ro} NULL")), "{what}: {message}");
-        let check = crate::query::check_sql(&[], d, &g, &v).concat();
-        assert!(check.contains(&format!("@@SESSION.{iso}")), "{what}: {check}");
         let other = if iso == "tx_isolation" { "transaction_" } else { "tx_" };
-        for text in [set, ask_read_only(&g, &v), ask_unreported(&g, &v), hold_read_only(&g, &v), message, check] {
+        for text in [set, monitor, query, asked, ask_unreported(&n), hold_read_only(&n), message] {
             assert!(!text.contains(other), "{what}: {text}");
         }
+        // The allowlist's question: the greeting's names, as before.
+        let check = crate::query::check_sql(&[], d, &g, &greeting_version(&facts(&g, &report, None))).concat();
+        assert!(check.contains(&format!("@@SESSION.{greeting_iso}")), "{what}: {check}");
+        let other = if greeting_iso == "tx_isolation" { "transaction_" } else { "tx_" };
+        assert!(!check.contains(other), "{what}: {check}");
     }
 }
 
@@ -607,7 +657,7 @@ fn own_read_texts() -> String {
     for (mariadb, version) in OWN_READ_SERVERS {
         let server = at(mariadb, version);
         let name = server.label();
-        let v = session_version(&facts(&server, &VersionReport::agreeing(&server), None));
+        let v = greeting_version(&facts(&server, &VersionReport::agreeing(&server), None));
         for (mode_name, mode) in modes {
             let d = dialect(&server, mode);
             // How the names are written depends on the sql mode alone: plain names are recorded in
