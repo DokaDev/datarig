@@ -432,12 +432,13 @@ pub(crate) fn init_sql(server: &Greeting, v: &Fact<Version>, s: &Settings) -> St
 pub(crate) const ASK_VALUES: &str = "SELECT @@SESSION.sql_mode, @@SESSION.time_zone, \
      IFNULL(@@SESSION.character_set_results, ''), @@SESSION.character_set_connection";
 
-/// [`ASK_VALUES`] on a read-only session of the server of greeting `server` at version `v`,
-/// with the session's read-only last: code of the server's may turn it off without a report
-/// (it may turn the reports off first).
-pub(crate) fn ask_values_read_only(server: &Greeting, v: &Fact<Version>) -> String {
+/// The statement a read-only session of the server of greeting `server` at version `v` holds its
+/// mode with after each statement of the user's text: it sets the session's read-only on again
+/// (and with it the next transaction's), only when it is on. When it is not, the server refuses
+/// the value and the statement fails.
+pub(crate) fn hold_read_only(server: &Greeting, v: &Fact<Version>) -> String {
     let ro = server.read_only_var(v);
-    format!("{ASK_VALUES}, CAST(@@SESSION.{ro} AS CHAR)")
+    format!("SET SESSION {ro} = IF(@@SESSION.{ro} = 1, 'ON', 'not on')")
 }
 
 /// What the server reported of the session (its session state tracking), as far as the driver
@@ -578,13 +579,6 @@ impl Tracked {
         self.time_zone = Some(zone);
         self.results_charset = Some(results);
         self.connection_charset = Some(connection);
-    }
-
-    /// What [`ask_values_read_only`] answered of the session's read-only (`None`: no value), as
-    /// the server wrote it: on only when it says so.
-    pub(crate) fn set_asked_read_only(&mut self, value: Option<String>) {
-        self.read_only = Some(value.as_deref().is_some_and(on));
-        self.read_only_reported = value;
     }
 
     /// The session's values are not known any more: reported as [`SessionValues::UNKNOWN`], which
@@ -829,6 +823,23 @@ pub(crate) async fn open(
     tracked.autocommit = conn
         .last_ok_packet()
         .map(|p| p.status_flags().contains(mysql_async::consts::StatusFlags::SERVER_STATUS_AUTOCOMMIT));
+    // A read-only profile's start-up statements are text of the user's: the session holds its
+    // mode after them as after any other ([`hold_read_only`]), or does not open. When it cannot,
+    // its read-only is not known: the check below asks the server, and says what it answered.
+    let mut held = true;
+    if settings.role == SessionRole::Query && settings.read_only && !session_sql.is_empty() {
+        match conn.query_drop(hold_read_only(&greeting, &version)).await {
+            Ok(()) => tracked.update(&conn),
+            Err(e) if e.is_fatal() => {
+                quit(conn).await;
+                return Err((my_error(&e), false));
+            }
+            Err(_) => {
+                held = false;
+                tracked.read_only = None;
+            }
+        }
+    }
     let read_only = settings.read_only || matches!(settings.role, SessionRole::Meta | SessionRole::Monitor);
     // A server (or a proxy in front of it) that did not report them is asked.
     if tracked.sql_mode.is_none() || tracked.values().is_none() || (read_only && tracked.read_only.is_none()) {
@@ -863,6 +874,11 @@ pub(crate) async fn open(
             quit(conn).await;
             return Err((DbError::Connection(Fault::other(detail)), false));
         }
+    }
+    // Not held, whatever the server answered: not read-only.
+    if !held {
+        quit(conn).await;
+        return Err((DbError::ReadOnlyLost, false));
     }
     // The handshake has the id's lower 32 bits: MySQL's ids have no more, MariaDB's may.
     let handshake = conn.id();

@@ -213,8 +213,8 @@ including `CALL`, executable comments (`/*! … */`), functions that are not bui
 environment allows them: see
 [Allowing functions on read-only](environments.md#allowing-functions-on-read-only)), and what
 MySQL's own read-only mode still allows (`FOR SHARE`, `LOCK TABLES`, `GET_LOCK()`,
-`SET GLOBAL`, …). And the session runs with `transaction_read_only = ON`, checked after every
-statement and asked again after one that ran a function (a session that loses it is closed).
+`SET GLOBAL`, …). And the session runs with `transaction_read_only = ON`, confirmed after every
+statement with a short request of its own (a session that has lost it is closed).
 
 Some read replicas do not keep a session's `transaction_read_only = ON` (the session reads `0`
 right after it is set). On such a server a read-only profile cannot run queries: its query

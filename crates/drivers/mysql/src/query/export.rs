@@ -18,8 +18,8 @@
 //! lost, as a connection that broke.
 
 use super::{
-    Closed, Env, Link, State, Stop, after, asked_server, begin_own, cells, failure, idle, keeps_next, limit_applies,
-    no_locking_read, open_before, rest, runs_server_code, stop_result,
+    Closed, Env, Link, State, Stop, after, asked_server, begin_own, cells, failure, hold_mode, idle, keeps_next,
+    limit_applies, no_locking_read, open_before, rest, runs_server_code, stop_result,
 };
 use crate::session::my_error;
 use crate::values::column_meta;
@@ -110,6 +110,7 @@ pub(super) async fn export(
         let _ = end_own(conn, link, own, false).await?;
         return Ok((Err(DbError::Cancelled), true));
     }
+    s.unheld = env.read_only;
     let sent = link.guard(Some(env.killer), conn.query_iter(text.as_str())).await?;
     let mut qr = match sent {
         Ok(qr) => qr,
@@ -125,6 +126,10 @@ pub(super) async fn export(
         idle(env, link).await;
         if let Err(e) = done {
             return failed(conn, link, env, s, &e, was_open, own).await;
+        }
+        // The session holds its mode before its own transaction ends (else in [`after`]).
+        if let Some(error) = hold_mode(conn, link, env, s).await? {
+            return Err(Stop::Lost(error));
         }
         if let Err(e) = end_own(conn, link, own, true).await? {
             return failed(conn, link, env, s, &e, was_open, own).await;
@@ -172,6 +177,9 @@ pub(super) async fn export(
         stop_result(&mut qr, link, env).await?;
         drop(qr);
         idle(env, link).await;
+        if let Some(error) = hold_mode(conn, link, env, s).await? {
+            return Err(Stop::Lost(error));
+        }
         if !link.tainted() {
             let _ = end_own(conn, link, own, false).await?;
         }
@@ -190,6 +198,9 @@ pub(super) async fn export(
     idle(env, link).await;
     if let Err(e) = done {
         return failed(conn, link, env, s, &e, was_open, own).await;
+    }
+    if let Some(error) = hold_mode(conn, link, env, s).await? {
+        return Err(Stop::Lost(error));
     }
     if let Err(e) = end_own(conn, link, own, true).await? {
         return failed(conn, link, env, s, &e, was_open, own).await;
@@ -248,6 +259,9 @@ async fn failed(
 ) -> Result<Answer, Stop> {
     if e.is_fatal() {
         return Err(Stop::Lost(my_error(e)));
+    }
+    if let Some(error) = hold_mode(conn, link, env, s).await? {
+        return Err(Stop::Lost(error));
     }
     // Its own transaction ends with it.
     if !link.tainted() {
