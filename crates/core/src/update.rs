@@ -30,7 +30,7 @@ mod version;
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 pub use release::Release;
 pub use version::Version;
@@ -48,13 +48,13 @@ pub const URL: &str = "https://api.github.com/repos/DokaDev/datarig/releases/lat
 pub const USER_AGENT: &str = "datarig";
 
 /// At most one attempt in this long, whether it got an answer or not.
-pub const INTERVAL: TimeDelta = TimeDelta::hours(24);
+pub const INTERVAL: SignedDuration = SignedDuration::from_hours(24);
 
 /// A notice closed without skipping its version comes back after this long.
-pub const REMIND_AFTER: TimeDelta = TimeDelta::days(7);
+pub const REMIND_AFTER: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// A time further ahead than this is a clock that went back: it does not hold anything off.
-pub const CLOCK_SLACK: TimeDelta = TimeDelta::hours(1);
+pub const CLOCK_SLACK: SignedDuration = SignedDuration::from_hours(1);
 
 /// How the last attempt ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +110,7 @@ impl Outcome {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
     /// When the last attempt started (written before it is sent).
-    pub last_attempt: Option<DateTime<Utc>>,
+    pub last_attempt: Option<Timestamp>,
     /// How it ended; `None` while it has not (or never ran).
     pub result: Option<Outcome>,
     /// GitHub's tag for the last answer, sent back so an unchanged release answers `304`.
@@ -126,7 +126,7 @@ pub struct State {
     /// The version the user chose not to be told about.
     pub skipped: Option<Version>,
     /// The version whose notice was last closed, and when.
-    pub reminded: Option<(Version, DateTime<Utc>)>,
+    pub reminded: Option<(Version, Timestamp)>,
 }
 
 /// What an attempt learnt.
@@ -142,7 +142,7 @@ pub enum Answer {
 
 impl State {
     /// An attempt starts now: it counts as the day's even if it never ends.
-    pub fn claim(&mut self, now: DateTime<Utc>) {
+    pub fn claim(&mut self, now: Timestamp) {
         self.last_attempt = Some(now);
         self.result = None;
     }
@@ -163,7 +163,7 @@ impl State {
     }
 
     /// The notice about `version` was closed now: it comes back after [`REMIND_AFTER`].
-    pub fn remind(&mut self, version: Version, now: DateTime<Utc>) {
+    pub fn remind(&mut self, version: Version, now: Timestamp) {
         self.reminded = Some((version, now));
     }
 
@@ -215,7 +215,7 @@ pub fn load(path: &Path) -> Result<State, Unreadable> {
 
 /// The state a document holds.
 fn read_state(doc: &toml_edit::DocumentMut) -> Result<State, Unreadable> {
-    let time = |key: &str| -> Result<Option<DateTime<Utc>>, Unreadable> {
+    let time = |key: &str| -> Result<Option<Timestamp>, Unreadable> {
         doc.get(key).map(|i| i.as_datetime().and_then(utc).ok_or(Unreadable)).transpose()
     };
     let text = |key: &str| -> Result<Option<String>, Unreadable> {
@@ -294,14 +294,14 @@ pub fn save(path: &Path, state: &State) -> std::io::Result<()> {
 }
 
 /// A TOML date-time with an offset as UTC.
-fn utc(d: &toml_edit::Datetime) -> Option<DateTime<Utc>> {
+fn utc(d: &toml_edit::Datetime) -> Option<Timestamp> {
     d.offset?;
-    DateTime::parse_from_rfc3339(&d.to_string()).ok().map(|t| t.with_timezone(&Utc))
+    d.to_string().parse().ok()
 }
 
 /// `t` as a TOML date-time in UTC, to the second.
-fn datetime(t: DateTime<Utc>) -> toml_edit::Datetime {
-    t.format("%Y-%m-%dT%H:%M:%SZ").to_string().parse().expect("an RFC 3339 date-time")
+fn datetime(t: Timestamp) -> toml_edit::Datetime {
+    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string().parse().expect("an RFC 3339 date-time")
 }
 
 /// The file as a document; `None` when it is not there.
@@ -363,7 +363,7 @@ pub enum Decision {
 }
 
 /// Whether to check now.
-pub fn decide(now: DateTime<Utc>, cache: &Cache, sw: &Switches) -> Decision {
+pub fn decide(now: Timestamp, cache: &Cache, sw: &Switches) -> Decision {
     let off = if sw.env_off {
         Some(Off::Env)
     } else if !sw.config_on {
@@ -384,7 +384,9 @@ pub fn decide(now: DateTime<Utc>, cache: &Cache, sw: &Switches) -> Decision {
         return Decision::Off(off);
     }
     match cache.state().and_then(|s| s.last_attempt) {
-        Some(last) if last <= now + CLOCK_SLACK && now - last < INTERVAL => Decision::NotDue,
+        Some(last) if last.duration_since(now) <= CLOCK_SLACK && now.duration_since(last) < INTERVAL => {
+            Decision::NotDue
+        }
         _ => Decision::Due,
     }
 }
@@ -392,15 +394,16 @@ pub fn decide(now: DateTime<Utc>, cache: &Cache, sw: &Switches) -> Decision {
 /// The version to tell about at start, from what the file knows: newer than `running`, not
 /// skipped, not closed in the last [`REMIND_AFTER`], and checks on (a second instance tells too,
 /// it only does not check).
-pub fn notice(now: DateTime<Utc>, cache: &Cache, sw: &Switches, running: &Version) -> Option<Version> {
+pub fn notice(now: Timestamp, cache: &Cache, sw: &Switches, running: &Version) -> Option<Version> {
     match decide(now, cache, sw) {
         Decision::Off(Off::SecondInstance) | Decision::Due | Decision::NotDue => {}
         Decision::Off(_) => return None,
     }
     let s = cache.state()?;
     let latest = s.latest.filter(|l| !l.is_rc() && l > running && s.skipped != Some(*l))?;
-    let recently =
-        |(v, at): &(Version, DateTime<Utc>)| *v == latest && *at <= now + CLOCK_SLACK && now - *at < REMIND_AFTER;
+    let recently = |(v, at): &(Version, Timestamp)| {
+        *v == latest && at.duration_since(now) <= CLOCK_SLACK && now.duration_since(*at) < REMIND_AFTER
+    };
     (!s.reminded.as_ref().is_some_and(recently)).then_some(latest)
 }
 

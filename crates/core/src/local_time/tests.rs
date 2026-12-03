@@ -1,6 +1,3 @@
-// The local zone is read from `TZ`, which only the Unix clock reads.
-#![cfg(unix)]
-
 use super::*;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -54,6 +51,24 @@ fn shown_with_tz(tz: Option<&str>) -> Vec<String> {
         .collect();
     assert_eq!(shown.len(), LOCAL.len(), "TZ={tz:?}");
     shown
+}
+
+#[test]
+fn times_are_read_in_each_zone() {
+    for (zone, secs, millis, stamp, time) in LOCAL {
+        let (t, tz) = (at(*secs, *millis), TimeZone::get(zone).unwrap());
+        assert_eq!(stamp_in(t, tz.clone()), *stamp, "{zone}, {secs} seconds after 1970-01-01 UTC");
+        assert_eq!(time_of_day_in(t, tz), *time, "{zone}, {secs} seconds after 1970-01-01 UTC");
+    }
+}
+
+#[test]
+fn a_time_past_the_years_kept_is_the_nearest_one_kept() {
+    let far = Duration::from_secs(400_000 * 366 * 86_400);
+    assert_eq!(timestamp(UNIX_EPOCH + far), Timestamp::MAX);
+    assert_eq!(timestamp(UNIX_EPOCH - far), Timestamp::MIN);
+    assert_eq!(stamp_in(UNIX_EPOCH + far, TimeZone::UTC), "99991230-220000");
+    assert_eq!(timestamp(at(1_709_602_689, 999)).as_millisecond(), 1_709_602_689_999);
 }
 
 #[test]

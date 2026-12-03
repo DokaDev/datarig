@@ -17,13 +17,13 @@
 
 use super::overlay::{Buttons, Overlay, OverlayKind};
 use super::{App, AppEvent, Level, Notice};
-use chrono::{DateTime, Utc};
 use datarig_core::config::UpdateCheck;
 use datarig_core::update::install::{Install, cargo_home};
 use datarig_core::update::proxy::{self, Proxy, Vars};
 use datarig_core::update::{self, Answer, Cache, Decision, Off, Outcome, State, Switches, Version};
 use datarig_i18n::{Label, Msg};
 use datarig_update::{Fetch, Https};
+use jiff::Timestamp;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -76,8 +76,8 @@ impl NoticeAnswer {
 
 impl App {
     /// Now, as the wall clock says.
-    fn utc_now(&self) -> DateTime<Utc> {
-        (self.wall)().into()
+    fn utc_now(&self) -> Timestamp {
+        datarig_core::local_time::timestamp((self.wall)())
     }
 
     /// The process's proxy variables (upper case first).
@@ -335,8 +335,8 @@ impl App {
     }
 
     /// How long ago `at` was, in words.
-    fn update_age(&self, at: DateTime<Utc>) -> String {
-        let millis = (self.utc_now() - at).num_milliseconds().max(0) as u128;
+    fn update_age(&self, at: Timestamp) -> String {
+        let millis = self.utc_now().duration_since(at).as_millis().max(0) as u128;
         self.age_text(millis)
     }
 }

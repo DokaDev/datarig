@@ -11,8 +11,8 @@ fn v(s: &str) -> Version {
     Version::parse(s).unwrap()
 }
 
-fn t(s: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+fn t(s: &str) -> Timestamp {
+    s.parse().unwrap()
 }
 
 fn on() -> Switches {

@@ -14,12 +14,10 @@ publish.workspace = true
 
 # No UI crates (ratatui/crossterm) and no concrete drivers here.
 [dependencies]
-# The update check's times (`update.toml`). Already in the tree through the drivers and the UI.
-chrono.workspace = true
 # SQL Server's code pages: see the workspace manifest.
 encoding_rs.workspace = true
 futures.workspace = true
-# The local time zone (`local_time`).
+# The local time zone (`local_time`) and the update check's times (`update.toml`).
 jiff.workspace = true
 keyring.workspace = true
 pg_query.workspace = true
