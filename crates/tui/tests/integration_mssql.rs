@@ -560,3 +560,107 @@ async fn a_csv_export_refuses_text_its_code_page_does_not_read_whole() {
     assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("zh\nabc\n"), "{}", tab_status(&app));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A system clipboard that keeps what it was given, so that a copy is seen and the user's own
+/// clipboard is never touched.
+#[derive(Clone, Default)]
+struct KeptClipboard(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl datarig_tui::clipboard::SystemClipboard for KeptClipboard {
+    fn set_text(&mut self, text: &str) -> Result<(), String> {
+        self.0.lock().unwrap().push(text.to_string());
+        Ok(())
+    }
+    fn get_text(&mut self) -> Result<String, String> {
+        self.0.lock().unwrap().last().cloned().ok_or_else(|| "empty".to_string())
+    }
+}
+
+/// A `varchar` value in code page 949 that the driver's table does not decode (0xC9A1, in the
+/// user-defined area: the server's U+E000) next to rows it does: the result reads (the whole
+/// statement failed before), the value is shown as its bytes marked not decoded, and Copy as
+/// SQL (an `IN` list), a CSV copy and a CSV export refuse it, leaving no file. The other rows
+/// copy and export as before. Only a temporary table is made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_its_code_page_does_not_decode_is_marked_and_never_copied_or_exported() {
+    let Some(url) = url("a_value_its_code_page_does_not_decode_is_marked_and_never_copied_or_exported") else {
+        return;
+    };
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    // The server's own bytes, assigned from a `varbinary` column (a literal would be converted).
+    for sql in [
+        "CREATE TABLE #zz_undecoded (id int, ko varchar(4) COLLATE Korean_Wansung_CI_AS, b varbinary(4))",
+        "INSERT INTO #zz_undecoded (id, b) VALUES (1, 0xB0A1), (2, 0xC9A1), (3, 0x6B6F)",
+        "UPDATE #zz_undecoded SET ko = b WHERE id > 0",
+    ] {
+        app.run(vec![sql.into()]);
+        pump(&mut app, &mut rx, 30, idle).await;
+    }
+    app.run(vec!["SELECT ko FROM #zz_undecoded ORDER BY id".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    let shown: Vec<Option<String>> = match &app.tab().results {
+        datarig_tui::app::Results::Rows(rs) => (0..rs.rows.len())
+            .map(|r| match rs.cell(r, 0) {
+                datarig_tui::widgets::grid::CellRef::Here(c) => c.clone(),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let shown: Vec<Option<&str>> = shown.iter().map(|v| v.as_deref()).collect();
+    assert_eq!(shown, [Some("\u{ac00}"), Some("\u{FFFD}0xC9A1"), Some("ko")], "{}", tab_status(&app));
+    let reason = "column “ko” has a value its code page could not decode (shown as its bytes)";
+    for (command_text, said) in [("copy in all", "Not copied as SQL"), ("copy csv all", "Not copied")] {
+        command(&mut app, command_text);
+        let status = tab_status(&app);
+        let flashed = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+        assert!(
+            status.contains(&format!("{said}: {reason}")) || flashed.contains(&format!("{said}: {reason}")),
+            "{command_text}: {status} / {flashed}"
+        );
+        assert!(kept.0.lock().unwrap().is_empty(), "{command_text}: nothing copied");
+    }
+    let dir = std::env::temp_dir().join(format!("datarig-undecoded-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ko.csv");
+    command(&mut app, &format!("export fetched {}", path.display()));
+    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+    let status = tab_status(&app);
+    let written: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|f| (f.path().display().to_string(), std::fs::read_to_string(f.path()).unwrap_or_default()))
+        .collect();
+    assert!(!path.exists(), "refused, not written: {written:?} ({status})");
+    assert!(written.iter().all(|(_, text)| !text.contains("C9A1")), "{written:?}");
+    assert!(status.contains(reason), "{status}");
+    // The rows it decodes: copied and exported as before.
+    app.run(vec!["SELECT ko FROM #zz_undecoded WHERE id <> 2 ORDER BY id".into()]);
+    pump(&mut app, &mut rx, 30, |a| {
+        idle(a) && matches!(&a.tab().results, datarig_tui::app::Results::Rows(rs) if rs.rows.len() == 2)
+    })
+    .await;
+    command(&mut app, "copy in all");
+    let copied = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
+    assert!(copied.contains("N'\u{ac00}'") && copied.contains("'ko'"), "{copied} ({})", tab_status(&app));
+    let path = dir.join("decoded.csv");
+    command(&mut app, &format!("export fetched {}", path.display()));
+    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+    assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("ko\n\u{ac00}\nko\n"), "{}", tab_status(&app));
+    let _ = std::fs::remove_dir_all(&dir);
+}

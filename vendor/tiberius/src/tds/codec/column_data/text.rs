@@ -23,16 +23,13 @@ where
     let text = match collation {
         // TEXT
         Some(collation) => {
-            let encoder = collation.encoding()?;
             let text_len = src.read_u32_le().await? as usize;
             let mut buf = Vec::new();
             crate::sql_read_bytes::read_bytes_into(src, &mut buf, text_len, super::MAX_PREALLOC)
                 .await?;
 
-            encoder
-                .decode_without_bom_handling_and_without_replacement(buf.as_ref())
-                .ok_or_else(|| Error::Encoding("invalid sequence".into()))?
-                .to_string()
+            // datarig: a value its code page does not decode is its bytes, as a `varchar`'s.
+            return Ok(super::string::code_page_value(&collation, buf));
         }
         // NTEXT
         None => {

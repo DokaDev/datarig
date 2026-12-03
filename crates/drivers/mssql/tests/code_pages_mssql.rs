@@ -8,6 +8,11 @@
 //! another character as not shown whole, where it wrote the other character before. Columns in
 //! code pages whose tables agree (1252, 932) and Unicode columns are copied as before.
 //!
+//! A value the driver's table does not decode at all (949's user-defined area, 950's first
+//! lead byte, a code page without a table: 437) is read as its bytes marked not decoded, and the
+//! other rows and columns of its result read as usual (the whole result failed before); every
+//! copy and export refuses that value.
+//!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, the test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only a temporary table (`#zz_…`) is made,
 //! and it ends with its session.
@@ -16,7 +21,9 @@ use datarig_core::driver::{
     Cell, ColumnMeta, ConnectOptions, DbCommand, DbEvent, Driver, PagingMode, ReadIn, Session, SessionRole, TxRule,
 };
 use datarig_core::engine::Fact;
-use datarig_core::export::{Column, Format, Kind, NotWhole, Refused, SqlColumn, Target, Writer, sql_cells};
+use datarig_core::export::{
+    Column, Format, Kind, NotWhole, Refused, SqlColumn, Target, Writer, code_page_refused, sql_cells,
+};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::Dialect;
 use datarig_driver_mssql::MssqlDriver;
@@ -133,6 +140,7 @@ async fn text_of_a_code_page_not_known_to_agree_is_not_copied_with_other_charact
             kind: m.kind,
             auto_increment: false,
             ascii_whole_only: m.ascii_whole_only,
+            undecodable: m.undecodable,
         })
         .collect();
     let cells = sql_cells(Dialect::Mssql, &sql, &ReadIn::Unknown, None).expect("judged per value");
@@ -165,4 +173,83 @@ async fn text_of_a_code_page_not_known_to_agree_is_not_copied_with_other_charact
     // Read whole only in ASCII: the columns of 936 and 950.
     let marked: Vec<(&str, bool)> = columns.iter().map(|c| (c.name.as_str(), c.ascii_whole_only)).collect();
     assert_eq!(marked, [("zh", true), ("tw", true), ("latin", false), ("jp", false), ("n", false)]);
+}
+
+/// One column per case, each value written as the server's own bytes (assigned from `varbinary`
+/// columns): row 1 a character the driver decodes (949's `\u{ac00}`, 950's `\u{4e2d}`; ASCII in
+/// 437, which has no table here), row 2 one it does not (949's 0xC9A1 in the user-defined area,
+/// the server's U+E000; 437's 0x82, `\u{e9}` on the server; 950's 0x8140, the server's U+EEB8),
+/// row 3 ASCII. `kt` is a `text` column holding `ko`'s bytes.
+const UNDECODED_SET_UP: &str = "CREATE TABLE #zz_undecoded (id int PRIMARY KEY, \
+     ko varchar(4) COLLATE Korean_Wansung_CI_AS, kt text COLLATE Korean_Wansung_CI_AS, \
+     dos varchar(4) COLLATE SQL_Latin1_General_CP437_CI_AS, tw varchar(4) COLLATE Chinese_Taiwan_Stroke_CI_AS, \
+     b1 varbinary(4), b2 varbinary(4), b3 varbinary(4)); \
+     INSERT INTO #zz_undecoded (id, b1, b2, b3) VALUES \
+     (1, 0xB0A1, 0x616263, 0xA4A4), (2, 0xC9A1, 0x82, 0x8140), (3, 0x6B6F, 0x646F73, 0x7477); \
+     UPDATE #zz_undecoded SET ko = b1, dos = b2, tw = b3; UPDATE #zz_undecoded SET kt = ko";
+
+#[tokio::test]
+async fn a_value_its_code_page_does_not_decode_is_marked_and_the_rest_of_the_result_reads() {
+    let test = "a_value_its_code_page_does_not_decode_is_marked_and_the_rest_of_the_result_reads";
+    let Some(url) = url(test) else { return };
+    let (s, mut rx) = open(&url).await;
+    let held = "SELECT CONVERT(varchar(10), CAST(ko AS varbinary(4)), 2), \
+         CONVERT(varchar(10), CAST(dos AS varbinary(4)), 2), CONVERT(varchar(10), CAST(tw AS varbinary(4)), 2), \
+         UNICODE(CAST(ko AS nvarchar(4))), UNICODE(CAST(dos AS nvarchar(4))), UNICODE(CAST(tw AS nvarchar(4))) \
+         FROM #zz_undecoded WHERE id = 2";
+    let (_, server) = read(&s, &mut rx, 1, &[UNDECODED_SET_UP, held]).await;
+    let server: Vec<Option<&str>> = server[0].iter().map(|v| v.as_deref()).collect();
+    // The server holds the bytes written, as characters of its own.
+    assert_eq!(server, [Some("C9A1"), Some("82"), Some("8140"), Some("57344"), Some("233"), Some("61112")]);
+    // Each case alone: the whole statement failed before.
+    let cases: [(&str, &str, [&str; 3], bool); 4] = [
+        ("ko", "\u{FFFD}0xC9A1", ["\u{ac00}", "\u{FFFD}0xC9A1", "ko"], false),
+        ("kt", "\u{FFFD}0xC9A1", ["\u{ac00}", "\u{FFFD}0xC9A1", "ko"], false),
+        ("dos", "\u{FFFD}0x82", ["abc", "\u{FFFD}0x82", "dos"], true),
+        ("tw", "\u{FFFD}0x8140", ["\u{4e2d}", "\u{FFFD}0x8140", "tw"], true),
+    ];
+    for (i, (name, bad, shown, ascii_only)) in cases.into_iter().enumerate() {
+        let sql = format!("SELECT id, {name} FROM #zz_undecoded ORDER BY id");
+        let (columns, rows) = read(&s, &mut rx, 2 + i as u64, &[&sql]).await;
+        let got: Vec<(Option<&str>, Option<&str>)> = rows.iter().map(|r| (r[0].as_deref(), r[1].as_deref())).collect();
+        assert_eq!(got, [(Some("1"), Some(shown[0])), (Some("2"), Some(bad)), (Some("3"), Some(shown[2]))], "{name}");
+        let m = &columns[1];
+        assert!(m.undecodable, "{name}: may hold a value not decoded");
+        assert_eq!(m.ascii_whole_only, ascii_only, "{name}");
+        assert!(!columns[0].undecodable, "{name}: an int is always decoded");
+        // Copy as SQL and an SQL export judge each value as the app does before writing it.
+        let sql = [SqlColumn {
+            name: &m.name,
+            type_name: &m.type_name,
+            kind: m.kind,
+            auto_increment: false,
+            ascii_whole_only: m.ascii_whole_only,
+            undecodable: m.undecodable,
+        }];
+        let cells = sql_cells(Dialect::Mssql, &sql, &ReadIn::Unknown, None).expect("judged per value");
+        let written = |v: &str| {
+            cells.literal(0, v, &Fact::Known(())).map(|v| {
+                let cols = [Column { name: &m.name, kind: Kind::of_column(m) }];
+                let target =
+                    Target::Table { schema: "dbo", name: "zz_undecoded", columns: vec![&m.name], overriding: false };
+                let mut w = Writer::new(Format::Sql(Dialect::Mssql, target), &cols);
+                w.rows(&[vec![Some(v.as_ref())]]);
+                w.finish()
+            })
+        };
+        let refused = Refused { column: m.name.clone(), why: NotWhole::NotDecoded };
+        assert_eq!(written(bad), Err(refused.clone()), "{name}: the server holds {:?}", server);
+        // The text formats (a CSV copy or export) refuse it too.
+        assert_eq!(code_page_refused(&m.name, m.ascii_whole_only, m.undecodable, bad), Some(refused), "{name}");
+        // The other values: as before (outside ASCII, 437 and 950 copy none).
+        assert!(written(shown[2]).is_ok_and(|w| w.contains(&format!("'{}'", shown[2]))), "{name}");
+        assert_eq!(code_page_refused(&m.name, m.ascii_whole_only, m.undecodable, shown[2]), None, "{name}");
+        let first = written(shown[0]);
+        match (ascii_only, shown[0].is_ascii()) {
+            (true, false) => {
+                assert_eq!(first, Err(Refused { column: m.name.clone(), why: NotWhole::NotShownWhole }), "{name}")
+            }
+            _ => assert!(first.is_ok_and(|w| w.contains(&format!("N'{}'", shown[0]))), "{name}"),
+        }
+    }
 }

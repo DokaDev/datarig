@@ -469,7 +469,7 @@ fn mysql_values_are_mysql_literals() {
 }
 
 fn sqlc<'a>(name: &'a str, type_name: &'a str, kind: crate::driver::ValueKind) -> SqlColumn<'a> {
-    SqlColumn { name, type_name, kind, auto_increment: false, ascii_whole_only: false }
+    SqlColumn { name, type_name, kind, auto_increment: false, ascii_whole_only: false, undecodable: false }
 }
 
 fn session(zone: &str, charset: &str) -> crate::driver::ReadIn {
@@ -728,15 +728,61 @@ fn a_column_read_whole_only_in_ascii_refuses_other_characters() {
 }
 
 /// The text formats' one cause of refusal: a value of a column read whole only in ASCII that
-/// holds another character. A column without the mark is never refused here, whatever else
-/// keeps its values from being shown whole (a MySQL `FLOAT`).
+/// holds another character, or a value the driver could not decode of a column that may hold
+/// one. A column without the marks is never refused here, whatever else keeps its values from
+/// being shown whole (a MySQL `FLOAT`).
 #[test]
 fn only_the_code_page_refuses_a_value_in_the_text_formats() {
     let refused = Some(Refused { column: "zh".into(), why: NotWhole::NotShownWhole });
-    assert_eq!(code_page_refused("zh", true, "\u{20ac}"), refused);
-    assert_eq!(code_page_refused("zh", true, "x\u{7bb8}"), refused);
-    assert_eq!(code_page_refused("zh", true, "abc 1;\"'"), None);
-    assert_eq!(code_page_refused("zh", true, ""), None);
-    assert_eq!(code_page_refused("zh", false, "\u{20ac}"), None);
-    assert_eq!(code_page_refused("ratio", false, "0.1"), None);
+    assert_eq!(code_page_refused("zh", true, false, "\u{20ac}"), refused);
+    assert_eq!(code_page_refused("zh", true, false, "x\u{7bb8}"), refused);
+    assert_eq!(code_page_refused("zh", true, false, "abc 1;\"'"), None);
+    assert_eq!(code_page_refused("zh", true, false, ""), None);
+    assert_eq!(code_page_refused("zh", false, false, "\u{20ac}"), None);
+    assert_eq!(code_page_refused("ratio", false, false, "0.1"), None);
+    let not_decoded = Some(Refused { column: "zh".into(), why: NotWhole::NotDecoded });
+    for (ascii, undecodable) in [(true, true), (false, true), (true, false)] {
+        assert_eq!(code_page_refused("zh", ascii, undecodable, "\u{FFFD}0xC9A1"), not_decoded, "{ascii} {undecodable}");
+    }
+    assert_eq!(code_page_refused("zh", false, false, "\u{FFFD}0xC9A1"), None, "not marked");
+    assert_eq!(code_page_refused("zh", false, true, "\u{ac00}"), None);
+    assert_eq!(code_page_refused("zh", false, true, "0xC9A1"), None, "text that spells bytes");
+}
+
+/// A column that may hold a value the driver could not decode (SQL Server text in a code page):
+/// such a value (U+FFFD, `0x` and its bytes) is refused as not decoded in every SQL copy, on any
+/// engine the mark is given on; every other value, text that spells bytes too, is copied as
+/// before; with the ASCII mark too, other characters are still not shown whole.
+#[test]
+fn a_value_not_decoded_is_never_copied() {
+    use crate::driver::{ValueKind as V, not_decoded};
+    let undecodable = |name| SqlColumn { undecodable: true, ..sqlc(name, "varchar", V::Text) };
+    let both = SqlColumn { ascii_whole_only: true, undecodable: true, ..sqlc("w", "varchar", V::Text) };
+    let none = crate::driver::ReadIn::Unknown;
+    for d in [Dialect::Mssql, PG, MY] {
+        let read_in = if d == MY { session("+00:00", "utf8mb4") } else { none.clone() };
+        let cols = [undecodable("v"), both, sqlc("x", "varchar", V::Text)];
+        let cells = sql_cells(d, &cols, &read_in, None).expect("copied");
+        let ud = not_decoded(&[0xC9, 0xA1]);
+        assert_eq!(ud, "\u{FFFD}0xC9A1");
+        for (i, name) in [(0, "v"), (1, "w")] {
+            let refused = Err(Refused { column: name.into(), why: NotWhole::NotDecoded });
+            assert_eq!(cells.cell(i, &ud), refused, "{d:?} {name}");
+            assert_eq!(cells.literal(i, &ud, &crate::engine::Fact::Known(())), refused, "{d:?} {name}");
+            assert_eq!(cells.cell(i, "\u{FFFD}0x"), refused, "{d:?}: no bytes");
+            for v in ["0xC9A1", "abc", "\u{FFFD}", "\u{FFFD}0xc9a1", "\u{FFFD}0xC9A"] {
+                // Not the form of a value not decoded: as the column's other values.
+                let as_before = match i == 1 && !v.is_ascii() {
+                    true => Err(Refused { column: name.into(), why: NotWhole::NotShownWhole }),
+                    false => Ok(v),
+                };
+                assert_eq!(cells.cell(i, v).as_deref().map_err(Clone::clone), as_before, "{d:?} {name} {v:?}");
+            }
+            assert_eq!(cells.column_refused(i), None, "{d:?}: judged per value");
+        }
+        assert_eq!(cells.cell(0, "\u{ac00}").as_deref(), Ok("\u{ac00}"), "{d:?}");
+        let w = Err(Refused { column: "w".into(), why: NotWhole::NotShownWhole });
+        assert_eq!(cells.cell(1, "\u{ac00}"), w, "{d:?}");
+        assert_eq!(cells.cell(2, &ud).as_deref(), Ok(ud.as_str()), "{d:?}: not marked");
+    }
 }

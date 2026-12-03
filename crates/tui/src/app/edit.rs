@@ -530,6 +530,7 @@ fn not_whole(
                 kind: m.kind,
                 auto_increment: false,
                 ascii_whole_only: m.ascii_whole_only,
+                undecodable: m.undecodable,
             }
         })
         .collect();
@@ -569,6 +570,7 @@ fn value_not_whole(
         kind: m.kind,
         auto_increment: false,
         ascii_whole_only: m.ascii_whole_only,
+        undecodable: m.undecodable,
     }];
     use export::NotWhole as N;
     let typed = |r: &export::Refused| {
@@ -597,6 +599,7 @@ fn shown_whole(d: Dialect, rs: &ResultSet, col: usize, text: &str, server_zone: 
         kind: m.kind,
         auto_increment: false,
         ascii_whole_only: m.ascii_whole_only,
+        undecodable: m.undecodable,
     }];
     export::sql_cells(d, &cols, &rs.read_in, server_zone).is_ok_and(|c| c.cell(0, text).is_ok())
 }

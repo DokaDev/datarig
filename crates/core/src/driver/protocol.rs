@@ -1252,12 +1252,18 @@ pub struct ColumnMeta {
     /// another one than the server holds, so such a value is not used where it must be the value
     /// itself (an SQL copy or export, a condition, an edit's row); it is still shown.
     pub ascii_whole_only: bool,
+    /// Of a text column: a value of it the driver could not decode is shown as [`not_decoded`]
+    /// writes it (U+FFFD, then its bytes), which is not its text: such a value is not used where
+    /// it must be the value itself (a copy or an export, a condition, an edit's row). A SQL Server
+    /// `char`, `varchar` or `text` column, whose code page may have no table in the driver or a
+    /// table that leaves bytes undefined.
+    pub undecodable: bool,
 }
 
 impl ColumnMeta {
     /// A result column whose `numeric` and `json` follow from `kind`, so they cannot disagree
     /// with it (what a driver builds; a literal must keep them in step itself), not `styled`,
-    /// holding no dates, its text read whole.
+    /// holding no dates, its text read whole and decoded.
     pub fn new(name: String, type_name: String, kind: ValueKind, origin: Option<ColumnOrigin>) -> Self {
         Self {
             name,
@@ -1270,6 +1276,7 @@ impl ColumnMeta {
             zoned: false,
             dated: super::Dated::No,
             ascii_whole_only: false,
+            undecodable: false,
         }
     }
 }
@@ -1351,6 +1358,25 @@ pub enum ColumnOrigin {
 }
 
 pub type Cell = Option<String>;
+
+/// How a value of a text column that the driver could not decode as text is shown (a SQL Server
+/// `varchar` in a code page without a table, or with bytes its table does not define): U+FFFD,
+/// then its bytes as `0x` and upper-case hexadecimal digits (`\u{FFFD}0xC9A1`). It is not the
+/// value: a column that may hold one says so ([`ColumnMeta::undecodable`]).
+pub fn not_decoded(bytes: &[u8]) -> String {
+    format!("{NOT_DECODED}{}", bytes.iter().map(|b| format!("{b:02X}")).collect::<String>())
+}
+
+/// What [`not_decoded`] writes before the bytes.
+const NOT_DECODED: &str = "\u{FFFD}0x";
+
+/// The bytes `v` shows (`0x` and the digits) when it is a value [`not_decoded`] wrote: U+FFFD,
+/// `0x` and an even number of upper-case hexadecimal digits.
+pub fn not_decoded_bytes(v: &str) -> Option<&str> {
+    let digits = v.strip_prefix(NOT_DECODED)?;
+    let whole = digits.len() % 2 == 0 && digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F'));
+    whole.then(|| &v['\u{FFFD}'.len_utf8()..])
+}
 
 #[derive(Clone, Debug)]
 pub enum Outcome {

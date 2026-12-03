@@ -482,6 +482,7 @@ fn meta_of(ty: &Type) -> datarig_core::driver::ColumnMeta {
         zoned: zoned_in(ty, format_code(ty)),
         dated: dated(ty),
         ascii_whole_only: false,
+        undecodable: false,
     }
 }
 

@@ -123,6 +123,7 @@ fn steps(t: &EditTarget, b: &EditBatch, columns: &[ColumnMeta], matches: &[(usiz
             kind: m.kind,
             auto_increment: false,
             ascii_whole_only: m.ascii_whole_only,
+            undecodable: m.undecodable,
         }];
         let orig = b.rows().find(|(row, _)| *row == r).and_then(|(_, e)| e.orig.get(c).cloned().flatten());
         orig.is_none_or(|v| sql_cells(D, &col, &ReadIn::Unknown, None).is_ok_and(|cells| cells.cell(0, &v).is_ok()))
@@ -264,6 +265,7 @@ async fn a_value_shown_as_another_kinds_never_finds_a_row() {
         kind: m.kind,
         auto_increment: false,
         ascii_whole_only: m.ascii_whole_only,
+        undecodable: m.undecodable,
     }];
     assert!(sql_cells(D, &col, &ReadIn::Unknown, None).unwrap().cell(0, "0x0A").is_err());
 }

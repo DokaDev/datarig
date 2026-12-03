@@ -13,9 +13,11 @@
 //!   arrive as their bytes and are shown so.
 //! * `sql_variant` as the value it holds.
 //! * `char`, `varchar` and `text` as decoded from their column's code page: read whole only
-//!   while all ASCII when its table does not agree with the server's ([`ascii_whole_only`]).
+//!   while all ASCII when its table does not agree with the server's ([`ascii_whole_only`]). A
+//!   value the table does not decode, or of a code page without one, is shown as its bytes
+//!   marked not decoded, unless they are all ASCII ([`code_page_text`]).
 
-use datarig_core::driver::{Cell, ColumnMeta, ValueKind};
+use datarig_core::driver::{Cell, ColumnMeta, ValueKind, not_decoded};
 use datarig_core::engine::mssql_text_read_whole;
 use tiberius::numeric::Numeric;
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
@@ -30,6 +32,7 @@ pub(crate) fn columns(columns: &[Column]) -> Vec<ColumnMeta> {
             let (type_name, kind) = type_of(c.column_type());
             ColumnMeta {
                 ascii_whole_only: ascii_whole_only(c.column_type(), c.collation()),
+                undecodable: code_page_type(c.column_type()),
                 ..ColumnMeta::new(c.name().to_string(), type_name.to_string(), kind, None)
             }
         })
@@ -48,6 +51,13 @@ pub(crate) fn ascii_whole_only(t: ColumnType, collation: Option<Collation>) -> b
         }
         _ => false,
     }
+}
+
+/// Whether a column of type `t` holds text in a code page (`char`, `varchar`, `text`): the
+/// driver decodes it with the code page's table, which may have none (437, 850) or leave bytes
+/// undefined (949's user-defined area), so a value of it may not be decoded ([`code_page_text`]).
+pub(crate) fn code_page_type(t: ColumnType) -> bool {
+    matches!(t, ColumnType::BigVarChar | ColumnType::BigChar | ColumnType::Text)
 }
 
 /// The type's name and kind of a column of type `t`. The wire's variable-length forms
@@ -92,7 +102,29 @@ pub(crate) fn type_of(t: ColumnType) -> (&'static str, ValueKind) {
 
 /// The cells of a row.
 pub(crate) fn cells(row: tiberius::Row) -> Vec<Cell> {
-    row.into_iter().map(|v| cell(&v)).collect()
+    let code_page: Vec<bool> = row.columns().iter().map(|c| code_page_type(c.column_type())).collect();
+    row.into_iter()
+        .enumerate()
+        .map(|(i, v)| match code_page.get(i) {
+            Some(true) => code_page_text(&v),
+            _ => cell(&v),
+        })
+        .collect()
+}
+
+/// A value of a column of text in a code page ([`code_page_type`]) as its text. The vendored
+/// tiberius gives the bytes of one its code page's table does not decode (or that has no table)
+/// instead of failing the result: bytes all in ASCII are the same characters in every code page,
+/// so they are the text; any other are shown marked not decoded ([`not_decoded`]), which is not
+/// the value and is never used as it ([`ColumnMeta::undecodable`]).
+pub(crate) fn code_page_text(v: &ColumnData<'_>) -> Cell {
+    match v {
+        ColumnData::Binary(b) => b.as_ref().map(|b| match std::str::from_utf8(b) {
+            Ok(text) if b.is_ascii() => text.to_string(),
+            _ => not_decoded(b),
+        }),
+        v => cell(v),
+    }
 }
 
 /// One value as the server writes it; `None` for NULL.
