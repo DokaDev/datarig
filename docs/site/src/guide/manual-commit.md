@@ -5,6 +5,9 @@ datarig opens a transaction right before the first statement that may write, and
 until you commit or roll it back. **datarig never sends a `COMMIT` on its own**; on MySQL,
 statements that commit by themselves are covered [below](#limits). The default,
 `commit = "auto"`, commits each statement that runs outside your own `BEGIN` block by itself.
+Manual commit works on PostgreSQL, MySQL and MariaDB. It is not built for SQLite or SQL Server:
+their profiles commit as `auto` does whatever the environment says, and a transaction you begin
+yourself is followed ([SQLite](sqlite.md), [SQL Server](sqlserver.md)).
 
 ```toml
 [policy.staging]

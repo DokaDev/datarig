@@ -26,6 +26,11 @@ change between releases.
   as `INSERT` (datarig says the server is too old).
 - **[MySQL](guide/mysql.md)** is implemented in part; its page says what it supports and what
   not. MariaDB is a best effort.
+- **[SQLite](guide/sqlite.md)** files: its page says what datarig does there and what not
+  (manual commit is not built). SQLite is built into datarig; CI tests the driver on real files
+  on Linux, macOS and Windows.
+- **[SQL Server](guide/sqlserver.md)** 2017 and newer is implemented in part; its page says what
+  it supports and what not. CI tests it against SQL Server 2022 and 2025.
 
 **Platforms.** datarig is developed and tested on macOS. CI runs the full test suite on Linux.
 On Windows, CI builds datarig, lints it and runs the tests that need no database, but running

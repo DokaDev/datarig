@@ -81,8 +81,10 @@ for your distribution above, which installs the same version of both, then build
 ## Requirements
 
 - PostgreSQL 12 or newer for a table's structure, its DDL, the key marks and copying rows as
-  `INSERT`; MySQL 8.0 or newer; MariaDB 10.6 or newer (a best effort). See
-  [Introduction](introduction.md#status) and [MySQL](guide/mysql.md).
+  `INSERT`; MySQL 8.0 or newer; MariaDB 10.6 or newer (a best effort); SQL Server 2017 or
+  newer. SQLite needs nothing: the library is built into datarig. See
+  [Introduction](introduction.md#status), [MySQL](guide/mysql.md), [SQLite](guide/sqlite.md)
+  and [SQL Server](guide/sqlserver.md).
 - A terminal of at least 80×24. A smaller window shows only a note saying how large it must
   be.
 - A [Nerd Font](https://www.nerdfonts.com) is optional. datarig asks once whether your

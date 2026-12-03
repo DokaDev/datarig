@@ -1,7 +1,8 @@
 # TLS and SSL
 
-PostgreSQL and MySQL connections are encrypted with TLS 1.2 or 1.3 (rustls with `ring`) as
-the profile's **SSL mode** says, in each database's own words. The profile form's Advanced
+PostgreSQL, MySQL, MariaDB and SQL Server connections are encrypted with TLS 1.2 or 1.3 (rustls
+with `ring`) as the profile's **SSL mode** says, in each database's own words. A SQLite profile is
+a file on your machine: there is no connection to encrypt. The profile form's Advanced
 section has the mode, the **CA file**, the **client certificate** and its **key**. In the
 config file they are `sslmode`, `sslrootcert`, `sslcert` and `sslkey`, and a PostgreSQL URL
 takes the same four as parameters:
@@ -45,6 +46,13 @@ PostgreSQL's `allow` is not supported. MySQL's mode names are read in any case.
 - Cancel requests (PostgreSQL) and the `KILL QUERY` connections (MySQL) are encrypted as the
   session is.
 
+**SQL Server** takes PostgreSQL's mode names, and the form says what each is in SQL Server's
+words (`Encrypt`, `TrustServerCertificate`). Its `prefer` is not the rule above: it encrypts the
+login, and the rest only when the server requires it (a server without TLS gets a plain
+connection). `disable` asks for no encryption, so a server that requires it refuses the
+connection; `require`, `verify-ca` and `verify-full` encrypt all of it and check the certificate
+as in the table.
+
 ## Defaults
 
 - A PostgreSQL profile without `sslmode` connects with `disable`, as it always has; the form
@@ -53,6 +61,7 @@ PostgreSQL's `allow` is not supported. MySQL's mode names are read in any case.
   file, which uses `DISABLED` (see [MySQL](mysql.md#passwords-on-a-direct-connection)). In a
   MySQL profile, `disable` and `prefer` (what older versions of the form wrote) count as no
   mode: write `DISABLED` to turn TLS off.
+- A SQL Server profile without a mode uses `prefer`.
 - A mode the driver does not know is an error of the profile.
 
 ## What a connection says
