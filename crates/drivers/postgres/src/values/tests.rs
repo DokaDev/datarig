@@ -217,7 +217,6 @@ fn offsets_and_floats_are_written_as_postgres_writes_them() {
 
 /// Microseconds since 2000-01-01 00:00:00 UTC of a UTC date and time in the proleptic
 /// Gregorian calendar, year 0 being 1 BC (H. Hinnant's `days_from_civil`).
-#[cfg(unix)]
 const fn utc(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
@@ -229,7 +228,6 @@ const fn utc(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
 /// How a `timestamptz` is shown when the local time zone is the zone: (zone, instant, text).
 /// The offset is the zone's at that instant, local mean time before its first rule and
 /// daylight saving included; from 262143-01-01 UTC on, the value is shown in UTC.
-#[cfg(unix)]
 const ZONED: &[(&str, i64, &str)] = &[
     ("UTC", utc(2024, 6, 1, 12, 0, 0), "2024-06-01 12:00:00+00"),
     ("UTC", utc(1, 1, 1, 0, 0, 0), "0001-01-01 00:00:00+00"),
@@ -294,11 +292,9 @@ const ZONED: &[(&str, i64, &str)] = &[
 
 /// Set in the child processes of `timestamptz_is_shown_in_the_local_zone`, which print how
 /// the local zone shows each instant of [`ZONED`].
-#[cfg(unix)]
 const ZONED_CHILD: &str = "DATARIG_TEST_ZONED_CHILD";
 
 /// Each instant of [`ZONED`] as a child process shows it, with `TZ` set to `tz` or unset.
-#[cfg(unix)]
 fn shown_with_tz(tz: Option<&str>) -> Vec<String> {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child.args(["--exact", "values::tests::timestamptz_is_shown_in_the_local_zone", "--nocapture"]);
@@ -320,7 +316,17 @@ fn shown_with_tz(tz: Option<&str>) -> Vec<String> {
     shown
 }
 
-#[cfg(unix)]
+#[test]
+fn timestamptz_is_shown_at_each_zones_offset() {
+    for (zone, micros, want) in ZONED {
+        let tz = jiff::tz::TimeZone::get(zone).unwrap();
+        // Infinity is written before any zone is asked.
+        if !matches!(*micros, i64::MAX | i64::MIN) {
+            assert_eq!(fmt_timestamptz(*micros, &tz), *want, "{zone}, {micros} microseconds since 2000-01-01 UTC");
+        }
+    }
+}
+
 #[test]
 fn timestamptz_is_shown_in_the_local_zone() {
     if std::env::var_os(ZONED_CHILD).is_some() {

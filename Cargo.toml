@@ -63,6 +63,9 @@ fallible-iterator = "0.2"
 futures = "0.3"
 hmac = "0.13"
 insta = "1.48.0"
+# Dates and times in the local time zone: the system's zone database on Linux and macOS (the
+# `TZ` variable, `/etc/localtime`), a copy bundled into the binary on Windows.
+jiff = "1.1"
 keyring = "4.2.0"
 log = "0.4"
 # The MySQL driver's client (the vendored copy of `vendor/`, see [patch.crates-io]): none of its
@@ -144,7 +147,7 @@ tokio = "1"
 tokio-util = "0.7"
 # OSC 11: whether the terminal's background is light or dark (for theme families).
 terminal-colorsaurus = "1.0.3"
-tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"] }
+tokio-postgres = "0.7"
 toml = "1.1.6"
 toml_edit = "0.25"
 unicode-segmentation = "1"

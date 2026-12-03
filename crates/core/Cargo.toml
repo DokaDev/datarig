@@ -19,6 +19,8 @@ chrono.workspace = true
 # SQL Server's code pages: see the workspace manifest.
 encoding_rs.workspace = true
 futures.workspace = true
+# The local time zone (`local_time`).
+jiff.workspace = true
 keyring.workspace = true
 pg_query.workspace = true
 # Only for its feature: see the workspace manifest.

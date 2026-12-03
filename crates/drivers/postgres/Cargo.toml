@@ -15,9 +15,10 @@ publish.workspace = true
 [dependencies]
 datarig-core.workspace = true
 datarig-tls.workspace = true
-chrono.workspace = true
 fallible-iterator.workspace = true
 futures.workspace = true
+# A `timestamptz`'s offset in the local time zone.
+jiff.workspace = true
 postgres-protocol.workspace = true
 # The table structure comes as one JSON document (one round trip).
 serde.workspace = true

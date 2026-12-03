@@ -8,6 +8,8 @@
 
 use datarig_core::driver::{ArrayElement, ValueKind};
 use fallible_iterator::FallibleIterator;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use tokio_postgres::types::{FromSql, Kind, Type};
 
 /// Accepts any type and hands back the raw wire bytes (or NULL).
@@ -304,14 +306,37 @@ fn fmt_timestamp(micros: i64, offset: Option<i32>) -> String {
     format!("{date} {time}{off}{}", if bc { " BC" } else { "" })
 }
 
-/// `timestamptz` in the local time zone (the offset PostgreSQL would use there, local mean
-/// time included); outside chrono's range, in UTC.
-fn fmt_timestamptz(micros: i64) -> String {
-    use chrono::{Offset, TimeZone};
-    let offset = chrono::DateTime::from_timestamp_micros(micros.saturating_add(946_684_800_000_000))
-        .map(|utc| chrono::Local.offset_from_utc_datetime(&utc.naive_utc()).fix().local_minus_utc())
-        .unwrap_or(0);
+/// `timestamptz` in the time zone `tz`, at the offset `tz` has at that instant (local mean time
+/// and daylight saving included), as PostgreSQL writes it in a session whose `TimeZone` is `tz`.
+fn fmt_timestamptz(micros: i64, tz: &TimeZone) -> String {
+    let offset = zone_offset(micros.div_euclid(1_000_000) + UNIX_SECONDS_TO_2000, tz);
     fmt_timestamp(micros + i64::from(offset) * 1_000_000, Some(offset))
+}
+
+/// Seconds from 1970-01-01 to 2000-01-01, PostgreSQL's epoch.
+const UNIX_SECONDS_TO_2000: i64 = 946_684_800;
+
+/// The offset in seconds east of UTC that `tz` has `unix` seconds after 1970-01-01 UTC; `0`
+/// (UTC) before the year -262143 and from the year 262143 on. The zone database covers the years
+/// -9999 to 9999. Beyond them a zone follows one yearly rule or none, and the Gregorian
+/// calendar repeats every 400 years (146,097 days), so an instant beyond them has the offset of
+/// the instant whole 400-year cycles closer.
+fn zone_offset(unix: i64, tz: &TimeZone) -> i32 {
+    const CYCLE: i64 = 146_097 * 86_400;
+    // -262143-01-01 and 262143-01-01, 00:00 UTC.
+    const SHOWN: std::ops::Range<i64> = -8_334_601_228_800..8_210_266_876_800;
+    if !SHOWN.contains(&unix) {
+        return 0;
+    }
+    let (first, last) = (Timestamp::MIN.as_second(), Timestamp::MAX.as_second());
+    let unix = if unix > last {
+        unix - (unix - last + CYCLE - 1) / CYCLE * CYCLE
+    } else if unix < first {
+        unix + (first - unix + CYCLE - 1) / CYCLE * CYCLE
+    } else {
+        unix
+    };
+    Timestamp::from_second(unix).map_or(0, |t| tz.to_offset(t).seconds())
 }
 
 /// A float as PostgreSQL names its special values (`Infinity`, `-Infinity`, `NaN`); finite
@@ -425,7 +450,7 @@ fn format_binary(ty: &Type, raw: &[u8]) -> String {
         Type::TIMESTAMPTZ | Type::TIMESTAMP => get::<i64>(&Type::INT8, raw).map(|micros| match micros {
             i64::MAX => "infinity".into(),
             i64::MIN => "-infinity".into(),
-            _ if *ty == Type::TIMESTAMPTZ => fmt_timestamptz(micros),
+            _ if *ty == Type::TIMESTAMPTZ => fmt_timestamptz(micros, &datarig_core::local_time::zone()),
             _ => fmt_timestamp(micros, None),
         }),
         Type::DATE => get::<i32>(&Type::INT4, raw).map(|days| match days {
