@@ -19,7 +19,7 @@ use datarig_core::profile::{ConnectionConfig, ProfileId};
 use datarig_core::secret::{MemoryStore, SecretStore};
 use datarig_i18n::Lang;
 use datarig_tui::app::explorer::RowKind;
-use datarig_tui::app::{App, AppEvent, Focus, Startup};
+use datarig_tui::app::{App, AppEvent, Focus, PromptPurpose, Startup, TestState};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use std::io::Write;
 use std::sync::Arc;
@@ -106,7 +106,10 @@ async fn connect_via_the_explorer_opens_a_console() {
 /// A rejected login shows the server's error on the profile's node and opens the password
 /// prompt. The wrong-password half needs password auth; a local server with `trust` auth
 /// accepts any password, so an unknown role (rejected under any auth method) is checked as
-/// well.
+/// well. With password auth the server asks the unknown role for a password, and the profile
+/// has none saved: the status bar says a password is needed (not that the server could not be
+/// reached), and so does Test connection, which asks for the password to test with as a
+/// connect asks for it.
 #[tokio::test(flavor = "multi_thread")]
 async fn wrong_credentials_show_the_error_on_the_node_and_prompt() {
     let Some(url) = pg_url("wrong_credentials_show_the_error_on_the_node_and_prompt") else { return };
@@ -114,7 +117,8 @@ async fn wrong_credentials_show_the_error_on_the_node_and_prompt() {
     let id = first(&app);
     enter(&mut app);
     pump(&mut app, &mut rx, 10, |a| a.conns.attempt().is_none()).await;
-    if app.conns.is_connected(id) {
+    let trust = app.conns.is_connected(id);
+    if trust {
         assert!(std::env::var_os("CI").is_none(), "CI's PostgreSQL must check passwords");
         eprintln!("note: this server accepted a wrong password (trust auth); checking an unknown role only");
     } else {
@@ -142,6 +146,27 @@ async fn wrong_credentials_show_the_error_on_the_node_and_prompt() {
         "{notice}"
     );
     assert!(app.overlays.prompt().is_some(), "an authentication failure opens the password prompt");
+    if trust {
+        return;
+    }
+    // No password was saved, and the server asked for one.
+    assert_eq!(notice, "No saved password for this profile");
+    let needed = "a password is needed";
+    let status = app.status.as_ref().map(|n| n.render(&app.i18n).to_string()).unwrap_or_default();
+    assert_eq!(status, format!("Connection failed: {needed}"));
+    // Test connection on the profile (`Esc` closes the prompt first, once it was on screen):
+    // the same words, and the prompt asks for a password to test with.
+    app.overlays.top_drawn(Instant::now());
+    tokio::time::sleep(datarig_tui::app::overlay::ARM_DELAY).await;
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(app.overlays.prompt().is_none());
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 10, |a| a.conn_test.as_ref().is_some_and(|t| t.state != TestState::Running)).await;
+    let shown = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+    assert_eq!(shown, format!("Test failed: {needed}"));
+    let prompt = app.overlays.prompt().expect("the password prompt opens for the test");
+    assert!(matches!(prompt.purpose, PromptPurpose::Test(_)), "a prompt to test with");
+    assert_eq!(prompt.error.render(&app.i18n).to_string(), "No saved password for this profile");
 }
 
 /// The password from an environment variable or a command: read at connect time,

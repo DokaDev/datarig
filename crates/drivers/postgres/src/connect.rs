@@ -446,13 +446,15 @@ async fn is_read_only(client: &Client) -> bool {
 
 /// Whether a connect error means "wrong or missing password" (so a prompt can help).
 fn is_auth_error(e: &tokio_postgres::Error) -> bool {
-    if matches!(e.code(), Some(c) if *c == SqlState::INVALID_PASSWORD || *c == SqlState::INVALID_AUTHORIZATION_SPECIFICATION)
-    {
-        return true;
-    }
-    // tokio-postgres reports a password request without a configured password as a config
-    // error whose `Display` doesn't include the underlying message (unlike its source chain),
-    // e.g. a SCRAM server asking an unknown role for a password nobody supplied.
+    matches!(e.code(), Some(c) if *c == SqlState::INVALID_PASSWORD || *c == SqlState::INVALID_AUTHORIZATION_SPECIFICATION)
+        || password_missing(e)
+}
+
+/// Whether the server asked for a password the connection had none of: tokio-postgres fails on
+/// its own side then, before it sends anything, with a config error whose `Display` does not
+/// include the underlying message (unlike its source chain), e.g. a SCRAM server asking an
+/// unknown role for a password nobody supplied.
+fn password_missing(e: &tokio_postgres::Error) -> bool {
     let mut src = std::error::Error::source(e);
     while let Some(inner) = src {
         if inner.to_string().contains("password missing") {
@@ -575,8 +577,8 @@ async fn run_session(
     // A pooler may drop or refuse startup options, so the session's default may not be
     // read-only. The query session does not depend on it (every transaction it opens is `READ ONLY`, see
     // `query`), and the metadata session runs only the app's own catalog reads: the engine's
-    // rules say whether the session opens, and whether the UI is told the server ignored the
-    // option.
+    // rules say whether the session opens, and whether the UI is told the option was not
+    // applied.
     // A monitor session opens every read `READ ONLY` itself and asks nothing before its probe.
     let read_only = match opts.read_only {
         true => {
@@ -709,7 +711,8 @@ async fn run_session(
     }
 }
 
-/// A driver error as a [`DbError`]: the server's own message as it is, anything else as a
+/// A driver error as a [`DbError`]: the server's own message as it is, a password the server
+/// asked for and the connection did not have as [`DbError::PasswordNeeded`], anything else as a
 /// fault (a host name that did not resolve, else the io kind when the cause is an io error;
 /// the whole chain as its detail).
 pub(crate) fn db_error(e: &tokio_postgres::Error) -> DbError {
@@ -746,6 +749,9 @@ pub(crate) fn db_error(e: &tokio_postgres::Error) -> DbError {
     // The connection ended because the server started a COPY no request reads.
     if e.is_unexpected_copy() {
         return DbError::CopyStarted;
+    }
+    if password_missing(e) {
+        return DbError::PasswordNeeded;
     }
     let mut kind = FaultKind::Other;
     let mut src = std::error::Error::source(e);

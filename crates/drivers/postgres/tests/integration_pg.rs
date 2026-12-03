@@ -4941,6 +4941,38 @@ async fn connect_failure(url: &str, role: SessionRole, read_only: bool) -> (DbEr
     }
 }
 
+/// `url` logging in as `user` with no password.
+fn as_user_without_password(url: &str, user: &str) -> String {
+    let (scheme, rest) = url.split_once("://").expect("a URL");
+    let (_, host) = rest.rsplit_once('@').expect("a URL with a user");
+    format!("{scheme}://{user}@{host}")
+}
+
+/// A server that asks for a password the connection has none of (here an unknown role, which a
+/// server checking passwords asks for one all the same): the client fails on its own side,
+/// before it sends any. Every session and a test connection tell it as `PasswordNeeded`, a
+/// password's failure, never a fault of the connection. A server that checks no password
+/// (`trust`) refuses the role itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_the_server_asks_for_and_none_given_is_needed() {
+    let Some(url) = pg_url("a_password_the_server_asks_for_and_none_given_is_needed") else { return };
+    let none = as_user_without_password(&url, &format!("zz_no_such_role_{}", std::process::id()));
+    for role in [SessionRole::Query, SessionRole::Meta, SessionRole::Monitor] {
+        let (error, auth) = connect_failure(&none, role, false).await;
+        if matches!(&error, DbError::Server(m) if m.text.contains("does not exist")) {
+            assert!(std::env::var_os("CI").is_none(), "CI's PostgreSQL must check passwords");
+            eprintln!("note: this server checks no password (trust auth): {error:?}");
+            return;
+        }
+        assert_eq!((&error, auth), (&DbError::PasswordNeeded, true), "{role:?}");
+    }
+    let cfg = ConnectionConfig { name: "it".into(), dsn: Some(none), ..ConnectionConfig::test_db() };
+    match PgDriver.ping(&cfg, Duration::from_secs(5), None).await {
+        Err(PingError::Failed(DbError::PasswordNeeded)) => {}
+        other => panic!("a test connection: {other:?}"),
+    }
+}
+
 /// Only a pooler's refusal of the startup options connects once more, and only once, without
 /// the app's own options (a DSN's own stay): a failure then (refused again, a password) is the
 /// one told. A wrong password or a database that is not there, with the options, is told at

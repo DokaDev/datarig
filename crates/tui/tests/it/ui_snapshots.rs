@@ -416,7 +416,7 @@ fn overlays_clear_only_their_box_and_dim_the_screen() {
         ("password prompt", || {
             let mut h = launched(Lang::En, &sample_config(None));
             h.key(KeyCode::Enter);
-            h.db(DbEvent::ConnectFailed { error: "password missing".into(), auth: true });
+            h.db(DbEvent::ConnectFailed { error: datarig_core::driver::DbError::PasswordNeeded, auth: true });
             h
         }),
         ("delete confirmation", || {
@@ -1118,7 +1118,7 @@ fn password_prompt_en_ko() {
     for lang in [Lang::En, Lang::Ko] {
         let mut h = launched(lang, &sample_config(None));
         h.key(KeyCode::Enter);
-        h.db(DbEvent::ConnectFailed { error: "password missing".into(), auth: true });
+        h.db(DbEvent::ConnectFailed { error: datarig_core::driver::DbError::PasswordNeeded, auth: true });
         h.seen();
         h.type_text("秘密");
         let mut t = h.draw(80, 24);

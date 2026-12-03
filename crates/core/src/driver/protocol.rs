@@ -191,8 +191,8 @@ pub enum DbError {
     /// in a transaction block (SQLSTATE `25001`: `VACUUM`, `CREATE INDEX CONCURRENTLY`, `CREATE
     /// DATABASE`, …) or a procedure's transaction control (`2D000`, a `COMMIT` in a `CALL`), in a
     /// transaction the driver opened only to set the session's search path (a session whose
-    /// server ignored the path given at connect, a pooler: [`DbEvent::ContextPerTransaction`]),
-    /// or one it opened right before the statement for manual commit ([`TxRule::Manual`], rolled
+    /// path given at connect was not applied, a pooler: [`DbEvent::ContextPerTransaction`]), or
+    /// one it opened right before the statement for manual commit ([`TxRule::Manual`], rolled
     /// back since: [`DbEvent::ManualRolledBack`]). The server's message. The same failure in the
     /// user's own block is a plain `Server`.
     NeedsNoTransaction(String),
@@ -248,6 +248,11 @@ pub enum DbError {
     /// or an account that requires TLS (`REQUIRE SSL`) on a connection without it. The
     /// server's message.
     AccessDenied(String),
+    /// The server asked for a password and the connection had none to give (a profile with no
+    /// saved password): it did not log in. PostgreSQL's client says so itself, before it sends
+    /// any; MySQL's and SQL Server's servers refuse such a login with their own message
+    /// ([`DbError::AccessDenied`]).
+    PasswordNeeded,
     /// A MySQL login needed the server's public key to send the password, the profile names no
     /// key file, and the driver did not ask the server for it: the connection goes directly to
     /// another machine, unencrypted, so the key could come from anyone in between (see
@@ -474,6 +479,7 @@ impl DbError {
             | DbError::EngineUnconfirmed { .. }
             | DbError::TlsRequired
             | DbError::KeyRetrievalRefused
+            | DbError::PasswordNeeded
             | DbError::ServerKeyPathRelative(_)
             | DbError::PasswordTooLong { .. }
             | DbError::ServerKeyInvalid

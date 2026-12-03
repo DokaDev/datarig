@@ -28,6 +28,9 @@ pub struct ConnTest {
     /// A tunnel preset's test: after the tunnel, channels to its profiles' database addresses
     /// are tried instead of a database.
     pub probe: bool,
+    /// The profile whose database the test asks: when the server asks for a password and the
+    /// test had none, the password prompt opens to test it again with one, as a connect asks.
+    pub(super) config: Option<Box<ConnectionConfig>>,
 }
 
 /// The SSH tunnel of a test connection: each stage shows while it runs,

@@ -293,6 +293,15 @@ impl App {
         }
     }
 
+    /// Why the password prompt opens when the server asked for a password and none was given:
+    /// the keychain is unavailable, or nothing is saved for the profile.
+    pub(super) fn password_missing_notice(&self) -> Notice {
+        match self.secrets.unavailable.is_some() {
+            true => Notice::new(Label::PromptPasswordNoKeychain, Level::Warning),
+            false => Notice::new(Label::PromptPasswordMissing, Level::Warning),
+        }
+    }
+
     /// The next waiting password prompt, if its profile still needs it; else a secret an SSH
     /// tunnel waits for.
     fn next_prompt(&mut self) {

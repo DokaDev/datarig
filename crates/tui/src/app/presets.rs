@@ -467,7 +467,8 @@ impl App {
                 None
             }
         };
-        self.conn_test = Some(ConnTest { seq, started: Instant::now(), state, abort, tunnel, probe: true });
+        self.conn_test =
+            Some(ConnTest { seq, started: Instant::now(), state, abort, tunnel, probe: true, config: None });
         self.report_test();
     }
 

@@ -55,6 +55,12 @@ Passwords are never written to the config file. Each profile picks a source with
 - Every keychain call runs off the UI thread with a 10-second limit, so a locked or slow
   keychain cannot freeze the app. When the keychain does not work, datarig asks for the
   password when connecting and keeps it in memory only.
+- When a PostgreSQL server asks for a password and none was given (nothing is saved for the
+  profile yet), the status bar says a password is needed and the password prompt opens, on
+  connect and on Test connection. The test's prompt tests with what you type and saves
+  nothing. A password from a command or an environment variable is not asked for: it is fixed
+  where it comes from. MySQL, MariaDB and SQL Server refuse such a login themselves, and their
+  message is shown.
 - A password command is split into words like a shell would, but runs **without a shell**:
   no pipes, variables or `~`. Write `sh -c '…'` when you need them. It gets 10 seconds, and
   one trailing newline is removed from its output.

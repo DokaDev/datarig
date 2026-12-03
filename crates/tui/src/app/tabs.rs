@@ -275,7 +275,7 @@ pub struct TabSession {
     /// Where `session` works, as the server said once it connected: its database
     /// and the schemas of its search path that exist.
     pub context: Option<(String, Vec<String>)>,
-    /// `session` sets the tab's search path in each transaction (the server ignored it at
+    /// `session` sets the tab's search path in each transaction (it was not applied at
     /// connect, a pooler: `DbEvent::ContextPerTransaction`).
     pub path_per_transaction: bool,
     /// The language `session` said its text is read in (`DbEvent::Language`: a MySQL session's
