@@ -115,6 +115,16 @@ rules on SQL Server:
   character by character; under any other (936 and 950, Chinese; 437 and 850) a value outside
   ASCII is refused. `varchar(n)` holds `n` bytes of the code page, so a character that takes
   two counts twice.
+- **Reading under other code pages.** Text read from a `char`, `varchar` or `text` column is
+  decoded with its code page's table. Under the code pages above the table agrees with the
+  server's. Under 936 and 950 it does not for some characters (936's `0xA2E3` is a private-use
+  character on the server and `€` in the table; about a hundred such characters in 936, about
+  five thousand in 950, most in their user-defined areas), so there a value with any character
+  outside ASCII counts as not shown whole: the grid still shows it as decoded, but every copy
+  and export of it refuses it and says so (Copy as SQL, the TSV, CSV, JSON and other text copies,
+  and the SQL, CSV, JSON and other exports), and so do a filter by its value and an edit that
+  must find its row again. ASCII values work as anywhere else. A column under 437 or 850, which have no table
+  here, cannot be read at all. `nchar`, `nvarchar` and `ntext` are not affected.
 
 ## Not supported
 

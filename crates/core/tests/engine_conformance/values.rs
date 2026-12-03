@@ -363,7 +363,7 @@ pub fn cells_in(d: Dialect, c: &Copied) -> String {
 }
 
 const fn column(name: &'static str, type_name: &'static str, kind: ValueKind) -> SqlColumn<'static> {
-    SqlColumn { name, type_name, kind, auto_increment: false }
+    SqlColumn { name, type_name, kind, auto_increment: false, ascii_whole_only: false }
 }
 
 fn read_in(time_zone: &str, charset: &str) -> ReadIn {
@@ -386,10 +386,20 @@ const BYTES: &[SqlColumn; 1] = &[column("b", "varbinary", ValueKind::Bytes)];
 const BITS: &[SqlColumn; 1] = &[column("bits", "bit(3)", ValueKind::Bit)];
 const BYTEA: &[SqlColumn; 1] = &[column("b", "bytea", ValueKind::Bytes)];
 const BOOL: &[SqlColumn; 1] = &[column("ok", "boolean", ValueKind::Bool)];
-const SERIAL: &[SqlColumn; 1] =
-    &[SqlColumn { name: "id", type_name: "int", kind: ValueKind::Integer, auto_increment: true }];
-const SERIAL_TEXT: &[SqlColumn; 1] =
-    &[SqlColumn { name: "code", type_name: "varchar", kind: ValueKind::Text, auto_increment: true }];
+const SERIAL: &[SqlColumn; 1] = &[SqlColumn {
+    name: "id",
+    type_name: "int",
+    kind: ValueKind::Integer,
+    auto_increment: true,
+    ascii_whole_only: false,
+}];
+const SERIAL_TEXT: &[SqlColumn; 1] = &[SqlColumn {
+    name: "code",
+    type_name: "varchar",
+    kind: ValueKind::Text,
+    auto_increment: true,
+    ascii_whole_only: false,
+}];
 
 pub fn cells_cases() -> Vec<Case<Copied>> {
     vec![

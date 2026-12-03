@@ -117,7 +117,13 @@ impl Read {
 fn steps(t: &EditTarget, b: &EditBatch, columns: &[ColumnMeta], matches: &[(usize, u64)]) -> Vec<Step> {
     let whole = |r: usize, c: usize| {
         let m = &columns[c];
-        let col = [SqlColumn { name: &m.name, type_name: &m.type_name, kind: m.kind, auto_increment: false }];
+        let col = [SqlColumn {
+            name: &m.name,
+            type_name: &m.type_name,
+            kind: m.kind,
+            auto_increment: false,
+            ascii_whole_only: m.ascii_whole_only,
+        }];
         let orig = b.rows().find(|(row, _)| *row == r).and_then(|(_, e)| e.orig.get(c).cloned().flatten());
         orig.is_none_or(|v| sql_cells(D, &col, &ReadIn::Unknown, None).is_ok_and(|cells| cells.cell(0, &v).is_ok()))
     };
@@ -252,7 +258,13 @@ async fn a_value_shown_as_another_kinds_never_finds_a_row() {
     assert!(matches!(edit::plan(&t, &b, &edit::Sqlite, &facts), Err(edit::PlanError::NotWhole { row: 0, column: 0 })));
     // As the copy rules judge the value.
     let m = &columns[0];
-    let col = [SqlColumn { name: &m.name, type_name: &m.type_name, kind: m.kind, auto_increment: false }];
+    let col = [SqlColumn {
+        name: &m.name,
+        type_name: &m.type_name,
+        kind: m.kind,
+        auto_increment: false,
+        ascii_whole_only: m.ascii_whole_only,
+    }];
     assert!(sql_cells(D, &col, &ReadIn::Unknown, None).unwrap().cell(0, "0x0A").is_err());
 }
 

@@ -686,7 +686,8 @@ fn value_rules_write_sql_on_every_engine() {
         (Kind::Bit, Some("b'101'"), ["'b''101'''", "b'101'", "'b''101'''", "N'b''101'''"]),
         (Kind::Bit, Some("101"), ["'101'", "'101'", "'101'", "N'101'"]),
     ];
-    let column = |name, type_name, kind| SqlColumn { name, type_name, kind, auto_increment: false };
+    let column =
+        |name, type_name, kind| SqlColumn { name, type_name, kind, auto_increment: false, ascii_whole_only: false };
     let columns = [
         column("t", "varchar", ValueKind::Text),
         column("b", "varbinary", ValueKind::Bytes),
@@ -738,8 +739,13 @@ fn value_rules_write_sql_on_every_engine() {
 fn sql_cells_and_keyset_chunks_under_other_mysql_modes() {
     use datarig_core::driver::{ReadIn, SessionValues, ValueKind};
     use datarig_core::export::SqlColumn;
-    const TEXT: &[SqlColumn<'static>; 1] =
-        &[SqlColumn { name: "t", type_name: "varchar", kind: ValueKind::Text, auto_increment: false }];
+    const TEXT: &[SqlColumn<'static>; 1] = &[SqlColumn {
+        name: "t",
+        type_name: "varchar",
+        kind: ValueKind::Text,
+        auto_increment: false,
+        ascii_whole_only: false,
+    }];
     let copied = values::Copied {
         columns: TEXT,
         read_in: ReadIn::Values(SessionValues { time_zone: "+00:00".into(), charset: "utf8mb4".into() }),

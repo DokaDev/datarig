@@ -1,5 +1,6 @@
 use crate::tds::stream::ReceivedToken;
-use crate::{row::ColumnType, Column, Row};
+// datarig: `ColumnType` is no longer named here.
+use crate::{Column, Row};
 use crate::{ColumnData, CommandResult, ResultMetadata};
 use futures_util::{
     ready,
@@ -283,14 +284,9 @@ impl<'a> Stream for CommandStream<'a> {
 
             return match token {
                 ReceivedToken::NewResultset(meta) => {
-                    let column_meta = meta
-                        .columns
-                        .iter()
-                        .map(|x| Column {
-                            name: x.col_name.to_string(),
-                            column_type: ColumnType::from(&x.base.ty),
-                        })
-                        .collect::<Vec<_>>();
+                    // datarig: built by `TokenColMetaData::columns`, which keeps each
+                    // column's collation.
+                    let column_meta = meta.columns().collect::<Vec<_>>();
 
                     let column_meta = Arc::new(column_meta);
                     this.columns = Some(column_meta.clone());

@@ -55,3 +55,55 @@ fn bits_guids_bytes_and_nulls() {
     assert_eq!(cell(&ColumnData::I32(None)), None);
     assert_eq!(cell(&ColumnData::String(None)), None);
 }
+
+/// The rule for `char`, `varchar` and `text` read from SQL Server: a column decoded with a table
+/// that agrees with the server's code page (1252, 932, 949, 874, 1250 to 1258) is read whole; one
+/// decoded otherwise (936, 950), or with none (437 and 850, sort IDs 32 and 42; a collation not
+/// known), is read whole only while all ASCII, so its value with another character is not
+/// copied as SQL (as an export or a condition would write it); Unicode types are read whole.
+#[test]
+fn text_of_a_code_page_not_known_to_agree_is_read_whole_only_in_ascii() {
+    use datarig_core::driver::ReadIn;
+    use datarig_core::export::{NotWhole, Refused, SqlColumn, sql_cells};
+    use datarig_core::sql::dialect::Dialect;
+    let k = |lcid: u32, sort: u8| Some(Collation::new(lcid, sort));
+    let rows: [(&str, ColumnType, Option<Collation>, bool); 14] = [
+        ("1252", ColumnType::BigVarChar, k(0x0409, 0), false),
+        ("1252 (SQL collation)", ColumnType::BigVarChar, k(0x0409, 52), false),
+        ("932", ColumnType::BigChar, k(0x0411, 0), false),
+        ("949", ColumnType::Text, k(0x0412, 0), false),
+        ("1250", ColumnType::BigVarChar, k(0x0405, 0), false),
+        ("874", ColumnType::BigVarChar, k(0x041e, 0), false),
+        ("936", ColumnType::BigVarChar, k(0x0804, 0), true),
+        ("936 (Singapore)", ColumnType::BigChar, k(0x1004, 0), true),
+        ("950", ColumnType::Text, k(0x0404, 0), true),
+        ("437", ColumnType::BigVarChar, k(0x0409, 32), true),
+        ("850", ColumnType::BigVarChar, k(0x0409, 42), true),
+        ("a collation not known", ColumnType::BigVarChar, k(0x7fff, 0), true),
+        ("no collation", ColumnType::BigVarChar, None, true),
+        ("nvarchar of 936", ColumnType::NVarchar, k(0x0804, 0), false),
+    ];
+    for (what, t, collation, only) in rows {
+        assert_eq!(ascii_whole_only(t, collation), only, "{what}");
+        let col = SqlColumn {
+            name: "v",
+            type_name: type_of(t).0,
+            kind: type_of(t).1,
+            auto_increment: false,
+            ascii_whole_only: ascii_whole_only(t, collation),
+        };
+        let cells = sql_cells(Dialect::Mssql, &[col], &ReadIn::Unknown, None).expect("judged per value");
+        assert_eq!(cells.cell(0, "plain ascii").as_deref(), Ok("plain ascii"), "{what}");
+        let other = cells.cell(0, "\u{20ac}");
+        match only {
+            true => {
+                assert_eq!(other, Err(Refused { column: "v".into(), why: NotWhole::NotShownWhole }), "{what}")
+            }
+            false => assert_eq!(other.as_deref(), Ok("\u{20ac}"), "{what}"),
+        }
+    }
+    // Other types are never marked, whatever collation comes with them.
+    assert!(!ascii_whole_only(ColumnType::NChar, k(0x0404, 0)));
+    assert!(!ascii_whole_only(ColumnType::NText, k(0x0404, 0)));
+    assert!(!ascii_whole_only(ColumnType::Int4, None));
+}

@@ -727,14 +727,16 @@ pub struct Refused {
     pub why: NotWhole,
 }
 
-/// A result column to copy as SQL: its name, its type and kind as the driver gives them, and
-/// whether it is an `AUTO_INCREMENT` column of the table the rows go into.
+/// A result column to copy as SQL: its name, its type and kind as the driver gives them,
+/// whether it is an `AUTO_INCREMENT` column of the table the rows go into, and whether its
+/// values are read whole only while they are ASCII ([`crate::driver::ColumnMeta::ascii_whole_only`]).
 #[derive(Clone, Copy, Debug)]
 pub struct SqlColumn<'a> {
     pub name: &'a str,
     pub type_name: &'a str,
     pub kind: crate::driver::ValueKind,
     pub auto_increment: bool,
+    pub ascii_whole_only: bool,
 }
 
 /// How each column's values are written as SQL ([`sql_cells`]).
@@ -753,6 +755,9 @@ pub(crate) enum Rule {
     /// A SQLite column that is not of bytes: a value shown as another kind's would be is
     /// refused ([`NotWhole::ShownAlike`]).
     OwnKind,
+    /// As [`Rule::Plain`] for a value all in ASCII; a value with another character is not shown
+    /// whole ([`SqlColumn::ascii_whole_only`]).
+    AsciiOnly,
 }
 
 /// The rules a copy as SQL writes each column of a result by ([`sql_cells`]).
@@ -793,13 +798,35 @@ pub fn fixed_offset(zone: &str, server_zone: Option<&str>) -> Option<String> {
 /// refused (checked per value, [`SqlCells::cell`]). PostgreSQL's values are written as they are.
 ///
 /// [`ValueRules::sql_cells`]: crate::engine::ValueRules::sql_cells
+///
+/// On every engine, a column whose values are read whole only in ASCII
+/// ([`SqlColumn::ascii_whole_only`]) refuses each value with another character
+/// ([`NotWhole::NotShownWhole`]); one its engine writes otherwise than as it is is refused
+/// whole.
 pub fn sql_cells(
     d: Dialect,
     columns: &[SqlColumn],
     read_in: &crate::driver::ReadIn,
     server_zone: Option<&str>,
 ) -> Result<SqlCells, Refused> {
-    d.engine().spec().values.sql_cells(columns, read_in, server_zone)
+    let mut cells = d.engine().spec().values.sql_cells(columns, read_in, server_zone)?;
+    for (rule, _) in cells.rules.iter_mut().zip(columns).filter(|(_, c)| c.ascii_whole_only) {
+        *rule = match std::mem::replace(rule, Rule::Plain) {
+            Rule::Plain => Rule::AsciiOnly,
+            Rule::Refuse(why) => Rule::Refuse(why),
+            _ => Rule::Refuse(NotWhole::NotShownWhole),
+        };
+    }
+    Ok(cells)
+}
+
+/// Why value `v` of column `name` is not written in any format, its code page alone: the
+/// column's values are read whole only while all ASCII ([`SqlColumn::ascii_whole_only`]) and `v`
+/// holds another character ([`NotWhole::NotShownWhole`]). The one cause the text formats (TSV,
+/// CSV, JSON and the others that write a value as it is shown) refuse a value for: every other
+/// value not shown whole (a MySQL `FLOAT`, say) is written there as shown.
+pub fn code_page_refused(name: &str, ascii_whole_only: bool, v: &str) -> Option<Refused> {
+    (ascii_whole_only && !v.is_ascii()).then(|| Refused { column: name.to_string(), why: NotWhole::NotShownWhole })
 }
 
 impl SqlCells {
@@ -820,6 +847,8 @@ impl SqlCells {
             Rule::AutoIncrement => Ok(v.into()),
             Rule::OwnKind if mysql_hex(v) || v == "Inf" || v == "-Inf" => Err(refused(NotWhole::ShownAlike)),
             Rule::OwnKind => Ok(v.into()),
+            Rule::AsciiOnly if v.is_ascii() => Ok(v.into()),
+            Rule::AsciiOnly => Err(refused(NotWhole::NotShownWhole)),
         }
     }
 

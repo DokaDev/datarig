@@ -42,3 +42,21 @@ fn utf8_keeps_everything_and_an_unknown_code_page_ascii_alone() {
     assert_eq!(CodePage::Ascii.bytes("caf\u{e9}"), Err('\u{e9}'));
     assert_eq!(CodePage::numbered("936").bytes("\u{4e2d}"), Err('\u{4e2d}'));
 }
+
+/// What the driver decodes with one of the tables above (or UTF-8) is read whole; with any other
+/// table (936's, 950's, a DOS one) ASCII alone: the same list as for writes.
+#[test]
+fn text_decoded_with_a_table_of_the_list_is_read_whole() {
+    assert_eq!(CodePage::decoded_with(encoding_rs::UTF_8), CodePage::Utf8);
+    assert!(CodePage::decoded_with(encoding_rs::UTF_8).read_whole());
+    for n in [874, 932, 949, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258] {
+        let Some((_, table)) = tables().into_iter().find(|(m, _)| *m == n) else { panic!("{n}") };
+        assert_eq!(CodePage::decoded_with(table), CodePage::numbered(&n.to_string()), "{n}");
+        assert!(CodePage::decoded_with(table).read_whole(), "{n}");
+    }
+    for table in [encoding_rs::GB18030, encoding_rs::GBK, encoding_rs::BIG5, encoding_rs::IBM866, encoding_rs::EUC_JP] {
+        assert_eq!(CodePage::decoded_with(table), CodePage::Ascii, "{}", table.name());
+        assert!(!CodePage::decoded_with(table).read_whole(), "{}", table.name());
+    }
+    assert!(!CodePage::Ascii.read_whole());
+}

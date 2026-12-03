@@ -469,7 +469,7 @@ fn mysql_values_are_mysql_literals() {
 }
 
 fn sqlc<'a>(name: &'a str, type_name: &'a str, kind: crate::driver::ValueKind) -> SqlColumn<'a> {
-    SqlColumn { name, type_name, kind, auto_increment: false }
+    SqlColumn { name, type_name, kind, auto_increment: false, ascii_whole_only: false }
 }
 
 fn session(zone: &str, charset: &str) -> crate::driver::ReadIn {
@@ -695,4 +695,48 @@ fn the_offset_literal_takes_its_fail_safe_side_on_an_unknown_version() {
         );
         assert_eq!(maria.engine().spec().values.zoned_literal(&mariadb), Fact::No(Why::NotOnEngine), "{why:?}");
     }
+}
+
+/// A column whose values are read whole only while all ASCII (SQL Server text decoded with a
+/// table that does not agree with the server's code page): an ASCII value is copied as it is,
+/// a value with another character is not shown whole, on every engine; a column without the
+/// mark is copied as before, and one its engine writes otherwise than as it is (bytes in their
+/// shown form) is refused whole.
+#[test]
+fn a_column_read_whole_only_in_ascii_refuses_other_characters() {
+    use crate::driver::ValueKind as V;
+    let unsure = |name| SqlColumn { ascii_whole_only: true, ..sqlc(name, "varchar", V::Text) };
+    let none = crate::driver::ReadIn::Unknown;
+    for d in [Dialect::Mssql, PG, MY] {
+        let read_in = if d == MY { session("+00:00", "utf8mb4") } else { none.clone() };
+        let cells = sql_cells(d, &[unsure("v"), sqlc("w", "varchar", V::Text)], &read_in, None).expect("copied");
+        assert_eq!(cells.cell(0, "abc 1;'").as_deref(), Ok("abc 1;'"), "{d:?}");
+        assert_eq!(cells.cell(0, "").as_deref(), Ok(""), "{d:?}");
+        let refused = Refused { column: "v".into(), why: NotWhole::NotShownWhole };
+        for v in ["\u{20ac}", "a\u{e9}", "\u{7bb8}", "\u{e76c}"] {
+            assert_eq!(cells.cell(0, v), Err(refused.clone()), "{d:?} {v:?}");
+            assert_eq!(cells.literal(0, v, &crate::engine::Fact::Known(())), Err(refused.clone()), "{d:?} {v:?}");
+        }
+        assert_eq!(cells.cell(1, "\u{20ac}").as_deref(), Ok("\u{20ac}"), "{d:?}: not marked");
+        assert_eq!(cells.column_refused(0), None, "{d:?}: judged per value");
+    }
+    let bytes = SqlColumn { ascii_whole_only: true, ..sqlc("b", "varbinary", V::Bytes) };
+    let cells = sql_cells(Dialect::Mssql, &[bytes], &none, None).expect("judged per column");
+    let refused = Refused { column: "b".into(), why: NotWhole::NotShownWhole };
+    assert_eq!(cells.column_refused(0), Some(refused.clone()));
+    assert_eq!(cells.cell(0, "0x41"), Err(refused));
+}
+
+/// The text formats' one cause of refusal: a value of a column read whole only in ASCII that
+/// holds another character. A column without the mark is never refused here, whatever else
+/// keeps its values from being shown whole (a MySQL `FLOAT`).
+#[test]
+fn only_the_code_page_refuses_a_value_in_the_text_formats() {
+    let refused = Some(Refused { column: "zh".into(), why: NotWhole::NotShownWhole });
+    assert_eq!(code_page_refused("zh", true, "\u{20ac}"), refused);
+    assert_eq!(code_page_refused("zh", true, "x\u{7bb8}"), refused);
+    assert_eq!(code_page_refused("zh", true, "abc 1;\"'"), None);
+    assert_eq!(code_page_refused("zh", true, ""), None);
+    assert_eq!(code_page_refused("zh", false, "\u{20ac}"), None);
+    assert_eq!(code_page_refused("ratio", false, "0.1"), None);
 }

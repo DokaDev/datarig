@@ -524,7 +524,13 @@ fn not_whole(
         .iter()
         .map(|&i| {
             let m = &rs.columns[i].meta;
-            export::SqlColumn { name: &m.name, type_name: &m.type_name, kind: m.kind, auto_increment: false }
+            export::SqlColumn {
+                name: &m.name,
+                type_name: &m.type_name,
+                kind: m.kind,
+                auto_increment: false,
+                ascii_whole_only: m.ascii_whole_only,
+            }
         })
         .collect();
     let cells = match export::sql_cells(d, &cols, &rs.read_in, server_zone) {
@@ -557,7 +563,13 @@ fn value_not_whole(
     many: bool,
 ) -> Option<(Option<usize>, export::Refused)> {
     let m = &rs.columns[col].meta;
-    let cols = [export::SqlColumn { name: &m.name, type_name: &m.type_name, kind: m.kind, auto_increment: false }];
+    let cols = [export::SqlColumn {
+        name: &m.name,
+        type_name: &m.type_name,
+        kind: m.kind,
+        auto_increment: false,
+        ascii_whole_only: m.ascii_whole_only,
+    }];
     use export::NotWhole as N;
     let typed = |r: &export::Refused| {
         matches!(r.why, N::Charset(_) | N::TimeZone(_) | N::SessionUnknown | N::SessionChanged)
@@ -579,7 +591,13 @@ fn value_not_whole(
 /// not in their form, text or a time read in a session that shows it otherwise).
 fn shown_whole(d: Dialect, rs: &ResultSet, col: usize, text: &str, server_zone: Option<&str>) -> bool {
     let m = &rs.columns[col].meta;
-    let cols = [export::SqlColumn { name: &m.name, type_name: &m.type_name, kind: m.kind, auto_increment: false }];
+    let cols = [export::SqlColumn {
+        name: &m.name,
+        type_name: &m.type_name,
+        kind: m.kind,
+        auto_increment: false,
+        ascii_whole_only: m.ascii_whole_only,
+    }];
     export::sql_cells(d, &cols, &rs.read_in, server_zone).is_ok_and(|c| c.cell(0, text).is_ok())
 }
 

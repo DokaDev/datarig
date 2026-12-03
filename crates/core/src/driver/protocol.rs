@@ -1246,12 +1246,18 @@ pub struct ColumnMeta {
     /// the server reads the same whatever the session's settings
     /// ([`super::text_style::reads_same_anywhere`]).
     pub dated: super::Dated,
+    /// Of a text column: its values are read whole only while every character of them is ASCII.
+    /// A SQL Server `char`, `varchar` or `text` column whose code page the driver decodes with a
+    /// table not known to agree with the server's: a character outside ASCII may be shown as
+    /// another one than the server holds, so such a value is not used where it must be the value
+    /// itself (an SQL copy or export, a condition, an edit's row); it is still shown.
+    pub ascii_whole_only: bool,
 }
 
 impl ColumnMeta {
     /// A result column whose `numeric` and `json` follow from `kind`, so they cannot disagree
     /// with it (what a driver builds; a literal must keep them in step itself), not `styled`,
-    /// holding no dates.
+    /// holding no dates, its text read whole.
     pub fn new(name: String, type_name: String, kind: ValueKind, origin: Option<ColumnOrigin>) -> Self {
         Self {
             name,
@@ -1263,6 +1269,7 @@ impl ColumnMeta {
             styled: false,
             zoned: false,
             dated: super::Dated::No,
+            ascii_whole_only: false,
         }
     }
 }

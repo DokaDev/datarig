@@ -3189,8 +3189,13 @@ async fn a_timestamp_with_its_offset_is_the_same_instant_in_another_zone() {
     let (cols, rows, _) = page_of(&evs);
     assert_eq!(cols[1].kind, ValueKind::TimestampTz);
     let read_in = ReadIn::Values(SessionValues { time_zone: "+00:00".into(), charset: "utf8mb4".into() });
-    let sql =
-        [SqlColumn { name: &cols[1].name, type_name: &cols[1].type_name, kind: cols[1].kind, auto_increment: false }];
+    let sql = [SqlColumn {
+        name: &cols[1].name,
+        type_name: &cols[1].type_name,
+        kind: cols[1].kind,
+        auto_increment: false,
+        ascii_whole_only: false,
+    }];
     let cells = sql_cells(Dialect::MySql(MySqlMode::default()), &sql, &read_in, None).unwrap();
     let shown: Vec<(String, String)> = rows.iter().filter_map(|r| Some((r[0].clone()?, r[1].clone()?))).collect();
     assert_eq!(shown.len(), 2);
@@ -5623,6 +5628,7 @@ async fn copied_as_sql(
                     .as_ref()
                     .and_then(|o| keys.column(o))
                     .is_some_and(|k| k.generated == Generated::AutoIncrement),
+            ascii_whole_only: c.ascii_whole_only,
         })
         .collect();
     let read_in = datarig_core::driver::ReadIn::Values(values.clone());

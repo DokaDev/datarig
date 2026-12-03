@@ -1271,6 +1271,7 @@ fn item_columns(cols: &[&str]) -> Vec<ColumnMeta> {
                 "id" => "int",
                 "at" | "made" => "timestamp",
                 "dt" => "datetime",
+                "f" => "float",
                 _ => "double",
             };
             item_column(c, ty)
@@ -1693,4 +1694,106 @@ fn a_csv_export_takes_its_last_rows_whatever_columns_come_with_them() {
          3,\"n\u{d55c}3, \"\"q\"\"\"\n\
          4,\"n\u{d55c}4, \"\"q\"\"\"\n"
     );
+}
+
+/// A result whose `zh` column is read whole only while all ASCII (a SQL Server `varchar` in a
+/// code page whose table the app does not know to agree with the server's), its rows `rows`;
+/// the grid focused, nothing sent since.
+fn code_page_result(h: &mut Harness, rows: &[(&str, &str)]) {
+    h.ctrl('e');
+    let id = h.app.tab().exec.query_id;
+    let index = h.app.tabs.active_index();
+    let zh = ColumnMeta { ascii_whole_only: true, ..meta("zh", "text", false, false) };
+    let columns = vec![meta("id", "int8", true, false), zh];
+    let rows = rows.iter().map(|(id, v)| vec![Some(id.to_string()), Some(v.to_string())]).collect();
+    h.tab_db(index, DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed: Duration::ZERO });
+    h.sent();
+}
+
+/// A value its code page does not let be read whole (`€` decoded from bytes the server holds
+/// as another character) is copied in no text format: a TSV copy (of the rows and of the one
+/// cell), a CSV and a JSON copy refuse it with the reason a copy as SQL gives, and nothing is
+/// copied. The same rows all in ASCII are copied as before.
+#[test]
+fn a_value_its_code_page_does_not_read_whole_is_not_copied_as_text() {
+    let mut h = Harness::connected(Lang::En);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    code_page_result(&mut h, &[("1", "\u{20ac}"), ("2", "abc")]);
+    let copies = || clip.texts.lock().unwrap().len();
+    let reason = "column “zh” has a value that is not shown whole";
+    for format in ["tsv", "csv", "json"] {
+        let before = copies();
+        h.command(&format!("copy {format} all"));
+        let s = told(&h);
+        assert!(s.contains(&format!("Not copied: {reason}")), "{format}: {s}");
+        assert_eq!(copies(), before, "{format}: nothing copied");
+    }
+    // The cell itself (`y` on it copies its value as TSV).
+    h.key(KeyCode::Tab);
+    assert_eq!(h.app.focus, datarig_tui::app::Focus::Results);
+    h.keys("l");
+    let before = copies();
+    h.keys("y");
+    assert!(told(&h).contains(&format!("Not copied: {reason}")), "{}", told(&h));
+    assert_eq!(copies(), before, "the cell: nothing copied");
+    // All in ASCII: as before.
+    code_page_result(&mut h, &[("1", "x"), ("2", "abc")]);
+    h.command("copy tsv all");
+    assert_eq!(clip.last().as_deref(), Some("1\tx\n2\tabc"));
+}
+
+/// A value its code page does not let be read whole is exported in no text format: a JSON and a
+/// CSV export fail on it with the reason an SQL export gives, and no file holds it. The same
+/// rows all in ASCII are exported as before.
+#[test]
+fn a_value_its_code_page_does_not_read_whole_is_not_exported_as_text() {
+    let dir = scratch("code-page");
+    let mut h = Harness::connected(Lang::En);
+    code_page_result(&mut h, &[("1", "\u{20ac}"), ("2", "abc")]);
+    let reason = "column “zh” has a value that is not shown whole";
+    for ext in ["json", "csv"] {
+        let path = dir.join(format!("zh.{ext}"));
+        h.command(&format!("export fetched {}", path.display()));
+        pump_until(&mut h, "the end", done);
+        let s = status(&h);
+        assert!(s.contains(reason), "{ext}: {s}");
+        assert!(!path.exists(), "{ext}: nothing written");
+        for f in std::fs::read_dir(&dir).unwrap().flatten() {
+            let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+            assert!(!text.contains('\u{20ac}'), "{ext}: {} holds the character", f.path().display());
+        }
+    }
+    // All in ASCII: as before.
+    code_page_result(&mut h, &[("1", "x"), ("2", "abc")]);
+    let path = dir.join("ascii.json");
+    h.command(&format!("export fetched {}", path.display()));
+    pump_until(&mut h, "the end", done);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}: {}", status(&h)));
+    assert!(text.contains("\"abc\""), "{text}");
+}
+
+/// A MySQL `FLOAT` is not copied as SQL (its server sends it rounded), but the text formats
+/// write it as shown, as before: a TSV and a CSV copy and a CSV and a JSON export carry it.
+#[test]
+fn a_mysql_float_is_still_written_as_shown_in_the_text_formats() {
+    let dir = scratch("float");
+    let mut h =
+        items_tab(mysql_8_4(), &["id", "f"], &[&[Some("1"), Some("0.1")], &[Some("2"), Some("16777200")]], false);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.command("copy tsv all");
+    assert_eq!(clip.last().as_deref(), Some("1\t0.1\n2\t16777200"), "{}", told(&h));
+    h.command("copy csv all");
+    assert_eq!(clip.last().as_deref(), Some("id,f\n1,0.1\n2,16777200"), "{}", told(&h));
+    let path = dir.join("f.csv");
+    h.command(&format!("export fetched {}", path.display()));
+    pump_until(&mut h, "the end", done);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}: {}", status(&h))),
+        "id,f\n1,0.1\n2,16777200\n"
+    );
+    let path = dir.join("f.json");
+    h.command(&format!("export fetched {}", path.display()));
+    pump_until(&mut h, "the end", done);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}: {}", status(&h)));
+    assert!(text.contains("0.1") && text.contains("16777200"), "{text}");
 }

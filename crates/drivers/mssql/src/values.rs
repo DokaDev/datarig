@@ -12,11 +12,14 @@
 //! * Bytes as `0x` and upper-case digits; CLR types (`geography`, `geometry`, `hierarchyid`)
 //!   arrive as their bytes and are shown so.
 //! * `sql_variant` as the value it holds.
+//! * `char`, `varchar` and `text` as decoded from their column's code page: read whole only
+//!   while all ASCII when its table does not agree with the server's ([`ascii_whole_only`]).
 
 use datarig_core::driver::{Cell, ColumnMeta, ValueKind};
+use datarig_core::engine::mssql_text_read_whole;
 use tiberius::numeric::Numeric;
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
-use tiberius::{Column, ColumnData, ColumnType};
+use tiberius::{Collation, Column, ColumnData, ColumnType};
 
 /// The columns of a result: each one's type as the server names it and the kind it gives. The
 /// wire does not say which table a column is of.
@@ -25,9 +28,26 @@ pub(crate) fn columns(columns: &[Column]) -> Vec<ColumnMeta> {
         .iter()
         .map(|c| {
             let (type_name, kind) = type_of(c.column_type());
-            ColumnMeta::new(c.name().to_string(), type_name.to_string(), kind, None)
+            ColumnMeta {
+                ascii_whole_only: ascii_whole_only(c.column_type(), c.collation()),
+                ..ColumnMeta::new(c.name().to_string(), type_name.to_string(), kind, None)
+            }
         })
         .collect()
+}
+
+/// Whether the text of a column of type `t` and collation `collation` is read whole only while
+/// it is all ASCII: a `char`, `varchar` or `text` column decoded with a table that does not agree
+/// with the server's code page (936's and 950's give other characters than the server's for some
+/// bytes), or with none (437, 850, a collation not known: no value of it is read at all).
+/// Unicode types (`nchar`, `nvarchar`, `ntext`) and every other one are read whole.
+pub(crate) fn ascii_whole_only(t: ColumnType, collation: Option<Collation>) -> bool {
+    match t {
+        ColumnType::BigVarChar | ColumnType::BigChar | ColumnType::Text => {
+            !collation.and_then(|k| k.encoding().ok()).is_some_and(mssql_text_read_whole)
+        }
+        _ => false,
+    }
 }
 
 /// The type's name and kind of a column of type `t`. The wire's variable-length forms
