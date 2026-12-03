@@ -132,8 +132,9 @@ pub trait RiskRules: Sync {
 
     /// Whether a read-only profile that refuses a call of `function` (as written) as not a
     /// built-in, on a session of the engine judged on `j`, says the engine's read-only profiles
-    /// refuse it as a stored or loadable function, whatever the environment allows
-    /// ([`RiskRules::read_only_calls`]): where no built-in it checks has the name on any server.
+    /// refuse it as a stored or loadable function, when nothing the environment allows could let
+    /// it run ([`crate::sql::risk::Risk::refused_call_hint`]: a call `EXPLAIN ANALYZE` measures):
+    /// where no built-in it checks has the name on any server.
     fn stored_call_hint(&self, j: Judged, function: &str) -> bool;
 }
 

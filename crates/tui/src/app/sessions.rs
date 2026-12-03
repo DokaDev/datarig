@@ -332,17 +332,17 @@ impl App {
             && r.read_only
         {
             head.push(SessionLine::Text(label(Label::SessionViewReadOnly), Tone::Warning));
-            // What runs there although it is not a built-in, as written: where the environment's
-            // extensions apply too (PostgreSQL).
-            if cfg.expected().read_only_extensions() == datarig_core::engine::Fact::Known(()) {
+            // What runs there although it is not a built-in, as written, where the engine's rules
+            // say it applies: the functions on PostgreSQL, MySQL and MariaDB, the extensions on
+            // PostgreSQL.
+            let known = datarig_core::engine::Fact::Known(());
+            let mut said = |m: Msg| head.push(SessionLine::Text(self.i18n.msg(&m).to_string(), Tone::Muted));
+            if cfg.expected().read_only_calls() == known && !r.read_only_functions.is_empty() {
                 let functions = r.read_only_functions.iter().map(|f| f.entry.as_str()).collect::<Vec<_>>();
-                let mut said = |m: Msg| head.push(SessionLine::Text(self.i18n.msg(&m).to_string(), Tone::Muted));
-                if !functions.is_empty() {
-                    said(Msg::SessionViewReadOnlyFunctions { list: functions.join(", ") });
-                }
-                if !r.read_only_extensions.is_empty() {
-                    said(Msg::SessionViewReadOnlyExtensions { list: r.read_only_extensions.join(", ") });
-                }
+                said(Msg::SessionViewReadOnlyFunctions { list: functions.join(", ") });
+            }
+            if cfg.expected().read_only_extensions() == known && !r.read_only_extensions.is_empty() {
+                said(Msg::SessionViewReadOnlyExtensions { list: r.read_only_extensions.join(", ") });
             }
         }
         // Each metadata and monitor session of the profile that runs although the server did

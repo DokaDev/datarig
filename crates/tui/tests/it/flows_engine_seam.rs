@@ -1728,11 +1728,13 @@ fn an_agreeing_session_keeps_one_engines_rules() {
 }
 
 /// On a read-only profile, a call of a function that is not one of the built-ins the session's
-/// engine checks is refused saying the engine's read-only profiles refuse it as a stored or
-/// loadable function: the engine as the session said it (MariaDB behind the MySQL driver key
-/// too). Nothing is added where the function may be a built-in after all: on a session whose
-/// reports name both engines (a built-in of one of them), and for a built-in only newer servers
-/// have.
+/// engine checks is refused saying how to allow it (`read_only_functions`), on every session of
+/// the family. Where nothing the environment allows would let it run (a call `EXPLAIN ANALYZE`
+/// measures), the refusal says instead that the engine's read-only profiles refuse it as a
+/// stored or loadable function: the engine as the session said it (MariaDB behind the MySQL
+/// driver key too). Nothing is added there where the function may be a built-in after all: on a
+/// session whose reports name both engines (a built-in of one of them), and for a built-in only
+/// newer servers have.
 #[test]
 fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
     let refused = |function: &str, sql: &str, hint: &str| Msg::SafetyReadOnlyBlocked {
@@ -1743,7 +1745,9 @@ fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
         ),
         sql: datarig_tui::app::runlog::excerpt(sql, 60),
     };
+    let allow = ". To allow it, add it to read_only_functions of the environment \"prod\"";
     let sql = "SELECT date_trunc('day', a) FROM t";
+    let measured = "EXPLAIN ANALYZE SELECT date_trunc('day', a) FROM t";
     // Each engine, and built-ins only its newer servers have.
     let engines = [
         (Engine::MySql, "MySQL", &["VECTOR_DIM"][..]),
@@ -1754,13 +1758,20 @@ fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
         let mut h = two_engines(true, facts_of(engine), lang);
         run_all(&mut h, sql);
         assert!(executes(&mut h).is_empty(), "{name}: nothing sent");
+        assert_eq!(tab_status(&h), Some(refused("date_trunc", sql, allow)), "{name}");
+        run_all(&mut h, measured);
+        assert!(executes(&mut h).is_empty(), "{name}: {measured}: nothing sent");
         let hint = format!(
             ". Read-only {name} profiles refuse date_trunc as a stored or loadable function: it is not one of \
              the {name} built-ins they check"
         );
-        assert_eq!(tab_status(&h), Some(refused("date_trunc", sql, &hint)), "{name}");
+        assert_eq!(tab_status(&h), Some(refused("date_trunc", measured, &hint)), "{name}: {measured}");
         for function in newer {
             let newer = format!("SELECT {function}(v) FROM t");
+            run_all(&mut h, &newer);
+            assert!(executes(&mut h).is_empty(), "{name}: {newer}: nothing sent");
+            assert_eq!(tab_status(&h), Some(refused(function, &newer, allow)), "{name}: {newer}");
+            let newer = format!("EXPLAIN ANALYZE SELECT {function}(v) FROM t");
             run_all(&mut h, &newer);
             assert!(executes(&mut h).is_empty(), "{name}: {newer}: nothing sent");
             assert_eq!(tab_status(&h), Some(refused(function, &newer, "")), "{name}: {newer}: no hint");
@@ -1768,7 +1779,11 @@ fn a_read_only_mysql_family_profile_names_a_call_that_is_not_a_built_in() {
         let mut h = two_engines(true, disagreeing_facts(engine), lang);
         run_all(&mut h, sql);
         assert!(executes(&mut h).is_empty(), "{name} greeting, two engines: nothing sent");
-        assert_eq!(tab_status(&h), Some(refused("date_trunc", sql, "")), "{name} greeting, two engines: no hint");
+        assert_eq!(tab_status(&h), Some(refused("date_trunc", sql, allow)), "{name} greeting, two engines");
+        run_all(&mut h, measured);
+        assert!(executes(&mut h).is_empty(), "{name} greeting, two engines: {measured}: nothing sent");
+        let why = format!("{name} greeting, two engines: {measured}: no hint");
+        assert_eq!(tab_status(&h), Some(refused("date_trunc", measured, "")), "{why}");
     }
 }
 

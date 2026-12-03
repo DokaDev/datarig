@@ -209,10 +209,12 @@ high-priority shared metadata lock for the moment it reads, which MySQL grants p
 ## Read-only profiles
 
 Two layers, as on PostgreSQL. datarig refuses everything that is not a read before it is sent,
-including `CALL`, executable comments (`/*! … */`), functions that are not built in, and what
+including `CALL`, executable comments (`/*! … */`), functions that are not built in (unless the
+environment allows them: see
+[Allowing functions on read-only](environments.md#allowing-functions-on-read-only)), and what
 MySQL's own read-only mode still allows (`FOR SHARE`, `LOCK TABLES`, `GET_LOCK()`,
 `SET GLOBAL`, …). And the session runs with `transaction_read_only = ON`, checked after every
-statement (a session that loses it is closed).
+statement and asked again after one that ran a function (a session that loses it is closed).
 
 Some read replicas do not keep a session's `transaction_read_only = ON` (the session reads `0`
 right after it is set). On such a server a read-only profile cannot run queries: its query
@@ -222,7 +224,9 @@ gave. datarig's own metadata and monitor sessions, which only send datarig's own
 without it (the explorer and the monitor work), and `:session` and `errors.log` say so.
 
 Unlike PostgreSQL, MySQL lets a statement turn its read-only off, so the server's layer depends
-on datarig's: for a guarantee that does not, use an account with `SELECT` privileges only.
+on datarig's: for a guarantee that does not, use an account with `SELECT` privileges only. An
+allowed function declared `SQL SECURITY DEFINER` runs with its definer's privileges, not the
+account's; the session's read-only still refuses its writes.
 Views, triggers, generated columns and `DEFAULT` expressions are not inspected; the server
 still refuses their writes.
 

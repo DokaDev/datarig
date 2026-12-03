@@ -531,6 +531,19 @@ impl Risk {
         }
     }
 
+    /// What the refusal of the call [`Risk::read_only_in`] refuses in `cx` adds to its reason,
+    /// when something the environment could list would let it run: on PostgreSQL
+    /// [`ReadOnlyContext::hint`]'s answer, on MySQL and MariaDB [`CallHint::NotAllowed`]. `None`
+    /// when nothing would: a call whose names were not kept, or one `EXPLAIN ANALYZE` measures.
+    pub fn refused_call_hint(&self, cx: &ReadOnlyContext) -> Option<CallHint> {
+        let first = self.refused_call(cx)?;
+        if let Some(name) = self.refused_call_name(cx).filter(|n| n.join(".") == first) {
+            return Some(cx.hint(name));
+        }
+        let call = self.refused_stored_call(cx).filter(|c| c.written == first)?;
+        (!call.measured).then_some(CallHint::NotAllowed)
+    }
+
     /// The first call of [`Risk::stored_calls`] (MySQL, MariaDB) that [`Risk::read_only_in`]
     /// refuses in `cx` ([`ReadOnlyContext::lets_run_stored`]).
     pub fn refused_stored_call(&self, cx: &ReadOnlyContext) -> Option<&StoredCall> {

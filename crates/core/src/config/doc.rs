@@ -564,16 +564,18 @@ pub const KEYS: &[KeyDoc] = &[
         "read_only_functions",
         "[]",
         "a list of function names as written in a statement: `[\"st_x\", \"public.crypt\"]`",
-        "PostgreSQL: the functions that run on read-only although they are not built-ins. A name \
-         without a schema allows it in any schema and every overload; with a schema, only calls \
-         written with that schema. See Environments, Allowing functions on read-only.",
+        "PostgreSQL, MySQL and MariaDB: the functions that run on read-only although they are not \
+         built-ins. A name without a schema (a database on MySQL and MariaDB) allows it in any \
+         schema and every overload; with one, only calls written with it. MySQL and MariaDB match \
+         a function's name in any case and its database as written, and read names in backticks. \
+         See Environments, Allowing functions on read-only.",
     ),
     key(
         "policy.<env>",
         "read_only_extensions",
         "[]",
         "a list of extension names: `[\"postgis\", \"pgcrypto\"]`",
-        "PostgreSQL: the extensions whose functions run on read-only, as the connected \
+        "PostgreSQL only: the extensions whose functions run on read-only, as the connected \
          database's catalog lists them.",
     ),
     key(
