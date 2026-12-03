@@ -668,8 +668,9 @@ fn value_rules_write_sql_on_every_engine() {
         (Kind::Number, Some("12"), ["12", "12", "12", "12"]),
         (Kind::Number, Some("-0"), ["'-0'", "'-0'", "'-0'", "N'-0'"]),
         (Kind::Number, Some("NaN"), ["'NaN'", "'NaN'", "'NaN'", "N'NaN'"]),
-        (Kind::Bool, Some("true"), ["true", "true", "true", "1"]),
-        (Kind::Bool, Some("false"), ["false", "false", "false", "0"]),
+        // SQLite reads `true` bare as the integer 1, and shows no value but text so.
+        (Kind::Bool, Some("true"), ["true", "true", "'true'", "1"]),
+        (Kind::Bool, Some("false"), ["false", "false", "'false'", "0"]),
         (Kind::Bool, Some("t"), ["'t'", "'t'", "'t'", "N't'"]),
         (Kind::Text, Some("it's"), ["'it''s'", "'it''s'", "'it''s'", "N'it''s'"]),
         (Kind::Text, Some("a\\b"), ["E'a\\\\b'", "_utf8mb4 X'615C62'", "'a\\b'", "N'a\\b'"]),
@@ -727,6 +728,8 @@ fn value_rules_write_sql_on_every_engine() {
         let want: &[&str] = match column {
             0 => &["x", "0x0", "0x00", "2024-01-01 00:00:00", "0", "5"],
             1 => &["x", "b NotShownWhole", "0x00", "2024-01-01 00:00:00+02:00", "id AutoIncrementZero", "5"],
+            // A `BLOB` column holds text too: `0x0` is text, `0x00` a blob or text spelling it.
+            2 => &["x", "0x0", "b ShownAlike", "2024-01-01 00:00:00", "0", "5"],
             _ => &["x", "b NotShownWhole", "0x00", "2024-01-01 00:00:00", "0", "5"],
         };
         assert_eq!(got, want, "{id:?}");

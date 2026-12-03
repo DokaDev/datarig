@@ -251,11 +251,13 @@ impl ValueRules for SqliteValues {
     /// `char(0)` for each NUL joined to the rest with `||`, in parentheses (the library stops
     /// reading SQL text at a NUL; a blob cast to text would be read in the file's own text
     /// encoding, which may be UTF-16), which reads as the same text in a file of any encoding;
-    /// any other value as a string, `'` doubled (a backslash is an ordinary character).
+    /// any other value as a string, `'` doubled (a backslash is an ordinary character). `true`
+    /// and `false` too, whatever the column's type is named: the library reads them bare as the
+    /// integers 1 and 0, and shows no value but text so.
     fn literal(&self, kind: Kind, v: Option<&str>) -> String {
         match v {
             None => "NULL".to_string(),
-            Some(v) if export::bare(kind, v) => v.to_string(),
+            Some(v) if export::bare(kind, v) && kind != Kind::Bool => v.to_string(),
             Some(v) if kind == Kind::Bytes && export::mysql_hex(v) => format!("X'{}'", &v[2..]),
             Some(v) if v.contains('\0') => {
                 let mut parts = Vec::new();
@@ -273,18 +275,18 @@ impl ValueRules for SqliteValues {
         }
     }
 
-    /// Bytes in the form they are shown in; any other value only when no value of another kind
-    /// is shown as it is: a column that is not `STRICT` holds values of any kind, and bytes (or
-    /// text that is not UTF-8) are shown as `0x…`, a float's infinity as `Inf`, which text may
-    /// spell too.
+    /// Each value only as what it holds. A column that is not `STRICT` holds values of any kind
+    /// and a cell carries its text only, so a form two kinds of value are shown in is refused
+    /// ([`export::NotWhole::ShownAlike`]): `0x…` (bytes, text that is not UTF-8, text that spells
+    /// them) and `Inf` (a float's infinity, the text) in every column, and a number too in a
+    /// column whose values are stored as they come ([`stored_as_they_come`]), where the integer
+    /// `1` and the text `'1'` are both shown `1` and nothing converts the literal back. Any other
+    /// value is text, which no value of another kind is shown as.
     fn sql_cells(&self, columns: &[SqlColumn], _: &ReadIn, _: Option<&str>) -> Result<SqlCells, Refused> {
         let names = columns.iter().map(|c| c.name.to_string()).collect();
         let rules = columns
             .iter()
-            .map(|c| match c.kind {
-                ValueKind::Bytes => Rule::Shown,
-                _ => Rule::OwnKind,
-            })
+            .map(|c| if stored_as_they_come(c.kind, c.type_name) { Rule::AsTheyCome } else { Rule::OwnKind })
             .collect();
         Ok(SqlCells { names, rules })
     }
@@ -298,6 +300,15 @@ impl ValueRules for SqliteValues {
     fn zoned_literal(&self, _: &ServerFacts) -> Support {
         Fact::No(Why::NotOnEngine)
     }
+}
+
+/// Whether a result column of `kind`, declared `type_name`, stores its values as they come,
+/// converting none: a `BLOB` column, one without a declared type (an expression too) and an `ANY`
+/// one (a `STRICT` table's; on another table `ANY` has the numeric affinity, taken the same here,
+/// as by the filters and the edits).
+fn stored_as_they_come(kind: ValueKind, type_name: &str) -> bool {
+    let t = type_name.trim();
+    kind == ValueKind::Bytes || (kind == ValueKind::Other && t.is_empty()) || t.eq_ignore_ascii_case("ANY")
 }
 
 /// Whether a value typed into a cell is a value of its column on SQLite: as the library stores

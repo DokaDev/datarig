@@ -205,6 +205,122 @@ async fn copy_as_sql_writes_text_with_a_nul_whole_in_a_utf16_file() {
     assert_eq!(hex("copy"), "610000006200", "{insert}");
 }
 
+/// A table that is not `STRICT` holds a value of any kind, and a cell carries its text only: a
+/// blob and text spelling it are both shown `0x…`, a float's infinity and the text `Inf` both
+/// `Inf`, and in a column without a type the integer `1` and the text `'1'` both `1`. A copy as
+/// SQL (`export::sql_cells`, then each value in its column's kind) never writes such a value as
+/// another kind: it refuses it at its row and column. What it writes, run back on the file, holds
+/// the same kinds and values as the table.
+#[tokio::test]
+async fn copy_as_sql_never_writes_a_value_as_another_kind() {
+    use datarig_core::driver::ReadIn;
+    use datarig_core::export::{Column, Kind, SqlColumn, Target, sql_cells, sql_insert, sql_value};
+    use datarig_core::sql::dialect::Dialect;
+    let d = Dialect::Sqlite;
+    let dir = Scratch::new("copy-kinds");
+    let path = dir.db(
+        "f.db",
+        "CREATE TABLE k(id INTEGER PRIMARY KEY, b BLOB, r REAL, n, f boolean);
+         CREATE TABLE back(id INTEGER PRIMARY KEY, b BLOB, r REAL, n, f boolean);
+         CREATE TABLE flags(id INTEGER PRIMARY KEY, f boolean);
+         INSERT INTO k VALUES
+           (1, X'ABCD', 9e999, 1, 1),
+           (2, '0xABCD', 'Inf', '1', 'true'),
+           (3, CAST(X'61FF' AS TEXT), -9e999, 1.5, 0),
+           (4, NULL, '-Inf', '1.5', 'false'),
+           (5, 'abc', 'NaN', 'abc', NULL),
+           (6, NULL, 2.5, NULL, 'yes');",
+    );
+    let (session, mut rx) = query(&profile(&path), options(100)).await;
+    execute(&session, 1, &["SELECT * FROM k ORDER BY id"]);
+    let DbEvent::Page { columns: Some(columns), rows, .. } = next(&mut rx).await else { panic!() };
+    let line = |r: Vec<String>| r.join(" | ");
+    let shown: Vec<String> =
+        rows.iter().map(|r| line(r.iter().map(|v| v.as_deref().unwrap_or("NULL").to_string()).collect())).collect();
+    assert_eq!(
+        shown,
+        [
+            "1 | 0xABCD | Inf | 1 | 1",
+            "2 | 0xABCD | Inf | 1 | true",
+            "3 | 0x61FF | -Inf | 1.5 | 0",
+            "4 | NULL | -Inf | 1.5 | false",
+            "5 | abc | NaN | abc | NULL",
+            "6 | NULL | 2.5 | NULL | yes",
+        ]
+    );
+    let sql: Vec<SqlColumn> = columns
+        .iter()
+        .map(|m| SqlColumn {
+            name: &m.name,
+            type_name: &m.type_name,
+            kind: m.kind,
+            auto_increment: false,
+            ascii_whole_only: m.ascii_whole_only,
+            undecodable: m.undecodable,
+        })
+        .collect();
+    let cells = sql_cells(d, &sql, &ReadIn::Unknown, None).expect("judged per value");
+    let kinds: Vec<Kind> = columns.iter().map(Kind::of_column).collect();
+    let written: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            line(
+                r.iter()
+                    .enumerate()
+                    .map(|(i, v)| match v.as_deref().map(|v| cells.cell(i, v)) {
+                        None => sql_value(d, kinds[i], None),
+                        Some(Ok(taken)) => sql_value(d, kinds[i], Some(&taken)),
+                        Some(Err(refused)) => format!("refused {} {:?}", refused.column, refused.why),
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        written,
+        [
+            // A blob, a float's infinity, the integer 1; the integer 1 of a numeric affinity.
+            "1 | refused b ShownAlike | refused r ShownAlike | refused n ShownAlike | '1'",
+            // Text spelling each of them; the text 'true' (`true` is the integer 1).
+            "2 | refused b ShownAlike | refused r ShownAlike | refused n ShownAlike | 'true'",
+            // Text that is not UTF-8 (shown as its bytes), minus infinity, a float.
+            "3 | refused b ShownAlike | refused r ShownAlike | refused n ShownAlike | '0'",
+            "4 | NULL | refused r ShownAlike | refused n ShownAlike | 'false'",
+            // Text no other kind is shown as.
+            "5 | 'abc' | 'NaN' | 'abc' | NULL",
+            "6 | NULL | 2.5 | NULL | 'yes'",
+        ]
+    );
+    // Run back on the file: the rows written whole, and every row's `f`.
+    let cols: Vec<Column> = columns.iter().zip(&kinds).map(|(c, k)| Column { name: &c.name, kind: *k }).collect();
+    let whole: Vec<Vec<Option<&str>>> = rows[4..].iter().map(|r| r.iter().map(|v| v.as_deref()).collect()).collect();
+    let back =
+        Target::Table { schema: "main", name: "back", columns: vec!["id", "b", "r", "n", "f"], overriding: false };
+    let flags = Target::Table { schema: "main", name: "flags", columns: vec!["id", "f"], overriding: false };
+    let f: Vec<Vec<Option<&str>>> = rows.iter().map(|r| vec![r[0].as_deref(), r[4].as_deref()]).collect();
+    for (n, insert) in
+        [sql_insert(d, &back, &cols, &whole), sql_insert(d, &flags, &[cols[0], cols[4]], &f)].iter().enumerate()
+    {
+        let id = 2 + n as u64;
+        // One statement a row, each run on its own.
+        execute(&session, id, &insert.lines().collect::<Vec<_>>());
+        let events = answer(&mut rx, id).await;
+        assert!(!matches!(events.last(), Some(DbEvent::Failed { .. })), "{insert}: {events:?}");
+    }
+    let held = |sql: &str| -> Vec<String> {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let mut stmt = conn.prepare(sql).unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect()
+    };
+    let all = "typeof(b) || quote(b) || typeof(r) || quote(r) || typeof(n) || quote(n) || typeof(f) || quote(f)";
+    assert_eq!(
+        held(&format!("SELECT {all} FROM back ORDER BY id")),
+        held(&format!("SELECT {all} FROM k WHERE id >= 5 ORDER BY id"))
+    );
+    let f = "typeof(f) || quote(f)";
+    assert_eq!(held(&format!("SELECT {f} FROM flags ORDER BY id")), held(&format!("SELECT {f} FROM k ORDER BY id")));
+}
+
 #[tokio::test]
 async fn transactions_are_tracked_from_the_library() {
     let dir = Scratch::new("tx");

@@ -181,7 +181,7 @@ cells Sqlite "text read in changed values": 'x'
 cells Pg "bytes": '0x0A' | E'\\x0a'
 cells MySql "bytes": X'0A' | NotShownWhole
 cells MariaDb "bytes": X'0A' | NotShownWhole
-cells Sqlite "bytes": X'0A' | NotShownWhole
+cells Sqlite "bytes": ShownAlike | '\x0a'
 cells Pg "auto_increment": 0 | 5
 cells MySql "auto_increment": AutoIncrementZero | 5
 cells MariaDb "auto_increment": AutoIncrementZero | 5
@@ -209,11 +209,11 @@ cells Sqlite "bits": 'b''101''' | '101' | NULL
 cells Pg "postgres bytes": E'\\x0a'
 cells MySql "postgres bytes": NotShownWhole
 cells MariaDb "postgres bytes": NotShownWhole
-cells Sqlite "postgres bytes": NotShownWhole
+cells Sqlite "postgres bytes": '\x0a'
 cells Pg "bool": true | '1'
 cells MySql "bool": true | '1'
 cells MariaDb "bool": true | '1'
-cells Sqlite "bool": true | '1'
+cells Sqlite "bool": 'true' | '1'
 literal Pg "timestamp read in a fixed zone": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
 literal MySql "timestamp read in a fixed zone": '2024-01-01 10:00:00+02:00' | NULL | '0000-00-00 00:00:00'
 literal MariaDb "timestamp read in a fixed zone": NoOffsetLiteral(NotOnEngine) | NULL | '0000-00-00 00:00:00'
