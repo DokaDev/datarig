@@ -20,6 +20,7 @@
 "scripts.saved" = "Saved {name}"
 "scripts.save_failed" = "Not saved: {error}"
 "scripts.write_quit_failed" = "Not saved: {error}; the tab stays open"
+"scripts.read_only" = "the file is read-only · {key} saves a copy"
 "scripts.open_failed" = "Could not open {name}: {error}"
 "scripts.unknown" = "No saved query named {name}"
 "scripts.renamed" = "Renamed {from} to {to}"

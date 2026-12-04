@@ -315,6 +315,34 @@ fn an_unreadable_folder_is_an_error_not_an_empty_one() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_saved_query_without_write_permission_is_never_saved_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("read-only");
+    let s = ScriptStore::open(&dir);
+    let utf8 = Format::default();
+    let seen = s.create("q.sql", "select 1").unwrap();
+    let file = s.file("q.sql");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    // Autosave (the version last seen) and an overwrite the user chose alike.
+    assert_eq!(s.save("q.sql", "select 2", utf8, Some(seen)), Err(SaveError::ReadOnly));
+    assert_eq!(s.save("q.sql", "select 2", utf8, None), Err(SaveError::ReadOnly));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "select 1");
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o444, "never changed");
+    // A change on disk is still a conflict first.
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&file, "select 'outside'").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    assert_eq!(s.save("q.sql", "select 2", utf8, Some(seen)), Err(SaveError::Conflict));
+    // Writable again, it is written, keeping its mode.
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    s.save("q.sql", "select 3", utf8, None).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "select 3");
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o640);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn rename_and_create_never_replace_what_is_there() {
     let dir = temp_dir("noclobber");

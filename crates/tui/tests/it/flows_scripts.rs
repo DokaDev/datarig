@@ -920,6 +920,47 @@ fn a_failed_save_asks_before_quitting_or_closing() {
 
 #[cfg(unix)]
 #[test]
+fn a_saved_query_made_read_only_outside_is_never_saved_over() {
+    let dirs = Dirs::new("read-only-script");
+    let cfg = config();
+    let mut h = launch(&cfg, &dirs);
+    connect(&mut h, "local-pg");
+    type_sql(&mut h, "select 'kept';");
+    save_as(&mut h, "q");
+    assert_eq!(h.app.tab().script(), Some("q.sql"));
+    let file = dirs.script("q.sql");
+    let before = std::fs::read(&file).unwrap();
+    set_mode(&file, 0o444);
+    let why = "Not saved: the file is read-only · Space s a saves a copy";
+    type_sql(&mut h, "select 'not written';");
+    h.advance(AUTOSAVE);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "the autosave left the file as it was");
+    assert!(h.app.tab().doc.save_error.is_some(), "the tab knows the save failed");
+    let screen = h.screen(140, 30);
+    assert!(screen.contains(" q * ×"), "the tab shows it is not saved\n{screen}");
+    assert!(screen.contains(why), "and says why, pointing to save as\n{screen}");
+    // Asked for, the save is refused in the same words, every time.
+    for _ in 0..2 {
+        h.app.transient = None;
+        h.app.status = None;
+        h.ctrl('s');
+        assert_eq!(std::fs::read(&file).unwrap(), before, "Ctrl+S left the file as it was");
+        assert!(h.screen(140, 30).contains(why), "Ctrl+S says why");
+    }
+    let mode = |p: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    };
+    assert_eq!(mode(&file), 0o444, "the permissions are never changed");
+    // Once the file may be written again, the next autosave writes it.
+    set_mode(&file, 0o644);
+    h.advance(AUTOSAVE);
+    assert!(dirs.read("q.sql").unwrap().contains("not written"));
+    assert!(h.app.tab().doc.save_error.is_none());
+}
+
+#[cfg(unix)]
+#[test]
 fn quitting_flushes_a_pending_console_edit_and_asks_when_that_fails() {
     let dirs = Dirs::new("unsaved-console");
     let cfg = config();

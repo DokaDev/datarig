@@ -52,10 +52,16 @@ impl App {
                 if self.tab().doc.conflict {
                     return self.script_conflict(id, self.scripts.as_ref().is_some_and(|s| s.stamp(&path).is_none()));
                 }
-                if self.save_tab(id) == Saved::Ok {
-                    self.sync_binding(id);
-                    let name = display_name(&path, false).to_string();
-                    self.flash(Notice::new(Msg::ScriptsSaved { name }, Level::Success));
+                match self.save_tab(id) {
+                    Saved::Ok => {
+                        self.sync_binding(id);
+                        let name = display_name(&path, false).to_string();
+                        self.flash(Notice::new(Msg::ScriptsSaved { name }, Level::Success));
+                    }
+                    // Asked for, a save that fails says why every time (an autosave only the
+                    // first time).
+                    Saved::Failed(error) => self.flash(Notice::new(Msg::ScriptsSaveFailed { error }, Level::Error)),
+                    Saved::Conflict => {}
                 }
             }
         }
