@@ -716,7 +716,9 @@ pub enum NotWhole {
     /// The rows were read on another engine than the one their tab uses now.
     ReadElsewhere,
     /// SQLite: a value shown as a value of another kind is shown too (`0x…` of bytes or of
-    /// text that is not UTF-8, `Inf` of a float), which a column that is not `STRICT` may hold.
+    /// text that is not UTF-8, `Inf` of a float; a number of an integer, a float or text in a
+    /// column whose values are stored as they come), which a column that is not `STRICT` may
+    /// hold.
     ShownAlike,
     /// A value the driver could not decode as text, shown as its bytes
     /// ([`crate::driver::not_decoded`]).
@@ -758,9 +760,14 @@ pub(crate) enum Rule {
     Refuse(NotWhole),
     /// An `AUTO_INCREMENT` column: 0 is refused.
     AutoIncrement,
-    /// A SQLite column that is not of bytes: a value shown as another kind's would be is
-    /// refused ([`NotWhole::ShownAlike`]).
+    /// A SQLite column of a type that converts what it stores (an integer, float or text type,
+    /// the numeric affinity): a value shown as another kind's would be is refused
+    /// ([`NotWhole::ShownAlike`]).
     OwnKind,
+    /// A SQLite column whose values are stored as they come (`BLOB`, `ANY`, no type): as
+    /// [`Rule::OwnKind`], and a number is refused too (the integer `1` and the text `'1'` are both
+    /// shown `1`, and nothing converts the literal back).
+    AsTheyCome,
     /// As [`Rule::Plain`] for a value all in ASCII; a value with another character is not shown
     /// whole ([`SqlColumn::ascii_whole_only`]), and one the driver could not decode says so.
     AsciiOnly,
@@ -865,8 +872,11 @@ impl SqlCells {
             Rule::Refuse(why) => Err(refused(why.clone())),
             Rule::AutoIncrement if v == "0" => Err(refused(NotWhole::AutoIncrementZero)),
             Rule::AutoIncrement => Ok(v.into()),
-            Rule::OwnKind if mysql_hex(v) || v == "Inf" || v == "-Inf" => Err(refused(NotWhole::ShownAlike)),
-            Rule::OwnKind => Ok(v.into()),
+            Rule::OwnKind | Rule::AsTheyCome if mysql_hex(v) || v == "Inf" || v == "-Inf" => {
+                Err(refused(NotWhole::ShownAlike))
+            }
+            Rule::AsTheyCome if sql_number(v) => Err(refused(NotWhole::ShownAlike)),
+            Rule::OwnKind | Rule::AsTheyCome => Ok(v.into()),
             Rule::AsciiOnly | Rule::Decoded if crate::driver::not_decoded_bytes(v).is_some() => {
                 Err(refused(NotWhole::NotDecoded))
             }

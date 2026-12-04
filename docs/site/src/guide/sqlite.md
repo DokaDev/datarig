@@ -24,6 +24,17 @@ still read them. `ATTACH`, `DETACH`, `VACUUM INTO` and loading extensions are al
 profile reaches its own file and nothing else. `foreign_keys` is on for every session, whatever
 the library's default.
 
+**Values of any kind.** A table that is not `STRICT` keeps a value of any kind in any column,
+and the grid shows each one as text: a blob as `0x` and its bytes in hexadecimal (text that is
+not UTF-8 too), a float's infinity as `Inf` or `-Inf`. Text may spell the same, and in a `BLOB`
+or `ANY` column or one without a declared type (an expression's too), where SQLite converts
+nothing, the integer `1` and the text `'1'` are both shown `1`. Copy as SQL, the SQL export, a
+filter by a value and an edit that must find its row never take such a value for one kind or the
+other: they refuse it and name its column, and the export keeps only the rows before it. For now
+this refuses every blob too; the CSV and JSON exports still write it as it is shown. Every other
+value is written as what it is, text as text (also `true` and `false`, which SQLite reads bare
+as the integers 1 and 0).
+
 ## What datarig does on SQLite
 
 | What | On SQLite | Notes |
@@ -32,7 +43,7 @@ the library's default.
 | Read tables and run statements | Yes | Statements are split and judged by SQLite's own rules, triggers' bodies kept whole. |
 | Filter a table | Yes | `LIKE` matches case only for ASCII letters, so a case-insensitive match of other letters is refused ([Filtering](filtering.md)). |
 | Export | Yes | CSV, JSON and SQL; a table with a primary key in chunks ([Export](export.md)). |
-| Copy as SQL | Partly | A value SQLite shows the same as a value of another kind (`0x…` of bytes and of text) is refused. |
+| Copy as SQL | Partly | A value SQLite shows the same as a value of another kind is refused, every blob among them (see Values of any kind, above). |
 | Edit and apply | Yes | One transaction per apply, holding the file for writing from its start; never by the rowid ([Editing data](editing.md)). |
 | Manual commit | No | Not built for SQLite: a write held open by hand would keep the file locked for every other program. A `BEGIN` you type is followed. |
 | Show and open DDL | Yes | The `CREATE` text as the file keeps it. |

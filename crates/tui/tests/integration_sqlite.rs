@@ -480,3 +480,114 @@ async fn a_plan_longer_than_a_page_is_shown_as_a_plan() {
     let plan = &app.tab().exec.plan.as_ref().unwrap().plan;
     assert_eq!(plan.nodes.len(), 4, "QUERY PLAN and its three steps: {:?}", plan.nodes);
 }
+
+/// A system clipboard that keeps what the app copied, so the tests can read it: the real
+/// clipboard is never touched.
+#[derive(Clone, Default)]
+struct KeptClipboard(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl datarig_tui::clipboard::SystemClipboard for KeptClipboard {
+    fn set_text(&mut self, text: &str) -> Result<(), String> {
+        self.0.lock().unwrap().push(text.to_string());
+        Ok(())
+    }
+    fn get_text(&mut self) -> Result<String, String> {
+        self.0.lock().unwrap().last().cloned().ok_or_else(|| "empty".to_string())
+    }
+}
+
+/// The command `text`, typed in the command line.
+fn command(app: &mut App, text: &str) {
+    ctrl(app, 'k');
+    type_text(app, text);
+    key(app, KeyCode::Enter);
+}
+
+/// What the active tab's status line and the last flash say.
+fn said(app: &App) -> String {
+    let status = app.tab().status.as_ref().map(|n| n.render(&app.i18n).to_string()).unwrap_or_default();
+    let flashed = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+    format!("{status} / {flashed}")
+}
+
+/// A table that is not `STRICT` holds a value of any kind, and the grid shows its text: the text
+/// `0xABCD` of a `BLOB` column as its blob is shown, the text `Inf` of a `REAL` column as its
+/// infinity is. Copy as SQL and the SQL export write each value only as what it holds: such a
+/// value is refused, naming its column, and the export keeps only the rows before it; the rows
+/// of values no other kind is shown as are written. Nothing reaches the system clipboard.
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_and_export_as_sql_never_write_a_value_as_another_kind() {
+    use datarig_tui::app::Results;
+    let dir = Scratch::new("kinds");
+    let path = dir.db("CREATE TABLE k(id INTEGER PRIMARY KEY, b BLOB, r REAL);
+         INSERT INTO k VALUES (1, 'abc', 2.5), (2, '0xABCD', 'NaN'), (3, X'ABCD', 9e999), (4, NULL, 'Inf');");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    // The column a refusal names, as the status line or the flash says it.
+    let alike = |app: &App| {
+        let said = said(app);
+        ["id", "b", "r"]
+            .into_iter()
+            .find(|c| said.contains(&format!("column “{c}” has a value shown the same as a value of another kind")))
+    };
+    let selects = [
+        // The text '0xABCD': copied and exported as the blob X'ABCD' before.
+        "SELECT id, b FROM k WHERE id = 2",
+        // The text 'abc' of a BLOB column: refused before, though only text is shown so.
+        "SELECT id, b, r FROM k WHERE id = 1",
+        "SELECT id, b, r FROM k ORDER BY id",
+        // A float's infinity (row 3) and the text 'Inf' (row 4); the text 'NaN' is no float's.
+        "SELECT id, r FROM k ORDER BY id",
+    ];
+    let mut got = Vec::new();
+    for (n, select) in selects.into_iter().enumerate() {
+        app.run(vec![select.into()]);
+        pump(&mut app, &mut rx, 10, |a| idle(a) && matches!(a.tab().results, Results::Rows(_))).await;
+        app.focus = datarig_tui::app::Focus::Results;
+        let before = kept.0.lock().unwrap().len();
+        app.transient = None;
+        app.tab_mut().status = None;
+        command(&mut app, "copy insert all");
+        let copied = kept.0.lock().unwrap()[before..].to_vec();
+        got.push(match (copied.as_slice(), alike(&app)) {
+            ([text], None) => format!("{select}: copied {text}"),
+            ([], Some(column)) => format!("{select}: copy refused, {column}"),
+            _ => format!("{select}: copied {copied:?}, said {}", said(&app)),
+        });
+        let file = dir.0.join(format!("k{n}.sql"));
+        let partial = dir.0.join(format!("k{n}.sql.partial"));
+        app.transient = None;
+        app.tab_mut().status = None;
+        command(&mut app, &format!("export insert all {}", file.display()));
+        pump(&mut app, &mut rx, 10, |a| !a.exporting(a.tab().id)).await;
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).ok().map(|t| t.trim_end().to_string());
+        got.push(match (read(&file), alike(&app)) {
+            (Some(text), None) => format!("{select}: exported {text}"),
+            (None, Some(column)) => format!("{select}: export refused, {column}, kept {:?}", read(&partial)),
+            (text, _) => format!("{select}: exported {text:?}, said {}", said(&app)),
+        });
+    }
+    let insert = |values: &str| format!("INSERT INTO \"main\".\"k\" {values};");
+    let first_row = insert("(\"id\", \"b\", \"r\") VALUES (1, 'abc', 2.5)");
+    let before_inf =
+        format!("{}\n{}", insert("(\"id\", \"r\") VALUES (1, 2.5)"), insert("(\"id\", \"r\") VALUES (2, 'NaN')"));
+    assert_eq!(
+        got,
+        [
+            format!("{}: copy refused, b", selects[0]),
+            format!("{}: export refused, b, kept None", selects[0]),
+            format!("{}: copied {first_row}", selects[1]),
+            format!("{}: exported {first_row}", selects[1]),
+            format!("{}: copy refused, b", selects[2]),
+            format!("{}: export refused, b, kept {:?}", selects[2], Some(&first_row)),
+            format!("{}: copy refused, r", selects[3]),
+            format!("{}: export refused, r, kept {:?}", selects[3], Some(&before_inf)),
+        ]
+    );
+}

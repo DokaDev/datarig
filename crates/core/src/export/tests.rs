@@ -597,6 +597,56 @@ fn values_read_in_an_unknown_or_changed_session_are_refused() {
     assert_eq!(ReadIn::first(None), ReadIn::Unknown);
 }
 
+/// SQLite writes a value only as what it holds. A form two kinds of value are shown in is
+/// refused in every column (`0x…`: a blob, text that is not UTF-8 or text spelling it; `Inf`: a
+/// float's infinity or the text), and so is a number in a column whose values are stored as they
+/// come (`BLOB`, `ANY`, no type: the integer `1` or the text `'1'`), where no affinity converts it
+/// back. Any other value is text, as no other kind is shown so: written as text, also `true`
+/// and `false`, which the library reads bare as the integers 1 and 0.
+#[test]
+fn sqlite_writes_a_value_only_as_what_it_holds() {
+    use crate::driver::{ColumnMeta, ReadIn, ValueKind as V};
+    let d = Dialect::Sqlite;
+    let values = ["0xABCD", "Inf", "-Inf", "1", "1.5", "1e300", "abc", "true", "NaN", "0xab", ""];
+    let written = |c: SqlColumn| {
+        let kind = Kind::of_column(&ColumnMeta::new(c.name.into(), c.type_name.into(), c.kind, None));
+        let cells = sql_cells(d, &[c], &ReadIn::Unknown, None).unwrap();
+        let each = values.iter().map(|v| match cells.cell(0, v) {
+            Ok(taken) => sql_value(d, kind, Some(&taken)),
+            Err(r) => format!("{:?}", r.why),
+        });
+        format!("{} {}: {}", c.name, c.type_name, each.collect::<Vec<_>>().join(" | "))
+    };
+    let got: Vec<String> = [
+        sqlc("b", "BLOB", V::Bytes),
+        sqlc("n", "", V::Other),
+        sqlc("a", "ANY", V::Other),
+        sqlc("r", "REAL", V::Float),
+        sqlc("i", "INTEGER", V::Integer),
+        sqlc("t", "TEXT", V::Text),
+        sqlc("m", "NUMERIC", V::Other),
+        sqlc("f", "boolean", V::Other),
+    ]
+    .into_iter()
+    .map(written)
+    .collect();
+    let alike = "ShownAlike | ShownAlike | ShownAlike";
+    let as_they_come = format!("{alike} | {alike} | 'abc' | 'true' | 'NaN' | '0xab' | ''");
+    assert_eq!(
+        got,
+        [
+            format!("b BLOB: {as_they_come}"),
+            format!("n : {as_they_come}"),
+            format!("a ANY: {as_they_come}"),
+            format!("r REAL: {alike} | 1 | 1.5 | 1e300 | 'abc' | 'true' | 'NaN' | '0xab' | ''"),
+            format!("i INTEGER: {alike} | 1 | 1.5 | 1e300 | 'abc' | 'true' | 'NaN' | '0xab' | ''"),
+            format!("t TEXT: {alike} | '1' | '1.5' | '1e300' | 'abc' | 'true' | 'NaN' | '0xab' | ''"),
+            format!("m NUMERIC: {alike} | '1' | '1.5' | '1e300' | 'abc' | 'true' | 'NaN' | '0xab' | ''"),
+            format!("f boolean: {alike} | '1' | '1.5' | '1e300' | 'abc' | 'true' | 'NaN' | '0xab' | ''"),
+        ]
+    );
+}
+
 /// Only `utf8mb4` holds every character: text read in `utf8mb3` (an emoji arrives as `?`) is
 /// refused like any other character set.
 #[test]
