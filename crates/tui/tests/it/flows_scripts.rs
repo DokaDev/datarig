@@ -1936,3 +1936,22 @@ fn a_crlf_saved_query_is_edited_as_lines_and_written_back_byte_for_byte() {
     h.advance(AUTOSAVE);
     assert_eq!(std::fs::read(dirs.script("crlf.sql")).unwrap(), b"select 1;\r\nselect 2;\r\nselect 3;");
 }
+
+/// A file tab is not opened by this build, but it stays in workspace.toml as it was, with the
+/// keys this build does not read (unknown is not absent).
+#[test]
+fn a_file_tab_this_build_does_not_open_stays_in_the_workspace() {
+    let dirs = Dirs::new("file-tab-kept");
+    std::fs::create_dir_all(dirs.state()).unwrap();
+    let path = dirs.root.join("q.sql").display().to_string().replace('\\', "\\\\");
+    let tab = format!("[[tabs]]\nid = \"f1\"\nkind = \"file\"\npath = \"{path}\"\nunsaved = true\nlater = \"kept\"\n");
+    std::fs::write(dirs.state().join("workspace.toml"), format!("version = 3\nactive = 0\n\n{tab}")).unwrap();
+    let mut h = launch(&config(), &dirs);
+    assert!(h.app.tabs.is_empty(), "not opened");
+    h.app.dispatch(datarig_tui::app::action::Action::Quit);
+    assert!(h.app.quit);
+    let text = std::fs::read_to_string(dirs.state().join("workspace.toml")).unwrap();
+    for want in ["id = \"f1\"", "kind = \"file\"", "unsaved = true", "later = \"kept\""] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+}

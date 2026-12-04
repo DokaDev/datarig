@@ -692,7 +692,6 @@ fn write_ddl_object(tt: &mut toml_edit::Table, o: &crate::driver::ddl::DdlObject
     tt["name"] = toml_edit::value(name.as_str());
 }
 
-/// The document of `s`, as this version writes it.
 /// A file tab's keys ([`file_tab`] reads them back).
 fn write_file_tab(tt: &mut toml_edit::Table, f: &FileTab) {
     tt["path"] = toml_edit::value(f.path.as_str());
@@ -706,6 +705,89 @@ fn write_file_tab(tt: &mut toml_edit::Table, f: &FileTab) {
     tt["unsaved"] = toml_edit::value(f.unsaved);
 }
 
+/// A tab of the file as [`build`] writes it.
+fn tab_table(t: &TabState) -> toml_edit::Table {
+    let mut tt = toml_edit::Table::new();
+    tt["id"] = toml_edit::value(t.id.as_str());
+    tt["kind"] = toml_edit::value(match t.kind {
+        TabKind::Console => "console",
+        TabKind::Script => "script",
+        TabKind::Table => "table",
+        TabKind::Ddl => "ddl",
+        TabKind::Monitor => "monitor",
+        TabKind::File => "file",
+    });
+    if let Some(p) = &t.script {
+        tt["script"] = toml_edit::value(p.as_str());
+    }
+    if let Some(f) = &t.file {
+        write_file_tab(&mut tt, f);
+    }
+    if t.kind == TabKind::Console && t.console > 0 {
+        tt["console"] = toml_edit::value(i64::from(t.console));
+    }
+    if let Some((schema, name)) = &t.table {
+        tt["schema"] = toml_edit::value(schema.as_str());
+        tt["table"] = toml_edit::value(name.as_str());
+    }
+    if let Some(o) = &t.ddl {
+        write_ddl_object(&mut tt, o);
+    }
+    if let Some(p) = t.profile {
+        tt["profile"] = toml_edit::value(p.to_string());
+    }
+    tt["cursor"] = toml_edit::value(toml_edit::Array::from_iter([t.cursor.0 as i64, t.cursor.1 as i64]));
+    tt["top"] = toml_edit::value(t.top as i64);
+    if let Some(r) = t.results {
+        let mut rt = toml_edit::InlineTable::new();
+        rt.insert("share", i64::from(r.share).into());
+        rt.insert("hidden", r.hidden.into());
+        rt.insert("maximized", r.maximized.into());
+        tt["results"] = toml_edit::value(rt);
+    }
+    if t.database.is_some() || t.schema.is_some() {
+        let mut ct = toml_edit::InlineTable::new();
+        if let Some(d) = &t.database {
+            ct.insert("database", d.as_str().into());
+        }
+        if let Some(s) = &t.schema {
+            ct.insert("schema", s.as_str().into());
+        }
+        tt["context"] = toml_edit::value(ct);
+    }
+    if let Some(f) = t.filter.as_deref().filter(|f| !f.trim().is_empty()) {
+        tt["filter"] = toml_edit::value(f);
+    }
+    let keys: Vec<&OrderKey> = t.order.iter().filter(|k| k.origin == KeyOrigin::User).collect();
+    if !keys.is_empty() {
+        let mut list = toml_edit::Array::new();
+        for k in keys {
+            let mut kt = toml_edit::InlineTable::new();
+            kt.insert("column", k.col.as_str().into());
+            kt.insert(
+                "dir",
+                match k.dir {
+                    Dir::Asc => "asc",
+                    Dir::Desc => "desc",
+                }
+                .into(),
+            );
+            match k.nulls {
+                Some(Nulls::First) => kt.insert("nulls", "first".into()),
+                Some(Nulls::Last) => kt.insert("nulls", "last".into()),
+                None => None,
+            };
+            list.push(kt);
+        }
+        tt["order"] = toml_edit::value(list);
+    }
+    if let Some(l) = t.limit {
+        tt["limit"] = toml_edit::value(i64::try_from(l).unwrap_or(i64::MAX));
+    }
+    tt
+}
+
+/// The document of `s`, as this version writes it.
 fn build(s: &WorkspaceState) -> toml_edit::DocumentMut {
     let mut doc = toml_edit::DocumentMut::new();
     doc["version"] = toml_edit::value(VERSION);
@@ -723,84 +805,7 @@ fn build(s: &WorkspaceState) -> toml_edit::DocumentMut {
     doc["explorer"] = toml_edit::Item::Table(e);
     let mut tabs = toml_edit::ArrayOfTables::new();
     for t in &s.tabs {
-        let mut tt = toml_edit::Table::new();
-        tt["id"] = toml_edit::value(t.id.as_str());
-        tt["kind"] = toml_edit::value(match t.kind {
-            TabKind::Console => "console",
-            TabKind::Script => "script",
-            TabKind::Table => "table",
-            TabKind::Ddl => "ddl",
-            TabKind::Monitor => "monitor",
-            TabKind::File => "file",
-        });
-        if let Some(p) = &t.script {
-            tt["script"] = toml_edit::value(p.as_str());
-        }
-        if let Some(f) = &t.file {
-            write_file_tab(&mut tt, f);
-        }
-        if t.kind == TabKind::Console && t.console > 0 {
-            tt["console"] = toml_edit::value(i64::from(t.console));
-        }
-        if let Some((schema, name)) = &t.table {
-            tt["schema"] = toml_edit::value(schema.as_str());
-            tt["table"] = toml_edit::value(name.as_str());
-        }
-        if let Some(o) = &t.ddl {
-            write_ddl_object(&mut tt, o);
-        }
-        if let Some(p) = t.profile {
-            tt["profile"] = toml_edit::value(p.to_string());
-        }
-        tt["cursor"] = toml_edit::value(toml_edit::Array::from_iter([t.cursor.0 as i64, t.cursor.1 as i64]));
-        tt["top"] = toml_edit::value(t.top as i64);
-        if let Some(r) = t.results {
-            let mut rt = toml_edit::InlineTable::new();
-            rt.insert("share", i64::from(r.share).into());
-            rt.insert("hidden", r.hidden.into());
-            rt.insert("maximized", r.maximized.into());
-            tt["results"] = toml_edit::value(rt);
-        }
-        if t.database.is_some() || t.schema.is_some() {
-            let mut ct = toml_edit::InlineTable::new();
-            if let Some(d) = &t.database {
-                ct.insert("database", d.as_str().into());
-            }
-            if let Some(s) = &t.schema {
-                ct.insert("schema", s.as_str().into());
-            }
-            tt["context"] = toml_edit::value(ct);
-        }
-        if let Some(f) = t.filter.as_deref().filter(|f| !f.trim().is_empty()) {
-            tt["filter"] = toml_edit::value(f);
-        }
-        let keys: Vec<&OrderKey> = t.order.iter().filter(|k| k.origin == KeyOrigin::User).collect();
-        if !keys.is_empty() {
-            let mut list = toml_edit::Array::new();
-            for k in keys {
-                let mut kt = toml_edit::InlineTable::new();
-                kt.insert("column", k.col.as_str().into());
-                kt.insert(
-                    "dir",
-                    match k.dir {
-                        Dir::Asc => "asc",
-                        Dir::Desc => "desc",
-                    }
-                    .into(),
-                );
-                match k.nulls {
-                    Some(Nulls::First) => kt.insert("nulls", "first".into()),
-                    Some(Nulls::Last) => kt.insert("nulls", "last".into()),
-                    None => None,
-                };
-                list.push(kt);
-            }
-            tt["order"] = toml_edit::value(list);
-        }
-        if let Some(l) = t.limit {
-            tt["limit"] = toml_edit::value(i64::try_from(l).unwrap_or(i64::MAX));
-        }
-        tabs.push(tt);
+        tabs.push(tab_table(t));
     }
     // Tabs of a later version, as they were read.
     for text in &s.unknown_tabs {
@@ -810,6 +815,14 @@ fn build(s: &WorkspaceState) -> toml_edit::DocumentMut {
     }
     doc["tabs"] = toml_edit::Item::ArrayOfTables(tabs);
     doc
+}
+
+/// A tab as the text of its table in `workspace.toml`, the form
+/// [`WorkspaceState::unknown_tabs`] keeps tabs in: an app that cannot open a tab keeps it so,
+/// and it is written back as it was ([`merge`] brings back the keys this version does not read,
+/// finding the tab by its key).
+pub fn tab_text(t: &TabState) -> String {
+    toml_edit::DocumentMut::from(tab_table(t)).to_string()
 }
 
 /// A new console id.

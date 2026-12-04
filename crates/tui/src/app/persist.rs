@@ -230,9 +230,11 @@ impl App {
     /// wrote in (read, and blank) does not come back: the workspace never starts with a blank
     /// unbound console; its file goes. One that holds text comes back as it was.
     fn restored_tab(&mut self, state: &Path, t: &TabState, problems: &mut ConsoleProblems) -> Option<Tab> {
-        // A file from disk: this build opens no file tabs. Its unsaved text, if any, stays in
-        // the state directory.
+        // A file from disk: this build opens no file tabs. The tab is kept as it is, as one of a
+        // kind it does not know (unknown is not absent), and its unsaved text stays in the state
+        // directory.
         if t.kind == workspace::TabKind::File {
+            self.unknown_tabs.push(workspace::tab_text(t));
             return None;
         }
         let profile = t.profile.filter(|p| self.profile(*p).is_some());
