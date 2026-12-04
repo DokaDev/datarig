@@ -1084,6 +1084,9 @@ pub enum ArgCompletion {
     /// Index into the profile names given to [`complete_arg`].
     Profile(usize),
     /// Index into the saved query names given to [`complete_arg`].
+    /// A path the `:e` or `:w` argument completes to (the names of its folder, a folder
+    /// with `/`): the command line's [`crate::app::cmdline::PathList`] lists them.
+    Path(usize),
     Script(usize),
     /// Index into the contexts (`db`, `db.schema`, `.schema`) given to [`complete_arg`].
     Context(usize),
