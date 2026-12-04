@@ -20,12 +20,13 @@
 //!   or cannot be written (permissions are never changed), then go through [`atomic_write`]:
 //!   a temporary file renamed into place, written through a link to its target and keeping
 //!   the Unix mode. Accepted: a hard link is split, and ACLs and extended attributes are not
-//!   carried over.
+//!   carried over. A new file that must not replace anything goes through [`create_new`], so
+//!   a file made there meanwhile is never replaced either.
 //! * **Errors** ([`FileError`]) name the path and what went wrong, never the file's text.
 
 pub mod path;
 
-use crate::fsutil::{atomic_write, parent_of, write_target};
+use crate::fsutil::{atomic_write, create_new, parent_of, write_target};
 use std::borrow::Cow;
 use std::fmt;
 use std::fs::{self, File};
@@ -460,7 +461,15 @@ pub fn write(path: &Path, text: &str, format: Format, expect: Expect) -> Result<
     }
     writable(path)?;
     let bytes = encode(text, format);
-    atomic_write(path, &bytes).map_err(|e| FileError::io(path, &e))?;
+    match expect {
+        // A file made at the path meanwhile is never replaced: the new one is put in place
+        // only where nothing is.
+        Expect::New { replace: false } => create_new(path, &bytes).map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => FileError::at(path, Problem::Exists),
+            _ => FileError::io(path, &e),
+        })?,
+        _ => atomic_write(path, &bytes).map_err(|e| FileError::io(path, &e))?,
+    }
     let stamp = Stamp::of(path).ok_or_else(|| FileError::at(path, Problem::Io(io::ErrorKind::NotFound)))?;
     Ok(Seen { stamp, hash: hash(&bytes) })
 }
