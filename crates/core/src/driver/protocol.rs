@@ -395,6 +395,10 @@ pub enum DbError {
     /// tables here give other characters than the server's for some bytes, and the value is not
     /// all ASCII. A value inside a `sql_variant` is not marked, so it is never shown otherwise.
     TextNotRead(Option<u32>),
+    /// SQL Server: a value count of the app's own (the values a filter lists) reads a column
+    /// whose values the session's `TEXTSIZE` may have cut ([`ColumnMeta::may_be_cut`]): its
+    /// values would be listed and taken as whole, so none is (the session stays).
+    ValuesMayBeCut,
     /// SQL Server: a read of the app's own (a count, a value count, an export) is not run while
     /// a transaction is open: an error the server ends the batch for (a conversion error, or any
     /// error under `XACT_ABORT ON`) would roll the whole transaction back, which no savepoint
@@ -510,6 +514,7 @@ impl DbError {
             | DbError::LockingRead
             | DbError::TxWouldRollBack
             | DbError::TextNotRead(_)
+            | DbError::ValuesMayBeCut
             | DbError::CancelUnconfirmed
             | DbError::PooledIdentity
             | DbError::CancelNotTaken(
@@ -1276,12 +1281,18 @@ pub struct ColumnMeta {
     /// `char`, `varchar` or `text` column, whose code page may have no table in the driver or a
     /// table that leaves bytes undefined.
     pub undecodable: bool,
+    /// Its values may have come cut: the session limited how much of each value of its type the
+    /// server sends when the result was read (SQL Server's `TEXTSIZE`, for `varchar(max)`,
+    /// `nvarchar(max)`, `varbinary(max)`, `text`, `ntext` and `image`), or may have. Such a value
+    /// is still shown, but never used where it must be the value itself (a copy or an export,
+    /// a condition, an edit's row).
+    pub may_be_cut: bool,
 }
 
 impl ColumnMeta {
     /// A result column whose `numeric` and `json` follow from `kind`, so they cannot disagree
     /// with it (what a driver builds; a literal must keep them in step itself), not `styled`,
-    /// holding no dates, its text read whole and decoded.
+    /// holding no dates, its text read whole and decoded, its values not cut.
     pub fn new(name: String, type_name: String, kind: ValueKind, origin: Option<ColumnOrigin>) -> Self {
         Self {
             name,
@@ -1295,6 +1306,7 @@ impl ColumnMeta {
             dated: super::Dated::No,
             ascii_whole_only: false,
             undecodable: false,
+            may_be_cut: false,
         }
     }
 }

@@ -45,6 +45,7 @@
 "copy.sql_why.not_decoded" = "has a value its code page could not decode (shown as its bytes)"
 "copy.sql_why.variant" = "is a sql_variant, whose values would be written as text, not as the types they hold"
 "copy.sql_why.binary_results" = "was read while the session's results were binary, which sends text, and MariaDB's INET6, UUID and INET4, as bytes (SET NAMES utf8mb4 to copy it)"
+"copy.sql_why.may_be_cut" = "may have values cut short by this session's TEXTSIZE: SET TEXTSIZE 2147483647 and run the query again"
 "copy.sql_why.session_unknown" = "was read while the session's time zone and character set were not known (before the session said them, or while a procedure or stored function ran)"
 "copy.sql_why.session_changed" = "was read across a change of the session's time zone or character set (run it again to copy it)"
 "copy.sql_no_offset" = "Not copied as SQL: column “{column}” is a TIMESTAMP. {reason}"

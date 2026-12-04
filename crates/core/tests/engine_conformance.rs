@@ -694,6 +694,7 @@ fn value_rules_write_sql_on_every_engine() {
         auto_increment: false,
         ascii_whole_only: false,
         undecodable: false,
+        may_be_cut: false,
     };
     let columns = [
         column("t", "varchar", ValueKind::Text),
@@ -756,6 +757,7 @@ fn sql_cells_and_keyset_chunks_under_other_mysql_modes() {
         auto_increment: false,
         ascii_whole_only: false,
         undecodable: false,
+        may_be_cut: false,
     }];
     let copied = values::Copied {
         columns: TEXT,

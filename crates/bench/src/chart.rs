@@ -26,6 +26,7 @@ fn column(name: &str, type_name: &str, numeric: bool, kind: ValueKind) -> Column
         dated: Default::default(),
         ascii_whole_only: false,
         undecodable: false,
+        may_be_cut: false,
     }
 }
 

@@ -483,6 +483,7 @@ fn meta_of(ty: &Type) -> datarig_core::driver::ColumnMeta {
         dated: dated(ty),
         ascii_whole_only: false,
         undecodable: false,
+        may_be_cut: false,
     }
 }
 

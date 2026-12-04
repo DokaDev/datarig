@@ -23,3 +23,52 @@ fn a_cancel_marks_its_run_and_a_dropped_canceller_wakes_the_session() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
     rt.block_on(async { tokio::time::timeout(Duration::from_secs(1), wake.notified()).await.expect("woken") });
 }
+
+/// A statement that names `TEXTSIZE` anywhere, in any case, may change it (a comment, a string
+/// run as dynamic SQL too), unless it is a plain read; one that does not name it never does.
+#[test]
+fn a_statement_that_names_textsize_and_is_not_a_read_may_change_it() {
+    for sql in [
+        "SET TEXTSIZE 10",
+        "set textsize -1",
+        "EXEC (N'SET TextSize 10; SELECT v FROM t')",
+        "UPDATE t SET v = 1 -- textsize",
+        "EXEC dbo.set_textsize",
+    ] {
+        assert!(may_set_textsize(sql), "{sql}");
+    }
+    for sql in ["SELECT @@TEXTSIZE", "SELECT textsize FROM t -- TEXTSIZE", "SELECT v FROM t", "SET NOCOUNT ON", ""] {
+        assert!(!may_set_textsize(sql), "{sql}");
+    }
+}
+
+/// Only `SET TEXTSIZE n` alone says what the session's `TEXTSIZE` is: -1 and 2147483647 lift the
+/// limit, any other number sets one (0 and other negatives the server's default); a comment,
+/// another statement with it or another form say nothing.
+#[test]
+fn only_set_textsize_alone_says_what_it_is() {
+    for (sql, set) in [
+        ("SET TEXTSIZE -1", TextSize::Whole),
+        ("set textsize 2147483647;", TextSize::Whole),
+        ("  SET\nTEXTSIZE   -1 ; ", TextSize::Whole),
+        ("SET TEXTSIZE 10", TextSize::Limited),
+        ("SET TEXTSIZE 0", TextSize::Limited),
+        ("SET TEXTSIZE -5", TextSize::Limited),
+        ("SET TEXTSIZE 2147483646", TextSize::Limited),
+    ] {
+        assert_eq!(textsize_set(sql), Some(set), "{sql:?}");
+    }
+    for sql in [
+        "SET TEXTSIZE 10; SELECT 1",
+        "SET TEXTSIZE -1 SELECT v FROM t",
+        "SET TEXTSIZE 10 -- or more",
+        "/* x */ SET TEXTSIZE -1",
+        "SET TEXTSIZE @n",
+        "SET TEXTSIZE 0x10",
+        "SET TEXTSIZE",
+        "SET NOCOUNT ON",
+        "SELECT @@TEXTSIZE",
+    ] {
+        assert_eq!(textsize_set(sql), None, "{sql:?}");
+    }
+}

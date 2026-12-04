@@ -40,10 +40,11 @@ const CLIENT_NAME: &str = "datarig";
 
 /// The options every session runs with, set right after the login: those SQL Server's own
 /// tools set (a computed column, an indexed view or a filtered index needs them; `QUOTED_IDENTIFIER
-/// ON` is how the app's text is read), and no implicit transactions.
+/// ON` is how the app's text is read), no implicit transactions, and no limit on how much of a
+/// `(max)`, `text`, `ntext` or `image` value the server sends (`TEXTSIZE`, as those tools set it).
 pub(crate) const SESSION_OPTIONS: &str = "SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; \
      SET ANSI_WARNINGS ON; SET CONCAT_NULL_YIELDS_NULL ON; SET ARITHABORT ON; SET NUMERIC_ROUNDABORT OFF; \
-     SET IMPLICIT_TRANSACTIONS OFF";
+     SET IMPLICIT_TRANSACTIONS OFF; SET TEXTSIZE 2147483647";
 
 /// A connection logged in, and how its traffic goes.
 pub(crate) struct LoggedIn {

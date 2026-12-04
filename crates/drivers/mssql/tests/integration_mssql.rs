@@ -135,12 +135,12 @@ mod side {
     }
 
     /// The session the program `program` opened, as the server lists it: its options, lock
-    /// wait limit, database and encryption.
+    /// wait limit, database and encryption, host name and `TEXTSIZE`.
     pub async fn session(conn: &mut Conn, program: &str) -> Option<Vec<String>> {
         let sql = format!(
             "SELECT CAST(s.quoted_identifier AS int), CAST(s.ansi_nulls AS int), CAST(s.ansi_padding AS int), \
              CAST(s.ansi_warnings AS int), CAST(s.concat_null_yields_null AS int), CAST(s.arithabort AS int), \
-             s.lock_timeout, DB_NAME(s.database_id), c.encrypt_option, s.host_name \
+             s.lock_timeout, DB_NAME(s.database_id), c.encrypt_option, s.host_name, s.text_size \
              FROM sys.dm_exec_sessions s JOIN sys.dm_exec_connections c ON c.session_id = s.session_id \
              WHERE s.program_name = N'{program}'"
         );
@@ -204,6 +204,8 @@ async fn a_session_runs_with_the_apps_options_and_what_it_starts_with() {
     let (q, _qrx, ..) = open(&cfg, o).await.expect("the query session");
     let listed = side::session(&mut admin, &query).await.expect("listed");
     assert_eq!(listed[..7], ["1", "1", "1", "1", "1", "1", "1234"].map(String::from));
+    // No limit on how much of a `(max)` value the server sends.
+    assert_eq!(listed[10], "2147483647");
     // A query session without a limit waits as the server says (for ever by default).
     let plain = program("plain");
     let (p, _prx, ..) = open(&cfg, opts(SessionRole::Query, &plain)).await.expect("a plain query session");

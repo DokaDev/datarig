@@ -1205,6 +1205,7 @@ pub fn meta(name: &str, ty: &str, numeric: bool, json: bool) -> ColumnMeta {
         dated: Default::default(),
         ascii_whole_only: false,
         undecodable: false,
+        may_be_cut: false,
     }
 }
 

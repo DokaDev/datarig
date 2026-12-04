@@ -156,6 +156,7 @@ async fn text_of_a_code_page_not_known_to_agree_is_not_copied_with_other_charact
             auto_increment: false,
             ascii_whole_only: m.ascii_whole_only,
             undecodable: m.undecodable,
+            may_be_cut: m.may_be_cut,
         })
         .collect();
     let cells = sql_cells(Dialect::Mssql, &sql, &ReadIn::Unknown, None).expect("judged per value");
@@ -240,6 +241,7 @@ async fn a_value_its_code_page_does_not_decode_is_marked_and_the_rest_of_the_res
             auto_increment: false,
             ascii_whole_only: m.ascii_whole_only,
             undecodable: m.undecodable,
+            may_be_cut: m.may_be_cut,
         }];
         let cells = sql_cells(Dialect::Mssql, &sql, &ReadIn::Unknown, None).expect("judged per value");
         let written = |v: &str| {

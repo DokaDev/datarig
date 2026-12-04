@@ -404,3 +404,87 @@ async fn values_are_shown_as_the_server_writes_them() {
     assert_eq!(answered(&events), vec![want]);
     session.close();
 }
+
+/// The columns and rows of a run's answer, which must be one page with every row.
+fn answered_columns(events: &[DbEvent]) -> (Vec<datarig_core::driver::ColumnMeta>, Vec<Vec<Cell>>) {
+    match events.last() {
+        Some(DbEvent::Page { columns: Some(columns), rows, more: false, .. }) => (columns.clone(), rows.clone()),
+        other => panic!("one page with its columns and every row: {other:?} ({events:?})"),
+    }
+}
+
+/// The session's `TEXTSIZE`: no limit as a session starts; `SET TEXTSIZE 10` run in it cuts a
+/// `(max)`, `text`, `ntext` or `image` value to 10 bytes, and from then on such a result column
+/// is marked (its values may have come cut), in a run of several statements too; a sized type,
+/// `xml` and a number never are. Reading the setting changes nothing and it stays as the user set
+/// it. A statement that may set it otherwise than `SET TEXTSIZE n` alone leaves it not known:
+/// its results and the next ones are marked until `SET TEXTSIZE n` alone lifts the limit (`-1` or
+/// the largest), when the columns read whole and unmarked again. Nothing is made on the server,
+/// and nothing of the driver's own is sent between the statements (`@@ROWCOUNT` is the user's).
+#[tokio::test]
+async fn columns_the_sessions_textsize_may_cut_are_marked_while_it_limits_them() {
+    let Some(env) = env("columns_the_sessions_textsize_may_cut_are_marked_while_it_limits_them") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let select = "SELECT CAST(REPLICATE(N'x', 20) AS nvarchar(max)) AS nv, CAST(REPLICATE('y', 20) AS varchar(max)) AS v, \
+         CAST(0x000102030405060708090A0B AS varbinary(max)) AS vb, CAST(REPLICATE('t', 20) AS text) AS t, \
+         CAST(REPLICATE(N'n', 20) AS ntext) AS nt, CAST(0x000102030405060708090A0B AS image) AS im, \
+         CAST(REPLICATE(N'z', 20) AS nvarchar(40)) AS sized, CAST(N'<a>xxxxxxxxxxxxxxxx</a>' AS xml) AS x, 1 AS n";
+    let whole: Vec<Cell> = [
+        "x".repeat(20),
+        "y".repeat(20),
+        "0x000102030405060708090A0B".into(),
+        "t".repeat(20),
+        "n".repeat(20),
+        "0x000102030405060708090A0B".into(),
+        "z".repeat(20),
+        "<a>xxxxxxxxxxxxxxxx</a>".into(),
+        "1".into(),
+    ]
+    .into_iter()
+    .map(Some)
+    .collect();
+    let cut: Vec<Cell> = [
+        "xxxxx",
+        "yyyyyyyyyy",
+        "0x00010203040506070809",
+        "tttttttttt",
+        "nnnnn",
+        "0x00010203040506070809",
+        "zzzzzzzzzzzzzzzzzzzz",
+        "<a>xxxxxxxxxxxxxxxx</a>",
+        "1",
+    ]
+    .map(text)
+    .to_vec();
+    let marked =
+        |columns: &[datarig_core::driver::ColumnMeta]| -> Vec<bool> { columns.iter().map(|c| c.may_be_cut).collect() };
+    let six = [true, true, true, true, true, true, false, false, false];
+    let none = [false; 9];
+
+    let (columns, rows) = answered_columns(&run(&session, &mut rx, 1, &[select]).await);
+    assert_eq!((marked(&columns), rows), (none.to_vec(), vec![whole.clone()]), "as the session starts");
+    run(&session, &mut rx, 2, &["SET TEXTSIZE 10"]).await;
+    let (columns, rows) = answered_columns(&run(&session, &mut rx, 3, &[select]).await);
+    assert_eq!((marked(&columns), rows), (six.to_vec(), vec![cut.clone()]), "under TEXTSIZE 10");
+    // Read: the setting is the user's, still 10, and reading it changes nothing.
+    assert_eq!(answered(&run(&session, &mut rx, 4, &["SELECT @@TEXTSIZE"]).await), vec![vec![text("10")]]);
+    let (columns, _) = answered_columns(&run(&session, &mut rx, 5, &[select]).await);
+    assert_eq!(marked(&columns), six, "read again");
+    // Set in a statement with more in it: not known, marked whatever it set, until it is set alone.
+    let (columns, rows) = answered_columns(&run(&session, &mut rx, 6, &[&format!("SET TEXTSIZE -1 {select}")]).await);
+    assert_eq!((marked(&columns), rows), (six.to_vec(), vec![whole.clone()]), "in the statement that sets it");
+    let (columns, rows) = answered_columns(&run(&session, &mut rx, 7, &[select]).await);
+    assert_eq!((marked(&columns), rows), (six.to_vec(), vec![whole.clone()]), "not known since");
+    for (id, unlimited) in [(8, "-1"), (10, "2147483647")] {
+        run(&session, &mut rx, id, &[&format!("SET TEXTSIZE {unlimited}")]).await;
+        let (columns, rows) = answered_columns(&run(&session, &mut rx, id + 1, &[select]).await);
+        assert_eq!((marked(&columns), rows), (none.to_vec(), vec![whole.clone()]), "TEXTSIZE {unlimited}");
+    }
+    // A run of several statements: the read after the one that limits it is marked.
+    let (columns, rows) = answered_columns(&run(&session, &mut rx, 12, &["SET TEXTSIZE 10", select]).await);
+    assert_eq!((marked(&columns), rows), (six.to_vec(), vec![cut]), "a run of two statements");
+    // `@@ROWCOUNT` after a statement is that statement's: nothing of the driver's came between.
+    run(&session, &mut rx, 13, &["SET TEXTSIZE -1"]).await;
+    assert_eq!(answered(&run(&session, &mut rx, 14, &["SELECT @@ROWCOUNT"]).await), vec![vec![text("0")]]);
+    session.close();
+}

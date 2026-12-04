@@ -67,7 +67,9 @@ fn a_lock_wait_limit_is_whole_milliseconds_of_at_least_one() {
 
 #[test]
 fn every_session_option_is_one_the_app_reads_text_by() {
-    for option in ["QUOTED_IDENTIFIER ON", "ANSI_NULLS ON", "ARITHABORT ON", "IMPLICIT_TRANSACTIONS OFF"] {
+    for option in
+        ["QUOTED_IDENTIFIER ON", "ANSI_NULLS ON", "ARITHABORT ON", "IMPLICIT_TRANSACTIONS OFF", "TEXTSIZE 2147483647"]
+    {
         assert!(SESSION_OPTIONS.contains(&format!("SET {option}")), "{option}");
     }
     // One batch of `SET`s only.

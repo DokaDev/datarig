@@ -3,8 +3,8 @@
 //! a transaction; refused inside one, which stays open; stopped behind another session's lock
 //! and at a time limit, the session's own lock wait set again after), the allowlist's check, an
 //! export by a composite key while another session writes between its chunks, an export that
-//! refuses a write and stops when the file fails, and a filter's patterns, which match `[`, `%`
-//! and `_` as text.
+//! refuses a write and stops when the file fails, a value count of values the session's
+//! `TEXTSIZE` may cut (refused), and a filter's patterns, which match `[`, `%` and `_` as text.
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Each test makes `dbo.zz_own_…` tables of
@@ -211,6 +211,82 @@ async fn a_count_and_a_value_count_read_outside_a_transaction_only() {
     run(&s, &mut rx, 12, "ROLLBACK").await.unwrap();
     assert_eq!(counted(&s, &mut rx, 13, &count, None).await, (Ok(5), false));
     run(&s, &mut rx, 14, "DROP TABLE IF EXISTS dbo.zz_own_count").await.unwrap();
+}
+
+/// The value count of a column, as the app sends it.
+async fn value_counted(
+    s: &Session,
+    rx: &mut UnboundedReceiver<DbEvent>,
+    id: u64,
+    sql: &str,
+) -> Result<Vec<(Cell, u64)>, DbError> {
+    s.send(DbCommand::GroupCount { id, sql: sql.to_string(), limit: Some(Duration::from_secs(10)) });
+    loop {
+        if let DbEvent::GroupCounted { id: i, result, .. } = next(rx).await
+            && i == id
+        {
+            let mut got: Vec<(Cell, u64)> = result?.values.iter().map(|v| (v.value.clone(), v.rows)).collect();
+            got.sort();
+            return Ok(got);
+        }
+    }
+}
+
+/// Under a `TEXTSIZE` the session limits, a value count of an `nvarchar(max)` column is refused
+/// (it listed two values both cut to `01234` before, which a filter would take as whole); a
+/// sized column is counted as before; with the limit lifted the values are counted whole again.
+/// An export's columns say their values may have come cut.
+#[tokio::test]
+async fn values_the_sessions_textsize_may_cut_are_not_counted() {
+    let Some(url) = url("values_the_sessions_textsize_may_cut_are_not_counted") else { return };
+    let (s, mut rx) = open(&url).await;
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_own_cut").await.expect("dropped");
+    run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_own_cut (id int NOT NULL PRIMARY KEY, nv nvarchar(max), n nvarchar(20))")
+        .await
+        .unwrap();
+    run(&s, &mut rx, 3, "INSERT INTO dbo.zz_own_cut VALUES (1, N'0123456789ABCDEFGHIJ', N'a'), (2, N'01234', N'a')")
+        .await
+        .unwrap();
+    let t = target(&[("id", ColumnKind::Number), ("nv", ColumnKind::Text), ("n", ColumnKind::Text)]);
+    let counts = |name: &str, type_name: &str| {
+        let column = ColumnMeta::new(name.into(), type_name.into(), datarig_core::driver::ValueKind::Text, None);
+        group_count(&GroupCount {
+            table: &table("zz_own_cut"),
+            target: &t,
+            column: &column,
+            enum_known: false,
+            other: None,
+            classifier: &classifier(),
+            read_only: false,
+        })
+        .expect("a value count")
+    };
+    let (nv, n) = (counts("nv", "nvarchar"), counts("n", "nvarchar"));
+    let whole = Ok(vec![(text("01234"), 1), (text("0123456789ABCDEFGHIJ"), 1)]);
+    assert_eq!(value_counted(&s, &mut rx, 4, &nv).await, whole);
+    run(&s, &mut rx, 5, "SET TEXTSIZE 10").await.unwrap();
+    assert_eq!(value_counted(&s, &mut rx, 6, &nv).await, Err(DbError::ValuesMayBeCut));
+    assert_eq!(value_counted(&s, &mut rx, 7, &n).await, Ok(vec![(text("a"), 2)]));
+    let read = compile(&Query::table(table("zz_own_cut")), &t).sql;
+    let (sink, mut batches) = tokio::sync::mpsc::channel(2);
+    s.send(DbCommand::Export { id: 8, sql: read, guard: ExportGuard::Repeatable, sink, batch: 2 });
+    let mut marked = None;
+    while let Some(b) = batches.recv().await {
+        if let ExportBatch::Columns(columns) = b {
+            marked = Some(columns.iter().map(|c| (c.name.clone(), c.may_be_cut)).collect::<Vec<_>>());
+        }
+    }
+    let marks = [("id", false), ("nv", true), ("n", false)].map(|(c, m)| (c.to_string(), m));
+    assert_eq!(marked, Some(marks.to_vec()));
+    loop {
+        if let DbEvent::Exported { id: 8, result, .. } = next(&mut rx).await {
+            result.expect("exported");
+            break;
+        }
+    }
+    run(&s, &mut rx, 9, "SET TEXTSIZE -1").await.unwrap();
+    assert_eq!(value_counted(&s, &mut rx, 10, &nv).await, whole);
+    run(&s, &mut rx, 11, "DROP TABLE IF EXISTS dbo.zz_own_cut").await.unwrap();
 }
 
 /// A count behind a row another session locks gives up after the app's wait for a lock, or at

@@ -22,6 +22,7 @@ fn result(cols: &[(&str, &str, bool)], rows: &[&[&str]]) -> ResultSet {
             dated: Default::default(),
             ascii_whole_only: false,
             undecodable: false,
+            may_be_cut: false,
         })
         .collect();
     let rows = rows.iter().map(|r| r.iter().map(|c| Some(c.to_string())).collect()).collect();

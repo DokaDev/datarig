@@ -396,6 +396,10 @@ struct Spec {
     /// character, or not decoded, fails the export in every format, and a stream whose columns
     /// differ in either is refused.
     source_code_page: Vec<(bool, bool)>,
+    /// Whether the values of each of the source's columns (every column) may have come cut
+    /// ([`ColumnMeta::may_be_cut`]): any value of it fails the export in every format, and a
+    /// stream whose columns differ in it is refused.
+    source_cut: Vec<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -1788,6 +1792,7 @@ impl App {
                         auto_increment: insert && auto.is_some_and(|c| c.generated == Generated::AutoIncrement),
                         ascii_whole_only: m.ascii_whole_only,
                         undecodable: m.undecodable,
+                        may_be_cut: m.may_be_cut,
                     }
                 })
                 .collect();
@@ -1852,6 +1857,7 @@ impl App {
             source: rs.columns.iter().map(|c| c.meta.name.clone()).collect(),
             source_types: rs.columns.iter().map(|c| (c.meta.kind, c.meta.type_name.clone())).collect(),
             source_code_page: rs.columns.iter().map(|c| (c.meta.ascii_whole_only, c.meta.undecodable)).collect(),
+            source_cut: rs.columns.iter().map(|c| c.meta.may_be_cut).collect(),
         })
     }
 }
@@ -2365,13 +2371,14 @@ fn db_rows<S: RowSink>(
     }
 }
 
-/// Whether the columns `cols` of a statement read again are the source's: the same names and
-/// code page marks ([`Spec::source_code_page`]), and for an SQL format the same kinds and type
-/// names too.
+/// Whether the columns `cols` of a statement read again are the source's: the same names, code
+/// page marks ([`Spec::source_code_page`]) and cut marks ([`Spec::source_cut`]), and for an SQL
+/// format the same kinds and type names too.
 fn same_columns(spec: &Spec, cols: &[ColumnMeta]) -> bool {
     let names = cols.len() == spec.source.len()
         && cols.iter().zip(&spec.source).all(|(c, n)| c.name == *n)
-        && cols.iter().zip(&spec.source_code_page).all(|(c, m)| (c.ascii_whole_only, c.undecodable) == *m);
+        && cols.iter().zip(&spec.source_code_page).all(|(c, m)| (c.ascii_whole_only, c.undecodable) == *m)
+        && cols.iter().zip(&spec.source_cut).all(|(c, cut)| c.may_be_cut == *cut);
     names
         && (spec.sql.is_none()
             || cols.iter().zip(&spec.source_types).all(|(c, (kind, ty))| c.kind == *kind && c.type_name == *ty))
@@ -2380,8 +2387,9 @@ fn same_columns(spec: &Spec, cols: &[ColumnMeta]) -> bool {
 /// Write `rows` of the source as `spec` says: the picked columns, SQL's values as its rules
 /// write them (a value that is not written whole fails the export, with its column; a value
 /// written into the SQL text as what the server reads, [`SqlCells::literal`]). In every format,
-/// a value its code page does not let be read whole, or that the driver could not decode, fails
-/// the export too ([`core_export::code_page_refused`]).
+/// a value its code page does not let be read whole, that the driver could not decode, or that
+/// may have come cut, fails the export too ([`core_export::code_page_refused`],
+/// [`core_export::cut_refused`]).
 fn write_rows<S: RowSink>(
     w: &mut S,
     spec: &Spec,
@@ -2398,8 +2406,11 @@ fn write_rows<S: RowSink>(
             .map(|(i, &c)| {
                 let v = r.get(c).and_then(|v| v.as_deref());
                 let (ascii, undecodable) = spec.source_code_page.get(c).copied().unwrap_or((false, false));
+                let cut = spec.source_cut.get(c).copied().unwrap_or(false);
+                let name = spec.source.get(c).map_or("", String::as_str);
                 if let Some(refused) = v.and_then(|v| {
-                    core_export::code_page_refused(spec.source.get(c).map_or("", String::as_str), ascii, undecodable, v)
+                    core_export::code_page_refused(name, ascii, undecodable, v)
+                        .or_else(|| core_export::cut_refused(name, cut))
                 }) {
                     return Err(refused);
                 }

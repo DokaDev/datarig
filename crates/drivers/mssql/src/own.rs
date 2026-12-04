@@ -15,6 +15,9 @@
 //! wait (`@@LOCK_TIMEOUT`, read first) set again after it, whatever it came to. A count's time
 //! limit stops it as a cancel does, with TDS's attention signal ([`DbError::TimedOut`]).
 //!
+//! A value count of a column whose values the session's `TEXTSIZE` may cut is refused
+//! ([`DbError::ValuesMayBeCut`]); an export's columns say so, and the app refuses such values.
+//!
 //! An export sends its rows to the export's channel a batch at a time, waiting for room before
 //! it reads on (the server waits meanwhile); when nobody reads the channel any more (the file
 //! failed) the statement is stopped there and the answer says it was not read to its end.
@@ -65,7 +68,7 @@ enum Stop {
 pub(crate) async fn count(s: &mut Served, id: u64, sql: &str, limit: Option<Duration>) -> Next {
     let counted = match checked(s, sql, true) {
         Err(e) => Err(Own::refused(e)),
-        Ok(()) => rows(s, id, sql, COUNT_LOCK_WAIT, limit).await.and_then(|rows| {
+        Ok(()) => rows(s, id, sql, COUNT_LOCK_WAIT, limit).await.and_then(|(rows, _)| {
             let n = rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref());
             n.and_then(|n| n.parse::<u64>().ok()).ok_or_else(|| Own::refused(DbError::NoResult))
         }),
@@ -74,12 +77,15 @@ pub(crate) async fn count(s: &mut Served, id: u64, sql: &str, limit: Option<Dura
 }
 
 /// `DbCommand::GroupCount`: the values and their rows `sql` (the app's group count) reads.
+/// Values the session's `TEXTSIZE` may have cut are not counted ([`DbError::ValuesMayBeCut`]):
+/// they would be listed, and ticked, as whole.
 pub(crate) async fn group_count(s: &mut Served, id: u64, sql: &str, limit: Option<Duration>) -> Next {
     let counted = match checked(s, sql, true) {
         Err(e) => Err(Own::refused(e)),
-        Ok(()) => rows(s, id, sql, COUNT_LOCK_WAIT, limit)
-            .await
-            .and_then(|rows| GroupCounts::from_rows(rows).map_err(Own::refused)),
+        Ok(()) => rows(s, id, sql, COUNT_LOCK_WAIT, limit).await.and_then(|(rows, cut)| match cut {
+            true => Err(Own::refused(DbError::ValuesMayBeCut)),
+            false => GroupCounts::from_rows(rows).map_err(Own::refused),
+        }),
     };
     answer(s, id, counted, |result, _| DbEvent::GroupCounted { id, result, snapshot: false })
 }
@@ -115,7 +121,7 @@ async fn showplan(s: &mut Served, id: u64, sql: &str) -> Result<String, Own> {
     batch(s, "SET SHOWPLAN_XML ON").await?;
     // Stopped with the attention signal alone: nothing is asked of a session still planning.
     let read = match tokio::time::timeout(ESTIMATE_LIMIT, read_all(s, sql)).await {
-        Ok(Ok(rows)) => Ok(rows),
+        Ok(Ok((rows, _))) => Ok(rows),
         Ok(Err(stop)) => Err(stopped_only(s, stop).await),
         Err(_) => Err(stopped_only(s, Stop::Late(ESTIMATE_LIMIT)).await),
     };
@@ -213,14 +219,15 @@ fn answer<T>(
 }
 
 /// The rows of `sql`'s first result set (the rest read and dropped), the session's lock wait at
-/// most `wait` for it, stopped after `limit`.
+/// most `wait` for it, stopped after `limit`; and whether a column of it may have values cut
+/// ([`datarig_core::driver::ColumnMeta::may_be_cut`]).
 async fn rows(
     s: &mut Served,
     id: u64,
     sql: &str,
     wait: Duration,
     limit: Option<Duration>,
-) -> Result<Vec<Vec<Cell>>, Own> {
+) -> Result<(Vec<Vec<Cell>>, bool), Own> {
     let prev = waits(s, wait).await?;
     let read = match limit {
         None => read_all(s, sql).await,
@@ -233,20 +240,26 @@ async fn rows(
     restored(s, prev, read).await
 }
 
-/// Every row of the first result set of `sql`'s response, read to its end.
-async fn read_all(s: &mut Served, sql: &str) -> Result<Vec<Vec<Cell>>, Stop> {
+/// Every row of the first result set of `sql`'s response, read to its end, and whether a column
+/// of that set may have values cut.
+async fn read_all(s: &mut Served, sql: &str) -> Result<(Vec<Vec<Cell>>, bool), Stop> {
     let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
         Watched::Stopped => return Err(Stop::Cancel),
     };
-    let (mut rows, mut sets) = (Vec::new(), 0);
+    let (mut rows, mut sets, mut cut) = (Vec::new(), 0, false);
     loop {
         match item(&s.io, &mut stream).await {
-            Read::Got(Item::Set(_)) => sets += 1,
+            Read::Got(Item::Set(columns)) => {
+                sets += 1;
+                if sets == 1 {
+                    cut = columns.iter().any(|c| c.may_be_cut);
+                }
+            }
             Read::Got(Item::Row(row)) if sets == 1 => rows.push(row),
             Read::Got(Item::Row(_)) => {}
-            Read::Got(Item::End) => return Ok(rows),
+            Read::Got(Item::End) => return Ok((rows, cut)),
             Read::Stopped => return Err(Stop::Cancel),
             Read::Failed(e) => return Err(Stop::Failed(e)),
         }

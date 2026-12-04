@@ -16,6 +16,9 @@
 //!   while all ASCII when its table does not agree with the server's ([`ascii_whole_only`]). A
 //!   value the table does not decode, or of a code page without one, is shown as its bytes
 //!   marked not decoded, unless they are all ASCII ([`code_page_text`]).
+//! * A `(max)`, `text`, `ntext` or `image` column read while the session's `TEXTSIZE` limits
+//!   (or may limit) how much of each such value the server sends is marked: its values may have
+//!   come cut ([`cut_type`], [`ColumnMeta::may_be_cut`]).
 
 use datarig_core::driver::{Cell, ColumnMeta, ValueKind, not_decoded};
 use datarig_core::engine::mssql_text_read_whole;
@@ -23,9 +26,11 @@ use tiberius::numeric::Numeric;
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
 use tiberius::{Collation, Column, ColumnData, ColumnType};
 
-/// The columns of a result: each one's type as the server names it and the kind it gives. The
-/// wire does not say which table a column is of.
-pub(crate) fn columns(columns: &[Column]) -> Vec<ColumnMeta> {
+/// The columns of a result: each one's type as the server names it and the kind it gives.
+/// `limited`: the session's `TEXTSIZE` limits how much of a `(max)`, `text`, `ntext` or `image`
+/// value the server sends, or may ([`cut_type`]). The wire does not say which table a column is
+/// of.
+pub(crate) fn columns(columns: &[Column], limited: bool) -> Vec<ColumnMeta> {
     columns
         .iter()
         .map(|c| {
@@ -33,10 +38,22 @@ pub(crate) fn columns(columns: &[Column]) -> Vec<ColumnMeta> {
             ColumnMeta {
                 ascii_whole_only: ascii_whole_only(c.column_type(), c.collation()),
                 undecodable: code_page_type(c.column_type()),
+                may_be_cut: limited && cut_type(c),
                 ..ColumnMeta::new(c.name().to_string(), type_name.to_string(), kind, None)
             }
         })
         .collect()
+}
+
+/// Whether the values of column `c` are cut by the session's `TEXTSIZE`: `varchar(max)`,
+/// `nvarchar(max)` and `varbinary(max)`, `text`, `ntext` and `image`. A sized type, `xml` and
+/// a CLR type are always sent whole.
+pub(crate) fn cut_type(c: &Column) -> bool {
+    match c.column_type() {
+        ColumnType::Text | ColumnType::NText | ColumnType::Image => true,
+        ColumnType::BigVarChar | ColumnType::NVarchar | ColumnType::BigVarBin => c.max(),
+        _ => false,
+    }
 }
 
 /// Whether the text of a column of type `t` and collation `collation` is read whole only while

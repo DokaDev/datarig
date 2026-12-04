@@ -24,9 +24,13 @@
 //!   sent as the driver's own three batches ([`plan`]).
 //! * The last statement, when it reads one table, is described first, so that its result's
 //!   columns name the table column each comes from ([`origins`]): a result that may be edited.
+//! * The session's `TEXTSIZE` follows the statements it runs ([`Served::textsize_before`],
+//!   [`Served::textsize_after`]); while it limits how much of a `(max)`, `text`, `ntext` or
+//!   `image` value the server sends, or may, such a result column is marked
+//!   ([`values::cut_type`]).
 
 use crate::origins;
-use crate::session::{Io, Next, Served, Watched};
+use crate::session::{Io, Next, Served, TextSize, Watched};
 use crate::values;
 use datarig_core::driver::{Cell, ColumnMeta, DbCommand, DbError, DbEvent, Outcome, StatementInfo};
 use datarig_core::sql::lexer::{Tok, lex_in};
@@ -56,7 +60,9 @@ pub(crate) async fn item(io: &Io, stream: &mut QueryStream<'_>) -> Read<Item> {
     let next = async {
         Ok::<_, tiberius::error::Error>(match stream.try_next().await? {
             Some(QueryItem::Row(row)) => Item::Row(values::cells(row)),
-            Some(QueryItem::Metadata(meta)) => Item::Set(values::columns(meta.columns())),
+            Some(QueryItem::Metadata(meta)) => {
+                Item::Set(values::columns(meta.columns(), io.textsize != TextSize::Whole))
+            }
             None => Item::End,
         })
     };
@@ -197,6 +203,7 @@ pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_
 /// Runs statement `index` of run `id` (`last`: the run's answer is its), the last one described
 /// first when it reads one table ([`origins`]).
 async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str, max_rows: Option<u64>) -> Ran {
+    s.textsize_before(sql);
     let described = match last && origins::wanted(sql) {
         false => None,
         true => match split(origins::described(&mut s.conn, &s.io, sql).await) {
@@ -209,6 +216,7 @@ async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str,
     match response(&mut s.conn, &mut s.io, at, last, sql, max_rows, described.as_ref()).await {
         Response::Ended { info, answer } => {
             s.tx_after(id);
+            s.textsize_after(sql);
             if let Some(info) = info {
                 s.io.send(DbEvent::Info { id, index, info });
             }
@@ -419,8 +427,14 @@ async fn held_end(s: &mut Served, id: u64, index: usize, held: Held) -> Next {
 }
 
 /// Whether the rest of `sql`'s response may be stopped once its result is not wanted: only a
-/// plain read's, as the classifier judges it (a write's would undo the write).
+/// plain read's ([`plain_read`]; a write's would undo the write).
 fn stoppable(sql: &str) -> bool {
+    plain_read(sql)
+}
+
+/// Whether `sql` is a plain read as the classifier judges it: it reads, writes nothing, calls no
+/// function not checked and holds nothing it refuses.
+pub(crate) fn plain_read(sql: &str) -> bool {
     let r = Classifier::classify_once(crate::engine::spec().language, sql);
     r.class == Class::Read && r.danger.is_none() && !r.writes && r.unchecked_call.is_none()
 }

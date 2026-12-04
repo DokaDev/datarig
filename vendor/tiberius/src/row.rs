@@ -15,12 +15,28 @@ pub struct Column {
     // datarig: the collation of a character column, as its metadata gives it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) collation: Option<Collation>,
+    // datarig: a `(max)` type, as its metadata gives it.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) max: bool,
 }
 
 impl Column {
     /// Construct a new Column.
     pub fn new(name: String, column_type: ColumnType) -> Self {
-        Self { name, column_type, collation: None }
+        Self { name, column_type, collation: None, max: false }
+    }
+
+    /// datarig: a column as [`Column::new`] makes it, `max` saying whether its type is a `(max)`
+    /// one ([`Column::max`]).
+    pub fn with_max(name: String, column_type: ColumnType, max: bool) -> Self {
+        Self { name, column_type, collation: None, max }
+    }
+
+    /// datarig: whether the column's type is `varchar(max)`, `nvarchar(max)` or
+    /// `varbinary(max)`: its metadata gives the length `0xFFFF` (its values come in parts). `false`
+    /// for every other type and for a `Column::new`.
+    pub fn max(&self) -> bool {
+        self.max
     }
 
     /// datarig: the collation the column's metadata gives (a `char`, `varchar`, `text` or
