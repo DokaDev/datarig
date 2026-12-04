@@ -76,6 +76,9 @@ fn main() -> ExitCode {
     }));
     let result = rt.block_on(async {
         let mut app = App::new(&cfg, cfg_err, lang);
+        // The folder datarig was started from, read once: the file pickers of the profile form
+        // start there. One that cannot be read is left out.
+        app.set_launch_dir(std::env::current_dir().ok());
         let paths = datarig_core::paths::Paths::from_env();
         let log = Arc::new(DeletionLog::new(paths.secrets_log()));
         let secrets_file = cfg.path.as_deref().map(FileStore::next_to);

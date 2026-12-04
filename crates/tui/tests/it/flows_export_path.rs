@@ -1072,3 +1072,23 @@ fn a_read_that_breaks_is_not_called_slow() {
     assert!(screen.contains("a/ (can't be read)"), "{screen}");
     assert!(said(&h).is_some_and(|e| e.contains("could not be read")), "{:?}", said(&h));
 }
+
+/// A name that is not UTF-8 text is marked, and is not put in the field: the path written would
+/// not be its own.
+#[test]
+fn a_name_that_is_not_utf8_is_not_picked() {
+    let home = home("not-utf8");
+    let (mut h, fake) = faked(&home);
+    let entries = vec![("caf\u{fffd}.csv".into(), Kind::NotUtf8), ("b.csv".into(), Kind::File)];
+    fake.fake.lock().unwrap().insert(home.0.join("Downloads"), Ok(entries));
+    let before = path_text(&h);
+    h.ctrl('o');
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("caf\u{fffd}.csv (name not UTF-8)"), "{screen}");
+    go_to(&mut h, TreeRow::File("caf\u{fffd}.csv".into()));
+    h.key(KeyCode::Enter);
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree), "the picker stays");
+    assert!(said(&h).is_some_and(|e| e.contains("not UTF-8")), "{:?}", said(&h));
+    h.key(KeyCode::Esc);
+    assert_eq!(path_text(&h), before);
+}

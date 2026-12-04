@@ -478,13 +478,21 @@ Held by CI budgets (`docs/perf.md`).
   quit, close, disconnect, rebind and delete confirmations, their notices and `lost_tx` read
   it. `App::open_table` on a table tab that exists and has not run (`!ran`, nothing running
   or queued) activates it and runs its query through `run_in`.
-- **The SSH key file picker** (`app::key_picker`) is the saved queries' tree dialog
-  (`ScriptTree`) in `TreeMode::KeyFile`: `root` is a folder of the file system, `entries` are
-  listed a folder at a time (`ScriptTree::load`, `read_dir` and a `stat` for links; no file is
-  opened), `TreeRow::Up` re-roots at the parent. `form.pick_key_file` (`Ctrl+O` in
-  `overlay.profile_form`) and the field's `[…]` button (`App::form_mouse`, `FormHit::KeyFile`)
-  open it; a pick sets `ProfileForm::ssh_key_note` from the file's mode and name
-  (`key_picker::key_note`).
+- **The file picker of the profile form** (`app::key_picker`) is the saved queries' tree dialog
+  (`ScriptTree`) in `TreeMode::KeyFile`, for the SSH key file, the database file of a file engine
+  and the TLS files (`ScriptTree::file`, a `FilePick`: the field, and whether hidden names are
+  listed): `root` is a folder of the file system, `entries` are listed a folder at a time
+  (`ScriptTree::load`, `read_dir` and a `stat` for links; no file is opened), `TreeRow::Up`
+  re-roots at the parent. `form.pick_key_file` (`Ctrl+O` in `overlay.profile_form`; the field it
+  is for is `ProfileForm::browse_field`) and each file field's `[…]` button (`App::form_mouse`,
+  `FormHit::Browse`) open it. A key file pick sets `ProfileForm::ssh_key_note` from the file's
+  mode and name (`key_picker::key_note`). The other fields' pickers start at the field's folder,
+  else the folder datarig was started from (`App::set_launch_dir`, read once at startup by the
+  binary), else home, else the root (`key_picker::file_start_dirs`); a typed path is read as
+  `cd` reads it (`key_picker::typed_path`), and a pick is written as the field takes it
+  (`key_picker::field_text`: the database file absolute, a TLS file with `~/` under home). A
+  name the listing could not read as UTF-8 text is `folder_read::Kind::NotUtf8`, marked and
+  never put in a field.
 
 - **The mouse on dialogs** (`app/dialog_mouse.rs`). While a dialog is on top, `App::overlay_mouse`
   sends the mouse to it and `App::overlay_hover` the pointer's moves; a screen too small to draw

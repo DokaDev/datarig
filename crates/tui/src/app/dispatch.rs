@@ -284,7 +284,7 @@ impl App {
                 }
             }
             Action::ScriptOpen => self.open_script_chooser(),
-            Action::PickKeyFile => self.open_key_picker(),
+            Action::PickKeyFile => self.pick_form_file(),
             Action::PickExportPath => self.open_export_path_pick(),
             Action::ScriptDelete => {
                 if let Some(p) = self.current_script() {

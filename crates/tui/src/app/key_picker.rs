@@ -1,23 +1,93 @@
-//! The SSH key file picker of the profile form: the tree dialog of the saved
-//! queries ([`ScriptTree`] in [`TreeMode::KeyFile`]) over a folder of the file system. It opens
-//! at the folder of the field's file, else `~/.ssh` when it exists, else the home folder; `../`
-//! (or `←` on the top row) goes up. Hidden files are listed (keys live in `~/.ssh`); likely
-//! private keys stand out and public keys, `known_hosts`, `config` and `authorized_keys` are
-//! dimmed. Typing filters the listed names; a text with `/` or a leading `~` is a path, which
-//! `Enter` takes as it is (`~` is the home folder).
+//! The file picker of the profile form's file fields: the tree dialog of the saved queries
+//! ([`ScriptTree`] in [`TreeMode::KeyFile`]) over a folder of the file system, for the SSH key
+//! file, the database file of a file engine (SQLite) and the TLS files ([`FilePick`] says which).
+//! `../` (or `←` on the top row) goes up. Typing filters the listed names; a text with `/` or a
+//! leading `~` is a path (`~` is the home folder).
+//!
+//! The SSH key file's opens at the folder of the field's file, else `~/.ssh` when it exists,
+//! else the home folder. Hidden files are listed (keys live in `~/.ssh`); likely private keys
+//! stand out and public keys, `known_hosts`, `config` and `authorized_keys` are dimmed. `Enter`
+//! takes a typed path as it is; a file picked is written `~/…` under the home folder.
+//!
+//! The other fields' open at the field's folder, else the folder datarig was started from, else
+//! the home folder, else the root (on Windows the drive's, the top of the tree there; a typed
+//! `D:\` goes to another drive). Hidden names wait for `.` in the tree, as in the export tree.
+//! A typed path is read as `cd` reads it: a folder is shown, anything else is picked. The
+//! database file's names that look like SQLite databases stand out and the rest are dimmed, but
+//! any file can be picked (the driver proves it at Test and connect); its absolute path goes in
+//! the field, never `~/…`, as a SQLite path must be absolute. A TLS file is written `~/…` under
+//! the home folder, as the key file's: those fields read `~/` as the home folder.
+//!
+//! A path that is not UTF-8 text cannot go in a field: a name the listing could not read as text
+//! is marked, and picking it (or anything in a folder whose path is not text) is refused with
+//! words in the dialog.
 //!
 //! Browsing only lists folders and asks for a file's kind (`stat`), on a worker (see
-//! `folder_read`); no file is opened, so no key is read. Picking one looks at its mode and name only: a key that others may read (the
-//! tunnel refuses it) and a PuTTY key (`.ppk`) are said so below the field, and the text is
-//! kept either way.
+//! `folder_read`); no file is opened, so no key is read. Picking a key file looks at its mode
+//! and name only: a key that others may read (the tunnel refuses it) and a PuTTY key (`.ppk`)
+//! are said so below the field, and the text is kept either way.
 
 use super::folder_read::{self, FileSystem, FolderReader, Got, Kind, NoAnswer};
+use super::profiles::Field;
 use super::script_tree::{ScriptTree, TreeFocus, TreeMode, TreeRow};
 use super::*;
 use datarig_core::scripts::Entry;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The file field of the profile form the picker fills, and what it lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FilePick {
+    /// The SSH key file, the database file of a file engine or a TLS file.
+    pub field: Field,
+    /// Names that start with `.` are listed: always for the SSH key file, after `.` for the
+    /// others.
+    pub hidden: bool,
+}
+
+impl Default for FilePick {
+    /// The SSH key file's (the other modes of the dialog have none).
+    fn default() -> Self {
+        Self { field: Field::SshKeyFile, hidden: true }
+    }
+}
+
+impl FilePick {
+    /// The SSH key file's picker, as it always was. The others: `.` shows and hides hidden
+    /// names, a typed path is looked at, a pick is written as the field takes it.
+    pub fn is_key_file(self) -> bool {
+        self.field == Field::SshKeyFile
+    }
+}
+
+/// The ends of the names that look like SQLite databases (any case).
+const DATABASE_ENDS: [&str; 6] = [".db", ".sqlite", ".sqlite3", ".db3", ".s3db", ".sl3"];
+
+/// `name` looks like a SQLite database file (by its name only; nothing is opened).
+pub fn looks_like_database(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    DATABASE_ENDS.iter().any(|end| lower.ends_with(end))
+}
+
+/// How the picker of file field `field` shows file `name`: the key file's as [`key_look`]; the
+/// database file's dims what does not look like a database; a TLS file's are all alike.
+pub fn file_look(field: Field, name: &str) -> KeyLook {
+    match field {
+        Field::SshKeyFile => key_look(name),
+        Field::Path if !looks_like_database(name) => KeyLook::Dim,
+        _ => KeyLook::Other,
+    }
+}
+
+/// The title of the picker of file field `field`.
+pub fn file_title(field: Field) -> Label {
+    match field {
+        Field::SshKeyFile => Label::KeyPickerTitle,
+        Field::Path => Label::FilePickDatabaseTitle,
+        f => f.label(),
+    }
+}
 
 /// How the picker shows a file name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +185,8 @@ pub struct Disk {
     pub slow: BTreeSet<String>,
     /// Entries whose kind could not be told.
     pub unknown: BTreeSet<String>,
+    /// Entries whose name is not UTF-8 text (listed with `U+FFFD` for the bytes that are not).
+    pub not_utf8: BTreeSet<String>,
 }
 
 impl Disk {
@@ -193,6 +265,9 @@ impl ScriptTree {
             if kind == Kind::Unknown {
                 self.disk.unknown.insert(path.clone());
             }
+            if kind == Kind::NotUtf8 {
+                self.disk.not_utf8.insert(path.clone());
+            }
             items.push(Entry { path, folder: kind == Kind::Folder, unreadable: false });
         }
         self.entries.splice(at..at, items);
@@ -231,6 +306,7 @@ impl ScriptTree {
         self.disk.waiting.clear();
         self.disk.slow.clear();
         self.disk.unknown.clear();
+        self.disk.not_utf8.clear();
         let tried = Arc::new(AtomicUsize::new(0));
         let what = What::Show { dirs: dirs.iter().map(|(d, _)| d.clone()).collect(), tried: tried.clone() };
         self.ask(what, first.clone(), move |fs| {
@@ -260,6 +336,7 @@ impl ScriptTree {
         self.root = root;
         self.fill("", items);
         self.export_reveal(select.as_deref());
+        self.file_reveal(select.as_deref());
         self.row = select
             .as_deref()
             .and_then(|n| self.entries.iter().find(|e| e.path == n))
@@ -272,6 +349,31 @@ impl ScriptTree {
         let Some(parent) = self.root.parent().map(Path::to_path_buf) else { return };
         let name = self.root.file_name().map(|n| n.to_string_lossy().to_string());
         self.show_dir(parent, name.as_deref());
+    }
+
+    /// Key file mode: `path` is listed (a hidden name, or one inside a hidden folder, only while
+    /// hidden names are shown).
+    pub(super) fn file_listed(&self, path: &str) -> bool {
+        self.file.hidden || !path.split('/').any(|s| s.starts_with('.'))
+    }
+
+    /// `.` in the picker of a file field other than the key file: hidden names are shown, or
+    /// left out again (a hidden row that was selected goes with them).
+    pub(super) fn toggle_hidden(&mut self) {
+        self.file.hidden = !self.file.hidden;
+        if !self.rows().iter().any(|(r, _)| *r == self.row) {
+            self.row = TreeRow::Top;
+        }
+    }
+
+    /// Key file mode, shown at a hidden name (the field's hidden file, the hidden folder gone up
+    /// from): hidden names are listed, so the selection is a row on screen.
+    fn file_reveal(&mut self, select: Option<&str>) {
+        if self.mode == TreeMode::KeyFile
+            && select.is_some_and(|n| n.starts_with('.') && self.entries.iter().any(|e| e.path == n))
+        {
+            self.file.hidden = true;
+        }
     }
 }
 
@@ -308,21 +410,75 @@ impl App {
             loaded: BTreeSet::new(),
             moving: None,
             disk,
+            file: FilePick::default(),
         };
         t.show_first(dirs);
         self.overlays.push(Overlay::ScriptTree(t));
     }
 
+    /// `form.pick_key_file` (`Ctrl+O` in the profile form): the picker of the file field it is
+    /// for ([`profiles::ProfileForm::browse_field`]).
+    pub(super) fn pick_form_file(&mut self) {
+        if let Some(field) = self.overlays.form().and_then(|f| f.browse_field()) {
+            self.open_form_file_pick(field);
+        }
+    }
+
+    /// The picker of file field `field` of the profile form (`Ctrl+O`, the field's `[…]`): the key
+    /// file's as it always was; another starts at the field's folder, else the folder datarig was
+    /// started from, else home, else the root ([`file_start_dirs`]).
+    pub(super) fn open_form_file_pick(&mut self, field: Field) {
+        if field == Field::SshKeyFile {
+            return self.open_key_picker();
+        }
+        let home = self.home();
+        let launch = self.launch_dir().map(Path::to_path_buf);
+        let Some(text) = self.overlays.form_mut().and_then(|f| f.input_mut(field)).map(|i| i.text().trim().to_string())
+        else {
+            return;
+        };
+        let disk = Disk::new(self.folder_reader());
+        let Some(f) = self.overlays.form_mut() else { return };
+        f.focus_field(field);
+        let mut t = ScriptTree {
+            mode: TreeMode::KeyFile,
+            entries: Vec::new(),
+            open: BTreeSet::new(),
+            row: TreeRow::Top,
+            focus: TreeFocus::Name,
+            input: TextInput::default(),
+            error: None,
+            scroll: 0,
+            detached: false,
+            list: Rect::default(),
+            overwrite: None,
+            root: PathBuf::new(),
+            loaded: BTreeSet::new(),
+            moving: None,
+            disk,
+            file: FilePick { field, hidden: false },
+        };
+        t.show_first(file_start_dirs(&text, home.as_deref(), launch.as_deref()));
+        self.overlays.push(Overlay::ScriptTree(t));
+    }
+
     /// `Enter` in the picker: a typed path is taken as it is; a file is picked; a folder opens
-    /// or closes, `../` goes up.
+    /// or closes, `../` goes up. (Another field than the key file: [`App::form_file_enter`].)
     pub(super) fn key_picker_enter(&mut self) {
         let home = self.home();
         let Some(t) = self.overlays.script_tree_mut() else { return };
+        if !t.file.is_key_file() {
+            return self.form_file_enter();
+        }
         let typed = t.input.text().trim().to_string();
         let path = if is_path(&typed) {
             expand(&typed, home.as_deref())
         } else {
             match t.row.clone() {
+                TreeRow::File(p) if t.disk.not_utf8.contains(&p) => {
+                    t.error = Some(not_utf8(&t.root.join(p), home.as_deref()));
+                    return;
+                }
                 TreeRow::File(p) => t.root.join(p),
                 TreeRow::Folder(_) => return t.set_open(None),
                 TreeRow::Up => return t.up(),
@@ -338,6 +494,69 @@ impl App {
             f.ssh_key_note = note;
         }
     }
+
+    /// `Enter` in the picker of a file field other than the key file: a typed path is looked at
+    /// (a folder is shown, anything else is picked); a file is picked; a folder opens or closes,
+    /// `../` goes up.
+    fn form_file_enter(&mut self) {
+        let home = self.home();
+        let Some(t) = self.overlays.script_tree_mut() else { return };
+        let typed = t.input.text().trim().to_string();
+        if is_path(&typed) {
+            let path = typed_path(&typed, home.as_deref(), &t.root);
+            // `~` without a home folder: not a place to look at.
+            if !path.is_absolute() {
+                return self.form_file_picked(path);
+            }
+            // The latest `Enter` is the one answered.
+            t.disk.waiting.retain(|(_, w)| !matches!(w, What::Typed { .. }));
+            t.error = None;
+            let p = path.clone();
+            return t.ask(What::Typed { path: path.clone(), text: typed }, path, move |fs| Got::IsDir(fs.is_dir(&p)));
+        }
+        match t.row.clone() {
+            TreeRow::File(p) if t.disk.not_utf8.contains(&p) => {
+                t.error = Some(not_utf8(&t.root.join(p), home.as_deref()));
+            }
+            TreeRow::File(p) => {
+                let path = t.root.join(p);
+                self.form_file_picked(path);
+            }
+            TreeRow::Folder(_) => t.set_open(None),
+            TreeRow::Up => t.up(),
+            TreeRow::Top => {}
+        }
+    }
+
+    /// The path typed in the picker of a file field other than the key file is a folder
+    /// (`dir`), which is shown, or not, and is picked.
+    pub(super) fn form_file_typed_is(&mut self, path: PathBuf, dir: bool) {
+        let Some(t) = self.overlays.script_tree_mut() else { return };
+        if dir {
+            t.input.set("");
+            return t.show_dir(path, None);
+        }
+        self.form_file_picked(path);
+    }
+
+    /// Put `path` in the field the picker is for, as the field takes it ([`field_text`]), and
+    /// close the picker; one that cannot go there says why, and the picker stays.
+    fn form_file_picked(&mut self, path: PathBuf) {
+        let home = self.home();
+        let Some(t) = self.overlays.script_tree_mut() else { return };
+        let field = t.file.field;
+        let text = match field_text(field, &path, home.as_deref()) {
+            Ok(text) => text,
+            Err(why) => {
+                t.error = Some(why);
+                return;
+            }
+        };
+        self.overlays.close(OverlayKind::ScriptTree);
+        if let Some(f) = self.overlays.form_mut() {
+            f.set_picked(field, &text);
+        }
+    }
 }
 
 /// Where a picker opened on `current` (the path its field names) starts: `current` when it is
@@ -351,6 +570,77 @@ pub(super) fn start_dirs(current: Option<&Path>) -> (Vec<(PathBuf, Option<String
         dirs.push((d.to_path_buf(), name.clone()));
     }
     (dirs, name)
+}
+
+/// Where the picker of a file field other than the key file starts, tried in this order on the
+/// worker: the field's folder (`text` as the field holds it, `~` as `home`; its file selected)
+/// when it names an absolute path, the folder datarig was started from (`launch`), `home`, and
+/// the root of the first of these (`/`; on Windows its drive's, the top of the tree there).
+pub(super) fn file_start_dirs(
+    text: &str,
+    home: Option<&Path>,
+    launch: Option<&Path>,
+) -> Vec<(PathBuf, Option<String>)> {
+    let current = Some(text).filter(|t| !t.is_empty()).map(|t| tidy(&expand(t, home))).filter(|p| p.is_absolute());
+    let (mut dirs, _) = start_dirs(current.as_deref());
+    dirs.extend([launch, home].into_iter().flatten().filter(|d| d.is_absolute()).map(|d| (d.to_path_buf(), None)));
+    let top = dirs.first().map_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR), |(d, _)| root_of(d));
+    dirs.push((top, None));
+    dirs
+}
+
+/// The root folder `dir` is in: `/`; on Windows its drive's (`C:\`) or its share's
+/// (`\\server\share\`).
+pub(super) fn root_of(dir: &Path) -> PathBuf {
+    dir.ancestors().last().unwrap_or(dir).to_path_buf()
+}
+
+/// Where a path typed in the picker of a file field other than the key file leads: `~` and
+/// `~/…` in `home`, an absolute path as it is, any other inside `dir` (the folder shown); `.`
+/// is taken away and `..` takes away the name before it, as `cd` reads them. Without a home
+/// folder a path with `~` stays as typed (not absolute).
+pub(super) fn typed_path(text: &str, home: Option<&Path>, dir: &Path) -> PathBuf {
+    let tilde = text == "~" || text.starts_with("~/") || text.starts_with("~\\");
+    if tilde && home.is_none() {
+        return PathBuf::from(text);
+    }
+    let path = expand(text, home);
+    tidy(&if path.is_absolute() { path } else { dir.join(path) })
+}
+
+/// `path` without its `.` parts, each `..` taking away the name before it (never the root).
+fn tidy(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
+/// What file field `field` gets for `path`: the database file's absolute path (a SQLite path
+/// must be absolute, and `~` is not read there), a TLS file's `~/…` under `home` as the key
+/// file's (those fields read `~/` as the home folder). `Err`: why it cannot go in the field.
+pub(super) fn field_text(field: Field, path: &Path, home: Option<&Path>) -> Result<String, Msg> {
+    let Some(text) = path.to_str() else { return Err(not_utf8(path, home)) };
+    match field {
+        Field::Path if !path.is_absolute() => Err(Msg::Label(Label::ValidateFileRelative)),
+        Field::Path => Ok(text.to_string()),
+        _ => Ok(shown(path, home)),
+    }
+}
+
+/// Why `path` cannot go in a field: it is not UTF-8 text (shown with `U+FFFD` for the bytes
+/// that are not).
+fn not_utf8(path: &Path, home: Option<&Path>) -> Msg {
+    Msg::FilePickNotUtf8 { path: shown(path, home) }
 }
 
 impl App {
@@ -414,7 +704,13 @@ impl App {
             (What::SaveHere { dir, .. } | What::NewFolder { dir, .. }, Ok(Got::Readable { result: Err(_), .. })) => {
                 Some(Msg::ExportPathUnreadable { path: shown(dir, home.as_deref()) })
             }
-            (What::Typed { path, .. }, Ok(Got::IsDir(dir))) => return self.export_path_typed_is(path.clone(), dir),
+            (What::Typed { path, .. }, Ok(Got::IsDir(dir))) => {
+                let path = path.clone();
+                return match self.overlays.script_tree().map(|t| t.mode) {
+                    Some(TreeMode::KeyFile) => self.form_file_typed_is(path, dir),
+                    _ => self.export_path_typed_is(path, dir),
+                };
+            }
             (What::Create { parent, name, .. }, Ok(Got::Made(made))) => {
                 return self.export_folder_made(parent.clone(), name.clone(), made);
             }

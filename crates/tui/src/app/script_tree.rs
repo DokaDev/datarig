@@ -9,12 +9,12 @@
 //! `Enter` opens a file or opens a folder. A folder that cannot be read says so and is never
 //! taken for an empty one; nothing is saved into it.
 //!
-//! The same dialog picks the SSH key file of the profile form
-//! ([`TreeMode::KeyFile`], see `key_picker`): a folder of the file system instead of the
-//! saved-queries folder, listed a folder at a time as folders open, with `../` above it. And
-//! it picks a folder ([`TreeMode::Folder`], see `folder_pick`): folders only, below the top.
-//! And where an export is written ([`TreeMode::ExportPath`], see `export_path_pick`): a folder
-//! of the file system as for the key file, its files dimmed.
+//! The same dialog picks the file of a file field of the profile form: the SSH key file, the
+//! database file of a file engine, a TLS file ([`TreeMode::KeyFile`], see `key_picker`): a folder
+//! of the file system instead of the saved-queries folder, listed a folder at a time as folders
+//! open, with `../` above it. And it picks a folder ([`TreeMode::Folder`], see `folder_pick`):
+//! folders only, below the top. And where an export is written ([`TreeMode::ExportPath`], see
+//! `export_path_pick`): a folder of the file system as for the key file, its files dimmed.
 
 use super::chooser::{NameInput, NamePurpose};
 use super::*;
@@ -29,7 +29,8 @@ pub enum TreeMode {
     Save { tab: TabId, then_close: bool },
     /// Open a saved query.
     Open,
-    /// Pick the SSH key file of the profile form.
+    /// Pick the file of a file field of the profile form: the SSH key file, the database file
+    /// of a file engine or a TLS file (which one: [`ScriptTree::file`]).
     KeyFile,
     /// Pick a folder.
     Folder(super::folder_pick::FolderPick),
@@ -84,6 +85,8 @@ pub struct ScriptTree {
     pub moving: Option<String>,
     /// Key file and export path modes: the folder reads, on a worker.
     pub disk: super::key_picker::Disk,
+    /// Key file mode: the field the file is for, and whether hidden names are listed.
+    pub file: super::key_picker::FilePick,
 }
 
 impl ScriptTree {
@@ -124,7 +127,8 @@ impl ScriptTree {
         let hits = (filtering && export).then(|| self.export_hits(&q));
         for e in &self.entries {
             // The folder shown, when it cannot be listed: its mark, no row.
-            if e.path.is_empty() || (export && !self.export_listed(&e.path)) {
+            if e.path.is_empty() || (export && !self.export_listed(&e.path)) || (key_file && !self.file_listed(&e.path))
+            {
                 continue;
             }
             let shown = if filtering && folder_mode {
@@ -133,7 +137,12 @@ impl ScriptTree {
                 hits.contains(e.path.as_str())
             } else if filtering {
                 if e.folder {
-                    self.entries.iter().any(|x| !x.folder && scripts::is_within(&x.path, &e.path) && matches(&x.path))
+                    self.entries.iter().any(|x| {
+                        !x.folder
+                            && scripts::is_within(&x.path, &e.path)
+                            && matches(&x.path)
+                            && (!key_file || self.file_listed(&x.path))
+                    })
                 } else {
                     matches(&e.path)
                 }
@@ -306,6 +315,7 @@ impl App {
             loaded: BTreeSet::new(),
             moving: None,
             disk: Default::default(),
+            file: Default::default(),
         }));
     }
 
@@ -335,6 +345,14 @@ impl App {
         let key_file = t.mode == TreeMode::KeyFile;
         match key.code {
             KeyCode::Esc => self.overlays.close(OverlayKind::ScriptTree),
+            // The picker of a file field other than the key file: `.` in the tree shows or hides
+            // hidden names, as in the export tree (in the filter it is typed: a path such as
+            // `../a.db` starts with it).
+            KeyCode::Char('.') if tree && key_file && !t.file.is_key_file() => {
+                if !repeat {
+                    t.toggle_hidden();
+                }
+            }
             // Key file mode: `←` on the folder shown goes up to its parent.
             KeyCode::Left | KeyCode::Char('h') if tree && key_file && matches!(t.row, TreeRow::Up | TreeRow::Top) => {
                 t.up();

@@ -209,7 +209,7 @@ impl App {
                 f.focus = b;
                 self.form_key(press(KeyCode::Enter), false);
             }
-            FormHit::KeyFile => self.open_key_picker(),
+            FormHit::Browse(field) => self.open_form_file_pick(field),
             FormHit::SaveAsPreset => self.open_save_as_tunnel(),
             FormHit::Statement(i) => {
                 f.focus = Field::SessionSql;

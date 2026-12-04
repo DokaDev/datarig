@@ -860,12 +860,13 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                     cursor = Some((cx, y));
                 }
                 hits.push((Rect::new(x, y, input_w, 1), FormHit::Input(f)));
-                if f == Field::SshKeyFile {
-                    // The key file picker's button (`Ctrl+O` on the form too).
+                if f.browses() {
+                    // The file picker's button (`Ctrl+O` on the form too).
                     let bx = x + input_w + 1;
-                    let style = hovered(Style::new().fg(th.accent).bg(th.surface_alt), hover == Some(FormHit::KeyFile));
+                    let hit = FormHit::Browse(f);
+                    let style = hovered(Style::new().fg(th.accent).bg(th.surface_alt), hover == Some(hit));
                     let used = put(buf, bx, y, "[…]", room_from(bx), style);
-                    hits.push((Rect::new(bx, y, used, 1), FormHit::KeyFile));
+                    hits.push((Rect::new(bx, y, used, 1), hit));
                     bx + used - 1
                 } else {
                     x + input_w
@@ -881,7 +882,11 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
             put(buf, after, y, &i18n.label(Label::FormUnencryptedShort), room, warning);
         } else {
             let hint = match (f, form.source) {
-                (Field::SshKeyFile, _) => Some(Msg::FormSshKeyHint { key: pick_key.clone() }),
+                // A file field names the key that browses for its file while it has the focus,
+                // and says what the file must be otherwise: beside its `[…]` there is room for
+                // one of them on a small screen.
+                _ if focused && f.browses() => Some(Msg::FormBrowseHint { key: pick_key.clone() }),
+                (Field::SshKeyFile, _) => Some(Label::FormSshKeyHint.into()),
                 (Field::Path, _) => Some(Label::FormPathHint.into()),
                 (Field::Password, SourceKind::File) => Some(Label::FormPasswordFile.into()),
                 (Field::Password, _) if form.keychain_ok => Some(Label::FormPasswordKeychain.into()),
