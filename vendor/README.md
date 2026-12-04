@@ -462,6 +462,11 @@ Every change in the source is marked with a `datarig:` comment.
   page its `char`, `varchar` and `text` values are decoded with. Upstream dropped it with the
   metadata, so a caller could not tell which table decoded a value. Both result streams build
   their columns with `TokenColMetaData::columns`, which keeps it.
+- `src/row.rs`, `src/tds/codec/token/token_col_metadata.rs`: `Column::max` (and
+  `Column::with_max`), whether a result column is `varchar(max)`, `nvarchar(max)` or
+  `varbinary(max)` (its metadata gives the length `0xFFFF`). Upstream dropped the length with the
+  metadata, so a caller could not tell such a column, whose values the session's `TEXTSIZE` cuts,
+  from a sized one, whose values it never does.
 - `src/tds/codec/column_data/string.rs`, `src/tds/codec/column_data/var_len.rs`,
   `src/tds/codec/column_data/text.rs`: a `char`, `varchar` or `text` value its collation's code
   page does not decode (the code page has no table here, as 437 and 850, or the table does not

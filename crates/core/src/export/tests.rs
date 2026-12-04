@@ -469,7 +469,15 @@ fn mysql_values_are_mysql_literals() {
 }
 
 fn sqlc<'a>(name: &'a str, type_name: &'a str, kind: crate::driver::ValueKind) -> SqlColumn<'a> {
-    SqlColumn { name, type_name, kind, auto_increment: false, ascii_whole_only: false, undecodable: false }
+    SqlColumn {
+        name,
+        type_name,
+        kind,
+        auto_increment: false,
+        ascii_whole_only: false,
+        undecodable: false,
+        may_be_cut: false,
+    }
 }
 
 fn session(zone: &str, charset: &str) -> crate::driver::ReadIn {
@@ -945,4 +953,33 @@ fn a_value_not_decoded_is_never_copied() {
         assert_eq!(cells.cell(1, "\u{ac00}"), w, "{d:?}");
         assert_eq!(cells.cell(2, &ud).as_deref(), Ok(ud.as_str()), "{d:?}: not marked");
     }
+}
+
+/// A column whose values may have come cut (SQL Server's `TEXTSIZE`): every value of it is
+/// refused in every SQL copy and every text format, whatever it holds and whatever its other
+/// marks, on any engine the mark is given on; NULL is copied; an unmarked column as before.
+#[test]
+fn a_value_that_may_have_come_cut_is_never_copied() {
+    use crate::driver::ValueKind as V;
+    let cut = |name, type_name, kind| SqlColumn { may_be_cut: true, ..sqlc(name, type_name, kind) };
+    let none = crate::driver::ReadIn::Unknown;
+    for d in [Dialect::Mssql, PG, MY] {
+        let read_in = if d == MY { session("+00:00", "utf8mb4") } else { none.clone() };
+        let both = SqlColumn { ascii_whole_only: true, undecodable: true, ..cut("w", "varchar", V::Text) };
+        let cols =
+            [cut("nv", "nvarchar", V::Text), cut("vb", "varbinary", V::Bytes), both, sqlc("x", "nvarchar", V::Text)];
+        let cells = sql_cells(d, &cols, &read_in, None).expect("judged per value");
+        for (i, name, v) in
+            [(0, "nv", "01234"), (0, "nv", ""), (1, "vb", "0x0001"), (2, "w", "abc"), (2, "w", "\u{ac00}")]
+        {
+            let refused = Refused { column: name.into(), why: NotWhole::MayBeCut };
+            assert_eq!(cells.cell(i, v), Err(refused.clone()), "{d:?} {name} {v:?}");
+            assert_eq!(cells.literal(i, v, &crate::engine::Fact::Known(())), Err(refused.clone()), "{d:?} {name}");
+            assert_eq!(cells.column_refused(i), Some(refused), "{d:?} {name}: the column's every value");
+        }
+        assert_eq!(cells.cell(3, "01234").as_deref(), Ok("01234"), "{d:?}: not marked");
+        assert_eq!(cells.column_refused(3), None, "{d:?}");
+    }
+    assert_eq!(cut_refused("nv", true), Some(Refused { column: "nv".into(), why: NotWhole::MayBeCut }));
+    assert_eq!(cut_refused("nv", false), None);
 }

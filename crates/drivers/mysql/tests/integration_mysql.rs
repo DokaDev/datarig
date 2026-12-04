@@ -3196,6 +3196,7 @@ async fn a_timestamp_with_its_offset_is_the_same_instant_in_another_zone() {
         auto_increment: false,
         ascii_whole_only: false,
         undecodable: false,
+        may_be_cut: false,
     }];
     let cells = sql_cells(Dialect::MySql(MySqlMode::default()), &sql, &read_in, None).unwrap();
     let shown: Vec<(String, String)> = rows.iter().filter_map(|r| Some((r[0].clone()?, r[1].clone()?))).collect();
@@ -6012,6 +6013,7 @@ async fn copied_as_sql(
                     .is_some_and(|k| k.generated == Generated::AutoIncrement),
             ascii_whole_only: c.ascii_whole_only,
             undecodable: c.undecodable,
+            may_be_cut: c.may_be_cut,
         })
         .collect();
     let read_in = datarig_core::driver::ReadIn::Values(values.clone());

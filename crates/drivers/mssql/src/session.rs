@@ -89,6 +89,20 @@ pub(crate) struct Io {
     pub(crate) page: usize,
     /// A transaction is open, as last said.
     open: bool,
+    /// What the session's `TEXTSIZE` lets the server send ([`Served::textsize_before`]).
+    pub(crate) textsize: TextSize,
+}
+
+/// What the session's `TEXTSIZE` lets the server send of a `varchar(max)`, `nvarchar(max)`,
+/// `varbinary(max)`, `text`, `ntext` or `image` value ([`Served::textsize_before`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextSize {
+    /// Every value whole: no limit (`-1`, or the largest, 2147483647).
+    Whole,
+    /// A limit: a longer value comes cut.
+    Limited,
+    /// Not known: a statement that names `TEXTSIZE` ran since it was read, or reading it failed.
+    Unknown,
 }
 
 /// What a future the session waits for came to, unless the run was stopped meanwhile.
@@ -180,8 +194,25 @@ impl Served {
             alive: Arc::downgrade(canceller),
             page: page.max(1),
             open: false,
+            // The session was opened with `SESSION_OPTIONS`, which lift the limit.
+            textsize: TextSize::Whole,
         };
         Self { conn, io, database }
+    }
+
+    /// Before statement `sql` of the user's is sent: the session's `TEXTSIZE` read again when it
+    /// is not known, then not known while `sql` names it (anywhere in its text: such a statement
+    /// may change it, before a result of its own too). Only a statement that names it changes
+    /// it: a `SET TEXTSIZE` a procedure runs ends with the procedure (its own results are what
+    /// it returns, as `LEFT(…)` would be). A read that fails leaves it not known, and the next
+    /// statement reads it again.
+    pub(crate) async fn textsize_before(&mut self, sql: &str) {
+        if self.io.textsize == TextSize::Unknown {
+            self.io.textsize = query::textsize(&mut self.conn).await;
+        }
+        if names_textsize(sql) {
+            self.io.textsize = TextSize::Unknown;
+        }
     }
 
     /// Reports the transaction opening or closing after a statement of run `id` that went well.
@@ -280,6 +311,11 @@ impl Served {
         self.io.send(DbEvent::Lost { error: reason });
         None
     }
+}
+
+/// Whether `sql` holds the word `TEXTSIZE` anywhere, in any case (a comment or a string too).
+pub(crate) fn names_textsize(sql: &str) -> bool {
+    sql.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"TEXTSIZE"))
 }
 
 /// Server errors of this severity or more close the connection.

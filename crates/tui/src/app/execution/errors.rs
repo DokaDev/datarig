@@ -128,6 +128,7 @@ impl App {
             DbError::ApplyKept => Label::DbApplyKept,
             DbError::ApplyNotesOff => Label::DbApplyNotesOff,
             DbError::ApplyAnsiWarningsOff => Label::DbApplyAnsiWarningsOff,
+            DbError::ValuesMayBeCut => Label::DbValuesMayBeCut,
             DbError::ApplyWarnings(w) if w.is_empty() => Label::DbApplyWarningsUnread,
             DbError::ApplyWarnings(w) => {
                 return self.i18n.msg(&Msg::DbApplyWarnings { warnings: w.join("; ") }).to_string();

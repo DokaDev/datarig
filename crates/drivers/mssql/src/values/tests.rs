@@ -92,6 +92,7 @@ fn text_of_a_code_page_not_known_to_agree_is_read_whole_only_in_ascii() {
             auto_increment: false,
             ascii_whole_only: ascii_whole_only(t, collation),
             undecodable: code_page_type(t),
+            may_be_cut: false,
         };
         let cells = sql_cells(Dialect::Mssql, &[col], &ReadIn::Unknown, None).expect("judged per value");
         assert_eq!(cells.cell(0, "plain ascii").as_deref(), Ok("plain ascii"), "{what}");
@@ -148,6 +149,7 @@ fn a_value_its_code_page_does_not_decode_is_marked_not_decoded() {
         auto_increment: false,
         ascii_whole_only: false,
         undecodable: true,
+        may_be_cut: false,
     };
     let cells = sql_cells(Dialect::Mssql, &[col], &ReadIn::Unknown, None).expect("judged per value");
     let refused = Err(Refused { column: "v".into(), why: NotWhole::NotDecoded });
@@ -155,4 +157,32 @@ fn a_value_its_code_page_does_not_decode_is_marked_not_decoded() {
     assert_eq!(cells.cell(0, "\u{ac00}").as_deref(), Ok("\u{ac00}"));
     assert_eq!(code_page_refused("v", false, true, "\u{FFFD}0xC9A1"), refused.clone().err());
     assert_eq!(code_page_refused("v", false, true, "\u{ac00}"), None);
+}
+
+/// Only `(max)` types, `text`, `ntext` and `image` are cut by the session's `TEXTSIZE`, and
+/// their columns are marked only while it limits (or may limit) them; a sized type, `xml` and a
+/// CLR type never are.
+#[test]
+fn only_types_textsize_cuts_are_marked_and_only_while_it_limits() {
+    use tiberius::Column;
+    let col = |t, max| Column::with_max("c".into(), t, max);
+    for (t, max, cut) in [
+        (ColumnType::BigVarChar, true, true),
+        (ColumnType::NVarchar, true, true),
+        (ColumnType::BigVarBin, true, true),
+        (ColumnType::Text, false, true),
+        (ColumnType::NText, false, true),
+        (ColumnType::Image, false, true),
+        (ColumnType::BigVarChar, false, false),
+        (ColumnType::NVarchar, false, false),
+        (ColumnType::BigVarBin, false, false),
+        (ColumnType::NChar, false, false),
+        (ColumnType::Xml, false, false),
+        (ColumnType::Udt, false, false),
+        (ColumnType::Int4, false, false),
+    ] {
+        assert_eq!(cut_type(&col(t, max)), cut, "{t:?} max {max}");
+        assert_eq!(columns(&[col(t, max)], true)[0].may_be_cut, cut, "{t:?} max {max}");
+        assert!(!columns(&[col(t, max)], false)[0].may_be_cut, "{t:?} max {max}: no limit");
+    }
 }

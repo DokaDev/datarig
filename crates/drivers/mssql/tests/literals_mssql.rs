@@ -138,6 +138,7 @@ fn sql_column(m: &ColumnMeta) -> SqlColumn<'_> {
         auto_increment: false,
         ascii_whole_only: m.ascii_whole_only,
         undecodable: m.undecodable,
+        may_be_cut: m.may_be_cut,
     }
 }
 

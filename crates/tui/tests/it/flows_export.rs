@@ -1858,6 +1858,66 @@ fn a_value_not_decoded_is_marked_and_never_copied_or_exported() {
     assert_eq!(clip.last().as_deref(), Some("1\t\u{ac00}\n3\t0xC9A1"));
 }
 
+/// A result whose `nv` column's values may have come cut (a SQL Server `nvarchar(max)` read
+/// under a limited `TEXTSIZE`), its rows `rows`; nothing sent since.
+fn cut_result(h: &mut Harness, rows: &[(&str, Option<&str>)]) {
+    h.ctrl('e');
+    let id = h.app.tab().exec.query_id;
+    let index = h.app.tabs.active_index();
+    let nv = ColumnMeta { may_be_cut: true, ..meta("nv", "text", false, false) };
+    let columns = vec![meta("id", "int8", true, false), nv];
+    let rows = rows.iter().map(|(id, v)| vec![Some(id.to_string()), v.map(str::to_string)]).collect();
+    h.tab_db(index, DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed: Duration::ZERO });
+    h.sent();
+}
+
+/// A value that may have come cut is shown as it came, but no copy takes it: a TSV, CSV and
+/// JSON copy, an SQL `IN` copy of its column and `y` on the cell refuse it, and so do a CSV and an SQL
+/// export, with the reason; nothing is copied or written. NULL in such a column, and the other
+/// columns, are copied as before.
+#[test]
+fn a_value_that_may_have_come_cut_is_never_copied_or_exported() {
+    let dir = scratch("may-be-cut");
+    let mut h = Harness::connected(Lang::En);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    cut_result(&mut h, &[("1", Some("01234")), ("2", None)]);
+    h.key(KeyCode::Tab);
+    assert_eq!(h.app.focus, datarig_tui::app::Focus::Results);
+    let copies = || clip.texts.lock().unwrap().len();
+    let reason = "column “nv” may have values cut short by this session's TEXTSIZE";
+    for format in ["tsv", "csv", "json"] {
+        let before = copies();
+        h.command(&format!("copy {format} all"));
+        let s = told(&h);
+        assert!(s.contains(&format!("Not copied: {reason}")), "{format}: {s}");
+        assert_eq!(copies(), before, "{format}: nothing copied");
+    }
+    // As SQL: an `IN` list of the column's cells.
+    h.keys("gg0lvj");
+    let before = copies();
+    h.command("copy in selection");
+    assert!(told(&h).contains(&format!("Not copied as SQL: {reason}")), "{}", told(&h));
+    assert_eq!(copies(), before, "in: nothing copied");
+    h.key(KeyCode::Esc);
+    h.keys("ggl");
+    let before = copies();
+    h.keys("y");
+    assert!(told(&h).contains(&format!("Not copied: {reason}")), "{}", told(&h));
+    assert_eq!(copies(), before, "the cell: nothing copied");
+    for ext in ["csv", "sql"] {
+        let path = dir.join(format!("nv.{ext}"));
+        h.command(&format!("export fetched {}", path.display()));
+        pump_until(&mut h, "the end", done);
+        let s = status(&h);
+        assert!(s.contains(reason), "{ext}: {s}");
+        assert!(!path.exists(), "{ext}: nothing written");
+    }
+    // NULL and the other columns: as before.
+    cut_result(&mut h, &[("2", None)]);
+    h.command("copy csv all");
+    assert_eq!(clip.last().as_deref(), Some("id,nv\n2,"), "{}", told(&h));
+}
+
 /// A MySQL `FLOAT` is not copied as SQL (its server sends it rounded), but the text formats
 /// write it as shown, as before: a TSV and a CSV copy and a CSV and a JSON export carry it.
 #[test]

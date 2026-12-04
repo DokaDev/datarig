@@ -96,6 +96,7 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
         s.io.send(DbEvent::Failed { id, error: DbError::PlanRefused(r), cancelled: false });
         return Ran::Stop(Next::Wait);
     }
+    s.textsize_before(req.statement).await;
     let undo = req.analyze.then(|| if s.tx_open() { Undo::Savepoint } else { Undo::Transaction });
     if let Some(u) = undo
         && let Err(e) = exec(s, &u.begin()).await

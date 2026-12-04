@@ -831,3 +831,163 @@ async fn copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant
     assert!(said.contains(reason), "{said}; copied {:?}", &kept.0.lock().unwrap()[before..]);
     assert_eq!(kept.0.lock().unwrap().len(), before, "nothing copied");
 }
+
+/// The rows of the active tab's shown result, as read.
+fn shown_rows(app: &App) -> Vec<Vec<Option<String>>> {
+    match &app.tab().results {
+        datarig_tui::app::Results::Rows(rs) => (0..rs.rows.len())
+            .map(|r| {
+                (0..rs.columns.len())
+                    .map(|c| match rs.cell(r, c) {
+                        datarig_tui::widgets::grid::CellRef::Here(v) => v.clone(),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Feed background events into the app until `done`, for at most `secs` (not a failure).
+async fn settle(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, secs: u64, done: impl Fn(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline && !done(app) {
+        if let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
+            app.on_app_event(ev);
+        }
+    }
+}
+
+/// Drops the TEXTSIZE test's objects, when there.
+const DROP_TEXTSIZE: &str =
+    "DROP TABLE IF EXISTS zz_lobs.zz_cut; IF SCHEMA_ID(N'zz_lobs') IS NOT NULL EXEC (N'DROP SCHEMA zz_lobs')";
+
+/// `SET TEXTSIZE 10` run in a tab: the server then sends at most 10 bytes of each `(max)`,
+/// `text`, `ntext` and `image` value. Such a value is shown as it came, but never used as the
+/// value: a delete of a row found by its values is refused (it deleted another row before, the
+/// one whose whole values are the cut ones), and Copy as SQL, a CSV copy and a CSV export refuse
+/// it. The session's TEXTSIZE stays as the user set it; set back to unlimited, a new read is
+/// copied whole. Makes schema `zz_lobs` and drops it (a name that holds `TEXTSIZE` would mark
+/// every statement that names it).
+#[tokio::test(flavor = "multi_thread")]
+async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
+    use datarig_tui::app::Results;
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    let Some(url) = url("values_the_sessions_textsize_may_cut_are_never_used_as_whole") else { return };
+    // No key: a row is found by its values (`tag`, a float, is not among them). Row 2's values
+    // are row 1's as `TEXTSIZE 10` cuts them.
+    setup(
+        &url,
+        &[
+            DROP_TEXTSIZE,
+            "CREATE SCHEMA zz_lobs",
+            "CREATE TABLE zz_lobs.zz_cut (tag float NOT NULL, a int NOT NULL, nv nvarchar(max), \
+             v varchar(max), vb varbinary(max), t text, nt ntext, im image)",
+            "INSERT INTO zz_lobs.zz_cut VALUES \
+             (1.5, 1, N'0123456789ABCDEFGHIJ', '0123456789ABCDEFGHIJ', 0x000102030405060708090A0B0C, \
+              '0123456789ABCDEFGHIJ', N'0123456789ABCDEFGHIJ', 0x000102030405060708090A0B0C), \
+             (2.5, 1, N'01234', '0123456789', 0x00010203040506070809, 'x', N'x', 0x00)",
+        ],
+    )
+    .await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let flashed = |a: &App| a.transient.as_ref().map(|(n, _)| n.render(&a.i18n).to_string()).unwrap_or_default();
+    let pending = |a: &App| match &a.tab().results {
+        Results::Rows(rs) => rs.edit.batch.counts().total(),
+        _ => 0,
+    };
+    let select = "SELECT tag, a, nv, v, vb, t, nt, im FROM zz_lobs.zz_cut ORDER BY tag";
+    app.run(vec!["SET TEXTSIZE 10".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    app.run(vec![select.into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && shown_rows(a).len() == 2).await;
+    // Shown as the server sent them.
+    let cut = ["01234", "0123456789", "0x00010203040506070809", "0123456789", "01234", "0x00010203040506070809"];
+    let rows = shown_rows(&app);
+    let shown: Vec<Option<&str>> = rows[0][2..].iter().map(|v| v.as_deref()).collect();
+    assert_eq!(shown, cut.map(Some), "{}", tab_status(&app));
+    let reason = "column \u{201C}nv\u{201D} may have values cut short by this session's TEXTSIZE";
+
+    // Delete the row tagged 1.5: refused at the key. Were it marked, it is applied as the user
+    // would, so the row that goes shows.
+    app.focus = datarig_tui::app::Focus::Results;
+    (app.tab_mut().grid.row, app.tab_mut().grid.col) = (0, 0);
+    app.transient = None;
+    app.dispatch(Action::Edit(EditAction::DeleteRow));
+    let said =
+        |a: &App| a.transient.as_ref().is_some_and(|(n, _)| !n.render(&a.i18n).to_string().starts_with("Loading"));
+    settle(&mut app, &mut rx, 15, |a| pending(a) > 0 || said(a)).await;
+    let refused = flashed(&app);
+    if pending(&app) > 0 {
+        app.dispatch(Action::Edit(EditAction::Apply));
+        settle(&mut app, &mut rx, 10, |a| a.ask.is_some() || said(a)).await;
+        let _ = screen(&mut app, 120, 30);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        key(&mut app, KeyCode::Char('y'));
+        settle(&mut app, &mut rx, 15, |a| pending(a) == 0).await;
+    }
+    // Not a `(max)` type: read whole whatever the TEXTSIZE.
+    app.run(vec![
+        "SELECT CAST(STRING_AGG(CONCAT(tag, ':', LEN(nv)), ',') WITHIN GROUP (ORDER BY tag) AS nvarchar(100)) \
+         FROM zz_lobs.zz_cut"
+            .into(),
+    ]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("1.5:20,2.5:5"), "no row deleted (said: {refused})");
+    assert!(refused.contains("may have values cut short by this session's TEXTSIZE"), "{refused}");
+
+    app.run(vec![select.into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && shown_rows(a).len() == 2).await;
+    for (command_text, said) in [("copy insert all", "Not copied as SQL"), ("copy csv all", "Not copied")] {
+        app.transient = None;
+        command(&mut app, command_text);
+        let status = tab_status(&app);
+        let flashed = flashed(&app);
+        assert!(
+            status.contains(&format!("{said}: {reason}")) || flashed.contains(&format!("{said}: {reason}")),
+            "{command_text}: {status} / {flashed}"
+        );
+        assert!(kept.0.lock().unwrap().is_empty(), "{command_text}: nothing copied: {:?}", kept.0.lock().unwrap());
+    }
+    let dir = std::env::temp_dir().join(format!("datarig-textsize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cut.csv");
+    command(&mut app, &format!("export fetched {}", path.display()));
+    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+    let status = tab_status(&app);
+    assert!(!path.exists(), "refused, not written: {:?} ({status})", std::fs::read_to_string(&path).ok());
+    assert!(status.contains(reason), "{status}");
+
+    // The session's setting is the user's: still 10. Set back to unlimited, a new read is whole.
+    app.run(vec!["SELECT @@TEXTSIZE".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("10"));
+    app.run(vec!["SET TEXTSIZE 2147483647".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    app.run(vec!["SELECT nv FROM zz_lobs.zz_cut WHERE tag = 1.5".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    command(&mut app, "copy insert all");
+    let copied = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
+    assert!(copied.contains("N'0123456789ABCDEFGHIJ'"), "{copied} ({} / {})", tab_status(&app), flashed(&app));
+    let _ = std::fs::remove_dir_all(&dir);
+    drop(app);
+    setup(&url, &[DROP_TEXTSIZE]).await;
+}

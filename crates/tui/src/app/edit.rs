@@ -531,6 +531,7 @@ fn not_whole(
                 auto_increment: false,
                 ascii_whole_only: m.ascii_whole_only,
                 undecodable: m.undecodable,
+                may_be_cut: m.may_be_cut,
             }
         })
         .collect();
@@ -552,8 +553,9 @@ fn not_whole(
 /// session that shows text or a time otherwise (its character set or time zone, not known or
 /// changed). A column that refuses every value is refused whatever its rows hold (NULL too). A
 /// value not in its kind's form does not matter here: the typed text replaces it, and the editor
-/// checks that text against the type. A value shown rounded (a MySQL `FLOAT`) matters only for
-/// `many` cells: a cell shown as the typed text may hold another value, and would be kept.
+/// checks that text against the type. A value shown rounded (a MySQL `FLOAT`) or that may have
+/// come cut matters only for `many` cells: a cell shown as the typed text may hold another value,
+/// and would be kept.
 fn value_not_whole(
     d: Dialect,
     rs: &ResultSet,
@@ -571,11 +573,12 @@ fn value_not_whole(
         auto_increment: false,
         ascii_whole_only: m.ascii_whole_only,
         undecodable: m.undecodable,
+        may_be_cut: m.may_be_cut,
     }];
     use export::NotWhole as N;
     let typed = |r: &export::Refused| {
         matches!(r.why, N::Charset(_) | N::TimeZone(_) | N::SessionUnknown | N::SessionChanged)
-            || (many && r.why == N::Float)
+            || (many && matches!(r.why, N::Float | N::MayBeCut))
     };
     let cells = match export::sql_cells(d, &cols, &rs.read_in, server_zone) {
         Ok(c) => c,
@@ -600,6 +603,7 @@ fn shown_whole(d: Dialect, rs: &ResultSet, col: usize, text: &str, server_zone: 
         auto_increment: false,
         ascii_whole_only: m.ascii_whole_only,
         undecodable: m.undecodable,
+        may_be_cut: m.may_be_cut,
     }];
     export::sql_cells(d, &cols, &rs.read_in, server_zone).is_ok_and(|c| c.cell(0, text).is_ok())
 }

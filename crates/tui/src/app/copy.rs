@@ -651,6 +651,7 @@ impl App {
                             auto_increment: insert && auto.is_some_and(|c| c.generated == Generated::AutoIncrement),
                             ascii_whole_only: m.ascii_whole_only,
                             undecodable: m.undecodable,
+                            may_be_cut: m.may_be_cut,
                         }
                     })
                     .collect();
@@ -695,21 +696,25 @@ impl App {
                 CopyFormat::Xml => Some(export::Format::Xml),
                 CopyFormat::SqlIn | CopyFormat::SqlInsert | CopyFormat::SqlUpdate => None,
             };
-            // A value its code page does not let be read whole is copied in no format: the text
-            // formats refuse it for that cause alone ([`export::code_page_refused`]), the SQL
-            // ones with their own rules.
-            let marks: Vec<(&str, bool, bool)> = b
+            // A value its code page does not let be read whole, or that may have come cut, is
+            // copied in no format: the text formats refuse it for those causes alone
+            // ([`export::code_page_refused`], [`export::cut_refused`]), the SQL ones with their
+            // own rules.
+            let marks: Vec<(&str, bool, bool, bool)> = b
                 .cols
                 .iter()
                 .map(|&c| {
                     let m = &rs.columns[c].meta;
-                    (m.name.as_str(), m.ascii_whole_only, m.undecodable)
+                    (m.name.as_str(), m.ascii_whole_only, m.undecodable, m.may_be_cut)
                 })
                 .collect();
             let code_page = |rows: &[export::Row]| {
                 rows.iter().find_map(|r| {
-                    r.iter().zip(&marks).find_map(|(v, (name, ascii, undecodable))| {
-                        v.and_then(|v| export::code_page_refused(name, *ascii, *undecodable, v))
+                    r.iter().zip(&marks).find_map(|(v, (name, ascii, undecodable, cut))| {
+                        v.and_then(|v| {
+                            export::code_page_refused(name, *ascii, *undecodable, v)
+                                .or_else(|| export::cut_refused(name, *cut))
+                        })
                     })
                 })
             };
@@ -750,8 +755,9 @@ impl App {
                         values.extend(rows.iter().map(|r| r[0].as_deref().map(str::to_string)));
                     });
                     // A value that is not written whole (a time the server would not read with
-                    // its offset, a SQL Server `sql_variant`) is said before "no values": it is
-                    // left out of the list, so a list of such values alone would have none.
+                    // its offset, a SQL Server `sql_variant`, a value that may have come cut) is
+                    // said before "no values": it is left out of the list, so a list of such
+                    // values alone would have none.
                     if read.is_ok()
                         && let Some(r) = refused.as_ref()
                     {
@@ -975,6 +981,7 @@ impl App {
                     auto_increment: false,
                     ascii_whole_only: m.ascii_whole_only,
                     undecodable: m.undecodable,
+                    may_be_cut: m.may_be_cut,
                 };
                 export::sql_cells(d, &[col], &rs.read_in, zone)
             })
@@ -1417,6 +1424,7 @@ impl App {
             export::NotWhole::NotDecoded => self.i18n.label(Label::CopySqlWhyNotDecoded).to_string(),
             export::NotWhole::Variant => self.i18n.label(Label::CopySqlWhyVariant).to_string(),
             export::NotWhole::BinaryResults => self.i18n.label(Label::CopySqlWhyBinaryResults).to_string(),
+            export::NotWhole::MayBeCut => self.i18n.label(Label::CopySqlWhyMayBeCut).to_string(),
             export::NotWhole::SessionUnknown => self.i18n.label(Label::CopySqlWhySessionUnknown).to_string(),
             export::NotWhole::SessionChanged => self.i18n.label(Label::CopySqlWhySessionChanged).to_string(),
             export::NotWhole::NoOffsetLiteral(why) => {

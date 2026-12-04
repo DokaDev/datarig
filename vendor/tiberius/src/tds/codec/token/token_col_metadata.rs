@@ -469,6 +469,12 @@ impl<'a> TokenColMetaData<'a> {
                 TypeInfo::VarLenSized(cx) => cx.collation(),
                 _ => None,
             },
+            // datarig: a `(max)` type's length is 0xFFFF.
+            max: matches!(
+                &x.base.ty,
+                TypeInfo::VarLenSized(cx) if cx.len() == 0xffff
+                    && matches!(cx.r#type(), VarLenType::BigVarChar | VarLenType::NVarchar | VarLenType::BigVarBin)
+            ),
         })
     }
 }

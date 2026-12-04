@@ -24,9 +24,13 @@
 //!   sent as the driver's own three batches ([`plan`]).
 //! * The last statement, when it reads one table, is described first, so that its result's
 //!   columns name the table column each comes from ([`origins`]): a result that may be edited.
+//! * Each statement first reads the session's `TEXTSIZE` when one that names it ran since it was
+//!   known ([`Served::textsize_before`]); while it limits how much of a `(max)`, `text`, `ntext`
+//!   or `image` value the server sends, or may, such a result column is marked
+//!   ([`values::cut_type`]).
 
 use crate::origins;
-use crate::session::{Io, Next, Served, Watched};
+use crate::session::{Io, Next, Served, TextSize, Watched};
 use crate::values;
 use datarig_core::driver::{Cell, ColumnMeta, DbCommand, DbError, DbEvent, Outcome, StatementInfo};
 use datarig_core::sql::lexer::{Tok, lex_in};
@@ -56,7 +60,9 @@ pub(crate) async fn item(io: &Io, stream: &mut QueryStream<'_>) -> Read<Item> {
     let next = async {
         Ok::<_, tiberius::error::Error>(match stream.try_next().await? {
             Some(QueryItem::Row(row)) => Item::Row(values::cells(row)),
-            Some(QueryItem::Metadata(meta)) => Item::Set(values::columns(meta.columns())),
+            Some(QueryItem::Metadata(meta)) => {
+                Item::Set(values::columns(meta.columns(), io.textsize != TextSize::Whole))
+            }
             None => Item::End,
         })
     };
@@ -197,6 +203,7 @@ pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_
 /// Runs statement `index` of run `id` (`last`: the run's answer is its), the last one described
 /// first when it reads one table ([`origins`]).
 async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str, max_rows: Option<u64>) -> Ran {
+    s.textsize_before(sql).await;
     let described = match last && origins::wanted(sql) {
         false => None,
         true => match split(origins::described(&mut s.conn, &s.io, sql).await) {
@@ -439,6 +446,21 @@ pub(crate) async fn trancount(conn: &mut crate::connect::Conn) -> Result<i32, Db
     match row.map(|r| r.try_get::<i32, _>(0)) {
         Some(Ok(Some(n))) => Ok(n),
         Some(Ok(None) | Err(_)) | None => Err(DbError::NoResult),
+    }
+}
+
+/// The session's `TEXTSIZE` as the server says (`@@TEXTSIZE`): no limit (`-1`, or the largest,
+/// 2147483647) is [`TextSize::Whole`], any other [`TextSize::Limited`]; an answer that is not a
+/// number (a session still planning answers with a plan), or none, is [`TextSize::Unknown`].
+pub(crate) async fn textsize(conn: &mut crate::connect::Conn) -> TextSize {
+    let row = match conn.simple_query("SELECT @@TEXTSIZE").await {
+        Ok(stream) => stream.into_row().await,
+        Err(e) => Err(e),
+    };
+    match row.map(|r| r.map(|r| r.try_get::<i32, _>(0))) {
+        Ok(Some(Ok(Some(-1 | i32::MAX)))) => TextSize::Whole,
+        Ok(Some(Ok(Some(_)))) => TextSize::Limited,
+        _ => TextSize::Unknown,
     }
 }
 

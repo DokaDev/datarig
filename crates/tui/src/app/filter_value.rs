@@ -116,6 +116,7 @@ pub(crate) fn admit(
         auto_increment: false,
         ascii_whole_only: m.ascii_whole_only,
         undecodable: m.undecodable,
+        may_be_cut: m.may_be_cut,
     }];
     let cells = export::sql_cells(d, &cols, from.read_in, server_zone).map_err(NotAdmitted::NotWhole)?;
     let cell = cells.cell(0, v).map_err(NotAdmitted::NotWhole)?;

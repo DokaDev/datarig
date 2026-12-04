@@ -386,7 +386,15 @@ pub fn cells_in(d: Dialect, c: &Copied) -> String {
 }
 
 const fn column(name: &'static str, type_name: &'static str, kind: ValueKind) -> SqlColumn<'static> {
-    SqlColumn { name, type_name, kind, auto_increment: false, ascii_whole_only: false, undecodable: false }
+    SqlColumn {
+        name,
+        type_name,
+        kind,
+        auto_increment: false,
+        ascii_whole_only: false,
+        undecodable: false,
+        may_be_cut: false,
+    }
 }
 
 fn read_in(time_zone: &str, charset: &str) -> ReadIn {
@@ -421,6 +429,7 @@ const SERIAL: &[SqlColumn; 1] = &[SqlColumn {
     auto_increment: true,
     ascii_whole_only: false,
     undecodable: false,
+    may_be_cut: false,
 }];
 const SERIAL_TEXT: &[SqlColumn; 1] = &[SqlColumn {
     name: "code",
@@ -429,6 +438,7 @@ const SERIAL_TEXT: &[SqlColumn; 1] = &[SqlColumn {
     auto_increment: true,
     ascii_whole_only: false,
     undecodable: false,
+    may_be_cut: false,
 }];
 
 pub fn cells_cases() -> Vec<Case<Copied>> {

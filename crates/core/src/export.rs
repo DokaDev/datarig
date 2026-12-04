@@ -743,6 +743,9 @@ pub enum NotWhole {
     /// bytes of their text: the result cannot tell them from bytes, and written as `X'…'` they
     /// would be another value.
     BinaryResults,
+    /// A value that may have come cut: the session limited how much of each value of its type
+    /// the server sends ([`crate::driver::ColumnMeta::may_be_cut`]).
+    MayBeCut,
 }
 
 /// A column a copy as SQL refuses, and why.
@@ -755,8 +758,9 @@ pub struct Refused {
 /// A result column to copy as SQL: its name, its type and kind as the driver gives them,
 /// whether it is an `AUTO_INCREMENT` column of the table the rows go into, whether its
 /// values are read whole only while they are ASCII ([`crate::driver::ColumnMeta::ascii_whole_only`]),
-/// and whether a value of it may be one the driver could not decode
-/// ([`crate::driver::ColumnMeta::undecodable`]).
+/// whether a value of it may be one the driver could not decode
+/// ([`crate::driver::ColumnMeta::undecodable`]), and whether its values may have come cut
+/// ([`crate::driver::ColumnMeta::may_be_cut`]).
 #[derive(Clone, Copy, Debug)]
 pub struct SqlColumn<'a> {
     pub name: &'a str,
@@ -765,6 +769,7 @@ pub struct SqlColumn<'a> {
     pub auto_increment: bool,
     pub ascii_whole_only: bool,
     pub undecodable: bool,
+    pub may_be_cut: bool,
 }
 
 /// How each column's values are written as SQL ([`sql_cells`]).
@@ -777,7 +782,8 @@ pub(crate) enum Rule {
     /// A MySQL `TIMESTAMP`, with the offset of the session's zone (`+00:00`) after it.
     Timestamp(String),
     /// A column none of whose values is copied, why: refused for any value (MySQL text read in a
-    /// character set that is not UTF-8, a SQL Server `sql_variant`).
+    /// character set that is not UTF-8, a SQL Server `sql_variant`, values that may have come
+    /// cut).
     Refuse(NotWhole),
     /// An `AUTO_INCREMENT` column: 0 is refused.
     AutoIncrement,
@@ -845,7 +851,8 @@ pub fn fixed_offset(zone: &str, server_zone: Option<&str>) -> Option<String> {
 /// ([`SqlColumn::ascii_whole_only`]) refuses each value with another character
 /// ([`NotWhole::NotShownWhole`]), and a column that may hold a value the driver could not decode
 /// ([`SqlColumn::undecodable`]) refuses each such value ([`NotWhole::NotDecoded`]); one its
-/// engine writes otherwise than as it is is refused whole.
+/// engine writes otherwise than as it is is refused whole. A column whose values may have come
+/// cut ([`SqlColumn::may_be_cut`]) refuses every value ([`NotWhole::MayBeCut`]).
 pub fn sql_cells(
     d: Dialect,
     columns: &[SqlColumn],
@@ -861,6 +868,9 @@ pub fn sql_cells(
             _ => Rule::Refuse(NotWhole::NotShownWhole),
         };
     }
+    for (rule, _) in cells.rules.iter_mut().zip(columns).filter(|(_, c)| c.may_be_cut) {
+        *rule = Rule::Refuse(NotWhole::MayBeCut);
+    }
     Ok(cells)
 }
 
@@ -868,9 +878,9 @@ pub fn sql_cells(
 /// column may hold a value the driver could not decode ([`SqlColumn::undecodable`]) and `v` is
 /// one ([`NotWhole::NotDecoded`]), or the column's values are read whole only while all ASCII
 /// ([`SqlColumn::ascii_whole_only`]) and `v` holds another character
-/// ([`NotWhole::NotShownWhole`]). The one cause the text formats (TSV, CSV, JSON and the others
-/// that write a value as it is shown) refuse a value for: every other value not shown whole (a
-/// MySQL `FLOAT`, say) is written there as shown.
+/// ([`NotWhole::NotShownWhole`]). With [`cut_refused`], the causes the text formats (TSV, CSV,
+/// JSON and the others that write a value as it is shown) refuse a value for: every other value
+/// not shown whole (a MySQL `FLOAT`, say) is written there as shown.
 pub fn code_page_refused(name: &str, ascii_whole_only: bool, undecodable: bool, v: &str) -> Option<Refused> {
     let why = if (undecodable || ascii_whole_only) && crate::driver::not_decoded_bytes(v).is_some() {
         NotWhole::NotDecoded
@@ -880,6 +890,13 @@ pub fn code_page_refused(name: &str, ascii_whole_only: bool, undecodable: bool, 
         return None;
     };
     Some(Refused { column: name.to_string(), why })
+}
+
+/// Why a value of column `name` is not written in any format, its column alone: the column's
+/// values may have come cut ([`SqlColumn::may_be_cut`], [`NotWhole::MayBeCut`]). Asked of a value,
+/// not of NULL, which no limit cuts.
+pub fn cut_refused(name: &str, may_be_cut: bool) -> Option<Refused> {
+    may_be_cut.then(|| Refused { column: name.to_string(), why: NotWhole::MayBeCut })
 }
 
 impl SqlCells {
