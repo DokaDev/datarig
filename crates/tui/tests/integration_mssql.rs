@@ -860,16 +860,15 @@ async fn settle(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, secs: u64, 
 }
 
 /// Drops the TEXTSIZE test's objects, when there.
-const DROP_TEXTSIZE: &str =
-    "DROP TABLE IF EXISTS zz_lobs.zz_cut; IF SCHEMA_ID(N'zz_lobs') IS NOT NULL EXEC (N'DROP SCHEMA zz_lobs')";
+const DROP_TEXTSIZE: &str = "DROP TABLE IF EXISTS dbo.zz_lobs";
 
 /// `SET TEXTSIZE 10` run in a tab: the server then sends at most 10 bytes of each `(max)`,
 /// `text`, `ntext` and `image` value. Such a value is shown as it came, but never used as the
 /// value: a delete of a row found by its values is refused (it deleted another row before, the
 /// one whose whole values are the cut ones), and Copy as SQL, a CSV copy and a CSV export refuse
 /// it. The session's TEXTSIZE stays as the user set it; set back to unlimited, a new read is
-/// copied whole. Makes schema `zz_lobs` and drops it (a name that holds `TEXTSIZE` would mark
-/// every statement that names it).
+/// copied whole. Makes table `dbo.zz_lobs` and drops it (in `dbo`, which the tree test keeps
+/// folded: the tests of this file run side by side in CI).
 #[tokio::test(flavor = "multi_thread")]
 async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
     use datarig_tui::app::Results;
@@ -882,10 +881,9 @@ async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
         &url,
         &[
             DROP_TEXTSIZE,
-            "CREATE SCHEMA zz_lobs",
-            "CREATE TABLE zz_lobs.zz_cut (tag float NOT NULL, a int NOT NULL, nv nvarchar(max), \
+            "CREATE TABLE dbo.zz_lobs (tag float NOT NULL, a int NOT NULL, nv nvarchar(max), \
              v varchar(max), vb varbinary(max), t text, nt ntext, im image)",
-            "INSERT INTO zz_lobs.zz_cut VALUES \
+            "INSERT INTO dbo.zz_lobs VALUES \
              (1.5, 1, N'0123456789ABCDEFGHIJ', '0123456789ABCDEFGHIJ', 0x000102030405060708090A0B0C, \
               '0123456789ABCDEFGHIJ', N'0123456789ABCDEFGHIJ', 0x000102030405060708090A0B0C), \
              (2.5, 1, N'01234', '0123456789', 0x00010203040506070809, 'x', N'x', 0x00)",
@@ -913,7 +911,7 @@ async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
         Results::Rows(rs) => rs.edit.batch.counts().total(),
         _ => 0,
     };
-    let select = "SELECT tag, a, nv, v, vb, t, nt, im FROM zz_lobs.zz_cut ORDER BY tag";
+    let select = "SELECT tag, a, nv, v, vb, t, nt, im FROM dbo.zz_lobs ORDER BY tag";
     app.run(vec!["SET TEXTSIZE 10".into()]);
     pump(&mut app, &mut rx, 30, idle).await;
     app.run(vec![select.into()]);
@@ -946,7 +944,7 @@ async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
     // Not a `(max)` type: read whole whatever the TEXTSIZE.
     app.run(vec![
         "SELECT CAST(STRING_AGG(CONCAT(tag, ':', LEN(nv)), ',') WITHIN GROUP (ORDER BY tag) AS nvarchar(100)) \
-         FROM zz_lobs.zz_cut"
+         FROM dbo.zz_lobs"
             .into(),
     ]);
     pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
@@ -982,7 +980,7 @@ async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
     assert_eq!(cell(&app).as_deref(), Some("10"));
     app.run(vec!["SET TEXTSIZE 2147483647".into()]);
     pump(&mut app, &mut rx, 30, idle).await;
-    app.run(vec!["SELECT nv FROM zz_lobs.zz_cut WHERE tag = 1.5".into()]);
+    app.run(vec!["SELECT nv FROM dbo.zz_lobs WHERE tag = 1.5".into()]);
     pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
     command(&mut app, "copy insert all");
     let copied = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
