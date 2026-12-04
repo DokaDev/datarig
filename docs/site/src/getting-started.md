@@ -21,6 +21,10 @@ You can write SQL before you add a connection: `Ctrl+T` on the welcome panel ope
 without one. Running a statement there says that there is no connection to run on yet and names
 the key that adds one.
 
+A `.sql` file from disk opens in a tab of its own with `:e <path>` (for example
+`:e ~/work/query.sql`) or `Space f o`, also before you add a connection. It is saved only when
+you press `Ctrl+S`; see [Files](guide/files.md).
+
 ```text
 {{#include screens/welcome-first-steps.txt}}
 ```

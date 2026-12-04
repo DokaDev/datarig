@@ -69,7 +69,12 @@ fn config() -> Config {
 
 /// The app as the binary starts it, on `dirs`: home is `dirs.home()`, started from `~/work`.
 fn launch(cfg: &Config, dirs: &Dirs) -> Harness {
-    let (mut app, clock) = new_app_with_clock(cfg, Lang::En);
+    launch_in(cfg, dirs, Lang::En)
+}
+
+/// [`launch`] in `lang`.
+fn launch_in(cfg: &Config, dirs: &Dirs, lang: Lang) -> Harness {
+    let (mut app, clock) = new_app_with_clock(cfg, lang);
     let store = Arc::new(MemoryStore::new());
     app.set_secret_store(store.clone() as Arc<dyn SecretStore>);
     app.set_paths(dirs.paths());
@@ -430,4 +435,241 @@ fn a_file_that_fails_to_save_never_puts_its_text_in_the_log_or_a_notice() {
     assert!(!notices(&h).is_empty(), "the failure is said");
     assert!(notices(&h).iter().all(|n| !n.contains(MARKER)), "{:?}", notices(&h));
     assert!(!dirs.errors_log().contains(MARKER), "the error log");
+}
+
+/// The `:` line completes a path argument from the names of its folder, as the export path
+/// field does: a folder goes into the argument, a file runs the command. Until an entry is
+/// picked, `Enter` runs what was typed.
+#[test]
+fn the_command_line_completes_paths() {
+    let dirs = Dirs::new("complete");
+    dirs.put("query.sql", b"select 1;\n");
+    std::fs::create_dir_all(dirs.work("sales")).unwrap();
+    dirs.put("sales/daily.sql", b"select 'daily';\n");
+    let mut h = connected(&dirs);
+    h.ctrl('k');
+    h.type_text("e ~/work/q");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("~/work/query.sql"), "{screen}");
+    h.key(KeyCode::Tab);
+    h.key(KeyCode::Enter);
+    assert_eq!(text(&h), "select 1;\n", "the picked file opened");
+    h.ctrl('k');
+    h.type_text("e ./sa");
+    h.key(KeyCode::Tab);
+    h.key(KeyCode::Enter);
+    assert_eq!(h.cmdline().map(|c| c.input.text().to_string()).as_deref(), Some("e ./sales/"), "a folder goes in");
+    h.type_text("d");
+    h.key(KeyCode::Tab);
+    h.key(KeyCode::Enter);
+    assert_eq!(text(&h), "select 'daily';\n");
+    // Typed whole, `Enter` runs it as typed (never the top entry).
+    h.command("w ~/work/q");
+    assert_eq!(std::fs::read(dirs.work("q")).unwrap(), b"select 'daily';\n", "saved as typed");
+}
+
+/// `Space f o` opens the browser in the folder datarig was started from: `.sql` files as they
+/// are, the rest dimmed; any file opens. `Space f a` saves the tab as a file there.
+#[test]
+fn space_f_o_opens_a_file_and_space_f_a_saves_a_tab_as_one() {
+    let dirs = Dirs::new("browse");
+    dirs.put("query.sql", b"select 1;\n");
+    dirs.put("readme.md", b"notes\n");
+    let mut h = connected(&dirs);
+    h.key(KeyCode::Esc);
+    h.keys(" fo");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree));
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Open a file") && screen.contains("~/work/"), "{screen}");
+    assert!(screen.contains("query.sql") && screen.contains("readme.md"), "{screen}");
+    h.type_text("~/work/readme.md");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.overlay_kind(), None);
+    assert_eq!(text(&h), "notes\n", "any file opens");
+    // A console saved as a file in the browser: a name typed is a file in the folder shown.
+    h.app.dispatch(datarig_tui::app::action::Action::NewTab);
+    h.keys("i");
+    h.type_text("select 'new';");
+    h.key(KeyCode::Esc);
+    h.keys(" fa");
+    assert!(h.screen(120, 40).contains("Save as a file"), "{}", h.screen(120, 40));
+    h.type_text("new.sql");
+    h.key(KeyCode::Enter);
+    assert_eq!(std::fs::read(dirs.work("new.sql")).unwrap(), b"select 'new';");
+    assert!(h.screen(120, 40).contains(" new.sql ×"), "the tab shows the file\n{}", h.screen(120, 40));
+}
+
+/// With no connection profile at all, `:e <path>` and `Space f o` open files from the welcome
+/// panel too.
+#[test]
+fn files_open_from_the_welcome_panel() {
+    let dirs = Dirs::new("welcome");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let cfg = Config { connections: Vec::new(), ..Config::default() };
+    let mut h = launch(&cfg, &dirs);
+    if h.form_open() {
+        h.key(KeyCode::Esc);
+    }
+    assert!(h.app.welcome_shown());
+    h.command(&format!("e {}", file.display()));
+    assert_eq!(text(&h), "select 1;\n", "{}", h.screen(120, 40));
+    h.ctrl('w');
+    assert!(h.app.welcome_shown());
+    h.keys(" fo");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree), "{}", h.screen(120, 40));
+}
+
+/// A second datarig keeps no copy of the text not saved to files: closing and quitting ask.
+#[test]
+fn a_second_instance_asks_before_closing_or_quitting_with_unsaved_files() {
+    let dirs = Dirs::new("second");
+    dirs.put("query.sql", b"select 1;\n");
+    let cfg = config();
+    let _first = launch(&cfg, &dirs);
+    let mut h = launch(&cfg, &dirs);
+    assert!(h.app.read_only, "the second instance");
+    h.command("e ~/work/query.sql");
+    append(&mut h, "select 2;");
+    h.ctrl('w');
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Close query.sql?") && screen.contains("keeps no copy"), "{screen}");
+    h.key(KeyCode::Esc);
+    h.command("qa");
+    assert!(!h.app.quit, "asks first");
+    assert!(h.screen(120, 40).contains("keeps no copy"), "{}", h.screen(120, 40));
+}
+
+/// At the next start: a file gone comes back only with text not saved (`:w` writes it again);
+/// a file changed since its tab last saw it comes back with the question pending.
+#[test]
+fn restore_keeps_a_gone_file_with_its_text_and_asks_about_a_changed_one() {
+    let dirs = Dirs::new("restore");
+    let gone = dirs.put("gone.sql", b"select 'gone';\n");
+    let clean = dirs.put("clean.sql", b"select 'clean';\n");
+    let changed = dirs.put("changed.sql", b"select 1;\n");
+    let cfg = config();
+    let mut h = connected_on(&cfg, &dirs);
+    for f in ["gone", "clean", "changed"] {
+        h.command(&format!("e ~/work/{f}.sql"));
+    }
+    h.command("e ~/work/gone.sql");
+    append(&mut h, "select 'mine';");
+    h.command("e ~/work/changed.sql");
+    append(&mut h, "select 'mine';");
+    h.advance(AUTOSAVE);
+    h.command("qa");
+    drop(h);
+    std::fs::remove_file(&gone).unwrap();
+    std::fs::remove_file(&clean).unwrap();
+    std::fs::write(&changed, b"select 'outside';\n").unwrap();
+    let mut h = launch(&cfg, &dirs);
+    let names: Vec<String> = h.app.tabs.iter().filter_map(|t| t.doc.file.as_ref().map(|f| f.name())).collect();
+    assert!(names.contains(&"gone.sql".to_string()) && !names.contains(&"clean.sql".to_string()), "{names:?}");
+    let said = notices(&h).join("\n");
+    assert!(said.contains("The file clean.sql is gone; its tab was not restored"), "{said}");
+    assert!(said.contains("The file gone.sql is gone; its tab keeps the text that was not saved"), "{said}");
+    h.command("e ~/work/changed.sql");
+    assert!(text(&h).contains("select 'mine';"), "the text not saved wins");
+    h.ctrl('s');
+    assert!(h.screen(120, 40).contains("Changed outside datarig"), "{}", h.screen(120, 40));
+    h.key(KeyCode::Esc);
+    h.command("e ~/work/gone.sql");
+    h.ctrl('s');
+    assert!(std::fs::read_to_string(&gone).unwrap().contains("select 'mine';"), ":w writes it again");
+}
+
+/// `:e!` reads the file again; with changes not in the file it asks first (Enter keeps them).
+#[test]
+fn e_bang_reloads_from_disk_and_asks_when_it_drops_changes() {
+    let dirs = Dirs::new("reload-bang");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let mut h = connected(&dirs);
+    h.command("e ~/work/query.sql");
+    std::fs::write(&file, b"select 'disk';\n").unwrap();
+    h.command("e!");
+    assert_eq!(text(&h), "select 'disk';\n", "no changes: no question");
+    append(&mut h, "select 'mine';");
+    h.command("e!");
+    assert!(h.screen(120, 40).contains("Reload from disk?"), "{}", h.screen(120, 40));
+    h.key(KeyCode::Enter);
+    assert!(text(&h).contains("select 'mine';"), "Enter keeps them");
+    h.command("e!");
+    h.keys("y");
+    assert_eq!(text(&h), "select 'disk';\n");
+}
+
+/// A closed file tab comes back with `Space t u`, read again from its file.
+#[test]
+fn a_closed_file_tab_comes_back_read_again() {
+    let dirs = Dirs::new("reopen");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let mut h = connected(&dirs);
+    let tabs = h.app.tabs.len();
+    h.command("e ~/work/query.sql");
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs);
+    std::fs::write(&file, b"select 'later';\n").unwrap();
+    h.key(KeyCode::Esc);
+    h.keys(" tu");
+    assert_eq!(text(&h), "select 'later';\n");
+    assert!(h.screen(120, 40).contains(" query.sql ×"), "{}", h.screen(120, 40));
+}
+
+/// The screens of a file tab, its questions and the browsers, in English at 80x24 and
+/// 120x40 (Korean: every translated text is in Korean).
+#[cfg(unix)]
+#[test]
+fn file_tab_screens() {
+    let scenes = ["clean", "unsaved", "read_only", "close", "conflict", "open_browser", "save_browser"];
+    for scene in scenes {
+        for lang in [Lang::En, Lang::Ko] {
+            let dirs = Dirs::new(&format!("snap-{scene}-{lang:?}"));
+            dirs.put("query.sql", b"-- monthly totals\r\nselect date_trunc('month', paid_at) as month,\r\n       sum(total_amount)\r\nfrom shop.orders\r\nwhere status = 'paid'\r\ngroup by 1 order by 1;\r\n");
+            for (name, text) in [("daily.sql", "select 1;\n"), ("readme.md", "notes\n"), ("schema.sql", "-- schema\n")]
+            {
+                dirs.put(name, text.as_bytes());
+            }
+            std::fs::create_dir_all(dirs.work("archive")).unwrap();
+            if scene == "read_only" {
+                set_mode(&dirs.work("query.sql"), 0o444);
+            }
+            let cfg = config();
+            let mut h = launch_in(&cfg, &dirs, lang);
+            h.explore("local-pg");
+            h.key(KeyCode::Enter);
+            h.meta_db("local-pg", DbEvent::Connected);
+            h.key(KeyCode::Tab);
+            if !scene.ends_with("browser") {
+                h.command("e ~/work/query.sql");
+            }
+            match scene {
+                "unsaved" | "close" | "conflict" => append(&mut h, "-- edited"),
+                _ => {}
+            }
+            match scene {
+                "close" => h.ctrl('w'),
+                "conflict" => {
+                    std::fs::write(dirs.work("query.sql"), b"select 'outside';\n").unwrap();
+                    h.ctrl('s');
+                }
+                "open_browser" => {
+                    h.key(KeyCode::Esc);
+                    h.keys(" fo");
+                }
+                "save_browser" => {
+                    h.key(KeyCode::Esc);
+                    h.keys(" fa");
+                }
+                _ => {}
+            }
+            h.app.transient = None;
+            for (w, hh) in [(80, 24), (120, 40)] {
+                let name = format!("file_{scene}_{}_{w}x{hh}", if lang == Lang::En { "en" } else { "ko" });
+                match lang {
+                    Lang::En => insta::assert_snapshot!(name, h.draw(w, hh).backend()),
+                    _ => check_localized(&name, lang, h.draw(w, hh).backend().buffer()),
+                }
+            }
+        }
+    }
 }

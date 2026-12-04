@@ -72,7 +72,12 @@ impl App {
         if let Some(rel) = self.as_saved_query(&path) {
             return self.open_script(&rel);
         }
-        if let Some(id) = FileId::of(&path).ok().and_then(|f| self.file_tab(&f)) {
+        // Its tab, told by the file; a file gone (its tab keeps its text) by the path.
+        let open = match FileId::of(&path) {
+            Ok(f) => self.file_tab(&f),
+            Err(_) => self.tabs.iter().find(|t| t.doc.file.as_ref().is_some_and(|f| f.path == path)).map(|t| t.id),
+        };
+        if let Some(id) = open {
             self.switch_tab(|m| m.position(id).is_some_and(|i| m.activate(i)));
             self.focus = Focus::Editor;
             return;
