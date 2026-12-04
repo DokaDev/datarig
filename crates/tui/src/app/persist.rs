@@ -230,15 +230,21 @@ impl App {
     /// wrote in (read, and blank) does not come back: the workspace never starts with a blank
     /// unbound console; its file goes. One that holds text comes back as it was.
     fn restored_tab(&mut self, state: &Path, t: &TabState, problems: &mut ConsoleProblems) -> Option<Tab> {
-        // A file from disk: this build opens no file tabs. The tab is kept as it is, as one of a
-        // kind it does not know (unknown is not absent), and its unsaved text stays in the state
-        // directory.
-        if t.kind == workspace::TabKind::File {
-            self.unknown_tabs.push(workspace::tab_text(t));
-            return None;
-        }
         let profile = t.profile.filter(|p| self.profile(*p).is_some());
         let kept = t.profile.filter(|p| self.profile(*p).is_none());
+        // A file from disk, with its text not saved to it.
+        if t.kind == workspace::TabKind::File {
+            let mut tab = self.restored_file_tab(state, t, profile)?;
+            tab.doc.kept_profile = kept;
+            tab.pane = t.results.map_or_else(super::tabs::PaneLayout::default, |r| super::tabs::PaneLayout {
+                share: super::tabs::PaneLayout::clamped(r.share),
+                hidden: r.hidden,
+                zoom: r.maximized.then_some(Focus::Results),
+            });
+            tab.context =
+                datarig_core::driver::SessionContext { database: t.database.clone(), schema: t.schema.clone() };
+            return Some(tab);
+        }
         let unbound = t.profile.is_none();
         let pane = t.results.map_or_else(super::tabs::PaneLayout::default, |r| super::tabs::PaneLayout {
             share: super::tabs::PaneLayout::clamped(r.share),
@@ -350,6 +356,7 @@ impl App {
             .map(|(t, q)| TabState {
                 id: t.doc.console_id.clone(),
                 kind: match (&t.doc.table, &t.doc.script) {
+                    _ if t.doc.file.is_some() => workspace::TabKind::File,
                     _ if t.doc.ddl.is_some() => workspace::TabKind::Ddl,
                     _ if t.doc.monitor.is_some() => workspace::TabKind::Monitor,
                     (Some(_), _) => workspace::TabKind::Table,
@@ -376,7 +383,7 @@ impl App {
                     .map(|q| q.order.iter().filter(|k| k.origin == KeyOrigin::User).cloned().collect())
                     .unwrap_or_default(),
                 limit: q.and_then(|q| q.limit),
-                file: None,
+                file: App::file_state(t),
             })
             .collect();
         WorkspaceState {
@@ -407,7 +414,8 @@ impl App {
         self.workspace_due = None;
         let ids: Vec<TabId> = self.tabs.iter().map(|t| t.id).collect();
         for id in ids {
-            let dirty = tabs && self.tabs.get(id).is_some_and(|t| t.dirty() && !t.doc.conflict);
+            // A file tab's copy is written in a conflict too (the conflict is with its file).
+            let dirty = tabs && self.tabs.get(id).is_some_and(|t| t.dirty() && (!t.doc.conflict || t.is_file()));
             if dirty {
                 self.save_tab(id);
             }
@@ -500,6 +508,10 @@ impl App {
         if !t.is_query() {
             return Saved::Ok;
         }
+        // A file tab's text goes to its file only when asked; meanwhile to its copy.
+        if t.is_file() {
+            return self.save_file_copy(id);
+        }
         let version = t.editor.version();
         let text = t.editor.text();
         let result = match (&t.doc.script, &self.scripts) {
@@ -561,8 +573,19 @@ impl App {
     /// (conflicts are [`App::conflicted`]'s). A console counts only where consoles are kept
     /// (not in a second instance, not without a state directory).
     pub(super) fn unsaved(&self, only: Option<TabId>) -> usize {
-        let kept = |t: &Tab| if t.doc.script.is_some() { self.scripts.is_some() } else { self.state_dir().is_some() };
-        self.tabs.iter().filter(|t| only.is_none_or(|o| o == t.id) && !t.doc.conflict && t.dirty() && kept(t)).count()
+        // A file tab's text not kept in its copy (the copy failed, or a second instance keeps
+        // none) counts too.
+        let kept = |t: &Tab| match (&t.doc.script, t.is_file()) {
+            (_, true) => true,
+            (Some(_), _) => self.scripts.is_some(),
+            (None, _) => self.state_dir().is_some(),
+        };
+        // A file tab in conflict counts too while its text is not in its copy (a second
+        // instance keeps none; the copy failed).
+        self.tabs
+            .iter()
+            .filter(|t| only.is_none_or(|o| o == t.id) && (!t.doc.conflict || t.is_file()) && t.dirty() && kept(t))
+            .count()
     }
 
     /// Why the first of the [`App::unsaved`] tabs was not saved, if a save failed.

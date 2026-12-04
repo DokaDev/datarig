@@ -103,6 +103,8 @@
 "action.script.save_as" = "새 이름으로 쿼리 저장…"
 "action.script.rename" = "이 저장된 쿼리 이름 바꾸기"
 "action.script.open" = "저장된 쿼리 열기"
+"action.file.open" = "파일 열기…"
+"action.file.save_as" = "파일로 저장…"
 "action.script.delete" = "이 저장된 쿼리 삭제"
 "action.form.pick_key_file" = "파일 찾아보기"
 "action.export.pick_path" = "내보내기 대화상자: 파일 위치 고르기"

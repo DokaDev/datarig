@@ -69,7 +69,7 @@ impl PathCompletion {
 
 /// The folder `text` completes in (`~/Downloads` for a bare name), the text before its last
 /// part, and that part.
-fn completion_dir(text: &str, home: Option<&Path>, folder: &Path) -> Option<(PathBuf, String, String)> {
+pub(super) fn completion_dir(text: &str, home: Option<&Path>, folder: &Path) -> Option<(PathBuf, String, String)> {
     let cut = text.rfind(['/', '\\']).map_or(0, |i| i + 1);
     let (dir_text, prefix) = text.split_at(cut);
     let dir = match dir_text {

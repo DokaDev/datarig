@@ -4,6 +4,7 @@ use crate::widgets::text_input::TextInput;
 
 fn commands() -> Overlay {
     Overlay::Commands(CommandLine {
+        paths: None,
         input: TextInput::default(),
         items: Vec::new(),
         selected: 0,

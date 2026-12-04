@@ -216,6 +216,7 @@
 "results.tab.changes_plain_short" = "Chg"
 "tab.monitor" = "Monitor: {name}"
 "tab_list.kind.monitor" = "monitor"
+"tab_list.kind.file" = "file"
 
 # Bounded count and the planner's estimate of a filtered table's rows.
 "results.title.page_planner" = "page {page} / {pages} (planner)"
