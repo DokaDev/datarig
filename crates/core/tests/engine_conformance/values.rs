@@ -413,6 +413,7 @@ const DATETIME: &[SqlColumn; 1] = &[column("dt", "datetime", ValueKind::Timestam
 const DATE: &[SqlColumn; 1] = &[column("d", "date", ValueKind::Date)];
 const TIME: &[SqlColumn; 1] = &[column("t", "time", ValueKind::Time)];
 const VARIANT: &[SqlColumn; 1] = &[column("v", "sql_variant", ValueKind::Other)];
+const GEOMETRY: &[SqlColumn; 1] = &[column("g", "geometry", ValueKind::Bytes)];
 const SERIAL: &[SqlColumn; 1] = &[SqlColumn {
     name: "id",
     type_name: "int",
@@ -722,6 +723,42 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (MariaDb, "'5' | '0xABCD' | NULL"),
                 (Sqlite, "'5' | ShownAlike | NULL"),
                 (Engine::SqlServer, "Variant | Variant | NULL"),
+            ],
+        },
+        // A MySQL-family session whose results are binary (`SET NAMES binary`) gets text, and
+        // MariaDB's `INET6`, `UUID` and `INET4`, as bytes: bytes of a string type are not copied
+        // then, nor from results read in values not known. A geometry is bytes in every session.
+        Case {
+            name: "bytes read with binary results",
+            input: copied(BYTES, read_in("+00:00", "binary"), &[Some("0x0A"), None]),
+            expect: &[
+                (Pg, "'0x0A' | NULL"),
+                (MySql, "BinaryResults | NULL"),
+                (MariaDb, "BinaryResults | NULL"),
+                (Sqlite, "ShownAlike | NULL"),
+                (Engine::SqlServer, "0x0A | NULL"),
+            ],
+        },
+        Case {
+            name: "bytes read in unknown values",
+            input: copied(BYTES, ReadIn::Unknown, &[Some("0x0A")]),
+            expect: &[
+                (Pg, "'0x0A'"),
+                (MySql, "SessionUnknown"),
+                (MariaDb, "SessionUnknown"),
+                (Sqlite, "ShownAlike"),
+                (Engine::SqlServer, "0x0A"),
+            ],
+        },
+        Case {
+            name: "geometry read with binary results",
+            input: copied(GEOMETRY, read_in("+00:00", "binary"), &[Some("0x0A")]),
+            expect: &[
+                (Pg, "'0x0A'"),
+                (MySql, "X'0A'"),
+                (MariaDb, "X'0A'"),
+                (Sqlite, "ShownAlike"),
+                (Engine::SqlServer, "0x0A"),
             ],
         },
     ]

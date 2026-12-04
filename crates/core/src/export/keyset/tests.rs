@@ -178,6 +178,17 @@ fn key_kinds_are_an_allowlist() {
     assert_eq!(mysql(meta("s", "set", ValueKind::Text), true), Err(NotKeyset::Kind("s".into())));
 }
 
+/// A MySQL or MariaDB key read as bytes is a key only in a session whose results are `utf8mb4`:
+/// with results in the binary character set, text and MariaDB's `INET6`, `UUID` and `INET4` come
+/// as bytes of their text, and a chunk's bound written as `X'…'` would be another value (an
+/// `INET6` text of 16 characters is another address), so the table is read with one statement.
+#[test]
+fn a_mysql_key_read_as_bytes_needs_results_in_utf8mb4() {
+    let mysql = |m: ColumnMeta, text_ok| key_kind(my(), &m, text_ok);
+    assert_eq!(mysql(meta("b", "varbinary", ValueKind::Bytes), true), Ok(Kind::Bytes));
+    assert_eq!(mysql(meta("i", "binary", ValueKind::Bytes), false), Err(NotKeyset::Kind("i".into())));
+}
+
 #[test]
 fn the_result_must_be_the_table_itself() {
     let c = cols();

@@ -1416,6 +1416,7 @@ impl App {
             export::NotWhole::ShownAlike => self.i18n.label(Label::CopySqlWhyShownAlike).to_string(),
             export::NotWhole::NotDecoded => self.i18n.label(Label::CopySqlWhyNotDecoded).to_string(),
             export::NotWhole::Variant => self.i18n.label(Label::CopySqlWhyVariant).to_string(),
+            export::NotWhole::BinaryResults => self.i18n.label(Label::CopySqlWhyBinaryResults).to_string(),
             export::NotWhole::SessionUnknown => self.i18n.label(Label::CopySqlWhySessionUnknown).to_string(),
             export::NotWhole::SessionChanged => self.i18n.label(Label::CopySqlWhySessionChanged).to_string(),
             export::NotWhole::NoOffsetLiteral(why) => {

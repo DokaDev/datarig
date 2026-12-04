@@ -471,7 +471,9 @@ impl ValueRules for FamilyValues {
     /// in when that is fixed ([`fixed_offset`]), and refused otherwise; a `TIMESTAMP` or a text
     /// whose values are not known, or changed between the result's pages, is refused; bytes and
     /// bits must be in the driver's form; an `AUTO_INCREMENT` value of 0 is refused (checked per
-    /// value, [`SqlCells::cell`]).
+    /// value, [`SqlCells::cell`]). Bytes of a string type ([`string_bytes`]) are refused when read
+    /// while the session's results were binary, or in values not known or changed: text, and
+    /// MariaDB's `INET6`, `UUID` and `INET4`, arrive as the bytes of their text then.
     fn sql_cells(
         &self,
         columns: &[SqlColumn],
@@ -487,6 +489,15 @@ impl ValueRules for FamilyValues {
         for c in columns {
             let rule = match c.kind {
                 V::Float if c.type_name.starts_with("float") => return Err(refused(c, NotWhole::Float)),
+                V::Bytes if string_bytes(c.type_name) => match read_in {
+                    ReadIn::Values(s) if s.charset.eq_ignore_ascii_case("binary") => {
+                        Rule::Refuse(NotWhole::BinaryResults)
+                    }
+                    ReadIn::Values(s) if s.charset == SessionValues::UNKNOWN => Rule::Refuse(NotWhole::SessionUnknown),
+                    ReadIn::Values(_) => Rule::Shown,
+                    ReadIn::Unknown => Rule::Refuse(NotWhole::SessionUnknown),
+                    ReadIn::Changed => Rule::Refuse(NotWhole::SessionChanged),
+                },
                 V::Bytes | V::Bit => Rule::Shown,
                 V::TimestampTz => match read_in {
                     ReadIn::Values(s) => match fixed_offset(&s.time_zone, server_zone) {
@@ -576,14 +587,23 @@ impl DdlRules for FamilyDdl {
     }
 }
 
+/// Whether a bytes column of type `type_name` (as the driver names it) is of a string type: in a
+/// session whose results are binary, text and MariaDB's `INET6`, `UUID` and `INET4` arrive as one
+/// of them too. A geometry and a vector are bytes in every session.
+fn string_bytes(type_name: &str) -> bool {
+    !matches!(type_name, "geometry" | "vector")
+}
+
 /// How MySQL's and MariaDB's tables are read for an export.
 pub(super) struct FamilyExport;
 
 impl ExportRules for FamilyExport {
     /// Whole and decimal numbers (not `money`), text read whole but not an `ENUM` or a `SET`
     /// (they sort by their members' numbers, not as their text compares), dates and times
-    /// without a time zone (a `TIMESTAMP`'s hour a clock goes back is two instants), booleans and
-    /// bytes.
+    /// without a time zone (a `TIMESTAMP`'s hour a clock goes back is two instants), booleans, and
+    /// bytes read whole too (`text_ok`: with results in the binary character set, text and
+    /// MariaDB's `INET6`, `UUID` and `INET4` arrive as the bytes of their text, and a chunk's
+    /// bound written as `X'…'` would be another value).
     fn key_kind(&self, c: &ColumnMeta, text_ok: bool) -> Result<Kind, NotKeyset> {
         let refused = || NotKeyset::Kind(c.name.clone());
         match c.kind {
@@ -595,7 +615,7 @@ impl ExportRules for FamilyExport {
             ValueKind::Text if text_ok => Ok(Kind::Text),
             ValueKind::Date | ValueKind::Timestamp => Ok(Kind::Text),
             ValueKind::Bool => Ok(Kind::Bool),
-            ValueKind::Bytes => Ok(Kind::Bytes),
+            ValueKind::Bytes if text_ok => Ok(Kind::Bytes),
             _ => Err(refused()),
         }
     }

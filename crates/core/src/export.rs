@@ -738,6 +738,11 @@ pub enum NotWhole {
     /// SQL Server's `sql_variant`: a value is shown as the value it holds (an `int` 5 as `5`), and
     /// written as SQL it would be text (`N'5'`), which the column stores as `nvarchar`.
     Variant,
+    /// MySQL and MariaDB: bytes of a string type read while the session's results were binary
+    /// (`SET NAMES binary`), which sends text, and MariaDB's `INET6`, `UUID` and `INET4`, as the
+    /// bytes of their text: the result cannot tell them from bytes, and written as `X'…'` they
+    /// would be another value.
+    BinaryResults,
 }
 
 /// A column a copy as SQL refuses, and why.

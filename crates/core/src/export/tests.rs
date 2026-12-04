@@ -710,6 +710,53 @@ fn mssql_writes_dates_and_times_with_a_t_and_refuses_a_sql_variant() {
     }
 }
 
+/// A MySQL or MariaDB session whose results are binary (`SET NAMES binary`) gets text, and
+/// MariaDB's `INET6`, `UUID` and `INET4`, in the binary character set, so the driver takes such a
+/// value for bytes of its text: written as `X'…'`, an `INET6` text of 16 characters restores as
+/// another address. Bytes of a string type are copied only from results whose character set is
+/// known and is not binary (in any other, text arrives as text); a geometry is bytes in every
+/// session, and numbers and NULL are written as they are.
+#[test]
+fn mysql_bytes_read_with_binary_results_are_not_copied() {
+    use crate::driver::{ReadIn, ValueKind as V};
+    let cols = [sqlc("i", "binary", V::Bytes), sqlc("g", "geometry", V::Bytes), sqlc("n", "int", V::Integer)];
+    let values = ["0x323030313A6462383A3A313A323A3334", "0x0101", "7"];
+    let copied = |d: Dialect, read_in: ReadIn| match sql_cells(d, &cols, &read_in, None) {
+        Err(r) => format!("refused {r:?}"),
+        Ok(cells) => (0..values.len())
+            .map(|i| match cells.cell(i, values[i]) {
+                Ok(v) => v.into_owned(),
+                Err(r) => format!("{} {:?}", r.column, r.why),
+            })
+            .collect::<Vec<_>>()
+            .join(" | "),
+    };
+    let maria = Dialect::MariaDb(crate::sql::dialect::MySqlMode::default());
+    for d in [MY, maria] {
+        let got = [
+            copied(d, session("+00:00", "binary")),
+            copied(d, session("+00:00", "utf8mb4")),
+            copied(d, session("+00:00", "latin1")),
+            copied(d, ReadIn::Unknown),
+            copied(d, session("unknown", "unknown")),
+            copied(d, ReadIn::Changed),
+        ];
+        let written = format!("{} | 0x0101 | 7", values[0]);
+        assert_eq!(
+            got,
+            [
+                "i BinaryResults | 0x0101 | 7".to_string(),
+                written.clone(),
+                written,
+                "i SessionUnknown | 0x0101 | 7".to_string(),
+                "i SessionUnknown | 0x0101 | 7".to_string(),
+                "i SessionChanged | 0x0101 | 7".to_string(),
+            ],
+            "{d:?}"
+        );
+    }
+}
+
 /// Only `utf8mb4` holds every character: text read in `utf8mb3` (an emoji arrives as `?`) is
 /// refused like any other character set.
 #[test]

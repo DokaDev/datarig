@@ -238,6 +238,18 @@ cells Pg "sql_variant": '5' | '0xABCD' | NULL
 cells MySql "sql_variant": '5' | '0xABCD' | NULL
 cells MariaDb "sql_variant": '5' | '0xABCD' | NULL
 cells Sqlite "sql_variant": '5' | ShownAlike | NULL
+cells Pg "bytes read with binary results": '0x0A' | NULL
+cells MySql "bytes read with binary results": BinaryResults | NULL
+cells MariaDb "bytes read with binary results": BinaryResults | NULL
+cells Sqlite "bytes read with binary results": ShownAlike | NULL
+cells Pg "bytes read in unknown values": '0x0A'
+cells MySql "bytes read in unknown values": SessionUnknown
+cells MariaDb "bytes read in unknown values": SessionUnknown
+cells Sqlite "bytes read in unknown values": ShownAlike
+cells Pg "geometry read with binary results": '0x0A'
+cells MySql "geometry read with binary results": X'0A'
+cells MariaDb "geometry read with binary results": X'0A'
+cells Sqlite "geometry read with binary results": ShownAlike
 literal Pg "timestamp read in a fixed zone": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
 literal MySql "timestamp read in a fixed zone": '2024-01-01 10:00:00+02:00' | NULL | '0000-00-00 00:00:00'
 literal MariaDb "timestamp read in a fixed zone": NoOffsetLiteral(NotOnEngine) | NULL | '0000-00-00 00:00:00'
@@ -978,6 +990,9 @@ cells SqlServer "date and time without a zone": N'2026-01-02T10:00:00.000' | N'2
 cells SqlServer "date alone": N'2026-01-02'
 cells SqlServer "time alone": N'10:00:00.1234567'
 cells SqlServer "sql_variant": Variant | Variant | NULL
+cells SqlServer "bytes read with binary results": 0x0A | NULL
+cells SqlServer "bytes read in unknown values": 0x0A
+cells SqlServer "geometry read with binary results": 0x0A
 literal SqlServer "timestamp read in a fixed zone": N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'
 literal SqlServerVersionUnknown "timestamp read in a fixed zone": N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'
 literal SqlServer "timestamp read in a zone with daylight saving": N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'
