@@ -114,6 +114,11 @@ impl EditRules for MssqlEdits {
     fn duplicates_choice(&self, _: Option<&ServerFacts>, _: Option<&ServerFacts>, _: EditFormat) -> Support {
         Fact::No(Why::NotBuilt)
     }
+
+    /// `SET ANSI_WARNINGS ON`, alone.
+    fn keeps_pending(&self, d: Dialect, sql: &str) -> bool {
+        crate::sql::lexer::is_statement(sql, d, &["SET", "ANSI_WARNINGS", "ON"])
+    }
 }
 
 /// How SQL Server's text is read.

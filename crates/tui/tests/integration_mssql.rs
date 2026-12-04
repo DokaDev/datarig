@@ -989,3 +989,88 @@ async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
     drop(app);
     setup(&url, &[DROP_TEXTSIZE]).await;
 }
+
+/// Drops the Apply advice test's objects, when there.
+const DROP_ADVICE: &str = "DROP TABLE IF EXISTS dbo.zz_advice";
+
+/// An Apply refused because the session's `ANSI_WARNINGS` is off says to run `SET ANSI_WARNINGS
+/// ON` in the tab. That statement runs without asking to drop the pending change (it asked, and
+/// following the advice lost the change); any other statement still asks. The change stays and
+/// the next Apply sends it. Makes table `dbo.zz_advice` and drops it (in `dbo`, which the tree
+/// test keeps folded: the tests of this file run side by side in CI).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
+    use datarig_tui::app::Results;
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    let Some(url) = url("the_setting_an_apply_refusal_advises_keeps_the_pending_change") else { return };
+    setup(
+        &url,
+        &[
+            DROP_ADVICE,
+            "CREATE TABLE dbo.zz_advice (id int NOT NULL PRIMARY KEY, v nvarchar(10))",
+            "INSERT INTO dbo.zz_advice VALUES (1, N'a')",
+        ],
+    )
+    .await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let pending = |a: &App| match &a.tab().results {
+        Results::Rows(rs) => rs.edit.batch.counts().total(),
+        _ => 0,
+    };
+    let told = |a: &App| {
+        let flashed = a.transient.as_ref().map(|(n, _)| n.render(&a.i18n).to_string()).unwrap_or_default();
+        format!("{} / {flashed}", tab_status(a))
+    };
+    app.run(vec!["SET ANSI_WARNINGS OFF".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    app.run(vec!["SELECT id, v FROM dbo.zz_advice".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    app.focus = datarig_tui::app::Focus::Results;
+    (app.tab_mut().grid.row, app.tab_mut().grid.col) = (0, 1);
+    app.dispatch(Action::Edit(EditAction::SetNull));
+    pump(&mut app, &mut rx, 15, |a| pending(a) == 1).await;
+    // Applied: asked on the status line, `y` sends it.
+    async fn apply(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>) {
+        app.dispatch(Action::Edit(EditAction::Apply));
+        pump(app, rx, 15, |a| a.ask.is_some()).await;
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+        term.draw(|f| datarig_tui::screens::draw(f, app)).unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        key(app, KeyCode::Char('y'));
+    }
+    apply(&mut app, &mut rx).await;
+    pump(&mut app, &mut rx, 15, |a| told(a).contains("ANSI_WARNINGS is off")).await;
+    assert_eq!(pending(&app), 1, "{}", told(&app));
+    // Any other statement asks first; Enter keeps the change.
+    app.run(vec!["SELECT 1".into()]);
+    assert!(app.overlays.confirm().is_some(), "asked: {}", told(&app));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(pending(&app), 1, "kept: {}", told(&app));
+    // The advice: run at once, the change kept.
+    app.run(vec!["SET ANSI_WARNINGS ON".into()]);
+    assert!(app.overlays.confirm().is_none(), "not asked: {}", told(&app));
+    pump(&mut app, &mut rx, 30, idle).await;
+    assert_eq!(pending(&app), 1, "kept: {}", told(&app));
+    // The run's Messages show; the changes are in their tab (`Space d p`).
+    app.dispatch(Action::Edit(EditAction::Preview));
+    apply(&mut app, &mut rx).await;
+    pump(&mut app, &mut rx, 15, |a| pending(a) == 0).await;
+    assert!(told(&app).contains("Applied 1 change"), "{}", told(&app));
+    app.run(vec!["SELECT COALESCE(v, N'null') FROM dbo.zz_advice WHERE id = 1".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().shown_sql().contains("COALESCE") && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("null"), "set to NULL: {}", told(&app));
+    drop(app);
+    setup(&url, &[DROP_ADVICE]).await;
+}

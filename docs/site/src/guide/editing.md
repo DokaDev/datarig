@@ -746,14 +746,16 @@ statement in a message is its first line, cut short when long:
   character the column cannot hold, a date made zero, a member of a SET dropped) and only warns:
   any warning, or note, fails the Apply, whatever the server's mode.
 - MySQL: "not sent: this session's sql_notes is off, so the server would not report a value it
-  rounded. Turn it on (SET SESSION sql_notes = 1) and apply again. Nothing was applied."
+  rounded. Turn it on (SET SESSION sql_notes = 1) and apply again. Nothing was applied." That
+  statement runs in the tab without dropping the pending changes.
 - MySQL: "id=5 · the change failed, and undoing it left some changes in place: a table they
   changed does not take part in transactions. Re-run the query to see the current values." A
   table such as MyISAM keeps what a statement did; the next Apply warns first, as after an
   unknown result.
 - SQL Server: "not sent: this session's ANSI_WARNINGS is off, so the server would cut a value
   too long for its column and say nothing. Turn it on (SET ANSI_WARNINGS ON) and apply again.
-  Nothing was applied." The setting stays as it was set in the tab.
+  Nothing was applied." The setting stays as it was set in the tab; `SET ANSI_WARNINGS ON` runs
+  without dropping the pending changes.
 - SQL Server: nothing is sent while a transaction is open in the tab ("not run while a
   transaction is open: on SQL Server an error in it could roll the whole transaction back"):
   commit or roll back first. The Apply never waits for another session's lock (its lock wait is
@@ -792,7 +794,11 @@ gone"), and the Changes tab says so until the query runs again. See
 Running a statement in the tab (its results are replaced), closing the tab and quitting ask
 first when changes are pending, saying how many: `y` drops them and goes on, `n` or `Enter`
 keeps them and does nothing. Changes already applied do not ask; an open transaction asks as
-usual. Deleting a connection profile or a saved query closes its tabs without another question:
+usual. The settings an Apply's refusal says to run do not ask either, and the changes stay:
+exactly `SET ANSI_WARNINGS ON` on SQL Server, and `SET SESSION sql_notes = 1` on MySQL and
+MariaDB (also `SET sql_notes = 1`, `LOCAL`, `@@sql_notes`, `@@SESSION.sql_notes` or the value
+`ON`), alone, without a comment. They change no data and return no rows; the run's Messages
+show, and `Space d p` goes back to the changes to apply them. Deleting a connection profile or a saved query closes its tabs without another question:
 its own question says how many pending changes go ("2 pending changes of the results are
 dropped.").
 

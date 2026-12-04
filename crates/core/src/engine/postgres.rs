@@ -722,6 +722,11 @@ impl EditRules for PgEdits {
     fn duplicates_choice(&self, _: Option<&ServerFacts>, _: Option<&ServerFacts>, _: EditFormat) -> Support {
         Fact::Known(())
     }
+
+    /// None: no Apply refusal of PostgreSQL's says to run a statement.
+    fn keeps_pending(&self, _: Dialect, _: &str) -> bool {
+        false
+    }
 }
 
 /// How PostgreSQL's catalogue names what a result reads.

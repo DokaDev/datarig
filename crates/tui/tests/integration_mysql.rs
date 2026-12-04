@@ -1559,3 +1559,73 @@ async fn a_mariadb_table_tab_of_a_system_versioned_table_pages_counts_and_filter
     let dir = std::env::temp_dir().join(format!("datarig-it-myversioned-{}", std::process::id()));
     a_table_tab_pages_counts_and_filters(&url, &table, &dir).await;
 }
+
+/// An Apply refused because the session's `sql_notes` is off says to run `SET SESSION sql_notes
+/// = 1` in the tab. That statement runs without asking to drop the pending change (it asked,
+/// and following the advice lost the change); any other statement still asks. The change stays
+/// and the next Apply sends it. Makes `shop.zz_it_notes_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    let Some((url, admin)) = urls("the_setting_an_apply_refusal_advises_keeps_the_pending_change") else { return };
+    let t = format!("shop.zz_it_notes_{}", std::process::id());
+    let _made = Made::make(
+        &admin,
+        &[format!("CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(10))"), format!("INSERT INTO {t} VALUES (1, 'a')")],
+        &[format!("DROP TABLE IF EXISTS {t}")],
+    )
+    .await;
+    let (mut app, mut rx) = app_on(&url, "notes", None).await;
+    let id = first(&app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let pending = |a: &App| match &a.tab().results {
+        Results::Rows(rs) => rs.edit.batch.counts().total(),
+        _ => 0,
+    };
+    let told = |a: &App| {
+        let status = a.tab().status.as_ref().map(|n| n.render(&a.i18n).to_string()).unwrap_or_default();
+        let flashed = a.transient.as_ref().map(|(n, _)| n.render(&a.i18n).to_string()).unwrap_or_default();
+        format!("{status} / {flashed}")
+    };
+    run(&mut app, &mut rx, "SET SESSION sql_notes = 0").await;
+    run(&mut app, &mut rx, &format!("SELECT id, v FROM {t}")).await;
+    app.focus = Focus::Results;
+    (app.tab_mut().grid.row, app.tab_mut().grid.col) = (0, 1);
+    app.dispatch(Action::Edit(EditAction::SetNull));
+    pump(&mut app, &mut rx, 15, |a| pending(a) == 1).await;
+    // Applied: asked on the status line, `y` sends it.
+    async fn apply(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>) {
+        app.dispatch(Action::Edit(EditAction::Apply));
+        pump(app, rx, 15, |a| a.ask.is_some()).await;
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+        term.draw(|f| datarig_tui::screens::draw(f, app)).unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        press(app, 'y');
+    }
+    apply(&mut app, &mut rx).await;
+    pump(&mut app, &mut rx, 15, |a| told(a).contains("sql_notes is off")).await;
+    assert_eq!(pending(&app), 1, "{}", told(&app));
+    // Any other statement asks first; Enter keeps the change.
+    app.run(vec!["SELECT 1".into()]);
+    assert!(app.overlays.confirm().is_some(), "asked: {}", told(&app));
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert_eq!(pending(&app), 1, "kept: {}", told(&app));
+    // The advice: run at once, the change kept.
+    app.run(vec!["SET SESSION sql_notes = 1".into()]);
+    assert!(app.overlays.confirm().is_none(), "not asked: {}", told(&app));
+    if app.overlays.run_confirm().is_some() {
+        press(&mut app, 'y');
+    }
+    pump(&mut app, &mut rx, 30, idle).await;
+    assert_eq!(pending(&app), 1, "kept: {}", told(&app));
+    // The run's Messages show; the changes are in their tab (`Space d p`).
+    app.dispatch(Action::Edit(EditAction::Preview));
+    apply(&mut app, &mut rx).await;
+    pump(&mut app, &mut rx, 15, |a| pending(a) == 0).await;
+    assert!(told(&app).contains("Applied 1 change"), "{}", told(&app));
+    let mut c = side(&url).await;
+    let v: Option<Option<String>> = c.query_first(format!("SELECT v FROM {t} WHERE id = 1")).await.unwrap();
+    let _ = c.disconnect().await;
+    assert_eq!(v, Some(None), "set to NULL");
+}

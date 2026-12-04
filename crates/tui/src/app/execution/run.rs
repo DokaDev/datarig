@@ -71,8 +71,16 @@ impl App {
         let Some(pid) = t.profile else {
             return self.open_quick(QuickPurpose::Bind { tab: id, run: Some((statements, read_in)) });
         };
-        // A run replaces the tab's results, and their pending changes with them: asked first.
-        if self.ask_leave(crate::app::edit::Leave::Run(id)) {
+        // A run replaces the tab's results, and their pending changes with them: asked first. Not
+        // a setting an Apply's refusal says to run (it changes no data and returns no rows, so
+        // the results and their changes stay).
+        let advised = match &read_in.engine().spec().edit {
+            datarig_core::engine::Fact::Known(rules) => {
+                !statements.is_empty() && statements.iter().all(|s| rules.keeps_pending(read_in, s))
+            }
+            _ => false,
+        };
+        if !advised && self.ask_leave(crate::app::edit::Leave::Run(id)) {
             self.pending_leave = Some((id, statements, read_in));
             return;
         }

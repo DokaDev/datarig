@@ -132,7 +132,8 @@ rules on SQL Server:
   own over one of them counts as that type. The `(max)` types have no limit here.
 - **`ANSI_WARNINGS`.** Each session starts with `ANSI_WARNINGS` on. With `SET ANSI_WARNINGS OFF`
   run in the tab, the server cuts a value too long for its column and says nothing, so an Apply
-  then sends nothing and says why. `SET ANSI_WARNINGS ON` turns it back on.
+  then sends nothing and says why. `SET ANSI_WARNINGS ON` turns it back on, and runs without
+  dropping the pending changes.
 - **Reading under other code pages.** Text read from a `char`, `varchar` or `text` column is
   decoded with its code page's table. Under the code pages above the table agrees with the
   server's. Under 936 and 950 it does not for some characters (936's `0xA2E3` is a private-use
