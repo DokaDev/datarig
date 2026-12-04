@@ -297,6 +297,29 @@ fn the_run_step_is_ticked_only_by_a_statement_that_ran() {
     assert!(h.app.step_done(step));
 }
 
+/// Three consoles without a connection at 80x24: once the names are at their shortest, the
+/// "no connection" mark gives way too, so two of them or more show beside the `+`. While every
+/// tab fits, the mark keeps its words.
+#[test]
+fn the_no_connection_mark_shrinks_when_the_tabs_do_not_fit() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut h = no_profiles(lang);
+        h.ctrl('t');
+        let words = h.app.i18n.label(datarig_i18n::Label::TabUnbound).to_string();
+        let line = bar(&mut h, 80, 24);
+        assert!(line.contains(&format!(" {words} ×")), "the whole words while the tab fits: {line:?}");
+        h.ctrl('t');
+        h.ctrl('t');
+        assert_eq!((h.overlay_kind(), h.app.tabs.len()), (None, 3));
+        let line = bar(&mut h, 80, 24);
+        assert!(line.matches('×').count() >= 2, "two tabs or more in view: {line:?}");
+        assert!(line.trim_end().ends_with(" +"), "the + after them: {line:?}");
+        if lang == Lang::En {
+            insta::assert_snapshot!("unbound_marks_shrink_en_80x24", line);
+        }
+    }
+}
+
 #[test]
 fn restore_keeps_a_console_without_a_connection_that_has_text_and_drops_a_blank_one() {
     let dirs = Dirs::new("restore");

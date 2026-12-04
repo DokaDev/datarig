@@ -73,8 +73,9 @@ console, `Ctrl+W` closes the tab, `Space 1` .. `Space 9` go to a tab, `Ctrl+Page
   (its connection, database and schema), else on the active tab's connection (not its database
   or schema), else without a connection. A console without one says so in its first line:
   `Space c s` picks one, and a run there asks for one first, then runs.
-- When the tabs do not fit, their names are shortened, then the bar scrolls (`‹` and `›` show
-  that more tabs are hidden) and the `+` stays at its right end.
+- When the tabs do not fit, their names are shortened, then the "no connection" of a tab
+  without a connection ("no conn", then "○"), then the bar scrolls (`‹` and `›` show that more
+  tabs are hidden) and the `+` stays at its right end.
 - `Space t t` (or `:tabs`, `:ls`, `:buffers`) lists the open tabs, the most recently used first
   with the previous one selected, then the tabs closed in this session. Type to filter by name,
   kind, connection, database or schema; `Enter` goes to a tab or brings a closed one back,

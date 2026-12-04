@@ -465,6 +465,8 @@ const SAME_IN_KO: &[&str] = &[
     // Short marks that fit a tab title or a tree row; the help explains them.
     "tab.read_only",
     "explorer.read_only",
+    // The one-character form of a tab's "no connection" when the tabs do not fit.
+    "tab.unbound_mark",
     // The input mode indicator shows both scripts in either language.
     "status.hangul",
     // Protocol, tool and format names.
