@@ -744,7 +744,7 @@ Reserved (tree): `j` `k` `h` `l` `Up` `Down` `Left` `Right` `Enter` `n` `/` `q` 
 
 ## `overlay.script_tree.name` [text]
 
-The folder tree of the saved queries: its name field (save as) or filter (open); of the folder chooser: its filter; of the file system: its filter, where a text with `/` or a leading `~` is a path `Enter` goes to. While the field is empty, `Left`/`Right` on a folder or file act as in the tree: they close or open the folder, `Left` selects the folder the row is in; in the trees of the profile form's files other than the key file, `.` shows or hides hidden names. Inside `root`.
+The folder tree of the saved queries: its name field (save as) or filter (open); of the folder chooser: its filter; of the file system: its filter, where a text with `/` or a leading `~` is a path `Enter` goes to. While the field is empty, `Left`/`Right` on a folder or file act as in the tree: they close or open the folder, `Left` selects the folder the row is in. Inside `root`.
 
 Reserved (tree: name or filter): `Up` `Down` `Enter` `Tab` `Shift+Tab` `Esc` `Ctrl+S`
 
