@@ -580,7 +580,12 @@ impl App {
             (Some(_), _) => self.scripts.is_some(),
             (None, _) => self.state_dir().is_some(),
         };
-        self.tabs.iter().filter(|t| only.is_none_or(|o| o == t.id) && !t.doc.conflict && t.dirty() && kept(t)).count()
+        // A file tab in conflict counts too while its text is not in its copy (a second
+        // instance keeps none; the copy failed).
+        self.tabs
+            .iter()
+            .filter(|t| only.is_none_or(|o| o == t.id) && (!t.doc.conflict || t.is_file()) && t.dirty() && kept(t))
+            .count()
     }
 
     /// Why the first of the [`App::unsaved`] tabs was not saved, if a save failed.
