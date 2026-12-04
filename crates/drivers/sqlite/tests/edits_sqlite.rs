@@ -260,6 +260,13 @@ async fn all_of_identical_rows_is_applied_only_where_the_table_has_the_columns_r
     let listed = ApplyError::Columns { got: vec!["body".into(), "n".into()] };
     assert_eq!(got.map(|done| done.len()), Err(ApplyFailure { step: Some(1), why: listed }));
     assert_eq!(one(&path, "SELECT group_concat(body, ',') FROM notes WHERE n = 2"), "two,two");
+    // A session that labels result columns with their table (`notes.body`): the read compares
+    // the table's own names of its columns, not the labels.
+    r.run("PRAGMA short_column_names = OFF").await;
+    r.run("PRAGMA full_column_names = ON").await;
+    let (labels, _) = r.rows("SELECT * FROM notes WHERE 0").await;
+    let labels: Vec<&str> = labels.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(labels, ["notes.body", "notes.n"]);
     let applied = r.apply(planned).await.unwrap();
     assert_eq!(applied.iter().map(|a| a.count).collect::<Vec<_>>(), [2, 0, 2]);
     assert_eq!(one(&path, "SELECT group_concat(body, ',') FROM notes WHERE n = 2"), "deux,deux");

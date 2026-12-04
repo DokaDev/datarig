@@ -34,12 +34,14 @@ fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
 }
 
 /// Run one step: the rows a check (or a read of the table's columns) returned, or the rows a
-/// write changed; with the names of the columns it returns (none for a write).
+/// write changed; with the table's names of the columns it returns (none for a write).
 fn run_step(conn: &Connection, step: &Step) -> rusqlite::Result<(u64, Vec<String>)> {
     let mut stmt = conn.prepare(&step.sql)?;
     match step.expect {
         Expect::Rows(_) | Expect::Columns(_) => {
-            let names = stmt.column_names().map(str::to_string).collect();
+            // The table's own name of each column (its origin), not the session's label of it
+            // (`full_column_names` writes `t.k`); none where the library does not tell it.
+            let names = stmt.columns_with_metadata().map(|m| m.origin_name().unwrap_or_default().to_string()).collect();
             let mut rows = stmt.query([])?;
             let mut n = 0u64;
             while rows.next()?.is_some() {
