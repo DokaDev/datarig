@@ -12,8 +12,10 @@ use datarig_core::paths::Paths;
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::secret::{MemoryStore, SecretStore};
 use datarig_i18n::Lang;
+use datarig_tui::app::action::Action;
 use datarig_tui::app::hover::PointerOn;
 use datarig_tui::app::overlay::OverlayKind;
+use datarig_tui::app::tips::STEPS;
 use datarig_tui::app::{AUTOSAVE, Focus, Startup, TabKind};
 use datarig_tui::widgets::tabbar::TabHit;
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
@@ -255,6 +257,44 @@ fn with_no_profile_a_run_says_how_to_add_a_connection() {
     // The key it names works from there.
     h.keys(" cn");
     assert!(h.form_open(), "Space c n opens the new-profile form");
+}
+
+/// The welcome panel's run step is ticked by a statement that ran, not by the run key: with no
+/// profile nothing runs, so the step stays open.
+#[test]
+fn the_run_step_is_ticked_only_by_a_statement_that_ran() {
+    let mut h = no_profiles(Lang::En);
+    h.app.tips.paused = false;
+    let run_step = |h: &mut Harness| {
+        let screen = h.screen(120, 40);
+        let line = screen.lines().find(|l| l.contains("Run your first query")).map(str::to_string);
+        line.unwrap_or_else(|| panic!("no run step on the welcome panel:\n{screen}"))
+    };
+    let line = run_step(&mut h);
+    assert!(line.contains("[ ]"), "{line}");
+    h.ctrl('t');
+    h.keys("i");
+    h.type_text("select 1");
+    h.key(KeyCode::Esc);
+    h.ctrl('e');
+    let status = h.status(120, 40);
+    assert!(status.contains("No connection to run on yet"), "{status}");
+    h.ctrl('w');
+    assert!(h.app.tabs.is_empty(), "the console is closed");
+    let line = run_step(&mut h);
+    assert!(line.contains("[ ]"), "nothing ran, so the step is still open: {line}");
+    // A statement that runs ticks it.
+    let mut h = Harness::connected(Lang::En);
+    h.app.tips.paused = false;
+    let step = STEPS.iter().find(|s| s.action == Action::RunStatement).unwrap();
+    h.ctrl('t');
+    h.keys("i");
+    h.type_text("select 1");
+    h.key(KeyCode::Esc);
+    assert!(!h.app.step_done(step));
+    h.ctrl('e');
+    assert!(h.app.tab().exec.running.is_some());
+    assert!(h.app.step_done(step));
 }
 
 #[test]
