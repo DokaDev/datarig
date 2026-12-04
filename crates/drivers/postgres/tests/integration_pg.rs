@@ -5558,6 +5558,14 @@ async fn a_cancel_whose_dial_never_answers_is_given_up_within_its_bound() {
     });
 }
 
+/// A statement that catches a cancel and then sleeps 12 s. PostgreSQL 17 and older signal the
+/// backend twice for one cancel request (the process, then its process group): when the second
+/// signal comes after the first was caught, it stops the handler's sleep. The outer block catches
+/// that one and sleeps the same way, so the statement ends after a cancel either way.
+const CATCHES_A_CANCEL: &str = "DO $$ BEGIN \
+    BEGIN PERFORM pg_sleep(30); EXCEPTION WHEN query_canceled THEN PERFORM pg_sleep(12); END; \
+    EXCEPTION WHEN query_canceled THEN PERFORM pg_sleep(12); END $$";
+
 /// A cancel is sent once it is written and flushed: a stream whose write side then cannot be
 /// closed (an SSH channel already closed, or one whose end of file never goes out) is never
 /// taken for a cancel that was not sent, and the session works on. The statement here catches
@@ -5566,14 +5574,12 @@ async fn a_cancel_whose_dial_never_answers_is_given_up_within_its_bound() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_written_is_sent_even_when_its_stream_cannot_be_shut_down() {
     let Some(url) = pg_url("a_cancel_written_is_sent_even_when_its_stream_cannot_be_shut_down") else { return };
-    let caught = "DO $$ BEGIN PERFORM pg_sleep(30); \
-                  EXCEPTION WHEN query_canceled THEN PERFORM pg_sleep(12); END $$";
     for (name, later) in [("fails", LaterDials::ShutdownFails), ("hangs", LaterDials::ShutdownHangs)] {
         let tag = format!("sentshut{name}{}", std::process::id());
         let _backends = Backends::new(&url, &tag);
         let (mut q, _, mut obs) = open_cancel_dial(&url, &tag, later).await;
-        start(&q, &mut obs, &tag, caught).await;
-        // Active is not enough: a cancel that lands before the block (and its handler) is
+        start(&q, &mut obs, &tag, CATCHES_A_CANCEL).await;
+        // Active is not enough: a cancel that lands before the blocks (and their handlers) are
         // entered is not caught, and the run would fail instead of ending.
         sleeping(&mut obs, &tag).await;
         q.session.cancel();
