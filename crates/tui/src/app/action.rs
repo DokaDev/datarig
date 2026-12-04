@@ -429,9 +429,10 @@ fn tab_movable_right(a: &App) -> bool {
     has_tab(a) && a.tabs.active_index() + 1 < a.tabs.len()
 }
 
-/// The tab list can open: the welcome panel is not shown and the panes are drawn.
+/// The tab list can open: the panes are drawn (with no tab open, it lists the closed ones; on
+/// the welcome panel too, so a console closed there can come back).
 fn tab_list(a: &App) -> bool {
-    in_workspace(a) && drawn(a)
+    drawn(a)
 }
 
 /// The keyboard help would open below a password prompt, so not while one is open.
@@ -836,7 +837,7 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::NewTab, "tab.new_console", Label::ActionTabNewConsole, anywhere),
     act(Action::CloseTab, "tab.close", Label::ActionTabClose, has_tab),
     act(Action::TabMenu, "tab.menu", Label::ActionTabMenu, tab_drawn),
-    act(Action::ReopenTab, "tab.reopen_closed", Label::ActionTabReopenClosed, in_workspace),
+    act(Action::ReopenTab, "tab.reopen_closed", Label::ActionTabReopenClosed, anywhere),
     act(Action::TabList, "tab.list", Label::ActionTabList, tab_list),
     mv(Action::NextTab, "tab.next", Label::ActionTabNext, has_tab),
     mv(Action::PrevTab, "tab.prev", Label::ActionTabPrev, has_tab),

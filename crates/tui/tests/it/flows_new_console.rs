@@ -13,6 +13,7 @@ use datarig_core::profile::ConnectionConfig;
 use datarig_core::secret::{MemoryStore, SecretStore};
 use datarig_i18n::Lang;
 use datarig_tui::app::hover::PointerOn;
+use datarig_tui::app::overlay::OverlayKind;
 use datarig_tui::app::{AUTOSAVE, Focus, Startup, TabKind};
 use datarig_tui::widgets::tabbar::TabHit;
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
@@ -357,6 +358,29 @@ fn with_no_profile_closing_the_last_console_brings_the_welcome_panel_back() {
     h.app.focus = Focus::Editor;
     h.ctrl('t');
     assert_eq!(h.app.tabs.len(), 1);
+}
+
+/// With no profile, a console closed by mistake comes back from the welcome panel: `Space t u`
+/// and the tab list work there as in the empty workspace.
+#[test]
+fn with_no_profile_a_closed_console_comes_back_from_the_welcome_panel() {
+    let mut h = no_profiles(Lang::En);
+    h.ctrl('t');
+    h.keys("i");
+    h.type_text("select 'kept';");
+    h.key(KeyCode::Esc);
+    h.ctrl('w');
+    assert!(h.app.tabs.is_empty() && h.screen(80, 24).contains("Welcome"));
+    h.keys(" tu");
+    assert_eq!(h.app.tabs.len(), 1, "Space t u brings it back");
+    console_on(&h, None, "select 'kept';");
+    h.ctrl('w');
+    assert!(h.app.tabs.is_empty());
+    h.keys(" tt");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::TabList), "the tab list lists the closed console");
+    h.key(KeyCode::Enter);
+    assert_eq!((h.overlay_kind(), h.app.tabs.len()), (None, 1));
+    console_on(&h, None, "select 'kept';");
 }
 
 #[test]
