@@ -126,7 +126,10 @@ pub(super) async fn rows_within(conn: &mut Conn, text: &str) -> Result<Result<Gr
 /// the text's: not compared). Any other value (numbers, dates and times) is its column's text
 /// when it is as long as the server measured it; an exact number (an integer, `YEAR`,
 /// `DECIMAL`) that is shorter is padded with zeros on the left to that length, which is all a
-/// `YEAR` or a `ZEROFILL` column adds; any other difference is not told (`false`). NULL is NULL.
+/// `YEAR` or a `ZEROFILL` column adds; any other difference is not told (`false`). The statement
+/// sends a value only when that length is at most [`GROUP_PREVIEW`] bytes: a longer one is not
+/// the statement's answer, and its value is not told either, before anything is padded to it.
+/// NULL is NULL.
 fn as_the_column(c: &Column, value: &mut Cell, length: Option<&str>) -> bool {
     use ColumnType::*;
     let Some(v) = value.as_mut() else { return true };
@@ -158,6 +161,9 @@ fn as_the_column(c: &Column, value: &mut Cell, length: Option<&str>) -> bool {
         return true;
     }
     let Some(length) = length.and_then(|l| l.trim().parse::<usize>().ok()) else { return false };
+    if length > GROUP_PREVIEW {
+        return false;
+    }
     if v.len() == length {
         return true;
     }
@@ -268,5 +274,24 @@ mod tests {
         assert_eq!(told(MYSQL_TYPE_VAR_STRING, Some("é"), Some("1")), (s("é"), true));
         assert_eq!(told(MYSQL_TYPE_BLOB, Some("0x41"), Some("1")), (s("0x41"), true));
         assert_eq!(told(MYSQL_TYPE_LONG, None, None), (None, true));
+    }
+
+    #[test]
+    fn a_length_past_the_preview_is_not_told_and_nothing_is_padded_to_it() {
+        use ColumnType::*;
+        // The statement sends a value only when its column's text is at most the preview's size:
+        // an answer stating a longer one is not told, and the value stays as it came.
+        let past =
+            [u64::MAX.to_string(), (1u64 << 40).to_string(), u32::MAX.to_string(), (GROUP_PREVIEW + 1).to_string()];
+        for length in &past {
+            for ty in [MYSQL_TYPE_LONG, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_YEAR, MYSQL_TYPE_NEWDECIMAL, MYSQL_TYPE_DOUBLE]
+            {
+                assert_eq!(told(ty, Some("5"), Some(length)), (Some("5".to_string()), false), "{ty:?} {length}");
+            }
+        }
+        // Up to the preview's size it is padded as before.
+        let (v, ok) = told(MYSQL_TYPE_LONG, Some("5"), Some(&GROUP_PREVIEW.to_string()));
+        assert!(ok);
+        assert_eq!(v, Some(format!("{}5", "0".repeat(GROUP_PREVIEW - 1))));
     }
 }
