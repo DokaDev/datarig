@@ -195,6 +195,30 @@ pub fn clip_middle(s: &str, w: usize) -> String {
     }
 }
 
+/// Shorten `s` to at most `w` columns by cutting its start, `…` in its place: what ends a path
+/// (the folder it names) stays.
+pub fn clip_start(s: &str, w: usize) -> String {
+    if width(s) <= w {
+        return s.to_string();
+    }
+    if w == 0 {
+        return String::new();
+    }
+    let mut kept = Vec::new();
+    let mut used = 1;
+    for g in s.graphemes(true).rev() {
+        let gw = grapheme_width(g);
+        if used + gw > w {
+            break;
+        }
+        used += gw;
+        kept.push(g);
+    }
+    kept.push("…");
+    kept.reverse();
+    kept.concat()
+}
+
 /// The ` · ` parts of `s` that fit `w` columns: the first always (clipped when even it does not
 /// fit), then each next one while it fits whole, so no part is ever cut in its middle.
 pub fn whole_parts(s: &str, w: usize) -> String {

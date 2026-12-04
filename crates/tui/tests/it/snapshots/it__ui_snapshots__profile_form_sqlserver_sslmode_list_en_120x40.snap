@@ -1,6 +1,5 @@
 ---
 source: crates/tui/tests/it/ui_snapshots.rs
-assertion_line: 899
 expression: backend
 ---
 "╭ Explorer ──────────────────╮ 1 console 1 ×                                                                            "
@@ -17,9 +16,9 @@ expression: backend
 "│         │  Basic   SSH   Advanced                                                    Ctrl+N/Ctrl+P section │         │"
 "│         │                                                                                                  │         │"
 "│         │ SSL mode          require ▾   ←/→ change · Enter list                                            │         │"
-"│         │ CA file                                               PEM; checks the server's certificate       │         │"
-"│         │ Client cert         ╭ SSL mode ────────────────────────────────────────────╮ver asks             │         │"
-"│         │ Client key          │ › type to filter                                     │ase                  │         │"
+"│         │ CA file                                              […] Ctrl+O browses; PEM, checks the server… │         │"
+"│         │ Client cert         ╭ SSL mode ────────────────────────────────────────────╮, sent when the ser… │         │"
+"│         │ Client key          │ › type to filter                                     │, without a passphr… │         │"
 "│         │ Environment       No│                                                      │                     │         │"
 "│         │ Startup SQL       En│ disable      no encryption; refused if required      │                     │         │"
 "│         │ Own startup SQL     │ prefer       the login encrypted (Encrypt off)       │                   × │         │"

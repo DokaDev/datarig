@@ -860,12 +860,13 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                     cursor = Some((cx, y));
                 }
                 hits.push((Rect::new(x, y, input_w, 1), FormHit::Input(f)));
-                if f == Field::SshKeyFile {
-                    // The key file picker's button (`Ctrl+O` on the form too).
+                if f.browses() {
+                    // The file picker's button (`Ctrl+O` on the form too).
                     let bx = x + input_w + 1;
-                    let style = hovered(Style::new().fg(th.accent).bg(th.surface_alt), hover == Some(FormHit::KeyFile));
+                    let hit = FormHit::Browse(f);
+                    let style = hovered(Style::new().fg(th.accent).bg(th.surface_alt), hover == Some(hit));
                     let used = put(buf, bx, y, "[…]", room_from(bx), style);
-                    hits.push((Rect::new(bx, y, used, 1), FormHit::KeyFile));
+                    hits.push((Rect::new(bx, y, used, 1), hit));
                     bx + used - 1
                 } else {
                     x + input_w
@@ -882,7 +883,7 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
         } else {
             let hint = match (f, form.source) {
                 (Field::SshKeyFile, _) => Some(Msg::FormSshKeyHint { key: pick_key.clone() }),
-                (Field::Path, _) => Some(Label::FormPathHint.into()),
+                (Field::Path, _) => Some(Msg::FormPathHint { key: pick_key.clone() }),
                 (Field::Password, SourceKind::File) => Some(Label::FormPasswordFile.into()),
                 (Field::Password, _) if form.keychain_ok => Some(Label::FormPasswordKeychain.into()),
                 (Field::Password, _) => Some(Label::FormPasswordPrompt.into()),
@@ -899,9 +900,9 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                     Some(Label::FormSshListHint.into())
                 }
                 (Field::ServerKey, _) => Some(Label::FormServerKeyHint.into()),
-                (Field::TlsCa, _) => Some(Label::FormTlsCaHint.into()),
-                (Field::TlsCert, _) => Some(Label::FormTlsCertHint.into()),
-                (Field::TlsKey, _) => Some(Label::FormTlsKeyHint.into()),
+                (Field::TlsCa, _) => Some(Msg::FormTlsCaHint { key: pick_key.clone() }),
+                (Field::TlsCert, _) => Some(Msg::FormTlsCertHint { key: pick_key.clone() }),
+                (Field::TlsKey, _) => Some(Msg::FormTlsKeyHint { key: pick_key.clone() }),
                 (Field::Color | Field::Icon | Field::Folder, _) => Some(Label::FormPickerHint.into()),
                 (Field::SshSecret, _) => Some(Label::FormSshSecretHint.into()),
                 (Field::SshCommand, _) => Some(Label::FormCommandHint.into()),

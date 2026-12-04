@@ -1,6 +1,5 @@
 ---
 source: crates/tui/tests/it/flows_sessions.rs
-assertion_line: 940
 expression: "h.draw(w, ht).backend()"
 ---
 "╭ Explorer ──────────────────╮╭ Workspace ─────────────────────────────────────────────────────────────────────────────╮"
@@ -16,9 +15,9 @@ expression: "h.draw(w, ht).backend()"
 "│  ▸ ○ pro│  Basic   SSH   Advanced                                                    Ctrl+N/Ctrl+P section │         │"
 "│▾ Startup│                                                                                                  │         │"
 "│    ◇ bro│ SSL mode          disable ▾   ←/→ change · Enter list                                            │         │"
-"│      sta│ CA file                                               PEM; checks the server's certificate       │         │"
-"│    ◇ fk_│ Client cert                                           PEM, sent when the server asks             │         │"
-"│      sta│ Client key  ╭ Startup SQL ─────────────────────────────────────────────────────────╮             │         │"
+"│      sta│ CA file                                              […] Ctrl+O browses; PEM, checks the server… │         │"
+"│    ◇ fk_│ Client cert                                          […] Ctrl+O browses; PEM, sent when the ser… │         │"
+"│      sta│ Client key  ╭ Startup SQL ─────────────────────────────────────────────────────────╮t a passphr… │         │"
 "│  ▸ ◇ my_│ Statement ca│ › type to filter                                                     │             │         │"
 "│  ▸ ◇ rep│ Environment │                                                                      │             │         │"
 "│         │ Startup SQL │ Environment's (reporting)  the Startup SQL its environment maps for… │             │         │"

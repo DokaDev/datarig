@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_form_files.rs
+expression: backend
+---
+"╭ Explorer ────────────╮╭ Workspace ───────────────────────────────────────────╮"
+"│  ＋ New connection   ││                                                      │" Hidden by multi-width symbols: [(4, " ")]
+"│▾╭ Edit connection: shop-file ──────────────────────────────────────────────╮ │"
+"│ │  Basic   Advanced                                  Ctrl+N/Ctrl+P section │ │"
+"│ │                                                                          │ │"
+"│ │ Driver            SQLite ▾   ←/→ change · Enter list                     │ │"
+"│ │ Name              shop-file                                              │ │"
+"│ │ File              /home/me/data/shop.db    […] Ctrl+O browses; must exi… │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ │                    Test    Save    Cancel                                │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ ╰─ Tab/↑↓ move · Ctrl+N/P section · Ctrl+T test · Ctrl+S save · Esc canc… ─╯ │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+"                                                                             EN "

@@ -1,6 +1,7 @@
 //! The folder tree of the saved queries: "save as" with a name field below the
-//! tree, "open" with a filter line; of the file system for the SSH key file and for where an
-//! export goes; and of folders only, to pick one.
+//! tree, "open" with a filter line; of the file system for a file of the profile form (the SSH
+//! key file, the database file, a TLS file) and for where an export goes; and of folders only, to
+//! pick one.
 
 use crate::app::App;
 use crate::app::key_picker::{self, KeyLook};
@@ -35,7 +36,8 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
             Label::ScriptTreeFilter,
         ),
         TreeMode::KeyFile => {
-            (app.i18n.label(Label::KeyPickerTitle), app.i18n.label(Label::KeyPickerKeys), Label::KeyPickerFilter)
+            let keys = if t.file.is_key_file() { Label::KeyPickerKeys } else { Label::FilePickKeys };
+            (app.i18n.label(key_picker::file_title(t.file.field)), app.i18n.label(keys), Label::KeyPickerFilter)
         }
         TreeMode::Folder(pick) => {
             (app.i18n.label(pick.title()), app.i18n.label(Label::FolderPickKeys), Label::ScriptTreeFilter)
@@ -57,6 +59,7 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
     let too_slow = app.i18n.label(Label::ScriptTreeTooSlow).to_string();
     let reading = app.i18n.label(Label::ScriptTreeReading).to_string();
     let kind_unknown = app.i18n.label(Label::ScriptTreeKindUnknown).to_string();
+    let not_utf8 = app.i18n.label(Label::ScriptTreeNotUtf8).to_string();
     let save_here = app.i18n.label(Label::ExportPathSaveHere).to_string();
     let error = t.error.as_ref().map(|e| app.i18n.msg(e).to_string());
     let rows = t.rows();
@@ -106,10 +109,12 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
             // The folder shown, while it is first read: not known yet (the first of those
             // tried is shown only once it is known to be the one).
             TreeRow::Top if t.disk.reading_shown() => (String::new(), Style::new().fg(th.fg).patch(bg)),
-            TreeRow::Top => (
-                if top.ends_with('/') || folder_mode { top.clone() } else { format!("{top}/") },
-                Style::new().fg(th.fg).patch(bg).add_modifier(Modifier::BOLD),
-            ),
+            TreeRow::Top => {
+                let text = if top.ends_with(['/', '\\']) || folder_mode { top.clone() } else { format!("{top}/") };
+                // A folder of the file system too long for its row keeps its end (its name).
+                let text = if key_file || export { crate::text::clip_start(&text, room(x)) } else { text };
+                (text, Style::new().fg(th.fg).patch(bg).add_modifier(Modifier::BOLD))
+            }
             TreeRow::Folder(p) => {
                 if (folder_mode || key_file || export) && icons_on {
                     x += put(buf, x, y, &format!("{} ", icons::FOLDER), room(x), Style::new().fg(th.accent).patch(bg));
@@ -117,10 +122,10 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
                 (format!("{}/", scripts::display_name(p, true)), Style::new().fg(th.accent).patch(bg))
             }
             // Key file mode: the whole name; likely keys stand out, public keys and the like
-            // are dimmed.
+            // are dimmed (the database file's: what does not look like a database is dimmed).
             TreeRow::File(p) if key_file => {
                 let name = p.rsplit('/').next().unwrap_or(p).to_string();
-                let style = match key_picker::key_look(&name) {
+                let style = match key_picker::file_look(t.file.field, &name) {
                     KeyLook::Likely => Style::new().fg(th.accent_warm).patch(bg).add_modifier(Modifier::BOLD),
                     KeyLook::Dim => Style::new().fg(th.fg_dim).patch(bg),
                     KeyLook::Other => Style::new().fg(th.fg).patch(bg),
@@ -165,6 +170,9 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
         }
         if matches!(row, TreeRow::File(p) if t.disk.unknown.contains(p)) {
             put(buf, x + 1, y, &kind_unknown, room(x + 1), Style::new().fg(th.warning).patch(bg));
+        }
+        if matches!(row, TreeRow::File(p) if t.disk.not_utf8.contains(p)) {
+            put(buf, x + 1, y, &not_utf8, room(x + 1), Style::new().fg(th.warning).patch(bg));
         }
     }
     let rule = inner.y + list_h;
