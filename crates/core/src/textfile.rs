@@ -325,7 +325,7 @@ pub fn decode(mut bytes: Vec<u8>) -> Result<(String, Format), Problem> {
 
 /// Strict UTF-16: an odd number of bytes or an unpaired surrogate is refused.
 fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Result<String, Problem> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err(Problem::BadUtf16);
     }
     let units = bytes.chunks_exact(2).map(|c| unit([c[0], c[1]]));
