@@ -20,7 +20,7 @@ use super::table_query::{FIELD_CAP, filter_text};
 use super::*;
 use crate::widgets::grid::Shape;
 use crate::widgets::text_input::TextInput;
-use datarig_core::driver::{ColumnMeta, ReadIn, ValueKind};
+use datarig_core::driver::{ColumnMeta, ReadIn, StorageClass, ValueKind};
 use datarig_core::export;
 use datarig_core::query::{self, Filter, Query, RenderError, Target, Value};
 use std::ops::Range;
@@ -101,12 +101,14 @@ pub(crate) enum NotAdmitted {
 /// a cell's value and a value ticked in the filter dialog (from the rows loaded, from an earlier
 /// load, from a count of the server's). `server_zone`: the server's own time zone (for MySQL's
 /// `SYSTEM`); `now`: the session's values now, which a MySQL `TIMESTAMP` must have been read in.
-/// A MySQL `TIMESTAMP` is taken with the offset of the zone it was read in.
+/// A MySQL `TIMESTAMP` is taken with the offset of the zone it was read in. `class`: the value's
+/// storage class as the driver said it (SQLite, [`admit_class`]), `None` when not said.
 pub(crate) fn admit(
     from: &ValuesFrom<'_>,
     server_zone: Option<&str>,
     now: Option<&datarig_core::driver::SessionValues>,
     v: &str,
+    class: Option<StorageClass>,
 ) -> Result<Value, NotAdmitted> {
     let (d, m) = (from.dialect, from.meta);
     let cols = [export::SqlColumn {
@@ -118,9 +120,18 @@ pub(crate) fn admit(
         undecodable: m.undecodable,
     }];
     let cells = export::sql_cells(d, &cols, from.read_in, server_zone).map_err(NotAdmitted::NotWhole)?;
-    let cell = cells.cell(0, v).map_err(NotAdmitted::NotWhole)?;
+    if let Some(refused) = cells.column_refused(0) {
+        return Err(NotAdmitted::NotWhole(refused));
+    }
+    let taken = cells.cell(0, v);
     let values = d.engine().spec().values;
     let refused = |why| NotAdmitted::NotWhole(export::Refused { column: m.name.clone(), why });
+    if let Some(class) = class
+        && (taken.is_err() || m.kind == ValueKind::Bytes)
+    {
+        return admit_class(m, v, class, values.bytes_shown_prefix());
+    }
+    let cell = taken.map_err(NotAdmitted::NotWhole)?;
     // A MySQL TIMESTAMP is shown in the session's zone: the session reads it back the same only
     // in the zone it was read in.
     if values.shown_in_session_zone(m.kind) {
@@ -147,6 +158,32 @@ pub(crate) fn admit(
         }
         _ => Value::Text(v.to_string()),
     })
+}
+
+/// Value `v` of column `m`, of storage class `class` as the driver said it (SQLite, whose columns
+/// hold values of any class), as a filter compares it exactly, though its text alone is shown as
+/// another kind's is: a blob as bytes (`X'…'`), text as text (text a column's affinity left as
+/// text when it was stored, it leaves as text in a comparison too), a number bare in a number
+/// column (a float's infinity as `9e999`). Refused where the filter would not write it so: a
+/// number of another column (written as text), text that is not UTF-8; and bytes too many.
+fn admit_class(m: &ColumnMeta, v: &str, class: StorageClass, prefix: &str) -> Result<Value, NotAdmitted> {
+    let alike = || NotAdmitted::NotWhole(export::Refused { column: m.name.clone(), why: export::NotWhole::ShownAlike });
+    match class {
+        StorageClass::Blob => {
+            let bytes = hex_bytes(v, prefix).ok_or_else(alike)?;
+            if bytes.len() > MAX_BYTES {
+                return Err(NotAdmitted::TooBig);
+            }
+            Ok(Value::Bytes(bytes))
+        }
+        StorageClass::Text => Ok(Value::Text(v.to_string())),
+        StorageClass::Integer | StorageClass::Real if m.kind.is_number() => Ok(Value::Number(match v {
+            "Inf" => "9e999".to_string(),
+            "-Inf" => "-9e999".to_string(),
+            v => v.to_string(),
+        })),
+        StorageClass::Integer | StorageClass::Real | StorageClass::TextNotUtf8 => Err(alike()),
+    }
 }
 
 impl App {
@@ -277,9 +314,13 @@ impl App {
         if read.len() != cells {
             return Err(unread());
         }
-        // Each value once, in the order selected; NULL apart.
+        // Each value once, in the order selected, with its storage class where the driver said it
+        // (a blob and the text that spells it are two values); NULL apart.
         let mut seen = std::collections::HashSet::new();
-        let distinct: Vec<&str> = read.iter().flatten().map(String::as_str).filter(|v| seen.insert(*v)).collect();
+        let distinct: Vec<(&str, Option<StorageClass>)> = (read.iter().zip(rows.clone()))
+            .filter_map(|(v, r)| v.as_deref().map(|v| (v, rs.class(r, col, v))))
+            .filter(|d| seen.insert(*d))
+            .collect();
         let null = read.iter().any(Option::is_none);
         // Nothing is written without the engine's filter rules. A value compares only on a
         // column whose values have equality; NULL alone is tested with `IS NULL`, whatever the
@@ -297,7 +338,10 @@ impl App {
                 NotCompared::NoEquality => Off::new(Label::TableFilterByValueOffType, self.by_value_type_notice(m)),
             })
         })?;
-        let mut values = distinct.iter().map(|v| self.by_value_value(t, rs, col, v)).collect::<Result<Vec<_>, _>>()?;
+        let mut values = distinct
+            .iter()
+            .map(|&(v, class)| self.by_value_value(t, rs, col, v, class))
+            .collect::<Result<Vec<_>, _>>()?;
         let row = match (pick, values.len(), null) {
             (Pick::Only, 0, _) => Row::new(column.clone(), Op::IsNull),
             (Pick::Exclude, 0, _) => Row::new(column.clone(), Op::IsNotNull),
@@ -331,7 +375,8 @@ impl App {
                 warn(Label::TableFilterByValueNotOneLine),
             )));
         }
-        Ok(Picked { column, shown: self.picked_values(m, &distinct, null), text })
+        let shown: Vec<&str> = distinct.iter().map(|&(v, _)| v).collect();
+        Ok(Picked { column, shown: self.picked_values(m, &shown, null), text })
     }
 
     /// The values of a filter by value as its menu entry names them: one value as the grid
@@ -397,19 +442,21 @@ impl App {
         }
     }
 
-    /// Value `v` of column `col` of result `rs` (as read, not NULL) as the filter compares it,
-    /// or why it is not taken ([`admit`], with the rows' session values and the tab's now).
+    /// Value `v` of column `col` of result `rs` (as read, not NULL, of storage class `class` where
+    /// the driver said it) as the filter compares it, or why it is not taken ([`admit`], with the
+    /// rows' session values and the tab's now).
     fn by_value_value(
         &self,
         t: &Tab,
         rs: &crate::widgets::grid::ResultSet,
         col: usize,
         v: &str,
+        class: Option<StorageClass>,
     ) -> Result<Value, Box<Off>> {
         let m = &rs.columns[col].meta;
         let from = ValuesFrom { dialect: self.tab_dialect(t.id), meta: m, read_in: &rs.read_in };
         let zone = self.tab_keys(t).catalog().and_then(|k| k.server_zone());
-        admit(&from, zone, t.exec.values.as_ref(), v).map_err(|why| {
+        admit(&from, zone, t.exec.values.as_ref(), v, class).map_err(|why| {
             let n = match &why {
                 NotAdmitted::NotWhole(r) => {
                     let reason = self.not_whole_reason(&r.why);

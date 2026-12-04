@@ -4,6 +4,9 @@
 //! * A statement before the last runs to its end: its rows come page by page (`StepRows`), then
 //!   its outcome (`Finished`).
 //! * The last one answers the run: its first page (`Page`) or its outcome (`Done`).
+//! * Every page (`Page`, `StepRows`) comes right after the storage classes of its values that
+//!   their shown form does not say (`Classes`: text spelling a blob, a number or an infinity, and
+//!   text that is not UTF-8), so that a value is written back as what it holds.
 //! * A result with more rows than a page, paged without holding (`PagingMode::NoHold`) outside
 //!   the user's transaction block: its statement ends right after the first page and the row
 //!   that says more follow (`Released` comes before the page), so no lock of the file is left
@@ -25,7 +28,7 @@
 use crate::errors::{db_error, interrupted};
 use crate::session::{Next, Served};
 use crate::values;
-use datarig_core::driver::{Cell, ColumnMeta, DbError, DbEvent, Outcome, PagingMode};
+use datarig_core::driver::{Cell, ColumnMeta, DbError, DbEvent, Outcome, PagingMode, StorageClasses};
 use datarig_core::sql::lexer::{Tok, sqlite::lex};
 use datarig_core::sql::risk::sqlite::repeatable;
 use rusqlite::Rows;
@@ -107,6 +110,8 @@ pub(crate) fn execute(
                     }
                 };
                 let more = next.is_some();
+                let (page, classes) = split(page);
+                s.send(DbEvent::Classes { id, classes });
                 s.send(DbEvent::StepRows { id, index, columns: columns.take(), rows: page, more });
                 if !more {
                     break;
@@ -135,6 +140,8 @@ pub(crate) fn execute(
                 return next;
             }
             s.tx_after(id, false);
+            let (all, classes) = split(all);
+            s.send(DbEvent::Classes { id, classes });
             s.send(DbEvent::Page { id, columns: Some(columns), rows: all, more: false, elapsed: start.elapsed() });
             return Next::Wait;
         }
@@ -180,6 +187,7 @@ pub(crate) fn resume(
             Ok(None) => {
                 drop(rows);
                 s.tx_after(id, false);
+                s.send(DbEvent::Classes { id, classes: StorageClasses::default() });
                 s.send(DbEvent::Page {
                     id,
                     columns: Some(columns),
@@ -225,7 +233,9 @@ fn rows_answer(
         s.send(DbEvent::Released { id });
     }
     let shown = page.len() as u64;
-    s.send(DbEvent::Page { id, columns: Some(columns), rows: page, more, elapsed: start.elapsed() });
+    let (rows_read, classes) = split(page);
+    s.send(DbEvent::Classes { id, classes });
+    s.send(DbEvent::Page { id, columns: Some(columns), rows: rows_read, more, elapsed: start.elapsed() });
     if held { hold(s, id, rows, width, ahead, shown, max_rows) } else { Next::Wait }
 }
 
@@ -236,7 +246,7 @@ fn hold(
     id: u64,
     rows: &mut Rows<'_>,
     width: usize,
-    mut ahead: Option<Vec<Cell>>,
+    mut ahead: Option<values::Classed>,
     mut shown: u64,
     max_rows: Option<u64>,
 ) -> Next {
@@ -250,7 +260,9 @@ fn hold(
                     Ok((page, next)) => {
                         shown += page.len() as u64;
                         let more = next.is_some();
-                        s.send(DbEvent::Page { id, columns: None, rows: page, more, elapsed: start.elapsed() });
+                        let (rows_read, classes) = split(page);
+                        s.send(DbEvent::Classes { id, classes });
+                        s.send(DbEvent::Page { id, columns: None, rows: rows_read, more, elapsed: start.elapsed() });
                         if !more {
                             return Next::Wait;
                         }
@@ -270,8 +282,24 @@ fn hold(
     }
 }
 
-/// A page's rows, and the row read past them when more follow.
-type Page = (Vec<Vec<Cell>>, Option<Vec<Cell>>);
+/// A page's rows (each with the classes of its values that their shown form does not say),
+/// and the row read past them when more follow.
+type Page = (Vec<values::Classed>, Option<values::Classed>);
+
+/// Rows `read` as a page carries them, and the storage classes of their values that their
+/// shown forms do not say, by row in the page ([`DbEvent::Classes`], sent right before it).
+fn split(read: Vec<values::Classed>) -> (Vec<Vec<Cell>>, StorageClasses) {
+    let mut classes = Vec::new();
+    let rows = read
+        .into_iter()
+        .enumerate()
+        .map(|(r, (cells, unsaid))| {
+            classes.extend(unsaid.into_iter().map(|(c, class)| (r, c, class)));
+            cells
+        })
+        .collect();
+    (rows, StorageClasses(classes))
+}
 
 /// The next page of `rows`: `ahead` (the row read past the last page) first, then up to `page`
 /// rows in all, at most `left` (the rows the result may still show; `None`: no limit). The row
@@ -279,28 +307,33 @@ type Page = (Vec<Vec<Cell>>, Option<Vec<Cell>>);
 fn read_page(
     rows: &mut Rows<'_>,
     width: usize,
-    ahead: Option<Vec<Cell>>,
+    ahead: Option<values::Classed>,
     page: usize,
     left: Option<u64>,
 ) -> Result<Page, DbError> {
     let take = left.map_or(page, |l| page.min(usize::try_from(l).unwrap_or(usize::MAX)));
-    let mut out: Vec<Vec<Cell>> = Vec::with_capacity(take);
+    let mut out: Vec<values::Classed> = Vec::with_capacity(take);
     out.extend(ahead.into_iter().take(take));
     while out.len() < take {
         match rows.next().map_err(db_error)? {
-            Some(row) => out.push(values::cells(row, width)),
+            Some(row) => out.push(values::classed(row, width)),
             None => return Ok((out, None)),
         }
     }
     if left.is_some_and(|l| l <= out.len() as u64) {
         return Ok((out, None));
     }
-    let next = rows.next().map_err(db_error)?.map(|row| values::cells(row, width));
+    let next = rows.next().map_err(db_error)?.map(|row| values::classed(row, width));
     Ok((out, next))
 }
 
 /// Every row of `rows`, read a page at a time, the first `cap` of them kept.
-fn read_to_end(rows: &mut Rows<'_>, width: usize, page: usize, cap: Option<u64>) -> Result<Vec<Vec<Cell>>, DbError> {
+fn read_to_end(
+    rows: &mut Rows<'_>,
+    width: usize,
+    page: usize,
+    cap: Option<u64>,
+) -> Result<Vec<values::Classed>, DbError> {
     let mut kept = Vec::new();
     let mut ahead = None;
     loop {

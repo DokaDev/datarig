@@ -89,6 +89,11 @@ pub struct GridCopy {
     /// dates or times from text, whatever the column it came from.
     pub pending: Vec<bool>,
     pub rows: Vec<Vec<Value>>,
+    /// The values kept by their storage class as the driver said it (SQLite), which their text
+    /// alone would not let be pasted (a blob, a float's infinity, a number of a column whose
+    /// values are stored as they come): their row and column here, and their class. Pasted only
+    /// where an edit writes that text as that very class ([`App::copy_class_refused`]).
+    pub classes: Vec<(usize, usize, datarig_core::driver::StorageClass)>,
 }
 
 /// The last paste into a grid, read again by `space d V` while it is the newest change: the
@@ -698,6 +703,7 @@ impl App {
             target
                 .map(|m| self.i18n.msg(&m).to_string())
                 .or_else(|| copy.and_then(|c| self.copy_style_refused(c, &plan)))
+                .or_else(|| copy.and_then(|c| self.copy_class_refused(c, &plan)))
         });
         let mut plan = plan;
         if let Some(c) = copy {
@@ -989,6 +995,25 @@ impl App {
                 Ok(o) | Err(o) => o,
             };
             Some(self.i18n.msg(&Msg::EditPasteRegisterZone { column, from: from.clone(), to }).to_string())
+        })
+    }
+
+    /// Why cells copied in a grid are not pasted as `plan` lays them: a value kept by its storage
+    /// class ([`GridCopy::classes`]: a blob, a float's infinity, a number its text alone does not
+    /// tell) lands in a column whose edit writes its text as another class, or of an engine whose
+    /// values have none of their own.
+    fn copy_class_refused(&self, copy: &GridCopy, plan: &PastePlan) -> Option<String> {
+        let t = self.tab();
+        let rs = rows_of(t)?;
+        let values = self.tab_dialect(t.id).engine().spec().values;
+        plan.map.iter().find_map(|&(j, c)| {
+            let kind = export::Kind::from(rs.columns.get(c)?.meta.kind);
+            let other = copy.classes.iter().filter(|(_, col, _)| *col == j).any(|&(r, _, class)| {
+                let text = copy.rows.get(r).and_then(|row| row.get(j));
+                !matches!(text, Some(Value::Text(v)) if values.literal_class(kind, v) == Some(class))
+            });
+            let column = copy.columns.get(j).map(|m| m.name.clone()).unwrap_or_default();
+            other.then(|| self.i18n.msg(&Msg::EditPasteRegisterClass { column }).to_string())
         })
     }
 

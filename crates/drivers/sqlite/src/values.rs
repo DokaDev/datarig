@@ -2,7 +2,7 @@
 //! column's declared type gives its kind by the library's affinity rules, and each value is
 //! written by its own storage class, never lossily.
 
-use datarig_core::driver::{Cell, ColumnMeta, ColumnOrigin, ValueKind};
+use datarig_core::driver::{Cell, ColumnMeta, ColumnOrigin, StorageClass, ValueKind};
 use rusqlite::types::ValueRef;
 use rusqlite::{Row, Statement};
 
@@ -53,7 +53,41 @@ pub(crate) fn kind_of(declared: &str) -> ValueKind {
 
 /// The `width` cells of a row.
 pub(crate) fn cells(row: &Row<'_>, width: usize) -> Vec<Cell> {
-    (0..width).map(|i| row.get_ref(i).ok().and_then(cell)).collect()
+    classed(row, width).0
+}
+
+/// A row as read: its cells, and the storage class of each value its shown form does not say,
+/// by column ([`StorageClass::of_shown`]).
+pub(crate) type Classed = (Vec<Cell>, Vec<(usize, StorageClass)>);
+
+/// The `width` cells of a row, and the class of each value whose form does not say it: text
+/// spelling a blob, a number or an infinity, and text that is not UTF-8 (shown as bytes are).
+pub(crate) fn classed(row: &Row<'_>, width: usize) -> Classed {
+    let mut unsaid = Vec::new();
+    let cells = (0..width)
+        .map(|i| {
+            let value = row.get_ref(i).ok()?;
+            let shown = cell(value)?;
+            let class = class(value)?;
+            if StorageClass::of_shown(&shown) != class {
+                unsaid.push((i, class));
+            }
+            Some(shown)
+        })
+        .collect();
+    (cells, unsaid)
+}
+
+/// The storage class of one value; `None` for NULL.
+pub(crate) fn class(value: ValueRef<'_>) -> Option<StorageClass> {
+    Some(match value {
+        ValueRef::Null => return None,
+        ValueRef::Integer(_) => StorageClass::Integer,
+        ValueRef::Real(_) => StorageClass::Real,
+        ValueRef::Text(t) if std::str::from_utf8(t).is_err() => StorageClass::TextNotUtf8,
+        ValueRef::Text(_) => StorageClass::Text,
+        ValueRef::Blob(_) => StorageClass::Blob,
+    })
 }
 
 /// One value, by its storage class: `None` for NULL, an integer in decimal, a real as the

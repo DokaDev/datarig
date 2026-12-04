@@ -243,6 +243,7 @@
 "edit.paste.zone_server" = "the server's time zone, which is not known"
 "edit.paste.register_zone_other" = "column “{column}” was copied as times in time zone {from}, without an offset; this column reads them in its session's zone"
 "edit.paste.register_style" = "column “{column}” was copied as text whose dates and times are written in {from}; this session reads such text in {to}, maybe as other values"
+"edit.paste.register_class" = "column “{column}” holds values whose kind their text does not say (a blob and the text that spells it look alike), and this column would store that text as another kind"
 "edit.paste.style" = "DateStyle {date}, IntervalStyle {interval}, TimeZone {zone}"
 "edit.paste.style_unknown" = "settings not known"
 "edit.paste.register_target_style" = "column “{column}” of this result was read in {from}, and the session now reads such text in {to}: run the query again first"

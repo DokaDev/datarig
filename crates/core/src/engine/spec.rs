@@ -2,7 +2,8 @@
 
 use super::{CountInTx, EngineId, Fact, OpenVerdict, ReadOnlyProof, ServerFacts, Support, TxStatement, TxVerdict, Why};
 use crate::driver::{
-    ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
+    ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
+    ValueKind,
 };
 use crate::edit::{Invalid, TableColumn};
 use crate::export::keyset::NotKeyset;
@@ -242,6 +243,18 @@ pub trait ValueRules: Sync {
     /// its offset after it (`'2024-01-01 10:00:00+02:00'`) as that instant, so that copy as SQL
     /// and an SQL export may write it so ([`SqlCells::literal`]).
     fn zoned_literal(&self, f: &ServerFacts) -> Support;
+
+    /// Value `v` of storage class `class`, as the driver read it (an engine whose columns hold
+    /// values of any class says each value's: [`crate::driver::DbEvent::Classes`]), as an SQL
+    /// literal of that class whatever its column's type; `None` where there is none (text that
+    /// is not UTF-8), and on an engine whose driver never says a value's class.
+    fn class_literal(&self, class: StorageClass, v: &str) -> Option<String>;
+
+    /// The storage class literal [`ValueRules::literal`] writes for `v` of `kind` holds, on an
+    /// engine whose values each have one ([`ValueRules::class_literal`]): what an edit writing
+    /// `v` into a column of `kind` stores (before the column's affinity converts it). `None` on
+    /// every other engine.
+    fn literal_class(&self, kind: Kind, v: &str) -> Option<StorageClass>;
 }
 
 /// How an engine's tables are read for an export.

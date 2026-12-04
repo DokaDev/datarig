@@ -40,7 +40,9 @@ use super::tabs::TableRef;
 use super::*;
 use datarig_core::driver::keys::{Generated, InsertPlan, insert_source, update_source};
 use datarig_core::driver::structure::TableStructure;
-use datarig_core::driver::{Cell, ColumnMeta, DbError, ExportBatch, ExportGuard, ExportRead, ReadIn, ValueKind};
+use datarig_core::driver::{
+    Cell, ColumnMeta, DbError, ExportBatch, ExportGuard, ExportRead, ReadIn, StorageClass, ValueKind,
+};
 use datarig_core::engine::Fact;
 use datarig_core::export::keyset::{self, Keyset};
 use datarig_core::export::stream::{BadDelimited, Delimited, Quote, RowSink, TextWriter};
@@ -385,6 +387,12 @@ struct Spec {
     /// Whether the server whose rules the SQL formats write by reads a time zone offset after a
     /// time ([`SqlCells::literal`]).
     offsets: datarig_core::engine::Support,
+    /// The SQL formats write each value as the literal of its own storage class where the driver
+    /// said it (SQLite: the result's classes are known), each column then taken as it is
+    /// ([`Kind::Literal`]); a value whose class was not said, as its column's kind writes it.
+    literals: bool,
+    /// The classes the driver said of the result's rows held (for an export of them).
+    held: Option<datarig_core::results::Classes>,
     /// The source's column names (every column): a stream whose columns differ is refused.
     source: Vec<String>,
     /// The source's columns' kinds and type names (every column): an SQL format, whose values
@@ -1849,6 +1857,8 @@ impl App {
             sql,
             written,
             offsets,
+            literals: rs.classes.is_some(),
+            held: if db { None } else { rs.classes.clone() },
             source: rs.columns.iter().map(|c| c.meta.name.clone()).collect(),
             source_types: rs.columns.iter().map(|c| (c.meta.kind, c.meta.type_name.clone())).collect(),
             source_code_page: rs.columns.iter().map(|c| (c.meta.ascii_whole_only, c.meta.undecodable)).collect(),
@@ -1990,9 +2000,14 @@ fn write(
     end.send(ExportNews::Ready { path: path.clone() });
     let columns: Vec<core_export::Column> =
         spec.columns.iter().map(|(name, kind)| core_export::Column { name, kind: *kind }).collect();
+    // Each value of an SQL format written as a literal already: its columns taken as they are.
+    let literals = spec.literals && spec.sql.is_some();
     let written: Vec<core_export::Column> = match &spec.sql {
-        Some(SqlTarget::Insert { written, .. }) => written.iter().map(|(i, _)| columns[*i]).collect(),
-        _ => columns.clone(),
+        Some(SqlTarget::Insert { written, .. }) => {
+            written.iter().map(|(i, _)| super::copy::as_written(columns[*i], literals)).collect()
+        }
+        Some(SqlTarget::Update { .. }) => columns.iter().map(|c| super::copy::as_written(*c, literals)).collect(),
+        None => columns.clone(),
     };
     let format = match (&spec.format, &spec.sql) {
         // Not text: its own writer below.
@@ -2239,6 +2254,7 @@ fn local_rows<S: RowSink>(
     io: &dyn Fn(std::io::Error) -> Failure,
 ) -> Stopped {
     let mut stopped = Stopped::Done;
+    let mut at = snap.first();
     let read = snap.for_each_chunk(BATCH_ROWS, |rows| {
         match ctl.try_recv() {
             Ok(Ctl::Cancel | Ctl::Drop) => {
@@ -2256,10 +2272,12 @@ fn local_rows<S: RowSink>(
                 return false;
             }
         }
-        if let Err(f) = write_rows(w, spec, rows, io) {
+        let held = |k: usize, c: usize, v: &str| spec.held.as_ref().map(|h| h.of(at + k, c, v));
+        if let Err(f) = write_rows(w, spec, rows, io, &held) {
             stopped = Stopped::Failed(f);
             return false;
         }
+        at += rows.len();
         progress.tick(w.rows_written(), w.bytes(), false);
         true
     });
@@ -2293,6 +2311,8 @@ fn db_rows<S: RowSink>(
     let mut queued: std::collections::VecDeque<tokio::sync::mpsc::Receiver<ExportBatch>> = Default::default();
     // The app's word taken between two batches.
     let mut said: Option<Next> = None;
+    // The storage classes the driver said of the next batch's values (`ExportBatch::Classes`).
+    let mut classes: Option<datarig_core::results::Classes> = None;
     loop {
         if rows.is_none() {
             rows = queued.pop_front();
@@ -2317,8 +2337,11 @@ fn db_rows<S: RowSink>(
                     return Stopped::Failed(Failure::SchemaChanged);
                 }
             }
+            Next::Batch(Some(ExportBatch::Classes(page))) => classes = Some(datarig_core::results::Classes::new(&page)),
             Next::Batch(Some(ExportBatch::Rows(batch))) => {
-                if let Err(f) = write_rows(w, spec, &batch, io) {
+                let batch_classes = classes.take();
+                let of_batch = |k: usize, c: usize, v: &str| batch_classes.as_ref().map(|b| b.of(k, c, v));
+                if let Err(f) = write_rows(w, spec, &batch, io, &of_batch) {
                     return Stopped::Failed(f);
                 }
                 progress.tick(w.rows_written(), w.bytes(), false);
@@ -2337,8 +2360,11 @@ fn db_rows<S: RowSink>(
                 // Sent once the session answered: whatever it still has in the channel first.
                 while let Some(rx) = rows.as_mut().or(queued.front_mut()) {
                     match rt.block_on(rx.recv()) {
+                        Some(ExportBatch::Classes(page)) => classes = Some(datarig_core::results::Classes::new(&page)),
                         Some(ExportBatch::Rows(batch)) => {
-                            if let Err(f) = write_rows(w, spec, &batch, io) {
+                            let batch_classes = classes.take();
+                            let of_batch = |k: usize, c: usize, v: &str| batch_classes.as_ref().map(|b| b.of(k, c, v));
+                            if let Err(f) = write_rows(w, spec, &batch, io, &of_batch) {
                                 return Stopped::Failed(f);
                             }
                         }
@@ -2379,18 +2405,25 @@ fn same_columns(spec: &Spec, cols: &[ColumnMeta]) -> bool {
 
 /// Write `rows` of the source as `spec` says: the picked columns, SQL's values as its rules
 /// write them (a value that is not written whole fails the export, with its column; a value
-/// written into the SQL text as what the server reads, [`SqlCells::literal`]). In every format,
-/// a value its code page does not let be read whole, or that the driver could not decode, fails
-/// the export too ([`core_export::code_page_refused`]).
+/// written into the SQL text as what the server reads, [`SqlCells::literal`]; with
+/// [`Spec::literals`], each as the literal of its own storage class where `classes` says it, by
+/// its row in `rows` and its column in the source, [`SqlCells::class_literal`]). In every
+/// format, a value its code page does not let be read whole, or that the driver could not
+/// decode, fails the export too ([`core_export::code_page_refused`]).
 fn write_rows<S: RowSink>(
     w: &mut S,
     spec: &Spec,
     rows: &[Vec<Cell>],
     io: &dyn Fn(std::io::Error) -> Failure,
+    classes: &dyn Fn(usize, usize, &str) -> Option<StorageClass>,
 ) -> Result<(), Failure> {
+    let dialect = match &spec.sql {
+        Some(SqlTarget::Insert { dialect, .. } | SqlTarget::Update { dialect, .. }) if spec.literals => Some(*dialect),
+        _ => None,
+    };
     // A row at a time: what is formatted and held beside the batch is one row's text, however
     // wide the rows.
-    for r in rows {
+    for (k, r) in rows.iter().enumerate() {
         let picked = spec
             .pick
             .iter()
@@ -2403,12 +2436,19 @@ fn write_rows<S: RowSink>(
                 }) {
                     return Err(refused);
                 }
-                match (&spec.cells, v) {
-                    (Some(cells), Some(v)) if spec.written.get(i).copied().unwrap_or(false) => {
-                        cells.literal(i, v, &spec.offsets).map(Some)
-                    }
-                    (Some(cells), Some(v)) => cells.cell(i, v).map(Some),
-                    (_, v) => Ok(v.map(Cow::Borrowed)),
+                let taken = |cells: &SqlCells, v| match spec.written.get(i).copied().unwrap_or(false) {
+                    true => cells.literal(i, v, &spec.offsets),
+                    false => cells.cell(i, v),
+                };
+                match (&spec.cells, v, dialect) {
+                    (Some(cells), Some(v), Some(d)) => match classes(k, c, v) {
+                        Some(class) => cells.class_literal(d, i, v, class).map(|l| Some(Cow::Owned(l))),
+                        None => {
+                            taken(cells, v).map(|t| Some(core_export::sql_value(d, spec.columns[i].1, Some(&t)).into()))
+                        }
+                    },
+                    (Some(cells), Some(v), None) => taken(cells, v).map(Some),
+                    (_, v, _) => Ok(v.map(Cow::Borrowed)),
                 }
             })
             .collect::<Result<Vec<Option<Cow<str>>>, Refused>>()

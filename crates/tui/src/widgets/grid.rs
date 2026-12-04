@@ -97,6 +97,10 @@ pub struct ResultSet {
     /// The user's changes of its cells and what may change them: kept with the result, so a
     /// parked result keeps its own.
     pub edit: Box<crate::app::edit::EditState>,
+    /// The storage classes of its values that their shown form does not say, as the driver said
+    /// them page by page (SQLite: [`datarig_core::driver::DbEvent::Classes`]); `None` when a page
+    /// came without them (any other engine's, whose values are of their column's type).
+    pub classes: Option<datarig_core::results::Classes>,
 }
 
 /// Where the pages of a result were read.
@@ -240,6 +244,24 @@ impl ResultSet {
             text_in: None,
             text_check: None,
             edit: Default::default(),
+            classes: None,
+        }
+    }
+
+    /// The storage class of the value at `row` of column `col`, shown as `v`, as read: `None`
+    /// when the driver did not say its result's classes, or the cell holds a change not applied
+    /// (typed, pasted), which is no value read.
+    pub fn class(&self, row: usize, col: usize, v: &str) -> Option<datarig_core::driver::StorageClass> {
+        let classes = self.classes.as_ref()?;
+        self.over(row, col).is_none().then(|| classes.of(row, col, v))
+    }
+
+    /// Another page of rows read, whose first row is row `first`, and the classes the driver
+    /// said of its values: kept, or (said of no value of it) the result's classes no longer known.
+    pub fn classes_page(&mut self, first: usize, classes: Option<&datarig_core::driver::StorageClasses>) {
+        match (self.classes.as_mut(), classes) {
+            (Some(known), Some(page)) => known.add(first, page),
+            _ => self.classes = None,
         }
     }
 

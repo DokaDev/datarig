@@ -8,7 +8,9 @@ use super::{
     SessionRules, SortRules, Support, TextRules, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, TypedName,
     ValueRules, Version, Why,
 };
-use crate::driver::{ColumnMeta, EditFormat, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind};
+use crate::driver::{
+    ColumnMeta, EditFormat, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass, ValueKind,
+};
 use crate::edit::input::{self, TypeName};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::{NotKeyset, expanded};
@@ -530,6 +532,16 @@ impl ValueRules for FamilyValues {
                 Fact::Unknown(Why::EnginesDisagree)
             }
         }
+    }
+
+    /// None: a value is of its column's type, and the driver never says a class.
+    fn class_literal(&self, _: StorageClass, _: &str) -> Option<String> {
+        None
+    }
+
+    /// None: a value is of its column's type.
+    fn literal_class(&self, _: Kind, _: &str) -> Option<StorageClass> {
+        None
     }
 }
 
