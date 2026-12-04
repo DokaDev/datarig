@@ -1,0 +1,433 @@
+//! `.sql` files from anywhere on disk, each in a tab of its own: `:e <path>` and `Space f o` open
+//! one, `Ctrl+S` and `:w` write it (only when asked), `:w <path>` and `Space f a` save a tab as
+//! a file. `*` says the text is not in the file yet; that text is kept in the state folder, so
+//! quitting asks nothing and the next start brings it back. Closing asks. A file changed on
+//! disk is seen when its tab is entered and before each write. Real files in temporary folders.
+use crate::common;
+use common::*;
+use datarig_core::config::Config;
+use datarig_core::driver::{DbCommand, DbEvent};
+use datarig_core::paths::Paths;
+use datarig_core::policy::Policy;
+use datarig_core::profile::ConnectionConfig;
+use datarig_core::scripts::ScriptStore;
+use datarig_core::secret::{MemoryStore, SecretStore};
+use datarig_i18n::{Lang, Msg};
+use datarig_tui::app::overlay::OverlayKind;
+use datarig_tui::app::{AUTOSAVE, Startup};
+use ratatui::crossterm::event::KeyCode;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+struct Dirs(PathBuf);
+
+impl Dirs {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("datarig-files-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["data/scripts", "state", "home/work"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        Dirs(root)
+    }
+    fn paths(&self) -> Paths {
+        Paths { data: Some(self.0.join("data")), state: Some(self.0.join("state")) }
+    }
+    fn home(&self) -> PathBuf {
+        self.0.join("home")
+    }
+    /// `~/work/<name>`, the folder datarig is started from.
+    fn work(&self, name: &str) -> PathBuf {
+        self.home().join("work").join(name)
+    }
+    fn put(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let p = self.work(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+    fn errors_log(&self) -> String {
+        self.paths().errors_log().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+    }
+}
+
+impl Drop for Dirs {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        for d in ["home/work", "home/work/locked"] {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(self.0.join(d), std::fs::Permissions::from_mode(0o755));
+        }
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn config() -> Config {
+    let mut cfg = Config { connections: vec![ConnectionConfig::test_db()], ..Config::default() };
+    cfg.policies.insert("prod", Policy { read_only: true, ..Policy::default() });
+    cfg
+}
+
+/// The app as the binary starts it, on `dirs`: home is `dirs.home()`, started from `~/work`.
+fn launch(cfg: &Config, dirs: &Dirs) -> Harness {
+    let (mut app, clock) = new_app_with_clock(cfg, Lang::En);
+    let store = Arc::new(MemoryStore::new());
+    app.set_secret_store(store.clone() as Arc<dyn SecretStore>);
+    app.set_paths(dirs.paths());
+    let home = dirs.home().to_string_lossy().into_owned();
+    app.set_env_lookup(Arc::new(move |k: &str| (k == "HOME").then(|| home.clone())));
+    app.set_launch_dir(Some(dirs.home().join("work")));
+    let driver = FakeDriver::default();
+    let fake = driver.clone();
+    app.set_drivers(Arc::new(move |name: &str| {
+        matches!(name, "postgres").then(|| Arc::new(fake.clone()) as Arc<dyn datarig_core::driver::Driver>)
+    }));
+    app.launch(Startup::Normal);
+    Harness { app, cancelled: driver.any_cancel.clone(), driver, store, clock }
+}
+
+/// Connected to the test profile of `cfg`, its console's editor focused.
+fn connected_on(cfg: &Config, dirs: &Dirs) -> Harness {
+    let mut h = launch(cfg, dirs);
+    h.explore("local-pg");
+    h.key(KeyCode::Enter);
+    h.meta_db("local-pg", DbEvent::Connected);
+    h.key(KeyCode::Tab);
+    h
+}
+
+/// [`connected_on`] the test profile.
+fn connected(dirs: &Dirs) -> Harness {
+    connected_on(&config(), dirs)
+}
+
+/// Type `text` at the end of the active tab (Normal mode after).
+fn append(h: &mut Harness, text: &str) {
+    h.keys("Go");
+    h.type_text(text);
+    h.key(KeyCode::Esc);
+}
+
+fn text(h: &Harness) -> String {
+    h.app.tab().editor.text()
+}
+
+fn notices(h: &Harness) -> Vec<String> {
+    let mut v: Vec<String> = h.app.notices.iter().map(|n| h.app.i18n.msg(&n.msg).to_string()).collect();
+    v.extend(h.app.status.iter().map(|n| h.app.i18n.msg(&n.msg).to_string()));
+    v.extend(h.app.transient.iter().map(|(n, _)| h.app.i18n.msg(&n.msg).to_string()));
+    v
+}
+
+/// Statements sent to the server since the last call.
+fn sent_statements(h: &mut Harness) -> Vec<String> {
+    h.sent()
+        .into_iter()
+        .filter_map(|c| match c {
+            DbCommand::Execute { statements, .. } => Some(statements),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn e_with_a_path_opens_the_file_in_a_tab_of_its_own() {
+    let dirs = Dirs::new("open");
+    dirs.put("query.sql", b"select 1;\n");
+    let mut h = connected(&dirs);
+    let tabs = h.app.tabs.len();
+    h.command("e ~/work/query.sql");
+    assert_eq!(h.app.tabs.len(), tabs + 1, "a tab of its own\n{}", h.screen(120, 40));
+    assert_eq!(text(&h), "select 1;\n");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains(" query.sql ×"), "the tab is named after the file\n{screen}");
+    assert!(screen.contains("Query · ~/work/query.sql"), "the pane names the path\n{screen}");
+    assert!(screen.contains("local-pg"), "on the active tab's connection\n{screen}");
+    // Relative to the folder datarig was started from, and `../`.
+    h.command("e ./query.sql");
+    assert_eq!(h.app.tabs.len(), tabs + 1, "the same file: its tab");
+    h.command("e ../work/query.sql");
+    assert_eq!(h.app.tabs.len(), tabs + 1, "the same file: its tab");
+}
+
+#[test]
+fn an_edit_shows_a_star_and_ctrl_s_writes_the_file_byte_for_byte() {
+    let dirs = Dirs::new("save");
+    let file = dirs.put("bom.sql", b"\xEF\xBB\xBFselect 1;\r\n");
+    let mut h = connected(&dirs);
+    h.command("e ~/work/bom.sql");
+    assert_eq!(text(&h), "select 1;\n");
+    assert!(!h.screen(120, 40).contains("bom.sql *"), "no star before an edit");
+    append(&mut h, "select 2;");
+    h.advance(AUTOSAVE);
+    assert!(h.screen(120, 40).contains("bom.sql *"), "the star: not in the file yet\n{}", h.screen(120, 40));
+    assert_eq!(std::fs::read(&file).unwrap(), b"\xEF\xBB\xBFselect 1;\r\n", "saved only when asked");
+    h.ctrl('s');
+    // The text (a blank line, then the new one) in the file's own form: its mark and CRLF.
+    assert_eq!(std::fs::read(&file).unwrap(), b"\xEF\xBB\xBFselect 1;\r\n\r\nselect 2;", "its own form");
+    let screen = h.screen(120, 40);
+    assert!(!screen.contains("bom.sql *"), "saved: no star\n{screen}");
+    assert!(screen.contains("Saved bom.sql"), "{screen}");
+    // `:w` too.
+    append(&mut h, "select 3;");
+    h.command("w");
+    assert!(std::fs::read_to_string(&file).unwrap().ends_with("select 2;\r\nselect 3;"));
+}
+
+#[test]
+fn closing_a_file_tab_with_changes_asks_save_drop_or_keep() {
+    let dirs = Dirs::new("close");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let mut h = connected(&dirs);
+    let tabs = h.app.tabs.len();
+    h.command("e ~/work/query.sql");
+    append(&mut h, "select 2;");
+    for keep in [KeyCode::Esc, KeyCode::Enter] {
+        h.ctrl('w');
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "Ctrl+W asks");
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("Close query.sql?"), "{screen}");
+        assert!(screen.contains("s: save to the file, then close"), "{screen}");
+        h.key(keep);
+        assert_eq!(h.app.tabs.len(), tabs + 1, "{keep:?} keeps the tab");
+    }
+    h.ctrl('w');
+    h.keys("d");
+    assert_eq!(h.app.tabs.len(), tabs, "d closes");
+    assert_eq!(std::fs::read(&file).unwrap(), b"select 1;\n", "and drops the changes");
+    h.command("e ~/work/query.sql");
+    append(&mut h, "select 3;");
+    h.ctrl('w');
+    h.keys("s");
+    assert_eq!(h.app.tabs.len(), tabs, "s closes");
+    assert_eq!(std::fs::read(&file).unwrap(), b"select 1;\n\nselect 3;", "after saving");
+}
+
+#[test]
+fn quit_asks_nothing_and_the_next_start_brings_the_unsaved_text_back() {
+    let dirs = Dirs::new("restart");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let cfg = config();
+    let mut h = connected_on(&cfg, &dirs);
+    h.command("e ~/work/query.sql");
+    append(&mut h, "select 'kept';");
+    h.advance(AUTOSAVE);
+    h.command("qa");
+    assert!(h.app.quit, "no question");
+    drop(h);
+    assert_eq!(std::fs::read(&file).unwrap(), b"select 1;\n", "the file as it was");
+    let mut h = launch(&cfg, &dirs);
+    assert!(text(&h).contains("select 'kept';"), "the unsaved text wins\n{}", h.screen(120, 40));
+    assert!(h.screen(120, 40).contains("query.sql *"), "with its star\n{}", h.screen(120, 40));
+}
+
+#[test]
+fn a_clean_tab_changed_on_disk_is_reloaded_when_entered() {
+    let dirs = Dirs::new("reload");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let mut h = connected(&dirs);
+    h.command("e ~/work/query.sql");
+    h.keys("gT");
+    std::fs::write(&file, b"select 'outside';\n").unwrap();
+    h.keys("gt");
+    assert_eq!(text(&h), "select 'outside';\n", "{}", h.screen(120, 40));
+    assert!(notices(&h).iter().any(|n| n == "Reloaded query.sql: it changed on disk"), "{:?}", notices(&h));
+}
+
+#[test]
+fn an_unsaved_tab_changed_on_disk_asks_at_save() {
+    let dirs = Dirs::new("conflict");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let mut h = connected(&dirs);
+    h.command("e ~/work/query.sql");
+    append(&mut h, "select 'mine';");
+    h.keys("gT");
+    std::fs::write(&file, b"select 'outside';\n").unwrap();
+    h.keys("gt");
+    assert!(text(&h).contains("select 'mine';"), "the tab keeps its text");
+    h.ctrl('s');
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Changed outside datarig"), "{screen}");
+    assert!(screen.contains("“query.sql” changed on disk"), "naming the file\n{screen}");
+    h.key(KeyCode::Esc);
+    assert_eq!(std::fs::read(&file).unwrap(), b"select 'outside';\n", "nothing written");
+    h.ctrl('s');
+    h.keys("o");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("select 'mine';"), "o overwrites");
+}
+
+#[test]
+fn save_as_onto_another_existing_file_asks_and_enter_keeps_it() {
+    let dirs = Dirs::new("save-as");
+    let other = dirs.put("other.sql", b"select 'other';\n");
+    let mut h = connected(&dirs);
+    h.keys("i");
+    h.type_text("select 'console';");
+    h.key(KeyCode::Esc);
+    h.command("w ~/work/other.sql");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Replace the file?"), "{screen}");
+    h.key(KeyCode::Enter);
+    assert_eq!(std::fs::read(&other).unwrap(), b"select 'other';\n", "Enter keeps it");
+    h.command("w ~/work/other.sql");
+    h.keys("y");
+    assert_eq!(std::fs::read(&other).unwrap(), b"select 'console';", "y replaces it");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains(" other.sql ×"), "the tab shows the file now\n{screen}");
+    // A new file: no question.
+    h.command("w ~/work/new.sql");
+    assert_eq!(std::fs::read(dirs.work("new.sql")).unwrap(), b"select 'console';");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_file_opens_and_its_save_is_refused_in_words() {
+    let dirs = Dirs::new("read-only");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    set_mode(&file, 0o444);
+    let mut h = connected(&dirs);
+    h.command("e ~/work/query.sql");
+    assert!(h.screen(120, 40).contains("read-only file"), "{}", h.screen(120, 40));
+    append(&mut h, "select 2;");
+    h.ctrl('s');
+    assert_eq!(std::fs::read(&file).unwrap(), b"select 1;\n");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Not saved: query.sql is read-only · :w <path> saves a copy"), "{screen}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_refuses_the_save_in_words() {
+    let dirs = Dirs::new("locked");
+    std::fs::create_dir_all(dirs.work("locked")).unwrap();
+    let file = dirs.put("locked/query.sql", b"select 1;\n");
+    set_mode(&dirs.work("locked"), 0o555);
+    let mut h = connected(&dirs);
+    h.command("e ~/work/locked/query.sql");
+    append(&mut h, "select 2;");
+    h.ctrl('s');
+    assert_eq!(std::fs::read(&file).unwrap(), b"select 1;\n");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Not saved: the folder cannot be written · :w <path> saves elsewhere"), "{screen}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_same_file_through_a_link_focuses_its_tab() {
+    let dirs = Dirs::new("link");
+    dirs.put("query.sql", b"select 1;\n");
+    std::os::unix::fs::symlink(dirs.work("query.sql"), dirs.work("link.sql")).unwrap();
+    let mut h = connected(&dirs);
+    let tabs = h.app.tabs.len();
+    h.command("e ~/work/query.sql");
+    h.keys("gT");
+    h.command("e ~/work/link.sql");
+    assert_eq!(h.app.tabs.len(), tabs + 1, "one tab per file");
+    assert_eq!(text(&h), "select 1;\n", "its tab is active");
+}
+
+#[test]
+fn a_name_still_opens_a_saved_query_and_a_path_into_the_scripts_folder_too() {
+    let dirs = Dirs::new("names");
+    std::fs::create_dir_all(dirs.0.join("data/scripts/reports")).unwrap();
+    std::fs::write(dirs.0.join("data/scripts/reports/daily.sql"), b"select 'daily';\n").unwrap();
+    let mut h = connected(&dirs);
+    h.command("e reports/daily");
+    assert_eq!(h.app.tab().script(), Some("reports/daily.sql"));
+    h.keys("gT");
+    let path = dirs.0.join("data/scripts/reports/daily.sql");
+    h.command(&format!("e {}", path.display()));
+    assert_eq!(h.app.tab().script(), Some("reports/daily.sql"), "the saved query's own tab");
+    assert_eq!(h.app.tabs.len(), 2, "no second tab");
+}
+
+#[test]
+fn files_that_cannot_be_read_exactly_are_refused_in_words() {
+    let dirs = Dirs::new("refused");
+    dirs.put("latin1.sql", b"select 'caf\xE9';\n");
+    let big = dirs.work("dump.sql");
+    std::fs::File::create(&big).unwrap().set_len(21 * 1024 * 1024).unwrap();
+    let mut h = connected(&dirs);
+    let tabs = h.app.tabs.len();
+    h.command("e ~/work/latin1.sql");
+    assert!(h.screen(120, 40).contains("Not opened: latin1.sql is not UTF-8 or UTF-16 text"), "{}", h.screen(120, 40));
+    h.command("e ~/work/dump.sql");
+    assert!(
+        h.screen(120, 40).contains("Not opened: dump.sql is 21 MB; files over 20 MB are not opened here"),
+        "{}",
+        h.screen(120, 40)
+    );
+    assert_eq!(h.app.tabs.len(), tabs, "nothing opened");
+}
+
+/// A CRLF file is edited as lines; its statements are sent with CRLF, as the file holds them
+/// (the bytes a run sent before files were edited as lines). The same for a saved query. A file
+/// of mixed line endings keeps CR in its lines, as before.
+#[test]
+fn statements_of_a_crlf_file_are_sent_with_crlf() {
+    let dirs = Dirs::new("crlf");
+    dirs.put("crlf.sql", b"select 1,\r\n  2;\r\n");
+    dirs.put("mixed.sql", b"select 3,\r\n  4;\n");
+    std::fs::write(dirs.0.join("data/scripts/saved.sql"), b"select 5,\r\n  6;\r\n").unwrap();
+    let cfg = config();
+    let mut store = ScriptStore::open(&dirs.0.join("data"));
+    store.bind("saved.sql", Some(cfg.connections[0].id)).unwrap();
+    let mut h = connected_on(&cfg, &dirs);
+    sent_statements(&mut h);
+    for (open, want) in [
+        ("e saved", "select 5,\r\n  6"),
+        ("e ~/work/crlf.sql", "select 1,\r\n  2"),
+        ("e ~/work/mixed.sql", "select 3,\r\n  4"),
+    ] {
+        h.command(open);
+        h.keys("gg");
+        h.ctrl('e');
+        let sent = sent_statements(&mut h);
+        assert!(sent.iter().any(|s| s.trim_end_matches(';') == want), "{open}: {sent:?}");
+    }
+}
+
+/// A file tab on a read-only profile refuses a write exactly as a console does: nothing is sent.
+#[test]
+fn a_file_tab_on_a_read_only_profile_refuses_a_write_as_a_console_does() {
+    let dirs = Dirs::new("ro-profile");
+    dirs.put("write.sql", b"DELETE FROM shop.users WHERE id = 1;\n");
+    let mut cfg = config();
+    cfg.connections[0].policy = Some("prod".into());
+    let mut h = connected_on(&cfg, &dirs);
+    h.command("e ~/work/write.sql");
+    assert_eq!(text(&h), "DELETE FROM shop.users WHERE id = 1;\n");
+    sent_statements(&mut h);
+    h.ctrl('e');
+    assert!(sent_statements(&mut h).is_empty(), "nothing sent");
+    let blocked = matches!(h.app.status.as_ref().map(|n| &n.msg), Some(Msg::SafetyReadOnlyBlocked { .. }));
+    assert!(blocked, "refused as a console is: {:?}", notices(&h));
+}
+
+/// A file's text never reaches the error log or a notice, even when its save fails.
+#[cfg(unix)]
+#[test]
+fn a_file_that_fails_to_save_never_puts_its_text_in_the_log_or_a_notice() {
+    const MARKER: &str = "zz-marker-5c1e";
+    let dirs = Dirs::new("marker");
+    std::fs::create_dir_all(dirs.work("locked")).unwrap();
+    let file = dirs.put("locked/secret.sql", format!("select '{MARKER}';\n").as_bytes());
+    let mut h = connected(&dirs);
+    h.command("e ~/work/locked/secret.sql");
+    assert!(text(&h).contains(MARKER));
+    set_mode(&dirs.work("locked"), 0o555);
+    append(&mut h, &format!("select '{MARKER}2';"));
+    h.ctrl('s');
+    set_mode(&file, 0o444);
+    h.ctrl('s');
+    h.advance(AUTOSAVE);
+    assert!(!notices(&h).is_empty(), "the failure is said");
+    assert!(notices(&h).iter().all(|n| !n.contains(MARKER)), "{:?}", notices(&h));
+    assert!(!dirs.errors_log().contains(MARKER), "the error log");
+}

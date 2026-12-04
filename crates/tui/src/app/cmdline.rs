@@ -760,10 +760,37 @@ impl App {
                     }
                     return Ok(());
                 }
+                let close = spec.command == command::Command::WriteQuit;
+                // A path saves the tab as a file; a file tab writes its file (neither needs a
+                // data directory).
+                if datarig_core::textfile::path::is_path(arg) {
+                    let path = self.typed_file(arg)?;
+                    self.overlays.close(OverlayKind::Commands);
+                    if self.tabs.is_empty() {
+                        return Ok(());
+                    }
+                    let id = self.tab().id;
+                    self.save_file_as(id, path.clone(), false);
+                    let saved = self
+                        .tabs
+                        .get(id)
+                        .is_some_and(|t| t.doc.file.as_ref().is_some_and(|f| f.path == path) && !t.file_unsaved());
+                    if close && saved {
+                        self.close_or_quit();
+                    }
+                    return Ok(());
+                }
+                if arg.is_empty() && self.tab().is_file() {
+                    self.overlays.close(OverlayKind::Commands);
+                    let id = self.tab().id;
+                    if self.save_file(id) && close {
+                        self.close_or_quit();
+                    }
+                    return Ok(());
+                }
                 if !self.scripts_available() {
                     return err(Msg::Label(Label::ScriptsNoDataDir));
                 }
-                let close = spec.command == command::Command::WriteQuit;
                 let id = self.tab().id;
                 if !arg.is_empty() {
                     let before = self.tab().doc.script.clone();
@@ -898,8 +925,22 @@ impl App {
                     self.open_script_chooser();
                     return Ok(());
                 }
+                // A path (`/`, `~`, `./`, `../`) is a file; anything else a saved query's name.
+                if datarig_core::textfile::path::is_path(arg) {
+                    let path = self.typed_file(arg)?;
+                    self.overlays.close(OverlayKind::Commands);
+                    self.open_file(path);
+                    return Ok(());
+                }
                 self.open_script_named(arg)?;
                 self.overlays.close(OverlayKind::Commands);
+            }
+            (command::Command::EditReload, _) => {
+                if !arg.is_empty() {
+                    return err(Msg::CommandsErrorNoArgs { name });
+                }
+                self.overlays.close(OverlayKind::Commands);
+                self.request_reload()?;
             }
             // Run whenever asked: what cannot run now says why (no transaction, one running, no
             // profile).

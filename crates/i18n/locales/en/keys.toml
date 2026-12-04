@@ -42,6 +42,7 @@
 "group.conn" = "Connection"
 "group.tab" = "Tabs"
 "group.script" = "Saved queries"
+"group.file" = "File"
 "group.result" = "Results"
 "group.monitor" = "Monitor"
 "group.editor" = "Editor"

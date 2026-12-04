@@ -40,6 +40,7 @@
 "group.conn" = "연결"
 "group.tab" = "탭"
 "group.script" = "저장된 쿼리"
+"group.file" = "파일"
 "group.result" = "결과"
 "group.monitor" = "모니터"
 "group.editor" = "편집기"

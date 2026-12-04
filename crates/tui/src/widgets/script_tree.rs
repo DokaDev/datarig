@@ -36,8 +36,13 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
             Label::ScriptTreeFilter,
         ),
         TreeMode::KeyFile => {
-            let keys = if t.file.is_key_file() { Label::KeyPickerKeys } else { Label::FilePickKeys };
-            (app.i18n.label(key_picker::file_title(t.file.field)), app.i18n.label(keys), Label::KeyPickerFilter)
+            let (keys, field) = match t.file.sql {
+                Some(key_picker::SqlPick::Open) => (Label::FilePickOpenKeys, Label::KeyPickerFilter),
+                Some(key_picker::SqlPick::SaveAs(_)) => (Label::FilePickSaveKeys, Label::FilePickSaveName),
+                None if t.file.is_key_file() => (Label::KeyPickerKeys, Label::KeyPickerFilter),
+                None => (Label::FilePickKeys, Label::KeyPickerFilter),
+            };
+            (app.i18n.label(t.file.title()), app.i18n.label(keys), field)
         }
         TreeMode::Folder(pick) => {
             (app.i18n.label(pick.title()), app.i18n.label(Label::FolderPickKeys), Label::ScriptTreeFilter)
@@ -125,7 +130,7 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
             // are dimmed (the database file's: what does not look like a database is dimmed).
             TreeRow::File(p) if key_file => {
                 let name = p.rsplit('/').next().unwrap_or(p).to_string();
-                let style = match key_picker::file_look(t.file.field, &name) {
+                let style = match t.file.look(&name) {
                     KeyLook::Likely => Style::new().fg(th.accent_warm).patch(bg).add_modifier(Modifier::BOLD),
                     KeyLook::Dim => Style::new().fg(th.fg_dim).patch(bg),
                     KeyLook::Other => Style::new().fg(th.fg).patch(bg),

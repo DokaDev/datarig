@@ -139,6 +139,13 @@ pub enum ConfirmAction {
     /// The saved query of tab `tab` changed or went away on disk: `r` reloads it, `o`
     /// overwrites it with the tab's text, `Esc` decides later (nothing is written meanwhile).
     ScriptConflict(super::TabId),
+    /// Closing a file tab whose text is not in its file: `s` save and close, `d` close and
+    /// drop the changes, `Enter`/`Esc` keep it.
+    CloseFile(super::TabId),
+    /// Save a tab as a file over another file that is there (the path is the confirm's).
+    ReplaceFile(super::TabId),
+    /// Read a tab's file (or saved query) again, dropping its changes (`:e!`).
+    ReloadFile(super::TabId),
     /// Copy many rows (the request waits in `App::pending_copy`).
     Copy,
     /// Fetch the rest of the active tab's rows, then copy them all.
@@ -326,6 +333,16 @@ impl Confirm {
                 ];
                 return (buttons, None);
             }
+            ConfirmAction::CloseFile(_) => {
+                let buttons = vec![
+                    (Label::DialogButtonKeep, KeyCode::Esc),
+                    (Label::DialogButtonDiscard, KeyCode::Char('d')),
+                    (Label::DialogButtonSave, KeyCode::Char('s')),
+                ];
+                return (buttons, Some(0));
+            }
+            ConfirmAction::ReplaceFile(_) => (Label::DialogButtonKeep, Label::DialogButtonReplace),
+            ConfirmAction::ReloadFile(_) => (Label::DialogButtonKeep, Label::DialogButtonReload),
             ConfirmAction::Quit => (Label::DialogButtonStay, Label::DialogButtonQuit),
             ConfirmAction::ChangeSource => (Label::DialogButtonCancel, Label::DialogButtonContinue),
             ConfirmAction::CloseTab(_) => (Label::DialogButtonKeep, Label::DialogButtonClose),

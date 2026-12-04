@@ -83,6 +83,8 @@
 "welcome.quit" = "Quit"
 "welcome.paste" = "Paste a connection URL (postgres://, mysql://)"
 "pane.editor.script" = "Query · {name}"
+"pane.editor.file" = "Query · {path}"
+"pane.editor.file_read_only" = "Query · {path} · read-only file"
 "quit.script_conflict" = "A saved query changed on disk and its tab's edits are not saved. Quitting loses them."
 "quit.unsaved" = "A tab's edits could not be saved. Quitting loses them."
 

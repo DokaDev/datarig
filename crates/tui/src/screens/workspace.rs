@@ -193,6 +193,34 @@ fn draw_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> 
     draw_explorer(app, inner, buf, focused)
 }
 
+/// A file tab's pane title: its path (`~` for the home folder), clipped from the left to fit
+/// a pane `width` wide, and "read-only file" when it may not be written.
+fn file_title(app: &App, f: &crate::app::tabs::FileDoc, width: u16) -> datarig_i18n::Localized {
+    let path = datarig_core::textfile::path::display(&f.path, app.home().as_deref());
+    let title = |path: String| match f.read_only {
+        true => app.i18n.msg(&Msg::PaneEditorFileReadOnly { path }),
+        false => app.i18n.msg(&Msg::PaneEditorFile { path }),
+    };
+    // The panel clips its title to the width less 6 columns.
+    let room = (width as usize).saturating_sub(6);
+    let over = crate::text::width(&title(path.clone())).saturating_sub(room);
+    if over == 0 {
+        return title(path);
+    }
+    // `…` and the end of the path, cut at a whole character.
+    let mut cut = 0;
+    let mut dropped = 0;
+    for (i, c) in path.char_indices() {
+        if dropped >= over + 1 {
+            cut = i;
+            break;
+        }
+        dropped += crate::text::width(c.encode_utf8(&mut [0; 4]));
+        cut = i + c.len_utf8();
+    }
+    title(format!("…{}", &path[cut..]))
+}
+
 /// The editor pane of a query tab: the connection bar (or the unbound banner) on its first
 /// line, then the text. Returns where the cursor is.
 fn draw_editor(app: &mut App, area: Rect, buf: &mut Buffer) -> (u16, u16) {
@@ -201,9 +229,10 @@ fn draw_editor(app: &mut App, area: Rect, buf: &mut Buffer) -> (u16, u16) {
         Some(p) => datarig_core::scripts::stem_path(p).to_string(),
         None => crate::widgets::tabbar::document_name(app, app.tab()),
     };
-    let title = match app.tab().is_ddl() {
-        true => app.i18n.msg(&Msg::PaneEditorDdl { name }),
-        false => app.i18n.msg(&Msg::PaneEditorScript { name }),
+    let title = match (&app.tab().doc.file, app.tab().is_ddl()) {
+        (Some(f), _) => file_title(app, f, area.width),
+        (None, true) => app.i18n.msg(&Msg::PaneEditorDdl { name }),
+        (None, false) => app.i18n.msg(&Msg::PaneEditorScript { name }),
     };
     let eb = panel(&title, app.focus == Focus::Editor, area.width);
     let mut einner = eb.inner(area);

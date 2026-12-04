@@ -8,8 +8,11 @@ use datarig_core::driver::{Session, SessionContext};
 use datarig_core::profile::ProfileId;
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::risk::Classifier;
+use datarig_core::textfile::path::FileId;
 use datarig_core::textfile::{Format, Seen};
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::time::Instant;
 
 /// Closed tabs `Space t u` can bring back from memory, newest last (20). Closed
@@ -36,6 +39,9 @@ pub enum TabKind {
     /// The server monitor of a profile (one per profile): its views take the whole tab; no
     /// editor, no results.
     Monitor,
+    /// A `.sql` file from anywhere on disk ([`Doc::file`]): written only when asked; its text
+    /// that is not in the file yet is kept in the state directory meanwhile.
+    File,
 }
 
 /// What a DDL tab shows.
@@ -602,6 +608,43 @@ pub struct Doc {
     pub ddl: Option<DdlTab>,
     /// A Monitor tab's connection, reads and views.
     pub monitor: Option<super::monitor::MonitorTab>,
+    /// A file tab's file.
+    pub file: Option<FileDoc>,
+}
+
+/// The file of a file tab ([`TabKind::File`]). Its version last read or written is
+/// [`Doc::seen`], its form [`Doc::format`]; [`Doc::saved`] is the text last kept (in the
+/// file, or in the copy of the text not saved, `files/<console_id>.sql`).
+#[derive(Clone, Debug)]
+pub struct FileDoc {
+    /// Absolute and UTF-8.
+    pub path: PathBuf,
+    /// The file itself, however its path is spelt: one tab per file (`None`: not known).
+    pub id: Option<FileId>,
+    /// The text as last read from the file or written to it (`None`: not known, the file is
+    /// gone or could not be read). The tab shows `*` while its text differs.
+    pub disk: Option<String>,
+    /// No write permission, as last seen: the pane says so, and a save is refused.
+    pub read_only: bool,
+    /// The text not in the file is in the copy (written, not removed since).
+    pub copy: bool,
+    /// Whether the text differs from [`FileDoc::disk`], at an editor version (drawn every
+    /// frame: the texts are compared once per version).
+    pub unsaved_at: Cell<Option<(u64, bool)>>,
+}
+
+impl FileDoc {
+    /// A file just read (or written) at `path`, with `text`.
+    pub fn new(path: PathBuf, text: &str) -> Self {
+        let id = FileId::of(&path).ok();
+        let read_only = datarig_core::textfile::read_only(&path);
+        FileDoc { path, id, disk: Some(text.to_string()), read_only, copy: false, unsaved_at: Cell::new(None) }
+    }
+
+    /// The file's name, as tabs and messages name it.
+    pub fn name(&self) -> String {
+        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
 }
 
 impl Doc {
@@ -626,6 +669,7 @@ impl Doc {
             table_query: None,
             ddl: None,
             monitor: None,
+            file: None,
         }
     }
 }
@@ -715,7 +759,36 @@ impl Tab {
     /// A query tab: a console or a saved query, whose text is the user's (it is saved, it
     /// runs, its connection can change).
     pub fn is_query(&self) -> bool {
-        matches!(self.kind, TabKind::Console | TabKind::Script)
+        matches!(self.kind, TabKind::Console | TabKind::Script | TabKind::File)
+    }
+
+    /// A file tab (a `.sql` file from disk).
+    pub fn is_file(&self) -> bool {
+        self.kind == TabKind::File
+    }
+
+    /// A file tab whose text is not in its file (`*`): edited since it was read or written, or
+    /// its file is gone.
+    pub fn file_unsaved(&self) -> bool {
+        let Some(f) = &self.doc.file else { return false };
+        let version = self.editor.version();
+        if let Some((v, unsaved)) = f.unsaved_at.get()
+            && v == version
+        {
+            return unsaved;
+        }
+        let unsaved = f.disk.as_deref() != Some(self.editor.text().as_str());
+        f.unsaved_at.set(Some((version, unsaved)));
+        unsaved
+    }
+
+    /// A statement as it is sent: a file whose every line break is CRLF (edited as LF) sends
+    /// its statements with CRLF, the bytes the file holds.
+    pub fn as_sent(&self, statement: String) -> String {
+        match self.doc.format.line_ending {
+            datarig_core::textfile::LineEnding::Crlf => statement.replace('\n', "\r\n"),
+            _ => statement,
+        }
     }
 
     /// The run the row results came from: an earlier run when the last one returned none.
@@ -1101,6 +1174,8 @@ impl Tab {
 /// What `Space t u` needs to bring a closed tab back.
 pub struct ClosedTab {
     pub kind: TabKind,
+    /// A file tab's file (read again from disk when it comes back).
+    pub file: Option<PathBuf>,
     /// A saved query's path (it is read again from disk when it comes back).
     pub script: Option<String>,
     pub console_id: String,
@@ -1256,6 +1331,7 @@ impl TabManager {
         self.closed.push_back(ClosedTab {
             kind: tab.kind,
             script: tab.doc.script.clone(),
+            file: tab.doc.file.as_ref().map(|f| f.path.clone()),
             console_id: tab.doc.console_id.clone(),
             profile: tab.profile,
             kept_profile: tab.doc.kept_profile,

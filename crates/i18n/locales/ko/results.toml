@@ -214,6 +214,7 @@
 "results.tab.changes_plain_short" = "변경"
 "tab.monitor" = "모니터: {name}"
 "tab_list.kind.monitor" = "모니터"
+"tab_list.kind.file" = "파일"
 
 # Bounded count and the planner's estimate of a filtered table's rows.
 "results.title.page_planner" = "{page} / {pages} 페이지 (플래너)"

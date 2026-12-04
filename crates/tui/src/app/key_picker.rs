@@ -44,12 +44,23 @@ pub struct FilePick {
     /// Names that start with `.` are listed: always for the SSH key file, after `.` for the
     /// others.
     pub hidden: bool,
+    /// A `.sql` file to open or a path to save a tab as, instead of a field's file.
+    pub sql: Option<SqlPick>,
+}
+
+/// What the file browser picks a `.sql` file for (`Space f o`, `Space f a`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqlPick {
+    /// A file to open in a tab of its own.
+    Open,
+    /// Where to save tab `.0` as a file.
+    SaveAs(TabId),
 }
 
 impl Default for FilePick {
     /// The SSH key file's (the other modes of the dialog have none).
     fn default() -> Self {
-        Self { field: Field::SshKeyFile, hidden: true }
+        Self { field: Field::SshKeyFile, hidden: true, sql: None }
     }
 }
 
@@ -57,7 +68,26 @@ impl FilePick {
     /// The SSH key file's picker, as it always was. The others: `.` shows and hides hidden
     /// names, a typed path is looked at, a pick is written as the field takes it.
     pub fn is_key_file(self) -> bool {
-        self.field == Field::SshKeyFile
+        self.field == Field::SshKeyFile && self.sql.is_none()
+    }
+
+    /// The picker's title.
+    pub fn title(self) -> Label {
+        match self.sql {
+            Some(SqlPick::Open) => Label::FilePickOpenTitle,
+            Some(SqlPick::SaveAs(_)) => Label::FilePickSaveTitle,
+            None => file_title(self.field),
+        }
+    }
+
+    /// How the picker shows file `name`: `.sql` files as they are and the rest dimmed when it
+    /// picks a `.sql` file (any file may be picked), else as [`file_look`].
+    pub fn look(self, name: &str) -> KeyLook {
+        match self.sql {
+            Some(_) if name.to_ascii_lowercase().ends_with(".sql") => KeyLook::Other,
+            Some(_) => KeyLook::Dim,
+            None => file_look(self.field, name),
+        }
     }
 }
 
@@ -456,7 +486,7 @@ impl App {
             loaded: BTreeSet::new(),
             moving: None,
             disk,
-            file: FilePick { field, hidden: false },
+            file: FilePick { field, hidden: false, sql: None },
         };
         t.show_first(file_start_dirs(&text, home.as_deref(), launch.as_deref()));
         self.overlays.push(Overlay::ScriptTree(t));
@@ -502,7 +532,10 @@ impl App {
         let home = self.home();
         let Some(t) = self.overlays.script_tree_mut() else { return };
         let typed = t.input.text().trim().to_string();
-        if is_path(&typed) {
+        // Saving: a name typed is a file in the folder shown (one listed there is replaced
+        // only once the user says so).
+        let save_name = matches!(t.file.sql, Some(SqlPick::SaveAs(_))) && !typed.is_empty();
+        if is_path(&typed) || save_name {
             let path = typed_path(&typed, home.as_deref(), &t.root);
             // `~` without a home folder: not a place to look at.
             if !path.is_absolute() {
@@ -544,6 +577,15 @@ impl App {
     fn form_file_picked(&mut self, path: PathBuf) {
         let home = self.home();
         let Some(t) = self.overlays.script_tree_mut() else { return };
+        if let Some(sql) = t.file.sql {
+            // `~` without a home folder: not a file to open or write.
+            if !path.is_absolute() {
+                t.error = Some(Label::FilesNoHome.into());
+                return;
+            }
+            self.overlays.close(OverlayKind::ScriptTree);
+            return self.sql_file_picked(sql, path);
+        }
         let field = t.file.field;
         let text = match field_text(field, &path, home.as_deref()) {
             Ok(text) => text,

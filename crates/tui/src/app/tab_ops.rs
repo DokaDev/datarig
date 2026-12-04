@@ -207,6 +207,10 @@ impl App {
     /// columns not said yet), and the workspace state is written (which tabs are open, which
     /// one is active).
     pub(super) fn entered_tab(&mut self) {
+        // A file tab's file is looked at: changed on disk, gone.
+        if self.tab().is_file() {
+            self.check_file(self.tab().id);
+        }
         self.status = self.tab().status.clone();
         self.say_invisible_columns();
         self.save_workspace();
@@ -251,6 +255,10 @@ impl App {
             );
         }
         let Some(t) = self.tabs.get(id) else { return };
+        // A file tab whose text is not in its file: save, drop or keep.
+        if t.file_unsaved() {
+            return self.ask_close_file(id);
+        }
         if self.unsaved(Some(id)) > 0 {
             let details = self.unsaved_error(Some(id)).into_iter().collect();
             let text = if t.script().is_some() { Label::TabCloseUnsaved } else { Label::TabCloseConsoleUnsaved };
@@ -281,7 +289,10 @@ impl App {
         }
         let Some(t) = self.tabs.get(id) else { return };
         let (running, tx) = (t.exec.running.is_some(), t.exec.tx_at_risk());
-        let console = (t.script().is_none() && t.is_query()).then(|| (t.doc.console_id.clone(), t.editor.text()));
+        let console =
+            (t.script().is_none() && t.is_query() && !t.is_file()).then(|| (t.doc.console_id.clone(), t.editor.text()));
+        // A file tab's copy of its text not saved goes with it (its file stays as it is).
+        let copy = t.is_file().then(|| t.doc.console_id.clone());
         let queued = self.take_queued(id).is_some();
         if running {
             self.cancel_in(id);
@@ -298,6 +309,9 @@ impl App {
             if let Some(m) = closed.doc.monitor.as_mut() {
                 m.drop_connection();
             }
+        }
+        if let (Some(c), Some(state)) = (copy, self.state_dir()) {
+            let _ = workspace::remove_unsaved(&state, &c);
         }
         // A file another open tab shows stays where it is (never made, but never trusted).
         if let (Some((c, text)), Some(state)) = (console, self.state_dir())
@@ -333,7 +347,7 @@ impl App {
     /// The console `id` of a tab just closed, with `text`, goes to the trash. Text nobody
     /// wrote (an empty console) is not kept; its file just goes. When the
     /// trash cannot take it the file stays (the next launch recovers it) and the user is told.
-    fn trash_closed(&mut self, state: &Path, id: &str, text: &str) {
+    pub(super) fn trash_closed(&mut self, state: &Path, id: &str, text: &str) {
         let result = if persist::unwritten(text) {
             workspace::remove_console(state, id).map(|()| None)
         } else {
@@ -382,6 +396,10 @@ impl App {
 
     /// Closed tab `c`, taken off the list, comes back and becomes active.
     fn bring_back(&mut self, mut c: tabs::ClosedTab) {
+        // A file tab: its file, read again (its tab, if open).
+        if let Some(path) = c.file.take() {
+            return self.open_file(path);
+        }
         let mut written = false;
         if let (Some(name), Some(state)) = (c.trashed.clone(), self.state_dir()) {
             // Its file comes back out of the trash (under a new id); the text is the same.

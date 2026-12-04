@@ -122,7 +122,14 @@ pub(crate) fn draw_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
         Some(tx) => app.tx_choice_keys(c.action, tx.commit),
         None => app.i18n.label(c.keys),
     };
-    let (title, text) = (app.i18n.label(c.title), app.i18n.msg(&c.text));
+    // A file's close question names the file in its title.
+    let title = match (c.action, &c.path) {
+        (crate::app::overlay::ConfirmAction::CloseFile(_), Some(name)) => {
+            app.i18n.msg(&datarig_i18n::Msg::FilesCloseTitle { name: name.clone() })
+        }
+        _ => app.i18n.label(c.title),
+    };
+    let text = app.i18n.msg(&c.text);
     // Four buttons (commit or roll back first) need more room, and so does a statement.
     let w = match (&c.tx, &c.statement) {
         (Some(_), _) => area.width.saturating_sub(4).min(76),

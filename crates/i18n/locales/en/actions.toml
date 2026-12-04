@@ -105,6 +105,8 @@
 "action.script.save_as" = "Save query as…"
 "action.script.rename" = "Rename this saved query"
 "action.script.open" = "Open a saved query"
+"action.file.open" = "Open a file…"
+"action.file.save_as" = "Save as a file…"
 "action.script.delete" = "Delete this saved query"
 "action.form.pick_key_file" = "Browse for a file"
 "action.export.pick_path" = "Export dialog: pick where the file goes"
