@@ -292,7 +292,7 @@ impl App {
             f.paste(text);
         } else if self.focus == Focus::Tree && self.explorer.filtering && self.overlays.is_empty() {
             self.explorer.filter.insert_str(text);
-        } else if self.overlays.is_empty() && (self.focus == Focus::Tree || self.profiles.is_empty()) {
+        } else if self.overlays.is_empty() && (self.focus == Focus::Tree || self.welcome_shown()) {
             // The explorer or the welcome panel: a connection URL makes a new profile.
             self.paste_dsn(text);
         } else if self.overlays.is_empty() && self.monitor_filtering() {
@@ -308,7 +308,7 @@ impl App {
         } else if self.overlays.is_empty() && self.focus == Focus::Results && !self.tabs.is_empty() {
             // A range into the grid's rows.
             self.grid_paste(text);
-        } else if self.overlays.is_empty() && self.focus == Focus::Editor && !self.profiles.is_empty() {
+        } else if self.overlays.is_empty() && self.focus == Focus::Editor && !self.tabs.is_empty() {
             let t = self.tab_mut();
             let ev = t.editor.paste(text);
             t.popup = None;
@@ -998,7 +998,7 @@ impl App {
                 self.tab_bar_menu(x, y)
             }
             // The welcome panel (no profile yet), or a query tab's editor.
-            MouseEventKind::Down(MouseButton::Right) if inside(l.editor) && self.profiles.is_empty() => {
+            MouseEventKind::Down(MouseButton::Right) if inside(l.editor) && self.welcome_shown() => {
                 self.open_welcome_menu((x, y))
             }
             MouseEventKind::Down(MouseButton::Right)
@@ -1099,7 +1099,8 @@ impl App {
 
     /// A click on the document tab bar at column `x`, by what was drawn there: a
     /// tab becomes active (`close`: a middle click closes it, asking first as `Ctrl+W` does); a
-    /// scroll mark activates the nearest hidden tab on its side. The focus stays where it is.
+    /// scroll mark activates the nearest hidden tab on its side; `+` opens a new console as
+    /// `Ctrl+T` does. The focus stays where it is (but for the new console's).
     /// A left press on a tab's body may start a drag of it (`app::tab_drag`).
     fn tab_bar_click(&mut self, x: u16, close: bool) {
         use crate::widgets::tabbar::TabHit;
@@ -1110,6 +1111,12 @@ impl App {
             TabHit::More(_) => return,
             // Its `×`: closed as `Ctrl+W` does, asking first.
             TabHit::Close(i) => (i, true),
+            // A middle click on `+` does nothing.
+            TabHit::New if close => return,
+            TabHit::New => {
+                self.overlays.close(OverlayKind::CellViewer);
+                return self.new_tab();
+            }
         };
         self.overlays.close(OverlayKind::CellViewer);
         self.switch_tab(|m| m.activate(index));
@@ -1147,7 +1154,7 @@ impl App {
         self.pointer.clicks = if again { (self.pointer.clicks + 1).min(3) } else { 1 };
         let double = self.pointer.clicks == 2;
         self.pointer.last_click = Some((Instant::now(), x, y));
-        if self.profiles.is_empty() {
+        if self.welcome_shown() {
             if inside(l.editor) {
                 self.focus = Focus::Editor;
             }

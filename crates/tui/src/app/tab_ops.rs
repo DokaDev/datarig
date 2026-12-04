@@ -19,10 +19,11 @@ pub(super) fn at_risk(running: bool, queued: bool, tx: bool, texts: [Label; 4]) 
 }
 
 impl App {
-    /// `Ctrl+T`: a new, empty console tab. In the explorer, where its selected row is, as
-    /// the row's menu opens it (its profile, database and schema: [`App::console_here`]);
-    /// elsewhere (or on a row without a profile) on the active tab's profile, else on one picked
-    /// in the quick connect list.
+    /// `Ctrl+T` (also `:new` and the tab bar's `+`): a new, empty console tab. In the explorer,
+    /// where its selected row is, as the row's menu opens it (its profile, database and schema:
+    /// [`App::console_here`]); elsewhere (or on a row without a profile) on the active tab's
+    /// profile, else (no profile there, or no tab) without a connection: a run there asks for
+    /// one. With no profile at all this is how the welcome panel opens a console.
     pub(super) fn new_tab(&mut self) {
         if self.focus == Focus::Tree
             && let Some(row) = self.explorer_row()
@@ -30,19 +31,19 @@ impl App {
         {
             return;
         }
-        match self.tab().profile {
-            Some(id) => {
-                self.open_console(id, true);
-            }
-            None => self.open_quick(QuickPurpose::NewConsole),
-        }
+        self.open_console_on(self.tab().profile, true);
     }
 
     /// A new, empty console tab on profile `id` after the active one, made active; `focus`:
     /// the editor gets the focus (otherwise it stays where it is).
     pub(super) fn open_console(&mut self, id: ProfileId, focus: bool) -> TabId {
+        self.open_console_on(Some(id), focus)
+    }
+
+    /// [`App::open_console`] on `profile`, or without a connection (`None`).
+    fn open_console_on(&mut self, profile: Option<ProfileId>, focus: bool) -> TabId {
         self.leave_tab();
-        let tab = self.tabs.open(TabKind::Console, Some(id), Editor::new(""));
+        let tab = self.tabs.open(TabKind::Console, profile, Editor::new(""));
         self.sync_tab_language(tab);
         self.entered_tab();
         if focus {

@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_table_limit.rs
 expression: backend
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users ×                          "
+"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users ×  +                       "
 "│  ＋ New connection   │╭ [Result 1]  Chart  Messages  ╮╭ Cell [Row] · I ──────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1       ││ LIMIT 2 │ 2 rows           ⋯ ││ id: 0                │"
 "│  ▾ ●   local-pg      ││   │ id ^v│ name              ││ name: n0             │"

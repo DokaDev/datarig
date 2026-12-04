@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_filter_dialog.rs
 expression: backend
 ---
-"╭ Explorer ──────────────────╮ 1 console 1 ×  2 shop.users * ×                                                          "
+"╭ Explorer ──────────────────╮ 1 console 1 ×  2 shop.users * ×  +                                                       "
 "│  ＋ New connection         │╭ [Result 1]  Chart  Messages  local-pg / shop.users ╮╭ Cell [Row] · I ──────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Co╭─ Filter and sort · shop.users edited ────────────────────────────────────────────────────── 3 rows loaded ─╮    │"
 "│  ▾ │ Columns 2                 / search │ name  text                                                            │    │"

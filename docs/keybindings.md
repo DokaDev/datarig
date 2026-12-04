@@ -923,7 +923,7 @@ An editor command closes the line; what went wrong is said in the status bar.
 | `:w [name]` | `:write` | Save (a console asks for a name; with a name: save as) |
 | `:wq [name]` | `:x` | Save, then close the tab (on the last tab: quit) |
 | `:e [name]` | `:edit` | Open a saved query |
-| `:tabnew` |  | New console tab |
+| `:tabnew` | `:new` | New console tab |
 | `:tabclose` |  | Close tab |
 | `:tabs` | `:ls` `:buffers` | List tabs |
 | `:tabmove [N / +N / -N / $]` | `:tabm` | Move this tab (:tabmove N: after tab N, 0 first; +N / -N: N places; alone: last) |

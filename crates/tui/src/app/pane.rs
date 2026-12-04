@@ -52,7 +52,7 @@ impl App {
     /// something (or while launch notices wait to be read there), unless the user hid it; a DDL
     /// tab never (it has no results).
     pub fn results_shown(&self) -> bool {
-        if self.tabs.is_empty() || self.profiles.is_empty() || self.tab().is_ddl() {
+        if self.tabs.is_empty() || self.tab().is_ddl() {
             return false;
         }
         let t = self.tab();
@@ -71,22 +71,28 @@ impl App {
     /// The pane zoomed to the whole workspace now: the active tab's zoom while that pane is
     /// there (a zoom of the results waits for them, as their maximise did).
     pub fn zoomed(&self) -> Option<Focus> {
-        if self.tabs.is_empty() || self.profiles.is_empty() {
+        if self.tabs.is_empty() {
             return None;
         }
         self.tab().pane.zoom.filter(|z| self.focusable(*z))
     }
 
     /// The explorer is drawn when nothing is zoomed: the user did not hide it, or there is no
-    /// tab (then it is all there is).
+    /// tab (then it is all there is, with the welcome panel or the empty state).
     pub fn explorer_shown(&self) -> bool {
-        !self.explorer.hidden || self.tabs.is_empty() || self.profiles.is_empty()
+        !self.explorer.hidden || self.tabs.is_empty()
+    }
+
+    /// The welcome panel stands in for the tabs: there is neither a profile nor a tab. A
+    /// console opened from it (`Ctrl+T`) brings the tabs back, without a connection.
+    pub fn welcome_shown(&self) -> bool {
+        self.profiles.is_empty() && self.tabs.is_empty()
     }
 
     /// Whether `f` is a pane of the active tab (or the explorer) that can have the focus. A
     /// zoom or a hidden explorer keeps it off screen until it has the focus.
     pub fn focusable(&self, f: Focus) -> bool {
-        if self.profiles.is_empty() {
+        if self.welcome_shown() {
             // The welcome panel stands in the editor's place.
             return matches!(f, Focus::Tree | Focus::Editor);
         }
@@ -152,7 +158,7 @@ impl App {
     pub(super) fn fix_zoom(&mut self, moved: bool) {
         // The action menu moves the focus to the pane whose actions it lists while it is open
         // (the grid's, from the inspector): not a move of the user's.
-        if self.tabs.is_empty() || self.profiles.is_empty() || self.overlays.is_open(OverlayKind::ContextMenu) {
+        if self.tabs.is_empty() || self.overlays.is_open(OverlayKind::ContextMenu) {
             return;
         }
         let Some(z) = self.tab().pane.zoom else { return };
@@ -182,7 +188,7 @@ impl App {
         }
         let other = [Focus::Editor, Focus::Results].into_iter().find(|f| self.focusable(*f));
         match other {
-            Some(f) if !moved && !self.tabs.is_empty() && !self.profiles.is_empty() => self.focus = f,
+            Some(f) if !moved && !self.tabs.is_empty() => self.focus = f,
             _ => {
                 self.explorer.hidden = false;
                 self.mark_workspace();

@@ -1,9 +1,8 @@
 ---
 source: crates/tui/tests/it/ui_snapshots.rs
-assertion_line: 895
 expression: backend
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×                                          "
+"╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
 "│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾╭ Edit connection: shop-mssql ─────────────────────────────────────────────╮ │"
 "│ │  Basic   SSH   Advanced                            Ctrl+N/Ctrl+P section │e│"

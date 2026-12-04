@@ -67,7 +67,7 @@ pub(crate) fn draw_workspace(f: &mut Frame, app: &mut App) -> Option<(u16, u16)>
         w => Rect { x: tree.x + w - 1, width: 1, ..tree },
     };
 
-    if app.profiles.is_empty() {
+    if app.welcome_shown() {
         app.layout = Layout { tree, explorer_edge: edge(tree), editor: right, ..base };
         draw_welcome(app, right, f.buffer_mut());
         draw_status(app, rows[1], f.buffer_mut());
@@ -1140,18 +1140,19 @@ fn draw_notices(app: &App, x: u16, mut y: u16, w: usize, bottom: u16, buf: &mut 
 }
 
 /// The first line of the editor of a tab without a connection: why, and the key that picks
-/// one (a profile that is not among the profiles says so: the config may be unreadable).
+/// one (a profile that is not among the profiles says so: the config may be unreadable), or
+/// with no profile at all the key that adds one.
 fn draw_unbound_banner(app: &App, area: Rect, buf: &mut Buffer) {
     let th = theme::cur();
-    let key = app
-        .keymap
-        .hint_keys(Action::SetTabConnection, Ctx::Nav, app.enhanced_keys)
-        .map(|k| crate::keymap::keys::label(&k))
-        .unwrap_or_default();
+    let key = |a: Action| {
+        app.keymap.hint_keys(a, Ctx::Nav, app.enhanced_keys).map(|k| crate::keymap::keys::label(&k)).unwrap_or_default()
+    };
     let text = if app.tab().doc.kept_profile.is_some() {
-        app.i18n.msg(&Msg::BannerUnknownProfile { key })
+        app.i18n.msg(&Msg::BannerUnknownProfile { key: key(Action::SetTabConnection) })
+    } else if app.profiles.is_empty() {
+        app.i18n.msg(&Msg::BannerNoProfiles { key: key(Action::NewProfile) })
     } else {
-        app.i18n.msg(&Msg::BannerUnbound { key })
+        app.i18n.msg(&Msg::BannerUnbound { key: key(Action::SetTabConnection) })
     };
     let style = Style::new().fg(th.bg).bg(th.warning).add_modifier(Modifier::BOLD);
     buf.set_style(area, style);
@@ -1224,8 +1225,8 @@ fn draw_tip(app: &App, place: Place, x: u16, mut y: u16, w: usize, bottom: u16, 
     y + 1
 }
 
-/// The welcome panel (no profile yet): what datarig is, and the keys that get
-/// started (new connection, paste a URL, keyboard help).
+/// The welcome panel (no profile yet, no tab): what datarig is, and the keys that get
+/// started (new connection, a console without one, paste a URL, keyboard help).
 fn draw_welcome(app: &mut App, area: Rect, buf: &mut Buffer) {
     let th = theme::cur();
     let block = panel(&app.i18n.label(Label::WelcomeTitle), app.focus != Focus::Tree, area.width);
@@ -1264,6 +1265,7 @@ fn draw_welcome(app: &mut App, area: Rect, buf: &mut Buffer) {
     }
     let entries = [
         (keys(Action::NewProfile), app.i18n.label(Label::WelcomeNew)),
+        (keys(Action::NewTab), app.i18n.label(Label::WelcomeNewConsole)),
         (keys(Action::Help), app.i18n.label(Label::WelcomeHelp)),
         (keys(Action::OpenCommands), app.i18n.label(Label::WelcomeCommands)),
         (keys(Action::Quit), app.i18n.label(Label::WelcomeQuit)),
@@ -1286,8 +1288,8 @@ fn draw_welcome(app: &mut App, area: Rect, buf: &mut Buffer) {
 }
 
 /// The welcome panel's first steps (tips on, not dismissed): each with its mark (taken or not)
-/// and its key, then the commands and quit keys, the key that hides the steps and the paste
-/// line, from line `y` down.
+/// and its key, then the key that hides the steps, the new console, commands and quit keys and
+/// the paste line, from line `y` down.
 fn draw_first_steps(app: &App, x: u16, mut y: u16, w: usize, bottom: u16, buf: &mut Buffer) {
     let th = theme::cur();
     let on = app.icons_on();
@@ -1302,6 +1304,7 @@ fn draw_first_steps(app: &App, x: u16, mut y: u16, w: usize, bottom: u16, buf: &
     let dismiss = rows.len();
     for (a, label) in [
         (Action::DismissOnboarding, Label::OnboardingDismiss),
+        (Action::NewTab, Label::WelcomeNewConsole),
         (Action::OpenCommands, Label::WelcomeCommands),
         (Action::Quit, Label::WelcomeQuit),
     ] {

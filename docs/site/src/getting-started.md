@@ -17,6 +17,10 @@ With no connection profile yet, the workspace shows a welcome panel with four fi
 a connection, run a query, open the action menu, and open the keyboard help. Each is marked
 once you have done it, however you did it. `X` hides the steps for good.
 
+You can write SQL before you add a connection: `Ctrl+T` on the welcome panel opens a console
+without one. Running a statement there says that there is no connection to run on yet and names
+the key that adds one.
+
 ```text
 {{#include screens/welcome-first-steps.txt}}
 ```
@@ -61,11 +65,17 @@ with Cancel focused. See [Environments and safety](guide/environments.md).
 {{#include screens/main-layout.txt}}
 ```
 
-**Tabs.** `Ctrl+T` (or `:tabnew`) opens a new console, `Ctrl+W` closes the tab, `Space 1` ..
-`Space 9` go to a tab, `Ctrl+PageDown` / `Ctrl+PageUp` (or `g t` / `g T`) to the next and
-previous one. While you type, in the editor or in a field such as a filter, `Ctrl+W` deletes the
-word before the cursor instead.
+**Tabs.** `Ctrl+T` (or `:tabnew`, `:new`, or a click on the `+` after the last tab) opens a new
+console, `Ctrl+W` closes the tab, `Space 1` .. `Space 9` go to a tab, `Ctrl+PageDown` /
+`Ctrl+PageUp` (or `g t` / `g T`) to the next and previous one. While you type, in the editor or in
+a field such as a filter, `Ctrl+W` deletes the word before the cursor instead.
 
+- A new console opens where the explorer's selected row is while the explorer has the focus
+  (its connection, database and schema), else on the active tab's connection (not its database
+  or schema), else without a connection. A console without one says so in its first line:
+  `Space c s` picks one, and a run there asks for one first, then runs.
+- When the tabs do not fit, their names are shortened, then the bar scrolls (`‹` and `›` show
+  that more tabs are hidden) and the `+` stays at its right end.
 - `Space t t` (or `:tabs`, `:ls`, `:buffers`) lists the open tabs, the most recently used first
   with the previous one selected, then the tabs closed in this session. Type to filter by name,
   kind, connection, database or schema; `Enter` goes to a tab or brings a closed one back,

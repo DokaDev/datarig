@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_result_tabs.rs
 expression: backend
 ---
-"╭ Explorer ──────────────────╮ 1 console 1 ×  2 shop.users ×                                                            "
+"╭ Explorer ──────────────────╮ 1 console 1 ×  2 shop.users ×  +                                                         "
 "│  ＋ New connection         │╭ [Result 1]  Chart  Messages  local-pg / shop.users ╮╭ Cell [Row] · I ──────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1             ││ WHERE + │ ORDER BY + │ LIMIT none │ 8 rows       ⋯ ││ id: 1                            │"
 "│  ▾ ●   local-pg            ││   │ id ^v│ name                 │ nickname    │ add││ name: 陳大文                     │" Hidden by multi-width symbols: [(93, " "), (95, " "), (97, " ")]

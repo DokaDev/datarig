@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_safety.rs
 expression: backend
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×                                          "
+"╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
 "│ ╭ Run 2 statements that may do harm? ──────────────────────────────────────╮─╮"
 "│▾│ ● local-pg · careful                                                     │ │"
 "│ │                                                                          │ │"

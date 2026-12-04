@@ -54,8 +54,9 @@ impl App {
             None => match self.focus {
                 Focus::Tree if self.explorer.filtering => Ctx::ExplorerFilter,
                 Focus::Tree => Ctx::Explorer,
-                // Without profiles the welcome panel takes the place of the editor and results.
-                _ if self.profiles.is_empty() => Ctx::Welcome,
+                // Without profiles and tabs the welcome panel takes the place of the editor and
+                // results.
+                _ if self.welcome_shown() => Ctx::Welcome,
                 // No tab: the empty state has no keys of its own.
                 _ if self.tabs.is_empty() => Ctx::Explorer,
                 Focus::Results if self.bar_editing() => Ctx::QueryBarText,
