@@ -771,8 +771,9 @@ fn absolute(name: &str) -> String {
 #[test]
 fn a_file_tab_comes_back_with_its_file() {
     let dir = temp_dir("file-tab");
-    let seen = Seen { stamp: Stamp::from_nanos(Some(1_733_312_345_123_456_789), 1234), hash: 0xcbf2_9ce4_8422_2325 };
-    let before_epoch = Seen { stamp: Stamp::from_nanos(Some(-5), 0), hash: 1 };
+    // Times in steps of 100 ns, as Windows keeps them (a file's own time always is).
+    let seen = Seen { stamp: Stamp::from_nanos(Some(1_733_312_345_123_456_700), 1234), hash: 0xcbf2_9ce4_8422_2325 };
+    let before_epoch = Seen { stamp: Stamp::from_nanos(Some(-500), 0), hash: 1 };
     let s = WorkspaceState {
         tabs: vec![
             a_file_tab(&absolute("report.sql"), Some(seen), true),
@@ -785,7 +786,7 @@ fn a_file_tab_comes_back_with_its_file() {
     let text = fs::read_to_string(dir.join(FILE)).unwrap();
     for want in [
         "kind = \"file\"",
-        "mtime = 1733312345123456789",
+        "mtime = 1733312345123456700",
         "len = 1234",
         "hash = \"cbf29ce484222325\"",
         "unsaved = true",
