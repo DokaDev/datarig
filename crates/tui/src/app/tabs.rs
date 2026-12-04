@@ -6,9 +6,9 @@ use crate::widgets::editor::Editor;
 use crate::widgets::grid::GridState;
 use datarig_core::driver::{Session, SessionContext};
 use datarig_core::profile::ProfileId;
-use datarig_core::scripts::Stamp;
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::risk::Classifier;
+use datarig_core::textfile::{Format, Seen};
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
@@ -564,8 +564,12 @@ pub struct Doc {
     pub unsaved_since: Option<Instant>,
     /// The text was written (or read) at least once: a new console has no file yet.
     pub written: bool,
-    /// The script file's stamp as last written or read (a save checks it first).
-    pub stamp: Option<Stamp>,
+    /// The script file's version as last written or read: its stamp and the hash of its bytes
+    /// (a save checks it first).
+    pub seen: Option<Seen>,
+    /// How the script file is written back: its encoding, byte order mark and line endings,
+    /// as it was read (a console's text is UTF-8 with LF line breaks).
+    pub format: Format,
     /// When the next autosave is due (at most [`crate::app::AUTOSAVE`] after an edit).
     pub save_due: Option<Instant>,
     /// Why the last save failed (the tab shows it is not saved; the next one tries again).
@@ -605,7 +609,8 @@ impl Doc {
             saved_version: None,
             unsaved_since: None,
             written: false,
-            stamp: None,
+            seen: None,
+            format: Format::default(),
             save_due: None,
             save_error: None,
             conflict: false,

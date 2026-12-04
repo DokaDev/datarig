@@ -118,19 +118,55 @@ fn saves_check_the_stamp_and_never_overwrite_a_changed_file() {
     let s = ScriptStore::open(&dir);
     let st = s.create("a/q.sql", "select 1").unwrap();
     assert!(matches!(s.create("A/Q.sql", "x"), Err(SaveError::Exists(_))));
-    let (text, read) = s.read("a/q.sql").unwrap();
-    assert_eq!((text.as_str(), read), ("select 1", st));
-    let st2 = s.save("a/q.sql", "select 2", Some(st)).unwrap();
+    let read = s.read("a/q.sql").unwrap();
+    assert_eq!((read.text.as_str(), read.seen), ("select 1", st));
+    let utf8 = Format::default();
+    let st2 = s.save("a/q.sql", "select 2", utf8, Some(st)).unwrap();
     // Someone else writes the file.
     fs::write(s.file("a/q.sql"), "select 'theirs'").unwrap();
-    assert_eq!(s.save("a/q.sql", "select 3", Some(st2)), Err(SaveError::Conflict));
+    assert_eq!(s.save("a/q.sql", "select 3", utf8, Some(st2)), Err(SaveError::Conflict));
     assert_eq!(fs::read_to_string(s.file("a/q.sql")).unwrap(), "select 'theirs'", "kept");
-    s.save("a/q.sql", "select 3", None).expect("overwrite when asked to");
-    let st3 = s.stamp("a/q.sql").unwrap();
+    let st3 = s.save("a/q.sql", "select 3", utf8, None).expect("overwrite when asked to");
+    // The same length, the modification time set back: the hash tells.
+    let mtime = fs::metadata(s.file("a/q.sql")).unwrap().modified().unwrap();
+    fs::write(s.file("a/q.sql"), "select 9").unwrap();
+    fs::File::options().write(true).open(s.file("a/q.sql")).unwrap().set_modified(mtime).unwrap();
+    assert_eq!(s.stamp("a/q.sql"), Some(st3.stamp));
+    assert_eq!(s.save("a/q.sql", "select 4", utf8, Some(st3)), Err(SaveError::Conflict));
+    let st3 = s.read("a/q.sql").unwrap().seen;
     fs::remove_file(s.file("a/q.sql")).unwrap();
-    assert_eq!(s.save("a/q.sql", "select 4", Some(st3)), Err(SaveError::Missing));
+    assert_eq!(s.save("a/q.sql", "select 4", utf8, Some(st3)), Err(SaveError::Missing));
     let leftovers: Vec<_> = fs::read_dir(s.root().join("a")).unwrap().flatten().collect();
     assert!(leftovers.is_empty(), "no temporary files: {leftovers:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A saved query another editor wrote: its byte order mark is taken off for editing (it never
+/// reaches a server) and CRLF line breaks are edited as lines; a save writes the file back as
+/// it was, UTF-16 too. A new saved query is UTF-8 with LF line breaks, and text in another
+/// encoding is refused, as before.
+#[test]
+fn a_saved_query_is_edited_without_its_byte_order_mark_and_written_back_as_it_was() {
+    let dir = temp_dir("form");
+    let s = ScriptStore::open(&dir);
+    fs::create_dir_all(s.root()).unwrap();
+    let utf16 = [0xFF, 0xFE, b's', 0, b';', 0, b'\r', 0, b'\n', 0];
+    for bytes in [&b"\xEF\xBB\xBFselect 1;\r\nselect 2;\r\n"[..], b"select 1;\r\n", b"select 1;\rselect 2;\n", &utf16] {
+        fs::write(s.file("q.sql"), bytes).unwrap();
+        let f = s.read("q.sql").unwrap();
+        assert!(!f.text.contains('\u{feff}'), "{:?}", f.text);
+        assert_eq!(f.text.contains('\r'), bytes == b"select 1;\rselect 2;\n", "{:?}", f.text);
+        s.save("q.sql", &f.text, f.format, Some(f.seen)).unwrap();
+        assert_eq!(fs::read(s.file("q.sql")).unwrap(), bytes);
+    }
+    let seen = s.create("new.sql", "select 1;\nselect 2;\n").unwrap();
+    assert_eq!(fs::read(s.file("new.sql")).unwrap(), b"select 1;\nselect 2;\n");
+    assert_eq!(s.read("new.sql").unwrap().seen, seen);
+    let f = s.read("q.sql").unwrap();
+    s.create_as("copy.sql", &f.text, f.format).unwrap();
+    assert_eq!(fs::read(s.file("copy.sql")).unwrap(), utf16, "a new name keeps the form");
+    fs::write(s.file("q.sql"), b"select 'caf\xE9';").unwrap();
+    assert_eq!(s.read("q.sql").unwrap_err().kind(), io::ErrorKind::InvalidData);
     let _ = fs::remove_dir_all(&dir);
 }
 

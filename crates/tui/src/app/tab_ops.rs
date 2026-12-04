@@ -405,7 +405,8 @@ impl App {
                 return;
             }
             match self.scripts.as_ref().map(|s| s.read(&path)) {
-                Some(Ok((text, stamp))) => {
+                Some(Ok(f)) => {
+                    let text = f.text;
                     c.text = text.clone();
                     self.leave_tab();
                     let id = self.tabs.reopen_closed(c);
@@ -414,7 +415,8 @@ impl App {
                         t.kind = TabKind::Script;
                         t.doc.saved = text;
                         t.doc.written = true;
-                        t.doc.stamp = Some(stamp);
+                        t.doc.seen = Some(f.seen);
+                        t.doc.format = f.format;
                     }
                     self.entered_tab();
                     self.focus = Focus::Editor;

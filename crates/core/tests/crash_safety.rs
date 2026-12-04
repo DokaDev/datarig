@@ -5,6 +5,7 @@
 //! each file is always one complete version.
 
 use datarig_core::scripts::ScriptStore;
+use datarig_core::textfile::Format;
 use datarig_core::workspace;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -35,7 +36,7 @@ fn child(dir: &Path) {
         n += 1;
         let v = version(n);
         workspace::write_console(&state, "c1", &v).expect("console saved");
-        store.save("reports/q.sql", &v, None).expect("script saved");
+        store.save("reports/q.sql", &v, Format::default(), None).expect("script saved");
     }
 }
 
