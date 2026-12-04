@@ -81,6 +81,8 @@
 "welcome.quit" = "종료"
 "welcome.paste" = "연결 URL(postgres://, mysql://)을 붙여 넣으면 폼이 채워집니다"
 "pane.editor.script" = "쿼리 · {name}"
+"pane.editor.file" = "쿼리 · {path}"
+"pane.editor.file_read_only" = "쿼리 · {path} · 읽기 전용 파일"
 "quit.script_conflict" = "저장된 쿼리가 디스크에서 바뀌어 탭의 편집 내용이 저장되지 않았습니다. 종료하면 잃습니다."
 "quit.unsaved" = "탭의 편집 내용을 저장하지 못했습니다. 종료하면 잃습니다."
 

@@ -289,6 +289,11 @@ impl App {
                 }
             }
             Action::ScriptOpen => self.open_script_chooser(),
+            Action::FileOpen => self.open_file_pick(super::key_picker::SqlPick::Open),
+            Action::FileSaveAs => {
+                let tab = self.tab().id;
+                self.open_file_pick(super::key_picker::SqlPick::SaveAs(tab));
+            }
             Action::PickKeyFile => self.pick_form_file(),
             Action::PickExportPath => self.open_export_path_pick(),
             Action::ScriptDelete => {
@@ -464,7 +469,11 @@ impl App {
             return;
         }
         self.make_way_for_question();
-        let details = if unsaved { self.unsaved_error(None).into_iter().collect() } else { Vec::new() };
+        let mut details: Vec<Msg> = if unsaved { self.unsaved_error(None).into_iter().collect() } else { Vec::new() };
+        // A second instance keeps no copy of the text not saved to files: why they would be lost.
+        if unsaved && self.files_unkept() > 0 {
+            details.push(Msg::Label(Label::FilesSecondInstance));
+        }
         self.overlays.push(Overlay::Confirm(Confirm {
             title: Label::QuitTitle,
             text: text.into(),
@@ -528,6 +537,12 @@ impl App {
         if let ConfirmAction::ScriptConflict(id) = action {
             if !repeat {
                 self.conflict_key(id, key);
+            }
+            return;
+        }
+        if let ConfirmAction::CloseFile(id) = action {
+            if !repeat {
+                self.close_file_key(id, key);
             }
             return;
         }
@@ -613,6 +628,12 @@ impl App {
             ConfirmAction::Quit => self.quit_anyway(),
             ConfirmAction::ChangeSource => self.source_change_answered(true),
             ConfirmAction::CloseTab(id) => self.close_tab(id),
+            ConfirmAction::ReplaceFile(tab) => {
+                if let Some(p) = path {
+                    self.save_file_as(tab, std::path::PathBuf::from(p), true);
+                }
+            }
+            ConfirmAction::ReloadFile(tab) => self.reload_doc(tab),
             ConfirmAction::Disconnect { id, reconnect } => self.disconnect(id, reconnect),
             ConfirmAction::DeleteProfile(id) => self.delete_profile(id),
             ConfirmAction::DeleteFolder => {
@@ -660,7 +681,7 @@ impl App {
             ConfirmAction::FilterCalls(tab) => self.filter_calls_confirmed(tab),
             ConfirmAction::TableReadLocks(tab) => self.table_locks_confirmed(tab),
             ConfirmAction::FilterHistoryClear { all } => self.filter_history_clear_confirmed(all),
-            ConfirmAction::ScriptConflict(_) | ConfirmAction::KeychainOffer => {}
+            ConfirmAction::ScriptConflict(_) | ConfirmAction::CloseFile(_) | ConfirmAction::KeychainOffer => {}
         }
     }
 

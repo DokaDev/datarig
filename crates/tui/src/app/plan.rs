@@ -458,7 +458,7 @@ impl App {
         if analyze && let Some(why) = format.analyse_refused() {
             return self.flash(Notice::new(super::engine_why::why_text(&why), Level::Warning));
         }
-        let sql = format.explain_sql(&stmt, analyze);
+        let sql = self.tab().as_sent(format.explain_sql(&stmt, analyze));
         self.tab_mut().editor.stage_run(std::slice::from_ref(&sql), spans);
         self.run(vec![sql]);
     }

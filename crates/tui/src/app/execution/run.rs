@@ -43,6 +43,8 @@ impl App {
         if self.tab_busy(self.tab().id) {
             return self.flash_busy();
         }
+        // Sent as the file holds them (CRLF line breaks).
+        let stmts: Vec<String> = stmts.into_iter().map(|s| self.tab().as_sent(s)).collect();
         self.tab_mut().editor.stage_run(&stmts, spans);
         self.run(stmts);
     }

@@ -205,6 +205,9 @@ impl App {
 
     /// A closed tab's name as its tab showed it.
     pub fn closed_name(&self, c: &ClosedTab) -> String {
+        if let Some(path) = &c.file {
+            return super::file_ops::file_name(path);
+        }
         if let Some(path) = &c.script {
             return datarig_core::scripts::display_name(path, false).to_string();
         }
@@ -333,5 +336,6 @@ pub fn kind_label(kind: TabKind) -> Label {
         TabKind::Table => Label::TabListKindTable,
         TabKind::Ddl => Label::TabListKindDdl,
         TabKind::Monitor => Label::TabListKindMonitor,
+        TabKind::File => Label::TabListKindFile,
     }
 }
