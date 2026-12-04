@@ -3,6 +3,83 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.47.3 (2026-12-04)
+
+A quality patch: SQL Server length checks and values a session's TEXTSIZE may cut, one-or-all edits checked on the session that applies them, and copies that restore exactly what they read.
+
+### Fixed
+
+- Following an Apply refusal's advice no longer drops the pending changes: running
+  `SET ANSI_WARNINGS ON` (SQL Server) or `SET SESSION sql_notes = 1` (MySQL, MariaDB) in the
+  tab asked to drop them first, so the changes the Apply was for were lost. Exactly those
+  settings now run without the question and the changes stay; any other statement still asks.
+- `Ctrl+W` typed in the explorer's `/` filter, the `LIMIT` field of a table tab, the Monitor
+  tab's `/` filter or the cell editor closed the tab instead of editing the field, and what was
+  typed was lost (with no pending changes, the tab closed without a question). In every field of
+  one line, dialogs included, `Ctrl+W` now deletes the word before the cursor, as it does in the
+  editor's Insert mode; in a masked field, such as a password, it deletes everything before the
+  cursor. Outside text input it still closes the tab.
+- One or all of several identical rows (in a table without a key) is applied only where the table
+  the tab's session changes has exactly the columns the rows were found the same in. A temporary
+  table of the same name with one more column (MySQL and MariaDB), or another server behind a
+  proxy, could make rows that look the same differ there, and the Apply changed them anyway. The
+  Apply now reads the table's columns on that session after its row checks and, when they
+  differ, applies nothing and names the difference.
+- SQL Server: Copy as SQL and the SQL export wrote a `date` as `N'2026-01-02'`, which a
+  `datetime` or `smalldatetime` column reads by the session's date format: run into such a column
+  of another table under `SET LANGUAGE British` it stored 1 February, and failed for a day after
+  the 12th. A date is now written as `CAST(N'2026-01-02' AS date)`, the same day under every
+  language and date format, and the same text in a text column; edits write it so too.
+- SQL Server: Copy as SQL and the SQL export wrote a `datetime` or `smalldatetime` as
+  `N'2026-01-02 10:00:00.000'`, which the server reads by the session's language: run back under
+  `SET LANGUAGE British` it stored 1 February, and failed for a day after the 12th. Every date and
+  time is now written with a `T` (`N'2026-01-02T10:00:00.000'`), which every language reads the
+  same, as edits already wrote it. A `sql_variant` value was written as text (`N'5'` of an `int`
+  5), so running the copy back stored `nvarchar` values; such a value is now refused and its
+  column named, and the SQL export keeps the rows before it. The CSV and JSON exports still write
+  it as shown.
+- SQL Server: an edit of an `nchar(n)`, `nvarchar(n)`, `binary(n)` or `varbinary(n)` column, or
+  of a type of your own over one of these or over `char(n)` or `varchar(n)`, had no length
+  check, so the server refused a value too long only when it was applied. Such a value is now
+  refused at the cell, as for `char` and `varchar`; `nchar` and `nvarchar` count UTF-16 code
+  units, so an emoji takes two.
+- SQL Server: with `SET ANSI_WARNINGS OFF` run in the tab, an Apply of a value too long for its
+  column reported success while the server stored it cut. An Apply under that setting now sends
+  nothing and says how to turn the setting back on.
+- SQL Server: after `SET TEXTSIZE n` in a tab, `varchar(max)`, `nvarchar(max)`,
+  `varbinary(max)`, `text`, `ntext` and `image` values came cut at `n` bytes and were copied,
+  exported and used to find a row as if whole: deleting or updating a row of a table without a
+  key (found by its values) could delete or change a different row. Such a column is now marked:
+  still shown, but every copy, export, filter by value and edit that must find its row refuses
+  it and says why.
+- SQL Server: a `sql_variant` holding `char` or `varchar` text of code page 936 or 950 was decoded
+  with tables that give other characters than the server's for some bytes (936's `0xA2E3`
+  showed as `€`), with no mark. A result holding such text outside ASCII now fails, as one
+  holding text of code page 437 or 850 already did.
+- SQL Server: a result that fails because a `sql_variant` holds text that can't be read exactly
+  now says so and names the code page, where it said the server could not be reached. ASCII
+  text in a `sql_variant` reads under every code page, 437 and 850 included.
+- MySQL and MariaDB: in a session whose results are binary (`SET NAMES binary`), the server
+  sends every text, and MariaDB's `INET6`, `UUID` and `INET4`, as the bytes of their text, and
+  Copy as SQL, the SQL export, `y` for `g p` and a filter by value wrote them as `X'…'`: an
+  `INET6` value of 16 characters restored as another address, and other such values failed. A
+  value of a string type read with binary results, or while the session's values were not known,
+  is now refused and its column named. Results read with the session's usual `utf8mb4` copy as
+  before.
+- MySQL and MariaDB: `# count exactly` in the filter dialog no longer crashes the app, or takes
+  all its memory, when the answer states a length over 4 KiB beside a number it sent, as a proxy
+  or an odd server may. The number was padded with zeros to that length; it is now listed as
+  `value not shown` and cannot be ticked.
+- SQLite: Copy as SQL and the SQL export no longer write a value as another kind of value. In a
+  table that is not `STRICT`, the text `'0xABCD'` of a `BLOB` column was written as the blob
+  `X'ABCD'`, the integer `1` of a column without a type (or of `BLOB` or `ANY`, or of an
+  expression) as the text `'1'`, and the text `'true'` of a `boolean` column as `true` (the
+  integer 1), so running the copy back changed the data. A value SQLite shows the same as a value
+  of another kind is now refused and its column named, as a float's infinity already was; for
+  now this refuses every blob too, which the CSV and JSON exports still write as shown. Text no
+  other kind is shown as is written as text, in a `BLOB` column too, where it was refused. A
+  filter by a `0x…` value of a `BLOB` column, which matched the blob only, is refused as well.
+
 ## 0.47.2 (2026-12-03)
 
 A quality patch: SQL Server results that hold a value its code page cannot decode, MySQL and MariaDB behind a proxy that greets as the other engine, and clearer PostgreSQL messages for a missing password and pooler settings.

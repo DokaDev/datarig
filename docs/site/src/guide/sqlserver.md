@@ -174,7 +174,8 @@ rules on SQL Server:
   again. A statement that may set it in another way (a batch or dynamic SQL that names
   `TEXTSIZE`, one that failed) leaves it not known, so those columns count as not shown whole
   until `SET TEXTSIZE n` runs alone. Sized types and `xml` are never cut. A procedure that sets
-  its own `TEXTSIZE` returns what it returns, as `LEFT(…)` would; the setting ends with it.
+  its own `TEXTSIZE` returns its own result sets cut as it chose, as `LEFT(…)` would, and datarig
+  does not mark those values; the setting ends with the procedure, so later reads are whole.
 
 ## Not supported
 
