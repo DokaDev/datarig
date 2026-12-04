@@ -762,8 +762,10 @@ async fn first_value(url: &str, sql: &str) -> Result<Option<String>, String> {
 /// of `datetime` and of `smalldatetime` values is written with a `T`, which the server reads alike
 /// in every language, so under `SET LANGUAGE British` it matches each value it was copied from
 /// (written with a space, the 2nd of January was read as 1 February there, and the 13th failed).
-/// A `sql_variant` column is refused, naming it, and nothing is copied. Only a temporary table is
-/// made.
+/// A list of `date` values is written as typed literals (`CAST(N'2026-01-02' AS date)`), so under
+/// British it matches the same days in a `datetime`, as in another table's column (written as
+/// text, `N'2026-01-02'` was read there as 1 February, and the 13th failed). A `sql_variant`
+/// column is refused, naming it, and nothing is copied. Only a temporary table is made.
 #[tokio::test(flavor = "multi_thread")]
 async fn copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant() {
     let Some(url) = url("copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant") else { return };
@@ -783,22 +785,26 @@ async fn copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
     for sql in [
-        "CREATE TABLE #zz_copied (id int PRIMARY KEY, dt datetime, sdt smalldatetime, v sql_variant)",
-        "INSERT INTO #zz_copied VALUES (1, '2026-01-02T10:00:00.000', '2026-01-02T10:00:00', CAST(5 AS int))",
-        "INSERT INTO #zz_copied VALUES (2, '2026-01-13T23:59:59.997', '2026-01-13T23:59:00', NULL)",
+        "CREATE TABLE #zz_copied (id int PRIMARY KEY, dt datetime, sdt smalldatetime, v sql_variant, d date)",
+        "INSERT INTO #zz_copied VALUES (1, '2026-01-02T10:00:00.000', '2026-01-02T10:00:00', CAST(5 AS int), \
+             '2026-01-02')",
+        "INSERT INTO #zz_copied VALUES (2, '2026-01-13T23:59:59.997', '2026-01-13T23:59:00', NULL, '2026-01-13')",
     ] {
         app.run(vec![sql.into()]);
         pump(&mut app, &mut rx, 30, idle).await;
     }
-    // Each column's values, as the server holds them (written with a `T`), against its copy.
+    // Each column's values, as the server holds them (written with a `T`), against its copy; the
+    // dates as the same days in a `datetime`.
     let cases = [
         ("dt", "datetime", ["2026-01-02T10:00:00.000", "2026-01-13T23:59:59.997"]),
         ("sdt", "smalldatetime", ["2026-01-02T10:00:00", "2026-01-13T23:59:00"]),
+        ("d", "datetime", ["2026-01-02T00:00:00", "2026-01-13T00:00:00"]),
     ];
     let mut got = Vec::new();
     for (column, ty, held) in cases {
-        app.run(vec![format!("SELECT {column} FROM #zz_copied ORDER BY id")]);
-        pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().shown_sql().contains(column) && cell(a).is_some()).await;
+        let select = format!("SELECT {column} FROM #zz_copied ORDER BY id");
+        app.run(vec![select.clone()]);
+        pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().shown_sql().contains(&select) && cell(a).is_some()).await;
         let before = kept.0.lock().unwrap().len();
         command(&mut app, "copy in all");
         let copied = kept.0.lock().unwrap()[before..].to_vec();
@@ -818,6 +824,7 @@ async fn copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant
         [
             "dt: (N'2026-01-02T10:00:00.000', N'2026-01-13T23:59:59.997') matches Ok(Some(\"2\")) under British",
             "sdt: (N'2026-01-02T10:00:00', N'2026-01-13T23:59:00') matches Ok(Some(\"2\")) under British",
+            "d: (CAST(N'2026-01-02' AS date), CAST(N'2026-01-13' AS date)) matches Ok(Some(\"2\")) under British",
         ]
     );
     app.run(vec!["SELECT v FROM #zz_copied ORDER BY id".into()]);

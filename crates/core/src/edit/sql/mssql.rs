@@ -4,7 +4,8 @@
 //! as `1` or `0`, bytes as `0x…`, anything else as a Unicode string (`N'…'`) the server converts
 //! to the column's type. A date and time is written with a `T` between them (ISO 8601), which
 //! every `DATEFORMAT` and language reads the same (`2026-01-02 10:00:00` is the 1st of February
-//! to a `datetime` under `DATEFORMAT ydm`).
+//! to a `datetime` under `DATEFORMAT ydm`), and a date alone as a typed literal
+//! (`CAST(N'2026-01-02' AS date)`), which every setting reads the same in a column of any type.
 //!
 //! A row is compared with `=` (which an index serves), NULL with `IS NULL`. Text is also compared
 //! under a binary collation, code point by code point (a `_CI` collation matches `'A'` for
@@ -75,8 +76,8 @@ fn base_of(ty: &str) -> String {
 }
 
 impl Mssql {
-    /// Value `v` of column `c` as a literal of its kind: a date and time with a `T`
-    /// ([`iso_date_time`], as a copy as SQL writes it).
+    /// Value `v` of column `c` as a literal of its kind, as a copy as SQL writes it: a date and
+    /// time with a `T` ([`iso_date_time`]), a date alone typed (`CAST(N'…' AS date)`).
     fn literal(&self, c: &TableColumn, v: &str) -> String {
         let v = match c.kind {
             ValueKind::Timestamp | ValueKind::TimestampTz => iso_date_time(v),

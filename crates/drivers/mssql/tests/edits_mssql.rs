@@ -211,6 +211,8 @@ const FIXTURE: &[&str] = &[
          nv nvarchar(2) NULL, nc nchar(2) NULL, vb varbinary(2) NULL, b binary(2) NULL, \
          alias zz_edit.zz_short, v varchar(2) NULL, big nvarchar(max) NULL)",
     "INSERT INTO zz_edit.zz_sized (id) VALUES (1)",
+    "CREATE TABLE zz_edit.zz_dated (d date NULL, n int NULL)",
+    "INSERT INTO zz_edit.zz_dated VALUES ('2026-01-02', 1), ('2026-01-13', 2)",
 ];
 
 /// Drops what the tests make, when there.
@@ -219,7 +221,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized; \
+         zz_edit.zz_sized, zz_edit.zz_dated; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
      IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
@@ -422,6 +424,39 @@ async fn an_edit_by_the_primary_key_updates_deletes_and_inserts() {
         }
         let steps = e.steps(&t, &b).await.unwrap();
         assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+    })
+    .await;
+}
+
+/// A date is written as a typed literal, `CAST(N'2026-01-02' AS date)`, as a copy as SQL writes
+/// it, in every statement of an edit: the count and the condition of a row found by its values,
+/// a value set, and a new row (as a clone or a paste of the grid adds). Run under
+/// `SET LANGUAGE British`, each is the day it was.
+#[tokio::test]
+async fn a_date_is_written_as_a_typed_literal_in_every_statement() {
+    with_fixture("a_date_is_written_as_a_typed_literal_in_every_statement", async |e, _| {
+        let (t, rows) = e.target("zz_dated", "SELECT d, n FROM zz_edit.zz_dated ORDER BY n").await.unwrap();
+        let orig = |r: usize| rows[r].clone();
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("10"), orig);
+        b.set(&[(1, 0)], &text("2026-01-14"), orig);
+        b.add(2, None, vec![text("2026-02-03"), text("3")]);
+        e.q.run("SET LANGUAGE British").await;
+        let steps = e.steps(&t, &b).await.unwrap();
+        let sql: Vec<&str> = steps.iter().map(|s| s.sql.as_str()).collect();
+        for day in ["2026-01-02", "2026-01-13", "2026-01-14", "2026-02-03"] {
+            let typed = format!("CAST(N'{day}' AS date)");
+            assert!(sql.iter().any(|s| s.contains(&typed)), "{typed} in {sql:#?}");
+        }
+        let applied = e.q.apply(steps).await.unwrap();
+        assert!(applied.iter().all(|a| a.count == 1), "{applied:?}");
+        e.q.run("SET LANGUAGE us_english").await;
+        let (_, rows) = e.q.rows("SELECT CONVERT(varchar(10), d, 23), n FROM zz_edit.zz_dated ORDER BY n").await;
+        let got: Vec<String> = rows
+            .iter()
+            .map(|r| r.iter().map(|v| v.as_deref().unwrap_or("NULL")).collect::<Vec<_>>().join(" | "))
+            .collect();
+        assert_eq!(got, ["2026-01-14 | 2", "2026-02-03 | 3", "2026-01-02 | 10"]);
     })
     .await;
 }

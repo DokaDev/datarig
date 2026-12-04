@@ -295,8 +295,12 @@ impl ValueRules for MssqlValues {
     }
 
     /// A boolean (`bit`) as `1` or `0` (T-SQL has no `TRUE`); bytes shown as `0x…` as they are,
-    /// a binary literal; any other value as a Unicode string (`N'…'`, `'` doubled; a backslash
-    /// is an ordinary character), so that no character is lost to a code page.
+    /// a binary literal; a date alone as a typed literal, `CAST(N'2026-01-02' AS date)`, which
+    /// the server reads alike under every `DATEFORMAT` and language, so that a column of another
+    /// type converts it from the date (as text, `N'2026-01-02'`, a `datetime` or `smalldatetime`
+    /// reads it by the session's `DATEFORMAT`: 1 February under `SET LANGUAGE British`, and the
+    /// 13th is no date); any other value as a Unicode string (`N'…'`, `'` doubled; a backslash is
+    /// an ordinary character), so that no character is lost to a code page.
     fn literal(&self, kind: Kind, v: Option<&str>) -> String {
         match v {
             None => "NULL".to_string(),
@@ -304,6 +308,7 @@ impl ValueRules for MssqlValues {
             Some("false") if kind == Kind::Bool => "0".to_string(),
             Some(v) if export::bare(kind, v) => v.to_string(),
             Some(v) if kind == Kind::Bytes && export::mysql_hex(v) => v.to_string(),
+            Some(v) if kind == Kind::Date => format!("CAST({} AS date)", ident::mssql::quote_literal(v)),
             Some(v) => ident::mssql::quote_literal(v),
         }
     }
@@ -630,8 +635,8 @@ impl ExportRules for MssqlExport {
     /// each of which compares with its literal as its index orders it. Text of a code page
     /// (`char`, `varchar`) is not: compared with a Unicode literal it is converted, and under a
     /// SQL collation (`SQL_Latin1_General_CP1_CI_AS`) converted text sorts otherwise than the
-    /// index does. A float rounds, and a date or time is written as text the session's date
-    /// format reads.
+    /// index does. A float rounds, and a date or time is not taken (a `datetime` written as text
+    /// is read by the session's date format).
     fn key_kind(&self, c: &ColumnMeta, _: bool) -> Result<Kind, NotKeyset> {
         let ty = base_type(&c.type_name);
         match c.kind {

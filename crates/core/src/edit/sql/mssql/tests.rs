@@ -252,6 +252,19 @@ fn a_date_and_time_is_written_as_iso_8601() {
     assert_eq!(Mssql.value(at, &text("2026-01-02 10:00:00.000")), "N'2026-01-02T10:00:00.000'");
 }
 
+/// A date alone is written as a typed literal, `CAST(N'2026-01-02' AS date)`, as a copy as SQL
+/// writes it: in a value (of a row a clone or a paste adds, or one set) and in the condition
+/// that finds a row by its values. A time alone stays text: it has no day and month to read.
+#[test]
+fn a_date_is_written_as_a_typed_literal() {
+    let d = tcol(scol("d", "date")).unwrap();
+    assert_eq!(Mssql.value(&d, &text("2026-01-02")), "CAST(N'2026-01-02' AS date)");
+    assert_eq!(Mssql.eq_exact(&d, Some("2026-01-13")), "[d] = CAST(N'2026-01-13' AS date)");
+    assert_eq!(Mssql.eq_exact(&d, None), "[d] IS NULL");
+    let t = tcol(scol("t", "time(7)")).unwrap();
+    assert_eq!(Mssql.value(&t, &text("10:00:00.1234567")), "N'10:00:00.1234567'");
+}
+
 /// Text is found byte for byte: under a binary collation (a `_CI` column matches `'A'` for
 /// `'a'`) and by its length (`=` pads the shorter text with spaces); bytes by their length.
 #[test]

@@ -686,6 +686,15 @@ fn value_rules_write_sql_on_every_engine() {
         (Kind::Bytes, Some("\\x01ff"), ["E'\\\\x01ff'", "_utf8mb4 X'5C7830316666'", "'\\x01ff'", "N'\\x01ff'"]),
         (Kind::Bit, Some("b'101'"), ["'b''101'''", "b'101'", "'b''101'''", "N'b''101'''"]),
         (Kind::Bit, Some("101"), ["'101'", "'101'", "'101'", "N'101'"]),
+        // SQL Server: a date alone typed, which every `DATEFORMAT` reads alike in a column of any
+        // type.
+        (Kind::Date, None, ["NULL", "NULL", "NULL", "NULL"]),
+        (
+            Kind::Date,
+            Some("2026-01-02"),
+            ["'2026-01-02'", "'2026-01-02'", "'2026-01-02'", "CAST(N'2026-01-02' AS date)"],
+        ),
+        (Kind::Date, Some("it's"), ["'it''s'", "'it''s'", "'it''s'", "CAST(N'it''s' AS date)"]),
     ];
     let column = |name, type_name, kind| SqlColumn {
         name,
