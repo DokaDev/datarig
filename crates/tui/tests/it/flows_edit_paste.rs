@@ -1597,6 +1597,7 @@ mod grid_copy {
             enum_labels: Vec::new(),
             collation: None,
             invisible: false,
+            base_type: None,
         };
         let mut t = TableStructure::new(RelationKind::Table);
         t.columns = vec![

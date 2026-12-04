@@ -14,6 +14,7 @@ fn scol(name: &str, ty: &str) -> StructureColumn {
         enum_labels: Vec::new(),
         collation: None,
         invisible: false,
+        base_type: None,
     }
 }
 

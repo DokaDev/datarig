@@ -21,6 +21,7 @@ fn scol(name: &str, ty: &str, collation: Option<&str>) -> StructureColumn {
             deterministic: false,
         }),
         invisible: false,
+        base_type: None,
     }
 }
 

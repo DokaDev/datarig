@@ -1672,6 +1672,8 @@ impl App {
                 code_page: code_page.to_string(),
             },
             I::TooManyBytes { max } => Msg::EditInvalidTooManyBytes { max: max.to_string() },
+            I::TooManyUnits { max } => Msg::EditInvalidTooManyUnits { max: max.to_string() },
+            I::BytesTooLong { max } => Msg::EditInvalidBytesTooLong { max: max.to_string() },
         };
         Err(self.i18n.msg(&msg).to_string())
     }

@@ -101,6 +101,7 @@ fn tree() -> Tree {
         enum_labels: Vec::new(),
         collation: None,
         invisible: false,
+        base_type: None,
     };
     st.columns = vec![col("id"), col("email")];
     st.primary_key = Some(KeyConstraint {

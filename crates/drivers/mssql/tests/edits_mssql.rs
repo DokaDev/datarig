@@ -205,6 +205,12 @@ const FIXTURE: &[&str] = &[
          alias zz_edit.zz_code, \
          uni nvarchar(20) COLLATE Latin1_General_CI_AS NULL)",
     "INSERT INTO zz_edit.zz_pages (id) VALUES (1), (2)",
+    "CREATE TYPE zz_edit.zz_short FROM nvarchar(2) NULL",
+    "CREATE TABLE zz_edit.zz_sized (\
+         id int NOT NULL CONSTRAINT zz_sized_pk PRIMARY KEY, \
+         nv nvarchar(2) NULL, nc nchar(2) NULL, vb varbinary(2) NULL, b binary(2) NULL, \
+         alias zz_edit.zz_short, v varchar(2) NULL, big nvarchar(max) NULL)",
+    "INSERT INTO zz_edit.zz_sized (id) VALUES (1)",
 ];
 
 /// Drops what the tests make, when there.
@@ -212,8 +218,10 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
          ALTER TABLE zz_edit.zz_hist SET (SYSTEM_VERSIONING = OFF); \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
-         zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages; \
+         zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
+         zz_edit.zz_sized; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
+     DROP TYPE IF EXISTS zz_edit.zz_short; \
      IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
 
 /// What a test works with: the fixture made, a query session that reads and applies, the key
@@ -651,6 +659,95 @@ async fn text_outside_ascii_is_taken_where_the_columns_code_page_keeps_it() {
         .await;
         let (_, got) = e.q.rows("SELECT latin, korean, alias FROM zz_edit.zz_pages WHERE id = 2").await;
         assert_eq!(got, vec![vec![Some("??".into()), Some("cafe".into()), Some("a?".into())]]);
+    })
+    .await;
+}
+
+/// A value longer than a sized column holds is refused at the cell, before anything is sent:
+/// `nvarchar(n)` and `nchar(n)` count UTF-16 code units (an emoji takes two), `binary(n)` and
+/// `varbinary(n)` count bytes, and a type of the user's counts as the type it is over, which the
+/// structure names. The server refuses such a value too, but only once the Apply runs, with no
+/// cell marked. What fits is written and read back as typed; `nvarchar(max)` has no limit.
+#[tokio::test]
+async fn a_value_longer_than_its_column_holds_is_refused_at_the_cell() {
+    with_fixture("a_value_longer_than_its_column_holds_is_refused_at_the_cell", async |e, _| {
+        let sql = "SELECT id, nv, nc, vb, b, alias, v, big FROM zz_edit.zz_sized ORDER BY id";
+        let (t, rows) = e.target("zz_sized", sql).await.unwrap();
+        let col = |i: usize| t.columns[i].clone().expect("a column of the table");
+        let bases: Vec<Option<String>> = (1..8).map(|i| col(i).column.base_type).collect();
+        assert_eq!(bases, [None, None, None, None, Some("nvarchar(2)".to_string()), None, None]);
+        let check = |i: usize, v: &str| edit::check_input(D, &col(i), v);
+        let units = Err(edit::Invalid::TooManyUnits { max: 2 });
+        let bytes = Err(edit::Invalid::BytesTooLong { max: 2 });
+        assert_eq!(check(1, "\u{1f600}a"), units, "nvarchar(2)");
+        assert_eq!(check(2, "\u{1f600}a"), units, "nchar(2)");
+        assert_eq!(check(3, "0x010203"), bytes, "varbinary(2)");
+        assert_eq!(check(4, "0x010203"), bytes, "binary(2)");
+        assert_eq!(check(5, "\u{1f600}a"), units, "a type of the user's over nvarchar(2)");
+        assert_eq!(check(6, "abc"), Err(edit::Invalid::TooLong { max: 2 }), "varchar(2)");
+        let long = "\u{1f600}".repeat(5000);
+        let fits = [
+            (1, "\u{1f600}"),
+            (2, "\u{1f600}"),
+            (3, "0x0102"),
+            (4, "0x0102"),
+            (5, "\u{1f600}"),
+            (6, "ab"),
+            (7, long.as_str()),
+        ];
+        for (c, v) in fits {
+            assert_eq!(check(c, v), Ok(()), "column {c}");
+        }
+        // What the check refuses, the server refuses too, but only once the Apply runs.
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("\u{1f600}a"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert!(
+            matches!(&failed, ApplyFailure { why: ApplyError::Db(DbError::Server(m)), .. } if m.text.contains("truncated")),
+            "{failed:?}"
+        );
+        assert_eq!(e.q.one("SELECT nv FROM zz_edit.zz_sized WHERE id = 1").await, None);
+        // What fits is written and read back as typed.
+        let mut b = EditBatch::new();
+        for (c, v) in fits {
+            b.set(&[(0, c)], &text(v), |r| rows[r].clone());
+        }
+        let steps = e.steps(&t, &b).await.unwrap();
+        e.q.apply(steps).await.unwrap();
+        let (_, got) = e.q.rows(sql).await;
+        let row: Vec<Cell> =
+            std::iter::once(Some("1".to_string())).chain(fits.map(|(_, v)| Some(v.to_string()))).collect();
+        assert_eq!(got[0], row);
+    })
+    .await;
+}
+
+/// With `ANSI_WARNINGS` off in the session, the server stores a value too long for its column
+/// cut and says nothing (the Apply reported success, and `abc` was stored as `ab`): an Apply is
+/// refused before anything is sent, and the setting is left as the user set it. Once it is on
+/// again, the Apply runs.
+#[tokio::test]
+async fn an_apply_under_ansi_warnings_off_sends_nothing() {
+    with_fixture("an_apply_under_ansi_warnings_off_sends_nothing", async |e, _| {
+        let sql = "SELECT id, nv FROM zz_edit.zz_sized ORDER BY id";
+        let (t, rows) = e.target("zz_sized", sql).await.unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("abc"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        e.q.run("SET ANSI_WARNINGS OFF").await;
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert_eq!(failed, ApplyFailure { step: None, why: ApplyError::Db(DbError::ApplyAnsiWarningsOff) });
+        assert_eq!(e.q.one("SELECT nv FROM zz_edit.zz_sized WHERE id = 1").await, None, "nothing written");
+        let warnings = "SELECT CAST(@@OPTIONS & 8 AS nvarchar(5))";
+        assert_eq!(e.q.one(warnings).await.as_deref(), Some("0"), "left as the user set it");
+        e.q.run("SET ANSI_WARNINGS ON").await;
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("ab"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        e.q.apply(steps).await.unwrap();
+        assert_eq!(e.q.one("SELECT nv FROM zz_edit.zz_sized WHERE id = 1").await.as_deref(), Some("ab"));
+        assert_eq!(e.q.one(warnings).await.as_deref(), Some("8"));
     })
     .await;
 }

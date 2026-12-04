@@ -364,6 +364,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
                 collation: None,
                 // A virtual table's hidden column: `SELECT *` leaves it out.
                 invisible: c.hidden == 1,
+                base_type: None,
             }
         })
         .collect();

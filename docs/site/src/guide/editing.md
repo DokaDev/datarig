@@ -162,6 +162,9 @@ refused, with the reason, when it would be stored as something else. Some of the
   the column's code page", and "holds a character outside ASCII, which a varchar column may
   store as ?" where the app does not check the column's code page (see
   [SQL Server](sqlserver.md))
+- "takes more than 20 UTF-16 code units (an emoji or another character outside the BMP takes
+  two)" (SQL Server: an `nchar` or `nvarchar` column) and "longer than 16 bytes" (SQL Server: a
+  `binary` or `varbinary` column)
 - "not bytes as shown: \x and hexadecimal digits in pairs" (MySQL: `0x` and upper-case digits)
 - "real would store it rounded, as …" (a floating-point value must read back as typed)
 - a MySQL `TIME` is typed `H:MM` or `H:MM:SS` (`838:59:59`, `-01:30:00`, `8:3:2`), or with days
@@ -746,6 +749,9 @@ statement in a message is its first line, cut short when long:
   changed does not take part in transactions. Re-run the query to see the current values." A
   table such as MyISAM keeps what a statement did; the next Apply warns first, as after an
   unknown result.
+- SQL Server: "not sent: this session's ANSI_WARNINGS is off, so the server would cut a value
+  too long for its column and say nothing. Turn it on (SET ANSI_WARNINGS ON) and apply again.
+  Nothing was applied." The setting stays as it was set in the tab.
 - SQL Server: nothing is sent while a transaction is open in the tab ("not run while a
   transaction is open: on SQL Server an error in it could roll the whole transaction back"):
   commit or roll back first. The Apply never waits for another session's lock (its lock wait is

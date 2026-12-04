@@ -15,6 +15,10 @@
 //! undo the server refuses ends the session ([`DbError::ApplyNotUndone`]): closing it rolls the
 //! transaction back.
 //!
+//! Nothing is sent while the session's `ANSI_WARNINGS` is off, or when it could not be read
+//! ([`DbError::ApplyAnsiWarningsOff`]): the server would then store a value too long for its
+//! column cut, and say nothing. The setting is left as the user set it.
+//!
 //! Nothing is sent while the user's transaction is open ([`DbError::TxWouldRollBack`]): an error
 //! the server ends the batch for (a conversion error, or any error under `XACT_ABORT ON`) would
 //! roll all of it back, which no savepoint stops. Manual commit is not offered on SQL Server, nor
@@ -27,9 +31,10 @@ use crate::session::{Io, Next, Served, Watched, ends_session};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
 use datarig_core::edit::{Expect, Step};
 
-/// The session's transactions, lock wait, counts and implicit transactions, read before an
-/// Apply.
-const SETTINGS: &str = "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT, CAST(@@OPTIONS & 512 AS int), CAST(@@OPTIONS & 2 AS int)";
+/// The session's transactions, lock wait, counts, implicit transactions and `ANSI_WARNINGS`,
+/// read before an Apply.
+const SETTINGS: &str = "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT, CAST(@@OPTIONS & 512 AS int), CAST(@@OPTIONS & 2 AS int), \
+     CAST(@@OPTIONS & 8 AS int)";
 
 /// What the Apply's transaction starts with.
 const START: &str = "SET LOCK_TIMEOUT 0; SET NOCOUNT OFF; SET IMPLICIT_TRANSACTIONS OFF; BEGIN TRANSACTION";
@@ -46,12 +51,14 @@ fn wanted(expect: Expect) -> u64 {
 }
 
 /// What the session had before an Apply: a transaction open, its lock wait (milliseconds, -1
-/// for none), whether its counts were off and whether its implicit transactions were on.
+/// for none), whether its counts were off, whether its implicit transactions were on and
+/// whether its `ANSI_WARNINGS` was on.
 struct Before {
     open: bool,
     wait: i32,
     nocount: bool,
     implicit: bool,
+    warnings: bool,
 }
 
 impl Before {
@@ -86,6 +93,7 @@ async fn before(conn: &mut Conn) -> Result<Before, tiberius::error::Error> {
         wait: get(1).unwrap_or(-1),
         nocount: get(2).unwrap_or(0) != 0,
         implicit: get(3).unwrap_or(0) != 0,
+        warnings: get(4).unwrap_or(0) != 0,
     })
 }
 
@@ -137,6 +145,10 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
     };
     if before.open {
         answer(s, Err(fail(None, DbError::TxWouldRollBack)));
+        return settled(s, id).await;
+    }
+    if !before.warnings {
+        answer(s, Err(fail(None, DbError::ApplyAnsiWarningsOff)));
         return settled(s, id).await;
     }
     let mut done = Vec::with_capacity(steps.len());

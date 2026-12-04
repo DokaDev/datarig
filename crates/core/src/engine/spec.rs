@@ -585,8 +585,9 @@ pub trait InputRules: Sync {
     /// A date and time as the result shows it; `zoned` for a type with a time zone.
     fn timestamp(&self, c: &TableColumn, zoned: bool, s: &str) -> Result<(), Invalid>;
 
-    /// Bytes as the result shows them.
-    fn bytes(&self, s: &str) -> Result<(), Invalid>;
+    /// Bytes as the result shows them, no more than the column's type holds where the engine
+    /// checks it.
+    fn bytes(&self, c: &TableColumn, s: &str) -> Result<(), Invalid>;
 
     /// Bits as the result shows them, as many as the column's type takes.
     fn bits(&self, c: &TableColumn, s: &str) -> Result<(), Invalid>;

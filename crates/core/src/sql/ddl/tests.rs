@@ -15,6 +15,7 @@ fn col(name: &str, type_name: &str, not_null: bool, default: Option<&str>) -> St
         enum_labels: Vec::new(),
         collation: None,
         invisible: false,
+        base_type: None,
     }
 }
 

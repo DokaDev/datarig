@@ -20,6 +20,7 @@ fn tcol(name: &str, kind: ValueKind) -> Option<TableColumn> {
         enum_labels: Vec::new(),
         collation: None,
         invisible: false,
+        base_type: None,
     };
     Some(TableColumn { column, kind, exact, repeated: false })
 }
