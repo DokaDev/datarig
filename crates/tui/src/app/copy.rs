@@ -679,6 +679,15 @@ impl App {
                     at += chunk.len();
                 })
             };
+            // A result whose values' storage classes the driver said (SQLite): each value written
+            // as the literal of its own class, whatever form it is shown in.
+            let class_of = |r: usize, j: usize, v: &str| rs.class(r, b.cols[j], v);
+            let literals = rs.classes.is_some().then(|| Literals {
+                d,
+                kinds: columns.iter().map(|c| c.kind).collect(),
+                class: &class_of,
+            });
+            let lit = literals.is_some();
             let format = match format {
                 CopyFormat::Tsv if b.cell && !header => None,
                 CopyFormat::TsvPlain if b.cell => None,
@@ -745,8 +754,8 @@ impl App {
                         Err(r) => return self.flash(self.not_whole(&r)),
                     };
                     let mut values: Vec<Option<String>> = Vec::new();
-                    let read = stream(&mut |rows, _| {
-                        let rows = written_as(&cells, rows, &|_| Some(offsets), &mut refused);
+                    let read = stream(&mut |rows, at| {
+                        let rows = written_as(&cells, rows, at, &|_| Some(offsets), literals.as_ref(), &mut refused);
                         values.extend(rows.iter().map(|r| r[0].as_deref().map(str::to_string)));
                     });
                     // A value the server would not read as written is said before "no values".
@@ -757,7 +766,8 @@ impl App {
                         return self.flash(self.not_whole(r));
                     }
                     let rows: Vec<export::Row> = values.iter().map(|v| vec![v.as_deref()]).collect();
-                    match (read, export::sql_in(d, &columns, &rows)) {
+                    let in_columns: Vec<export::Column> = columns.iter().map(|c| as_written(*c, lit)).collect();
+                    match (read, export::sql_in(d, &in_columns, &rows)) {
                         (Err(fault), _) => Err(fault),
                         (Ok(()), Ok(text)) => Ok(text),
                         (Ok(()), Err(export::NotInList::SeveralColumns)) => {
@@ -795,10 +805,11 @@ impl App {
                             *w = true;
                         }
                     }
-                    let mut w = export::Writer::new(export::Format::Update(d, target), &columns);
-                    stream(&mut |rows, _| {
+                    let update_columns: Vec<export::Column> = columns.iter().map(|c| as_written(*c, lit)).collect();
+                    let mut w = export::Writer::new(export::Format::Update(d, target), &update_columns);
+                    stream(&mut |rows, at| {
                         let into = |i: usize| written.get(i).copied().unwrap_or(false).then_some(offsets);
-                        let rows = written_as(&cells, rows, &into, &mut refused);
+                        let rows = written_as(&cells, rows, at, &into, literals.as_ref(), &mut refused);
                         let rows: Vec<export::Row> =
                             rows.iter().map(|r| r.iter().map(|v| v.as_deref()).collect()).collect();
                         w.rows(&rows);
@@ -838,7 +849,7 @@ impl App {
                         Ok(c) => c,
                         Err(r) => return self.flash(self.not_whole(&r)),
                     };
-                    let columns: Vec<_> = written.iter().map(|w| columns[w.0]).collect();
+                    let columns: Vec<_> = written.iter().map(|w| as_written(columns[w.0], lit)).collect();
                     // A value left to its pending DEFAULT is written `DEFAULT`.
                     let default = |r: usize, j: usize| {
                         matches!(rs.over(r, b.cols[written[j].0]), Some(Over::Pending(Value::Default)))
@@ -854,7 +865,7 @@ impl App {
                     }
                     stream(&mut |rows, at| {
                         let into = |i: usize| into_sql.get(i).copied().unwrap_or(false).then_some(offsets);
-                        let rows = written_as(&cells, rows, &into, &mut refused);
+                        let rows = written_as(&cells, rows, at, &into, literals.as_ref(), &mut refused);
                         let rows: Vec<export::Row> =
                             rows.iter().map(|r| written.iter().map(|w| r[w.0].as_deref()).collect()).collect();
                         if defaults {
@@ -1006,6 +1017,8 @@ impl App {
         };
         // By column, a pending value of it was copied.
         let mut pending = vec![false; b.cols.len()];
+        // The values kept by the storage class the driver said, which their text alone refuses.
+        let mut classes = Vec::new();
         let mut at = b.rows.start;
         rs.rows
             .for_each_chunk(b.rows.clone(), COPY_CHUNK, |chunk| {
@@ -1014,6 +1027,7 @@ impl App {
                     if bytes > GRID_COPY_MAX_BYTES {
                         return;
                     }
+                    let kept = rows.len();
                     let row = b.cols.iter().enumerate().map(|(j, &c)| {
                         let v = match overlaid.then(|| rs.over(at + i, c)).flatten() {
                             // A pending DEFAULT (an SQL INSERT copy takes it): a paste writes none,
@@ -1044,12 +1058,20 @@ impl App {
                                 Some(None) => Value::Null,
                                 Some(Some(v)) => {
                                     note(j, rs.text_in.clone());
-                                    if refused.is_none() {
-                                        refused = cells[j]
-                                            .as_ref()
-                                            .map_err(Clone::clone)
-                                            .and_then(|x| x.cell(0, v).map(drop))
-                                            .err();
+                                    let judged = cells[j].as_ref().map_err(Clone::clone).and_then(|x| x.cell(0, v));
+                                    // Its text alone shown as another kind's is, but the driver said
+                                    // which it is: kept with it, pasted only where it stays that.
+                                    match (judged, rs.class(at + i, c, v)) {
+                                        (Ok(_), _) => {}
+                                        (Err(r), Some(class))
+                                            if r.why == export::NotWhole::ShownAlike
+                                                && class != datarig_core::driver::StorageClass::TextNotUtf8 =>
+                                        {
+                                            classes.push((kept, j, class));
+                                        }
+                                        (Err(r), _) => {
+                                            refused.get_or_insert(r);
+                                        }
                                     }
                                     Value::Text(crate::app::edit::exact_text(&rs.columns[c].meta, v))
                                 }
@@ -1092,7 +1114,7 @@ impl App {
         // Without a profile the cells are no table's rows: never matched by column.
         let source = t.profile.map(|p| (p, self.other_database(t).map(str::to_string)));
         let text_in = written.into_iter().map(Option::flatten).collect();
-        Ok(edit::GridCopy { source, columns, offsets, text_in, pending, rows })
+        Ok(edit::GridCopy { source, columns, offsets, text_in, pending, rows, classes })
     }
 
     /// Whether the rest of the active tab's rows can be fetched: its portal is open, the
@@ -1487,18 +1509,40 @@ fn over_block(rs: &ResultSet, b: &Block, insert: bool) -> Result<(bool, u64), Ms
     Ok((pending, deleted))
 }
 
-/// The values of `rows` as the SQL formats write them: those of the columns written into the SQL
-/// text (`offsets` of their index: what the server reads, [`export::SqlCells::literal`]), the
-/// others as [`export::SqlCells::cell`] takes them; the first one that is not written whole is
-/// kept in `refused` (the copy is then refused).
+/// Column `c` as an SQL writer takes it: as it is when its values are literals already
+/// (`literals`), else by its kind.
+pub(super) fn as_written(c: export::Column<'_>, literals: bool) -> export::Column<'_> {
+    if literals { export::Column { kind: Kind::Literal, ..c } } else { c }
+}
+
+/// How an SQL copy writes each value of a result whose values' storage classes the driver said
+/// (SQLite): as a literal itself, its column then written as it is ([`Kind::Literal`]).
+pub(super) struct Literals<'r> {
+    pub(super) d: Dialect,
+    /// The kind each column's values are written as when their class is not known.
+    pub(super) kinds: Vec<Kind>,
+    /// The class of the value of column `j` in row `r` of the result, shown as `v` (`None`: a
+    /// change not applied).
+    pub(super) class: &'r dyn Fn(usize, usize, &str) -> Option<datarig_core::driver::StorageClass>,
+}
+
+/// The values of `rows` (the first of them row `at` of the result) as the SQL formats write
+/// them: those of the columns written into the SQL text (`offsets` of their index: what the
+/// server reads, [`export::SqlCells::literal`]), the others as [`export::SqlCells::cell`] takes
+/// them; with `literals`, each as its literal, of its own storage class where it was read
+/// ([`export::SqlCells::class_literal`]) and else of its column's kind. The first one that is
+/// not written whole is kept in `refused` (the copy is then refused).
 fn written_as<'a, 'o>(
     cells: &export::SqlCells,
     rows: &'a [export::Row],
+    at: usize,
     offsets: &dyn Fn(usize) -> Option<&'o datarig_core::engine::Support>,
+    literals: Option<&Literals<'_>>,
     refused: &mut Option<export::Refused>,
 ) -> Vec<Vec<Option<std::borrow::Cow<'a, str>>>> {
     rows.iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(k, r)| {
             r.iter()
                 .enumerate()
                 .map(|(i, v)| {
@@ -1506,7 +1550,14 @@ fn written_as<'a, 'o>(
                         Some(o) => cells.literal(i, v, o),
                         None => cells.cell(i, v),
                     };
-                    v.and_then(|v| match taken(v) {
+                    let written = |v: &'a str| match literals {
+                        None => taken(v),
+                        Some(l) => match (l.class)(at + k, i, v) {
+                            Some(class) => cells.class_literal(l.d, i, v, class).map(std::borrow::Cow::Owned),
+                            None => taken(v).map(|t| export::sql_value(l.d, l.kinds[i], Some(&t)).into()),
+                        },
+                    };
+                    v.and_then(|v| match written(v) {
                         Ok(c) => Some(c),
                         Err(r) => {
                             refused.get_or_insert(r);

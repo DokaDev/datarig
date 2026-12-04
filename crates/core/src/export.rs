@@ -33,6 +33,11 @@ pub enum Kind {
     /// A bit string, as the text the driver gives (`0101`). Written as [`Kind::Text`] is in every
     /// format; kept apart so a dialect can write its own literal.
     Bit,
+    /// An SQL literal of the dialect already, each value written by its own storage class
+    /// ([`SqlCells::class_literal`]) or by its column's kind ([`sql_value`]): written as it is
+    /// into SQL text, as [`Kind::Text`] is elsewhere. Only the writers of a copy or an export as
+    /// SQL take it, and only for a column whose every value they made so.
+    Literal,
 }
 
 /// The kind of an array's elements.
@@ -653,7 +658,10 @@ fn xml_rows(columns: &[Column], rows: &[Row]) -> String {
 ///
 /// [`ValueRules::literal`]: crate::engine::ValueRules::literal
 pub fn sql_value(d: Dialect, kind: Kind, v: Option<&str>) -> String {
-    d.engine().spec().values.literal(kind, v)
+    match (kind, v) {
+        (Kind::Literal, Some(v)) => v.to_string(),
+        _ => d.engine().spec().values.literal(kind, v),
+    }
 }
 
 /// Whether value `v` of a column of `kind` is written bare, on every engine: a number (a
@@ -718,7 +726,8 @@ pub enum NotWhole {
     /// SQLite: a value shown as a value of another kind is shown too (`0x…` of bytes or of
     /// text that is not UTF-8, `Inf` of a float; a number of an integer, a float or text in a
     /// column whose values are stored as they come), which a column that is not `STRICT` may
-    /// hold.
+    /// hold, where the driver did not say its storage class (a value changed but not applied);
+    /// and text that is not UTF-8, which no literal holds ([`SqlCells::class_literal`]).
     ShownAlike,
     /// A value the driver could not decode as text, shown as its bytes
     /// ([`crate::driver::not_decoded`]).
@@ -904,6 +913,29 @@ impl SqlCells {
                 Err(Refused { column, why: NotWhole::NoOffsetLiteral(why.clone()) })
             }
             _ => self.cell(i, v),
+        }
+    }
+
+    /// Value `v` of column `i`, of storage class `class` as the driver read it
+    /// ([`crate::driver::DbEvent::Classes`]), as the literal of that class in dialect `d`
+    /// ([`ValueRules::class_literal`]: a blob `X'…'`, a float's infinity `9e999`, a number
+    /// bare, text as text), whatever form it is shown in; or why not: text that is not UTF-8,
+    /// which no literal holds and which is shown as bytes are ([`NotWhole::ShownAlike`]), and a
+    /// column that refuses every value. A column past the last one is refused, its name empty.
+    ///
+    /// [`ValueRules::class_literal`]: crate::engine::ValueRules::class_literal
+    pub fn class_literal(
+        &self,
+        d: Dialect,
+        i: usize,
+        v: &str,
+        class: crate::driver::StorageClass,
+    ) -> Result<String, Refused> {
+        let refused = |why| Refused { column: self.names.get(i).cloned().unwrap_or_default(), why };
+        match self.rules.get(i) {
+            None => Err(refused(NotWhole::NotShownWhole)),
+            Some(Rule::Refuse(why)) => Err(refused(why.clone())),
+            Some(_) => d.engine().spec().values.class_literal(class, v).ok_or_else(|| refused(NotWhole::ShownAlike)),
         }
     }
 

@@ -510,17 +510,56 @@ fn said(app: &App) -> String {
     format!("{status} / {flashed}")
 }
 
-/// A table that is not `STRICT` holds a value of any kind, and the grid shows its text: the text
-/// `0xABCD` of a `BLOB` column as its blob is shown, the text `Inf` of a `REAL` column as its
-/// infinity is. Copy as SQL and the SQL export write each value only as what it holds: such a
-/// value is refused, naming its column, and the export keeps only the rows before it; the rows
-/// of values no other kind is shown as are written. Nothing reaches the system clipboard.
+/// Every value of `sql`'s rows on the file at `path`, each with its storage class and exact value
+/// (`ValueRef`: an integer, a real to the last bit, text or a blob as its bytes), a row a line.
+fn held(path: &std::path::Path, sql: &str) -> Vec<String> {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let mut stmt = conn.prepare(sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    let width = stmt.column_count();
+    stmt.query_map([], |r| {
+        Ok((0..width).map(|i| format!("{:?}", r.get_ref(i).unwrap())).collect::<Vec<_>>().join(" | "))
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+/// Run each line of `sql` (one statement a line) on the file at `path`, table `k` named `into`.
+fn run_back(path: &std::path::Path, sql: &str, into: &str) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    for line in sql.lines() {
+        let line = line.replace("\"main\".\"k\"", &format!("\"main\".\"{into}\""));
+        conn.execute_batch(&line).unwrap_or_else(|e| panic!("{line}: {e}"));
+    }
+}
+
+/// The table every SQLite test of kinds reads: a table that is not `STRICT`, each column holding
+/// values of several storage classes, some shown alike (`0xABCD` of a blob and of text, `Inf` of
+/// a float and of text, `1` of an integer and of text), and text that is not UTF-8 (row 6).
+const KINDS: &str = "CREATE TABLE k(id INTEGER PRIMARY KEY, b BLOB, r REAL, n, t TEXT);
+    INSERT INTO k VALUES
+      (1, X'ABCD', 9e999, 1, 'x'),
+      (2, '0xABCD', 'Inf', '1', '0xAB'),
+      (3, X'0001', -9e999, 1.5, 'Inf'),
+      (4, 'abc', 2.5, 'abc', '7'),
+      (5, NULL, 'NaN', X'01', NULL),
+      (6, CAST(X'61FF' AS TEXT), 0.1, 2, 'y');";
+
+/// Copy as SQL (`INSERT`, `UPDATE`, `IN`) and the SQL export (the rows held, and every row read
+/// again) write each value of a table that is not `STRICT` as what it holds, whatever its
+/// column's type: a blob `X'…'`, a float's infinity `9e999`, a number bare, text as text, also
+/// where a value of another kind is shown alike. Run back on the file, every value is the same,
+/// to the last bit. Text that is not UTF-8 is still refused, naming its column. Nothing reaches
+/// the system clipboard.
 #[tokio::test(flavor = "multi_thread")]
-async fn copy_and_export_as_sql_never_write_a_value_as_another_kind() {
+async fn copy_and_export_as_sql_write_each_value_as_what_it_holds() {
     use datarig_tui::app::Results;
     let dir = Scratch::new("kinds");
-    let path = dir.db("CREATE TABLE k(id INTEGER PRIMARY KEY, b BLOB, r REAL);
-         INSERT INTO k VALUES (1, 'abc', 2.5), (2, '0xABCD', 'NaN'), (3, X'ABCD', 9e999), (4, NULL, 'Inf');");
+    let twins: String = ["ins", "upd", "fet", "every"]
+        .iter()
+        .map(|t| format!("CREATE TABLE {t}(id INTEGER PRIMARY KEY, b BLOB, r REAL, n, t TEXT);"))
+        .collect();
+    let path = dir.db(&format!("{KINDS} {twins} INSERT INTO upd SELECT id, 'old', 0, 0, 'old' FROM k WHERE id < 6;"));
     let (mut app, mut rx) = app_with(profile(&path));
     let kept = KeptClipboard::default();
     let open = kept.clone();
@@ -529,65 +568,260 @@ async fn copy_and_export_as_sql_never_write_a_value_as_another_kind() {
     let id = first(&app);
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
-    // The column a refusal names, as the status line or the flash says it.
-    let alike = |app: &App| {
-        let said = said(app);
-        ["id", "b", "r"]
-            .into_iter()
-            .find(|c| said.contains(&format!("column “{c}” has a value shown the same as a value of another kind")))
-    };
-    let selects = [
-        // The text '0xABCD': copied and exported as the blob X'ABCD' before.
-        "SELECT id, b FROM k WHERE id = 2",
-        // The text 'abc' of a BLOB column: refused before, though only text is shown so.
-        "SELECT id, b, r FROM k WHERE id = 1",
-        "SELECT id, b, r FROM k ORDER BY id",
-        // A float's infinity (row 3) and the text 'Inf' (row 4); the text 'NaN' is no float's.
-        "SELECT id, r FROM k ORDER BY id",
-    ];
-    let mut got = Vec::new();
-    for (n, select) in selects.into_iter().enumerate() {
+    // What `command` copies, or what it said.
+    async fn copy(
+        app: &mut App,
+        rx: &mut UnboundedReceiver<AppEvent>,
+        kept: &KeptClipboard,
+        select: &str,
+        command_text: &str,
+    ) -> Result<String, String> {
         app.run(vec![select.into()]);
-        pump(&mut app, &mut rx, 10, |a| idle(a) && matches!(a.tab().results, Results::Rows(_))).await;
+        pump(app, rx, 10, |a| idle(a) && matches!(a.tab().results, Results::Rows(_))).await;
         app.focus = datarig_tui::app::Focus::Results;
         let before = kept.0.lock().unwrap().len();
         app.transient = None;
         app.tab_mut().status = None;
-        command(&mut app, "copy insert all");
+        command(app, command_text);
         let copied = kept.0.lock().unwrap()[before..].to_vec();
-        got.push(match (copied.as_slice(), alike(&app)) {
-            ([text], None) => format!("{select}: copied {text}"),
-            ([], Some(column)) => format!("{select}: copy refused, {column}"),
-            _ => format!("{select}: copied {copied:?}, said {}", said(&app)),
-        });
-        let file = dir.0.join(format!("k{n}.sql"));
-        let partial = dir.0.join(format!("k{n}.sql.partial"));
+        match copied.as_slice() {
+            [text] => Ok(text.clone()),
+            _ => Err(said(app)),
+        }
+    }
+    // What `:export insert <scope>` writes, or what it said.
+    async fn export(
+        app: &mut App,
+        rx: &mut UnboundedReceiver<AppEvent>,
+        file: &std::path::Path,
+        scope: &str,
+    ) -> Result<String, String> {
         app.transient = None;
         app.tab_mut().status = None;
-        command(&mut app, &format!("export insert all {}", file.display()));
-        pump(&mut app, &mut rx, 10, |a| !a.exporting(a.tab().id)).await;
-        let read = |p: &std::path::Path| std::fs::read_to_string(p).ok().map(|t| t.trim_end().to_string());
-        got.push(match (read(&file), alike(&app)) {
-            (Some(text), None) => format!("{select}: exported {text}"),
-            (None, Some(column)) => format!("{select}: export refused, {column}, kept {:?}", read(&partial)),
-            (text, _) => format!("{select}: exported {text:?}, said {}", said(&app)),
-        });
+        command(app, &format!("export insert {scope} {}", file.display()));
+        pump(app, rx, 10, |a| !a.exporting(a.tab().id)).await;
+        std::fs::read_to_string(file).map(|t| t.trim_end().to_string()).map_err(|_| said(app))
     }
-    let insert = |values: &str| format!("INSERT INTO \"main\".\"k\" {values};");
-    let first_row = insert("(\"id\", \"b\", \"r\") VALUES (1, 'abc', 2.5)");
-    let before_inf =
-        format!("{}\n{}", insert("(\"id\", \"r\") VALUES (1, 2.5)"), insert("(\"id\", \"r\") VALUES (2, 'NaN')"));
+    let rows = "SELECT * FROM k WHERE id < 6 ORDER BY id";
+    let insert = copy(&mut app, &mut rx, &kept, rows, "copy insert all").await;
+    let row =
+        |values: &str| format!("INSERT INTO \"main\".\"k\" (\"id\", \"b\", \"r\", \"n\", \"t\") VALUES ({values});");
+    let want = [
+        row("1, X'ABCD', 9e999, 1, 'x'"),
+        row("2, '0xABCD', 'Inf', '1', '0xAB'"),
+        row("3, X'0001', -9e999, 1.5, 'Inf'"),
+        row("4, 'abc', 2.5, 'abc', '7'"),
+        row("5, NULL, 'NaN', X'01', NULL"),
+    ]
+    .join("\n");
+    assert_eq!(insert.as_deref(), Ok(want.as_str()));
+    let update = copy(&mut app, &mut rx, &kept, rows, "copy update all").await;
+    let set = |id: u32, values: &str| format!("UPDATE \"main\".\"k\" SET {values} WHERE \"id\" = {id};");
+    let want_update = [
+        set(1, "\"b\" = X'ABCD', \"r\" = 9e999, \"n\" = 1, \"t\" = 'x'"),
+        set(2, "\"b\" = '0xABCD', \"r\" = 'Inf', \"n\" = '1', \"t\" = '0xAB'"),
+        set(3, "\"b\" = X'0001', \"r\" = -9e999, \"n\" = 1.5, \"t\" = 'Inf'"),
+        set(4, "\"b\" = 'abc', \"r\" = 2.5, \"n\" = 'abc', \"t\" = '7'"),
+        set(5, "\"b\" = NULL, \"r\" = 'NaN', \"n\" = X'01', \"t\" = NULL"),
+    ]
+    .join("\n");
+    assert_eq!(update.as_deref(), Ok(want_update.as_str()));
+    let fetched = export(&mut app, &mut rx, &dir.0.join("fetched.sql"), "fetched").await;
+    assert_eq!(fetched.as_deref(), Ok(want.as_str()), "the rows held");
+    let every = export(&mut app, &mut rx, &dir.0.join("every.sql"), "all").await;
+    assert_eq!(every.as_deref(), Ok(want.as_str()), "every row, read again");
+    // Run back on the file: each table holds what `k` holds, kind for kind, bit for bit.
+    for (sql, into) in [(&want, "ins"), (&want_update, "upd"), (&want, "fet"), (&want, "every")] {
+        run_back(&path, sql, into);
+        assert_eq!(held(&path, &format!("SELECT * FROM {into} ORDER BY id")), held(&path, rows), "{into}");
+    }
+    // An `IN` list of one column's values: they find their own rows, and only those.
+    let list = copy(&mut app, &mut rx, &kept, "SELECT b FROM k WHERE id < 6 ORDER BY id", "copy in all").await;
+    assert_eq!(list.as_deref(), Ok("(X'ABCD', '0xABCD', X'0001', 'abc')"));
+    let found = held(&path, &format!("SELECT id FROM k WHERE b IN {} ORDER BY id", list.unwrap()));
+    assert_eq!(found, ["Integer(1)", "Integer(2)", "Integer(3)", "Integer(4)"]);
+    // Text that is not UTF-8: refused, by its column, in the copy and the export.
+    let alike = "column “b” has a value shown the same as a value of another kind";
+    let refused = copy(&mut app, &mut rx, &kept, "SELECT * FROM k WHERE id = 6", "copy insert all").await;
+    assert!(refused.as_ref().is_err_and(|s| s.contains(&format!("Not copied as SQL: {alike}"))), "{refused:?}");
+    let refused = export(&mut app, &mut rx, &dir.0.join("not-utf8.sql"), "all").await;
+    assert!(refused.as_ref().is_err_and(|s| s.contains(alike)), "{refused:?}");
+}
+
+/// A key as the grid takes it (upper case with Shift).
+fn press(app: &mut App, c: char) {
+    let m = if c.is_ascii_uppercase() { KeyModifiers::SHIFT } else { KeyModifiers::NONE };
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char(c), m)));
+}
+
+/// Whether the active tab's result has changes pending.
+fn pending(app: &App) -> bool {
+    matches!(&app.tab().results, datarig_tui::app::Results::Rows(rs) if !rs.edit.batch.is_empty())
+}
+
+/// A row cloned (`O`) and a row pasted from the grid's copy (`Y`, then `p`) hold, once applied,
+/// the very values of the row they came from: a blob as the blob (refused before, as a cell
+/// carries text only), a float and text as they are. A value an edit would store as another
+/// kind is still refused: the text `0xABCD` of a `BLOB` column, which an edit writes `X'ABCD'`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cloned_or_pasted_row_holds_the_blob_it_came_from() {
+    use datarig_tui::app::Results;
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    let dir = Scratch::new("clone");
+    let path = dir.db("CREATE TABLE c(id INTEGER PRIMARY KEY, b BLOB, r REAL, t TEXT);
+         INSERT INTO c VALUES (1, X'ABCD', 2.5, 'x'), (2, '0xABCD', 1.5, 'y');");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let select = "SELECT * FROM c ORDER BY id";
+    // On row `row`, from column `col` to `last` (one cell: the same), `keys` pressed (the table's
+    // structure read first), `then` too with nothing selected; then the changes applied, or what
+    // was said.
+    async fn edit(
+        app: &mut App,
+        rx: &mut UnboundedReceiver<AppEvent>,
+        select: &str,
+        (row, col, last): (usize, usize, usize),
+        keys: &str,
+        then: &str,
+    ) -> Result<(), String> {
+        app.run(vec![select.into()]);
+        pump(app, rx, 10, |a| idle(a) && matches!(a.tab().results, Results::Rows(_))).await;
+        app.focus = datarig_tui::app::Focus::Results;
+        let g = &mut app.tab_mut().grid;
+        (g.row, g.col, g.anchor) = (row, last, (last > col).then_some((row, col)));
+        app.transient = None;
+        for c in keys.chars() {
+            press(app, c);
+        }
+        app.tab_mut().grid.anchor = None;
+        for c in then.chars() {
+            press(app, c);
+        }
+        let refused = |a: &App| {
+            a.transient.as_ref().is_some_and(|(n, _)| {
+                let said = n.render(&a.i18n).to_string();
+                ["Can't", "Not", "Nothing"].iter().any(|w| said.starts_with(w))
+            })
+        };
+        pump(app, rx, 10, |a| pending(a) || refused(a)).await;
+        if !pending(app) {
+            return Err(said(app));
+        }
+        app.dispatch(Action::Edit(EditAction::Apply));
+        press(app, 'y');
+        pump(app, rx, 10, |a| idle(a) && !pending(a)).await;
+        Ok(())
+    }
+    let row = |id: u32| held(&path, &format!("SELECT b, r, t FROM c WHERE id = {id}"));
+    assert_eq!(edit(&mut app, &mut rx, select, (0, 0, 0), "O", "").await, Ok(()), "cloned");
+    assert_eq!(row(3), row(1), "the clone holds the blob");
+    // Its cells but the key (the table numbers a new row itself) copied, then pasted as a row.
+    assert_eq!(edit(&mut app, &mut rx, select, (0, 1, 3), "y", "p").await, Ok(()), "pasted as a new row");
+    assert_eq!(row(4), row(1), "the pasted row holds the blob");
+    // The text '0xABCD': an edit would write it as the blob X'ABCD'.
+    let refused = edit(&mut app, &mut rx, select, (1, 0, 0), "O", "").await;
+    assert!(refused.as_ref().is_err_and(|s| s.contains("Can't edit: b ")), "{refused:?}");
+    assert_eq!(held(&path, "SELECT count(*) FROM c"), ["Integer(4)"], "nothing more written");
+}
+
+/// A table tab of `table` on the SQLite file at `path`, opened as a saved workspace has it (its
+/// state in `dir`, written there and nowhere else).
+fn table_tab(path: &std::path::Path, table: &str, dir: &std::path::Path) -> (App, UnboundedReceiver<AppEvent>) {
+    use datarig_core::workspace::{self, ExplorerState, TabState, WorkspaceState};
+    let paths = datarig_core::paths::Paths { data: Some(dir.join("data")), state: Some(dir.join("state")) };
+    let p = profile(path);
+    let tab = TabState {
+        id: workspace::new_id(),
+        kind: workspace::TabKind::Table,
+        script: None,
+        profile: Some(p.id),
+        cursor: (0, 0),
+        top: 0,
+        console: 0,
+        table: Some(("main".into(), table.into())),
+        ddl: None,
+        results: None,
+        database: None,
+        schema: None,
+        filter: None,
+        order: Vec::new(),
+        limit: None,
+    };
+    let ws =
+        WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
+    workspace::save(&dir.join("state"), &ws).unwrap();
+    let cfg = Config { connections: vec![p], ..Config::default() };
+    let mut app = App::new(&cfg, None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    app.set_paths(paths);
+    app.whats_new_paused = true;
+    let (tx, rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    assert!(app.tab().is_table());
+    (app, rx)
+}
+
+/// The values of column `col` of the rows the active tab holds.
+fn held_column(app: &App, col: usize) -> Vec<Option<String>> {
+    let datarig_tui::app::Results::Rows(rs) = &app.tab().results else { return Vec::new() };
+    let mut out = Vec::new();
+    rs.rows.for_each_chunk(0..rs.rows.len(), 64, |rows| out.extend(rows.iter().map(|r| r[col].clone()))).unwrap();
+    out
+}
+
+/// Filter by a cell's value (`=`) on a table that is not `STRICT`: a blob and the text that
+/// spells it, a float's infinity and the text `Inf`, each finds its own row and only it, the
+/// condition written as what the value holds (refused before: the cells carry text only).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filter_by_value_finds_the_kind_of_value_it_was_taken_from() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::table_filter::TableAction;
+    let dir = Scratch::new("by-value");
+    let path = dir.db("CREATE TABLE f(id INTEGER PRIMARY KEY, b BLOB, r REAL);
+         INSERT INTO f VALUES (1, X'ABCD', 9e999), (2, '0xABCD', 'Inf'), (3, 'abc', 2.5);");
+    let (mut app, mut rx) = table_tab(&path, "f", &dir.0.join("app"));
+    app.dispatch(Action::RunStatement);
+    pump(&mut app, &mut rx, 10, |a| idle(a) && held_column(a, 0).len() == 3).await;
+    let (mut got, mut notes) = (Vec::new(), Vec::new());
+    for (id, col, name) in [(1, 1, "b"), (2, 1, "b"), (3, 1, "b"), (1, 2, "r"), (2, 2, "r")] {
+        let row = held_column(&app, 0).iter().position(|v| v.as_deref() == Some(&id.to_string())).unwrap();
+        (app.tab_mut().grid.row, app.tab_mut().grid.col) = (row, col);
+        app.focus = datarig_tui::app::Focus::Results;
+        app.transient = None;
+        app.dispatch(Action::Table(TableAction::Only));
+        pump(&mut app, &mut rx, 10, |a| {
+            idle(a)
+                && a.tab()
+                    .doc
+                    .table_query
+                    .as_ref()
+                    .is_some_and(|q| q.requested.is_none() || q.shown == q.requested.as_ref().map(|(_, q)| q.clone()))
+        })
+        .await;
+        let tq = app.tab().doc.table_query.as_ref().unwrap();
+        let text = tq.shown.as_ref().and_then(|q| q.filter.as_ref()).map(|f| f.text.clone()).unwrap_or_default();
+        let ids: Vec<String> = held_column(&app, 0).into_iter().flatten().collect();
+        got.push(format!("{name} of row {id}: {text} -> {ids:?}"));
+        notes.push(said(&app));
+        app.dispatch(Action::Table(TableAction::Clear));
+        pump(&mut app, &mut rx, 10, |a| idle(a) && held_column(a, 0).len() == 3).await;
+    }
     assert_eq!(
         got,
         [
-            format!("{}: copy refused, b", selects[0]),
-            format!("{}: export refused, b, kept None", selects[0]),
-            format!("{}: copied {first_row}", selects[1]),
-            format!("{}: exported {first_row}", selects[1]),
-            format!("{}: copy refused, b", selects[2]),
-            format!("{}: export refused, b, kept {:?}", selects[2], Some(&first_row)),
-            format!("{}: copy refused, r", selects[3]),
-            format!("{}: export refused, r, kept {:?}", selects[3], Some(&before_inf)),
-        ]
+            "b of row 1: \"b\" = X'ABCD' -> [\"1\"]",
+            "b of row 2: \"b\" = '0xABCD' -> [\"2\"]",
+            "b of row 3: \"b\" = 'abc' -> [\"3\"]",
+            "r of row 1: \"r\" = 9e999 -> [\"1\"]",
+            "r of row 2: \"r\" = 'Inf' -> [\"2\"]",
+        ],
+        "{notes:?}"
     );
 }

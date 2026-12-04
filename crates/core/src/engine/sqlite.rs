@@ -11,7 +11,8 @@ use super::{
     TxVerdict, TypedName, ValueRules, Why,
 };
 use crate::driver::{
-    ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
+    ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
+    ValueKind,
 };
 use crate::edit::input;
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
@@ -299,6 +300,33 @@ impl ValueRules for SqliteValues {
     /// No: the library has no type of a time with a time zone.
     fn zoned_literal(&self, _: &ServerFacts) -> Support {
         Fact::No(Why::NotOnEngine)
+    }
+
+    /// A blob as `X'…'`, a real's infinity as `9e999` or `-9e999` (the library reads a number
+    /// past the largest double as one), another integer or real bare (the shortest text that
+    /// reads back as the same double), text as [`SqliteValues::literal`] writes text. None for
+    /// text that is not UTF-8 (a literal of SQL text is UTF-8 here, and a blob cast to text is
+    /// read in the file's own encoding), nor for a form a class is never shown in.
+    fn class_literal(&self, class: StorageClass, v: &str) -> Option<String> {
+        match class {
+            StorageClass::Blob if export::mysql_hex(v) => Some(format!("X'{}'", &v[2..])),
+            StorageClass::Real if v == "Inf" => Some("9e999".to_string()),
+            StorageClass::Real if v == "-Inf" => Some("-9e999".to_string()),
+            StorageClass::Integer | StorageClass::Real if export::sql_number(v) => Some(v.to_string()),
+            StorageClass::Text => Some(self.literal(Kind::Text, Some(v))),
+            _ => None,
+        }
+    }
+
+    /// As [`SqliteValues::literal`] writes `v`: a number written bare holds its form's class (an
+    /// integer, or a real with a point or an exponent), bytes written `X'…'` a blob, anything
+    /// else text.
+    fn literal_class(&self, kind: Kind, v: &str) -> Option<StorageClass> {
+        Some(match kind {
+            _ if export::bare(kind, v) && kind != Kind::Bool => StorageClass::of_shown(v),
+            Kind::Bytes if export::mysql_hex(v) => StorageClass::Blob,
+            _ => StorageClass::Text,
+        })
     }
 }
 

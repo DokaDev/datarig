@@ -985,6 +985,10 @@ pub enum ExportGuard {
 pub enum ExportBatch {
     Columns(Vec<ColumnMeta>),
     Rows(Vec<Vec<Cell>>),
+    /// The values of the next `Rows` whose storage class their shown form does not say, sent
+    /// right before them by a driver whose columns hold values of any class (SQLite): rows
+    /// without it say nothing of their values' classes.
+    Classes(StorageClasses),
 }
 
 /// Where [`DbCommand::Export`] sends its rows: a bounded channel, so a reader slower than the
@@ -1365,6 +1369,50 @@ pub enum ColumnOrigin {
 
 pub type Cell = Option<String>;
 
+/// A value's storage class as the driver read it (SQLite's `sqlite3_column_type`), NULL aside,
+/// and text that is not UTF-8 apart: that text is shown as its bytes, and no literal of SQL
+/// text holds it. A column of a SQLite table that is not `STRICT` holds values of any class,
+/// and a cell carries its text only: [`StorageClass::of_shown`] says the class each form is
+/// shown in, and a value of another class than its form's is named by the page it came in
+/// ([`StorageClasses`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StorageClass {
+    Integer,
+    Real,
+    Text,
+    Blob,
+    /// Text whose bytes are not UTF-8, shown as its bytes (`0x…`).
+    TextNotUtf8,
+}
+
+impl StorageClass {
+    /// Every class, in a fixed order.
+    pub const ALL: [StorageClass; 5] =
+        [StorageClass::Integer, StorageClass::Real, StorageClass::Text, StorageClass::Blob, StorageClass::TextNotUtf8];
+
+    /// The class a SQLite value shown as `v` is of by its form alone: `0x` and an even number of
+    /// upper-case hexadecimal digits a blob, `Inf` and `-Inf` a real (its infinities), a number
+    /// a real with a point or an exponent and an integer without, anything else text. Text that
+    /// spells one of the other forms is of another class than its form's.
+    pub fn of_shown(v: &str) -> StorageClass {
+        if crate::export::mysql_hex(v) {
+            StorageClass::Blob
+        } else if v == "Inf" || v == "-Inf" {
+            StorageClass::Real
+        } else if crate::export::sql_number(v) {
+            if v.contains(['.', 'e', 'E']) { StorageClass::Real } else { StorageClass::Integer }
+        } else {
+            StorageClass::Text
+        }
+    }
+}
+
+/// The values of a page of rows (or of an export's batch) whose storage class is not the one
+/// their shown form says ([`StorageClass::of_shown`]): their row in the page, their column and
+/// their class. Every other value of the page is of its form's class.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StorageClasses(pub Vec<(usize, usize, StorageClass)>);
+
 /// How a value of a text column that the driver could not decode as text is shown (a SQL Server
 /// `varchar` in a code page without a table, or with bytes its table does not define): U+FFFD,
 /// then its bytes as `0x` and upper-case hexadecimal digits (`\u{FFFD}0xC9A1`). It is not the
@@ -1619,6 +1667,13 @@ pub enum DbEvent {
     /// page); past the page the statement can only run again. Never sent for a result held open.
     Released {
         id: u64,
+    },
+    /// The values of the next `Page` or `StepRows` of run `id` whose storage class their shown
+    /// form does not say, sent right before it by a driver whose columns hold values of any
+    /// class (SQLite). A page without it says nothing of its values' classes.
+    Classes {
+        id: u64,
+        classes: StorageClasses,
     },
     /// `columns` is `Some` for the first page of a result set.
     Page {

@@ -308,6 +308,7 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
         }
         // No result is held: an empty last page, and nothing to close.
         (SessionRole::Query, DbCommand::FetchMore { id }) => {
+            s.send(DbEvent::Classes { id, classes: Default::default() });
             s.send(DbEvent::Page { id, columns: None, rows: Vec::new(), more: false, elapsed: Duration::ZERO });
             Next::Wait
         }
