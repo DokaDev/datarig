@@ -751,8 +751,14 @@ impl App {
             | DbEvent::StepRows { id: qid, .. }
             | DbEvent::Finished { id: qid, .. }
             | DbEvent::Info { id: qid, .. }
+            | DbEvent::Classes { id: qid, .. }
                 if qid != t.exec.query_id =>
             {
+                None
+            }
+            // The storage classes of the coming page's values its forms do not say: that page's.
+            DbEvent::Classes { id, classes } => {
+                t.exec.classes = Some((id, classes));
                 None
             }
             // What the server said of a statement beyond its outcome: in the run's Messages.
@@ -779,6 +785,7 @@ impl App {
             // The rows of a statement before the last: kept as its own result, up to its limit
             // (past it the statement still runs to its end; the rest of its rows are dropped).
             DbEvent::StepRows { index, columns, rows, more, .. } => {
+                let classes = page_classes(&mut t.exec);
                 if columns.is_some() && t.exec.replace_pending {
                     t.drop_rows();
                 }
@@ -790,6 +797,7 @@ impl App {
                         }
                         let store = datarig_core::results::RowStore::new(rows, spill, limits);
                         let mut rs = ResultSet::new(cols, store, more, &null);
+                        rs.classes = classes.as_ref().map(datarig_core::results::Classes::new);
                         rs.read_in = read_in(&mut t.exec);
                         (rs.read_as, rs.offsets) = (read_as, offsets.clone());
                         let sql = t.exec.run.statements.get(index).map_or("", |s| s.sql.as_str());
@@ -806,6 +814,7 @@ impl App {
                         rs.text_page(t.exec.text.as_ref());
                         if rs.more {
                             let read = rs.rows.len();
+                            rs.classes_page(read, classes.as_ref());
                             rs.more = match rs.rows.append(rows) {
                                 Ok(a) => more && !a.capped,
                                 Err(_) => false,
@@ -838,6 +847,7 @@ impl App {
             // The statement ran again past its closed portal: its next page
             // goes after the rows the result has, when its columns are the same.
             DbEvent::Page { columns: Some(cols), mut rows, mut more, elapsed, .. } if t.exec.resuming.is_some() => {
+                let classes = page_classes(&mut t.exec);
                 let r = t.exec.resuming.take();
                 t.exec.running = None;
                 t.exec.released = false;
@@ -857,6 +867,7 @@ impl App {
                         rs.read_in.page(values.as_ref());
                         rs.text_page(text.as_ref());
                         let read = rs.rows.len();
+                        rs.classes_page(read, classes.as_ref());
                         // A table tab's cap: the rows past it are left out, and nothing is
                         // read past it.
                         if let Some(open) = crate::app::table_query::cap_page(&mut rows, read, cap, more) {
@@ -923,6 +934,7 @@ impl App {
                 Some(m)
             }
             DbEvent::Page { columns: Some(cols), mut rows, mut more, elapsed, .. } => {
+                let classes = page_classes(&mut t.exec);
                 t.exec.succeeded(None);
                 t.exec.running = None;
                 t.exec.released = false;
@@ -971,6 +983,7 @@ impl App {
                 t.park_shown();
                 let page_rows = t.grid.page_rows;
                 let mut rs = ResultSet::new(cols, store, more, &null);
+                rs.classes = classes.as_ref().map(datarig_core::results::Classes::new);
                 // Bound to the session's values now: a later `SET time_zone` is not this result's.
                 rs.read_in = read_in(&mut t.exec);
                 (rs.read_as, rs.offsets) = (read_as, offsets.clone());
@@ -1040,6 +1053,7 @@ impl App {
                 }
             }
             DbEvent::Page { columns: None, mut rows, mut more, elapsed, .. } => {
+                let classes = page_classes(&mut t.exec);
                 t.exec.running = None;
                 // A table tab's cap: the rows past it are left out, and its portal is closed.
                 let cap = shown_cap(t);
@@ -1060,6 +1074,7 @@ impl App {
                         rs.read_in.page(values.as_ref());
                         rs.text_page(text.as_ref());
                         let read = rs.rows.len();
+                        rs.classes_page(read, classes.as_ref());
                         let appended = rs.rows.append(rows);
                         grid.rows_came(read, rs.rows.len() - read);
                         match appended {
@@ -1433,4 +1448,12 @@ fn may_set_lock_wait(sql: &str, d: datarig_core::sql::dialect::Dialect) -> bool 
     let first = datarig_core::sql::lexer::lex_in(sql, d).into_iter().find(|w| w.is_word());
     let first = first.map(|w| w.text(sql).to_ascii_lowercase());
     matches!(first.as_deref(), Some("reset" | "discard" | "call" | "do" | "execute"))
+}
+
+/// The storage classes the driver said of the values of the page that came now, when it said
+/// them for this run (`DbEvent::Classes`, right before the page): taken, so no later page has
+/// them.
+fn page_classes(exec: &mut crate::app::tabs::TabSession) -> Option<datarig_core::driver::StorageClasses> {
+    let query = exec.query_id;
+    exec.classes.take().filter(|(id, _)| *id == query).map(|(_, classes)| classes)
 }

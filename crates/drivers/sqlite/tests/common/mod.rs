@@ -68,8 +68,19 @@ pub fn options(page: usize) -> ConnectOptions {
     ConnectOptions::new(page, SessionRole::Query, "it")
 }
 
-/// The next event, failing after 10 s.
+/// The next event but the storage classes said of a page's values (`DbEvent::Classes`, right
+/// before each page: [`next_any`] reads them too), failing after 10 s.
 pub async fn next(rx: &mut UnboundedReceiver<DbEvent>) -> DbEvent {
+    loop {
+        match next_any(rx).await {
+            DbEvent::Classes { .. } => continue,
+            ev => return ev,
+        }
+    }
+}
+
+/// The next event, whatever it is, failing after 10 s.
+pub async fn next_any(rx: &mut UnboundedReceiver<DbEvent>) -> DbEvent {
     match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
         Ok(Some(ev)) => ev,
         Ok(None) => panic!("the session's events ended"),

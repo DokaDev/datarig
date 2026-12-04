@@ -591,6 +591,18 @@ fn value_not_whole(
     row.or_else(|| cells.column_refused(0).filter(typed).map(|r| (None, r)))
 }
 
+/// Whether value `text` of column `col`, as read in row `row`, is written by an edit of `target`
+/// as the very value it holds, though its text alone is shown as another kind's is: the driver
+/// said its storage class (SQLite), and the literal an edit writes of the text holds that class
+/// ([`datarig_core::engine::ValueRules::literal_class`]).
+fn class_kept(d: Dialect, rs: &ResultSet, row: Option<usize>, col: usize, text: &str, target: &EditTarget) -> bool {
+    use datarig_core::driver::StorageClass;
+    let Some(class) = row.and_then(|r| rs.class(r, col, text)) else { return false };
+    let Ok(tc) = target.allows(col, Write::Insert) else { return false };
+    let kind = datarig_core::export::Kind::from(tc.kind);
+    class != StorageClass::TextNotUtf8 && d.engine().spec().values.literal_class(kind, text) == Some(class)
+}
+
 /// Whether value `text` of column `col` (as read) is shown whole, so a copy of it is the value
 /// itself: as an SQL copy judges it ([`export::sql_cells`]: a MySQL `FLOAT` shown rounded, bytes
 /// not in their form, text or a time read in a session that shows it otherwise).
@@ -1323,6 +1335,10 @@ impl App {
         };
         let d = self.tab_dialect(t.id);
         let zone = self.tab_keys(t).catalog().and_then(|k| k.server_zone());
+        let row = match at {
+            RowAt::Read(r) => Some(r),
+            RowAt::New(_) => None,
+        };
         let mut cells = Vec::with_capacity(ncols);
         for (c, (v, as_read)) in values.into_iter().zip(read).enumerate() {
             let own = keys.contains(&c) || target.allows(c, Write::Insert).map_or(true, new_number);
@@ -1333,6 +1349,7 @@ impl App {
             let written = if as_read.is_some() { read_in(c) } else { pasted(c) };
             if let Some(text) = as_read
                 && !shown_whole(d, rs, c, &text, zone)
+                && !class_kept(d, rs, row, c, &text, target)
             {
                 let column = rs.columns[c].meta.name.clone();
                 return Err(Some(self.refused_notice(Msg::EditWhyCloneNotWhole { column })));

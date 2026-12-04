@@ -799,6 +799,72 @@ fn mssql_writes_a_date_as_a_typed_literal() {
     assert_eq!(json(&one, &[vec![Some("2026-01-02")]]), "[\n  {\"d\": \"2026-01-02\"}\n]");
 }
 
+/// SQLite: a value whose storage class the driver said is written as the literal of that class,
+/// whatever form it is shown in and whatever its column's type: a blob `X'…'`, a real's
+/// infinity `9e999`, a number bare, text as text (also text that spells a blob, a number or an
+/// infinity). Text that is not UTF-8 is refused. On every other engine no value has a class.
+#[test]
+fn sqlite_writes_a_value_of_a_known_class_as_its_literal() {
+    use crate::driver::{ReadIn, StorageClass::*, ValueKind as V};
+    let d = Dialect::Sqlite;
+    let cols = [sqlc("n", "", V::Other), sqlc("b", "BLOB", V::Bytes), sqlc("r", "REAL", V::Float)];
+    let cells = sql_cells(d, &cols, &ReadIn::Unknown, None).unwrap();
+    for (class, shown, want) in [
+        (Blob, "0xABCD", "X'ABCD'"),
+        (Blob, "0x", "X''"),
+        (Real, "Inf", "9e999"),
+        (Real, "-Inf", "-9e999"),
+        (Real, "1.5", "1.5"),
+        (Real, "1e300", "1e300"),
+        (Integer, "-9223372036854775808", "-9223372036854775808"),
+        (Text, "0xABCD", "'0xABCD'"),
+        (Text, "Inf", "'Inf'"),
+        (Text, "1", "'1'"),
+        (Text, "it's", "'it''s'"),
+        (Text, "a\0b", "('a' || char(0) || 'b')"),
+    ] {
+        for i in 0..cols.len() {
+            assert_eq!(cells.class_literal(d, i, shown, class).as_deref(), Ok(want), "{class:?} {shown:?} column {i}");
+        }
+    }
+    let refused = Refused { column: "b".into(), why: NotWhole::ShownAlike };
+    assert_eq!(cells.class_literal(d, 1, "0x61FF", TextNotUtf8), Err(refused));
+    // A form its class is never shown in: no literal.
+    assert!(cells.class_literal(d, 0, "abc", Integer).is_err());
+    assert!(cells.class_literal(d, 0, "abc", Blob).is_err());
+    assert_eq!(cells.class_literal(d, 3, "1", Integer).map_err(|r| r.why), Err(NotWhole::NotShownWhole), "no column 3");
+    for d in every_engine().into_iter().filter(|d| *d != Dialect::Sqlite) {
+        let values = d.engine().spec().values;
+        assert_eq!(values.class_literal(Blob, "0xAB"), None, "{d:?}");
+        assert_eq!(values.literal_class(Kind::Bytes, "0xAB"), None, "{d:?}");
+    }
+    // A literal already is written as it is, only in SQL.
+    assert_eq!(sql_value(d, Kind::Literal, Some("X'AB'")), "X'AB'");
+    assert_eq!(sql_value(d, Kind::Literal, None), "NULL");
+}
+
+/// SQLite: the storage class an edit's literal of a value holds, as [`SqlCells`]'s writer
+/// writes it by its column's kind: bytes `X'…'` a blob, a number written bare its form's class,
+/// anything else text (a number of a text column, an infinity, `true`).
+#[test]
+fn sqlite_says_the_class_a_literal_holds() {
+    use crate::driver::StorageClass::*;
+    let values = Dialect::Sqlite.engine().spec().values;
+    for (kind, v, class) in [
+        (Kind::Bytes, "0xABCD", Blob),
+        (Kind::Bytes, "abc", Text),
+        (Kind::Number, "5", Integer),
+        (Kind::Number, "2.5", Real),
+        (Kind::Number, "Inf", Text),
+        (Kind::Number, "-0", Text),
+        (Kind::Text, "5", Text),
+        (Kind::Text, "0xABCD", Text),
+        (Kind::Bool, "true", Text),
+    ] {
+        assert_eq!(values.literal_class(kind, v), Some(class), "{kind:?} {v:?}");
+    }
+}
+
 /// Only `utf8mb4` holds every character: text read in `utf8mb3` (an emoji arrives as `?`) is
 /// refused like any other character set.
 #[test]

@@ -680,21 +680,28 @@ async fn a_cloned_or_pasted_row_holds_the_blob_it_came_from() {
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
     let select = "SELECT * FROM c ORDER BY id";
-    // On row `row`, keys `keys` pressed (the table's structure read first); then the changes
-    // applied, or what was said.
+    // On row `row`, from column `col` to `last` (one cell: the same), `keys` pressed (the table's
+    // structure read first), `then` too with nothing selected; then the changes applied, or what
+    // was said.
     async fn edit(
         app: &mut App,
         rx: &mut UnboundedReceiver<AppEvent>,
         select: &str,
-        row: usize,
+        (row, col, last): (usize, usize, usize),
         keys: &str,
+        then: &str,
     ) -> Result<(), String> {
         app.run(vec![select.into()]);
         pump(app, rx, 10, |a| idle(a) && matches!(a.tab().results, Results::Rows(_))).await;
         app.focus = datarig_tui::app::Focus::Results;
-        (app.tab_mut().grid.row, app.tab_mut().grid.col) = (row, 0);
+        let g = &mut app.tab_mut().grid;
+        (g.row, g.col, g.anchor) = (row, last, (last > col).then_some((row, col)));
         app.transient = None;
         for c in keys.chars() {
+            press(app, c);
+        }
+        app.tab_mut().grid.anchor = None;
+        for c in then.chars() {
             press(app, c);
         }
         let refused = |a: &App| {
@@ -713,12 +720,13 @@ async fn a_cloned_or_pasted_row_holds_the_blob_it_came_from() {
         Ok(())
     }
     let row = |id: u32| held(&path, &format!("SELECT b, r, t FROM c WHERE id = {id}"));
-    assert_eq!(edit(&mut app, &mut rx, select, 0, "O").await, Ok(()), "cloned");
+    assert_eq!(edit(&mut app, &mut rx, select, (0, 0, 0), "O", "").await, Ok(()), "cloned");
     assert_eq!(row(3), row(1), "the clone holds the blob");
-    assert_eq!(edit(&mut app, &mut rx, select, 0, "Yp").await, Ok(()), "pasted as a new row");
+    // Its cells but the key (the table numbers a new row itself) copied, then pasted as a row.
+    assert_eq!(edit(&mut app, &mut rx, select, (0, 1, 3), "y", "p").await, Ok(()), "pasted as a new row");
     assert_eq!(row(4), row(1), "the pasted row holds the blob");
     // The text '0xABCD': an edit would write it as the blob X'ABCD'.
-    let refused = edit(&mut app, &mut rx, select, 1, "O").await;
+    let refused = edit(&mut app, &mut rx, select, (1, 0, 0), "O", "").await;
     assert!(refused.as_ref().is_err_and(|s| s.contains("Can't edit: b ")), "{refused:?}");
     assert_eq!(held(&path, "SELECT count(*) FROM c"), ["Integer(4)"], "nothing more written");
 }

@@ -414,6 +414,7 @@ impl App {
             // Statement events never come from the metadata session.
             DbEvent::Info { .. }
             | DbEvent::Released { .. }
+            | DbEvent::Classes { .. }
             | DbEvent::Page { .. }
             | DbEvent::Done { .. }
             | DbEvent::Failed { .. }

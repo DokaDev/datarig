@@ -205,49 +205,56 @@ async fn copy_as_sql_writes_text_with_a_nul_whole_in_a_utf16_file() {
     assert_eq!(hex("copy"), "610000006200", "{insert}");
 }
 
-/// A table that is not `STRICT` holds a value of any kind, and a cell carries its text only: a
-/// blob and text spelling it are both shown `0x…`, a float's infinity and the text `Inf` both
-/// `Inf`, and in a column without a type the integer `1` and the text `'1'` both `1`. A copy as
-/// SQL (`export::sql_cells`, then each value in its column's kind) never writes such a value as
-/// another kind: it refuses it at its row and column. What it writes, run back on the file, holds
-/// the same kinds and values as the table.
+/// Every value of `sql`'s rows on the file at `path`, each with its storage class and exact value
+/// (`ValueRef`: an integer, a real to the last bit, text or a blob as its bytes), a row a line.
+fn held(path: &std::path::Path, sql: &str) -> Vec<String> {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let mut stmt = conn.prepare(sql).unwrap();
+    let width = stmt.column_count();
+    stmt.query_map([], |r| {
+        Ok((0..width).map(|i| format!("{:?}", r.get_ref(i).unwrap())).collect::<Vec<_>>().join(" | "))
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+/// A table that is not `STRICT` holds a value of any kind, and a cell carries its text only:
+/// right before each page the driver says the storage class of each value its shown form does
+/// not say (`DbEvent::Classes`): text spelling a blob, a number or an infinity, and text that is
+/// not UTF-8. Written by those classes (`SqlCells::class_literal`), every value is the literal of
+/// what it holds; run back on the file, the rows hold the same kinds and values as the table, to
+/// the last bit. Text that is not UTF-8 is refused. Read again for an export, each batch says the
+/// same classes (`ExportBatch::Classes`).
 #[tokio::test]
-async fn copy_as_sql_never_writes_a_value_as_another_kind() {
-    use datarig_core::driver::ReadIn;
-    use datarig_core::export::{Column, Kind, SqlColumn, Target, sql_cells, sql_insert, sql_value};
+async fn each_value_is_written_as_the_class_the_driver_says() {
+    use datarig_core::driver::StorageClass::{Text, TextNotUtf8};
+    use datarig_core::driver::{ExportBatch, ExportGuard, ReadIn, StorageClasses};
+    use datarig_core::export::{Column, Kind, SqlColumn, Target, sql_cells, sql_insert};
+    use datarig_core::results::Classes;
     use datarig_core::sql::dialect::Dialect;
     let d = Dialect::Sqlite;
     let dir = Scratch::new("copy-kinds");
     let path = dir.db(
         "f.db",
-        "CREATE TABLE k(id INTEGER PRIMARY KEY, b BLOB, r REAL, n, f boolean);
-         CREATE TABLE back(id INTEGER PRIMARY KEY, b BLOB, r REAL, n, f boolean);
-         CREATE TABLE flags(id INTEGER PRIMARY KEY, f boolean);
+        "CREATE TABLE k(id INTEGER PRIMARY KEY, b BLOB, r REAL, n, t TEXT);
+         CREATE TABLE back(id INTEGER PRIMARY KEY, b BLOB, r REAL, n, t TEXT);
          INSERT INTO k VALUES
-           (1, X'ABCD', 9e999, 1, 1),
-           (2, '0xABCD', 'Inf', '1', 'true'),
-           (3, CAST(X'61FF' AS TEXT), -9e999, 1.5, 0),
-           (4, NULL, '-Inf', '1.5', 'false'),
-           (5, 'abc', 'NaN', 'abc', NULL),
-           (6, NULL, 2.5, NULL, 'yes');",
+           (1, X'ABCD', 9e999, 1, 'x'),
+           (2, '0xABCD', 'Inf', '1', '0xAB'),
+           (3, X'0001', -9e999, 1.5, 'Inf'),
+           (4, 'abc', 2.5, 'abc', '7'),
+           (5, NULL, 'NaN', X'01', NULL),
+           (6, CAST(X'61FF' AS TEXT), 0.1, 1e300, '-Inf');",
     );
     let (session, mut rx) = query(&profile(&path), options(100)).await;
-    execute(&session, 1, &["SELECT * FROM k ORDER BY id"]);
-    let DbEvent::Page { columns: Some(columns), rows, .. } = next(&mut rx).await else { panic!() };
-    let line = |r: Vec<String>| r.join(" | ");
-    let shown: Vec<String> =
-        rows.iter().map(|r| line(r.iter().map(|v| v.as_deref().unwrap_or("NULL").to_string()).collect())).collect();
-    assert_eq!(
-        shown,
-        [
-            "1 | 0xABCD | Inf | 1 | 1",
-            "2 | 0xABCD | Inf | 1 | true",
-            "3 | 0x61FF | -Inf | 1.5 | 0",
-            "4 | NULL | -Inf | 1.5 | false",
-            "5 | abc | NaN | abc | NULL",
-            "6 | NULL | 2.5 | NULL | yes",
-        ]
-    );
+    let select = "SELECT * FROM k ORDER BY id";
+    execute(&session, 1, &[select]);
+    let DbEvent::Classes { id: 1, classes } = next_any(&mut rx).await else { panic!("the classes come first") };
+    let DbEvent::Page { columns: Some(columns), rows, .. } = next_any(&mut rx).await else { panic!("then the page") };
+    let unsaid = vec![(1, 1, Text), (1, 2, Text), (1, 3, Text), (1, 4, Text), (2, 4, Text), (3, 4, Text)];
+    let unsaid = [unsaid, vec![(5, 1, TextNotUtf8), (5, 4, Text)]].concat();
+    assert_eq!(classes, StorageClasses(unsaid));
     let sql: Vec<SqlColumn> = columns
         .iter()
         .map(|m| SqlColumn {
@@ -261,65 +268,123 @@ async fn copy_as_sql_never_writes_a_value_as_another_kind() {
         })
         .collect();
     let cells = sql_cells(d, &sql, &ReadIn::Unknown, None).expect("judged per value");
-    let kinds: Vec<Kind> = columns.iter().map(Kind::of_column).collect();
-    let written: Vec<String> = rows
-        .iter()
-        .map(|r| {
-            line(
-                r.iter()
-                    .enumerate()
-                    .map(|(i, v)| match v.as_deref().map(|v| cells.cell(i, v)) {
-                        None => sql_value(d, kinds[i], None),
-                        Some(Ok(taken)) => sql_value(d, kinds[i], Some(&taken)),
-                        Some(Err(refused)) => format!("refused {} {:?}", refused.column, refused.why),
-                    })
-                    .collect(),
-            )
-        })
-        .collect();
+    // Each value as the literal of its class, or why not.
+    let literals =
+        |rows: &[Vec<Option<String>>], classes: &StorageClasses| -> Vec<Vec<Result<Option<String>, String>>> {
+            let held = Classes::new(classes);
+            let literal = |r: usize, c: usize, v: &str| cells.class_literal(d, c, v, held.of(r, c, v));
+            (rows.iter().enumerate())
+                .map(|(r, row)| {
+                    (row.iter().enumerate())
+                        .map(|(c, v)| match v.as_deref().map(|v| literal(r, c, v)) {
+                            None => Ok(None),
+                            Some(Ok(l)) => Ok(Some(l)),
+                            Some(Err(refused)) => Err(format!("refused {} {:?}", refused.column, refused.why)),
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+    let shown = |rows: &[Vec<Result<Option<String>, String>>]| -> Vec<String> {
+        let one = |v: &Result<Option<String>, String>| match v {
+            Ok(l) => l.clone().unwrap_or_else(|| "NULL".to_string()),
+            Err(why) => why.clone(),
+        };
+        rows.iter().map(|r| r.iter().map(one).collect::<Vec<_>>().join(" | ")).collect()
+    };
+    let written = literals(&rows, &classes);
     assert_eq!(
-        written,
+        shown(&written),
         [
-            // A blob, a float's infinity, the integer 1; the integer 1 of a numeric affinity.
-            "1 | refused b ShownAlike | refused r ShownAlike | refused n ShownAlike | '1'",
-            // Text spelling each of them; the text 'true' (`true` is the integer 1).
-            "2 | refused b ShownAlike | refused r ShownAlike | refused n ShownAlike | 'true'",
-            // Text that is not UTF-8 (shown as its bytes), minus infinity, a float.
-            "3 | refused b ShownAlike | refused r ShownAlike | refused n ShownAlike | '0'",
-            "4 | NULL | refused r ShownAlike | refused n ShownAlike | 'false'",
-            // Text no other kind is shown as.
-            "5 | 'abc' | 'NaN' | 'abc' | NULL",
-            "6 | NULL | 2.5 | NULL | 'yes'",
+            // A blob, a float's infinity, an integer, text.
+            "1 | X'ABCD' | 9e999 | 1 | 'x'",
+            // Text spelling each of them.
+            "2 | '0xABCD' | 'Inf' | '1' | '0xAB'",
+            "3 | X'0001' | -9e999 | 1.5 | 'Inf'",
+            "4 | 'abc' | 2.5 | 'abc' | '7'",
+            "5 | NULL | 'NaN' | X'01' | NULL",
+            // Text that is not UTF-8 (shown as its bytes): no literal holds it.
+            "6 | refused b ShownAlike | 0.1 | 1e300 | '-Inf'",
         ]
     );
-    // Run back on the file: the rows written whole, and every row's `f`.
-    let cols: Vec<Column> = columns.iter().zip(&kinds).map(|(c, k)| Column { name: &c.name, kind: *k }).collect();
-    let whole: Vec<Vec<Option<&str>>> = rows[4..].iter().map(|r| r.iter().map(|v| v.as_deref()).collect()).collect();
-    let back =
-        Target::Table { schema: "main", name: "back", columns: vec!["id", "b", "r", "n", "f"], overriding: false };
-    let flags = Target::Table { schema: "main", name: "flags", columns: vec!["id", "f"], overriding: false };
-    let f: Vec<Vec<Option<&str>>> = rows.iter().map(|r| vec![r[0].as_deref(), r[4].as_deref()]).collect();
-    for (n, insert) in
-        [sql_insert(d, &back, &cols, &whole), sql_insert(d, &flags, &[cols[0], cols[4]], &f)].iter().enumerate()
-    {
-        let id = 2 + n as u64;
-        // One statement a row, each run on its own.
-        execute(&session, id, &insert.lines().collect::<Vec<_>>());
-        let events = answer(&mut rx, id).await;
-        assert!(!matches!(events.last(), Some(DbEvent::Failed { .. })), "{insert}: {events:?}");
+    // Run back on the file, the rows written whole: the same kinds and values, bit for bit.
+    let names: Vec<&str> = columns.iter().map(|c| c.name.as_str()).collect();
+    let cols: Vec<Column> = names.iter().map(|name| Column { name, kind: Kind::Literal }).collect();
+    let whole: Vec<Vec<Option<&str>>> =
+        written[..5].iter().map(|r| r.iter().map(|v| v.as_ref().unwrap().as_deref()).collect()).collect();
+    let back = Target::Table { schema: "main", name: "back", columns: names.clone(), overriding: false };
+    let insert = sql_insert(d, &back, &cols, &whole);
+    execute(&session, 2, &insert.lines().collect::<Vec<_>>());
+    let events = answer(&mut rx, 2).await;
+    assert!(!matches!(events.last(), Some(DbEvent::Failed { .. })), "{insert}: {events:?}");
+    assert_eq!(held(&path, "SELECT * FROM back ORDER BY id"), held(&path, "SELECT * FROM k WHERE id < 6 ORDER BY id"));
+    // Read again for an export: the classes come with each batch, before its rows.
+    let (sink, mut batches) = tokio::sync::mpsc::channel(4);
+    let sql = select.to_string();
+    session.send(DbCommand::Export { id: 3, sql, guard: ExportGuard::Confirmed, sink, batch: 4 });
+    let mut got: Vec<(Vec<Vec<Option<String>>>, StorageClasses)> = Vec::new();
+    let mut said = None;
+    while let Some(b) = batches.recv().await {
+        match b {
+            ExportBatch::Columns(_) => {}
+            ExportBatch::Classes(c) => said = Some(c),
+            ExportBatch::Rows(r) => got.push((r, said.take().expect("the classes before the rows"))),
+        }
     }
-    let held = |sql: &str| -> Vec<String> {
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        let mut stmt = conn.prepare(sql).unwrap();
-        stmt.query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect()
-    };
-    let all = "typeof(b) || quote(b) || typeof(r) || quote(r) || typeof(n) || quote(n) || typeof(f) || quote(f)";
-    assert_eq!(
-        held(&format!("SELECT {all} FROM back ORDER BY id")),
-        held(&format!("SELECT {all} FROM k WHERE id >= 5 ORDER BY id"))
+    let exported: Vec<String> = got.iter().flat_map(|(r, c)| shown(&literals(r, c))).collect();
+    assert_eq!(exported, shown(&written), "in batches of 4 rows");
+    let DbEvent::Exported { id: 3, result: Ok(_), .. } = next(&mut rx).await else { panic!("the export's answer") };
+}
+
+/// Every page and every statement's rows of a run are said with their values' classes right
+/// before them: the first page, the next ones a held result reads, a statement before the last.
+#[tokio::test]
+async fn every_page_comes_with_its_classes() {
+    use datarig_core::driver::StorageClass::Text;
+    use datarig_core::driver::StorageClasses;
+    let dir = Scratch::new("classes-pages");
+    let path = dir.db(
+        "f.db",
+        "CREATE TABLE p(id INTEGER PRIMARY KEY, v);
+         INSERT INTO p VALUES (1, 1), (2, '2'), (3, X'03'), (4, '0x04'), (5, 5.0);",
     );
-    let f = "typeof(f) || quote(f)";
-    assert_eq!(held(&format!("SELECT {f} FROM flags ORDER BY id")), held(&format!("SELECT {f} FROM k ORDER BY id")));
+    let (session, mut rx) = query(&profile(&path), options(2)).await;
+    execute(&session, 1, &["SELECT v FROM p ORDER BY id", "SELECT v FROM p ORDER BY id"]);
+    let mut got = Vec::new();
+    loop {
+        match next_any(&mut rx).await {
+            DbEvent::Classes { classes, .. } => got.push(format!("classes {:?}", classes.0)),
+            DbEvent::StepRows { rows, .. } => got.push(format!("step rows {}", rows.len())),
+            DbEvent::Page { rows, more, .. } => {
+                got.push(format!("page {}", rows.len()));
+                if !more {
+                    break;
+                }
+                session.send(DbCommand::FetchMore { id: 1 });
+            }
+            _ => {}
+        }
+    }
+    let text = |row: usize| format!("classes {:?}", [(row, 0, Text)]);
+    assert_eq!(
+        got,
+        [
+            // The first statement's rows, page by page: `'2'` and `'0x04'` are text.
+            text(1),
+            "step rows 2".to_string(),
+            text(1),
+            "step rows 2".to_string(),
+            format!("classes {:?}", StorageClasses::default().0),
+            "step rows 1".to_string(),
+            // The last one's: its first page, then the pages it reads on.
+            text(1),
+            "page 2".to_string(),
+            text(1),
+            "page 2".to_string(),
+            format!("classes {:?}", StorageClasses::default().0),
+            "page 1".to_string(),
+        ]
+    );
 }
 
 #[tokio::test]

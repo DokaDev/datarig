@@ -15,7 +15,8 @@ use super::{
     TypedName, ValueRules, Why,
 };
 use crate::driver::{
-    ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, ValueKind,
+    ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
+    ValueKind,
 };
 use crate::edit::input::{self, TypeName};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
@@ -343,6 +344,16 @@ impl ValueRules for MssqlValues {
     /// version.
     fn zoned_literal(&self, _: &ServerFacts) -> Support {
         Fact::Known(())
+    }
+
+    /// None: a value is of its column's type, and the driver never says a class.
+    fn class_literal(&self, _: StorageClass, _: &str) -> Option<String> {
+        None
+    }
+
+    /// None: a value is of its column's type.
+    fn literal_class(&self, _: Kind, _: &str) -> Option<StorageClass> {
+        None
     }
 }
 
