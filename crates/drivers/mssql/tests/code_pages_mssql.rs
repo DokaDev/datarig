@@ -13,12 +13,17 @@
 //! other rows and columns of its result read as usual (the whole result failed before); every
 //! copy and export refuses that value.
 //!
+//! Text held in a `sql_variant` cannot be marked: a result holding such text that is not read
+//! exactly (outside ASCII under 936, 950, 437 or 850, or bytes its table does not define) fails,
+//! naming the code page, and the session reads on.
+//!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, the test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only a temporary table (`#zz_…`) is made,
 //! and it ends with its session.
 
 use datarig_core::driver::{
-    Cell, ColumnMeta, ConnectOptions, DbCommand, DbEvent, Driver, PagingMode, ReadIn, Session, SessionRole, TxRule,
+    Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, ReadIn, Session, SessionRole,
+    TxRule,
 };
 use datarig_core::engine::Fact;
 use datarig_core::export::{
@@ -78,6 +83,16 @@ async fn read(
     id: u64,
     statements: &[&str],
 ) -> (Vec<ColumnMeta>, Vec<Vec<Cell>>) {
+    try_read(s, rx, id, statements).await.unwrap_or_else(|error| panic!("{statements:?}: {error:?}"))
+}
+
+/// [`read`], or why the run failed.
+async fn try_read(
+    s: &Session,
+    rx: &mut UnboundedReceiver<DbEvent>,
+    id: u64,
+    statements: &[&str],
+) -> Result<(Vec<ColumnMeta>, Vec<Vec<Cell>>), DbError> {
     s.send(DbCommand::Execute {
         id,
         statements: statements.iter().map(|s| s.to_string()).collect(),
@@ -91,10 +106,10 @@ async fn read(
             DbEvent::Page { id: i, columns: c, rows, more, .. } if i == id => {
                 columns = c.or(columns);
                 if !more {
-                    return (columns.expect("the result's columns"), rows);
+                    return Ok((columns.expect("the result's columns"), rows));
                 }
             }
-            DbEvent::Failed { id: i, error, .. } if i == id => panic!("{statements:?}: {error:?}"),
+            DbEvent::Failed { id: i, error, .. } if i == id => return Err(error),
             _ => {}
         }
     }
@@ -252,4 +267,67 @@ async fn a_value_its_code_page_does_not_decode_is_marked_and_the_rest_of_the_res
             _ => assert!(first.is_ok_and(|w| w.contains(&format!("N'{}'", shown[0]))), "{name}"),
         }
     }
+}
+
+/// Text held in a `sql_variant` (assigned from a column, which keeps its collation and bytes),
+/// one row per case: 936's 0xA2E3, 950's 0x8E69, 437's 0x82 and 949's 0xC9A1 (in its
+/// user-defined area, which the table does not define); ASCII under 936, 950 and 437; Latin1's
+/// 0xE9.
+const VARIANT_SET_UP: &str = "CREATE TABLE #zz_variant (id int PRIMARY KEY, \
+     zh varchar(4) COLLATE Chinese_PRC_CI_AS, tw varchar(4) COLLATE Chinese_Taiwan_Stroke_CI_AS, \
+     dos varchar(4) COLLATE SQL_Latin1_General_CP437_CI_AS, ko varchar(4) COLLATE Korean_Wansung_CI_AS, \
+     latin varchar(4) COLLATE Latin1_General_CI_AS, b varbinary(4), v sql_variant); \
+     INSERT INTO #zz_variant (id, b) VALUES \
+     (1, 0xA2E3), (2, 0x8E69), (3, 0x82), (4, 0xC9A1), (5, 0x6162), (6, 0x6364), (7, 0x6566), (8, 0xE9); \
+     UPDATE #zz_variant SET zh = b WHERE id IN (1, 5); UPDATE #zz_variant SET tw = b WHERE id IN (2, 6); \
+     UPDATE #zz_variant SET dos = b WHERE id IN (3, 7); UPDATE #zz_variant SET ko = b WHERE id = 4; \
+     UPDATE #zz_variant SET latin = b WHERE id = 8; \
+     UPDATE #zz_variant SET v = COALESCE(CAST(zh AS sql_variant), CAST(tw AS sql_variant), \
+         CAST(dos AS sql_variant), CAST(ko AS sql_variant), CAST(latin AS sql_variant))";
+
+/// Text held in a `sql_variant` is decoded inside the driver's library, where a value cannot be
+/// marked. Text of 936 and 950 outside ASCII (their tables there give other characters than
+/// the server's for some bytes: 936's 0xA2E3 is the server's private-use U+E76C and
+/// `\u{20ac}` there, 950's 0x8E69 is U+E33A and `\u{7bb8}` there; both were shown so) fails
+/// its result, as text of 437 does (no table) and bytes a table does not define (949's
+/// user-defined area); the error names the code page, not the connection. ASCII under those
+/// code pages reads (437's failed before), and so does text of a code page whose table agrees;
+/// the session reads on after each failure.
+#[tokio::test]
+async fn a_sql_variant_holding_text_not_read_exactly_fails_its_result_naming_the_code_page() {
+    let test = "a_sql_variant_holding_text_not_read_exactly_fails_its_result_naming_the_code_page";
+    let Some(url) = url(test) else { return };
+    let (s, mut rx) = open(&url).await;
+    let held = "SELECT id, CAST(SQL_VARIANT_PROPERTY(v, 'Collation') AS nvarchar(128)), \
+         UNICODE(CAST(v AS nvarchar(4))), CONVERT(varchar(10), CAST(v AS varbinary(4)), 2) \
+         FROM #zz_variant ORDER BY id";
+    let (_, server) = read(&s, &mut rx, 1, &[VARIANT_SET_UP, held]).await;
+    let server: Vec<Vec<Option<&str>>> = server.iter().map(|r| r.iter().map(|v| v.as_deref()).collect()).collect();
+    // The server holds the bytes written, as characters of its own.
+    let row = |id, collation, unicode, bytes| [Some(id), Some(collation), Some(unicode), Some(bytes)];
+    assert_eq!(
+        server,
+        [
+            row("1", "Chinese_PRC_CI_AS", "59244", "A2E3"),
+            row("2", "Chinese_Taiwan_Stroke_CI_AS", "58170", "8E69"),
+            row("3", "SQL_Latin1_General_CP437_CI_AS", "233", "82"),
+            row("4", "Korean_Wansung_CI_AS", "57344", "C9A1"),
+            row("5", "Chinese_PRC_CI_AS", "97", "6162"),
+            row("6", "Chinese_Taiwan_Stroke_CI_AS", "99", "6364"),
+            row("7", "SQL_Latin1_General_CP437_CI_AS", "101", "6566"),
+            row("8", "Latin1_General_CI_AS", "233", "E9"),
+        ]
+    );
+    for (id, page) in [(1, 936), (2, 950), (3, 437), (4, 949)] {
+        let sql = format!("SELECT v FROM #zz_variant WHERE id = {id}");
+        let got = try_read(&s, &mut rx, 1 + id, &[&sql]).await.map(|(_, rows)| rows);
+        assert_eq!(got, Err(DbError::TextNotRead(Some(page))), "row {id}");
+    }
+    // Next to rows that read: the whole result fails.
+    let got = try_read(&s, &mut rx, 6, &["SELECT id, v FROM #zz_variant ORDER BY id"]).await.map(|(_, rows)| rows);
+    assert_eq!(got, Err(DbError::TextNotRead(Some(936))));
+    // ASCII under those code pages, and Latin1's text, read, on the same session.
+    let (_, rows) = read(&s, &mut rx, 7, &["SELECT v FROM #zz_variant WHERE id > 4 ORDER BY id"]).await;
+    let text = |v: &str| vec![Some(v.to_string())];
+    assert_eq!(rows, [text("ab"), text("cd"), text("ef"), text("\u{e9}")]);
 }

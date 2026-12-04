@@ -389,6 +389,12 @@ pub enum DbError {
     /// session's isolation is `SERIALIZABLE` (InnoDB then reads every row with a shared lock) or
     /// not known. It was not sent.
     LockingRead,
+    /// SQL Server: a `char` or `varchar` value held in a `sql_variant` is not read exactly, so
+    /// the result failed (the session stays): its code page (the number, when known) has no
+    /// table here (437, 850), its table does not define the bytes, or it is 936 or 950, whose
+    /// tables here give other characters than the server's for some bytes, and the value is not
+    /// all ASCII. A value inside a `sql_variant` is not marked, so it is never shown otherwise.
+    TextNotRead(Option<u32>),
     /// SQL Server: a read of the app's own (a count, a value count, an export) is not run while
     /// a transaction is open: an error the server ends the batch for (a conversion error, or any
     /// error under `XACT_ABORT ON`) would roll the whole transaction back, which no savepoint
@@ -503,6 +509,7 @@ impl DbError {
             | DbError::NextTransactionSet
             | DbError::LockingRead
             | DbError::TxWouldRollBack
+            | DbError::TextNotRead(_)
             | DbError::CancelUnconfirmed
             | DbError::PooledIdentity
             | DbError::CancelNotTaken(

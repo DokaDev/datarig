@@ -664,3 +664,52 @@ async fn a_value_its_code_page_does_not_decode_is_marked_and_never_copied_or_exp
     assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("ko\n\u{ac00}\nko\n"), "{}", tab_status(&app));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Text held in a `sql_variant` that is not read exactly (936's 0xA2E3 and 950's 0x8E69, whose
+/// tables here give other characters than the server's; 437's 0x82, which has no table): the
+/// result fails and the status names the code page (it said the server could not be reached
+/// before, or showed other characters); the session runs the next statement. Only a temporary
+/// table is made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sql_variant_not_read_exactly_names_its_code_page() {
+    let Some(url) = url("a_sql_variant_not_read_exactly_names_its_code_page") else { return };
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    // The server's own bytes, assigned from columns of each collation (a literal would be
+    // converted from the database's code page).
+    for sql in [
+        "CREATE TABLE #zz_variant (id int, zh varchar(4) COLLATE Chinese_PRC_CI_AS, \
+         tw varchar(4) COLLATE Chinese_Taiwan_Stroke_CI_AS, dos varchar(4) COLLATE SQL_Latin1_General_CP437_CI_AS, \
+         b varbinary(4), v sql_variant)",
+        "INSERT INTO #zz_variant (id, b) VALUES (1, 0xA2E3), (2, 0x8E69), (3, 0x82)",
+        "UPDATE #zz_variant SET zh = b WHERE id = 1",
+        "UPDATE #zz_variant SET tw = b WHERE id = 2",
+        "UPDATE #zz_variant SET dos = b WHERE id = 3",
+        "UPDATE #zz_variant SET v = COALESCE(CAST(zh AS sql_variant), CAST(tw AS sql_variant), \
+         CAST(dos AS sql_variant)) WHERE id > 0",
+    ] {
+        app.run(vec![sql.into()]);
+        pump(&mut app, &mut rx, 30, idle).await;
+    }
+    for (row, page) in [(1, "936"), (2, "950"), (3, "437")] {
+        app.run(vec![format!("SELECT v FROM #zz_variant WHERE id = {row}")]);
+        pump(&mut app, &mut rx, 30, idle).await;
+        let status = tab_status(&app);
+        let want = format!("code page {page} text in a sql_variant can't be read exactly here");
+        assert!(status.contains(&want), "row {row}: {status}");
+        assert!(!status.contains("could not talk"), "row {row}: {status}");
+        assert!(app.conns.is_connected(id), "row {row}: the session stays");
+    }
+    app.run(vec!["SELECT COUNT(*) FROM #zz_variant".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("3"), "{}", tab_status(&app));
+}

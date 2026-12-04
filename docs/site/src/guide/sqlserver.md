@@ -132,7 +132,10 @@ rules on SQL Server:
   and export of it refuses it and says so (Copy as SQL, the TSV, CSV, JSON and other text copies,
   and the SQL, CSV, JSON and other exports), and so do a filter by its value and an edit that
   must find its row again. ASCII values work as anywhere else. `nchar`, `nvarchar` and `ntext`
-  are not affected.
+  are not affected. A value held in a `sql_variant` cannot be marked, so a `sql_variant` holding
+  text of 936 or 950 outside ASCII fails its result instead ("code page 936 text in a
+  sql_variant can't be read exactly here, so the result isn't shown"); the session
+  stays.
 - **Values the table does not decode.** Some bytes a column holds are not in its code page's
   table here: 949's and 950's user-defined areas (private-use characters on the server), a few
   single bytes of 932 and 936, and every byte outside ASCII under 437 and 850, which have no
@@ -141,7 +144,8 @@ rules on SQL Server:
   code page; the other rows and columns of the result read as usual. It is never taken for
   text: Copy as SQL, the text copies, every export, a filter by its value and an edit that must
   find its row refuse it and say so. Under 437 and 850, values all in ASCII read, copy and
-  export as anywhere else. A `sql_variant` holding such a value still fails its result.
+  export as anywhere else. A `sql_variant` holding such a value fails its result, naming the
+  code page; ASCII text in a `sql_variant` reads under every code page, 437 and 850 included.
 
 ## Not supported
 
