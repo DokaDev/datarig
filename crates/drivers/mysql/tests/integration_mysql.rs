@@ -3341,18 +3341,20 @@ async fn values_read_with_binary_results_are_not_copied_as_bytes_of_their_text()
     let test = "values_read_with_binary_results_are_not_copied_as_bytes_of_their_text";
     let Some(url) = my_url(test) else { return };
     let maria = mariadb(&url).await;
-    // MariaDB's types of their own beside text and bytes; MySQL has text and bytes alone.
-    let columns: &[(&str, &str, &str)] = if maria {
-        &[
-            ("i", "INET6", "'2001:db8::1:2:34'"),
-            ("u", "UUID", "'123e4567-e89b-12d3-a456-426614174000'"),
-            ("i4", "INET4", "'1.2.3.4'"),
-            ("t", "VARCHAR(20)", "'\u{e9}t\u{e9}'"),
-            ("b", "VARBINARY(4)", "0x00FF"),
-        ]
-    } else {
-        &[("t", "VARCHAR(20)", "'\u{e9}t\u{e9}'"), ("b", "VARBINARY(4)", "0x00FF")]
-    };
+    // MariaDB's types of their own beside text and bytes, as far as its version has them
+    // (`INET6` from 10.5, `UUID` from 10.7, `INET4` from 10.10); MySQL has text and bytes alone.
+    let mut columns: Vec<(&str, &str, &str)> = Vec::new();
+    if maria {
+        columns.push(("i", "INET6", "'2001:db8::1:2:34'"));
+    }
+    if maria && !mariadb_older_than(&url, 10, 7).await {
+        columns.push(("u", "UUID", "'123e4567-e89b-12d3-a456-426614174000'"));
+    }
+    if maria && !mariadb_older_than(&url, 10, 10).await {
+        columns.push(("i4", "INET4", "'1.2.3.4'"));
+    }
+    columns.push(("t", "VARCHAR(20)", "'\u{e9}t\u{e9}'"));
+    columns.push(("b", "VARBINARY(4)", "0x00FF"));
     let d = if maria { Dialect::MariaDb(MySqlMode::default()) } else { Dialect::MySql(MySqlMode::default()) };
     let mut q = Conn::open(&url, SessionRole::Query, false, test).await;
     let defs: Vec<String> = columns.iter().map(|(c, ty, _)| format!("{c} {ty} NULL")).collect();
@@ -3365,10 +3367,10 @@ async fn values_read_with_binary_results_are_not_copied_as_bytes_of_their_text()
     // The session says its values when they change: from latin1, it says utf8mb4 next.
     run_noting(&mut q, &mut n, &mut last, "SET NAMES latin1").await;
     // utf8mb4: text as text, bytes as bytes, every value restored the same.
-    let got = copied_back(&mut q, &mut n, &mut last, d, columns, "utf8mb4").await;
+    let got = copied_back(&mut q, &mut n, &mut last, d, &columns, "utf8mb4").await;
     assert!(got.iter().all(|line| line.ends_with("-> the same")), "{got:#?}");
     // binary: no value of a string type is written; NULL is.
-    let got = copied_back(&mut q, &mut n, &mut last, d, columns, "binary").await;
+    let got = copied_back(&mut q, &mut n, &mut last, d, &columns, "binary").await;
     let refused: Vec<String> = columns
         .iter()
         .map(|(c, _, _)| {
