@@ -377,6 +377,22 @@ fn password_prompts_wait_for_each_other() {
     assert_eq!(h.connecting().map(|c| c.0).as_deref(), Some("v6"), "v6 tries again with the typed password");
 }
 
+/// `Ctrl+W` in the password prompt deletes everything typed before the cursor: the field shows
+/// no words, so the key never shows where they end.
+#[test]
+fn ctrl_w_in_the_password_prompt_deletes_all_before_the_cursor() {
+    let mut h = launched(&sample_config(None));
+    h.explore("v6");
+    h.key(KeyCode::Enter);
+    h.meta_db("v6", DbEvent::ConnectFailed { error: "password missing".into(), auth: true });
+    assert!(h.prompt().is_some(), "the prompt asks");
+    h.seen();
+    h.type_text("pass word");
+    h.draw(120, 40);
+    h.ctrl('w');
+    assert_eq!(h.prompt().map(|p| p.input.text()), Some(""));
+}
+
 fn launched(cfg: &Config) -> Harness {
     Harness::launched(cfg, Lang::En, Arc::new(datarig_core::secret::MemoryStore::new()), Startup::Normal)
 }

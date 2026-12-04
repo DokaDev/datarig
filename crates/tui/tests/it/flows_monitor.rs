@@ -17,6 +17,7 @@ use datarig_core::monitor::{
 use datarig_i18n::Lang;
 use datarig_tui::app::monitor::{MonState, MonitorView};
 use datarig_tui::app::{Focus, TabKind};
+use datarig_tui::keymap::Ctx;
 use ratatui::crossterm::event::KeyCode;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -960,6 +961,26 @@ fn a_paste_goes_into_the_sessions_filter() {
     let m = monitor(&h);
     let list = &m.snapshot.as_ref().unwrap().sessions.as_ref().unwrap().rows;
     assert_eq!(m.list.order.iter().map(|&i| list[i].key.id).collect::<Vec<_>>(), [4211]);
+}
+
+/// `Ctrl+W` in the sessions filter deletes the word before the cursor. It closed the Monitor tab
+/// instead, and the filter typed was lost; outside the filter it still closes the tab.
+#[test]
+fn ctrl_w_in_the_sessions_filter_deletes_a_word_and_keeps_the_tab() {
+    let (mut h, first) = monitor_open();
+    h.monitor_db(DbEvent::MonitorSnapshot { request: first, result: Ok(snapshot(0.0, 1000, rows(), true)) });
+    let tabs = h.app.tabs.len();
+    h.keys("/");
+    assert_eq!(h.app.key_context(), Ctx::MonitorFilter);
+    h.type_text("alice orders");
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs, "the tab stays open");
+    assert!(h.overlay_kind().is_none(), "nothing is asked");
+    assert_eq!((h.app.tab().kind, h.app.key_context()), (TabKind::Monitor, Ctx::MonitorFilter));
+    assert_eq!(monitor(&h).list.filter.text(), "alice ");
+    h.key(KeyCode::Enter);
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs - 1, "outside the filter the tab closes");
 }
 
 #[test]

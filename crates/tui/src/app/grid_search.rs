@@ -720,9 +720,7 @@ impl App {
             KeyCode::Backspace if p.input.text().is_empty() => self.close_grid_prompt(),
             KeyCode::Enter => self.grid_prompt_enter(),
             _ => {
-                let ctrl_w = key.code == KeyCode::Char('w') && key.modifiers.contains(KeyModifiers::CONTROL);
-                let r = if ctrl_w { p.input.delete_word_back() } else { p.input.handle_key(&key) };
-                if r == InputResult::Changed {
+                if p.input.handle_key(&key) == InputResult::Changed {
                     self.grid_preview();
                 }
             }

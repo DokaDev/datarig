@@ -16,7 +16,7 @@ pub use crate::widgets::search::SearchNotice;
 use crate::widgets::search::compile;
 pub(super) use crate::widgets::search::summary;
 use crate::widgets::text_input::{InputResult, TextInput};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use regex::Regex;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -230,9 +230,7 @@ impl Editor {
             KeyCode::Backspace if p.input.text().is_empty() => self.close_prompt(),
             KeyCode::Enter => self.prompt_enter(),
             _ => {
-                let ctrl_w = key.code == KeyCode::Char('w') && key.modifiers.contains(KeyModifiers::CONTROL);
-                let r = if ctrl_w { p.input.delete_word_back() } else { p.input.handle_key(&key) };
-                if r == InputResult::Changed {
+                if p.input.handle_key(&key) == InputResult::Changed {
                     self.preview();
                 }
                 EdEvent::Moved
