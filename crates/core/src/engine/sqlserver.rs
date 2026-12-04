@@ -20,7 +20,7 @@ use crate::driver::{
 use crate::edit::input::{self, TypeName};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::{self, NotKeyset};
-use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
+use crate::export::{self, Kind, NotWhole, Refused, Rule, SqlCells, SqlColumn};
 use crate::profile::dsn::Scheme;
 use crate::profile::session::Wait;
 use crate::query::{
@@ -303,14 +303,20 @@ impl ValueRules for MssqlValues {
         }
     }
 
-    /// Bytes in the form they are shown in; any other value as [`MssqlValues::literal`] writes
-    /// it.
+    /// Bytes in the form they are shown in. A date and time (`datetime`, `smalldatetime`,
+    /// `datetime2`, `datetimeoffset`) with a `T` between them ([`export::iso_date_time`]), as the
+    /// edits write it: the server reads `2026-01-02 10:00:00` for a `datetime` by the session's
+    /// `DATEFORMAT`, and the form with a `T` alike under every setting. A `sql_variant` is refused
+    /// for any value ([`NotWhole::Variant`]): it is shown as the value it holds, and written it
+    /// would be text, stored as `nvarchar`. Any other value as [`MssqlValues::literal`] writes it.
     fn sql_cells(&self, columns: &[SqlColumn], _: &ReadIn, _: Option<&str>) -> Result<SqlCells, Refused> {
         let names = columns.iter().map(|c| c.name.to_string()).collect();
         let rules = columns
             .iter()
             .map(|c| match c.kind {
+                _ if c.type_name.eq_ignore_ascii_case("sql_variant") => Rule::Refuse(NotWhole::Variant),
                 ValueKind::Bytes => Rule::Shown,
+                ValueKind::Timestamp | ValueKind::TimestampTz => Rule::IsoDateTime,
                 _ => Rule::Plain,
             })
             .collect();

@@ -409,6 +409,10 @@ const BYTES: &[SqlColumn; 1] = &[column("b", "varbinary", ValueKind::Bytes)];
 const BITS: &[SqlColumn; 1] = &[column("bits", "bit(3)", ValueKind::Bit)];
 const BYTEA: &[SqlColumn; 1] = &[column("b", "bytea", ValueKind::Bytes)];
 const BOOL: &[SqlColumn; 1] = &[column("ok", "boolean", ValueKind::Bool)];
+const DATETIME: &[SqlColumn; 1] = &[column("dt", "datetime", ValueKind::Timestamp)];
+const DATE: &[SqlColumn; 1] = &[column("d", "date", ValueKind::Date)];
+const TIME: &[SqlColumn; 1] = &[column("t", "time", ValueKind::Time)];
+const VARIANT: &[SqlColumn; 1] = &[column("v", "sql_variant", ValueKind::Other)];
 const SERIAL: &[SqlColumn; 1] = &[SqlColumn {
     name: "id",
     type_name: "int",
@@ -456,7 +460,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (MySql, "'2026-11-18 10:00:00+05:30' | '0000-00-00 00:00:00'"),
                 (MariaDb, "'2026-11-18 10:00:00+05:30' | '0000-00-00 00:00:00'"),
                 (Sqlite, "'2026-11-18 10:00:00' | '0000-00-00 00:00:00'"),
-                (Engine::SqlServer, "N'2026-11-18 10:00:00' | N'0000-00-00 00:00:00'"),
+                (Engine::SqlServer, "N'2026-11-18T10:00:00' | N'0000-00-00T00:00:00'"),
             ],
         },
         Case {
@@ -467,7 +471,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (MySql, "'2026-11-18 10:00:00+00:00'"),
                 (MariaDb, "'2026-11-18 10:00:00+00:00'"),
                 (Sqlite, "'2026-11-18 10:00:00'"),
-                (Engine::SqlServer, "N'2026-11-18 10:00:00'"),
+                (Engine::SqlServer, "N'2026-11-18T10:00:00'"),
             ],
         },
         Case {
@@ -483,7 +487,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (MySql, "'2026-11-18 10:00:00-03:00'"),
                 (MariaDb, "'2026-11-18 10:00:00-03:00'"),
                 (Sqlite, "'2026-11-18 10:00:00'"),
-                (Engine::SqlServer, "N'2026-11-18 10:00:00'"),
+                (Engine::SqlServer, "N'2026-11-18T10:00:00'"),
             ],
         },
         Case {
@@ -494,7 +498,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (MySql, "refused Refused { column: \"at\", why: TimeZone(\"Europe/Berlin\") }"),
                 (MariaDb, "refused Refused { column: \"at\", why: TimeZone(\"Europe/Berlin\") }"),
                 (Sqlite, "'2026-11-18 10:00:00'"),
-                (Engine::SqlServer, "N'2026-11-18 10:00:00'"),
+                (Engine::SqlServer, "N'2026-11-18T10:00:00'"),
             ],
         },
         Case {
@@ -505,7 +509,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (MySql, "refused Refused { column: \"at\", why: SessionUnknown }"),
                 (MariaDb, "refused Refused { column: \"at\", why: SessionUnknown }"),
                 (Sqlite, "'2026-11-18 10:00:00'"),
-                (Engine::SqlServer, "N'2026-11-18 10:00:00'"),
+                (Engine::SqlServer, "N'2026-11-18T10:00:00'"),
             ],
         },
         Case {
@@ -516,7 +520,7 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (MySql, "refused Refused { column: \"at\", why: SessionChanged }"),
                 (MariaDb, "refused Refused { column: \"at\", why: SessionChanged }"),
                 (Sqlite, "'2026-11-18 10:00:00'"),
-                (Engine::SqlServer, "N'2026-11-18 10:00:00'"),
+                (Engine::SqlServer, "N'2026-11-18T10:00:00'"),
             ],
         },
         Case {
@@ -667,6 +671,59 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Engine::SqlServer, "1 | N'1'"),
             ],
         },
+        // SQL Server reads a `datetime` written with a space by the session's `DATEFORMAT` (1
+        // February under `SET LANGUAGE British`), and with a `T` alike under every setting.
+        Case {
+            name: "date and time without a zone",
+            input: copied(
+                DATETIME,
+                read_in("+00:00", "utf8mb4"),
+                &[Some("2026-01-02 10:00:00.000"), Some("2026-01-13 23:59:59.997"), None],
+            ),
+            expect: &[
+                (Pg, "'2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL"),
+                (MySql, "'2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL"),
+                (MariaDb, "'2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL"),
+                (Sqlite, "'2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL"),
+                (Engine::SqlServer, "N'2026-01-02T10:00:00.000' | N'2026-01-13T23:59:59.997' | NULL"),
+            ],
+        },
+        // A date alone and a time alone read alike under every setting.
+        Case {
+            name: "date alone",
+            input: copied(DATE, read_in("+00:00", "utf8mb4"), &[Some("2026-01-02")]),
+            expect: &[
+                (Pg, "'2026-01-02'"),
+                (MySql, "'2026-01-02'"),
+                (MariaDb, "'2026-01-02'"),
+                (Sqlite, "'2026-01-02'"),
+                (Engine::SqlServer, "N'2026-01-02'"),
+            ],
+        },
+        Case {
+            name: "time alone",
+            input: copied(TIME, read_in("+00:00", "utf8mb4"), &[Some("10:00:00.1234567")]),
+            expect: &[
+                (Pg, "'10:00:00.1234567'"),
+                (MySql, "'10:00:00.1234567'"),
+                (MariaDb, "'10:00:00.1234567'"),
+                (Sqlite, "'10:00:00.1234567'"),
+                (Engine::SqlServer, "N'10:00:00.1234567'"),
+            ],
+        },
+        // SQL Server's `sql_variant` is shown as the value it holds, and would be written as text
+        // (`N'5'`, which the column stores as `nvarchar`): refused, NULL written.
+        Case {
+            name: "sql_variant",
+            input: copied(VARIANT, read_in("+00:00", "utf8mb4"), &[Some("5"), Some("0xABCD"), None]),
+            expect: &[
+                (Pg, "'5' | '0xABCD' | NULL"),
+                (MySql, "'5' | '0xABCD' | NULL"),
+                (MariaDb, "'5' | '0xABCD' | NULL"),
+                (Sqlite, "'5' | ShownAlike | NULL"),
+                (Engine::SqlServer, "Variant | Variant | NULL"),
+            ],
+        },
     ]
 }
 
@@ -786,8 +843,8 @@ pub fn literal_cases() -> Vec<Case<Copied>> {
                 (Engine::MySqlNotChecked, "NoOffsetLiteral(NotChecked) | NULL | '0000-00-00 00:00:00'"),
                 (Sqlite, "'2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'"),
                 (SqliteVersionUnknown, "'2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'"),
-                (Engine::SqlServer, "N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'"),
-                (Engine::SqlServerVersionUnknown, "N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'"),
+                (Engine::SqlServer, "N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'"),
+                (Engine::SqlServerVersionUnknown, "N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'"),
             ],
         },
         Case {
@@ -808,8 +865,8 @@ pub fn literal_cases() -> Vec<Case<Copied>> {
                 (Engine::MySqlNotChecked, BERLIN),
                 (Sqlite, "'2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'"),
                 (SqliteVersionUnknown, "'2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'"),
-                (Engine::SqlServer, "N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'"),
-                (Engine::SqlServerVersionUnknown, "N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'"),
+                (Engine::SqlServer, "N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'"),
+                (Engine::SqlServerVersionUnknown, "N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'"),
             ],
         },
     ]

@@ -222,6 +222,22 @@ cells Pg "bool": true | '1'
 cells MySql "bool": true | '1'
 cells MariaDb "bool": true | '1'
 cells Sqlite "bool": 'true' | '1'
+cells Pg "date and time without a zone": '2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL
+cells MySql "date and time without a zone": '2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL
+cells MariaDb "date and time without a zone": '2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL
+cells Sqlite "date and time without a zone": '2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL
+cells Pg "date alone": '2026-01-02'
+cells MySql "date alone": '2026-01-02'
+cells MariaDb "date alone": '2026-01-02'
+cells Sqlite "date alone": '2026-01-02'
+cells Pg "time alone": '10:00:00.1234567'
+cells MySql "time alone": '10:00:00.1234567'
+cells MariaDb "time alone": '10:00:00.1234567'
+cells Sqlite "time alone": '10:00:00.1234567'
+cells Pg "sql_variant": '5' | '0xABCD' | NULL
+cells MySql "sql_variant": '5' | '0xABCD' | NULL
+cells MariaDb "sql_variant": '5' | '0xABCD' | NULL
+cells Sqlite "sql_variant": '5' | ShownAlike | NULL
 literal Pg "timestamp read in a fixed zone": '2024-01-01 10:00:00' | NULL | '0000-00-00 00:00:00'
 literal MySql "timestamp read in a fixed zone": '2024-01-01 10:00:00+02:00' | NULL | '0000-00-00 00:00:00'
 literal MariaDb "timestamp read in a fixed zone": NoOffsetLiteral(NotOnEngine) | NULL | '0000-00-00 00:00:00'
@@ -938,12 +954,12 @@ input SqlServer "enum label": NotLabel
 input SqlServer "json": ok
 cells SqlServer "float": 0.1
 cells SqlServer "double": 0.1
-cells SqlServer "timestamp in a fixed offset": N'2026-11-18 10:00:00' | N'0000-00-00 00:00:00'
-cells SqlServer "timestamp in utc": N'2026-11-18 10:00:00'
-cells SqlServer "timestamp in the server's zone": N'2026-11-18 10:00:00'
-cells SqlServer "timestamp in a zone with daylight saving": N'2026-11-18 10:00:00'
-cells SqlServer "timestamp read in unknown values": N'2026-11-18 10:00:00'
-cells SqlServer "timestamp read in changed values": N'2026-11-18 10:00:00'
+cells SqlServer "timestamp in a fixed offset": N'2026-11-18T10:00:00' | N'0000-00-00T00:00:00'
+cells SqlServer "timestamp in utc": N'2026-11-18T10:00:00'
+cells SqlServer "timestamp in the server's zone": N'2026-11-18T10:00:00'
+cells SqlServer "timestamp in a zone with daylight saving": N'2026-11-18T10:00:00'
+cells SqlServer "timestamp read in unknown values": N'2026-11-18T10:00:00'
+cells SqlServer "timestamp read in changed values": N'2026-11-18T10:00:00'
 cells SqlServer "text in utf8mb4": N'it''s'
 cells SqlServer "text spelled as another kind is shown": N'0x0A' | N'Inf' | N'-Inf' | N'0x0'
 cells SqlServer "text in latin1": N'x'
@@ -958,10 +974,14 @@ cells SqlServer "negative zero": N'-0' | N'-0.0' | 0 | NULL
 cells SqlServer "bits": N'b''101''' | N'101' | NULL
 cells SqlServer "postgres bytes": NotShownWhole
 cells SqlServer "bool": 1 | N'1'
-literal SqlServer "timestamp read in a fixed zone": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
-literal SqlServerVersionUnknown "timestamp read in a fixed zone": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
-literal SqlServer "timestamp read in a zone with daylight saving": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
-literal SqlServerVersionUnknown "timestamp read in a zone with daylight saving": N'2024-01-01 10:00:00' | NULL | N'0000-00-00 00:00:00'
+cells SqlServer "date and time without a zone": N'2026-01-02T10:00:00.000' | N'2026-01-13T23:59:59.997' | NULL
+cells SqlServer "date alone": N'2026-01-02'
+cells SqlServer "time alone": N'10:00:00.1234567'
+cells SqlServer "sql_variant": Variant | Variant | NULL
+literal SqlServer "timestamp read in a fixed zone": N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'
+literal SqlServerVersionUnknown "timestamp read in a fixed zone": N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'
+literal SqlServer "timestamp read in a zone with daylight saving": N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'
+literal SqlServerVersionUnknown "timestamp read in a zone with daylight saving": N'2024-01-01T10:00:00' | NULL | N'0000-00-00T00:00:00'
 keyset SqlServer "number key": SELECT * FROM [shop].[orders] ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | SELECT * FROM [shop].[orders] WHERE [id] > 42 ORDER BY [id] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY
 keyset SqlServer "two column key": not keyset Kind("code")
 keyset SqlServer "two column key of unicode text": SELECT * FROM [shop].[lines] ORDER BY [order_id], [code] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY | SELECT * FROM [shop].[lines] WHERE [order_id] > 7 OR ([order_id] = 7 AND ([code] > N'it''s')) ORDER BY [order_id], [code] OFFSET 0 ROWS FETCH NEXT 10000 ROWS ONLY

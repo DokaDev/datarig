@@ -730,7 +730,8 @@ fn value_rules_write_sql_on_every_engine() {
             1 => &["x", "b NotShownWhole", "0x00", "2024-01-01 00:00:00+02:00", "id AutoIncrementZero", "5"],
             // A `BLOB` column holds text too: `0x0` is text, `0x00` a blob or text spelling it.
             2 => &["x", "0x0", "b ShownAlike", "2024-01-01 00:00:00", "0", "5"],
-            _ => &["x", "b NotShownWhole", "0x00", "2024-01-01 00:00:00", "0", "5"],
+            // SQL Server: a date and time with a `T`, which every `DATEFORMAT` reads alike.
+            _ => &["x", "b NotShownWhole", "0x00", "2024-01-01T00:00:00", "0", "5"],
         };
         assert_eq!(got, want, "{id:?}");
         let float =

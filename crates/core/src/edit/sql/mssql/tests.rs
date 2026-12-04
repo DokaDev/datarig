@@ -240,11 +240,13 @@ fn edit_sql_mssql_statements() {
 /// a date, a time and any other text as they are.
 #[test]
 fn a_date_and_time_is_written_as_iso_8601() {
-    assert_eq!(iso("2026-01-02 10:00:00"), "2026-01-02T10:00:00");
-    assert_eq!(iso("2026-01-02 10:00:00.1234567+09:00"), "2026-01-02T10:00:00.1234567+09:00");
-    assert_eq!(iso("2026-01-02"), "2026-01-02");
-    assert_eq!(iso("10:00:00"), "10:00:00");
-    assert_eq!(iso("a b"), "a b");
+    assert_eq!(iso_date_time("2026-01-02 10:00:00"), "2026-01-02T10:00:00");
+    assert_eq!(iso_date_time("2026-01-02 10:00:00.1234567+09:00"), "2026-01-02T10:00:00.1234567+09:00");
+    assert_eq!(iso_date_time("2026-01-02"), "2026-01-02");
+    assert_eq!(iso_date_time("10:00:00"), "10:00:00");
+    assert_eq!(iso_date_time("a b"), "a b");
+    // Characters of several bytes around the separators: cut at them, never inside a character.
+    assert_eq!(iso_date_time("\u{e9}\u{e9}-\u{e9}-\u{e9} \u{fc}"), "\u{e9}\u{e9}-\u{e9}-\u{e9}T\u{fc}");
     let t = target(Identity::Key { primary: true, columns: vec![0] });
     let at = t.columns[4].as_ref().unwrap();
     assert_eq!(Mssql.value(at, &text("2026-01-02 10:00:00.000")), "N'2026-01-02T10:00:00.000'");

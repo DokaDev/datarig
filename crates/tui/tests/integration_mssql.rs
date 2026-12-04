@@ -713,3 +713,121 @@ async fn a_sql_variant_not_read_exactly_names_its_code_page() {
     pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
     assert_eq!(cell(&app).as_deref(), Some("3"), "{}", tab_status(&app));
 }
+
+/// The first value of `sql`, run on a query session of the driver's own; the server's error as
+/// text when it fails.
+async fn first_value(url: &str, sql: &str) -> Result<Option<String>, String> {
+    use datarig_core::driver::{ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, SessionRole, TxRule};
+    let (events, mut rx) = unbounded_channel();
+    let cfg = ConnectionConfig {
+        name: "zz-read".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.to_string()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let opts = ConnectOptions::new(100, SessionRole::Query, "zz-read");
+    let session = datarig_driver_mssql::MssqlDriver.connect(&cfg, SessionRole::Query, opts, events);
+    let next = async |rx: &mut UnboundedReceiver<DbEvent>| {
+        tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("in time").expect("an event")
+    };
+    loop {
+        match next(&mut rx).await {
+            DbEvent::Connected => break,
+            DbEvent::ConnectFailed { error, .. } => panic!("the session opens: {error:?}"),
+            _ => {}
+        }
+    }
+    session.send(DbCommand::Execute {
+        id: 1,
+        statements: vec![sql.to_string()],
+        paging: PagingMode::NoHold,
+        tx: TxRule::Auto,
+        max_rows: None,
+    });
+    let got = loop {
+        match next(&mut rx).await {
+            DbEvent::Page { id: 1, rows, .. } => break Ok(rows.first().and_then(|r| r.first().cloned().flatten())),
+            DbEvent::Done { id: 1, .. } => break Ok(None),
+            DbEvent::Failed { id: 1, error: DbError::Server(m), .. } => break Err(m.text.clone()),
+            DbEvent::Failed { id: 1, error, .. } => break Err(format!("{error:?}")),
+            _ => {}
+        }
+    };
+    session.close();
+    got
+}
+
+/// Copy as SQL through the app from a real SQL Server (the clipboard a test double): an `IN` list
+/// of `datetime` and of `smalldatetime` values is written with a `T`, which the server reads alike
+/// in every language, so under `SET LANGUAGE British` it matches each value it was copied from
+/// (written with a space, the 2nd of January was read as 1 February there, and the 13th failed).
+/// A `sql_variant` column is refused, naming it, and nothing is copied. Only a temporary table is
+/// made.
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant() {
+    let Some(url) = url("copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant") else { return };
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    for sql in [
+        "CREATE TABLE #zz_copied (id int PRIMARY KEY, dt datetime, sdt smalldatetime, v sql_variant)",
+        "INSERT INTO #zz_copied VALUES (1, '2026-01-02T10:00:00.000', '2026-01-02T10:00:00', CAST(5 AS int))",
+        "INSERT INTO #zz_copied VALUES (2, '2026-01-13T23:59:59.997', '2026-01-13T23:59:00', NULL)",
+    ] {
+        app.run(vec![sql.into()]);
+        pump(&mut app, &mut rx, 30, idle).await;
+    }
+    // Each column's values, as the server holds them (written with a `T`), against its copy.
+    let cases = [
+        ("dt", "datetime", ["2026-01-02T10:00:00.000", "2026-01-13T23:59:59.997"]),
+        ("sdt", "smalldatetime", ["2026-01-02T10:00:00", "2026-01-13T23:59:00"]),
+    ];
+    let mut got = Vec::new();
+    for (column, ty, held) in cases {
+        app.run(vec![format!("SELECT {column} FROM #zz_copied ORDER BY id")]);
+        pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().shown_sql().contains(column) && cell(a).is_some()).await;
+        let before = kept.0.lock().unwrap().len();
+        command(&mut app, "copy in all");
+        let copied = kept.0.lock().unwrap()[before..].to_vec();
+        let [list] = copied.as_slice() else {
+            got.push(format!("{column}: copied {copied:?} ({})", tab_status(&app)));
+            continue;
+        };
+        let values: Vec<String> = held.iter().map(|v| format!("(CAST(N'{v}' AS {ty}))")).collect();
+        let sql = format!(
+            "SET LANGUAGE British; SELECT COUNT(*) FROM (VALUES {}) AS v(x) WHERE x IN {list}",
+            values.join(", ")
+        );
+        got.push(format!("{column}: {list} matches {:?} under British", first_value(&url, &sql).await));
+    }
+    assert_eq!(
+        got,
+        [
+            "dt: (N'2026-01-02T10:00:00.000', N'2026-01-13T23:59:59.997') matches Ok(Some(\"2\")) under British",
+            "sdt: (N'2026-01-02T10:00:00', N'2026-01-13T23:59:00') matches Ok(Some(\"2\")) under British",
+        ]
+    );
+    app.run(vec!["SELECT v FROM #zz_copied ORDER BY id".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().shown_sql().contains(" v ") && cell(a).is_some()).await;
+    let before = kept.0.lock().unwrap().len();
+    command(&mut app, "copy in all");
+    let flashed = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+    let said = format!("{} / {flashed}", tab_status(&app));
+    let reason = "Not copied as SQL: column “v” is a sql_variant, whose values would be written as text, not as the \
+                  types they hold";
+    assert!(said.contains(reason), "{said}; copied {:?}", &kept.0.lock().unwrap()[before..]);
+    assert_eq!(kept.0.lock().unwrap().len(), before, "nothing copied");
+}

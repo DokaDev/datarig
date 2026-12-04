@@ -430,7 +430,9 @@ What is not kept says why, and the copy to the clipboard is done (or fails) anyw
   `TIMESTAMP` read in a time zone without a fixed offset (one with daylight saving, or
   `SYSTEM` when the server's own zone is not known), and text or a `TIMESTAMP` of a result
   whose session's character set and time zone are not known, or changed while its rows were
-  read.
+  read;
+- a SQL Server `sql_variant` value, which is shown as the value it holds and would be written as
+  text.
 
 A copy the grid refuses (a pending DEFAULT, a value only a run shows, a new row) or asks about
 keeps nothing either, so `g p` never pastes an older copy; with nothing kept, it says which keys
