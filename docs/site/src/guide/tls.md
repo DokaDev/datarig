@@ -36,8 +36,8 @@ PostgreSQL's `allow` is not supported. MySQL's mode names are read in any case.
 - The CA, certificate and key files are absolute paths or start with `~/`; a relative path is
   an error of the profile. In the form, `Ctrl+O` on one of these fields (or a click on its `[…]`)
   picks the file in a tree of the file system, which starts at the field's folder, else the
-  folder datarig was started from, else your home folder; `.` shows hidden names. A file in your
-  home folder is written with `~/`.
+  folder datarig was started from, else your home folder; `.` in the tree shows hidden names. A
+  file in your home folder is written with `~/`.
 - The name checked is the profile's host, also through an SSH tunnel (never `127.0.0.1`). An
   IP address is checked against the certificate's IP addresses.
 - The client certificate and key are PEM files (PKCS#8, RSA or EC keys). A key protected by a

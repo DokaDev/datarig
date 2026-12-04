@@ -257,13 +257,16 @@ fn the_dot_shows_and_hides_hidden_files() {
     h.ctrl('o');
     assert_eq!(h.app.overlays.script_tree().unwrap().focus, TreeFocus::Name, "the filter has the keyboard");
     assert!(!rows(&h).contains(&TreeRow::File(".backup.db".into())));
-    // In the empty filter `.` shows them.
+    // In the filter `.` is typed (a path may start with it); hidden names stay out.
     h.keys(".");
-    assert_eq!(h.app.overlays.script_tree().unwrap().input.text(), "", "not typed");
+    assert_eq!(h.app.overlays.script_tree().unwrap().input.text(), ".");
+    assert!(!rows(&h).contains(&TreeRow::File(".backup.db".into())), "{:?}", rows(&h));
+    h.key(KeyCode::Backspace);
+    // In the tree, `.` shows them, and hides them again.
+    h.key(KeyCode::Tab);
+    h.keys(".");
     let screen = h.screen(120, 40);
     assert!(screen.contains(".backup.db") && screen.contains(".snapshots/"), "{screen}");
-    // And hides them again; in the tree too.
-    h.key(KeyCode::Tab);
     h.keys(".");
     assert!(!rows(&h).contains(&TreeRow::File(".backup.db".into())), "{:?}", rows(&h));
     h.keys(".");
@@ -272,10 +275,6 @@ fn the_dot_shows_and_hides_hidden_files() {
     go_to(&mut h, TreeRow::File(".backup.db".into()));
     h.key(KeyCode::Enter);
     assert_eq!(path_field(&h), s.data().join(".backup.db").display().to_string());
-    // Behind text, `.` is typed.
-    h.ctrl('o');
-    h.type_text("shop.d");
-    assert_eq!(h.app.overlays.script_tree().unwrap().input.text(), "shop.d");
 }
 
 #[test]
@@ -293,6 +292,29 @@ fn a_typed_path_with_a_tilde_goes_to_that_folder_and_a_typed_file_is_picked() {
     h.key(KeyCode::Enter);
     assert!(h.app.overlays.script_tree().is_none(), "picked");
     assert_eq!(path_field(&h), s.data().join("notes.md").display().to_string());
+}
+
+/// A relative path typed in the filter keeps its dots, `.` and `..` read from the folder shown,
+/// as `cd` reads them: `../` goes up, `./` stays.
+#[test]
+fn a_relative_path_typed_in_the_filter_keeps_its_dots() {
+    let s = scratch("relative");
+    let mut h = sqlite_form(&s, Some(&s.data().join("shop.db")));
+    h.ctrl('o');
+    h.type_text("../elsewhere/other.sqlite");
+    assert_eq!(h.app.overlays.script_tree().unwrap().input.text(), "../elsewhere/other.sqlite");
+    h.key(KeyCode::Enter);
+    assert_eq!(path_field(&h), s.home().join("elsewhere").join("other.sqlite").display().to_string());
+    // Opened again at that folder: `./` is the folder shown, `../` its parent.
+    h.ctrl('o');
+    h.type_text("./other.sqlite");
+    h.key(KeyCode::Enter);
+    assert_eq!(path_field(&h), s.home().join("elsewhere").join("other.sqlite").display().to_string());
+    h.ctrl('o');
+    h.type_text("../");
+    h.key(KeyCode::Enter);
+    assert_eq!(picker_root(&h), s.home());
+    assert_eq!(h.app.overlays.script_tree().unwrap().input.text(), "");
 }
 
 #[test]

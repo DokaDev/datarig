@@ -26,7 +26,7 @@ expression: backend
 "│         │ Colour      │ Filter or path:                                                      │             │         │"
 "│         │ Icon        │                                                                      │             │         │"
 "│         │ Folder      │                                                                      │             │         │"
-"│         │             ╰─────────────────────── Enter pick · filter or path · . hidden · Esc ─╯             │         │"
+"│         │             ╰───── Enter pick · type a filter or path · Tab tree · . hidden · Esc ─╯             │         │"
 "│         │                    Test    Save    Cancel                                                        │         │"
 "│         │                                                                                                  │         │"
 "│         │                                                                                                  │         │"

@@ -345,9 +345,10 @@ impl App {
         let key_file = t.mode == TreeMode::KeyFile;
         match key.code {
             KeyCode::Esc => self.overlays.close(OverlayKind::ScriptTree),
-            // The picker of a file field other than the key file: `.` shows or hides hidden
-            // names, in the tree and in the empty filter (after text it is typed).
-            KeyCode::Char('.') if key_file && !t.file.is_key_file() && (tree || t.input.text().is_empty()) => {
+            // The picker of a file field other than the key file: `.` in the tree shows or hides
+            // hidden names, as in the export tree (in the filter it is typed: a path such as
+            // `../a.db` starts with it).
+            KeyCode::Char('.') if tree && key_file && !t.file.is_key_file() => {
                 if !repeat {
                     t.toggle_hidden();
                 }

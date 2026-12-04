@@ -120,7 +120,7 @@
 "key_picker.filter" = "찾기 또는 경로"
 "key_picker.keys" = "Enter 선택 · 찾기 또는 경로 입력 · Tab 트리 · ←→ 폴더 · Esc 취소"
 "file_pick.database_title" = "데이터베이스 파일"
-"file_pick.keys" = "Enter 선택 · 찾기 또는 경로 · . 숨김 · Esc 취소"
+"file_pick.keys" = "Enter 선택 · 찾기 또는 경로 입력 · Tab 트리 · . 숨김 · Esc 취소"
 "file_pick.not_utf8" = "{path}은(는) UTF-8 텍스트가 아닌 경로라 필드에 넣을 수 없습니다"
 "hint.detail" = "상세"
 "hint.copy" = "복사"

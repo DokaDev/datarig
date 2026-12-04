@@ -11,7 +11,7 @@
 //!
 //! The other fields' open at the field's folder, else the folder datarig was started from, else
 //! the home folder, else the root (on Windows the drive's, the top of the tree there; a typed
-//! `D:\` goes to another drive). Hidden names wait for `.` (in the tree, or in the empty filter).
+//! `D:\` goes to another drive). Hidden names wait for `.` in the tree, as in the export tree.
 //! A typed path is read as `cd` reads it: a folder is shown, anything else is picked. The
 //! database file's names that look like SQLite databases stand out and the rest are dimmed, but
 //! any file can be picked (the driver proves it at Test and connect); its absolute path goes in
