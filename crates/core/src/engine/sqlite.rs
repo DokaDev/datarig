@@ -489,6 +489,11 @@ impl EditRules for SqliteEdits {
     fn duplicates_choice(&self, _: Option<&ServerFacts>, _: Option<&ServerFacts>, _: EditFormat) -> Support {
         Fact::Known(())
     }
+
+    /// None: no Apply refusal of SQLite's says to run a statement.
+    fn keeps_pending(&self, _: Dialect, _: &str) -> bool {
+        false
+    }
 }
 
 /// How SQLite's tables are read for an export.

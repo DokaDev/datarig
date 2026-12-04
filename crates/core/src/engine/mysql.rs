@@ -3,7 +3,7 @@
 use super::mysql_family::{
     DEFAULT_MODE, FAMILY_FORM, FamilyCancel, FamilyCatalogue, FamilyDdl, FamilyExport, FamilyFilter, FamilySession,
     FamilySort, FamilyText, FamilyTx, FamilyValues, family_classifier, family_duplicates_choice, family_filter_calls,
-    family_read_only_calls, family_read_only_extensions, family_stored_call_hint,
+    family_keeps_pending, family_read_only_calls, family_read_only_extensions, family_stored_call_hint,
 };
 use super::{
     ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
@@ -158,6 +158,11 @@ impl EditRules for MysqlEdits {
         format: EditFormat,
     ) -> Support {
         family_duplicates_choice(|f| self.writer(f), structure_by, applied_by, format)
+    }
+
+    /// `SET SESSION sql_notes = 1` and its other forms ([`family_keeps_pending`]).
+    fn keeps_pending(&self, d: Dialect, sql: &str) -> bool {
+        family_keeps_pending(d, sql)
     }
 }
 

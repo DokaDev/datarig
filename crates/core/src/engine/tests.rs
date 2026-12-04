@@ -951,3 +951,71 @@ fn sql_server_dates_read_alike_under_every_date_format() {
     }
     assert_eq!(render(&eq("name", "2026-01-02"), &t).unwrap(), "[name] = N'2026-01-02'");
 }
+
+/// The settings an Apply's refusal says to run keep the pending changes: exactly SQL Server's
+/// `SET ANSI_WARNINGS ON` and MySQL's and MariaDB's `SET SESSION sql_notes = 1` forms, never on
+/// another engine, and never another setting, value or scope, several statements, or a form
+/// with a comment (an executable one runs code) or more in it.
+#[test]
+fn only_the_settings_an_apply_refusal_names_keep_pending_changes() {
+    use crate::sql::dialect::{Dialect, MySqlMode};
+    let rules = |id: EngineId| match id.spec().edit {
+        Fact::Known(r) => r,
+        _ => panic!("{id:?} takes edits"),
+    };
+    let ms = Dialect::Mssql;
+    for sql in ["SET ANSI_WARNINGS ON", "set ansi_warnings on;", "  SET  ANSI_WARNINGS\nON ; "] {
+        assert!(rules(EngineId::SqlServer).keeps_pending(ms, sql), "{sql:?}");
+    }
+    for sql in [
+        "SET ANSI_WARNINGS OFF",
+        "SET ANSI_WARNINGS ON; SELECT 1",
+        "SET ANSI_WARNINGS ON SELECT 1",
+        "SET ANSI_WARNINGS, ANSI_NULLS ON",
+        "SET ANSI_WARNINGS ON -- on",
+        "/* on */ SET ANSI_WARNINGS ON",
+        "SET ANSI_WARNINGS ON;;",
+        "SET [ANSI_WARNINGS] ON",
+        "SET ARITHABORT ON",
+        "",
+    ] {
+        assert!(!rules(EngineId::SqlServer).keeps_pending(ms, sql), "{sql:?}");
+    }
+    for (id, d) in [
+        (EngineId::MySql, Dialect::MySql(MySqlMode::default())),
+        (EngineId::MariaDb, Dialect::MariaDb(MySqlMode { ansi_quotes: true, ..MySqlMode::default() })),
+    ] {
+        for sql in [
+            "SET SESSION sql_notes = 1",
+            "SET sql_notes = 1",
+            "set local SQL_NOTES = on;",
+            "SET @@sql_notes = 1",
+            "SET @@SESSION.sql_notes = ON",
+            "SET @@local.sql_notes=1",
+        ] {
+            assert!(rules(id).keeps_pending(d, sql), "{id:?} {sql:?}");
+        }
+        for sql in [
+            "SET SESSION sql_notes = 0",
+            "SET GLOBAL sql_notes = 1",
+            "SET @@GLOBAL.sql_notes = 1",
+            "SET SESSION sql_notes := 1",
+            "SET SESSION sql_notes = 1, sql_mode = ''",
+            "SET SESSION sql_notes = 1; DELETE FROM t",
+            "SET SESSION sql_notes = 1 /*!, sql_mode = '' */",
+            "/*!80000 SET SESSION sql_notes = 1 */",
+            "SET SESSION sql_notes = (SELECT 1)",
+            "SET SESSION sql_warnings = 1",
+            "SET SESSION sql_notes = '1'",
+        ] {
+            assert!(!rules(id).keeps_pending(d, sql), "{id:?} {sql:?}");
+        }
+        assert!(!rules(id).keeps_pending(d, "SET ANSI_WARNINGS ON"), "{id:?}: SQL Server's");
+    }
+    assert!(!rules(EngineId::SqlServer).keeps_pending(ms, "SET SESSION sql_notes = 1"), "MySQL's");
+    for (id, d) in [(EngineId::Postgres, Dialect::Postgres), (EngineId::Sqlite, Dialect::Sqlite)] {
+        for sql in ["SET ANSI_WARNINGS ON", "SET SESSION sql_notes = 1", "SET search_path = public"] {
+            assert!(!rules(id).keeps_pending(d, sql), "{id:?} {sql:?}");
+        }
+    }
+}

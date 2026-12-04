@@ -278,6 +278,12 @@ pub trait EditRules: Sync {
         applied_by: Option<&ServerFacts>,
         format: EditFormat,
     ) -> Support;
+
+    /// Whether `sql`, read in dialect `d`, is exactly a setting an Apply's refusal says to run
+    /// in the tab (SQL Server's `SET ANSI_WARNINGS ON`, MySQL's `SET SESSION sql_notes = 1`): it
+    /// changes no data and returns no rows, so it runs while changes are pending without
+    /// dropping them. Only the forms the refusal names, token by token.
+    fn keeps_pending(&self, d: Dialect, sql: &str) -> bool;
 }
 
 /// Which plan format an engine's servers give.

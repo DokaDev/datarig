@@ -219,6 +219,27 @@ pub(super) fn family_duplicates_choice(
     }
 }
 
+/// Whether `sql`, read in dialect `d`, turns this session's `sql_notes` on, in a form the Apply's
+/// refusal names (`EditRules::keeps_pending`): `SET sql_notes = 1`, with `SESSION` or `LOCAL`
+/// before the name or as `@@sql_notes`, `@@SESSION.sql_notes` or `@@LOCAL.sql_notes`, the value
+/// `1` or `ON`. `GLOBAL`, several assignments, `:=` and any other form are not.
+pub(super) fn family_keeps_pending(d: Dialect, sql: &str) -> bool {
+    const NAMES: [&[&str]; 6] = [
+        &["sql_notes"],
+        &["SESSION", "sql_notes"],
+        &["LOCAL", "sql_notes"],
+        &["@@sql_notes"],
+        &["@@SESSION.sql_notes"],
+        &["@@LOCAL.sql_notes"],
+    ];
+    NAMES.iter().any(|name| {
+        ["1", "ON"].iter().any(|value| {
+            let words: Vec<&str> = ["SET"].into_iter().chain(name.iter().copied()).chain(["=", *value]).collect();
+            crate::sql::lexer::is_statement(sql, d, &words)
+        })
+    })
+}
+
 /// What MySQL's and MariaDB's sessions may be given.
 pub(super) struct FamilySession;
 

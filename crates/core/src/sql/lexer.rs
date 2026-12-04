@@ -360,6 +360,18 @@ impl Cursor<'_> {
     }
 }
 
+/// Whether `src`, read in dialect `d`, is exactly the tokens `words` (each compared without
+/// case), with blanks between them and at most a `;` at its end. A comment anywhere (an
+/// executable one too) is no match.
+pub fn is_statement(src: &str, d: Dialect, words: &[&str]) -> bool {
+    let tokens: Vec<Token> = lex_in(src, d).into_iter().filter(|t| t.kind != Tok::Whitespace).collect();
+    let tokens = match tokens.split_last() {
+        Some((last, rest)) if last.kind == Tok::Semi && last.text(src) == ";" => rest,
+        _ => &tokens[..],
+    };
+    tokens.len() == words.len() && tokens.iter().zip(words).all(|(t, w)| t.text(src).eq_ignore_ascii_case(w))
+}
+
 /// `src` as PostgreSQL reads it ([`lex_in`]).
 pub fn lex(src: &str) -> Vec<Token> {
     lex_in(src, Dialect::Postgres)
