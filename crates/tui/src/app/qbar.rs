@@ -102,7 +102,7 @@ impl App {
     /// The bar of the active tab as it is now, when it is a table tab's: the tab, its result and
     /// its view (a press on the bar is bound to it).
     pub(crate) fn bar_place(&self) -> Option<BarOwner> {
-        if self.profiles.is_empty() || self.tabs.is_empty() {
+        if self.tabs.is_empty() {
             return None;
         }
         let t = self.tab();

@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_zoom.rs
 expression: "h.draw(120, 34).backend()"
 ---
-" 1 console 1 ×                                                                                                          "
+" 1 console 1 ×  +                                                                                                       "
 "╭ Query · console 1 ───────────────────────────────────────────────────────────────────────────────────────────────────╮"
 "│ local-pg / datarig  127.0.0.1:55432                                                      Space c s switch connection │"
 "│  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                                                         │" Hidden by multi-width symbols: [(17, " ")]

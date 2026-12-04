@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_filter_feedback.rs
 expression: backend
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users ×                          "
+"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users ×  +                       "
 "│  ＋ New connection   │╭ [Result 1]  Chart  Messages  · earlier run  local-pg ╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1       ││ failed │ ▼1 + │ 3 rows                             ⋯ │"
 "│  ▾ ●   local-pg      ││   │ id ^v│ name                                      │"

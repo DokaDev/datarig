@@ -70,16 +70,16 @@ App
 │                  tree (schemas), catalog, resolved (profile + password of the attempt),
 │                  pending: Vec<Queued> (statements waiting for it), expanded, expand_on_connect,
 │                  console }
-├─ tabs: TabManager (may be empty) Tab { profile: Option<ProfileId>, binding (tab generation), pristine,
-│                                       editor, results, exec: TabSession }
+├─ tabs: TabManager (may be empty) Tab { profile: Option<ProfileId>, context, binding (tab generation),
+│                                       editor, results, exec: TabSession, doc: Doc (where its text is kept) }
 ├─ explorer: Explorer             cursor (a row, not an index), scroll, `/` filter (app/explorer.rs)
 └─ overlays                       command line, quick connect, profile form, chooser, name input,
                                   action menu, password prompt, confirmation, help, which-key, …
 ```
 
 - **A profile's connection is its metadata session.** Several profiles can be connected at once, each with its own session, schema tree and completion catalog. Its node state (`○ ⠋ ● ✕`) comes from `ProfileConn::state()`; a failed attempt keeps its error for the line under the node.
-- **A tab belongs to one profile** and opens its own query session on its first statement, with the password its profile connected with (`resolved`). A tab without a profile (a deleted profile brought back with `Space t u`, a recovered console, a profile the config does not list) shows a banner and asks for one in the quick connect list before it runs.
-- **The workspace may have no tab**: it never starts with an unbound console, and closing the last tab leaves none; the right side then shows an empty state. `TabManager::active()` is a blank stand-in while there is none (id 0, never drawn or saved; `active_mut()` hands out a fresh one each time), the actions that need a tab are unavailable (`has_tab`) and only the explorer takes the focus.
+- **A tab belongs to one profile** and opens its own query session on its first statement, with the password its profile connected with (`resolved`). A tab without a profile (a console opened by `Ctrl+T`, `:new` or the tab bar's `+` where neither the explorer's row nor the active tab has a profile, a deleted profile brought back with `Space t u`, a recovered console, a profile the config does not list) shows a banner and asks for one in the quick connect list before it runs; with no profile at all, a run there says which key adds one and nothing is staged.
+- **The workspace may have no tab**: it never starts with a blank unbound console (one that holds text comes back), and closing the last tab leaves none; the right side then shows an empty state, or the welcome panel while there is no profile either (`App::welcome_shown`: no profile and no tab; a console opened from it brings the tabs back, so the zero-profile checks ask for the welcome panel, not for an empty profile list). `TabManager::active()` is a blank stand-in while there is none (id 0, never drawn or saved; `active_mut()` hands out a fresh one each time), the actions that need a tab are unavailable (`has_tab`) and only the explorer (and the welcome panel) take the focus.
 - **A statement queued for a connection runs only where it was queued.** A tab whose profile is not connected yet queues its statement in the profile's `pending` as `Queued { tab, profile, binding, statements }`, where `binding` is the tab generation (`TabManager::bind` gives the tab a new one every time it is bound). On `Connected` it runs only if the tab still exists, is still bound to that profile and still has that generation; otherwise the tab gets a warning notice and nothing runs. A queued statement is work in progress like a running one (`App::tab_busy`, `any_running`): `Space c s`, closing the tab, `x`, deleting the profile and quitting ask first and then drop it; cancel drops it; a failed attempt tells its tabs. The other deferred paths hold no statement across a rebind: tree and catalog requests name their profile and are generation-checked, paging fetches only from the session whose portal is open, and `:run` in a tab without a connection runs on the profile the user picks for it.
 - **A first connect opens a console** when the profile has no tab. A tab without a connection is never bound silently.
 - **Events are routed by target and generation.** `EventTarget::Meta(ProfileId)` or `EventTarget::Tab(TabId)`, each with the generation of the session that sent it; every new attempt of a profile and every new tab session gets a new generation, so a late event of a closed or replaced session is dropped. Password commands report back with the profile and generation of their attempt.
@@ -286,7 +286,11 @@ Held by CI budgets (`docs/perf.md`).
   (`TabHit`), never by the drawn digit;
   labels are `Part`s whose document part shortens first when the tabs do not fit, and the `×`
   part records a `TabHit::Close` of its own, which `tab_bar_click` sends down the `Ctrl+W`
-  path (`ConfirmAction::CloseTab` keeps the tab on Enter).
+  path (`ConfirmAction::CloseTab` keeps the tab on Enter). The `+` (`tabbar::NEW_TAB`,
+  `TabHit::New`) is `App::new_tab`, `Ctrl+T`'s path: its three columns come out of the width
+  before the names shorten, it follows the last tab while every tab fits and is pinned at the
+  right end after `›` once the bar scrolls; the tab bar's menu ignores it, and a tab dragged
+  over it goes as it would past the last tab shown.
   A dragged tab (`app::tab_drag`) is shown at its place among the others
   (`tab_drag::shown_order`) and drawn where the pointer holds it, over them; `tab_drag::follow`
   moves it past a neighbour once it went past that neighbour's middle, by what the bar drew
@@ -299,8 +303,8 @@ Held by CI budgets (`docs/perf.md`).
   place, sliding, never under the pointer; a press, a dialog or another active tab ends it);
   `App::move_tab_to` makes every move slide. The event loop draws pointer motions read
   together as one frame (`main.rs` `input`).
-- **The pointer on the workspace's small targets** (`app::hover`): the tab bar's tabs, `×` and
-  scroll marks, the result tab strip's entries, the paging arrows, the Plan tab's view names and
+- **The pointer on the workspace's small targets** (`app::hover`): the tab bar's tabs, `×`,
+  scroll marks and `+`, the result tab strip's entries, the paging arrows, the Plan tab's view names and
   the entries of the inspector's Row tab (`Layout::detail_list` from `Detail::first`, lit with
   `widgets::hover_style`, the theme's `hover` background; a click there arms
   `App::detail_press`, an `overlay::Press`, and the release over the same entry moves the grid's

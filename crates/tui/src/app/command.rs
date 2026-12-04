@@ -45,7 +45,7 @@ pub enum Command {
     WriteQuit,
     /// `:e <name>`: open a saved query.
     Edit,
-    /// `:tabnew`: a new console tab.
+    /// `:tabnew`, `:new`: a new console tab.
     TabNew,
     /// `:tabclose`: close the active tab.
     TabClose,
@@ -265,7 +265,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         command: Command::TabNew,
         name: "tabnew",
-        aliases: &[],
+        aliases: &["new"],
         arg: None,
         label: Label::ActionTabNewConsole,
         action: Some(Action::NewTab),

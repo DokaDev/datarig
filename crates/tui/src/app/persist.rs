@@ -227,8 +227,8 @@ impl App {
     /// never written over with an empty text, and it is tried again at the next launch (no
     /// tab lists it then, so it comes back as a recovered one). A console whose file is
     /// missing comes back empty, and is said so. A console without any connection that nobody
-    /// wrote in (read, and blank) does not come back: the workspace
-    /// never starts with an unbound console; its file goes.
+    /// wrote in (read, and blank) does not come back: the workspace never starts with a blank
+    /// unbound console; its file goes. One that holds text comes back as it was.
     fn restored_tab(&mut self, state: &Path, t: &TabState, problems: &mut ConsoleProblems) -> Option<Tab> {
         let profile = t.profile.filter(|p| self.profile(*p).is_some());
         let kept = t.profile.filter(|p| self.profile(*p).is_none());
@@ -616,8 +616,8 @@ impl App {
         // The input moved the focus itself (not one of the corrections below).
         let moved = self.focus != self.last_focus;
         // Without a tab only the explorer can have the focus (the welcome panel stands in for
-        // the tabs while there is no profile).
-        if self.tabs.is_empty() && !self.profiles.is_empty() {
+        // the tabs while there is no profile either, and takes it too).
+        if self.tabs.is_empty() && !self.welcome_shown() {
             self.focus = Focus::Tree;
         }
         // The inspector went away (hidden, a result without rows): its grid keeps the focus.

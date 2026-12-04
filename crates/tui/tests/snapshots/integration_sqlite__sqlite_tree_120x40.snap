@@ -2,7 +2,7 @@
 source: crates/tui/tests/integration_sqlite.rs
 expression: "screen(&mut app, &dir.0, 120, 40)"
 ---
-╭ Explorer ──────────────────╮ 1 console 1 ×
+╭ Explorer ──────────────────╮ 1 console 1 ×  +
 │  ＋  New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
 │▾ Connections 1             ││ it-sqlite
 │  ▾ ●   it-sqlite           ││  1                                                                                     │

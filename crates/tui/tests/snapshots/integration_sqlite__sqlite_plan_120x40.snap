@@ -2,7 +2,7 @@
 source: crates/tui/tests/integration_sqlite.rs
 expression: "plan_screen(&mut app, 120, 40)"
 ---
-╭ Explorer ──────────────────╮ 1 console 1 ×
+╭ Explorer ──────────────────╮ 1 console 1 ×  +
 │  ＋  New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
 │▾ Connections 1             ││ it-sqlite
 │  ▾ ●   it-sqlite           ││  1▎SELECT u.email, o.total FROM users u JOIN orders o ON o.user_id = u.id ORDER BY o.to│

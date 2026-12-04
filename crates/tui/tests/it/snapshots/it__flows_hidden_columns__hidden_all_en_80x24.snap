@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_hidden_columns.rs
 expression: backend
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users ×                          "
+"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users ×  +                       "
 "│  ＋ New connection   │╭ [Result 1]  Chart  Messages  ╮╭ Cell [Row] · I ──────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1       ││ 0/4 │ 3 rows               ⋯ ││ id: 1                │"
 "│  ▾ ●   local-pg      ││ Every column is hidden from  ││ name: ann            │"

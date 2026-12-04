@@ -350,7 +350,7 @@ fn the_welcome_panel_has_a_menu() {
     h.key(KeyCode::Tab);
     h.keys("  ");
     assert!(menu_open(&h));
-    assert_eq!(ids(&h), ["conn.new", "settings.open", "help.context"]);
+    assert_eq!(ids(&h), ["conn.new", "tab.new_console", "settings.open", "help.context"]);
     h.key(KeyCode::Enter);
     assert!(h.form_open());
 }

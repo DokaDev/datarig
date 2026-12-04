@@ -2,7 +2,7 @@
 source: crates/tui/tests/integration_mssql.rs
 expression: "screen(&mut app, 120, 40)"
 ---
-╭ Explorer ──────────────────╮ 1 console 1 ×
+╭ Explorer ──────────────────╮ 1 console 1 ×  +
 │  ＋  New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
 │▾ Connections 1             ││ it-mssql / shop
 │  ▾ ●   it-mssql            ││  1                                                                                     │

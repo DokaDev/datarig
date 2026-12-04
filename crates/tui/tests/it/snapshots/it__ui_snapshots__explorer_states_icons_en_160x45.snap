@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/ui_snapshots.rs
 expression: "h.draw(160, 45).backend()"
 ---
-"╭ Explorer ────────────────────────────╮ 1 console 1 ×                                                                                                          "
+"╭ Explorer ────────────────────────────╮ 1 console 1 ×  +                                                                                                       "
 "│  ＋ New connection                   │╭ Query · console 1 ───────────────────────────────────────────────────────────────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ 󰒍 Connections 5                     ││  local-pg / datarig  127.0.0.1:55432                                                    Space c s switch connection │"
 "│  ▾ local                             ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                                                         │" Hidden by multi-width symbols: [(57, " ")]

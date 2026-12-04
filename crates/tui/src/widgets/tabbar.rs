@@ -10,12 +10,14 @@
 //! first ([`State`]): `◆` in the warning color while the user's transaction is open, `!` for a
 //! lost connection, a failed profile or an aborted transaction; a tab with nothing to warn
 //! about has no mark. `×` closes the tab as `Ctrl+W` does. A tab without a connection says so
-//! in the mark's place. When the tabs do not fit, the documents' names are shortened first,
-//! then the bar scrolls to keep the active tab visible and `‹` / `›` show that more tabs are
-//! hidden. The active tab is on the theme's fill for it (`tab_active`), the others on the bar's
-//! background. A tab dragged by the mouse (`app::tab_drag`) is drawn in the theme's selection
-//! style where the pointer holds it, over its neighbours, which leave a gap where it would land
-//! (the bar then scrolls to keep that place visible); tabs it moves slide to their places.
+//! in the mark's place. `+` right after the last tab opens a new console as `Ctrl+T` does. When
+//! the tabs do not fit, the documents' names are shortened first, then the bar scrolls to keep
+//! the active tab visible and `‹` / `›` show that more tabs are hidden, with `+` pinned at the
+//! right end after `›`. The active tab is on the theme's fill for it (`tab_active`), the others
+//! on the bar's background. A tab dragged by the mouse (`app::tab_drag`) is drawn in the theme's
+//! selection style where the pointer holds it, over its neighbours, which leave a gap where it
+//! would land (the bar then scrolls to keep that place visible); tabs it moves slide to their
+//! places. Over `+` a dragged tab goes as it would past the last tab shown.
 
 use crate::app::tab_drag;
 use crate::app::{App, NodeState, SessionState, Tab, TabId};
@@ -34,6 +36,10 @@ pub const TX_OPEN: &str = "◆";
 pub const TROUBLE: &str = "!";
 /// The close button.
 pub const CLOSE: &str = "×";
+/// The new-console button after the last tab, as drawn: a blank on each side, all of it a target.
+pub const NEW_TAB: &str = " + ";
+/// The columns [`NEW_TAB`] takes.
+const NEW_TAB_W: usize = 3;
 /// The tab's text could not be saved (a failed write, or its file changed on disk).
 pub const UNSAVED: &str = "*";
 
@@ -204,13 +210,22 @@ pub(crate) fn unbound(app: &App, tab: &Tab) -> Option<Label> {
     Some(if tab.doc.recovered { Label::TabRecovered } else { Label::TabUnbound })
 }
 
-/// One tab label, `doc_max` columns at most for the document's name, numbered as place
-/// `place` (where a dragged tab shows it). The active tab is on the theme's fill for it, its
-/// colors made to read there (the name as text, the rest as marks) or replaced by the fill's own
-/// text color (a connected number then a chip of its profile's color); another tab under the
-/// pointer (its body or its `×`) is on the theme's hover background. The environment's badge
-/// keeps its own colors on both.
-fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max: usize) -> Vec<Part> {
+/// How the tab bar draws the `no connection` mark: its words, a shorter word, or one
+/// character, as the tabs need the room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Words,
+    Short,
+    Glyph,
+}
+
+/// One tab label, `doc_max` columns at most for the document's name and its `no connection`
+/// mark drawn as `form`, numbered as place `place` (where a dragged tab shows it). The active
+/// tab is on the theme's fill for it, its colors made to read there (the name as text, the
+/// rest as marks) or replaced by the fill's own text color (a connected number then a chip of
+/// its profile's color); another tab under the pointer (its body or its `×`) is on the theme's
+/// hover background. The environment's badge keeps its own colors on both.
+fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max: usize, form: Mark) -> Vec<Part> {
     let th = theme::cur();
     let hovered = !active
         && matches!(
@@ -259,7 +274,12 @@ fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max
     let text = format!("{}{filtered}", clip(&name, doc_max.saturating_sub(width(&filtered)).max(1)));
     parts.push(Part { text, style: doc, kind: PartKind::Document });
     parts.extend(marks(app, tab, bg).into_iter().map(|(text, style)| part(text, style)));
-    if let Some(l) = unbound(app, tab) {
+    let unbound = unbound(app, tab).map(|l| match (l, form) {
+        (Label::TabUnbound, Mark::Short) => Label::TabUnboundShort,
+        (Label::TabUnbound, Mark::Glyph) => Label::TabUnboundMark,
+        (l, _) => l,
+    });
+    if let Some(l) = unbound {
         parts.push(part(format!(" {}", app.i18n.label(l)), mark(th.fg_dim)));
     }
     parts.push(part(" ".to_string(), mark(th.fg_dim)));
@@ -354,10 +374,15 @@ pub enum TabHit {
     More(usize),
     /// The close button (`×`) of the tab at this index.
     Close(usize),
+    /// The `+` after the last tab: a new console.
+    New,
 }
 
-/// The longest a document's name is drawn when the tabs do not fit, tried in turn.
-const DOC_STEPS: [usize; 4] = [24, 16, 10, 6];
+/// The longest a document's name is drawn when the tabs do not fit, tried in turn, with the
+/// `no connection` mark: its words until the names are at their shortest, then a shorter word,
+/// then one character.
+const STEPS: [(usize, Mark); 6] =
+    [(24, Mark::Words), (16, Mark::Words), (10, Mark::Words), (6, Mark::Words), (6, Mark::Short), (6, Mark::Glyph)];
 
 /// What the tab bar drew last: a dragged tab follows the pointer by it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -470,6 +495,9 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
     let mut hits = Vec::new();
     buf.set_style(area, Style::new().bg(th.bg));
     let total = area.width as usize;
+    // The `+` takes its columns out of the bar first (a bar too narrow for it has none).
+    let plus = if total > NEW_TAB_W { NEW_TAB_W } else { 0 };
+    let avail = total - plus;
     let n = app.tabs.len();
     let active = app.tabs.active_index();
     // A dragged tab: its place, the place it is shown at among the others, whether the pointer
@@ -486,24 +514,27 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
     for (k, i) in order.iter().enumerate() {
         place[*i] = k;
     }
-    // Full names when they fit; else shorter ones (the number, RO, mark and × stay).
+    // Full names when they fit with the `+`; else shorter ones (the number, RO, marks and ×
+    // stay), and at the shortest names a shorter `no connection` mark.
     let app_ref: &App = app;
-    let make = |max: usize| -> Vec<Vec<Part>> {
-        app_ref.tabs.iter().enumerate().map(|(i, t)| label(app_ref, i, place[i], t, i == active, max)).collect()
+    let make = |(max, form): (usize, Mark)| -> Vec<Vec<Part>> {
+        app_ref.tabs.iter().enumerate().map(|(i, t)| label(app_ref, i, place[i], t, i == active, max, form)).collect()
     };
-    let mut labels = make(usize::MAX);
-    for max in DOC_STEPS {
-        if labels.iter().map(|l| label_width(l)).sum::<usize>() <= total {
+    let mut step = (usize::MAX, Mark::Words);
+    let mut labels = make(step);
+    for s in STEPS {
+        if labels.iter().map(|l| label_width(l)).sum::<usize>() <= avail {
             break;
         }
-        labels = make(max);
+        step = s;
+        labels = make(step);
     }
     // The active tab alone wider than the bar: its name gives way to the rest of it.
     let rest = label_width(&labels[active])
         - labels[active].iter().filter(|p| p.kind == PartKind::Document).map(|p| width(&p.text)).sum::<usize>();
-    if rest + 1 < total && label_width(&labels[active]) > total {
+    if rest + 1 < avail && label_width(&labels[active]) > avail {
         let tab = app_ref.tabs.iter().nth(active).expect("active tab");
-        labels[active] = label(app_ref, active, place[active], tab, true, total - rest);
+        labels[active] = label(app_ref, active, place[active], tab, true, avail - rest, step.1);
     }
     if let Some((from, ..)) = drag {
         // Lifted: the theme's selection style, but for the environment's badge (and a number
@@ -516,20 +547,24 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
     let ids: Vec<TabId> = app_ref.tabs.iter().map(|t| t.id).collect();
     let widths: Vec<usize> = labels.iter().map(|l| label_width(l)).collect();
     let shown: Vec<usize> = order.iter().map(|i| widths[*i]).collect();
-    let (first, last) = if shown.iter().sum::<usize>() <= total {
+    // Every tab fits: the `+` follows the last one. Otherwise it is pinned at the right end.
+    let fits = shown.iter().sum::<usize>() <= avail;
+    let (first, last) = if fits {
         (0, n - 1)
     } else {
         // One column on each side for the scroll marks. In view: the active tab, or while one
         // is dragged the place it is shown at (the bar scrolls as it goes past an end).
-        let room = total.saturating_sub(2);
+        let room = avail.saturating_sub(2);
         match drag {
             Some((_, slot, ..)) => drag_window(&shown, slot.min(n - 1), app_ref.pointer.tab_geom.first, room),
             None => window(&shown, active, room),
         }
     };
     let end = area.x + area.width;
+    // Where the tabs and `›` end: before a pinned `+`.
+    let bar_end = if fits { end } else { end - plus as u16 };
     let left = area.x + u16::from(first > 0);
-    let stop = if last + 1 < n { end.saturating_sub(1) } else { end };
+    let stop = if last + 1 < n { bar_end.saturating_sub(1) } else { bar_end };
     // Where each shown tab belongs.
     let mut at = vec![None; n];
     let mut x = usize::from(left);
@@ -608,8 +643,17 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
     hits.extend(run);
     if last + 1 < n {
         let h = TabHit::More(order[last + 1]);
-        buf.set_string(end - 1, area.y, "›", mark(h));
-        hits.push((end - 1, end, h));
+        buf.set_string(stop, area.y, "›", mark(h));
+        hits.push((stop, stop + 1, h));
+    }
+    if plus > 0 {
+        // Right after the last tab while they all fit, else at the right end; lit under the
+        // pointer as the scroll marks are.
+        let x = if fits { u16::try_from(tabs_end).unwrap_or(end).min(end - plus as u16) } else { end - plus as u16 };
+        let style = Style::new().fg(th.fg_muted).bg(th.bg);
+        let style = if hover == Some(TabHit::New) { style.patch(crate::widgets::pointer_style()) } else { style };
+        buf.set_stringn(x, area.y, NEW_TAB, plus, style);
+        hits.push((x, x + plus as u16, TabHit::New));
     }
     hits
 }

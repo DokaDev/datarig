@@ -25,6 +25,7 @@
 "hint.view" = "view cell"
 "hint.back" = "back"
 "hint.run" = "run"
+"hint.run_asks" = "run (asks for a connection)"
 "hint.commands" = "commands"
 "hint.complete" = "complete"
 "hint.cancel" = "cancel"

@@ -429,7 +429,7 @@ impl App {
             return None;
         }
         // The welcome panel has its first steps.
-        if place == Place::StatusIdle && self.profiles.is_empty() && self.onboarding_shown() {
+        if place == Place::StatusIdle && self.welcome_shown() && self.onboarding_shown() {
             return None;
         }
         let made = Made {
@@ -570,13 +570,15 @@ impl App {
     }
 
     /// Step `s` was taken: its action ran (by key, menu or command line) or the step was taken
-    /// some other way ([`App::step_taken`]); the first connection also once there is one.
+    /// some other way ([`App::step_taken`]); the first connection also once there is one. The
+    /// run step is taken only by a statement that ran ([`App::tips_follow`]), never by the run
+    /// key alone: it may find nothing to run, or no connection to run on.
     pub fn step_done(&self, s: &Step) -> bool {
         let id = action::spec(s.action).id;
         let u = &self.tips.usage;
-        (s.action == Action::NewProfile && !self.profiles.is_empty())
-            || u.steps.contains(id)
-            || [Via::Key, Via::Menu, Via::Command].into_iter().any(|v| u.count(v, id) > 0)
+        let used = s.action != Action::RunStatement
+            && [Via::Key, Via::Menu, Via::Command].into_iter().any(|v| u.count(v, id) > 0);
+        (s.action == Action::NewProfile && !self.profiles.is_empty()) || u.steps.contains(id) || used
     }
 
     /// The first step not taken that can be taken with a key where the keys go (`ctx`): no run

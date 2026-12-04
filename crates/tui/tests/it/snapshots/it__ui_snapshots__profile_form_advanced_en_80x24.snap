@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/ui_snapshots.rs
 expression: backend
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×                                          "
+"╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
 "│ ╭ Edit connection: 分析-replica ───────────────────────────────────────────╮─╮" Hidden by multi-width symbols: [(22, " "), (24, " ")]
 "│▾│  Basic   SSH   Advanced                            Ctrl+N/Ctrl+P section │ │"
 "│ │                                                                          │e│"

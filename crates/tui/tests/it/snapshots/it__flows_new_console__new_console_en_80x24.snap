@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_new_console.rs
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 conso… ×  2 conso… no conn ×  3 conso… no conn ×  +  "
+"│  ＋ New connection   │╭ Query · console 3 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ ! No connection · Space c s picks one for this tab   │"
+"│  ▸ ○   local-pg      ││  1▎select status, count(*)                           │"
+"│▸ Saved queries 0     ││  2▎from orders group by status;                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" NORMAL  │     │ i type · Ctrl+E run (asks for a connection) · Tab next pane EN "

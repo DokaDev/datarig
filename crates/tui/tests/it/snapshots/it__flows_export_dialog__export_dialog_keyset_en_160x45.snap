@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_export_dialog.rs
 expression: s
 ---
-╭ Explorer ────────────────────────────╮ 1 shop.users ×                                                                                                         
+╭ Explorer ────────────────────────────╮ 1 shop.users ×  +                                                                                                      
 │  ＋ New connection                   │╭ Query · shop.users ──────────────────────────────────────────────────────────────────────────────────────────────────╮
 │▾ Connections 1                       ││ local-pg / datarig  127.0.0.1:55432                                                      Space c s switch connection │
 │  ▾ ●   local-pg                      ││  1▎SELECT * FROM "shop"."users"  ✓ 10+ rows · 0ms · 14:03                                                            │
