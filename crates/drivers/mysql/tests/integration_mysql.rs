@@ -3247,6 +3247,7 @@ fn copied_rows(
             auto_increment: false,
             ascii_whole_only: m.ascii_whole_only,
             undecodable: m.undecodable,
+            may_be_cut: m.may_be_cut,
         })
         .collect();
     let cells = sql_cells(d, &sql, &ReadIn::Values(values.clone()), None).expect("judged per value");
