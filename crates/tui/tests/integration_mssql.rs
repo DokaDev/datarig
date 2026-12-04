@@ -3,7 +3,8 @@
 //! several among them; the plan action shows a statement's plan.
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for the driver's tests; unset, each test prints `SKIPPED` (with
-//! `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only a temporary table is made.
+//! `DATARIG_REQUIRE_MSSQL=1` it fails instead). The tests that make tables of the database
+//! (`zz_` named) run alone, the others side by side ([`SCHEMA`]).
 
 use datarig_core::config::Config;
 use datarig_core::profile::{ConnectionConfig, ProfileId};
@@ -15,6 +16,14 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+/// The tests of this file run side by side (in CI). A read of the database's catalogue (the
+/// keys an app reads as it connects, the tree, a table's structure) gives up, after pauses of
+/// under a second in all, behind another session's schema change that is not committed yet,
+/// whichever table it is of: the metadata session never waits for a lock. So a test that makes
+/// or drops tables of the database holds this alone, from its first change to its last; every
+/// other test holds it beside the others, for as long as its app runs.
+static SCHEMA: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
 fn url(test: &str) -> Option<String> {
     match std::env::var("DATARIG_TEST_MSSQL_URL").ok().filter(|v| !v.is_empty()) {
@@ -73,6 +82,7 @@ fn idle(app: &App) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_profile_connects_from_the_explorer_and_runs_statements() {
     let Some(url) = url("a_profile_connects_from_the_explorer_and_runs_statements") else { return };
+    let _schema = SCHEMA.read().await;
     let profile = ConnectionConfig {
         name: "it-mssql".into(),
         driver: "sqlserver".into(),
@@ -130,6 +140,7 @@ async fn a_sql_server_profile_is_made_tested_saved_and_connected_from_the_form()
     use datarig_tui::app::TestState;
     use datarig_tui::app::profiles::{DRIVERS, Field};
     let Some(url) = url("a_sql_server_profile_is_made_tested_saved_and_connected_from_the_form") else { return };
+    let _schema = SCHEMA.read().await;
     let mut app = App::new(&Config::default(), None, Lang::En);
     app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
     let (tx, mut rx) = unbounded_channel();
@@ -212,6 +223,7 @@ async fn count(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>) -> Option<St
 #[tokio::test(flavor = "multi_thread")]
 async fn the_editor_runs_one_go_batch_at_a_time() {
     let Some(url) = url("the_editor_runs_one_go_batch_at_a_time") else { return };
+    let _schema = SCHEMA.read().await;
     let profile = ConnectionConfig {
         name: "it-mssql".into(),
         driver: "sqlserver".into(),
@@ -352,6 +364,7 @@ fn shows(app: &App, text: &str) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
     let Some(url) = url("the_explorer_shows_the_databases_tree_and_a_tables_structure") else { return };
+    let _schema = SCHEMA.write().await;
     setup(
         &url,
         &[
@@ -431,6 +444,7 @@ async fn a_plan_is_asked_as_a_showplan_and_shown_as_a_tree() {
     use datarig_tui::app::action::Action;
     use datarig_tui::app::tabs::ResultView;
     let Some(url) = url("a_plan_is_asked_as_a_showplan_and_shown_as_a_tree") else { return };
+    let _schema = SCHEMA.read().await;
     let profile = ConnectionConfig {
         name: "it-mssql".into(),
         driver: "sqlserver".into(),
@@ -512,6 +526,7 @@ fn command(app: &mut App, text: &str) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_csv_export_refuses_text_its_code_page_does_not_read_whole() {
     let Some(url) = url("a_csv_export_refuses_text_its_code_page_does_not_read_whole") else { return };
+    let _schema = SCHEMA.read().await;
     let profile = ConnectionConfig {
         name: "it-mssql".into(),
         driver: "sqlserver".into(),
@@ -586,6 +601,7 @@ async fn a_value_its_code_page_does_not_decode_is_marked_and_never_copied_or_exp
     let Some(url) = url("a_value_its_code_page_does_not_decode_is_marked_and_never_copied_or_exported") else {
         return;
     };
+    let _schema = SCHEMA.read().await;
     let profile = ConnectionConfig {
         name: "it-mssql".into(),
         driver: "sqlserver".into(),
@@ -673,6 +689,7 @@ async fn a_value_its_code_page_does_not_decode_is_marked_and_never_copied_or_exp
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sql_variant_not_read_exactly_names_its_code_page() {
     let Some(url) = url("a_sql_variant_not_read_exactly_names_its_code_page") else { return };
+    let _schema = SCHEMA.read().await;
     let profile = ConnectionConfig {
         name: "it-mssql".into(),
         driver: "sqlserver".into(),
@@ -769,6 +786,7 @@ async fn first_value(url: &str, sql: &str) -> Result<Option<String>, String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant() {
     let Some(url) = url("copy_as_sql_writes_dates_every_language_reads_and_refuses_a_sql_variant") else { return };
+    let _schema = SCHEMA.read().await;
     let profile = ConnectionConfig {
         name: "it-mssql".into(),
         driver: "sqlserver".into(),
@@ -882,6 +900,7 @@ async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
     use datarig_tui::app::action::Action;
     use datarig_tui::app::edit::EditAction;
     let Some(url) = url("values_the_sessions_textsize_may_cut_are_never_used_as_whole") else { return };
+    let _schema = SCHEMA.write().await;
     // No key: a row is found by its values (`tag`, a float, is not among them). Row 2's values
     // are row 1's as `TEXTSIZE 10` cuts them.
     setup(
@@ -1011,6 +1030,7 @@ async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
     use datarig_tui::app::action::Action;
     use datarig_tui::app::edit::EditAction;
     let Some(url) = url("the_setting_an_apply_refusal_advises_keeps_the_pending_change") else { return };
+    let _schema = SCHEMA.write().await;
     setup(
         &url,
         &[

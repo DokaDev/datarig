@@ -366,7 +366,8 @@ async fn the_metadata_session_reads_the_tree_keys_and_structure() {
 /// A read behind a schema change another session has not committed is sent again a few times
 /// (the session never waits for a lock inside the server), then gives up: the table's structure
 /// and the keys of the tree answer that it is locked, each after the pauses between its tries
-/// (0.6 s in all) and well within a few seconds.
+/// (0.6 s in all) and well within a few seconds. The change may be of another table: the
+/// structure of one gives up behind a table made in a transaction not committed yet.
 #[tokio::test]
 async fn a_read_behind_another_sessions_schema_change_gives_up_within_a_second() {
     let Some(url) = url("a_read_behind_another_sessions_schema_change_gives_up_within_a_second") else { return };
@@ -414,8 +415,26 @@ async fn a_read_behind_another_sessions_schema_change_gives_up_within_a_second()
     })
     .await;
     assert!(keys.is_ok(), "{keys:?}");
+    // A schema change of another table, not committed, is in the way too: the structure reads
+    // the catalogue's foreign keys, checks and triggers by views that pass every table's rows.
+    run(&q, &mut qrx, 6, "BEGIN TRAN; CREATE TABLE zz_meta_lock.zz_other (a int NOT NULL)").await;
+    m.send(DbCommand::LoadStructure { schema: "zz_meta_lock".into(), table: "zz_t".into() });
+    let result = meta(&mut rx, |e| match e {
+        DbEvent::Structure { result, .. } => Some(result),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(result, Err(DbError::Locked)), "{result:?}");
+    run(&q, &mut qrx, 7, "ROLLBACK").await;
+    m.send(DbCommand::LoadStructure { schema: "zz_meta_lock".into(), table: "zz_t".into() });
+    let result = meta(&mut rx, |e| match e {
+        DbEvent::Structure { result, .. } => Some(result),
+        _ => None,
+    })
+    .await;
+    assert!(result.is_ok(), "{result:?}");
     drop(m);
-    run(&q, &mut qrx, 6, "DROP TABLE zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock')").await;
+    run(&q, &mut qrx, 8, "DROP TABLE zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock')").await;
 }
 
 /// The DDL of `object`.
