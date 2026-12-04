@@ -332,10 +332,12 @@ pub(crate) fn may_set_textsize(sql: &str) -> bool {
 /// limit for -1 and 2147483647, a limit for any other number (0 and any other negative one give
 /// the server's default, 4096 bytes). `None` for any other statement, one with a comment too.
 pub(crate) fn textsize_set(sql: &str) -> Option<TextSize> {
-    use datarig_core::sql::dialect::Dialect;
     use datarig_core::sql::lexer::{Tok, lex_in};
-    let words: Vec<&str> =
-        lex_in(sql, Dialect::Mssql).into_iter().filter(|t| t.kind != Tok::Whitespace).map(|t| t.text(sql)).collect();
+    let words: Vec<&str> = lex_in(sql, crate::engine::spec().language.dialect())
+        .into_iter()
+        .filter(|t| t.kind != Tok::Whitespace)
+        .map(|t| t.text(sql))
+        .collect();
     let words = match words.split_last() {
         Some((&";", rest)) => rest,
         _ => &words[..],
