@@ -48,6 +48,9 @@ pub enum SaveError {
     Missing,
     /// The name is taken (create).
     Exists(String),
+    /// The file has no write permission (made read-only outside datarig): it is not written
+    /// over, and its permissions are never changed. Saving it as another query is the way out.
+    ReadOnly,
     /// Writing failed: the kind of error (the UI words it) and the OS's text.
     Io(io::ErrorKind, String),
 }
@@ -347,7 +350,8 @@ impl ScriptStore {
     /// Write script `rel` in `format` (as it was read), last seen as `expected`. A file that
     /// changed or went away since is left alone ([`SaveError::Conflict`] /
     /// [`SaveError::Missing`]): its stamp, then the hash of its bytes, tell. `None` writes
-    /// regardless (the user chose to overwrite).
+    /// regardless (the user chose to overwrite). A file without write permission is never
+    /// written over ([`SaveError::ReadOnly`]).
     pub fn save(&self, rel: &str, text: &str, format: Format, expected: Option<Seen>) -> Result<Seen, SaveError> {
         let path = self.file(rel);
         if let Some(want) = expected {
@@ -357,6 +361,9 @@ impl ScriptStore {
                 Ok(Disk::Gone) => return Err(SaveError::Missing),
                 Err(e) => return Err(SaveError::Io(e.problem.io_kind(), e.to_string())),
             }
+        }
+        if textfile::read_only(&path) {
+            return Err(SaveError::ReadOnly);
         }
         let bytes = textfile::encode(text, format);
         atomic_write(&path, &bytes).map_err(|e| SaveError::Io(e.kind(), e.to_string()))?;

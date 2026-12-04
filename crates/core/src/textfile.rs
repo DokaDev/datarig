@@ -474,6 +474,14 @@ pub fn write(path: &Path, text: &str, format: Format, expect: Expect) -> Result<
     Ok(Seen { stamp, hash: hash(&bytes) })
 }
 
+/// The file at `path` is there and has no write permission (a link is looked at through, as
+/// [`atomic_write`] writes through it). Saved queries are not written over then, as files
+/// from disk are not ([`Problem::ReadOnly`]).
+pub fn read_only(path: &Path) -> bool {
+    let Ok(target) = write_target(path) else { return false };
+    fs::metadata(&target).is_ok_and(|m| m.is_file() && (m.permissions().readonly() || denied(&target)))
+}
+
 /// Refuse what a write must not do: replace something that is not a regular file or a file
 /// without write permission, or make a file in a folder that is not there or cannot be
 /// written. A link is looked at through, as [`atomic_write`] writes through it.

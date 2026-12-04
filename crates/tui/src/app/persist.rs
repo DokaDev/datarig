@@ -449,6 +449,7 @@ impl App {
             SaveError::Exists(_) => Msg::Label(Label::IoExists),
             SaveError::Conflict => self.conflict_later(),
             SaveError::Missing => Msg::Label(Label::IoNotFound),
+            SaveError::ReadOnly => Msg::ScriptsReadOnly { key: self.key_for(Action::ScriptSaveAs, Ctx::Nav) },
         }
     }
 
