@@ -320,6 +320,33 @@ fn the_no_connection_mark_shrinks_when_the_tabs_do_not_fit() {
     }
 }
 
+/// In a tab without a connection the hint line says that a run asks for one first; in a tab
+/// with a connection it says `run`, as before.
+#[test]
+fn the_hint_line_says_that_a_run_asks_for_a_connection_in_a_tab_without_one() {
+    for lang in [Lang::En, Lang::Ko] {
+        let dirs = Dirs::new(&format!("hint-{lang:?}"));
+        let cfg = test_db_config();
+        dirs.workspace(&[(A, 1, Some(&cfg.connections[0]), "select 1;"), (B, 2, None, "select 'draft';")]);
+        let mut h = launch_in(&cfg, &dirs, lang);
+        console_on(&h, None, "select 'draft';");
+        h.app.focus = Focus::Editor;
+        let asks = format!("Ctrl+E {}", h.app.i18n.label(datarig_i18n::Label::HintRunAsks));
+        let lines = [h.status(80, 24), h.status(120, 40)];
+        assert!(lines.iter().all(|l| l.contains(&asks)), "{lines:#?}");
+        if lang == Lang::En {
+            insta::assert_snapshot!("unbound_console_status_en_80x24", lines[0]);
+            insta::assert_snapshot!("unbound_console_status_en_120x40", lines[1]);
+        }
+        // The tab with a connection: the run key runs there.
+        h.keys(" 1");
+        console_on(&h, Some("local-pg"), "select 1;");
+        let status = h.status(120, 40);
+        let run = h.app.i18n.label(datarig_i18n::Label::HintRun).to_string();
+        assert!(status.contains(&format!("Ctrl+E {run} ·")) && !status.contains(&asks), "{status}");
+    }
+}
+
 #[test]
 fn restore_keeps_a_console_without_a_connection_that_has_text_and_drops_a_blank_one() {
     let dirs = Dirs::new("restore");

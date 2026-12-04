@@ -503,15 +503,19 @@ impl App {
         let t = self.tab();
         let past_rows = matches!(&t.results, Results::Rows(rs) if t.grid.row >= rs.rows.len());
         let none_pending = self.edits_pending() == 0;
+        // A run in a tab without a connection asks for one first (with no profile to pick from,
+        // it says how to add one instead).
+        let run_asks = !self.profiles.is_empty() && crate::widgets::tabbar::unbound(self, t).is_some();
         if let Some((_, list)) = HINTS.iter().find(|(c, _)| *c == ctx) {
             let shown = list
                 .iter()
                 .copied()
                 .filter(|(id, _)| !(past_rows && *id == "grid.view_cell" || none_pending && *id == "edit.apply"))
-                // On a count of conditions the remove key opens them instead.
-                .map(|(id, l)| match id == "table.bar.remove" && self.bar_on_count() {
-                    true => (id, Label::HintOpen),
-                    false => (id, l),
+                .map(|(id, l)| match id {
+                    // On a count of conditions the remove key opens them instead.
+                    "table.bar.remove" if self.bar_on_count() => (id, Label::HintOpen),
+                    "query.execute_current" if run_asks => (id, Label::HintRunAsks),
+                    _ => (id, l),
                 });
             out.extend(shown.filter_map(action));
         }

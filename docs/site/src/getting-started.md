@@ -72,8 +72,9 @@ a field such as a filter, `Ctrl+W` deletes the word before the cursor instead.
 
 - A new console opens where the explorer's selected row is while the explorer has the focus
   (its connection, database and schema), else on the active tab's connection (not its database
-  or schema), else without a connection. A console without one says so in its first line:
-  `Space c s` picks one, and a run there asks for one first, then runs.
+  or schema), else without a connection. A console without one says so in its first line and
+  in its tab ("no connection"): `Space c s` picks one, and a run there asks for one first, then
+  runs, as the hint line says.
 - When the tabs do not fit, their names are shortened, then the "no connection" of a tab
   without a connection ("no conn", then "○"), then the bar scrolls (`‹` and `›` show that more
   tabs are hidden) and the `+` stays at its right end.
