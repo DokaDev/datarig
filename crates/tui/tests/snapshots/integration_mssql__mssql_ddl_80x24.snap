@@ -2,7 +2,7 @@
 source: crates/tui/tests/integration_mssql.rs
 expression: "screen(&mut app, 80, 24)"
 ---
-╭ Explorer ────────────╮ 1 console 1 ×  2 DDL zz_tui.zz_orders ×
+╭ Explorer ────────────╮ 1 console 1 ×  2 DDL zz_tui.zz_orders ×  +
 │  ＋  New connection   │╭ DDL · zz_tui.zz_orders ──────────────────────────────╮
 │▾ Connections 1       ││ it-mssql / shop
 │  ▾ ●   it-mssql      ││  1 -- Written by datarig from the catalogue          │
