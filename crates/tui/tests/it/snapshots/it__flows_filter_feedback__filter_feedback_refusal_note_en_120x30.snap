@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_filter_feedback.rs
 expression: backend
 ---
-"╭ Explorer ──────────────────╮ 1 console 1 RO ×  2 shop.users RO ×                                                      "
+"╭ Explorer ──────────────────╮ 1 console 1 RO ×  2 shop.users RO ×  +                                                   "
 "│  ＋ New connection         │╭ [Result 1]  Chart  Messages             H/L  local-pg / datarig.shop.users  READ-ONLY  ╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1             ││ refused WHERE + │ ORDER BY + │ LIMIT none │ 2 cols │ 3 rows                 ⋯ Advanced │"
 "│  ▾ ●   local-pg RO         ││   │ id ^v│ name                                                                        │"

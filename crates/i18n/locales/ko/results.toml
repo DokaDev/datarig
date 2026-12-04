@@ -33,6 +33,7 @@
 "query.error" = "오류: {error}"
 "query.needs_no_transaction" = "앱이 연 트랜잭션(수동 커밋, 또는 이 연결의 설정 적용) 안에서 실행되었는데, 이 문은 트랜잭션 안에서 실행할 수 없습니다."
 "query.no_statement" = "커서 위치에 실행할 문장이 없습니다"
+"query.no_profiles" = "아직 실행할 연결이 없습니다 · {key}로 연결을 추가하세요"
 "query.busy" = "이미 실행 중인 쿼리가 있습니다 ({key}로 취소)"
 "query.queued_dropped" = "실행하지 않음: 이 문장은 {name} 연결을 기다렸지만, 연결되기 전에 탭의 연결이 바뀌었습니다"
 "query.queued_failed" = "실행하지 않음: 이 문장은 {name} 연결을 기다렸지만 연결되지 않았습니다"

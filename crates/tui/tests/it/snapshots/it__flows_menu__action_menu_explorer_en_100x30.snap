@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_menu.rs
 expression: "h.draw(100, 30).backend()"
 ---
-"╭ Explorer ─────────────╮ 1 console 1 ×                                                             "
+"╭ Explorer ─────────────╮ 1 console 1 ×  +                                                          "
 "│   ╭────────────────────────────────╮sole 1 ──────────────────────────────────────────────────────╮"
 "│▾ C│ › type to filter               │datarig  127.0.0.1:55432         Space c s switch connection │"
 "│  ▾│ ● local-pg                     │ig 🐘  Ctrl+E: run the statement under the cursor            │" Hidden by multi-width symbols: [(42, " ")]

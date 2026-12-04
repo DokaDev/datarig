@@ -71,6 +71,7 @@ mod flows_menu;
 mod flows_monitor;
 mod flows_mouse;
 mod flows_mysql;
+mod flows_new_console;
 mod flows_paging;
 mod flows_password_sources;
 mod flows_plan;

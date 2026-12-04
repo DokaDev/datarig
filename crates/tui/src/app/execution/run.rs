@@ -54,8 +54,8 @@ impl App {
     }
 
     /// Run `statements` in tab `id` (one statement at a time per tab). A tab without a
-    /// connection asks for one first (quick connect); a tab whose profile is not connected
-    /// connects it and runs once it is.
+    /// connection asks for one first (quick connect), or says how to add one while there is no
+    /// profile; a tab whose profile is not connected connects it and runs once it is.
     pub(in crate::app) fn run_in(&mut self, id: TabId, statements: Vec<String>) {
         let read_in = self.tab_dialect(id);
         self.run_read_in(id, statements, read_in);
@@ -69,6 +69,12 @@ impl App {
         }
         let Some(t) = self.tabs.get(id) else { return };
         let Some(pid) = t.profile else {
+            // No profile to pick: nothing runs, and the key that adds one is named.
+            if self.profiles.is_empty() {
+                self.unstage_run(id);
+                let key = self.key_for(Action::NewProfile, Ctx::Nav);
+                return self.tab_status(id, Notice::new(Msg::QueryNoProfiles { key }, Level::Warning));
+            }
             return self.open_quick(QuickPurpose::Bind { tab: id, run: Some((statements, read_in)) });
         };
         // A run replaces the tab's results, and their pending changes with them: asked first.

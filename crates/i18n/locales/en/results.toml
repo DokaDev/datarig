@@ -35,6 +35,7 @@
 "query.error" = "Error: {error}"
 "query.needs_no_transaction" = "It ran inside a transaction the app opened for it (for manual commit, or to apply this connection's settings), and it cannot run inside one."
 "query.no_statement" = "No statement under cursor"
+"query.no_profiles" = "No connection to run on yet · {key} adds one"
 "query.busy" = "A query is already running ({key} to cancel)"
 "query.queued_dropped" = "Not run: this statement waited for {name}, but the tab's connection changed before it connected"
 "query.queued_failed" = "Not run: this statement waited for {name}, which did not connect"

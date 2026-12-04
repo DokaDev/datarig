@@ -8,7 +8,7 @@ impl App {
     /// says, and for a menu the few words shown next to it, dimmed.
     pub(super) fn unavailable_why(&self, a: Action) -> Option<menu::Off> {
         use menu::Off;
-        let tab = !self.profiles.is_empty() && !self.tabs.is_empty();
+        let tab = !self.tabs.is_empty();
         // A table tab has neither a text to save nor a connection to switch.
         let table = tab && self.tab().is_table();
         // A DDL tab is read-only and stays where it was opened.
@@ -26,6 +26,11 @@ impl App {
             }
             Action::SetTabConnection | Action::SetTabContext if ddl => {
                 Off::new(Label::MenuOffDdlTab, info(Label::DdlNoRebind))
+            }
+            // No profile to pick yet: the key that adds one.
+            Action::QuickConnect | Action::SetTabConnection if self.profiles.is_empty() => {
+                let key = self.key_for(Action::NewProfile, Ctx::Nav);
+                Off::said(Notice::new(Msg::BannerNoProfiles { key }, Level::Info))
             }
             // A query's rows are sorted in its text, not by its grid's headers.
             Action::Table(super::table_filter::TableAction::SortCycle | super::table_filter::TableAction::SortAdd)

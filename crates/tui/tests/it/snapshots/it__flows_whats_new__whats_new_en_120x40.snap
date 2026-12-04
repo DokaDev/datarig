@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_whats_new.rs
 expression: backend
 ---
-"╭ Explorer ──────────────────╮ 1 console 1 ×                                                                            "
+"╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         "
 "│  ＋ New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connect╭ What's new ──────────────────────────────────────────────────────────────────────────────────────╮nnection │"
 "│  ▸ ⠋   l│ 0.39.0  2026-11-10                                                                               │         │"

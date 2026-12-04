@@ -18,8 +18,6 @@ use std::collections::BTreeSet;
 pub enum QuickPurpose {
     /// Its most recent tab, else connect and open a console (focus in the editor).
     Open,
-    /// Always a new console tab (`Ctrl+T` without a profile to use).
-    NewConsole,
     /// Tab `tab` runs on the picked profile from now on; `run`: then run these statements, read
     /// in that dialect (the tab's before it had a profile).
     Bind { tab: TabId, run: Option<(Vec<String>, Dialect)> },
@@ -441,10 +439,7 @@ impl App {
     pub(super) fn quick_choose(&mut self, id: ProfileId, purpose: QuickPurpose, context: Option<SessionContext>) {
         match (purpose, context) {
             (QuickPurpose::Open, None) => self.goto_profile(id),
-            (QuickPurpose::Open | QuickPurpose::NewConsole, Some(ctx)) => self.console_in(id, ctx),
-            (QuickPurpose::NewConsole, None) => {
-                self.open_console(id, true);
-            }
+            (QuickPurpose::Open, Some(ctx)) => self.console_in(id, ctx),
             (QuickPurpose::Bind { tab, run }, context) => {
                 self.bind_tab_in(tab, id, context.unwrap_or_default());
                 match run {

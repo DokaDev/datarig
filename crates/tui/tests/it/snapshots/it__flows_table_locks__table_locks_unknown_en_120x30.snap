@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_table_locks.rs
 expression: backend
 ---
-"╭ Explorer ──────────────────╮ 1 console 1 ×  2 shop.users ×                                                            "
+"╭ Explorer ──────────────────╮ 1 console 1 ×  2 shop.users ×  +                                                         "
 "│  ＋ New connection         │╭ [Result 1]  Chart  Messages  local-my / shop.users ╮╭ Cell [Row] · I ──────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1             ││ WHERE + │ ORDER BY + │ LIMIT none │ 3 rows       ⋯ ││ id: 0                            │"
 "│  ▾ ●   local-my            ││   │ id ^v                                          ││                                  │"

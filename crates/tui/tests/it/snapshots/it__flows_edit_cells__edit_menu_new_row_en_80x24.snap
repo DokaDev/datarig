@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_edit_cells.rs
 expression: "h.draw(80, 24).backend()"
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×     ╭───────────────────────────────────╮"
+"╭ Explorer ────────────╮ 1 console 1 ×  +  ╭───────────────────────────────────╮"
 "│  ＋ New connection   │╭ Query · console 1│ › type to filter                  │" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1       ││ local-pg / datari│ Cell nickname, new row            │"
 "│  ▾ ●   local-pg      ││  1 -- datarig 🐘 │  Edit                           e │" Hidden by multi-width symbols: [(41, " ")]

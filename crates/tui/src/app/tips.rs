@@ -429,7 +429,7 @@ impl App {
             return None;
         }
         // The welcome panel has its first steps.
-        if place == Place::StatusIdle && self.profiles.is_empty() && self.onboarding_shown() {
+        if place == Place::StatusIdle && self.welcome_shown() && self.onboarding_shown() {
             return None;
         }
         let made = Made {

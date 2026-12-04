@@ -29,7 +29,8 @@ colour and icon.
   `Right` on a profile lists its server's databases (and on a database its schemas), `Left`
   goes back; `Enter` there opens a console in that database or schema.
 - `:conn <profile>` does the same from the command line, and `datarig <profile>` at start.
-- `o` on a profile in the explorer opens a new console on it.
+- `o` on a profile in the explorer opens a new console on it. `Ctrl+T` opens one on the active
+  tab's connection, or without a connection when that tab has none: a run there asks for one.
 - Every tab has its own database and schema: `:use db.schema` or `Space c d` picks them.
   `Space c s` moves the tab to another connection.
 - `Space c x` disconnects the tab's connection and `Space c r` reconnects it.

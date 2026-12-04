@@ -129,9 +129,9 @@ fn lifted(h: &mut Harness, w: u16) -> Option<(u16, u16)> {
     Some((x0, x1))
 }
 
-/// The column right of the last tab drawn.
+/// The column right of the last tab drawn (not a scroll mark, nor the `+`).
 fn tabs_end(h: &Harness) -> u16 {
-    h.app.tab_hits().iter().filter(|t| !matches!(t.2, TabHit::More(_))).map(|t| t.1).max().unwrap()
+    h.app.tab_hits().iter().filter(|t| !matches!(t.2, TabHit::More(_) | TabHit::New)).map(|t| t.1).max().unwrap()
 }
 
 /// No wide character of the bar is drawn by halves: each is followed by the blank the terminal
