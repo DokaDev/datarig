@@ -78,6 +78,84 @@ fn delete_word_back_takes_a_word_or_a_run_of_symbols() {
     assert_eq!(t.delete_word_back(), InputResult::Ignored);
 }
 
+fn ctrl(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+}
+
+/// `Ctrl+W` deletes the word before the cursor (the blanks before it too), a grapheme at a time:
+/// Hangul and other wide letters are letters of a word, a letter and its combining marks one
+/// grapheme, and the text after the cursor stays.
+#[test]
+fn ctrl_w_deletes_the_word_before_the_cursor() {
+    let mut t = TextInput::default();
+    typ(&mut t, "first second");
+    assert_eq!(t.handle_key(&ctrl('w')), InputResult::Changed);
+    assert_eq!((t.text(), t.cursor()), ("first ", 6));
+    assert_eq!(t.handle_key(&ctrl('w')), InputResult::Changed);
+    assert_eq!((t.text(), t.cursor()), ("", 0));
+    assert_eq!(t.handle_key(&ctrl('w')), InputResult::Ignored, "nothing before the cursor");
+    // Two Hangul words of two syllables each.
+    let mut t = TextInput::default();
+    typ(&mut t, "\u{d55c}\u{ae00} \u{c785}\u{b825}");
+    assert_eq!(t.handle_key(&ctrl('w')), InputResult::Changed);
+    assert_eq!((t.text(), t.cursor()), ("\u{d55c}\u{ae00} ", 3));
+    // Syllables typed as conjoining jamo: one grapheme each.
+    let mut t = TextInput::default();
+    typ(&mut t, "\u{1112}\u{1161}\u{11ab} \u{1100}\u{1173}\u{11af}");
+    t.handle_key(&ctrl('w'));
+    assert_eq!((t.text(), t.cursor()), ("\u{1112}\u{1161}\u{11ab} ", 2));
+    // Hangul after Latin letters is the same word.
+    let mut t = TextInput::new("id \u{c774}\u{b984}abc");
+    t.handle_key(&ctrl('w'));
+    assert_eq!((t.text(), t.cursor()), ("id ", 3));
+    // Wide letters, and a letter with a combining accent.
+    let mut t = TextInput::new("日本 東京");
+    t.handle_key(&ctrl('w'));
+    assert_eq!((t.text(), t.cursor()), ("日本 ", 3));
+    let mut t = TextInput::new("cafe\u{301} au");
+    t.handle_key(&ctrl('w'));
+    assert_eq!((t.text(), t.cursor()), ("cafe\u{301} ", 5));
+    t.handle_key(&ctrl('w'));
+    assert_eq!(t.text(), "");
+    // In the middle of the text: the word before the cursor goes, the rest stays.
+    let mut t = TextInput::new("select id from users");
+    for _ in 0.."users".len() {
+        t.handle_key(&k(KeyCode::Left));
+    }
+    t.handle_key(&ctrl('w'));
+    assert_eq!((t.text(), t.cursor()), ("select id users", 10));
+}
+
+/// A masked input shows no words: `Ctrl+W` deletes everything before the cursor. The hidden part
+/// of a DSN goes as one word, whatever it holds, so the key never shows where the words of a
+/// secret end.
+#[test]
+fn ctrl_w_never_shows_the_words_of_a_hidden_text() {
+    let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));
+    let area = Rect::new(0, 0, 20, 1);
+    let mut p = TextInput::new("pass word.1");
+    p.render(area, &mut buf, Style::new(), true, true, None);
+    assert_eq!(p.handle_key(&ctrl('w')), InputResult::Changed);
+    assert_eq!((p.text(), p.cursor()), ("", 0));
+    // Shown as it is, the same text loses a word.
+    let mut p = TextInput::new("pass word");
+    p.render(area, &mut buf, Style::new(), true, false, None);
+    p.handle_key(&ctrl('w'));
+    assert_eq!(p.text(), "pass ");
+    // A DSN whose password `p.w` (bytes 7 to 10) is hidden.
+    let mut d = TextInput::new("pg://u:p.w@h/db");
+    let mut left = Vec::new();
+    while !d.text().is_empty() {
+        d.render(area, &mut buf, Style::new(), true, false, Some((7, 10)));
+        d.handle_key(&ctrl('w'));
+        left.push(d.text().to_string());
+    }
+    assert_eq!(
+        left,
+        ["pg://u:p.w@h/", "pg://u:p.w@h", "pg://u:p.w@", "pg://u:p.w", "pg://u:", "pg://u", "pg://", "pg", ""]
+    );
+}
+
 #[test]
 fn a_click_puts_the_cursor_under_the_pointer_as_drawn() {
     let mut buf = Buffer::empty(Rect::new(0, 0, 20, 1));

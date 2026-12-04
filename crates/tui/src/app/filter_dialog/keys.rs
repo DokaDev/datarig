@@ -250,10 +250,7 @@ impl App {
             _ => {}
         }
         let Some(input) = d.input_mut() else { return };
-        let r = match key.code {
-            KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => input.delete_word_back(),
-            _ => input.handle_key(&key),
-        };
+        let r = input.handle_key(&key);
         if matches!(focus, DialogFocus::SqlWhere | DialogFocus::SqlOrder) {
             // What is typed in the SQL view waits there until it is read back.
             let typed = if let KeyCode::Char(c) = key.code { Some(c) } else { None };

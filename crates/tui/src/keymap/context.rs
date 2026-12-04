@@ -295,10 +295,12 @@ impl Ctx {
         matches!(self, Ctx::GridMatches | Ctx::QueryBar)
     }
 
-    /// A one-line field outside the editor (the grid's search prompt): its reserved editing
-    /// keys (`Ctrl+W`) win over the workspace's, as they do in the editor's own prompt.
+    /// A one-line field under the workspace, outside the editor (the explorer's filter, the
+    /// grid's search prompt, the `LIMIT` field, the Monitor tab's filter, the cell editor): its
+    /// reserved editing keys (`Ctrl+W`) win over the workspace's (the tab's close), as they do in
+    /// the editor's own prompt.
     pub fn is_prompt(self) -> bool {
-        matches!(self, Ctx::GridSearch)
+        matches!(self, Ctx::ExplorerFilter | Ctx::GridSearch | Ctx::QueryBarText | Ctx::MonitorFilter | Ctx::CellEdit)
     }
 
     /// One line for `docs/keybindings.md`.

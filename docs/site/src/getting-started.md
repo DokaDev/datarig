@@ -63,7 +63,8 @@ with Cancel focused. See [Environments and safety](guide/environments.md).
 
 **Tabs.** `Ctrl+T` (or `:tabnew`) opens a new console, `Ctrl+W` closes the tab, `Space 1` ..
 `Space 9` go to a tab, `Ctrl+PageDown` / `Ctrl+PageUp` (or `g t` / `g T`) to the next and
-previous one.
+previous one. While you type, in the editor or in a field such as a filter, `Ctrl+W` deletes the
+word before the cursor instead.
 
 - `Space t t` (or `:tabs`, `:ls`, `:buffers`) lists the open tabs, the most recently used first
   with the previous one selected, then the tabs closed in this session. Type to filter by name,

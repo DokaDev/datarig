@@ -735,6 +735,30 @@ fn the_limit_field_opens_with_its_cap_selected() {
     assert!(bar_line(&mut h).contains("LIMIT 5001"), "{}", bar_line(&mut h));
 }
 
+/// `Ctrl+W` in the `LIMIT` field deletes the word before the cursor. It closed the table tab
+/// instead (with nothing pending, without a question), and the cap typed was lost; outside the
+/// field it still closes the tab.
+#[test]
+fn ctrl_w_in_the_limit_field_deletes_a_word_and_keeps_the_tab() {
+    let mut h = users();
+    let tabs = h.app.tabs.len();
+    h.keys(" rl");
+    assert_eq!(h.app.key_context(), Ctx::QueryBarText);
+    // Only digits are typed: a paste brings the blank between two words.
+    h.event(ratatui::crossterm::event::Event::Paste("25 50".into()));
+    assert!(bar_line(&mut h).contains("LIMIT 25 50"), "{}", bar_line(&mut h));
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs, "the tab stays open");
+    assert!(h.overlay_kind().is_none(), "nothing is asked");
+    assert_eq!(h.app.key_context(), Ctx::QueryBarText);
+    let line = bar_line(&mut h);
+    assert!(line.contains("LIMIT 25 ") && !line.contains("25 50"), "{line}");
+    h.key(KeyCode::Esc);
+    assert!(runs(&mut h).is_empty(), "nothing ran");
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs - 1, "outside the field the tab closes");
+}
+
 /// The state goes first whatever part failed: an order alone, a limit alone; and the last
 /// condition taken out then cancelled says so over an empty `WHERE`.
 #[test]

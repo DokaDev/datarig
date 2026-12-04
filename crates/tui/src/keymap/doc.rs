@@ -22,7 +22,9 @@ pub fn render() -> String {
         "Keys resolve from the current context outwards to `root`; the first binding found wins. \
          Dialogs (`overlay.*`) sit directly under `root`, so only `root` keys pass through them. The cell \
          viewer is not modal: it sits under `workspace`, so the workspace keys (run, …) keep working.\n\n\
-         - **[text]** text input: letters, digits, symbols and `Space` are typed. No leader, no Hangul mapping.\n\
+         - **[text]** text input: letters, digits, symbols and `Space` are typed. No leader, no Hangul mapping. \
+         In a field of one line `Ctrl+W` deletes the word before the cursor (in a masked field, everything \
+         before it) and `Ctrl+U` everything before the cursor; outside text input `Ctrl+W` closes the tab.\n\
          - **[editor]** the query editor: its keys may hide keys of the contexts around it, except protected keys.\n\
          - **grid.matches** the result grid while a search is on: its keys (`n`, `N`, `Esc`) hide the grid's \
          until the search ends.\n\

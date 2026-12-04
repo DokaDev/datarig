@@ -217,9 +217,13 @@ fn conflict_check_catches_all_seven_kinds() {
         check_contexts(&[bound(Ctx::Grid, "x", refresh), bound(Ctx::GridMatches, "x", refresh)], &[Ctx::GridMatches])
             .is_empty()
     );
-    // The grid's search prompt keeps its `Ctrl+W` over the workspace's tab close.
+    // The one-line fields under the workspace keep their `Ctrl+W` (a word deleted) over the
+    // workspace's tab close.
     assert!(kinds(&with(vec![])).is_empty());
-    assert_eq!(Keymap::default().resolve_seq(Ctx::GridSearch, &k("ctrl+w")).0, Some(Target::Reserved("grid search")));
+    for ctx in [Ctx::ExplorerFilter, Ctx::QueryBarText, Ctx::MonitorFilter, Ctx::CellEdit, Ctx::GridSearch] {
+        let target = Keymap::default().resolve_seq(ctx, &k("ctrl+w")).0;
+        assert_eq!(target, Some(Target::Reserved("text input")), "{ctx:?}");
+    }
     // The filter dialog's keys: `Enter`, `Esc`, undo and the history are actions in its text
     // fields too; `u`, `X`, `Q` only outside them (typed in a field); its moves are its own.
     let km = Keymap::default();
@@ -402,6 +406,27 @@ fn text_input_takes_letters_space_and_hangul_as_text() {
             Resolved::Forward(vec![KeyChord::char('\u{3153}')]),
             "{ctx:?}"
         );
+    }
+}
+
+/// `Ctrl+W` closes the tab outside text input (vim Normal and Visual, the explorer, the grid and
+/// the other panes); in text input it belongs to the field, which deletes a word with it, and
+/// never closes the tab.
+#[test]
+fn ctrl_w_closes_the_tab_only_outside_text_input() {
+    let km = Keymap::default();
+    let close = Some(Target::Action(action::by_id("tab.close").unwrap().action));
+    for ctx in Ctx::ALL {
+        let target = km.resolve_seq(ctx, &k("ctrl+w")).0;
+        if ctx.is_text_input() {
+            // The completion popup takes only its own keys: the others reach the text under it.
+            if ctx != Ctx::Completion {
+                assert!(matches!(target, Some(Target::Reserved(_))), "{ctx:?}: {target:?}");
+            }
+            assert_eq!(last(&km, ctx, "ctrl+w"), Resolved::Forward(k("ctrl+w")), "{ctx:?}");
+        } else if ctx.chain().contains(&Ctx::Workspace) {
+            assert_eq!(target, close, "{ctx:?}");
+        }
     }
 }
 

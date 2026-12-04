@@ -13,6 +13,7 @@ use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::Lang;
 use datarig_tui::app::Focus;
 use datarig_tui::app::explorer::RowKind;
+use datarig_tui::keymap::Ctx;
 use ratatui::crossterm::event::KeyCode;
 
 /// `users` as the server describes it: two columns and its primary key.
@@ -275,6 +276,25 @@ fn clearing_the_filter_puts_the_cursor_on_the_nearest_shown_ancestor() {
     filter(&mut h, "cold");
     h.key(KeyCode::Esc);
     assert!(h.explorer_line().contains("cold"), "{}", h.explorer_line());
+}
+
+/// `Ctrl+W` in the filter deletes the word before the cursor. It closed the tab instead (a
+/// console with nothing to ask about at once), and the filter kept what was typed; outside the
+/// filter it still closes the tab.
+#[test]
+fn ctrl_w_in_the_filter_deletes_a_word_and_keeps_the_tab() {
+    let mut h = searchable();
+    let tabs = h.app.tabs.len();
+    filter(&mut h, "order items");
+    assert_eq!(h.app.key_context(), Ctx::ExplorerFilter);
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs, "the tab stays open");
+    assert!(h.overlay_kind().is_none(), "nothing is asked");
+    assert_eq!(h.app.key_context(), Ctx::ExplorerFilter);
+    assert_eq!(h.app.explorer.filter.text(), "order ");
+    h.key(KeyCode::Esc);
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs - 1, "outside the filter the tab closes");
 }
 
 /// A filtered tree on a small screen.

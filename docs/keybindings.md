@@ -7,7 +7,7 @@
 
 Keys resolve from the current context outwards to `root`; the first binding found wins. Dialogs (`overlay.*`) sit directly under `root`, so only `root` keys pass through them. The cell viewer is not modal: it sits under `workspace`, so the workspace keys (run, …) keep working.
 
-- **[text]** text input: letters, digits, symbols and `Space` are typed. No leader, no Hangul mapping.
+- **[text]** text input: letters, digits, symbols and `Space` are typed. No leader, no Hangul mapping. In a field of one line `Ctrl+W` deletes the word before the cursor (in a masked field, everything before it) and `Ctrl+U` everything before the cursor; outside text input `Ctrl+W` closes the tab.
 - **[editor]** the query editor: its keys may hide keys of the contexts around it, except protected keys.
 - **grid.matches** the result grid while a search is on: its keys (`n`, `N`, `Esc`) hide the grid's until the search ends.
 - **Hangul**: outside text input a Korean 2-set jamo or syllable counts as the QWERTY key(s) at its place (U+3153 = `j`, U+D558 = `g k`); the status bar then shows the Korean input-source mark. The character vim's `f t F T r` wait for is taken as typed.
@@ -255,7 +255,7 @@ The `/` filter of the explorer: profiles (name, host, database), folders, tunnel
 | `Down` | `explorer.down` | Explorer: next item | ✓ |
 | `Up` | `explorer.up` | Explorer: previous item | ✓ |
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `grid`
 
@@ -335,9 +335,9 @@ The result grid while a search is on (after `/` or `?`): `n` goes to the next ma
 
 The search prompt of `/` and `?` on the line under the grid: the cursor goes to the first matching cell while the pattern is typed, `Enter` searches (an empty pattern: the last one), `Esc` goes back to where the cursor was, `Ctrl+W` deletes the word before the cursor. The full values are searched as fetched (not the shown cut), cell by cell, row by row. Inside `workspace`.
 
-Reserved (grid search): `Esc` `Enter` `Ctrl+W`
+Reserved (grid search): `Esc` `Enter`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `grid.bar`
 
@@ -365,13 +365,15 @@ The `LIMIT` field of a table tab's query bar (`Space r l`, or a click on `LIMIT`
 | `Enter` | `table.bar.limit_apply` | Query bar → run it again with this limit |  |
 | `Esc` | `table.bar.limit_cancel` | Query bar → leave the limit as it was |  |
 
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
+
 ## `grid.edit` [text]
 
 The cell editor (`e` in the grid) over the cell: one line, the cell's pending value or its value as read. `Enter` keeps the text (an empty text is the empty string, never NULL), `Esc` cancels, `Ctrl+N` sets NULL, `Ctrl+D` the column's default. With cells of one column selected, each takes the value, as one change (`u` undoes it). `Ctrl+L` takes the text typed so far to the editor of several lines. A value of several lines, and a JSON column's, opens that editor instead; an enum or boolean column lists its values. Inside `workspace`.
 
 Reserved (cell editor): `Esc` `Enter` `Ctrl+N` `Ctrl+D` `Ctrl+L`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `inspector`
 
@@ -557,7 +559,7 @@ The filter of the Monitor tab's sessions (`/`): the sessions whose user, databas
 | `Enter` | `monitor.back` | Monitor: back (details, filter) |  |
 | `Esc` | `monitor.back` | Monitor: back (details, filter) |  |
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `welcome`
 
@@ -597,9 +599,9 @@ Reserved (vim Insert): `Esc` `Enter` `Tab` `Backspace` `Delete` `Left` `Right` `
 
 The search prompt of `/` and `?` on the editor's last line: `Enter` searches, `Esc` goes back to where the cursor was. Inside `workspace`.
 
-Reserved (vim search): `Esc` `Enter` `Ctrl+W`
+Reserved (vim search): `Esc` `Enter`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `editor.ddl` [editor]
 
@@ -616,7 +618,7 @@ The `:` command line: commands with arguments, and a search over every action; a
 
 Reserved (command line): `Esc` `Enter` `Up` `Down` `Ctrl+P` `Ctrl+N` `Tab` `Shift+Tab`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.quick_connect` [text]
 
@@ -626,7 +628,7 @@ Reserved (quick connect): `Esc` `Enter` `Up` `Down` `Ctrl+P` `Ctrl+N`
 
 Reserved (quick connect: databases and schemas): `Right` `Left`
 
-Reserved (text input): `Backspace` `Delete` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.tab_list` [text]
 
@@ -634,7 +636,7 @@ The tab list (`Space t t`, `:tabs`, `:ls`, `:buffers`): the open tabs, the most 
 
 Reserved (tab list): `Down` `Up` `Ctrl+N` `Ctrl+P` `Tab` `Shift+Tab` `Enter` `Esc` `Ctrl+D`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.profile_form` [text]
 
@@ -650,7 +652,7 @@ Reserved (profile form): `Tab` `Shift+Tab` `Down` `Up` `Enter` `Esc` `Ctrl+S` `C
 
 Reserved (profile form: Startup SQL list): `Ctrl+D`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.settings`
 
@@ -668,7 +670,7 @@ The export dialog (`results.export`, `:export` alone): the rows (every row, the 
 
 Reserved (export dialog): `Tab` `Shift+Tab` `Down` `Up` `Enter` `Esc`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.filter`
 
@@ -700,9 +702,9 @@ A text field of the filter dialog: the column search, a condition's value, the l
 | `Ctrl+R` | `table.filter.history` | Table → earlier filters of this table |  |
 | `Ctrl+Space` | `editor.complete` | Show completions |  |
 
-Reserved (filter dialog): `Tab` `Shift+Tab` `Up` `Down` `Ctrl+W`
+Reserved (filter dialog): `Tab` `Shift+Tab` `Up` `Down`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.chooser`
 
@@ -716,7 +718,7 @@ The `/` filter of a list to pick from. Inside `root`.
 
 Reserved (chooser filter): `Esc` `Enter` `Down` `Up`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.picker` [text]
 
@@ -724,7 +726,7 @@ A list to pick from with a typed filter: a field of the profile form (`Enter` on
 
 Reserved (list picker): `Down` `Up` `Ctrl+N` `Ctrl+P` `Tab` `Shift+Tab` `Enter` `Esc`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.name_input` [text]
 
@@ -732,7 +734,7 @@ A name to type: a new or renamed folder; OK and Cancel take a click. Inside `roo
 
 Reserved (name input): `Enter` `Esc`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.script_tree`
 
@@ -746,7 +748,7 @@ The folder tree of the saved queries: its name field (save as) or filter (open);
 
 Reserved (tree: name or filter): `Up` `Down` `Enter` `Tab` `Shift+Tab` `Esc` `Ctrl+S`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.context_menu` [text]
 
@@ -754,7 +756,7 @@ The action menu: a right click (an explorer node, the grid, a tab, the editor) o
 
 Reserved (action menu): `Down` `Up` `Ctrl+N` `Ctrl+P` `Tab` `Shift+Tab` `Enter` `Esc`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.password` [text]
 
@@ -762,7 +764,7 @@ Password prompt; a click on the field, the checkbox, OK or Cancel. Inside `root`
 
 Reserved (password prompt): `Esc` `Enter` `Tab` `Shift+Tab`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `overlay.confirm`
 
@@ -856,7 +858,7 @@ The `/` filter of the keyboard help. Inside `root`.
 
 Reserved (keyboard help filter): `Esc` `Enter` `Down` `Up`
 
-Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+U` `Ctrl+A`
+Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
 
 ## `status.ask`
 

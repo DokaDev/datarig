@@ -465,6 +465,28 @@ fn the_editor_closes_when_its_result_goes() {
     assert_eq!(h.app.key_context(), Ctx::Grid);
 }
 
+/// `Ctrl+W` in the cell editor deletes the word before the cursor. It closed the tab instead
+/// (with nothing pending, without a question), and the text typed was lost; in the grid it still
+/// closes the tab.
+#[test]
+fn ctrl_w_in_the_cell_editor_deletes_a_word_and_keeps_the_tab() {
+    let mut h = ready(Lang::En);
+    let tabs = h.app.tabs.len();
+    h.keys("e");
+    assert_eq!(h.app.key_context(), Ctx::CellEdit);
+    clear(&mut h);
+    h.type_text("new mail");
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs, "the tab stays open");
+    assert!(h.overlay_kind().is_none(), "nothing is asked");
+    assert_eq!(h.app.key_context(), Ctx::CellEdit);
+    assert_eq!(editor_text(&h), "new ");
+    assert!(edits(&h).batch.is_empty(), "nothing kept yet");
+    h.key(KeyCode::Esc);
+    h.ctrl('w');
+    assert_eq!(h.app.tabs.len(), tabs - 1, "in the grid the tab closes");
+}
+
 #[test]
 fn a_value_not_of_the_columns_type_keeps_the_editor_open() {
     let mut h = ready(Lang::En);

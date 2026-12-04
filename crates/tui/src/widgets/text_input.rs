@@ -27,7 +27,7 @@ pub struct TextInput {
     cursor: usize,
     /// First visible display column.
     scroll: usize,
-    /// Where the last render drew it, and what it masked (for the mouse).
+    /// Where the last render drew it, and what it masked (for the mouse, and for `Ctrl+W`).
     drawn: Rect,
     drawn_mask: bool,
     drawn_hide: Option<(usize, usize)>,
@@ -106,18 +106,32 @@ impl TextInput {
         self.cursor = self.text[..b + s.len()].graphemes(true).count();
     }
 
-    /// Delete the word before the cursor (`Ctrl+W` where an input takes it): the blanks
-    /// before it, then a run of letters, digits and `_`, or of other symbols.
+    /// Delete the word before the cursor (`Ctrl+W`): the blanks before it, then a run of
+    /// letters, digits and `_`, or of other symbols. What the last render masked (all of the
+    /// text, or a byte range such as a DSN's password) is one word whatever it holds, so the key
+    /// never shows where the words of a secret end.
     pub fn delete_word_back(&mut self) -> InputResult {
-        let gs: Vec<&str> = self.text.graphemes(true).take(self.cursor).collect();
-        let word = |g: &str| g.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let (mask, hide) = (self.drawn_mask, self.drawn_hide);
+        // 0: a blank, 1: a letter, digit or `_`, 2: another symbol, 3: masked.
+        let class = |&(at, g): &(usize, &str)| {
+            if mask || hide.is_some_and(|(s, e)| at >= s && at < e) {
+                3
+            } else if g.chars().all(char::is_whitespace) {
+                0
+            } else if g.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                1
+            } else {
+                2
+            }
+        };
+        let gs: Vec<(usize, &str)> = self.text.grapheme_indices(true).take(self.cursor).collect();
         let mut a = gs.len();
-        while a > 0 && gs[a - 1].chars().all(char::is_whitespace) {
+        while a > 0 && class(&gs[a - 1]) == 0 {
             a -= 1;
         }
         if a > 0 {
-            let w = word(gs[a - 1]);
-            while a > 0 && word(gs[a - 1]) == w && !gs[a - 1].chars().all(char::is_whitespace) {
+            let run = class(&gs[a - 1]);
+            while a > 0 && class(&gs[a - 1]) == run {
                 a -= 1;
             }
         }
@@ -147,6 +161,7 @@ impl TextInput {
                 self.cursor = 0;
                 InputResult::Moved
             }
+            KeyCode::Char('w') if ctrl => self.delete_word_back(),
             KeyCode::Char(c) if !ctrl && !alt => {
                 let mut buf = [0u8; 4];
                 self.insert_str(c.encode_utf8(&mut buf));

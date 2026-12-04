@@ -746,21 +746,24 @@ const CELL_EDITOR: &[&str] = &[
     "ctrl+b",
 ];
 
-/// Editing keys of a one-line text input.
-const TEXT: &[&str] = &["backspace", "delete", "left", "right", "home", "end", "ctrl+u", "ctrl+a"];
+/// Editing keys of a one-line text input (`TextInput`): `Ctrl+W` deletes the word before the
+/// cursor, `Ctrl+U` everything before it. In a field under the workspace they win over the
+/// workspace's keys, `Ctrl+W` over the tab's close ([`Ctx::is_prompt`]).
+const TEXT: &[&str] = &["backspace", "delete", "left", "right", "home", "end", "ctrl+w", "ctrl+u", "ctrl+a"];
 
 const RESERVED: &[(Ctx, &[&str], &str)] = &[
     (VimNormal, VIM, "vim"),
     (VimVisual, VIM, "vim"),
     (VimInsert, VIM_INSERT, "vim Insert"),
-    (VimSearch, &["esc", "enter", "ctrl+w"], "vim search"),
+    (VimSearch, &["esc", "enter"], "vim search"),
     (VimSearch, TEXT, "text input"),
     (Commands, &["esc", "enter", "up", "down", "ctrl+p", "ctrl+n", "tab", "shift+tab"], "command line"),
     (Commands, TEXT, "text input"),
     (ExplorerFilter, TEXT, "text input"),
-    (GridSearch, &["esc", "enter", "ctrl+w"], "grid search"),
+    (GridSearch, &["esc", "enter"], "grid search"),
     (MonitorFilter, TEXT, "text input"),
     (GridSearch, TEXT, "text input"),
+    (QueryBarText, TEXT, "text input"),
     (CellEdit, &["esc", "enter", "ctrl+n", "ctrl+d", "ctrl+l"], "cell editor"),
     (CellEdit, TEXT, "text input"),
     (CellEditor, CELL_EDITOR, "cell editor of several lines"),
@@ -768,7 +771,7 @@ const RESERVED: &[(Ctx, &[&str], &str)] = &[
     // `→`/`←` open and close the databases and schemas; the filter keeps its other
     // editing keys.
     (QuickConnect, &["right", "left"], "quick connect: databases and schemas"),
-    (QuickConnect, &["backspace", "delete", "home", "end", "ctrl+u", "ctrl+a"], "text input"),
+    (QuickConnect, &["backspace", "delete", "home", "end", "ctrl+w", "ctrl+u", "ctrl+a"], "text input"),
     // Typing filters the list: the arrows, `Ctrl+N`/`Ctrl+P` and `Tab` move.
     (TabList, &["down", "up", "ctrl+n", "ctrl+p", "tab", "shift+tab", "enter", "esc", "ctrl+d"], "tab list"),
     (TabList, TEXT, "text input"),
@@ -812,7 +815,7 @@ const RESERVED: &[(Ctx, &[&str], &str)] = &[
         ],
         "filter dialog",
     ),
-    (FilterDialogText, &["tab", "shift+tab", "up", "down", "ctrl+w"], "filter dialog"),
+    (FilterDialogText, &["tab", "shift+tab", "up", "down"], "filter dialog"),
     (FilterDialogText, TEXT, "text input"),
     (Chooser, &["j", "k", "down", "up", "enter", "/", "esc", "q"], "chooser"),
     (ChooserFilter, &["esc", "enter", "down", "up"], "chooser filter"),
