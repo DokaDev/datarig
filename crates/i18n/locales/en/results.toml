@@ -87,6 +87,8 @@
 "tab.rebind.queued" = "A statement in this tab is waiting for its connection. Switching drops it; it will not run on the new one."
 "tab.rebind.keys" = "y switch · n / Enter keep"
 "tab.unbound" = "no connection"
+"tab.unbound_short" = "no conn"
+"tab.unbound_mark" = "○"
 "tab_list.title" = "Tabs"
 "tab_list.keys" = "Enter go · Ctrl+D close tab · ↑↓ select · Esc close"
 "tab_list.placeholder" = "type part of a name, connection, database, schema, kind or number"

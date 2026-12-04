@@ -210,13 +210,22 @@ pub(crate) fn unbound(app: &App, tab: &Tab) -> Option<Label> {
     Some(if tab.doc.recovered { Label::TabRecovered } else { Label::TabUnbound })
 }
 
-/// One tab label, `doc_max` columns at most for the document's name, numbered as place
-/// `place` (where a dragged tab shows it). The active tab is on the theme's fill for it, its
-/// colors made to read there (the name as text, the rest as marks) or replaced by the fill's own
-/// text color (a connected number then a chip of its profile's color); another tab under the
-/// pointer (its body or its `×`) is on the theme's hover background. The environment's badge
-/// keeps its own colors on both.
-fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max: usize) -> Vec<Part> {
+/// How the tab bar draws the `no connection` mark: its words, a shorter word, or one
+/// character, as the tabs need the room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Words,
+    Short,
+    Glyph,
+}
+
+/// One tab label, `doc_max` columns at most for the document's name and its `no connection`
+/// mark drawn as `form`, numbered as place `place` (where a dragged tab shows it). The active
+/// tab is on the theme's fill for it, its colors made to read there (the name as text, the
+/// rest as marks) or replaced by the fill's own text color (a connected number then a chip of
+/// its profile's color); another tab under the pointer (its body or its `×`) is on the theme's
+/// hover background. The environment's badge keeps its own colors on both.
+fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max: usize, form: Mark) -> Vec<Part> {
     let th = theme::cur();
     let hovered = !active
         && matches!(
@@ -265,7 +274,12 @@ fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max
     let text = format!("{}{filtered}", clip(&name, doc_max.saturating_sub(width(&filtered)).max(1)));
     parts.push(Part { text, style: doc, kind: PartKind::Document });
     parts.extend(marks(app, tab, bg).into_iter().map(|(text, style)| part(text, style)));
-    if let Some(l) = unbound(app, tab) {
+    let unbound = unbound(app, tab).map(|l| match (l, form) {
+        (Label::TabUnbound, Mark::Short) => Label::TabUnboundShort,
+        (Label::TabUnbound, Mark::Glyph) => Label::TabUnboundMark,
+        (l, _) => l,
+    });
+    if let Some(l) = unbound {
         parts.push(part(format!(" {}", app.i18n.label(l)), mark(th.fg_dim)));
     }
     parts.push(part(" ".to_string(), mark(th.fg_dim)));
@@ -364,8 +378,11 @@ pub enum TabHit {
     New,
 }
 
-/// The longest a document's name is drawn when the tabs do not fit, tried in turn.
-const DOC_STEPS: [usize; 4] = [24, 16, 10, 6];
+/// The longest a document's name is drawn when the tabs do not fit, tried in turn, with the
+/// `no connection` mark: its words until the names are at their shortest, then a shorter word,
+/// then one character.
+const STEPS: [(usize, Mark); 6] =
+    [(24, Mark::Words), (16, Mark::Words), (10, Mark::Words), (6, Mark::Words), (6, Mark::Short), (6, Mark::Glyph)];
 
 /// What the tab bar drew last: a dragged tab follows the pointer by it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -497,25 +514,27 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
     for (k, i) in order.iter().enumerate() {
         place[*i] = k;
     }
-    // Full names when they fit with the `+`; else shorter ones (the number, RO, mark and ×
-    // stay).
+    // Full names when they fit with the `+`; else shorter ones (the number, RO, marks and ×
+    // stay), and at the shortest names a shorter `no connection` mark.
     let app_ref: &App = app;
-    let make = |max: usize| -> Vec<Vec<Part>> {
-        app_ref.tabs.iter().enumerate().map(|(i, t)| label(app_ref, i, place[i], t, i == active, max)).collect()
+    let make = |(max, form): (usize, Mark)| -> Vec<Vec<Part>> {
+        app_ref.tabs.iter().enumerate().map(|(i, t)| label(app_ref, i, place[i], t, i == active, max, form)).collect()
     };
-    let mut labels = make(usize::MAX);
-    for max in DOC_STEPS {
+    let mut step = (usize::MAX, Mark::Words);
+    let mut labels = make(step);
+    for s in STEPS {
         if labels.iter().map(|l| label_width(l)).sum::<usize>() <= avail {
             break;
         }
-        labels = make(max);
+        step = s;
+        labels = make(step);
     }
     // The active tab alone wider than the bar: its name gives way to the rest of it.
     let rest = label_width(&labels[active])
         - labels[active].iter().filter(|p| p.kind == PartKind::Document).map(|p| width(&p.text)).sum::<usize>();
     if rest + 1 < avail && label_width(&labels[active]) > avail {
         let tab = app_ref.tabs.iter().nth(active).expect("active tab");
-        labels[active] = label(app_ref, active, place[active], tab, true, avail - rest);
+        labels[active] = label(app_ref, active, place[active], tab, true, avail - rest, step.1);
     }
     if let Some((from, ..)) = drag {
         // Lifted: the theme's selection style, but for the environment's badge (and a number

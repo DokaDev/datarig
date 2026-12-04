@@ -4,4 +4,5 @@
   for a connection first; with no profile yet, a run, `Ctrl+O` and `Space c s` say which key
   adds one.
 - A `+` right after the last tab opens a new console, as `Ctrl+T` does. When the tabs do not
-  fit, it stays at the right end of the tab bar.
+  fit, it stays at the right end of the tab bar, and once the names are as short as they get, a
+  tab's "no connection" gets shorter too ("no conn", then "○").

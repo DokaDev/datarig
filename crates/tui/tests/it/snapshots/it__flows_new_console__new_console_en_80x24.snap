@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_new_console.rs
 expression: backend
 ---
-"╭ Explorer ────────────╮‹ 3 conso… no connection ×                            + "
+"╭ Explorer ────────────╮ 1 conso… ×  2 conso… no conn ×  3 conso… no conn ×  +  "
 "│  ＋ New connection   │╭ Query · console 3 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1       ││ ! No connection · Space c s picks one for this tab   │"
 "│  ▸ ○   local-pg      ││  1▎select status, count(*)                           │"

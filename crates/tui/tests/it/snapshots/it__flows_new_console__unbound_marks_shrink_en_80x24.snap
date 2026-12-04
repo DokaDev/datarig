@@ -1,0 +1,5 @@
+---
+source: crates/tui/tests/it/flows_new_console.rs
+expression: line
+---
+ 1 conso… ○ ×  2 conso… ○ ×  3 conso… ○ ×  +
