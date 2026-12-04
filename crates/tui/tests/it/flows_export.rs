@@ -1883,3 +1883,153 @@ fn a_mysql_float_is_still_written_as_shown_in_the_text_formats() {
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}: {}", status(&h)));
     assert!(text.contains("0.1") && text.contains("16777200"), "{text}");
 }
+
+/// `dbo.items` as the SQL Server driver reports its keys: `id` the primary key.
+fn mssql_items_keys() -> datarig_core::driver::keys::KeyCatalog {
+    use datarig_core::driver::keys::{KeyCatalog, KeyKind};
+    let mut k = KeyCatalog::default();
+    let names = ["id", "dt", "sdt", "dt2", "dto", "v"];
+    k.add_table(1, "dbo", "items", names.iter().enumerate().map(|(i, n)| (i as i16 + 1, n.to_string())));
+    k.mark(1, &[1], KeyKind::Primary);
+    k
+}
+
+/// The columns `cols` of `dbo.items` as the SQL Server driver gives them: `id` an `int`, `dt` a
+/// `datetime`, `sdt` a `smalldatetime`, `dt2` a `datetime2`, `dto` a `datetimeoffset` and `v` a
+/// `sql_variant`.
+fn mssql_item_columns(cols: &[&str]) -> Vec<ColumnMeta> {
+    use datarig_core::driver::{ColumnOrigin, ValueKind as V};
+    cols.iter()
+        .map(|&name| {
+            let (ty, kind) = match name {
+                "id" => ("int", V::Integer),
+                "dt" => ("datetime", V::Timestamp),
+                "sdt" => ("smalldatetime", V::Timestamp),
+                "dt2" => ("datetime2", V::Timestamp),
+                "dto" => ("datetimeoffset", V::TimestampTz),
+                "v" => ("sql_variant", V::Other),
+                other => panic!("no column {other}"),
+            };
+            let origin = ColumnOrigin::Named { schema: "dbo".into(), table: "items".into(), column: name.into() };
+            ColumnMeta::new(name.into(), ty.into(), kind, Some(origin))
+        })
+        .collect()
+}
+
+/// A tab of a SQL Server profile (keys of `dbo.items` read) that ran `SELECT <cols> FROM
+/// dbo.items` and got its first page `rows` (`more`: the server has more); nothing sent since.
+fn mssql_items_tab(cols: &[&str], rows: &[&[Option<&str>]], more: bool) -> Harness {
+    let mut p = datarig_core::profile::ConnectionConfig::test_db();
+    (p.name, p.driver) = ("local-ms".into(), "sqlserver".into());
+    let cfg = datarig_core::config::Config { connections: vec![p], ..Default::default() };
+    let mut h = Harness::with_driver(&cfg, Lang::En, FakeDriver::default());
+    h.db(DbEvent::Connected);
+    h.db(DbEvent::Keys(Ok(mssql_items_keys())));
+    h.app.run(vec![format!("SELECT {} FROM dbo.items", cols.join(", "))]);
+    let id = h.app.tab().exec.query_id;
+    let columns = Some(mssql_item_columns(cols));
+    h.db(DbEvent::Page { id, columns, rows: text_rows(rows), more, elapsed: Duration::ZERO });
+    h.sent();
+    h
+}
+
+/// Export `rows` of the SQL Server tab `h` to `path` as `scope` says: the rows held
+/// (`fetched`), or every row read again (`all`, the session sends `rows` again).
+fn mssql_export(h: &mut Harness, scope: &str, path: &Path, cols: &[&str], rows: &[&[Option<&str>]]) {
+    let command = format!("export {scope} {}", path.display());
+    match scope {
+        "fetched" => {
+            export_command(h, &command);
+            pump_until(h, "the end", done);
+        }
+        _ => export_again(h, &command, mssql_item_columns(cols), text_rows(rows)),
+    }
+}
+
+/// SQL Server reads a `datetime` or a `smalldatetime` written `2026-01-02 10:00:00` by the
+/// session's `DATEFORMAT` (1 February under `SET LANGUAGE British`, and the 13th is no date):
+/// Copy as SQL (`INSERT`, `UPDATE`, `IN`) and the SQL export (the rows held and every row read
+/// again) write every date and time with a `T`, which every setting reads alike. A `sql_variant`
+/// is shown as the value it holds and would be written as text: a value of it is refused, naming
+/// its column (the export keeps the rows before it in its partial file), a NULL of it is written,
+/// and `y` copies its text but keeps no cells of it for `g p`.
+#[test]
+fn sql_server_dates_are_written_with_a_t_and_a_sql_variant_is_refused() {
+    let dir = scratch("mssql-literals");
+    let cols = ["id", "dt", "sdt", "dt2", "dto", "v"];
+    let dates: &[Option<&str>] = &[
+        Some("1"),
+        Some("2026-01-02 10:00:00.000"),
+        Some("2026-01-13 23:59:00"),
+        Some("2026-01-02 10:00:00.1234567"),
+        Some("2026-01-02 10:00:00.1234567+05:30"),
+        None,
+    ];
+    let variant: &[Option<&str>] = &[Some("2"), None, None, None, None, Some("5")];
+    let insert = "INSERT INTO [dbo].[items] ([id], [dt], [sdt], [dt2], [dto], [v]) VALUES (1, \
+                  N'2026-01-02T10:00:00.000', N'2026-01-13T23:59:00', N'2026-01-02T10:00:00.1234567', \
+                  N'2026-01-02T10:00:00.1234567+05:30', NULL);";
+    let mut h = mssql_items_tab(&cols, &[dates], false);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.command("copy insert all");
+    assert_eq!(clip.last().as_deref(), Some(insert), "{}", told(&h));
+    h.command("copy update all");
+    let update = clip.last().unwrap_or_default();
+    let t_form = ["N'2026-01-02T10:00:00.000'", "N'2026-01-13T23:59:00'", "N'2026-01-02T10:00:00.1234567+05:30'"];
+    assert!(update.starts_with("UPDATE [dbo].[items] SET "), "{update} ({})", told(&h));
+    assert!(t_form.iter().all(|v| update.contains(v)) && update.ends_with("WHERE [id] = 1;"), "{update}");
+    let mut one =
+        mssql_items_tab(&["dt"], &[&[Some("2026-01-02 10:00:00.000")], &[Some("2026-01-13 23:59:59.997")]], false);
+    let listed = FakeClipboard::attach(&mut one, false, &[]);
+    one.command("copy in all");
+    assert_eq!(
+        listed.last().as_deref(),
+        Some("(N'2026-01-02T10:00:00.000', N'2026-01-13T23:59:59.997')"),
+        "{}",
+        told(&one)
+    );
+    for scope in ["fetched", "all"] {
+        let mut h = mssql_items_tab(&cols, &[dates], scope == "all");
+        let path = dir.join(format!("dates-{scope}.sql"));
+        mssql_export(&mut h, scope, &path, &cols, &[dates]);
+        let written = std::fs::read_to_string(&path).ok();
+        assert_eq!(written.as_deref(), Some(format!("{insert}\n").as_str()), "{scope}: {}", status(&h));
+    }
+
+    // A value of a `sql_variant`.
+    let reason = "column “v” is a sql_variant, whose values would be written as text, not as the types they hold";
+    let mut h = mssql_items_tab(&cols, &[dates, variant], false);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    let copies = || clip.texts.lock().unwrap().len();
+    for format in ["insert", "update"] {
+        let before = copies();
+        h.command(&format!("copy {format} all"));
+        assert!(told(&h).contains(&format!("Not copied as SQL: {reason}")), "{format}: {}", told(&h));
+        assert_eq!(copies(), before, "{format}: nothing copied");
+    }
+    let mut one = mssql_items_tab(&["v"], &[&[Some("5")], &[None]], false);
+    let listed = FakeClipboard::attach(&mut one, false, &[]);
+    one.command("copy in all");
+    assert!(told(&one).contains(&format!("Not copied as SQL: {reason}")), "{}", told(&one));
+    assert_eq!(listed.last(), None, "in: nothing copied");
+    for scope in ["fetched", "all"] {
+        let rows = [dates, variant];
+        let mut h = mssql_items_tab(&cols, &rows, scope == "all");
+        let path = dir.join(format!("variant-{scope}.sql"));
+        mssql_export(&mut h, scope, &path, &cols, &rows);
+        let s = status(&h);
+        assert!(s.starts_with("Export failed after 1 row") && s.contains(reason), "{scope}: {s}");
+        assert!(!path.exists(), "{scope}: no file");
+        let kept = std::fs::read_to_string(partial_of(&path)).ok();
+        assert_eq!(kept.as_deref(), Some(format!("{insert}\n").as_str()), "{scope}: the rows before it");
+    }
+    // Its NULL: written as NULL (the first row above); `y` on a value: its text is copied, and no
+    // cells are kept for `g p`.
+    h.app.focus = datarig_tui::app::Focus::Results;
+    h.keys("ggj$");
+    let before = copies();
+    h.keys("y");
+    assert_eq!((copies(), clip.last().as_deref()), (before + 1, Some("5")), "{}", told(&h));
+    let kept = told(&h);
+    assert!(kept.starts_with("Not kept for") && kept.contains(reason), "{kept}");
+}

@@ -647,6 +647,69 @@ fn sqlite_writes_a_value_only_as_what_it_holds() {
     );
 }
 
+/// SQL Server reads `2026-01-02 10:00:00` for a `datetime` or a `smalldatetime` by the session's
+/// `DATEFORMAT`, which its language sets (1 February under `SET LANGUAGE British`, and no date at
+/// all for the 13th): every date and time (`datetime`, `smalldatetime`, `datetime2`,
+/// `datetimeoffset`) is written with a `T` between them, which every setting reads alike, as the
+/// edits write it. A date alone and a time alone read alike already, and text stays as it is. A
+/// `sql_variant` is shown as the value it holds and would be written as text (`N'5'` of an `int`
+/// 5, which the column stores as `nvarchar`): each of its values is refused, NULL is not.
+#[test]
+fn mssql_writes_dates_and_times_with_a_t_and_refuses_a_sql_variant() {
+    use crate::driver::{ColumnMeta, ReadIn, ValueKind as V};
+    let d = Dialect::Mssql;
+    let written = |c: SqlColumn, values: &[Option<&str>]| {
+        let kind = Kind::of_column(&ColumnMeta::new(c.name.into(), c.type_name.into(), c.kind, None));
+        let cells = sql_cells(d, &[c], &ReadIn::Unknown, None).unwrap();
+        let each = values.iter().map(|v| match v.map(|v| cells.cell(0, v)) {
+            None => sql_value(d, kind, None),
+            Some(Ok(taken)) => sql_value(d, kind, Some(&taken)),
+            Some(Err(r)) => format!("{:?}", r.why),
+        });
+        format!("{} {}: {}", c.name, c.type_name, each.collect::<Vec<_>>().join(" | "))
+    };
+    let got = [
+        written(
+            sqlc("dt", "datetime", V::Timestamp),
+            &[Some("2026-01-02 10:00:00.000"), Some("2026-01-13 23:59:59.997"), None],
+        ),
+        written(sqlc("sdt", "smalldatetime", V::Timestamp), &[Some("2079-06-06 23:59:00")]),
+        written(
+            sqlc("dt2", "datetime2", V::Timestamp),
+            &[Some("0001-01-01 00:00:00.0000000"), Some("2026-01-02 10:00:00")],
+        ),
+        written(sqlc("dto", "datetimeoffset", V::TimestampTz), &[Some("2026-01-02 10:00:00.1234567+05:30")]),
+        written(sqlc("d", "date", V::Date), &[Some("2026-01-02")]),
+        written(sqlc("t", "time", V::Time), &[Some("10:00:00.1234567")]),
+        written(
+            sqlc("v", "sql_variant", V::Other),
+            &[Some("5"), Some("0xABCD"), Some("true"), Some("2026-01-02 10:00:00.000"), None],
+        ),
+        written(sqlc("n", "nvarchar", V::Text), &[Some("2026-01-02 10:00:00")]),
+    ];
+    assert_eq!(
+        got,
+        [
+            "dt datetime: N'2026-01-02T10:00:00.000' | N'2026-01-13T23:59:59.997' | NULL",
+            "sdt smalldatetime: N'2079-06-06T23:59:00'",
+            "dt2 datetime2: N'0001-01-01T00:00:00.0000000' | N'2026-01-02T10:00:00'",
+            "dto datetimeoffset: N'2026-01-02T10:00:00.1234567+05:30'",
+            "d date: N'2026-01-02'",
+            "t time: N'10:00:00.1234567'",
+            "v sql_variant: Variant | Variant | Variant | Variant | NULL",
+            "n nvarchar: N'2026-01-02 10:00:00'",
+        ]
+    );
+    // Every value of a `sql_variant` column, whatever it holds.
+    let variant = sql_cells(d, &[sqlc("v", "sql_variant", V::Other)], &ReadIn::Unknown, None).unwrap();
+    assert_eq!(format!("{:?}", variant.column_refused(0)), "Some(Refused { column: \"v\", why: Variant })");
+    // The other engines write a date and time as they did.
+    for other in [PG, MY, Dialect::Sqlite] {
+        let cells = sql_cells(other, &[sqlc("dt", "datetime", V::Timestamp)], &ReadIn::Unknown, None).unwrap();
+        assert_eq!(cells.cell(0, "2026-01-02 10:00:00").unwrap(), "2026-01-02 10:00:00", "{other:?}");
+    }
+}
+
 /// Only `utf8mb4` holds every character: text read in `utf8mb3` (an emoji arrives as `?`) is
 /// refused like any other character set.
 #[test]

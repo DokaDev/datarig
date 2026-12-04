@@ -670,6 +670,18 @@ pub(crate) fn mysql_hex(v: &str) -> bool {
     v.strip_prefix("0x").is_some_and(|h| h.len() % 2 == 0 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')))
 }
 
+/// A date and time `YYYY-MM-DD hh:mm:ss…` with a `T` between the date and the time
+/// (`2026-01-02T10:00:00.000`, ISO 8601); any other text as it is. SQL Server reads the form with
+/// a space for a `datetime` or a `smalldatetime` by the session's `DATEFORMAT`, which its language
+/// sets (`2026-01-02 10:00:00` is 1 February under `SET LANGUAGE British`, and the 13th is no
+/// date), and the form with a `T` alike under every setting, for every type of date and time.
+pub(crate) fn iso_date_time(v: &str) -> std::borrow::Cow<'_, str> {
+    let b = v.as_bytes();
+    // Bytes 4, 7 and 10 are ASCII, so 10 and 11 are boundaries of characters.
+    let dated = b.len() > 11 && b[4] == b'-' && b[7] == b'-' && b[10] == b' ';
+    if dated { format!("{}T{}", &v[..10], &v[11..]).into() } else { v.into() }
+}
+
 /// `b'…'` of at least one binary digit: a bit value as the MySQL driver shows it.
 pub(crate) fn mysql_bits(v: &str) -> bool {
     v.strip_prefix("b'")
@@ -723,6 +735,9 @@ pub enum NotWhole {
     /// A value the driver could not decode as text, shown as its bytes
     /// ([`crate::driver::not_decoded`]).
     NotDecoded,
+    /// SQL Server's `sql_variant`: a value is shown as the value it holds (an `int` 5 as `5`), and
+    /// written as SQL it would be text (`N'5'`), which the column stores as `nvarchar`.
+    Variant,
 }
 
 /// A column a copy as SQL refuses, and why.
@@ -756,7 +771,8 @@ pub(crate) enum Rule {
     Shown,
     /// A MySQL `TIMESTAMP`, with the offset of the session's zone (`+00:00`) after it.
     Timestamp(String),
-    /// MySQL text that is not copied, why: refused for any value.
+    /// A column none of whose values is copied, why: refused for any value (MySQL text read in a
+    /// character set that is not UTF-8, a SQL Server `sql_variant`).
     Refuse(NotWhole),
     /// An `AUTO_INCREMENT` column: 0 is refused.
     AutoIncrement,
@@ -774,6 +790,9 @@ pub(crate) enum Rule {
     /// As [`Rule::Plain`], but a value the driver could not decode is refused
     /// ([`SqlColumn::undecodable`], [`NotWhole::NotDecoded`]).
     Decoded,
+    /// A SQL Server date and time: with a `T` between the date and the time
+    /// ([`iso_date_time`]), which the server reads alike under every `DATEFORMAT` and language.
+    IsoDateTime,
 }
 
 /// The rules a copy as SQL writes each column of a result by ([`sql_cells`]).
@@ -812,6 +831,8 @@ pub fn fixed_offset(zone: &str, server_zone: Option<&str>) -> Option<String> {
 /// `TIMESTAMP` or a text whose values are not known, or changed between the result's pages, is
 /// refused; bytes and bits must be in the driver's form; an `AUTO_INCREMENT` value of 0 is
 /// refused (checked per value, [`SqlCells::cell`]). PostgreSQL's values are written as they are.
+/// On SQL Server a date and time is written with a `T` ([`iso_date_time`]) and each value of a
+/// `sql_variant` is refused ([`NotWhole::Variant`]).
 ///
 /// [`ValueRules::sql_cells`]: crate::engine::ValueRules::sql_cells
 ///
@@ -857,8 +878,9 @@ pub fn code_page_refused(name: &str, ascii_whole_only: bool, undecodable: bool, 
 }
 
 impl SqlCells {
-    /// Value `v` of column `i` as the writer takes it (a `TIMESTAMP` with its offset), or why it
-    /// is not copied ([`sql_cells`]). A column past the last one is refused, its name empty.
+    /// Value `v` of column `i` as the writer takes it (a MySQL `TIMESTAMP` with its offset, a SQL
+    /// Server date and time with a `T`), or why it is not copied ([`sql_cells`]). A column past
+    /// the last one is refused, its name empty.
     pub fn cell<'a>(&self, i: usize, v: &'a str) -> Result<std::borrow::Cow<'a, str>, Refused> {
         let refused = |why| Refused { column: self.names.get(i).cloned().unwrap_or_default(), why };
         let Some(rule) = self.rules.get(i) else { return Err(refused(NotWhole::NotShownWhole)) };
@@ -883,6 +905,7 @@ impl SqlCells {
             Rule::AsciiOnly if v.is_ascii() => Ok(v.into()),
             Rule::AsciiOnly => Err(refused(NotWhole::NotShownWhole)),
             Rule::Decoded => Ok(v.into()),
+            Rule::IsoDateTime => Ok(iso_date_time(v)),
         }
     }
 
@@ -908,8 +931,8 @@ impl SqlCells {
     }
 
     /// Why column `i` refuses every value, whatever it is (MySQL text read in a character set
-    /// that is not UTF-8, or in sessions not known or changed); `None` when it is judged per
-    /// value.
+    /// that is not UTF-8, or in sessions not known or changed; a SQL Server `sql_variant`);
+    /// `None` when it is judged per value.
     pub fn column_refused(&self, i: usize) -> Option<Refused> {
         match self.rules.get(i)? {
             Rule::Refuse(why) => {

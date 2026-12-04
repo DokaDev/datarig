@@ -749,10 +749,11 @@ impl App {
                         let rows = written_as(&cells, rows, &|_| Some(offsets), &mut refused);
                         values.extend(rows.iter().map(|r| r[0].as_deref().map(str::to_string)));
                     });
-                    // A value the server would not read as written is said before "no values".
+                    // A value that is not written whole (a time the server would not read with
+                    // its offset, a SQL Server `sql_variant`) is said before "no values": it is
+                    // left out of the list, so a list of such values alone would have none.
                     if read.is_ok()
-                        && let Some(r) =
-                            refused.as_ref().filter(|r| matches!(r.why, export::NotWhole::NoOffsetLiteral(_)))
+                        && let Some(r) = refused.as_ref()
                     {
                         return self.flash(self.not_whole(r));
                     }
@@ -1414,6 +1415,7 @@ impl App {
             export::NotWhole::NotShownWhole => self.i18n.label(Label::CopySqlWhyNotShownWhole).to_string(),
             export::NotWhole::ShownAlike => self.i18n.label(Label::CopySqlWhyShownAlike).to_string(),
             export::NotWhole::NotDecoded => self.i18n.label(Label::CopySqlWhyNotDecoded).to_string(),
+            export::NotWhole::Variant => self.i18n.label(Label::CopySqlWhyVariant).to_string(),
             export::NotWhole::SessionUnknown => self.i18n.label(Label::CopySqlWhySessionUnknown).to_string(),
             export::NotWhole::SessionChanged => self.i18n.label(Label::CopySqlWhySessionChanged).to_string(),
             export::NotWhole::NoOffsetLiteral(why) => {

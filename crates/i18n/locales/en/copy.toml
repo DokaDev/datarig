@@ -43,6 +43,7 @@
 "copy.sql_why.not_shown_whole" = "has a value that is not shown whole"
 "copy.sql_why.shown_alike" = "has a value shown the same as a value of another kind (SQLite shows bytes and text alike as 0x…, a float's infinity and the text Inf alike, and the number 1 and the text '1' alike in a BLOB or ANY column or one without a type)"
 "copy.sql_why.not_decoded" = "has a value its code page could not decode (shown as its bytes)"
+"copy.sql_why.variant" = "is a sql_variant, whose values would be written as text, not as the types they hold"
 "copy.sql_why.session_unknown" = "was read while the session's time zone and character set were not known (before the session said them, or while a procedure or stored function ran)"
 "copy.sql_why.session_changed" = "was read across a change of the session's time zone or character set (run it again to copy it)"
 "copy.sql_no_offset" = "Not copied as SQL: column “{column}” is a TIMESTAMP. {reason}"

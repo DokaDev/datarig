@@ -25,7 +25,7 @@ use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value};
 use crate::driver::ValueKind;
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
-use crate::export::{Kind, sql_value};
+use crate::export::{Kind, iso_date_time, sql_value};
 use crate::sql::dialect::{Dialect, Language};
 
 const D: Dialect = Dialect::Mssql;
@@ -75,21 +75,15 @@ fn base_of(ty: &str) -> String {
 }
 
 impl Mssql {
-    /// Value `v` of column `c` as a literal of its kind: a date and time with a `T`.
+    /// Value `v` of column `c` as a literal of its kind: a date and time with a `T`
+    /// ([`iso_date_time`], as a copy as SQL writes it).
     fn literal(&self, c: &TableColumn, v: &str) -> String {
         let v = match c.kind {
-            ValueKind::Timestamp | ValueKind::TimestampTz => iso(v),
-            _ => v.to_string(),
+            ValueKind::Timestamp | ValueKind::TimestampTz => iso_date_time(v),
+            _ => v.into(),
         };
         sql_value(D, Kind::from(c.kind), Some(&v))
     }
-}
-
-/// `YYYY-MM-DD hh:mm:ss…` as `YYYY-MM-DDThh:mm:ss…`; any other text as it is.
-fn iso(v: &str) -> String {
-    let b = v.as_bytes();
-    let dated = b.len() > 11 && b[4] == b'-' && b[7] == b'-' && b[10] == b' ';
-    if dated { format!("{}T{}", &v[..10], &v[11..]) } else { v.to_string() }
 }
 
 impl EditSql for Mssql {

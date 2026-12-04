@@ -40,6 +40,16 @@ after tables were created or dropped) does not show. A schema change another ses
 committed still makes the lookup say the object is locked, after those 0.6 s
 ([#689](https://github.com/DokaDev/datarig/issues/689)).
 
+**Dates and `sql_variant` in SQL.** SQL Server reads a `datetime` or a `smalldatetime` written
+`2026-01-02 10:00:00` by the session's date format, which its language sets: under
+`SET LANGUAGE British` that is 1 February, and a day after the 12th is no date at all. Copy as
+SQL and the SQL export write every date and time with a `T` (`2026-01-02T10:00:00.000`), which
+every language and `DATEFORMAT` reads the same, as edits and filters do. A `sql_variant` is shown
+as the value it holds (an `int` 5 as `5`, bytes as `0x…`), but written as SQL it would be text
+(`N'5'`), which the column stores as `nvarchar`: Copy as SQL and the SQL export refuse each such
+value and name its column, the export keeps only the rows before it, and `y` keeps no cells of it
+for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every value as shown.
+
 ## What datarig does on SQL Server
 
 | What | On SQL Server | Notes |
@@ -52,7 +62,7 @@ committed still makes the lookup say the object is locked, after those 0.6 s
 | Several result sets | Partly | The first is shown, and the rest are counted in a note. |
 | Filter a table | Yes | `LIKE` takes the case rule of the column's collation, which most often ignores case ([Filtering](filtering.md)). |
 | Export | Yes | CSV, JSON and SQL; a table whose key is whole numbers, decimals or Unicode text in chunks ([Export](export.md)). |
-| Copy as SQL | Yes | Text as Unicode strings (`N'…'`), bytes as `0x…`. |
+| Copy as SQL | Partly | Text as Unicode strings (`N'…'`), bytes as `0x…`, dates and times with a `T`; a `sql_variant` value is refused (see Dates and `sql_variant` in SQL, above). |
 | Edit and apply | Yes | One transaction per apply that never waits for another session's lock; a table with triggers is refused. How rows are found is below ([Editing data](editing.md)). |
 | Manual commit | No | Not built for SQL Server yet ([#677](https://github.com/DokaDev/datarig/issues/677)). A `BEGIN TRAN` you type is followed. |
 | Show and open DDL | Yes | A view's, procedure's, function's or trigger's text as the server keeps it; a table written from the catalogue. An encrypted module is refused. |
