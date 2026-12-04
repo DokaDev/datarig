@@ -9,6 +9,11 @@
 //!   and the 13th is no date at all. Written with a `T` it reads alike under every setting, as
 //!   `datetime2`, `datetimeoffset`, `date` and `time` do either way. Every tick of a `datetime`
 //!   second (1/300 s) restores to itself.
+//! * A `date` copied into a column of another type, as when rows move between tables, is read
+//!   by the target's type: a `datetime` or `smalldatetime` reads `N'2026-01-02'` by the
+//!   `DATEFORMAT` too (1 February under British). Written as a typed literal,
+//!   `CAST(N'2026-01-02' AS date)`, it is the same day under every setting, and the same text in
+//!   a `varchar`. A `time` has no day and month to swap: as text it reads alike everywhere.
 //! * A `sql_variant` is shown as the value it holds and would be written as text (`N'5'`), which
 //!   the column stores as `nvarchar`: each of its values is refused, NULL is not.
 //! * A CLR type (`geometry`, `geography`, `hierarchyid`) is read as the bytes the server
@@ -313,6 +318,88 @@ async fn dates_and_times_copied_as_sql_restore_unchanged_under_every_language() 
     let back = inserts("#zz_ticks_back", &columns, &values);
     let ticks = restored(&mut s, SETTINGS[0], &back, "#zz_ticks", "#zz_ticks_back", "dt").await;
     assert_eq!(ticks, "restored", "every tick of a second under British");
+}
+
+/// The settings that read a date written as text into a `datetime` with its day and month
+/// swapped (`2026-01-02` as 1 February, and the 13th no date): a language that puts the day
+/// first, and each date format with the day before the month.
+const DAY_FIRST: [&str; 4] = [
+    "SET LANGUAGE British",
+    "SET LANGUAGE us_english; SET DATEFORMAT dmy",
+    "SET LANGUAGE us_english; SET DATEFORMAT ydm",
+    "SET LANGUAGE us_english; SET DATEFORMAT dym",
+];
+
+/// A `date` and a `time` copied as SQL (`INSERT`, `UPDATE`, an `IN` list) into a table whose
+/// columns of the same names are a `datetime`, a `smalldatetime` or a `varchar`, as when rows
+/// move between tables: under British and `DATEFORMAT dmy`, `ydm` and `dym` each restores as the
+/// same day at midnight or the same time on 1 January 1900, and in the `varchar` as the text
+/// shown; an `IN` list matches each value it was copied from in that type.
+#[tokio::test]
+async fn a_date_and_a_time_copied_into_other_types_restore_alike_under_every_date_format() {
+    let test = "a_date_and_a_time_copied_into_other_types_restore_alike_under_every_date_format";
+    let Some(url) = url(test) else { return };
+    let mut s = Server::open(&url).await;
+    // Days with the day and month swapped, the 13th and the 31st (no such month), and the first
+    // and last day of a `smalldatetime`.
+    s.run(
+        "CREATE TABLE #zz_day (id int PRIMARY KEY, d date, t time(0)); \
+         INSERT INTO #zz_day VALUES (1, '2026-01-02', '10:30:00'), (2, '2026-01-13', '23:59:00'), \
+             (3, '2026-12-31', '00:00:00'), (4, '1900-01-01', '12:00:00'), (5, '2079-06-06', '00:01:00'), \
+             (6, NULL, NULL); \
+         CREATE TABLE #zz_day_datetime (id int PRIMARY KEY, d datetime, t datetime); \
+         CREATE TABLE #zz_day_smalldatetime (id int PRIMARY KEY, d smalldatetime, t smalldatetime); \
+         CREATE TABLE #zz_day_varchar (id int PRIMARY KEY, d varchar(30), t varchar(30))",
+    )
+    .await;
+    let (columns, rows) = s.run("SELECT id, d, t FROM #zz_day ORDER BY id").await;
+    let kinds: Vec<ValueKind> = columns.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, [ValueKind::Integer, ValueKind::Date, ValueKind::Time]);
+    // The text the copy shows is the server's own (style 121), which the `varchar` must get.
+    let read: Vec<String> =
+        rows.iter().map(|r| r.iter().map(|v| v.as_deref().unwrap_or("NULL")).collect::<Vec<_>>().join(" | ")).collect();
+    assert_eq!(read, s.lines(&shown("#zz_day", "d, t")).await);
+    let values = taken(&columns, &rows).expect("a date and a time are copied");
+    // Each table copied into, and the values it must hold: the server's own of each type.
+    let into = [
+        ("#zz_day_datetime", "(SELECT id, CAST(d AS datetime) AS d, CAST(t AS datetime) AS t FROM #zz_day) AS w"),
+        (
+            "#zz_day_smalldatetime",
+            "(SELECT id, CAST(d AS smalldatetime) AS d, CAST(t AS smalldatetime) AS t FROM #zz_day) AS w",
+        ),
+        (
+            "#zz_day_varchar",
+            "(SELECT id, CONVERT(varchar(30), d, 121) AS d, CONVERT(varchar(30), t, 121) AS t FROM #zz_day) AS w",
+        ),
+    ];
+    let mut got = Vec::new();
+    let mut want = Vec::new();
+    for (back, from) in into {
+        for setting in DAY_FIRST {
+            s.run(&format!("DELETE FROM {back}")).await;
+            let insert = inserts(back, &columns, &values);
+            let insert = restored(&mut s, setting, &insert, from, back, "d, t").await;
+            got.push(format!("{back} {setting}: insert {insert}"));
+            // The same rows, each set by `UPDATE` from NULL.
+            s.run(&format!("DELETE FROM {back}; INSERT INTO {back} (id) SELECT id FROM #zz_day")).await;
+            let update = updates(back, &columns, &values);
+            let update = restored(&mut s, setting, &update, from, back, "d, t").await;
+            got.push(format!("{back} {setting}: update {update}"));
+            want.extend([format!("{back} {setting}: insert restored"), format!("{back} {setting}: update restored")]);
+            for (i, c) in columns.iter().enumerate().skip(1) {
+                let one: Vec<Row> = values.iter().map(|r| vec![r[i].as_deref()]).collect();
+                let list = sql_in(D, &[Column { name: &c.name, kind: Kind::of_column(c) }], &one).expect("values");
+                s.run(setting).await;
+                let matched = s.try_run(&format!("SELECT COUNT(*) FROM {from} WHERE {} IN {list}", c.name)).await;
+                s.run("SET LANGUAGE us_english; SET DATEFORMAT mdy").await;
+                let matched = matched.map(|(_, r)| r[0][0].clone().unwrap_or_default());
+                if matched.as_deref() != Ok("5") {
+                    got.push(format!("{back} {setting}: {} IN {list} matched {matched:?} of 5 rows", c.name));
+                }
+            }
+        }
+    }
+    assert_eq!(got, want);
 }
 
 /// A `sql_variant` is shown as the value it holds (an `int` 5 as `5`, bytes as `0x…`, a `bit` as

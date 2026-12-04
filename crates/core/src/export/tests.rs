@@ -659,9 +659,10 @@ fn sqlite_writes_a_value_only_as_what_it_holds() {
 /// `DATEFORMAT`, which its language sets (1 February under `SET LANGUAGE British`, and no date at
 /// all for the 13th): every date and time (`datetime`, `smalldatetime`, `datetime2`,
 /// `datetimeoffset`) is written with a `T` between them, which every setting reads alike, as the
-/// edits write it. A date alone and a time alone read alike already, and text stays as it is. A
-/// `sql_variant` is shown as the value it holds and would be written as text (`N'5'` of an `int`
-/// 5, which the column stores as `nvarchar`): each of its values is refused, NULL is not.
+/// edits write it. A date alone is a typed literal (see the next test), a time alone reads alike
+/// already, and text stays as it is. A `sql_variant` is shown as the value it holds and would be
+/// written as text (`N'5'` of an `int` 5, which the column stores as `nvarchar`): each of its
+/// values is refused, NULL is not.
 #[test]
 fn mssql_writes_dates_and_times_with_a_t_and_refuses_a_sql_variant() {
     use crate::driver::{ColumnMeta, ReadIn, ValueKind as V};
@@ -702,7 +703,7 @@ fn mssql_writes_dates_and_times_with_a_t_and_refuses_a_sql_variant() {
             "sdt smalldatetime: N'2079-06-06T23:59:00'",
             "dt2 datetime2: N'0001-01-01T00:00:00.0000000' | N'2026-01-02T10:00:00'",
             "dto datetimeoffset: N'2026-01-02T10:00:00.1234567+05:30'",
-            "d date: N'2026-01-02'",
+            "d date: CAST(N'2026-01-02' AS date)",
             "t time: N'10:00:00.1234567'",
             "v sql_variant: Variant | Variant | Variant | Variant | NULL",
             "n nvarchar: N'2026-01-02 10:00:00'",
@@ -763,6 +764,39 @@ fn mysql_bytes_read_with_binary_results_are_not_copied() {
             "{d:?}"
         );
     }
+}
+
+/// A SQL Server `date` is written as a typed literal, `CAST(N'2026-01-02' AS date)`: the server
+/// reads the text for a `date` alike under every `DATEFORMAT` and language, and a column of another
+/// type the copy goes into converts from the date, not from a string (`N'2026-01-02'` into a
+/// `datetime` is 1 February under `SET LANGUAGE British`; into text it is still `2026-01-02`). In
+/// an `INSERT`, an `UPDATE` and an `IN` list alike; JSON and the other engines write a date as
+/// text, as before.
+#[test]
+fn mssql_writes_a_date_as_a_typed_literal() {
+    use crate::driver::{ColumnMeta, ValueKind as V};
+    let kind = Kind::of_column(&ColumnMeta::new("d".into(), "date".into(), V::Date, None));
+    let cols = [col("id", Kind::Number), col("d", kind)];
+    let rows = [vec![Some("1"), Some("2026-01-02")], vec![Some("2"), None]];
+    let d = Dialect::Mssql;
+    let target = Target::Table { schema: "dbo", name: "t", columns: vec!["id", "d"], overriding: false };
+    assert_eq!(
+        sql_insert(d, &target, &cols, &rows),
+        "INSERT INTO [dbo].[t] ([id], [d]) VALUES (1, CAST(N'2026-01-02' AS date));\n\
+         INSERT INTO [dbo].[t] ([id], [d]) VALUES (2, NULL);"
+    );
+    let update = UpdateTarget { schema: "dbo", name: "t", set: vec![(1, "d")], keys: vec![(0, "id")] };
+    assert_eq!(
+        sql_update(d, &update, &cols, &rows[..1]),
+        "UPDATE [dbo].[t] SET [d] = CAST(N'2026-01-02' AS date) WHERE [id] = 1;"
+    );
+    let one = [col("d", kind)];
+    let listed = sql_in(d, &one, &[vec![Some("2026-01-02")], vec![Some("2026-01-13")], vec![None]]);
+    assert_eq!(listed.as_deref(), Ok("(CAST(N'2026-01-02' AS date), CAST(N'2026-01-13' AS date))"));
+    for other in [PG, MY, Dialect::Sqlite] {
+        assert_eq!(sql_value(other, kind, Some("2026-01-02")), "'2026-01-02'", "{other:?}");
+    }
+    assert_eq!(json(&one, &[vec![Some("2026-01-02")]]), "[\n  {\"d\": \"2026-01-02\"}\n]");
 }
 
 /// Only `utf8mb4` holds every character: text read in `utf8mb3` (an emoji arrives as `?`) is

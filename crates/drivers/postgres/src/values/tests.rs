@@ -494,9 +494,10 @@ fn the_copy_kind_of_every_type_is_what_its_name_said() {
     use datarig_core::export::Kind as CopyKind;
     for ty in every_type() {
         let m = meta_of(&ty);
-        // Bytes and bits are kinds of their own, written as text is (see the export tests).
+        // Bytes, bits and a date alone are kinds of their own, written as text is on PostgreSQL
+        // (see the export tests).
         let kind = match CopyKind::of_column(&m) {
-            CopyKind::Bytes | CopyKind::Bit => CopyKind::Text,
+            CopyKind::Bytes | CopyKind::Bit | CopyKind::Date => CopyKind::Text,
             k => k,
         };
         assert_eq!(kind, CopyKind::of(&m.type_name, m.numeric, m.json), "{}", m.type_name);

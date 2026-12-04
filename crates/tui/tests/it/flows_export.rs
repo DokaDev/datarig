@@ -1948,15 +1948,15 @@ fn a_mysql_float_is_still_written_as_shown_in_the_text_formats() {
 fn mssql_items_keys() -> datarig_core::driver::keys::KeyCatalog {
     use datarig_core::driver::keys::{KeyCatalog, KeyKind};
     let mut k = KeyCatalog::default();
-    let names = ["id", "dt", "sdt", "dt2", "dto", "v"];
+    let names = ["id", "dt", "sdt", "dt2", "dto", "v", "d", "t"];
     k.add_table(1, "dbo", "items", names.iter().enumerate().map(|(i, n)| (i as i16 + 1, n.to_string())));
     k.mark(1, &[1], KeyKind::Primary);
     k
 }
 
 /// The columns `cols` of `dbo.items` as the SQL Server driver gives them: `id` an `int`, `dt` a
-/// `datetime`, `sdt` a `smalldatetime`, `dt2` a `datetime2`, `dto` a `datetimeoffset` and `v` a
-/// `sql_variant`.
+/// `datetime`, `sdt` a `smalldatetime`, `dt2` a `datetime2`, `dto` a `datetimeoffset`, `v` a
+/// `sql_variant`, `d` a `date` and `t` a `time`.
 fn mssql_item_columns(cols: &[&str]) -> Vec<ColumnMeta> {
     use datarig_core::driver::{ColumnOrigin, ValueKind as V};
     cols.iter()
@@ -1968,6 +1968,8 @@ fn mssql_item_columns(cols: &[&str]) -> Vec<ColumnMeta> {
                 "dt2" => ("datetime2", V::Timestamp),
                 "dto" => ("datetimeoffset", V::TimestampTz),
                 "v" => ("sql_variant", V::Other),
+                "d" => ("date", V::Date),
+                "t" => ("time", V::Time),
                 other => panic!("no column {other}"),
             };
             let origin = ColumnOrigin::Named { schema: "dbo".into(), table: "items".into(), column: name.into() };
@@ -2092,4 +2094,41 @@ fn sql_server_dates_are_written_with_a_t_and_a_sql_variant_is_refused() {
     assert_eq!((copies(), clip.last().as_deref()), (before + 1, Some("5")), "{}", told(&h));
     let kept = told(&h);
     assert!(kept.starts_with("Not kept for") && kept.contains(reason), "{kept}");
+}
+
+/// A SQL Server `date` is written as a typed literal, `CAST(N'2026-01-02' AS date)`, which every
+/// language and `DATEFORMAT` reads the same, also when the copy goes into a `datetime` column of
+/// another table (`N'2026-01-02'` there is 1 February under `SET LANGUAGE British`, and the 13th
+/// no date at all): Copy as SQL (`INSERT`, `UPDATE`, `IN`) and the SQL export (the rows held and
+/// every row read again). NULL stays `NULL`, and a time alone, which has no day and month to
+/// read, stays text.
+#[test]
+fn a_sql_server_date_is_written_as_a_typed_literal() {
+    let dir = scratch("mssql-date-literals");
+    let cols = ["id", "d", "t"];
+    let rows: &[&[Option<&str>]] =
+        &[&[Some("1"), Some("2026-01-02"), Some("10:00:00.1234567")], &[Some("2"), None, None]];
+    let insert = "INSERT INTO [dbo].[items] ([id], [d], [t]) VALUES (1, CAST(N'2026-01-02' AS date), \
+                  N'10:00:00.1234567');\nINSERT INTO [dbo].[items] ([id], [d], [t]) VALUES (2, NULL, NULL);";
+    let mut h = mssql_items_tab(&cols, rows, false);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.command("copy insert all");
+    assert_eq!(clip.last().as_deref(), Some(insert), "{}", told(&h));
+    h.command("copy update all");
+    let update = "UPDATE [dbo].[items] SET [d] = CAST(N'2026-01-02' AS date), [t] = N'10:00:00.1234567' \
+                  WHERE [id] = 1;\nUPDATE [dbo].[items] SET [d] = NULL, [t] = NULL WHERE [id] = 2;";
+    assert_eq!(clip.last().as_deref(), Some(update), "{}", told(&h));
+    let days: &[&[Option<&str>]] = &[&[Some("2026-01-02")], &[Some("2026-01-13")], &[None]];
+    let mut one = mssql_items_tab(&["d"], days, false);
+    let listed = FakeClipboard::attach(&mut one, false, &[]);
+    one.command("copy in all");
+    let list = "(CAST(N'2026-01-02' AS date), CAST(N'2026-01-13' AS date))";
+    assert_eq!(listed.last().as_deref(), Some(list), "{}", told(&one));
+    for scope in ["fetched", "all"] {
+        let mut h = mssql_items_tab(&cols, rows, scope == "all");
+        let path = dir.join(format!("date-{scope}.sql"));
+        mssql_export(&mut h, scope, &path, &cols, rows);
+        let written = std::fs::read_to_string(&path).ok();
+        assert_eq!(written.as_deref(), Some(format!("{insert}\n").as_str()), "{scope}: {}", status(&h));
+    }
 }

@@ -699,16 +699,18 @@ pub fn cells_cases() -> Vec<Case<Copied>> {
                 (Engine::SqlServer, "N'2026-01-02T10:00:00.000' | N'2026-01-13T23:59:59.997' | NULL"),
             ],
         },
-        // A date alone and a time alone read alike under every setting.
+        // A date alone: SQL Server writes it as a typed literal, which every setting reads alike
+        // also when it goes into a `datetime` (`N'2026-01-02'` there is 1 February under
+        // `SET LANGUAGE British`) or into text. A time alone reads alike under every setting.
         Case {
             name: "date alone",
-            input: copied(DATE, read_in("+00:00", "utf8mb4"), &[Some("2026-01-02")]),
+            input: copied(DATE, read_in("+00:00", "utf8mb4"), &[Some("2026-01-02"), None]),
             expect: &[
-                (Pg, "'2026-01-02'"),
-                (MySql, "'2026-01-02'"),
-                (MariaDb, "'2026-01-02'"),
-                (Sqlite, "'2026-01-02'"),
-                (Engine::SqlServer, "N'2026-01-02'"),
+                (Pg, "'2026-01-02' | NULL"),
+                (MySql, "'2026-01-02' | NULL"),
+                (MariaDb, "'2026-01-02' | NULL"),
+                (Sqlite, "'2026-01-02' | NULL"),
+                (Engine::SqlServer, "CAST(N'2026-01-02' AS date) | NULL"),
             ],
         },
         Case {

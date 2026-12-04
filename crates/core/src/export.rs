@@ -33,6 +33,9 @@ pub enum Kind {
     /// A bit string, as the text the driver gives (`0101`). Written as [`Kind::Text`] is in every
     /// format; kept apart so a dialect can write its own literal.
     Bit,
+    /// A date alone, as the text the driver gives (`2026-01-02`). Written as [`Kind::Text`] is in
+    /// every format; kept apart so a dialect can write its own literal (SQL Server's typed one).
+    Date,
 }
 
 /// The kind of an array's elements.
@@ -90,7 +93,8 @@ impl Kind {
 
 impl From<ValueKind> for Kind {
     /// Numbers and booleans are written bare where they can be, JSON embedded, arrays element
-    /// by element; bytes and bits as such (text so far), every other kind as text.
+    /// by element; bytes, bits and a date alone as such (text, but where a dialect writes a
+    /// literal of its own), every other kind as text.
     fn from(k: ValueKind) -> Kind {
         match k {
             ValueKind::Integer | ValueKind::Decimal | ValueKind::Float => Kind::Number,
@@ -102,8 +106,8 @@ impl From<ValueKind> for Kind {
             ValueKind::Array(ArrayElement::Text) => Kind::Array(Element::Text),
             ValueKind::Bytes => Kind::Bytes,
             ValueKind::Bit => Kind::Bit,
+            ValueKind::Date => Kind::Date,
             ValueKind::Text
-            | ValueKind::Date
             | ValueKind::Time
             | ValueKind::Timestamp
             | ValueKind::TimestampTz

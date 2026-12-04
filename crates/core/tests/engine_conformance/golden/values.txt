@@ -226,10 +226,10 @@ cells Pg "date and time without a zone": '2026-01-02 10:00:00.000' | '2026-01-13
 cells MySql "date and time without a zone": '2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL
 cells MariaDb "date and time without a zone": '2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL
 cells Sqlite "date and time without a zone": '2026-01-02 10:00:00.000' | '2026-01-13 23:59:59.997' | NULL
-cells Pg "date alone": '2026-01-02'
-cells MySql "date alone": '2026-01-02'
-cells MariaDb "date alone": '2026-01-02'
-cells Sqlite "date alone": '2026-01-02'
+cells Pg "date alone": '2026-01-02' | NULL
+cells MySql "date alone": '2026-01-02' | NULL
+cells MariaDb "date alone": '2026-01-02' | NULL
+cells Sqlite "date alone": '2026-01-02' | NULL
 cells Pg "time alone": '10:00:00.1234567'
 cells MySql "time alone": '10:00:00.1234567'
 cells MariaDb "time alone": '10:00:00.1234567'
@@ -987,7 +987,7 @@ cells SqlServer "bits": N'b''101''' | N'101' | NULL
 cells SqlServer "postgres bytes": NotShownWhole
 cells SqlServer "bool": 1 | N'1'
 cells SqlServer "date and time without a zone": N'2026-01-02T10:00:00.000' | N'2026-01-13T23:59:59.997' | NULL
-cells SqlServer "date alone": N'2026-01-02'
+cells SqlServer "date alone": CAST(N'2026-01-02' AS date) | NULL
 cells SqlServer "time alone": N'10:00:00.1234567'
 cells SqlServer "sql_variant": Variant | Variant | NULL
 cells SqlServer "bytes read with binary results": 0x0A | NULL
