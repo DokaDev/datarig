@@ -534,8 +534,8 @@ fn leader_groups_list_only_what_leads_to_an_action() {
     assert_eq!(
         keys,
         [
-            ",", "/", "1", "2", "3", "4", "5", "6", "7", "8", "9", "<", ">", "?", "Space", "b", "c", "d", "e", "m",
-            "r", "s", "t", "x", "z"
+            ",", "/", "1", "2", "3", "4", "5", "6", "7", "8", "9", "<", ">", "?", "Space", "b", "c", "d", "e", "f",
+            "m", "r", "s", "t", "x", "z"
         ],
         "the monitor group has its action"
     );
@@ -551,6 +551,9 @@ fn leader_groups_list_only_what_leads_to_an_action() {
     assert_eq!(tabs, ["<", ">", "c", "g", "m", "n", "t", "u"]);
     assert!(root.contains(&("r".into(), Child::Group(Some(Label::GroupResult)))));
     assert!(root.contains(&("s".into(), Child::Group(Some(Label::GroupScript)))));
+    assert!(root.contains(&("f".into(), Child::Group(Some(Label::GroupFile)))));
+    let files: Vec<String> = shown(Ctx::Explorer, "space f").into_iter().map(|(k, _)| k).collect();
+    assert_eq!(files, ["a", "o"]);
     assert!(root.contains(&("t".into(), Child::Group(Some(Label::GroupTab)))));
     assert!(root.contains(&(",".into(), Child::Action(action::by_id("settings.open").unwrap().action))));
     assert!(root.contains(&("c".into(), Child::Group(Some(Label::GroupConn)))));

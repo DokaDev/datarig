@@ -407,7 +407,6 @@ impl App {
         let Some(f) = self.tabs.get(id).and_then(|t| t.doc.file.as_ref()) else { return };
         let (name, shown) = (f.name(), fpath::display(&f.path, self.home().as_deref()));
         let mut details = vec![
-            Msg::FilesClosePath { path: shown },
             Msg::Label(Label::FilesCloseSave),
             Msg::Label(Label::FilesCloseDrop),
             Msg::Label(Label::FilesCloseKeep),
@@ -419,7 +418,7 @@ impl App {
         self.overlays.push(Overlay::Confirm(Confirm {
             // Drawn as "Close <name>?" (the name is `path`).
             title: Label::TabCloseTitle,
-            text: Msg::Label(Label::FilesCloseText),
+            text: Msg::FilesCloseText { path: shown },
             details,
             keys: Label::FilesCloseKeys,
             action: ConfirmAction::CloseFile(id),
