@@ -7,7 +7,7 @@ use crate::common;
 
 use common::*;
 use datarig_core::config::Config;
-use datarig_core::driver::{DbEvent, SessionRole};
+use datarig_core::driver::{DbCommand, DbEvent, SessionRole};
 use datarig_core::paths::Paths;
 use datarig_core::profile::{ConnectionConfig, ProfileId};
 use datarig_core::scripts::ScriptStore;
@@ -1872,4 +1872,67 @@ fn deleting_a_saved_query_says_the_pending_changes_it_drops() {
         .map(|c| c.details.iter().map(|d| h.app.i18n.msg(d).to_string()).collect())
         .unwrap_or_default();
     assert!(details.iter().any(|d| d == "1 pending change of the results is dropped."), "{details:?}");
+}
+
+/// Statements sent to the server so far.
+fn sent_statements(h: &mut Harness) -> Vec<String> {
+    h.sent()
+        .into_iter()
+        .filter_map(|c| match c {
+            DbCommand::Execute { statements, .. } => Some(statements),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// A saved query another editor wrote with a byte order mark: the mark is never sent (it was,
+/// and the PostgreSQL and MySQL lexers do not skip it), and an edit writes it back.
+#[test]
+fn a_saved_query_with_a_byte_order_mark_is_sent_without_it_and_keeps_it() {
+    let dirs = Dirs::new("bom");
+    let cfg = config();
+    let mut store = ScriptStore::open(&dirs.root.join("data"));
+    std::fs::create_dir_all(dirs.script("bom.sql").parent().unwrap()).unwrap();
+    std::fs::write(dirs.script("bom.sql"), b"\xEF\xBB\xBFselect 1;\n").unwrap();
+    store.bind("bom.sql", Some(cfg.connections[0].id)).unwrap();
+    let mut h = launch(&cfg, &dirs);
+    connect(&mut h, "local-pg");
+    sent_statements(&mut h);
+    h.command("e bom");
+    assert_eq!((h.app.tab().script(), h.app.tab().editor.text().as_str()), (Some("bom.sql"), "select 1;\n"));
+    h.ctrl('e');
+    let sent = sent_statements(&mut h);
+    assert!(sent.iter().any(|s| s.contains("select 1")), "{sent:?}");
+    assert!(sent.iter().all(|s| !s.contains('\u{feff}')), "the mark is never sent: {sent:?}");
+    h.keys("G");
+    type_sql(&mut h, "select 2;");
+    h.advance(AUTOSAVE);
+    assert_eq!(std::fs::read(dirs.script("bom.sql")).unwrap(), b"\xEF\xBB\xBFselect 1;\nselect 2;");
+}
+
+/// A saved query with CRLF line breaks is edited as lines (no CR in them) and written back
+/// byte for byte as CRLF, the new lines too.
+#[test]
+fn a_crlf_saved_query_is_edited_as_lines_and_written_back_byte_for_byte() {
+    let dirs = Dirs::new("crlf");
+    let cfg = config();
+    let mut store = ScriptStore::open(&dirs.root.join("data"));
+    let original = b"select 1;\r\nselect 2;\r\n";
+    std::fs::create_dir_all(dirs.script("crlf.sql").parent().unwrap()).unwrap();
+    std::fs::write(dirs.script("crlf.sql"), original).unwrap();
+    store.bind("crlf.sql", Some(cfg.connections[0].id)).unwrap();
+    let mut h = launch(&cfg, &dirs);
+    connect(&mut h, "local-pg");
+    h.command("e crlf");
+    assert_eq!(h.app.tab().editor.text(), "select 1;\nselect 2;\n", "no CR in the lines");
+    // An edit undone: written again, the same bytes.
+    h.keys("x");
+    h.keys("u");
+    h.advance(AUTOSAVE);
+    assert_eq!(std::fs::read(dirs.script("crlf.sql")).unwrap(), original);
+    h.keys("G");
+    type_sql(&mut h, "select 3;");
+    h.advance(AUTOSAVE);
+    assert_eq!(std::fs::read(dirs.script("crlf.sql")).unwrap(), b"select 1;\r\nselect 2;\r\nselect 3;");
 }
