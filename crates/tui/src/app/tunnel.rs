@@ -470,7 +470,7 @@ impl App {
     }
 
     pub(crate) fn home(&self) -> Option<PathBuf> {
-        (self.env)("HOME").or_else(|| (self.env)("USERPROFILE")).filter(|h| !h.is_empty()).map(PathBuf::from)
+        datarig_core::textfile::path::home(|k| (self.env)(k))
     }
 
     /// What opening the tunnel `settings` (its secret under `account`) for `owner` needs

@@ -59,6 +59,7 @@ pub mod secret;
 pub mod shown;
 pub mod sql;
 pub mod table_view;
+pub mod textfile;
 pub mod theme;
 pub mod tls;
 pub mod transport;

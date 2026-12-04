@@ -16,6 +16,7 @@ publish.workspace = true
 [dependencies]
 # SQL Server's code pages: see the workspace manifest.
 encoding_rs.workspace = true
+fnv.workspace = true
 futures.workspace = true
 # The local time zone (`local_time`) and the update check's times (`update.toml`).
 jiff.workspace = true

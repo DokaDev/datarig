@@ -145,7 +145,7 @@ fn create_temp_named(
 }
 
 /// The directory of `path`: `.` for a bare file name.
-fn parent_of(path: &Path) -> PathBuf {
+pub(crate) fn parent_of(path: &Path) -> PathBuf {
     match path.parent().filter(|d| !d.as_os_str().is_empty()) {
         Some(d) => d.to_path_buf(),
         None => PathBuf::from("."),
@@ -374,10 +374,67 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
+/// Make the folder `dir`, and the folders on the way, private to this user: created `0700`;
+/// one that is there already (an older version, another tool, a lax umask) is restricted to
+/// `0700` when this user owns it and refused when another user does or it cannot be
+/// restricted ([`is_not_private`] tells that refusal). On Windows the folder inherits its
+/// parent's ACL.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)?;
+    #[cfg(unix)]
+    make_private(dir, rustix::process::geteuid().as_raw())?;
+    Ok(())
+}
+
+/// Make `dir`, which may have been there already, private to user `uid`: restricted to
+/// `0700` when `uid` owns it, refused ([`NotPrivate`]) when another user does or it cannot be
+/// restricted.
+#[cfg(unix)]
+pub(crate) fn make_private(dir: &Path, uid: u32) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = fs::metadata(dir)?;
+    if meta.uid() != uid {
+        return Err(NotPrivate::error(format!("owned by user {}, not {uid}", meta.uid())));
+    }
+    if meta.mode() & 0o077 != 0 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| NotPrivate::error(format!("mode {:o} could not be restricted: {e}", meta.mode() & 0o777)))?;
+    }
+    Ok(())
+}
+
+/// A folder datarig keeps private data in is not private to this user (see [`make_private`]).
+#[derive(Debug)]
+struct NotPrivate(String);
+
+impl NotPrivate {
+    #[cfg(unix)]
+    fn error(why: String) -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, NotPrivate(why))
+    }
+}
+
+impl std::fmt::Display for NotPrivate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the folder is not private: {}", self.0)
+    }
+}
+
+impl std::error::Error for NotPrivate {}
+
+/// `e` is [`create_private_dir`]'s refusal of a folder that is not private to this user.
+pub fn is_not_private(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|inner| inner.is::<NotPrivate>())
+}
+
 /// The file a write of `path` goes to: `path` itself, or the file a symbolic link at `path`
 /// points to (a dotfiles link is written through, never replaced by a plain file). A link that
 /// cannot be resolved for another reason than a missing target is an error.
-fn write_target(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn write_target(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Ok(t) => Ok(t),
         Err(e) => match fs::symlink_metadata(path) {
