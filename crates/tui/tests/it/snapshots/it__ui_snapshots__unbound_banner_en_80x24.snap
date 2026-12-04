@@ -25,4 +25,4 @@ expression: backend
 "│                      ││                                                      │"
 "│                      ││                                                      │"
 "╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
-" NORMAL  │                │ i type · Ctrl+E run · Tab next pane · : commands EN "
+" NORMAL  │     │ i type · Ctrl+E run (asks for a connection) · Tab next pane EN "

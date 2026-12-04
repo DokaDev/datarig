@@ -1,0 +1,5 @@
+---
+source: crates/tui/tests/it/flows_new_console.rs
+expression: "lines[0]"
+---
+ NORMAL  │     │ i type · Ctrl+E run (asks for a connection) · Tab next pane EN
