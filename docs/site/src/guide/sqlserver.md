@@ -159,14 +159,16 @@ rules on SQL Server:
 - **`TEXTSIZE`.** Each session starts with no `TEXTSIZE` limit, so `varchar(max)`,
   `nvarchar(max)`, `varbinary(max)`, `text`, `ntext` and `image` values come whole. With
   `SET TEXTSIZE n` run in the tab, the server sends at most `n` bytes of each such value (half
-  as many characters of `nvarchar(max)` and `ntext`). From then on, and in any statement that
-  names `TEXTSIZE`, a column of those types counts as not shown whole: the grid shows what came,
-  but every copy and export refuses it and says so, and so do a filter by its value, the count
-  of its values a filter lists, and an edit that must find its row (one that would have found
-  another row, whose whole value is the cut one). Your setting is never changed:
-  `SET TEXTSIZE 2147483647` (or `-1`) lifts the limit, and the next read is whole again. Sized
-  types and `xml` are never cut. A procedure that sets its own `TEXTSIZE` returns what it
-  returns, as `LEFT(…)` would; the setting ends with it.
+  as many characters of `nvarchar(max)` and `ntext`). From then on a column of those types counts
+  as not shown whole: the grid shows what came, but every copy and export refuses it and says
+  so, and so do a filter by its value, the count of its values a filter lists, and an edit that
+  must find its row (one that would have found another row, whose whole value is the cut one).
+  Your setting is never changed, and never read behind your back: datarig follows what the tab
+  runs. `SET TEXTSIZE 2147483647` (or `-1`) alone lifts the limit, and the next read is whole
+  again. A statement that may set it in another way (a batch or dynamic SQL that names
+  `TEXTSIZE`, one that failed) leaves it not known, so those columns count as not shown whole
+  until `SET TEXTSIZE n` runs alone. Sized types and `xml` are never cut. A procedure that sets
+  its own `TEXTSIZE` returns what it returns, as `LEFT(…)` would; the setting ends with it.
 
 ## Not supported
 

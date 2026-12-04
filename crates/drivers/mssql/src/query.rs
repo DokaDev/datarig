@@ -24,9 +24,9 @@
 //!   sent as the driver's own three batches ([`plan`]).
 //! * The last statement, when it reads one table, is described first, so that its result's
 //!   columns name the table column each comes from ([`origins`]): a result that may be edited.
-//! * Each statement first reads the session's `TEXTSIZE` when one that names it ran since it was
-//!   known ([`Served::textsize_before`]); while it limits how much of a `(max)`, `text`, `ntext`
-//!   or `image` value the server sends, or may, such a result column is marked
+//! * The session's `TEXTSIZE` follows the statements it runs ([`Served::textsize_before`],
+//!   [`Served::textsize_after`]); while it limits how much of a `(max)`, `text`, `ntext` or
+//!   `image` value the server sends, or may, such a result column is marked
 //!   ([`values::cut_type`]).
 
 use crate::origins;
@@ -203,7 +203,7 @@ pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_
 /// Runs statement `index` of run `id` (`last`: the run's answer is its), the last one described
 /// first when it reads one table ([`origins`]).
 async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str, max_rows: Option<u64>) -> Ran {
-    s.textsize_before(sql).await;
+    s.textsize_before(sql);
     let described = match last && origins::wanted(sql) {
         false => None,
         true => match split(origins::described(&mut s.conn, &s.io, sql).await) {
@@ -216,6 +216,7 @@ async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str,
     match response(&mut s.conn, &mut s.io, at, last, sql, max_rows, described.as_ref()).await {
         Response::Ended { info, answer } => {
             s.tx_after(id);
+            s.textsize_after(sql);
             if let Some(info) = info {
                 s.io.send(DbEvent::Info { id, index, info });
             }
@@ -426,8 +427,14 @@ async fn held_end(s: &mut Served, id: u64, index: usize, held: Held) -> Next {
 }
 
 /// Whether the rest of `sql`'s response may be stopped once its result is not wanted: only a
-/// plain read's, as the classifier judges it (a write's would undo the write).
+/// plain read's ([`plain_read`]; a write's would undo the write).
 fn stoppable(sql: &str) -> bool {
+    plain_read(sql)
+}
+
+/// Whether `sql` is a plain read as the classifier judges it: it reads, writes nothing, calls no
+/// function not checked and holds nothing it refuses.
+pub(crate) fn plain_read(sql: &str) -> bool {
     let r = Classifier::classify_once(crate::engine::spec().language, sql);
     r.class == Class::Read && r.danger.is_none() && !r.writes && r.unchecked_call.is_none()
 }
@@ -446,21 +453,6 @@ pub(crate) async fn trancount(conn: &mut crate::connect::Conn) -> Result<i32, Db
     match row.map(|r| r.try_get::<i32, _>(0)) {
         Some(Ok(Some(n))) => Ok(n),
         Some(Ok(None) | Err(_)) | None => Err(DbError::NoResult),
-    }
-}
-
-/// The session's `TEXTSIZE` as the server says (`@@TEXTSIZE`): no limit (`-1`, or the largest,
-/// 2147483647) is [`TextSize::Whole`], any other [`TextSize::Limited`]; an answer that is not a
-/// number (a session still planning answers with a plan), or none, is [`TextSize::Unknown`].
-pub(crate) async fn textsize(conn: &mut crate::connect::Conn) -> TextSize {
-    let row = match conn.simple_query("SELECT @@TEXTSIZE").await {
-        Ok(stream) => stream.into_row().await,
-        Err(e) => Err(e),
-    };
-    match row.map(|r| r.map(|r| r.try_get::<i32, _>(0))) {
-        Ok(Some(Ok(Some(-1 | i32::MAX)))) => TextSize::Whole,
-        Ok(Some(Ok(Some(_)))) => TextSize::Limited,
-        _ => TextSize::Unknown,
     }
 }
 

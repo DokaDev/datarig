@@ -94,14 +94,18 @@ pub(crate) struct Io {
 }
 
 /// What the session's `TEXTSIZE` lets the server send of a `varchar(max)`, `nvarchar(max)`,
-/// `varbinary(max)`, `text`, `ntext` or `image` value ([`Served::textsize_before`]).
+/// `varbinary(max)`, `text`, `ntext` or `image` value, as the statements the session ran say:
+/// never read from the server, so no statement of the app's own comes between the user's
+/// (one would change `@@ROWCOUNT`) ([`Served::textsize_before`], [`Served::textsize_after`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TextSize {
     /// Every value whole: no limit (`-1`, or the largest, 2147483647).
     Whole,
     /// A limit: a longer value comes cut.
     Limited,
-    /// Not known: a statement that names `TEXTSIZE` ran since it was read, or reading it failed.
+    /// Not known: a statement ran that may have changed it otherwise than `SET TEXTSIZE n` alone
+    /// (a batch that names it, dynamic SQL, a procedure's call, one that failed), until `SET
+    /// TEXTSIZE n` alone runs.
     Unknown,
 }
 
@@ -200,18 +204,22 @@ impl Served {
         Self { conn, io, database }
     }
 
-    /// Before statement `sql` of the user's is sent: the session's `TEXTSIZE` read again when it
-    /// is not known, then not known while `sql` names it (anywhere in its text: such a statement
-    /// may change it, before a result of its own too). Only a statement that names it changes
-    /// it: a `SET TEXTSIZE` a procedure runs ends with the procedure (its own results are what
-    /// it returns, as `LEFT(…)` would be). A read that fails leaves it not known, and the next
-    /// statement reads it again.
-    pub(crate) async fn textsize_before(&mut self, sql: &str) {
-        if self.io.textsize == TextSize::Unknown {
-            self.io.textsize = query::textsize(&mut self.conn).await;
-        }
-        if names_textsize(sql) {
+    /// Before statement `sql` of the user's is sent: the session's `TEXTSIZE` is not known from
+    /// then on (for the statement's own results too) when `sql` may change it
+    /// ([`may_set_textsize`]). Only a statement that names it changes it: a `SET TEXTSIZE` a
+    /// procedure runs ends with the procedure (its own results are what it returns, as `LEFT(…)`
+    /// would be).
+    pub(crate) fn textsize_before(&mut self, sql: &str) {
+        if may_set_textsize(sql) {
             self.io.textsize = TextSize::Unknown;
+        }
+    }
+
+    /// Statement `sql` of the user's ran to its end without an error: when it is `SET TEXTSIZE
+    /// n` alone, the session's `TEXTSIZE` is what it set ([`textsize_set`]).
+    pub(crate) fn textsize_after(&mut self, sql: &str) {
+        if let Some(t) = textsize_set(sql) {
+            self.io.textsize = t;
         }
     }
 
@@ -313,9 +321,33 @@ impl Served {
     }
 }
 
-/// Whether `sql` holds the word `TEXTSIZE` anywhere, in any case (a comment or a string too).
-pub(crate) fn names_textsize(sql: &str) -> bool {
-    sql.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"TEXTSIZE"))
+/// Whether statement `sql` may change the session's `TEXTSIZE`: it holds the word anywhere, in
+/// any case (a comment, a string run as dynamic SQL), and is not a plain read as the classifier
+/// judges it (a read sets nothing: `SELECT @@TEXTSIZE` does not).
+pub(crate) fn may_set_textsize(sql: &str) -> bool {
+    sql.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"TEXTSIZE")) && !query::plain_read(sql)
+}
+
+/// What `sql` sets when it is `SET TEXTSIZE n` alone (blanks, and a `;` after it at most): no
+/// limit for -1 and 2147483647, a limit for any other number (0 and any other negative one give
+/// the server's default, 4096 bytes). `None` for any other statement, one with a comment too.
+pub(crate) fn textsize_set(sql: &str) -> Option<TextSize> {
+    use datarig_core::sql::dialect::Dialect;
+    use datarig_core::sql::lexer::{Tok, lex_in};
+    let words: Vec<&str> =
+        lex_in(sql, Dialect::Mssql).into_iter().filter(|t| t.kind != Tok::Whitespace).map(|t| t.text(sql)).collect();
+    let words = match words.split_last() {
+        Some((&";", rest)) => rest,
+        _ => &words[..],
+    };
+    let n: i64 = match words {
+        [set, word, n] if set.eq_ignore_ascii_case("SET") && word.eq_ignore_ascii_case("TEXTSIZE") => n.parse().ok()?,
+        [set, word, "-", n] if set.eq_ignore_ascii_case("SET") && word.eq_ignore_ascii_case("TEXTSIZE") => {
+            n.parse::<i64>().ok().map(|n| -n)?
+        }
+        _ => return None,
+    };
+    Some(if n == -1 || n == i64::from(i32::MAX) { TextSize::Whole } else { TextSize::Limited })
 }
 
 /// Server errors of this severity or more close the connection.

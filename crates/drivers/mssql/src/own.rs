@@ -15,10 +15,8 @@
 //! wait (`@@LOCK_TIMEOUT`, read first) set again after it, whatever it came to. A count's time
 //! limit stops it as a cancel does, with TDS's attention signal ([`DbError::TimedOut`]).
 //!
-//! A value count and an export read the session's `TEXTSIZE` first when a statement that names
-//! it ran since it was known ([`Served::textsize_before`]). A value count of a column whose values
-//! it may cut is refused ([`DbError::ValuesMayBeCut`]); an export's columns say so, and the app
-//! refuses such values.
+//! A value count of a column whose values the session's `TEXTSIZE` may cut is refused
+//! ([`DbError::ValuesMayBeCut`]); an export's columns say so, and the app refuses such values.
 //!
 //! An export sends its rows to the export's channel a batch at a time, waiting for room before
 //! it reads on (the server waits meanwhile); when nobody reads the channel any more (the file
@@ -82,7 +80,6 @@ pub(crate) async fn count(s: &mut Served, id: u64, sql: &str, limit: Option<Dura
 /// Values the session's `TEXTSIZE` may have cut are not counted ([`DbError::ValuesMayBeCut`]):
 /// they would be listed, and ticked, as whole.
 pub(crate) async fn group_count(s: &mut Served, id: u64, sql: &str, limit: Option<Duration>) -> Next {
-    s.textsize_before(sql).await;
     let counted = match checked(s, sql, true) {
         Err(e) => Err(Own::refused(e)),
         Ok(()) => rows(s, id, sql, COUNT_LOCK_WAIT, limit).await.and_then(|(rows, cut)| match cut {
@@ -160,7 +157,6 @@ pub(crate) async fn export(
     sink: ExportSink,
     batch: usize,
 ) -> Next {
-    s.textsize_before(sql).await;
     let read = match checked(s, sql, guard == ExportGuard::Repeatable) {
         Err(e) => Err(Own::refused(e)),
         Ok(()) if guard == ExportGuard::Keyset => {

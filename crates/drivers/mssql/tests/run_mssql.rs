@@ -415,10 +415,12 @@ fn answered_columns(events: &[DbEvent]) -> (Vec<datarig_core::driver::ColumnMeta
 
 /// The session's `TEXTSIZE`: no limit as a session starts; `SET TEXTSIZE 10` run in it cuts a
 /// `(max)`, `text`, `ntext` or `image` value to 10 bytes, and from then on such a result column
-/// is marked (its values may have come cut), in the statement that names `TEXTSIZE` too and in
-/// a run of several statements; a sized type, `xml` and a number never are. The setting stays
-/// as the user set it, and set back to no limit (`-1` or the largest) the columns read whole and
-/// unmarked again. Nothing is made on the server.
+/// is marked (its values may have come cut), in a run of several statements too; a sized type,
+/// `xml` and a number never are. Reading the setting changes nothing and it stays as the user set
+/// it. A statement that may set it otherwise than `SET TEXTSIZE n` alone leaves it not known:
+/// its results and the next ones are marked until `SET TEXTSIZE n` alone lifts the limit (`-1` or
+/// the largest), when the columns read whole and unmarked again. Nothing is made on the server,
+/// and nothing of the driver's own is sent between the statements (`@@ROWCOUNT` is the user's).
 #[tokio::test]
 async fn columns_the_sessions_textsize_may_cut_are_marked_while_it_limits_them() {
     let Some(env) = env("columns_the_sessions_textsize_may_cut_are_marked_while_it_limits_them") else { return };
@@ -464,23 +466,25 @@ async fn columns_the_sessions_textsize_may_cut_are_marked_while_it_limits_them()
     run(&session, &mut rx, 2, &["SET TEXTSIZE 10"]).await;
     let (columns, rows) = answered_columns(&run(&session, &mut rx, 3, &[select]).await);
     assert_eq!((marked(&columns), rows), (six.to_vec(), vec![cut.clone()]), "under TEXTSIZE 10");
-    // The setting is the user's: still 10.
+    // Read: the setting is the user's, still 10, and reading it changes nothing.
     assert_eq!(answered(&run(&session, &mut rx, 4, &["SELECT @@TEXTSIZE"]).await), vec![vec![text("10")]]);
-    // Read again: still limited, still marked.
     let (columns, _) = answered_columns(&run(&session, &mut rx, 5, &[select]).await);
     assert_eq!(marked(&columns), six, "read again");
-    // The statement that names it is marked whatever it sets.
+    // Set in a statement with more in it: not known, marked whatever it set, until it is set alone.
     let (columns, rows) = answered_columns(&run(&session, &mut rx, 6, &[&format!("SET TEXTSIZE -1 {select}")]).await);
-    assert_eq!((marked(&columns), rows), (six.to_vec(), vec![whole.clone()]), "in the statement that names it");
-    for (id, unlimited) in [(7, "-1"), (9, "2147483647")] {
-        if id == 9 {
-            run(&session, &mut rx, 8, &["SET TEXTSIZE 2147483647"]).await;
-        }
-        let (columns, rows) = answered_columns(&run(&session, &mut rx, id, &[select]).await);
+    assert_eq!((marked(&columns), rows), (six.to_vec(), vec![whole.clone()]), "in the statement that sets it");
+    let (columns, rows) = answered_columns(&run(&session, &mut rx, 7, &[select]).await);
+    assert_eq!((marked(&columns), rows), (six.to_vec(), vec![whole.clone()]), "not known since");
+    for (id, unlimited) in [(8, "-1"), (10, "2147483647")] {
+        run(&session, &mut rx, id, &[&format!("SET TEXTSIZE {unlimited}")]).await;
+        let (columns, rows) = answered_columns(&run(&session, &mut rx, id + 1, &[select]).await);
         assert_eq!((marked(&columns), rows), (none.to_vec(), vec![whole.clone()]), "TEXTSIZE {unlimited}");
     }
     // A run of several statements: the read after the one that limits it is marked.
-    let (columns, rows) = answered_columns(&run(&session, &mut rx, 10, &["SET TEXTSIZE 10", select]).await);
+    let (columns, rows) = answered_columns(&run(&session, &mut rx, 12, &["SET TEXTSIZE 10", select]).await);
     assert_eq!((marked(&columns), rows), (six.to_vec(), vec![cut]), "a run of two statements");
+    // `@@ROWCOUNT` after a statement is that statement's: nothing of the driver's came between.
+    run(&session, &mut rx, 13, &["SET TEXTSIZE -1"]).await;
+    assert_eq!(answered(&run(&session, &mut rx, 14, &["SELECT @@ROWCOUNT"]).await), vec![vec![text("0")]]);
     session.close();
 }
