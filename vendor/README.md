@@ -468,7 +468,15 @@ Every change in the source is marked with a `datarig:` comment.
   define the bytes, as 949's user-defined area) is `ColumnData::Binary` of its bytes
   (`string::code_page_value`), which its column's character type tells from a binary value;
   upstream failed the whole result with `Error::Encoding`, so no row of it could be read. A
-  `sql_variant` holding such a value still fails it.
+  `sql_variant` holding such a value still fails it (below).
+- `src/tds/codec/column_data/sql_variant.rs`, `src/error.rs`, `src/tds/collation.rs`: a `char`
+  or `varchar` value held in a `sql_variant` that is not read exactly fails the result with
+  `Error::VariantText`, the number of its code page (`Collation::code_page`, `None` when not
+  known): a code page without a table here (437, 850), bytes its table does not define, and
+  text outside ASCII of 936 and 950, whose tables here (GB18030 and Big5) give other characters
+  than the server's for some bytes (upstream decoded those with the table, and failed the
+  others with `Error::Encoding`). A value inside a `sql_variant` cannot be marked, so it is never
+  shown as other characters. ASCII bytes are read as text under every code page.
 - `src/tds/codec/column_data/money.rs`: `money` and `smallmoney` are decoded as a `Numeric` of
   scale 4, the value exactly; upstream made them an `f64`, which loses digits past 2^53
   ten-thousandths (about 900 billion). Its two decode tests follow.

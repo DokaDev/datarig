@@ -22,6 +22,11 @@ pub enum Error {
     #[error("Encoding error: {}", _0)]
     /// Server responded with encoding not supported.
     Encoding(Cow<'static, str>),
+    // datarig: text held in a `sql_variant` that is not read exactly here.
+    #[error("Encoding error: sql_variant text of code page {0:?} is not read exactly")]
+    /// A `char` or `varchar` value held in a `sql_variant` that is not read exactly: the number
+    /// of its collation's code page, when known ([`crate::Collation::code_page`]).
+    VariantText(Option<u16>),
     #[error("Conversion error: {}", _0)]
     /// Conversion failure from one type to another.
     Conversion(Cow<'static, str>),

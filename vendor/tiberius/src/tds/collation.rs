@@ -63,6 +63,37 @@ impl Collation {
     }
 }
 
+impl Collation {
+    /// datarig: the number of the collation's code page, to name it: 437 and 850 for the sort
+    /// orders of those code pages (which have no table here), else the code page of the table it
+    /// decodes with; `None` when not known.
+    pub fn code_page(&self) -> Option<u16> {
+        match self.sort_id {
+            30..=35 => return Some(437),
+            40..=45 | 49 | 55..=61 => return Some(850),
+            _ => {}
+        }
+        let table = self.encoding().ok()?;
+        let pages: [(&'static Encoding, u16); 14] = [
+            (encoding_rs::WINDOWS_874, 874),
+            (encoding_rs::SHIFT_JIS, 932),
+            (encoding_rs::GB18030, 936),
+            (encoding_rs::EUC_KR, 949),
+            (encoding_rs::BIG5, 950),
+            (encoding_rs::WINDOWS_1250, 1250),
+            (encoding_rs::WINDOWS_1251, 1251),
+            (encoding_rs::WINDOWS_1252, 1252),
+            (encoding_rs::WINDOWS_1253, 1253),
+            (encoding_rs::WINDOWS_1254, 1254),
+            (encoding_rs::WINDOWS_1255, 1255),
+            (encoding_rs::WINDOWS_1256, 1256),
+            (encoding_rs::WINDOWS_1257, 1257),
+            (encoding_rs::WINDOWS_1258, 1258),
+        ];
+        pages.iter().find(|(t, _)| *t == table).map(|&(_, n)| n)
+    }
+}
+
 impl fmt::Display for Collation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.encoding() {

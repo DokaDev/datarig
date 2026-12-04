@@ -164,10 +164,24 @@ where
             let _max_len = src.read_u16_le().await?;
 
             let buf = read_bytes(src, data_len).await?;
-            let encoder = collation.encoding()?;
+            // datarig: text that is not read exactly fails the result as `Error::VariantText`,
+            // naming its code page: a code page without a table here (437, 850), bytes its
+            // table does not define, and text outside ASCII of 936 and 950, whose tables here
+            // give other characters than the server's for some bytes. A value inside a
+            // `sql_variant` cannot be marked, so it is never shown as other characters. ASCII is
+            // the same in every code page, so it is read whatever the table.
+            let not_read = || Error::VariantText(collation.code_page());
+            if buf.is_ascii() {
+                let s = String::from_utf8(buf).map_err(|_| not_read())?;
+                return Ok(ColumnData::String(Some(s.into())));
+            }
+            let encoder = collation.encoding().map_err(|_| not_read())?;
+            if encoder == encoding_rs::GB18030 || encoder == encoding_rs::BIG5 {
+                return Err(not_read());
+            }
             let s = encoder
                 .decode_without_bom_handling_and_without_replacement(buf.as_ref())
-                .ok_or_else(|| Error::Encoding("sql_variant: invalid sequence".into()))?
+                .ok_or_else(not_read)?
                 .to_string();
 
             ColumnData::String(Some(s.into()))

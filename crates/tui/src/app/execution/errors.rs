@@ -137,6 +137,10 @@ impl App {
             DbError::NextTransactionSet => Label::DbNextTransactionSet,
             DbError::LockingRead => Label::DbLockingRead,
             DbError::TxWouldRollBack => Label::DbTxWouldRollBack,
+            DbError::TextNotRead(Some(page)) => {
+                return self.i18n.msg(&Msg::DbTextNotRead { code_page: page.to_string() }).to_string();
+            }
+            DbError::TextNotRead(None) => Label::DbTextNotReadUnknown,
             DbError::PooledIdentity => Label::SessionPooledIdentity,
             DbError::SessionSql { index, statement, error } => {
                 let m = Msg::DbSessionSql {

@@ -73,3 +73,27 @@ fn every_session_option_is_one_the_app_reads_text_by() {
     // One batch of `SET`s only.
     assert!(datarig_core::sql::split::mssql_batches(SESSION_OPTIONS).is_ok_and(|b| b.len() == 1));
 }
+
+/// Text the library does not read exactly is no fault of the connection: the value's code page,
+/// when the library knows it, and the session stays.
+#[test]
+fn text_not_read_is_said_with_its_code_page_and_keeps_the_session() {
+    use tiberius::error::Error;
+    let page = |info: u32, sort_id: u8| tiberius::Collation::new(info, sort_id).code_page();
+    // SQL_Latin1_General_CP437 and CP850 (no table), Latin1, the Chinese, Japanese and Korean
+    // Windows collations, and a locale the library does not know.
+    assert_eq!(page(0x0409, 32), Some(437));
+    assert_eq!(page(0x0409, 42), Some(850));
+    assert_eq!(page(0x0409, 52), Some(1252));
+    assert_eq!(page(0x0409, 0), Some(1252));
+    assert_eq!(page(0x0804, 0), Some(936));
+    assert_eq!(page(0x0404, 0), Some(950));
+    assert_eq!(page(0x0411, 0), Some(932));
+    assert_eq!(page(0x0412, 0), Some(949));
+    assert_eq!(page(0xFFFF, 0), None);
+    for (e, page) in [(Error::VariantText(Some(936)), Some(936)), (Error::VariantText(None), None)] {
+        assert_eq!(db_error(&e), DbError::TextNotRead(page));
+        assert!(!crate::session::ends_session(&e), "{e:?}");
+    }
+    assert_eq!(db_error(&Error::Encoding("invalid sequence".into())), DbError::TextNotRead(None));
+}
