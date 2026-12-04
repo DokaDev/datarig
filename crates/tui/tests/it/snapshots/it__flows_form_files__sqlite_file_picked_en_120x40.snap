@@ -17,7 +17,7 @@ expression: backend
 "│         │                                                                                                  │         │"
 "│         │ Driver            SQLite ▾   ←/→ change · Enter list                                             │         │"
 "│         │ Name              shop-file                                                                      │         │"
-"│         │ File              /home/me/data/shop.db              […] Ctrl+O browses; must exist, never crea… │         │"
+"│         │ File              /home/me/data/shop.db              […] Ctrl+O browses                          │         │"
 "│         │                                                                                                  │         │"
 "│         │                                                                                                  │         │"
 "│         │                                                                                                  │         │"

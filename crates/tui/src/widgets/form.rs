@@ -882,8 +882,12 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
             put(buf, after, y, &i18n.label(Label::FormUnencryptedShort), room, warning);
         } else {
             let hint = match (f, form.source) {
-                (Field::SshKeyFile, _) => Some(Msg::FormSshKeyHint { key: pick_key.clone() }),
-                (Field::Path, _) => Some(Msg::FormPathHint { key: pick_key.clone() }),
+                // A file field names the key that browses for its file while it has the focus,
+                // and says what the file must be otherwise: beside its `[…]` there is room for
+                // one of them on a small screen.
+                _ if focused && f.browses() => Some(Msg::FormBrowseHint { key: pick_key.clone() }),
+                (Field::SshKeyFile, _) => Some(Label::FormSshKeyHint.into()),
+                (Field::Path, _) => Some(Label::FormPathHint.into()),
                 (Field::Password, SourceKind::File) => Some(Label::FormPasswordFile.into()),
                 (Field::Password, _) if form.keychain_ok => Some(Label::FormPasswordKeychain.into()),
                 (Field::Password, _) => Some(Label::FormPasswordPrompt.into()),
@@ -900,9 +904,9 @@ pub(crate) fn draw_profile_form(app: &mut App, area: Rect, buf: &mut Buffer) -> 
                     Some(Label::FormSshListHint.into())
                 }
                 (Field::ServerKey, _) => Some(Label::FormServerKeyHint.into()),
-                (Field::TlsCa, _) => Some(Msg::FormTlsCaHint { key: pick_key.clone() }),
-                (Field::TlsCert, _) => Some(Msg::FormTlsCertHint { key: pick_key.clone() }),
-                (Field::TlsKey, _) => Some(Msg::FormTlsKeyHint { key: pick_key.clone() }),
+                (Field::TlsCa, _) => Some(Label::FormTlsCaHint.into()),
+                (Field::TlsCert, _) => Some(Label::FormTlsCertHint.into()),
+                (Field::TlsKey, _) => Some(Label::FormTlsKeyHint.into()),
                 (Field::Color | Field::Icon | Field::Folder, _) => Some(Label::FormPickerHint.into()),
                 (Field::SshSecret, _) => Some(Label::FormSshSecretHint.into()),
                 (Field::SshCommand, _) => Some(Label::FormCommandHint.into()),
