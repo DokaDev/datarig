@@ -98,7 +98,7 @@ impl App {
             return Err(Label::EditorReadOnly);
         }
         let (text, profile, console) = (t.editor.text(), t.saved_profile(), t.doc.console_id.clone());
-        let was_console = t.doc.script.is_none();
+        let was_console = t.kind == TabKind::Console;
         // Saved under a new name, the text keeps the form of its file (a console's: UTF-8, LF).
         let format = t.doc.format;
         let written =
@@ -124,8 +124,13 @@ impl App {
             // removed), the next launch recovers it as a tab: a copy, nothing lost.
             let _ = datarig_core::workspace::remove_console(&state, &console);
         }
+        // A file tab's copy of its text not saved: the text is in the saved query now.
+        if let (Some(state), true) = (self.state_dir(), self.tabs.get(tab).is_some_and(Tab::is_file)) {
+            let _ = datarig_core::workspace::remove_unsaved(&state, &console);
+        }
         if let Some(t) = self.tabs.get_mut(tab) {
             t.kind = TabKind::Script;
+            t.doc.file = None;
             // A saved query has no console number: it is free for the next console (one is
             // given again if the query turns back into a console).
             t.doc.console_no = 0;

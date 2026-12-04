@@ -16,7 +16,7 @@ use datarig_i18n::{Lang, Msg};
 use datarig_tui::app::overlay::OverlayKind;
 use datarig_tui::app::{AUTOSAVE, Startup};
 use ratatui::crossterm::event::KeyCode;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR as SEP, PathBuf};
 use std::sync::Arc;
 
 struct Dirs(PathBuf);
@@ -45,6 +45,7 @@ impl Dirs {
         std::fs::write(&p, bytes).unwrap();
         p
     }
+    #[cfg(unix)]
     fn errors_log(&self) -> String {
         self.paths().errors_log().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
     }
@@ -136,7 +137,7 @@ fn sent_statements(h: &mut Harness) -> Vec<String> {
 }
 
 #[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) {
+fn set_mode(path: &std::path::Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
@@ -152,7 +153,7 @@ fn e_with_a_path_opens_the_file_in_a_tab_of_its_own() {
     assert_eq!(text(&h), "select 1;\n");
     let screen = h.screen(120, 40);
     assert!(screen.contains(" query.sql ×"), "the tab is named after the file\n{screen}");
-    assert!(screen.contains("Query · ~/work/query.sql"), "the pane names the path\n{screen}");
+    assert!(screen.contains(&format!("Query · ~{SEP}work{SEP}query.sql")), "the pane names the path\n{screen}");
     assert!(screen.contains("local-pg"), "on the active tab's connection\n{screen}");
     // Relative to the folder datarig was started from, and `../`.
     h.command("e ./query.sql");
@@ -480,7 +481,7 @@ fn space_f_o_opens_a_file_and_space_f_a_saves_a_tab_as_one() {
     h.keys(" fo");
     assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree));
     let screen = h.screen(120, 40);
-    assert!(screen.contains("Open a file") && screen.contains("~/work/"), "{screen}");
+    assert!(screen.contains("Open a file") && screen.contains(&format!("~{SEP}work{SEP}")), "{screen}");
     assert!(screen.contains("query.sql") && screen.contains("readme.md"), "{screen}");
     h.type_text("~/work/readme.md");
     h.key(KeyCode::Enter);
@@ -672,4 +673,59 @@ fn file_tab_screens() {
             }
         }
     }
+}
+
+/// A clean tab whose file is gone keeps its text as text not saved: `*`, a copy for the next
+/// start, and closing asks (review).
+#[test]
+fn a_clean_tab_whose_file_is_gone_keeps_its_text() {
+    let dirs = Dirs::new("gone-on-enter");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let mut h = connected(&dirs);
+    h.command("e ~/work/query.sql");
+    let copy = dirs.0.join("state/files").join(format!("{}.sql", h.app.tab().doc.console_id));
+    h.keys("gT");
+    std::fs::remove_file(&file).unwrap();
+    h.keys("gt");
+    assert!(h.screen(120, 40).contains("query.sql *"), "{}", h.screen(120, 40));
+    assert_eq!(std::fs::read(&copy).unwrap(), b"select 1;\n", "kept for the next start");
+    h.ctrl('w');
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "closing asks");
+}
+
+/// A second instance asks before quitting with a file tab in conflict too (review).
+#[test]
+fn a_second_instance_asks_before_quitting_with_a_file_in_conflict() {
+    let dirs = Dirs::new("second-conflict");
+    let file = dirs.put("query.sql", b"select 1;\n");
+    let cfg = config();
+    let _first = launch(&cfg, &dirs);
+    let mut h = launch(&cfg, &dirs);
+    h.command("e ~/work/query.sql");
+    append(&mut h, "select 2;");
+    std::fs::write(&file, b"select 'outside';\n").unwrap();
+    h.ctrl('s');
+    h.key(KeyCode::Esc);
+    h.command("qa");
+    assert!(!h.app.quit, "asks first");
+}
+
+/// A file tab saved as a saved query (`:w <name>`) is that saved query from then on, also
+/// after a restart (review).
+#[test]
+fn a_file_tab_saved_as_a_query_becomes_that_saved_query() {
+    let dirs = Dirs::new("file-to-query");
+    dirs.put("query.sql", b"select 1;\n");
+    let cfg = config();
+    let mut h = connected_on(&cfg, &dirs);
+    h.command("e ~/work/query.sql");
+    append(&mut h, "select 2;");
+    h.command("w report");
+    assert_eq!(h.app.tab().script(), Some("report.sql"));
+    assert!(h.app.tab().doc.file.is_none(), "no file any more");
+    h.command("qa");
+    drop(h);
+    let h = launch(&cfg, &dirs);
+    assert!(h.app.tabs.iter().any(|t| t.script() == Some("report.sql")), "the saved query comes back");
+    assert!(h.app.tabs.iter().all(|t| t.doc.file.is_none()), "not the file");
 }

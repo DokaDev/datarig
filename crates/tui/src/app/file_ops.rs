@@ -320,6 +320,8 @@ impl App {
                 if let Some(f) = self.tabs.get_mut(id).and_then(|t| t.doc.file.as_mut()) {
                     f.disk = None;
                     f.id = None;
+                    // Compared again: the text is in no file now.
+                    f.unsaved_at.set(None);
                 }
                 // The text is in no file now: kept as text not saved.
                 self.save_file_copy(id);
