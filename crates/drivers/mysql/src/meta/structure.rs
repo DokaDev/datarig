@@ -545,6 +545,7 @@ fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
         fill,
         collation,
         invisible: has("INVISIBLE"),
+        base_type: None,
     }
 }
 

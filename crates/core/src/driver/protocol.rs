@@ -355,6 +355,10 @@ pub enum DbError {
     /// count a note such as a value it rounded in an Apply's step's warnings
     /// ([`DbError::ApplyWarnings`]): the Apply was not sent.
     ApplyNotesOff,
+    /// SQL Server: the session's `ANSI_WARNINGS` is off (or could not be read), so the server
+    /// would store a value too long for its column cut, without an error or a warning: the
+    /// Apply was not sent.
+    ApplyAnsiWarningsOff,
     /// MySQL: an `EXPLAIN ANALYZE` of a write names tables whose changes a rollback does not undo
     /// (an engine that is not InnoDB, such as MyISAM or MEMORY, or a view, whose tables are not
     /// known), or tables whose triggers may write elsewhere: it was not sent. The tables,
@@ -491,6 +495,7 @@ impl DbError {
             | DbError::ApplyNotUndone
             | DbError::ApplyKept
             | DbError::ApplyNotesOff
+            | DbError::ApplyAnsiWarningsOff
             | DbError::NotUndoable(_)
             | DbError::PlanRefused(_)
             | DbError::StatementLogged(_)

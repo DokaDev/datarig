@@ -6,7 +6,7 @@
 //! Expressions (a default, a computed column, a check, an index's filter) are the server's own
 //! text: it keeps them in its own form (`([total]>=(0))`), not as they were written.
 
-use super::{TYPE_COLUMNS, big, flag, int, name, rows, text, type_at};
+use super::{TYPE_COLUMNS, base_at, big, flag, int, name, rows, text, type_at};
 use crate::connect::Conn;
 use datarig_core::driver::DbError;
 use datarig_core::driver::keys::{CatalogColumn, OrderKeys};
@@ -61,6 +61,9 @@ pub(crate) struct Column {
     /// that of its collation (`1252`, `65001` for a `_UTF8` one; `0` when the server did not
     /// say); `None` for any other type.
     pub(crate) code_page: Option<i32>,
+    /// For a type of the user's, the system type it is over as SQL Server writes it, with its
+    /// length (`nvarchar(20)`); `None` for any other type.
+    pub(crate) base_type: Option<String>,
     pub(crate) sparse: bool,
     pub(crate) rowguidcol: bool,
     /// A temporal table's period column: `Some(true)` its start, `Some(false)` its end.
@@ -103,6 +106,7 @@ fn column_of(r: &Row) -> Column {
         collation,
         text_collation: text(r, 10),
         code_page,
+        base_type: base_at(r, ty),
         sparse: flag(r, 12),
         rowguidcol: flag(r, 13),
         period: match int(r, 14) {
@@ -397,6 +401,7 @@ fn structure_column(c: &Column) -> StructureColumn {
             deterministic: true,
         }),
         invisible: c.hidden,
+        base_type: c.base_type.clone(),
     }
 }
 

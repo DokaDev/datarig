@@ -60,6 +60,11 @@ pub enum Invalid {
     /// More than the `max` bytes a SQL Server `char(n)` or `varchar(n)` holds of its code page
     /// (a character may take more than one).
     TooManyBytes { max: u32 },
+    /// More than the `max` UTF-16 code units a SQL Server `nchar(n)` or `nvarchar(n)` holds (a
+    /// character outside the Basic Multilingual Plane, such as an emoji, takes two).
+    TooManyUnits { max: u32 },
+    /// More than the `max` bytes a SQL Server `binary(n)` or `varbinary(n)` holds.
+    BytesTooLong { max: u32 },
 }
 
 /// The form a result shows bytes in.
@@ -98,7 +103,7 @@ pub fn check_input(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invali
         ValueKind::Time => time_of_day(&TypeName::read(&col.type_name), text),
         ValueKind::Timestamp => rules.timestamp(c, false, text),
         ValueKind::TimestampTz => rules.timestamp(c, true, text),
-        ValueKind::Bytes => rules.bytes(text),
+        ValueKind::Bytes => rules.bytes(c, text),
         ValueKind::Bit => rules.bits(c, text),
         ValueKind::Text => rules.text(c, text),
         ValueKind::Other => rules.other(c, text),

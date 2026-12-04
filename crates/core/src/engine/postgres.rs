@@ -919,7 +919,7 @@ impl InputRules for PgInput {
     }
 
     /// `\x` and hexadecimal digits in pairs, either case.
-    fn bytes(&self, s: &str) -> Result<(), Invalid> {
+    fn bytes(&self, _: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("\\x").filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
         hex.is_some_and(|h| h.len() % 2 == 0).then_some(()).ok_or(Invalid::NotBytes { form: BytesForm::BackslashX })
     }

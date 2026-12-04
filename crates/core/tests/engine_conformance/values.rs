@@ -34,6 +34,7 @@ pub fn input_in(d: Dialect, t: &Typed) -> String {
             enum_labels: t.labels.iter().map(|l| l.to_string()).collect(),
             collation: None,
             invisible: false,
+            base_type: None,
         },
         kind: t.kind,
         exact: Exactness::Exact,
@@ -296,6 +297,28 @@ pub fn input_cases() -> Vec<Case<Typed>> {
             name: "text outside ASCII in a Unicode type",
             input: typed("nvarchar(10)", V::Text, "é한"),
             expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok"), (Engine::SqlServer, "ok")],
+        },
+        Case {
+            name: "unicode text too long in UTF-16 code units",
+            input: typed("nvarchar(2)", V::Text, "\u{1f600}a"),
+            expect: &[
+                (Pg, "ok"),
+                (MySql, "ok"),
+                (MariaDb, "ok"),
+                (Sqlite, "ok"),
+                (Engine::SqlServer, "TooManyUnits { max: 2 }"),
+            ],
+        },
+        Case {
+            name: "bytes too long",
+            input: typed("varbinary(1)", V::Bytes, "0x0A0B"),
+            expect: &[
+                (Pg, "NotBytes { form: BackslashX }"),
+                (MySql, "ok"),
+                (MariaDb, "ok"),
+                (Sqlite, "ok"),
+                (Engine::SqlServer, "BytesTooLong { max: 1 }"),
+            ],
         },
         Case {
             name: "ASCII text in a type of a code page",

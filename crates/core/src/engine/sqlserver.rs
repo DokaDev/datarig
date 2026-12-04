@@ -407,10 +407,19 @@ impl InputRules for MssqlInput {
         input::hms(time, input::fraction_digits(&ty, MSSQL_FRACTION_DIGITS), false).ok_or(Invalid::NotTimestamp)?
     }
 
-    /// `0x` and upper-case hexadecimal digits in pairs.
-    fn bytes(&self, s: &str) -> Result<(), Invalid> {
+    /// `0x` and upper-case hexadecimal digits in pairs, no more bytes than `binary(n)` and
+    /// `varbinary(n)` hold (a type of the user's over one too): the server would cut the others
+    /// away under `ANSI_WARNINGS OFF`, and refuse the statement otherwise.
+    fn bytes(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("0x").filter(|h| h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')));
-        hex.is_some_and(|h| h.len() % 2 == 0).then_some(()).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })
+        let hex = hex.filter(|h| h.len() % 2 == 0).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })?;
+        let ty = checked_type(c);
+        match ty.args[..] {
+            [max] if matches!(ty.name.as_str(), "binary" | "varbinary") && hex.len() / 2 > max as usize => {
+                Err(Invalid::BytesTooLong { max })
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Never a kind of SQL Server's values (`bit` is a boolean).
@@ -423,14 +432,15 @@ impl InputRules for MssqlInput {
     /// one) only the characters the column's code page gives back unchanged ([`CodePage`]): the
     /// server stores one it lacks as `?` or as a character like it, and says nothing. Where the
     /// code page is not known, ASCII alone. There `char(n)` and `varchar(n)` hold `n` bytes of
-    /// the code page.
+    /// the code page; `nchar(n)` and `nvarchar(n)` hold `n` UTF-16 code units ([`units`]). A type
+    /// of the user's is checked as the type it is over.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let ty = TypeName::read(&c.column.type_name);
+        let ty = checked_type(c);
         let Some(page) = code_page(c, &ty) else {
             if input::fixed_text(&ty) && s.ends_with(' ') {
                 return Err(Invalid::TrailingSpaces);
             }
-            return input::text_length(&ty, s);
+            return units(&ty, s);
         };
         let bytes = page.bytes(s).map_err(|character| match page.number() {
             Some(code_page) => Invalid::NotInCodePage { character, code_page },
@@ -465,6 +475,28 @@ impl InputRules for MssqlInput {
 /// ASCII ([`ColumnMeta::ascii_whole_only`]).
 pub fn mssql_text_read_whole(table: &'static encoding_rs::Encoding) -> bool {
     CodePage::decoded_with(table).read_whole()
+}
+
+/// Column `c`'s type as a typed value is checked against it: for a type of the user's, the type
+/// it is over ([`crate::driver::structure::StructureColumn::base_type`]), which holds its length.
+fn checked_type(c: &TableColumn) -> TypeName {
+    TypeName::read(c.column.base_type.as_deref().unwrap_or(&c.column.type_name))
+}
+
+/// Text no longer than `nchar(n)` and `nvarchar(n)` (`sysname` too, an `nvarchar(128)`) hold:
+/// `n` UTF-16 code units, two for a character outside the Basic Multilingual Plane (an emoji).
+/// The server would cut the rest away under `ANSI_WARNINGS OFF`, and refuse the statement
+/// otherwise.
+fn units(ty: &TypeName, s: &str) -> Result<(), Invalid> {
+    let [max] = ty.args[..] else { return Ok(()) };
+    if !matches!(ty.name.as_str(), "nchar" | "nvarchar" | "sysname") {
+        return Ok(());
+    }
+    let units = s.encode_utf16().count();
+    if units <= max as usize {
+        return Ok(());
+    }
+    Err(if units == s.chars().count() { Invalid::TooLong { max } } else { Invalid::TooManyUnits { max } })
 }
 
 /// The code page column `c` keeps its text in: the one its structure names (for a type of the

@@ -300,6 +300,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 enum_labels: c.enum_labels.unwrap_or_default(),
                 collation,
                 invisible: false,
+                base_type: None,
             }
         })
         .collect();

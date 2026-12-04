@@ -94,6 +94,10 @@ pub struct StructureColumn {
     /// Left out of `SELECT *` (MySQL 8.0.23+ and MariaDB `INVISIBLE`); `false` where the engine
     /// has no such columns, or when the server did not say.
     pub invisible: bool,
+    /// For a type of the user's over one of the server's (a SQL Server alias type, made with
+    /// `CREATE TYPE … FROM nvarchar(20)`), that type as the server writes it, with its length
+    /// (`nvarchar(20)`); `None` for any other type, and where the driver does not read it.
+    pub base_type: Option<String>,
 }
 
 /// A text column's collation ([`StructureColumn::collation`]).

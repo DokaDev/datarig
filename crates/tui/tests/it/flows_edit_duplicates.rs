@@ -159,6 +159,7 @@ fn items(text: bool) -> TableStructure {
         enum_labels: Vec::new(),
         collation: None,
         invisible: false,
+        base_type: None,
     };
     let mut t = TableStructure::new(datarig_core::driver::structure::RelationKind::Table);
     t.columns = vec![col("a", "int"), col("b", "int")];

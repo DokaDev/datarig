@@ -84,6 +84,8 @@
 "edit.invalid.code_page" = "ASCII 밖의 문자가 있습니다. varchar 열은 그 문자를 ?로 저장할 수 있습니다"
 "edit.invalid.not_in_code_page" = "“{character}”({code_point})은(는) 코드 페이지 {code_page}에 없어 ? 또는 다른 문자로 저장됩니다"
 "edit.invalid.too_many_bytes" = "열의 코드 페이지로 {max}바이트를 넘습니다"
+"edit.invalid.too_many_units" = "UTF-16 코드 단위로 {max}개를 넘습니다 (이모지처럼 BMP 밖의 문자는 2개를 차지합니다)"
+"edit.invalid.bytes_too_long" = "{max}바이트보다 깁니다"
 "edit.nothing_pending" = "대기 중인 변경이 없습니다"
 "edit.preview.title" = "변경 적용: {table}"
 "edit.preview.updates" = "수정 {count}건"

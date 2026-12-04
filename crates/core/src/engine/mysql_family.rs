@@ -727,7 +727,7 @@ impl InputRules for FamilyInput {
 
     /// `0x` and upper-case hexadecimal digits in pairs (other text would be written as a
     /// string of that text).
-    fn bytes(&self, s: &str) -> Result<(), Invalid> {
+    fn bytes(&self, _: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("0x").filter(|h| h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')));
         hex.is_some_and(|h| h.len() % 2 == 0).then_some(()).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })
     }

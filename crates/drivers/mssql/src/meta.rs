@@ -132,6 +132,14 @@ pub(crate) fn type_at(row: &Row, at: usize) -> String {
     type_text(&own, &name(row, at + 1), int(row, at + 2), int(row, at + 3), int(row, at + 4), user)
 }
 
+/// For a column of a type of the user's, the system type it is over as SQL Server writes it,
+/// with its length (`nvarchar(20)`), from the [`TYPE_COLUMNS`] of `row` at `at`; `None` for a
+/// column of any other type.
+pub(crate) fn base_at(row: &Row, at: usize) -> Option<String> {
+    let base = name(row, at + 1);
+    flag(row, at + 5).then(|| type_text(&base, &base, int(row, at + 2), int(row, at + 3), int(row, at + 4), false))
+}
+
 /// Type `name` (of system type `base`) as SQL Server writes it: with its length (`nvarchar(50)`,
 /// `varbinary(max)`; a Unicode type's in characters), precision and scale (`decimal(12,2)`) or
 /// fractional digits (`datetime2(3)`). A type of the user's carries them itself.

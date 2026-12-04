@@ -284,6 +284,7 @@ fn structure(columns: &[&str], invisible: &[&str]) -> TableStructure {
             enum_labels: Vec::new(),
             collation: None,
             invisible: invisible.contains(name),
+            base_type: None,
         })
         .collect();
     s.primary_key =

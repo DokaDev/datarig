@@ -22,6 +22,7 @@ fn column(type_name: &str, kind: ValueKind, labels: &[&str]) -> TableColumn {
             enum_labels: labels.iter().map(|l| l.to_string()).collect(),
             collation: None,
             invisible: false,
+            base_type: None,
         },
         kind,
         exact: Exactness::Exact,
@@ -673,4 +674,82 @@ fn sql_server_text_is_taken_where_the_columns_code_page_keeps_it() {
     // A Unicode type keeps every character.
     let unicode = mssql_text("nvarchar(10)", None);
     assert_eq!(check_input(MS, &unicode, "caf\u{e9} \u{d55c}\u{1f600}"), OK);
+}
+
+/// SQL Server's sized types hold `n` of their unit, and the server cuts the rest away under
+/// `ANSI_WARNINGS OFF` (and refuses the statement otherwise): `nchar(n)` and `nvarchar(n)` hold
+/// `n` UTF-16 code units, two for a character outside the Basic Multilingual Plane; `binary(n)`
+/// and `varbinary(n)` hold `n` bytes. A type of the user's is checked as the type it is over;
+/// the `(max)` types have no limit.
+#[test]
+fn sql_server_sized_types_take_no_more_than_their_length() {
+    const MS: Dialect = Dialect::Mssql;
+    let units = |max: u32| Err(Invalid::TooManyUnits { max });
+    let chars = |max: u32| Err(Invalid::TooLong { max });
+    let bytes = |max: u32| Err(Invalid::BytesTooLong { max });
+    for ty in ["nvarchar(2)", "nchar(2)"] {
+        let c = mssql_text(ty, None);
+        assert_eq!(check_input(MS, &c, "\u{1f600}a"), units(2), "{ty}: an emoji and a letter");
+        assert_eq!(check_input(MS, &c, "a\u{1f600}"), units(2), "{ty}: a letter and an emoji");
+        assert_eq!(check_input(MS, &c, "\u{1f600}"), OK, "{ty}: an emoji alone");
+        assert_eq!(check_input(MS, &c, "\u{d55c}\u{ae00}"), OK, "{ty}: two characters of the plane");
+        assert_eq!(check_input(MS, &c, "abc"), chars(2), "{ty}");
+    }
+    assert_eq!(check_input(MS, &mssql_text("sysname(128)", None), &"x".repeat(128)), OK);
+    assert_eq!(check_input(MS, &mssql_text("sysname(128)", None), &"x".repeat(129)), chars(128));
+    for ty in ["nvarchar(max)", "ntext", "xml"] {
+        assert_eq!(check_input(MS, &mssql_text(ty, None), &"\u{1f600}".repeat(5000)), OK, "{ty}");
+    }
+    for ty in ["binary(2)", "varbinary(2)"] {
+        let c = column(ty, ValueKind::Bytes, &[]);
+        assert_eq!(check_input(MS, &c, "0x"), OK, "{ty}");
+        assert_eq!(check_input(MS, &c, "0x0102"), OK, "{ty}");
+        assert_eq!(check_input(MS, &c, "0x010203"), bytes(2), "{ty}");
+        let form = Err(Invalid::NotBytes { form: BytesForm::ZeroX });
+        assert_eq!(check_input(MS, &c, "0x01020"), form, "{ty}: the form first");
+    }
+    let many = format!("0x{}", "AB".repeat(9000));
+    assert_eq!(check_input(MS, &column("varbinary(max)", ValueKind::Bytes, &[]), &many), OK);
+    assert_eq!(check_input(MS, &column("image", ValueKind::Bytes, &[]), &many), OK);
+    // A type of the user's: as the type it is over, which the structure names.
+    let over = |mut c: TableColumn, base: &str| {
+        c.column.base_type = Some(base.into());
+        c
+    };
+    let short = over(mssql_text("zz_short", None), "nvarchar(2)");
+    assert_eq!(check_input(MS, &short, "\u{1f600}a"), units(2));
+    assert_eq!(check_input(MS, &short, "\u{1f600}"), OK);
+    let fixed = over(mssql_text("zz_pair", None), "nchar(2)");
+    assert_eq!(check_input(MS, &fixed, "abc"), chars(2));
+    let hash = over(column("zz_hash", ValueKind::Bytes, &[]), "binary(2)");
+    assert_eq!(check_input(MS, &hash, "0x010203"), bytes(2));
+    assert_eq!(check_input(MS, &hash, "0x0102"), OK);
+    let latin = over(mssql_text("zz_code", Some("1252")), "varchar(2)");
+    assert_eq!(check_input(MS, &latin, "\u{e9}\u{e9}"), OK);
+    assert_eq!(check_input(MS, &latin, "abc"), chars(2));
+    assert_eq!(
+        check_input(MS, &latin, "\u{d55c}"),
+        Err(Invalid::NotInCodePage { character: '\u{d55c}', code_page: 1252 })
+    );
+    let utf8 = over(mssql_text("zz_code", Some("65001")), "varchar(2)");
+    assert_eq!(check_input(MS, &utf8, "\u{e9}\u{e9}"), Err(Invalid::TooManyBytes { max: 2 }));
+    let padded = over(mssql_text("zz_flag", Some("1252")), "char(2)");
+    assert_eq!(check_input(MS, &padded, "a "), Err(Invalid::TrailingSpaces));
+    let long = over(mssql_text("zz_note", None), "nvarchar(max)");
+    assert_eq!(check_input(MS, &long, &"\u{1f600}".repeat(5000)), OK);
+    // Without the type it is over (not read): its length is not known, and left to the server.
+    assert_eq!(check_input(MS, &mssql_text("zz_short", None), "\u{1f600}a"), OK);
+    assert_eq!(check_input(MS, &column("zz_hash", ValueKind::Bytes, &[]), "0x010203"), OK);
+}
+
+/// The UTF-16 count and the byte limit are SQL Server's: the other engines count an `nvarchar`
+/// (a synonym of MySQL's) in characters, and take bytes of any length at the cell.
+#[test]
+fn other_engines_keep_their_own_lengths() {
+    let c = column("varbinary(2)", ValueKind::Bytes, &[]);
+    assert_eq!(check_input(MY, &c, "0x010203"), OK);
+    assert_eq!(check_input(Dialect::Sqlite, &c, "0x010203"), OK);
+    assert_eq!(check_input(PG, &column("bytea", ValueKind::Bytes, &[]), "\\x010203"), OK);
+    assert_eq!(check_input(PG, &column("varchar(2)", ValueKind::Text, &[]), "\u{1f600}a"), OK);
+    assert_eq!(check_input(MY, &column("varchar(2)", ValueKind::Text, &[]), "\u{1f600}a"), OK);
 }

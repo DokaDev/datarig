@@ -161,6 +161,7 @@
 "db.apply_warnings" = "the server changed or dropped part of what was sent and only warned ({warnings})"
 "db.apply_warnings_unread" = "the server changed or dropped part of what was sent and only warned (the warnings could not be read)"
 "db.apply_notes_off" = "not sent: this session's sql_notes is off, so the server would not report a value it rounded. Turn it on (SET SESSION sql_notes = 1) and apply again"
+"db.apply_ansi_warnings_off" = "not sent: this session's ANSI_WARNINGS is off, so the server would cut a value too long for its column and say nothing. Turn it on (SET ANSI_WARNINGS ON) and apply again"
 "db.apply_kept" = "the changes failed, and undoing them left some in place: a table they changed does not take part in transactions"
 "db.commit_unknown" = "the connection ended while committing: whether the commit happened is not known, so check the data"
 "db.reserved_savepoint" = "savepoint names starting with datarig_ are datarig's own: choose another name"

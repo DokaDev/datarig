@@ -490,6 +490,7 @@ async fn table_structure_reads_the_catalog_in_one_statement() {
         enum_labels: Vec::new(),
         collation: None,
         invisible: false,
+        base_type: None,
     };
     assert_eq!(
         child.columns,
