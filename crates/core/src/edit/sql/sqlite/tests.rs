@@ -166,7 +166,8 @@ fn one_of_several_identical_rows_is_not_written() {
     b.set(&[(3, 1)], &text("z"), orig);
     assert_eq!(run(&t, &b, &[(3, 2)], &[(3, Choice::One)]), Err(PlanError::NoOneOfK { row: 3 }));
     let all = run(&t, &b, &[(3, 2)], &[(3, Choice::All)]).unwrap();
-    assert!(all[1].starts_with(r#"UPDATE "main"."items" SET "name" = 'z' WHERE "#), "{all:?}");
+    assert_eq!(all[1], r#"SELECT * FROM "main"."items" WHERE 0"#, "the table's columns, before the write");
+    assert!(all[2].starts_with(r#"UPDATE "main"."items" SET "name" = 'z' WHERE "#), "{all:?}");
 }
 
 /// A row found by its values is counted first, with a plain read on the allowlist of a count.

@@ -13,7 +13,7 @@ use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, ColumnMeta, DbCommand, DbError, DbEvent, Outcome,
 };
-use datarig_core::edit::{Expect, Step};
+use datarig_core::edit::Step;
 use datarig_core::policy::{CommitRule, Confirm, Policy};
 use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::{Label, Lang, Msg};
@@ -181,15 +181,7 @@ fn shortest(h: &Harness) -> Option<String> {
 
 /// Every step of `steps` stood, affecting the rows it expected, nothing returned.
 fn stood(steps: &[Step]) -> Vec<AppliedStep> {
-    steps
-        .iter()
-        .map(|s| {
-            let n = match s.expect {
-                Expect::Rows(n) | Expect::Affected(n) => n,
-            };
-            AppliedStep { count: n, ..AppliedStep::default() }
-        })
-        .collect()
+    steps.iter().map(|s| AppliedStep { count: s.expect.count(), ..AppliedStep::default() }).collect()
 }
 
 fn screen(h: &mut Harness, w: u16, hh: u16) -> String {

@@ -219,6 +219,11 @@ impl<F: Family> EditSql for F {
         ""
     }
 
+    /// A temporary table of the same name is the one it reads, as the writes do.
+    fn columns(&self, t: &TableRef) -> String {
+        format!("SELECT * FROM {} WHERE FALSE", self.table(t))
+    }
+
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {
         let set: Vec<String> = set.iter().map(|(c, v)| format!("{} = {v}", self.column(&c.column.name))).collect();
         Some(format!("UPDATE {} SET {} WHERE {}{}", self.table(t), set.join(", "), w.as_str(), tail(scope)))

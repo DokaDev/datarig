@@ -2,8 +2,10 @@
 //! give, fixed before anything runs: what the preview shows is what is sent.
 //!
 //! In order: a check of every existing row the changes touch (it locks the row and counts the
-//! rows its condition matches, before anything is written), then the deletes, the updates and
-//! the inserts. Deleting first frees unique values the new rows may take.
+//! rows its condition matches, before anything is written), then, when a change is for one or
+//! all of several rows the same in every column, a read of the table's columns as the session
+//! that applies it has them ([`Expect::Columns`]), then the deletes, the updates and the inserts.
+//! Deleting first frees unique values the new rows may take.
 //!
 //! This is the only code that asks a format for an `UPDATE` or a `DELETE`, and the condition it
 //! gives is never empty: every statement is read back as a statement of the format's language
@@ -37,12 +39,43 @@ impl Where {
 }
 
 /// What a statement must give for the changes to stand.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expect {
     /// A check: this many rows returned.
     Rows(u64),
     /// A write: this many rows changed (matched).
     Affected(u64),
+    /// A read of the table that returns no row ([`EditSql::columns`]): it lists exactly these
+    /// columns, the ones `SELECT *` gives of the table the rows were found the same in
+    /// ([`Expect::columns_are`]). Rows the same in every column the structure lists may differ
+    /// in a column the table has only on the session that applies the change (a temporary table
+    /// of the same name, another server behind a proxy): one or all of them stands only when
+    /// that session's table has these columns and no other.
+    Columns(Vec<String>),
+}
+
+impl Expect {
+    /// The rows the statement must return or change: none for a read of the columns.
+    pub fn count(&self) -> u64 {
+        match self {
+            Expect::Rows(n) | Expect::Affected(n) => *n,
+            Expect::Columns(_) => 0,
+        }
+    }
+
+    /// For [`Expect::Columns`], whether `got` (the columns a read listed, as the server names
+    /// them) are exactly these: each name byte for byte, as many times, in any order. Both name
+    /// the columns as the server stores them, so a name that differs at all (in case too) is
+    /// another column. Never for another expectation.
+    pub fn columns_are(&self, got: &[String]) -> bool {
+        fn sorted(names: &[String]) -> Vec<&str> {
+            let mut v: Vec<&str> = names.iter().map(String::as_str).collect();
+            v.sort_unstable();
+            v
+        }
+        let Expect::Columns(want) = self else { return false };
+        sorted(want) == sorted(got)
+    }
 }
 
 /// What a statement is for.
@@ -265,12 +298,21 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         return Err(PlanError::NotShown { origin: Origin::New(id), column });
     }
     let (mut checks, mut deletes, mut updates, mut inserts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut columns = None;
     for (row, e) in b.rows() {
         let origin = Origin::Row(row);
         let (w, n, scope) = row_checks(t, row, e, f, facts)?;
         let check = f.check(&t.table, &w);
         verify(f, &t.table, &check, Kind::Check(&w))?;
         checks.push(Step { sql: check, expect: Expect::Rows(n), origin, one: false });
+        // Several rows matched: the user chose one or all of rows the same in every column
+        // ([`row_checks`]). Once for the Apply, after the checks (whose locks keep the table as
+        // it is until the end) and before any write.
+        if n > 1 && columns.is_none() {
+            let sql = f.columns(&t.table);
+            verify(f, &t.table, &sql, Kind::Columns)?;
+            columns = Some(Step { sql, expect: Expect::Columns(listed(t)), origin, one: false });
+        }
         let affected = Expect::Affected(if scope == Scope::One { 1 } else { n });
         let sql = write_sql(t, row, e, f, &w, scope)?;
         let kind = if e.delete { Kind::Delete(&w, scope) } else { Kind::Update(&w, scope) };
@@ -284,8 +326,22 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         verify(f, &t.table, &sql, Kind::Insert)?;
         inserts.push(Step { sql, expect: Expect::Affected(1), origin: Origin::New(d.id), one: false });
     }
-    let steps = checks.into_iter().chain(deletes).chain(updates).chain(inserts).collect();
+    let steps = checks.into_iter().chain(columns).chain(deletes).chain(updates).chain(inserts).collect();
     Ok(Plan { steps, counts: b.counts() })
+}
+
+/// The columns `SELECT *` lists of target `t`'s table as its structure has them: each table
+/// column of the result once, but those `SELECT *` leaves out (invisible). Rows are a choice
+/// only when the result shows every column of the table ([`Duplicates::Choose`]), so these are
+/// all of them.
+fn listed(t: &EditTarget) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for c in t.columns.iter().flatten().filter(|c| !c.column.invisible) {
+        if !names.contains(&c.column.name) {
+            names.push(c.column.name.clone());
+        }
+    }
+    names
 }
 
 /// Every reason the changes cannot be applied, of every row, in the order [`plan`] meets them:
@@ -410,6 +466,8 @@ enum Kind<'a> {
     Count(&'a Where),
     /// A read that locks the rows `w` matches.
     Check(&'a Where),
+    /// A read of the table's columns that returns no row.
+    Columns,
     Update(&'a Where, Scope),
     Delete(&'a Where, Scope),
     Insert,
@@ -438,6 +496,10 @@ fn verify(f: &dyn EditSql, t: &TableRef, sql: &str, kind: Kind) -> Result<(), Pl
         Kind::Check(w) => {
             let read = matches!(r.class, Class::Read | Class::Write) && !r.writes;
             first == "SELECT" && read && reads(w, f.check_hint())
+        }
+        Kind::Columns => {
+            let every = sql.starts_with(&format!("SELECT * FROM {} WHERE ", f.table(t)));
+            every && r.class == Class::Read && !r.writes
         }
         Kind::Update(w, scope) => {
             let head = format!("UPDATE {} SET ", f.table(t));

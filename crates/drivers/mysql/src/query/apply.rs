@@ -3,7 +3,8 @@
 //! its rows came from). Each step is one request; a check's count is the rows it returned, a
 //! write's the rows it matched (the session runs with `CLIENT_FOUND_ROWS`, so a value set to
 //! what it was counts). The count is compared with the one it must give before the next goes
-//! out.
+//! out, and so are the columns a read of the table's columns lists (the name reaches the
+//! temporary table there too).
 //!
 //! Inside the user's transaction (or one opened for manual commit) the steps run under the
 //! driver's savepoint [`SAVEPOINT`]: released when every step stood, rolled back to otherwise,
@@ -53,13 +54,6 @@ fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
     ApplyFailure { step, why: ApplyError::Db(error) }
 }
 
-/// The count a step must give.
-fn wanted(expect: Expect) -> u64 {
-    match expect {
-        Expect::Rows(n) | Expect::Affected(n) => n,
-    }
-}
-
 /// What one step did ([`run_step`]).
 struct Ran {
     /// The rows it returned (when it returns rows) or matched.
@@ -68,16 +62,21 @@ struct Ran {
     insert_id: Option<u64>,
     /// The warnings (and notes) the server reported with its answer.
     warnings: u16,
+    /// The names of the columns it returned, as the session reads them; none for a write.
+    columns: Vec<String>,
 }
 
 /// Run one step.
 async fn run_step(conn: &mut Conn, sql: &str) -> Result<Ran, mysql_async::Error> {
     let mut qr = conn.query_iter(sql).await?;
-    let returns = qr.columns().is_some_and(|c| !c.is_empty());
+    let columns: Vec<String> =
+        qr.columns().map(|c| c.iter().map(|c| c.name_str().into_owned()).collect()).unwrap_or_default();
+    let returns = !columns.is_empty();
     let rows = drain(&mut qr).await?;
     let (affected, insert_id, warnings) = (qr.affected_rows(), qr.last_insert_id(), qr.warnings());
     rest(&mut qr).await?;
-    Ok(Ran { count: if returns { rows } else { affected }, insert_id: insert_id.filter(|n| *n > 0), warnings })
+    let count = if returns { rows } else { affected };
+    Ok(Ran { count, insert_id: insert_id.filter(|n| *n > 0), warnings, columns })
 }
 
 /// The most warnings of a step an Apply's failure shows.
@@ -176,7 +175,7 @@ pub(super) async fn apply(
         ApplyTx::Keep { .. } => Mode::Keep,
     };
     // A check's rows come whatever the session's limit is: one that could cut them is reset.
-    let most = steps.iter().filter_map(|st| matches!(st.expect, Expect::Rows(_)).then_some(wanted(st.expect))).max();
+    let most = steps.iter().filter_map(|st| matches!(st.expect, Expect::Rows(_)).then_some(st.expect.count())).max();
     if let (Some(most), Some(limit)) = (most, s.limit.current)
         && limit <= most
     {
@@ -236,8 +235,13 @@ pub(super) async fn apply(
                 failed = Some((fail(Some(i), DbError::ApplyWarnings(shown)), None));
                 break;
             }
-            Ok(ran) if ran.count != wanted(step.expect) => {
+            Ok(ran) if ran.count != step.expect.count() => {
                 failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Count { got: ran.count } }, None));
+                break;
+            }
+            // The table there has other columns than the rows were found the same in.
+            Ok(ran) if matches!(step.expect, Expect::Columns(_)) && !step.expect.columns_are(&ran.columns) => {
+                failed = Some((ApplyFailure { step: Some(i), why: ApplyError::Columns { got: ran.columns } }, None));
                 break;
             }
             Ok(Ran { count, insert_id, .. }) => {

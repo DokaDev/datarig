@@ -2,7 +2,8 @@
 //! transaction on the tab's own session. A check's count is the rows it returned, a write's the
 //! rows it changed (`sqlite3_changes`: the rows its condition matched, a value set to what it
 //! was included, a trigger's own changes not); each count is compared with the one it must
-//! give before the next step runs.
+//! give before the next step runs, and the columns a read of the table's columns lists with
+//! those it must list.
 //!
 //! Outside the user's transaction the steps run in one of their own that takes the file's write
 //! lock at its start (`BEGIN IMMEDIATE`, waiting for it as long as the session's lock wait
@@ -32,26 +33,21 @@ fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
     ApplyFailure { step, why: ApplyError::Db(error) }
 }
 
-/// The count a step must give.
-fn wanted(expect: Expect) -> u64 {
-    match expect {
-        Expect::Rows(n) | Expect::Affected(n) => n,
-    }
-}
-
-/// Run one step: the rows a check returned, or the rows a write changed.
-fn run_step(conn: &Connection, step: &Step) -> rusqlite::Result<u64> {
+/// Run one step: the rows a check (or a read of the table's columns) returned, or the rows a
+/// write changed; with the names of the columns it returns (none for a write).
+fn run_step(conn: &Connection, step: &Step) -> rusqlite::Result<(u64, Vec<String>)> {
     let mut stmt = conn.prepare(&step.sql)?;
     match step.expect {
-        Expect::Rows(_) => {
+        Expect::Rows(_) | Expect::Columns(_) => {
+            let names = stmt.column_names().map(str::to_string).collect();
             let mut rows = stmt.query([])?;
             let mut n = 0u64;
             while rows.next()?.is_some() {
                 n += 1;
             }
-            Ok(n)
+            Ok((n, names))
         }
-        Expect::Affected(_) => Ok(stmt.execute([])? as u64),
+        Expect::Affected(_) => Ok((stmt.execute([])? as u64, Vec::new())),
     }
 }
 
@@ -88,11 +84,17 @@ pub(crate) fn apply(s: &mut Served<'_>, id: u64, steps: &[Step], rule: ApplyTx) 
             break;
         }
         match run_step(s.conn, step) {
-            Ok(count) if count != wanted(step.expect) => {
+            Ok((count, _)) if count != step.expect.count() => {
                 failed = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: count } });
                 break;
             }
-            Ok(count) => done.push(AppliedStep { count, ..AppliedStep::default() }),
+            // The table the name reaches here has other columns than the rows were found the
+            // same in.
+            Ok((_, got)) if matches!(step.expect, Expect::Columns(_)) && !step.expect.columns_are(&got) => {
+                failed = Some(ApplyFailure { step: Some(i), why: ApplyError::Columns { got } });
+                break;
+            }
+            Ok((count, _)) => done.push(AppliedStep { count, ..AppliedStep::default() }),
             Err(e) => {
                 failed = Some(fail(Some(i), db_error(e)));
                 break;

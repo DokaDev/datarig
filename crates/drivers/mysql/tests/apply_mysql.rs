@@ -349,7 +349,7 @@ async fn a_server_that_takes_edits_says_so_and_a_keyed_apply_commits_with_the_in
     b.delete(&[1], e.orig());
     b.add(2, None, vec![Value::Default, text("added"), Value::Default]);
     let plan = e.plan(&mut c, &b, &[]).await;
-    let expects: Vec<Expect> = plan.steps.iter().map(|s| s.expect).collect();
+    let expects: Vec<Expect> = plan.steps.iter().map(|s| s.expect.clone()).collect();
     assert_eq!(
         expects,
         [Expect::Rows(1), Expect::Rows(1), Expect::Affected(1), Expect::Affected(1), Expect::Affected(1)]
@@ -465,7 +465,7 @@ async fn identical_rows_of_a_keyless_table_change_one_or_all_and_text_compares_e
     let mut b = EditBatch::new();
     b.set(&[(same, 1)], &text("one"), e.orig());
     let plan = e.plan(&mut c, &b, &[(same, Choice::One)]).await;
-    assert_eq!(counts(&c.apply(plan.steps, ApplyTx::Commit).await.expect("applied")), [3, 1]);
+    assert_eq!(counts(&c.apply(plan.steps, ApplyTx::Commit).await.expect("applied")), [3, 0, 1]);
     // Grouped in a collation that tells every one of them apart (`utf8mb4_bin` pads): the
     // server's binary NO PAD one, as the engine's writer compares under (`utf8mb4_0900_bin` is
     // only in some MariaDB versions).
@@ -490,7 +490,7 @@ async fn identical_rows_of_a_keyless_table_change_one_or_all_and_text_compares_e
     let mut b = EditBatch::new();
     b.set(&[(same, 1)], &text("all"), e.orig());
     let plan = e.plan(&mut c, &b, &[(same, Choice::All)]).await;
-    assert_eq!(counts(&c.apply(plan.steps, ApplyTx::Commit).await.expect("applied")), [2, 2]);
+    assert_eq!(counts(&c.apply(plan.steps, ApplyTx::Commit).await.expect("applied")), [2, 0, 2]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -535,9 +535,94 @@ async fn just_one_of_identical_rows_is_refused_while_the_binary_log_keeps_statem
     // MIXED logs a statement with LIMIT as rows: sent, whatever the session's row limit.
     c.ok("SET SESSION binlog_format = 'MIXED'").await;
     c.ok("SET SESSION sql_select_limit = 0").await;
-    assert_eq!(counts(&c.apply(one.steps, ApplyTx::Commit).await.expect("applied")), [2, 1]);
+    assert_eq!(counts(&c.apply(one.steps, ApplyTx::Commit).await.expect("applied")), [2, 0, 1]);
     c.ok("SET SESSION sql_select_limit = DEFAULT").await;
     assert_eq!(cells(&c.rows(&sorted).await), [[Some("1"), Some("one")], [Some("1"), Some("same")]]);
+}
+
+/// A temporary table of the edited table's name, with one column more, on the session that
+/// applies the change (where the result's rows came from, as the name reaches it there). The
+/// structure, read by a metadata session of its own, has only the permanent table's columns, so
+/// rows that look the same may differ in the temporary table's other column. Neither one nor all
+/// of them is applied: the read of the table's columns, after the check and before the write,
+/// lists the temporary table's, and nothing changes in either table.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_or_all_is_refused_where_a_temporary_table_of_another_shape_takes_the_name() {
+    let Some(url) = url("one_or_all_is_refused_where_a_temporary_table_of_another_shape_takes_the_name") else {
+        return;
+    };
+    let t = Table::make(
+        &url,
+        "shadow",
+        &["CREATE TABLE {t} (k INT, v VARCHAR(10))", "INSERT INTO {t} VALUES (1, 'same'), (1, 'same')"],
+    )
+    .await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok(&format!("CREATE TEMPORARY TABLE {} (k INT, v VARCHAR(10), w VARCHAR(10))", t.q())).await;
+    c.ok(&format!("INSERT INTO {} VALUES (1, 'same', 'p'), (1, 'same', 'q')", t.q())).await;
+    let select = format!("SELECT k, v FROM {}", t.q());
+    let e = Editing::new(&url, &mut c, &t, &select).await;
+    let choose = edit::Identity::Values { columns: vec![0, 1], duplicates: edit::Duplicates::Choose };
+    assert_eq!(e.target.identity, choose, "the structure's table: every column shown");
+    let temporary = format!("SELECT k, v, w FROM {} ORDER BY w", t.q());
+    let held = [[Some("1"), Some("same"), Some("p")], [Some("1"), Some("same"), Some("q")]];
+    assert_eq!(cells(&c.rows(&temporary).await), held);
+    for choice in [Choice::All, Choice::One] {
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("changed"), e.orig());
+        let plan = e.plan(&mut c, &b, &[(0, choice)]).await;
+        let got = c.apply(plan.steps.clone(), ApplyTx::Commit).await.map(|done| done.len());
+        let rows = c.rows(&temporary).await;
+        // Refused at the read of the table's columns, the temporary table's rows as they were.
+        let listed = ApplyError::Columns { got: vec!["k".into(), "v".into(), "w".into()] };
+        let refused = Err(ApplyFailure { step: Some(1), why: listed });
+        assert_eq!((got, cells(&rows)), (refused, held.map(Vec::from).to_vec()), "{choice:?}");
+        let read = plan.steps.iter().position(|s| s.expect == Expect::Columns(vec!["k".into(), "v".into()]));
+        assert_eq!(read, Some(1), "{choice:?}: after the check, before the write: {:?}", plan.steps);
+    }
+    c.ok(&format!("DROP TEMPORARY TABLE {}", t.q())).await;
+    let permanent = format!("{select} ORDER BY v");
+    assert_eq!(cells(&c.rows(&permanent).await), [[Some("1"), Some("same")], [Some("1"), Some("same")]]);
+}
+
+/// An `INVISIBLE` column (MySQL 8.0.23 on, MariaDB), which `SELECT *` leaves out, is a column
+/// the structure lists: rows that look the same in a result without it may differ in it, so
+/// neither one nor all of them is offered, as for any column the result does not show. Shown by
+/// name, the rows are found by it too, and each matches one.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_that_may_differ_in_an_invisible_column_are_not_one_or_all() {
+    let Some(url) = url("rows_that_may_differ_in_an_invisible_column_are_not_one_or_all") else { return };
+    let t = Table::make(
+        &url,
+        "invisible",
+        &[
+            "CREATE TABLE {t} (k INT, v VARCHAR(10), w VARCHAR(10) INVISIBLE)",
+            "INSERT INTO {t} (k, v, w) VALUES (1, 'same', 'p'), (1, 'same', 'q')",
+        ],
+    )
+    .await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let select = format!("SELECT * FROM {}", t.q());
+    let e = Editing::new(&url, &mut c, &t, &select).await;
+    assert!(
+        matches!(e.target.identity, edit::Identity::Values { duplicates: edit::Duplicates::Refuse, .. }),
+        "{:?}",
+        e.target.identity
+    );
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &text("changed"), e.orig());
+    for choice in [Choice::All, Choice::One] {
+        let got = e.try_plan(&mut c, &b, &[(0, choice)]).await;
+        assert_eq!(got.map(|p| p.steps.len()), Err(PlanError::Ambiguous { row: 0, matches: 2 }), "{choice:?}");
+    }
+    let select = format!("SELECT k, v, w FROM {} ORDER BY w", t.q());
+    let e = Editing::new(&url, &mut c, &t, &select).await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &text("changed"), e.orig());
+    let plan = e.plan(&mut c, &b, &[]).await;
+    assert_eq!(counts(&c.apply(plan.steps, ApplyTx::Commit).await.expect("applied")), [1, 1]);
+    let rows = c.rows(&select).await;
+    assert_eq!(cells(&rows), [[Some("1"), Some("changed"), Some("p")], [Some("1"), Some("same"), Some("q")]]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

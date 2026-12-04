@@ -97,6 +97,9 @@
 "edit.preview.checks_wait" = "Row checks (lock)"
 "edit.preview.writes" = "Writes"
 "edit.preview.expect" = { one = "expect {count}", other = "expect {count}" }
+"edit.preview.columns" = "Table columns (rows that look the same)"
+"edit.preview.expect_columns" = { one = "expect {count} column", other = "expect {count} columns" }
+"edit.preview.part_columns" = "columns"
 "edit.preview.not_text" = { one = "(not UTF-8 text: {count} byte)", other = "(not UTF-8 text: {count} bytes)" }
 "edit.preview.cut" = { one = "…{count} more character…", other = "…{count} more characters…" }
 "edit.preview.part_set" = "set"
@@ -153,6 +156,8 @@
 "edit.applied_savepoint" = "A savepoint statement ran; re-run the query to see the table"
 "edit.failed.changed" = "{row} · was changed or deleted since it was read. Nothing was applied. Re-run the query to see the current values."
 "edit.failed.count" = { one = "{row} · now matches {count} row, not {expected}. Nothing was applied.", other = "{row} · now matches {count} rows, not {expected}. Nothing was applied." }
+"edit.failed.columns" = "{row} · on this session the table's columns differ from those read (more: {more}; missing: {missing}), so rows that look the same may differ. Nothing was applied."
+"edit.failed.columns_none" = "none"
 "edit.failed.locked" = "{row} · is locked by another session. Nothing was applied."
 "edit.failed.db" = "{row} · {error}. Nothing was applied. Statement: {sql}"
 "edit.failed.kept" = "{row} · the change failed, and undoing it left some changes in place: a table they changed does not take part in transactions. Re-run the query to see the current values."
