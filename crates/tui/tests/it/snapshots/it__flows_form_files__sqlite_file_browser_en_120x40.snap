@@ -17,7 +17,7 @@ expression: backend
 "│         │             ╭ Database file ───────────────────────────────────────────────────────╮             │         │"
 "│         │ Driver      │  ../                                                                 │             │         │"
 "│         │ Name        │▾ ~/data/                                                             │             │         │"
-"│         │ File        │  ▸ old/                                                              │ never crea… │         │"
+"│         │ File        │  ▸ old/                                                              │             │         │"
 "│         │             │    archive.db                                                        │             │         │"
 "│         │             │    notes.md                                                          │             │         │"
 "│         │             │    shop.db                                                           │             │         │"
