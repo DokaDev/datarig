@@ -230,6 +230,13 @@ impl App {
     /// wrote in (read, and blank) does not come back: the workspace never starts with a blank
     /// unbound console; its file goes. One that holds text comes back as it was.
     fn restored_tab(&mut self, state: &Path, t: &TabState, problems: &mut ConsoleProblems) -> Option<Tab> {
+        // A file from disk: this build opens no file tabs. The tab is kept as it is, as one of a
+        // kind it does not know (unknown is not absent), and its unsaved text stays in the state
+        // directory.
+        if t.kind == workspace::TabKind::File {
+            self.unknown_tabs.push(workspace::tab_text(t));
+            return None;
+        }
         let profile = t.profile.filter(|p| self.profile(*p).is_some());
         let kept = t.profile.filter(|p| self.profile(*p).is_none());
         let unbound = t.profile.is_none();
@@ -278,11 +285,11 @@ impl App {
             tab.pane = pane;
             return Some(tab);
         }
-        let (text, stamp, script, written) = match (&t.kind, &t.script) {
+        let (text, read, script, written) = match (&t.kind, &t.script) {
             (workspace::TabKind::Script, Some(path)) => {
                 let read = self.scripts.as_ref().map(|s| s.read(path));
                 match read {
-                    Some(Ok((text, stamp))) => (text, Some(stamp), Some(path.clone()), true),
+                    Some(Ok(f)) => (f.text, Some((f.seen, f.format)), Some(path.clone()), true),
                     _ => {
                         let name = path.clone();
                         self.notices.push(Notice::new(Msg::ScriptsRestoreMissing { name }, Level::Warning));
@@ -321,7 +328,10 @@ impl App {
         tab.doc.script = script;
         tab.doc.saved = text;
         tab.doc.written = written;
-        tab.doc.stamp = stamp;
+        if let Some((seen, format)) = read {
+            tab.doc.seen = Some(seen);
+            tab.doc.format = format;
+        }
         tab.doc.lazy_connect = profile.is_some();
         tab.doc.kept_profile = kept;
         tab.doc.console_no = if kind == TabKind::Console { t.console } else { 0 };
@@ -366,6 +376,7 @@ impl App {
                     .map(|q| q.order.iter().filter(|k| k.origin == KeyOrigin::User).cloned().collect())
                     .unwrap_or_default(),
                 limit: q.and_then(|q| q.limit),
+                file: None,
             })
             .collect();
         WorkspaceState {
@@ -438,6 +449,7 @@ impl App {
             SaveError::Exists(_) => Msg::Label(Label::IoExists),
             SaveError::Conflict => self.conflict_later(),
             SaveError::Missing => Msg::Label(Label::IoNotFound),
+            SaveError::ReadOnly => Msg::ScriptsReadOnly { key: self.key_for(Action::ScriptSaveAs, Ctx::Nav) },
         }
     }
 
@@ -495,7 +507,7 @@ impl App {
                 if t.doc.conflict {
                     return Saved::Conflict;
                 }
-                store.save(path, &text, t.doc.stamp).map(Some)
+                store.save(path, &text, t.doc.format, t.doc.seen).map(Some)
             }
             (Some(_), None) => return Saved::Ok,
             (None, _) => match state {
@@ -506,12 +518,12 @@ impl App {
             },
         };
         match result {
-            Ok(stamp) => {
+            Ok(seen) => {
                 t.doc.saved = text;
                 t.doc.saved_version = Some(version);
                 t.doc.written = true;
-                if stamp.is_some() {
-                    t.doc.stamp = stamp;
+                if seen.is_some() {
+                    t.doc.seen = seen;
                 }
                 t.doc.save_error = None;
                 Saved::Ok

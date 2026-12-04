@@ -9,6 +9,7 @@ use super::persist::Saved;
 use super::*;
 use datarig_core::scripts::name::NameError;
 use datarig_core::scripts::{self, display_name, is_within, stem_path};
+use datarig_core::textfile::Seen;
 
 /// The message of a name that cannot be a saved query's (in `store`: a name a folder has says
 /// so).
@@ -51,10 +52,16 @@ impl App {
                 if self.tab().doc.conflict {
                     return self.script_conflict(id, self.scripts.as_ref().is_some_and(|s| s.stamp(&path).is_none()));
                 }
-                if self.save_tab(id) == Saved::Ok {
-                    self.sync_binding(id);
-                    let name = display_name(&path, false).to_string();
-                    self.flash(Notice::new(Msg::ScriptsSaved { name }, Level::Success));
+                match self.save_tab(id) {
+                    Saved::Ok => {
+                        self.sync_binding(id);
+                        let name = display_name(&path, false).to_string();
+                        self.flash(Notice::new(Msg::ScriptsSaved { name }, Level::Success));
+                    }
+                    // Asked for, a save that fails says why every time (an autosave only the
+                    // first time).
+                    Saved::Failed(error) => self.flash(Notice::new(Msg::ScriptsSaveFailed { error }, Level::Error)),
+                    Saved::Conflict => {}
                 }
             }
         }
@@ -86,8 +93,11 @@ impl App {
         }
         let (text, profile, console) = (t.editor.text(), t.saved_profile(), t.doc.console_id.clone());
         let was_console = t.doc.script.is_none();
-        let written = if replace { store.save(&path, &text, None) } else { store.create(&path, &text) };
-        let stamp = match written {
+        // Saved under a new name, the text keeps the form of its file (a console's: UTF-8, LF).
+        let format = t.doc.format;
+        let written =
+            if replace { store.save(&path, &text, format, None) } else { store.create_as(&path, &text, format) };
+        let seen = match written {
             Ok(s) => s,
             Err(scripts::SaveError::Exists(p)) => return Err(exists_label(store, &p)),
             Err(e) => {
@@ -116,7 +126,7 @@ impl App {
             t.doc.script = Some(path.clone());
             t.doc.saved = text;
             t.doc.written = true;
-            t.doc.stamp = Some(stamp);
+            t.doc.seen = Some(seen);
             t.doc.save_due = None;
             t.doc.save_error = None;
             t.doc.conflict = false;
@@ -138,8 +148,8 @@ impl App {
             return;
         }
         let Some(store) = self.scripts.as_ref() else { return };
-        let (text, stamp) = match store.read(path) {
-            Ok(r) => r,
+        let f = match store.read(path) {
+            Ok(f) => f,
             Err(e) => {
                 self.refresh_scripts();
                 let name = path.to_string();
@@ -150,13 +160,14 @@ impl App {
         let binding = store.binding(path);
         let profile = binding.filter(|p| self.profile(*p).is_some());
         self.leave_tab();
-        let id = self.tabs.open(TabKind::Script, profile, Editor::new(&text));
+        let id = self.tabs.open(TabKind::Script, profile, Editor::new(&f.text));
         self.sync_tab_language(id);
         if let Some(t) = self.tabs.get_mut(id) {
             t.doc.script = Some(path.to_string());
-            t.doc.saved = text;
+            t.doc.saved = f.text;
             t.doc.written = true;
-            t.doc.stamp = Some(stamp);
+            t.doc.seen = Some(f.seen);
+            t.doc.format = f.format;
             t.doc.lazy_connect = profile.is_some();
             t.doc.kept_profile = binding.filter(|_| profile.is_none());
         }
@@ -225,12 +236,13 @@ impl App {
                 self.overlays.close(OverlayKind::Confirm);
                 let Some(path) = self.tabs.get(id).and_then(|t| t.script().map(str::to_string)) else { return };
                 let text = self.tabs.get(id).map(|t| t.editor.text()).unwrap_or_default();
-                let r = self.scripts.as_ref().map(|s| s.save(&path, &text, None));
+                let format = self.tabs.get(id).map(|t| t.doc.format).unwrap_or_default();
+                let r = self.scripts.as_ref().map(|s| s.save(&path, &text, format, None));
                 match r {
-                    Some(Ok(stamp)) => {
+                    Some(Ok(seen)) => {
                         if let Some(t) = self.tabs.get_mut(id) {
                             t.doc.conflict = false;
-                            t.doc.stamp = Some(stamp);
+                            t.doc.seen = Some(seen);
                             t.doc.saved = text;
                             t.doc.written = true;
                         }
@@ -256,8 +268,8 @@ impl App {
     /// Replace tab `id`'s text with its file's (the edits since the last save are dropped).
     fn reload_script(&mut self, id: TabId) {
         let Some(path) = self.tabs.get(id).and_then(|t| t.script().map(str::to_string)) else { return };
-        let (text, stamp) = match self.scripts.as_ref().map(|s| s.read(&path)) {
-            Some(Ok(r)) => r,
+        let f = match self.scripts.as_ref().map(|s| s.read(&path)) {
+            Some(Ok(f)) => f,
             Some(Err(e)) => {
                 let (name, error) = (path.clone(), self.io_text(&e));
                 return self.flash(Notice::new(Msg::ScriptsOpenFailed { name, error }, Level::Error));
@@ -266,12 +278,13 @@ impl App {
         };
         if let Some(t) = self.tabs.get_mut(id) {
             let (row, col) = (t.editor.row, t.editor.col);
-            t.replace_editor(Editor::new(&text));
+            t.replace_editor(Editor::new(&f.text));
             t.editor.row = row.min(t.editor.lines.len() - 1);
             t.editor.col = col;
-            t.doc.saved = text;
+            t.doc.saved = f.text;
             t.doc.written = true;
-            t.doc.stamp = Some(stamp);
+            t.doc.seen = Some(f.seen);
+            t.doc.format = f.format;
             t.doc.conflict = false;
             t.popup = None;
         }
@@ -345,7 +358,9 @@ impl App {
             let Some(t) = self.tabs.get_mut(id) else { continue };
             if let Some(p) = t.doc.script.clone() {
                 let moved = format!("{to}{}", &p[from.len()..]);
-                t.doc.stamp = self.scripts.as_ref().and_then(|s| s.stamp(&moved));
+                // The same bytes under another name: the version keeps its hash.
+                let stamp = self.scripts.as_ref().and_then(|s| s.stamp(&moved));
+                t.doc.seen = t.doc.seen.zip(stamp).map(|(seen, stamp)| Seen { stamp, ..seen });
                 t.doc.script = Some(moved);
             }
         }

@@ -249,8 +249,10 @@ first_frame_ms_p95_max = 250.0
 # 31.192 MiB on the CI's Linux x86_64. A scratch link of the SQL Server client (tiberius, vendored:
 # a TLS login, a batch whose every value is decoded, a cancel) brings it to 31.776 MiB there
 # (+0.584 MiB), within 32 MiB. With the SQL Server driver's sessions (statements, results,
-# cancel) the binary is 32.051 MiB there: 33 MiB, as features may grow it.
-binary_mib_max = 33.0
+# cancel) the binary is 32.051 MiB there: 33 MiB, as features may grow it. Reading and writing
+# text files from disk (strict UTF-8 and UTF-16 decoding, the line endings, the file hash) brings
+# it to 33.013 MiB there (32.991 -> 33.013 MiB): 34 MiB.
+binary_mib_max = 34.0
 
 [plan]
 # A plan of 666 nodes (40 joins deep with a subplan each, parallel workers, a CTE, an Append

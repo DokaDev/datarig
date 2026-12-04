@@ -130,6 +130,13 @@ selection, as one undo step. It never runs on its own.
   saves (a console asks for a name), `Space s a` saves as, `Space s o` or `:e` opens one.
 - Every tab is autosaved, and the workspace (tabs, cursors, open folders) is restored at the
   next start. Closed consoles go to a trash: `:recover` brings one back.
+- A saved query may be UTF-8, with or without a byte order mark, or UTF-16 behind its byte order
+  mark. The mark is never sent to the server, and a save writes the file back as it was found:
+  its encoding, its mark and its line endings (CRLF lines are edited as lines). A file in any
+  other encoding does not open, so no character is ever lost.
+- A saved query whose file was made read-only outside datarig is never saved over, and its
+  permissions are never changed: the tab shows `*` and says why, and `Space s a` saves the text
+  as another query. Once the file may be written again, the next autosave writes it.
 
 ## Your own editor, and suspending
 
