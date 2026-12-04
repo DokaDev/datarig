@@ -177,10 +177,13 @@ fn one_of_several_identical_rows_is_picked_by_its_place() {
             w(r)
         )
     };
-    assert_eq!(steps[2], format!(r#"DELETE FROM "public"."Users" WHERE {}"#, one(2)));
-    assert_eq!(steps[3], format!(r#"UPDATE "public"."Users" SET "name" = 'x' WHERE {} RETURNING *"#, one(1)));
+    // The table's columns, read after the checks and before any write.
+    assert_eq!(steps[2], r#"SELECT * FROM "public"."Users" WHERE false"#);
+    assert_eq!(steps[3], format!(r#"DELETE FROM "public"."Users" WHERE {}"#, one(2)));
+    assert_eq!(steps[4], format!(r#"UPDATE "public"."Users" SET "name" = 'x' WHERE {} RETURNING *"#, one(1)));
     let all = run(&t, &b, &[(1, 3), (2, 2)], &[(1, Choice::All), (2, Choice::All)]);
-    assert_eq!(all[3], format!(r#"UPDATE "public"."Users" SET "name" = 'x' WHERE {} RETURNING *"#, w(1)));
+    assert_eq!(all[2], steps[2]);
+    assert_eq!(all[4], format!(r#"UPDATE "public"."Users" SET "name" = 'x' WHERE {} RETURNING *"#, w(1)));
 }
 
 #[test]

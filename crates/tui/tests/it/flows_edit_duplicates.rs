@@ -12,8 +12,8 @@ use datarig_core::config::Config;
 use datarig_core::driver::keys::{KeyCatalog, NameRule};
 use datarig_core::driver::structure::{Collation, ColumnFill, StructureColumn, TableStructure};
 use datarig_core::driver::{
-    AppliedStep, ColumnMeta, ColumnOrigin, DbCommand, DbError, DbEvent, EditFormat, MySqlEdit, SessionContext,
-    SessionValues, ValueKind,
+    AppliedStep, ApplyError, ApplyFailure, ColumnMeta, ColumnOrigin, DbCommand, DbError, DbEvent, EditFormat,
+    MySqlEdit, SessionContext, SessionValues, ValueKind,
 };
 use datarig_core::edit::Expect;
 use datarig_core::engine::{EngineFacts, EngineId, Fact, MyFacts, ServerFacts, Topology, Version, Why};
@@ -577,18 +577,50 @@ fn an_apply_in_flight_is_reported_whatever_the_sessions_say_meanwhile() {
     h.key(KeyCode::Char('c'));
     let copied: String = steps.iter().map(|s| format!("{};\n", s.sql)).collect();
     assert_eq!(clipboard.last(), Some(copied), "what was sent is copied");
-    let stood = steps
-        .iter()
-        .map(|s| {
-            let count = match s.expect {
-                Expect::Rows(n) | Expect::Affected(n) => n,
-            };
-            AppliedStep { count, ..AppliedStep::default() }
-        })
-        .collect();
+    let stood = steps.iter().map(|s| AppliedStep { count: s.expect.count(), ..AppliedStep::default() }).collect();
     h.db(DbEvent::Applied { id, result: Ok(stood) });
     assert!(rows(&h).edit.applied.is_some(), "the changes are applied");
     assert!(rows(&h).edit.batch.is_empty());
+}
+
+/// One or all of identical rows reads the table's columns on the tab's own session after the
+/// check: the preview shows that read under its own heading, with the columns it must list.
+/// When the table the name reaches there lists others (a temporary table of the same name with
+/// one column more), nothing is applied, the change is kept, and the status names the
+/// difference.
+#[test]
+fn one_or_all_reads_the_tables_columns_and_a_difference_applies_nothing() {
+    let mut h = previewed();
+    h.key(KeyCode::Char('a'));
+    let lines = h.app.edit_preview_view().expect("the preview is open").lines;
+    let head = PreviewLine::Head("Table columns (rows that look the same)".into());
+    let at = lines.iter().position(|l| *l == head).unwrap_or_else(|| panic!("{lines:?}"));
+    let read = PreviewLine::Step {
+        sql: "SELECT * FROM `shop`.`items` WHERE FALSE".into(),
+        expect: "expect 2 columns".into(),
+        risky: false,
+    };
+    assert_eq!(lines.get(at + 1), Some(&read), "{lines:?}");
+    assert_eq!(lines.get(at + 2), Some(&PreviewLine::Values("columns a, b".into())), "{lines:?}");
+    h.key(KeyCode::Char('y'));
+    let sent: Vec<(u64, Vec<datarig_core::edit::Step>)> = h
+        .sent()
+        .into_iter()
+        .filter_map(|c| match c {
+            DbCommand::ApplyEdits { id, steps, .. } => Some((id, steps)),
+            _ => None,
+        })
+        .collect();
+    let [(id, steps)] = sent.as_slice() else { panic!("one Apply sent: {sent:?}") };
+    let kinds: Vec<Expect> = steps.iter().map(|s| s.expect.clone()).collect();
+    assert_eq!(kinds, [Expect::Rows(2), Expect::Columns(vec!["a".into(), "b".into()]), Expect::Affected(2)]);
+    let why = ApplyError::Columns { got: vec!["a".into(), "b".into(), "c".into()] };
+    h.db(DbEvent::Applied { id: *id, result: Err(ApplyFailure { step: Some(1), why }) });
+    assert!(rows(&h).edit.applied.is_none(), "nothing applied");
+    assert!(!rows(&h).edit.batch.is_empty(), "the change is kept");
+    let words = "on this session the table's columns differ from those read (more: c; missing: none), so rows that look the same may differ. Nothing was applied.";
+    let text = said_text(&mut h).expect("said");
+    assert!(text.ends_with(words), "{text}");
 }
 
 /// The structure comes before the metadata session says what its server is: refused while not

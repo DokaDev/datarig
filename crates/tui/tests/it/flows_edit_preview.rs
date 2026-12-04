@@ -11,7 +11,7 @@ use datarig_core::driver::structure::{ColumnFill, TableStructure};
 use datarig_core::driver::{
     AppliedStep, ApplyTx, ColumnMeta, DbCommand, DbError, DbEvent, EditFormat, MySqlEdit, ReadIn, ValueKind,
 };
-use datarig_core::edit::{Expect, Step, Value};
+use datarig_core::edit::{Step, Value};
 use datarig_core::policy::{CommitRule, Policy};
 use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::{Label, Lang, Msg};
@@ -557,7 +557,14 @@ fn identical_rows_wait_for_one_or_all() {
     h.key(KeyCode::Char('a'));
     let all = lines(&h);
     assert!(matches!(&all[1], PreviewLine::Step { expect, risky: true, .. } if expect == "expect 3"), "{all:?}");
-    assert!(matches!(&all[3], PreviewLine::Step { expect, risky: true, .. } if expect == "expect 3"), "{all:?}");
+    // The read of the table's columns, between the check and the write, its names under it.
+    let columns = |l: &[PreviewLine]| {
+        matches!(&l[2], PreviewLine::Head(h) if h == "Table columns (rows that look the same)")
+            && matches!(&l[3], PreviewLine::Step { sql, risky: false, .. } if sql.starts_with("SELECT * FROM "))
+            && matches!(&l[4], PreviewLine::Values(v) if v.starts_with("columns "))
+    };
+    assert!(columns(&all), "{all:?}");
+    assert!(matches!(&all[6], PreviewLine::Step { expect, risky: true, .. } if expect == "expect 3"), "{all:?}");
     h.key(KeyCode::Esc);
     // Asked again when opened again: the count and the answer.
     h.command("apply");
@@ -567,7 +574,8 @@ fn identical_rows_wait_for_one_or_all() {
     h.key(KeyCode::Char('1'));
     let one = lines(&h);
     assert!(matches!(&one[1], PreviewLine::Step { expect, risky: true, .. } if expect == "expect 3"), "{one:?}");
-    match &one[3] {
+    assert!(columns(&one), "{one:?}");
+    match &one[6] {
         PreviewLine::Step { sql, expect, risky: false } => {
             assert_eq!(expect, "expect 1");
             assert!(sql.contains("ctid"), "{sql}");
@@ -919,10 +927,7 @@ fn no_apply_sent(h: &mut Harness) -> bool {
 
 /// Every step of `steps` stood: each gave its count, nothing returned.
 fn stood(steps: &[Step]) -> Vec<AppliedStep> {
-    let n = |s: &Step| match s.expect {
-        Expect::Rows(n) | Expect::Affected(n) => n,
-    };
-    steps.iter().map(|s| AppliedStep { count: n(s), ..AppliedStep::default() }).collect()
+    steps.iter().map(|s| AppliedStep { count: s.expect.count(), ..AppliedStep::default() }).collect()
 }
 
 /// The columns of `shop.users` as `RETURNING *` gives them.

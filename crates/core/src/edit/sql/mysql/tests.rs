@@ -177,8 +177,10 @@ fn a_delete_inserts_and_one_of_several_rows() {
     b.add(3, None, vec![Value::Default; 6]);
     b.add(3, None, vec![text("7"), text("q"), text("old"), text("0x00"), Value::Null, Value::Default]);
     let steps = run(&MY, &t, &b, &[(2, 3), (3, 2)], &[(2, Choice::One), (3, Choice::All)]);
+    // The table's columns, read after the checks and before any write.
+    assert_eq!(steps[2], "SELECT * FROM `shop`.`items` WHERE FALSE");
     assert_eq!(
-        steps[2..],
+        steps[3..],
         [
             format!("DELETE FROM `shop`.`items` WHERE {} LIMIT 1", values(2)),
             format!("UPDATE `shop`.`items` SET `name` = 'z' WHERE {}", values(3)),

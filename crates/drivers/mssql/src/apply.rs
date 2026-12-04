@@ -2,8 +2,9 @@
 //! transaction of their own on the tab's session. Each step is one batch; a check's count is the
 //! rows it returned (each locked for an update to the transaction's end), a write's the one
 //! count the server gave for it (the rows its condition matched). The count is compared with the
-//! one it must give before the next step goes out. A write the server counted otherwise than
-//! once (the statements of a trigger another table's cascade fires) fails with their sum.
+//! one it must give before the next step goes out, and the columns a read of the table's columns
+//! lists with those it must list. A write the server counted otherwise than once (the statements
+//! of a trigger another table's cascade fires) fails with their sum.
 //!
 //! The session's lock wait is set to none for the Apply (`SET LOCK_TIMEOUT 0`: a row another
 //! session holds fails the step at once, nothing waits), its counts on (`SET NOCOUNT OFF`) and
@@ -41,13 +42,6 @@ const START: &str = "SET LOCK_TIMEOUT 0; SET NOCOUNT OFF; SET IMPLICIT_TRANSACTI
 
 fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
     ApplyFailure { step, why: ApplyError::Db(error) }
-}
-
-/// The count a step must give.
-fn wanted(expect: Expect) -> u64 {
-    match expect {
-        Expect::Rows(n) | Expect::Affected(n) => n,
-    }
 }
 
 /// What the session had before an Apply: a transaction open, its lock wait (milliseconds, -1
@@ -97,18 +91,24 @@ async fn before(conn: &mut Conn) -> Result<Before, tiberius::error::Error> {
     })
 }
 
-/// Runs one step, unless the run is stopped first: the rows of its first result set (a check),
-/// or the one count the server gave (a write).
-async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<u64, Stop> {
+/// Runs one step, unless the run is stopped first: the rows of its first result set (a check,
+/// a read of the table's columns), or the one count the server gave (a write); with the names
+/// of the first result set's columns (none for a write).
+async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<(u64, Vec<String>), Stop> {
     let mut stream = match io.watched(conn.simple_query(&step.sql)).await {
         Watched::Done(Ok(stream)) => stream,
         Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
         Watched::Stopped => return Err(Stop::Cancel),
     };
-    let (mut rows, mut sets) = (0u64, 0u32);
+    let (mut rows, mut sets, mut names) = (0u64, 0u32, Vec::new());
     loop {
         match item(io, &mut stream).await {
-            Read::Got(Item::Set(_)) => sets += 1,
+            Read::Got(Item::Set(columns)) => {
+                if sets == 0 {
+                    names = columns.into_iter().map(|c| c.name).collect();
+                }
+                sets += 1;
+            }
             Read::Got(Item::Row(_)) if sets == 1 => rows += 1,
             Read::Got(Item::Row(_)) => {}
             Read::Got(Item::End) => break,
@@ -116,9 +116,9 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<u64, Stop> {
             Read::Failed(e) => return Err(Stop::Failed(e)),
         }
     }
-    match (step.expect, stream.take_counts().as_slice()) {
-        (Expect::Rows(_), _) => Ok(rows),
-        (Expect::Affected(_), [n]) => Ok(*n),
+    match (&step.expect, stream.take_counts().as_slice()) {
+        (Expect::Rows(_) | Expect::Columns(_), _) => Ok((rows, names)),
+        (Expect::Affected(_), [n]) => Ok((*n, Vec::new())),
         (Expect::Affected(_), counts) => Err(Stop::Counts(counts.to_vec())),
     }
 }
@@ -170,10 +170,15 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
             break;
         }
         match run_step(&mut s.conn, &s.io, step).await {
-            Ok(count) if count != wanted(step.expect) => {
+            Ok((count, _)) if count != step.expect.count() => {
                 failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: count } });
             }
-            Ok(count) => done.push(AppliedStep { count, ..AppliedStep::default() }),
+            // The table the name reaches here has other columns than the rows were found the
+            // same in.
+            Ok((_, got)) if matches!(step.expect, Expect::Columns(_)) && !step.expect.columns_are(&got) => {
+                failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Columns { got } });
+            }
+            Ok((count, _)) => done.push(AppliedStep { count, ..AppliedStep::default() }),
             Err(Stop::Counts(counts)) => {
                 failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: counts.iter().sum() } });
             }

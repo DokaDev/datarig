@@ -233,7 +233,42 @@ async fn changes_by_key_and_by_values_are_written() {
     let counts = count_statements(&t, &b, &edit::Sqlite, &|_, _| true).unwrap();
     assert_eq!(counts.len(), 1);
     let applied = r.apply(steps(&t, &b, &columns, &[(1, 2)])).await.unwrap();
-    assert_eq!(applied.iter().map(|a| a.count).collect::<Vec<_>>(), [2, 2], "both rows the same in every column");
+    // The check, the read of the table's columns, the write.
+    assert_eq!(applied.iter().map(|a| a.count).collect::<Vec<_>>(), [2, 0, 2], "both rows the same in every column");
+    assert_eq!(one(&path, "SELECT group_concat(body, ',') FROM notes WHERE n = 2"), "deux,deux");
+}
+
+/// All of several rows the same in every column reads the table's columns after the check and
+/// before the write, written with its schema (`"main"`: a temporary table of the same name does
+/// not take it). Where that read lists other columns than those the rows were found the same in,
+/// nothing is applied.
+#[tokio::test]
+async fn all_of_identical_rows_is_applied_only_where_the_table_has_the_columns_read() {
+    let dir = Scratch::new("edit-columns");
+    let path = dir.db("f.db", SHOP);
+    let mut r = Read::open(&profile(&path), false).await;
+    let (t, rows) = r.target("notes", "SELECT * FROM notes").await.unwrap();
+    let (columns, _) = r.rows("SELECT * FROM notes").await;
+    let mut b = EditBatch::new();
+    b.set(&[(1, 0)], &text("deux"), |i| rows[i].clone());
+    let planned = steps(&t, &b, &columns, &[(1, 2)]);
+    assert_eq!(planned[1].sql, r#"SELECT * FROM "main"."notes" WHERE 0"#);
+    assert_eq!(planned[1].expect, Expect::Columns(vec!["body".into(), "n".into()]));
+    let mut other = planned.clone();
+    other[1].expect = Expect::Columns(vec!["body".into(), "n".into(), "extra".into()]);
+    let got = r.apply(other).await;
+    let listed = ApplyError::Columns { got: vec!["body".into(), "n".into()] };
+    assert_eq!(got.map(|done| done.len()), Err(ApplyFailure { step: Some(1), why: listed }));
+    assert_eq!(one(&path, "SELECT group_concat(body, ',') FROM notes WHERE n = 2"), "two,two");
+    // A session that labels result columns with their table (`notes.body`): the read compares
+    // the table's own names of its columns, not the labels.
+    r.run("PRAGMA short_column_names = OFF").await;
+    r.run("PRAGMA full_column_names = ON").await;
+    let (labels, _) = r.rows("SELECT * FROM notes WHERE 0").await;
+    let labels: Vec<&str> = labels.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(labels, ["notes.body", "notes.n"]);
+    let applied = r.apply(planned).await.unwrap();
+    assert_eq!(applied.iter().map(|a| a.count).collect::<Vec<_>>(), [2, 0, 2]);
     assert_eq!(one(&path, "SELECT group_concat(body, ',') FROM notes WHERE n = 2"), "deux,deux");
 }
 

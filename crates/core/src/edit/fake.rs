@@ -38,6 +38,8 @@ pub enum Broken {
     OtherTable,
     /// An `UPDATE` that joins another table and sets its column.
     Joined,
+    /// A read of the table's columns that deletes its rows.
+    DeletingColumns,
 }
 
 pub struct Fake {
@@ -166,6 +168,13 @@ impl EditSql for Fake {
     /// None: the check locks its rows by a clause of its own, or the transaction does.
     fn check_hint(&self) -> &'static str {
         ""
+    }
+
+    fn columns(&self, t: &TableRef) -> String {
+        if self.broken == Broken::DeletingColumns {
+            return format!("DELETE FROM {} WHERE false", self.table(t));
+        }
+        format!("SELECT * FROM {} WHERE false", self.table(t))
     }
 
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {

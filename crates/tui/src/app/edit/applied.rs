@@ -270,11 +270,20 @@ impl App {
             (ApplyError::Db(DbError::ApplyKept), None) => Label::EditFailedKeptPlain.into(),
             (ApplyError::Count { got: 0 }, Some(row)) => Msg::EditFailedChanged { row },
             (ApplyError::Count { got }, Some(row)) => {
-                let expected = match step.map(|s| s.expect) {
-                    Some(Expect::Rows(n) | Expect::Affected(n)) => n.to_string(),
-                    None => String::new(),
-                };
+                let expected = step.map(|s| s.expect.count().to_string()).unwrap_or_default();
                 Msg::EditFailedCount { row, count: *got, expected }
+            }
+            (ApplyError::Columns { got }, Some(row)) => {
+                let want = match step.map(|s| &s.expect) {
+                    Some(Expect::Columns(want)) => want.as_slice(),
+                    _ => &[],
+                };
+                let (more, missing) = column_difference(want, got);
+                let list = |names: Vec<&str>| match names.is_empty() {
+                    true => self.i18n.label(Label::EditFailedColumnsNone).to_string(),
+                    false => names.join(", "),
+                };
+                Msg::EditFailedColumns { row, more: list(more), missing: list(missing) }
             }
             (ApplyError::Db(DbError::LockBusy(_)), Some(row)) => Msg::EditFailedLocked { row },
             (ApplyError::Db(e @ (DbError::ReadWriteRefused | DbError::NotSupported)), _) => {
@@ -285,7 +294,7 @@ impl App {
                 Msg::EditFailedDb { row, error: self.db_error_text(e), sql }
             }
             (ApplyError::Db(e), None) => Msg::EditFailedPlain { error: self.db_error_text(e) },
-            (ApplyError::Count { .. }, None) => Label::EditPreviewInternal.into(),
+            (ApplyError::Count { .. } | ApplyError::Columns { .. }, None) => Label::EditPreviewInternal.into(),
         }
     }
 
@@ -307,4 +316,24 @@ impl App {
         };
         self.row_name_in(rs, &a.batch, at)
     }
+}
+
+/// The names `got` lists that `want` does not, and those `want` lists that `got` does not, each
+/// as many times as it is over (a name listed twice where once was wanted is one more), in the
+/// order they are listed.
+fn column_difference<'a>(want: &'a [String], got: &'a [String]) -> (Vec<&'a str>, Vec<&'a str>) {
+    let over = |a: &'a [String], b: &'a [String]| {
+        let mut left: Vec<&str> = b.iter().map(String::as_str).collect();
+        let mut out = Vec::new();
+        for name in a {
+            match left.iter().position(|n| *n == name.as_str()) {
+                Some(i) => {
+                    left.remove(i);
+                }
+                None => out.push(name.as_str()),
+            }
+        }
+        out
+    };
+    (over(got, want), over(want, got))
 }

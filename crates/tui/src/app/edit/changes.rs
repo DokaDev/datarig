@@ -567,8 +567,9 @@ impl App {
         ChangesModel { title, summary, problems, list, entries, sql, dialect, planned, why_not }
     }
 
-    /// Statements `steps` (in dialect `dialect`) as the preview shows them: the row checks, then
-    /// the writes, each with the count it must give and the text values it carries read back.
+    /// Statements `steps` (in dialect `dialect`) as the preview shows them: the row checks (and
+    /// the read of the table's columns), then the writes, each with the count (or the columns) it
+    /// must give and the text values it carries read back.
     fn step_lines(&self, steps: &[edit::Step], dialect: Dialect) -> Vec<PreviewLine> {
         let i18n = &self.i18n;
         let mut sql = Vec::new();
@@ -580,14 +581,25 @@ impl App {
         }
         let mut writes = false;
         for s in steps {
-            let n = match s.expect {
-                Expect::Rows(n) => n,
+            let n = match &s.expect {
+                Expect::Rows(n) => *n,
+                // How many columns it must list, the names under it (they may be long).
+                Expect::Columns(names) => {
+                    sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewColumns).to_string()));
+                    let count = names.len() as u64;
+                    let expect = i18n.msg(&Msg::EditPreviewExpectColumns { count }).to_string();
+                    sql.push(PreviewLine::Step { sql: s.sql.clone(), expect, risky: false });
+                    let names: Vec<String> = names.iter().map(|n| crate::text::sanitize_cell(n)).collect();
+                    let label = i18n.label(Label::EditPreviewPartColumns);
+                    sql.push(PreviewLine::Values(format!("{label} {}", names.join(", "))));
+                    continue;
+                }
                 Expect::Affected(n) => {
                     if !writes {
                         writes = true;
                         sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewWrites).to_string()));
                     }
-                    n
+                    *n
                 }
             };
             let delete = matches!(s.expect, Expect::Affected(_)) && s.sql.starts_with("DELETE ");

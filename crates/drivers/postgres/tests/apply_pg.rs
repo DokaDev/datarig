@@ -307,7 +307,7 @@ async fn a_keyed_update_delete_and_insert_commit_together_and_return_the_stored_
     b.delete(&[1], e.orig());
     b.add(2, None, vec![Value::Default, text("added"), Value::Default]);
     let plan = e.plan(&mut c, &b, &[]).await;
-    let expects: Vec<Expect> = plan.steps.iter().map(|s| s.expect).collect();
+    let expects: Vec<Expect> = plan.steps.iter().map(|s| s.expect.clone()).collect();
     assert_eq!(
         expects,
         [Expect::Rows(1), Expect::Rows(1), Expect::Affected(1), Expect::Affected(1), Expect::Affected(1)]
@@ -427,7 +427,7 @@ async fn one_of_identical_rows_of_a_keyless_partitioned_table_changes_just_one()
     let plan = e.plan(&mut c, &b, &[(0, Choice::One)]).await;
     assert_eq!(plan.steps[0].expect, Expect::Rows(3), "the check locks all three");
     let (_, result) = c.apply(plan.steps, ApplyTx::Commit).await;
-    assert_eq!(result.expect("applied").iter().map(|d| d.count).collect::<Vec<_>>(), [3, 1]);
+    assert_eq!(result.expect("applied").iter().map(|d| d.count).collect::<Vec<_>>(), [3, 0, 1]);
     let rows = c.rows(&format!("SELECT k, v, count(*) FROM public.{name} GROUP BY k, v ORDER BY k, v")).await;
     let got: Vec<Vec<Option<&str>>> = rows.iter().map(|r| r.iter().map(|c| c.as_deref()).collect()).collect();
     assert_eq!(
@@ -446,7 +446,53 @@ async fn one_of_identical_rows_of_a_keyless_partitioned_table_changes_just_one()
     b.set(&[(same, 1)], &text("all"), e.orig());
     let plan = e.plan(&mut c, &b, &[(same, Choice::All)]).await;
     let (_, result) = c.apply(plan.steps, ApplyTx::Commit).await;
-    assert_eq!(result.expect("applied").iter().map(|d| d.count).collect::<Vec<_>>(), [2, 2]);
+    assert_eq!(result.expect("applied").iter().map(|d| d.count).collect::<Vec<_>>(), [2, 0, 2]);
+}
+
+/// One or all of identical rows reads the columns of the table the statements name on the
+/// session that applies it, after the check and before the write. A temporary table of the same
+/// name, with one column more, does not take a name written with its schema, as every edit's
+/// statement is: the read lists the table's own columns, and the rows change there, the
+/// temporary table's untouched. Where the table the name reaches has other columns than the
+/// structure (another server behind a proxy), the read says so, and nothing is applied.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_or_all_reads_the_columns_of_the_table_its_schema_names() {
+    let Some(url) = pg_url("one_or_all_reads_the_columns_of_the_table_its_schema_names") else { return };
+    let name = format!("zz_{}", table("shadow"));
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{name}"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok(&format!("CREATE TABLE public.{name} (k int, v text)")).await;
+    c.ok(&format!("INSERT INTO public.{name} VALUES (1, 'same'), (1, 'same')")).await;
+    c.ok(&format!("CREATE TEMPORARY TABLE {name} (k int, v text, w text)")).await;
+    c.ok(&format!("INSERT INTO pg_temp.{name} VALUES (1, 'same', 'p'), (1, 'same', 'q')")).await;
+    let select = format!("SELECT k, v FROM public.{name}");
+    let e = Editing::new(&url, &mut c, &name, &select).await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &text("all"), e.orig());
+    let plan = e.plan(&mut c, &b, &[(0, Choice::All)]).await;
+    let read = &plan.steps[1];
+    assert_eq!(read.sql, format!(r#"SELECT * FROM "public"."{name}" WHERE false"#));
+    assert_eq!(read.expect, Expect::Columns(vec!["k".into(), "v".into()]));
+    let temporary = format!("SELECT k, v, w FROM pg_temp.{name} ORDER BY w");
+    let text_rows = |rows: &[&[Option<&str>]]| -> Vec<Vec<Cell>> {
+        rows.iter().map(|r| r.iter().map(|c| c.map(str::to_string)).collect()).collect()
+    };
+    // The table that name reaches has another column there: refused, nothing changed.
+    let mut other = plan.steps.clone();
+    other[1].expect = Expect::Columns(vec!["k".into(), "v".into(), "w".into()]);
+    let (_, result) = c.apply(other, ApplyTx::Commit).await;
+    let listed = ApplyError::Columns { got: vec!["k".into(), "v".into()] };
+    assert_eq!(result.map(|done| done.len()), Err(ApplyFailure { step: Some(1), why: listed }));
+    let permanent = format!("SELECT k, v FROM public.{name} ORDER BY v");
+    let same: &[Option<&str>] = &[Some("1"), Some("same")];
+    assert_eq!(c.rows(&permanent).await, text_rows(&[same, same]));
+    // As planned: applied to the table it names, the temporary one untouched.
+    let (_, result) = c.apply(plan.steps, ApplyTx::Commit).await;
+    assert_eq!(result.expect("applied").iter().map(|d| d.count).collect::<Vec<_>>(), [2, 0, 2]);
+    let all: &[Option<&str>] = &[Some("1"), Some("all")];
+    assert_eq!(c.rows(&permanent).await, text_rows(&[all, all]));
+    let held = text_rows(&[&[Some("1"), Some("same"), Some("p")], &[Some("1"), Some("same"), Some("q")]]);
+    assert_eq!(c.rows(&temporary).await, held);
 }
 
 #[tokio::test(flavor = "multi_thread")]

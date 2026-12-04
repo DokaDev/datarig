@@ -176,6 +176,11 @@ impl EditSql for Mssql {
         HINT
     }
 
+    /// `WHERE 1 = 0`: there is no boolean literal.
+    fn columns(&self, t: &TableRef) -> String {
+        format!("SELECT * FROM {} WHERE 1 = 0", self.table(t))
+    }
+
     /// Every row it finds; none of several (see the module docs).
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {
         if scope == Scope::One {

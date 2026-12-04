@@ -1,7 +1,8 @@
 //! `DbCommand::ApplyEdits`: a result's changes, as the statements `edit` wrote for them, in one
 //! transaction. Each step is one round trip (the unnamed statement, every column in text), its
 //! count read from the server's command tag and compared with the one it must give before the
-//! next goes out; the transaction's start and its end are one more each.
+//! next goes out, and the columns a read of the table's columns lists with those it must list;
+//! the transaction's start and its end are one more each.
 //!
 //! Inside a block (the user's, or one opened for manual commit) the steps run under the driver's
 //! savepoint [`SAVEPOINT`]: released when every step stood, rolled back to otherwise, so the
@@ -44,13 +45,6 @@ fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
 /// A step's failure as the answer says it (a cancel is `Cancelled`).
 fn step_error(e: &tokio_postgres::Error) -> DbError {
     if is_cancel(e) { DbError::Cancelled } else { db_error(e) }
-}
-
-/// The count a step must give.
-fn wanted(expect: Expect) -> u64 {
-    match expect {
-        Expect::Rows(n) | Expect::Affected(n) => n,
-    }
 }
 
 /// Tests: what happens at given points of an Apply, so the paths a cancel takes can be run at
@@ -217,11 +211,23 @@ pub(super) async fn apply(
             failure = Some(fail(Some(i), DbError::NoResult));
             break;
         };
-        if count != wanted(step.expect) {
+        if count != step.expect.count() {
             failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: count } });
             break;
         }
-        let (returned, unshown) = match (step.expect, ran.statement) {
+        // The columns of the table the name reaches here, as the server describes the read's
+        // answer (none when it described none).
+        if let Expect::Columns(_) = &step.expect {
+            let got: Vec<String> = ran
+                .statement
+                .as_ref()
+                .map_or_else(Vec::new, |stmt| stmt.columns().iter().map(|c| c.name().to_string()).collect());
+            if !step.expect.columns_are(&got) {
+                failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Columns { got } });
+                break;
+            }
+        }
+        let (returned, unshown) = match (&step.expect, ran.statement) {
             (Expect::Affected(_), Some(stmt)) => {
                 let text = vec![0; stmt.columns().len()];
                 let mut rows = decode(&ran.rows, &text);

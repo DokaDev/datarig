@@ -15,8 +15,8 @@ use datarig_core::driver::{
     Driver, EditFormat, PagingMode, Session, SessionRole, TxRule,
 };
 use datarig_core::edit::{
-    self, Choice, ColumnReason, EditBatch, EditTarget, Facts, Identity, Origin, PlanError, ReadOnly, Step, Value,
-    Write as W, count_statements,
+    self, Choice, ColumnReason, EditBatch, EditSql, EditTarget, Expect, Facts, Identity, Origin, PlanError, ReadOnly,
+    Step, Value, Write as W, count_statements,
 };
 use datarig_core::engine::{EngineId, Fact, Why};
 use datarig_core::profile::ConnectionConfig;
@@ -597,6 +597,38 @@ async fn rows_found_by_their_values_compare_exactly() {
         b.set(&[(0, 1)], &text("6"), |r| rows[r].clone());
         let refused = e.steps(&t, &b).await.unwrap_err();
         assert_eq!(refused, PlanError::Withheld { row: 0, matches: 2, why: Why::NotBuilt });
+    })
+    .await;
+}
+
+/// One or all of identical rows is not offered here yet, but a read of the table's columns
+/// among an Apply's steps is compared as on the other engines: the names the server lists for
+/// the table its name reaches (a `#` temporary table never takes a schema's name), exactly those
+/// it must list, else nothing is applied.
+#[tokio::test]
+async fn a_read_of_the_tables_columns_must_list_exactly_those_expected() {
+    with_fixture("a_read_of_the_tables_columns_must_list_exactly_those_expected", async |e, _| {
+        let (t, _) = e.target("zz_twins", "SELECT * FROM zz_edit.zz_twins").await.unwrap();
+        let read = edit::Mssql.columns(&t.table);
+        assert_eq!(read, "SELECT * FROM [zz_edit].[zz_twins] WHERE 1 = 0");
+        let step = |sql: &str, expect: Expect| Step { sql: sql.into(), expect, origin: Origin::Row(0), one: false };
+        let steps = |listed: &[&str]| {
+            vec![
+                step(
+                    "SELECT 1 FROM [zz_edit].[zz_twins] WITH (UPDLOCK, ROWLOCK) WHERE [code] = 'b' AND [n] = 5",
+                    Expect::Rows(2),
+                ),
+                step(&read, Expect::Columns(listed.iter().map(|c| c.to_string()).collect())),
+                step("UPDATE [zz_edit].[zz_twins] SET [n] = 6 WHERE [code] = 'b' AND [n] = 5", Expect::Affected(2)),
+            ]
+        };
+        let got = e.q.apply(steps(&["code", "n", "extra"])).await;
+        let listed = ApplyError::Columns { got: vec!["code".into(), "n".into()] };
+        assert_eq!(got.map(|done| done.len()), Err(ApplyFailure { step: Some(1), why: listed }));
+        assert_eq!(e.q.one("SELECT CAST(SUM(n) AS nvarchar(10)) FROM zz_edit.zz_twins").await.as_deref(), Some("10"));
+        let applied = e.q.apply(steps(&["n", "code"])).await.unwrap();
+        assert_eq!(applied.iter().map(|a| a.count).collect::<Vec<_>>(), [2, 0, 2]);
+        assert_eq!(e.q.one("SELECT CAST(SUM(n) AS nvarchar(10)) FROM zz_edit.zz_twins").await.as_deref(), Some("12"));
     })
     .await;
 }

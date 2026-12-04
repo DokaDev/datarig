@@ -139,6 +139,11 @@ pub trait EditSql {
     /// reads (SQL Server's `WITH (UPDLOCK, ROWLOCK)`), or nothing.
     fn check_hint(&self) -> &'static str;
 
+    /// A read of every column of `t` (`SELECT * FROM <table> WHERE <false>`) that returns no
+    /// row: its answer lists the columns of the table the name reaches on the session that runs
+    /// it ([`Expect::Columns`](super::Expect::Columns)).
+    fn columns(&self, t: &TableRef) -> String;
+
     /// Set `set` (column, SQL value) in the rows of `t` that match `w`, or in one of them; `None`
     /// when the format cannot change just one.
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String>;

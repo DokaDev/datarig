@@ -92,7 +92,7 @@ fn plan_with(
 }
 
 fn steps(p: &Plan) -> Vec<(&str, Expect)> {
-    p.steps.iter().map(|s| (s.sql.as_str(), s.expect)).collect()
+    p.steps.iter().map(|s| (s.sql.as_str(), s.expect.clone())).collect()
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn rows_found_by_their_values_are_counted_first_and_must_match_one() {
         Err(PlanError::Ambiguous { row: 3, matches: 3 })
     );
     let p = plan_with(&t, &b, &ALL, &[(3, 1)], &[]).unwrap();
-    assert_eq!(p.steps.iter().map(|s| s.expect).collect::<Vec<_>>(), [Expect::Rows(1), Expect::Affected(1)]);
+    assert_eq!(p.steps.iter().map(|s| s.expect.clone()).collect::<Vec<_>>(), [Expect::Rows(1), Expect::Affected(1)]);
 }
 
 #[test]
@@ -244,12 +244,15 @@ fn identical_rows_change_one_or_all_as_chosen() {
     b.set(&[(3, 1)], &text("x"), orig);
     assert_eq!(plan_with(&t, &b, &ALL, &[(3, 3)], &[]), Err(PlanError::Choose { row: 3, matches: 3 }));
     let all = plan_with(&t, &b, &ALL, &[(3, 3)], &[(3, Choice::All)]).unwrap();
-    assert_eq!(all.steps.iter().map(|s| s.expect).collect::<Vec<_>>(), [Expect::Rows(3), Expect::Affected(3)]);
+    // The table's columns are read on the session that applies it, after the check.
+    let columns = Expect::Columns(vec!["id".into(), "name".into(), "score".into()]);
+    let expects = |p: &Plan| p.steps.iter().map(|s| s.expect.clone()).collect::<Vec<_>>();
+    assert_eq!(expects(&all), [Expect::Rows(3), columns.clone(), Expect::Affected(3)]);
     let one = plan_with(&t, &b, &ALL, &[(3, 3)], &[(3, Choice::One)]).unwrap();
-    assert_eq!(one.steps.iter().map(|s| s.expect).collect::<Vec<_>>(), [Expect::Rows(3), Expect::Affected(1)]);
-    assert!(one.steps[1].sql.contains("LIMIT 1"), "{}", one.steps[1].sql);
+    assert_eq!(expects(&one), [Expect::Rows(3), columns, Expect::Affected(1)]);
+    assert!(one.steps[2].sql.contains("LIMIT 1"), "{}", one.steps[2].sql);
     // Only the write of one of them is marked, for drivers that check how it is replicated.
-    assert_eq!(one.steps.iter().map(|s| s.one).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(one.steps.iter().map(|s| s.one).collect::<Vec<_>>(), [false, false, true]);
     assert!(all.steps.iter().all(|s| !s.one));
     let no_one = Fake { one: false, ..ALL };
     assert_eq!(plan_with(&t, &b, &no_one, &[(3, 3)], &[(3, Choice::One)]), Err(PlanError::NoOneOfK { row: 3 }));
@@ -355,6 +358,81 @@ fn a_statement_that_is_not_what_it_must_be_is_an_internal_error_and_nothing_is_p
     assert!(plan_with(&t, &b, &ALL, &[(1, 2)], &[(1, Choice::One)]).is_ok());
     let got = plan_with(&t, &b, &Fake::broken(Broken::Widened), &[(1, 2)], &[(1, Choice::One)]);
     assert!(matches!(got, Err(PlanError::Internal(_))), "{got:?}");
+    // A read of the table's columns that is not one: only asked for one or all of several rows.
+    let broken = Fake::broken(Broken::DeletingColumns);
+    for (matches, choice) in [(2, Choice::One), (2, Choice::All)] {
+        let got = plan_with(&t, &b, &broken, &[(1, matches)], &[(1, choice)]);
+        assert!(matches!(got, Err(PlanError::Internal(_))), "{choice:?}: {got:?}");
+    }
+    assert!(plan_with(&t, &b, &broken, &[(1, 1)], &[]).is_ok());
+    assert!(plan_with(&keyed(), &b, &broken, &[], &[]).is_ok());
+}
+
+#[test]
+fn the_tables_columns_are_read_once_after_the_checks_only_for_one_or_all_of_several_rows() {
+    let t = by_values(Duplicates::Choose);
+    let mut b = EditBatch::new();
+    b.set(&[(1, 1)], &text("x"), orig);
+    b.set(&[(2, 1)], &text("y"), orig);
+    b.set(&[(3, 1)], &text("z"), orig);
+    b.delete(&[4], orig);
+    let matches = [(1, 1), (2, 2), (3, 3), (4, 2)];
+    let p = plan_with(&t, &b, &ALL, &matches, &[(2, Choice::All), (3, Choice::One), (4, Choice::All)]).unwrap();
+    let kinds: Vec<(&str, Origin)> = p.steps.iter().map(|s| (s.sql.split(' ').next().unwrap(), s.origin)).collect();
+    let row = Origin::Row;
+    assert_eq!(
+        kinds,
+        [
+            ("SELECT", row(1)),
+            ("SELECT", row(2)),
+            ("SELECT", row(3)),
+            ("SELECT", row(4)),
+            // Once, for the first row that matched several, before any write.
+            ("SELECT", row(2)),
+            ("DELETE", row(4)),
+            ("UPDATE", row(1)),
+            ("UPDATE", row(2)),
+            ("UPDATE", row(3)),
+        ]
+    );
+    assert_eq!(p.steps[4].sql, "SELECT * FROM app.t WHERE false");
+    assert_eq!(p.steps[4].expect, Expect::Columns(vec!["id".into(), "name".into(), "score".into()]));
+    assert!(!p.steps[4].one);
+    // Rows that each match one, or found by a key: no read of the columns, nothing more sent.
+    let p = plan_with(&t, &b, &ALL, &[(1, 1), (2, 1), (3, 1), (4, 1)], &[]).unwrap();
+    assert!(p.steps.iter().all(|s| !matches!(s.expect, Expect::Columns(_))), "{:?}", p.steps);
+    let p = plan_with(&keyed(), &b, &ALL, &[], &[]).unwrap();
+    assert!(p.steps.iter().all(|s| !matches!(s.expect, Expect::Columns(_))), "{:?}", p.steps);
+    // Each table column once, but one `SELECT *` leaves out.
+    let mut t = by_values(Duplicates::Choose);
+    t.columns.push(tcol("name", ValueKind::Text));
+    t.columns[2].as_mut().unwrap().column.invisible = true;
+    let mut b = EditBatch::new();
+    b.set(&[(1, 1)], &text("x"), |r| {
+        let mut o = orig(r);
+        o.push(o[1].clone());
+        o
+    });
+    let p = plan_with(&t, &b, &ALL, &[(1, 2)], &[(1, Choice::All)]).unwrap();
+    assert_eq!(p.steps[1].expect, Expect::Columns(vec!["id".into(), "name".into()]));
+}
+
+#[test]
+fn the_columns_listed_are_those_expected_by_name_and_number_in_any_order() {
+    let want = Expect::Columns(vec!["id".into(), "name".into(), "Name".into()]);
+    let are = |got: &[&str]| want.columns_are(&got.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert!(are(&["id", "name", "Name"]));
+    assert!(are(&["Name", "id", "name"]));
+    // Another column, one missing, one in other case, one twice.
+    assert!(!are(&["id", "name", "Name", "c"]));
+    assert!(!are(&["id", "name"]));
+    assert!(!are(&["id", "name", "NAME"]));
+    assert!(!are(&["id", "name", "name"]));
+    assert!(!are(&[]));
+    // None read where none is wanted, and never for a count.
+    assert!(Expect::Columns(Vec::new()).columns_are(&[]));
+    assert!(!Expect::Rows(0).columns_are(&[]));
+    assert_eq!((Expect::Rows(2).count(), Expect::Affected(3).count(), want.count()), (2, 3, 0));
 }
 
 #[test]
@@ -442,6 +520,10 @@ fn every_write_of_any_batch_is_one_statement_with_a_condition_on_the_rows_identi
         let choices: Vec<(usize, Choice)> =
             (0..5).map(|r| (r, if rng.below(2) == 0 { Choice::One } else { Choice::All })).collect();
         let Ok(p) = plan_with(t, &b, &ALL, &matches, &choices) else { continue };
+        // The table's columns are read once when a row matched several, and only then.
+        let several = p.steps.iter().any(|s| matches!(s.expect, Expect::Rows(n) if n > 1));
+        let reads = p.steps.iter().filter(|s| matches!(s.expect, Expect::Columns(_))).count();
+        assert_eq!(reads, usize::from(several), "{:?}", p.steps);
         for s in &p.steps {
             let r = Classifier::classify_once(lang, &s.sql);
             if s.sql.starts_with("UPDATE") || s.sql.starts_with("DELETE") {

@@ -276,7 +276,14 @@ MariaDB JSON column is text there (`LONGTEXT`), and is compared byte for byte li
   answer comes); a row refused before its session said what its server is is offered once it
   has. After the session that read the structure is lost, run the query again to edit such rows.
   When the edit format changes while an Apply counts its rows, the Apply is cancelled: apply
-  again.
+  again. Even then, the Apply reads the table's columns on the tab's session after its row
+  checks, in its transaction (`SELECT * FROM … WHERE FALSE`), and writes nothing unless they are
+  exactly the columns the rows were found the same in. A temporary table of the same name in
+  that session (the statements reach it, as the rows read came from it) or a server behind a
+  proxy whose table has another column is refused that way, the difference named. A temporary
+  table with the very same columns is not told apart. An `INVISIBLE` column of the table counts
+  as one the result must show for one or all to be offered (select it by name); one that only
+  the table on the tab's session has is not compared, as `SELECT *` leaves it out.
 - **Grants by column.** The server lists a table's columns to a user only as far as the user's
   grants go: one granted single columns sees just those, and rows that look the same may differ
   in the others. Unless the user's own grants include `SELECT`, `INSERT`, `UPDATE` or

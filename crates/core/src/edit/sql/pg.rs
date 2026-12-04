@@ -146,6 +146,11 @@ impl EditSql for Postgres {
         ""
     }
 
+    /// `WHERE false`: no operator to resolve.
+    fn columns(&self, t: &TableRef) -> String {
+        format!("SELECT * FROM {} WHERE false", self.table(t))
+    }
+
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {
         let set: Vec<String> = set.iter().map(|(c, v)| format!("{} = {v}", self.column(&c.column.name))).collect();
         Some(format!("UPDATE {} SET {} {} RETURNING *", self.table(t), set.join(", "), self.scoped(t, w, scope)))

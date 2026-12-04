@@ -118,6 +118,11 @@ impl EditSql for Sqlite {
         ""
     }
 
+    /// `WHERE 0`: a boolean is an integer.
+    fn columns(&self, t: &TableRef) -> String {
+        format!("SELECT * FROM {} WHERE 0", self.table(t))
+    }
+
     /// Every row it finds; none of several (see the module docs).
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {
         if scope == Scope::One {

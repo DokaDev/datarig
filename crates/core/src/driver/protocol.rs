@@ -978,6 +978,9 @@ pub struct ApplyFailure {
 pub enum ApplyError {
     /// It ran and gave another count than it must (`got` rows returned or changed).
     Count { got: u64 },
+    /// A read of the table's columns ([`Expect::Columns`](crate::edit::Expect::Columns)) listed
+    /// others than it must: `got`, as the server named them (none when it named none).
+    Columns { got: Vec<String> },
     /// It failed, or was not sent (a cancel is [`DbError::Cancelled`]).
     Db(DbError),
 }

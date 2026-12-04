@@ -618,6 +618,16 @@ whole.
 - **Row checks (lock, no waiting)** first: for every row read that changes, a `SELECT … FOR
   UPDATE NOWAIT` that finds and locks it. A row another session holds fails at once instead of
   waiting.
+- **Table columns (rows that look the same)**, only when one or all of several identical rows is
+  chosen: a `SELECT * FROM … WHERE FALSE` that reads no row, with how many columns it must list
+  ("expect 2 columns") and their names under it ("↳ columns k, v"): every column of the table
+  the rows were found the same in. It
+  runs on the tab's own session, in the Apply's transaction, after the checks and before any
+  write. When the table the name reaches there has other columns (a temporary table of the same
+  name with one more, another server behind a proxy), rows that look the same may differ in
+  them: nothing is applied, and the status names the difference ("row 3 · on this session the
+  table's columns differ from those read (more: w; missing: none), …"). A read that fails
+  applies nothing either.
 - **Writes**: the deletes, then the updates, then the inserts. A `DELETE` and a statement that
   expects more than one row are marked `!`, their count in the warning colour.
 
@@ -684,7 +694,9 @@ must be seen before `y`:
 - a row matches several identical rows: "row 3 · matches 2 identical rows", with "[1] just one
   [a] all 2". The table has no key, the result shows every column, each comparing exactly, and
   the rows are the same in all of them. `1` changes one of them, `a` all of them (the write then
-  expects 2).
+  expects 2). Either way the Apply first reads the table's columns on the tab's session and
+  applies nothing when they are not those the rows were found the same in (the "Table
+  columns" statement above).
 - the last Apply's result is unknown (below): the first `y` warns, a second `y` applies again.
 - the profile's [environment](environments.md) asks before every write (`confirm = "writes"`):
   the dialog is that question, no second one opens.
