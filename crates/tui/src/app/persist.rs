@@ -230,6 +230,11 @@ impl App {
     /// wrote in (read, and blank) does not come back: the workspace never starts with a blank
     /// unbound console; its file goes. One that holds text comes back as it was.
     fn restored_tab(&mut self, state: &Path, t: &TabState, problems: &mut ConsoleProblems) -> Option<Tab> {
+        // A file from disk: this build opens no file tabs. Its unsaved text, if any, stays in
+        // the state directory.
+        if t.kind == workspace::TabKind::File {
+            return None;
+        }
         let profile = t.profile.filter(|p| self.profile(*p).is_some());
         let kept = t.profile.filter(|p| self.profile(*p).is_none());
         let unbound = t.profile.is_none();
@@ -366,6 +371,7 @@ impl App {
                     .map(|q| q.order.iter().filter(|k| k.origin == KeyOrigin::User).cloned().collect())
                     .unwrap_or_default(),
                 limit: q.and_then(|q| q.limit),
+                file: None,
             })
             .collect();
         WorkspaceState {

@@ -3,8 +3,9 @@
 #[cfg(unix)]
 #[test]
 fn a_spill_dir_of_another_user_is_refused_and_left_alone() {
-    use super::{create_fault, make_private};
+    use super::create_fault;
     use crate::fault::FaultKind;
+    use crate::fsutil::make_private;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let dir = std::env::temp_dir().join(format!("datarig-spill-owner-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

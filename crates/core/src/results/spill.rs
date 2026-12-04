@@ -14,6 +14,7 @@
 
 use crate::driver::Cell;
 use crate::fault::{Fault, FaultKind};
+use crate::fsutil::{create_private_dir, is_not_private};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::ops::Range;
@@ -96,57 +97,10 @@ fn dir_of(state: &Path) -> PathBuf {
     state.join("spill")
 }
 
-fn create_private_dir(dir: &Path) -> io::Result<()> {
-    let mut b = fs::DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(dir)?;
-    #[cfg(unix)]
-    make_private(dir, rustix::process::geteuid().as_raw())?;
-    Ok(())
-}
-
-/// Make `dir`, which may have been there already (an older version, another tool, a lax
-/// umask), private to user `uid`: restricted to `0700` when `uid` owns it, refused
-/// ([`NotPrivate`]) when another user does or it cannot be restricted.
-#[cfg(unix)]
-fn make_private(dir: &Path, uid: u32) -> io::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let meta = fs::metadata(dir)?;
-    if meta.uid() != uid {
-        return Err(NotPrivate::error(format!("owned by user {}, not {uid}", meta.uid())));
-    }
-    if meta.mode() & 0o077 != 0 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-            .map_err(|e| NotPrivate::error(format!("mode {:o} could not be restricted: {e}", meta.mode() & 0o777)))?;
-    }
-    Ok(())
-}
-
-/// The spill directory is not private to this user (see [`make_private`]).
-#[derive(Debug)]
-struct NotPrivate(String);
-
-impl NotPrivate {
-    #[cfg(unix)]
-    fn error(why: String) -> io::Error {
-        io::Error::new(io::ErrorKind::PermissionDenied, NotPrivate(why))
-    }
-}
-
-impl std::fmt::Display for NotPrivate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the spill directory is not private: {}", self.0)
-    }
-}
-
-impl std::error::Error for NotPrivate {}
-
 /// A failure of [`SpillDir::create`] on `path` as a fault: [`FaultKind::NotPrivate`] for a
 /// directory that is not private, else the io kind.
 pub fn create_fault(e: &io::Error, path: &Path) -> Fault {
-    if e.get_ref().is_some_and(|inner| inner.is::<NotPrivate>()) {
+    if is_not_private(e) {
         return Fault::new(FaultKind::NotPrivate, format!("{}: {e}", path.display()));
     }
     Fault::io_at(e, path)
