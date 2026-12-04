@@ -874,3 +874,26 @@ fn unsaved_text_is_kept_private_and_removed_when_done() {
     assert!(!dir.join("escape.sql").exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// An app that cannot open a file tab keeps it as its text ([`tab_text`]), and it is written
+/// back as it was, with the keys this version does not read.
+#[test]
+fn a_tab_kept_as_its_text_is_written_back_as_it_was() {
+    let dir = temp_dir("tab-text");
+    let seen = Seen { stamp: Stamp::from_nanos(Some(1_700_000_000_000_000_000), 42), hash: 7 };
+    let s =
+        WorkspaceState { tabs: vec![a_file_tab(&absolute("q.sql"), Some(seen), true)], ..WorkspaceState::default() };
+    save(&dir, &s).unwrap();
+    let text =
+        fs::read_to_string(dir.join(FILE)).unwrap().replacen("unsaved = true", "unsaved = true\nlater = \"kept\"", 1);
+    fs::write(dir.join(FILE), text).unwrap();
+    let kept = WorkspaceState {
+        unknown_tabs: load(&dir).state.tabs.iter().map(tab_text).collect(),
+        ..WorkspaceState::default()
+    };
+    save(&dir, &kept).unwrap();
+    let written = fs::read_to_string(dir.join(FILE)).unwrap();
+    assert!(written.contains("later = \"kept\""), "{written}");
+    assert_eq!(load(&dir).state, s);
+    let _ = fs::remove_dir_all(&dir);
+}
