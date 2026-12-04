@@ -211,7 +211,7 @@ fn file_title(app: &App, f: &crate::app::tabs::FileDoc, width: u16) -> datarig_i
     let mut cut = 0;
     let mut dropped = 0;
     for (i, c) in path.char_indices() {
-        if dropped >= over + 1 {
+        if dropped > over {
             cut = i;
             break;
         }
