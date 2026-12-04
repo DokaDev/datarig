@@ -2,7 +2,8 @@
 //! MySQL or MariaDB loaded with `dev/init-mysql/*.sql` (CI runs this file in both jobs): the
 //! order of the words a session says before `Connected` and their values on each server, a
 //! changed sql mode said again before the run's answer, a run of several statements cancelled
-//! during its first statement running no more of them, and the text a keyset chunk is sent as.
+//! during its first statement running no more of them, the text a keyset chunk is sent as, and a
+//! group count's answer (from a proxy) that states a length past the preview's size.
 //!
 //! Connection: `DATARIG_TEST_MYSQL_URL` (e.g. `mysql://datarig:datarig@127.0.0.1:53306/shop`),
 //! and for the tests that look at the server from the side (`performance_schema`) or make a
@@ -1281,4 +1282,62 @@ async fn a_read_only_session_confirms_its_mode_after_each_statement() {
     assert_eq!(got[0], "SELECT 5", "{got:?}");
     assert!(confirms(&got[1]), "{got:?}");
     assert_eq!(got[2], "ROLLBACK", "{got:?}");
+}
+
+/// A group count's answer that states a length past the preview's size beside a value, which
+/// the statement never sends (it sends a value only up to that size) but a proxy or an odd server
+/// may: the value is not told (not shown, never one to pick), nothing is padded to that length,
+/// and the session goes on. The proxy gives the session's own group count of `shop.products.id`
+/// such an answer in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_counts_length_past_the_preview_is_not_padded_to() {
+    use datarig_core::driver::{ColumnMeta, GroupCounts, ValueKind};
+    use datarig_core::query::{ColumnFacts, ColumnKind, GROUP_PREVIEW, GroupCount, TableName, Target, group_count};
+    let test = "a_group_counts_length_past_the_preview_is_not_padded_to";
+    let Some(url) = my_url(test) else { return };
+    let d = Dialect::MySql(MySqlMode::default());
+    let t = TableName { database: None, schema: "shop".into(), name: "products".into() };
+    let target = Target::new(d, vec![ColumnFacts::new("id", ColumnKind::Other)]);
+    let meta = ColumnMeta::new("id".into(), "bigint unsigned".into(), ValueKind::Integer, None);
+    let classifier = datarig_core::sql::risk::Classifier::new(Language::Sql(d));
+    let g = GroupCount {
+        table: &t,
+        target: &target,
+        column: &meta,
+        enum_known: false,
+        other: None,
+        classifier: &classifier,
+        read_only: false,
+    };
+    let sql = group_count(&g).expect("a group count");
+    async fn counted(c: &mut Conn, id: u64, sql: &str) -> Result<GroupCounts, DbError> {
+        c.session.send(DbCommand::GroupCount { id, sql: sql.into(), limit: None });
+        loop {
+            if let DbEvent::GroupCounted { id: got, result, .. } = c.next(30).await
+                && got == id
+            {
+                return result;
+            }
+        }
+    }
+    let proxy = Proxy::start(&upstream(&url)).await;
+    let mut c = Conn::open(&proxy.url(&url), test).await;
+    // The text the session sends for it (the statement with its hints).
+    let rest = sql.strip_prefix("SELECT ").or_else(|| sql.strip_prefix("SELECT\n")).expect("a SELECT");
+    let from = proxy.queries().len();
+    let plain = counted(&mut c, 1, &sql).await;
+    assert!(plain.as_ref().is_ok_and(|g| !g.values.is_empty()), "{plain:?}");
+    let sent: Vec<String> = proxy.queries()[from..].iter().filter(|q| q.ends_with(rest)).cloned().collect();
+    let [sent] = sent.as_slice() else { panic!("one group count sent: {sent:?}") };
+    let past = [u64::MAX, GROUP_PREVIEW as u64 + 1, 1 << 40];
+    for (id, length) in (2..).zip(past) {
+        let answer = format!("SELECT CAST(5 AS SIGNED) AS v, CAST({length} AS UNSIGNED) AS l, CAST(1 AS SIGNED) AS c");
+        proxy.fault_start(sent, Fault::Instead(answer));
+        let got = counted(&mut c, id, &sql).await;
+        assert!(!proxy.fault_pending(), "{length}: the group count met its fault");
+        let got = got.unwrap_or_else(|e| panic!("{length}: {e:?}"));
+        let [v] = got.values.as_slice() else { panic!("{length}: {got:?}") };
+        assert_eq!((&v.value, v.whole, v.inexact, v.bytes, v.rows), (&None, false, true, Some(length), 1), "{length}");
+    }
+    c.ok(9, "SELECT 1").await;
 }
