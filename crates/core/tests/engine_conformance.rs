@@ -804,7 +804,9 @@ fn export_rules_on_every_engine() {
         ("enum", ValueKind::Text, "Text", "-", "-"),
         ("SET", ValueKind::Text, "Text", "-", "-"),
         ("json", ValueKind::Json, "-", "-", "-"),
-        ("bytea", ValueKind::Bytes, "Bytes", "Bytes", "Bytes"),
+        // A MySQL-family key of bytes needs results read whole too: with results in the binary
+        // character set, text arrives as bytes of its text.
+        ("bytea", ValueKind::Bytes, "Bytes", "-", "Bytes"),
         ("bit", ValueKind::Bit, "-", "-", "-"),
         ("date", ValueKind::Date, "Text", "Text", "Text"),
         ("time", ValueKind::Time, "-", "-", "-"),

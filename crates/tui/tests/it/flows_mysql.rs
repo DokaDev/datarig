@@ -621,6 +621,59 @@ fn mysql_rows_copy_as_mysql_sql_or_say_why_not() {
     refused(&mut h, "the tables' columns could not be read (ERROR 1142 (42000): denied)");
 }
 
+/// A session whose results are binary (`SET NAMES binary`) gets text, and MariaDB's `INET6`,
+/// `UUID` and `INET4`, as the bytes of their text, which the grid shows as `0x…`: an `INSERT` and
+/// an `UPDATE` of such a value, an SQL export of the rows held and `y` refuse it, naming its
+/// column (`y` still copies the cell's text). Read with the results in `utf8mb4`, the same column
+/// copies as before.
+#[test]
+fn bytes_read_with_binary_results_are_not_copied_as_sql() {
+    let mut h = mysql();
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.db(DbEvent::Connected);
+    h.db(DbEvent::Keys(Ok(items_keys())));
+    let mariadb = || server_said(true, Some((11, 4, 13)));
+    let reason = "column “bin” was read while the session's results were binary, which sends text, and MariaDB's \
+                  INET6, UUID and INET4, as bytes (SET NAMES utf8mb4 to copy it)";
+    h.tab_db(0, session("+00:00", "binary"));
+    items_result_said(&mut h, mariadb(), "Items", "7", "x", 2);
+    let copies = || clip.texts.lock().unwrap().len();
+    for format in ["insert", "update"] {
+        let before = copies();
+        h.command(&format!("copy {format}"));
+        let status = h.status(400, 45);
+        assert!(status.contains(&format!("Not copied as SQL: {reason}")), "{format}: {status}");
+        assert_eq!(copies(), before, "{format}: nothing copied");
+    }
+    // An SQL export of the rows held: refused at its first row, no file.
+    let dir = std::env::temp_dir().join(format!("datarig-binary-results-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("items.sql");
+    h.command(&format!("export fetched {}", path.display()));
+    let id = h.app.tab().id;
+    let start = std::time::Instant::now();
+    while h.app.exporting(id) && start.elapsed() < std::time::Duration::from_secs(10) {
+        h.app.pump_exports(std::time::Duration::from_millis(50));
+    }
+    let said = h.app.tab().status.as_ref().map(|n| n.render(&h.app.i18n).to_string()).unwrap_or_default();
+    assert!(said.contains(reason) && !path.exists(), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+    // `y` on the cell: its text copied, no cells kept for `g p`.
+    h.app.focus = datarig_tui::app::Focus::Results;
+    h.keys("gg0l");
+    let before = copies();
+    h.keys("y");
+    assert_eq!((copies(), clip.last().as_deref()), (before + 1, Some("0x00FF5C")));
+    let kept = flashed(&h);
+    assert!(kept.starts_with("Not kept for") && kept.contains(reason), "{kept}");
+    // Read with the results in utf8mb4: bytes, copied as before.
+    h.tab_db(0, session("+00:00", "utf8mb4"));
+    items_result_said(&mut h, mariadb(), "Items", "7", "x", 2);
+    h.command("copy insert");
+    assert_eq!(clip.last().as_deref(), Some("INSERT INTO `shop`.`Items` (`id`, `bin`) VALUES (7, X'00FF5C');"));
+}
+
 /// A MariaDB session's result is refused in the same words as a MySQL one's: its tables are
 /// named in the result and looked up in the keys read at connect, so a table is missing while
 /// they are still being read, or when it is not in the key cache.
@@ -902,8 +955,9 @@ fn a_result_read_before_the_server_said_its_facts_refuses_its_timestamps() {
 /// A result is copied by what its values were read in, not by what the session reads in now:
 /// a `TIMESTAMP` read under Europe/Berlin stays refused after `SET time_zone = '+00:00'` (never
 /// written with `+00:00` after Berlin's text), and a text read under latin1 stays refused after
-/// `SET NAMES utf8mb4` or after the session is lost; a text read before the session said its
-/// values is refused; a result whose pages came under different values is refused too.
+/// `SET NAMES utf8mb4` or after the session is lost; a text, and bytes (which a session with
+/// binary results gives for text), read before the session said its values are refused; a result
+/// whose pages came under different values is refused too.
 #[test]
 fn a_result_is_copied_by_the_values_it_was_read_in() {
     use datarig_core::driver::{ColumnMeta, ColumnOrigin, ValueKind};
@@ -959,7 +1013,7 @@ fn a_result_is_copied_by_the_values_it_was_read_in() {
     h.command("copy insert");
     let status = h.status(240, 45);
     assert!(
-        status.contains("column “TXT” was read while the session's time zone and character set were not known"),
+        status.contains("column “bin” was read while the session's time zone and character set were not known"),
         "{status}"
     );
     assert!(clip.last().is_none(), "{:?}", clip.last());

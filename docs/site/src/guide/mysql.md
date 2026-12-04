@@ -175,9 +175,14 @@ database engine, run the query again to copy or export them as SQL.
 A copy is refused, naming the column, where a value would not be written whole: a `FLOAT` (the
 server sends it rounded to about six digits), a `TIMESTAMP` while the session's time zone is not
 a fixed offset (`SET time_zone = '+00:00'` first), text while the session's results are not
-`utf8mb4`, and an `AUTO_INCREMENT` value of 0. A whole result is refused when it was read while
-a procedure, an `EXECUTE` or an executable comment ran, before the session said its values, or
-when a `SET time_zone` or `SET NAMES` ran while it was read: run the statement again.
+`utf8mb4`, bytes of a string type (`BINARY`, `VARBINARY`, a `BLOB`) while they are binary, and
+an `AUTO_INCREMENT` value of 0. `SET NAMES binary` makes the server send every text, and
+MariaDB's `INET6`, `UUID` and `INET4`, as the bytes of their text, which the grid then shows as
+`0x…`: written as `X'…'`, an `INET6` value could restore as another address. For the same
+reason an export reads a table in chunks by a key of bytes only while the session's results are
+`utf8mb4`. A whole result is refused when it was read while a procedure, an `EXECUTE` or an
+executable comment ran, before the session said its values, or when a `SET time_zone` or
+`SET NAMES` ran while it was read: run the statement again.
 
 The keys this needs are read for every database when the connection opens (and again after DDL
 run in datarig), so a table created elsewhere later needs `r` on the connection in the explorer

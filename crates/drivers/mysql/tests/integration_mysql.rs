@@ -3224,6 +3224,163 @@ async fn a_timestamp_with_its_offset_is_the_same_instant_in_another_zone() {
     }
 }
 
+/// The rows `rows` (of `cols`, read in the session's values `values`) as a copy as SQL writes them
+/// into `shop.<table>` in dialect `d` (the app's own path: `sql_cells`, `SqlCells::literal`, the
+/// writer): one `INSERT` a row, or the first value it refuses (its column and why).
+fn copied_rows(
+    d: Dialect,
+    cols: &[datarig_core::driver::ColumnMeta],
+    rows: &[Vec<Cell>],
+    values: &datarig_core::driver::SessionValues,
+    table: &str,
+) -> Vec<Result<String, String>> {
+    use datarig_core::driver::ReadIn;
+    use datarig_core::engine::Fact;
+    use datarig_core::export::{Column, Format, Kind, SqlColumn, Target, Writer, sql_cells};
+    let sql: Vec<SqlColumn> = cols
+        .iter()
+        .map(|m| SqlColumn {
+            name: &m.name,
+            type_name: &m.type_name,
+            kind: m.kind,
+            auto_increment: false,
+            ascii_whole_only: m.ascii_whole_only,
+            undecodable: m.undecodable,
+        })
+        .collect();
+    let cells = sql_cells(d, &sql, &ReadIn::Values(values.clone()), None).expect("judged per value");
+    let kinds: Vec<Column> = cols.iter().map(|m| Column { name: &m.name, kind: Kind::of_column(m) }).collect();
+    rows.iter()
+        .map(|r| {
+            let taken: Result<Vec<_>, _> = r
+                .iter()
+                .enumerate()
+                .map(|(i, v)| v.as_deref().map(|v| cells.literal(i, v, &Fact::Known(()))).transpose())
+                .collect();
+            let taken = taken.map_err(|r| format!("refused {} {:?}", r.column, r.why))?;
+            let names = cols.iter().map(|m| m.name.as_str()).collect();
+            let target = Target::Table { schema: "shop", name: table, columns: names, overriding: false };
+            let mut w = Writer::new(Format::Sql(d, target), &kinds);
+            w.rows(&[taken.iter().map(|v| v.as_deref()).collect()]);
+            Ok(w.finish())
+        })
+        .collect()
+}
+
+/// Runs `sql` on `q` as the next run (`n` counted up), keeping in `last` the session values it
+/// reports.
+async fn run_noting(
+    q: &mut Conn,
+    n: &mut u64,
+    last: &mut Option<datarig_core::driver::SessionValues>,
+    sql: &str,
+) -> Vec<DbEvent> {
+    *n += 1;
+    let evs = q.run(*n, &[sql]).await;
+    if let Some(v) = reported(&evs).0 {
+        *last = Some(v);
+    }
+    evs
+}
+
+/// Each of `columns` of `shop.zz_bin780` alone, copied as SQL (dialect `d`) in a session whose
+/// results are in `charset`, then run back into `shop.zz_bin780_back` with the results in
+/// `utf8mb4`: what each row's copy was, and what the first row restored as.
+async fn copied_back(
+    q: &mut Conn,
+    n: &mut u64,
+    last: &mut Option<datarig_core::driver::SessionValues>,
+    d: Dialect,
+    columns: &[(&str, &str, &str)],
+    charset: &str,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (c, _, _) in columns {
+        run_noting(q, n, last, &format!("SET NAMES {charset}")).await;
+        let values = last.clone().expect("the session says its character set");
+        assert_eq!(values.charset, charset);
+        let evs = run_noting(q, n, last, &format!("SELECT id, {c} FROM shop.zz_bin780 ORDER BY id")).await;
+        let (cols, rows, _) = page_of(&evs);
+        let written = copied_rows(d, cols, rows, &values, "zz_bin780_back");
+        run_noting(q, n, last, "SET NAMES utf8mb4").await;
+        run_noting(q, n, last, "DELETE FROM shop.zz_bin780_back").await;
+        let mut said = Vec::new();
+        for w in &written {
+            match w {
+                Err(why) => said.push(why.clone()),
+                Ok(sql) => match run_noting(q, n, last, sql).await.last() {
+                    Some(DbEvent::Failed { error: DbError::Server(m), .. }) => {
+                        said.push(format!("written {sql} failed: {}", m.text))
+                    }
+                    Some(DbEvent::Failed { error, .. }) => said.push(format!("written {sql} failed: {error:?}")),
+                    _ => said.push(format!("written {sql}")),
+                },
+            }
+        }
+        let same = format!(
+            "SELECT IF(b.id IS NULL, 'not restored', IF(a.{c} <=> b.{c}, 'the same', \
+             CONCAT('another value: ', IFNULL(CAST(b.{c} AS CHAR), 'NULL'), ' (', HEX(b.{c}), ')'))) \
+             FROM shop.zz_bin780 a LEFT JOIN shop.zz_bin780_back b ON b.id = a.id WHERE a.id = 1"
+        );
+        let evs = run_noting(q, n, last, &same).await;
+        let restored = page_of(&evs).1[0][0].clone().unwrap_or_default();
+        out.push(format!("{c}: {} -> {restored}", said.join(" / ")));
+    }
+    out
+}
+
+/// A session whose results are binary (`SET NAMES binary`) gets every text in the binary
+/// character set: MariaDB's `INET6`, `UUID` and `INET4`, and text, arrive as the bytes of their
+/// text, which the driver takes for bytes, and which a copy as SQL wrote as `X'…'`: restored, a
+/// 16-character `INET6` text became another address, and a `UUID` or `INET4` failed. Each such
+/// value is refused now, naming its column; NULL is written. With the session's results in
+/// `utf8mb4` the same values are text and bytes, copied and restored unchanged, as before. Only
+/// temporary tables are made.
+#[tokio::test(flavor = "multi_thread")]
+async fn values_read_with_binary_results_are_not_copied_as_bytes_of_their_text() {
+    let test = "values_read_with_binary_results_are_not_copied_as_bytes_of_their_text";
+    let Some(url) = my_url(test) else { return };
+    let maria = mariadb(&url).await;
+    // MariaDB's types of their own beside text and bytes; MySQL has text and bytes alone.
+    let columns: &[(&str, &str, &str)] = if maria {
+        &[
+            ("i", "INET6", "'2001:db8::1:2:34'"),
+            ("u", "UUID", "'123e4567-e89b-12d3-a456-426614174000'"),
+            ("i4", "INET4", "'1.2.3.4'"),
+            ("t", "VARCHAR(20)", "'\u{e9}t\u{e9}'"),
+            ("b", "VARBINARY(4)", "0x00FF"),
+        ]
+    } else {
+        &[("t", "VARCHAR(20)", "'\u{e9}t\u{e9}'"), ("b", "VARBINARY(4)", "0x00FF")]
+    };
+    let d = if maria { Dialect::MariaDb(MySqlMode::default()) } else { Dialect::MySql(MySqlMode::default()) };
+    let mut q = Conn::open(&url, SessionRole::Query, false, test).await;
+    let defs: Vec<String> = columns.iter().map(|(c, ty, _)| format!("{c} {ty} NULL")).collect();
+    let values: Vec<&str> = columns.iter().map(|(_, _, v)| *v).collect();
+    q.ok(1, &format!("CREATE TEMPORARY TABLE shop.zz_bin780 (id INT PRIMARY KEY, {})", defs.join(", "))).await;
+    let nulls = ", NULL".repeat(columns.len());
+    q.ok(2, &format!("INSERT INTO shop.zz_bin780 VALUES (1, {}), (2{nulls})", values.join(", "))).await;
+    q.ok(3, "CREATE TEMPORARY TABLE shop.zz_bin780_back LIKE shop.zz_bin780").await;
+    let (mut n, mut last) = (10, None);
+    // The session says its values when they change: from latin1, it says utf8mb4 next.
+    run_noting(&mut q, &mut n, &mut last, "SET NAMES latin1").await;
+    // utf8mb4: text as text, bytes as bytes, every value restored the same.
+    let got = copied_back(&mut q, &mut n, &mut last, d, columns, "utf8mb4").await;
+    assert!(got.iter().all(|line| line.ends_with("-> the same")), "{got:#?}");
+    // binary: no value of a string type is written; NULL is.
+    let got = copied_back(&mut q, &mut n, &mut last, d, columns, "binary").await;
+    let refused: Vec<String> = columns
+        .iter()
+        .map(|(c, _, _)| {
+            format!(
+                "{c}: refused {c} BinaryResults / written INSERT INTO `shop`.`zz_bin780_back` (`id`, `{c}`) \
+                 VALUES (2, NULL); -> not restored"
+            )
+        })
+        .collect();
+    assert_eq!(got, refused);
+}
+
 async fn rows_in(c: &mut Conn, id: u64, q: &str) -> String {
     let evs = c.run(id, &[&format!("SELECT COUNT(*) FROM {q}")]).await;
     page_of(&evs).1[0][0].clone().unwrap()
