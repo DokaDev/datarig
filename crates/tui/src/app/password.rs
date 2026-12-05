@@ -262,6 +262,7 @@ impl App {
         // A keychain that did not answer or is locked may work later: saving there is offered,
         // never checked for the user.
         let (save_to, note, save) = match kind {
+            SourceKind::Keychain | SourceKind::File if testing => (None, Label::PromptPasswordTestNotSaved, false),
             _ if testing => (None, Label::PromptPasswordNotSaved, false),
             SourceKind::Keychain if self.keychain_ok() => (Some(SourceKind::Keychain), Label::PromptPasswordSave, true),
             SourceKind::Keychain if self.keychain_unsure() => {

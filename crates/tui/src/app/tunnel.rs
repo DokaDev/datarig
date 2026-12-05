@@ -988,7 +988,9 @@ impl App {
         let wrong = matches!(w.ask, SecretAsk::Password { wrong: true } | SecretAsk::Passphrase { wrong: true, .. });
         let kind = ssh.source().kind();
         let (save_to, note, save) = match kind {
-            _ if !storable || testing => (None, Label::PromptPasswordNotSaved, false),
+            _ if !storable => (None, Label::PromptPasswordNotSaved, false),
+            SourceKind::Keychain | SourceKind::File if testing => (None, Label::PromptPasswordTestNotSaved, false),
+            _ if testing => (None, Label::PromptPasswordNotSaved, false),
             SourceKind::Keychain if self.keychain_ok() => (Some(SourceKind::Keychain), Label::PromptPasswordSave, true),
             SourceKind::Keychain if self.keychain_unsure() => {
                 (Some(SourceKind::Keychain), Label::PromptPasswordSaveUnsure, false)
