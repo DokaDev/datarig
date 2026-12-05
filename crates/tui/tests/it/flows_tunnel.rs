@@ -296,6 +296,9 @@ fn a_test_connection_goes_through_a_throwaway_tunnel_stage_by_stage() {
     let p = h.prompt().expect("asked");
     assert_eq!(p.save_to, None, "a test saves nothing");
     assert!(h.form_open(), "over the form that runs the test");
+    let screen = h.screen(110, 30);
+    assert!(screen.contains("Used for this test only, not saved"), "{screen}");
+    assert!(!screen.contains("Asked on every connect, never saved"), "{screen}");
     h.seen();
     h.type_text("pw");
     h.key(KeyCode::Enter);
