@@ -6,7 +6,7 @@ use crate::common;
 
 use common::*;
 use datarig_core::config::{self, Config, KeychainAccess};
-use datarig_core::driver::DbEvent;
+use datarig_core::driver::{DbError, DbEvent, PingError};
 use datarig_core::secret::{DefaultSource, MemoryStore, PasswordSource, SecretStore, SourceKind, Stores};
 use datarig_i18n::Lang;
 use datarig_tui::app::overlay::OverlayKind;
@@ -407,6 +407,35 @@ fn test_connection_goes_through_the_source() {
     h.app.set_env_lookup(env_with(&[]));
     h.ctrl('t');
     assert!(matches!(h.app.conn_test.as_ref().map(|t| &t.state), Some(TestState::Source(_))));
+}
+
+#[test]
+fn test_connection_prompt_note_follows_the_source() {
+    // Keychain (nothing saved yet): test does not save, and does not claim "every connect".
+    let mut h = launched_with(PasswordSource::Keychain);
+    h.keys("t");
+    h.ping(Err(PingError::Failed(DbError::PasswordNeeded)));
+    let p = h.prompt().expect("the prompt opens for the test");
+    assert_eq!((p.save_to, p.save), (None, false), "no save checkbox during test");
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("Used for this test only, not saved"), "{screen}");
+    assert!(!screen.contains("Asked on every connect, never saved"), "{screen}");
+    // File (nothing saved yet): same note.
+    let mut h = launched_with(PasswordSource::File);
+    h.keys("t");
+    h.ping(Err(PingError::Failed(DbError::PasswordNeeded)));
+    let p = h.prompt().expect("the prompt opens for the test");
+    assert_eq!((p.save_to, p.save), (None, false), "no save checkbox during test");
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("Used for this test only, not saved"), "{screen}");
+    assert!(!screen.contains("Asked on every connect, never saved"), "{screen}");
+    // Prompt-only profile: keeps the prompt-source note.
+    let mut h = launched_with(PasswordSource::Prompt);
+    h.keys("t");
+    let p = h.prompt().expect("the prompt opens for the test");
+    assert_eq!((p.save_to, p.save), (None, false), "no save checkbox during test");
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("Asked on every connect, never saved"), "{screen}");
 }
 
 #[cfg(unix)]
