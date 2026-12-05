@@ -1,6 +1,5 @@
 ---
 source: crates/tui/tests/it/flows_sessions.rs
-assertion_line: 980
 expression: "h.draw(w, ht).backend()"
 ---
 "╭ Explorer ──────────────────╮╭ Workspace ─────────────────────────────────────────────────────────────────────────────╮"
@@ -15,9 +14,9 @@ expression: "h.draw(w, ht).backend()"
 "│  ▸ ○ Def│  Basic   SSH   Advanced                                                    Ctrl+N/Ctrl+P section │         │"
 "│  ▸ ○ pro│                                                                                                  │         │"
 "│▾ Startup│ SSL mode          disable ▾   ←/→ change · Enter list                                            │         │"
-"│    ◇ bro│ CA file                                               PEM; checks the server's certificate       │         │"
-"│      sta│ Client cert                                           PEM, sent when the server asks             │         │"
-"│    ◇ fk_│ Client key                                            PEM, without a passphrase                  │         │"
+"│    ◇ bro│ CA file                                              […] PEM, checks the server                  │         │"
+"│      sta│ Client cert                                          […] PEM, sent when asked                    │         │"
+"│    ◇ fk_│ Client key                                           […] PEM, without a passphrase               │         │"
 "│      sta│ Statement cache   ‹ on ›  ←/→ change · off behind PgBouncer in transaction mode                  │         │"
 "│  ▸ ◇ my_│ Environment       ○ prod ▾   Enter list · standard rules                                         │         │"
 "│  ▸ ◇ rep│ Startup SQL       Environment's (reporting) ▾   Enter list                                       │         │"

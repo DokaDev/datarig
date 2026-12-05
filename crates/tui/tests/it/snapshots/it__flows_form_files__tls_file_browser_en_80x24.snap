@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_form_files.rs
+expression: backend
+---
+"╭ Explorer ────────────╮╭ Workspace ───────────────────────────────────────────╮"
+"│ ╭ Edit connection: local-pg ───────────────────────────────────────────────╮ │"
+"│▾│  Basic   SSH   Advanced                            Ctrl+N/Ctrl+P section │ │"
+"│ │                                                                          │ │"
+"│ │ SSL mode          disable ▾   ←/→ change · Enter list                    │ │"
+"│ │ CA file                                    […] Ctrl+O browses            │ │"
+"│ │ ╭ CA file ─────────────────────────────────────────────────────────────╮ │ │"
+"│ │ │  ../                                                                 │ │ │"
+"│ │ │▾ ~/certs/                                                            │ │ │"
+"│ │ │    ca.pem                                                            │ │ │"
+"│ │ │    client.crt                                                        │ │ │"
+"│ │ │    client.key                                                        │ │ │"
+"│ │ │──────────────────────────────────────────────────────────────────────│ │ │"
+"│ │ │ Filter or path:                                                      │ │ │"
+"│ │ │                                                                      │ │ │"
+"│ │ │                                                                      │ │ │"
+"│ │ ╰───── Enter pick · type a filter or path · Tab tree · . hidden · Esc ─╯ │ │"
+"│ │                    Test    Save    Cancel                                │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ ╰─ Tab/↑↓ move · Ctrl+N/P section · Ctrl+T test · Ctrl+S save · Esc canc… ─╯ │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+"                                                                             EN "

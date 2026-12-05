@@ -22,7 +22,7 @@ expression: backend
 "│                             │ Port              22                                                                             │                             │"
 "│                             │ User              ec2-user                                                                       │                             │"
 "│                             │ Log in with       key file ▾   ←/→ change · Enter list                                           │                             │"
-"│                             │ Key file          ~/.ssh/prod.pem                    […] Ctrl+O browses; ~ is your home          │                             │"
+"│                             │ Key file          ~/.ssh/prod.pem                    […] Ctrl+O browses                          │                             │"
 "│                             │ Password storage  Keychain ▾   ←/→ change · Enter list                                           │                             │"
 "│                             │ Passphrase                                            empty keeps what is stored; asked for whe… │                             │"
 "│                             │ Keepalive, sec                                        empty: the default                         │                             │"

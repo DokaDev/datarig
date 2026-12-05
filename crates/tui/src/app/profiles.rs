@@ -357,6 +357,12 @@ impl Field {
         matches!(self, Field::Test | Field::Save | Field::Cancel)
     }
 
+    /// A file field the file picker fills (`form.pick_key_file`, its `[…]`): the SSH key file,
+    /// the database file of a file engine and the TLS files.
+    pub fn browses(self) -> bool {
+        matches!(self, Field::SshKeyFile | Field::Path | Field::TlsCa | Field::TlsCert | Field::TlsKey)
+    }
+
     /// The section the field is in (buttons: both).
     pub fn section(self) -> Option<Section> {
         if BASIC.contains(&self) || matches!(self, Field::Dsn | Field::Path) {
@@ -598,8 +604,8 @@ pub enum FormHit {
     Value(Field),
     /// Test, Save or Cancel.
     Button(Field),
-    /// The key file field's `[…]`.
-    KeyFile,
+    /// A file field's `[…]`: the file picker for that field.
+    Browse(Field),
     /// "Save as tunnel preset".
     SaveAsPreset,
     /// A statement's row of a Startup SQL list: the focus, and the cursor under the pointer.
@@ -616,7 +622,7 @@ impl FormHit {
         matches!(
             self,
             FormHit::Button(_)
-                | FormHit::KeyFile
+                | FormHit::Browse(_)
                 | FormHit::SaveAsPreset
                 | FormHit::RemoveStatement(_)
                 | FormHit::AddStatement
@@ -1411,6 +1417,26 @@ impl ProfileForm {
     pub fn save_as_preset(&mut self, name: &str) {
         self.new_preset = Some(name.to_string());
         self.set_ssh_choice(SshChoice::Preset(name.to_string()));
+    }
+
+    /// The file field `form.pick_key_file` (`Ctrl+O`) browses for: the focused field when it is
+    /// a file field the form shows, else in the SSH section its key file field wherever the focus
+    /// is (as it always was).
+    pub fn browse_field(&self) -> Option<Field> {
+        if self.focus.browses() && self.fields().contains(&self.focus) {
+            return Some(self.focus);
+        }
+        (self.section == Section::Ssh && self.ssh_fields().contains(&Field::SshKeyFile)).then_some(Field::SshKeyFile)
+    }
+
+    /// Put `text`, picked in the file picker, in file field `field`, focused; what follows the
+    /// field (the URL) follows it.
+    pub fn set_picked(&mut self, field: Field, text: &str) {
+        if let Some(input) = self.input_mut(field) {
+            input.set(text);
+        }
+        self.focus_field(field);
+        self.after_edit(field);
     }
 
     /// Put the focus on field `f`, in its section.

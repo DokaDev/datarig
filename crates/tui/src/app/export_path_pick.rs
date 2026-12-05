@@ -80,11 +80,14 @@ fn completion_dir(text: &str, home: Option<&Path>, folder: &Path) -> Option<(Pat
 }
 
 /// What `prefix` completes to among `entries` (of the folder `dir_text` names): the names that
-/// start with it, a folder with `/`. Hidden ones only when it starts with `.`.
+/// start with it, a folder with `/`. Hidden ones only when it starts with `.`; never one that is
+/// not UTF-8 text (the path would not be its own).
 pub fn path_matches(entries: Vec<(String, Kind)>, dir_text: &str, prefix: &str) -> Vec<String> {
     entries
         .into_iter()
-        .filter(|(n, _)| n.starts_with(prefix) && (prefix.starts_with('.') || !n.starts_with('.')))
+        .filter(|(n, kind)| {
+            *kind != Kind::NotUtf8 && n.starts_with(prefix) && (prefix.starts_with('.') || !n.starts_with('.'))
+        })
         .map(|(n, kind)| format!("{dir_text}{n}{}", if kind == Kind::Folder { "/" } else { "" }))
         .collect()
 }
@@ -168,6 +171,7 @@ impl ScriptTree {
         self.disk.waiting.retain(|(_, w)| !w.rel().is_some_and(|r| r == rel || is_within(r, rel)));
         self.disk.slow.retain(|p| p != rel && !is_within(p, rel));
         self.disk.unknown.retain(|p| !is_within(p, rel));
+        self.disk.not_utf8.retain(|p| !is_within(p, rel));
         self.load(rel, Some(select));
     }
 
@@ -223,6 +227,7 @@ impl App {
             loaded: BTreeSet::new(),
             moving: None,
             disk,
+            file: Default::default(),
         };
         t.show_first(dirs);
         self.overlays.push(Overlay::ScriptTree(t));
@@ -289,13 +294,19 @@ impl App {
     }
 
     /// `Enter` (or a second click): `../` goes up, the top row saves here, a folder opens or
-    /// closes, a file is picked.
+    /// closes, a file is picked (not one whose name is not UTF-8 text: the path would not be its
+    /// own).
     pub(super) fn export_path_enter(&mut self) {
+        let home = self.home();
         let Some(t) = self.overlays.script_tree_mut() else { return };
         match t.row.clone() {
             TreeRow::Up => t.up(),
             TreeRow::Top => self.export_path_save_here(),
             TreeRow::Folder(_) => t.set_open(None),
+            TreeRow::File(p) if t.disk.not_utf8.contains(&p) => {
+                let path = key_picker::shown(&t.root.join(p), home.as_deref());
+                t.error = Some(Msg::FilePickNotUtf8 { path });
+            }
             TreeRow::File(p) => {
                 let path = t.root.join(p);
                 self.export_path_picked(path);
@@ -607,6 +618,12 @@ mod tests {
         assert_eq!(common_prefix(&[]), "");
     }
 
+    #[test]
+    fn a_name_that_is_not_utf8_is_never_completed() {
+        let entries = vec![("caf\u{fffd}.csv".to_string(), Kind::NotUtf8), ("cafe.csv".to_string(), Kind::File)];
+        assert_eq!(path_matches(entries, "~/", "caf"), vec!["~/cafe.csv".to_string()]);
+    }
+
     /// Filtering is one pass over the entries, not one per entry: 40,000 names filter well
     /// inside the budget (a pass per entry takes over a billion steps here).
     #[test]
@@ -634,6 +651,7 @@ mod tests {
             loaded: BTreeSet::new(),
             moving: None,
             disk: Default::default(),
+            file: Default::default(),
         };
         let start = std::time::Instant::now();
         let rows = t.rows();

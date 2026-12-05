@@ -1446,8 +1446,8 @@ pub type Listing = Result<Vec<(String, Kind)>, std::io::ErrorKind>;
 
 /// The real file system, except that the folders in `hang` do not answer until the gate opens
 /// (a test that forgets to open it fails after a while instead of hanging), those in `fake`
-/// answer what is put there, and a list of one in `broken` fails inside. `lists` counts the
-/// lists of each folder.
+/// answer what is put there (one faked with its entries is a folder, on disk or not), and a list
+/// of one in `broken` fails inside. `lists` counts the lists of each folder.
 #[derive(Default)]
 pub struct FakeFs {
     pub hang: Mutex<Vec<PathBuf>>,
@@ -1501,6 +1501,9 @@ impl FileSystem for FakeFs {
     }
     fn is_dir(&self, path: &Path) -> bool {
         self.wait(path);
+        if matches!(self.fake.lock().unwrap().get(path), Some(Ok(_))) {
+            return true;
+        }
         RealFileSystem.is_dir(path)
     }
     fn is_link(&self, path: &Path) -> bool {

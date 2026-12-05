@@ -104,7 +104,7 @@
 "action.script.rename" = "이 저장된 쿼리 이름 바꾸기"
 "action.script.open" = "저장된 쿼리 열기"
 "action.script.delete" = "이 저장된 쿼리 삭제"
-"action.form.pick_key_file" = "SSH 키 파일 고르기"
+"action.form.pick_key_file" = "파일 찾아보기"
 "action.export.pick_path" = "내보내기 대화상자: 파일 위치 고르기"
 "action.results.detail" = "결과 상세 → 보이기 / 숨기기"
 "action.results.detail_tab" = "결과 상세 → 셀 / 행"

@@ -7,6 +7,17 @@ and refuses a relative path or a `file:` name before it opens anything. SQLite 3
 into datarig, so every machine opens files with the same library, whatever SQLite the system
 has. CI runs the driver's tests on real files on Linux, macOS and Windows.
 
+**Picking the file.** In the profile form, `Ctrl+O` on the File field (or a click on its `[…]`)
+opens a tree of the file system. It starts at the folder of the file the field names, else the
+folder datarig was started from, else your home folder. Names that end in `.db`, `.sqlite`,
+`.sqlite3`, `.db3`, `.s3db` or `.sl3` (in any case) stand out and other files are dimmed, but
+any file can be picked: the driver checks it at Test and when it connects. Typing filters the
+names, or takes a path (`~` is your home folder, `..` the folder above): a folder is shown, a
+file is picked. In the tree (`Tab` gets there), `.` shows the hidden names, and hides them
+again. `Enter` on a file writes its absolute path into the field, never a path with `~`, which
+the field refuses. The tree only lists folders; it never opens a file, and a name that is not
+UTF-8 text cannot be picked.
+
 **Read-only profiles.** A read-only profile opens the file read-only and turns
 `PRAGMA query_only` on, and datarig checks both before the session connects; a statement that
 writes is refused before it is sent. A file in WAL mode in a folder datarig cannot write to may

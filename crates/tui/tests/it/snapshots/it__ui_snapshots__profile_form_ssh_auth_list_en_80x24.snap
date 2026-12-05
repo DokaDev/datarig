@@ -12,7 +12,7 @@ expression: backend
 "│ │ Port    ╭ Log in with ─────────────────────────────────────────╮         │ │"
 "│ │ User    │ › type to filter                                     │         │ │"
 "│ │ Log in w│                                                      │         │ │"
-"│ │ Key file│ key file          an OpenSSH private key             │ is you… │ │"
+"│ │ Key file│ key file          an OpenSSH private key             │         │ │"
 "│ │ Password│ password          the bastion account's password     │         │ │"
 "│ │ Passphra│ ssh-agent         the keys your ssh-agent holds      │stored;… │ │"
 "│ │ Keepaliv│ server questions  the server asks when connecting    │         │t│"
