@@ -504,6 +504,14 @@ pub fn mssql_text_read_whole(table: &'static encoding_rs::Encoding) -> bool {
     CodePage::decoded_with(table).read_whole()
 }
 
+/// The text of `bytes` held in a `char`, `varchar` or `text` column of code page `code_page`,
+/// with the table read from the server for that code page (936, 950, 437 and 850): `None` when
+/// the server defines no character for some of the bytes (it reads them as `?`), or when the
+/// code page has no such table.
+pub fn mssql_decode(code_page: u32, bytes: &[u8]) -> Option<String> {
+    code_page::server_table(code_page)?.decode(bytes)
+}
+
 /// Column `c`'s type as a typed value is checked against it: for a type of the user's, the type
 /// it is over ([`crate::driver::structure::StructureColumn::base_type`]), which holds its length.
 fn checked_type(c: &TableColumn) -> TypeName {

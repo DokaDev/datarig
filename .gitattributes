@@ -7,3 +7,5 @@ crates/core/src/sql/plan/fixtures/** text eol=lf
 # The docs site's generated pages and screens (tests/*_doc.rs, tests/book_screens.rs).
 docs/site/src/reference/*.md text eol=lf
 docs/site/src/screens/*.txt text eol=lf
+# SQL Server code page tables, written by crates/drivers/mssql/tests/code_page_tables_mssql.rs.
+crates/core/src/engine/sqlserver/code_page/cp*.rs linguist-generated

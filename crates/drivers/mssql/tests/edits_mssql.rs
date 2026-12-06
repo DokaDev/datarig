@@ -203,7 +203,10 @@ const FIXTURE: &[&str] = &[
          korean varchar(20) COLLATE Korean_Wansung_CI_AS NULL, \
          chinese varchar(20) COLLATE Chinese_PRC_CI_AS NULL, \
          alias zz_edit.zz_code, \
-         uni nvarchar(20) COLLATE Latin1_General_CI_AS NULL)",
+         uni nvarchar(20) COLLATE Latin1_General_CI_AS NULL, \
+         taiwan varchar(20) COLLATE Chinese_Taiwan_Stroke_CI_AS NULL, \
+         dos varchar(20) COLLATE SQL_Latin1_General_CP437_CI_AS NULL, \
+         west varchar(20) COLLATE SQL_Latin1_General_CP850_CI_AS NULL)",
     "INSERT INTO zz_edit.zz_pages (id) VALUES (1), (2)",
     "CREATE TYPE zz_edit.zz_short FROM nvarchar(2) NULL",
     "CREATE TABLE zz_edit.zz_sized (\
@@ -688,28 +691,43 @@ async fn an_apply_commits_under_implicit_transactions() {
 }
 
 /// Text outside ASCII in a column of a code page is taken where the column's code page gives back
-/// each character (a `_UTF8` collation every one, Latin1 `\u{e9}` and `\u{20ac}`, Korean Hangul),
-/// written, and read back as typed. Where it does not (Hangul in Latin1, `\u{e9}` in Korean, a
-/// type of the user's over varchar), it is refused before anything is sent, naming the
-/// character: written by hand, the server stores it otherwise and says nothing. A code page
-/// whose table the app does not take (Chinese) takes ASCII alone; a Unicode column, anything.
+/// each character (a `_UTF8` collation every one, Latin1 `\u{e9}` and `\u{20ac}`, Korean Hangul,
+/// Chinese with private use, the DOS code pages' letters and box drawing), written, and held by
+/// the server as typed. Where it does not (Hangul in Latin1, `\u{e9}` in Korean, a type of the
+/// user's over varchar, a glyph 437 stores as a control byte), it is refused before anything is
+/// sent, naming the character: written by hand, the server stores it otherwise and says
+/// nothing. A Unicode column takes anything.
 #[tokio::test]
 async fn text_outside_ascii_is_taken_where_the_columns_code_page_keeps_it() {
     with_fixture("text_outside_ascii_is_taken_where_the_columns_code_page_keeps_it", async |e, _| {
-        let sql = "SELECT id, utf8, latin, korean, chinese, alias, uni FROM zz_edit.zz_pages ORDER BY id";
+        let sql = "SELECT id, utf8, latin, korean, chinese, alias, uni, taiwan, dos, west \
+             FROM zz_edit.zz_pages ORDER BY id";
         let (t, rows) = e.target("zz_pages", sql).await.unwrap();
         let col = |i: usize| t.columns[i].clone().expect("a column of the table");
-        let pages: Vec<Option<String>> = (1..7).map(|i| col(i).column.collation.and_then(|k| k.charset)).collect();
-        let want = [Some("65001"), Some("1252"), Some("949"), Some("936"), Some("1252"), None];
+        let pages: Vec<Option<String>> = (1..10).map(|i| col(i).column.collation.and_then(|k| k.charset)).collect();
+        let want = [
+            Some("65001"),
+            Some("1252"),
+            Some("949"),
+            Some("936"),
+            Some("1252"),
+            None,
+            Some("950"),
+            Some("437"),
+            Some("850"),
+        ];
         assert_eq!(pages, want.map(|p| p.map(str::to_string)));
         let check = |i: usize, v: &str| edit::check_input(D, &col(i), v);
         let taken = [
             (1, "caf\u{e9} \u{d55c}\u{ae00} \u{1f600}"),
             (2, "caf\u{e9} \u{20ac}5"),
             (3, "\u{d55c}\u{ae00} \u{ac12}"),
-            (4, "plain"),
+            (4, "\u{4e2d}\u{6587}\u{20ac}\u{e76c}"),
             (5, "na\u{ef}ve"),
             (6, "\u{d55c}\u{ae00} caf\u{e9} \u{1f600}"),
+            (7, "\u{f266}\u{2593}"),
+            (8, "\u{bd}\u{256c}"),
+            (9, "\u{d8}\u{f8}"),
         ];
         for (c, v) in taken {
             assert_eq!(check(c, v), Ok(()), "column {c}: {v:?}");
@@ -719,7 +737,10 @@ async fn text_outside_ascii_is_taken_where_the_columns_code_page_keeps_it() {
         assert_eq!(check(2, "\u{101}"), lacks('\u{101}', 1252));
         assert_eq!(check(3, "caf\u{e9}"), lacks('\u{e9}', 949));
         assert_eq!(check(5, "\u{d55c}"), lacks('\u{d55c}', 1252));
-        assert_eq!(check(4, "\u{4e2d}\u{6587}"), Err(edit::Invalid::CodePage));
+        assert_eq!(check(4, "\u{4e2d}\u{fe10}"), lacks('\u{fe10}', 936));
+        assert_eq!(check(7, "\u{e01}"), lacks('\u{e01}', 950));
+        assert_eq!(check(8, "\u{2302}"), lacks('\u{2302}', 437));
+        assert_eq!(check(9, "\u{3b1}"), lacks('\u{3b1}', 850));
         assert_eq!(check(1, &"\u{d55c}".repeat(7)), Err(edit::Invalid::TooManyBytes { max: 20 }));
         // Written by the app and read back as the app reads them.
         let mut b = EditBatch::new();
@@ -728,18 +749,27 @@ async fn text_outside_ascii_is_taken_where_the_columns_code_page_keeps_it() {
         }
         let steps = e.steps(&t, &b).await.unwrap();
         assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
-        let (_, got) = e.q.rows(sql).await;
+        // The server's own text of each: a code page's column as the server converts it.
+        let held = "SELECT id, utf8, latin, korean, CAST(chinese AS nvarchar(20)), alias, uni, \
+             CAST(taiwan AS nvarchar(20)), CAST(dos AS nvarchar(20)), CAST(west AS nvarchar(20)) \
+             FROM zz_edit.zz_pages ORDER BY id";
+        let (_, got) = e.q.rows(held).await;
         let row: Vec<Cell> =
             std::iter::once(Some("1".to_string())).chain(taken.map(|(_, v)| Some(v.to_string()))).collect();
         assert_eq!(got[0], row);
         // What the check refuses, the server would change without a word.
         e.q.run(
             "UPDATE zz_edit.zz_pages SET latin = N'\u{d55c}\u{ae00}', korean = N'caf\u{e9}', \
-             alias = N'\u{101}\u{d55c}' WHERE id = 2",
+             alias = N'\u{101}\u{d55c}', chinese = N'\u{fe10}', dos = N'\u{2302}\u{263a}' WHERE id = 2",
         )
         .await;
-        let (_, got) = e.q.rows("SELECT latin, korean, alias FROM zz_edit.zz_pages WHERE id = 2").await;
-        assert_eq!(got, vec![vec![Some("??".into()), Some("cafe".into()), Some("a?".into())]]);
+        let changed = "SELECT latin, korean, alias, CAST(chinese AS nvarchar(20)), CAST(dos AS nvarchar(20)) \
+             FROM zz_edit.zz_pages WHERE id = 2";
+        let (_, got) = e.q.rows(changed).await;
+        let got: Vec<Option<&str>> = got[0].iter().map(|v| v.as_deref()).collect();
+        assert_eq!(got[..3], [Some("??"), Some("cafe"), Some("a?")]);
+        assert_ne!(got[3], Some("\u{fe10}"));
+        assert_eq!(got[4], Some("\u{7f}\u{1}"), "stored as the control bytes");
     })
     .await;
 }
