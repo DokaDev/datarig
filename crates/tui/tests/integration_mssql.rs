@@ -771,14 +771,16 @@ async fn a_value_its_code_page_does_not_decode_is_marked_and_never_copied_or_exp
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Text held in a `sql_variant` that is not read exactly (936's 0xA2E3 and 950's 0x8E69, whose
-/// tables here give other characters than the server's; 437's 0x82, which has no table): the
-/// result fails and the status names the code page (it said the server could not be reached
-/// before, or showed other characters); the session runs the next statement. Only a temporary
-/// table is made.
+/// Text held in a `sql_variant` reads per value with its own collation (the result failed
+/// before): 936's 0xA2E3 as the server's private-use U+E76C, 437's 0x80 as `\u{c7}`, and 950's
+/// 0xA3C0, which the server does not define, as its bytes marked not decoded. A CSV copy and a
+/// CSV export refuse the result with that value, leaving no file, as for a column; without it
+/// they take the decoded values. Only a temporary table is made.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sql_variant_not_read_exactly_names_its_code_page() {
-    let Some(url) = url("a_sql_variant_not_read_exactly_names_its_code_page") else { return };
+async fn text_held_in_a_sql_variant_reads_per_value_and_a_value_not_decoded_is_never_copied() {
+    let Some(url) = url("text_held_in_a_sql_variant_reads_per_value_and_a_value_not_decoded_is_never_copied") else {
+        return;
+    };
     let _schema = SCHEMA.read().await;
     let profile = ConnectionConfig {
         name: "it-mssql".into(),
@@ -788,6 +790,10 @@ async fn a_sql_variant_not_read_exactly_names_its_code_page() {
         ..ConnectionConfig::default()
     };
     let (mut app, mut rx) = app_with(profile);
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
     let id = first(&app);
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
@@ -797,28 +803,62 @@ async fn a_sql_variant_not_read_exactly_names_its_code_page() {
         "CREATE TABLE #zz_variant (id int, zh varchar(4) COLLATE Chinese_PRC_CI_AS, \
          tw varchar(4) COLLATE Chinese_Taiwan_Stroke_CI_AS, dos varchar(4) COLLATE SQL_Latin1_General_CP437_CI_AS, \
          b varbinary(4), v sql_variant)",
-        "INSERT INTO #zz_variant (id, b) VALUES (1, 0xA2E3), (2, 0x8E69), (3, 0x82)",
+        "INSERT INTO #zz_variant (id, b) VALUES (1, 0xA2E3), (2, 0x80), (3, 0xA3C0)",
         "UPDATE #zz_variant SET zh = b WHERE id = 1",
-        "UPDATE #zz_variant SET tw = b WHERE id = 2",
-        "UPDATE #zz_variant SET dos = b WHERE id = 3",
-        "UPDATE #zz_variant SET v = COALESCE(CAST(zh AS sql_variant), CAST(tw AS sql_variant), \
-         CAST(dos AS sql_variant)) WHERE id > 0",
+        "UPDATE #zz_variant SET dos = b WHERE id = 2",
+        "UPDATE #zz_variant SET tw = b WHERE id = 3",
+        "UPDATE #zz_variant SET v = COALESCE(CAST(zh AS sql_variant), CAST(dos AS sql_variant), \
+         CAST(tw AS sql_variant)) WHERE id > 0",
     ] {
         app.run(vec![sql.into()]);
         pump(&mut app, &mut rx, 30, idle).await;
     }
-    for (row, page) in [(1, "936"), (2, "950"), (3, "437")] {
-        app.run(vec![format!("SELECT v FROM #zz_variant WHERE id = {row}")]);
-        pump(&mut app, &mut rx, 30, idle).await;
-        let status = tab_status(&app);
-        let want = format!("code page {page} text in a sql_variant can't be read exactly here");
-        assert!(status.contains(&want), "row {row}: {status}");
-        assert!(!status.contains("could not talk"), "row {row}: {status}");
-        assert!(app.conns.is_connected(id), "row {row}: the session stays");
-    }
-    app.run(vec!["SELECT COUNT(*) FROM #zz_variant".into()]);
-    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
-    assert_eq!(cell(&app).as_deref(), Some("3"), "{}", tab_status(&app));
+    app.run(vec!["SELECT v FROM #zz_variant ORDER BY id".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && shown_rows(a).len() == 3).await;
+    assert_eq!(
+        shown_rows(&app),
+        [
+            vec![Some("\u{e76c}".to_string())],
+            vec![Some("\u{c7}".to_string())],
+            vec![Some("\u{FFFD}0xA3C0".to_string())]
+        ],
+        "{}",
+        tab_status(&app)
+    );
+    assert!(app.conns.is_connected(id));
+    let reason = "column \u{201c}v\u{201d} has a value its code page could not decode (shown as its bytes)";
+    command(&mut app, "copy csv all");
+    let status = tab_status(&app);
+    let flashed = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+    let said = format!("Not copied: {reason}");
+    assert!(status.contains(&said) || flashed.contains(&said), "{status} / {flashed}");
+    assert!(kept.0.lock().unwrap().is_empty(), "nothing copied");
+    let dir = std::env::temp_dir().join(format!("datarig-variant-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("v.csv");
+    command(&mut app, &format!("export fetched {}", path.display()));
+    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+    let status = tab_status(&app);
+    let written: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|f| (f.path().display().to_string(), std::fs::read_to_string(f.path()).unwrap_or_default()))
+        .collect();
+    assert!(!path.exists(), "refused, not written: {written:?} ({status})");
+    assert!(written.iter().all(|(_, text)| !text.contains("A3C0")), "{written:?}");
+    assert!(status.contains(reason), "{status}");
+    // The values it decodes: copied and exported as the server holds them.
+    app.run(vec!["SELECT v FROM #zz_variant WHERE id < 3 ORDER BY id".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && shown_rows(a).len() == 2).await;
+    command(&mut app, "copy csv all");
+    let copied = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
+    assert!(copied.contains("\u{e76c}") && copied.contains("\u{c7}"), "{copied:?} ({})", tab_status(&app));
+    let path = dir.join("decoded.csv");
+    command(&mut app, &format!("export fetched {}", path.display()));
+    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+    assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("v\n\u{e76c}\n\u{c7}\n"), "{}", tab_status(&app));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The first value of `sql`, run on a query session of the driver's own; the server's error as

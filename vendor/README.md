@@ -473,21 +473,27 @@ Every change in the source is marked with a `datarig:` comment.
   define the bytes, as 949's user-defined area) is `ColumnData::Binary` of its bytes
   (`string::code_page_value`), which its column's character type tells from a binary value;
   upstream failed the whole result with `Error::Encoding`, so no row of it could be read. A
-  `sql_variant` holding such a value still fails it (below).
+  `sql_variant` holding such text is handed over likewise (below).
 - `src/tds/codec/column_data/string.rs`: a `char`, `varchar` or `text` value of code page 936
   or 950 (the collations upstream decodes with `GB18030` and `BIG5`) is always
   `ColumnData::Binary` of its bytes (`string::code_page_value`), whatever they hold: those
   tables give other characters than the server's for some bytes (936's 0xA2E3 is the server's
   private-use U+E76C and `€` there), so the caller decodes them with the server's own tables.
-  Upstream decoded them with those tables. `sql_variant` values are not changed by this.
-- `src/tds/codec/column_data/sql_variant.rs`, `src/error.rs`, `src/tds/collation.rs`: a `char`
-  or `varchar` value held in a `sql_variant` that is not read exactly fails the result with
-  `Error::VariantText`, the number of its code page (`Collation::code_page`, `None` when not
-  known): a code page without a table here (437, 850), bytes its table does not define, and
-  text outside ASCII of 936 and 950, whose tables here (GB18030 and Big5) give other characters
-  than the server's for some bytes (upstream decoded those with the table, and failed the
-  others with `Error::Encoding`). A value inside a `sql_variant` cannot be marked, so it is never
-  shown as other characters. ASCII bytes are read as text under every code page.
+  Upstream decoded them with those tables.
+- `src/tds/codec/column_data.rs`, `src/tds/codec/column_data/sql_variant.rs`: a `char` or
+  `varchar` value held in a `sql_variant` that is not all ASCII is `ColumnData::VariantText`, a
+  new value form: its bytes and the value's own collation (a value inside a `sql_variant` has
+  no column collation to say it), for the caller to decode with its code page and to mark one
+  it does not decode. Upstream decoded it here, with tables that give other characters than the
+  server's for some bytes (936 and 950, GB18030 and Big5 here), and failed the whole result with
+  `Error::Encoding` for a code page without a table (437, 850) or bytes a table does not define.
+  ASCII bytes are text as before. Written back into a `sql_variant` (`sql_variant::encode`) it
+  is the `varchar` it came as; it is never sent without that type.
+- `src/tds/collation.rs`: `Collation::code_page`, the number of the collation's code page
+  (65001 for UTF-8, 437 and 850 by the sort order, else of the table it decodes with; `None`
+  when not known). A collation with the UTF-8 flag (`fUTF8`) is UTF-8 (`Collation::encoding`);
+  upstream took its locale's code page, so UTF-8 text held in a `sql_variant` (the only place
+  the server sends that flag to this client) read as other characters (Hangul as `í•œ`).
 - `src/tds/codec/column_data/money.rs`: `money` and `smallmoney` are decoded as a `Numeric` of
   scale 4, the value exactly; upstream made them an `f64`, which loses digits past 2^53
   ten-thousandths (about 900 billion). Its two decode tests follow.

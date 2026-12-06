@@ -42,8 +42,19 @@ impl Collation {
         self.info
     }
 
+    /// datarig: whether the collation has the UTF-8 flag (`fUTF8`, MS-TDS 2.2.5.1.2): its text is
+    /// UTF-8 whatever its locale. The server sends such a collation only with text held in a
+    /// `sql_variant` (a column of it comes as `nvarchar` to a client that does not ask for UTF-8).
+    fn utf8(&self) -> bool {
+        self.info & 0x0400_0000 != 0
+    }
+
     /// return an encoding for a given collation
     pub fn encoding(&self) -> crate::Result<&'static Encoding> {
+        // datarig: UTF-8 when the collation says so (upstream took its locale's code page).
+        if self.utf8() {
+            return Ok(encoding_rs::UTF_8);
+        }
         let res = if self.sort_id == 0 {
             lcid_to_encoding(self.lcid())
         } else {
@@ -64,10 +75,13 @@ impl Collation {
 }
 
 impl Collation {
-    /// datarig: the number of the collation's code page, to name it: 437 and 850 for the sort
-    /// orders of those code pages (which have no table here), else the code page of the table it
-    /// decodes with; `None` when not known.
+    /// datarig: the number of the collation's code page, to name it: 65001 for one with the UTF-8
+    /// flag, 437 and 850 for the sort orders of those code pages (which have no table here), else
+    /// the code page of the table it decodes with; `None` when not known.
     pub fn code_page(&self) -> Option<u16> {
+        if self.utf8() {
+            return Some(65001);
+        }
         match self.sort_id {
             30..=35 => return Some(437),
             40..=45 | 49 | 55..=61 => return Some(850),

@@ -164,27 +164,19 @@ where
             let _max_len = src.read_u16_le().await?;
 
             let buf = read_bytes(src, data_len).await?;
-            // datarig: text that is not read exactly fails the result as `Error::VariantText`,
-            // naming its code page: a code page without a table here (437, 850), bytes its
-            // table does not define, and text outside ASCII of 936 and 950, whose tables here
-            // give other characters than the server's for some bytes. A value inside a
-            // `sql_variant` cannot be marked, so it is never shown as other characters. ASCII is
-            // the same in every code page, so it is read whatever the table.
-            let not_read = || Error::VariantText(collation.code_page());
+            // datarig: text all in ASCII is the same in every code page, so it is the text; any
+            // other is handed over as its bytes with the value's own collation
+            // (`ColumnData::VariantText`), for the caller to decode with that code page's table
+            // and to mark a value it does not decode. Upstream decoded it here, with tables that
+            // give other characters than the server's for some bytes (936, 950) and failed the
+            // whole result for a code page without a table (437, 850) or bytes a table does not
+            // define.
             if buf.is_ascii() {
-                let s = String::from_utf8(buf).map_err(|_| not_read())?;
+                let s = String::from_utf8(buf).map_err(|_| Error::Utf8)?;
                 return Ok(ColumnData::String(Some(s.into())));
             }
-            let encoder = collation.encoding().map_err(|_| not_read())?;
-            if encoder == encoding_rs::GB18030 || encoder == encoding_rs::BIG5 {
-                return Err(not_read());
-            }
-            let s = encoder
-                .decode_without_bom_handling_and_without_replacement(buf.as_ref())
-                .ok_or_else(not_read)?
-                .to_string();
 
-            ColumnData::String(Some(s.into()))
+            ColumnData::VariantText(collation, buf.into())
         }
         VarLenType::NChar | VarLenType::NVarchar => {
             // propData = collation (5 bytes) + max length (2 bytes)
@@ -514,6 +506,19 @@ pub(crate) fn encode(dst: &mut BytesMut, data: ColumnData<'_>) -> crate::Result<
             body.put_u8(1);
             body.put_u8(dto.datetime2().time().scale());
             dto.encode(&mut body)?;
+            true
+        }
+        // datarig: text held in a `sql_variant`, written back as the `varchar` it came as.
+        ColumnData::VariantText(collation, bytes) => {
+            let max_len = u16::try_from(bytes.len())
+                .map_err(|_| Error::Conversion("sql_variant: varchar value too long".into()))?;
+            body.put_u8(VarLenType::BigVarChar as u8);
+            // propData = collation (5 bytes) + max length (2 bytes)
+            body.put_u8(7);
+            body.put_u32_le(collation.info());
+            body.put_u8(collation.sort_id());
+            body.put_u16_le(max_len);
+            body.extend_from_slice(&bytes);
             true
         }
         ColumnData::Xml(Some(_)) => {

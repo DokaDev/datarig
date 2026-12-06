@@ -389,11 +389,9 @@ pub enum DbError {
     /// session's isolation is `SERIALIZABLE` (InnoDB then reads every row with a shared lock) or
     /// not known. It was not sent.
     LockingRead,
-    /// SQL Server: a `char` or `varchar` value held in a `sql_variant` is not read exactly, so
-    /// the result failed (the session stays): its code page (the number, when known) has no
-    /// table here (437, 850), its table does not define the bytes, or it is 936 or 950, whose
-    /// tables here give other characters than the server's for some bytes, and the value is not
-    /// all ASCII. A value inside a `sql_variant` is not marked, so it is never shown otherwise.
+    /// SQL Server: the driver's library could not read text of a code page (the number, when
+    /// known), so the result failed (the session stays). Text held in a `sql_variant` is not
+    /// read so: each such value is decoded, or marked not decoded, by itself.
     TextNotRead(Option<u32>),
     /// SQL Server: a value count of the app's own (the values a filter lists) reads a column
     /// whose values the session's `TEXTSIZE` may have cut ([`ColumnMeta::may_be_cut`]): its
