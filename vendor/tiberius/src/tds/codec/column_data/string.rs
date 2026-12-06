@@ -24,12 +24,20 @@ where
 /// its column's `collation`; when that code page has no table here, or the table does not define
 /// the bytes, the bytes themselves (`ColumnData::Binary`), which the column's character type says
 /// are text not decoded. Upstream failed the whole result with `Error::Encoding` instead.
+///
+/// datarig: the bytes of 936 and 950 too (tables `GB18030` and `BIG5` here), whatever they hold:
+/// those tables give other characters than the server's for some bytes (private use, user-defined
+/// areas), so the caller decodes them with the server's own tables.
 pub(crate) fn code_page_value(collation: &Collation, buf: Vec<u8>) -> ColumnData<'static> {
-    let text = collation.encoding().ok().and_then(|encoding| {
-        encoding
-            .decode_without_bom_handling_and_without_replacement(buf.as_ref())
-            .map(Cow::into_owned)
-    });
+    let text = collation
+        .encoding()
+        .ok()
+        .filter(|&encoding| encoding != encoding_rs::GB18030 && encoding != encoding_rs::BIG5)
+        .and_then(|encoding| {
+            encoding
+                .decode_without_bom_handling_and_without_replacement(buf.as_ref())
+                .map(Cow::into_owned)
+        });
     match text {
         Some(text) => ColumnData::String(Some(text.into())),
         None => ColumnData::Binary(Some(buf.into())),
@@ -136,6 +144,32 @@ mod tests {
         .await
         .expect_err("strict nvarchar must reject malformed UTF-16");
         assert!(matches!(err, Error::Protocol(_)));
+    }
+
+    // datarig: 936 and 950 values are their bytes, even ASCII or bytes the table here decodes;
+    // 949 is still decoded, and a byte it does not define is its bytes.
+    #[test]
+    fn code_page_value_keeps_the_bytes_of_936_and_950() {
+        let bytes = |data: ColumnData<'static>| match data {
+            ColumnData::Binary(Some(bytes)) => bytes.into_owned(),
+            other => panic!("expected the bytes, got {other:?}"),
+        };
+        for lcid in [0x0804, 0x1004, 0x0002_0804, 0x0404, 0x0c04, 0x1404, 0x0002_1404] {
+            let collation = Collation::new(lcid, 0);
+            for value in [vec![0xa2, 0xe3], vec![0xa4, 0x40], b"ab".to_vec()] {
+                assert_eq!(bytes(code_page_value(&collation, value.clone())), value);
+            }
+        }
+        for sort_id in [196, 197, 198, 199, 201, 202, 203] {
+            let collation = Collation::new(0x0409, sort_id);
+            assert_eq!(bytes(code_page_value(&collation, vec![0xa2, 0xe3])), [0xa2, 0xe3]);
+        }
+        let korean = Collation::new(0x0412, 0);
+        assert!(matches!(
+            code_page_value(&korean, vec![0xb0, 0xa1]),
+            ColumnData::String(Some(text)) if text == "\u{ac00}"
+        ));
+        assert_eq!(bytes(code_page_value(&korean, vec![0xc9, 0xa1])), [0xc9, 0xa1]);
     }
 
     // A BigVarChar (non-UTF codepage) value with the collation omitted by the

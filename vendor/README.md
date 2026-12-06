@@ -474,6 +474,12 @@ Every change in the source is marked with a `datarig:` comment.
   (`string::code_page_value`), which its column's character type tells from a binary value;
   upstream failed the whole result with `Error::Encoding`, so no row of it could be read. A
   `sql_variant` holding such a value still fails it (below).
+- `src/tds/codec/column_data/string.rs`: a `char`, `varchar` or `text` value of code page 936
+  or 950 (the collations upstream decodes with `GB18030` and `BIG5`) is always
+  `ColumnData::Binary` of its bytes (`string::code_page_value`), whatever they hold: those
+  tables give other characters than the server's for some bytes (936's 0xA2E3 is the server's
+  private-use U+E76C and `€` there), so the caller decodes them with the server's own tables.
+  Upstream decoded them with those tables. `sql_variant` values are not changed by this.
 - `src/tds/codec/column_data/sql_variant.rs`, `src/error.rs`, `src/tds/collation.rs`: a `char`
   or `varchar` value held in a `sql_variant` that is not read exactly fails the result with
   `Error::VariantText`, the number of its code page (`Collation::code_page`, `None` when not

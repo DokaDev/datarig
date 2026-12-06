@@ -15,10 +15,11 @@
 //! 850 (DOS), which have none there, take tables read from the server itself
 //! ([`ServerTable`]). A code page the server did not say holds ASCII alone.
 //!
-//! The same list says which text the driver reads whole ([`CodePage::decoded_with`]): text
-//! decoded with one of these tables is the server's; text decoded with any other (936's and
-//! 950's Encoding Standard tables, which give other characters than the server's for some
-//! bytes) is the server's only while it is all ASCII.
+//! The same tables say which text the driver reads whole: text decoded with one of the tables
+//! that agree ([`CodePage::decoded_with`]), or with a table read from the server
+//! ([`server_table`]), is the server's; text of any other code page is the server's only while
+//! it is all ASCII. The driver's library decodes no value of 936 and 950 with its own tables
+//! (the Encoding Standard's, which give other characters than the server's for some bytes).
 
 use encoding_rs::{EncoderResult, Encoding};
 use std::sync::OnceLock;

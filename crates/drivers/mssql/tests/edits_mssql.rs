@@ -230,6 +230,13 @@ const FIXTURE: &[&str] = &[
          code varchar(20) COLLATE Korean_Wansung_CI_AS NOT NULL CONSTRAINT zz_coded_key_pk PRIMARY KEY, \
          n int NULL)",
     "INSERT INTO zz_edit.zz_coded_key VALUES (N'\u{d55c}\u{ae00}', 1), ('??', 2), (N'\u{d55c}', 3)",
+    "CREATE TABLE zz_edit.zz_server_pages (\
+         chinese varchar(20) COLLATE Chinese_PRC_CI_AS NULL, \
+         taiwan varchar(20) COLLATE Chinese_Taiwan_Stroke_CI_AS NULL, \
+         dos varchar(20) COLLATE SQL_Latin1_General_CP437_CI_AS NULL, \
+         west varchar(20) COLLATE SQL_Latin1_General_CP850_CI_AS NULL, \
+         n int NULL)",
+    "INSERT INTO zz_edit.zz_server_pages (n) VALUES (1), (2)",
 ];
 
 /// Drops what the tests make, when there.
@@ -238,7 +245,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key; \
+         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
      IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
@@ -918,6 +925,73 @@ async fn a_row_is_found_by_text_outside_code_page_1252() {
         let want: Vec<Vec<Cell>> =
             vec![vec![Some("\u{d55c}\u{ae00}".into()), Some("10".into())], vec![Some("??".into()), Some("20".into())]];
         assert_eq!(got, want);
+    })
+    .await;
+}
+
+/// Text of code pages 936, 950, 437 and 850 typed into a table without a key (a row is found by
+/// its values): written, read back through the driver as typed and as the server holds it, then
+/// edited again and the row deleted, each found by the values read. The driver read other
+/// characters (936, 950) or bytes not decoded (437, 850) before, which found no row.
+#[tokio::test]
+async fn text_of_the_server_tables_code_pages_is_read_edited_again_and_deleted() {
+    with_fixture("text_of_the_server_tables_code_pages_is_read_edited_again_and_deleted", async |e, _| {
+        let sql = "SELECT chinese, taiwan, dos, west, n FROM zz_edit.zz_server_pages ORDER BY n";
+        // The server's own text of each column, as the server converts it.
+        let held = "SELECT CAST(chinese AS nvarchar(20)), CAST(taiwan AS nvarchar(20)), CAST(dos AS nvarchar(20)), \
+             CAST(west AS nvarchar(20)), n FROM zz_edit.zz_server_pages ORDER BY n";
+        let typed = ["\u{4e2d}\u{6587}\u{20ac}\u{e76c}", "\u{f266}\u{2593}", "\u{bd}\u{256c}", "\u{d8}\u{f8}"];
+        let again = ["\u{f8f5}\u{4e2d}", "\u{4e2d}\u{2593}", "\u{c7}\u{e9}", "\u{192}\u{d8}"];
+        let row = |values: [&str; 4], n: &str| -> Vec<Cell> {
+            values.iter().map(|v| Some(v.to_string())).chain(std::iter::once(Some(n.to_string()))).collect()
+        };
+        let empty: Vec<Cell> = vec![None, None, None, None, Some("2".into())];
+        let whole = |_: usize, _: usize| true;
+        // Written: row `n = 1` found by its values (NULLs and 1).
+        let (t, rows) = e.target("zz_server_pages", sql).await.unwrap();
+        assert!(
+            matches!(t.identity, Identity::Values { ref columns, .. } if columns == &[0, 1, 2, 3, 4]),
+            "{:?}",
+            t.identity
+        );
+        let orig = |r: usize| rows[r].clone();
+        let mut b = EditBatch::new();
+        for (c, v) in typed.iter().enumerate() {
+            assert_eq!(edit::check_input(D, &t.columns[c].clone().expect("a column"), v), Ok(()), "{v:?}");
+            b.set(&[(0, c)], &text(v), orig);
+        }
+        let steps = e.steps(&t, &b).await.unwrap();
+        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+        assert_eq!(e.q.rows(held).await.1, vec![row(typed, "1"), empty.clone()]);
+        // Read back through the driver as typed, each column read whole.
+        let (columns, got) = e.q.rows(sql).await;
+        assert_eq!(got, vec![row(typed, "1"), empty.clone()]);
+        assert!(columns[..4].iter().all(|c| !c.ascii_whole_only && c.undecodable), "{columns:?}");
+        // Edited again, the row found by the values read.
+        let (t, rows) = e.target("zz_server_pages", sql).await.unwrap();
+        let orig = |r: usize| rows[r].clone();
+        let mut b = EditBatch::new();
+        for (c, v) in again.iter().enumerate() {
+            b.set(&[(0, c)], &text(v), orig);
+        }
+        for (r, count) in count_statements(&t, &b, &edit::Mssql, &whole).unwrap() {
+            assert_eq!(e.q.count(&count).await, 1, "row {r}: {count}");
+        }
+        let steps = e.steps(&t, &b).await.unwrap();
+        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+        assert_eq!(e.q.rows(held).await.1, vec![row(again, "1"), empty.clone()]);
+        assert_eq!(e.q.rows(sql).await.1, vec![row(again, "1"), empty.clone()]);
+        // Deleted, found by the values read; the other row stays.
+        let (t, rows) = e.target("zz_server_pages", sql).await.unwrap();
+        let orig = |r: usize| rows[r].clone();
+        let mut b = EditBatch::new();
+        b.delete(&[0], orig);
+        for (r, count) in count_statements(&t, &b, &edit::Mssql, &whole).unwrap() {
+            assert_eq!(e.q.count(&count).await, 1, "row {r}: {count}");
+        }
+        let steps = e.steps(&t, &b).await.unwrap();
+        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+        assert_eq!(e.q.rows(sql).await.1, vec![empty]);
     })
     .await;
 }
