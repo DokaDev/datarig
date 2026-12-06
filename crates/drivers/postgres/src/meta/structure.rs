@@ -22,6 +22,11 @@
 //! `WHEN` condition only `pg_get_triggerdef` prints ([`when_condition`]). A column's enum labels
 //! (through domains over one) and its collation come from `pg_type`, `pg_enum` and
 //! `pg_collation`.
+//!
+//! A foreign key that references a partitioned table is listed once: the server keeps a copy of
+//! it on the same table for each partition of the referenced one (`conparentid` naming a
+//! constraint of that table), which is left out. A partition's own copy of its parent's key
+//! (`conparentid` naming a constraint of the parent) is the partition's key, and is listed.
 
 use datarig_core::driver::DbError;
 use datarig_core::driver::structure::{
@@ -70,7 +75,9 @@ macro_rules! structure_parts {
     FROM pg_catalog.pg_constraint con
     LEFT JOIN pg_catalog.pg_class rc ON rc.oid OPERATOR(pg_catalog.=) con.confrelid
     LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid OPERATOR(pg_catalog.=) rc.relnamespace
-    WHERE con.conrelid OPERATOR(pg_catalog.=) rel.oid AND con.contype OPERATOR(pg_catalog.=) ANY (ARRAY['p', 'f', 'u', 'c']::pg_catalog.\"char\"[])),
+    WHERE con.conrelid OPERATOR(pg_catalog.=) rel.oid AND con.contype OPERATOR(pg_catalog.=) ANY (ARRAY['p', 'f', 'u', 'c']::pg_catalog.\"char\"[])
+      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint pc
+        WHERE pc.oid OPERATOR(pg_catalog.=) con.conparentid AND pc.conrelid OPERATOR(pg_catalog.=) con.conrelid)),
   'indexes', (
     SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
       'name', ic.relname, 'unique', i.indisunique, 'primary', i.indisprimary, 'valid', i.indisvalid AND i.indimmediate,

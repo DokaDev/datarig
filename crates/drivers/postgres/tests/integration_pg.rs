@@ -760,6 +760,42 @@ async fn table_structure_reads_the_catalog_in_one_statement() {
     assert!(read("parent").await.is_ok());
 }
 
+/// A foreign key that references a partitioned table is listed once. The server keeps one more
+/// row of it per partition of the referenced table, on the referencing table, under names of
+/// its own (`c_pid_fkey1`, ...); those are its parts, not keys of their own. A partition of a
+/// referencing partitioned table still lists the key it inherits.
+#[tokio::test(flavor = "multi_thread")]
+async fn table_structure_lists_a_key_to_a_partitioned_table_once() {
+    let Some(url) = pg_url("table_structure_lists_a_key_to_a_partitioned_table_once") else { return };
+    let schema = format!("zz_fkpart_{}", std::process::id());
+    let _guard = SchemaGuard::new(&url, &schema);
+    let s = &schema;
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE TABLE {s}.p (id int PRIMARY KEY) PARTITION BY RANGE (id)"),
+        format!("CREATE TABLE {s}.p1 PARTITION OF {s}.p FOR VALUES FROM (0) TO (10)"),
+        format!("CREATE TABLE {s}.p2 PARTITION OF {s}.p FOR VALUES FROM (10) TO (20)"),
+        format!("CREATE TABLE {s}.c (id int PRIMARY KEY, pid int REFERENCES {s}.p (id))"),
+        format!("CREATE TABLE {s}.cp (id int, pid int REFERENCES {s}.p (id)) PARTITION BY RANGE (id)"),
+        format!("CREATE TABLE {s}.cp1 PARTITION OF {s}.cp FOR VALUES FROM (0) TO (10)"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let mut meta = Conn::open(&url, SessionRole::Meta).await;
+    meta.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await;
+    let mut read = async |table: &str| {
+        meta.session.send(DbCommand::LoadStructure { schema: schema.clone(), table: table.to_string() });
+        let ev = meta.wait(|e| matches!(e, DbEvent::Structure { .. }), 30).await;
+        let DbEvent::Structure { result, .. } = ev else { unreachable!() };
+        result.map(|b| *b).unwrap_or_else(|e| panic!("{table}: {e:?}"))
+    };
+    for (table, name) in [("c", "c_pid_fkey"), ("cp", "cp_pid_fkey"), ("cp1", "cp_pid_fkey")] {
+        let keys: Vec<(String, String, String)> =
+            read(table).await.foreign_keys.into_iter().map(|k| (k.name, k.ref_schema, k.ref_table)).collect();
+        assert_eq!(keys, [(name.to_string(), schema.clone(), "p".to_string())], "{table}");
+    }
+}
+
 /// A lookup never waits on another session. Another session's `ACCESS EXCLUSIVE` lock on a
 /// table, held (an `ALTER TABLE`) or waited for behind a reader (a migration queued behind a
 /// long transaction): the table's structure answers at once with `DbError::Locked`, and the
