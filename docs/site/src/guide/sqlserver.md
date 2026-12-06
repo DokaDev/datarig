@@ -143,28 +143,31 @@ rules on SQL Server:
   then sends nothing and says why. `SET ANSI_WARNINGS ON` turns it back on, and runs without
   dropping the pending changes.
 - **Reading under other code pages.** Text read from a `char`, `varchar` or `text` column is
-  decoded with its code page's table. Under the code pages above the table agrees with the
-  server's. Under 936 and 950 it does not for some characters (936's `0xA2E3` is a private-use
-  character on the server and `€` in the table; about a hundred such characters in 936, about
-  five thousand in 950, most in their user-defined areas), so there a value with any character
-  outside ASCII counts as not shown whole: the grid still shows it as decoded, but every copy
-  and export of it refuses it and says so (Copy as SQL, the TSV, CSV, JSON and other text copies,
-  and the SQL, CSV, JSON and other exports), and so do a filter by its value and an edit that
-  must find its row again. ASCII values work as anywhere else. `nchar`, `nvarchar` and `ntext`
-  are not affected. A value held in a `sql_variant` cannot be marked, so a `sql_variant` holding
-  text of 936 or 950 outside ASCII fails its result instead ("code page 936 text in a
-  sql_variant can't be read exactly here, so the result isn't shown"); the session
-  stays.
+  decoded with its code page's table, and reads as the server holds it. Under the code pages
+  above the usual tables agree with the server's. Under 936 and 950 (Chinese) and 437 and 850
+  (DOS) the text is decoded with the tables read from SQL Server itself, under every collation
+  of those code pages: 936's `0xA2E3` reads as the private-use character U+E76C, as the server
+  holds it (not `€`, as other tables have it), 950's user-defined areas read as private-use
+  characters, and every byte of 437 and 850 reads (`0x80` is `Ç`). A private-use character is
+  shown as it is; how it looks depends on the terminal's font. Copy as SQL, the text copies,
+  every export, a filter by its value and an edit take these values as anywhere else. `nchar`,
+  `nvarchar` and `ntext` are not affected. A value of a collation datarig does not know counts
+  as not shown whole when it has a character outside ASCII: the grid shows it as it came, but
+  every copy and export refuses it and says so, and so do a filter by its value and an edit
+  that must find its row. A value held in a `sql_variant` is not decoded with the server's
+  tables and cannot be marked, so a `sql_variant` holding text of 936 or 950 outside ASCII
+  fails its result instead ("code page 936 text in a sql_variant can't be read exactly here, so
+  the result isn't shown"); the session stays.
 - **Values the table does not decode.** Some bytes a column holds are not in its code page's
-  table here: 949's and 950's user-defined areas (private-use characters on the server), a few
-  single bytes of 932 and 936, and every byte outside ASCII under 437 and 850, which have no
-  table here. Such a value is shown as the replacement character and its bytes (`�0xC9A1`)
-  in the look of NULL, and the cell viewer and the inspector say it was not decoded from its
-  code page; the other rows and columns of the result read as usual. It is never taken for
-  text: Copy as SQL, the text copies, every export, a filter by its value and an edit that must
-  find its row refuse it and say so. Under 437 and 850, values all in ASCII read, copy and
-  export as anywhere else. A `sql_variant` holding such a value fails its result, naming the
-  code page; ASCII text in a `sql_variant` reads under every code page, 437 and 850 included.
+  table: 949's user-defined area (private-use characters on the server), a few single bytes of
+  932, and the bytes the server itself does not define under 936 and 950 (950's `0xA3C0` to
+  `0xA3E0`, which the server reads as `?`). Such a value is shown as the replacement character
+  and its bytes (`�0xC9A1`) in the look of NULL, and the cell viewer and the inspector say it
+  was not decoded from its code page; the other rows and columns of the result read as usual.
+  It is never taken for text: Copy as SQL, the text copies, every export, a filter by its value
+  and an edit that must find its row refuse it and say so. A `sql_variant` holding such a
+  value, or text of 437 or 850 outside ASCII, fails its result, naming the code page; ASCII
+  text in a `sql_variant` reads under every code page, 437 and 850 included.
 - **`TEXTSIZE`.** Each session starts with no `TEXTSIZE` limit, so `varchar(max)`,
   `nvarchar(max)`, `varbinary(max)`, `text`, `ntext` and `image` values come whole. With
   `SET TEXTSIZE n` run in the tab, the server sends at most `n` bytes of each such value (half

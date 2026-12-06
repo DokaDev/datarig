@@ -57,28 +57,45 @@ fn bits_guids_bytes_and_nulls() {
 }
 
 /// The rule for `char`, `varchar` and `text` read from SQL Server: a column decoded with a table
-/// that agrees with the server's code page (1252, 932, 949, 874, 1250 to 1258) is read whole; one
-/// decoded otherwise (936, 950), or with none (437 and 850, sort IDs 32 and 42; a collation not
-/// known), is read whole only while all ASCII, so its value with another character is not
-/// copied as SQL (as an export or a condition would write it); Unicode types are read whole.
+/// that agrees with the server's code page (1252, 932, 949, 874, 1250 to 1258), or of a code page
+/// whose table was read from the server (936, 950, 437 and 850, every collation and sort order of
+/// them), is read whole; one of a collation not known is read whole only while all ASCII, so its
+/// value with another character is not copied as SQL (as an export or a condition would write
+/// it); Unicode types are read whole.
 #[test]
 fn text_of_a_code_page_not_known_to_agree_is_read_whole_only_in_ascii() {
     use datarig_core::driver::ReadIn;
     use datarig_core::export::{NotWhole, Refused, SqlColumn, sql_cells};
     use datarig_core::sql::dialect::Dialect;
     let k = |lcid: u32, sort: u8| Some(Collation::new(lcid, sort));
-    let rows: [(&str, ColumnType, Option<Collation>, bool); 14] = [
+    let rows: [(&str, ColumnType, Option<Collation>, bool); 30] = [
         ("1252", ColumnType::BigVarChar, k(0x0409, 0), false),
         ("1252 (SQL collation)", ColumnType::BigVarChar, k(0x0409, 52), false),
         ("932", ColumnType::BigChar, k(0x0411, 0), false),
         ("949", ColumnType::Text, k(0x0412, 0), false),
         ("1250", ColumnType::BigVarChar, k(0x0405, 0), false),
         ("874", ColumnType::BigVarChar, k(0x041e, 0), false),
-        ("936", ColumnType::BigVarChar, k(0x0804, 0), true),
-        ("936 (Singapore)", ColumnType::BigChar, k(0x1004, 0), true),
-        ("950", ColumnType::Text, k(0x0404, 0), true),
-        ("437", ColumnType::BigVarChar, k(0x0409, 32), true),
-        ("850", ColumnType::BigVarChar, k(0x0409, 42), true),
+        ("936", ColumnType::BigVarChar, k(0x0804, 0), false),
+        ("936 (Singapore)", ColumnType::BigChar, k(0x1004, 0), false),
+        ("936 (stroke order)", ColumnType::BigVarChar, k(0x0002_0804, 0), false),
+        ("936 (SQL collation)", ColumnType::BigVarChar, k(0x0804, 198), false),
+        ("950", ColumnType::Text, k(0x0404, 0), false),
+        ("950 (Hong Kong)", ColumnType::BigVarChar, k(0x0c04, 0), false),
+        ("950 (Macau)", ColumnType::BigVarChar, k(0x1404, 0), false),
+        ("950 (stroke order)", ColumnType::BigVarChar, k(0x0002_1404, 0), false),
+        ("950 (bopomofo)", ColumnType::BigVarChar, k(0x0003_0404, 0), false),
+        ("950 (SQL collation)", ColumnType::BigVarChar, k(0x0404, 196), false),
+        ("437", ColumnType::BigVarChar, k(0x0409, 32), false),
+        ("437 (first sort order)", ColumnType::BigVarChar, k(0x0409, 30), false),
+        ("437 (last sort order)", ColumnType::Text, k(0x0409, 35), false),
+        ("850", ColumnType::BigVarChar, k(0x0409, 42), false),
+        ("850 (sort order 40)", ColumnType::BigVarChar, k(0x0409, 40), false),
+        ("850 (sort order 45)", ColumnType::BigChar, k(0x0409, 45), false),
+        ("850 (sort order 49)", ColumnType::BigVarChar, k(0x0409, 49), false),
+        ("850 (sort order 55)", ColumnType::BigVarChar, k(0x0409, 55), false),
+        ("850 (sort order 61)", ColumnType::BigVarChar, k(0x0409, 61), false),
+        ("sort order 36, of no code page known", ColumnType::BigVarChar, k(0x0409, 36), true),
+        ("sort order 62, of no code page known", ColumnType::BigVarChar, k(0x0409, 62), true),
         ("a collation not known", ColumnType::BigVarChar, k(0x7fff, 0), true),
         ("no collation", ColumnType::BigVarChar, None, true),
         ("nvarchar of 936", ColumnType::NVarchar, k(0x0804, 0), false),
@@ -111,23 +128,45 @@ fn text_of_a_code_page_not_known_to_agree_is_read_whole_only_in_ascii() {
 }
 
 /// A value of a `char`, `varchar` or `text` column that the vendored tiberius could not decode
-/// comes as its bytes: all ASCII, they are the text (the same characters in every code page, 437
-/// and 850 too, which have no table); any other are marked not decoded, never shown as text, and
-/// every copy refuses them. A decoded value, NULL and a value of any other type are as before.
+/// comes as its bytes: all ASCII, they are the text (the same characters in every code page);
+/// any other are decoded with the table read from the server for the column's code page (936,
+/// 950, 437, 850), and the bytes it does not define, or of another code page, are marked not
+/// decoded, never shown as text, and every copy refuses them. A decoded value, NULL and a value
+/// of any other type are as before.
 #[test]
 fn a_value_its_code_page_does_not_decode_is_marked_not_decoded() {
     use datarig_core::driver::{ReadIn, not_decoded_bytes};
     use datarig_core::export::{NotWhole, Refused, SqlColumn, code_page_refused, sql_cells};
     use datarig_core::sql::dialect::Dialect;
     let bytes = |b: &[u8]| ColumnData::Binary(Some(b.to_vec().into()));
-    // 949's user-defined area, 437's `é`.
-    assert_eq!(code_page_text(&bytes(&[0xC9, 0xA1])).as_deref(), Some("\u{FFFD}0xC9A1"));
-    assert_eq!(code_page_text(&bytes(&[0x82])).as_deref(), Some("\u{FFFD}0x82"));
-    assert_eq!(code_page_text(&bytes(b"abc")).as_deref(), Some("abc"));
-    assert_eq!(code_page_text(&bytes(b"")).as_deref(), Some(""));
-    assert_eq!(code_page_text(&ColumnData::Binary(None)), None);
-    assert_eq!(code_page_text(&ColumnData::String(Some("\u{ac00}".into()))).as_deref(), Some("\u{ac00}"));
-    assert_eq!(code_page_text(&ColumnData::String(None)), None);
+    // 949's user-defined area, and a byte of a code page not known.
+    assert_eq!(code_page_text(&bytes(&[0xC9, 0xA1]), Some(949)).as_deref(), Some("\u{FFFD}0xC9A1"));
+    assert_eq!(code_page_text(&bytes(&[0x82]), None).as_deref(), Some("\u{FFFD}0x82"));
+    for page in [None, Some(437), Some(936), Some(949)] {
+        assert_eq!(code_page_text(&bytes(b"abc"), page).as_deref(), Some("abc"), "{page:?}");
+        assert_eq!(code_page_text(&bytes(b""), page).as_deref(), Some(""), "{page:?}");
+        assert_eq!(code_page_text(&ColumnData::Binary(None), page), None, "{page:?}");
+    }
+    let string = |s: &str| ColumnData::String(Some(s.to_string().into()));
+    assert_eq!(code_page_text(&string("\u{ac00}"), Some(949)).as_deref(), Some("\u{ac00}"));
+    assert_eq!(code_page_text(&ColumnData::String(None), Some(949)), None);
+    // The server's tables: 936's 0xA2E3 is private use (not the euro sign), 0x80 the euro sign,
+    // in a mixed value too; 437's 0x80 and 0x82, 850's 0x9D and 0x9F.
+    let decoded = |b: &[u8], page: u32| code_page_text(&bytes(b), Some(page));
+    assert_eq!(decoded(&[0xA2, 0xE3], 936).as_deref(), Some("\u{E76C}"));
+    assert_eq!(
+        decoded(&[b'a', 0xD6, 0xD0, 0x80, 0xA2, 0xE3, b'z'], 936).as_deref(),
+        Some("a\u{4E2D}\u{20AC}\u{E76C}z")
+    );
+    assert_eq!(decoded(&[0xA4, 0x40], 950).as_deref(), Some("\u{4E00}"));
+    assert_eq!(decoded(&[0xF9, 0xFE], 950).as_deref(), Some("\u{2593}"));
+    assert_eq!(decoded(&[0x80, 0x82], 437).as_deref(), Some("\u{C7}\u{E9}"));
+    assert_eq!(decoded(&[0x9D, 0x9F], 850).as_deref(), Some("\u{D8}\u{192}"));
+    // Bytes the server does not define, and a lead byte that ends the value: not decoded.
+    assert_eq!(decoded(&[0xA3, 0xC0], 950).as_deref(), Some("\u{FFFD}0xA3C0"));
+    assert_eq!(decoded(&[b'a', 0xD6], 936).as_deref(), Some("\u{FFFD}0x61D6"));
+    // A code page without a table read from the server is not decoded with another's.
+    assert_eq!(decoded(&[0xA2, 0xE3], 949).as_deref(), Some("\u{FFFD}0xA2E3"));
     assert_eq!(not_decoded_bytes("\u{FFFD}0xC9A1"), Some("0xC9A1"));
     // Only text in a code page can be not decoded.
     for (t, marked) in [
