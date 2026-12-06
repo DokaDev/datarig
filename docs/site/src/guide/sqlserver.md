@@ -127,9 +127,12 @@ rules on SQL Server:
   under a `_UTF8` collation, `é` and `€` under a Latin1 one (code page 1252), Hangul under a
   Korean one (949). Otherwise it is refused, naming the first character the code page lacks.
   The Windows code pages 874 and 1250 to 1258, 932 (Japanese) and 949 (Korean) are checked
-  character by character; under any other (936 and 950, Chinese; 437 and 850) a value outside
-  ASCII is refused. `varchar(n)` holds `n` bytes of the code page, so a character that takes
-  two counts twice.
+  character by character, and so are 936 and 950 (Chinese) and 437 and 850 (DOS), with tables
+  read from SQL Server itself: under them a value is taken when the server gives each character
+  back unchanged, private-use characters included (936's `0xA2E3` is U+E76C on the server). A
+  DOS glyph the server stores as a control byte (`☺`, `⌂`) is refused. Under a code page
+  datarig does not know, a value outside ASCII is refused. `varchar(n)` holds `n` bytes of the
+  code page, so a character that takes two counts twice (`€` is one byte under 936).
 - **Lengths.** A typed or pasted value longer than its column holds is refused at the cell,
   before anything is sent: `char(n)` and `varchar(n)` count bytes of the code page, `nchar(n)`
   and `nvarchar(n)` count UTF-16 code units (an emoji or another character outside the Basic

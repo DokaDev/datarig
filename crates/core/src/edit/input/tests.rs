@@ -665,15 +665,51 @@ fn sql_server_text_is_taken_where_the_columns_code_page_keeps_it() {
     let alias = mssql_text("code", Some("1252"));
     assert_eq!(check_input(MS, &alias, "caf\u{e9}"), OK);
     assert_eq!(check_input(MS, &alias, "\u{d55c}"), lacks('\u{d55c}', 1252));
-    // A code page not known, or one whose table is not taken (Chinese): ASCII alone.
-    for unknown in [mssql_text("varchar(10)", Some("0")), mssql_text("varchar(10)", Some("936"))] {
-        assert_eq!(check_input(MS, &unknown, "plain ~"), OK);
-        assert_eq!(check_input(MS, &unknown, "\u{4e2d}"), Err(Invalid::CodePage));
-    }
+    // A code page not known: ASCII alone.
+    let unknown = mssql_text("varchar(10)", Some("0"));
+    assert_eq!(check_input(MS, &unknown, "plain ~"), OK);
+    assert_eq!(check_input(MS, &unknown, "\u{4e2d}"), Err(Invalid::CodePage));
     assert_eq!(check_input(MS, &column("varchar(10)", ValueKind::Text, &[]), "caf\u{e9}"), Err(Invalid::CodePage));
     // A Unicode type keeps every character.
     let unicode = mssql_text("nvarchar(10)", None);
     assert_eq!(check_input(MS, &unicode, "caf\u{e9} \u{d55c}\u{1f600}"), OK);
+}
+
+/// Code pages 936 and 950 (Chinese) and 437 and 850 (DOS) take the characters the server's own
+/// conversion gives back, private use included (936's 0xA2E3 is U+E76C there), counted in the
+/// bytes the server stores them in: 936's euro sign is the one byte 0x80. A character the server
+/// would store as `?` or as another one is refused, naming it: GB18030's U+FE10 in 936, a
+/// glyph 437 stores as a control byte.
+#[test]
+fn sql_server_text_of_the_chinese_and_dos_code_pages_is_taken_as_the_server_keeps_it() {
+    const MS: Dialect = Dialect::Mssql;
+    let lacks = |character: char, code_page: u32| Err(Invalid::NotInCodePage { character, code_page });
+    let zh = mssql_text("varchar(10)", Some("936"));
+    assert_eq!(check_input(MS, &zh, "\u{4e2d}\u{6587}\u{20ac}\u{e76c}"), OK, "seven bytes");
+    assert_eq!(check_input(MS, &zh, "plain ~"), OK);
+    assert_eq!(check_input(MS, &zh, "\u{4e2d}\u{fe10}"), lacks('\u{fe10}', 936));
+    assert_eq!(check_input(MS, &zh, "\u{4e2d}".repeat(6).as_str()), Err(Invalid::TooManyBytes { max: 10 }));
+    assert_eq!(check_input(MS, &mssql_text("varchar(1)", Some("936")), "\u{20ac}"), OK, "one byte");
+    assert_eq!(
+        check_input(MS, &mssql_text("varchar(1)", Some("936")), "\u{e76c}"),
+        Err(Invalid::TooManyBytes { max: 1 })
+    );
+    let tw = mssql_text("varchar(10)", Some("950"));
+    assert_eq!(check_input(MS, &tw, "\u{f266}\u{2593}"), OK);
+    assert_eq!(check_input(MS, &tw, "\u{4e2d}\u{e01}"), lacks('\u{e01}', 950));
+    let dos = mssql_text("char(2)", Some("437"));
+    assert_eq!(check_input(MS, &dos, "\u{bd}\u{256c}"), OK);
+    assert_eq!(check_input(MS, &dos, "\u{2302}"), lacks('\u{2302}', 437), "stored as 0x7F");
+    assert_eq!(check_input(MS, &dos, "\u{263a}"), lacks('\u{263a}', 437), "stored as 0x01");
+    assert_eq!(check_input(MS, &dos, "\u{bd}\u{bd}\u{bd}"), Err(Invalid::TooLong { max: 2 }));
+    let west = mssql_text("text", Some("850"));
+    assert_eq!(check_input(MS, &west, "\u{d8}\u{f8}"), OK);
+    assert_eq!(check_input(MS, &west, "\u{3b1}"), lacks('\u{3b1}', 850));
+    // A type of the user's over varchar: by the code page its structure names.
+    let mut alias = mssql_text("zz_code", Some("936"));
+    alias.column.base_type = Some("varchar(2)".into());
+    assert_eq!(check_input(MS, &alias, "\u{e76c}"), OK);
+    assert_eq!(check_input(MS, &alias, "\u{e76c}a"), Err(Invalid::TooManyBytes { max: 2 }));
 }
 
 /// SQL Server's sized types hold `n` of their unit, and the server cuts the rest away under
