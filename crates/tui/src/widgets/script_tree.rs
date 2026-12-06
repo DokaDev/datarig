@@ -67,6 +67,7 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
     let not_utf8 = app.i18n.label(Label::ScriptTreeNotUtf8).to_string();
     let save_here = app.i18n.label(Label::ExportPathSaveHere).to_string();
     let error = t.error.as_ref().map(|e| app.i18n.msg(e).to_string());
+    let error_path = t.error.as_ref().and_then(super::dialog::shown_path).map(str::to_string);
     let rows = t.rows();
     let selected = t.selected();
     let tree_focus = t.focus == TreeFocus::Tree;
@@ -186,7 +187,11 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
     let label = format!("{field}: ");
     let lw = put(buf, inner.x + 1, fy, &label, iw.saturating_sub(2), Style::new().fg(th.fg_muted).bg(th.surface));
     // A long error wraps onto the two lines below the field.
-    let lines = error.as_ref().map(|e| crate::text::wrap_words(e, iw.saturating_sub(2))).unwrap_or_default();
+    let lines = match (&error, &error_path) {
+        (Some(e), Some(path)) => crate::text::wrap_path(e, path, iw.saturating_sub(2)),
+        (Some(e), None) => crate::text::wrap_words(e, iw.saturating_sub(2)),
+        (None, _) => Vec::new(),
+    };
     for (i, l) in lines.iter().take(2).enumerate() {
         put(buf, inner.x + 1, fy + 1 + i as u16, l, iw.saturating_sub(2), Style::new().fg(th.error).bg(th.surface));
     }

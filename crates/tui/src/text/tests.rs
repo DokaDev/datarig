@@ -258,3 +258,56 @@ fn statement_rows_keep_every_line_and_character() {
     // Nothing but blanks: no rows.
     assert!(rows(" \n\t\n", 20).is_empty());
 }
+
+#[test]
+fn a_long_path_wraps_after_a_folder_separator_never_inside_a_name() {
+    let path =
+        "~/work/quarterly-reports/finance-and-operations/2026-december-closing/reviewed/monthly-revenue-totals.sql";
+    let text = format!("Its changes are not saved to {path}.");
+    assert_eq!(
+        wrap_path_at(&text, path, 56, &['/']),
+        [
+            "Its changes are not saved to ~/work/quarterly-reports/",
+            "finance-and-operations/2026-december-closing/reviewed/",
+            "monthly-revenue-totals.sql.",
+        ]
+    );
+    // Today's wrap cut a name in two.
+    assert!(wrap_words(&text, 56).iter().any(|l| l.ends_with("2026-dec")));
+    // Every line is within the width, and the text is all there.
+    for w in 10..80 {
+        let lines = wrap_path_at(&text, path, w, &['/']);
+        assert!(lines.iter().all(|l| width(l) <= w), "{w}: {lines:?}");
+        assert_eq!(lines.concat().replace(' ', ""), text.replace(' ', ""), "{w}");
+    }
+}
+
+#[test]
+fn a_path_that_fits_a_line_moves_to_the_next_one_whole() {
+    let path = "~/work/reports/q.sql";
+    let text = format!("Its changes are not saved to {path}.");
+    assert_eq!(wrap_path_at(&text, path, 40, &['/']), ["Its changes are not saved to", "~/work/reports/q.sql."]);
+    assert_eq!(wrap_path_at(&text, path, 60, &['/']), [text.as_str()]);
+    // Text before and after it wraps at spaces, as `wrap_words` does.
+    let text = format!("{path} exists. Replace it with this tab's text? Its old text is gone then.");
+    assert_eq!(wrap_path_at(&text, path, 30, &['/']), wrap_words(&text, 30));
+}
+
+#[test]
+fn a_path_keeps_its_spaces_and_the_text_written_against_it() {
+    let path = "~/Library/Mobile Documents/notes/q.sql";
+    // A Korean sentence puts its particle right after the path.
+    let text = format!("{path}\u{c5d0} \u{c800}\u{c7a5}");
+    let lines = wrap_path_at(&text, path, 24, &['/']);
+    assert_eq!(lines, ["~/Library/", "Mobile Documents/notes/", "q.sql\u{c5d0} \u{c800}\u{c7a5}"]);
+    // The separators that start a path stay with its first name; a name wider than the line is
+    // cut, as nothing else can be done.
+    assert_eq!(wrap_path_at("/Users/me/x", "/Users/me/x", 8, &['/']), ["/Users/", "me/x"]);
+    assert_eq!(wrap_path_at("a very-long-file-name.db", "very-long-file-name.db", 8, &['/']).len(), 4);
+    // Windows: `\` is a separator there, a name's character elsewhere.
+    let win = r"C:\Users\me\data\shop-2026.db";
+    assert_eq!(wrap_path_at(win, win, 16, &['/', '\\']), [r"C:\Users\me\", r"data\", "shop-2026.db"]);
+    assert_eq!(wrap_path_at(win, win, 16, &['/']), wrap(win, 16));
+    // Not in the text: wrapped as words.
+    assert_eq!(wrap_path("a b c", "x/y", 3), wrap_words("a b c", 3));
+}
