@@ -24,6 +24,8 @@
 "hint.back" = "뒤로"
 "hint.run" = "실행"
 "hint.run_asks" = "실행 (먼저 연결 선택)"
+"hint.save" = "저장"
+"hint.save_as" = "다른 이름으로 저장"
 "hint.commands" = "명령"
 "hint.complete" = "자동완성"
 "hint.cancel" = "취소"

@@ -32,6 +32,7 @@
 "files.no_launch_folder" = "The folder datarig was started from is not known: type the whole path"
 "files.not_saved.read_only" = "Not saved: {name} is read-only · :w <path> saves a copy"
 "files.not_saved.folder" = "Not saved: the folder cannot be written · :w <path> saves elsewhere"
+"files.unsaved" = "Not saved to the file yet"
 "files.reloaded_changed" = "Reloaded {name}: it changed on disk"
 "files.gone" = "{name} is gone from disk · :w writes it again"
 "files.restore_gone" = "The file {name} is gone; its tab was not restored"

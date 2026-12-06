@@ -28,7 +28,8 @@ folder (shortened from the left when the pane is narrow).
 ## Save
 
 - `Ctrl+S` and `:w` write the tab's file. `*` in the tab means that what you see is not in the
-  file yet.
+  file yet. The status line then says "Not saved to the file yet" (a warning or an error it shows
+  keeps its place), and its hints start with the keys that save the tab.
 - `:w <path>` and `Space f a` (the file browser) save the tab as a file. In the browser, a name
   you type is a file in the folder shown. Saving over another file that exists asks first, and
   `Enter` keeps that file. The tab shows the new file from then on.

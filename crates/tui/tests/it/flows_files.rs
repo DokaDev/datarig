@@ -618,12 +618,53 @@ fn a_closed_file_tab_comes_back_read_again() {
     assert!(h.screen(120, 40).contains(" query.sql ×"), "{}", h.screen(120, 40));
 }
 
+/// While a file tab's text is not in its file, the status line says so, and its hints start
+/// with the keys that save it (only save as for a read-only file). An outcome that is a
+/// warning or an error keeps its place; a save ends it.
+#[test]
+fn the_status_line_says_a_file_tab_is_not_saved() {
+    use datarig_tui::app::{Level, Notice};
+    let dirs = Dirs::new("status");
+    dirs.put("query.sql", b"select 1;\n");
+    let mut h = connected(&dirs);
+    h.command("e ~/work/query.sql");
+    let clean = h.status(120, 40);
+    assert!(!clean.contains("Not saved") && !clean.contains("Ctrl+S save"), "{clean}");
+    append(&mut h, "-- edited");
+    let note = "│ Not saved to the file yet ";
+    let wide = h.status(120, 40);
+    assert!(wide.contains(note) && wide.contains("│ Ctrl+S save · Space f a save as a file · "), "{wide}");
+    let narrow = h.status(80, 24);
+    assert!(narrow.contains(note) && narrow.contains("│ Ctrl+S save"), "fits at 80x24\n{narrow}");
+    h.keys("o");
+    let typing = h.status(120, 40);
+    assert!(typing.contains(note) && typing.contains("│ Ctrl+S save · "), "{typing}");
+    h.key(KeyCode::Esc);
+    // An outcome that is only information gives way; a warning or an error stays.
+    h.app.status = Some(Notice::new(Msg::ConnConnected { name: "local-pg".into() }, Level::Success));
+    assert!(h.status(120, 40).contains(note), "{}", h.status(120, 40));
+    h.app.status = Some(Notice::new(Msg::ConnFailed { error: "timeout".into() }, Level::Error));
+    let error = h.status(120, 40);
+    assert!(error.contains("│ Connection failed: timeout") && error.contains("│ Ctrl+S save · "), "{error}");
+    h.app.status = None;
+    h.ctrl('s');
+    h.app.transient = None;
+    let saved = h.status(120, 40);
+    assert!(!saved.contains("Not saved") && !saved.contains("Ctrl+S save"), "{saved}");
+    // A read-only file is saved only as another file.
+    h.app.tab_mut().doc.file.as_mut().unwrap().read_only = true;
+    append(&mut h, "-- again");
+    let read_only = h.status(120, 40);
+    assert!(read_only.contains(note) && read_only.contains("│ Space f a save as a file · "), "{read_only}");
+}
+
 /// The screens of a file tab, its questions and the browsers, in English at 80x24 and
 /// 120x40 (Korean: every translated text is in Korean).
 #[cfg(unix)]
 #[test]
 fn file_tab_screens() {
-    let scenes = ["clean", "unsaved", "read_only", "close", "conflict", "open_browser", "save_browser"];
+    let scenes =
+        ["clean", "unsaved", "read_only", "read_only_unsaved", "close", "conflict", "open_browser", "save_browser"];
     for scene in scenes {
         for lang in [Lang::En, Lang::Ko] {
             let dirs = Dirs::new(&format!("snap-{scene}-{lang:?}"));
@@ -633,7 +674,7 @@ fn file_tab_screens() {
                 dirs.put(name, text.as_bytes());
             }
             std::fs::create_dir_all(dirs.work("archive")).unwrap();
-            if scene == "read_only" {
+            if scene.starts_with("read_only") {
                 set_mode(&dirs.work("query.sql"), 0o444);
             }
             let cfg = config();
@@ -646,7 +687,7 @@ fn file_tab_screens() {
                 h.command("e ~/work/query.sql");
             }
             match scene {
-                "unsaved" | "close" | "conflict" => append(&mut h, "-- edited"),
+                "unsaved" | "read_only_unsaved" | "close" | "conflict" => append(&mut h, "-- edited"),
                 _ => {}
             }
             match scene {

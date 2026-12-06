@@ -26,6 +26,8 @@
 "hint.back" = "back"
 "hint.run" = "run"
 "hint.run_asks" = "run (asks for a connection)"
+"hint.save" = "save"
+"hint.save_as" = "save as a file"
 "hint.commands" = "commands"
 "hint.complete" = "complete"
 "hint.cancel" = "cancel"
