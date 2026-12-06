@@ -3,6 +3,87 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.48.0 (2026-12-06)
+
+Consoles without a connection and `.sql` files from anywhere on disk in tabs of their own, a file browser for the SQLite database file, and SQL Server text in the Chinese and DOS code pages read and edited as the server holds it. Thanks to @rayhanul-islam-git for the clearer Test connection password prompt in #818.
+
+### Added
+
+- Write SQL before you pick a connection: `Ctrl+T`, `Space t n`, `:tabnew` and the new `:new`
+  open a console without a connection where neither the explorer's selected row nor the active
+  tab has one, and on the welcome panel before any connection profile exists. A run there asks
+  for a connection first, as the hint line says; with no profile yet, a run, `Ctrl+O` and
+  `Space c s` say which key adds one.
+- A `+` right after the last tab opens a new console, as `Ctrl+T` does. When the tabs do not
+  fit, it stays at the right end of the tab bar, and once the names are as short as they get, a
+  tab's "no connection" gets shorter too ("no conn", then "○").
+- `.sql` files from anywhere on disk open in tabs of their own: `:e <path>` (the `:` line
+  completes the path) and `Space f o` open one, `Ctrl+S` and `:w` save it only when asked,
+  `:w <path>` and `Space f a` save a tab as a file, and `:e!` reloads it. `*` and the status line
+  show text that is not in the file yet; that text is kept, so quitting asks nothing and the next
+  start brings it back, and closing the tab asks. Files changed on disk are reloaded or asked
+  about, read-only files open and refuse saves with a hint, and UTF-8 and UTF-16 files keep their
+  encoding and line endings. See the new Files guide.
+- The profile form browses for the SQLite database file: `Ctrl+O` on the File field, or a click
+  on its `[…]`, opens a tree of the file system that starts at the field's folder, else the
+  folder datarig was started from, else your home folder. Names that look like SQLite databases
+  stand out, `.` in the tree shows hidden names, and the file you pick goes into the field as its
+  absolute path.
+- The TLS CA file, client certificate and client key fields browse for their file the same way.
+- The action `form.pick_key_file` is now called "Browse for a file"; its id and its key are
+  unchanged.
+- The SQLite database file's browser makes a new, empty database file: `n` in its tree asks for
+  a name, makes the file in the folder shown (never replacing a file or folder that exists) and
+  picks it, so the field gets its absolute path. Connecting still never makes a file.
+- SQL Server: edits of `char`, `varchar` and `text` columns in code pages 936 and 950 (Chinese)
+  and 437 and 850 (DOS) take every character the server keeps there, checked against tables
+  read from SQL Server itself, where they took ASCII alone. A character the server would store
+  as `?` or as another one is still refused, naming it.
+
+### Changed
+
+- `Ctrl+T` (also `Space t n` and `:tabnew`) where neither the explorer's selected row nor the
+  active tab has a connection now opens a console without one, instead of the quick connect
+  list. `Ctrl+O` still opens quick connect, and a run in such a console asks for a connection
+  first.
+- A long path in a question (closing or replacing a file from disk, an export) wraps at a folder
+  separator, so a folder's or the file's name is not cut in two where it fits on a line.
+- SQLite: blobs copy and export as SQL again. SQLite now says what each value is as it is read,
+  and Copy as SQL and the SQL export write it as that, whatever its column's type: a blob as
+  `X'…'`, a float's infinity as `9e999`, a number bare and text as text, also where text spells a
+  blob, a number or `Inf`. Since 0.47.3 such values were refused. A filter by a value, a cloned
+  row and a row pasted from the grid's copy take them too, where the column stores the value as
+  it is. Text that is not UTF-8 is still refused.
+
+### Fixed
+
+- SQL Server: an edit now finds its row by the text of a `char` or `varchar` column in any code
+  page. Text with characters outside code page 1252 (a `_UTF8`, Korean or Cyrillic collation,
+  for example) found no row, so updating such a cell or deleting such a row was refused.
+- A saved query whose file was made read-only outside datarig is no longer saved over by
+  autosave. The tab shows that the text is not saved and why, `Space s a` saves it as another
+  query, and the file's permissions are never changed.
+- A saved query written by another editor with a byte order mark no longer sends the mark to
+  the server, where PostgreSQL and MySQL took it as part of the first statement; the mark stays
+  in the file. A saved query with CRLF line breaks is edited as lines and written back with
+  CRLF, and one in UTF-16 with a byte order mark opens instead of being refused. Each is saved
+  in the form it was read in.
+- SQL Server: text of `char`, `varchar` and `text` columns in code pages 936 and 950 (Chinese)
+  and 437 and 850 (DOS) reads as the server holds it, decoded with tables read from SQL Server
+  itself. Under 936 and 950 some characters read as others (`0xA2E3` showed `€`, where the
+  server holds a private-use character) and every value outside ASCII was refused by copies,
+  exports, filters and edits; under 437 and 850 every value outside ASCII was not decoded at
+  all. Copy, export, filter by value and edit now work for these values.
+- SQL Server: text held in a `sql_variant` reads per value with the value's own code page, as
+  `char` and `varchar` columns do: 936 and 950 (Chinese) as the server holds them, 437 and 850
+  (DOS) too. Such a value outside ASCII of 936 or 950 failed the whole result, and so did 437
+  and 850 text and bytes a code page does not define. A value its code page does not decode is
+  now shown as its bytes and marked not decoded, the copies and exports refuse it, and the rest
+  of the result reads.
+- The Test connection password prompt for profiles backed by the OS keychain or secrets file now
+  says the password is used for this test only and not saved, instead of "Asked on every connect,
+  never saved".
+
 ## 0.47.3 (2026-12-04)
 
 A quality patch: SQL Server length checks and values a session's TEXTSIZE may cut, one-or-all edits checked on the session that applies them, and copies that restore exactly what they read.
