@@ -657,6 +657,11 @@ fn fake_home() -> PathBuf {
 /// `data` folder (the entries of the plan's mock-up, and a hidden one); the File field is empty
 /// and focused.
 fn screens_form(lang: Lang) -> Harness {
+    screens_form_on(lang).0
+}
+
+/// [`screens_form`], and the file system it reads.
+fn screens_form_on(lang: Lang) -> (Harness, Arc<FakeFs>) {
     let mut cfg = sample_config(None);
     cfg.connections.push(ConnectionConfig {
         name: "shop-file".into(),
@@ -677,12 +682,12 @@ fn screens_form(lang: Lang) -> Harness {
     ];
     let fake = Arc::new(FakeFs::default());
     fake.fake.lock().unwrap().insert(data.clone(), Ok(entries.map(|(n, k)| (n.to_string(), k)).to_vec()));
-    h.app.set_file_system(fake);
+    h.app.set_file_system(fake.clone());
     h.app.set_launch_dir(Some(data));
     h.explore("shop-file");
     h.keys("e");
     h.app.overlays.form_mut().unwrap().focus_field(Field::Path);
-    h
+    (h, fake)
 }
 
 /// The SQLite file's browser and the form after a pick, in English (pinned) and Korean (checked
@@ -722,4 +727,200 @@ fn tls_file_browser_screen() {
             }
         }
     }
+}
+
+// ── A new, empty database file (`n` in the database file's browser) ──────────────────────
+
+/// The names in folder `dir`, sorted.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> =
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+/// What the name prompt says is wrong with the name typed (`None`: nothing).
+fn prompt_said(h: &Harness) -> Option<String> {
+    h.app.overlays.name_input().and_then(|n| n.error).map(|l| h.app.i18n.label(l).to_string())
+}
+
+/// The database file's browser of `shop-file` (its file `data/shop.db`), the tree focused.
+fn database_browser(s: &Scratch) -> Harness {
+    let mut h = sqlite_form(s, Some(&s.data().join("shop.db")));
+    h.ctrl('o');
+    h.key(KeyCode::Tab);
+    assert_eq!(h.app.overlays.script_tree().unwrap().focus, TreeFocus::Tree);
+    h
+}
+
+/// `n` in the tree of the database file's browser asks for a name, saying the folder the file
+/// goes into; `Enter` makes the file there, empty and named as typed (no extension added), and
+/// picks it: the field gets its absolute path, as a pick does.
+#[test]
+fn n_in_the_database_file_browser_makes_an_empty_file_and_picks_it() {
+    let s = scratch("new-db");
+    let mut h = database_browser(&s);
+    h.keys("n");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::NameInput), "n asks for a name");
+    let screen = h.screen(120, 40);
+    for text in [
+        "╭ New database file ",
+        "In ~/data/",
+        "Name:",
+        "An empty file; an existing file is never replaced.",
+        "Enter create · Esc back",
+    ] {
+        assert!(screen.contains(text), "{text}:\n{screen}");
+    }
+    h.type_text("shop-2026");
+    h.key(KeyCode::Enter);
+    let made = s.data().join("shop-2026");
+    assert_eq!(std::fs::read(&made).unwrap(), b"", "made empty, named as typed");
+    assert!(h.app.overlays.name_input().is_none() && h.app.overlays.script_tree().is_none(), "picked");
+    assert_eq!(path_field(&h), made.display().to_string());
+    assert_eq!(h.form().focus, Field::Path);
+    assert!(!h.form().errors(|_| false).iter().any(|(f, _)| *f == Field::Path), "the field takes it");
+}
+
+/// The file goes into the folder the selection stands for: a folder opened in the tree, as the
+/// export tree's `n` makes its folder there.
+#[test]
+fn n_makes_the_file_in_the_folder_selected() {
+    let s = scratch("new-db-in");
+    let mut h = database_browser(&s);
+    go_to(&mut h, TreeRow::Folder("old".into()));
+    h.keys("n");
+    assert!(h.screen(120, 40).contains("In ~/data/old/"), "{}", h.screen(120, 40));
+    h.type_text("2024.db");
+    h.key(KeyCode::Enter);
+    let made = s.data().join("old").join("2024.db");
+    assert!(made.is_file(), "made in old/");
+    assert_eq!(path_field(&h), made.display().to_string());
+}
+
+/// A name that is taken, by a file or by a folder, is refused in the prompt and nothing is
+/// replaced; so is a name that cannot be one file's name on every OS. `Esc` goes back to the
+/// browser, and nothing was made.
+#[test]
+fn a_name_that_exists_or_cannot_be_a_file_name_is_refused_in_the_prompt() {
+    let s = scratch("new-db-refused");
+    let db = s.data().join("shop.db");
+    std::fs::write(&db, b"SQLite format 3\0 and its pages").unwrap();
+    let before = names_in(&s.data());
+    let mut h = database_browser(&s);
+    h.keys("n");
+    let exists = "a file or folder with this name exists; an existing file is never replaced";
+    for (typed, said) in [
+        ("shop.db", exists),
+        ("old", exists),
+        ("", "type a name"),
+        ("a/b.db", "a file name only: no / or \\ in it"),
+        ("a\\b.db", "a file name only: no / or \\ in it"),
+        (".", "`.` and `..` are not names"),
+        ("..", "`.` and `..` are not names"),
+        ("CON", "Windows reserves this name (CON, NUL, COM1, …)"),
+        ("nul.db", "Windows reserves this name (CON, NUL, COM1, …)"),
+        ("a<b.db", "these characters are not allowed: < > : \" \\ | ? *"),
+        ("shop.db.", "no spaces around the name, and no dot at its end"),
+        ("shop.db ", "no spaces around the name, and no dot at its end"),
+    ] {
+        h.ctrl('u');
+        h.type_text(typed);
+        h.key(KeyCode::Enter);
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::NameInput), "{typed:?}: still asking");
+        assert_eq!(prompt_said(&h).as_deref(), Some(said), "{typed:?}");
+    }
+    assert_eq!(std::fs::read(&db).unwrap(), b"SQLite format 3\0 and its pages", "never replaced");
+    assert!(s.data().join("old").is_dir());
+    h.key(KeyCode::Esc);
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree), "Esc goes back to the browser");
+    assert_eq!(names_in(&s.data()), before, "nothing was made");
+}
+
+/// A folder that cannot be written refuses the new file in the prompt; nothing is made.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_refuses_the_new_file_in_words() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = scratch("new-db-locked");
+    let mut h = database_browser(&s);
+    h.keys("n");
+    h.type_text("new.db");
+    std::fs::set_permissions(s.data(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    h.key(KeyCode::Enter);
+    std::fs::set_permissions(s.data(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::NameInput), "still asking");
+    assert_eq!(prompt_said(&h).as_deref(), Some("the folder cannot be written"));
+    assert!(!s.data().join("new.db").exists());
+}
+
+/// `n` is typed in the filter, and the browsers of other files make nothing: the TLS files'
+/// tree keeps `n` free, and the key file's too.
+#[test]
+fn n_makes_a_file_only_in_the_tree_of_the_database_file() {
+    let s = scratch("new-db-only");
+    let mut h = sqlite_form(&s, Some(&s.data().join("shop.db")));
+    h.ctrl('o');
+    h.keys("n");
+    assert_eq!(h.app.overlays.script_tree().unwrap().input.text(), "n", "typed in the filter");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree));
+    let mut h = pg_form(&s, Field::TlsCa);
+    h.ctrl('o');
+    h.key(KeyCode::Tab);
+    h.keys("n");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree), "no prompt in a TLS file's tree");
+}
+
+/// The prompt of a new database file (the plan's M8), and a name that exists refused in it, in
+/// English (pinned) and Korean (checked against the catalogue).
+#[test]
+fn new_database_file_screens() {
+    for lang in [Lang::En, Lang::Ko] {
+        let tag = lang_tag(lang);
+        for (w, hh) in [(80, 24), (120, 40)] {
+            let (mut h, fs) = screens_form_on(lang);
+            fs.refuse
+                .lock()
+                .unwrap()
+                .insert(fake_home().join("data").join("shop.db"), std::io::ErrorKind::AlreadyExists);
+            h.ctrl('o');
+            h.key(KeyCode::Tab);
+            h.keys("n");
+            h.type_text("shop-2026.db");
+            assert_screen!(format!("new_database_file_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+            h.ctrl('u');
+            h.type_text("shop.db");
+            h.key(KeyCode::Enter);
+            assert_eq!(h.overlay_kind(), Some(OverlayKind::NameInput), "still asking");
+            assert_screen!(format!("new_database_file_exists_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+        }
+    }
+}
+
+/// A folder that does not answer: the prompt closes and the browser says so (whether the file
+/// was made is not known); one that answers with another error closes it too and says why.
+#[test]
+fn a_new_file_in_a_folder_that_does_not_answer_or_fails_is_said() {
+    let s = scratch("new-db-slow");
+    let fs = Arc::new(FakeFs::default());
+    let mut h = sqlite_form(&s, Some(&s.data().join("shop.db")));
+    h.app.set_file_system(fs.clone());
+    h.app.set_folder_timeout(std::time::Duration::from_millis(200));
+    h.ctrl('o');
+    h.key(KeyCode::Tab);
+    h.keys("n");
+    h.type_text("slow.db");
+    fs.hang.lock().unwrap().push(s.data().join("slow.db"));
+    h.key(KeyCode::Enter);
+    fs.release();
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree), "the prompt closed");
+    assert!(said(&h).is_some_and(|m| m.contains("took too long")), "{:?}", said(&h));
+    h.keys("n");
+    h.type_text("broken.db");
+    fs.refuse.lock().unwrap().insert(s.data().join("broken.db"), std::io::ErrorKind::StorageFull);
+    h.key(KeyCode::Enter);
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree), "the prompt closed");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Could not make broken.db:"), "{screen}");
+    assert!(!s.data().join("broken.db").exists());
 }

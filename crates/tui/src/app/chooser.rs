@@ -70,6 +70,9 @@ pub enum NamePurpose {
     /// A new folder of the file system inside `parent` (relative to the folder shown; `None`:
     /// that folder) in the export path picker, made on a worker (the prompt stays until then).
     NewExportFolder { parent: Option<String> },
+    /// A new, empty database file in folder `dir` (the database file's browser), made on a
+    /// worker and then picked; the name is taken as typed.
+    NewDatabaseFile { dir: std::path::PathBuf },
     /// Rename (or move, with `/`) this saved query.
     RenameScript(String),
     /// Rename this folder of the saved queries.
@@ -351,6 +354,14 @@ impl App {
             // Made on a worker: the prompt closes once it answers.
             NamePurpose::NewExportFolder { parent } => {
                 if let Err(label) = self.new_export_folder(parent.clone(), &typed)
+                    && let Some(n) = self.overlays.name_input_mut()
+                {
+                    n.error = Some(label);
+                }
+                return;
+            }
+            NamePurpose::NewDatabaseFile { dir } => {
+                if let Err(label) = self.new_database_file(dir, &raw)
                     && let Some(n) = self.overlays.name_input_mut()
                 {
                     n.error = Some(label);

@@ -64,6 +64,7 @@ mod keychain;
 mod keychain_offer;
 pub mod menu;
 pub mod monitor;
+mod new_db_file;
 pub mod overlay;
 pub mod pages;
 pub mod paging;

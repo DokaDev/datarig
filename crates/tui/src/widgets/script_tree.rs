@@ -40,6 +40,7 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
                 Some(key_picker::SqlPick::Open) => (Label::FilePickOpenKeys, Label::KeyPickerFilter),
                 Some(key_picker::SqlPick::SaveAs(_)) => (Label::FilePickSaveKeys, Label::FilePickSaveName),
                 None if t.file.is_key_file() => (Label::KeyPickerKeys, Label::KeyPickerFilter),
+                None if t.file.makes_database() => (Label::FilePickDatabaseKeys, Label::KeyPickerFilter),
                 None => (Label::FilePickKeys, Label::KeyPickerFilter),
             };
             (app.i18n.label(t.file.title()), app.i18n.label(keys), field)

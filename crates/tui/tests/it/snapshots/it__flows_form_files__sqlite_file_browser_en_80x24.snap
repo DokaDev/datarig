@@ -19,7 +19,7 @@ expression: backend
 "│ │ │ Filter or path:                                                      │ │ │"
 "│ │ │                                                                      │ │ │"
 "│ │ │                                                                      │ │ │"
-"│ │ ╰───── Enter pick · type a filter or path · Tab tree · . hidden · Esc ─╯ │ │"
+"│ │ ╰──────────────── Enter pick · Tab tree · . hidden · n new file · Esc ─╯ │ │"
 "│ │                                                                          │ │"
 "│ │                                                                          │ │"
 "│ ╰─ Tab/↑↓ move · Ctrl+N/P section · Ctrl+T test · Ctrl+S save · Esc canc… ─╯ │"

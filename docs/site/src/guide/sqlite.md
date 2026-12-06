@@ -2,8 +2,9 @@
 
 A SQLite profile is one database file, opened in datarig's own process: there is no server, no
 network and no password. The profile has `driver = "sqlite"` and the absolute `path` of an
-existing file ([Configuration](../reference/configuration.md)); datarig never creates the file,
-and refuses a relative path or a `file:` name before it opens anything. SQLite 3.54 is built
+existing file ([Configuration](../reference/configuration.md)). Connecting never creates the
+file (the profile form makes a new, empty one only when you ask, see below), and datarig refuses
+a relative path or a `file:` name before it opens anything. SQLite 3.54 is built
 into datarig, so every machine opens files with the same library, whatever SQLite the system
 has. CI runs the driver's tests on real files on Linux, macOS and Windows.
 
@@ -17,6 +18,16 @@ file is picked. In the tree (`Tab` gets there), `.` shows the hidden names, and 
 again. `Enter` on a file writes its absolute path into the field, never a path with `~`, which
 the field refuses. The tree only lists folders; it never opens a file, and a name that is not
 UTF-8 text cannot be picked.
+
+**Making a new file.** `n` in the tree makes a new, empty database file. It asks for a name and
+says the folder the file goes into: the folder shown, or the one selected in the tree. `Enter`
+makes the file there and picks it, as `Enter` on a file does. The name is taken as typed (no
+extension is added) and must be one file's name that every OS can hold: no `/` or `\`, not `.` or
+`..`, none of `< > : " | ? *`, no space at either end or dot at its end, and none of the names
+Windows reserves (`CON`, `NUL`, `COM1`, …). A file or folder of that name is never replaced: the
+prompt says so and asks again, and it says when the folder cannot be written. SQLite reads an
+empty file as an empty database, read-write and read-only alike, so the first table you make
+starts it.
 
 **Read-only profiles.** A read-only profile opens the file read-only and turns
 `PRAGMA query_only` on, and datarig checks both before the session connects; a statement that

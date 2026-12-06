@@ -137,7 +137,7 @@ One table per connection profile, in the explorer's order. Passwords are never w
 | `user` | `""` | text | The database user. |
 | `password` | none | text | A plaintext password from an older file. At launch it is moved to the profile's password store (the keychain or the secrets file) and removed from the file; datarig never writes it. |
 | `database` | `""` | text | The database to connect to. |
-| `path` | none | an absolute file path | SQLite: the database file. It must exist: datarig never creates one. On Linux and macOS it is at most 504 bytes long (what SQLite opens). |
+| `path` | none | an absolute file path | SQLite: the database file. It must exist: connecting never creates one (`n` in the profile form's file browser makes a new, empty one). On Linux and macOS it is at most 504 bytes long (what SQLite opens). |
 | `sslmode` | PostgreSQL `"disable"`; MySQL `"PREFERRED"` (`"DISABLED"` with `server_public_key_file`) | PostgreSQL: `"disable"`, `"prefer"`, `"require"`, `"verify-ca"`, `"verify-full"`; MySQL: `"DISABLED"`, `"PREFERRED"`, `"REQUIRED"`, `"VERIFY_CA"`, `"VERIFY_IDENTITY"` | How the connection uses TLS, spelled as the database's own client spells it. |
 | `sslrootcert` | none | a file path | The CA file the server's certificate chain is checked against. |
 | `sslcert` | none | a file path | The client certificate file, used with `sslkey`. |

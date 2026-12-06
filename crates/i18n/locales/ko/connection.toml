@@ -48,7 +48,7 @@
 "db.file_none" = "프로필에 데이터베이스 파일(경로)이 없음"
 "db.file_not_utf8" = "경로가 올바른 UTF-8이 아님"
 "db.file_relative" = "절대 경로가 아님"
-"db.file_not_found" = "파일이 없음 (datarig는 파일을 만들지 않음)"
+"db.file_not_found" = "파일이 없음 (연결할 때 파일을 만들지 않음)"
 "db.file_not_a_file" = "일반 파일이 아님"
 "db.file_unreadable" = "읽을 수 없음 (권한 또는 깨진 링크)"
 "db.refused" = "연결이 거부되었습니다 (서버가 실행 중인가요?)"
