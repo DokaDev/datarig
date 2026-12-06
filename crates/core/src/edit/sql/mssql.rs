@@ -10,7 +10,10 @@
 //! A row is compared with `=` (which an index serves), NULL with `IS NULL`. Text is also compared
 //! under a binary collation, code point by code point (a `_CI` collation matches `'A'` for
 //! `'a'`), and by its length in UTF-16 bytes, since `=` pads the shorter text with spaces under
-//! every collation (`'a' = 'a '`); bytes by their length too. A `datetimeoffset` compares as the
+//! every collation (`'a' = 'a '`); bytes by their length too. A `char` or `varchar` value is
+//! made Unicode (`nvarchar`) before the binary collation applies: `COLLATE` on a value of a code
+//! page converts it to the collation's own page (1252), where every character outside it turns
+//! to `?` and no row matches. A `datetimeoffset` compares as the
 //! instant it is (`10:00+01:00` is `09:00+00:00`), a float may round, and a CLR type
 //! (`geography`, `hierarchyid`) or a `sql_variant` is shown in a form of its own: none of them
 //! finds a row, and the last two are not written.
@@ -66,9 +69,10 @@ const EXACT: &[&str] = &[
 /// Text types: compared under [`BINARY`] and by their length.
 const TEXT: &[&str] = &["char", "varchar", "nchar", "nvarchar", "sysname"];
 
-/// The catalogue's type of `c`, without its length, lower case (`nvarchar(50)` is `nvarchar`).
+/// The catalogue's type of `c`, without its length, lower case (`nvarchar(50)` is `nvarchar`);
+/// for a type of the user's, the type it is over, as the structure names it.
 fn base(c: &TableColumn) -> String {
-    base_of(&c.column.type_name)
+    base_of(c.column.base_type.as_deref().unwrap_or(&c.column.type_name))
 }
 
 fn base_of(ty: &str) -> String {
@@ -145,16 +149,20 @@ impl EditSql for Mssql {
     }
 
     /// `col = value`, which an index serves (and matches a superset); for text also under
-    /// [`BINARY`] and by its length in UTF-16 bytes, for bytes by their length; `col IS NULL`.
+    /// [`BINARY`] (a `char` or `varchar` value as `nvarchar` first, see the module docs) and by
+    /// its length in UTF-16 bytes, for bytes by their length; `col IS NULL`. A type of the
+    /// user's compares as the type it is over.
     fn eq_exact(&self, c: &TableColumn, v: Option<&str>) -> String {
         let col = self.column(&c.column.name);
         let Some(v) = v else { return format!("{col} IS NULL") };
         let lit = self.literal(c, v);
         let base = base(c);
         if TEXT.contains(&base.as_str()) {
+            let wide = format!("CAST({col} AS nvarchar(max))");
+            let binary = if matches!(base.as_str(), "char" | "varchar") { &wide } else { &col };
             return format!(
-                "{col} = {lit} AND {col} COLLATE {BINARY} = {lit} \
-                 AND DATALENGTH(CAST({col} AS nvarchar(max))) = DATALENGTH({lit})"
+                "{col} = {lit} AND {binary} COLLATE {BINARY} = {lit} \
+                 AND DATALENGTH({wide}) = DATALENGTH({lit})"
             );
         }
         if matches!(base.as_str(), "binary" | "varbinary" | "timestamp") {

@@ -726,9 +726,12 @@ arrays, intervals, a `numeric` without a scale, times with a time zone and netwo
 nor (MySQL) text in a character set that does not convert one to one, nor (SQL Server) a
 `datetimeoffset` (it compares as the instant), `text`, `ntext`, `image`, a CLR type or a
 `sql_variant`. Values are compared byte for byte, never by the column's collation (SQL Server's
-text under a binary collation and by its length: `=` alone ignores trailing spaces). An update also checks that each changed column that
-compares exactly still holds the value read, and a delete every column that compares exactly: a
-row changed elsewhere in those columns since is not overwritten.
+text under a binary collation and by its length: `=` alone ignores trailing spaces; `char` and
+`varchar` text as Unicode, so a row is found by text of any code page, Korean, Cyrillic or a
+`_UTF8` collation's, without its characters outside code page 1252 turning to `?`). An update
+also checks that each changed column that compares exactly still holds the value read, and a
+delete every column that compares exactly: a row changed elsewhere in those columns since is
+not overwritten.
 
 ### While it runs
 
