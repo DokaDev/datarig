@@ -481,7 +481,9 @@ fn space_f_o_opens_a_file_and_space_f_a_saves_a_tab_as_one() {
     h.keys(" fo");
     assert_eq!(h.overlay_kind(), Some(OverlayKind::ScriptTree));
     let screen = h.screen(120, 40);
-    assert!(screen.contains("Open a file") && screen.contains(&format!("~{SEP}work{SEP}")), "{screen}");
+    // The top row writes a folder under the home folder as its field takes it, `~/` and `/`, on
+    // every platform.
+    assert!(screen.contains("Open a file") && screen.contains("~/work/"), "{screen}");
     assert!(screen.contains("query.sql") && screen.contains("readme.md"), "{screen}");
     h.type_text("~/work/readme.md");
     h.key(KeyCode::Enter);
