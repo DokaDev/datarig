@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_layout.rs
 expression: "h.draw(80, 24).backend()"
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users ×                          "
+"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users ×  +                       "
 "│  ＋ New connection   │╭ [Result 1]  Chart  Messages  ╮╭ Cell [Row] · I ──────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1       ││ 8 rows                     ⋯ ││ id: 1                │"
 "│  ▾ ●   local-pg      ││   │ id ^v│ name              ││ name: 陳大文         │" Hidden by multi-width symbols: [(65, " "), (67, " "), (69, " ")]

@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/ui_snapshots.rs
 expression: backend
 ---
-"╭ Explorer ────────────╮ 1 console 1 ×                                          "
+"╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
 "│ ╭ Settings ────────────────────────────────────────────────────────────────╮─╮"
 "│▾│ Clipboard                                               ↑ 22 more lines  │ │"
 "│ │   Clipboard                 ‹ auto          ›  Automatic: OSC 52 over S… │e│"

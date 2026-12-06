@@ -106,7 +106,7 @@ impl App {
         self.focus = Focus::Tree;
         // A hidden explorer stays hidden: the restored tab has the focus (its connection
         // starts with the first key, as when the user moves there).
-        if self.explorer.hidden && !self.tabs.is_empty() && !self.profiles.is_empty() {
+        if self.explorer.hidden && !self.tabs.is_empty() {
             self.focus =
                 [Focus::Editor, Focus::Results].into_iter().find(|f| self.focusable(*f)).unwrap_or(Focus::Tree);
             self.last_focus = self.focus;
@@ -120,9 +120,10 @@ impl App {
             None => {}
         }
         match startup {
-            // Nothing to connect to: the welcome panel's first steps when they show (its
-            // new-connection key one press away), else the new-profile form over it.
-            Startup::Normal if self.profiles.is_empty() && !self.config_broken && !self.onboarding_shown() => {
+            // Nothing to connect to and no tab: the welcome panel's first steps when they show
+            // (its new-connection key one press away), else the new-profile form over it. Tabs
+            // without a connection that came back are shown as they are.
+            Startup::Normal if self.welcome_shown() && !self.config_broken && !self.onboarding_shown() => {
                 self.open_form(None, false)
             }
             Startup::Normal => {}

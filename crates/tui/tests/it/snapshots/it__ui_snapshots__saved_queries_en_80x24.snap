@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/ui_snapshots.rs
 expression: backend
 ---
-"╭ Explorer ────────────╮ 1 daily no connection ×                                "
+"╭ Explorer ────────────╮ 1 daily no connection ×  +                             "
 "│  ＋ New connection   │╭ Query · reports/daily ───────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1       ││ ! No connection · Space c s picks one for this tab   │"
 "│  ▸ ○   local-pg      ││  1▎select * from shop.orders where status = 'paid';  │"

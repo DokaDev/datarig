@@ -928,7 +928,7 @@ impl App {
 
     /// The active tab is a Monitor tab (drawn in the place of the editor and results).
     pub fn monitor_shown(&self) -> bool {
-        !self.tabs.is_empty() && !self.profiles.is_empty() && self.tab().is_monitor()
+        !self.tabs.is_empty() && self.tab().is_monitor()
     }
 
     /// Nothing covers the active tab: a Monitor tab there is on screen and reads (a modal

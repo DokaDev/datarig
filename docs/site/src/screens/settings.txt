@@ -1,4 +1,4 @@
-╭ Explorer ────────────╮ 1 console 1 ×
+╭ Explorer ────────────╮ 1 console 1 ×  +
 │ ╭ Settings ────────────────────────────────────────────────────────────────╮─╮
 │▾│ Display                                                                  │ │
 │ │   Nerd Font icons           ‹ on            ›  Nerd Font icons → on      │e│

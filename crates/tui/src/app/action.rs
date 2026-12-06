@@ -335,20 +335,32 @@ fn can_suspend(_: &App) -> bool {
     super::effects::SUSPEND_SUPPORTED
 }
 
-/// There are profiles, so the tabs and the editor are shown (otherwise the welcome panel).
+/// The tabs (or the workspace's empty state) are shown, not the welcome panel, which stands in
+/// for them while there is neither a profile nor a tab.
 fn in_workspace(a: &App) -> bool {
+    !a.welcome_shown()
+}
+
+/// There is a connection profile (to pick, to connect to).
+fn has_profiles(a: &App) -> bool {
     !a.profiles.is_empty()
 }
 
-/// There is a tab (the workspace may have none: its empty state is shown then).
+/// There is a tab (the workspace may have none: its empty state, or the welcome panel, is shown
+/// then).
 pub(super) fn has_tab(a: &App) -> bool {
-    in_workspace(a) && !a.tabs.is_empty()
+    !a.tabs.is_empty()
 }
 
 /// The active tab is a query tab (a console or a saved query), not a table or DDL tab: it has
 /// a text to save and a connection it can switch.
 fn query_tab(a: &App) -> bool {
     has_tab(a) && a.tab().is_query()
+}
+
+/// The active tab is a query tab, and there is a profile it can run on.
+fn query_tab_to_bind(a: &App) -> bool {
+    query_tab(a) && has_profiles(a)
 }
 
 /// The active tab is a query tab whose driver produces a statement's plan.
@@ -417,9 +429,10 @@ fn tab_movable_right(a: &App) -> bool {
     has_tab(a) && a.tabs.active_index() + 1 < a.tabs.len()
 }
 
-/// The tab list can open: there are profiles and the panes are drawn.
+/// The tab list can open: the panes are drawn (with no tab open, it lists the closed ones; on
+/// the welcome panel too, so a console closed there can come back).
 fn tab_list(a: &App) -> bool {
-    in_workspace(a) && drawn(a)
+    drawn(a)
 }
 
 /// The keyboard help would open below a password prompt, so not while one is open.
@@ -742,7 +755,7 @@ pub const REGISTRY: &[ActionSpec] = &[
         .short(Label::MenuShortQueryExplainAnalyze),
     act(Action::ToggleComment, "editor.comment_toggle", Label::ActionEditorCommentToggle, query_tab)
         .short(Label::MenuShortEditorCommentToggle),
-    act(Action::QuickConnect, "conn.quick_connect", Label::ActionConnQuickConnect, in_workspace),
+    act(Action::QuickConnect, "conn.quick_connect", Label::ActionConnQuickConnect, has_profiles),
     act(Action::NewProfile, "conn.new", Label::ActionConnNew, anywhere),
     act(Action::EditProfile, "conn.edit", Label::ActionConnEdit, explorer_profile_or_tunnel)
         .short(Label::MenuShortConnEdit),
@@ -767,7 +780,7 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::TxCommit, "tx.commit", Label::ActionTxCommit, tx_endable).short(Label::MenuShortTxCommit),
     act(Action::TxRollback, "tx.rollback", Label::ActionTxRollback, tx_endable).short(Label::MenuShortTxRollback),
     act(Action::TxSummary, "tx.summary", Label::ActionTxSummary, tx_open).short(Label::MenuShortTxSummary),
-    act(Action::SetTabConnection, "tab.set_connection", Label::ActionTabSetConnection, query_tab)
+    act(Action::SetTabConnection, "tab.set_connection", Label::ActionTabSetConnection, query_tab_to_bind)
         .short(Label::MenuShortTabSetConnection),
     act(Action::SetTabContext, "tab.set_context", Label::ActionTabSetContext, query_tab_profile)
         .short(Label::MenuShortTabSetContext),
@@ -821,10 +834,10 @@ pub const REGISTRY: &[ActionSpec] = &[
         Label::ActionSecretsDefaultPrompt,
         anywhere,
     ),
-    act(Action::NewTab, "tab.new_console", Label::ActionTabNewConsole, in_workspace),
+    act(Action::NewTab, "tab.new_console", Label::ActionTabNewConsole, anywhere),
     act(Action::CloseTab, "tab.close", Label::ActionTabClose, has_tab),
     act(Action::TabMenu, "tab.menu", Label::ActionTabMenu, tab_drawn),
-    act(Action::ReopenTab, "tab.reopen_closed", Label::ActionTabReopenClosed, in_workspace),
+    act(Action::ReopenTab, "tab.reopen_closed", Label::ActionTabReopenClosed, anywhere),
     act(Action::TabList, "tab.list", Label::ActionTabList, tab_list),
     mv(Action::NextTab, "tab.next", Label::ActionTabNext, has_tab),
     mv(Action::PrevTab, "tab.prev", Label::ActionTabPrev, has_tab),

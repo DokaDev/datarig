@@ -115,7 +115,7 @@ impl App {
             }
         }
         // A run that started or ended may show or hide a pane (a results zoom waiting for them).
-        if !self.tabs.is_empty() && !self.profiles.is_empty() {
+        if !self.tabs.is_empty() {
             let before = self.focus;
             self.settle_panes(false);
             // Not a move of the user's: the next input compares against where it is now.

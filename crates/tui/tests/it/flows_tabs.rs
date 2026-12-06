@@ -409,16 +409,19 @@ fn a_click_on_the_tab_bar_activates_that_tab() {
     let x = column_of(&mut h, 120, 40, 0, "2 console").expect("tab 2 drawn");
     h.mouse(MouseEventKind::Down(MouseButton::Left), x, 0);
     assert_eq!(h.app.tabs.active_index(), 1);
-    // Many tabs at 80 columns: the bar scrolls; `›` goes to the first hidden tab on the right.
+    // Many tabs at 80 columns: the bar scrolls; `›` (before the `+`, pinned at the right end)
+    // goes to the first hidden tab on the right.
     for _ in 0..9 {
         h.command("tabnew");
     }
     h.keys(" 1");
     assert_eq!(h.app.tabs.active_index(), 0);
     let (bar, _) = tab_bar(&mut h, 80, 24);
-    assert!(bar.trim_end().ends_with('›'), "{bar}");
+    assert!(bar.ends_with("› + "), "{bar}");
     let right = shown_tabs(&bar).last().copied().unwrap();
-    h.mouse(MouseEventKind::Down(MouseButton::Left), 79, 0);
+    let more = column_of(&mut h, 80, 24, 0, "›").expect("the scroll mark");
+    assert_eq!(more, 80 - 4);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), more, 0);
     assert_eq!(h.app.tabs.active_index(), right, "the tab after {right} (index {right}): {bar}");
     let (bar, x0) = tab_bar(&mut h, 80, 24);
     assert!(bar.starts_with('‹'), "{bar}");
@@ -427,7 +430,7 @@ fn a_click_on_the_tab_bar_activates_that_tab() {
     assert_eq!(h.app.tabs.active_index(), left - 2, "the tab before {left}: {bar}");
     // A clipped tab at the right edge is clicked where it is drawn.
     let (bar, x0) = tab_bar(&mut h, 80, 24);
-    let clipped = bar.trim_end_matches(['›', ' ']).rsplit("  ").next().unwrap().trim().to_string();
+    let clipped = bar.trim_end_matches(['›', '+', ' ']).rsplit("  ").next().unwrap().trim().to_string();
     let n: usize = clipped.split_whitespace().next().unwrap().parse().unwrap();
     let x = column_of(&mut h, 80, 24, 0, &clipped).unwrap().max(x0) + 1;
     h.mouse(MouseEventKind::Down(MouseButton::Left), x, 0);

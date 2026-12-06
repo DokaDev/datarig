@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_environments.rs
 expression: backend
 ---
-"╭ Explorer ──────────────────╮ 1 console 1  PROD  RO ×                                                                  "
+"╭ Explorer ──────────────────╮ 1 console 1  PROD  RO ×  +                                                               "
 "│  ＋ New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 3             ││ local-pg / datarig  127.0.0.1:55432  PROD   READ-ONLY      Space c s switch connection │"
 "│  ▾ ●   local-pg RO         ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                           │" Hidden by multi-width symbols: [(47, " ")]

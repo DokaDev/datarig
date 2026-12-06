@@ -2,7 +2,7 @@
 source: crates/tui/tests/integration_sqlite.rs
 expression: "screen(&mut app, &dir.0, 120, 40)"
 ---
-╭ Explorer ──────────────────╮ 1 console 1 ×  2 DDL main.orders ×
+╭ Explorer ──────────────────╮ 1 console 1 ×  2 DDL main.orders ×  +
 │  ＋  New connection         │╭ DDL · main.orders ─────────────────────────────────────────────────────────────────────╮
 │▾ Connections 1             ││ it-sqlite
 │  ▾ ●   it-sqlite           ││  1 CREATE TABLE orders(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES user│

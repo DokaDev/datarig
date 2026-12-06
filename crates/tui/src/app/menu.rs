@@ -223,7 +223,7 @@ const EXPLORER_LAYOUT_MENU: &[&[Action]] =
     &[&[Action::Zoom, Action::ToggleExplorer, Action::ExplorerWidth(false), Action::ExplorerWidth(true)]];
 
 /// The welcome panel's (no profile yet).
-const WELCOME_MENU: &[&[Action]] = &[&[Action::NewProfile, Action::OpenSettings, Action::Help]];
+const WELCOME_MENU: &[&[Action]] = &[&[Action::NewProfile, Action::NewTab, Action::OpenSettings, Action::Help]];
 
 /// Actions that open a menu: not offered by the search of a menu.
 const OPENS_MENU: &[Action] = &[Action::OpenMenu, Action::TabMenu, Action::Explorer(ExplorerAction::ContextMenu)];
@@ -692,7 +692,7 @@ impl App {
             MenuTarget::Editor { .. } => self.editor_target(),
             MenuTarget::Tab { .. } => self.tab_target(),
             MenuTarget::Monitor { .. } => self.monitor_target(),
-            MenuTarget::Welcome => self.profiles.is_empty().then_some(MenuTarget::Welcome),
+            MenuTarget::Welcome => self.welcome_shown().then_some(MenuTarget::Welcome),
             MenuTarget::Filter { grid, .. } => {
                 let grid = Box::new(self.menu_target_now(grid)?);
                 let result = self.grid_result_id()?;
@@ -702,8 +702,7 @@ impl App {
     }
 
     fn grid_target(&self) -> Option<MenuTarget> {
-        if self.profiles.is_empty() || self.tabs.is_empty() || !matches!(self.focus, Focus::Results | Focus::Inspector)
-        {
+        if self.tabs.is_empty() || !matches!(self.focus, Focus::Results | Focus::Inspector) {
             return None;
         }
         let t = self.tab();
@@ -811,7 +810,7 @@ impl App {
     }
 
     fn editor_target(&self) -> Option<MenuTarget> {
-        if self.profiles.is_empty() || self.tabs.is_empty() || self.focus != Focus::Editor || self.tab().is_table() {
+        if self.tabs.is_empty() || self.focus != Focus::Editor || self.tab().is_table() {
             return None;
         }
         let t = self.tab();
@@ -826,7 +825,7 @@ impl App {
     }
 
     fn tab_target(&self) -> Option<MenuTarget> {
-        if self.profiles.is_empty() || self.tabs.is_empty() {
+        if self.tabs.is_empty() {
             return None;
         }
         Some(MenuTarget::Tab { tab: self.tab().id, binding: self.tab().binding })
@@ -1227,7 +1226,8 @@ impl App {
         let Some(hit) = self.pointer.tab_hits.iter().find(|(a, b, _)| x >= *a && x < *b).map(|h| h.2) else { return };
         let index = match hit {
             TabHit::Tab(i) | TabHit::Close(i) => i,
-            TabHit::More(_) => return,
+            // A scroll mark and the `+` have no menu.
+            TabHit::More(_) | TabHit::New => return,
         };
         self.overlays.close(OverlayKind::CellViewer);
         self.switch_tab(|m| m.activate(index));
@@ -1300,7 +1300,7 @@ impl App {
     /// `menu.open` (`Space Space`, `Shift+F10`, the Menu key): the focused pane's menu next to
     /// its selection.
     pub(super) fn open_action_menu(&mut self) {
-        if self.profiles.is_empty() && self.focus != Focus::Tree {
+        if self.welcome_shown() && self.focus != Focus::Tree {
             let e = self.layout.editor;
             return self.open_welcome_menu((e.x + 2, e.y + 1));
         }

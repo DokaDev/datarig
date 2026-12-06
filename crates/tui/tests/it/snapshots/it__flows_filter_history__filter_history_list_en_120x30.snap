@@ -2,7 +2,7 @@
 source: crates/tui/tests/it/flows_filter_history.rs
 expression: backend
 ---
-"╭ Explorer ──────────────────╮ 1 console 1 ×  2 shop.users * ×                                                          "
+"╭ Explorer ──────────────────╮ 1 console 1 ×  2 shop.users * ×  +                                                       "
 "│  ＋╭─ Filter and sort · shop.users ───────────────────────────────────────────────────────────── 3 rows loaded ─╮────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Co│ Columns 2                 / search │ id  int8                                                              │    │"
 "│  ▾ │ from the loaded result             │                                                                       │    │"
