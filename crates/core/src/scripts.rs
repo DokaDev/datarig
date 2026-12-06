@@ -3,9 +3,14 @@
 //! last ran on. The files stay pure SQL: nothing about connections goes into them.
 //!
 //! The list is a scan of the directory, so files made or removed outside the app show up.
-//! Every write is atomic ([`crate::fsutil::atomic_write`]). A save names the [`Stamp`] of the
-//! file as last read or written; when the file changed since (another datarig, an external
-//! editor), the save is refused with [`SaveError::Conflict`] and the caller asks the user.
+//! A saved query is read and written as any text file ([`crate::textfile`]), with no size cap:
+//! a byte order mark is taken off for editing (so it never reaches a server) and written back,
+//! UTF-16 behind its byte order mark is read, CRLF line endings are edited as lines, and a
+//! save writes the file back in the form it was read in ([`Format`]). Every write is atomic
+//! ([`crate::fsutil::atomic_write`]). A save names the version of the file as last read or
+//! written ([`Seen`]: its stamp and a hash of its bytes); when the file changed since (another
+//! datarig, an external editor), the save is refused with [`SaveError::Conflict`] and the
+//! caller asks the user.
 //!
 //! Paths given to and returned by the store are relative to the scripts directory and use `/`
 //! on every OS.
@@ -22,31 +27,17 @@ pub mod name;
 use crate::fault::Fault;
 use crate::fsutil::{atomic_write, create_new, free_backup, rename_new};
 use crate::profile::ProfileId;
+use crate::textfile::{self, Disk, Format, Rules, Seen, Stamp, TextFile};
 use name::{NameError, fold};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// The extension of SQL scripts (the only language so far).
 pub const SQL: &str = "sql";
 /// Extensions the list shows.
 pub const EXTENSIONS: &[&str] = &[SQL];
-
-/// What identifies the version of a file on disk: its modification time and size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stamp {
-    pub mtime: Option<SystemTime>,
-    pub len: u64,
-}
-
-impl Stamp {
-    fn of(path: &Path) -> Option<Stamp> {
-        let m = fs::metadata(path).ok()?;
-        m.is_file().then(|| Stamp { mtime: m.modified().ok(), len: m.len() })
-    }
-}
 
 /// Why a save did not happen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +48,9 @@ pub enum SaveError {
     Missing,
     /// The name is taken (create).
     Exists(String),
+    /// The file has no write permission (made read-only outside datarig): it is not written
+    /// over, and its permissions are never changed. Saving it as another query is the way out.
+    ReadOnly,
     /// Writing failed: the kind of error (the UI words it) and the OS's text.
     Io(io::ErrorKind, String),
 }
@@ -316,12 +310,10 @@ impl ScriptStore {
         Ok(spelled)
     }
 
-    /// Read script `rel` and its stamp.
-    pub fn read(&self, rel: &str) -> io::Result<(String, Stamp)> {
-        let path = self.file(rel);
-        let text = fs::read_to_string(&path)?;
-        let stamp = Stamp::of(&path).unwrap_or(Stamp { mtime: None, len: text.len() as u64 });
-        Ok((text, stamp))
+    /// Read script `rel`: the text to edit, how to write it back and the version read. Any
+    /// size, as before; text that cannot be read exactly is `InvalidData`.
+    pub fn read(&self, rel: &str) -> io::Result<TextFile> {
+        textfile::read(&self.file(rel), Rules::SAVED_QUERY).map_err(io::Error::from)
     }
 
     /// The stamp of script `rel` now (`None`: no such file).
@@ -329,43 +321,53 @@ impl ScriptStore {
         Stamp::of(&self.file(rel))
     }
 
-    /// Write a new script `rel` (its name checked by [`ScriptStore::resolve_new`]). Nothing
-    /// that is there is ever replaced: a name taken ignoring case is [`SaveError::Exists`], a
-    /// folder on the way that cannot be read is an error, and the file itself is created
-    /// exclusively ([`create_new`]).
-    pub fn create(&self, rel: &str, text: &str) -> Result<Stamp, SaveError> {
+    /// Write a new script `rel` (its name checked by [`ScriptStore::resolve_new`]), UTF-8 with
+    /// LF line breaks. Nothing that is there is ever replaced: a name taken ignoring case is
+    /// [`SaveError::Exists`], a folder on the way that cannot be read is an error, and the file
+    /// itself is created exclusively ([`create_new`]).
+    pub fn create(&self, rel: &str, text: &str) -> Result<Seen, SaveError> {
+        self.create_as(rel, text, Format::default())
+    }
+
+    /// [`ScriptStore::create`] in `format`: a tab saved under a new name keeps the form of its
+    /// file.
+    pub fn create_as(&self, rel: &str, text: &str, format: Format) -> Result<Seen, SaveError> {
         match self.find(rel) {
             Ok(Some(e)) => return Err(SaveError::Exists(e)),
             Ok(None) => {}
             Err(u) => return Err(SaveError::Io(u.kind, u.detail)),
         }
         let path = self.file(rel);
-        match create_new(&path, text.as_bytes()) {
+        let bytes = textfile::encode(text, format);
+        match create_new(&path, &bytes) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(SaveError::Exists(rel.to_string())),
             Err(e) => return Err(SaveError::Io(e.kind(), e.to_string())),
         }
-        Stamp::of(&path).ok_or_else(|| SaveError::Io(io::ErrorKind::NotFound, path.display().to_string()))
+        written(&path, &bytes)
     }
 
-    /// Write script `rel`, last seen as `expected`. A file that changed or went away since is
-    /// left alone ([`SaveError::Conflict`] / [`SaveError::Missing`]); `None` writes regardless
-    /// (the user chose to overwrite).
-    pub fn save(&self, rel: &str, text: &str, expected: Option<Stamp>) -> Result<Stamp, SaveError> {
+    /// Write script `rel` in `format` (as it was read), last seen as `expected`. A file that
+    /// changed or went away since is left alone ([`SaveError::Conflict`] /
+    /// [`SaveError::Missing`]): its stamp, then the hash of its bytes, tell. `None` writes
+    /// regardless (the user chose to overwrite). A file without write permission is never
+    /// written over ([`SaveError::ReadOnly`]).
+    pub fn save(&self, rel: &str, text: &str, format: Format, expected: Option<Seen>) -> Result<Seen, SaveError> {
+        let path = self.file(rel);
         if let Some(want) = expected {
-            match self.stamp(rel) {
-                None => return Err(SaveError::Missing),
-                Some(now) if now != want => return Err(SaveError::Conflict),
-                Some(_) => {}
+            match textfile::check(&path, &want) {
+                Ok(Disk::Same) => {}
+                Ok(Disk::Changed) => return Err(SaveError::Conflict),
+                Ok(Disk::Gone) => return Err(SaveError::Missing),
+                Err(e) => return Err(SaveError::Io(e.problem.io_kind(), e.to_string())),
             }
         }
-        self.write(rel, text)
-    }
-
-    fn write(&self, rel: &str, text: &str) -> Result<Stamp, SaveError> {
-        let path = self.file(rel);
-        atomic_write(&path, text.as_bytes()).map_err(|e| SaveError::Io(e.kind(), e.to_string()))?;
-        Stamp::of(&path).ok_or_else(|| SaveError::Io(io::ErrorKind::NotFound, path.display().to_string()))
+        if textfile::read_only(&path) {
+            return Err(SaveError::ReadOnly);
+        }
+        let bytes = textfile::encode(text, format);
+        atomic_write(&path, &bytes).map_err(|e| SaveError::Io(e.kind(), e.to_string()))?;
+        written(&path, &bytes)
     }
 
     /// Rename or move script or folder `from` to `to` (checked already); the bindings follow.
@@ -463,6 +465,12 @@ impl ScriptStore {
         }
         atomic_write(&self.index, doc.to_string().as_bytes())
     }
+}
+
+/// The version of the file at `path` just written with `bytes`.
+fn written(path: &Path, bytes: &[u8]) -> Result<Seen, SaveError> {
+    let stamp = Stamp::of(path).ok_or_else(|| SaveError::Io(io::ErrorKind::NotFound, path.display().to_string()))?;
+    Ok(Seen { stamp, hash: textfile::hash(bytes) })
 }
 
 fn parse_index(text: &str) -> Result<BTreeMap<String, ProfileId>, Fault> {

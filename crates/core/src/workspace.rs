@@ -4,6 +4,11 @@
 //! * `workspace.toml`: the open tabs (kind, console id or script path, profile id, cursor and
 //!   scroll), the active tab, and which explorer folders are open.
 //! * `consoles/<id>.sql`: the text of each console tab.
+//! * `files/<id>.sql`: the text of a file tab that is not saved to its file yet
+//!   ([`write_unsaved`]), so quitting or a crash loses nothing. The folder is private to this
+//!   user (0700, made so when this user owns it, refused when another does) and each file is
+//!   0600, written atomically ([`atomic_write_private`]). It goes when the tab is saved or
+//!   closed ([`remove_unsaved`]).
 //! * `consoles/.trash/<millis>-<id>.sql`: the text of console tabs the user closed
 //!   ([`trash_console`]), newest last by the time in the name; `Space t u` and `:recover` bring
 //!   them back, across restarts too ([`list_trash`], [`untrash`]). Nothing else ever goes
@@ -29,7 +34,7 @@
 //!
 //! [[tabs]]
 //! id = "7d7c…"            # console file name
-//! kind = "console"        # console | script | table | ddl
+//! kind = "console"        # console | script | table | ddl | monitor | file
 //! console = 1             # the console's number (`console 1`)
 //! profile = "3f0b8f5e-…"  # none: a tab without a connection
 //! cursor = [12, 4]
@@ -60,10 +65,20 @@
 //! on = "users"            # a trigger's table (and the table of a trigger's function)
 //! name = "users_touch"    # the trigger's name (a named one: the name as typed)
 //! profile = "3f0b8f5e-…"
+//!
+//! [[tabs]]
+//! id = "0a1b…"            # its unsaved text: files/<id>.sql
+//! kind = "file"
+//! path = "/home/me/sql/report.sql"   # absolute
+//! mtime = 1733312345123456789        # the file as last read or written: modification time
+//! len = 1234                         # (nanoseconds from the Unix epoch), length and the
+//! hash = "cbf29ce484222325"          # FNV-1a hash of its bytes; none: not known
+//! unsaved = true          # text not saved to the file is in files/<id>.sql
+//! profile = "3f0b8f5e-…"
 //! ```
 //!
-//! The `ddl` kind, the explorer's `hidden` and `width`, and a table tab's `filter`, `order` and
-//! `limit` came within version 3: an earlier build keeps such a tab as one of a kind it does
+//! The `ddl` and `file` kinds, the explorer's `hidden` and `width`, and a table tab's `filter`,
+//! `order` and `limit` came within version 3: an earlier build keeps such a tab as one of a kind it does
 //! not know, and those keys as keys it does not know (below). A table tab's query is the
 //! filter, order and limit it applied; it is read back into the tab, never run by itself, and
 //! checked again as any filter is when the tab runs (the file may have been edited by hand).
@@ -83,9 +98,10 @@
 //! written ([`save`] refuses to replace it).
 
 use crate::fault::Fault;
-use crate::fsutil::{atomic_write, create_new, free_backup, rename_new};
+use crate::fsutil::{atomic_write, atomic_write_private, create_new, create_private_dir, free_backup, rename_new};
 use crate::profile::ProfileId;
 use crate::query::{Dir, KeyOrigin, Nulls, OrderKey};
+use crate::textfile::{Seen, Stamp};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -103,6 +119,8 @@ pub fn backup_of(version: i64) -> String {
 }
 pub const LOCK: &str = "lock";
 pub const CONSOLES: &str = "consoles";
+/// The folder of the file tabs' unsaved text.
+pub const FILES: &str = "files";
 /// Inside [`CONSOLES`]: where the consoles of closed tabs go.
 pub const TRASH: &str = ".trash";
 /// The trash always keeps its newest this many files ...
@@ -126,6 +144,19 @@ pub enum TabKind {
     Ddl,
     /// A profile's server monitor (no console file; it reads only while shown).
     Monitor,
+    /// A file from disk ([`FileTab`]); its unsaved text, if any, is `files/<id>.sql`.
+    File,
+}
+
+/// A file tab's file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileTab {
+    /// Absolute and UTF-8.
+    pub path: String,
+    /// The file as last read or written (`None`: not known).
+    pub seen: Option<Seen>,
+    /// Text not saved to the file is kept in `files/<id>.sql`.
+    pub unsaved: bool,
 }
 
 /// The share of a results pane whose file does not say it (percent of the height).
@@ -173,6 +204,8 @@ pub struct TabState {
     pub order: Vec<OrderKey>,
     /// A table tab's cap on the rows it reads.
     pub limit: Option<u64>,
+    /// A file tab's file.
+    pub file: Option<FileTab>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -284,6 +317,7 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
         };
     }
     let mut consoles = std::collections::HashSet::new();
+    let mut files = std::collections::HashSet::new();
     let mut duplicates = 0;
     let mut unread_queries = 0;
     for (pos, t) in tabs.into_iter().flatten().enumerate() {
@@ -298,6 +332,7 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
             Some("table") => TabKind::Table,
             Some("ddl") => TabKind::Ddl,
             Some("monitor") => TabKind::Monitor,
+            Some("file") => TabKind::File,
             // A later version's kind: kept, never dropped (a table without a kind is not a
             // tab of any version).
             Some(_) => {
@@ -325,11 +360,22 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
         if kind == TabKind::Ddl && ddl.is_none() {
             continue;
         }
+        let mut file = if kind == TabKind::File { file_tab(t) } else { None };
+        if kind == TabKind::File && file.is_none() {
+            continue;
+        }
         if let (TabKind::Console, Some(i)) = (kind, &id)
             && !consoles.insert(i.clone())
         {
             duplicates += 1;
             continue;
+        }
+        // Two file tabs of one unsaved text: the later one gets an id of its own and reads its
+        // file (the text kept is the earlier tab's).
+        let shared = kind == TabKind::File && id.as_ref().is_some_and(|i| !files.insert(i.clone()));
+        let id = if shared { None } else { id };
+        if let (true, Some(f)) = (shared, file.as_mut()) {
+            f.unsaved = false;
         }
         let context = t.get("context").and_then(toml::Value::as_table);
         let context_text = |k: &str| {
@@ -382,6 +428,7 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
             filter,
             order,
             limit,
+            file,
         });
         if pos == active {
             s.active = s.tabs.len() - 1;
@@ -434,6 +481,29 @@ fn read_limit(v: &toml::Value) -> Option<u64> {
 }
 
 /// Whether `key` of a table tab of the file holds a value [`parse`] cannot read.
+/// A file tab's file: its `path` (absolute, else the tab is left out), the version last seen
+/// (`len` and `hash`, with `mtime` when there is one; any of them unreadable: not known) and
+/// `unsaved`.
+fn file_tab(t: &toml::Table) -> Option<FileTab> {
+    let path = t.get("path").and_then(toml::Value::as_str).filter(|p| Path::new(p).is_absolute())?;
+    let len = t.get("len").and_then(toml::Value::as_integer).and_then(|l| u64::try_from(l).ok());
+    let hash = t
+        .get("hash")
+        .and_then(toml::Value::as_str)
+        .filter(|h| h.len() == 16)
+        .and_then(|h| u64::from_str_radix(h, 16).ok());
+    let mtime = match t.get("mtime") {
+        None => Some(None),
+        Some(v) => v.as_integer().map(Some),
+    };
+    let seen = match (len, hash, mtime) {
+        (Some(len), Some(hash), Some(mtime)) => Some(Seen { stamp: Stamp::from_nanos(mtime, len), hash }),
+        _ => None,
+    };
+    let unsaved = t.get("unsaved").and_then(toml::Value::as_bool).unwrap_or(false);
+    Some(FileTab { path: path.to_string(), seen, unsaved })
+}
+
 fn unread_query_key(key: &str, v: &toml::Value) -> bool {
     match key {
         "filter" => read_filter(v).is_none(),
@@ -477,9 +547,9 @@ pub fn save(state: &Path, s: &WorkspaceState) -> io::Result<()> {
 const TOP_KEYS: [&str; 4] = ["version", "active", "explorer", "tabs"];
 const EXPLORER_KEYS: [&str; 6] =
     ["expanded_folders", "connections_collapsed", "scripts_expanded", "script_folders", "hidden", "width"];
-const TAB_KEYS: [&str; 17] = [
+const TAB_KEYS: [&str; 22] = [
     "id", "kind", "script", "console", "schema", "table", "profile", "cursor", "top", "results", "context", "object",
-    "on", "name", "filter", "order", "limit",
+    "on", "name", "filter", "order", "limit", "path", "mtime", "len", "hash", "unsaved",
 ];
 /// The keys of a table tab's query: one this version cannot read is written back as it was
 /// while the tab's query does not write it ([`merge`]).
@@ -488,12 +558,14 @@ const RESULTS_KEYS: [&str; 3] = ["share", "hidden", "maximized"];
 const CONTEXT_KEYS: [&str; 2] = ["database", "schema"];
 
 /// What a tab of the file is, to find it again in the next one: a console by its file, a saved
-/// query by its path, a table by its profile and name (a restored saved query gets a new id).
+/// query or a file by its path, a table by its profile and name (a restored saved query gets a
+/// new id).
 fn tab_key(t: &dyn toml_edit::TableLike) -> Option<String> {
     let text = |k: &str| t.get(k).and_then(toml_edit::Item::as_str).unwrap_or_default().to_string();
     match t.get("kind").and_then(toml_edit::Item::as_str)? {
         "console" => Some(format!("console:{}", text("id"))),
         "script" => Some(format!("script:{}", text("script"))),
+        "file" => Some(format!("file:{}", text("path"))),
         "table" => Some(format!("table:{}:{}.{}", text("profile"), text("schema"), text("table"))),
         "ddl" => Some(format!(
             "ddl:{}:{}:{}.{}.{}",
@@ -620,6 +692,101 @@ fn write_ddl_object(tt: &mut toml_edit::Table, o: &crate::driver::ddl::DdlObject
     tt["name"] = toml_edit::value(name.as_str());
 }
 
+/// A file tab's keys ([`file_tab`] reads them back).
+fn write_file_tab(tt: &mut toml_edit::Table, f: &FileTab) {
+    tt["path"] = toml_edit::value(f.path.as_str());
+    if let Some(seen) = f.seen {
+        if let Some(n) = seen.stamp.mtime_nanos() {
+            tt["mtime"] = toml_edit::value(n);
+        }
+        tt["len"] = toml_edit::value(i64::try_from(seen.stamp.len).unwrap_or(i64::MAX));
+        tt["hash"] = toml_edit::value(format!("{:016x}", seen.hash));
+    }
+    tt["unsaved"] = toml_edit::value(f.unsaved);
+}
+
+/// A tab of the file as [`build`] writes it.
+fn tab_table(t: &TabState) -> toml_edit::Table {
+    let mut tt = toml_edit::Table::new();
+    tt["id"] = toml_edit::value(t.id.as_str());
+    tt["kind"] = toml_edit::value(match t.kind {
+        TabKind::Console => "console",
+        TabKind::Script => "script",
+        TabKind::Table => "table",
+        TabKind::Ddl => "ddl",
+        TabKind::Monitor => "monitor",
+        TabKind::File => "file",
+    });
+    if let Some(p) = &t.script {
+        tt["script"] = toml_edit::value(p.as_str());
+    }
+    if let Some(f) = &t.file {
+        write_file_tab(&mut tt, f);
+    }
+    if t.kind == TabKind::Console && t.console > 0 {
+        tt["console"] = toml_edit::value(i64::from(t.console));
+    }
+    if let Some((schema, name)) = &t.table {
+        tt["schema"] = toml_edit::value(schema.as_str());
+        tt["table"] = toml_edit::value(name.as_str());
+    }
+    if let Some(o) = &t.ddl {
+        write_ddl_object(&mut tt, o);
+    }
+    if let Some(p) = t.profile {
+        tt["profile"] = toml_edit::value(p.to_string());
+    }
+    tt["cursor"] = toml_edit::value(toml_edit::Array::from_iter([t.cursor.0 as i64, t.cursor.1 as i64]));
+    tt["top"] = toml_edit::value(t.top as i64);
+    if let Some(r) = t.results {
+        let mut rt = toml_edit::InlineTable::new();
+        rt.insert("share", i64::from(r.share).into());
+        rt.insert("hidden", r.hidden.into());
+        rt.insert("maximized", r.maximized.into());
+        tt["results"] = toml_edit::value(rt);
+    }
+    if t.database.is_some() || t.schema.is_some() {
+        let mut ct = toml_edit::InlineTable::new();
+        if let Some(d) = &t.database {
+            ct.insert("database", d.as_str().into());
+        }
+        if let Some(s) = &t.schema {
+            ct.insert("schema", s.as_str().into());
+        }
+        tt["context"] = toml_edit::value(ct);
+    }
+    if let Some(f) = t.filter.as_deref().filter(|f| !f.trim().is_empty()) {
+        tt["filter"] = toml_edit::value(f);
+    }
+    let keys: Vec<&OrderKey> = t.order.iter().filter(|k| k.origin == KeyOrigin::User).collect();
+    if !keys.is_empty() {
+        let mut list = toml_edit::Array::new();
+        for k in keys {
+            let mut kt = toml_edit::InlineTable::new();
+            kt.insert("column", k.col.as_str().into());
+            kt.insert(
+                "dir",
+                match k.dir {
+                    Dir::Asc => "asc",
+                    Dir::Desc => "desc",
+                }
+                .into(),
+            );
+            match k.nulls {
+                Some(Nulls::First) => kt.insert("nulls", "first".into()),
+                Some(Nulls::Last) => kt.insert("nulls", "last".into()),
+                None => None,
+            };
+            list.push(kt);
+        }
+        tt["order"] = toml_edit::value(list);
+    }
+    if let Some(l) = t.limit {
+        tt["limit"] = toml_edit::value(i64::try_from(l).unwrap_or(i64::MAX));
+    }
+    tt
+}
+
 /// The document of `s`, as this version writes it.
 fn build(s: &WorkspaceState) -> toml_edit::DocumentMut {
     let mut doc = toml_edit::DocumentMut::new();
@@ -638,80 +805,7 @@ fn build(s: &WorkspaceState) -> toml_edit::DocumentMut {
     doc["explorer"] = toml_edit::Item::Table(e);
     let mut tabs = toml_edit::ArrayOfTables::new();
     for t in &s.tabs {
-        let mut tt = toml_edit::Table::new();
-        tt["id"] = toml_edit::value(t.id.as_str());
-        tt["kind"] = toml_edit::value(match t.kind {
-            TabKind::Console => "console",
-            TabKind::Script => "script",
-            TabKind::Table => "table",
-            TabKind::Ddl => "ddl",
-            TabKind::Monitor => "monitor",
-        });
-        if let Some(p) = &t.script {
-            tt["script"] = toml_edit::value(p.as_str());
-        }
-        if t.kind == TabKind::Console && t.console > 0 {
-            tt["console"] = toml_edit::value(i64::from(t.console));
-        }
-        if let Some((schema, name)) = &t.table {
-            tt["schema"] = toml_edit::value(schema.as_str());
-            tt["table"] = toml_edit::value(name.as_str());
-        }
-        if let Some(o) = &t.ddl {
-            write_ddl_object(&mut tt, o);
-        }
-        if let Some(p) = t.profile {
-            tt["profile"] = toml_edit::value(p.to_string());
-        }
-        tt["cursor"] = toml_edit::value(toml_edit::Array::from_iter([t.cursor.0 as i64, t.cursor.1 as i64]));
-        tt["top"] = toml_edit::value(t.top as i64);
-        if let Some(r) = t.results {
-            let mut rt = toml_edit::InlineTable::new();
-            rt.insert("share", i64::from(r.share).into());
-            rt.insert("hidden", r.hidden.into());
-            rt.insert("maximized", r.maximized.into());
-            tt["results"] = toml_edit::value(rt);
-        }
-        if t.database.is_some() || t.schema.is_some() {
-            let mut ct = toml_edit::InlineTable::new();
-            if let Some(d) = &t.database {
-                ct.insert("database", d.as_str().into());
-            }
-            if let Some(s) = &t.schema {
-                ct.insert("schema", s.as_str().into());
-            }
-            tt["context"] = toml_edit::value(ct);
-        }
-        if let Some(f) = t.filter.as_deref().filter(|f| !f.trim().is_empty()) {
-            tt["filter"] = toml_edit::value(f);
-        }
-        let keys: Vec<&OrderKey> = t.order.iter().filter(|k| k.origin == KeyOrigin::User).collect();
-        if !keys.is_empty() {
-            let mut list = toml_edit::Array::new();
-            for k in keys {
-                let mut kt = toml_edit::InlineTable::new();
-                kt.insert("column", k.col.as_str().into());
-                kt.insert(
-                    "dir",
-                    match k.dir {
-                        Dir::Asc => "asc",
-                        Dir::Desc => "desc",
-                    }
-                    .into(),
-                );
-                match k.nulls {
-                    Some(Nulls::First) => kt.insert("nulls", "first".into()),
-                    Some(Nulls::Last) => kt.insert("nulls", "last".into()),
-                    None => None,
-                };
-                list.push(kt);
-            }
-            tt["order"] = toml_edit::value(list);
-        }
-        if let Some(l) = t.limit {
-            tt["limit"] = toml_edit::value(i64::try_from(l).unwrap_or(i64::MAX));
-        }
-        tabs.push(tt);
+        tabs.push(tab_table(t));
     }
     // Tabs of a later version, as they were read.
     for text in &s.unknown_tabs {
@@ -721,6 +815,14 @@ fn build(s: &WorkspaceState) -> toml_edit::DocumentMut {
     }
     doc["tabs"] = toml_edit::Item::ArrayOfTables(tabs);
     doc
+}
+
+/// A tab as the text of its table in `workspace.toml`, the form
+/// [`WorkspaceState::unknown_tabs`] keeps tabs in: an app that cannot open a tab keeps it so,
+/// and it is written back as it was ([`merge`] brings back the keys this version does not read,
+/// finding the tab by its key).
+pub fn tab_text(t: &TabState) -> String {
+    toml_edit::DocumentMut::from(tab_table(t)).to_string()
 }
 
 /// A new console id.
@@ -757,6 +859,46 @@ pub fn write_console(state: &Path, id: &str, text: &str) -> io::Result<()> {
 /// became a saved query). A missing file is fine.
 pub fn remove_console(state: &Path, id: &str) -> io::Result<()> {
     match fs::remove_file(console_path(state, id)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// `<state>/files/<id>.sql`.
+pub fn unsaved_path(state: &Path, id: &str) -> PathBuf {
+    state.join(FILES).join(format!("{id}.sql"))
+}
+
+/// The unsaved text of file tab `id` (`Ok(None)`: none). A file that is there but cannot be
+/// read is an error, never "no unsaved text".
+pub fn read_unsaved(state: &Path, id: &str) -> io::Result<Option<String>> {
+    if !valid_id(id) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    match fs::read_to_string(unsaved_path(state, id)) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Keep the unsaved text of file tab `id`: in a folder private to this user, as a file only
+/// this user may read, written atomically. A folder another user owns is refused, never used.
+pub fn write_unsaved(state: &Path, id: &str, text: &str) -> io::Result<()> {
+    if !valid_id(id) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    create_private_dir(&state.join(FILES))?;
+    atomic_write_private(&unsaved_path(state, id), text.as_bytes())
+}
+
+/// Remove file tab `id`'s unsaved text: its file was saved, or the tab closed. None there is
+/// fine.
+pub fn remove_unsaved(state: &Path, id: &str) -> io::Result<()> {
+    if !valid_id(id) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    match fs::remove_file(unsaved_path(state, id)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }

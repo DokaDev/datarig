@@ -7,7 +7,7 @@ use crate::common;
 
 use common::*;
 use datarig_core::config::Config;
-use datarig_core::driver::{DbEvent, SessionRole};
+use datarig_core::driver::{DbCommand, DbEvent, SessionRole};
 use datarig_core::paths::Paths;
 use datarig_core::profile::{ConnectionConfig, ProfileId};
 use datarig_core::scripts::ScriptStore;
@@ -916,6 +916,47 @@ fn a_failed_save_asks_before_quitting_or_closing() {
     h.command("qa");
     assert!(h.app.quit, "quit after the final flush");
     assert!(dirs.read("q.sql").unwrap().contains("not written"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_saved_query_made_read_only_outside_is_never_saved_over() {
+    let dirs = Dirs::new("read-only-script");
+    let cfg = config();
+    let mut h = launch(&cfg, &dirs);
+    connect(&mut h, "local-pg");
+    type_sql(&mut h, "select 'kept';");
+    save_as(&mut h, "q");
+    assert_eq!(h.app.tab().script(), Some("q.sql"));
+    let file = dirs.script("q.sql");
+    let before = std::fs::read(&file).unwrap();
+    set_mode(&file, 0o444);
+    let why = "Not saved: the file is read-only · Space s a saves a copy";
+    type_sql(&mut h, "select 'not written';");
+    h.advance(AUTOSAVE);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "the autosave left the file as it was");
+    assert!(h.app.tab().doc.save_error.is_some(), "the tab knows the save failed");
+    let screen = h.screen(140, 30);
+    assert!(screen.contains(" q * ×"), "the tab shows it is not saved\n{screen}");
+    assert!(screen.contains(why), "and says why, pointing to save as\n{screen}");
+    // Asked for, the save is refused in the same words, every time.
+    for _ in 0..2 {
+        h.app.transient = None;
+        h.app.status = None;
+        h.ctrl('s');
+        assert_eq!(std::fs::read(&file).unwrap(), before, "Ctrl+S left the file as it was");
+        assert!(h.screen(140, 30).contains(why), "Ctrl+S says why");
+    }
+    let mode = |p: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    };
+    assert_eq!(mode(&file), 0o444, "the permissions are never changed");
+    // Once the file may be written again, the next autosave writes it.
+    set_mode(&file, 0o644);
+    h.advance(AUTOSAVE);
+    assert!(dirs.read("q.sql").unwrap().contains("not written"));
+    assert!(h.app.tab().doc.save_error.is_none());
 }
 
 #[cfg(unix)]
@@ -1872,4 +1913,86 @@ fn deleting_a_saved_query_says_the_pending_changes_it_drops() {
         .map(|c| c.details.iter().map(|d| h.app.i18n.msg(d).to_string()).collect())
         .unwrap_or_default();
     assert!(details.iter().any(|d| d == "1 pending change of the results is dropped."), "{details:?}");
+}
+
+/// Statements sent to the server so far.
+fn sent_statements(h: &mut Harness) -> Vec<String> {
+    h.sent()
+        .into_iter()
+        .filter_map(|c| match c {
+            DbCommand::Execute { statements, .. } => Some(statements),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// A saved query another editor wrote with a byte order mark: the mark is never sent (it was,
+/// and the PostgreSQL and MySQL lexers do not skip it), and an edit writes it back.
+#[test]
+fn a_saved_query_with_a_byte_order_mark_is_sent_without_it_and_keeps_it() {
+    let dirs = Dirs::new("bom");
+    let cfg = config();
+    let mut store = ScriptStore::open(&dirs.root.join("data"));
+    std::fs::create_dir_all(dirs.script("bom.sql").parent().unwrap()).unwrap();
+    std::fs::write(dirs.script("bom.sql"), b"\xEF\xBB\xBFselect 1;\n").unwrap();
+    store.bind("bom.sql", Some(cfg.connections[0].id)).unwrap();
+    let mut h = launch(&cfg, &dirs);
+    connect(&mut h, "local-pg");
+    sent_statements(&mut h);
+    h.command("e bom");
+    assert_eq!((h.app.tab().script(), h.app.tab().editor.text().as_str()), (Some("bom.sql"), "select 1;\n"));
+    h.ctrl('e');
+    let sent = sent_statements(&mut h);
+    assert!(sent.iter().any(|s| s.contains("select 1")), "{sent:?}");
+    assert!(sent.iter().all(|s| !s.contains('\u{feff}')), "the mark is never sent: {sent:?}");
+    h.keys("G");
+    type_sql(&mut h, "select 2;");
+    h.advance(AUTOSAVE);
+    assert_eq!(std::fs::read(dirs.script("bom.sql")).unwrap(), b"\xEF\xBB\xBFselect 1;\nselect 2;");
+}
+
+/// A saved query with CRLF line breaks is edited as lines (no CR in them) and written back
+/// byte for byte as CRLF, the new lines too.
+#[test]
+fn a_crlf_saved_query_is_edited_as_lines_and_written_back_byte_for_byte() {
+    let dirs = Dirs::new("crlf");
+    let cfg = config();
+    let mut store = ScriptStore::open(&dirs.root.join("data"));
+    let original = b"select 1;\r\nselect 2;\r\n";
+    std::fs::create_dir_all(dirs.script("crlf.sql").parent().unwrap()).unwrap();
+    std::fs::write(dirs.script("crlf.sql"), original).unwrap();
+    store.bind("crlf.sql", Some(cfg.connections[0].id)).unwrap();
+    let mut h = launch(&cfg, &dirs);
+    connect(&mut h, "local-pg");
+    h.command("e crlf");
+    assert_eq!(h.app.tab().editor.text(), "select 1;\nselect 2;\n", "no CR in the lines");
+    // An edit undone: written again, the same bytes.
+    h.keys("x");
+    h.keys("u");
+    h.advance(AUTOSAVE);
+    assert_eq!(std::fs::read(dirs.script("crlf.sql")).unwrap(), original);
+    h.keys("G");
+    type_sql(&mut h, "select 3;");
+    h.advance(AUTOSAVE);
+    assert_eq!(std::fs::read(dirs.script("crlf.sql")).unwrap(), b"select 1;\r\nselect 2;\r\nselect 3;");
+}
+
+/// A file tab is not opened by this build, but it stays in workspace.toml as it was, with the
+/// keys this build does not read (unknown is not absent).
+#[test]
+fn a_file_tab_this_build_does_not_open_stays_in_the_workspace() {
+    let dirs = Dirs::new("file-tab-kept");
+    std::fs::create_dir_all(dirs.state()).unwrap();
+    let path = dirs.root.join("q.sql").display().to_string().replace('\\', "\\\\");
+    let tab = format!("[[tabs]]\nid = \"f1\"\nkind = \"file\"\npath = \"{path}\"\nunsaved = true\nlater = \"kept\"\n");
+    std::fs::write(dirs.state().join("workspace.toml"), format!("version = 3\nactive = 0\n\n{tab}")).unwrap();
+    let mut h = launch(&config(), &dirs);
+    assert!(h.app.tabs.is_empty(), "not opened");
+    h.app.dispatch(datarig_tui::app::action::Action::Quit);
+    assert!(h.app.quit);
+    let text = std::fs::read_to_string(dirs.state().join("workspace.toml")).unwrap();
+    for want in ["id = \"f1\"", "kind = \"file\"", "unsaved = true", "later = \"kept\""] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
 }

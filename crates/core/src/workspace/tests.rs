@@ -37,6 +37,7 @@ fn sample() -> WorkspaceState {
                 filter: None,
                 order: Vec::new(),
                 limit: None,
+                file: None,
             },
             TabState {
                 id: new_id(),
@@ -54,6 +55,7 @@ fn sample() -> WorkspaceState {
                 filter: None,
                 order: Vec::new(),
                 limit: None,
+                file: None,
             },
             TabState {
                 id: new_id(),
@@ -74,6 +76,7 @@ fn sample() -> WorkspaceState {
                     OrderKey { nulls: Some(Nulls::Last), ..OrderKey::user("id", Dir::Asc) },
                 ],
                 limit: Some(100),
+                file: None,
             },
         ],
         unknown_tabs: Vec::new(),
@@ -219,6 +222,7 @@ fn ddl_tabs_round_trip_with_their_objects() {
         filter: None,
         order: Vec::new(),
         limit: None,
+        file: None,
     };
     let s = WorkspaceState {
         tabs: vec![
@@ -732,5 +736,165 @@ fn a_version_2_file_is_kept_and_contexts_round_trip() {
     let ctx = doc["tabs"][0]["context"].as_table().unwrap();
     assert_eq!((ctx.get("role").and_then(|v| v.as_str()), ctx.get("schema")), (Some("ro"), None));
     assert_eq!(fs::read_to_string(dir.join(backup_of(2))).unwrap(), v2, "the copy is made once");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn a_file_tab(path: &str, seen: Option<Seen>, unsaved: bool) -> TabState {
+    TabState {
+        id: new_id(),
+        kind: TabKind::File,
+        script: None,
+        profile: Some(ProfileId::new()),
+        cursor: (3, 1),
+        top: 0,
+        console: 0,
+        table: None,
+        ddl: None,
+        results: None,
+        database: None,
+        schema: None,
+        filter: None,
+        order: Vec::new(),
+        limit: None,
+        file: Some(FileTab { path: path.to_string(), seen, unsaved }),
+    }
+}
+
+/// An absolute path on this system.
+fn absolute(name: &str) -> String {
+    let root = if cfg!(windows) { r"C:\sql" } else { "/home/me/sql" };
+    Path::new(root).join(name).display().to_string()
+}
+
+/// A file tab comes back with its path, the version of its file last seen and whether text not
+/// saved to it is kept; a key a later version adds to it stays, found by its path.
+#[test]
+fn a_file_tab_comes_back_with_its_file() {
+    let dir = temp_dir("file-tab");
+    // Times in steps of 100 ns, as Windows keeps them (a file's own time always is).
+    let seen = Seen { stamp: Stamp::from_nanos(Some(1_733_312_345_123_456_700), 1234), hash: 0xcbf2_9ce4_8422_2325 };
+    let before_epoch = Seen { stamp: Stamp::from_nanos(Some(-500), 0), hash: 1 };
+    let s = WorkspaceState {
+        tabs: vec![
+            a_file_tab(&absolute("report.sql"), Some(seen), true),
+            a_file_tab(&absolute("new.sql"), None, false),
+            a_file_tab(&absolute("old.sql"), Some(before_epoch), false),
+        ],
+        ..WorkspaceState::default()
+    };
+    save(&dir, &s).unwrap();
+    let text = fs::read_to_string(dir.join(FILE)).unwrap();
+    for want in [
+        "kind = \"file\"",
+        "mtime = 1733312345123456700",
+        "len = 1234",
+        "hash = \"cbf29ce484222325\"",
+        "unsaved = true",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    assert_eq!(load(&dir).state, s);
+    save(&dir, &s).unwrap();
+    assert_eq!(load(&dir).state, s, "saved again over itself");
+    let later = text.replacen("unsaved = true", "unsaved = true\nencoding = \"latin1\"", 1);
+    fs::write(dir.join(FILE), later).unwrap();
+    save(&dir, &load(&dir).state).unwrap();
+    assert!(fs::read_to_string(dir.join(FILE)).unwrap().contains("encoding = \"latin1\""));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A file tab with no absolute path is left out (as a script tab without its script); a version
+/// that cannot be read is not known; of two file tabs with one id, the later one gets an id of
+/// its own and no unsaved text (the text kept is the earlier tab's).
+#[test]
+fn a_file_tab_that_cannot_be_read_back_is_left_out_or_loses_only_what_cannot_be() {
+    let dir = temp_dir("file-tab-bad");
+    let path = absolute("q.sql").replace('\\', "\\\\");
+    let text = format!(
+        "version = 3\n[[tabs]]\nid = \"aa\"\nkind = \"file\"\npath = \"sql/q.sql\"\n\
+         [[tabs]]\nid = \"bb\"\nkind = \"file\"\n\
+         [[tabs]]\nid = \"cc\"\nkind = \"file\"\npath = \"{path}\"\nlen = 3\nhash = \"not hex\"\nunsaved = true\n\
+         [[tabs]]\nid = \"cc\"\nkind = \"file\"\npath = \"{path}\"\nunsaved = true\n"
+    );
+    fs::write(dir.join(FILE), text).unwrap();
+    let l = load(&dir);
+    assert_eq!(l.state.tabs.len(), 2, "{:?}", l.state.tabs);
+    let f = l.state.tabs[0].file.clone().unwrap();
+    assert_eq!((l.state.tabs[0].id.as_str(), f.path, f.seen, f.unsaved), ("cc", absolute("q.sql"), None, true));
+    let g = l.state.tabs[1].file.clone().unwrap();
+    assert_ne!(l.state.tabs[1].id, "cc");
+    assert_eq!((g.path, g.unsaved), (absolute("q.sql"), false));
+    assert_eq!(l.duplicates, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An older datarig keeps a file tab as a tab of a kind it does not know, as it was, and
+/// writes it back; this version then reads it as it was: a downgrade and an upgrade keep it.
+#[test]
+fn an_older_datarig_keeps_a_file_tab_as_it_was() {
+    let dir = temp_dir("file-older");
+    let seen = Seen { stamp: Stamp::from_nanos(Some(1_700_000_000_000_000_000), 42), hash: 7 };
+    let s =
+        WorkspaceState { tabs: vec![a_file_tab(&absolute("q.sql"), Some(seen), true)], ..WorkspaceState::default() };
+    save(&dir, &s).unwrap();
+    // What an older reader keeps of it: the tab's table, as written.
+    let doc: toml::Table = fs::read_to_string(dir.join(FILE)).unwrap().parse().unwrap();
+    let kept = toml::to_string(doc["tabs"].as_array().unwrap()[0].as_table().unwrap()).unwrap();
+    let older = WorkspaceState { unknown_tabs: vec![kept], ..WorkspaceState::default() };
+    save(&dir, &older).unwrap();
+    assert_eq!(load(&dir).state, s);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A file tab's unsaved text: in a folder only this user may open, as a file only this user
+/// may read; read back, replaced and removed. An id that is not a plain file name is refused.
+#[test]
+fn unsaved_text_is_kept_private_and_removed_when_done() {
+    let dir = temp_dir("unsaved");
+    let id = new_id();
+    assert_eq!(read_unsaved(&dir, &id).unwrap(), None);
+    write_unsaved(&dir, &id, "select 1;\n").unwrap();
+    write_unsaved(&dir, &id, "select 2;\n").unwrap();
+    assert_eq!(read_unsaved(&dir, &id).unwrap().as_deref(), Some("select 2;\n"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&dir.join(FILES)), mode(&unsaved_path(&dir, &id))), (0o700, 0o600));
+        // A folder something else opened up is made private again.
+        fs::set_permissions(dir.join(FILES), fs::Permissions::from_mode(0o755)).unwrap();
+        write_unsaved(&dir, &id, "select 3;\n").unwrap();
+        assert_eq!((mode(&dir.join(FILES)), mode(&unsaved_path(&dir, &id))), (0o700, 0o600));
+    }
+    remove_unsaved(&dir, &id).unwrap();
+    assert_eq!(read_unsaved(&dir, &id).unwrap(), None);
+    remove_unsaved(&dir, &id).expect("none there is fine");
+    for bad in ["../escape", "", "a/b"] {
+        assert_eq!(write_unsaved(&dir, bad, "x").unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+    assert!(!dir.join("escape.sql").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An app that cannot open a file tab keeps it as its text ([`tab_text`]), and it is written
+/// back as it was, with the keys this version does not read.
+#[test]
+fn a_tab_kept_as_its_text_is_written_back_as_it_was() {
+    let dir = temp_dir("tab-text");
+    let seen = Seen { stamp: Stamp::from_nanos(Some(1_700_000_000_000_000_000), 42), hash: 7 };
+    let s =
+        WorkspaceState { tabs: vec![a_file_tab(&absolute("q.sql"), Some(seen), true)], ..WorkspaceState::default() };
+    save(&dir, &s).unwrap();
+    let text =
+        fs::read_to_string(dir.join(FILE)).unwrap().replacen("unsaved = true", "unsaved = true\nlater = \"kept\"", 1);
+    fs::write(dir.join(FILE), text).unwrap();
+    let kept = WorkspaceState {
+        unknown_tabs: load(&dir).state.tabs.iter().map(tab_text).collect(),
+        ..WorkspaceState::default()
+    };
+    save(&dir, &kept).unwrap();
+    let written = fs::read_to_string(dir.join(FILE)).unwrap();
+    assert!(written.contains("later = \"kept\""), "{written}");
+    assert_eq!(load(&dir).state, s);
     let _ = fs::remove_dir_all(&dir);
 }
