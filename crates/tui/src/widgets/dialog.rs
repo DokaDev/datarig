@@ -137,7 +137,10 @@ pub(crate) fn draw_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
         (None, None) => area.width.saturating_sub(8).min(60),
     };
     let width = (w as usize).saturating_sub(4);
-    let mut lines = wrap_words(&text, width);
+    let mut lines = match shown_path(&c.text) {
+        Some(path) => crate::text::wrap_path(&text, path, width),
+        None => wrap_words(&text, width),
+    };
     for d in &c.details {
         lines.extend(wrap_words(&app.i18n.msg(d), width));
     }
@@ -180,6 +183,23 @@ pub(crate) fn draw_confirm(app: &mut App, area: Rect, buf: &mut Buffer) {
         (s.body.scroll, s.body.max_scroll, s.body.page) = (scroll, total - n, n);
     }
     button_row(buf, inner, inner.y + 2 + n as u16, &labels, focus, &mut c.buttons, when);
+}
+
+/// The path message `m` shows, if it shows one (a file's, a folder's, an export's): it wraps
+/// only at its folder separators ([`crate::text::wrap_path`]).
+pub(crate) fn shown_path(m: &datarig_i18n::Msg) -> Option<&str> {
+    use datarig_i18n::Msg;
+    match m {
+        Msg::FilesCloseText { path }
+        | Msg::FilesReplaceText { path }
+        | Msg::ExportReplaceText { path }
+        | Msg::ExportConfirmText { path, .. }
+        | Msg::FolderUnreadable { path, .. }
+        | Msg::FolderTooSlow { path }
+        | Msg::ExportPathUnreadable { path }
+        | Msg::FilePickNotUtf8 { path } => Some(path),
+        _ => None,
+    }
 }
 
 /// The columns a statement shown whole starts in from the text of a confirmation.

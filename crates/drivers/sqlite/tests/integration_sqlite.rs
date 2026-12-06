@@ -559,6 +559,42 @@ async fn the_test_connection_opens_the_file_and_never_creates_one() {
     }
 }
 
+/// A new, empty file (as the profile form's browser makes one, `fsutil::create_new` with no
+/// bytes) is an empty database: Test answers, a read-only session opens it and finds no table,
+/// and a read-write one makes a table in it. Connecting still makes no file.
+#[tokio::test]
+async fn an_empty_file_is_an_empty_database_read_write_and_read_only() {
+    let dir = Scratch::new("empty");
+    let path = dir.path().join("new.db");
+    datarig_core::fsutil::create_new(&path, b"").unwrap();
+    assert_eq!(bytes(&path), b"", "0 bytes");
+    let cfg = profile(&path);
+    let info = SqliteDriver.ping(&cfg, Duration::from_secs(5), None).await.unwrap();
+    assert_eq!(info.identity.engine, Fact::Known(EngineId::Sqlite));
+    let (ro, mut rx) = query(&cfg, options(100).read_only(true)).await;
+    execute(&ro, 1, &["SELECT count(*) FROM sqlite_schema"]);
+    let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!("no page") };
+    assert_eq!(rows[0][0].as_deref(), Some("0"), "no table");
+    drop(ro);
+    assert_eq!(bytes(&path), b"", "read-only: still 0 bytes");
+    let (rw, mut rx) = query(&cfg, options(100)).await;
+    for (id, sql) in [(2, "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"), (3, "INSERT INTO t(name) VALUES ('a')")]
+    {
+        execute(&rw, id, &[sql]);
+        let events = answer(&mut rx, id).await;
+        assert!(matches!(events.last(), Some(DbEvent::Done { .. })), "{sql}: {events:?}");
+    }
+    execute(&rw, 4, &["SELECT name FROM t"]);
+    let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!("no page") };
+    assert_eq!(rows[0][0].as_deref(), Some("a"));
+    drop(rw);
+    assert!(bytes(&path).starts_with(b"SQLite format 3\0"), "a database now");
+    // Connecting to a name next to it still makes nothing.
+    let missing = dir.path().join("new-2.db");
+    assert!(SqliteDriver.ping(&profile(&missing), Duration::from_secs(5), None).await.is_err());
+    assert!(!missing.exists(), "no file was created");
+}
+
 #[tokio::test]
 async fn a_write_that_returns_rows_is_finished_before_it_is_reported() {
     let dir = Scratch::new("returning");

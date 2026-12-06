@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_form_files.rs
+expression: backend
+---
+"╭ Explorer ────────────╮╭ Workspace ───────────────────────────────────────────╮"
+"│  ＋ New connection   ││                                                      │" Hidden by multi-width symbols: [(4, " ")]
+"│▾╭ Edit connection: shop-file ──────────────────────────────────────────────╮ │"
+"│ │  Basic   Advanced                                  Ctrl+N/Ctrl+P section │ │"
+"│ │ ╭ Database file ───────────────────────────────────────────────────────╮ │ │"
+"│ │ │  ../                                                                 │ │ │"
+"│ │ │▾ ~/data/                                                             │ │ │"
+"│ │ │  ▸ old╭ New database file ───────────────────────────────────╮       │ │ │"
+"│ │ │    arc│ In ~/data/                                           │       │ │ │"
+"│ │ │    not│                                                      │       │ │ │"
+"│ │ │    sho│ Name: shop-2026.db                                   │       │ │ │"
+"│ │ │    sho│ An empty file; an existing file is never replaced.   │       │ │ │"
+"│ │ │    sho│                                                      │       │ │ │"
+"│ │ │───────│                 [ OK ]     Cancel                    │───────│ │ │"
+"│ │ │ Filter╰──────────────────────────── Enter create · Esc back ─╯       │ │ │"
+"│ │ │                                                                      │ │ │"
+"│ │ │                                                                      │ │ │"
+"│ │ ╰──────────────── Enter pick · Tab tree · . hidden · n new file · Esc ─╯ │ │"
+"│ │                                                                          │ │"
+"│ │                                                                          │ │"
+"│ ╰─ Tab/↑↓ move · Ctrl+N/P section · Ctrl+T test · Ctrl+S save · Esc canc… ─╯ │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+"                                                                             EN "

@@ -379,6 +379,13 @@ impl App {
                     t.row = TreeRow::Top;
                 }
             }
+            // The database file's tree: `n` makes a new, empty database file there (the
+            // export tree's makes a folder: "something new here" in both).
+            KeyCode::Char('n') if tree && key_file && t.file.makes_database() => {
+                if !repeat {
+                    self.open_new_database_file();
+                }
+            }
             KeyCode::Char('n') if tree && !repeat && matches!(t.mode, TreeMode::Save { .. }) => {
                 let parent = t.folder();
                 if t.row != TreeRow::Top && t.unreadable(&TreeRow::Folder(parent.clone().unwrap_or_default())) {

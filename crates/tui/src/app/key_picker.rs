@@ -71,6 +71,11 @@ impl FilePick {
         self.field == Field::SshKeyFile && self.sql.is_none()
     }
 
+    /// The database file's picker: `n` in its tree makes a new, empty file.
+    pub fn makes_database(self) -> bool {
+        self.field == Field::Path && self.sql.is_none()
+    }
+
     /// The picker's title.
     pub fn title(self) -> Label {
         match self.sql {
@@ -175,6 +180,12 @@ pub fn shown_dir(dir: &Path, home: Option<&Path>) -> String {
     shown(dir, home)
 }
 
+/// Folder `dir` as [`shown_dir`], a separator at its end: `~/data/`.
+pub fn shown_folder(dir: &Path, home: Option<&Path>) -> String {
+    let top = shown_dir(dir, home);
+    if top.ends_with(['/', '\\']) { top } else { format!("{top}/") }
+}
+
 /// What the picker waits for from a folder read.
 #[derive(Clone, Debug)]
 pub enum What {
@@ -191,6 +202,8 @@ pub enum What {
     Create { parent: Option<String>, name: String, dir: PathBuf },
     /// Whether path `text` typed in the filter (`path` on disk) is a folder.
     Typed { path: PathBuf, text: String },
+    /// A new, empty database file made at `path`.
+    NewFile { path: PathBuf },
 }
 
 impl What {
@@ -200,7 +213,7 @@ impl What {
             What::Show { .. } => Some(""),
             What::Open { rel, .. } | What::SaveHere { rel, .. } => Some(rel),
             What::NewFolder { parent, .. } | What::Create { parent, .. } => Some(parent.as_deref().unwrap_or("")),
-            What::Typed { .. } => None,
+            What::Typed { .. } | What::NewFile { .. } => None,
         }
     }
 }
@@ -574,7 +587,7 @@ impl App {
 
     /// Put `path` in the field the picker is for, as the field takes it ([`field_text`]), and
     /// close the picker; one that cannot go there says why, and the picker stays.
-    fn form_file_picked(&mut self, path: PathBuf) {
+    pub(super) fn form_file_picked(&mut self, path: PathBuf) {
         let home = self.home();
         let Some(t) = self.overlays.script_tree_mut() else { return };
         if let Some(sql) = t.file.sql {
@@ -695,7 +708,7 @@ impl App {
         let moved = match &what {
             What::SaveHere { dir, .. } | What::NewFolder { dir, .. } => t.export_dir() != *dir,
             What::Typed { text, .. } => t.input.text().trim() != text,
-            What::Show { .. } | What::Open { .. } | What::Create { .. } => false,
+            What::Show { .. } | What::Open { .. } | What::Create { .. } | What::NewFile { .. } => false,
         };
         if moved {
             return;
@@ -756,6 +769,19 @@ impl App {
             (What::Create { parent, name, .. }, Ok(Got::Made(made))) => {
                 return self.export_folder_made(parent.clone(), name.clone(), made);
             }
+            (What::NewFile { path }, Ok(Got::Made(made))) => {
+                return self.database_file_made(path.clone(), made);
+            }
+            (What::NewFile { path }, Err(no)) => {
+                // Whether it was made is not known: the prompt closes and the browser says why.
+                if self.database_file_prompt(path).is_some() {
+                    self.overlays.close(OverlayKind::NameInput);
+                }
+                let Some(t) = self.overlays.script_tree_mut() else { return };
+                let dir = what_dir(&what, t);
+                t.error = Some(no_answer(no, shown(&dir, home.as_deref()), other));
+                return;
+            }
             (What::Create { .. }, Err(no)) => {
                 // Whether it was made is not known: the prompt closes and the picker says why.
                 if let What::Create { parent, name, .. } = &what
@@ -782,9 +808,11 @@ impl App {
                         t.mark_unreadable(rel, no == NoAnswer::TooSlow);
                         t.root.join(rel)
                     }
-                    What::SaveHere { .. } | What::NewFolder { .. } | What::Create { .. } | What::Typed { .. } => {
-                        what_dir(&what, t)
-                    }
+                    What::SaveHere { .. }
+                    | What::NewFolder { .. }
+                    | What::Create { .. }
+                    | What::Typed { .. }
+                    | What::NewFile { .. } => what_dir(&what, t),
                 };
                 Some(no_answer(no, shown(&dir, home.as_deref()), other))
             }
@@ -804,6 +832,7 @@ fn what_dir(what: &What, t: &ScriptTree) -> PathBuf {
         What::Open { rel, .. } => t.root.join(rel),
         What::SaveHere { dir, .. } | What::NewFolder { dir, .. } | What::Create { dir, .. } => dir.clone(),
         What::Typed { path, .. } => path.clone(),
+        What::NewFile { path } => path.parent().map(Path::to_path_buf).unwrap_or_default(),
     }
 }
 

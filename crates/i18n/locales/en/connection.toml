@@ -50,7 +50,7 @@
 "db.file_none" = "the profile names no database file (its path)"
 "db.file_not_utf8" = "the path is not valid UTF-8"
 "db.file_relative" = "the path is not absolute"
-"db.file_not_found" = "no file there (datarig never creates one)"
+"db.file_not_found" = "no file there (connecting never creates one)"
 "db.file_not_a_file" = "not a regular file"
 "db.file_unreadable" = "it cannot be read (permissions or a broken link)"
 "db.refused" = "the connection was refused (is the server running?)"

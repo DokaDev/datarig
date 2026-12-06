@@ -772,3 +772,69 @@ fn a_file_tab_saved_as_a_query_becomes_that_saved_query() {
     assert!(h.app.tabs.iter().any(|t| t.script() == Some("report.sql")), "the saved query comes back");
     assert!(h.app.tabs.iter().all(|t| t.doc.file.is_none()), "not the file");
 }
+
+/// The folders of [`long_path_file`], from `~/work`.
+const LONG_FOLDERS: [&str; 4] = ["quarterly-reports", "finance-and-operations", "2026-december-closing", "reviewed"];
+
+/// A file deep in `~/work`, so that its path is longer than a line of a question.
+fn long_path_file(dirs: &Dirs) -> PathBuf {
+    let dir = LONG_FOLDERS.iter().fold(dirs.work(""), |d, f| d.join(f));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("monthly-revenue-totals.sql");
+    std::fs::write(&file, b"select 1;\n").unwrap();
+    file
+}
+
+/// A long path in a question about a file wraps at a folder separator, never inside a folder's
+/// or the file's name, and the file name stays on one line: the close question and the replace
+/// question.
+#[test]
+fn a_long_path_in_a_question_wraps_at_a_folder_separator() {
+    let dirs = Dirs::new("long-path");
+    long_path_file(&dirs);
+    let mut h = connected(&dirs);
+    h.command(&format!("e ~/work/{}/monthly-revenue-totals.sql", LONG_FOLDERS.join("/")));
+    append(&mut h, "select 2;");
+    h.ctrl('w');
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm));
+    for (w, hh) in [(80, 24), (120, 40)] {
+        let screen = h.screen(w, hh);
+        for name in LONG_FOLDERS.iter().chain(&["monthly-revenue-totals.sql."]) {
+            assert!(screen.contains(name), "{name} whole at {w}x{hh}:\n{screen}");
+        }
+    }
+    h.key(KeyCode::Esc);
+    // Saved as a file that exists: the replace question.
+    let other = dirs.work(&format!("{}/monthly-revenue-totals-copy.sql", LONG_FOLDERS.join("/")));
+    std::fs::write(&other, b"select 3;\n").unwrap();
+    h.command(&format!("w ~/work/{}/monthly-revenue-totals-copy.sql", LONG_FOLDERS.join("/")));
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "asks before replacing");
+    let screen = h.screen(80, 24);
+    for name in LONG_FOLDERS.iter().chain(&["monthly-revenue-totals-copy.sql"]) {
+        assert!(screen.contains(name), "{name} whole:\n{screen}");
+    }
+}
+
+/// The close question of a file with a long path, in English (pinned) and Korean (checked
+/// against the catalogue): the path wraps at its folder separators.
+#[cfg(unix)]
+#[test]
+fn long_path_question_screens() {
+    for lang in [Lang::En, Lang::Ko] {
+        let tag = if lang == Lang::En { "en" } else { "ko" };
+        let dirs = Dirs::new(&format!("long-path-snap-{tag}"));
+        long_path_file(&dirs);
+        let mut h = launch_in(&config(), &dirs, lang);
+        h.explore("local-pg");
+        h.key(KeyCode::Enter);
+        h.meta_db("local-pg", DbEvent::Connected);
+        h.key(KeyCode::Tab);
+        h.command(&format!("e ~/work/{}/monthly-revenue-totals.sql", LONG_FOLDERS.join("/")));
+        append(&mut h, "select 2;");
+        h.ctrl('w');
+        h.app.transient = None;
+        for (w, hh) in [(80, 24), (120, 40)] {
+            assert_screen!(format!("file_close_long_path_{tag}_{w}x{hh}"), lang, h.draw(w, hh));
+        }
+    }
+}

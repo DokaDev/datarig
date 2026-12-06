@@ -45,25 +45,32 @@ fn windows_reserved(part: &str) -> bool {
 
 /// Check one part of a path (a folder or the file name).
 pub fn check_part(part: &str) -> Result<(), NameError> {
-    if part.is_empty() {
-        return Err(NameError::EmptyPart);
-    }
-    if part == "." || part == ".." {
-        return Err(NameError::Dots);
-    }
-    if part.starts_with('.') {
+    if part.starts_with('.') && part != "." && part != ".." {
         return Err(NameError::Hidden);
     }
-    if part.starts_with(char::is_whitespace) || part.ends_with(char::is_whitespace) || part.ends_with('.') {
+    check_file_name(part)
+}
+
+/// Check the name of a file that is not a saved query (a new database file): as [`check_part`],
+/// except that it may start with a dot (a hidden file), and a `/` is refused as a character
+/// (one name, no path).
+pub fn check_file_name(name: &str) -> Result<(), NameError> {
+    if name.is_empty() {
+        return Err(NameError::EmptyPart);
+    }
+    if name == "." || name == ".." {
+        return Err(NameError::Dots);
+    }
+    if name.starts_with(char::is_whitespace) || name.ends_with(char::is_whitespace) || name.ends_with('.') {
         return Err(NameError::Edges);
     }
-    if let Some(c) = part.chars().find(|c| WINDOWS_CHARS.contains(c) || c.is_control()) {
+    if let Some(c) = name.chars().find(|c| *c == '/' || WINDOWS_CHARS.contains(c) || c.is_control()) {
         return Err(NameError::Char(c));
     }
-    if windows_reserved(part) {
-        return Err(NameError::Reserved(part.to_string()));
+    if windows_reserved(name) {
+        return Err(NameError::Reserved(name.to_string()));
     }
-    if part.len() > MAX_PART {
+    if name.len() > MAX_PART {
         return Err(NameError::TooLong);
     }
     Ok(())

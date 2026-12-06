@@ -242,7 +242,7 @@ async fn the_form_test_of_a_missing_file_fails_and_creates_nothing() {
     match &app.conn_test.as_ref().unwrap().state {
         TestState::Failed(e) => assert_eq!(
             e,
-            &format!("cannot open the database file {}: no file there (datarig never creates one)", path.display())
+            &format!("cannot open the database file {}: no file there (connecting never creates one)", path.display())
         ),
         other => panic!("expected a failure: {other:?}"),
     }

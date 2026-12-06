@@ -11,7 +11,9 @@
 //! key pressed.
 //!
 //! The reads go through a [`FileSystem`] ([`App::set_file_system`]; tests put in one that
-//! hangs). Only folders are listed and kinds asked for (`stat`); no file is opened.
+//! hangs). Only folders are listed and kinds asked for (`stat`); no file is opened. Two writes
+//! go the same way, each only when asked: a new folder of the export tree, and a new, empty
+//! database file ([`FileSystem::create_file`]).
 
 use super::*;
 use datarig_core::fault::Fault;
@@ -48,6 +50,9 @@ pub trait FileSystem: Send + Sync {
     fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf>;
     /// Make folder `path` (its parent exists).
     fn create_dir(&self, path: &Path) -> std::io::Result<()>;
+    /// Make an empty file at `path` in a folder that exists, never replacing anything there
+    /// (`AlreadyExists` then).
+    fn create_file(&self, path: &Path) -> std::io::Result<()>;
 }
 
 /// The real file system.
@@ -96,6 +101,14 @@ impl FileSystem for RealFileSystem {
 
     fn create_dir(&self, path: &Path) -> std::io::Result<()> {
         std::fs::create_dir(path)
+    }
+
+    fn create_file(&self, path: &Path) -> std::io::Result<()> {
+        // `create_new` would make a folder that is gone: the file goes into one that exists.
+        match path.parent() {
+            Some(dir) if self.is_dir(dir) => datarig_core::fsutil::create_new(path, b""),
+            _ => Err(std::io::ErrorKind::NotFound.into()),
+        }
     }
 }
 

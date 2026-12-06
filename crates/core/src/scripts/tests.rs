@@ -52,6 +52,20 @@ fn names_that_are_not_portable_file_paths_are_refused() {
 }
 
 #[test]
+fn a_file_name_may_be_hidden_and_is_one_name() {
+    assert_eq!(check_file_name(".shop.db"), Ok(()));
+    assert_eq!(check_part(".shop.db"), Err(NameError::Hidden), "a saved query may not");
+    assert_eq!(check_file_name(""), Err(NameError::EmptyPart));
+    assert_eq!(check_file_name(".."), Err(NameError::Dots));
+    assert_eq!(check_file_name("a/b"), Err(NameError::Char('/')));
+    assert_eq!(check_file_name("a\\b"), Err(NameError::Char('\\')));
+    assert_eq!(check_file_name(".a<b"), Err(NameError::Char('<')), "a hidden name is checked too");
+    assert_eq!(check_file_name("x."), Err(NameError::Edges));
+    assert!(matches!(check_file_name("NUL.db"), Err(NameError::Reserved(_))));
+    assert_eq!(check_file_name(&"x".repeat(256)), Err(NameError::TooLong));
+}
+
+#[test]
 fn fold_ignores_case_and_decomposed_hangul() {
     assert_eq!(fold("Daily.SQL"), fold("daily.sql"));
     // U+D55C (a Hangul syllable) = U+1112 + U+1161 + U+11AB (decomposed, how macOS may store it)

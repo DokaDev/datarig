@@ -284,6 +284,107 @@ pub fn wrap_words(s: &str, w: usize) -> Vec<String> {
     out
 }
 
+/// The folder separators of a path as shown: `/`, and `\` on Windows.
+fn path_separators() -> &'static [char] {
+    if cfg!(windows) { &['/', '\\'] } else { &['/'] }
+}
+
+/// Wrap `s` at spaces as [`wrap_words`] does, but path `path` (a part of `s`, as shown) only
+/// after a folder separator (`/`, and `\` on Windows): a path that does not fit where it starts
+/// goes to the next line whole, and one longer than a line breaks at the last separator that
+/// fits, so no folder's or file's name is cut where it fits on a line. A name longer than a line
+/// is broken like [`wrap`]. Text written against the path (a `.` after it) stays with it.
+pub fn wrap_path(s: &str, path: &str, w: usize) -> Vec<String> {
+    wrap_path_at(s, path, w, path_separators())
+}
+
+/// [`wrap_path`] with folder separators `seps`.
+fn wrap_path_at(s: &str, path: &str, w: usize, seps: &[char]) -> Vec<String> {
+    let Some(at) = s.find(path).filter(|_| !path.is_empty()) else {
+        return wrap_words(s, w);
+    };
+    let w = w.max(2);
+    let (before, after) = (&s[..at], &s[at + path.len()..]);
+    // What is written against the path, before and after it, goes with its first and last piece.
+    let (words_before, glue_before) = before.rsplit_once(' ').unwrap_or(("", before));
+    let (glue_after, words_after) = after.split_once(' ').unwrap_or((after, ""));
+    let mut pieces = path_pieces(path, seps);
+    pieces[0].insert_str(0, glue_before);
+    if let Some(last) = pieces.last_mut() {
+        last.push_str(glue_after);
+    }
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in words_before.split(' ').filter(|x| !x.is_empty()) {
+        put_word(&mut out, &mut line, word, w);
+    }
+    let whole = pieces.concat();
+    let sep = usize::from(!line.is_empty());
+    if width(&line) + sep + width(&whole) <= w || width(&whole) <= w {
+        put_word(&mut out, &mut line, &whole, w);
+    } else {
+        for (i, piece) in pieces.iter().enumerate() {
+            let sep = usize::from(i == 0 && !line.is_empty());
+            if width(&line) + sep + width(piece) <= w {
+                if sep == 1 {
+                    line.push(' ');
+                }
+                line.push_str(piece);
+                continue;
+            }
+            if !line.is_empty() {
+                out.push(std::mem::take(&mut line));
+            }
+            let mut parts = wrap(piece, w);
+            line = parts.pop().unwrap_or_default();
+            out.extend(parts);
+        }
+    }
+    for word in words_after.split(' ').filter(|x| !x.is_empty()) {
+        put_word(&mut out, &mut line, word, w);
+    }
+    if !line.is_empty() || out.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+/// `path` cut after each folder separator (one of `seps`); separators that start it stay with
+/// the first name (`/Users/`, not `/` alone).
+fn path_pieces(path: &str, seps: &[char]) -> Vec<String> {
+    let mut pieces: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for c in path.chars() {
+        cur.push(c);
+        if seps.contains(&c) && !cur.chars().all(|c| seps.contains(&c)) {
+            pieces.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() || pieces.is_empty() {
+        pieces.push(cur);
+    }
+    pieces
+}
+
+/// Put `word` on `line` after a space when it fits in `w` columns, else on a new line (wrapped
+/// like [`wrap`] when it is wider than `w`), as [`wrap_words`] does.
+fn put_word(out: &mut Vec<String>, line: &mut String, word: &str, w: usize) {
+    let sep = usize::from(!line.is_empty());
+    if width(line) + sep + width(word) <= w {
+        if sep == 1 {
+            line.push(' ');
+        }
+        line.push_str(word);
+        return;
+    }
+    if !line.is_empty() {
+        out.push(std::mem::take(line));
+    }
+    let mut parts = wrap(word, w);
+    *line = parts.pop().unwrap_or_default();
+    out.extend(parts);
+}
+
 /// Wrap one line at blanks to `w` columns keeping every character: the pieces joined give `s`
 /// back. A run of blanks where it breaks starts the next piece; a word wider than `w`, or one
 /// that follows only blanks, is broken like [`wrap`] (tabs kept as they are). One pass over `s`,

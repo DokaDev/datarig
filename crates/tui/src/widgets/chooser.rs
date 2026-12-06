@@ -2,19 +2,21 @@
 //! filter ([`crate::widgets::list_picker`]) and the name input dialog.
 
 use crate::app::App;
-use crate::app::chooser::ChooserPurpose;
+use crate::app::chooser::{ChooserPurpose, NamePurpose};
+use crate::app::key_picker;
 use crate::app::overlay::OverlayKind;
 use crate::app::profiles::Field;
 use crate::icons;
-use crate::text::{Align, fit};
+use crate::text::{Align, fit, wrap_path, wrap_words};
 use crate::theme;
 use crate::widgets::dialog::{button_row, centered, modal};
 use crate::widgets::put;
 use datarig_core::profile::color::ProfileColor;
-use datarig_i18n::Label;
+use datarig_i18n::{Label, Msg};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use std::path::Path;
 
 /// Draw the chooser; returns the hardware cursor while its filter is typed.
 pub(crate) fn draw_chooser(app: &mut App, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
@@ -113,6 +115,9 @@ pub(crate) fn draw_picker(app: &mut App, area: Rect, buf: &mut Buffer) -> Option
 
 /// Draw the name input; returns the hardware cursor (its input).
 pub(crate) fn draw_name_input(app: &mut App, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
+    if let Some(NamePurpose::NewDatabaseFile { dir }) = app.overlays.name_input().map(|n| n.purpose.clone()) {
+        return draw_new_database_file(app, area, buf, &dir);
+    }
     let th = theme::cur();
     let when = (app.overlays.top().map(|o| o.kind()) == Some(OverlayKind::NameInput), app.now());
     let n = app.overlays.name_input()?;
@@ -143,4 +148,46 @@ pub(crate) fn draw_name_input(app: &mut App, area: Rect, buf: &mut Buffer) -> Op
     let input = Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), 1);
     let cx = n.input.render(input, buf, Style::new().fg(th.fg).patch(th.selection), true, false, None);
     Some((cx, inner.y))
+}
+
+/// The name input of a new database file: the folder it goes into (a long one wrapped at its
+/// separators), the name, what the file will be or why the name is refused, the buttons.
+fn draw_new_database_file(app: &mut App, area: Rect, buf: &mut Buffer, dir: &Path) -> Option<(u16, u16)> {
+    let th = theme::cur();
+    let when = (app.overlays.top().map(|o| o.kind()) == Some(OverlayKind::NameInput), app.now());
+    let n = app.overlays.name_input()?;
+    let title = app.i18n.label(Label::NewDbFileTitle);
+    let footer = app.i18n.label(Label::NewDbFileKeys);
+    let w = area.width.saturating_sub(8).min(56);
+    let width = (w as usize).saturating_sub(4);
+    let folder = key_picker::shown_folder(dir, app.home().as_deref());
+    let place = wrap_path(&app.i18n.msg(&Msg::NewDbFileIn { folder: folder.clone() }), &folder, width);
+    let place = &place[..place.len().min(3)];
+    // Why the name is refused takes the place of the note.
+    let (below, color) = match n.error {
+        Some(e) => (app.i18n.label(e), th.error),
+        None => (app.i18n.label(Label::NewDbFileNote), th.fg_muted),
+    };
+    let below = wrap_words(&below, width);
+    let below = &below[..below.len().min(3)];
+    let name = format!("{}:", app.i18n.label(Label::NewDbFileName));
+    // The folder, a blank line, the name, the note, a blank line, the buttons.
+    let rows = place.len() + below.len() + 4;
+    let rect = centered(area, w, rows as u16 + 2);
+    let inner = modal(rect, &title, &footer, buf);
+    let (x, iw) = (inner.x + 1, (inner.width as usize).saturating_sub(2));
+    for (i, l) in place.iter().enumerate() {
+        put(buf, x, inner.y + i as u16, l, iw, Style::new().fg(th.fg).bg(th.surface));
+    }
+    let y = inner.y + place.len() as u16 + 1;
+    let lw = put(buf, x, y, &name, iw, Style::new().fg(th.accent).bg(th.surface)) + 1;
+    for (i, l) in below.iter().enumerate() {
+        put(buf, x, y + 1 + i as u16, l, iw, Style::new().fg(color).bg(th.surface));
+    }
+    let labels = [app.i18n.label(Label::DialogButtonOk), app.i18n.label(Label::DialogButtonCancel)];
+    let n = app.overlays.name_input_mut()?;
+    button_row(buf, inner, y + 2 + below.len() as u16, &labels, Some(0), &mut n.buttons, when);
+    let input = Rect::new(x + lw, y, inner.width.saturating_sub(lw + 2), 1);
+    let cx = n.input.render(input, buf, Style::new().fg(th.fg).patch(th.selection), true, false, None);
+    Some((cx, y))
 }

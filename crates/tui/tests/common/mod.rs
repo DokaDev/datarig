@@ -1447,7 +1447,8 @@ pub type Listing = Result<Vec<(String, Kind)>, std::io::ErrorKind>;
 /// The real file system, except that the folders in `hang` do not answer until the gate opens
 /// (a test that forgets to open it fails after a while instead of hanging), those in `fake`
 /// answer what is put there (one faked with its entries is a folder, on disk or not), and a list
-/// of one in `broken` fails inside. `lists` counts the lists of each folder.
+/// of one in `broken` fails inside. `lists` counts the lists of each folder. A new file at a path
+/// in `refuse` is refused with that error, never made.
 #[derive(Default)]
 pub struct FakeFs {
     pub hang: Mutex<Vec<PathBuf>>,
@@ -1455,6 +1456,7 @@ pub struct FakeFs {
     pub fake: Mutex<HashMap<PathBuf, Listing>>,
     pub broken: Mutex<Vec<PathBuf>>,
     pub lists: Mutex<HashMap<PathBuf, usize>>,
+    pub refuse: Mutex<HashMap<PathBuf, std::io::ErrorKind>>,
 }
 
 impl FakeFs {
@@ -1515,6 +1517,14 @@ impl FileSystem for FakeFs {
     fn create_dir(&self, path: &Path) -> std::io::Result<()> {
         self.wait(path);
         RealFileSystem.create_dir(path)
+    }
+    fn create_file(&self, path: &Path) -> std::io::Result<()> {
+        self.wait(path);
+        let refused = self.refuse.lock().unwrap().get(path).copied();
+        match refused {
+            Some(k) => Err(std::io::Error::from(k)),
+            None => RealFileSystem.create_file(path),
+        }
     }
 }
 
