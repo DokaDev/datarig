@@ -45,6 +45,8 @@ pub enum Command {
     WriteQuit,
     /// `:e <name>`: open a saved query.
     Edit,
+    /// `:e!`: read the tab's file (or saved query) again from disk.
+    EditReload,
     /// `:tabnew`, `:new`: a new console tab.
     TabNew,
     /// `:tabclose`: close the active tab.
@@ -261,6 +263,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         arg: Some(ArgKind::Script),
         label: Label::CommandEdit,
         action: Some(Action::ScriptOpen),
+    },
+    CommandSpec {
+        command: Command::EditReload,
+        name: "e!",
+        aliases: &["edit!"],
+        arg: None,
+        label: Label::CommandEditReload,
+        action: None,
     },
     CommandSpec {
         command: Command::TabNew,
@@ -1074,6 +1084,9 @@ pub enum ArgCompletion {
     /// Index into the profile names given to [`complete_arg`].
     Profile(usize),
     /// Index into the saved query names given to [`complete_arg`].
+    /// A path the `:e` or `:w` argument completes to (the names of its folder, a folder
+    /// with `/`): the command line's [`crate::app::cmdline::PathList`] lists them.
+    Path(usize),
     Script(usize),
     /// Index into the contexts (`db`, `db.schema`, `.schema`) given to [`complete_arg`].
     Context(usize),

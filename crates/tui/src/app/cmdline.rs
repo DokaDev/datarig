@@ -134,6 +134,7 @@ impl App {
                 offset: 0,
                 press: Default::default(),
                 sql: None,
+                paths: None,
             }));
             self.refresh_commands();
         }
@@ -306,6 +307,11 @@ impl App {
             && let Some(kind) = spec.arg
         {
             let c = COMMANDS.iter().position(|s| s.command == spec.command).unwrap_or(0);
+            // A path (`:e`, `:w`): the names of its folder that it starts.
+            if matches!(kind, ArgKind::Script | ArgKind::NewScript) && datarig_core::textfile::path::is_path(arg) {
+                let n = self.path_matches(arg).len();
+                return (0..n).map(|i| CommandItem::Arg { command: c, arg: ArgCompletion::Path(i) }).collect();
+            }
             if matches!(kind, ArgKind::Where | ArgKind::OrderBy) {
                 let n = self.overlays.command_line().and_then(|l| l.sql.as_ref()).map_or(0, |s| s.items.len());
                 return (0..n).map(|i| CommandItem::Arg { command: c, arg: ArgCompletion::Sql(i) }).collect();
@@ -375,10 +381,70 @@ impl App {
         out
     }
 
+    /// The paths the path argument `arg` of `:e` or `:w` completes to: the names its folder
+    /// holds that its last part starts (a folder with `/`), as listed so far.
+    pub(super) fn path_matches(&self, arg: &str) -> Vec<String> {
+        let Some(l) = self.overlays.command_line().and_then(|c| c.paths.as_ref()) else { return Vec::new() };
+        let cut = arg.rfind(['/', '\\']).map_or(0, |i| i + 1);
+        if arg[..cut] != l.dir_text {
+            return Vec::new();
+        }
+        super::export_path_pick::path_matches(l.entries.clone(), &l.dir_text, &arg[cut..])
+    }
+
+    /// A path argument of `:e` or `:w` is typed in `input`: its folder is read (on a worker)
+    /// unless it is the one listed already.
+    fn read_path_folder(&mut self, input: &str) {
+        let arg = match command::parse(input) {
+            Parsed::Command { spec, arg, arg_started: true }
+                if matches!(spec.arg, Some(ArgKind::Script | ArgKind::NewScript))
+                    && datarig_core::textfile::path::is_path(arg) =>
+            {
+                arg.to_string()
+            }
+            _ => return,
+        };
+        let (home, launch) = (self.home(), self.launch_dir().map(Path::to_path_buf));
+        let folder = launch.unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR));
+        let Some((dir, dir_text, _)) = super::export_path_pick::completion_dir(&arg, home.as_deref(), &folder) else {
+            return;
+        };
+        if self.overlays.command_line().and_then(|c| c.paths.as_ref()).is_some_and(|l| l.dir == dir) {
+            if let Some(l) = self.overlays.command_line_mut().and_then(|c| c.paths.as_mut()) {
+                l.dir_text = dir_text;
+            }
+            return;
+        }
+        let d = dir.clone();
+        let id = self
+            .folder_reader()
+            .ask(dir.clone(), move |fs| super::folder_read::Got::Listed(super::folder_read::sorted(fs, &d)));
+        if let Some(c) = self.overlays.command_line_mut() {
+            c.paths = Some(PathList { dir, dir_text, wait: Some(id), entries: Vec::new() });
+        }
+    }
+
+    /// The folder read for a path argument answered: its names are listed.
+    pub(super) fn path_folder_read(&mut self, got: Result<super::folder_read::Got, super::folder_read::NoAnswer>) {
+        let Some(l) = self.overlays.command_line_mut().and_then(|c| c.paths.as_mut()) else { return };
+        l.wait = None;
+        if let Ok(super::folder_read::Got::Listed(Ok(items))) = got {
+            l.entries = items;
+        }
+        let Some(c) = self.overlays.command_line() else { return };
+        let input = c.input.text().to_string();
+        let items = self.command_items(&input);
+        if let Some(c) = self.overlays.command_line_mut() {
+            c.items = items;
+            c.selected = c.selected.min(c.items.len().saturating_sub(1));
+        }
+    }
+
     /// Recompute the list after the input changed (the selection goes back to the top).
     pub(super) fn refresh_commands(&mut self) {
         let Some(c) = self.overlays.command_line() else { return };
         let (input, cursor) = (c.input.text().to_string(), c.input.cursor_byte());
+        self.read_path_folder(&input);
         let sql = self.command_sql(&input, cursor);
         if let Some(c) = self.overlays.command_line_mut() {
             c.sql = sql;
@@ -432,14 +498,17 @@ impl App {
         self.refresh_commands();
     }
 
-    /// A `:use`, `:where` or `:orderby` argument is typed and no completion was picked yet:
+    /// A `:use`, `:where` or `:orderby` argument, or a path for `:e` or `:w`, is typed and no
+    /// completion was picked yet:
     /// `Enter` runs the text as it is and no entry is shown selected. The command, and the
     /// argument.
     pub fn typed_context(&self) -> Option<(&'static CommandSpec, String)> {
         let c = self.overlays.command_line()?;
         match command::parse(c.input.text()) {
             Parsed::Command { spec, arg, arg_started: true }
-                if matches!(spec.arg, Some(ArgKind::Context | ArgKind::Where | ArgKind::OrderBy))
+                if (matches!(spec.arg, Some(ArgKind::Context | ArgKind::Where | ArgKind::OrderBy))
+                    || matches!(spec.arg, Some(ArgKind::Script | ArgKind::NewScript))
+                        && datarig_core::textfile::path::is_path(arg))
                     && !arg.trim().is_empty()
                     && !c.picked =>
             {
@@ -518,6 +587,17 @@ impl App {
             Some(CommandItem::Arg { command, arg: ArgCompletion::Context(i) }) => {
                 let name = self.context_names().get(i).cloned().unwrap_or_default();
                 self.run_command(&COMMANDS[command], &name)
+            }
+            // A folder goes into the argument (its names next); a file runs the command.
+            Some(CommandItem::Arg { command, arg: ArgCompletion::Path(i) }) => {
+                let arg = input.split_once(char::is_whitespace).map_or("", |(_, a)| a.trim_start());
+                let path = self.path_matches(arg).get(i).cloned().unwrap_or_default();
+                if path.ends_with(['/', '\\']) {
+                    self.set_command_input(&format!("{} {path}", COMMANDS[command].name));
+                    Ok(())
+                } else {
+                    self.run_command(&COMMANDS[command], &path)
+                }
             }
             Some(CommandItem::Arg { command, arg: ArgCompletion::Script(i) }) => {
                 let name = self.script_names().get(i).cloned().unwrap_or_default();
@@ -760,10 +840,37 @@ impl App {
                     }
                     return Ok(());
                 }
+                let close = spec.command == command::Command::WriteQuit;
+                // A path saves the tab as a file; a file tab writes its file (neither needs a
+                // data directory).
+                if datarig_core::textfile::path::is_path(arg) {
+                    let path = self.typed_file(arg)?;
+                    self.overlays.close(OverlayKind::Commands);
+                    if self.tabs.is_empty() {
+                        return Ok(());
+                    }
+                    let id = self.tab().id;
+                    self.save_file_as(id, path.clone(), false);
+                    let saved = self
+                        .tabs
+                        .get(id)
+                        .is_some_and(|t| t.doc.file.as_ref().is_some_and(|f| f.path == path) && !t.file_unsaved());
+                    if close && saved {
+                        self.close_or_quit();
+                    }
+                    return Ok(());
+                }
+                if arg.is_empty() && self.tab().is_file() {
+                    self.overlays.close(OverlayKind::Commands);
+                    let id = self.tab().id;
+                    if self.save_file(id) && close {
+                        self.close_or_quit();
+                    }
+                    return Ok(());
+                }
                 if !self.scripts_available() {
                     return err(Msg::Label(Label::ScriptsNoDataDir));
                 }
-                let close = spec.command == command::Command::WriteQuit;
                 let id = self.tab().id;
                 if !arg.is_empty() {
                     let before = self.tab().doc.script.clone();
@@ -898,8 +1005,22 @@ impl App {
                     self.open_script_chooser();
                     return Ok(());
                 }
+                // A path (`/`, `~`, `./`, `../`) is a file; anything else a saved query's name.
+                if datarig_core::textfile::path::is_path(arg) {
+                    let path = self.typed_file(arg)?;
+                    self.overlays.close(OverlayKind::Commands);
+                    self.open_file(path);
+                    return Ok(());
+                }
                 self.open_script_named(arg)?;
                 self.overlays.close(OverlayKind::Commands);
+            }
+            (command::Command::EditReload, _) => {
+                if !arg.is_empty() {
+                    return err(Msg::CommandsErrorNoArgs { name });
+                }
+                self.overlays.close(OverlayKind::Commands);
+                self.request_reload()?;
             }
             // Run whenever asked: what cannot run now says why (no transaction, one running, no
             // profile).
@@ -1134,6 +1255,15 @@ impl App {
                     label: Localized::verbatim(""),
                     keys: String::new(),
                 },
+                CommandItem::Arg { arg: ArgCompletion::Path(i), .. } => {
+                    let input = self.overlays.command_line().map(|c| c.input.text().to_string()).unwrap_or_default();
+                    let arg = input.split_once(char::is_whitespace).map_or("", |(_, a)| a.trim_start());
+                    CommandRow {
+                        name: Localized::verbatim(self.path_matches(arg).get(i).cloned().unwrap_or_default()),
+                        label: Localized::verbatim(""),
+                        keys: String::new(),
+                    }
+                }
                 CommandItem::Arg { arg: ArgCompletion::Script(i), .. } => CommandRow {
                     name: Localized::verbatim(self.script_names().get(i).cloned().unwrap_or_default()),
                     label: Localized::verbatim(""),
@@ -1236,6 +1366,8 @@ pub enum CommandItem {
 /// popup near the top by default, the last line with `commands.position = bottom`).
 pub struct CommandLine {
     pub input: TextInput,
+    /// The folder a path argument (`:e`, `:w`) completes in.
+    pub paths: Option<PathList>,
     /// Best match first.
     pub items: Vec<CommandItem>,
     pub selected: usize,
@@ -1252,4 +1384,17 @@ pub struct CommandLine {
     /// The completion of the SQL argument of `:where` or `:orderby` at the cursor, its offsets
     /// in the input ([`command::ArgCompletion::Sql`] indexes its items).
     pub sql: Option<datarig_core::sql::complete::Completion>,
+}
+
+/// The folder a path argument of `:e` or `:w` is completed in, read on a worker as `Tab` in
+/// the export dialog's path field reads it.
+#[derive(Clone, Debug, Default)]
+pub struct PathList {
+    /// The folder, and the text before the argument's last part.
+    pub dir: PathBuf,
+    pub dir_text: String,
+    /// The read not answered yet.
+    pub wait: Option<u64>,
+    /// What the folder holds (empty while it is read, or when it cannot be).
+    pub entries: Vec<(String, super::folder_read::Kind)>,
 }

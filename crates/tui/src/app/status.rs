@@ -74,6 +74,12 @@ impl App {
             };
             return Some((text, if r.cancelling.is_some() { Level::Warning } else { Level::Info }, true));
         }
+        // A file tab whose text is not in its file says so, over an outcome that is only
+        // information (a warning or an error keeps its place).
+        let pressing = self.status.as_ref().is_some_and(|m| matches!(m.level, Level::Warning | Level::Error));
+        if !pressing && self.tab().file_unsaved() {
+            return Some((self.i18n.label(Label::FilesUnsaved), Level::Warning, false));
+        }
         self.status.as_ref().map(|m| (m.render(&self.i18n), m.level, false))
     }
 

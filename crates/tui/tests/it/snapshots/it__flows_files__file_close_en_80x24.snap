@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_files.rs
+expression: "h.draw(w, hh).backend()"
+---
+"╭ Explorer ────────────╮ 1 console 1 ×  2 query.sql * ×  +                      "
+"│  ＋ New connection   │╭ Query · ~/work/query.sql ────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │"
+"│  ▾ ●   local-pg      ││  1 -- monthly totals                                 │"
+"│    ▾ datarig default ││  2▎select date_trunc('month', paid_at) as month,     │"
+"│        Loading…      ││  3▎       sum(total_amount)                          │"
+"│      Loading…        ││  4▎from shop.orders                                  │"
+"│▾ Environ╭ Close query.sql? ────────────────────────────────────────╮         │"
+"│  ▸ ○ Def│                                                          │         │"
+"│    ○ pro│ Its changes are not saved to ~/work/query.sql.           │         │"
+"│▾ Saved q│ s: save to the file, then close                          │         │"
+"│    Ctrl+│ d: close and drop the changes                            │         │"
+"│         │ Enter or Esc: keep the tab open                          │         │"
+"│         │                                                          │         │"
+"│         │            [ Keep ]     Discard       Save               │         │"
+"│         ╰────────────────────────── s save · d discard · Esc keep ─╯         │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" NORMAL  local-pg │ Not saved to the file yet                                EN "

@@ -463,9 +463,10 @@ impl App {
 
     /// The hint line: the most relevant keys of the current context (key, short label), best
     /// first (in the vim editor where typing starts or stops, after a running query's cancel
-    /// key; in the grid the apply and undo keys first while changes are pending), then `Space` when the
-    /// leader works here. The run key is the one the terminal
-    /// can send (`Ctrl+Enter` only with the kitty keyboard protocol).
+    /// key and, in a file tab whose text is not in its file, the keys that save it; in the grid
+    /// the apply and undo keys first while changes are pending), then `Space` when the leader
+    /// works here. The run key is the one the terminal can send (`Ctrl+Enter` only with the
+    /// kitty keyboard protocol).
     pub fn hints(&self) -> Vec<(String, Localized)> {
         let ctx = self.key_context();
         let action = |(id, label): (&str, Label)| {
@@ -480,6 +481,17 @@ impl App {
         // A running query: its cancel key first, then where typing starts or stops.
         if self.tab_busy(self.tab().id) {
             out.extend(action(("query.cancel", Label::HintCancel)));
+        }
+        // A file tab whose text is not in its file (the status line says so): the keys that save
+        // it, a read-only file only as another file.
+        let t = self.tab();
+        if matches!(ctx, Ctx::VimNormal | Ctx::VimInsert)
+            && let Some(f) = t.doc.file.as_ref().filter(|_| t.file_unsaved())
+        {
+            if !f.read_only {
+                out.extend(action(("script.save", Label::HintSave)));
+            }
+            out.extend(action(("file.save_as", Label::HintSaveAs)));
         }
         // Changes pending in the shown result: the key that applies them and the one that undoes
         // the last (the status bar says how many before them).
@@ -500,7 +512,6 @@ impl App {
         out.extend(basics.map(|(_, k, short, _)| (k, self.i18n.label(short))));
         // `Enter` views a cell of a row read; on a new row (or one an Apply added) it does
         // nothing, so it is not offered there. The Apply is offered only with changes pending.
-        let t = self.tab();
         let past_rows = matches!(&t.results, Results::Rows(rs) if t.grid.row >= rs.rows.len());
         let none_pending = self.edits_pending() == 0;
         // A run in a tab without a connection asks for one first (with no profile to pick from,

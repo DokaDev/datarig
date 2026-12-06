@@ -138,6 +138,10 @@ pub enum Action {
     ScriptRename,
     /// Pick a saved query to open.
     ScriptOpen,
+    /// Open a `.sql` file from anywhere on disk (the file browser).
+    FileOpen,
+    /// Save the active tab as a file (the file browser).
+    FileSaveAs,
     /// Delete the active tab's saved query (asks first).
     ScriptDelete,
     /// The profile form: pick the file of a file field (the SSH key file, the database file, a
@@ -859,6 +863,8 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::ScriptRename, "script.rename", Label::ActionScriptRename, tab_script)
         .short(Label::MenuShortScriptRename),
     act(Action::ScriptOpen, "script.open", Label::ActionScriptOpen, scripts),
+    act(Action::FileOpen, "file.open", Label::ActionFileOpen, anywhere),
+    act(Action::FileSaveAs, "file.save_as", Label::ActionFileSaveAs, query_tab),
     act(Action::ScriptDelete, "script.delete", Label::ActionScriptDelete, tab_script)
         .short(Label::MenuShortScriptDelete),
     act(Action::PickKeyFile, "form.pick_key_file", Label::ActionFormPickKeyFile, file_field),

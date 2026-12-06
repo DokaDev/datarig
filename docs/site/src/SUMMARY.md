@@ -15,6 +15,7 @@
   - [Manual commit](guide/manual-commit.md)
   - [Startup SQL](guide/startup-sql.md)
 - [SQL editor](guide/editor.md)
+  - [Files](guide/files.md)
 - [Results grid](guide/results.md)
   - [Filtering and sorting a table](guide/filtering.md)
   - [Export results](guide/export.md)

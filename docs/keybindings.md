@@ -101,6 +101,8 @@ Every pane that is not text input (explorer, results, vim Normal/Visual). Inside
 | `Space s r` | `script.rename` | Rename this saved query |  |
 | `Space s o` | `script.open` | Open a saved query |  |
 | `Space s d` | `script.delete` | Delete this saved query |  |
+| `Space f o` | `file.open` | Open a file… |  |
+| `Space f a` | `file.save_as` | Save as a file… |  |
 | `Space e f` | `editor.format` | Format the statement under the cursor or the selection (only its layout) |  |
 | `Space e c` | `editor.comment_toggle` | Comment the line or the selected lines out with -- (or back in) |  |
 | `Space e x` | `query.explain` | Explain: the statement's plan (nothing runs) |  |
@@ -199,6 +201,7 @@ Leader groups (the which-key popup lists what follows):
 | `Space c` | Connection |
 | `Space t` | Tabs |
 | `Space s` | Saved queries |
+| `Space f` | File |
 | `Space r` | Results |
 | `Space r y` | Copy selection |
 | `Space r a` | Copy all fetched rows |
@@ -920,9 +923,10 @@ An editor command closes the line; what went wrong is said in the status bar.
 | `:cancel` |  | Cancel running query |
 | `:quit` | `:q` | Close the tab (on the last tab: quit) |
 | `:qall` | `:qa` `:quitall` | Quit |
-| `:w [name]` | `:write` | Save (a console asks for a name; with a name: save as) |
+| `:w [name]` | `:write` | Save (a console asks for a name; with a name: save as a query, with a path: as a file) |
 | `:wq [name]` | `:x` | Save, then close the tab (on the last tab: quit) |
-| `:e [name]` | `:edit` | Open a saved query |
+| `:e [name]` | `:edit` | Open a saved query, or a file by its path (/, ~, ./, ../) |
+| `:e!` | `:edit!` | Reload the file from disk (asks when there are changes not saved to it) |
 | `:tabnew` | `:new` | New console tab |
 | `:tabclose` |  | Close tab |
 | `:tabs` | `:ls` `:buffers` | List tabs |

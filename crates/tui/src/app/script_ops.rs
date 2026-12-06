@@ -42,6 +42,12 @@ impl App {
     /// `Ctrl+S`: a console asks for a name (it becomes a saved query); a saved query is
     /// written now.
     pub(super) fn save_current(&mut self) {
+        // A file tab writes its file (no data directory needed).
+        if self.tab().is_file() {
+            let id = self.tab().id;
+            self.save_file(id);
+            return;
+        }
         if !self.scripts_available() {
             return self.flash(Notice::new(Label::ScriptsNoDataDir, Level::Warning));
         }
@@ -92,7 +98,7 @@ impl App {
             return Err(Label::EditorReadOnly);
         }
         let (text, profile, console) = (t.editor.text(), t.saved_profile(), t.doc.console_id.clone());
-        let was_console = t.doc.script.is_none();
+        let was_console = t.kind == TabKind::Console;
         // Saved under a new name, the text keeps the form of its file (a console's: UTF-8, LF).
         let format = t.doc.format;
         let written =
@@ -118,8 +124,13 @@ impl App {
             // removed), the next launch recovers it as a tab: a copy, nothing lost.
             let _ = datarig_core::workspace::remove_console(&state, &console);
         }
+        // A file tab's copy of its text not saved: the text is in the saved query now.
+        if let (Some(state), true) = (self.state_dir(), self.tabs.get(tab).is_some_and(Tab::is_file)) {
+            let _ = datarig_core::workspace::remove_unsaved(&state, &console);
+        }
         if let Some(t) = self.tabs.get_mut(tab) {
             t.kind = TabKind::Script;
+            t.doc.file = None;
             // A saved query has no console number: it is free for the next console (one is
             // given again if the query turns back into a console).
             t.doc.console_no = 0;
@@ -200,7 +211,10 @@ impl App {
         let Some(t) = self.tabs.get_mut(id) else { return };
         t.doc.conflict = true;
         t.doc.save_due = None;
-        let name = t.script().map(|p| display_name(p, false).to_string()).unwrap_or_default();
+        let name = match (&t.doc.file, t.script()) {
+            (Some(f), _) => f.name(),
+            (None, p) => p.map(|p| display_name(p, false).to_string()).unwrap_or_default(),
+        };
         if self.overlays.confirm().is_some_and(|c| matches!(c.action, ConfirmAction::ScriptConflict(_))) {
             return;
         }
@@ -230,7 +244,15 @@ impl App {
         match key.code {
             KeyCode::Char('r') => {
                 self.overlays.close(OverlayKind::Confirm);
-                self.reload_script(id);
+                self.reload_doc(id);
+            }
+            // A file tab: written over whatever is there now (or written again where it was).
+            KeyCode::Char('o') if self.tabs.get(id).is_some_and(Tab::is_file) => {
+                self.overlays.close(OverlayKind::Confirm);
+                let Some(t) = self.tabs.get(id) else { return };
+                let Some(path) = t.doc.file.as_ref().map(|f| f.path.clone()) else { return };
+                let (text, format) = (t.editor.text(), t.doc.format);
+                self.write_file(id, path, text, format, datarig_core::textfile::Expect::Any);
             }
             KeyCode::Char('o') => {
                 self.overlays.close(OverlayKind::Confirm);
@@ -266,7 +288,7 @@ impl App {
     }
 
     /// Replace tab `id`'s text with its file's (the edits since the last save are dropped).
-    fn reload_script(&mut self, id: TabId) {
+    pub(super) fn reload_script(&mut self, id: TabId) {
         let Some(path) = self.tabs.get(id).and_then(|t| t.script().map(str::to_string)) else { return };
         let f = match self.scripts.as_ref().map(|s| s.read(&path)) {
             Some(Ok(f)) => f,
@@ -294,7 +316,11 @@ impl App {
 
     /// Tabs with a saved query whose edits are not on disk because of a conflict.
     pub(super) fn conflicted(&self, only: Option<TabId>) -> usize {
-        self.tabs.iter().filter(|t| only.is_none_or(|o| o == t.id) && t.doc.conflict && t.dirty()).count()
+        // A file tab's text is kept in its copy meanwhile; closing it asks its own question.
+        self.tabs
+            .iter()
+            .filter(|t| only.is_none_or(|o| o == t.id) && t.doc.conflict && t.dirty() && !t.is_file())
+            .count()
     }
 
     // ── the explorer's section ──────────────────────────────────────────────

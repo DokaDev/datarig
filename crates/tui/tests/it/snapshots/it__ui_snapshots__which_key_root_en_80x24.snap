@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/ui_snapshots.rs
+assertion_line: 1180
 expression: backend
 ---
 "╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
@@ -16,12 +17,12 @@ expression: backend
 "│                      ││  9 SELECT * FROM analytics.events;                   │"
 "│                      ││ 10                                                   │"
 "╭ Space: Leader ───────────────────────────────────────────────────────────────╮"
-"│ ,      Settings           b      Toggle explorer    s      +Saved queries    │"
-"│ /      Commands           c      +Connection        t      +Tabs             │"
-"│ 1…9    Go to tab N        d      +Data              x      +Transaction      │"
-"│ <      Narrow explorer    e      +Editor            z      Toggle pane zoom  │"
-"│ >      Widen explorer     m      +Monitor                                    │"
-"│ Space  Action menu        r      +Results                                    │"
+"│ ,      Settings           b      Toggle explorer    r      +Results          │"
+"│ /      Commands           c      +Connection        s      +Saved queries    │"
+"│ 1…9    Go to tab N        d      +Data              t      +Tabs             │"
+"│ <      Narrow explorer    e      +Editor            x      +Transaction      │"
+"│ >      Widen explorer     f      +File              z      Toggle pane zoom  │"
+"│ Space  Action menu        m      +Monitor                                    │"
 "│──────────────────────────────────────────────────────────────────────────────│"
 "│ ?      Keys on this screen                                                   │"
 "╰──────────────────────────────────── Esc close · Backspace back · : commands ─╯"

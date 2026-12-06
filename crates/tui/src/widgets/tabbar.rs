@@ -100,6 +100,10 @@ fn warning_mark(state: State, user_tx: bool, idle: bool) -> Option<(&'static str
 /// `console <n>`, a table tab's `schema.table`, a DDL tab's object (`database.` before either in
 /// another database than the profile's own).
 pub(crate) fn document_name(app: &App, tab: &Tab) -> String {
+    // A file from disk by its file name.
+    if let Some(f) = &tab.doc.file {
+        return f.name();
+    }
     if let Some(path) = tab.script() {
         return datarig_core::scripts::display_name(path, false).to_string();
     }
@@ -167,13 +171,14 @@ fn in_profile_color(app: &App, tab: &Tab) -> bool {
 }
 
 /// The marks after a tab's name, each with a blank before it, on background `bg`: `*` (its
-/// text could not be saved), then on a profile its environment's badge, `RO` and the warning
+/// text could not be saved, or a file tab's text is not in its file yet), then on a profile its environment's badge, `RO` and the warning
 /// mark of its session.
 pub(crate) fn marks(app: &App, tab: &Tab, bg: Color) -> Vec<(String, Style)> {
     let th = theme::cur();
     let mark = |c: Color| Style::new().fg(c).bg(bg);
     let mut out = Vec::new();
-    if tab.doc.conflict || tab.doc.save_error.is_some() {
+    // A file tab: its text is not in its file yet.
+    if tab.doc.conflict || tab.doc.save_error.is_some() || tab.file_unsaved() {
         out.push((format!(" {UNSAVED}"), mark(th.warning)));
     }
     if let Some(p) = tab.profile.and_then(|id| app.profiles.iter().find(|p| p.id == id)) {

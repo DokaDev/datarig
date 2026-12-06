@@ -324,6 +324,10 @@ impl App {
     /// A folder read answered: to the export dialog's `Tab` or the picker that asked, unless
     /// neither waits for it any more.
     pub(super) fn on_folder_answer(&mut self, a: FolderAnswer) {
+        // A path argument of the command line (`:e`, `:w`).
+        if self.overlays.command_line().and_then(|c| c.paths.as_ref()).is_some_and(|l| l.wait == Some(a.id)) {
+            return self.path_folder_read(a.got);
+        }
         if self.overlays.export_form().and_then(|f| f.completion.as_ref()).is_some_and(|c| c.wait == Some(a.id)) {
             return self.export_path_completed(a.got);
         }
