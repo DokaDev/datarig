@@ -252,7 +252,9 @@ first_frame_ms_p95_max = 250.0
 # cancel) the binary is 32.051 MiB there: 33 MiB, as features may grow it. The 0.47 fixes (the
 # code-page, TEXTSIZE and length checks, the one-or-all column check, the read-only confirm)
 # and the 0.47.3 notes, which the binary carries, bring it to 33.001 MiB there: 34 MiB, which
-# also holds the code-page tables planned for SQL Server.
+# also holds the code-page tables planned for SQL Server. Reading and writing text files from
+# disk (strict UTF-8 and UTF-16 decoding, the line endings, the file hash) adds 0.022 MiB there
+# (32.991 -> 33.013 MiB, measured without the 0.47 fixes), within 34 MiB.
 binary_mib_max = 34.0
 
 [plan]
