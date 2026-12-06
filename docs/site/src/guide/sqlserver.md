@@ -154,10 +154,9 @@ rules on SQL Server:
   `nvarchar` and `ntext` are not affected. A value of a collation datarig does not know counts
   as not shown whole when it has a character outside ASCII: the grid shows it as it came, but
   every copy and export refuses it and says so, and so do a filter by its value and an edit
-  that must find its row. A value held in a `sql_variant` is not decoded with the server's
-  tables and cannot be marked, so a `sql_variant` holding text of 936 or 950 outside ASCII
-  fails its result instead ("code page 936 text in a sql_variant can't be read exactly here, so
-  the result isn't shown"); the session stays.
+  that must find its row. Text held in a `sql_variant` (a `char` or `varchar` value) is decoded
+  the same way, with the value's own collation, so one column can hold text of several code
+  pages and each value reads as the server holds it.
 - **Values the table does not decode.** Some bytes a column holds are not in its code page's
   table: 949's user-defined area (private-use characters on the server), a few single bytes of
   932, and the bytes the server itself does not define under 936 and 950 (950's `0xA3C0` to
@@ -165,9 +164,9 @@ rules on SQL Server:
   and its bytes (`�0xC9A1`) in the look of NULL, and the cell viewer and the inspector say it
   was not decoded from its code page; the other rows and columns of the result read as usual.
   It is never taken for text: Copy as SQL, the text copies, every export, a filter by its value
-  and an edit that must find its row refuse it and say so. A `sql_variant` holding such a
-  value, or text of 437 or 850 outside ASCII, fails its result, naming the code page; ASCII
-  text in a `sql_variant` reads under every code page, 437 and 850 included.
+  and an edit that must find its row refuse it and say so. A value held in a `sql_variant` that
+  its code page does not decode is shown and refused the same way, and the rest of the result
+  reads.
 - **`TEXTSIZE`.** Each session starts with no `TEXTSIZE` limit, so `varchar(max)`,
   `nvarchar(max)`, `varbinary(max)`, `text`, `ntext` and `image` values come whole. With
   `SET TEXTSIZE n` run in the tab, the server sends at most `n` bytes of each such value (half

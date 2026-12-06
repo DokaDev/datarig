@@ -225,3 +225,55 @@ fn only_types_textsize_cuts_are_marked_and_only_while_it_limits() {
         assert!(!columns(&[col(t, max)], false)[0].may_be_cut, "{t:?} max {max}: no limit");
     }
 }
+
+/// Text held in a `sql_variant` that is not all ASCII comes as its bytes with the value's own
+/// collation, and is decoded as a column of that collation is: 936, 950, 437 and 850 with the
+/// tables read from the server (936's 0xA2E3 the private-use U+E76C, not the euro sign), the
+/// code pages whose tables agree with the library's (1252, 932, 949), UTF-8 (a collation with
+/// that flag, which the server sends only here), and bytes neither defines,
+/// or of a code page not known, marked not decoded, never other characters. A `sql_variant`
+/// column may so hold a value not decoded, which every copy refuses.
+#[test]
+fn text_held_in_a_sql_variant_is_decoded_with_its_own_collation() {
+    use datarig_core::export::{NotWhole, Refused, code_page_refused};
+    let v = |lcid: u32, sort: u8, b: &[u8]| {
+        let shown = cell(&ColumnData::VariantText(Collation::new(lcid, sort), b.to_vec().into()));
+        shown.expect("a value")
+    };
+    let cases: [(&str, u32, u8, &[u8], &str); 19] = [
+        ("936", 0x0804, 0, &[0xA2, 0xE3], "\u{E76C}"),
+        ("936, mixed", 0x0804, 0, &[b'a', 0xD6, 0xD0, 0x80], "a\u{4E2D}\u{20AC}"),
+        ("936 (SQL collation)", 0x0804, 198, &[0xA2, 0xE3], "\u{E76C}"),
+        ("950", 0x0404, 0, &[0x8E, 0x69], "\u{E33A}"),
+        ("950, box drawing", 0x0404, 0, &[0xF9, 0xFE], "\u{2593}"),
+        ("950, a pair the server does not define", 0x0404, 0, &[0xA3, 0xC0], "\u{FFFD}0xA3C0"),
+        ("936, a lead byte last", 0x0804, 0, &[b'a', 0xD6], "\u{FFFD}0x61D6"),
+        ("437", 0x0409, 32, &[0x80, 0x82], "\u{C7}\u{E9}"),
+        ("850", 0x0409, 42, &[0x9D, 0x9F], "\u{D8}\u{192}"),
+        ("1252", 0x0409, 0, &[0xE9, 0x80], "\u{E9}\u{20AC}"),
+        ("1252 (SQL collation)", 0x0409, 52, &[0xE9], "\u{E9}"),
+        ("932", 0x0411, 0, &[0x93, 0xFA], "\u{65E5}"),
+        ("949", 0x0412, 0, &[0xB0, 0xA1], "\u{AC00}"),
+        ("949, its user-defined area", 0x0412, 0, &[0xC9, 0xA1], "\u{FFFD}0xC9A1"),
+        ("UTF-8 (the collation's flag)", 0x0400_0409, 0, &[0xED, 0x95, 0x9C, 0xC3, 0xA9], "\u{D55C}\u{E9}"),
+        ("UTF-8 of a Korean locale", 0x0400_0412, 0, &[0xED, 0x95, 0x9C], "\u{D55C}"),
+        ("UTF-8, bytes it does not define", 0x0400_0409, 0, &[0xED, 0x95], "\u{FFFD}0xED95"),
+        ("a collation not known", 0x7fff, 0, &[0xE9], "\u{FFFD}0xE9"),
+        ("a sort order of no code page known", 0x0409, 36, &[0xE9], "\u{FFFD}0xE9"),
+    ];
+    for (what, lcid, sort, bytes, shown) in cases {
+        assert_eq!(v(lcid, sort, bytes), shown, "{what}");
+    }
+    // Text the library decodes itself, NULL and other values held in a `sql_variant` are as before.
+    assert_eq!(cell(&ColumnData::String(Some("ab".into()))).as_deref(), Some("ab"));
+    assert_eq!(cell(&ColumnData::String(None)), None);
+    assert_eq!(cell(&ColumnData::I32(Some(7))).as_deref(), Some("7"));
+    // A `sql_variant` column may hold a value not decoded; a text copy refuses only such a value.
+    let column = tiberius::Column::new("v".into(), ColumnType::SSVariant);
+    let meta = &columns(&[column], false)[0];
+    assert!(meta.undecodable && !meta.ascii_whole_only);
+    let refused = Refused { column: "v".into(), why: NotWhole::NotDecoded };
+    assert_eq!(code_page_refused("v", meta.ascii_whole_only, meta.undecodable, "\u{FFFD}0xA3C0"), Some(refused));
+    assert_eq!(code_page_refused("v", meta.ascii_whole_only, meta.undecodable, "\u{E76C}"), None);
+    assert_eq!(code_page_refused("v", meta.ascii_whole_only, meta.undecodable, "0xA3C0"), None);
+}

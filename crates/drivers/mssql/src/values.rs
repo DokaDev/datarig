@@ -11,7 +11,9 @@
 //! * `uniqueidentifier` in upper case, as the server writes it.
 //! * Bytes as `0x` and upper-case digits; CLR types (`geography`, `geometry`, `hierarchyid`)
 //!   arrive as their bytes and are shown so.
-//! * `sql_variant` as the value it holds.
+//! * `sql_variant` as the value it holds; `char` or `varchar` text in it decoded with the
+//!   value's own collation as a column of it is, and marked not decoded likewise
+//!   ([`variant_text`]).
 //! * `char`, `varchar` and `text` as decoded from their column's code page: 936, 950, 437 and
 //!   850 with the tables read from the server, the others with the library's; read whole only
 //!   while all ASCII when the code page is not known ([`ascii_whole_only`]). A value the table
@@ -38,7 +40,7 @@ pub(crate) fn columns(columns: &[Column], limited: bool) -> Vec<ColumnMeta> {
             let (type_name, kind) = type_of(c.column_type());
             ColumnMeta {
                 ascii_whole_only: ascii_whole_only(c.column_type(), c.collation()),
-                undecodable: code_page_type(c.column_type()),
+                undecodable: code_page_type(c.column_type()) || c.column_type() == ColumnType::SSVariant,
                 may_be_cut: limited && cut_type(c),
                 ..ColumnMeta::new(c.name().to_string(), type_name.to_string(), kind, None)
             }
@@ -71,8 +73,9 @@ pub(crate) fn ascii_whole_only(t: ColumnType, collation: Option<Collation>) -> b
     }
 }
 
-/// The number of collation `k`'s code page, when the library knows it: of the sort order for
-/// 437 (30 to 35) and 850 (40 to 45, 49, 55 to 61), else of the table it decodes with (its
+/// The number of collation `k`'s code page, when the library knows it: 65001 for one with the
+/// UTF-8 flag; of the sort order for 437 (30 to 35) and 850 (40 to 45, 49, 55 to 61), else of the
+/// table it decodes with (its
 /// `GB18030` is 936 and its `BIG5` 950, the tables it pairs with exactly the collations of those
 /// code pages).
 fn code_page(k: Collation) -> Option<u32> {
@@ -162,6 +165,26 @@ pub(crate) fn code_page_text(v: &ColumnData<'_>, page: Option<u32>) -> Cell {
     }
 }
 
+/// Text held in a `sql_variant` that is not all ASCII, `bytes` of collation `k` (the vendored
+/// tiberius hands it over so, the value's own collation, as a value inside a `sql_variant` has no
+/// column that would say it): decoded with the table read from the server for its code page
+/// (936, 950, 437, 850, [`mssql_decode`]), else with the library's table when that one agrees
+/// with the server's. Bytes neither decodes, or of a code page with no such table, are shown
+/// marked not decoded ([`not_decoded`]), as for a column ([`code_page_text`]): never as other
+/// characters than the server holds.
+pub(crate) fn variant_text(k: Collation, bytes: &[u8]) -> String {
+    let page = code_page(k);
+    let table = k.encoding().ok();
+    let text = if mssql_text_read_whole(None, page) {
+        page.and_then(|page| mssql_decode(page, bytes))
+    } else if mssql_text_read_whole(table, page) {
+        table.and_then(|t| t.decode_without_bom_handling_and_without_replacement(bytes)).map(|t| t.into_owned())
+    } else {
+        None
+    };
+    text.unwrap_or_else(|| not_decoded(bytes))
+}
+
 /// One value as the server writes it; `None` for NULL.
 pub(crate) fn cell(v: &ColumnData<'_>) -> Cell {
     match v {
@@ -183,6 +206,7 @@ pub(crate) fn cell(v: &ColumnData<'_>) -> Cell {
         ColumnData::Date(d) => d.map(date),
         ColumnData::DateTime2(d) => d.map(datetime2),
         ColumnData::DateTimeOffset(d) => d.map(datetimeoffset),
+        ColumnData::VariantText(k, b) => Some(variant_text(*k, b)),
     }
 }
 

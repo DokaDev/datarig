@@ -48,7 +48,7 @@ use super::{Encode, FixedLenType, TypeInfo, VarLenType};
 #[cfg(feature = "tds73")]
 use crate::tds::time::{Date, DateTime2, DateTimeOffset, Time};
 use crate::{
-    tds::{time::DateTime, time::SmallDateTime, xml::XmlData, Numeric},
+    tds::{time::DateTime, time::SmallDateTime, xml::XmlData, Collation, Numeric},
     FromSql, FromSqlOwned, IntoSql, SqlReadBytes, ToSql,
 };
 use bytes::BufMut;
@@ -154,6 +154,12 @@ pub enum ColumnData<'a> {
     #[cfg_attr(docsrs, doc(cfg(feature = "tds73")))]
     /// DateTime2 value with an offset.
     DateTimeOffset(Option<DateTimeOffset>),
+    // datarig: text held in a `sql_variant` handed over undecoded, with its own collation.
+    /// A `char` or `varchar` value held in a `sql_variant` that is not all ASCII: its bytes and
+    /// the value's own collation, for the caller to decode with its code page (a value inside a
+    /// `sql_variant` has no column collation that would say it).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    VariantText(Collation, Cow<'a, [u8]>),
 }
 
 impl<'a> ColumnData<'a> {
@@ -190,6 +196,8 @@ impl<'a> ColumnData<'a> {
             ColumnData::DateTime2(_) => "datetime2".into(),
             #[cfg(feature = "tds73")]
             ColumnData::DateTimeOffset(_) => "datetimeoffset".into(),
+            // datarig: text held in a `sql_variant`.
+            ColumnData::VariantText(..) => "sql_variant".into(),
         }
     }
 
@@ -927,6 +935,12 @@ impl<'a> Encode<BytesMutWithTypeInfo<'a>> for ColumnData<'a> {
             }
             (data, Some(TypeInfo::VarLenSized(vlc))) if vlc.r#type() == VarLenType::SSVariant => {
                 sql_variant::encode(&mut *dst, data)?;
+            }
+            // datarig: text held in a `sql_variant` goes only into a `sql_variant` column (above).
+            (v @ ColumnData::VariantText(..), None) => {
+                return Err(crate::Error::Conversion(
+                    format!("sql_variant text is not sent without its type: {:?}", v).into(),
+                ));
             }
             (_, None) => {
                 // None/null

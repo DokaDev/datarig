@@ -10,9 +10,9 @@
 //! define) is read as its bytes marked not decoded, and the other rows and columns of its result
 //! read as usual (the whole result failed before); every copy and export refuses that value.
 //!
-//! Text held in a `sql_variant` cannot be marked: a result holding such text that is not read
-//! exactly (outside ASCII under 936, 950, 437 or 850, or bytes its table does not define) fails,
-//! naming the code page, and the session reads on.
+//! Text held in a `sql_variant` is read per value with the value's own collation, as a column of
+//! it is: decoded exactly, or its bytes marked not decoded, next to values of other code pages
+//! and types in one result (such a result failed before).
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, the test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only a temporary table (`#zz_…`) is made,
@@ -303,64 +303,107 @@ async fn every_collation_of_the_server_tables_code_pages_reads_whole() {
 }
 
 /// Text held in a `sql_variant` (assigned from a column, which keeps its collation and bytes),
-/// one row per case: 936's 0xA2E3, 950's 0x8E69, 437's 0x82 and 949's 0xC9A1 (in its
-/// user-defined area, which the table does not define); ASCII under 936, 950 and 437; Latin1's
-/// 0xE9.
+/// one row per case, each written as the server's own bytes: 936's 0xA2E3 (private use), 950's
+/// 0xF9FE, 437's 0x80, 850's 0x9D, 949's 0xB0A1, 932's 0x93FA, Latin1's 0xE9, a `_UTF8`
+/// collation's 0xED959C; 950's 0xA3C0 (the server does not define it) and 949's 0xC9A1 (its
+/// user-defined area, which the library's table does not define); ASCII under 936; then an
+/// `nvarchar`, an `int` and NULL.
 const VARIANT_SET_UP: &str = "CREATE TABLE #zz_variant (id int PRIMARY KEY, \
      zh varchar(4) COLLATE Chinese_PRC_CI_AS, tw varchar(4) COLLATE Chinese_Taiwan_Stroke_CI_AS, \
-     dos varchar(4) COLLATE SQL_Latin1_General_CP437_CI_AS, ko varchar(4) COLLATE Korean_Wansung_CI_AS, \
-     latin varchar(4) COLLATE Latin1_General_CI_AS, b varbinary(4), v sql_variant); \
-     INSERT INTO #zz_variant (id, b) VALUES \
-     (1, 0xA2E3), (2, 0x8E69), (3, 0x82), (4, 0xC9A1), (5, 0x6162), (6, 0x6364), (7, 0x6566), (8, 0xE9); \
-     UPDATE #zz_variant SET zh = b WHERE id IN (1, 5); UPDATE #zz_variant SET tw = b WHERE id IN (2, 6); \
-     UPDATE #zz_variant SET dos = b WHERE id IN (3, 7); UPDATE #zz_variant SET ko = b WHERE id = 4; \
-     UPDATE #zz_variant SET latin = b WHERE id = 8; \
+     dos varchar(4) COLLATE SQL_Latin1_General_CP437_CI_AS, west varchar(4) COLLATE SQL_Latin1_General_CP850_CI_AS, \
+     ko varchar(4) COLLATE Korean_Wansung_CI_AS, jp varchar(4) COLLATE Japanese_CI_AS, \
+     latin varchar(4) COLLATE Latin1_General_CI_AS, u8 varchar(8) COLLATE Latin1_General_100_CI_AS_SC_UTF8, \
+     b varbinary(8), v sql_variant); \
+     INSERT INTO #zz_variant (id, b) VALUES (1, 0xA2E3), (2, 0xF9FE), (3, 0x80), (4, 0x9D), (5, 0xB0A1), \
+     (6, 0x93FA), (7, 0xE9), (8, 0xED959C), (9, 0xA3C0), (10, 0xC9A1), (11, 0x6162), (12, NULL), (13, NULL), \
+     (14, NULL); \
+     UPDATE #zz_variant SET zh = b WHERE id IN (1, 11); UPDATE #zz_variant SET tw = b WHERE id IN (2, 9); \
+     UPDATE #zz_variant SET dos = b WHERE id = 3; UPDATE #zz_variant SET west = b WHERE id = 4; \
+     UPDATE #zz_variant SET ko = b WHERE id IN (5, 10); UPDATE #zz_variant SET jp = b WHERE id = 6; \
+     UPDATE #zz_variant SET latin = b WHERE id = 7; UPDATE #zz_variant SET u8 = b WHERE id = 8; \
      UPDATE #zz_variant SET v = COALESCE(CAST(zh AS sql_variant), CAST(tw AS sql_variant), \
-         CAST(dos AS sql_variant), CAST(ko AS sql_variant), CAST(latin AS sql_variant))";
+         CAST(dos AS sql_variant), CAST(west AS sql_variant), CAST(ko AS sql_variant), CAST(jp AS sql_variant), \
+         CAST(latin AS sql_variant), CAST(u8 AS sql_variant)); \
+     UPDATE #zz_variant SET v = CAST(NCHAR(0x4E2D) AS sql_variant) WHERE id = 12; \
+     UPDATE #zz_variant SET v = CAST(7 AS sql_variant) WHERE id = 13";
 
-/// Text held in a `sql_variant` is decoded inside the driver's library, where a value cannot be
-/// marked. Text of 936 and 950 outside ASCII (their tables there give other characters than
-/// the server's for some bytes: 936's 0xA2E3 is the server's private-use U+E76C and
-/// `\u{20ac}` there, 950's 0x8E69 is U+E33A and `\u{7bb8}` there; both were shown so) fails
-/// its result, as text of 437 does (no table) and bytes a table does not define (949's
-/// user-defined area); the error names the code page, not the connection. ASCII under those
-/// code pages reads (437's failed before), and so does text of a code page whose table agrees;
-/// the session reads on after each failure.
+/// Text held in a `sql_variant` reads per value with the value's own collation, in one result
+/// with values of other code pages and types: 936's 0xA2E3 as the server's private-use U+E76C
+/// (the library's table gave `\u{20ac}`, then the result failed), 950's 0xF9FE as `\u{2593}`,
+/// 437's 0x80 as `\u{c7}` and 850's 0x9D as `\u{d8}` (the result failed: no table), and 949, 932,
+/// Latin1 and UTF-8 text as before. Bytes the code page does not define (950's 0xA3C0, 949's
+/// user-defined area) are their bytes marked not decoded, which every copy refuses, and the rest
+/// of the result reads (it failed whole).
 #[tokio::test]
-async fn a_sql_variant_holding_text_not_read_exactly_fails_its_result_naming_the_code_page() {
-    let test = "a_sql_variant_holding_text_not_read_exactly_fails_its_result_naming_the_code_page";
+async fn text_held_in_a_sql_variant_reads_per_value_with_its_own_collation() {
+    let test = "text_held_in_a_sql_variant_reads_per_value_with_its_own_collation";
     let Some(url) = url(test) else { return };
     let (s, mut rx) = open(&url).await;
     let held = "SELECT id, CAST(SQL_VARIANT_PROPERTY(v, 'Collation') AS nvarchar(128)), \
          UNICODE(CAST(v AS nvarchar(4))), CONVERT(varchar(10), CAST(v AS varbinary(4)), 2) \
-         FROM #zz_variant ORDER BY id";
+         FROM #zz_variant WHERE id <= 11 ORDER BY id";
     let (_, server) = read(&s, &mut rx, 1, &[VARIANT_SET_UP, held]).await;
     let server: Vec<Vec<Option<&str>>> = server.iter().map(|r| r.iter().map(|v| v.as_deref()).collect()).collect();
-    // The server holds the bytes written, as characters of its own.
-    let row = |id, collation, unicode, bytes| [Some(id), Some(collation), Some(unicode), Some(bytes)];
+    // The server holds the bytes written, as characters of its own (`?`, 63, where it defines none).
+    let row = |id, collation, unicode, bytes| vec![Some(id), Some(collation), Some(unicode), Some(bytes)];
     assert_eq!(
         server,
         [
             row("1", "Chinese_PRC_CI_AS", "59244", "A2E3"),
-            row("2", "Chinese_Taiwan_Stroke_CI_AS", "58170", "8E69"),
-            row("3", "SQL_Latin1_General_CP437_CI_AS", "233", "82"),
-            row("4", "Korean_Wansung_CI_AS", "57344", "C9A1"),
-            row("5", "Chinese_PRC_CI_AS", "97", "6162"),
-            row("6", "Chinese_Taiwan_Stroke_CI_AS", "99", "6364"),
-            row("7", "SQL_Latin1_General_CP437_CI_AS", "101", "6566"),
-            row("8", "Latin1_General_CI_AS", "233", "E9"),
+            row("2", "Chinese_Taiwan_Stroke_CI_AS", "9619", "F9FE"),
+            row("3", "SQL_Latin1_General_CP437_CI_AS", "199", "80"),
+            row("4", "SQL_Latin1_General_CP850_CI_AS", "216", "9D"),
+            row("5", "Korean_Wansung_CI_AS", "44032", "B0A1"),
+            row("6", "Japanese_CI_AS", "26085", "93FA"),
+            row("7", "Latin1_General_CI_AS", "233", "E9"),
+            row("8", "Latin1_General_100_CI_AS_SC_UTF8", "54620", "ED959C"),
+            row("9", "Chinese_Taiwan_Stroke_CI_AS", "63", "A3C0"),
+            row("10", "Korean_Wansung_CI_AS", "57344", "C9A1"),
+            row("11", "Chinese_PRC_CI_AS", "97", "6162"),
         ]
     );
-    for (id, page) in [(1, 936), (2, 950), (3, 437), (4, 949)] {
+    let want: [(&str, Option<&str>); 14] = [
+        ("1", Some("\u{e76c}")),
+        ("2", Some("\u{2593}")),
+        ("3", Some("\u{c7}")),
+        ("4", Some("\u{d8}")),
+        ("5", Some("\u{ac00}")),
+        ("6", Some("\u{65e5}")),
+        ("7", Some("\u{e9}")),
+        ("8", Some("\u{d55c}")),
+        ("9", Some("\u{FFFD}0xA3C0")),
+        ("10", Some("\u{FFFD}0xC9A1")),
+        ("11", Some("ab")),
+        ("12", Some("\u{4e2d}")),
+        ("13", Some("7")),
+        ("14", None),
+    ];
+    // One result with every row: it failed whole before.
+    let (columns, rows) = read(&s, &mut rx, 2, &["SELECT id, v FROM #zz_variant ORDER BY id"]).await;
+    let got: Vec<(&str, Option<&str>)> =
+        rows.iter().map(|r| (r[0].as_deref().expect("an id"), r[1].as_deref())).collect();
+    assert_eq!(got, want);
+    // A `_UTF8` column itself comes as `nvarchar` (the server converts it for this client); only
+    // a `sql_variant` brings the collation's UTF-8 flag with the bytes.
+    let (utf8, rows) = read(&s, &mut rx, 20, &["SELECT u8 FROM #zz_variant WHERE id = 8"]).await;
+    assert_eq!((utf8[0].type_name.as_str(), rows), ("nvarchar", vec![vec![Some("\u{d55c}".to_string())]]));
+    // Each value alone reads the same.
+    for (i, (id, shown)) in want.iter().enumerate() {
         let sql = format!("SELECT v FROM #zz_variant WHERE id = {id}");
-        let got = try_read(&s, &mut rx, 1 + id, &[&sql]).await.map(|(_, rows)| rows);
-        assert_eq!(got, Err(DbError::TextNotRead(Some(page))), "row {id}");
+        let (_, rows) = read(&s, &mut rx, 3 + i as u64, &[&sql]).await;
+        assert_eq!(rows, [vec![shown.map(str::to_string)]], "row {id}");
     }
-    // Next to rows that read: the whole result fails.
-    let got = try_read(&s, &mut rx, 6, &["SELECT id, v FROM #zz_variant ORDER BY id"]).await.map(|(_, rows)| rows);
-    assert_eq!(got, Err(DbError::TextNotRead(Some(936))));
-    // ASCII under those code pages, and Latin1's text, read, on the same session.
-    let (_, rows) = read(&s, &mut rx, 7, &["SELECT v FROM #zz_variant WHERE id > 4 ORDER BY id"]).await;
-    let text = |v: &str| vec![Some(v.to_string())];
-    assert_eq!(rows, [text("ab"), text("cd"), text("ef"), text("\u{e9}")]);
+    // The column may hold a value not decoded: every copy and export refuses only such a value,
+    // as for a column of text (Copy as SQL refuses every `sql_variant` value, as before).
+    let m = &columns[1];
+    assert!(m.undecodable && !m.ascii_whole_only, "{m:?}");
+    let refused = Refused { column: "v".into(), why: NotWhole::NotDecoded };
+    for (id, shown) in want {
+        let Some(v) = shown else { continue };
+        let marked = code_page_refused(&m.name, m.ascii_whole_only, m.undecodable, v);
+        let not_decoded = id == "9" || id == "10";
+        assert_eq!(marked, not_decoded.then(|| refused.clone()), "row {id}");
+        let (copied, _, _) = copied_and_exported(m, v);
+        assert_eq!(copied.map_err(|r| r.why), Err(NotWhole::Variant), "row {id}");
+    }
 }
