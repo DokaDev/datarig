@@ -626,6 +626,9 @@ async fn text_of_code_page_936_is_filtered_copied_and_exported_as_the_server_hol
     let all = |a: &App| idle(a) && held_column(a, 0).len() == 3;
     app.dispatch(Action::RunStatement);
     pump(&mut app, &mut rx, 30, all).await;
+    // Copy as SQL names the table from the keys the app reads as it connects.
+    let id = first(&app);
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
     let zh: Vec<Option<String>> = held_column(&app, 1);
     let zh: Vec<Option<&str>> = zh.iter().map(|v| v.as_deref()).collect();
     assert_eq!(zh, [Some("\u{e76c}"), Some("\u{20ac}"), Some("abc")], "{}", tab_status(&app));
