@@ -213,6 +213,20 @@ const FIXTURE: &[&str] = &[
     "INSERT INTO zz_edit.zz_sized (id) VALUES (1)",
     "CREATE TABLE zz_edit.zz_dated (d date NULL, n int NULL)",
     "INSERT INTO zz_edit.zz_dated VALUES ('2026-01-02', 1), ('2026-01-13', 2)",
+    "CREATE TABLE zz_edit.zz_coded (\
+         utf8 varchar(20) COLLATE Latin1_General_100_CI_AS_SC_UTF8 NULL, \
+         korean varchar(20) COLLATE Korean_Wansung_CI_AS NULL, \
+         fixed char(4) COLLATE Korean_Wansung_CI_AS NULL, \
+         cyrillic varchar(20) COLLATE Cyrillic_General_CI_AS NULL, \
+         n int NULL)",
+    "INSERT INTO zz_edit.zz_coded VALUES \
+         (N'\u{d55c}\u{ae00} \u{416}', N'\u{d55c}\u{ae00}', N'\u{d55c}', N'\u{416}', 1), \
+         ('?? ?', '??', '?', '?', 1), \
+         (N'\u{416}', N'\u{ae00}', N'\u{ae00}', N'\u{416}\u{416}', 2)",
+    "CREATE TABLE zz_edit.zz_coded_key (\
+         code varchar(20) COLLATE Korean_Wansung_CI_AS NOT NULL CONSTRAINT zz_coded_key_pk PRIMARY KEY, \
+         n int NULL)",
+    "INSERT INTO zz_edit.zz_coded_key VALUES (N'\u{d55c}\u{ae00}', 1), ('??', 2), (N'\u{d55c}', 3)",
 ];
 
 /// Drops what the tests make, when there.
@@ -221,7 +235,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized, zz_edit.zz_dated; \
+         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
      IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
@@ -815,6 +829,65 @@ async fn an_apply_under_ansi_warnings_off_sends_nothing() {
         e.q.apply(steps).await.unwrap();
         assert_eq!(e.q.one("SELECT nv FROM zz_edit.zz_sized WHERE id = 1").await.as_deref(), Some("ab"));
         assert_eq!(e.q.one(warnings).await.as_deref(), Some("8"));
+    })
+    .await;
+}
+
+/// A row is found by the text of a `char` or `varchar` column whatever its code page: a `_UTF8`
+/// column, a Korean one (949) and a Cyrillic one (1251) hold characters outside 1252, which the
+/// binary comparison would turn to `?` and match no row. A row whose text is a literal `?` next
+/// to them is found alone, and only the rows edited change.
+#[tokio::test]
+async fn a_row_is_found_by_text_outside_code_page_1252() {
+    with_fixture("a_row_is_found_by_text_outside_code_page_1252", async |e, _| {
+        // Found by its values: every column takes part.
+        let sql = "SELECT utf8, korean, fixed, cyrillic, n FROM zz_edit.zz_coded";
+        let (t, rows) = e.target("zz_coded", sql).await.unwrap();
+        assert!(
+            matches!(t.identity, Identity::Values { ref columns, .. } if columns == &[0, 1, 2, 3, 4]),
+            "{:?}",
+            t.identity
+        );
+        let at = |utf8: &str| rows.iter().position(|r| r[0].as_deref() == Some(utf8)).expect("a row of the fixture");
+        let (wide, marks, other) = (at("\u{d55c}\u{ae00} \u{416}"), at("?? ?"), at("\u{416}"));
+        let orig = |r: usize| rows[r].clone();
+        let mut b = EditBatch::new();
+        b.set(&[(wide, 3)], &text("\u{416}\u{44b}"), orig);
+        b.set(&[(wide, 4)], &text("10"), orig);
+        b.set(&[(marks, 4)], &text("20"), orig);
+        b.delete(&[other], orig);
+        let whole = |_: usize, _: usize| true;
+        for (row, count) in count_statements(&t, &b, &edit::Mssql, &whole).unwrap() {
+            assert_eq!(e.q.count(&count).await, 1, "row {row}: {count}");
+        }
+        let steps = e.steps(&t, &b).await.unwrap();
+        let applied = e.q.apply(steps).await.unwrap();
+        assert!(applied.iter().all(|a| a.count == 1), "{applied:?}");
+        let (_, got) = e.q.rows("SELECT utf8, korean, fixed, cyrillic, n FROM zz_edit.zz_coded ORDER BY n").await;
+        let mut changed = rows[wide].clone();
+        changed[3] = Some("\u{416}\u{44b}".into());
+        changed[4] = Some("10".into());
+        let mut kept = rows[marks].clone();
+        kept[4] = Some("20".into());
+        assert_eq!(got, vec![changed, kept]);
+        // Found by a primary key of Korean text.
+        let sql = "SELECT code, n FROM zz_edit.zz_coded_key";
+        let (t, rows) = e.target("zz_coded_key", sql).await.unwrap();
+        assert_eq!(t.identity, Identity::Key { primary: true, columns: vec![0] });
+        let at = |code: &str| rows.iter().position(|r| r[0].as_deref() == Some(code)).expect("a row of the fixture");
+        let (word, marks, one) = (at("\u{d55c}\u{ae00}"), at("??"), at("\u{d55c}"));
+        let orig = |r: usize| rows[r].clone();
+        let mut b = EditBatch::new();
+        b.set(&[(word, 1)], &text("10"), orig);
+        b.set(&[(marks, 1)], &text("20"), orig);
+        b.delete(&[one], orig);
+        let steps = e.steps(&t, &b).await.unwrap();
+        let applied = e.q.apply(steps).await.unwrap();
+        assert!(applied.iter().all(|a| a.count == 1), "{applied:?}");
+        let (_, got) = e.q.rows("SELECT code, n FROM zz_edit.zz_coded_key ORDER BY n").await;
+        let want: Vec<Vec<Cell>> =
+            vec![vec![Some("\u{d55c}\u{ae00}".into()), Some("10".into())], vec![Some("??".into()), Some("20".into())]];
+        assert_eq!(got, want);
     })
     .await;
 }

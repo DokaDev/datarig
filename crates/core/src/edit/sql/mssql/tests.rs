@@ -273,13 +273,48 @@ fn text_and_bytes_are_compared_exactly() {
     let col = |i: usize| t.columns[i].as_ref().unwrap();
     assert_eq!(
         Mssql.eq_exact(col(2), Some("a ")),
-        "[code] = N'a ' AND [code] COLLATE Latin1_General_100_BIN2 = N'a ' \
+        "[code] = N'a ' AND CAST([code] AS nvarchar(max)) COLLATE Latin1_General_100_BIN2 = N'a ' \
          AND DATALENGTH(CAST([code] AS nvarchar(max))) = DATALENGTH(N'a ')"
     );
     assert_eq!(Mssql.eq_exact(col(3), Some("0x0A")), "[raw] = 0x0A AND DATALENGTH([raw]) = DATALENGTH(0x0A)");
     assert_eq!(Mssql.eq_exact(col(0), Some("7")), "[id] = 7");
     assert_eq!(Mssql.eq_exact(col(6), Some("true")), "[done] = 1");
     assert_eq!(Mssql.eq_exact(col(1), None), "[name] IS NULL");
+}
+
+/// A `char` or `varchar` value is made Unicode before the binary collation applies: `COLLATE`
+/// on a value of a code page converts it to 1252 first, where a character outside it (Korean,
+/// Cyrillic, anything a `_UTF8` column holds) turns to `?` and no row matches. `nchar` and
+/// `nvarchar` are Unicode already; a type of the user's compares as the type it is over.
+#[test]
+fn text_of_a_code_page_is_compared_as_unicode() {
+    let alias = |ty: &str, base: &str| StructureColumn { base_type: Some(base.into()), ..scol("c", ty) };
+    let lit = "N'\u{d55c}\u{416}?'";
+    let wide = "CAST([c] AS nvarchar(max))";
+    let cases = [
+        (scol("c", "varchar(10)"), wide),
+        (scol("c", "char(10)"), wide),
+        (scol("c", "varchar(max)"), wide),
+        (alias("Code", "varchar(20)"), wide),
+        (alias("Flag", "char(1)"), wide),
+        (scol("c", "nvarchar(10)"), "[c]"),
+        (scol("c", "nchar(10)"), "[c]"),
+        (scol("c", "sysname"), "[c]"),
+        (alias("Name", "nvarchar(20)"), "[c]"),
+    ];
+    for (c, binary) in cases {
+        let ty = c.type_name.clone();
+        let c = tcol(c).unwrap();
+        assert_eq!(
+            Mssql.eq_exact(&c, Some("\u{d55c}\u{416}?")),
+            format!(
+                "[c] = {lit} AND {binary} COLLATE Latin1_General_100_BIN2 = {lit} \
+                 AND DATALENGTH({wide}) = DATALENGTH({lit})"
+            ),
+            "{ty}"
+        );
+        assert_eq!(Mssql.eq_exact(&c, None), "[c] IS NULL", "{ty}");
+    }
 }
 
 /// A CLR type and a `sql_variant` are shown in a form of their own: neither finds a row nor is
