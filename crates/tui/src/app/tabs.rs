@@ -249,6 +249,9 @@ pub struct TabSession {
     /// The driver said the coming first page of the running query is not held
     /// (`DbEvent::Released`): with more rows after it, its paging is `Paging::Released`.
     pub released: bool,
+    /// The storage classes the driver said of the values of the coming page of run `.0`
+    /// (`DbEvent::Classes`, sent right before it), taken by that page.
+    pub classes: Option<(u64, datarig_core::driver::StorageClasses)>,
     /// The statement whose rows are being counted.
     pub count_for: Option<usize>,
     /// How many of the user's transactions began in this tab (the open one's number).
@@ -411,6 +414,7 @@ impl TabSession {
             resuming: None,
             want_page: None,
             released: false,
+            classes: None,
             count_for: None,
             tx_epoch: 0,
             rerun_ok: false,

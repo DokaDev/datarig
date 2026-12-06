@@ -12,7 +12,10 @@
 //! * A row that is not in memory is [`Row::NotRead`], never an empty row; a failed read is an
 //!   error for the caller to show.
 
+pub mod classes;
 pub mod spill;
+
+pub use classes::Classes;
 
 use crate::driver::Cell;
 use crate::fault::Fault;
@@ -286,6 +289,13 @@ impl RowsSnapshot {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// The result's row its first row is.
+    pub fn first(&self) -> usize {
+        match self {
+            RowsSnapshot::Rows { range, .. } | RowsSnapshot::Spill { range, .. } => range.start,
+        }
     }
 
     /// Call `f` with the rows in order, `chunk` at a time, until it returns `false`.

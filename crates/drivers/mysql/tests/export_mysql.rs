@@ -255,6 +255,8 @@ async fn drain(rx: &mut Receiver<ExportBatch>) -> (Vec<ColumnMeta>, Vec<Vec<Cell
                 largest = largest.max(r.len());
                 rows.extend(r);
             }
+            // Only a driver whose columns hold values of any class says them.
+            ExportBatch::Classes(_) => {}
         }
     }
     (cols, rows, largest)

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::driver::{
     ArrayElement, ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues,
-    ValueKind,
+    StorageClass, ValueKind,
 };
 use crate::edit::input::{self, TypeName};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
@@ -705,6 +705,16 @@ impl ValueRules for PgValues {
     /// On every version (a `timestamp with time zone` is written as shown, with its offset).
     fn zoned_literal(&self, _: &ServerFacts) -> Support {
         Fact::Known(())
+    }
+
+    /// None: a value is of its column's type, and the driver never says a class.
+    fn class_literal(&self, _: StorageClass, _: &str) -> Option<String> {
+        None
+    }
+
+    /// None: a value is of its column's type.
+    fn literal_class(&self, _: Kind, _: &str) -> Option<StorageClass> {
+        None
     }
 }
 

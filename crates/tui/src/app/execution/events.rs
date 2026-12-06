@@ -24,6 +24,7 @@ impl App {
     pub(super) fn on_db_event_here(&mut self, ev: DbEvent) {
         let target = match &ev {
             DbEvent::Page { .. }
+            | DbEvent::Classes { .. }
             | DbEvent::Language(_)
             | DbEvent::Server(_)
             | DbEvent::SessionValues(_)

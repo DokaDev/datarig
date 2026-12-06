@@ -9,6 +9,7 @@
 //!
 //! A count's time limit stops it at its next steps (the progress handler, as a cancel does):
 //! [`DbError::TimedOut`]. An export sends its rows to the export's channel a batch at a time,
+//! each right after the storage classes of its values that their shown form does not say,
 //! waiting for room before reading on; when nobody reads the channel any more (the file failed)
 //! the statement ends there and the answer says it was not read to its end.
 
@@ -16,7 +17,7 @@ use crate::errors::{db_error, interrupted};
 use crate::session::Served;
 use crate::values;
 use datarig_core::driver::{
-    Cell, DbError, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink, GroupCounts,
+    Cell, DbError, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink, GroupCounts, StorageClasses,
 };
 use datarig_core::sql::risk::Class;
 use datarig_core::sql::risk::sqlite::{classify, repeatable};
@@ -157,13 +158,16 @@ pub(crate) fn export(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: Ex
     let batch = batch.max(1);
     loop {
         let mut out: Vec<Vec<Cell>> = Vec::with_capacity(batch.min(1024));
+        // The classes of the batch's values their shown forms do not say, sent before its rows.
+        let mut classes = Vec::new();
         let mut bytes = 0usize;
         let mut ended = false;
         while out.len() < batch && bytes < EXPORT_BATCH_BYTES {
             match rows.next() {
                 Ok(Some(row)) => {
-                    let cells = values::cells(row, width);
+                    let (cells, unsaid) = values::classed(row, width);
                     bytes += cells.iter().flatten().map(String::len).sum::<usize>();
+                    classes.extend(unsaid.into_iter().map(|(c, class)| (out.len(), c, class)));
                     out.push(cells);
                 }
                 Ok(None) => {
@@ -176,7 +180,8 @@ pub(crate) fn export(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: Ex
         if !out.is_empty() {
             read.rows += out.len() as u64;
             read.last = out.last().cloned();
-            if sink.blocking_send(ExportBatch::Rows(out)).is_err() {
+            let sent = sink.blocking_send(ExportBatch::Classes(StorageClasses(classes)));
+            if sent.is_err() || sink.blocking_send(ExportBatch::Rows(out)).is_err() {
                 // The file failed: the statement ends here, not read to its end.
                 read.complete = false;
                 return (Ok(read), false);

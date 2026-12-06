@@ -36,15 +36,16 @@ profile reaches its own file and nothing else. `foreign_keys` is on for every se
 the library's default.
 
 **Values of any kind.** A table that is not `STRICT` keeps a value of any kind in any column,
-and the grid shows each one as text: a blob as `0x` and its bytes in hexadecimal (text that is
-not UTF-8 too), a float's infinity as `Inf` or `-Inf`. Text may spell the same, and in a `BLOB`
-or `ANY` column or one without a declared type (an expression's too), where SQLite converts
-nothing, the integer `1` and the text `'1'` are both shown `1`. Copy as SQL, the SQL export, a
-filter by a value and an edit that must find its row never take such a value for one kind or the
-other: they refuse it and name its column, and the export keeps only the rows before it. For now
-this refuses every blob too; the CSV and JSON exports still write it as it is shown. Every other
-value is written as what it is, text as text (also `true` and `false`, which SQLite reads bare
-as the integers 1 and 0).
+and the grid shows each one as text: a blob as `0x` and its bytes in hexadecimal, a float's
+infinity as `Inf` or `-Inf`. So the blob `X'ABCD'` and the text `'0xABCD'` look alike, and so do
+the integer `1` and the text `'1'`. SQLite says what each value is as it is read, and datarig
+writes it as that, whatever its column's type: Copy as SQL and the SQL export write a blob as
+`X'…'`, an infinity as `9e999` or `-9e999`, a number bare and text as text. A filter by a value,
+a cloned row and a row pasted from the grid's copy do too, where the column takes the value as
+it is (a blob into a `BLOB` column); elsewhere they refuse it and name its column. Text that is
+not UTF-8 is always refused: no SQL text holds it. A value changed but not applied is no value
+read, so one that looks like a value of another kind is refused there, and so it is in a count
+of values, an export in chunks by a `BLOB` key and an edit that must find its row.
 
 ## What datarig does on SQLite
 
@@ -54,7 +55,7 @@ as the integers 1 and 0).
 | Read tables and run statements | Yes | Statements are split and judged by SQLite's own rules, triggers' bodies kept whole. |
 | Filter a table | Yes | `LIKE` matches case only for ASCII letters, so a case-insensitive match of other letters is refused ([Filtering](filtering.md)). |
 | Export | Yes | CSV, JSON and SQL; a table with a primary key in chunks ([Export](export.md)). |
-| Copy as SQL | Partly | A value SQLite shows the same as a value of another kind is refused, every blob among them (see Values of any kind, above). |
+| Copy as SQL | Yes | Each value as what it holds, whatever its column's type: a blob `X'…'`, an infinity `9e999`, text as text; text that is not UTF-8 is refused (see Values of any kind, above). |
 | Edit and apply | Yes | One transaction per apply, holding the file for writing from its start; never by the rowid ([Editing data](editing.md)). |
 | Manual commit | No | Not built for SQLite: a write held open by hand would keep the file locked for every other program. A `BEGIN` you type is followed. |
 | Show and open DDL | Yes | The `CREATE` text as the file keeps it. |

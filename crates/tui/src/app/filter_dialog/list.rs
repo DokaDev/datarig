@@ -291,7 +291,7 @@ impl App {
         let equality = ticks(query::filter_sql(dialect), meta.as_ref(), c.enum_known);
         let judge = |meta: &ColumnMeta, read_in: &datarig_core::driver::ReadIn, v: &str| {
             equality.clone()?;
-            admit(&ValuesFrom { dialect, meta, read_in }, zone, now, v).map_err(NotTicked::NotAdmitted)
+            admit(&ValuesFrom { dialect, meta, read_in }, zone, now, v, None).map_err(NotTicked::NotAdmitted)
         };
         let null = equality.clone().map(|()| Value::Null);
         let count_off = if c.meta.is_none() && c.count_meta(dialect).is_none() {
