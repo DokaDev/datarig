@@ -15,7 +15,7 @@ expression: backend
 "│    ● dev│  Basic   SSH   Advanced                                                    Ctrl+N/Ctrl+P section │         │"
 "│    ● tes│                                                                                                  │         │"
 "│    ● sta│ SSL mode          disable ▾   ←/→ change · Enter list                                            │         │"
-"│  ▾ ● pro│ CA file                                               PEM; checks the server's certificate       │         │"
+"│  ▾ ● pro│ CA file                                              […] PEM, checks the server                  │         │"
 "│      ○  │ Client c╭ Environment ─────────────────────────────────────────────────────────────────╮         │         │"
 "│▾ Startup│ Client k│ › type to filter                                                             │         │         │"
 "│    n her│ Statemen│                                                                              │         │         │"

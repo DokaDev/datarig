@@ -140,7 +140,8 @@ pub enum Action {
     ScriptOpen,
     /// Delete the active tab's saved query (asks first).
     ScriptDelete,
-    /// The profile form: pick the SSH key file in a tree of the file system.
+    /// The profile form: pick the file of a file field (the SSH key file, the database file, a
+    /// TLS file) in a tree of the file system.
     PickKeyFile,
     /// The export dialog: pick where the file goes in a tree of the file system.
     PickExportPath,
@@ -490,12 +491,10 @@ fn sessions_writable(a: &App) -> bool {
     a.sessions_shown() && a.config_writable()
 }
 
-/// Saved queries can be kept (there is a data directory).
-/// The profile form shows the SSH key file field.
-fn key_file_field(a: &App) -> bool {
-    a.overlays.form().is_some_and(|f| {
-        f.section == super::profiles::Section::Ssh && f.ssh_fields().contains(&super::profiles::Field::SshKeyFile)
-    })
+/// The profile form has a file field to browse for: the focused one, or in the SSH section the
+/// key file field.
+fn file_field(a: &App) -> bool {
+    a.overlays.form().is_some_and(|f| f.browse_field().is_some())
 }
 
 /// The filter dialog has the keyboard.
@@ -849,7 +848,7 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::ScriptOpen, "script.open", Label::ActionScriptOpen, scripts),
     act(Action::ScriptDelete, "script.delete", Label::ActionScriptDelete, tab_script)
         .short(Label::MenuShortScriptDelete),
-    act(Action::PickKeyFile, "form.pick_key_file", Label::ActionFormPickKeyFile, key_file_field),
+    act(Action::PickKeyFile, "form.pick_key_file", Label::ActionFormPickKeyFile, file_field),
     act(Action::PickExportPath, "export.pick_path", Label::ActionExportPickPath, export_dialog),
     act(Action::SaveAsTunnel, "form.save_as_tunnel", Label::ActionFormSaveAsTunnel, own_tunnel_field),
     act(Action::FormSessionView, "form.session_view", Label::ActionFormSessionView, profile_form),

@@ -102,6 +102,18 @@ fn counts_and_sizes_read_short() {
 }
 
 #[test]
+fn clip_start_keeps_the_end() {
+    assert_eq!(clip_start("/srv/data/", 20), "/srv/data/");
+    assert_eq!(clip_start("/srv/data/shop/", 10), "…ata/shop/");
+    assert_eq!(width(&clip_start("/srv/data/shop/", 10)), 10);
+    // A wide grapheme that does not fit is left out whole.
+    assert_eq!(clip_start("/a/分析/", 6), "…分析/");
+    assert_eq!(clip_start("/a/分析/", 5), "…析/");
+    assert_eq!(clip_start("abc", 1), "…");
+    assert_eq!(clip_start("abc", 0), "");
+}
+
+#[test]
 fn clip_middle_keeps_the_end() {
     let lock = "(structure unavailable: the table is locked by another session (try again))";
     assert_eq!(clip_middle(lock, 200), lock);

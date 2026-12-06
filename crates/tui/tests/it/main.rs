@@ -48,6 +48,7 @@ mod flows_filter_sql;
 mod flows_filter_values;
 mod flows_folder_pick;
 mod flows_form_discard;
+mod flows_form_files;
 mod flows_grid;
 mod flows_grid_filter;
 mod flows_grid_hscroll;

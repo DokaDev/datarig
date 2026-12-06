@@ -9,7 +9,7 @@ expression: backend
 "│ │                                                                          │ │"
 "│ │ Driver            SQLite ▾   ←/→ change · Enter list                     │ │"
 "│ │ Name              shop-file                                              │ │"
-"│ │ File                                        must exist, never created    │ │"
+"│ │ File                                       […] must exist, never created │ │"
 "│ │                                                                          │ │"
 "│ │                                                                          │ │"
 "│ │                                                                          │ │"

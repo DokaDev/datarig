@@ -538,6 +538,9 @@ pub struct App {
     exports: export::Exports,
     /// The folder reads of the file-system pickers, on workers.
     folder_reads: folder_read::FolderReads,
+    /// The folder datarig was started from ([`App::set_launch_dir`]; `None`: not known). The
+    /// file pickers of the profile form start there when the field names no folder.
+    launch_dir: Option<PathBuf>,
     /// The search jobs of the result grids, on workers.
     grid_jobs: grid_search::GridJobs,
     grid_summary: grid_summary::GridSummary,
@@ -833,6 +836,7 @@ impl App {
             fetch_copy: None,
             exports: export::Exports::default(),
             folder_reads: Default::default(),
+            launch_dir: None,
             grid_jobs: Default::default(),
             grid_summary: Default::default(),
             config_problem: status.clone(),
@@ -964,6 +968,17 @@ impl App {
     /// replaces it).
     pub fn set_env_lookup(&mut self, env: EnvLookup) {
         self.env = env;
+    }
+
+    /// The folder datarig was started from: the binary reads it once at startup (`None` when it
+    /// cannot be read), tests set one of their own. Without this call there is none.
+    pub fn set_launch_dir(&mut self, dir: Option<PathBuf>) {
+        self.launch_dir = dir;
+    }
+
+    /// The folder datarig was started from, when it is known.
+    pub(crate) fn launch_dir(&self) -> Option<&Path> {
+        self.launch_dir.as_deref()
     }
 
     /// Use `drivers` instead of the built-in driver registry. Sessions of such drivers open

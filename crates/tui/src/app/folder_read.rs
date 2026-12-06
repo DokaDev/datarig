@@ -1,12 +1,12 @@
-//! The folder reads of the file-system pickers (the SSH key file, where an export goes): every
-//! one runs on a worker, never on the UI thread, so a folder on a mount that does not answer
-//! (NFS, SMB, sshfs) cannot freeze the app. Each read has a number of its own; its answer comes
-//! back as [`AppEvent::Folder`] (headless: [`App::pump_folder_reads`]), and one the picker no
-//! longer waits for (it closed, showed another folder, or stopped waiting) is dropped. A read
-//! that does not answer within the limit ([`App::set_folder_timeout`], 10 s, as a keychain
-//! call) is answered [`NoAnswer::TooSlow`]: its thread is left behind, and what it did not say
-//! is never taken for an empty folder. One path is read by one thread at a time: a read of a
-//! path whose earlier read has not returned waits for it (within its own limit) instead of
+//! The folder reads of the file-system pickers (a file of the profile form, where an export
+//! goes): every one runs on a worker, never on the UI thread, so a folder on a mount that does
+//! not answer (NFS, SMB, sshfs) cannot freeze the app. Each read has a number of its own; its
+//! answer comes back as [`AppEvent::Folder`] (headless: [`App::pump_folder_reads`]), and one the
+//! picker no longer waits for (it closed, showed another folder, or stopped waiting) is dropped.
+//! A read that does not answer within the limit ([`App::set_folder_timeout`], 10 s, as a
+//! keychain call) is answered [`NoAnswer::TooSlow`]: its thread is left behind, and what it did
+//! not say is never taken for an empty folder. One path is read by one thread at a time: a read
+//! of a path whose earlier read has not returned waits for it (within its own limit) instead of
 //! starting another, so a mount that does not answer holds one thread per path, not one per
 //! key pressed.
 //!
@@ -30,6 +30,9 @@ pub enum Kind {
     File,
     /// Its kind could not be asked for: neither taken for a file nor for a folder.
     Unknown,
+    /// Its name is not UTF-8 text: listed with `U+FFFD` for the bytes that are not, so a path made
+    /// of the name shown is not its own. It is neither opened nor picked.
+    NotUtf8,
 }
 
 /// The reads the pickers make of the file system.
@@ -55,8 +58,12 @@ impl FileSystem for RealFileSystem {
         let mut out = Vec::new();
         for e in std::fs::read_dir(dir)? {
             let Ok(e) = e else { continue };
-            let name = e.file_name().to_string_lossy().to_string();
+            let (name, text) = match e.file_name().into_string() {
+                Ok(name) => (name, true),
+                Err(name) => (name.to_string_lossy().into_owned(), false),
+            };
             let kind = match e.file_type() {
+                _ if !text => Kind::NotUtf8,
                 Ok(t) if t.is_symlink() => match std::fs::metadata(e.path()) {
                     Ok(m) if m.is_dir() => Kind::Folder,
                     Ok(_) => Kind::File,
