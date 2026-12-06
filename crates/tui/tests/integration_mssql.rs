@@ -518,64 +518,6 @@ fn command(app: &mut App, text: &str) {
     key(app, KeyCode::Enter);
 }
 
-/// Text of a `varchar` column in code page 936, whose table does not agree with the server's for
-/// some characters: the bytes 0xA2E3, which the server holds as the private-use U+E76C, are
-/// shown as decoded (`€`), and a CSV export of them is refused (it wrote `€` before) and leaves
-/// no file holding it. An ASCII value of such a column is exported as before. Only a temporary
-/// table is made.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_csv_export_refuses_text_its_code_page_does_not_read_whole() {
-    let Some(url) = url("a_csv_export_refuses_text_its_code_page_does_not_read_whole") else { return };
-    let _schema = SCHEMA.read().await;
-    let profile = ConnectionConfig {
-        name: "it-mssql".into(),
-        driver: "sqlserver".into(),
-        dsn: Some(url),
-        sslmode: "require".into(),
-        ..ConnectionConfig::default()
-    };
-    let (mut app, mut rx) = app_with(profile);
-    let id = first(&app);
-    key(&mut app, KeyCode::Enter);
-    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
-    // The server's own bytes, assigned from a `varbinary` column (a literal would be converted).
-    for sql in [
-        "CREATE TABLE #zz_code_page (id int, zh varchar(4) COLLATE Chinese_PRC_CI_AS, b varbinary(4))",
-        "INSERT INTO #zz_code_page (id, b) VALUES (1, 0xA2E3)",
-        "UPDATE #zz_code_page SET zh = b WHERE id = 1",
-    ] {
-        app.run(vec![sql.into()]);
-        pump(&mut app, &mut rx, 30, idle).await;
-    }
-    app.run(vec!["SELECT zh FROM #zz_code_page".into()]);
-    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
-    assert_eq!(cell(&app).as_deref(), Some("\u{20ac}"), "shown as decoded");
-    let dir = std::env::temp_dir().join(format!("datarig-code-page-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("zh.csv");
-    command(&mut app, &format!("export fetched {}", path.display()));
-    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
-    let status = tab_status(&app);
-    let written: Vec<(String, String)> = std::fs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .map(|f| (f.path().display().to_string(), std::fs::read_to_string(f.path()).unwrap_or_default()))
-        .collect();
-    assert!(!path.exists(), "refused, not written: {written:?} ({status})");
-    assert!(written.iter().all(|(_, text)| !text.contains('\u{20ac}')), "{written:?}");
-    assert!(status.contains("column “zh” has a value that is not shown whole"), "{status}");
-    // ASCII in the same code page: exported.
-    app.run(vec!["SELECT CAST('abc' AS varchar(4)) COLLATE Chinese_PRC_CI_AS AS zh".into()]);
-    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some_and(|v| v != "\u{20ac}")).await;
-    assert_eq!(cell(&app).as_deref(), Some("abc"));
-    let path = dir.join("ascii.csv");
-    command(&mut app, &format!("export fetched {}", path.display()));
-    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
-    assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("zh\nabc\n"), "{}", tab_status(&app));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// A system clipboard that keeps what it was given, so that a copy is seen and the user's own
 /// clipboard is never touched.
 #[derive(Clone, Default)]
@@ -589,6 +531,151 @@ impl datarig_tui::clipboard::SystemClipboard for KeptClipboard {
     fn get_text(&mut self) -> Result<String, String> {
         self.0.lock().unwrap().last().cloned().ok_or_else(|| "empty".to_string())
     }
+}
+
+/// Drops the code page 936 test's table, when there.
+const DROP_PAGES: &str = "DROP TABLE IF EXISTS dbo.zz_pages_936";
+
+/// The rows of column `col` of the active tab's result, as held.
+fn held_column(app: &App, col: usize) -> Vec<Option<String>> {
+    let datarig_tui::app::Results::Rows(rs) = &app.tab().results else { return Vec::new() };
+    let mut out = Vec::new();
+    rs.rows.for_each_chunk(0..rs.rows.len(), 64, |rows| out.extend(rows.iter().map(|r| r[col].clone()))).unwrap();
+    out
+}
+
+/// An app whose one tab is the table tab of `dbo.table`, its state kept under `dir`.
+fn table_app(url: &str, table: &str, dir: &std::path::Path) -> (App, UnboundedReceiver<AppEvent>) {
+    use datarig_core::workspace::{self, ExplorerState, TabState, WorkspaceState};
+    let _ = std::fs::remove_dir_all(dir);
+    let paths = datarig_core::paths::Paths { data: Some(dir.join("data")), state: Some(dir.join("state")) };
+    let p = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.to_string()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let tab = TabState {
+        id: workspace::new_id(),
+        kind: workspace::TabKind::Table,
+        script: None,
+        profile: Some(p.id),
+        cursor: (0, 0),
+        top: 0,
+        console: 0,
+        table: Some(("dbo".into(), table.into())),
+        ddl: None,
+        results: None,
+        database: None,
+        schema: None,
+        filter: None,
+        order: Vec::new(),
+        limit: None,
+        file: None,
+    };
+    let ws =
+        WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
+    workspace::save(&dir.join("state"), &ws).unwrap();
+    let cfg = Config { connections: vec![p], ..Config::default() };
+    let mut app = App::new(&cfg, None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    app.set_paths(paths);
+    app.whats_new_paused = true;
+    app.set_instance_tag(&format!("mssqlpages{}", std::process::id()));
+    let (tx, rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    assert!(app.tab().is_table());
+    (app, rx)
+}
+
+/// Text of a `varchar` column in code page 936 read as the server holds it: the bytes 0xA2E3
+/// are the server's private-use U+E76C (shown as `€` before, which a CSV export, a copy and a
+/// filter by value refused as not shown whole). On a table tab, a filter by that value reads
+/// back its row, Copy as SQL and a CSV copy take it, and a CSV export writes it. Makes table
+/// `dbo.zz_pages_936` and drops it (in `dbo`, which the tree test keeps folded: the tests of
+/// this file run side by side in CI).
+#[tokio::test(flavor = "multi_thread")]
+async fn text_of_code_page_936_is_filtered_copied_and_exported_as_the_server_holds_it() {
+    use datarig_tui::app::Focus;
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::table_filter::TableAction;
+    let Some(url) = url("text_of_code_page_936_is_filtered_copied_and_exported_as_the_server_holds_it") else {
+        return;
+    };
+    let _schema = SCHEMA.write().await;
+    // The server's own bytes, assigned from a `varbinary` column (a literal would be converted).
+    setup(
+        &url,
+        &[
+            DROP_PAGES,
+            "CREATE TABLE dbo.zz_pages_936 (id int NOT NULL PRIMARY KEY, \
+             zh varchar(8) COLLATE Chinese_PRC_CI_AS NULL, b varbinary(8) NULL)",
+            "INSERT INTO dbo.zz_pages_936 (id, b) VALUES (1, 0xA2E3), (2, 0x80), (3, 0x616263)",
+            "UPDATE dbo.zz_pages_936 SET zh = b",
+            "ALTER TABLE dbo.zz_pages_936 DROP COLUMN b",
+        ],
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("datarig-it-mssql-pages-{}", std::process::id()));
+    let (mut app, mut rx) = table_app(&url, "zz_pages_936", &dir);
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let all = |a: &App| idle(a) && held_column(a, 0).len() == 3;
+    app.dispatch(Action::RunStatement);
+    pump(&mut app, &mut rx, 30, all).await;
+    let zh: Vec<Option<String>> = held_column(&app, 1);
+    let zh: Vec<Option<&str>> = zh.iter().map(|v| v.as_deref()).collect();
+    assert_eq!(zh, [Some("\u{e76c}"), Some("\u{20ac}"), Some("abc")], "{}", tab_status(&app));
+
+    // A filter by the value of row 1's cell reads back that row alone.
+    let g = &mut app.tab_mut().grid;
+    (g.row, g.col, g.anchor) = (0, 1, None);
+    app.focus = Focus::Results;
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('='), KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| {
+        idle(a)
+            && a.tab()
+                .doc
+                .table_query
+                .as_ref()
+                .is_some_and(|q| q.requested.is_none() || q.shown == q.requested.as_ref().map(|(_, q)| q.clone()))
+    })
+    .await;
+    let tq = app.tab().doc.table_query.as_ref().unwrap();
+    let flashed = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+    assert!(tq.failure().is_none(), "{} / {flashed}", tab_status(&app));
+    let filter = tq.shown.as_ref().and_then(|q| q.filter.as_ref()).map(|f| f.text.clone()).unwrap_or_default();
+    assert_eq!(filter, "[zh] = N'\u{e76c}'", "{} / {flashed}", tab_status(&app));
+    assert_eq!(held_column(&app, 0), [Some("1".to_string())], "{filter}");
+    app.dispatch(Action::Table(TableAction::Clear));
+    pump(&mut app, &mut rx, 30, all).await;
+
+    // Copy as SQL (INSERT statements) and a CSV copy take every value.
+    command(&mut app, "copy insert all");
+    let copied = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
+    let flashed = |a: &App| a.transient.as_ref().map(|(n, _)| n.render(&a.i18n).to_string()).unwrap_or_default();
+    let told = format!("{} / {}", tab_status(&app), flashed(&app));
+    assert!(copied.contains("N'\u{e76c}'") && copied.contains("N'\u{20ac}'"), "{copied} ({told})");
+    command(&mut app, "copy csv all");
+    let copied = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
+    assert!(copied.contains("1,\u{e76c}\n") || copied.contains("1,\u{e76c}\r\n"), "{copied:?} ({})", tab_status(&app));
+
+    // A CSV export writes them.
+    let path = dir.join("zh.csv");
+    command(&mut app, &format!("export fetched {}", path.display()));
+    pump(&mut app, &mut rx, 20, |a| !a.exporting(a.tab().id)).await;
+    assert_eq!(
+        std::fs::read_to_string(&path).ok().as_deref(),
+        Some("id,zh\n1,\u{e76c}\n2,\u{20ac}\n3,abc\n"),
+        "{}",
+        tab_status(&app)
+    );
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+    setup(&url, &[DROP_PAGES]).await;
 }
 
 /// A `varchar` value in code page 949 that the driver's table does not decode (0xC9A1, in the

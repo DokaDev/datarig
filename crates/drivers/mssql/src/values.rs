@@ -12,16 +12,17 @@
 //! * Bytes as `0x` and upper-case digits; CLR types (`geography`, `geometry`, `hierarchyid`)
 //!   arrive as their bytes and are shown so.
 //! * `sql_variant` as the value it holds.
-//! * `char`, `varchar` and `text` as decoded from their column's code page: read whole only
-//!   while all ASCII when its table does not agree with the server's ([`ascii_whole_only`]). A
-//!   value the table does not decode, or of a code page without one, is shown as its bytes
-//!   marked not decoded, unless they are all ASCII ([`code_page_text`]).
+//! * `char`, `varchar` and `text` as decoded from their column's code page: 936, 950, 437 and
+//!   850 with the tables read from the server, the others with the library's; read whole only
+//!   while all ASCII when the code page is not known ([`ascii_whole_only`]). A value the table
+//!   does not decode, or of a code page without one, is shown as its bytes marked not decoded,
+//!   unless they are all ASCII ([`code_page_text`]).
 //! * A `(max)`, `text`, `ntext` or `image` column read while the session's `TEXTSIZE` limits
 //!   (or may limit) how much of each such value the server sends is marked: its values may have
 //!   come cut ([`cut_type`], [`ColumnMeta::may_be_cut`]).
 
 use datarig_core::driver::{Cell, ColumnMeta, ValueKind, not_decoded};
-use datarig_core::engine::mssql_text_read_whole;
+use datarig_core::engine::{mssql_decode, mssql_text_read_whole};
 use tiberius::numeric::Numeric;
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
 use tiberius::{Collation, Column, ColumnData, ColumnType};
@@ -57,22 +58,31 @@ pub(crate) fn cut_type(c: &Column) -> bool {
 }
 
 /// Whether the text of a column of type `t` and collation `collation` is read whole only while
-/// it is all ASCII: a `char`, `varchar` or `text` column decoded with a table that does not agree
-/// with the server's code page (936's and 950's give other characters than the server's for some
-/// bytes), or with none (437, 850, a collation not known: no value of it is read at all).
-/// Unicode types (`nchar`, `nvarchar`, `ntext`) and every other one are read whole.
+/// it is all ASCII: a `char`, `varchar` or `text` column of a code page with no table read from
+/// the server (936, 950, 437, 850) and decoded with a table that does not agree with the server's,
+/// or with none (a collation not known: no value of it is read at all). Unicode types (`nchar`,
+/// `nvarchar`, `ntext`) and every other one are read whole.
 pub(crate) fn ascii_whole_only(t: ColumnType, collation: Option<Collation>) -> bool {
     match t {
         ColumnType::BigVarChar | ColumnType::BigChar | ColumnType::Text => {
-            !collation.and_then(|k| k.encoding().ok()).is_some_and(mssql_text_read_whole)
+            !collation.is_some_and(|k| mssql_text_read_whole(k.encoding().ok(), code_page(k)))
         }
         _ => false,
     }
 }
 
+/// The number of collation `k`'s code page, when the library knows it: of the sort order for
+/// 437 (30 to 35) and 850 (40 to 45, 49, 55 to 61), else of the table it decodes with (its
+/// `GB18030` is 936 and its `BIG5` 950, the tables it pairs with exactly the collations of those
+/// code pages).
+fn code_page(k: Collation) -> Option<u32> {
+    k.code_page().map(u32::from)
+}
+
 /// Whether a column of type `t` holds text in a code page (`char`, `varchar`, `text`): the
 /// driver decodes it with the code page's table, which may have none (437, 850) or leave bytes
-/// undefined (949's user-defined area), so a value of it may not be decoded ([`code_page_text`]).
+/// undefined (949's user-defined area, bytes 936 and 950 do not define), so a value of it may
+/// not be decoded ([`code_page_text`]).
 pub(crate) fn code_page_type(t: ColumnType) -> bool {
     matches!(t, ColumnType::BigVarChar | ColumnType::BigChar | ColumnType::Text)
 }
@@ -119,26 +129,34 @@ pub(crate) fn type_of(t: ColumnType) -> (&'static str, ValueKind) {
 
 /// The cells of a row.
 pub(crate) fn cells(row: tiberius::Row) -> Vec<Cell> {
-    let code_page: Vec<bool> = row.columns().iter().map(|c| code_page_type(c.column_type())).collect();
+    // Per column: `None` for one not of text in a code page, else its code page when known.
+    let code_page: Vec<Option<Option<u32>>> = row
+        .columns()
+        .iter()
+        .map(|c| code_page_type(c.column_type()).then(|| c.collation().and_then(code_page)))
+        .collect();
     row.into_iter()
         .enumerate()
         .map(|(i, v)| match code_page.get(i) {
-            Some(true) => code_page_text(&v),
+            Some(Some(page)) => code_page_text(&v, *page),
             _ => cell(&v),
         })
         .collect()
 }
 
-/// A value of a column of text in a code page ([`code_page_type`]) as its text. The vendored
-/// tiberius gives the bytes of one its code page's table does not decode (or that has no table)
-/// instead of failing the result: bytes all in ASCII are the same characters in every code page,
-/// so they are the text; any other are shown marked not decoded ([`not_decoded`]), which is not
-/// the value and is never used as it ([`ColumnMeta::undecodable`]).
-pub(crate) fn code_page_text(v: &ColumnData<'_>) -> Cell {
+/// A value of a column of text in code page `page` ([`code_page_type`]) as its text. The vendored
+/// tiberius gives the bytes of one its code page's table does not decode (or that has no table),
+/// and of every one of 936 and 950, instead of failing the result or giving other characters than
+/// the server's: bytes all in ASCII are the same characters in every code page, so they are the
+/// text; any other are decoded with the table read from the server for `page` (936, 950, 437,
+/// 850, [`mssql_decode`]). Bytes it does not define, or of another code page, are shown marked
+/// not decoded ([`not_decoded`]), which is not the value and is never used as it
+/// ([`ColumnMeta::undecodable`]).
+pub(crate) fn code_page_text(v: &ColumnData<'_>, page: Option<u32>) -> Cell {
     match v {
         ColumnData::Binary(b) => b.as_ref().map(|b| match std::str::from_utf8(b) {
             Ok(text) if b.is_ascii() => text.to_string(),
-            _ => not_decoded(b),
+            _ => page.and_then(|page| mssql_decode(page, b)).unwrap_or_else(|| not_decoded(b)),
         }),
         v => cell(v),
     }

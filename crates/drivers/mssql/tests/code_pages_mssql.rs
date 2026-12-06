@@ -1,17 +1,14 @@
-//! Text of `char`, `varchar` and `text` columns in code pages whose tables the app does not know
-//! to agree with the server's, read from a real SQL Server (2022 and 2025 in CI's
-//! `integration (SQL Server)` jobs): the server holds bytes the driver decodes as other
-//! characters than the server's own (936's 0xA2E3 is private use U+E76C on the server, `€` in
-//! the driver's table; 950's 0x8E69 is U+E33A, `箸` there). Such a column is read whole only
-//! while its value is all ASCII: the grid still shows what was decoded, and a copy as SQL or an
-//! SQL export (the app's writers, given the result as the driver read it) refuses a value with
-//! another character as not shown whole, where it wrote the other character before. Columns in
-//! code pages whose tables agree (1252, 932) and Unicode columns are copied as before.
+//! Text of `char`, `varchar` and `text` columns read from a real SQL Server (2022 and 2025 in
+//! CI's `integration (SQL Server)` jobs), as the server holds it: code pages 936, 950, 437 and
+//! 850 are decoded with the tables read from the server, so 936's 0xA2E3 reads as the server's
+//! private-use U+E76C (not `€`), 950's 0x8E69 as U+E33A, 437's 0x80 as `Ç`; and a copy as SQL or
+//! an SQL export (the app's writers, given the result as the driver read it) writes them, as for
+//! code pages whose tables agree (1252, 932) and Unicode columns. Every collation of the four
+//! code pages is read so ([`every_collation_of_the_server_tables_code_pages_reads_whole`]).
 //!
-//! A value the driver's table does not decode at all (949's user-defined area, 950's first
-//! lead byte, a code page without a table: 437) is read as its bytes marked not decoded, and the
-//! other rows and columns of its result read as usual (the whole result failed before); every
-//! copy and export refuses that value.
+//! A value the table does not decode at all (949's user-defined area, bytes 950 does not
+//! define) is read as its bytes marked not decoded, and the other rows and columns of its result
+//! read as usual (the whole result failed before); every copy and export refuses that value.
 //!
 //! Text held in a `sql_variant` cannot be marked: a result holding such text that is not read
 //! exactly (outside ASCII under 936, 950, 437 or 850, or bytes its table does not define) fails,
@@ -131,9 +128,41 @@ const SERVER: &str = "SELECT CAST(zh AS nvarchar(4)), CAST(tw AS nvarchar(4)), \
      CONVERT(varchar(10), CAST(zh AS varbinary(4)), 2), CONVERT(varchar(10), CAST(tw AS varbinary(4)), 2) \
      FROM #zz_code_pages WHERE id = 1";
 
+/// Value `v` of column `m` as Copy as SQL takes it for its literal, an SQL export of it, and the
+/// value as a text copy takes it.
+fn copied_and_exported(
+    m: &ColumnMeta,
+    v: &str,
+) -> (Result<String, Refused>, Result<String, Refused>, Result<String, Refused>) {
+    let sql = [SqlColumn {
+        name: &m.name,
+        type_name: &m.type_name,
+        kind: m.kind,
+        auto_increment: false,
+        ascii_whole_only: m.ascii_whole_only,
+        undecodable: m.undecodable,
+        may_be_cut: m.may_be_cut,
+    }];
+    let cells = sql_cells(Dialect::Mssql, &sql, &ReadIn::Unknown, None).expect("judged per value");
+    let copied = cells.literal(0, v, &Fact::Known(())).map(|c| c.into_owned());
+    let text = cells.cell(0, v).map(|c| c.into_owned());
+    let exported = cells.literal(0, v, &Fact::Known(())).map(|v| {
+        let cols = [Column { name: &m.name, kind: Kind::of_column(m) }];
+        let target = Target::Table { schema: "dbo", name: "zz_code_pages", columns: vec![&m.name], overriding: false };
+        let mut w = Writer::new(Format::Sql(Dialect::Mssql, target), &cols);
+        w.rows(&[vec![Some(v.as_ref())]]);
+        w.finish()
+    });
+    (copied, exported, text)
+}
+
+/// 936's 0xA2E3 and 950's 0x8E69 read as the server's own characters (the private-use U+E76C and
+/// U+E33A; the driver showed `€` and `箸` before, its library's tables), next to columns of
+/// 1252, 932 and Unicode, and every one is copied as SQL and exported as it reads (936 and 950
+/// were refused as not shown whole). No column is marked read whole only in ASCII.
 #[tokio::test]
-async fn text_of_a_code_page_not_known_to_agree_is_not_copied_with_other_characters() {
-    let test = "text_of_a_code_page_not_known_to_agree_is_not_copied_with_other_characters";
+async fn text_of_936_and_950_reads_as_the_server_holds_it_and_is_copied() {
+    let test = "text_of_936_and_950_reads_as_the_server_holds_it_and_is_copied";
     let Some(url) = url(test) else { return };
     let (s, mut rx) = open(&url).await;
     let (_, server) = read(&s, &mut rx, 1, &[SET_UP, SERVER]).await;
@@ -143,65 +172,36 @@ async fn text_of_a_code_page_not_known_to_agree_is_not_copied_with_other_charact
     assert_eq!(server[0].as_deref(), Some("\u{e76c}"), "the server's character");
     assert_eq!(server[1].as_deref(), Some("\u{e33a}"), "the server's character");
     let (columns, rows) = read(&s, &mut rx, 2, &["SELECT zh, tw, latin, jp, n FROM #zz_code_pages ORDER BY id"]).await;
-    // The grid shows what was decoded, as before.
+    // Read as the server holds them.
     let shown: Vec<Option<&str>> = rows[0].iter().map(|v| v.as_deref()).collect();
-    assert_eq!(shown, [Some("\u{20ac}"), Some("\u{7bb8}"), Some("\u{e9}"), Some("\u{65e5}"), Some("\u{20ac}")]);
-    // Copy as SQL and an SQL export judge each value as the app does before writing it.
-    let sql: Vec<SqlColumn> = columns
-        .iter()
-        .map(|m| SqlColumn {
-            name: &m.name,
-            type_name: &m.type_name,
-            kind: m.kind,
-            auto_increment: false,
-            ascii_whole_only: m.ascii_whole_only,
-            undecodable: m.undecodable,
-            may_be_cut: m.may_be_cut,
-        })
-        .collect();
-    let cells = sql_cells(Dialect::Mssql, &sql, &ReadIn::Unknown, None).expect("judged per value");
+    assert_eq!(shown, [Some("\u{e76c}"), Some("\u{e33a}"), Some("\u{e9}"), Some("\u{65e5}"), Some("\u{20ac}")]);
+    assert_eq!(shown[..2], server[..2].iter().map(|v| v.as_deref()).collect::<Vec<_>>()[..]);
     for (i, m) in columns.iter().enumerate() {
         let v = rows[0][i].as_deref().expect("a value");
-        let written = cells.literal(i, v, &Fact::Known(())).map(|v| {
-            let cols = [Column { name: &m.name, kind: Kind::of_column(m) }];
-            let target =
-                Target::Table { schema: "dbo", name: "zz_code_pages", columns: vec![&m.name], overriding: false };
-            let mut w = Writer::new(Format::Sql(Dialect::Mssql, target), &cols);
-            w.rows(&[vec![Some(v.as_ref())]]);
-            w.finish()
-        });
-        // 936 and 950: refused; 1252, 932 and Unicode: written.
-        match ["zh", "tw"].contains(&m.name.as_str()) {
-            true => assert_eq!(
-                written,
-                Err(Refused { column: m.name.clone(), why: NotWhole::NotShownWhole }),
-                "{}: the server holds {:?}",
-                m.name,
-                server[i]
-            ),
-            false => {
-                assert!(written.as_deref().is_ok_and(|w| w.contains(&format!("N'{v}'"))), "{}: {written:?}", m.name)
-            }
-        }
+        let (copied, exported, text) = copied_and_exported(m, v);
+        assert_eq!(copied.as_deref(), Ok(v), "{}: taken for Copy as SQL", m.name);
+        assert!(exported.as_deref().is_ok_and(|w| w.contains(&format!("N'{v}'"))), "{}: {exported:?}", m.name);
+        assert_eq!(text.as_deref(), Ok(v), "{}: copied as text", m.name);
         // An ASCII value of the same column is copied as before.
-        assert_eq!(cells.cell(i, rows[1][i].as_deref().unwrap()).as_deref(), Ok("abc"), "{}", m.name);
+        let (_, _, text) = copied_and_exported(m, rows[1][i].as_deref().expect("a value"));
+        assert_eq!(text.as_deref(), Ok("abc"), "{}", m.name);
     }
-    // Read whole only in ASCII: the columns of 936 and 950.
+    // None is read whole only in ASCII.
     let marked: Vec<(&str, bool)> = columns.iter().map(|c| (c.name.as_str(), c.ascii_whole_only)).collect();
-    assert_eq!(marked, [("zh", true), ("tw", true), ("latin", false), ("jp", false), ("n", false)]);
+    assert_eq!(marked, [("zh", false), ("tw", false), ("latin", false), ("jp", false), ("n", false)]);
 }
 
 /// One column per case, each value written as the server's own bytes (assigned from `varbinary`
-/// columns): row 1 a character the driver decodes (949's `\u{ac00}`, 950's `\u{4e2d}`; ASCII in
-/// 437, which has no table here), row 2 one it does not (949's 0xC9A1 in the user-defined area,
-/// the server's U+E000; 437's 0x82, `\u{e9}` on the server; 950's 0x8140, the server's U+EEB8),
-/// row 3 ASCII. `kt` is a `text` column holding `ko`'s bytes.
+/// columns): row 1 a character the driver decodes (949's `\u{ac00}`, 437's `\u{e9}`, 950's
+/// `\u{4e2d}`), row 2 949's 0xC9A1 in the user-defined area (the server's U+E000, which the
+/// library's table does not define), 437's 0x80 (`\u{c7}`) and 950's 0xA3C0, which the server
+/// does not define (it reads `?`), row 3 ASCII. `kt` is a `text` column holding `ko`'s bytes.
 const UNDECODED_SET_UP: &str = "CREATE TABLE #zz_undecoded (id int PRIMARY KEY, \
      ko varchar(4) COLLATE Korean_Wansung_CI_AS, kt text COLLATE Korean_Wansung_CI_AS, \
      dos varchar(4) COLLATE SQL_Latin1_General_CP437_CI_AS, tw varchar(4) COLLATE Chinese_Taiwan_Stroke_CI_AS, \
      b1 varbinary(4), b2 varbinary(4), b3 varbinary(4)); \
      INSERT INTO #zz_undecoded (id, b1, b2, b3) VALUES \
-     (1, 0xB0A1, 0x616263, 0xA4A4), (2, 0xC9A1, 0x82, 0x8140), (3, 0x6B6F, 0x646F73, 0x7477); \
+     (1, 0xB0A1, 0x82, 0xA4A4), (2, 0xC9A1, 0x80, 0xA3C0), (3, 0x6B6F, 0x646F73, 0x7477); \
      UPDATE #zz_undecoded SET ko = b1, dos = b2, tw = b3; UPDATE #zz_undecoded SET kt = ko";
 
 #[tokio::test]
@@ -215,59 +215,90 @@ async fn a_value_its_code_page_does_not_decode_is_marked_and_the_rest_of_the_res
          FROM #zz_undecoded WHERE id = 2";
     let (_, server) = read(&s, &mut rx, 1, &[UNDECODED_SET_UP, held]).await;
     let server: Vec<Option<&str>> = server[0].iter().map(|v| v.as_deref()).collect();
-    // The server holds the bytes written, as characters of its own.
-    assert_eq!(server, [Some("C9A1"), Some("82"), Some("8140"), Some("57344"), Some("233"), Some("61112")]);
-    // Each case alone: the whole statement failed before.
-    let cases: [(&str, &str, [&str; 3], bool); 4] = [
-        ("ko", "\u{FFFD}0xC9A1", ["\u{ac00}", "\u{FFFD}0xC9A1", "ko"], false),
-        ("kt", "\u{FFFD}0xC9A1", ["\u{ac00}", "\u{FFFD}0xC9A1", "ko"], false),
-        ("dos", "\u{FFFD}0x82", ["abc", "\u{FFFD}0x82", "dos"], true),
-        ("tw", "\u{FFFD}0x8140", ["\u{4e2d}", "\u{FFFD}0x8140", "tw"], true),
+    // The server holds the bytes written, as characters of its own (`?` where it defines none).
+    assert_eq!(server, [Some("C9A1"), Some("80"), Some("A3C0"), Some("57344"), Some("199"), Some("63")]);
+    // Each case alone: the whole statement failed before. Row 2 is decoded only under 437.
+    let cases: [(&str, [&str; 3], bool); 4] = [
+        ("ko", ["\u{ac00}", "\u{FFFD}0xC9A1", "ko"], false),
+        ("kt", ["\u{ac00}", "\u{FFFD}0xC9A1", "ko"], false),
+        ("dos", ["\u{e9}", "\u{c7}", "dos"], true),
+        ("tw", ["\u{4e2d}", "\u{FFFD}0xA3C0", "tw"], false),
     ];
-    for (i, (name, bad, shown, ascii_only)) in cases.into_iter().enumerate() {
+    for (i, (name, shown, decoded)) in cases.into_iter().enumerate() {
         let sql = format!("SELECT id, {name} FROM #zz_undecoded ORDER BY id");
         let (columns, rows) = read(&s, &mut rx, 2 + i as u64, &[&sql]).await;
         let got: Vec<(Option<&str>, Option<&str>)> = rows.iter().map(|r| (r[0].as_deref(), r[1].as_deref())).collect();
-        assert_eq!(got, [(Some("1"), Some(shown[0])), (Some("2"), Some(bad)), (Some("3"), Some(shown[2]))], "{name}");
+        let want = [(Some("1"), Some(shown[0])), (Some("2"), Some(shown[1])), (Some("3"), Some(shown[2]))];
+        assert_eq!(got, want, "{name}");
         let m = &columns[1];
         assert!(m.undecodable, "{name}: may hold a value not decoded");
-        assert_eq!(m.ascii_whole_only, ascii_only, "{name}");
+        assert!(!m.ascii_whole_only, "{name}: read whole");
         assert!(!columns[0].undecodable, "{name}: an int is always decoded");
-        // Copy as SQL and an SQL export judge each value as the app does before writing it.
-        let sql = [SqlColumn {
-            name: &m.name,
-            type_name: &m.type_name,
-            kind: m.kind,
-            auto_increment: false,
-            ascii_whole_only: m.ascii_whole_only,
-            undecodable: m.undecodable,
-            may_be_cut: m.may_be_cut,
-        }];
-        let cells = sql_cells(Dialect::Mssql, &sql, &ReadIn::Unknown, None).expect("judged per value");
-        let written = |v: &str| {
-            cells.literal(0, v, &Fact::Known(())).map(|v| {
-                let cols = [Column { name: &m.name, kind: Kind::of_column(m) }];
-                let target =
-                    Target::Table { schema: "dbo", name: "zz_undecoded", columns: vec![&m.name], overriding: false };
-                let mut w = Writer::new(Format::Sql(Dialect::Mssql, target), &cols);
-                w.rows(&[vec![Some(v.as_ref())]]);
-                w.finish()
-            })
-        };
+        // Copy as SQL and an SQL export judge each value as the app does before writing it; the
+        // text formats (a CSV copy or export) too.
         let refused = Refused { column: m.name.clone(), why: NotWhole::NotDecoded };
-        assert_eq!(written(bad), Err(refused.clone()), "{name}: the server holds {:?}", server);
-        // The text formats (a CSV copy or export) refuse it too.
-        assert_eq!(code_page_refused(&m.name, m.ascii_whole_only, m.undecodable, bad), Some(refused), "{name}");
-        // The other values: as before (outside ASCII, 437 and 950 copy none).
-        assert!(written(shown[2]).is_ok_and(|w| w.contains(&format!("'{}'", shown[2]))), "{name}");
-        assert_eq!(code_page_refused(&m.name, m.ascii_whole_only, m.undecodable, shown[2]), None, "{name}");
-        let first = written(shown[0]);
-        match (ascii_only, shown[0].is_ascii()) {
-            (true, false) => {
-                assert_eq!(first, Err(Refused { column: m.name.clone(), why: NotWhole::NotShownWhole }), "{name}")
+        for v in shown {
+            let (copied, exported, _) = copied_and_exported(m, v);
+            let not_decoded = v.starts_with('\u{FFFD}');
+            assert_eq!(not_decoded, !decoded && v == shown[1], "{name}: {v:?}");
+            match not_decoded {
+                true => {
+                    assert_eq!(copied, Err(refused.clone()), "{name}: the server holds {server:?}");
+                    assert_eq!(exported, Err(refused.clone()), "{name}");
+                    let marked = code_page_refused(&m.name, m.ascii_whole_only, m.undecodable, v);
+                    assert_eq!(marked, Some(refused.clone()), "{name}");
+                }
+                false => {
+                    assert!(exported.as_deref().is_ok_and(|w| w.contains(&format!("'{v}'"))), "{name}: {exported:?}");
+                    assert_eq!(code_page_refused(&m.name, m.ascii_whole_only, m.undecodable, v), None, "{name}");
+                }
             }
-            _ => assert!(first.is_ok_and(|w| w.contains(&format!("N'{}'", shown[0]))), "{name}"),
         }
+    }
+}
+
+/// Every collation of code pages 936, 950, 437 and 850 the server has (`_UTF8` ones are of
+/// 65001), in one statement that makes no object: a column per collation holding a character of
+/// its code page outside ASCII as the server converts it (936's private-use U+E76C, 950's
+/// `\u{2593}`, 437's `\u{c7}`, 850's `\u{d8}`). The driver reads each one whole as that character:
+/// the collation comes as the code page whose table the driver decodes it with.
+#[tokio::test]
+async fn every_collation_of_the_server_tables_code_pages_reads_whole() {
+    let test = "every_collation_of_the_server_tables_code_pages_reads_whole";
+    let Some(url) = url(test) else { return };
+    let (s, mut rx) = open(&url).await;
+    // One value (a result's rows past the session's page size come a page at a time).
+    let list = "SELECT STRING_AGG(CONVERT(nvarchar(max), CONCAT(name, N' ', \
+         CAST(COLLATIONPROPERTY(name, 'CodePage') AS int))), N',') WITHIN GROUP (ORDER BY name) \
+         FROM sys.fn_helpcollations() WHERE COLLATIONPROPERTY(name, 'CodePage') IN (936, 950, 437, 850)";
+    let (_, list) = read(&s, &mut rx, 1, &[list]).await;
+    let list = list[0][0].clone().expect("the collations");
+    let character = |page: &str| match page {
+        "936" => '\u{e76c}',
+        "950" => '\u{2593}',
+        "437" => '\u{c7}',
+        "850" => '\u{d8}',
+        other => panic!("code page {other}"),
+    };
+    let collations: Vec<(String, char)> = list
+        .split(',')
+        .map(|c| c.split_once(' ').expect("a name and its code page"))
+        .map(|(name, page)| (name.to_string(), character(page)))
+        .collect();
+    let count = |page: char| collations.iter().filter(|(_, c)| *c == page).count();
+    let counts = ['\u{e76c}', '\u{2593}', '\u{c7}', '\u{d8}'].map(count);
+    assert_eq!(counts, [172, 274, 6, 14], "collations per code page: 936, 950, 437, 850");
+    let select: Vec<String> = collations
+        .iter()
+        .map(|(name, c)| format!("CAST(NCHAR({}) COLLATE {name} AS varchar(2)) AS [{name}]", u32::from(*c)))
+        .collect();
+    let sql = format!("SELECT {}", select.join(", "));
+    let (columns, rows) = read(&s, &mut rx, 2, &[&sql]).await;
+    assert_eq!(columns.len(), collations.len());
+    for ((column, value), (name, c)) in columns.iter().zip(&rows[0]).zip(&collations) {
+        assert_eq!(&column.name, name);
+        assert_eq!(value.as_deref(), Some(c.to_string().as_str()), "{name}");
+        assert!(!column.ascii_whole_only, "{name}: read whole");
     }
 }
 

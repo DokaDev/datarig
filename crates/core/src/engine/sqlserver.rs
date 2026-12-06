@@ -496,12 +496,15 @@ impl InputRules for MssqlInput {
     }
 }
 
-/// Whether the text of a `char`, `varchar` or `text` column the driver decodes with `table` is
-/// read whole whatever its characters: the table agrees with the server's code page
-/// ([`CodePage::decoded_with`]). When it does not, a value is read whole only while it is all
-/// ASCII ([`ColumnMeta::ascii_whole_only`]).
-pub fn mssql_text_read_whole(table: &'static encoding_rs::Encoding) -> bool {
-    CodePage::decoded_with(table).read_whole()
+/// Whether the text of a `char`, `varchar` or `text` column of code page `code_page` (when
+/// known), which the driver's library decodes with `table` (when it has one), is read whole
+/// whatever its characters: the code page has a table read from the server, which the driver
+/// decodes its bytes with ([`mssql_decode`]), or `table` agrees with the server's code page
+/// ([`CodePage::decoded_with`]). Otherwise a value is read whole only while it is all ASCII
+/// ([`ColumnMeta::ascii_whole_only`]).
+pub fn mssql_text_read_whole(table: Option<&'static encoding_rs::Encoding>, code_page: Option<u32>) -> bool {
+    code_page.and_then(code_page::server_table).is_some()
+        || table.is_some_and(|table| CodePage::decoded_with(table).read_whole())
 }
 
 /// The text of `bytes` held in a `char`, `varchar` or `text` column of code page `code_page`,
