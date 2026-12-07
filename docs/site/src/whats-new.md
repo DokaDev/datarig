@@ -3,6 +3,35 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.48.1 (2026-12-07)
+
+A patch release: a long session no longer runs datarig out of thread keys, and foreign keys are shown as the server keeps them on PostgreSQL, SQL Server and SQLite.
+
+### Fixed
+
+- Reading statements no longer uses up the process's thread keys. Each PostgreSQL statement
+  read to judge its risk took a key for good, so after a few hundred statements in one session
+  a long-running datarig could fail in a system library on macOS (some crash) and leaked memory
+  on every later reading. Statements are now read on a few threads that are kept and reused.
+- PostgreSQL: a foreign key that references a partitioned table is listed once in a table's
+  Foreign Keys group. It was also listed once per partition of the referenced table, under
+  names the server gives its parts (`orders_customer_fkey1`, ...).
+- The update notice recognises a build from the source in a target folder of any name
+  (`CARGO_TARGET_DIR` or `build.target-dir`), a `--target` build and a profile of your own,
+  and gives the commands for a source build there too. It gave the download link instead.
+- SQLite: a read of a table's keys that fails (a file another connection locks between two
+  reads) is shown as an error, instead of the table having no keys. A key written as
+  `REFERENCES t` whose table `t` cannot be read is an error too, instead of a key to no
+  columns. A table of a virtual-table module that is not compiled in is still left out, as
+  before.
+- SQLite: a foreign key whose target is written in another case than the table's name
+  (`REFERENCES Users (ID)` for table `users`) names the table and its columns as the file keeps
+  them, so opening the key in the explorer finds the table instead of saying it is missing.
+- SQL Server: a foreign key to a table the user cannot see is no longer dropped silently. The
+  Foreign Keys group of the structure says it is not known whole, the key still marks its
+  columns, and the table's DDL, which would be written without the key, is refused with the
+  reason.
+
 ## 0.48.0 (2026-12-06)
 
 Consoles without a connection and `.sql` files from anywhere on disk in tabs of their own, a file browser for the SQLite database file, and SQL Server text in the Chinese and DOS code pages read and edited as the server holds it. Thanks to @rayhanul-islam-git for the clearer Test connection password prompt in #818.
