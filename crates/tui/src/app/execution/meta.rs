@@ -149,7 +149,7 @@ impl App {
                 a.checks.clear();
             }
             DbEvent::Keys(Ok(keys)) => {
-                a.keys = Keys::Loaded(keys);
+                a.keys = Keys::loaded(keys);
                 a.keys_read = KeysRead { at: Some(read_at), locked: false };
             }
             DbEvent::Keys(Err(e)) => {
@@ -345,7 +345,7 @@ impl App {
             DbEvent::Keys(Ok(keys)) => {
                 let read_at = self.time_of_day();
                 let c = self.conns.entry(id);
-                c.keys = Keys::Loaded(keys);
+                c.keys = Keys::loaded(keys);
                 c.keys_read = KeysRead { at: Some(read_at), locked: false };
                 c.keys_retry = None;
                 self.json_columns_mark_all();

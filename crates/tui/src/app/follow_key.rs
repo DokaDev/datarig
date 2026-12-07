@@ -395,8 +395,8 @@ impl App {
         let off = |m: Msg, level: Level| Box::new(Off::said(Notice::new(m, level)));
         let unsupported = || off(Msg::Label(Label::RelationsStateUnsupported), Level::Info);
         match self.tab_keys(t) {
-            Keys::Loaded(k) if matches!(k.links(), Links::NotRead) => Err(unsupported()),
-            Keys::Loaded(k) => Ok(k),
+            Keys::Loaded(k, _) if matches!(k.links(), Links::NotRead) => Err(unsupported()),
+            Keys::Loaded(k, _) => Ok(k),
             Keys::Failed(error) => {
                 let locked = t.profile.is_some_and(|id| match self.other_database(t) {
                     None => self.conns.get(id).is_some_and(|c| c.keys_read.locked),
