@@ -169,7 +169,6 @@
 "db.reserved_savepoint" = "savepoint names starting with datarig_ are datarig's own: choose another name"
 "db.not_a_plain_read" = "this statement asks for a read-write transaction, so it was not run as a read"
 "db.locking_read" = "not run: in this session reads lock rows (a transaction is open, and the isolation is SERIALIZABLE or not known). End the transaction, or use another isolation level"
-"db.text_not_read" = "code page {code_page} text in a sql_variant can't be read exactly here, so the result isn't shown"
 "db.text_not_read_unknown" = "text in a code page that can't be read exactly here, so the result isn't shown"
 "db.tx_would_roll_back" = "not run while a transaction is open: on SQL Server an error in it could roll the whole transaction back. Commit or roll back first, then run it again"
 "db.next_transaction_set" = "not run: your next transaction has settings of its own, or may have (a SET TRANSACTION without SESSION, or a procedure that ran), and this would use them up. Start your transaction first and run it there, or run it again once a transaction has started or ended"

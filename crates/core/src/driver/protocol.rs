@@ -393,10 +393,10 @@ pub enum DbError {
     /// session's isolation is `SERIALIZABLE` (InnoDB then reads every row with a shared lock) or
     /// not known. It was not sent.
     LockingRead,
-    /// SQL Server: the driver's library could not read text of a code page (the number, when
-    /// known), so the result failed (the session stays). Text held in a `sql_variant` is not
-    /// read so: each such value is decoded, or marked not decoded, by itself.
-    TextNotRead(Option<u32>),
+    /// SQL Server: the driver's library could not read text of a code page, so the result failed
+    /// (the session stays). Text held in a `sql_variant` is not read so: each such value is
+    /// decoded, or marked not decoded, by itself.
+    TextNotRead,
     /// SQL Server: a value count of the app's own (the values a filter lists) reads a column
     /// whose values the session's `TEXTSIZE` may have cut ([`ColumnMeta::may_be_cut`]): its
     /// values would be listed and taken as whole, so none is (the session stays).
@@ -516,7 +516,7 @@ impl DbError {
             | DbError::NextTransactionSet
             | DbError::LockingRead
             | DbError::TxWouldRollBack
-            | DbError::TextNotRead(_)
+            | DbError::TextNotRead
             | DbError::ValuesMayBeCut
             | DbError::CancelUnconfirmed
             | DbError::PooledIdentity
