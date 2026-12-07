@@ -208,6 +208,7 @@ fn commands(s: &mut String) {
             Some(ArgKind::Format) => " <format>",
             Some(ArgKind::Context) => " [db][.schema]",
             Some(ArgKind::Object) => " [schema.name]",
+            Some(ArgKind::Table) => " [schema.table]",
             Some(ArgKind::Analyze) => " [analyze]",
             Some(ArgKind::Theme) => " copy <from> <name> / new <name> / update [<name>]",
             Some(ArgKind::TabPosition) => " [N / +N / -N / $]",

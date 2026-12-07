@@ -103,6 +103,13 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
             .then(|| crate::widgets::explorer::line_preview(app))
             .flatten()
             .map(datarig_i18n::Localized::verbatim)
+    })
+    // A Relations tab's starting table.
+    .or_else(|| {
+        (app.focus == crate::app::Focus::Results && app.transient.is_none())
+            .then(|| app.relations_start_label())
+            .flatten()
+            .map(datarig_i18n::Localized::verbatim)
     });
     // The summary of the grid's selected range, while the grid has the focus: a fresh notice
     // still comes first, but for the one that says a selection started (the hints have its keys).
@@ -282,8 +289,8 @@ pub(crate) fn mode_badge(app: &App) -> Option<(datarig_i18n::Localized, Style)> 
     let lines = app.cell_lines_open().then(|| app.tab().cell_edit.as_ref()?.lines.as_deref()).flatten();
     let command =
         app.overlays.is_open(crate::app::overlay::OverlayKind::Commands) || lines.is_some_and(|l| l.ex.is_some());
-    // No editor on screen: no tab, a table tab or a Monitor tab.
-    if (app.tabs.is_empty() || app.tab().is_table() || app.tab().is_monitor()) && !command && lines.is_none() {
+    // No editor on screen: no tab, a table tab, a Monitor or a Relations tab.
+    if (app.tabs.is_empty() || !app.editor_shown()) && !command && lines.is_none() {
         return None;
     }
     let (label, bg) = if command {

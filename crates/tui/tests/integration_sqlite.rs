@@ -754,6 +754,7 @@ fn table_tab(path: &std::path::Path, table: &str, dir: &std::path::Path) -> (App
         order: Vec::new(),
         limit: None,
         file: None,
+        walk: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };

@@ -78,6 +78,7 @@ pub mod presets;
 pub mod profiles;
 pub mod qbar;
 pub mod quick;
+pub mod relations;
 mod run_hints;
 pub mod runlog;
 pub mod safety;
@@ -107,8 +108,8 @@ pub mod yank_flash;
 
 pub use cmdline::{CommandItem, CommandLine};
 pub use conn::{
-    AUX_IDLE, AuxMeta, CHECKS_RETRY, ChecksCache, Connecting, ConnectionManager, Keys, NodeState, ProfileConn, Queued,
-    TableChecks,
+    AUX_IDLE, AuxMeta, CHECKS_RETRY, ChecksCache, Connecting, ConnectionManager, Keys, KeysRead, NodeState,
+    ProfileConn, Queued, TableChecks,
 };
 pub use conn_test::{ConnTest, TestState, TunnelTest};
 use conn_test::{encryption_text, reached_failures, reached_targets, test_msg};

@@ -112,7 +112,14 @@ pub(crate) fn document_name(app: &App, tab: &Tab) -> String {
         let profile = tab.profile.and_then(|id| app.profile(id)).map(|p| p.name.clone()).unwrap_or_default();
         return app.i18n.msg(&Msg::TabMonitor { name: profile }).to_string();
     }
-    let object = tab.doc.table.as_ref().map(|t| t.label()).or_else(|| tab.doc.ddl.as_ref().map(|d| d.label()));
+    // A Relations tab by its starting table's name (its "Start:" line has the schema).
+    let object = tab
+        .doc
+        .table
+        .as_ref()
+        .map(|t| t.label())
+        .or_else(|| tab.doc.relations.as_ref().map(|r| r.start.name.clone()))
+        .or_else(|| tab.doc.ddl.as_ref().map(|d| d.label()));
     if let Some(name) = object {
         return match app.other_database(tab) {
             Some(db) => format!("{db}.{name}"),
@@ -269,6 +276,10 @@ fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max
     let filtered = crate::app::table_query::applied_filter(tab)
         .map(|_| format!(" {}", icons::filter(app.icons_on())))
         .unwrap_or_default();
+    // A Relations tab says so in words.
+    if tab.is_relations() {
+        name = app.i18n.msg(&Msg::TabRelations { name }).to_string();
+    }
     // A DDL tab says so, with its icon or in words.
     if tab.is_ddl() {
         name = match app.icons_on() {

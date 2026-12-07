@@ -282,6 +282,25 @@ impl App {
             tab.context = datarig_core::driver::SessionContext { database: t.database.clone(), schema: None };
             return Some(tab);
         }
+        if let (workspace::TabKind::Relations, Some((schema, name))) = (t.kind, &t.table) {
+            // Read from the keys its profile reads at connect: nothing connects until `r`.
+            let table = |(schema, name): &(String, String)| super::tabs::TableRef {
+                schema: schema.clone(),
+                name: name.clone(),
+            };
+            let walk = t.walk.clone().unwrap_or_default();
+            let mut tab = Tab::new(TabId(0), TabKind::Relations, profile, Editor::read_only(""));
+            tab.doc.relations = Some(super::tabs::RelationsTab {
+                back: walk.back.iter().map(table).collect(),
+                forward: walk.forward.iter().map(table).collect(),
+                ..super::tabs::RelationsTab::new(table(&(schema.clone(), name.clone())))
+            });
+            tab.doc.written = true;
+            tab.doc.kept_profile = kept;
+            tab.pane = pane;
+            tab.context = datarig_core::driver::SessionContext { database: t.database.clone(), schema: None };
+            return Some(tab);
+        }
         if t.kind == workspace::TabKind::Monitor {
             // Nothing read: it connects and reads once it is shown.
             let mut tab = Tab::new(TabId(0), TabKind::Monitor, profile, Editor::read_only(""));
@@ -359,6 +378,7 @@ impl App {
                     _ if t.doc.file.is_some() => workspace::TabKind::File,
                     _ if t.doc.ddl.is_some() => workspace::TabKind::Ddl,
                     _ if t.doc.monitor.is_some() => workspace::TabKind::Monitor,
+                    _ if t.doc.relations.is_some() => workspace::TabKind::Relations,
                     (Some(_), _) => workspace::TabKind::Table,
                     (None, Some(_)) => workspace::TabKind::Script,
                     (None, None) => workspace::TabKind::Console,
@@ -368,7 +388,12 @@ impl App {
                 cursor: (t.editor.row, t.editor.col),
                 top: t.editor.top,
                 console: if t.kind == TabKind::Console { t.doc.console_no } else { 0 },
-                table: t.doc.table.as_ref().map(|r| (r.schema.clone(), r.name.clone())),
+                table: t
+                    .doc
+                    .table
+                    .as_ref()
+                    .or(t.doc.relations.as_ref().map(|r| &r.start))
+                    .map(|r| (r.schema.clone(), r.name.clone())),
                 ddl: t.doc.ddl.as_ref().map(|d| d.object.clone()),
                 results: Some(workspace::PaneState {
                     share: t.pane.share,
@@ -384,6 +409,11 @@ impl App {
                     .unwrap_or_default(),
                 limit: q.and_then(|q| q.limit),
                 file: App::file_state(t),
+                walk: t.doc.relations.as_ref().map(|r| {
+                    let pairs =
+                        |l: &[super::tabs::TableRef]| l.iter().map(|t| (t.schema.clone(), t.name.clone())).collect();
+                    workspace::Walk { back: pairs(&r.back), forward: pairs(&r.forward) }
+                }),
             })
             .collect();
         WorkspaceState {

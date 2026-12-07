@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_relations.rs
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 console 1 ×  2 relations · orders ×  +               "
+"│  ＋ New connection   │╭ Relations ───────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ Start: shop.orders                                   │"
+"│  ▾ ●   local-pg      ││ Reading the keys…                                    │"
+"│    ▾ datarig default ││                                                      │"
+"│      ▸ analytics     ││                                                      │"
+"│      ▸ public        ││                                                      │"
+"│      ▾ shop          ││                                                      │"
+"│        ▾ Tables      ││                                                      │"
+"│          ▸ order_ite…││                                                      │"
+"│          ▸ orders    ││                                                      │"
+"│          ▸ products  ││                                                      │"
+"│          ▸ users     ││                                                      │"
+"│        ▾ Views       ││                                                      │"
+"│          ▸ order_sum…││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" local-pg │ shop.orders   │ Enter start here · Backspace back · r read again EN "

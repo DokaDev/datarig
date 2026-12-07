@@ -46,6 +46,8 @@ const NOT_IN_MENU: &[Action] = &[
     Action::Explorer(ExplorerAction::FilterAccept),
     Action::Explorer(ExplorerAction::Back),
     Action::Explorer(ExplorerAction::ContextMenu),
+    // Its key only (`E`): what it opens is said when it runs.
+    Action::Relations(super::relations::RelationsAction::Open),
     Action::Quit,
 ];
 
@@ -1309,6 +1311,8 @@ impl App {
             // No tab: only the explorer is there.
             _ if self.tabs.is_empty() => self.open_context_menu_here(),
             Focus::Results | Focus::Inspector if self.monitor_shown() => self.open_monitor_menu(),
+            // Its menu is the tab's own.
+            Focus::Results | Focus::Inspector if self.relations_shown() => self.open_tab_menu_here(),
             Focus::Results | Focus::Inspector if self.plan_shown() => self.open_plan_menu_here(),
             Focus::Results | Focus::Inspector if self.chart_shown() => self.open_chart_menu_here(),
             Focus::Results | Focus::Inspector => self.open_results_menu_here(),

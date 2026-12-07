@@ -217,6 +217,16 @@ pub const HINTS: &[(Ctx, &[(&str, Label)])] = &[
     ),
     (MonitorFilter, &[("monitor.back", Label::HintDone)]),
     (
+        Relations,
+        &[
+            ("relations.start", Label::HintRelationsStart),
+            ("relations.back", Label::HintBack),
+            ("relations.read", Label::HintReload),
+            ("commands.open", Label::HintCommands),
+            ("help.context", Label::HintHelp),
+        ],
+    ),
+    (
         Changes,
         &[
             ("changes.goto", Label::HintGoto),
@@ -601,6 +611,20 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Chart, "H", "results.tab.prev"),
     (Chart, "esc", "pane.back"),
     (Chart, "q", "pane.back"),
+    // the Relations tab
+    (Explorer, "E", "relations.open"),
+    (Grid, "E", "relations.open"),
+    (Relations, "j", "relations.down"),
+    (Relations, "down", "relations.down"),
+    (Relations, "k", "relations.up"),
+    (Relations, "up", "relations.up"),
+    (Relations, "enter", "relations.start"),
+    (Relations, "backspace", "relations.back"),
+    (Relations, "[", "relations.back"),
+    (Relations, "]", "relations.forward"),
+    (Relations, "r", "relations.read"),
+    (Relations, "q", "relations.leave"),
+    (Relations, "esc", "relations.leave"),
     // the Monitor tab
     (Explorer, "M", "monitor.open"),
     (Nav, "space m m", "monitor.open"),

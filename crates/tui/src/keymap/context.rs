@@ -15,6 +15,7 @@
 //! │  │  ├─ plan               (the Plan tab of the results pane)
 //! │  │  ├─ chart              (the Chart tab of the results pane)
 //! │  │  ├─ changes            (the Changes tab of the results pane)
+//! │  │  ├─ relations          (a Relations tab: a table's links)
 //! │  │  ├─ welcome            (no profiles: the panel on the right)
 //! │  │  ├─ editor.vim.normal  [editor]
 //! │  │  │  └─ editor.ddl      [editor]   (a DDL tab's read-only text, vim Normal)
@@ -56,6 +57,7 @@ pub enum Ctx {
     Changes,
     Monitor,
     MonitorFilter,
+    Relations,
     Welcome,
     VimNormal,
     VimVisual,
@@ -97,7 +99,7 @@ pub enum Ctx {
 }
 
 impl Ctx {
-    pub const ALL: [Ctx; 55] = [
+    pub const ALL: [Ctx; 56] = [
         Ctx::Root,
         Ctx::Workspace,
         Ctx::Nav,
@@ -115,6 +117,7 @@ impl Ctx {
         Ctx::Changes,
         Ctx::Monitor,
         Ctx::MonitorFilter,
+        Ctx::Relations,
         Ctx::Welcome,
         Ctx::VimNormal,
         Ctx::VimVisual,
@@ -175,6 +178,7 @@ impl Ctx {
             Ctx::Changes => "changes",
             Ctx::Monitor => "monitor",
             Ctx::MonitorFilter => "monitor.filter",
+            Ctx::Relations => "relations",
             Ctx::Welcome => "welcome",
             Ctx::VimNormal => "editor.vim.normal",
             Ctx::VimVisual => "editor.vim.visual",
@@ -241,6 +245,7 @@ impl Ctx {
             | Ctx::Chart
             | Ctx::Changes
             | Ctx::Monitor
+            | Ctx::Relations
             | Ctx::Welcome
             | Ctx::VimNormal
             | Ctx::VimVisual => Some(Ctx::Nav),
@@ -348,6 +353,9 @@ impl Ctx {
             }
             Ctx::MonitorFilter => {
                 "The filter of the Monitor tab's sessions (`/`): the sessions whose user, database, application, client, state or statement contain the text, as it is typed; `Enter` keeps it, `Esc` too (`Esc` again in the list clears it)."
+            }
+            Ctx::Relations => {
+                "A Relations tab (`relations.open`: `E` on a table, view or schema in the explorer, `E` in the grid, `:relations [schema.table]` or `:erd`): the starting table's links to the tables it references and to the tables that reference it, with the columns of each, read from the keys the connection read (opening it sends nothing to the server). `j`/`k` select a link, `Enter` starts again from its table, `Backspace` and `[` go back to the earlier start, `]` forward again, `r` reads the keys again, `q` and `Esc` go back to the explorer."
             }
             Ctx::Welcome => "The welcome panel shown while there is no connection profile.",
             Ctx::VimNormal => "Query editor, vim Normal mode (`i` starts typing).",
@@ -466,6 +474,7 @@ impl Ctx {
             Ctx::Changes => Label::KeyctxChanges,
             Ctx::Monitor => Label::KeyctxMonitor,
             Ctx::MonitorFilter => Label::KeyctxMonitorFilter,
+            Ctx::Relations => Label::KeyctxRelations,
             Ctx::Welcome => Label::KeyctxWelcome,
             Ctx::VimNormal => Label::KeyctxEditorVimNormal,
             Ctx::VimVisual => Label::KeyctxEditorVimVisual,

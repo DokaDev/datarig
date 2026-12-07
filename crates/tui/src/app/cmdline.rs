@@ -791,6 +791,10 @@ impl App {
                     _ => return err(Msg::Label(Label::CommandsErrorFilterUsage)),
                 }
             }
+            (command::Command::Relations, _) => {
+                self.relations_command(arg.trim())?;
+                self.overlays.close(OverlayKind::Commands);
+            }
             (command::Command::Monitor, _) => {
                 // Said on the command line, which stays open, when there is no such profile.
                 let id = self.monitor_command_profile(arg.trim())?;
@@ -1227,6 +1231,7 @@ impl App {
                             ArgKind::Format => (Label::CommandsArgFormat, false),
                             ArgKind::Context => (Label::CommandsArgContext, true),
                             ArgKind::Object => (Label::CommandsArgObject, true),
+                            ArgKind::Table => (Label::CommandsArgTable, true),
                             ArgKind::Analyze => (Label::CommandsArgAnalyze, true),
                             ArgKind::Theme => (Label::CommandsArgTheme, false),
                             ArgKind::TabPosition => (Label::CommandsArgTabPosition, true),

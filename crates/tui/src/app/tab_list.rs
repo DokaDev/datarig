@@ -336,6 +336,7 @@ pub fn kind_label(kind: TabKind) -> Label {
         TabKind::Table => Label::TabListKindTable,
         TabKind::Ddl => Label::TabListKindDdl,
         TabKind::Monitor => Label::TabListKindMonitor,
+        TabKind::Relations => Label::TabListKindRelations,
         TabKind::File => Label::TabListKindFile,
     }
 }

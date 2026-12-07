@@ -320,6 +320,7 @@ impl App {
             Action::ExplainAsPlan => self.explain_as_plan(),
             Action::Plan(p) => self.plan_action(p),
             Action::Chart(c) => self.chart_action(c),
+            Action::Relations(r) => self.relations_action(r),
             Action::GridSearch(s) => self.grid_search_action(s),
             Action::Edit(e) => self.edit_action(e),
             Action::Changes(c) => self.changes_action(c),

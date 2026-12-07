@@ -372,3 +372,21 @@ fn filter_readings_and_raw_strings_answer_every_mode() {
     assert_eq!(readings.len(), 8);
     assert_eq!(readings[0], Lexing::In(d));
 }
+
+#[test]
+fn name_parts_unquote_each_part_as_the_dialect_quotes_it() {
+    let pg = Dialect::Postgres;
+    let parts = |d: Dialect, t: &str| d.name_parts(t);
+    assert_eq!(parts(pg, "shop.orders"), Some(vec!["shop".into(), "orders".into()]));
+    assert_eq!(parts(pg, " Shop . Orders "), Some(vec!["Shop".into(), "Orders".into()]), "bare: as written");
+    assert_eq!(parts(pg, "public.\"Orders\""), Some(vec!["public".into(), "Orders".into()]));
+    assert_eq!(parts(pg, "\"shop.archive\".orders"), Some(vec!["shop.archive".into(), "orders".into()]));
+    assert_eq!(parts(pg, "\"a \"\"q\"\"\".b"), Some(vec!["a \"q\"".into(), "b".into()]));
+    assert_eq!(parts(pg, "orders"), Some(vec!["orders".into()]));
+    let my = Dialect::MySql(MySqlMode::default());
+    assert_eq!(parts(my, "`shop.x`.`Order``s`"), Some(vec!["shop.x".into(), "Order`s".into()]));
+    assert_eq!(parts(Dialect::Mssql, "[dbo].[a]]b]"), Some(vec!["dbo".into(), "a]b".into()]));
+    for bad in ["", "a.", ".a", "\"a", "\"a\"b", "a..b"] {
+        assert_eq!(pg.name_parts(bad), None, "{bad:?}");
+    }
+}
