@@ -350,7 +350,11 @@ fn multiplicity(k: &KeyCatalog, link: &Link, target: Option<&Resolved>) -> Multi
             Card::Many
         }
     };
-    let parent_keys = target.and_then(|t| Some((key_sets(k.table(t.table))?, t.columns.as_ref()?)));
+    // A target whose columns do not pair one for one with the link's (SQLite's bare `REFERENCES t`
+    // to a table without a primary key) cannot be judged: its keys count as not known.
+    let parent_keys = target
+        .and_then(|t| Some((key_sets(k.table(t.table))?, t.columns.as_ref()?)))
+        .filter(|(_, columns)| columns.len() == link.columns.len());
     match parent_keys {
         Some((sets, columns)) if holds_a_key(sets, columns) => {}
         Some(_) => parent = Card::Many,

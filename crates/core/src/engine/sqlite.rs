@@ -424,9 +424,11 @@ impl CatalogueRules for SqliteCatalogue {
         Fact::No(Why::NotBuilt)
     }
 
-    /// Not built: the key catalogue does not read the links between tables yet.
+    /// Yes: the key read takes every foreign key from `pragma_foreign_key_list`, its target by
+    /// name (a table the file does not have too), and whether the connection checks it
+    /// (`foreign_keys`, a setting of each connection).
     fn links(&self) -> Fact<()> {
-        Fact::No(Why::NotBuilt)
+        Fact::Known(())
     }
 }
 
