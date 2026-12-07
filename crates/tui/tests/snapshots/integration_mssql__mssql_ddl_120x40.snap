@@ -4,9 +4,9 @@ expression: "screen(&mut app, 120, 40)"
 ---
 ╭ Explorer ──────────────────╮ 1 console 1 ×  2 DDL zz_tui.zz_orders ×  +
 │  ＋  New connection         │╭ DDL · zz_tui.zz_orders ────────────────────────────────────────────────────────────────╮
-│▾ Connections 1             ││ it-mssql / shop
+│▾ Connections 1             ││ it-mssql / datarig
 │  ▾ ●   it-mssql            ││  1 -- Written by datarig from the catalogue                                            │
-│    ▾ shop default          ││  2 -- Not included: rows, permissions, storage (filegroups, partitions, compression, fi│
+│    ▾ datarig default       ││  2 -- Not included: rows, permissions, storage (filegroups, partitions, compression, fi│
 │      ▸ dbo                 ││  3                                                                                     │
 │      ▸ guest               ││  4 CREATE TABLE [zz_tui].[zz_orders] (                                                 │
 │      ▾ zz_tui              ││  5     [id] int NOT NULL,                                                              │

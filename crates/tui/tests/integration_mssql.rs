@@ -4,7 +4,9 @@
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for the driver's tests; unset, each test prints `SKIPPED` (with
 //! `DATARIG_REQUIRE_MSSQL=1` it fails instead). The tests that make tables of the database
-//! (`zz_` named) run alone, the others side by side ([`SCHEMA`]).
+//! (`zz_` named) run alone, the others side by side ([`SCHEMA`]). The explorer's tree is read in
+//! the dev server's second database, `datarig`, which no other test uses: its snapshots list
+//! every schema of the database, and the other tests (and test runs) make `zz_` ones in `shop`.
 
 use datarig_core::config::Config;
 use datarig_core::profile::{ConnectionConfig, ProfileId};
@@ -324,6 +326,12 @@ async fn setup(url: &str, batches: &[&str]) {
     session.close();
 }
 
+/// `url` (of database `shop`) for database `db` of the same server.
+fn in_database(url: &str, db: &str) -> String {
+    let (server, _) = url.rsplit_once('/').expect("a URL with a database");
+    format!("{server}/{db}")
+}
+
 /// Drops the tree test's objects, when there.
 const DROP_TREE: &str = "DROP VIEW IF EXISTS zz_tui.zz_big; DROP TABLE IF EXISTS zz_tui.zz_orders, zz_tui.zz_users; \
      IF SCHEMA_ID(N'zz_tui') IS NOT NULL EXEC (N'DROP SCHEMA zz_tui')";
@@ -331,7 +339,7 @@ const DROP_TREE: &str = "DROP VIEW IF EXISTS zz_tui.zz_big; DROP TABLE IF EXISTS
 /// The screen as text, the same on every machine: the workspace's header cut after the
 /// profile's name and database (it shows the server's address, whose port differs).
 fn screen(app: &mut App, w: u16, h: u16) -> String {
-    const HEADER: &str = "││ it-mssql / shop";
+    const HEADER: &str = "││ it-mssql / datarig";
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     t.draw(|f| datarig_tui::screens::draw(f, app)).unwrap();
     let buf = t.backend().buffer();
@@ -360,10 +368,12 @@ fn shows(app: &App, text: &str) -> bool {
 }
 
 /// The explorer shows the profile's database alone, its schemas (not the server's own), a
-/// schema's tables and views, and a table's structure; a table's DDL opens in a tab.
+/// schema's tables and views, and a table's structure; a table's DDL opens in a tab. In database
+/// `datarig`, whose schemas no other test changes.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
     let Some(url) = url("the_explorer_shows_the_databases_tree_and_a_tables_structure") else { return };
+    let url = in_database(&url, "datarig");
     let _schema = SCHEMA.write().await;
     setup(
         &url,
@@ -394,8 +404,8 @@ async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
     select(&mut app, "it-mssql");
     key(&mut app, KeyCode::Enter);
     pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
-    pump(&mut app, &mut rx, 30, |a| shows(a, "shop")).await;
-    select(&mut app, "shop");
+    pump(&mut app, &mut rx, 30, |a| shows(a, "datarig")).await;
+    select(&mut app, "datarig default");
     key(&mut app, KeyCode::Right);
     pump(&mut app, &mut rx, 30, |a| shows(a, "zz_tui")).await;
     for system in ["INFORMATION_SCHEMA", "db_owner"] {
