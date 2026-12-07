@@ -6793,6 +6793,35 @@ async fn a_terminated_manual_transaction_is_lost_and_its_commit_unknown() {
     assert_eq!(obs.value(3, &format!("SELECT count(*) FROM {s}.t")).await, "0");
 }
 
+/// What the server answers when a cancel lands on a statement (PostgreSQL can deliver one
+/// cancel's signal twice, so a second one may land on the next statement): sent instead of the
+/// statement through the proxy, it leaves the block open and aborted, as such a cancel does.
+const STOPPED: &str = "DO $$BEGIN RAISE EXCEPTION 'canceling statement due to user request' \
+     USING ERRCODE = 'query_canceled'; END$$";
+
+/// The app's own `ROLLBACK` or `COMMIT` of the user's block, stopped by a cancel: the end fails
+/// as stopped by a cancel (not as the server's words for it), the block is still open and
+/// aborted, and ending it again works.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_end_of_the_block_stopped_by_a_cancel_says_so() {
+    let Some(url) = pg_url("an_end_of_the_block_stopped_by_a_cancel_says_so") else { return };
+    let (_schema, _end, s, _tag) = scratch(&url, "mstop");
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let mut q = Conn::open(&proxy.url(&url), SessionRole::Query).await;
+    for (i, commit) in [(10, false), (20, true)] {
+        let events = q.manual(i, &[&format!("INSERT INTO {s}.t VALUES ({i})")], &[true]).await;
+        assert_eq!(facts(&events), OPENED, "{commit}");
+        proxy.fault(if commit { "COMMIT" } else { "ROLLBACK" }, pg_proxy::Fault::Instead(STOPPED.into()));
+        let events = q.end_tx(i + 1, commit).await;
+        let DbEvent::Failed { id, error, .. } = answer(&events) else { panic!("{commit}: {events:?}") };
+        assert_eq!((*id, error), (i + 1, &DbError::TxEndStopped { commit }));
+        assert!(facts(&events).contains(&"aborted true".to_string()), "{commit}: {events:?}");
+        let events = q.end_tx(i + 2, false).await;
+        assert!(matches!(answer(&events), DbEvent::TxEnded { .. }), "{commit}: {events:?}");
+        assert_eq!(facts(&events), ["RolledBack", "block false", "open false", "aborted false"], "{commit}");
+    }
+}
+
 /// `EXPLAIN ANALYZE`, a count and a `Resume` inside a manual transaction run under their own
 /// savepoints, as in the user's block: the transaction keeps what it did, and a failed run after
 /// them is still undone to its own savepoint.

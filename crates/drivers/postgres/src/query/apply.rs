@@ -290,6 +290,16 @@ pub(super) async fn apply(
                 tx.unsure = true;
                 answer(Err(fail(None, DbError::CommitUnknown)));
             }
+            // Stopped by a cancel (a second signal of one asked earlier): the `COMMIT` did not
+            // run, so the block is still open, aborted, and nothing was committed. Rolled back
+            // here, as a failed Apply's own block is, so no aborted block is left behind.
+            Err(e) if is_cancel(&e) => {
+                let undone = undo(client, link, "ROLLBACK", hooks).await?;
+                answer(Err(fail(None, DbError::Cancelled)));
+                if !undone {
+                    return Ok(Some(DbError::ApplyNotUndone));
+                }
+            }
             // Refused (a deferred constraint): the server rolled back and ended the block.
             Err(e) => answer(Err(fail(None, db_error(&e)))),
         },

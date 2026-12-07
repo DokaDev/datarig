@@ -124,6 +124,11 @@ impl App {
             DbError::NoTransaction => Label::DbNoTransaction,
             DbError::TxNotOpened => Label::DbTxNotOpened,
             DbError::CommitUnknown => Label::DbCommitUnknown,
+            DbError::TxEndStopped { commit } => {
+                let statement = if *commit { "COMMIT" } else { "ROLLBACK" }.to_string();
+                let key = self.key_for(crate::app::action::Action::TxRollback, crate::keymap::Ctx::Nav);
+                return self.i18n.msg(&Msg::DbTxEndStopped { statement, key }).to_string();
+            }
             DbError::ApplyNotUndone => Label::DbApplyNotUndone,
             DbError::ApplyKept => Label::DbApplyKept,
             DbError::ApplyNotesOff => Label::DbApplyNotesOff,

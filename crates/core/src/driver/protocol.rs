@@ -308,6 +308,11 @@ pub enum DbError {
     /// way or being carried out: whether the server committed is not known (a server may commit
     /// and lose the connection before it answers). [`DbEvent::Lost`] follows with why.
     CommitUnknown,
+    /// The `COMMIT` (`commit`) or `ROLLBACK` of [`DbCommand::EndTx`] was stopped by a cancel
+    /// (PostgreSQL can deliver one cancel's signal twice, so a second one may land on the next
+    /// statement): it did not run, and the transaction is still open, aborted, until it is
+    /// rolled back again.
+    TxEndStopped { commit: bool },
     /// The server ended the session because its transaction stayed idle longer than
     /// `idle_in_transaction_session_timeout` (PostgreSQL's SQLSTATE `25P03`; the limit may be
     /// the server's own or the one [`TxRule::Manual`] set for the transaction): the server rolled
@@ -504,6 +509,7 @@ impl DbError {
             | DbError::NoTransaction
             | DbError::TxNotOpened
             | DbError::CommitUnknown
+            | DbError::TxEndStopped { .. }
             | DbError::ReservedSavepoint
             | DbError::ApplyNotUndone
             | DbError::ApplyKept

@@ -1793,8 +1793,11 @@ async fn end_tx(
             let _ = env.events.send(DbEvent::Failed { id, error, cancelled: false });
             tx.unsure = true;
         }
+        // Stopped by a cancel (a second signal of one asked earlier): it did not run, and the
+        // block stays open, aborted; the probe says so.
         Err(e) => {
-            let _ = env.events.send(DbEvent::Failed { id, error: db_error(&e), cancelled: false });
+            let error = if is_cancel(&e) { DbError::TxEndStopped { commit } } else { db_error(&e) };
+            let _ = env.events.send(DbEvent::Failed { id, error, cancelled: false });
             probe(client, link, env, tx).await?;
         }
     }
