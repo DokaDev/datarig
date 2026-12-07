@@ -29,6 +29,7 @@ pub mod monitor;
 pub(crate) mod popup;
 pub(crate) mod qbar;
 pub(crate) mod quick;
+pub(crate) mod relations;
 pub(crate) mod script_tree;
 pub(crate) mod settings;
 pub(crate) mod sparkline;

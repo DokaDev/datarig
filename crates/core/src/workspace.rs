@@ -34,7 +34,7 @@
 //!
 //! [[tabs]]
 //! id = "7d7c…"            # console file name
-//! kind = "console"        # console | script | table | ddl | monitor | file
+//! kind = "console"        # console | script | table | ddl | monitor | relations | file
 //! console = 1             # the console's number (`console 1`)
 //! profile = "3f0b8f5e-…"  # none: a tab without a connection
 //! cursor = [12, 4]
@@ -67,6 +67,15 @@
 //! profile = "3f0b8f5e-…"
 //!
 //! [[tabs]]
+//! id = "9c8d…"
+//! kind = "relations"
+//! schema = "shop"         # the starting table
+//! table = "orders"
+//! back = [{ schema = "shop", table = "users" }]   # earlier starts, the latest last
+//! forward = []            # starts gone back from, the nearest last
+//! profile = "3f0b8f5e-…"
+//!
+//! [[tabs]]
 //! id = "0a1b…"            # its unsaved text: files/<id>.sql
 //! kind = "file"
 //! path = "/home/me/sql/report.sql"   # absolute
@@ -77,7 +86,7 @@
 //! profile = "3f0b8f5e-…"
 //! ```
 //!
-//! The `ddl` and `file` kinds, the explorer's `hidden` and `width`, and a table tab's `filter`,
+//! The `ddl`, `relations` and `file` kinds, the explorer's `hidden` and `width`, and a table tab's `filter`,
 //! `order` and `limit` came within version 3: an earlier build keeps such a tab as one of a kind it does
 //! not know, and those keys as keys it does not know (below). A table tab's query is the
 //! filter, order and limit it applied; it is read back into the tab, never run by itself, and
@@ -144,6 +153,9 @@ pub enum TabKind {
     Ddl,
     /// A profile's server monitor (no console file; it reads only while shown).
     Monitor,
+    /// The links of a starting table (no console file; read from the keys the connection
+    /// already has).
+    Relations,
     /// A file from disk ([`FileTab`]); its unsaved text, if any, is `files/<id>.sql`.
     File,
 }
@@ -206,6 +218,17 @@ pub struct TabState {
     pub limit: Option<u64>,
     /// A file tab's file.
     pub file: Option<FileTab>,
+    /// A Relations tab's earlier starts (its starting table is [`TabState::table`]).
+    pub walk: Option<Walk>,
+}
+
+/// The starts a Relations tab went through, each `(schema, table)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Walk {
+    /// Earlier starts, the latest last.
+    pub back: Vec<(String, String)>,
+    /// Starts gone back from, the nearest last.
+    pub forward: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -332,6 +355,7 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
             Some("table") => TabKind::Table,
             Some("ddl") => TabKind::Ddl,
             Some("monitor") => TabKind::Monitor,
+            Some("relations") => TabKind::Relations,
             Some("file") => TabKind::File,
             // A later version's kind: kept, never dropped (a table without a kind is not a
             // tab of any version).
@@ -353,7 +377,7 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
             (Some(schema), Some(name)) => Some((schema, name)),
             _ => None,
         };
-        if kind == TabKind::Table && table.is_none() {
+        if matches!(kind, TabKind::Table | TabKind::Relations) && table.is_none() {
             continue;
         }
         let ddl = if kind == TabKind::Ddl { ddl_object(&text) } else { None };
@@ -429,12 +453,26 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
             order,
             limit,
             file,
+            walk: (kind == TabKind::Relations)
+                .then(|| Walk { back: starts(t.get("back")), forward: starts(t.get("forward")) }),
         });
         if pos == active {
             s.active = s.tabs.len() - 1;
         }
     }
     Ok((s, duplicates, unread_queries))
+}
+
+/// A Relations tab's `back` or `forward`: each `{ schema = "…", table = "…" }`; an entry that is
+/// not one is left out.
+fn starts(v: Option<&toml::Value>) -> Vec<(String, String)> {
+    let text = |t: &toml::Table, k: &str| t.get(k).and_then(toml::Value::as_str).map(str::to_string);
+    v.and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_table)
+        .filter_map(|t| Some((text(t, "schema")?, text(t, "table")?)))
+        .collect()
 }
 
 /// A table tab's `filter`: its text as written (`Some(None)`: blank, no filter); `None` when
@@ -547,9 +585,9 @@ pub fn save(state: &Path, s: &WorkspaceState) -> io::Result<()> {
 const TOP_KEYS: [&str; 4] = ["version", "active", "explorer", "tabs"];
 const EXPLORER_KEYS: [&str; 6] =
     ["expanded_folders", "connections_collapsed", "scripts_expanded", "script_folders", "hidden", "width"];
-const TAB_KEYS: [&str; 22] = [
+const TAB_KEYS: [&str; 24] = [
     "id", "kind", "script", "console", "schema", "table", "profile", "cursor", "top", "results", "context", "object",
-    "on", "name", "filter", "order", "limit", "path", "mtime", "len", "hash", "unsaved",
+    "on", "name", "filter", "order", "limit", "path", "mtime", "len", "hash", "unsaved", "back", "forward",
 ];
 /// The keys of a table tab's query: one this version cannot read is written back as it was
 /// while the tab's query does not write it ([`merge`]).
@@ -567,6 +605,7 @@ fn tab_key(t: &dyn toml_edit::TableLike) -> Option<String> {
         "script" => Some(format!("script:{}", text("script"))),
         "file" => Some(format!("file:{}", text("path"))),
         "table" => Some(format!("table:{}:{}.{}", text("profile"), text("schema"), text("table"))),
+        "relations" => Some(format!("relations:{}:{}.{}", text("profile"), text("schema"), text("table"))),
         "ddl" => Some(format!(
             "ddl:{}:{}:{}.{}.{}",
             text("profile"),
@@ -715,6 +754,7 @@ fn tab_table(t: &TabState) -> toml_edit::Table {
         TabKind::Table => "table",
         TabKind::Ddl => "ddl",
         TabKind::Monitor => "monitor",
+        TabKind::Relations => "relations",
         TabKind::File => "file",
     });
     if let Some(p) = &t.script {
@@ -732,6 +772,18 @@ fn tab_table(t: &TabState) -> toml_edit::Table {
     }
     if let Some(o) = &t.ddl {
         write_ddl_object(&mut tt, o);
+    }
+    if let Some(w) = &t.walk {
+        for (key, list) in [("back", &w.back), ("forward", &w.forward)] {
+            let mut a = toml_edit::Array::new();
+            for (schema, table) in list {
+                let mut st = toml_edit::InlineTable::new();
+                st.insert("schema", schema.as_str().into());
+                st.insert("table", table.as_str().into());
+                a.push(st);
+            }
+            tt[key] = toml_edit::value(a);
+        }
     }
     if let Some(p) = t.profile {
         tt["profile"] = toml_edit::value(p.to_string());

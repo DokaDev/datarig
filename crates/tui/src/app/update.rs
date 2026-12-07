@@ -297,8 +297,8 @@ impl App {
             self.paste_dsn(text);
         } else if self.overlays.is_empty() && self.monitor_filtering() {
             self.monitor_filter_paste(text);
-        } else if self.overlays.is_empty() && self.monitor_shown() {
-            // The Monitor tab's views take no text but its filter's.
+        } else if self.overlays.is_empty() && (self.monitor_shown() || self.relations_shown()) {
+            // The Monitor tab's views take no text but its filter's, a Relations tab none.
         } else if self.overlays.is_empty() && self.focus == Focus::Results && self.cell_edit_open() {
             self.cell_edit_paste(text);
         } else if self.overlays.is_empty() && self.focus == Focus::Results && self.grid_prompt_open() {
@@ -932,6 +932,10 @@ impl App {
             self.tabs.active_mut().cell_edit = None;
         }
         match m.kind {
+            // A Relations tab's body takes only the click that focuses it.
+            _ if self.relations_shown()
+                && inside(l.results)
+                && !matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) => {}
             // Sideways (a trackpad, a tilting wheel): the grid's view, a few characters an event.
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight if inside(l.results) => {
                 let d = if m.kind == MouseEventKind::ScrollRight { 1 } else { -1 };
@@ -1187,6 +1191,8 @@ impl App {
                 Some((None, view)) => self.tab_mut().exec.view = view,
                 None => {}
             }
+        } else if inside(l.results) && self.relations_shown() {
+            self.focus = Focus::Results;
         } else if inside(l.results) && self.monitor_shown() {
             self.focus = Focus::Results;
             // A second click on a session shows it in full.

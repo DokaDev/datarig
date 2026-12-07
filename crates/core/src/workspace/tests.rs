@@ -38,6 +38,7 @@ fn sample() -> WorkspaceState {
                 order: Vec::new(),
                 limit: None,
                 file: None,
+                walk: None,
             },
             TabState {
                 id: new_id(),
@@ -56,6 +57,7 @@ fn sample() -> WorkspaceState {
                 order: Vec::new(),
                 limit: None,
                 file: None,
+                walk: None,
             },
             TabState {
                 id: new_id(),
@@ -77,6 +79,7 @@ fn sample() -> WorkspaceState {
                 ],
                 limit: Some(100),
                 file: None,
+                walk: None,
             },
         ],
         unknown_tabs: Vec::new(),
@@ -223,6 +226,7 @@ fn ddl_tabs_round_trip_with_their_objects() {
         order: Vec::new(),
         limit: None,
         file: None,
+        walk: None,
     };
     let s = WorkspaceState {
         tabs: vec![
@@ -245,6 +249,52 @@ fn ddl_tabs_round_trip_with_their_objects() {
     // A DDL tab whose object cannot be read back is left out, like a table tab without a table.
     fs::write(dir.join(FILE), "version = 3\n[[tabs]]\nkind = \"ddl\"\nobject = \"trigger\"\nschema = \"s\"\n").unwrap();
     assert!(load(&dir).state.tabs.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A Relations tab keeps its starting table, its database and the starts it went through; one
+/// without a starting table is left out, and an entry of its walk that is not one is dropped.
+#[test]
+fn relations_tabs_round_trip_with_their_walk() {
+    let dir = temp_dir("relations");
+    let pair = |s: &str, t: &str| (s.to_string(), t.to_string());
+    let tab = TabState {
+        id: new_id(),
+        kind: TabKind::Relations,
+        script: None,
+        profile: Some(ProfileId::new()),
+        cursor: (0, 0),
+        top: 0,
+        console: 0,
+        table: Some(pair("shop", "orders")),
+        ddl: None,
+        results: None,
+        database: Some("sales".into()),
+        schema: None,
+        filter: None,
+        order: Vec::new(),
+        limit: None,
+        file: None,
+        walk: Some(Walk {
+            back: vec![pair("shop", "users"), pair("shop", "Order Items")],
+            forward: vec![pair("a", "b")],
+        }),
+    };
+    let s = WorkspaceState { tabs: vec![tab], ..WorkspaceState::default() };
+    save(&dir, &s).unwrap();
+    let text = fs::read_to_string(dir.join(FILE)).unwrap();
+    assert!(text.contains("kind = \"relations\"") && text.contains("back = ["), "{text}");
+    assert_eq!(load(&dir).state, s);
+    save(&dir, &s).unwrap();
+    assert_eq!(load(&dir).state, s);
+    fs::write(
+        dir.join(FILE),
+        "version = 3\n[[tabs]]\nkind = \"relations\"\nschema = \"s\"\ntable = \"t\"\nback = [{ schema = \"s\" }, 3]\n\n[[tabs]]\nkind = \"relations\"\nschema = \"s\"\n",
+    )
+    .unwrap();
+    let tabs = load(&dir).state.tabs;
+    assert_eq!(tabs.len(), 1, "no starting table: left out");
+    assert_eq!(tabs[0].walk, Some(Walk::default()));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -757,6 +807,7 @@ fn a_file_tab(path: &str, seen: Option<Seen>, unsaved: bool) -> TabState {
         order: Vec::new(),
         limit: None,
         file: Some(FileTab { path: path.to_string(), seen, unsaved }),
+        walk: None,
     }
 }
 

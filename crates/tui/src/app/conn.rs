@@ -63,6 +63,15 @@ pub struct Queued {
     pub read_in: datarig_core::sql::dialect::Dialect,
 }
 
+/// How the last read of a connection's keys went, beside what it read ([`Keys`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeysRead {
+    /// The local time of day of the last read that answered (`14:03`).
+    pub at: Option<String>,
+    /// The last read gave up on a lock another session held: asking again may work.
+    pub locked: bool,
+}
+
 /// The key constraints of a profile's tables. Not knowing them is never taken for "no keys":
 /// the grid then shows no marks, the inspector says they are not known and a copy as SQL
 /// INSERT does not name a table.
@@ -157,6 +166,8 @@ pub struct ProfileConn {
     /// The key constraints of the profile's tables, read once per
     /// connection and again on a schema refresh.
     pub keys: Keys,
+    /// When they were last read, and whether the last read met a lock.
+    pub keys_read: KeysRead,
     /// The profile with the password of the current attempt: tabs open their query sessions
     /// with it, without asking the password source again.
     pub resolved: Option<ConnectionConfig>,
@@ -254,6 +265,7 @@ impl ProfileConn {
             catalog_error: None,
             checks: ChecksCache::new(),
             keys: Keys::Unknown,
+            keys_read: KeysRead::default(),
             resolved: None,
             pending: Vec::new(),
             expanded: false,
@@ -330,6 +342,8 @@ pub struct AuxMeta {
     /// The checks' values completion knows, of this database.
     pub checks: ChecksCache,
     pub keys: Keys,
+    /// When they were last read, and whether the last read met a lock.
+    pub keys_read: KeysRead,
     /// When something last used it (the picker, the explorer, completion, a run).
     pub used: Instant,
     /// The database's schema tree in the explorer, as the profile's own has.
@@ -451,6 +465,7 @@ impl ConnectionManager {
             catalog: Catalog::default(),
             checks: ChecksCache::new(),
             keys: Keys::Unknown,
+            keys_read: KeysRead::default(),
             used: now,
             tree: Tree::new(),
             read_only_unconfirmed: None,

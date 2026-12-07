@@ -408,6 +408,53 @@ impl Dialect {
         closed.then(|| self.unescape_ident(q, &token[q.len_utf8()..token.len() - q.len_utf8()]))
     }
 
+    /// The parts of a dotted name as SQL writes it (`shop."Order Items"`, `` `a.b`.c ``,
+    /// `[x].y`): each quoted part unquoted ([`Dialect::unquote`]), each bare one as written
+    /// (spaces around it trimmed; how it compares is the caller's rule). A dot inside quotes is
+    /// a part of the name. `None` when a part is empty, a quote is not closed, or something
+    /// other than a dot follows a quoted part.
+    pub fn name_parts(self, text: &str) -> Option<Vec<String>> {
+        let mut parts = Vec::new();
+        let mut rest = text.trim();
+        loop {
+            let q = self.opening_quote(rest);
+            let (part, after) = match q {
+                Some(q) => {
+                    let close = if q == '[' { ']' } else { q };
+                    // The closing quote: one that is not doubled.
+                    let mut end = None;
+                    let mut chars = rest.char_indices().skip(1).peekable();
+                    while let Some((i, c)) = chars.next() {
+                        if c == close {
+                            if chars.peek().is_some_and(|(_, n)| *n == close) {
+                                chars.next();
+                                continue;
+                            }
+                            end = Some(i + c.len_utf8());
+                            break;
+                        }
+                    }
+                    let end = end?;
+                    (self.unquote(&rest[..end])?, rest[end..].trim_start())
+                }
+                None => {
+                    let end = rest.find('.').unwrap_or(rest.len());
+                    let bare = rest[..end].trim();
+                    if bare.is_empty() {
+                        return None;
+                    }
+                    (bare.to_string(), &rest[end..])
+                }
+            };
+            parts.push(part);
+            match after.strip_prefix('.') {
+                Some(next) => rest = next.trim_start(),
+                None if after.is_empty() => return Some(parts),
+                None => return None,
+            }
+        }
+    }
+
     /// [`Dialect::unquote`] that takes what it gets: the opening quote character is dropped at
     /// either end, however many times it is there (a name being typed has no closing one yet);
     /// another quote character the dialect reads stays (`` `say "hi"` `` is `say "hi"`).

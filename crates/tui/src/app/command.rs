@@ -79,6 +79,9 @@ pub enum Command {
     /// `:monitor [profile]`: the server monitor of a connection (the explorer's, the active
     /// tab's, or the one named).
     Monitor,
+    /// `:relations [schema.table]` (`:erd`): the links of a table; alone, of the explorer's
+    /// table or schema, or the table tab's table.
+    Relations,
     /// `:explain [analyze]`: the plan of the statement under the cursor (with `analyze`, run
     /// and measured).
     Explain,
@@ -133,6 +136,8 @@ pub enum ArgKind {
     /// An object's name as SQL writes it (`schema.name`, `"Mixed"`, `f(int)`); may be left
     /// out.
     Object,
+    /// A table's name as SQL writes it (`schema.table`, `table`); may be left out.
+    Table,
     /// `analyze`; may be left out.
     Analyze,
     /// `copy <from> <name>`, `new <name>` or `update [<name>]` ([`THEME_ACTIONS`]); `<from>` is a
@@ -160,6 +165,7 @@ impl ArgKind {
                 | ArgKind::Context
                 | ArgKind::Script
                 | ArgKind::Object
+                | ArgKind::Table
                 | ArgKind::Analyze
                 | ArgKind::TabPosition
                 | ArgKind::Export
@@ -375,6 +381,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         aliases: &[],
         arg: Some(ArgKind::OptionalProfile),
         label: Label::CommandMonitor,
+        action: None,
+    },
+    CommandSpec {
+        command: Command::Relations,
+        name: "relations",
+        aliases: &["erd"],
+        arg: Some(ArgKind::Table),
+        label: Label::CommandRelations,
         action: None,
     },
     CommandSpec {
@@ -1259,6 +1273,7 @@ pub fn complete_arg(kind: ArgKind, arg: &str, names: &[&str]) -> Vec<ArgCompleti
         // (they need the table's catalog).
         ArgKind::NewScript
         | ArgKind::Object
+        | ArgKind::Table
         | ArgKind::Analyze
         | ArgKind::TabPosition
         | ArgKind::Export

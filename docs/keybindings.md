@@ -245,6 +245,7 @@ The explorer: folders, connection profiles, their databases and schema trees. In
 | `X` | `tips.dismiss_onboarding` | Hide the first steps of the welcome panel |  |
 | `Esc` | `explorer.back` | Explorer: back (cancel a test or connecting, clear the filter) |  |
 | `q` | `app.quit` | Quit |  |
+| `E` | `relations.open` | Relations → the links of the table under the cursor |  |
 | `M` | `monitor.open` | Monitor → the connection's server monitor |  |
 
 ## `explorer.filter` [text]
@@ -323,6 +324,7 @@ The result grid. The wheel scrolls the rows; a sideways wheel (a trackpad) or Sh
 | `H` | `results.tab.prev` | Result tabs → previous |  |
 | `Esc` | `pane.back` | Back to the editor |  |
 | `q` | `pane.back` | Back to the editor |  |
+| `E` | `relations.open` | Relations → the links of the table under the cursor |  |
 
 ## `grid.matches`
 
@@ -563,6 +565,24 @@ The filter of the Monitor tab's sessions (`/`): the sessions whose user, databas
 | `Esc` | `monitor.back` | Monitor: back (details, filter) |  |
 
 Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W` `Ctrl+U` `Ctrl+A`
+
+## `relations`
+
+A Relations tab (`relations.open`: `E` on a table, view or schema in the explorer, `E` in the grid, `:relations [schema.table]` or `:erd`): the starting table's links to the tables it references and to the tables that reference it, with the columns of each, read from the keys the connection read (opening it sends nothing to the server). `j`/`k` select a link, `Enter` starts again from its table, `Backspace` and `[` go back to the earlier start, `]` forward again, `r` reads the keys again, `q` and `Esc` go back to the explorer. Inside `nav`.
+
+| Keys | Action | Description | R |
+|---|---|---|---|
+| `j` | `relations.down` | Relations: next link | ✓ |
+| `Down` | `relations.down` | Relations: next link | ✓ |
+| `k` | `relations.up` | Relations: previous link | ✓ |
+| `Up` | `relations.up` | Relations: previous link | ✓ |
+| `Enter` | `relations.start` | Relations: start again from the selected link's table |  |
+| `Backspace` | `relations.back` | Relations: back to the earlier start |  |
+| `[` | `relations.back` | Relations: back to the earlier start |  |
+| `]` | `relations.forward` | Relations: forward to the later start |  |
+| `r` | `relations.read` | Relations: read the keys again |  |
+| `q` | `relations.leave` | Relations: back to the explorer |  |
+| `Esc` | `relations.leave` | Relations: back to the explorer |  |
 
 ## `welcome`
 
@@ -940,6 +960,7 @@ An editor command closes the line; what went wrong is said in the status bar.
 | `:format` |  | Format the statement under the cursor or the selection (only its layout) |
 | `:ddl [schema.name]` |  | Show the DDL of the explorer's object, the table tab's table, or a name (:ddl [schema.name]) |
 | `:monitor [profile]` |  | Open the server monitor of the explorer's or the active tab's connection, or of one by name (:monitor [connection]) |
+| `:relations [schema.table]` | `:erd` | Show the links of the explorer's table or schema, the table tab's table, or a table by name (:relations [schema.table], :erd) |
 | `:explain [analyze]` |  | The plan of the statement under the cursor (:explain analyze runs and measures it; a write is rolled back) |
 | `:theme copy <from> <name> / new <name> / update [<name>]` |  | Write a theme file: a full copy of a theme, a new one to fill in, or the tokens a file does not list |
 | `:export [format] [all / fetched / selection] [delim= quote= header= null=] [path]` |  | Export the result to a file: alone, the export dialog; else every row by default, the format from the file's extension (:export [format] [all\|fetched\|selection] [delim=… quote=… header=… null=…] [path]) |

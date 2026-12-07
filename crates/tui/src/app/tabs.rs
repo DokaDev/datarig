@@ -39,6 +39,9 @@ pub enum TabKind {
     /// The server monitor of a profile (one per profile): its views take the whole tab; no
     /// editor, no results.
     Monitor,
+    /// The links of a starting table, from the keys its profile read: its view takes the whole
+    /// tab; no editor, no results.
+    Relations,
     /// A `.sql` file from anywhere on disk ([`Doc::file`]): written only when asked; its text
     /// that is not in the file yet is kept in the state directory meanwhile.
     File,
@@ -88,6 +91,27 @@ impl DdlTab {
     /// Its name: as the catalog named it once read, else its object's.
     pub fn label(&self) -> String {
         self.name.clone().unwrap_or_else(|| self.object.label())
+    }
+}
+
+/// A Relations tab's starting table and the starts it went through.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationsTab {
+    pub start: TableRef,
+    /// Earlier starts, the latest last (`Backspace`, `[`).
+    pub back: Vec<TableRef>,
+    /// Starts gone back from, the nearest last (`]`).
+    pub forward: Vec<TableRef>,
+    /// The selected line of the starting table's links.
+    pub cursor: usize,
+    /// Its keys are to be read once its profile connects (its database's own session opened).
+    pub read_on_connect: bool,
+}
+
+impl RelationsTab {
+    /// From `start`, with no earlier starts.
+    pub fn new(start: TableRef) -> Self {
+        Self { start, back: Vec::new(), forward: Vec::new(), cursor: 0, read_on_connect: false }
     }
 }
 
@@ -608,6 +632,8 @@ pub struct Doc {
     pub ddl: Option<DdlTab>,
     /// A Monitor tab's connection, reads and views.
     pub monitor: Option<super::monitor::MonitorTab>,
+    /// A Relations tab's starting table and walk.
+    pub relations: Option<RelationsTab>,
     /// A file tab's file.
     pub file: Option<FileDoc>,
 }
@@ -669,6 +695,7 @@ impl Doc {
             table_query: None,
             ddl: None,
             monitor: None,
+            relations: None,
             file: None,
         }
     }
@@ -754,6 +781,11 @@ impl Tab {
     /// A Monitor tab (its views take the whole tab: no editor, no results).
     pub fn is_monitor(&self) -> bool {
         self.kind == TabKind::Monitor
+    }
+
+    /// A Relations tab (its view takes the whole tab: no editor, no results).
+    pub fn is_relations(&self) -> bool {
+        self.kind == TabKind::Relations
     }
 
     /// A query tab: a console or a saved query, whose text is the user's (it is saved, it
@@ -1196,6 +1228,8 @@ pub struct ClosedTab {
     pub ddl: Option<datarig_core::driver::ddl::DdlObject>,
     /// A Monitor tab's interval.
     pub monitor: Option<datarig_core::config::MonitorInterval>,
+    /// A Relations tab's starting table and walk.
+    pub relations: Option<RelationsTab>,
     pub pane: PaneLayout,
     pub context: SessionContext,
     /// A console's number as its tab showed it (0: not a console): held while it is on the
@@ -1343,6 +1377,7 @@ impl TabManager {
             query: tab.doc.table_query.as_ref().map(|q| q.applied().clone()),
             ddl: tab.doc.ddl.as_ref().map(|d| d.object.clone()),
             monitor: tab.doc.monitor.as_ref().map(|m| m.interval),
+            relations: tab.doc.relations.clone(),
             pane: tab.pane,
             context: tab.context.clone(),
             console_no: tab.doc.console_no,
@@ -1449,7 +1484,11 @@ impl TabManager {
                 t.replace_editor(Editor::read_only(""));
                 t.doc.monitor = Some(super::monitor::MonitorTab::new(interval));
             }
-            if t.is_table() || t.is_ddl() || t.is_monitor() {
+            if let Some(r) = c.relations {
+                t.replace_editor(Editor::read_only(""));
+                t.doc.relations = Some(r);
+            }
+            if t.is_table() || t.is_ddl() || t.is_monitor() || t.is_relations() {
                 // Not a text anybody wrote (a table's query, an object's DDL): nothing to save.
                 t.doc.saved = t.editor.text();
                 t.doc.written = true;

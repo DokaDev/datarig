@@ -8,6 +8,7 @@ pub use super::monitor::MonitorAction;
 use super::monitor::MonitorView;
 use super::overlay::OverlayKind;
 pub use super::plan::{PlanAction, PlanView};
+pub use super::relations::RelationsAction;
 use super::tips::onboarding_open;
 use super::{App, Focus};
 use datarig_core::chart::Kind;
@@ -204,6 +205,8 @@ pub enum Action {
     Chart(ChartAction),
     /// The Monitor tab.
     Monitor(MonitorAction),
+    /// The Relations tab.
+    Relations(RelationsAction),
     /// Export the shown result to a file: the export dialog.
     Export,
     /// A table tab's query: its filter and sort dialog, clear it, open the statement, sort.
@@ -703,6 +706,21 @@ fn monitor_profile(a: &App) -> bool {
     a.monitor_profile().is_some()
 }
 
+/// `E` can open a Relations tab: from the explorer, or from the grid of a tab with a
+/// connection (what it starts from is checked when it runs).
+fn relations_openable(a: &App) -> bool {
+    match a.focus {
+        Focus::Tree => true,
+        Focus::Results => has_tab(a) && a.tab().profile.is_some() && !a.relations_shown() && !a.monitor_shown(),
+        Focus::Editor | Focus::Inspector => false,
+    }
+}
+
+/// The Relations tab is shown and has the focus.
+fn relations_focused(a: &App) -> bool {
+    a.relations_shown() && matches!(a.focus, Focus::Results | Focus::Inspector)
+}
+
 /// The Monitor tab is shown and has the focus.
 fn monitor_focused(a: &App) -> bool {
     a.monitor_shown() && matches!(a.focus, Focus::Results | Focus::Inspector)
@@ -743,6 +761,7 @@ use ExplorerAction as E;
 use GridAction as G;
 use MonitorAction as M;
 use PlanAction as P;
+use RelationsAction as RA;
 
 /// Every action, in command-line order.
 pub const REGISTRY: &[ActionSpec] = &[
@@ -1267,6 +1286,14 @@ pub const REGISTRY: &[ActionSpec] = &[
         .short(Label::MenuShortChartCopyText),
     act(Action::Chart(C::GotoRow), "chart.goto_row", Label::ActionChartGotoRow, chart_focused)
         .short(Label::MenuShortChartGotoRow),
+    act(Action::Relations(RA::Open), "relations.open", Label::ActionRelationsOpen, relations_openable),
+    mv(Action::Relations(RA::Down), "relations.down", Label::ActionRelationsDown, relations_focused),
+    mv(Action::Relations(RA::Up), "relations.up", Label::ActionRelationsUp, relations_focused),
+    act(Action::Relations(RA::Start), "relations.start", Label::ActionRelationsStart, relations_focused),
+    act(Action::Relations(RA::Back), "relations.back", Label::ActionRelationsBack, relations_focused),
+    act(Action::Relations(RA::Forward), "relations.forward", Label::ActionRelationsForward, relations_focused),
+    act(Action::Relations(RA::Read), "relations.read", Label::ActionRelationsRead, relations_focused),
+    act(Action::Relations(RA::Leave), "relations.leave", Label::ActionRelationsLeave, relations_focused),
     act(Action::Monitor(M::Open), "monitor.open", Label::ActionMonitorOpen, monitor_profile)
         .short(Label::MenuShortMonitorOpen),
     act(

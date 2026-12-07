@@ -124,6 +124,7 @@ impl Home {
                             order: Vec::new(),
                             limit: None,
                             file: None,
+                            walk: None,
                         })
                         .map_err(|e| e.to_string())
                 })
@@ -149,6 +150,7 @@ impl Home {
                     order: Vec::new(),
                     limit: None,
                     file: None,
+                    walk: None,
                 });
             }
             let ws = WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs, unknown_tabs: Vec::new() };

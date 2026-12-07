@@ -63,6 +63,7 @@ impl App {
                 Focus::Results if self.bar_focused() => Ctx::QueryBar,
                 Focus::Results | Focus::Inspector if self.monitor_filtering() => Ctx::MonitorFilter,
                 Focus::Results | Focus::Inspector if self.monitor_shown() => Ctx::Monitor,
+                Focus::Results | Focus::Inspector if self.relations_shown() => Ctx::Relations,
                 Focus::Results | Focus::Inspector if self.plan_shown() => Ctx::Plan,
                 Focus::Results | Focus::Inspector if self.chart_shown() => Ctx::Chart,
                 Focus::Results | Focus::Inspector if self.changes_shown() => Ctx::Changes,

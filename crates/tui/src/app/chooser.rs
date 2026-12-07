@@ -18,6 +18,12 @@ pub enum ChooserPurpose {
     ChartX(u64),
     ChartY(u64),
     ChartBy(u64),
+    /// The table of `schema` a Relations tab of `profile` in `database` starts from.
+    RelationsStart {
+        profile: ProfileId,
+        database: Option<String>,
+        schema: String,
+    },
 }
 
 pub struct Chooser {
@@ -203,6 +209,11 @@ impl App {
                 }
             }
             ChooserPurpose::ChartX(_) | ChooserPurpose::ChartY(_) | ChooserPurpose::ChartBy(_) => {}
+            ChooserPurpose::RelationsStart { profile, database, schema } => {
+                if let Some(name) = value {
+                    self.open_relations(profile, database, super::tabs::TableRef { schema, name });
+                }
+            }
         }
     }
 

@@ -672,6 +672,7 @@ async fn a_plan_asked_before_connect_is_asked_as_the_profiles_engine() {
         order: Vec::new(),
         limit: None,
         file: None,
+        walk: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
@@ -752,6 +753,7 @@ async fn a_syntax_error_in_a_table_filter_marks_the_text_mysql_quotes() {
         order: Vec::new(),
         limit: None,
         file: None,
+        walk: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
@@ -821,6 +823,7 @@ fn limited_table_app(
         order: Vec::new(),
         limit: Some(limit),
         file: None,
+        walk: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
@@ -972,6 +975,7 @@ fn by_value_app(url: &str, table: &str, dir: &std::path::Path) -> (App, Unbounde
         order: Vec::new(),
         limit: None,
         file: None,
+        walk: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };

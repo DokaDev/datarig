@@ -80,6 +80,7 @@ impl App {
             self.ddl_stop(profile, Some(Some(&database)), crate::app::tabs::DdlState::Failed(text.clone()), true);
             self.table_keys_gone(profile, Some(&database), true);
         }
+        let read_at = self.time_of_day();
         let Some(a) = self.conns.aux_by_id(id) else { return };
         let keys_came = matches!(ev, DbEvent::Keys(Ok(_)));
         match ev {
@@ -147,8 +148,14 @@ impl App {
                 a.catalog = cat;
                 a.checks.clear();
             }
-            DbEvent::Keys(Ok(keys)) => a.keys = Keys::Loaded(keys),
-            DbEvent::Keys(Err(_)) => a.keys = Keys::Failed(text),
+            DbEvent::Keys(Ok(keys)) => {
+                a.keys = Keys::Loaded(keys);
+                a.keys_read = KeysRead { at: Some(read_at), locked: false };
+            }
+            DbEvent::Keys(Err(e)) => {
+                a.keys = Keys::Failed(text);
+                a.keys_read.locked = matches!(e, DbError::Locked);
+            }
             DbEvent::ReadOnlyUnconfirmed(detail) => {
                 self.log_read_only_unconfirmed(SessionRole::Meta, &detail);
                 if let Some(a) = self.conns.aux_by_id(id) {
@@ -336,7 +343,10 @@ impl App {
                 self.status = Some(Notice::new(Msg::CatalogFailed { error: text }, Level::Error));
             }
             DbEvent::Keys(Ok(keys)) => {
-                self.conns.entry(id).keys = Keys::Loaded(keys);
+                let read_at = self.time_of_day();
+                let c = self.conns.entry(id);
+                c.keys = Keys::Loaded(keys);
+                c.keys_read = KeysRead { at: Some(read_at), locked: false };
                 self.json_columns_mark_all();
             }
             // Only a query session sets its path per transaction.
@@ -354,8 +364,10 @@ impl App {
             DbEvent::ExtensionFunctions { extensions, result } => self.on_extension_functions(id, extensions, result),
             // The kinds of types a tab's result has, of the profile's own database.
             DbEvent::TypeKinds { oids, result } => self.on_type_kinds(id, oids, result),
-            DbEvent::Keys(Err(_)) => {
-                self.conns.entry(id).keys = Keys::Failed(text.clone());
+            DbEvent::Keys(Err(e)) => {
+                let c = self.conns.entry(id);
+                c.keys = Keys::Failed(text.clone());
+                c.keys_read.locked = matches!(e, DbError::Locked);
                 self.status = Some(Notice::new(Msg::KeysFailed { error: text }, Level::Warning));
             }
             DbEvent::Lost { error } => {
