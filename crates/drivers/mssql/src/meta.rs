@@ -178,10 +178,10 @@ pub(crate) async fn home(conn: &mut Conn, profile_database: &str) -> Result<Stri
 /// overflow (a partition's), and its columnstore indexes' delta stores (a row group's).
 pub(crate) fn size_of(object: &str) -> String {
     format!(
-        "(SELECT CAST(SUM(a.total_pages) AS bigint) * 8192 FROM sys.allocation_units a \
-             WHERE a.container_id IN (SELECT p.hobt_id FROM sys.partitions p WHERE p.object_id = {object} \
-                 UNION SELECT p.partition_id FROM sys.partitions p WHERE p.object_id = {object} \
-                 UNION SELECT g.delta_store_hobt_id FROM sys.column_store_row_groups g \
+        "(SELECT CAST(SUM(a.total_pages) AS bigint) * 8192 FROM sys.allocation_units a WITH (READPAST) \
+             WHERE a.container_id IN (SELECT p.hobt_id FROM sys.partitions p WITH (READPAST) WHERE p.object_id = {object} \
+                 UNION SELECT p.partition_id FROM sys.partitions p WITH (READPAST) WHERE p.object_id = {object} \
+                 UNION SELECT g.delta_store_hobt_id FROM sys.column_store_row_groups g WITH (READPAST) \
                      WHERE g.object_id = {object} AND g.delta_store_hobt_id IS NOT NULL))"
     )
 }

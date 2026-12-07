@@ -8,6 +8,18 @@
 //!
 //! Expressions (a default, a computed column, a check, an index's filter) are the server's own
 //! text: it keeps them in its own form (`([total]>=(0))`), not as they were written.
+//!
+//! **Another session's schema change.** A change not committed yet (an `ALTER`, a `CREATE`, a
+//! `DROP` in an open transaction) holds rows of the catalogue, and the views of foreign keys,
+//! checks and triggers pass every object's rows: read normally, they would give up behind a
+//! change of any other table. So the object is found first by its own row ([`object`]), which
+//! any change of a table holds (its columns, constraints, indexes, triggers, also a foreign key
+//! of another table to it): held, the read gives up ([`DbError::Locked`]), as the table is
+//! being changed. Not held, its parts are read past the rows other changes hold (`READPAST`),
+//! none of which are this table's, and its own row is read again after them ([`unchanged`]):
+//! held then, a change began meanwhile, and the read gives up too. The tables a foreign key
+//! references are read normally: one being changed makes the read give up, never a name or
+//! column of a change not committed.
 
 use super::{TYPE_COLUMNS, base_at, big, flag, int, name, rows, text, type_at};
 use crate::connect::Conn;
@@ -25,6 +37,17 @@ use tiberius::Row;
 pub(crate) struct Object {
     pub(crate) id: i32,
     pub(crate) view: bool,
+}
+
+/// Table or view `o` (`schema.table`) found again after its parts were read: the same object,
+/// its row not held by another session's schema change. Held (a change began while its parts
+/// were read), [`DbError::Locked`]; another object of that name now (dropped and made again),
+/// [`DbError::Locked`] too, as the parts may be the old one's; none, [`DbError::NotFound`].
+pub(crate) async fn unchanged(conn: &mut Conn, schema: &str, table: &str, o: Object) -> Result<(), DbError> {
+    match object(conn, schema, table).await? {
+        again if again.id == o.id => Ok(()),
+        _ => Err(DbError::Locked),
+    }
 }
 
 /// Table or view `schema.name`, as the tree lists it ([`DbError::NotFound`] when there is none,
@@ -85,10 +108,10 @@ pub(crate) async fn columns(conn: &mut Conn, id: i32) -> Result<Vec<Column>, DbE
              CAST(c.is_sparse AS int), CAST(c.is_rowguidcol AS int), CAST(c.generated_always_type AS int), \
              CAST(c.is_hidden AS int), {TYPE_COLUMNS}, \
              CAST(COLLATIONPROPERTY(c.collation_name, 'CodePage') AS int) \
-         FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
-             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
-             LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
-             LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
+         FROM sys.columns c WITH (READPAST) JOIN sys.types t WITH (READPAST) ON t.user_type_id = c.user_type_id \
+             LEFT JOIN sys.default_constraints dc WITH (READPAST) ON dc.object_id = c.default_object_id \
+             LEFT JOIN sys.identity_columns ic WITH (READPAST) ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
+             LEFT JOIN sys.computed_columns cc WITH (READPAST) ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
          WHERE c.object_id = @P1 ORDER BY c.column_id"
     );
     Ok(rows(conn, &sql, &[&id]).await?.iter().map(column_of).collect())
@@ -200,7 +223,7 @@ pub(crate) fn names(list: &[String]) -> String {
 pub(crate) async fn indexes(conn: &mut Conn, id: i32) -> Result<Vec<IndexRow>, DbError> {
     let sql = "SELECT i.index_id, i.name, i.type_desc, CAST(i.is_unique AS int), CAST(i.is_primary_key AS int), \
              CAST(i.is_unique_constraint AS int), CAST(i.is_disabled AS int), i.filter_definition \
-         FROM sys.indexes i WHERE i.object_id = @P1 AND i.index_id > 0 AND i.is_hypothetical = 0 ORDER BY i.name";
+         FROM sys.indexes i WITH (READPAST) WHERE i.object_id = @P1 AND i.index_id > 0 AND i.is_hypothetical = 0 ORDER BY i.name";
     let mut out: Vec<IndexRow> = rows(conn, sql, &[&id])
         .await?
         .iter()
@@ -219,7 +242,7 @@ pub(crate) async fn indexes(conn: &mut Conn, id: i32) -> Result<Vec<IndexRow>, D
         .collect();
     let sql = "SELECT ic.index_id, c.name, CAST(ic.key_ordinal AS int), CAST(ic.is_descending_key AS int), \
              CAST(ic.is_included_column AS int) \
-         FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
+         FROM sys.index_columns ic WITH (READPAST) JOIN sys.columns c WITH (READPAST) ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
          WHERE ic.object_id = @P1 ORDER BY ic.index_id, ic.key_ordinal, ic.index_column_id";
     for r in rows(conn, sql, &[&id]).await? {
         let Some(ix) = out.iter_mut().find(|i| i.id == int(&r, 0)) else { continue };
@@ -247,8 +270,8 @@ pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys
     let sql = "SELECT fk.object_id, fk.name, OBJECT_SCHEMA_NAME(fk.referenced_object_id), \
              OBJECT_NAME(fk.referenced_object_id), CAST(fk.delete_referential_action AS int), \
              CAST(fk.update_referential_action AS int), pc.name, rc.name \
-         FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
-             JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id \
+         FROM sys.foreign_keys fk WITH (READPAST) JOIN sys.foreign_key_columns fkc WITH (READPAST) ON fkc.constraint_object_id = fk.object_id \
+             JOIN sys.columns pc WITH (READPAST) ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id \
              LEFT JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id \
                  AND rc.column_id = fkc.referenced_column_id \
          WHERE fk.parent_object_id = @P1 ORDER BY fk.name, fk.object_id, fkc.constraint_column_id";
@@ -320,7 +343,7 @@ fn fk_definition(fk: &ForeignKey) -> String {
 pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Result<Vec<CheckConstraint>, DbError> {
     let sql = "SELECT cc.name, cc.definition, COL_NAME(cc.parent_object_id, cc.parent_column_id), \
              CAST(cc.is_disabled AS int) \
-         FROM sys.check_constraints cc WHERE cc.parent_object_id = @P1 ORDER BY cc.name";
+         FROM sys.check_constraints cc WITH (READPAST) WHERE cc.parent_object_id = @P1 ORDER BY cc.name";
     Ok(rows(conn, sql, &[&id])
         .await?
         .iter()
@@ -349,7 +372,7 @@ pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Resu
 pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, Option<String>)>, DbError> {
     let sql = "SELECT tr.object_id, tr.name, CAST(tr.is_instead_of_trigger AS int), CAST(tr.is_disabled AS int), \
              OBJECT_DEFINITION(tr.object_id) \
-         FROM sys.triggers tr WHERE tr.parent_id = @P1 ORDER BY tr.name";
+         FROM sys.triggers tr WITH (READPAST) WHERE tr.parent_id = @P1 ORDER BY tr.name";
     let mut out: Vec<(i32, Trigger, Option<String>)> = rows(conn, sql, &[&id])
         .await?
         .iter()
@@ -369,8 +392,8 @@ pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, O
             (int(r, 0), trigger, text)
         })
         .collect();
-    let sql = "SELECT te.object_id, CAST(te.type AS int) FROM sys.trigger_events te \
-         JOIN sys.triggers tr ON tr.object_id = te.object_id WHERE tr.parent_id = @P1 ORDER BY te.object_id, te.type";
+    let sql = "SELECT te.object_id, CAST(te.type AS int) FROM sys.trigger_events te WITH (READPAST) \
+         JOIN sys.triggers tr WITH (READPAST) ON tr.object_id = te.object_id WHERE tr.parent_id = @P1 ORDER BY te.object_id, te.type";
     for r in rows(conn, sql, &[&id]).await? {
         let event = match int(&r, 1) {
             1 => TriggerEvent::Insert,
@@ -389,7 +412,7 @@ pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, O
 /// ([`super::size_of`]).
 async fn estimates(conn: &mut Conn, id: i32) -> Result<(Option<u64>, Option<u64>), DbError> {
     let sql = format!(
-        "SELECT (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p \
+        "SELECT (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p WITH (READPAST) \
                  WHERE p.object_id = @P1 AND p.index_id IN (0, 1)), {}",
         super::size_of("@P1")
     );
@@ -458,6 +481,7 @@ pub(crate) async fn structure(conn: &mut Conn, schema: &str, table: &str) -> Res
     // An indexed view's indexes too.
     s.indexes = ixs.iter().map(|ix| index_of(ix, schema, table)).collect();
     s.triggers = triggers(conn, o.id).await?.into_iter().map(|(t, _)| t).collect();
+    unchanged(conn, schema, table, o).await?;
     Ok(s)
 }
 
@@ -520,5 +544,6 @@ pub(crate) async fn order_keys(conn: &mut Conn, schema: &str, table: &str) -> Re
             })
             .collect(),
     );
+    unchanged(conn, schema, table, o).await?;
     Ok(out)
 }

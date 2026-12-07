@@ -149,7 +149,7 @@ async fn table_kind(conn: &mut Conn, id: i32) -> Result<TableKind, DbError> {
     let sql = "SELECT CAST(t.is_memory_optimized AS int), CAST(t.is_node AS int), CAST(t.is_edge AS int), \
              CAST(t.is_filetable AS int), CAST(t.temporal_type AS int), \
              OBJECT_SCHEMA_NAME(t.history_table_id), OBJECT_NAME(t.history_table_id) \
-         FROM sys.tables t WHERE t.object_id = @P1";
+         FROM sys.tables t WITH (READPAST) WHERE t.object_id = @P1";
     let found = rows(conn, sql, &[&id]).await?;
     let r = found.first().ok_or(DbError::NotFound)?;
     let refused = if flag(r, 0) {
@@ -204,12 +204,17 @@ async fn table_script(conn: &mut Conn, schema: &str, name: &str, id: i32) -> Res
         triggers: structure::triggers(conn, id).await?.into_iter().map(|(t, text)| (t.name, text, t.enabled)).collect(),
         columns,
     };
+    // Read again: a schema change of the table that began while its parts were read.
+    let again = structure::object(conn, schema, name).await?;
+    if again.id != id {
+        return Err(DbError::Locked);
+    }
     write_table(&parts)
 }
 
 /// The names of table `id`'s disabled foreign keys.
 async fn disabled_foreign_keys(conn: &mut Conn, id: i32) -> Result<Vec<String>, DbError> {
-    let sql = "SELECT fk.name FROM sys.foreign_keys fk WHERE fk.parent_object_id = @P1 AND fk.is_disabled = 1 \
+    let sql = "SELECT fk.name FROM sys.foreign_keys fk WITH (READPAST) WHERE fk.parent_object_id = @P1 AND fk.is_disabled = 1 \
          ORDER BY fk.name";
     Ok(rows(conn, sql, &[&id]).await?.iter().map(|r| name(r, 0)).collect())
 }
