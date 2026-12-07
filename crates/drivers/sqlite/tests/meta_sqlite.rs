@@ -251,8 +251,18 @@ async fn order_keys_are_keys_no_null_can_break() {
          CREATE TABLE d(x TEXT PRIMARY KEY) WITHOUT ROWID;
          CREATE TABLE e(id INTEGER PRIMARY KEY DESC, v INT);
          CREATE TABLE f(n TEXT NOT NULL COLLATE NOCASE, m TEXT NOT NULL COLLATE NOCASE UNIQUE);
-         CREATE UNIQUE INDEX f_n ON f(n COLLATE BINARY);",
+         CREATE UNIQUE INDEX f_n ON f(n COLLATE BINARY);
+         CREATE TABLE g(n TEXT NOT NULL COLLATE BINARY COLLATE NOCASE, m TEXT NOT NULL COLLATE NOCASE COLLATE BINARY UNIQUE);
+         CREATE UNIQUE INDEX g_n ON g(n COLLATE BINARY);",
     );
+    {
+        // A column with two `COLLATE` clauses compares by the last: `n` by NOCASE, `m` by BINARY.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("INSERT INTO g VALUES ('a', 'a'), ('A', 'A')").unwrap();
+        let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM g WHERE n = 'a'"), 2);
+        assert_eq!(count("SELECT count(*) FROM g WHERE m = 'a'"), 1);
+    }
     let (session, mut rx, ..) = meta(&profile(&path)).await;
     let a = keys(&session, &mut rx, "a").await.unwrap();
     assert_eq!(
@@ -272,6 +282,8 @@ async fn order_keys_are_keys_no_null_can_break() {
     assert!(keys(&session, &mut rx, "e").await.unwrap().primary_key.is_empty());
     // A unique index on another collation than the column's sorts apart what it keeps apart.
     assert_eq!(keys(&session, &mut rx, "f").await.unwrap().unique_not_null, [vec!["m".to_string()]]);
+    // The same with a column's collation given twice: the last counts.
+    assert_eq!(keys(&session, &mut rx, "g").await.unwrap().unique_not_null, [vec!["m".to_string()]]);
     assert_eq!(keys(&session, &mut rx, "none").await, Err(DbError::NotFound));
 }
 
