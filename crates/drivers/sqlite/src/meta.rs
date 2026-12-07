@@ -20,7 +20,9 @@
 //! The session is opened read-only with no busy wait: a read of a file another connection
 //! holds locked answers [`DbError::Locked`] at once. A table whose virtual-table module is not
 //! compiled in cannot be read: its columns are left out of the catalogue and the keys (the rest
-//! still loads), and its structure answers the library's error.
+//! still loads), and its structure answers the library's error. Any other read that fails (a
+//! file another connection locks between two reads) fails the whole catalogue or keys: a table
+//! whose keys could not be read is not one without keys.
 
 use crate::engine::DIALECT;
 use crate::errors::db_error;
@@ -48,6 +50,21 @@ fn read_error(e: rusqlite::Error) -> DbError {
     match e.sqlite_error_code() {
         Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => DbError::Locked,
         _ => db_error(e),
+    }
+}
+
+/// Whether `e` is a read of a table whose virtual-table module is not compiled in: known not
+/// to be readable, unlike a read that failed.
+fn module_missing(e: &DbError) -> bool {
+    matches!(e, DbError::Server(m) if m.text.starts_with("no such module:"))
+}
+
+/// The columns of table `table`, a key's target: none for a table of a module not compiled in,
+/// which cannot be read (as the tree leaves its columns out); any other failed read is an error.
+fn target_columns(conn: &Connection, table: &str) -> Result<Vec<XColumn>, DbError> {
+    match columns(conn, table) {
+        Err(e) if module_missing(&e) => Ok(Vec::new()),
+        read => read,
     }
 }
 
@@ -207,7 +224,7 @@ fn foreign_keys(conn: &Connection, table: &str) -> Result<Vec<ForeignKey>, DbErr
     let mut keys = Vec::with_capacity(out.len());
     for (_, mut fk, implicit) in out {
         if implicit {
-            let mut pk: Vec<XColumn> = columns(conn, &fk.ref_table).unwrap_or_default();
+            let mut pk = target_columns(conn, &fk.ref_table)?;
             pk.retain(|c| c.pk > 0);
             pk.sort_by_key(|c| c.pk);
             fk.ref_columns = pk.into_iter().map(|c| c.name).collect();
@@ -258,12 +275,16 @@ fn sql_of(conn: &Connection, kind: &str, name: &str) -> Result<Option<Option<Str
     .map_err(read_error)
 }
 
-/// The tables and views with their columns in order (a table whose columns cannot be read has
+/// The tables and views with their columns in order (a table of a module not compiled in has
 /// none here).
 pub(crate) fn catalog(conn: &Connection) -> Result<Catalog, DbError> {
     let mut relations = Vec::new();
     for (name, view) in listed(conn)? {
-        let cols = columns(conn, &name).unwrap_or_default();
+        let cols = match columns(conn, &name) {
+            Ok(cols) => cols,
+            Err(e) if module_missing(&e) => Vec::new(),
+            Err(e) => return Err(e),
+        };
         let columns =
             cols.into_iter().filter(|c| c.hidden != 1).map(|c| ColumnInfo::new(c.name, c.type_name)).collect();
         relations.push(Relation { schema: SCHEMA.to_string(), name, is_view: view, columns });
@@ -278,7 +299,11 @@ pub(crate) fn keys(conn: &Connection) -> Result<KeyCatalog, DbError> {
     let mut out = KeyCatalog::default();
     for (id, (name, view)) in (0u32..).zip(listed(conn)?) {
         // A table of a module not compiled in: left out, the others still read.
-        let Ok(cols) = columns(conn, &name) else { continue };
+        let cols = match columns(conn, &name) {
+            Ok(cols) => cols,
+            Err(e) if module_missing(&e) => continue,
+            Err(e) => return Err(e),
+        };
         let number = |cid: i64| i16::try_from(cid).ok();
         out.add_table(id, SCHEMA, &name, cols.iter().filter_map(|c| Some((number(c.cid)?, c.name.clone()))));
         if view {
@@ -293,15 +318,15 @@ pub(crate) fn keys(conn: &Connection) -> Result<KeyCatalog, DbError> {
             }
         }
         let cid_of = |name: &str| cols.iter().find(|c| c.name.eq_ignore_ascii_case(name)).and_then(|c| number(c.cid));
-        for fk in foreign_keys(conn, &name).unwrap_or_default() {
+        for fk in foreign_keys(conn, &name)? {
             let from: Vec<i16> = fk.columns.iter().filter_map(|c| cid_of(c)).collect();
             out.mark(id, &from, KeyKind::Foreign);
         }
-        for ix in indexes(conn, &name).unwrap_or_default() {
+        for ix in indexes(conn, &name)? {
             if !ix.unique || ix.partial || ix.origin == "pk" {
                 continue;
             }
-            let keys = index_keys(conn, &ix.name).unwrap_or_default();
+            let keys = index_keys(conn, &ix.name)?;
             if keys.is_empty() || keys.iter().any(|k| k.cid < 0) {
                 continue;
             }
