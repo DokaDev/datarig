@@ -32,6 +32,7 @@
 "copy.insert.why.view" = "it reads a view, not a table"
 "copy.insert.why.no_catalog" = "the tables' columns are not known yet, or could not be read"
 "copy.insert.why.keys_failed" = "the tables' columns could not be read ({error})"
+"copy.insert.why.keys_reading_again" = "the key columns are being read again; copy again in a moment"
 "copy.insert.why.keys_loading" = "the tables' keys are still being read (try again in a moment)"
 "copy.insert.why.not_in_keys" = "its table or one of its columns is not in the key cache: created after the keys were read, or not visible to this user (the explorer's reload on the connection reads them again)"
 "copy.sql_not_whole" = "Not copied as SQL: column “{column}” {reason}"

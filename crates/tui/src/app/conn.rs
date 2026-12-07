@@ -23,6 +23,25 @@ pub type ChecksCache = HashMap<(String, String), TableChecks>;
 /// completion asks for it again only this much later.
 pub const CHECKS_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The waits before key columns that another session's lock kept from being read are read
+/// again by themselves, one after another; then no more (a lock still there stays said).
+pub const KEYS_RETRY: [std::time::Duration; 3] =
+    [std::time::Duration::from_secs(2), std::time::Duration::from_secs(10), std::time::Duration::from_secs(30)];
+
+/// Key columns that another session's lock kept from being read: read again later
+/// ([`KEYS_RETRY`]), or at once when a copy or an export needs them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeysRetry {
+    /// How many of [`KEYS_RETRY`]'s reads were sent.
+    pub tries: usize,
+    /// When the next of them goes; `None` while a read is on its way or none is left.
+    pub due: Option<Instant>,
+    /// A read is on its way.
+    pub reading: bool,
+    /// It was one of [`KEYS_RETRY`]'s (its failure is not said again).
+    pub by_timer: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TableChecks {
     /// Its structure was asked for and has not come.
@@ -168,6 +187,8 @@ pub struct ProfileConn {
     pub keys: Keys,
     /// When they were last read, and whether the last read met a lock.
     pub keys_read: KeysRead,
+    /// Set while the keys failed because another session held a lock ([`KeysRetry`]).
+    pub keys_retry: Option<KeysRetry>,
     /// The profile with the password of the current attempt: tabs open their query sessions
     /// with it, without asking the password source again.
     pub resolved: Option<ConnectionConfig>,
@@ -266,6 +287,7 @@ impl ProfileConn {
             checks: ChecksCache::new(),
             keys: Keys::Unknown,
             keys_read: KeysRead::default(),
+            keys_retry: None,
             resolved: None,
             pending: Vec::new(),
             expanded: false,

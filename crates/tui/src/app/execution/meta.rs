@@ -347,6 +347,7 @@ impl App {
                 let c = self.conns.entry(id);
                 c.keys = Keys::Loaded(keys);
                 c.keys_read = KeysRead { at: Some(read_at), locked: false };
+                c.keys_retry = None;
                 self.json_columns_mark_all();
             }
             // Only a query session sets its path per transaction.
@@ -365,10 +366,21 @@ impl App {
             // The kinds of types a tab's result has, of the profile's own database.
             DbEvent::TypeKinds { oids, result } => self.on_type_kinds(id, oids, result),
             DbEvent::Keys(Err(e)) => {
+                let now = self.now();
                 let c = self.conns.entry(id);
                 c.keys = Keys::Failed(text.clone());
                 c.keys_read.locked = matches!(e, DbError::Locked);
-                self.status = Some(Notice::new(Msg::KeysFailed { error: text }, Level::Warning));
+                let before = c.keys_retry.take();
+                // A lock in the way: read again later, after the next wait not used yet.
+                if e == DbError::Locked {
+                    let tries = before.map_or(0, |r| r.tries);
+                    let due = conn::KEYS_RETRY.get(tries).map(|wait| now + *wait);
+                    c.keys_retry = Some(conn::KeysRetry { tries, due, reading: false, by_timer: false });
+                }
+                // A planned read that failed again is not said again.
+                if !before.is_some_and(|r| r.reading && r.by_timer) {
+                    self.status = Some(Notice::new(Msg::KeysFailed { error: text }, Level::Warning));
+                }
             }
             DbEvent::Lost { error } => {
                 // Lost with its tunnel: the tunnel's words; closed by the server for being idle,

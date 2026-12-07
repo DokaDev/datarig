@@ -926,6 +926,61 @@ fn keys_on_a_server_older_than_12_say_the_version_needed() {
     assert!(!status.contains("refresh"), "{status}");
 }
 
+/// Key columns that could not be read because another session held a lock are read again by
+/// themselves: after 2, 10 and 30 seconds, then no more (a lock still there stays said).
+#[test]
+fn keys_that_a_lock_kept_from_reading_are_read_again_later() {
+    use datarig_core::driver::DbError;
+    let mut h = Harness::connected(Lang::En);
+    let pg = id(&h, "local-pg");
+    let reads = |h: &mut Harness| h.sent().iter().filter(|c| matches!(c, DbCommand::LoadKeys)).count();
+    reads(&mut h);
+    h.db(DbEvent::Keys(Err(DbError::Locked)));
+    assert!(matches!(h.app.conns.get(pg).unwrap().keys, Keys::Failed(_)));
+    for wait in [2, 10, 30] {
+        h.advance(Duration::from_millis(wait * 1000 - 100));
+        assert_eq!(reads(&mut h), 0, "not before {wait} s");
+        h.advance(Duration::from_millis(100));
+        assert_eq!(reads(&mut h), 1, "read again after {wait} s");
+        h.db(DbEvent::Keys(Err(DbError::Locked)));
+    }
+    h.advance(Duration::from_secs(300));
+    assert_eq!(reads(&mut h), 0, "three times, then no more");
+    assert!(matches!(h.app.conns.get(pg).unwrap().keys, Keys::Failed(_)));
+    // A refresh reads them again, and its reads after a lock start over.
+    h.explore("local-pg");
+    h.keys("r");
+    assert_eq!(reads(&mut h), 1, "the refresh's read");
+    h.db(DbEvent::Keys(Err(DbError::Locked)));
+    h.advance(Duration::from_secs(2));
+    assert_eq!(reads(&mut h), 1, "after 2 s again");
+    // Read in the end: nothing more is planned.
+    h.db(DbEvent::Keys(Ok(Default::default())));
+    assert!(matches!(h.app.conns.get(pg).unwrap().keys, Keys::Loaded(_)));
+    h.advance(Duration::from_secs(300));
+    assert_eq!(reads(&mut h), 0);
+}
+
+/// A copy that needs the key columns, which a lock kept from being read, reads them again at
+/// once and says to copy again in a moment, instead of refusing as if they could not be read.
+#[test]
+fn a_copy_reads_keys_a_lock_kept_from_reading_again() {
+    use datarig_core::driver::DbError;
+    let mut h = Harness::connected(Lang::En);
+    h.db(DbEvent::Keys(Err(DbError::Locked)));
+    h.app.run(vec!["SELECT id FROM shop.users".into()]);
+    let columns = Some(vec![meta_from("id", "int8", true, USERS, 1)]);
+    let rows = vec![vec![Some("1".to_string())]];
+    h.db(DbEvent::Page { id: 1, columns, rows, more: false, elapsed: Duration::ZERO });
+    h.sent();
+    h.app.focus = Focus::Results;
+    h.command("copy sql");
+    let status = h.status(200, 45);
+    assert!(status.contains("the key columns are being read again; copy again in a moment"), "{status}");
+    let sent = h.sent();
+    assert!(sent.iter().any(|c| matches!(c, DbCommand::LoadKeys)), "read again at once: {sent:?}");
+}
+
 /// DDL run in the app (also `DO` and `CALL`, which may run DDL) reads the profile's keys again:
 /// at once in autocommit, and only when the transaction ends inside one (before, the metadata
 /// session cannot see the change). Other statements never do.
