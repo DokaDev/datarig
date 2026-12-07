@@ -823,23 +823,28 @@ impl TableText {
         Some(name_of(first, &self.src))
     }
 
-    /// The collation column `name` declares (`COLLATE x` at the column's own level); `None`
-    /// when it declares none.
+    /// The collation column `name` declares (the last `COLLATE x` at the column's own level, as
+    /// SQLite reads it); `None` when it declares none.
     fn collation(&self, name: &str) -> Option<String> {
         let r = self.column(name)?;
         let mut depth = 0usize;
+        // SQLite uses the last `COLLATE` of a column: `x TEXT COLLATE NOCASE COLLATE BINARY`
+        // compares as `BINARY`.
+        let mut last = None;
         for i in r.clone() {
             let t = &self.tokens[i];
             match t.kind {
                 Tok::LParen => depth += 1,
                 Tok::RParen => depth = depth.saturating_sub(1),
                 _ if depth == 0 && is_word(t, &self.src, "COLLATE") => {
-                    return self.tokens.get(i + 1).filter(|_| i + 1 < r.end).map(|t| name_of(t, &self.src));
+                    if let Some(c) = self.tokens.get(i + 1).filter(|_| i + 1 < r.end) {
+                        last = Some(name_of(c, &self.src));
+                    }
                 }
                 _ => {}
             }
         }
-        None
+        last
     }
 
     /// The collation column `name` compares by, as SQLite reads the definition: the last

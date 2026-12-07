@@ -172,3 +172,14 @@ fn a_without_rowid_table_reads_the_same_when_its_rowid_read_fails() {
     assert!(!whole[0].0.storage_key && whole[0].0.columns[0].fill == ColumnFill::Default);
     assert_eq!(whole[1].1, ["x", "y"]);
 }
+
+#[test]
+fn a_columns_collation_is_its_last_collate() {
+    let t = TableText::read(
+        "CREATE TABLE t(a TEXT COLLATE NOCASE COLLATE BINARY, b TEXT COLLATE RTRIM, c TEXT CHECK (c > 'x' COLLATE NOCASE), d TEXT)",
+    );
+    assert_eq!(t.collation("a").as_deref(), Some("BINARY"), "SQLite uses the last COLLATE");
+    assert_eq!(t.collation("b").as_deref(), Some("RTRIM"));
+    assert_eq!(t.collation("c"), None, "a COLLATE inside a CHECK is not the column's");
+    assert_eq!(t.collation("d"), None);
+}
