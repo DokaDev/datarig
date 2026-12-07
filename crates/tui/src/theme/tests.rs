@@ -1363,3 +1363,16 @@ fn unpainting_leaves_only_the_default_backgrounds_and_dimming_keeps_them() {
     th.unpaint(&mut r, Rect::new(0, 0, 1, 1));
     assert_eq!(r[(0, 0)].bg, th.bg, "a reverse-video cell keeps its text color");
 }
+
+/// In every built-in theme the Relations view's lit colour and the three key marks are four
+/// colours: a lit row never reads as a mark.
+#[test]
+fn relations_lit_differs_from_every_key_mark() {
+    for &(name, th) in BUILTINS {
+        let lit = th.relations_lit();
+        for (mark, c) in [("PK", th.key_pk), ("FK", th.key_fk), ("UQ", th.key_uq)] {
+            assert_ne!(lit, c, "{name}: lit is the {mark} mark's colour");
+        }
+        assert_ne!(lit, th.accent, "{name}: lit is the panel focus colour");
+    }
+}

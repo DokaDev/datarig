@@ -102,16 +102,52 @@ pub struct RelationsTab {
     pub back: Vec<TableRef>,
     /// Starts gone back from, the nearest last (`]`).
     pub forward: Vec<TableRef>,
-    /// The selected line of the starting table's links.
+    /// The selected line of the starting table's links, while they are shown as a list.
     pub cursor: usize,
     /// Its keys are to be read once its profile connects (its database's own session opened).
     pub read_on_connect: bool,
+    /// The columns the cards show (`c`).
+    pub density: super::relations::layout::Density,
+    /// The focused card's table or stub (`None`: the starting table's card).
+    pub focus: Option<datarig_core::relations::Node>,
+    /// The cell of the view at the top left of the screen.
+    pub pan: usize,
+    pub scroll: usize,
+    /// The wheel or `<` `>` moved the view: it stops following the focus until the focus moves.
+    pub detached: bool,
+    /// The lines of the view on screen, and where each card was drawn (the pointer finds it),
+    /// as last drawn.
+    pub page: usize,
+    pub hits: Vec<(ratatui::layout::Rect, usize)>,
+    /// The last search (`/`) and the hit it started at (`n`, `N` go on from it).
+    pub search: Option<(String, usize)>,
 }
 
 impl RelationsTab {
     /// From `start`, with no earlier starts.
     pub fn new(start: TableRef) -> Self {
-        Self { start, back: Vec::new(), forward: Vec::new(), cursor: 0, read_on_connect: false }
+        Self {
+            start,
+            back: Vec::new(),
+            forward: Vec::new(),
+            cursor: 0,
+            read_on_connect: false,
+            density: Default::default(),
+            focus: None,
+            pan: 0,
+            scroll: 0,
+            detached: false,
+            page: 0,
+            hits: Vec::new(),
+            search: None,
+        }
+    }
+
+    /// A new start: the view goes back to its top left, the focus to the starting card.
+    pub fn restart(&mut self) {
+        self.cursor = 0;
+        self.focus = None;
+        (self.pan, self.scroll, self.detached) = (0, 0, false);
     }
 }
 

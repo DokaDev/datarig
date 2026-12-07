@@ -23,7 +23,7 @@
 //! What the menu was opened on is kept: when it has changed by the time an item is picked (the
 //! tree was reloaded, the result was replaced, the tab went), nothing runs.
 
-use super::action::{ChartAction, MonitorAction, PanelAction, PlanAction, PlanView};
+use super::action::{ChartAction, MonitorAction, PanelAction, PlanAction, PlanView, RelationsAction};
 use super::copy::{CopyFormat, CopyScope};
 use super::edit::{EditAction, NotOffered};
 use super::monitor::MonitorView;
@@ -179,6 +179,15 @@ const MONITOR_MENU: &[&[Action]] = &[
         Action::Monitor(MonitorAction::CopyQuery),
         Action::Monitor(MonitorAction::Format),
     ],
+];
+/// The focused card of a Relations tab; the tab's own come after.
+const RELATIONS_MENU: &[&[Action]] = &[
+    &[
+        Action::Relations(RelationsAction::Start),
+        Action::Relations(RelationsAction::Table),
+        Action::Relations(RelationsAction::Ddl),
+    ],
+    &[Action::Relations(RelationsAction::CopyJoin), Action::Relations(RelationsAction::Details)],
 ];
 const MONITOR_PANE_MENU: &[&[Action]] = &[
     &[
@@ -1286,6 +1295,26 @@ impl App {
         self.open_tab_menu((x, bar.y));
     }
 
+    /// A Relations tab's menu next to its focused card: the card's actions (named after it),
+    /// then the tab's. A list of links (no cards) has the tab's only.
+    pub(super) fn open_relations_menu(&mut self) {
+        let Some(target) = self.tab_target() else { return };
+        let r = self.layout.results;
+        let card = self.relations_boxes().map(|b| (b.focus, b.layout.cards[b.focus].title.clone()));
+        let hits = self.tab().doc.relations.as_ref().map(|r| r.hits.clone()).unwrap_or_default();
+        let at = card
+            .as_ref()
+            .and_then(|(i, _)| hits.iter().find(|h| h.1 == *i))
+            .map_or((r.x + 2, r.y + 1), |(rect, _)| (rect.x + 2, rect.y));
+        let mut off = Vec::new();
+        let own = if card.is_some() { self.available(RELATIONS_MENU, &mut off) } else { Vec::new() };
+        let pane = self.available(TAB_MENU, &mut off);
+        self.push_menu(Ctx::Relations, target, (own, pane, off), at);
+        if let (Some((_, name)), Some(m)) = (card.filter(|c| !c.1.is_empty()), self.overlays.menu_mut()) {
+            m.title = name;
+        }
+    }
+
     /// The Monitor tab's menu next to its selected session: the session's actions (a cancel or
     /// an end the session refuses dimmed, with why), then the tab's.
     fn open_monitor_menu(&mut self) {
@@ -1335,8 +1364,7 @@ impl App {
             // No tab: only the explorer is there.
             _ if self.tabs.is_empty() => self.open_context_menu_here(),
             Focus::Results | Focus::Inspector if self.monitor_shown() => self.open_monitor_menu(),
-            // Its menu is the tab's own.
-            Focus::Results | Focus::Inspector if self.relations_shown() => self.open_tab_menu_here(),
+            Focus::Results | Focus::Inspector if self.relations_shown() => self.open_relations_menu(),
             Focus::Results | Focus::Inspector if self.plan_shown() => self.open_plan_menu_here(),
             Focus::Results | Focus::Inspector if self.chart_shown() => self.open_chart_menu_here(),
             Focus::Results | Focus::Inspector => self.open_results_menu_here(),
@@ -1915,6 +1943,7 @@ mod tests {
             CHART_PANE_MENU,
             MONITOR_MENU,
             MONITOR_PANE_MENU,
+            RELATIONS_MENU,
             DDL_MENU,
             DDL_PANE_MENU,
             QUERY_MENU,

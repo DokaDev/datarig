@@ -1,0 +1,827 @@
+//! The Relations tab's first view as cards and lines: the starting table's card in the
+//! middle, the tables it references on the left, those that reference it on the right, the
+//! counts at the ends of each line, the legend and the focused relation in words. The keys walk
+//! the cards (`j` `k` in a lane, `h` `l` across), light the focused card's relations, start
+//! again from a card, change the columns shown (`c`), open a table's rows or DDL (`t`, `D`),
+//! copy a line's join condition (`y`), show it in full (`i`), show the notes (`I`), move the
+//! view (`<` `>`, the wheel), search tables and columns (`/`, `n`, `N`); the mouse focuses and
+//! starts. The columns' types come from the completion catalogue when it is read.
+
+use crate::common;
+
+use common::*;
+use datarig_core::driver::keys::{Collation, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links};
+use datarig_core::driver::{DbCommand, DbEvent};
+use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
+use datarig_i18n::Lang;
+use datarig_tui::app::Focus;
+use datarig_tui::app::relations::layout::{Density, Fit};
+use datarig_tui::theme;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use ratatui::style::Modifier;
+
+const T_USERS: u32 = 20_001;
+const T_ORDERS: u32 = 20_002;
+const T_ADDRESSES: u32 = 20_003;
+const T_ITEMS: u32 = 20_004;
+const T_PRODUCTS: u32 = 20_005;
+const T_PAYMENTS: u32 = 20_006;
+const T_SHIPMENTS: u32 = 20_007;
+
+/// A catalogue being built: each table's first column its primary key, every column `NOT
+/// NULL` with no collation unless said otherwise.
+struct Cat(KeyCatalog, Vec<Link>);
+
+impl Cat {
+    fn new() -> Self {
+        Cat(KeyCatalog::default(), Vec::new())
+    }
+
+    fn table(&mut self, id: u32, schema: &str, name: &str, columns: &[&str]) -> &mut Self {
+        let k = &mut self.0;
+        k.add_table(id, schema, name, columns.iter().enumerate().map(|(i, c)| (i as i16 + 1, c.to_string())));
+        for n in 1..=columns.len() as i16 {
+            k.set_not_null(id, n, true);
+            k.set_collation(id, n, Collation::None);
+        }
+        k.mark(id, &[1], KeyKind::Primary);
+        k.set_key_sets(id, KeySets { primary: Some(vec![1]), unique: Vec::new() });
+        self
+    }
+
+    fn sets(&mut self, id: u32, primary: &[i16], unique: &[i16]) -> &mut Self {
+        self.0.mark(id, primary, KeyKind::Primary);
+        for &u in unique {
+            self.0.mark(id, &[u], KeyKind::Unique);
+        }
+        let unique = unique.iter().map(|u| vec![*u]).collect();
+        self.0.set_key_sets(id, KeySets { primary: Some(primary.to_vec()), unique });
+        self
+    }
+
+    fn nullable(&mut self, id: u32, column: i16) -> &mut Self {
+        self.0.set_not_null(id, column, false);
+        self
+    }
+
+    fn fk(&mut self, name: &str, from: u32, column: i16, to: u32, state: LinkState) -> &mut Self {
+        self.0.mark(from, &[column], KeyKind::Foreign);
+        let target = LinkTarget::Id { table: to, columns: vec![1] };
+        self.1.push(Link { name: Some(name.into()), table: from, columns: vec![column], target, state });
+        self
+    }
+
+    fn named(&mut self, name: &str, from: u32, column: i16, schema: &str, table: &str, target: &str) -> &mut Self {
+        self.0.mark(from, &[column], KeyKind::Foreign);
+        let target = LinkTarget::Named { schema: schema.into(), table: table.into(), columns: vec![target.into()] };
+        let state = LinkState::Enforced;
+        self.1.push(Link { name: Some(name.into()), table: from, columns: vec![column], target, state });
+        self
+    }
+
+    fn done(&mut self) -> KeyCatalog {
+        let mut k = std::mem::take(&mut self.0);
+        k.set_links(Links::Read(std::mem::take(&mut self.1)));
+        k
+    }
+}
+
+/// The shop example: `orders` references `users`, `addresses` and a coupon table the keys do
+/// not hold (only the tables the user may see were read); `order_items`, `payments` and
+/// `shipments` reference `orders.id`; `addresses` references `users`, `order_items` `products`.
+fn shop() -> Cat {
+    let mut c = Cat::new();
+    c.table(T_USERS, "shop", "users", &["id", "email", "name", "created_at", "note"]).sets(T_USERS, &[1], &[2]);
+    c.table(
+        T_ORDERS,
+        "shop",
+        "orders",
+        &["id", "user_id", "shipping_address_id", "coupon_code", "status", "total_amount", "ordered_at", "note"],
+    );
+    c.nullable(T_ORDERS, 3).nullable(T_ORDERS, 4).nullable(T_ORDERS, 8);
+    let address = ["id", "user_id", "street", "city", "postcode", "country", "label", "created_at"];
+    c.table(T_ADDRESSES, "shop", "addresses", &address);
+    c.table(T_ITEMS, "shop", "order_items", &["order_id", "line_no", "product_id", "quantity", "price"]);
+    c.sets(T_ITEMS, &[1, 2], &[]);
+    c.table(T_PRODUCTS, "shop", "products", &["id", "name"]);
+    c.table(T_PAYMENTS, "shop", "payments", &["id", "order_id", "amount", "method", "paid_at", "status"]);
+    c.table(T_SHIPMENTS, "shop", "shipments", &["id", "order_id", "carrier", "tracking", "shipped_at"]);
+    c.sets(T_SHIPMENTS, &[1], &[2]);
+    c.fk("orders_user_id_fk", T_ORDERS, 2, T_USERS, LinkState::Enforced);
+    c.fk("orders_address_fk", T_ORDERS, 3, T_ADDRESSES, LinkState::Enforced);
+    c.named("orders_coupon_fk", T_ORDERS, 4, "promo", "coupons", "code");
+    c.fk("addresses_user_id_fk", T_ADDRESSES, 2, T_USERS, LinkState::Enforced);
+    c.fk("order_items_order_id_fk", T_ITEMS, 1, T_ORDERS, LinkState::Enforced);
+    c.fk("order_items_product_id_fk", T_ITEMS, 3, T_PRODUCTS, LinkState::Enforced);
+    c.fk("payments_order_id_fk", T_PAYMENTS, 2, T_ORDERS, LinkState::Enforced);
+    c.fk("shipments_order_id_fk", T_SHIPMENTS, 2, T_ORDERS, LinkState::Enforced);
+    c
+}
+
+/// Connected with `k` read, `name`'s Relations tab open with the focus.
+fn open_with(k: KeyCatalog, name: &str) -> Harness {
+    open_typed(k, None, name)
+}
+
+/// The same with the completion catalogue `types` read first, as a connection reads it.
+fn open_typed(k: KeyCatalog, types: Option<Catalog>, name: &str) -> Harness {
+    let mut h = Harness::connected(Lang::En);
+    if let Some(types) = types {
+        h.db(DbEvent::Catalog(Ok(types)));
+    }
+    h.db(DbEvent::Keys(Ok(k)));
+    h.command(&format!("relations {name}"));
+    h.sent();
+    assert!(h.app.tab().is_relations());
+    assert_eq!(h.app.focus, Focus::Results);
+    h
+}
+
+/// The shop's tables in the completion catalogue, their types as PostgreSQL names them.
+fn shop_types() -> Catalog {
+    let table = |name: &str, columns: &[(&str, &str)]| Relation {
+        schema: "shop".into(),
+        name: name.into(),
+        is_view: false,
+        columns: columns.iter().map(|(c, t)| ColumnInfo::new(*c, *t)).collect(),
+    };
+    let int8 = "bigint";
+    let varchar = "character varying";
+    Catalog {
+        schemas: vec!["shop".into()],
+        relations: vec![
+            table("addresses", &[("id", int8), ("user_id", int8), ("street", "text"), ("city", "text")]),
+            table("order_items", &[("order_id", int8), ("line_no", "integer"), ("product_id", int8)]),
+            table(
+                "orders",
+                &[
+                    ("id", int8),
+                    ("user_id", int8),
+                    ("shipping_address_id", int8),
+                    ("coupon_code", varchar),
+                    ("status", "text"),
+                    ("total_amount", "numeric"),
+                    ("ordered_at", "date"),
+                    ("note", "text"),
+                ],
+            ),
+            table("payments", &[("id", int8), ("order_id", int8)]),
+            table("shipments", &[("id", int8), ("order_id", int8)]),
+            table("users", &[("id", int8), ("email", varchar), ("name", "text")]),
+        ],
+    }
+}
+
+fn shop_open() -> Harness {
+    open_typed(shop().done(), Some(shop_types()), "shop.orders")
+}
+
+/// The explorer hidden (`Space b`), as the view is meant to be seen.
+fn hide_explorer(h: &mut Harness) {
+    h.key(KeyCode::Char(' '));
+    h.keys("b");
+    assert_eq!(h.app.focus, Focus::Results);
+}
+
+fn start(h: &Harness) -> String {
+    h.app.tab().doc.relations.as_ref().expect("a Relations tab").start.label()
+}
+
+/// The focused card's title.
+fn focused(h: &Harness) -> String {
+    let b = h.app.relations_boxes().expect("cards and lines");
+    b.layout.cards[b.focus].title.clone()
+}
+
+fn shot(h: &mut Harness, name: &str) {
+    assert_screen!(format!("relations_draw_{name}_en_120x40"), Lang::En, h.draw(120, 40));
+    assert_screen!(format!("relations_draw_{name}_en_80x24"), Lang::En, h.draw(80, 24));
+}
+
+/// The cells of the screen's line holding `text`, from where it starts, `text`'s width of them.
+fn cells_of(term: &Terminal<TestBackend>, text: &str) -> Vec<ratatui::buffer::Cell> {
+    let buf = term.backend().buffer();
+    let w = buf.area.width as usize;
+    for y in 0..buf.area.height {
+        let line: Vec<&str> = (0..w as u16).map(|x| buf[(x, y)].symbol()).collect();
+        let joined: String = line.concat();
+        if let Some(at) = joined.find(text) {
+            // The column of the byte offset: symbols before it, each one column here.
+            let col = joined[..at].chars().count();
+            return (col..col + text.chars().count()).map(|x| buf[(x as u16, y)].clone()).collect();
+        }
+    }
+    panic!("{text:?} not on screen");
+}
+
+/// `text` is drawn lit (the theme's warm accent, not bold), or not.
+fn lit(term: &Terminal<TestBackend>, text: &str) -> bool {
+    let th = theme::cur();
+    cells_of(term, text).iter().all(|c| c.fg == th.relations_lit() && !c.modifier.contains(Modifier::BOLD))
+}
+
+/// The shop example in each density at 120x40 and 80x24, the focus on the start.
+#[test]
+fn snapshots_of_each_density() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    shot(&mut h, "keys");
+    assert_screen!("relations_draw_keys_en_100x30", Lang::En, h.draw(100, 30));
+    h.keys("c");
+    assert_eq!(h.app.tab().doc.relations.as_ref().unwrap().density, Density::Names);
+    shot(&mut h, "names");
+    assert_screen!("relations_draw_names_en_100x30", Lang::En, h.draw(100, 30));
+    h.keys("c");
+    shot(&mut h, "all");
+    h.keys("c");
+    assert_eq!(h.app.tab().doc.relations.as_ref().unwrap().density, Density::Keys);
+    assert!(h.sent().is_empty(), "drawing sends nothing");
+}
+
+/// The hit rectangle of the card titled `title`, as last drawn.
+fn card_at(h: &Harness, title: &str) -> (u16, u16) {
+    let b = h.app.relations_boxes().expect("cards and lines");
+    let i = b.layout.cards.iter().position(|c| c.title == title).unwrap_or_else(|| panic!("no card {title}"));
+    let r = h.app.tab().doc.relations.as_ref().unwrap();
+    let (rect, _) = r.hits.iter().find(|h| h.1 == i).unwrap_or_else(|| panic!("{title} not drawn"));
+    (rect.x + 2, rect.y + 1)
+}
+
+/// Focus on a neighbour lights it, its line and the key rows at both ends, and spells the
+/// relation out; on the starting card every relation is lit.
+#[test]
+fn focus_lights_the_cards_relations() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    let term = h.draw(120, 40);
+    for row in ["user_id", "shipping_address_id", "coupon_code", "order_id"] {
+        assert!(lit(&term, row), "{row} lit with the start focused");
+    }
+    assert!(!lit(&term, "email"), "a row no line reaches is not");
+    h.keys("h");
+    assert_eq!(focused(&h), "users");
+    let term = h.draw(120, 40);
+    assert!(lit(&term, "┏") && lit(&term, "┛"), "the focused card's border");
+    assert!(!lit(&term, "users"), "its title stays bold in the text colour");
+    assert!(lit(&term, "user_id"), "the start's row of the line");
+    assert!(lit(&term, "┠") && lit(&term, "─1─────┐"), "the line, its joint and its count");
+    assert!(!lit(&term, "shipping_address_id"), "another line's row");
+    assert_eq!(
+        h.app.relations_boxes().unwrap().focus_line,
+        "orders.user_id → users.id · N orders : 1 users · orders_user_id_fk, enforced · Enter start here"
+    );
+    shot(&mut h, "focus_neighbour");
+    h.keys("l");
+    assert_eq!(focused(&h), "orders");
+    h.keys("l");
+    assert_eq!(focused(&h), "order_items");
+    h.keys("j");
+    assert_eq!(focused(&h), "payments");
+    let term = h.draw(120, 40);
+    assert!(lit(&term, "├────N"), "the branch of the shared trunk");
+    shot(&mut h, "focus_trunk");
+}
+
+/// `j` `k` walk a lane, `h` `l` cross to the nearest card of the next lane with cards, `g g`
+/// `G` go to the ends of the lane, `Ctrl+D` `Ctrl+U` half a page.
+#[test]
+fn the_keys_walk_the_cards() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    h.draw(120, 40);
+    h.keys("j");
+    assert_eq!(focused(&h), "orders", "the middle lane has the start only");
+    h.keys("h");
+    assert_eq!(focused(&h), "users");
+    h.key(KeyCode::Down);
+    assert_eq!(focused(&h), "addresses");
+    h.keys("j");
+    assert_eq!(focused(&h), "promo.coupons");
+    h.keys("j");
+    assert_eq!(focused(&h), "promo.coupons", "the end of the lane");
+    h.key(KeyCode::Up);
+    assert_eq!(focused(&h), "addresses");
+    h.keys("h");
+    assert_eq!(focused(&h), "addresses", "no lane further left");
+    h.keys("gg");
+    assert_eq!(focused(&h), "users");
+    h.keys("G");
+    assert_eq!(focused(&h), "promo.coupons");
+    h.key(KeyCode::Right);
+    assert_eq!(focused(&h), "orders");
+    h.keys("l");
+    assert_eq!(focused(&h), "order_items");
+    h.ctrl('d');
+    assert_eq!(focused(&h), "shipments", "half a page down the lane");
+    h.ctrl('u');
+    assert_eq!(focused(&h), "order_items");
+    h.key(KeyCode::Left);
+    assert_eq!(focused(&h), "orders");
+    assert!(h.sent().is_empty());
+}
+
+/// `Enter` starts from the focused table; a table the keys do not hold is said.
+#[test]
+fn enter_starts_from_the_focused_table() {
+    let mut h = shop_open();
+    h.keys("hG");
+    h.key(KeyCode::Enter);
+    assert_eq!(start(&h), "shop.orders");
+    assert!(h.status(120, 40).contains("not a table among the keys read"));
+    h.keys("gg");
+    h.key(KeyCode::Enter);
+    assert_eq!(start(&h), "shop.users");
+    assert_eq!(focused(&h), "users", "the focus goes to the new start");
+    h.key(KeyCode::Backspace);
+    assert_eq!(start(&h), "shop.orders");
+}
+
+/// `c` cycles every column, keys only (the default) and table names, keeping the focus.
+#[test]
+fn c_cycles_the_columns_shown() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    h.keys("h");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Columns: keys only (c)") && screen.contains("… 3 more columns"), "{screen}");
+    h.keys("c");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Columns: table names (c)") && !screen.contains("PK id"), "{screen}");
+    assert_eq!(focused(&h), "users");
+    h.keys("c");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("Columns: every column (c)") && screen.contains("created_at"), "{screen}");
+    assert!(!screen.contains("more columns"), "{screen}");
+}
+
+/// `t` opens the focused table's rows in a table tab, `D` its DDL in a DDL tab.
+#[test]
+fn t_and_d_open_the_focused_tables_rows_and_ddl() {
+    let mut h = shop_open();
+    h.keys("h");
+    h.keys("t");
+    assert!(h.app.tab().is_table());
+    assert_eq!(h.app.tab().doc.table.as_ref().map(|t| t.label()).as_deref(), Some("shop.users"));
+    assert!(h.sent().iter().any(|c| matches!(c, DbCommand::Execute { .. })), "its rows are read");
+    h.command("relations shop.orders");
+    assert_eq!(focused(&h), "users", "the tab kept its focus");
+    h.keys("D");
+    assert!(h.app.tab().is_ddl());
+    let object = h.app.tab().doc.ddl.as_ref().map(|d| d.object.clone());
+    assert_eq!(
+        object,
+        Some(datarig_core::driver::ddl::DdlObject::Relation { schema: "shop".into(), name: "users".into() })
+    );
+    h.command("relations shop.orders");
+    h.keys("hG");
+    let tabs = h.app.tabs.len();
+    h.keys("t");
+    assert_eq!(h.app.tabs.len(), tabs, "a table the keys do not hold opens nothing");
+    assert!(h.status(120, 40).contains("not a table among the keys read"));
+}
+
+/// `y` copies the focused line's join condition, its names quoted for the engine; on the start
+/// there is no line of its own.
+#[test]
+fn y_copies_the_join_condition() {
+    let mut h = shop_open();
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.keys("y");
+    assert!(clip.last().is_none());
+    assert!(h.status(120, 40).contains("no line of its own"));
+    h.keys("h");
+    h.keys("y");
+    assert_eq!(clip.last().as_deref(), Some("o.user_id = u.id"));
+    assert!(h.status(120, 40).contains("Copied the join condition"));
+    h.keys("ll");
+    h.keys("y");
+    assert_eq!(clip.last().as_deref(), Some("o.order_id = o2.id"), "the same letter twice");
+    h.keys("hhG");
+    h.keys("y");
+    assert_eq!(clip.last().as_deref(), Some("o.coupon_code = c.code"), "a named target's columns");
+    // A name that needs quotes is quoted.
+    let mut c = Cat::new();
+    c.table(1, "shop", "Users", &["User Id"]);
+    c.table(2, "shop", "orders", &["id", "user"]);
+    c.fk("o_u", 2, 2, 1, LinkState::Enforced);
+    let mut h = open_with(c.done(), "shop.orders");
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.keys("hy");
+    assert_eq!(clip.last().as_deref(), Some("o.\"user\" = u.\"User Id\""));
+}
+
+/// `i` shows the focused line in full: its name, columns and whether each may be NULL, the
+/// key it references, its state and counts; MySQL's links say rows written with checks off
+/// are not checked again.
+#[test]
+fn i_shows_the_focused_line_in_full() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    h.keys("hj");
+    h.keys("i");
+    let screen = h.screen(120, 40);
+    for want in [
+        "Link orders_address_fk",
+        "shop.orders references shop.addresses",
+        "shipping_address_id (may be NULL) → id",
+        "It references the primary key",
+        "State: enforced",
+        "each orders row has 0 or 1 addresses row; each addresses row has N orders rows",
+    ] {
+        assert!(screen.contains(want), "{want:?} in\n{screen}");
+    }
+    shot(&mut h, "details");
+    h.key(KeyCode::Esc);
+    assert!(h.overlay_kind().is_none());
+    let mut c = shop();
+    c.fk("payments_order_id_fk", T_PAYMENTS, 2, T_ORDERS, LinkState::Enforced);
+    let mut k = c.done();
+    if let Links::Read(links) = k.links().clone() {
+        let links = links.into_iter().map(|l| Link { state: LinkState::CheckedOnWrite, ..l }).collect();
+        k.set_links(Links::Read(links));
+    }
+    let mut h = open_with(k, "shop.orders");
+    h.keys("hi");
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("State: checked on write"), "{screen}");
+    assert!(screen.contains("Rows written while foreign key checks were off are not checked again"), "{screen}");
+}
+
+/// `<` `>` and the wheel move the view, which then stays put until the focus moves.
+#[test]
+fn the_view_pans_with_keys_and_the_wheel() {
+    let mut h = shop_open();
+    h.draw(80, 24);
+    let at = |h: &Harness| {
+        let r = h.app.tab().doc.relations.as_ref().unwrap();
+        (r.pan, r.scroll, r.detached)
+    };
+    let (pan, ..) = at(&h);
+    assert!(pan > 0, "the starting card in view");
+    h.keys("<");
+    h.draw(80, 24);
+    assert_eq!(at(&h), (pan - 8, 0, true));
+    h.keys(">>");
+    h.draw(80, 24);
+    assert_eq!(at(&h).0, pan + 8, "{:?}", at(&h));
+    let results = h.app.layout.results;
+    h.mouse(MouseEventKind::ScrollDown, results.x + 10, results.y + 5);
+    h.draw(80, 24);
+    assert_eq!(at(&h).1, 3, "the wheel scrolls");
+    h.mouse_mod(MouseEventKind::ScrollUp, results.x + 10, results.y + 5, KeyModifiers::SHIFT);
+    h.draw(80, 24);
+    assert_eq!(at(&h).0, pan + 4, "Shift+wheel sideways");
+    h.keys("l");
+    h.draw(80, 24);
+    assert!(!at(&h).2, "the focus moved: the view follows it again");
+    assert_eq!(focused(&h), "order_items");
+}
+
+/// A click focuses a card and lights it, a double click starts there; a right click focuses
+/// and opens the card's menu.
+#[test]
+fn the_mouse_focuses_and_starts() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    h.draw(120, 40);
+    let (x, y) = card_at(&h, "payments");
+    h.mouse(MouseEventKind::Down(MouseButton::Left), x, y);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), x, y);
+    assert_eq!(focused(&h), "payments");
+    assert!(lit(&h.draw(120, 40), "┏"));
+    h.app.focus = Focus::Tree;
+    h.mouse(MouseEventKind::Down(MouseButton::Left), x, y);
+    assert_eq!(h.app.focus, Focus::Results);
+    assert_eq!(start(&h), "shop.payments", "a double click starts there");
+    h.draw(120, 40);
+    let (x, y) = card_at(&h, "orders");
+    h.mouse(MouseEventKind::Down(MouseButton::Right), x, y);
+    assert_eq!(focused(&h), "orders");
+    let labels = h.menu_labels();
+    assert!(
+        labels.starts_with(&["Start here".to_string(), "Open its rows".into(), "Show its DDL".into()]),
+        "{labels:?}"
+    );
+}
+
+/// `Space Space` and `Shift+F10` open the focused card's menu: start here, its rows, its DDL,
+/// the join condition and the line's details, then the tab's; its items run on the card.
+#[test]
+fn the_action_menu_is_the_focused_cards() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    h.keys("h");
+    h.draw(120, 40);
+    h.key(KeyCode::Char(' '));
+    h.key(KeyCode::Char(' '));
+    let labels = h.menu_labels();
+    let want = ["Start here", "Open its rows", "Show its DDL", "Copy the join condition", "Details of the line"];
+    assert_eq!(labels[..5], want, "{labels:?}");
+    assert!(labels.iter().any(|l| l == "Close tab"), "then the tab's: {labels:?}");
+    assert!(h.screen(120, 40).contains(" users "), "named after the card");
+    h.menu_pick("Start here");
+    assert_eq!(start(&h), "shop.users");
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.keys("l");
+    h.key_mod(KeyCode::F(10), KeyModifiers::SHIFT);
+    h.menu_pick("Copy the join condition");
+    assert_eq!(clip.last().as_deref(), Some("o.user_id = u.id"));
+}
+
+/// `/` lists the tables and columns of the keys; typing filters, `Enter` starts at the hit;
+/// `n` and `N` start at the next and previous table the search finds.
+#[test]
+fn search_starts_at_a_table_or_column() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    h.keys("n");
+    assert_eq!(start(&h), "shop.orders");
+    assert!(h.status(120, 40).contains("No search yet: / searches tables and columns"));
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    h.keys("/");
+    h.type_text("order_id");
+    // A count beside the popup is whole or not drawn: never cut by the popup's margin.
+    for (w, rows) in [(120, 40), (100, 30), (80, 24)] {
+        let screen = h.screen(w, rows);
+        assert!(no_cut_count(&screen), "a count cut by the popup at {w}x{rows}:\n{screen}");
+    }
+    shot(&mut h, "search");
+    h.key(KeyCode::Enter);
+    assert!(h.overlay_kind().is_none());
+    assert_eq!(start(&h), "shop.order_items");
+    h.keys("n");
+    assert_eq!(start(&h), "shop.payments");
+    h.keys("n");
+    assert_eq!(start(&h), "shop.shipments");
+    h.keys("n");
+    assert_eq!(start(&h), "shop.order_items", "round again");
+    h.keys("N");
+    assert_eq!(start(&h), "shop.shipments");
+    h.key(KeyCode::Backspace);
+    assert_eq!(start(&h), "shop.order_items", "each hit is a start to go back to");
+    h.keys("/");
+    h.type_text("zzz");
+    h.key(KeyCode::Enter);
+    assert_eq!(start(&h), "shop.order_items", "no hit: nothing to start at");
+    h.key(KeyCode::Esc);
+    h.key(KeyCode::Esc);
+    assert!(h.overlay_kind().is_none());
+    assert!(h.sent().is_empty());
+}
+
+/// A self-reference is a loop on the right of the starting card.
+#[test]
+fn a_self_reference_is_a_loop() {
+    let mut c = Cat::new();
+    c.table(1, "hr", "employees", &["id", "manager_id", "name", "team_id"]).nullable(1, 2);
+    c.table(2, "hr", "teams", &["id", "name"]);
+    c.fk("employees_manager_fk", 1, 2, 1, LinkState::Enforced);
+    c.fk("employees_team_fk", 1, 4, 2, LinkState::Enforced);
+    let mut h = open_with(c.done(), "hr.employees");
+    hide_explorer(&mut h);
+    shot(&mut h, "self_reference");
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.keys("y");
+    assert_eq!(clip.last().as_deref(), Some("e.manager_id = e2.id"), "the starting card's own line");
+}
+
+/// A starting table referenced by 150 tables: the right lane scrolls with the focus.
+#[test]
+fn a_hundred_and_fifty_referencing_tables_scroll() {
+    let mut c = Cat::new();
+    c.table(1, "app", "accounts", &["id", "name"]);
+    for i in 0..150 {
+        let id = 100 + i;
+        c.table(id, "app", &format!("t{i:03}"), &["id", "account_id", "body"]);
+        c.fk(&format!("t{i:03}_account_fk"), id, 2, 1, LinkState::Enforced);
+    }
+    let mut h = open_with(c.done(), "app.accounts");
+    hide_explorer(&mut h);
+    h.keys("lG");
+    assert_eq!(focused(&h), "t149");
+    h.draw(120, 40);
+    assert!(h.app.tab().doc.relations.as_ref().unwrap().scroll > 600, "scrolled to the last card");
+    shot(&mut h, "scrolled");
+    h.keys("gg");
+    assert_eq!(focused(&h), "t000");
+}
+
+/// A link the server does not check on every row is dashed and said in the legend; MySQL's
+/// links say rows written with checks off are not checked again; a table the server names
+/// only by its id is a dashed card that says it cannot be seen.
+#[test]
+fn stubs_and_notes() {
+    let mut c = Cat::new();
+    c.table(1, "shop", "users", &["id"]);
+    c.table(2, "shop", "orders", &["id", "user_id", "store_id"]);
+    c.table(3, "shop", "refunds", &["id", "order_id"]);
+    c.fk("orders_user_fk", 2, 2, 1, LinkState::CheckedOnWrite);
+    c.fk("orders_store_fk", 2, 3, 99, LinkState::CheckedOnWrite);
+    c.fk("refunds_order_fk", 3, 2, 2, LinkState::NotValidated);
+    let mut h = open_with(c.done(), "shop.orders");
+    hide_explorer(&mut h);
+    let screen = h.screen(120, 40);
+    for want in
+        ["╰ cannot see ", "┆       …", "unknown table", "┄┄", "╌╌╌", "notes: Links from tables", "(I reads them)"]
+    {
+        assert!(screen.contains(want), "{want:?} in\n{screen}");
+    }
+    h.keys("I");
+    let screen = h.screen(120, 40);
+    for want in [
+        "A dashed line is a link the server does not check on every row",
+        "Rows written while foreign key checks were off are not checked again",
+        "Links from tables you cannot see are not known",
+    ] {
+        assert!(screen.contains(want), "{want:?} in\n{screen}");
+    }
+    h.key(KeyCode::Esc);
+    assert!(h.overlay_kind().is_none());
+    shot(&mut h, "stubs_and_notes");
+}
+
+/// Names in Chinese, Japanese or Korean are cut by display width; a wide character a card's
+/// edge or the view's would cut is a blank.
+#[test]
+fn cjk_names() {
+    let mut c = Cat::new();
+    c.table(1, "商店", "用户", &["编号", "电子邮件地址非常长的列名称"]).sets(1, &[1], &[2]);
+    c.table(2, "商店", "订单", &["编号", "用户编号", "金额"]);
+    c.fk("订单_用户_fk", 2, 2, 1, LinkState::Enforced);
+    let mut h = open_with(c.done(), "商店.订单");
+    hide_explorer(&mut h);
+    h.keys("h");
+    shot(&mut h, "cjk");
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.keys("y");
+    assert_eq!(clip.last().as_deref(), Some("t.\"用户编号\" = t2.\"编号\""));
+}
+
+/// The header keeps whole parts, the start first, then the density, when the keys were read and
+/// the search key; a narrow screen leaves out the last ones, never half a word.
+#[test]
+fn the_header_keeps_whole_parts() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    let line = |h: &mut Harness, w: u16| h.screen(w, 30).lines().nth(2).unwrap_or_default().to_string();
+    let full = "Start: shop.orders    Columns: keys only (c)    Read: 14:03 (r)    Search: /";
+    assert!(line(&mut h, 120).contains(&format!("│ {full} ")));
+    let at_80 = line(&mut h, 80);
+    assert!(at_80.contains(&format!("│ {full} │")), "{at_80}");
+    // With the explorer shown, the panel is narrower still.
+    hide_explorer(&mut h);
+    let narrow = line(&mut h, 80);
+    assert!(narrow.contains("│ Start: shop.orders    Columns: keys only (c)    "), "{narrow}");
+    assert!(!narrow.contains("Read") && !narrow.contains("Search"), "{narrow}");
+}
+
+/// A layout as wide as the view shows whole, with nothing to pan; one column more and the
+/// cards give up their types first; narrower still, the view pans, a mark on the panel's
+/// border on the side there is more.
+#[test]
+fn the_view_fits_the_panel_exactly_or_pans_with_marks() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    let width = h.app.relations_boxes().unwrap().layout.width as u16;
+    // The panel's borders and the blank column on each side of the view.
+    let fits = width + 4;
+    let screen = h.screen(fits, 40);
+    assert!(!screen.contains('‹') && !screen.contains('›'), "{screen}");
+    assert!(screen.contains("╮ │"), "order_items' right border whole:\n{screen}");
+    assert!(screen.contains("bigint"), "the types shown:\n{screen}");
+    let pan = |h: &Harness| h.app.tab().doc.relations.as_ref().unwrap().pan;
+    h.keys(">");
+    h.draw(fits, 40);
+    assert_eq!(pan(&h), 0, "nothing to pan to");
+    let screen = h.screen(fits - 1, 40);
+    assert!(!screen.contains("bigint") && !screen.contains('›'), "the types go before the view pans:\n{screen}");
+    assert!(screen.contains("shipping_address_id ?"), "the ? after the name:\n{screen}");
+    let narrow = h.app.relations_boxes_fit(Fit::Short, None).unwrap().layout.width;
+    let screen = h.screen(narrow as u16 + 3, 40);
+    assert!(screen.contains("+3") && screen.contains("›") && !screen.contains('‹'), "{screen}");
+    h.keys(">");
+    let screen = h.screen(narrow as u16 + 3, 40);
+    assert_eq!(pan(&h), 1);
+    assert!(screen.contains('‹') && !screen.contains('›'), "{screen}");
+    h.keys("l");
+    h.draw(fits, 40);
+    assert_eq!(pan(&h), 0, "back to a width that fits: not panned");
+}
+
+/// No count on `screen` is cut: a cut `0..1` leaves `0.`, `0..`, `..1` or `.1`, so once the
+/// whole counts are taken out, a dot is only ever between two letters (`promo.coupons`).
+fn no_cut_count(screen: &str) -> bool {
+    screen.lines().all(|line| {
+        let rest: Vec<char> = line.replace("0..1", "").chars().collect();
+        let letter = |j: Option<usize>| j.and_then(|j| rest.get(j)).is_some_and(|c| c.is_alphabetic());
+        rest.iter()
+            .enumerate()
+            .filter(|(_, c)| **c == '.')
+            .all(|(i, _)| letter(i.checked_sub(1)) && letter(Some(i + 1)))
+    })
+}
+
+/// A pan never shows part of a count: `0..1` cut by the view's edge would read as `1`. At each
+/// offset, every count on screen is whole, and the view's edge never shows one cut.
+#[test]
+fn a_pan_never_cuts_a_count() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    let full = h.app.relations_boxes_fit(Fit::Short, None).unwrap().layout.width;
+    for w in [80, 88, 97, 105, 112] {
+        h.keys(&"<".repeat(20));
+        h.draw(w, 40);
+        let (mut seen_whole, mut steps) = (0, 0);
+        loop {
+            let screen = h.screen(w, 40);
+            assert!(no_cut_count(&screen), "a cut count at width {w}:\n{screen}");
+            seen_whole += screen.matches("0..1").count();
+            let before = h.app.tab().doc.relations.as_ref().unwrap().pan;
+            h.keys(">");
+            h.draw(w, 40);
+            steps += 1;
+            if h.app.tab().doc.relations.as_ref().unwrap().pan == before || steps > full {
+                break;
+            }
+        }
+        assert!(seen_whole > 0, "0..1 seen whole at width {w}");
+    }
+}
+
+/// A table with no links is its card alone, in the middle, with its columns; the focus line says
+/// it has none. A view says it has no keys.
+#[test]
+fn a_table_with_no_links_is_its_card_alone() {
+    let mut c = shop();
+    c.table(30, "analytics", "events", &["id", "kind", "payload", "at"]).nullable(30, 3);
+    let mut h = open_with(c.done(), "analytics.events");
+    hide_explorer(&mut h);
+    let b = h.app.relations_boxes().expect("the card alone");
+    assert_eq!((b.layout.cards.len(), b.layout.routes.len()), (1, 0));
+    assert_eq!(b.focus_line, "No table references it, and it references none");
+    let screen = h.screen(120, 40);
+    assert!(
+        screen.contains("╔ events ") && screen.contains("payload") && screen.contains("╚ every column"),
+        "{screen}"
+    );
+    shot(&mut h, "no_links");
+    assert!(h.sent().is_empty(), "drawing sends nothing");
+}
+
+/// Two tables reference one key on one trunk, one through a `NOT NULL` column and one through
+/// a column that may be NULL. With the start focused both lines are lit: the trunk shows the
+/// most general count of the two (`0..1`), which holds for each; focus on one of them shows its
+/// own.
+#[test]
+fn a_lit_trunk_shows_the_most_general_count() {
+    let mut c = Cat::new();
+    c.table(1, "s", "teams", &["id", "name"]);
+    c.table(2, "s", "members", &["id", "team_id"]);
+    c.table(3, "s", "visitors", &["id", "team_id"]).nullable(3, 2);
+    c.fk("members_team_fk", 2, 2, 1, LinkState::Enforced);
+    c.fk("visitors_team_fk", 3, 2, 1, LinkState::Enforced);
+    let mut h = open_with(c.done(), "s.teams");
+    hide_explorer(&mut h);
+    let b = h.app.relations_boxes().expect("cards and lines");
+    assert_eq!(b.layout.routes.len(), 2);
+    assert_eq!(b.layout.routes[0].trunk, b.layout.routes[1].trunk, "one trunk");
+    assert_eq!(b.lit.routes.len(), 2, "the start lights both");
+    let labels: Vec<&str> = b.start_ends.iter().map(|e| e.label()).collect();
+    assert_eq!(labels, ["0..1", "0..1"]);
+    h.keys("l");
+    assert_eq!(focused(&h), "members");
+    let b = h.app.relations_boxes().expect("cards and lines");
+    let labels: Vec<&str> = b.start_ends.iter().map(|e| e.label()).collect();
+    assert_eq!(labels, ["1", "1"], "the focused line's own count");
+}
+
+/// A table whose one relation is a reference to itself keeps its card in every density (in
+/// table names the loop has no rows to run between and is a stub), and `c` cycles back to keys
+/// only.
+#[test]
+fn c_cycles_a_table_that_only_references_itself() {
+    let mut c = Cat::new();
+    c.table(1, "hr", "employees", &["id", "manager_id", "name"]).nullable(1, 2);
+    c.fk("employees_manager_fk", 1, 2, 1, LinkState::Enforced);
+    let mut h = open_with(c.done(), "hr.employees");
+    hide_explorer(&mut h);
+    let density = |h: &Harness| h.app.tab().doc.relations.as_ref().unwrap().density;
+    for want in [Density::Names, Density::All, Density::Keys] {
+        h.keys("c");
+        assert_eq!(density(&h), want);
+        let b = h.app.relations_boxes().unwrap_or_else(|| panic!("the card in {want:?}"));
+        assert_eq!(b.layout.cards.len(), 1);
+        let screen = h.screen(120, 40);
+        let card = if want == Density::Names { "║ employees ║" } else { "╔ employees " };
+        assert!(screen.contains(card), "{want:?}: {screen}");
+        // Table names: no rows to loop between, the focus line says the link; else a loop.
+        let link = match want {
+            Density::Names => "employees: the starting table · its 1 link lit",
+            _ => "employees.manager_id → employees.id",
+        };
+        assert!(screen.contains(link), "{want:?}: {screen}");
+    }
+}

@@ -1,6 +1,7 @@
 use super::*;
 use datarig_core::driver::keys::{Collation, KeyKind, KeySets, Link, LinkState};
 use datarig_core::relations::build;
+use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use std::collections::BTreeMap;
 
 /// A catalogue under construction: every table's column 1 is its primary key, every column
@@ -103,7 +104,7 @@ fn shop() -> Cat {
 
 fn lay(c: &mut Cat, start: u32, density: Density) -> Layout {
     let (k, g) = c.graph();
-    let l = layout(&k, &g, start, density).expect("a layout");
+    let l = layout(&k, &g, start, density, Fit::Full, None, None).expect("a layout");
     check(&l);
     l
 }
@@ -116,8 +117,9 @@ fn route(l: &Layout, card: usize) -> &Route {
     l.routes.iter().find(|r| r.card == card).expect("a route")
 }
 
-fn texts(c: &TableCard) -> Vec<&str> {
-    c.rows.iter().map(|r| r.text.as_str()).collect()
+/// Each row's name, with the table a reference names after it.
+fn texts(c: &TableCard) -> Vec<String> {
+    c.rows.iter().map(|r| r.note.as_ref().map_or_else(|| r.text.clone(), |n| format!("{} {n}", r.text))).collect()
 }
 
 /// The three parts of a route, each from one cell to another.
@@ -142,9 +144,24 @@ fn start_cells(r: &Route) -> Vec<(usize, usize)> {
     if r.card == START { vec![r.points[0], r.points[3]] } else { vec![r.points[0]] }
 }
 
+/// The rows a route's vertical part spans.
+fn vertical(r: &Route) -> (usize, usize) {
+    (r.points[1].1.min(r.points[2].1), r.points[1].1.max(r.points[2].1))
+}
+
+/// The rows the routes of trunk `t` span on their track.
+fn trunk_span(l: &Layout, t: usize) -> (usize, usize) {
+    let spans = l.routes.iter().filter(|r| r.trunk == t).map(vertical);
+    (spans.clone().map(|s| s.0).min().unwrap_or(0), spans.map(|s| s.1).max().unwrap_or(0))
+}
+
 /// What every layout keeps: lines meet only where they leave one key of the starting card or
-/// share a trunk, no line runs through a card, cards do not overlap, every link of the starting
-/// table is a line or a stub once, and the lanes hold every card once.
+/// share a trunk; two trunks share a column only a blank row or more apart; lines side by side
+/// keep a blank column between them; every label has a cell of line between it and its card's
+/// border and stays inside its gutter (a cell of line before the track too, but at the far end
+/// of the left lane, where it may meet the corner), so none is cut; no line runs through a
+/// card, cards do not overlap, every link of the starting table is a line or a stub once, and
+/// the lanes hold every card once.
 fn check(l: &Layout) {
     for (i, a) in l.routes.iter().enumerate() {
         for b in &l.routes[i + 1..] {
@@ -152,7 +169,14 @@ fn check(l: &Layout) {
                 assert_eq!(a.track, b.track, "one trunk, one track");
                 continue;
             }
-            assert_ne!(a.track, b.track, "two trunks on one track: {a:?} {b:?}");
+            if a.track == b.track {
+                let (sa, sb) = (trunk_span(l, a.trunk), trunk_span(l, b.trunk));
+                assert!(sa.1 + 1 < sb.0 || sb.1 + 1 < sa.0, "two trunks touch on one track:\n{}", picture(l));
+            }
+            let (va, vb) = (vertical(a), vertical(b));
+            if a.track.abs_diff(b.track) == 1 && va.0 < va.1 && vb.0 < vb.1 {
+                assert!(va.1 < vb.0 || vb.1 < va.0, "lines side by side touch:\n{}", picture(l));
+            }
             let shared: Vec<(usize, usize)> =
                 start_cells(a).into_iter().filter(|c| start_cells(b).contains(c)).collect();
             for sa in segments(a) {
@@ -179,6 +203,15 @@ fn check(l: &Layout) {
         assert!(c.y < fy && fy < c.y + c.h - 1, "the line ends on a row of its card");
         let s = &l.cards[START];
         assert!(a.points[0].0 + 1 == s.x || a.points[0].0 == s.x + s.w, "the line leaves beside the start");
+        // The labels: a cell of line, the label, a cell of line at least before the track.
+        let near = l.routes.iter().filter(|r| r.trunk == a.trunk).map(|r| r.start_end.width()).max().unwrap_or(0);
+        let (p0, p3, far) = (a.points[0].0, a.points[3].0, a.far_end.width());
+        let room = match (a.lane, a.card == START) {
+            (_, true) => p0 + near.max(far) + 2 <= a.track,
+            (Lane::Left, _) => p3 + far < a.track && a.track + near + 2 <= p0,
+            _ => p0 + near + 2 <= a.track && a.track + far + 2 <= p3,
+        };
+        assert!(room, "no room for the labels of {a:?}:\n{}", picture(l));
     }
     for (i, a) in l.cards.iter().enumerate() {
         for b in &l.cards[i + 1..] {
@@ -354,8 +387,10 @@ fn no_two_lines_cross_in_generated_graphs() {
             });
         }
         let (k, g) = c.graph();
-        for density in [Density::All, Density::Keys, Density::Names] {
-            let l = layout(&k, &g, 1, density).expect("a layout");
+        for (density, fit) in
+            [Density::All, Density::Keys, Density::Names].into_iter().flat_map(|d| Fit::ALL.map(|f| (d, f)))
+        {
+            let l = layout(&k, &g, 1, density, fit, None, None).expect("a layout");
             let edges = g.neighbourhood(1);
             assert_eq!(
                 l.routes.len() + l.mentions.len(),
@@ -388,13 +423,13 @@ fn second_links_and_links_between_neighbours_are_named_in_rows() {
     let l = lay(&mut c, ORDERS, Density::Keys);
     let (users, u) = card(&l, "users");
     assert_eq!(l.routes.iter().filter(|r| r.card == users).count(), 1, "one line per card");
-    assert!(texts(u).contains(&"note → orders"), "{:?}", texts(u));
-    assert!(texts(&l.cards[START]).contains(&"note → users"));
+    assert!(texts(u).contains(&"note → orders".to_string()), "{:?}", texts(u));
+    assert!(texts(&l.cards[START]).contains(&"note → users".to_string()));
     let (_, a) = card(&l, "addresses");
-    assert!(texts(a).contains(&"user_id → users"), "between two cards of the view: named, not drawn");
+    assert!(texts(a).contains(&"user_id → users".to_string()), "between two cards of the view: named, not drawn");
     let (_, items) = card(&l, "order_items");
-    assert!(texts(items).contains(&"product_id → products"), "out of the view");
-    assert!(texts(items).contains(&"order_id"), "the drawn line's row names nothing");
+    assert!(texts(items).contains(&"product_id → products".to_string()), "out of the view");
+    assert!(texts(items).contains(&"order_id".to_string()), "the drawn line's row names nothing");
     let m: Vec<(usize, usize)> = l.mentions.iter().map(|m| (m.card, m.other)).collect();
     assert_eq!(m, [(START, users), (users, START)]);
     // Focus on users lights its line, both stubs and the key rows at both ends.
@@ -473,10 +508,10 @@ fn a_self_reference_is_a_loop() {
     let l = lay(&mut c, 1, Density::Keys);
     assert_eq!(l.routes.len(), 1, "only the line from employees.badge");
     assert_eq!(l.mentions.len(), 1);
-    assert_eq!(l.cards[START].rows[2].text, "manager_id → employees");
+    assert_eq!(texts(&l.cards[START])[2], "manager_id → employees");
     // Table names: no rows to loop between.
     let (k, g) = Cat::default().table(1, "s", "e", &["id", "parent"]).fk(1, 2, 1, 1).graph();
-    let l = layout(&k, &g, 1, Density::Names).expect("a layout");
+    let l = layout(&k, &g, 1, Density::Names, Fit::Full, None, None).expect("a layout");
     assert_eq!((l.routes.len(), l.mentions.len()), (0, 1));
 }
 
@@ -521,7 +556,7 @@ fn unknown_counts_are_marked() {
     let target = LinkTarget::Id { table: 2, columns: vec![1] };
     k.set_links(Links::Read(vec![Link { name: None, table: 1, columns: vec![2], target, state: LinkState::Enforced }]));
     let g = build(&k).expect("links read");
-    let l = layout(&k, &g, 1, Density::Keys).expect("a layout");
+    let l = layout(&k, &g, 1, Density::Keys, Fit::Full, None, None).expect("a layout");
     check(&l);
     let r = &l.routes[0];
     assert_eq!((r.far_end.label(), r.far_end.unknown), ("0..1", true), "nullability not read");
@@ -561,4 +596,111 @@ fn partition_columns_reach_the_root_card_by_name() {
     let l = lay(&mut c, 1, Density::Keys);
     let (venues, _) = card(&l, "venues");
     assert!(route(&l, venues).start_rows.is_empty(), "{:?}", route(&l, venues).start_rows);
+}
+
+/// The types come from the completion catalogue's relation of the same schema and name, right
+/// of the names with `?` after a column that may be NULL; a card with none there, and every
+/// card once the view gives the types up, shows `?` after the name; then the rows left out are
+/// counted in short.
+#[test]
+fn types_come_from_the_completion_catalogue() {
+    let (k, g) = shop().graph();
+    let columns = [("id", "bigint"), ("shipping_address_id", "bigint"), ("coupon_code", "character varying")];
+    let cat = Catalog {
+        schemas: vec!["shop".into()],
+        relations: vec![Relation {
+            schema: "shop".into(),
+            name: "orders".into(),
+            is_view: false,
+            columns: columns.iter().map(|(c, t)| ColumnInfo::new(*c, *t)).collect(),
+        }],
+    };
+    let slots = |c: &TableCard| c.rows.iter().map(|r| r.slot(c.typed)).collect::<Vec<_>>();
+    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&cat), None).expect("a layout");
+    check(&l);
+    let s = &l.cards[START];
+    assert!(s.typed);
+    assert_eq!(slots(s)[..4], ["bigint", "", "bigint?", "varchar?"], "user_id is not in the catalogue");
+    assert!(!card(&l, "users").1.typed, "no relation of that name: no types");
+    // Types too wide for the card: `?` after the name instead.
+    let mut wide = cat.clone();
+    wide.relations[0].columns[2] = ColumnInfo::new("coupon_code", "character varying(4000)");
+    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&wide), None).expect("a layout");
+    assert!(!l.cards[START].typed && slots(&l.cards[START])[3] == "?");
+    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::NoTypes, Some(&cat), None).expect("a layout");
+    check(&l);
+    assert!(l.cards.iter().all(|c| !c.typed));
+    assert_eq!(slots(&l.cards[START])[..4], ["", "", "?", "?"]);
+    let short = layout(&k, &g, ORDERS, Density::Keys, Fit::Short, Some(&cat), None).expect("a layout");
+    check(&short);
+    assert!(short.width <= l.width && short.fit == Fit::Short, "{} {}", short.width, l.width);
+    assert_eq!((more_text(3, true), more_text(1, false)), ("+3".to_string(), "… 1 more column".to_string()));
+}
+
+/// PostgreSQL's long standard type names show in their short forms; others as they are.
+#[test]
+fn long_type_names_are_shortened() {
+    for (long, short) in [
+        ("character varying(255)", "varchar(255)"),
+        ("character varying", "varchar"),
+        ("timestamp with time zone", "timestamptz"),
+        ("timestamp(3) without time zone", "timestamp(3)"),
+        ("time(6) with time zone", "time(6)tz"),
+        ("double precision[]", "float8[]"),
+        ("character(2)", "character(2)"),
+        ("numeric(12,2)", "numeric(12,2)"),
+        ("varchar(20)", "varchar(20)"),
+    ] {
+        assert_eq!(short_type(long), short, "{long}");
+    }
+}
+
+/// Neighbouring tracks whose lines are rows apart share a column; lines side by side keep a
+/// blank column between them; the gutters leave each label its room.
+#[test]
+fn the_shop_gutters_follow_the_label_rules() {
+    let l = lay(&mut shop(), ORDERS, Density::Keys);
+    let track = |t: &str| route(&l, card(&l, t).0).track;
+    assert_eq!(track("users"), track("promo.coupons"), "rows apart: one column\n{}", picture(&l));
+    assert_eq!(track("promo.coupons"), track("addresses") + 2, "a blank column between");
+    let left_w = l.cards[l.lanes[0][0]].w;
+    assert_eq!(l.cards[START].x - left_w, 11, "the left gutter");
+    let s = &l.cards[START];
+    let right = &l.cards[l.lanes[2][0]];
+    assert_eq!(right.x - (s.x + s.w), 10, "the right gutter");
+}
+
+/// A lane whose types do not fit its cards' usual width widens into the room the view has left;
+/// without that room its cards give their types up, all of a lane's together.
+#[test]
+fn a_lane_widens_for_its_types_when_the_view_has_room() {
+    let (k, g) = shop().graph();
+    let table = |name: &str, columns: &[(&str, &str)]| Relation {
+        schema: "shop".into(),
+        name: name.into(),
+        is_view: false,
+        columns: columns.iter().map(|(c, t)| ColumnInfo::new(*c, *t)).collect(),
+    };
+    let cat = Catalog {
+        schemas: vec!["shop".into()],
+        relations: vec![
+            table("orders", &[("id", "bigint"), ("coupon_code", "character varying(4000)")]),
+            table("payments", &[("id", "bigint"), ("order_id", "bigint")]),
+            table("shipments", &[("id", "bigint"), ("order_id", "timestamp(6) with time zone")]),
+        ],
+    };
+    let at = |room: Option<usize>| {
+        let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&cat), room).expect("a layout");
+        check(&l);
+        l
+    };
+    let narrow = at(None);
+    assert!(!narrow.cards[START].typed, "varchar(4000)? does not fit the starting card's usual width");
+    let (_, payments) = card(&narrow, "payments");
+    assert!(!payments.typed, "shipments' type does not fit: the right lane gives its types up together");
+    assert_eq!(at(Some(narrow.width)), narrow, "no room left: as without room");
+    let wide = at(Some(200));
+    assert!(wide.cards[START].typed && wide.cards[START].w > START_MAX_W, "widened for its types");
+    assert!(card(&wide, "payments").1.typed && card(&wide, "shipments").1.typed, "the right lane together");
+    assert!(wide.width <= 200);
 }

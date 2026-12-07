@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_relations_draw.rs
+expression: backend
+---
+" 1 console 1 ×  2 relations · events ×  +                                       "
+"╭ Relations · analytics.events ────────────────────────────────────────────────╮"
+"│ Start: analytics.events    Columns: keys only (c)    Read: 14:03 (r)         │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                           ╔ events ══════════════╗                           │"
+"│                           ║    PK id      bigint ║                           │"
+"│                           ║       kind           ║                           │"
+"│                           ║       payload      ? ║                           │"
+"│                           ║       at             ║                           │"
+"│                           ╚ every column ════════╝                           │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│                                                                              │"
+"│ PK FK UQ keys · type? may be NULL · 1 one · N many · 0..1 zero or one        │"
+"│ Links from tables you cannot see are not known                               │"
+"│ No table references it, and it references none                               │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" local-pg │ analytics.events             │ Enter start here · Backspace back EN "

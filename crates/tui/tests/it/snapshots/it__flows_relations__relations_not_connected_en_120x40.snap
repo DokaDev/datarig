@@ -3,7 +3,7 @@ source: crates/tui/tests/it/flows_relations.rs
 expression: backend
 ---
 "╭ Explorer ──────────────────╮ 1 console 1 ×  2 relations · orders ×  +                                                 "
-"│  ＋ New connection         │╭ Relations ─────────────────────────────────────────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│  ＋ New connection         │╭ Relations · shop.orders ───────────────────────────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
 "│▾ Connections 1             ││ Start: shop.orders                                                                     │"
 "│  ▸ ○   local-pg            ││ local-pg is not connected: r connects it and reads the relations                       │"
 "│                            ││                                                                                        │"
@@ -41,4 +41,4 @@ expression: backend
 "│                            ││                                                                                        │"
 "│                            ││                                                                                        │"
 "╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯"
-" local-pg │ Disconnected from local-pg               │ Enter start here · Backspace back · r read again · : commands EN "
+" local-pg │ Disconnected from local-pg          │ Enter start here · Backspace back · r read again · t table · D DDL EN "

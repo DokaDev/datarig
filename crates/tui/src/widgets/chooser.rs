@@ -2,7 +2,7 @@
 //! filter ([`crate::widgets::list_picker`]) and the name input dialog.
 
 use crate::app::App;
-use crate::app::chooser::{ChooserPurpose, NamePurpose};
+use crate::app::chooser::{Chooser, ChooserPurpose, NamePurpose};
 use crate::app::key_picker;
 use crate::app::overlay::OverlayKind;
 use crate::app::profiles::Field;
@@ -18,6 +18,21 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use std::path::Path;
 
+/// Where chooser `c` sits in `area`: its box, and for the Relations search the box with a blank
+/// cell around it, which it clears (the Relations view leaves out a count it would cut).
+pub(crate) fn chooser_rects(c: &Chooser, area: Rect) -> (Rect, Option<Rect>) {
+    let w = area.width.saturating_sub(8).min(56);
+    let rows = c.visible().len().clamp(1, (area.height as usize).saturating_sub(6).max(1));
+    let rect = centered(area, w, rows as u16 + 4);
+    let margin = matches!(c.purpose, ChooserPurpose::RelationsSearch(_)).then(|| {
+        let (x, y) = (rect.x.saturating_sub(1).max(area.x), rect.y.saturating_sub(1).max(area.y));
+        let right = (rect.x + rect.width + 1).min(area.x + area.width);
+        let bottom = (rect.y + rect.height + 1).min(area.y + area.height);
+        Rect::new(x, y, right - x, bottom - y)
+    });
+    (rect, margin)
+}
+
 /// Draw the chooser; returns the hardware cursor while its filter is typed.
 pub(crate) fn draw_chooser(app: &mut App, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
     let th = theme::cur();
@@ -26,9 +41,17 @@ pub(crate) fn draw_chooser(app: &mut App, area: Rect, buf: &mut Buffer) -> Optio
     let title = app.i18n.label(c.title);
     let footer = app.i18n.label(Label::ChooserKeys);
     let visible = c.visible();
-    let w = area.width.saturating_sub(8).min(56);
     let rows = visible.len().clamp(1, (area.height as usize).saturating_sub(6).max(1));
-    let rect = centered(area, w, rows as u16 + 4);
+    let (rect, margin) = chooser_rects(c, area);
+    // Over the Relations view, a blank cell around it: no piece of a card or a line touches it.
+    if let Some(m) = margin {
+        buf.set_style(m, th.base());
+        for y in m.y..m.y + m.height {
+            for x in m.x..m.x + m.width {
+                buf[(x, y)].set_symbol(" ");
+            }
+        }
+    }
     let inner = modal(rect, &title, &footer, buf);
     let iw = inner.width as usize;
     let filter_style = Style::new().fg(th.fg).bg(th.surface);

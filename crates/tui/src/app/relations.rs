@@ -7,8 +7,9 @@
 //! most linked first), the grid (`E`: the table tab's table, or the table a result's column
 //! comes from) or with `:relations [schema.table]` (`:erd`). It is bound to its profile and
 //! database: what it shows follows that connection's keys, so an answer of another database
-//! or of an earlier connection never reaches it. `Enter` starts again from the selected link's
-//! table, `Backspace` and `[` go back to the earlier start, `]` forward again.
+//! or of an earlier connection never reaches it. It shows the links as cards and lines
+//! ([`boxes`]), or as a list while there are none to draw. `Enter` starts again from the
+//! focused table, `Backspace` and `[` go back to the earlier start, `]` forward again.
 
 use super::chooser::{Chooser, ChooserPurpose};
 use super::explorer::RowKind;
@@ -19,6 +20,7 @@ use datarig_core::driver::keys::{KeyCatalog, LinkState, LinkTarget, Links};
 use datarig_core::relations::{self, Graph, Node, Stub};
 use std::cell::Cell;
 
+pub mod boxes;
 pub mod layout;
 
 thread_local! {
@@ -43,14 +45,44 @@ pub(super) fn build_graph(k: &KeyCatalog) -> Option<Graph> {
 pub enum RelationsAction {
     /// `E`: a Relations tab of the explorer's table or schema, or of the grid's table.
     Open,
+    /// The next or previous card of the focused card's lane (a link, while they are a list).
     Down,
     Up,
-    /// Start again from the selected link's table.
+    /// The lane on the left or the right.
+    Left,
+    Right,
+    /// The first or last card of the lane.
+    First,
+    Last,
+    /// The card half a page down or up the lane.
+    HalfDown,
+    HalfUp,
+    /// Start again from the focused card's table (the selected link's, in a list).
     Start,
     /// Back to the earlier start.
     Back,
     /// Forward to the start gone back from.
     Forward,
+    /// The next density: every column, keys only, table names.
+    Density,
+    /// The focused table's rows in a table tab.
+    Table,
+    /// The focused table's DDL in a DDL tab.
+    Ddl,
+    /// Copy the focused line's join condition.
+    CopyJoin,
+    /// The focused line in full.
+    Details,
+    /// The notes on what the lines say and what the keys cannot tell, in full.
+    Notes,
+    /// Move the view left or right.
+    PanLeft,
+    PanRight,
+    /// Search the tables and columns of the keys; start at a hit.
+    Search,
+    /// Start at the next or previous hit of the last search.
+    NextHit,
+    PrevHit,
     /// Read the keys again.
     Read,
     /// Back to the explorer.
@@ -298,7 +330,7 @@ impl App {
     }
 
     /// When the keys Relations tab `t` shows were read (`14:03`).
-    fn relations_read_at(&self, t: &Tab) -> Option<String> {
+    pub(super) fn relations_read_at(&self, t: &Tab) -> Option<String> {
         let id = t.profile?;
         match self.other_database(t) {
             None => self.conns.get(id)?.keys_read.at.clone(),
@@ -330,6 +362,9 @@ impl App {
             self.focus = Focus::Tree;
             return;
         }
+        if self.relations_boxes_action(a) {
+            return;
+        }
         let view = self.relations_view(self.tab());
         let lines = view.map(|v| v.lines).unwrap_or_default();
         let Some(r) = self.tab_mut().doc.relations.as_mut() else { return };
@@ -350,26 +385,23 @@ impl App {
                 Some(Some(other)) => {
                     r.back.push(std::mem::replace(&mut r.start, other.clone()));
                     r.forward.clear();
-                    r.cursor = 0;
+                    r.restart();
                     None
                 }
                 Some(None) => Some(Label::RelationsNotATable),
             },
             RelationsAction::Back => r.back.pop().map_or(Some(Label::RelationsNoBack), |earlier| {
                 r.forward.push(std::mem::replace(&mut r.start, earlier));
-                r.cursor = 0;
+                r.restart();
                 None
             }),
             RelationsAction::Forward => r.forward.pop().map_or(Some(Label::RelationsNoForward), |later| {
                 r.back.push(std::mem::replace(&mut r.start, later));
-                r.cursor = 0;
+                r.restart();
                 None
             }),
-            RelationsAction::Open
-            | RelationsAction::Read
-            | RelationsAction::Leave
-            | RelationsAction::Referenced
-            | RelationsAction::Referencing => None,
+            // The view's own: a list has none of them.
+            _ => None,
         };
         if let Some(l) = refused {
             self.flash(Notice::new(l, Level::Info));

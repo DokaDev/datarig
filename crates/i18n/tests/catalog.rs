@@ -505,6 +505,11 @@ const SAME_IN_KO: &[&str] = &[
     // The filter dialog's SQL fields, labelled with SQL's own clauses.
     "table.dialog.sql_where",
     "table.dialog.sql_order",
+    // A link of the Relations tab: names, SQL's NOT NULL and the words of other keys joined by
+    // punctuation only.
+    "relations.focus_line",
+    "relations.detail.column",
+    "relations.detail.not_null",
 ];
 
 #[test]
