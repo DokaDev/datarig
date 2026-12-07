@@ -37,7 +37,7 @@ pub fn links_cases() -> Vec<Case<()>> {
         name: "the key catalogue holds the links between tables",
         input: (),
         expect: &[
-            (Pg, "No(NotBuilt)"),
+            (Pg, "Known(())"),
             (MySql, "Known(())"),
             (MariaDb, "Known(())"),
             (Sqlite, "No(NotBuilt)"),

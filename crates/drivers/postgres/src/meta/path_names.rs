@@ -3,7 +3,8 @@
 
 use super::ddl::{EMPTY_PATH, FIND_NAMED, FIND_RELATION, FIND_TRIGGER, FIND_TRIGGER_FUNCTION, SET_PATH};
 use super::{
-    BEGIN_READ, CATALOG, DATABASES, ENUM_CTES, KEY_COLUMNS, KEY_FOREIGN, KEY_INDEXES, SCHEMA_OBJECTS, SCHEMAS,
+    BEGIN_READ, CATALOG, DATABASES, ENUM_CTES, KEY_COLUMNS, KEY_FOREIGN, KEY_FOREIGN_18, KEY_INDEXES, SCHEMA_OBJECTS,
+    SCHEMAS,
 };
 use datarig_core::sql::risk::path_names::{bare_relations, path_names};
 
@@ -17,6 +18,7 @@ fn statements() -> Vec<(&'static str, String)> {
         ("KEY_COLUMNS", KEY_COLUMNS.to_string()),
         ("KEY_INDEXES", KEY_INDEXES.to_string()),
         ("KEY_FOREIGN", KEY_FOREIGN.to_string()),
+        ("KEY_FOREIGN_18", KEY_FOREIGN_18.to_string()),
         ("TABLE_STRUCTURE", super::structure::SQL.to_string()),
         ("ORDER_KEYS", super::order_keys::ORDER_KEYS.to_string()),
         ("TYPE_KINDS", super::type_kinds::TYPE_KINDS.to_string()),

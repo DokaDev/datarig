@@ -38,6 +38,48 @@ macro_rules! pick {
     };
 }
 
+/// Whether key column `k.k` of index `i`, the column `a`, is compared by the index as an
+/// `ORDER BY` of the column compares it: in the column's collation, with the btree class the
+/// server picks for its type ([`pick!`]). A fragment of a statement on `pg_index i` and
+/// `pg_attribute a`, with `k.k` the column's place in the index (from 0).
+macro_rules! same_order {
+    () => {
+        concat!(
+            "i.indcollation[k.k] OPERATOR(pg_catalog.=) a.attcollation AND EXISTS (
+      WITH RECURSIVE dom (t, base) AS (
+        SELECT ty.oid, ty.typbasetype FROM pg_catalog.pg_type ty WHERE ty.oid OPERATOR(pg_catalog.=) a.atttypid
+        UNION ALL
+        SELECT ty.oid, ty.typbasetype FROM dom JOIN pg_catalog.pg_type ty ON ty.oid OPERATOR(pg_catalog.=) dom.base WHERE dom.base OPERATOR(pg_catalog.<>) 0
+      ), defaults AS (
+        SELECT d.oid, d.opcintype FROM pg_catalog.pg_opclass d
+        JOIN pg_catalog.pg_am m ON m.oid OPERATOR(pg_catalog.=) d.opcmethod
+        WHERE m.amname OPERATOR(pg_catalog.=) 'btree' AND d.opcdefault
+      )
+      SELECT 1 FROM dom b
+      JOIN pg_catalog.pg_type bt ON bt.oid OPERATOR(pg_catalog.=) b.t
+      WHERE b.base OPERATOR(pg_catalog.=) 0 AND i.indclass[k.k] OPERATOR(pg_catalog.=) (
+        -- Every default btree class the base type is binary compatible with, as the server
+        -- collects them: its own, the polymorphic one an enum (`anyenum`) or an array
+        -- (`anyarray`) matches, and those of types it converts to implicitly without a
+        -- function. Ranges match none here (not taken as the same order).
+        WITH cands (oid, exact, preferred) AS (
+          SELECT d.oid, d.opcintype OPERATOR(pg_catalog.=) b.t, pt.typispreferred AND pt.typcategory OPERATOR(pg_catalog.=) bt.typcategory
+          FROM defaults d JOIN pg_catalog.pg_type pt ON pt.oid OPERATOR(pg_catalog.=) d.opcintype
+          WHERE d.opcintype OPERATOR(pg_catalog.=) b.t
+             OR (bt.typtype OPERATOR(pg_catalog.=) 'e' AND d.opcintype OPERATOR(pg_catalog.=) 'pg_catalog.anyenum'::pg_catalog.regtype)
+             OR (bt.typelem OPERATOR(pg_catalog.<>) 0 AND bt.typlen OPERATOR(pg_catalog.=) -1 AND bt.typcategory OPERATOR(pg_catalog.=) 'A'
+                 AND d.opcintype OPERATOR(pg_catalog.=) 'pg_catalog.anyarray'::pg_catalog.regtype)
+             OR EXISTS (SELECT 1 FROM pg_catalog.pg_cast cs
+                        WHERE cs.castsource OPERATOR(pg_catalog.=) b.t AND cs.casttarget OPERATOR(pg_catalog.=) d.opcintype
+                          AND cs.castmethod OPERATOR(pg_catalog.=) 'b' AND cs.castcontext OPERATOR(pg_catalog.=) 'i')
+        )
+        SELECT ",
+            pick!(),
+            "\n      ))"
+        )
+    };
+}
+
 /// [`pick!`] as text: the live tests run it on candidates of their own.
 pub const PICK: &str = pick!();
 
@@ -68,38 +110,9 @@ LEFT JOIN LATERAL (
   -- type, its domains resolved, is binary compatible with. Anything else (a range, no single
   -- class) is not taken as the same order.
   HAVING pg_catalog.count(*) OPERATOR(pg_catalog.=) i.indnkeyatts
-    AND pg_catalog.bool_and(i.indcollation[k.k] OPERATOR(pg_catalog.=) a.attcollation AND EXISTS (
-      WITH RECURSIVE dom (t, base) AS (
-        SELECT ty.oid, ty.typbasetype FROM pg_catalog.pg_type ty WHERE ty.oid OPERATOR(pg_catalog.=) a.atttypid
-        UNION ALL
-        SELECT ty.oid, ty.typbasetype FROM dom JOIN pg_catalog.pg_type ty ON ty.oid OPERATOR(pg_catalog.=) dom.base WHERE dom.base OPERATOR(pg_catalog.<>) 0
-      ), defaults AS (
-        SELECT d.oid, d.opcintype FROM pg_catalog.pg_opclass d
-        JOIN pg_catalog.pg_am m ON m.oid OPERATOR(pg_catalog.=) d.opcmethod
-        WHERE m.amname OPERATOR(pg_catalog.=) 'btree' AND d.opcdefault
-      )
-      SELECT 1 FROM dom b
-      JOIN pg_catalog.pg_type bt ON bt.oid OPERATOR(pg_catalog.=) b.t
-      WHERE b.base OPERATOR(pg_catalog.=) 0 AND i.indclass[k.k] OPERATOR(pg_catalog.=) (
-        -- Every default btree class the base type is binary compatible with, as the server
-        -- collects them: its own, the polymorphic one an enum (`anyenum`) or an array
-        -- (`anyarray`) matches, and those of types it converts to implicitly without a
-        -- function. Ranges match none here (not taken as the same order).
-        WITH cands (oid, exact, preferred) AS (
-          SELECT d.oid, d.opcintype OPERATOR(pg_catalog.=) b.t, pt.typispreferred AND pt.typcategory OPERATOR(pg_catalog.=) bt.typcategory
-          FROM defaults d JOIN pg_catalog.pg_type pt ON pt.oid OPERATOR(pg_catalog.=) d.opcintype
-          WHERE d.opcintype OPERATOR(pg_catalog.=) b.t
-             OR (bt.typtype OPERATOR(pg_catalog.=) 'e' AND d.opcintype OPERATOR(pg_catalog.=) 'pg_catalog.anyenum'::pg_catalog.regtype)
-             OR (bt.typelem OPERATOR(pg_catalog.<>) 0 AND bt.typlen OPERATOR(pg_catalog.=) -1 AND bt.typcategory OPERATOR(pg_catalog.=) 'A'
-                 AND d.opcintype OPERATOR(pg_catalog.=) 'pg_catalog.anyarray'::pg_catalog.regtype)
-             OR EXISTS (SELECT 1 FROM pg_catalog.pg_cast cs
-                        WHERE cs.castsource OPERATOR(pg_catalog.=) b.t AND cs.casttarget OPERATOR(pg_catalog.=) d.opcintype
-                          AND cs.castmethod OPERATOR(pg_catalog.=) 'b' AND cs.castcontext OPERATOR(pg_catalog.=) 'i')
-        )
-        SELECT ",
-    pick!(),
-    "
-      )))
+    AND pg_catalog.bool_and(",
+    same_order!(),
+    ")
 ) x ON true
 LEFT JOIN LATERAL (
   -- Per column, in the table's order: whether its collation is deterministic (a column of no
