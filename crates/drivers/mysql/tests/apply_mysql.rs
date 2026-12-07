@@ -624,6 +624,40 @@ async fn one_or_all_is_refused_where_a_temporary_table_has_an_invisible_column_m
     assert_eq!(cells(&c.rows(&permanent).await), [[Some("1"), Some("same")], [Some("1"), Some("same")]]);
 }
 
+/// The same under a session row limit (`sql_select_limit`) that cuts `SHOW COLUMNS` to just the
+/// columns the rows were compared on: above the rows' count, so the checks' reset of the limit
+/// does not cover it. The read of the columns lists them all the same, and nothing changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_column_read_is_not_cut_by_the_sessions_row_limit() {
+    let Some(url) = url("the_column_read_is_not_cut_by_the_sessions_row_limit") else { return };
+    let t = Table::make(
+        &url,
+        "shadowlim",
+        &["CREATE TABLE {t} (k INT, v VARCHAR(10), a INT)", "INSERT INTO {t} VALUES (1, 'same', 0), (1, 'same', 0)"],
+    )
+    .await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok(&format!("CREATE TEMPORARY TABLE {} (k INT, v VARCHAR(10), a INT, w VARCHAR(10) INVISIBLE)", t.q())).await;
+    c.ok(&format!("INSERT INTO {} (k, v, a, w) VALUES (1, 'same', 0, 'p'), (1, 'same', 0, 'q')", t.q())).await;
+    let select = format!("SELECT k, v, a FROM {}", t.q());
+    let e = Editing::new(&url, &mut c, &t, &select).await;
+    let temporary = format!("SELECT k, v, a, w FROM {} ORDER BY w", t.q());
+    let held = [[Some("1"), Some("same"), Some("0"), Some("p")], [Some("1"), Some("same"), Some("0"), Some("q")]];
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &text("changed"), e.orig());
+    let plan = e.plan(&mut c, &b, &[(0, Choice::All)]).await;
+    // Three rows at most: more than the two rows checked, as many as the columns compared.
+    c.ok("SET SESSION sql_select_limit = 3").await;
+    let got = c.apply(plan.steps.clone(), ApplyTx::Commit).await.map(|done| done.len());
+    c.ok("SET SESSION sql_select_limit = DEFAULT").await;
+    let listed = ApplyError::Columns { got: vec!["k".into(), "v".into(), "a".into(), "w".into()] };
+    assert_eq!(
+        (got, cells(&c.rows(&temporary).await)),
+        (Err(ApplyFailure { step: Some(1), why: listed }), held.map(Vec::from).to_vec())
+    );
+    c.ok(&format!("DROP TEMPORARY TABLE {}", t.q())).await;
+}
+
 /// An `INVISIBLE` column (MySQL 8.0.23 on, MariaDB), which `SELECT *` leaves out, is a column
 /// the structure lists: rows that look the same in a result without it may differ in it, so
 /// neither one nor all of them is offered, as for any column the result does not show. Shown by

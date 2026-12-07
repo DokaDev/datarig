@@ -188,10 +188,13 @@ pub(super) async fn apply(
         ApplyTx::Keep { .. } => Mode::Keep,
     };
     // A check's rows come whatever the session's limit is: one that could cut them is reset.
+    // Before a read of the table's columns the limit is reset whatever it is known to be:
+    // `SHOW COLUMNS` is cut by it too, and a cut list may be just the columns the rows were
+    // compared on.
     let most = steps.iter().filter_map(|st| matches!(st.expect, Expect::Rows(_)).then_some(st.expect.count())).max();
-    if let (Some(most), Some(limit)) = (most, s.limit.current)
-        && limit <= most
-    {
+    let listing = steps.iter().any(|st| matches!(st.expect, Expect::Columns(_)));
+    let cuts = s.limit.current.is_some_and(|limit| most.is_some_and(|most| limit <= most));
+    if listing || cuts {
         if let Err(e) = own(conn, link, "SET SESSION sql_select_limit = DEFAULT").await? {
             return lost_or(e, answer);
         }
