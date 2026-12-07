@@ -97,6 +97,6 @@ fn text_not_read_is_said_with_its_code_page_and_keeps_the_session() {
     assert_eq!(page(0x0400_0409, 0), Some(65001));
     assert_eq!(page(0x0400_0412, 0), Some(65001));
     let e = Error::Encoding("invalid sequence".into());
-    assert_eq!(db_error(&e), DbError::TextNotRead(None));
+    assert_eq!(db_error(&e), DbError::TextNotRead);
     assert!(!crate::session::ends_session(&e), "{e:?}");
 }

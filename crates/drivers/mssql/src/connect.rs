@@ -141,7 +141,7 @@ pub(crate) fn db_error(e: &tiberius::error::Error) -> DbError {
         Error::Server(t) if t.code() == LOCK_TIMEOUT => DbError::LockTimeout(server_text(t)),
         Error::Server(t) => DbError::Server(server_text(t).into()),
         // A value is not read as text: the session stays.
-        Error::Encoding(_) => DbError::TextNotRead(None),
+        Error::Encoding(_) => DbError::TextNotRead,
         Error::Io { kind, message } => DbError::Connection(Fault::new(FaultKind::Io(*kind), message.clone())),
         e => DbError::Connection(Fault::other(e.to_string())),
     }
