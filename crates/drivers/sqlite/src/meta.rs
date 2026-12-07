@@ -236,7 +236,8 @@ fn foreign_keys(conn: &Connection, table: &str) -> Result<Vec<ForeignKey>, DbErr
             pk.sort_by_key(|c| c.pk);
             fk.ref_columns = pk.into_iter().map(|c| c.name).collect();
         } else if target.is_some() {
-            let cols = columns(conn, &fk.ref_table)?;
+            // A target of a module not compiled in has no columns to read: they stay as written.
+            let cols = target_columns(conn, &fk.ref_table)?;
             for c in &mut fk.ref_columns {
                 if let Some(own) = cols.iter().find(|x| x.name.eq_ignore_ascii_case(c)) {
                     c.clone_from(&own.name);
