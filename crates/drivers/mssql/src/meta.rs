@@ -19,15 +19,15 @@
 //! session has not committed still gives up then ([`DbError::Locked`]).
 
 use crate::connect::{Conn, db_error};
-use datarig_core::driver::keys::{Generated, KeyCatalog, KeyKind};
+use datarig_core::driver::keys::{Generated, KeyCatalog};
 use datarig_core::driver::structure::RelationStats;
 use datarig_core::driver::{DbCommand, DbError, DbEvent, SchemaObjects};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
-use std::collections::BTreeMap;
 use std::time::Duration;
 use tiberius::{Row, ToSql};
 
 mod ddl;
+mod keys;
 pub(crate) mod structure;
 
 /// A statement waited for a lock longer than the session's `LOCK_TIMEOUT` (0: not at all).
@@ -213,14 +213,17 @@ pub(crate) async fn objects(conn: &mut Conn, schema: &str) -> Result<SchemaObjec
 }
 
 /// One column of a listed table or view, as the catalogue and the keys read it.
-struct ListedColumn {
-    object: i32,
-    schema: String,
-    table: String,
-    view: bool,
+pub(crate) struct ListedColumn {
+    pub object: i32,
+    pub schema: String,
+    pub table: String,
+    pub view: bool,
     /// `None`: a table or view whose columns this user may not see.
-    column: Option<(i16, String, String)>,
-    generated: Generated,
+    pub column: Option<(i16, String, String)>,
+    pub generated: Generated,
+    pub not_null: bool,
+    /// Its collation's name; `None`: its type takes no collation.
+    pub collation: Option<String>,
 }
 
 /// Every column of every listed table and view, in order.
@@ -228,7 +231,7 @@ async fn listed_columns(conn: &mut Conn) -> Result<Vec<ListedColumn>, DbError> {
     let sql = format!(
         "SELECT o.object_id, s.name, o.name, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int), \
              CAST(c.column_id AS int), c.name, CAST(c.is_computed AS int), CAST(c.is_identity AS int), \
-             CAST(c.generated_always_type AS int), {TYPE_COLUMNS} \
+             CAST(c.generated_always_type AS int), {TYPE_COLUMNS}, CAST(c.is_nullable AS int), c.collation_name \
          FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id \
              LEFT JOIN sys.columns c ON c.object_id = o.object_id \
              LEFT JOIN sys.types t ON t.user_type_id = c.user_type_id \
@@ -256,6 +259,8 @@ async fn listed_columns(conn: &mut Conn) -> Result<Vec<ListedColumn>, DbError> {
                 view: flag(r, 3),
                 column,
                 generated,
+                not_null: !flag(r, 16),
+                collation: text(r, 17),
             }
         })
         .collect())
@@ -277,67 +282,66 @@ pub(crate) async fn catalog(conn: &mut Conn) -> Result<Catalog, DbError> {
     Ok(Catalog { schemas, relations })
 }
 
-/// The key metadata of every listed table and view: primary keys, foreign keys, unique keys (a
-/// unique constraint, or a unique index without a filter), and the columns the server fills.
+/// The key metadata of every listed table and view ([`keys::catalog`]): primary keys, foreign
+/// keys, unique keys (a unique constraint, or a unique index without a filter), the columns the
+/// server fills, and the links between the tables. Three statements, each sent again while a
+/// lock is in its way ([`rows`]); one that still gives up fails the whole read.
 pub(crate) async fn keys(conn: &mut Conn) -> Result<KeyCatalog, DbError> {
-    let mut out = KeyCatalog::default();
-    let mut ids: BTreeMap<i32, u32> = BTreeMap::new();
     let columns = listed_columns(conn).await?;
-    let mut at = 0;
-    while at < columns.len() {
-        let first = &columns[at];
-        let end = columns[at..].iter().position(|c| c.object != first.object).map_or(columns.len(), |n| at + n);
-        let id = u32::try_from(ids.len()).unwrap_or(u32::MAX);
-        ids.insert(first.object, id);
-        let own = &columns[at..end];
-        out.add_table(
-            id,
-            &first.schema,
-            &first.table,
-            own.iter().filter_map(|c| c.column.clone().map(|(n, name, _)| (n, name))),
-        );
-        if first.view {
-            out.set_view(id);
-        }
-        for c in own {
-            if let Some((n, ..)) = &c.column
-                && c.generated != Generated::No
-            {
-                out.set_generated(id, *n, c.generated);
-            }
-        }
-        at = end;
-    }
     let sql = format!(
-        "SELECT i.object_id, i.index_id, CAST(i.is_primary_key AS int), CAST(ic.column_id AS int) \
+        "SELECT i.object_id, i.index_id, CAST(i.is_primary_key AS int), CAST(ic.column_id AS int), \
+             CAST(i.is_disabled AS int) \
          FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
              JOIN sys.objects o ON o.object_id = i.object_id JOIN sys.schemas s ON s.schema_id = o.schema_id \
          WHERE {OWN_SCHEMAS} AND {LISTED} AND (i.is_primary_key = 1 OR (i.is_unique = 1 AND i.has_filter = 0)) \
              AND i.is_hypothetical = 0 AND ic.key_ordinal > 0 \
          ORDER BY i.object_id, i.index_id, ic.key_ordinal"
     );
-    let mut keys: Vec<(i32, i32, bool, Vec<i16>)> = Vec::new();
+    let mut indexes: Vec<(i32, keys::IndexRow)> = Vec::new();
     for r in rows(conn, &sql, &[]).await? {
         let (object, index) = (int(&r, 0), int(&r, 1));
-        if keys.last().is_none_or(|(o, i, ..)| (*o, *i) != (object, index)) {
-            keys.push((object, index, flag(&r, 2), Vec::new()));
+        if indexes.last().is_none_or(|(i, k)| (k.table, *i) != (object, index)) {
+            let row =
+                keys::IndexRow { table: object, primary: flag(&r, 2), disabled: flag(&r, 4), columns: Vec::new() };
+            indexes.push((index, row));
         }
-        if let (Some(k), Ok(n)) = (keys.last_mut(), i16::try_from(int(&r, 3))) {
-            k.3.push(n);
-        }
-    }
-    for (object, _, primary, cols) in keys {
-        if let Some(id) = ids.get(&object) {
-            out.mark(*id, &cols, if primary { KeyKind::Primary } else { KeyKind::Unique });
+        if let (Some((_, k)), Ok(n)) = (indexes.last_mut(), i16::try_from(int(&r, 3))) {
+            k.columns.push(n);
         }
     }
-    let sql = "SELECT fkc.parent_object_id, CAST(fkc.parent_column_id AS int) FROM sys.foreign_key_columns fkc";
+    // A key the user can see is on a table the user can see; the table it references may be
+    // one the user cannot see, of which only the id and column numbers show.
+    let sql = "SELECT fk.object_id, fk.name, fk.parent_object_id, fk.referenced_object_id, \
+             CAST(fk.is_disabled AS int), CAST(fk.is_not_trusted AS int), \
+             CAST(fkc.parent_column_id AS int), CAST(fkc.referenced_column_id AS int) \
+         FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+         ORDER BY fk.object_id, fkc.constraint_column_id";
+    let mut foreign: Vec<(i32, keys::ForeignRow)> = Vec::new();
     for r in rows(conn, sql, &[]).await? {
-        if let (Some(id), Ok(n)) = (ids.get(&int(&r, 0)), i16::try_from(int(&r, 1))) {
-            out.mark(*id, &[n], KeyKind::Foreign);
+        let constraint = int(&r, 0);
+        if foreign.last().is_none_or(|(c, _)| *c != constraint) {
+            let row = keys::ForeignRow {
+                name: name(&r, 1),
+                table: int(&r, 2),
+                target: int(&r, 3),
+                disabled: flag(&r, 4),
+                not_trusted: flag(&r, 5),
+                columns: Vec::new(),
+                target_columns: Vec::new(),
+            };
+            foreign.push((constraint, row));
+        }
+        if let (Some((_, f)), Ok(n), Ok(m)) = (foreign.last_mut(), i16::try_from(int(&r, 6)), i16::try_from(int(&r, 7)))
+        {
+            f.columns.push(n);
+            f.target_columns.push(m);
         }
     }
-    Ok(out)
+    Ok(keys::catalog(
+        columns,
+        indexes.into_iter().map(|(_, k)| k).collect(),
+        foreign.into_iter().map(|(_, f)| f).collect(),
+    ))
 }
 
 /// Whether the metadata session answers `cmd` ([`answer`]).
