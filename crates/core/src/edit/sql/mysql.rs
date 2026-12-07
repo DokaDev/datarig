@@ -220,8 +220,10 @@ impl<F: Family> EditSql for F {
     }
 
     /// A temporary table of the same name is the one it reads, as the writes do.
+    /// `SHOW COLUMNS`: it lists `INVISIBLE` columns, which `SELECT *` leaves out, and, as the
+    /// name reaches it on the session, a temporary table of that name.
     fn columns(&self, t: &TableRef) -> String {
-        format!("SELECT * FROM {} WHERE FALSE", self.table(t))
+        format!("SHOW COLUMNS FROM {}", self.table(t))
     }
 
     fn update(&self, t: &TableRef, set: &[(&TableColumn, String)], w: &Where, scope: Scope) -> Option<String> {

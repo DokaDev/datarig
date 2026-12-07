@@ -62,13 +62,26 @@ struct Ran {
     insert_id: Option<u64>,
     /// The warnings (and notes) the server reported with its answer.
     warnings: u16,
-    /// The names of the columns it returned, as the session reads them; none for a write.
+    /// The names of the columns it returned, as the session reads them; none for a write. For a
+    /// read of the table's columns ([`Expect::Columns`]: `SHOW COLUMNS`), the columns it lists.
     columns: Vec<String>,
 }
 
-/// Run one step.
-async fn run_step(conn: &mut Conn, sql: &str) -> Result<Ran, mysql_async::Error> {
+/// Run one step. `listing`: a read of the table's columns (`SHOW COLUMNS`, which lists
+/// `INVISIBLE` columns and a session's temporary table, where `SELECT *` leaves the first
+/// out): its rows name the columns (the first field of each), and it returns no row of data.
+async fn run_step(conn: &mut Conn, sql: &str, listing: bool) -> Result<Ran, mysql_async::Error> {
     let mut qr = conn.query_iter(sql).await?;
+    if listing {
+        let rows: Vec<mysql_async::Row> = qr.collect().await?;
+        let warnings = qr.warnings();
+        rest(&mut qr).await?;
+        let name = |r: &mysql_async::Row| match r.as_ref(0) {
+            Some(mysql_async::Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            _ => String::new(),
+        };
+        return Ok(Ran { count: 0, insert_id: None, warnings, columns: rows.iter().map(name).collect() });
+    }
     let columns: Vec<String> =
         qr.columns().map(|c| c.iter().map(|c| c.name_str().into_owned()).collect()).unwrap_or_default();
     let returns = !columns.is_empty();
@@ -199,7 +212,8 @@ pub(super) async fn apply(
             break;
         }
         env.busy.store(true, Ordering::SeqCst);
-        let ran = match link.guard(Some(env.killer), run_step(conn, &step.sql)).await {
+        let listing = matches!(step.expect, Expect::Columns(_));
+        let ran = match link.guard(Some(env.killer), run_step(conn, &step.sql, listing)).await {
             Ok(ran) => ran,
             // A kill that did not take cut the connection: the step ends cancelled all the same,
             // and the server rolls back what is open as the connection ends.

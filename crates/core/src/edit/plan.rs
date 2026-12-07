@@ -498,7 +498,8 @@ fn verify(f: &dyn EditSql, t: &TableRef, sql: &str, kind: Kind) -> Result<(), Pl
             first == "SELECT" && read && reads(w, f.check_hint())
         }
         Kind::Columns => {
-            let every = sql.starts_with(&format!("SELECT * FROM {} WHERE ", f.table(t)));
+            let every = sql.starts_with(&format!("SELECT * FROM {} WHERE ", f.table(t)))
+                || sql == format!("SHOW COLUMNS FROM {}", f.table(t));
             every && r.class == Class::Read && !r.writes
         }
         Kind::Update(w, scope) => {

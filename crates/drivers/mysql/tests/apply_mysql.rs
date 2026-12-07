@@ -585,6 +585,45 @@ async fn one_or_all_is_refused_where_a_temporary_table_of_another_shape_takes_th
     assert_eq!(cells(&c.rows(&permanent).await), [[Some("1"), Some("same")], [Some("1"), Some("same")]]);
 }
 
+/// The same with the temporary table's other column `INVISIBLE` (MySQL 8.0.23 on, MariaDB),
+/// which `SELECT *` leaves out: the read of the table's columns lists it all the same, so
+/// neither one nor all of the rows is applied, and nothing changes in either table.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_or_all_is_refused_where_a_temporary_table_has_an_invisible_column_more() {
+    let Some(url) = url("one_or_all_is_refused_where_a_temporary_table_has_an_invisible_column_more") else {
+        return;
+    };
+    let t = Table::make(
+        &url,
+        "shadowinv",
+        &["CREATE TABLE {t} (k INT, v VARCHAR(10))", "INSERT INTO {t} VALUES (1, 'same'), (1, 'same')"],
+    )
+    .await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok(&format!("CREATE TEMPORARY TABLE {} (k INT, v VARCHAR(10), w VARCHAR(10) INVISIBLE)", t.q())).await;
+    c.ok(&format!("INSERT INTO {} (k, v, w) VALUES (1, 'same', 'p'), (1, 'same', 'q')", t.q())).await;
+    let select = format!("SELECT k, v FROM {}", t.q());
+    let e = Editing::new(&url, &mut c, &t, &select).await;
+    let choose = edit::Identity::Values { columns: vec![0, 1], duplicates: edit::Duplicates::Choose };
+    assert_eq!(e.target.identity, choose, "the structure's table: every column shown");
+    let temporary = format!("SELECT k, v, w FROM {} ORDER BY w", t.q());
+    let held = [[Some("1"), Some("same"), Some("p")], [Some("1"), Some("same"), Some("q")]];
+    assert_eq!(cells(&c.rows(&temporary).await), held);
+    for choice in [Choice::All, Choice::One] {
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("changed"), e.orig());
+        let plan = e.plan(&mut c, &b, &[(0, choice)]).await;
+        let got = c.apply(plan.steps.clone(), ApplyTx::Commit).await.map(|done| done.len());
+        let rows = c.rows(&temporary).await;
+        let listed = ApplyError::Columns { got: vec!["k".into(), "v".into(), "w".into()] };
+        let refused = Err(ApplyFailure { step: Some(1), why: listed });
+        assert_eq!((got, cells(&rows)), (refused, held.map(Vec::from).to_vec()), "{choice:?}");
+    }
+    c.ok(&format!("DROP TEMPORARY TABLE {}", t.q())).await;
+    let permanent = format!("{select} ORDER BY v");
+    assert_eq!(cells(&c.rows(&permanent).await), [[Some("1"), Some("same")], [Some("1"), Some("same")]]);
+}
+
 /// An `INVISIBLE` column (MySQL 8.0.23 on, MariaDB), which `SELECT *` leaves out, is a column
 /// the structure lists: rows that look the same in a result without it may differ in it, so
 /// neither one nor all of them is offered, as for any column the result does not show. Shown by
