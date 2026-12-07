@@ -16,8 +16,8 @@
 use super::{QUERY_TEXTS, STACK, THREAD};
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
 use std::sync::mpsc::{Sender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
 
 /// A job, with its answer sent back to whoever waits for it.
 type Job = Box<dyn FnOnce() + Send>;
@@ -31,23 +31,41 @@ thread_local! {
 }
 
 /// `job` on a worker; `None` when it panicked or no thread could start (the caller treats it as
-/// a text it could not read). The caller waits for it, as for a thread of its own.
+/// a text it could not read). The caller waits for it, as for a thread of its own. Only this
+/// shell is compiled for each kind of job; the work is in [`run_job`], compiled once.
 pub(crate) fn run<R: Send + 'static>(job: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    let slot = Arc::new(Mutex::new(None));
+    let out = Arc::clone(&slot);
+    let job: Job = Box::new(move || {
+        let r = job();
+        *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+    });
+    if !run_job(job) {
+        return None;
+    }
+    slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// [`run`]'s work: `job` in place on a worker, or on an idle or new worker; whether it ran to
+/// its end (it did not panic, and a thread could start).
+fn run_job(job: Job) -> bool {
     if ON_WORKER.with(Cell::get) {
-        return catch_unwind(AssertUnwindSafe(job)).ok();
+        return catch_unwind(AssertUnwindSafe(job)).is_ok();
     }
     let (answer, answered) = sync_channel(1);
     let job: Job = Box::new(move || {
-        let _ = answer.send(catch_unwind(AssertUnwindSafe(job)).ok());
+        let _ = answer.send(catch_unwind(AssertUnwindSafe(job)).is_ok());
     });
-    let worker = idle().map_or_else(start, Some)?;
-    worker.send(job).ok()?;
-    let out = answered.recv().ok()?;
+    let Some(worker) = idle().or_else(start) else { return false };
+    if worker.send(job).is_err() {
+        return false;
+    }
+    let done = answered.recv().unwrap_or(false);
     // A thread whose job panicked ends: it gets no more jobs.
-    if out.is_some() {
+    if done {
         IDLE.lock().unwrap_or_else(|e| e.into_inner()).push(worker);
     }
-    out
+    done
 }
 
 /// An idle worker, when there is one.
