@@ -146,3 +146,29 @@ fn a_keys_target_that_cannot_be_read_is_an_error_not_no_columns() {
     let read = structure(&conn, "main", "c");
     assert!(read.is_err(), "{read:?}");
 }
+
+#[test]
+fn a_without_rowid_table_reads_the_same_when_its_rowid_read_fails() {
+    // Whether a table has a rowid is read on its own; for a `WITHOUT ROWID` table it changes
+    // nothing when that read fails: its primary key has an index of its own (so it is never
+    // the rowid's alias) and its columns are `NOT NULL` (so it orders the rows).
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE w(id INTEGER PRIMARY KEY, v TEXT) WITHOUT ROWID;
+         CREATE TABLE w2(x TEXT, y INT, v TEXT, PRIMARY KEY (x, y)) WITHOUT ROWID;",
+    )
+    .unwrap();
+    let read = |conn: &Connection| {
+        ["w", "w2"].map(|t| (structure(conn, "main", t).unwrap(), order_keys(conn, "main", t).unwrap().primary_key))
+    };
+    let whole = read(&conn);
+    conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+        AuthAction::Pragma { pragma_name: "table_list", .. } => Authorization::Deny,
+        _ => Authorization::Allow,
+    }))
+    .unwrap();
+    assert_eq!(read(&conn), whole);
+    assert!(!whole[0].0.storage_key && whole[0].0.columns[0].fill == ColumnFill::Default);
+    assert_eq!(whole[1].1, ["x", "y"]);
+}
