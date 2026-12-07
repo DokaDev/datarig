@@ -423,6 +423,11 @@ impl CatalogueRules for SqliteCatalogue {
     fn invisible(&self) -> Fact<()> {
         Fact::No(Why::NotBuilt)
     }
+
+    /// Not built: the key catalogue does not read the links between tables yet.
+    fn links(&self) -> Fact<()> {
+        Fact::No(Why::NotBuilt)
+    }
 }
 
 /// How SQLite's DDL is shown: the file's own `CREATE` text.

@@ -596,6 +596,11 @@ impl CatalogueRules for FamilyCatalogue {
     fn invisible(&self) -> Fact<()> {
         Fact::Known(())
     }
+
+    /// Not built: the key catalogue does not read the links between tables yet.
+    fn links(&self) -> Fact<()> {
+        Fact::No(Why::NotBuilt)
+    }
 }
 
 /// How the DDL of MySQL's and MariaDB's objects is shown and opened in a console.

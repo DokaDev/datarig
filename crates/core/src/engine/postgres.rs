@@ -784,6 +784,11 @@ impl CatalogueRules for PgCatalogue {
     fn invisible(&self) -> Fact<()> {
         Fact::No(super::Why::NotOnEngine)
     }
+
+    /// Not built: the key catalogue does not read the links between tables yet.
+    fn links(&self) -> Fact<()> {
+        Fact::No(super::Why::NotBuilt)
+    }
 }
 
 /// How the DDL of PostgreSQL's objects is shown and opened in a console.

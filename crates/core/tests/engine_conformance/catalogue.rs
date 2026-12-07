@@ -26,6 +26,26 @@ pub fn invisible_cases() -> Vec<Case<()>> {
     }]
 }
 
+/// `CatalogueRules::links` of engine `e`: whether the key catalogue holds the links between
+/// tables.
+pub fn links(e: Engine, _: &()) -> String {
+    format!("{:?}", e.dialect().engine().spec().catalogue.links())
+}
+
+pub fn links_cases() -> Vec<Case<()>> {
+    vec![Case {
+        name: "the key catalogue holds the links between tables",
+        input: (),
+        expect: &[
+            (Pg, "No(NotBuilt)"),
+            (MySql, "No(NotBuilt)"),
+            (MariaDb, "No(NotBuilt)"),
+            (Sqlite, "No(NotBuilt)"),
+            (Engine::SqlServer, "No(NotBuilt)"),
+        ],
+    }]
+}
+
 /// A question of the engine's DDL rules.
 pub enum DdlQuestion {
     /// `DdlRules::index_ddl`.
