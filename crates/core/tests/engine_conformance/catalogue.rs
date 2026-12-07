@@ -40,7 +40,7 @@ pub fn links_cases() -> Vec<Case<()>> {
             (Pg, "Known(())"),
             (MySql, "Known(())"),
             (MariaDb, "Known(())"),
-            (Sqlite, "No(NotBuilt)"),
+            (Sqlite, "Known(())"),
             (Engine::SqlServer, "Known(())"),
         ],
     }]

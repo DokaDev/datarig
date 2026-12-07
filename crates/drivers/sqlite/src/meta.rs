@@ -27,7 +27,7 @@
 use crate::engine::DIALECT;
 use crate::errors::db_error;
 use datarig_core::driver::ddl::{DdlObject, DdlSource, ObjectKind};
-use datarig_core::driver::keys::{CatalogColumn, Generated, KeyCatalog, KeyKind, OrderKeys};
+use datarig_core::driver::keys::{CatalogColumn, KeyCatalog, OrderKeys};
 use datarig_core::driver::structure::{
     CheckConstraint, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, RelationKind, StructureColumn,
     TableStructure, Trigger, TriggerEvent, TriggerTiming,
@@ -42,6 +42,10 @@ pub(crate) const SCHEMA: &str = "main";
 
 /// The tables and views of the file but SQLite's own, by name.
 const OBJECTS: &str = "SELECT name, type FROM main.sqlite_schema \
+     WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name";
+
+/// [`OBJECTS`] with each one's `CREATE` text.
+const OBJECTS_WITH_TEXT: &str = "SELECT name, type, sql FROM main.sqlite_schema \
      WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name";
 
 /// A read's failure as the app hears it: a file another connection holds locked is
@@ -319,49 +323,43 @@ pub(crate) fn catalog(conn: &Connection) -> Result<Catalog, DbError> {
     Ok(Catalog { schemas: schemas(), relations })
 }
 
-/// The key metadata of every table and view: primary, foreign and unique keys on whole columns,
-/// generated columns, and which relations are views. Names compare exactly: the catalogue's
-/// names are the ones the library gives a result's columns.
+/// The key metadata of every table and view ([`keys::catalog`]): primary, foreign and unique
+/// keys on whole columns, generated columns, which relations are views, and what the relations
+/// graph needs (`NOT NULL`, collations, key sets, the foreign keys as links). Whether the links
+/// are checked is this connection's `foreign_keys`, read once.
 pub(crate) fn keys(conn: &Connection) -> Result<KeyCatalog, DbError> {
-    let mut out = KeyCatalog::default();
-    for (id, (name, view)) in (0u32..).zip(listed(conn)?) {
+    // No row: a library built without foreign keys, which checks none.
+    let checks_on = conn
+        .query_row("PRAGMA foreign_keys", [], |r| r.get::<_, i64>(0))
+        .optional()
+        .map_err(read_error)?
+        .is_some_and(|on| on != 0);
+    let mut tables = Vec::new();
+    for (id, (name, view, sql)) in (0u32..).zip(listed_with_text(conn)?) {
         // A table of a module not compiled in: left out, the others still read.
-        let cols = match columns(conn, &name) {
+        let columns = match columns(conn, &name) {
             Ok(cols) => cols,
             Err(e) if module_missing(&e) => continue,
             Err(e) => return Err(e),
         };
-        let number = |cid: i64| i16::try_from(cid).ok();
-        out.add_table(id, SCHEMA, &name, cols.iter().filter_map(|c| Some((number(c.cid)?, c.name.clone()))));
-        if view {
-            out.set_view(id);
-            continue;
-        }
-        let pk: Vec<i16> = cols.iter().filter(|c| c.pk > 0).filter_map(|c| number(c.cid)).collect();
-        out.mark(id, &pk, KeyKind::Primary);
-        for c in cols.iter().filter(|c| matches!(c.hidden, 2 | 3)) {
-            if let Some(n) = number(c.cid) {
-                out.set_generated(id, n, Generated::Expression);
+        let (mut indexes, mut foreign) = (Vec::new(), Vec::new());
+        if !view {
+            foreign = foreign_keys(conn, &name)?;
+            for ix in self::indexes(conn, &name)? {
+                let keys = if ix.unique && !ix.partial { index_keys(conn, &ix.name)? } else { Vec::new() };
+                indexes.push((ix, keys));
             }
         }
-        let cid_of = |name: &str| cols.iter().find(|c| c.name.eq_ignore_ascii_case(name)).and_then(|c| number(c.cid));
-        for fk in foreign_keys(conn, &name)? {
-            let from: Vec<i16> = fk.columns.iter().filter_map(|c| cid_of(c)).collect();
-            out.mark(id, &from, KeyKind::Foreign);
-        }
-        for ix in indexes(conn, &name)? {
-            if !ix.unique || ix.partial || ix.origin == "pk" {
-                continue;
-            }
-            let keys = index_keys(conn, &ix.name)?;
-            if keys.is_empty() || keys.iter().any(|k| k.cid < 0) {
-                continue;
-            }
-            let cids: Vec<i16> = keys.iter().filter_map(|k| number(k.cid)).collect();
-            out.mark(id, &cids, KeyKind::Unique);
-        }
+        tables.push(keys::Listed { id, name, view, sql, columns, indexes, foreign });
     }
-    Ok(out)
+    Ok(keys::catalog(tables, checks_on))
+}
+
+/// The tables and views with whether each is a view and its `CREATE` text.
+fn listed_with_text(conn: &Connection) -> Result<Vec<(String, bool, Option<String>)>, DbError> {
+    let mut stmt = conn.prepare(OBJECTS_WITH_TEXT).map_err(read_error)?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)? == "view", r.get(2)?)));
+    rows.and_then(Iterator::collect).map_err(read_error)
 }
 
 /// Whether `table` is a table (`Some(false)`) or a view (`Some(true)`); `None`: neither.
@@ -844,6 +842,28 @@ impl TableText {
         None
     }
 
+    /// The collation column `name` compares by, as SQLite reads the definition: the last
+    /// `COLLATE x` at the column's own level, else `BINARY`; `None` when no item defines it.
+    fn compares_by(&self, name: &str) -> Option<String> {
+        let r = self.column(name)?;
+        let mut depth = 0usize;
+        let mut by = "BINARY".to_string();
+        for i in r.clone() {
+            let t = &self.tokens[i];
+            match t.kind {
+                Tok::LParen => depth += 1,
+                Tok::RParen => depth = depth.saturating_sub(1),
+                _ if depth == 0 && is_word(t, &self.src, "COLLATE") => {
+                    if let Some(next) = self.tokens.get(i + 1).filter(|_| i + 1 < r.end) {
+                        by = name_of(next, &self.src);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(by)
+    }
+
     /// The expression of generated column `name` (`AS (expr)` at the column's own level).
     fn generated(&self, name: &str) -> Option<String> {
         let r = self.column(name)?;
@@ -995,6 +1015,8 @@ fn trigger_of(name: String, src: String) -> Trigger {
         definition: src,
     }
 }
+
+mod keys;
 
 #[cfg(test)]
 mod tests;

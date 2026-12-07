@@ -476,3 +476,16 @@ fn a_postgresql_key_not_validated_reads_zero_or_one_on_the_parent_side() {
         "rows from before NOT VALID were never checked"
     );
 }
+
+#[test]
+fn a_target_without_columns_to_pair_with_reads_as_unknown() {
+    let mut k = KeyCatalog::default();
+    table(&mut k, 1, "main", "parent", &["id"], &[]);
+    table(&mut k, 2, "main", "child", &["id", "parent_id"], &[1]);
+    let link = Link { state: LinkState::CheckedOnWrite, ..by_name(2, &[2], "main", "parent", &[]) };
+    k.set_links(Links::Read(vec![link]));
+    let m = graph(&k).edges()[0].multiplicity;
+    assert_eq!(m.parent, Card::Many);
+    assert!(m.unknown.parent_keys, "a bare REFERENCES to a table without a primary key");
+    assert!(!m.non_unique_target(), "not known to be a non-unique target");
+}
