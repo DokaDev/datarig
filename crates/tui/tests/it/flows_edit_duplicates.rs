@@ -596,7 +596,7 @@ fn one_or_all_reads_the_tables_columns_and_a_difference_applies_nothing() {
     let head = PreviewLine::Head("Table columns (rows that look the same)".into());
     let at = lines.iter().position(|l| *l == head).unwrap_or_else(|| panic!("{lines:?}"));
     let read = PreviewLine::Step {
-        sql: "SELECT * FROM `shop`.`items` WHERE FALSE".into(),
+        sql: "SHOW COLUMNS FROM `shop`.`items`".into(),
         expect: "expect 2 columns".into(),
         risky: false,
     };

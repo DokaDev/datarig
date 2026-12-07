@@ -139,9 +139,10 @@ pub trait EditSql {
     /// reads (SQL Server's `WITH (UPDLOCK, ROWLOCK)`), or nothing.
     fn check_hint(&self) -> &'static str;
 
-    /// A read of every column of `t` (`SELECT * FROM <table> WHERE <false>`) that returns no
-    /// row: its answer lists the columns of the table the name reaches on the session that runs
-    /// it ([`Expect::Columns`](super::Expect::Columns)).
+    /// A read of every column of `t` that lists the columns of the table the name reaches on the
+    /// session that runs it ([`Expect::Columns`](super::Expect::Columns)): `SELECT * FROM <table>
+    /// WHERE <false>`, whose answer names them and returns no row, or (MySQL and MariaDB, where
+    /// `SELECT *` leaves `INVISIBLE` columns out) `SHOW COLUMNS FROM <table>`, whose rows do.
     fn columns(&self, t: &TableRef) -> String;
 
     /// Set `set` (column, SQL value) in the rows of `t` that match `w`, or in one of them; `None`
