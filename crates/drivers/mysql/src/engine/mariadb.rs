@@ -162,7 +162,7 @@ impl Family for MariaDb {
     /// `CHECK_CONSTRAINTS` of every database but `{hidden}`, a column's own checks only.
     fn catalogue_json_checks(&self) -> &'static str {
         " UNION ALL SELECT 'J', cc.CONSTRAINT_SCHEMA, cc.TABLE_NAME, cc.CONSTRAINT_NAME, cc.LEVEL, cc.CHECK_CLAUSE, \
-         NULL FROM information_schema.CHECK_CONSTRAINTS cc \
+         NULL, NULL, NULL FROM information_schema.CHECK_CONSTRAINTS cc \
          WHERE cc.CONSTRAINT_SCHEMA NOT IN {hidden} AND cc.LEVEL = 'Column'"
     }
 }

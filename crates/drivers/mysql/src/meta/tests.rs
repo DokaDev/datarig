@@ -147,9 +147,10 @@ fn extra_with_commas_marks_invisible_in_keys_and_order_keys() {
         ("u", "on update current_timestamp(), INVISIBLE"),
     ];
     let s = |v: &str| Some(v.to_string());
-    let mut rows = vec![("L".to_string(), String::new(), String::new(), s("0"), None, None, None)];
+    let mut rows = vec![("L".to_string(), String::new(), String::new(), s("0"), None, None, None, None, None)];
     for (n, (name, extra)) in (1..).zip(extras) {
-        rows.push(("C".into(), "shop".into(), "t".into(), s(&n.to_string()), s(name), s(extra), s("BASE TABLE")));
+        let (n, kind) = (s(&n.to_string()), s("BASE TABLE"));
+        rows.push(("C".into(), "shop".into(), "t".into(), n, s(name), s(extra), kind, s("YES"), None));
     }
     let k = super::keys::catalog(rows).unwrap();
     let generated: Vec<(&str, Generated)> =

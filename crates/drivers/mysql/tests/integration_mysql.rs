@@ -5881,6 +5881,240 @@ async fn the_metadata_session_reads_the_key_metadata() {
     }
 }
 
+/// Two databases of the test's own (`zz_it_<what>_<pid>_<n>`), the first referencing the second
+/// (dropped first), made by `admin` and dropped with the guards, also when the test fails.
+async fn linked_databases(admin: &str, what: &str) -> (String, String, [Cleanup; 2]) {
+    let (a, b) = (run_database(what), run_database(what));
+    // Dropped in this order: a database whose table another database's key references cannot go
+    // first.
+    let guards = [
+        Cleanup { url: admin.to_string(), sql: format!("DROP DATABASE IF EXISTS {a}") },
+        Cleanup { url: admin.to_string(), sql: format!("DROP DATABASE IF EXISTS {b}") },
+    ];
+    let mut c = side(admin).await;
+    for db in [&a, &b] {
+        c.query_drop(format!("CREATE DATABASE {db}")).await.unwrap();
+    }
+    c.disconnect().await.unwrap();
+    (a, b, guards)
+}
+
+/// The key metadata `url`'s account reads at connect.
+async fn keys_at_connect(url: &str, test: &str) -> datarig_core::driver::keys::KeyCatalog {
+    let mut m = Conn::start(url, SessionRole::Meta, false, test);
+    let DbEvent::Keys(k) = m.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await else { unreachable!() };
+    k.expect("the keys")
+}
+
+/// The links between tables, as the key metadata reads them at connect: each foreign key with its
+/// name, its columns in the key's order (not the table's), the database, table and columns it
+/// references by name, checked by the server; and the relations graph built from them: a
+/// composite link, a self-reference, a link to a unique key that is not the primary key, a link to
+/// another database, a nullable link (`0..1`) and a link on the child's primary key (1:1), a
+/// link to a table that is not there (made with `foreign_key_checks = 0`) as a stub, and no link
+/// for a table whose engine drops `REFERENCES` (MyISAM; on MariaDB Aria too).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_metadata_reads_the_links_between_tables() {
+    use datarig_core::driver::keys::{KeySets, Link, LinkState, LinkTarget, Links};
+    use datarig_core::relations::{Card, Node, Stub, build};
+    let test = "the_key_metadata_reads_the_links_between_tables";
+    let Some((url, admin)) = urls(test) else { return };
+    let (a, b, _dbs) = linked_databases(&admin, "links").await;
+    let account = Account::make(&admin, "links", "BY 'pw'").await.unwrap();
+    let mut c = side(&admin).await;
+    let flat = if is_mariadb(&mut c).await { vec!["MyISAM", "Aria"] } else { vec!["MyISAM"] };
+    for sql in [
+        format!(
+            "CREATE TABLE {b}.parent (a INT NOT NULL, b INT NOT NULL, code VARCHAR(10) NOT NULL, \
+             PRIMARY KEY (a, b), UNIQUE KEY uq_code (code))"
+        ),
+        format!(
+            "CREATE TABLE {a}.child (id INT PRIMARY KEY, pb INT NOT NULL, pa INT NOT NULL, code VARCHAR(10), up INT, \
+             CONSTRAINT fk_pair FOREIGN KEY (pa, pb) REFERENCES {b}.parent (a, b), \
+             CONSTRAINT fk_code FOREIGN KEY (code) REFERENCES {b}.parent (code), \
+             CONSTRAINT fk_up FOREIGN KEY (up) REFERENCES {a}.child (id))"
+        ),
+        format!(
+            "CREATE TABLE {a}.profile (child_id INT NOT NULL PRIMARY KEY, \
+             CONSTRAINT fk_profile FOREIGN KEY (child_id) REFERENCES {a}.child (id))"
+        ),
+        // On this connection only, for the next statement.
+        "SET SESSION foreign_key_checks = 0".to_string(),
+        format!(
+            "CREATE TABLE {a}.orphan (id INT PRIMARY KEY, gone_id INT, \
+             CONSTRAINT fk_gone FOREIGN KEY (gone_id) REFERENCES {a}.gone (id))"
+        ),
+        "SET SESSION foreign_key_checks = 1".to_string(),
+        format!("GRANT SELECT ON {a}.* TO '{}'@'%'", account.name),
+        format!("GRANT SELECT ON {b}.* TO '{}'@'%'", account.name),
+    ]
+    .into_iter()
+    .chain(flat.iter().map(|engine| {
+        format!(
+            "CREATE TABLE {a}.flat_{engine} (id INT PRIMARY KEY, child_id INT, \
+             FOREIGN KEY (child_id) REFERENCES {a}.child (id)) ENGINE = {engine}"
+        )
+    })) {
+        c.query_drop(&sql).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    c.disconnect().await.unwrap();
+    let k = keys_at_connect(&as_user(&url, &account.name, "pw"), test).await;
+    let id = |db: &str, table: &str| k.table_id(db, table).unwrap_or_else(|| panic!("{db}.{table}"));
+    let Links::Read(links) = k.links() else { panic!("the links were read") };
+    let mine: Vec<&Link> =
+        links.iter().filter(|l| k.table(l.table).is_some_and(|t| t.schema == a || t.schema == b)).collect();
+    let named = |db: &str, table: &str, columns: &[&str]| LinkTarget::Named {
+        schema: db.into(),
+        table: table.into(),
+        columns: columns.iter().map(|c| c.to_string()).collect(),
+    };
+    let link = |name: &str, table: u32, columns: Vec<i16>, target: LinkTarget| Link {
+        name: Some(name.into()),
+        table,
+        columns,
+        target,
+        state: LinkState::CheckedOnWrite,
+    };
+    let child = id(&a, "child");
+    // `pa` is the child's third column and the key's first.
+    let want = [
+        link("fk_code", child, vec![4], named(&b, "parent", &["code"])),
+        link("fk_pair", child, vec![3, 2], named(&b, "parent", &["a", "b"])),
+        link("fk_up", child, vec![5], named(&a, "child", &["id"])),
+        link("fk_gone", id(&a, "orphan"), vec![2], named(&a, "gone", &["id"])),
+        link("fk_profile", id(&a, "profile"), vec![1], named(&a, "child", &["id"])),
+    ];
+    assert_eq!(mine.len(), want.len(), "{mine:#?}");
+    for w in &want {
+        assert!(mine.contains(&w), "{w:?} in {mine:#?}");
+    }
+    let parent = id(&b, "parent");
+    assert_eq!(k.table(parent).unwrap().key_sets, Some(KeySets { primary: Some(vec![1, 2]), unique: vec![vec![3]] }));
+    let nulls: Vec<Option<bool>> = k.table(child).unwrap().columns.values().map(|c| c.not_null).collect();
+    assert_eq!(nulls, [Some(true), Some(true), Some(true), Some(false), Some(false)]);
+    for engine in &flat {
+        let t = id(&a, &format!("flat_{engine}"));
+        assert!(!links.iter().any(|l| l.table == t), "{engine} drops REFERENCES");
+        assert!(!k.marks_by_name(&a, &format!("flat_{engine}"), "child_id").fk, "{engine}");
+    }
+    let g = build(&k).expect("a graph");
+    let edge = |name: &str| {
+        let i = links.iter().position(|l| l.name.as_deref() == Some(name) && mine.contains(&l)).unwrap();
+        g.edges().iter().find(|e| e.link == i).unwrap_or_else(|| panic!("{name}"))
+    };
+    let cards = |name: &str| {
+        let m = edge(name).multiplicity;
+        (m.parent, m.child)
+    };
+    let pair = edge("fk_pair");
+    assert_eq!((pair.to, pair.target_columns.clone()), (Node::Table(parent), Some(vec![1, 2])));
+    assert_eq!(cards("fk_pair"), (Card::One, Card::Many), "NOT NULL columns, no key of the child");
+    assert_eq!(edge("fk_code").target_columns, Some(vec![3]), "the unique key that is not the primary key");
+    assert_eq!(cards("fk_code"), (Card::ZeroOrOne, Card::Many), "a nullable link");
+    assert_eq!(cards("fk_profile"), (Card::One, Card::ZeroOrOne), "one to one");
+    assert_eq!((edge("fk_up").from, edge("fk_up").to), (Node::Table(child), Node::Table(child)), "a self-reference");
+    let Node::Stub(s) = edge("fk_gone").to else { panic!("a stub") };
+    assert_eq!(g.stub(s), Some(&Stub::MissingOrUnseen { schema: a.clone(), table: "gone".into() }));
+    let n = g.neighbourhood(child);
+    assert_eq!(n.neighbours, [Node::Table(parent), Node::Table(id(&a, "profile"))]);
+}
+
+/// `information_schema` shows only what the account may see: a link to a table it cannot see
+/// still names that table (a stub), and the tables it cannot see have no links.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_to_a_table_the_account_cannot_see_is_a_stub() {
+    use datarig_core::driver::keys::Links;
+    use datarig_core::relations::{Node, Stub, build};
+    let test = "a_link_to_a_table_the_account_cannot_see_is_a_stub";
+    let Some((url, admin)) = urls(test) else { return };
+    let (a, b, _dbs) = linked_databases(&admin, "linkseen").await;
+    let account = Account::make(&admin, "linkseen", "BY 'pw'").await.unwrap();
+    let mut c = side(&admin).await;
+    for sql in [
+        format!("CREATE TABLE {b}.parent (id INT PRIMARY KEY)"),
+        format!(
+            "CREATE TABLE {b}.other (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES {b}.parent (id))"
+        ),
+        format!(
+            "CREATE TABLE {a}.child (id INT PRIMARY KEY, parent_id INT NOT NULL, \
+             CONSTRAINT fk_hidden FOREIGN KEY (parent_id) REFERENCES {b}.parent (id))"
+        ),
+        format!("GRANT SELECT ON {a}.* TO '{}'@'%'", account.name),
+    ] {
+        c.query_drop(&sql).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    c.disconnect().await.unwrap();
+    let k = keys_at_connect(&as_user(&url, &account.name, "pw"), test).await;
+    assert!(k.find(Some(&b), "parent").is_err(), "not seen");
+    let child = k.table_id(&a, "child").expect("seen");
+    let Links::Read(links) = k.links() else { panic!("the links were read") };
+    assert!(links.iter().all(|l| k.table(l.table).is_some_and(|t| t.schema != b)), "no link of a table not seen");
+    let i = links.iter().position(|l| l.table == child).expect("the child's link");
+    assert_eq!(links[i].name.as_deref(), Some("fk_hidden"));
+    let g = build(&k).unwrap();
+    let e = g.edges().iter().find(|e| e.link == i).unwrap();
+    let Node::Stub(s) = e.to else { panic!("a stub: {e:?}") };
+    assert_eq!(g.stub(s), Some(&Stub::MissingOrUnseen { schema: b.clone(), table: "parent".into() }));
+    assert!(e.multiplicity.unknown.parent_keys, "the parent's keys are not known");
+}
+
+/// A link on the child's unique text key is one to one when both columns compare by the same
+/// collation. Neither server makes such a key between columns of two collations, but MySQL lets
+/// `foreign_key_checks = 0` change a column's collation afterwards: the link is then one to many,
+/// as values that differ may compare equal. MariaDB refuses that change.
+#[tokio::test(flavor = "multi_thread")]
+async fn links_on_text_keys_compare_by_collation() {
+    use datarig_core::relations::{Card, build};
+    let test = "links_on_text_keys_compare_by_collation";
+    let Some((url, admin)) = urls(test) else { return };
+    let db = run_database("linkcoll");
+    let _db = Cleanup { url: admin.clone(), sql: format!("DROP DATABASE IF EXISTS {db}") };
+    let account = Account::make(&admin, "linkcoll", "BY 'pw'").await.unwrap();
+    let text = "VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin";
+    let mut c = side(&admin).await;
+    for sql in [
+        format!("CREATE DATABASE {db}"),
+        format!("CREATE TABLE {db}.codes (code {text} NOT NULL PRIMARY KEY)"),
+        format!(
+            "CREATE TABLE {db}.same (id INT PRIMARY KEY, code {text} UNIQUE, \
+             CONSTRAINT fk_same FOREIGN KEY (code) REFERENCES {db}.codes (code))"
+        ),
+        format!(
+            "CREATE TABLE {db}.other (id INT PRIMARY KEY, code {text} UNIQUE, \
+             CONSTRAINT fk_other FOREIGN KEY (code) REFERENCES {db}.codes (code))"
+        ),
+        format!("GRANT SELECT ON {db}.* TO '{}'@'%'", account.name),
+    ] {
+        c.query_drop(&sql).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    // On this connection only, around the change.
+    c.query_drop("SET SESSION foreign_key_checks = 0").await.unwrap();
+    let changed = c
+        .query_drop(format!(
+            "ALTER TABLE {db}.other MODIFY code VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
+        ))
+        .await;
+    c.query_drop("SET SESSION foreign_key_checks = 1").await.unwrap();
+    let mariadb = is_mariadb(&mut c).await;
+    c.disconnect().await.unwrap();
+    match (&changed, mariadb) {
+        (Ok(()), _) => {}
+        (Err(_), true) => not_on_mariadb(test, "a column of a foreign key keeps its collation, the change is refused"),
+        (Err(e), false) => panic!("the collation change: {e}"),
+    }
+    let k = keys_at_connect(&as_user(&url, &account.name, "pw"), test).await;
+    let g = build(&k).expect("a graph");
+    let child = |table: &str| {
+        let id = k.table_id(&db, table).unwrap();
+        let e = g.edges().iter().find(|e| e.from == datarig_core::relations::Node::Table(id)).unwrap();
+        (e.multiplicity.child, e.multiplicity.unknown.comparison)
+    };
+    assert_eq!(child("same"), (Card::ZeroOrOne, false), "one to one");
+    if changed.is_ok() {
+        assert_eq!(child("other"), (Card::Many, false), "the columns compare by two collations");
+    }
+}
+
 /// Reading the key metadata never queues behind another session's metadata lock (held by
 /// `LOCK TABLES … WRITE`, or asked for by an `ALTER TABLE` that waits behind a held result) nor
 /// waits for any lock, and answers with the keys; no other session waits for a lock of its, and it

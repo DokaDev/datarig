@@ -38,8 +38,8 @@ pub fn links_cases() -> Vec<Case<()>> {
         input: (),
         expect: &[
             (Pg, "No(NotBuilt)"),
-            (MySql, "No(NotBuilt)"),
-            (MariaDb, "No(NotBuilt)"),
+            (MySql, "Known(())"),
+            (MariaDb, "Known(())"),
             (Sqlite, "No(NotBuilt)"),
             (Engine::SqlServer, "No(NotBuilt)"),
         ],
