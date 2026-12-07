@@ -70,7 +70,7 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 | Copy as SQL | Partly | Text as Unicode strings (`N'…'`), bytes as `0x…`, dates and times with a `T`, a date alone as `CAST(N'…' AS date)`; a `sql_variant` value is refused (see Dates and `sql_variant` in SQL, above). |
 | Edit and apply | Yes | One transaction per apply that never waits for another session's lock; a table with triggers is refused. How rows are found is below ([Editing data](editing.md)). |
 | Manual commit | No | Not built for SQL Server yet ([#677](https://github.com/DokaDev/datarig/issues/677)). A `BEGIN TRAN` you type is followed. |
-| Show and open DDL | Yes | A view's, procedure's, function's or trigger's text as the server keeps it; a table written from the catalogue. An encrypted module is refused. |
+| Show and open DDL | Yes | A view's, procedure's, function's or trigger's text as the server keeps it; a table written from the catalogue. An encrypted module is refused, and so is a table with a foreign key to a table this user cannot see. |
 | Query plans | Yes | The XML showplan; with `ANALYZE` measured with `STATISTICS XML` and rolled back, with the refusals below ([Plans](plans.md#sql-server)). |
 | Row estimates | Yes | The root's estimate of the plan, never run. |
 | Startup SQL | Partly | Only `SET` of `DEADLOCK_PRIORITY`, `LOCK_TIMEOUT`, `NOCOUNT`, `XACT_ABORT` and `TRANSACTION ISOLATION LEVEL` ([Startup SQL](startup-sql.md)). |

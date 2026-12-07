@@ -198,6 +198,7 @@ impl App {
             }
             DbError::DefinitionHidden => Label::DbDefinitionHidden,
             DbError::DefinitionNotGiven => Label::DbDefinitionNotGiven,
+            DbError::ReferenceHidden => Label::DbReferenceHidden,
             DbError::NotAName => Label::DbNotAName,
             DbError::NoDatabase => Label::DbNoDatabase,
             DbError::KindUnsupported(kind) => {

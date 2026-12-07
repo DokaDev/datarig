@@ -7,7 +7,9 @@
 //! DEFINITION` on it: that is said ([`DbError::DefinitionNotGiven`]), never an empty text. A
 //! table of a kind the writer does not know (memory-optimised, a graph's node or edge, a
 //! FileTable), or with an index of a kind it does not write (XML, spatial, JSON), is refused with
-//! its kind ([`DbError::KindUnsupported`]) rather than written as a table it is not.
+//! its kind ([`DbError::KindUnsupported`]) rather than written as a table it is not; so is a
+//! table with a foreign key to a table the user may not see ([`DbError::ReferenceHidden`]): the
+//! server lists the key without what it references.
 
 use super::structure::{self, Column, IndexRow, Object, checks, foreign_keys, indexes};
 use super::{flag, int, name, rows, text};
@@ -186,6 +188,10 @@ async fn table_script(conn: &mut Conn, schema: &str, name: &str, id: i32) -> Res
     if let Some(word) = kind.refused {
         return Err(DbError::KindUnsupported(word.to_string()));
     }
+    let fks = foreign_keys(conn, id).await?;
+    if !fks.unseen.is_empty() {
+        return Err(DbError::ReferenceHidden);
+    }
     let columns = structure::columns(conn, id).await?;
     let parts = TableParts {
         schema: schema.to_string(),
@@ -193,7 +199,7 @@ async fn table_script(conn: &mut Conn, schema: &str, name: &str, id: i32) -> Res
         kind,
         indexes: indexes(conn, id).await?,
         checks: checks(conn, id, &columns).await?,
-        foreign_keys: foreign_keys(conn, id).await?,
+        foreign_keys: fks.keys,
         disabled_foreign_keys: disabled_foreign_keys(conn, id).await?,
         triggers: structure::triggers(conn, id).await?.into_iter().map(|(t, text)| (t.name, text, t.enabled)).collect(),
         columns,
