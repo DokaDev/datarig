@@ -597,9 +597,10 @@ impl CatalogueRules for FamilyCatalogue {
         Fact::Known(())
     }
 
-    /// Not built: the key catalogue does not read the links between tables yet.
+    /// Yes: the key read takes every foreign key of the tables the user may see, its target by
+    /// name, from `KEY_COLUMN_USAGE`.
     fn links(&self) -> Fact<()> {
-        Fact::No(Why::NotBuilt)
+        Fact::Known(())
     }
 }
 
