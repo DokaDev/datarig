@@ -60,7 +60,7 @@
 //! read-only policy still makes the server refuse any write. Skipping by reading evaluates the
 //! skipped rows again too (every expression of the select list, for every row skipped).
 
-use super::{Class, Danger, Explain, MAX_BYTES, MAX_DEPTH, STACK, THREAD, calls, depth, has, node, parse, walk};
+use super::{Class, Danger, Explain, MAX_BYTES, MAX_DEPTH, calls, depth, has, node, parse, walk};
 use crate::sql::lexer::{Tok, lex, reads_by_setting};
 use serde_json::Value;
 
@@ -229,10 +229,8 @@ fn name_list(v: &Value) -> Option<Vec<&str>> {
 /// Read `sql`'s parse tree on the classifier's thread (a large stack: see the module docs of
 /// [`super`]); `None` when the parser rejects it or reading it failed.
 fn shape(sql: &str) -> Option<Shape> {
-    std::thread::scope(|scope| {
-        let worker = std::thread::Builder::new().name(THREAD.to_string()).stack_size(STACK);
-        worker.spawn_scoped(scope, || shape_here(sql)).ok().and_then(|h| h.join().ok()).flatten()
-    })
+    let text = sql.to_string();
+    super::worker::run(move || shape_here(&text)).flatten()
 }
 
 fn shape_here(sql: &str) -> Option<Shape> {

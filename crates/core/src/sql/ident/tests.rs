@@ -3,7 +3,9 @@ use pg_query::protobuf::KeywordKind;
 
 /// What PostgreSQL's own scanner (libpg_query) says the bare word `w` is.
 fn kind_of(w: &str) -> KeywordKind {
-    let r = pg_query::scan(w).unwrap();
+    // On the classifier's thread, as every call into libpg_query (see `sql::risk::worker`).
+    let word = w.to_string();
+    let r = crate::sql::risk::worker::run(move || pg_query::scan(&word)).expect("the scan ran").unwrap();
     assert_eq!(r.tokens.len(), 1, "{w:?} is one token");
     r.tokens[0].keyword_kind()
 }

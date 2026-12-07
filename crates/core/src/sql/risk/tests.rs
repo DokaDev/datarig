@@ -2277,3 +2277,19 @@ fn every_call_of_executed_and_planned_statements_counts() {
         Ok(())
     );
 }
+
+/// Reading statements does not use up the process's pthread keys. libpg_query takes one on each
+/// thread it first parses on and never gives it back, and a process has 512 (macOS) or about
+/// 1024 (Linux): so the readings run on a few threads, reused, never on a new one each.
+#[test]
+fn reading_statements_parses_on_a_few_threads_reused() {
+    let threads = || PARSE_THREADS.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let before = threads();
+    for i in 0..1_500 {
+        let r = classify(&format!("SELECT {i}"));
+        assert_eq!(r.class, Class::Read, "{i}");
+    }
+    // Other tests read statements at the same time and may start a few threads of their own.
+    let new = threads() - before;
+    assert!(new < 64, "{new} new threads parsed for 1500 readings: each takes a pthread key for good");
+}

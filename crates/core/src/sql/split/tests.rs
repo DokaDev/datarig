@@ -112,10 +112,25 @@ const CORPUS: &[&str] = &[
     "  \n-- c1\n/* c2 */ SELECT 1 ; -- trailing\n",
 ];
 
+/// The statements of `src` as libpg_query splits it (with its parser, or with its scanner),
+/// read on the classifier's thread as every call into libpg_query (see `sql::risk::worker`).
+fn pg_split(src: &str, scanner: bool) -> Vec<&str> {
+    let text = src.to_string();
+    let ranges = crate::sql::risk::worker::run(move || {
+        let pieces = if scanner { pg_query::split_with_scanner(&text) } else { pg_query::split_with_parser(&text) };
+        pieces
+            .map(|ps| ps.iter().map(|p| (p.as_ptr() as usize - text.as_ptr() as usize, p.len())).collect::<Vec<_>>())
+            .map_err(|e| e.to_string())
+    })
+    .expect("the split ran")
+    .unwrap_or_else(|e| panic!("{src:?}: {e}"));
+    ranges.into_iter().map(|(at, len)| &src[at..at + len]).collect()
+}
+
 /// The byte offsets of the `;` that end the statements of `src`, as PostgreSQL's parser splits
 /// it.
 fn pg_terminators(src: &str) -> Vec<usize> {
-    let pieces = pg_query::split_with_parser(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+    let pieces = pg_split(src, false);
     pieces
         .iter()
         .map(|p| p.as_ptr() as usize - src.as_ptr() as usize + p.len())
@@ -127,7 +142,7 @@ fn pg_terminators(src: &str) -> Vec<usize> {
 fn statement_boundaries_agree_with_postgresql() {
     for src in CORPUS {
         let ours = split(src);
-        let pg = pg_query::split_with_parser(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+        let pg = pg_split(src, false);
         assert_eq!(ours.len(), pg.len(), "statements of {src:?}: ours {ours:?}, PostgreSQL {pg:?}");
         let terminated: Vec<usize> = ours.iter().filter(|s| src[..s.end].ends_with(';')).map(|s| s.end - 1).collect();
         assert_eq!(terminated, pg_terminators(src), "the ; of {src:?}");
@@ -146,7 +161,7 @@ fn statement_boundaries_agree_with_postgresql() {
 fn statement_boundaries_agree_with_postgresqls_scanner() {
     for src in CORPUS {
         let ours: Vec<&str> = split(src).iter().map(|s| s.body(src)).collect();
-        let pg: Vec<&str> = pg_query::split_with_scanner(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+        let pg: Vec<&str> = pg_split(src, true);
         // PostgreSQL's whitespace is ASCII only.
         let pg: Vec<&str> = pg
             .into_iter()
