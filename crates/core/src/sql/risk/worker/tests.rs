@@ -6,15 +6,22 @@ fn here() -> ThreadId {
     std::thread::current().id()
 }
 
-/// Jobs one after another run on one thread, the classifier's, not the caller's.
+/// Jobs one after another run on the classifier's threads, not the caller's, and reuse them: 50
+/// jobs run on far fewer threads than 50. Which thread each takes depends on the other tests
+/// running at the same time (each gives its thread back to the same pool), so only the count is
+/// checked; there are never more threads than callers at once, which the test threads bound.
 #[test]
 fn jobs_one_after_another_reuse_a_thread() {
-    let first = run(here).unwrap();
-    assert_ne!(first, here());
+    assert_ne!(run(here).unwrap(), here());
     assert_eq!(run(|| std::thread::current().name().map(str::to_string)).unwrap().as_deref(), Some(THREAD));
-    // Other tests may hold a worker meanwhile; most of the time this one gets the first again.
-    let again = (0..50).filter(|_| run(here) == Some(first)).count();
-    assert!(again > 0, "never the same thread again");
+    let mut threads: Vec<ThreadId> = Vec::new();
+    for _ in 0..50 {
+        let t = run(here).unwrap();
+        if !threads.contains(&t) {
+            threads.push(t);
+        }
+    }
+    assert!(threads.len() < 25, "{} threads for 50 jobs: a new one for each, not reused", threads.len());
 }
 
 /// A job that panics reads as not done; its thread ends and the next job still runs.
