@@ -6793,6 +6793,73 @@ async fn a_terminated_manual_transaction_is_lost_and_its_commit_unknown() {
     assert_eq!(obs.value(3, &format!("SELECT count(*) FROM {s}.t")).await, "0");
 }
 
+/// What the server answers when a cancel lands on a statement (PostgreSQL can deliver one
+/// cancel's signal twice, so a second one may land on the next statement): sent instead of the
+/// statement through the proxy, it leaves the block open and aborted, as such a cancel does.
+const STOPPED: &str = "DO $$BEGIN RAISE EXCEPTION 'canceling statement due to user request' \
+     USING ERRCODE = 'query_canceled'; END$$";
+
+/// The app's own `ROLLBACK` or `COMMIT` of the user's block, stopped by a cancel: the end fails
+/// as stopped by a cancel (not as the server's words for it), the block is still open and
+/// aborted, and ending it again works.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_end_of_the_block_stopped_by_a_cancel_says_so() {
+    let Some(url) = pg_url("an_end_of_the_block_stopped_by_a_cancel_says_so") else { return };
+    let (_schema, _end, s, _tag) = scratch(&url, "mstop");
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let mut q = Conn::open(&proxy.url(&url), SessionRole::Query).await;
+    for (i, commit) in [(10, false), (20, true)] {
+        let events = q.manual(i, &[&format!("INSERT INTO {s}.t VALUES ({i})")], &[true]).await;
+        assert_eq!(facts(&events), OPENED, "{commit}");
+        proxy.fault(if commit { "COMMIT" } else { "ROLLBACK" }, pg_proxy::Fault::Instead(STOPPED.into()));
+        let events = q.end_tx(i + 1, commit).await;
+        let DbEvent::Failed { id, error, .. } = answer(&events) else { panic!("{commit}: {events:?}") };
+        assert_eq!((*id, error), (i + 1, &DbError::TxEndStopped { commit }));
+        assert!(facts(&events).contains(&"aborted true".to_string()), "{commit}: {events:?}");
+        let events = q.end_tx(i + 2, false).await;
+        assert!(matches!(answer(&events), DbEvent::TxEnded { .. }), "{commit}: {events:?}");
+        assert_eq!(facts(&events), ["RolledBack", "block false", "open false", "aborted false"], "{commit}");
+    }
+}
+
+/// A `COMMIT` cancelled while it runs a deferred constraint's trigger (here by another session's
+/// `pg_cancel_backend`) is the same SQLSTATE, but the server rolled the transaction back and
+/// ended it: the end fails with the server's words, never as "still open", and the block is
+/// closed, with nothing committed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_cancelled_inside_a_deferred_trigger_says_the_server_ended_it() {
+    let Some(url) = pg_url("a_commit_cancelled_inside_a_deferred_trigger_says_the_server_ended_it") else {
+        return;
+    };
+    let (_schema, _end, s, tag) = scratch(&url, "mdefer");
+    for sql in [
+        format!(
+            "CREATE FUNCTION {s}.slow() RETURNS trigger LANGUAGE plpgsql AS \
+             $$BEGIN PERFORM pg_sleep(5); RETURN NULL; END$$"
+        ),
+        format!(
+            "CREATE CONSTRAINT TRIGGER slow AFTER INSERT ON {s}.t DEFERRABLE INITIALLY DEFERRED \
+             FOR EACH ROW EXECUTE FUNCTION {s}.slow()"
+        ),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let (mut q, mut obs) = tagged(&url, &tag).await;
+    assert_eq!(facts(&q.manual(1, &[&format!("INSERT INTO {s}.t VALUES (1)")], &[true]).await), OPENED);
+    q.session.send(DbCommand::EndTx { id: 2, commit: true });
+    started(&mut obs, &tag).await;
+    let cancel = format!(
+        "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name = 'datarig-q-{tag}' \
+         AND state = 'active'"
+    );
+    let DbEvent::Page { .. } = obs.run(3, &cancel).await else { panic!("cancel") };
+    let events = q.marked().await;
+    let DbEvent::Failed { id: 2, error, .. } = answer(&events) else { panic!("{events:?}") };
+    assert!(matches!(error, DbError::Server(m) if m.text.contains("canceling statement")), "{error:?}");
+    assert!(facts(&events).contains(&"block false".to_string()), "ended by the server: {events:?}");
+    assert_eq!(obs.value(4, &format!("SELECT count(*) FROM {s}.t")).await, "0");
+}
+
 /// `EXPLAIN ANALYZE`, a count and a `Resume` inside a manual transaction run under their own
 /// savepoints, as in the user's block: the transaction keeps what it did, and a failed run after
 /// them is still undone to its own savepoint.

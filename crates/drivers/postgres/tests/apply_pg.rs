@@ -729,3 +729,34 @@ async fn a_paste_of_a_thousand_keyed_updates_stays_within_its_statements() {
     let rows = c.rows(&format!("SELECT count(*) FROM public.{name} WHERE v LIKE 'new %'")).await;
     assert_eq!(rows[0][0].as_deref(), Some("1000"));
 }
+
+/// An Apply's own `COMMIT` stopped by a cancel (PostgreSQL can deliver one cancel's signal twice):
+/// the server keeps the block open and aborted, nothing was committed. The Apply's own block is
+/// rolled back, it fails as cancelled (nothing applied), and the session is left with no block:
+/// the next statement runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apply_whose_commit_a_cancel_stops_applies_nothing_and_leaves_no_block() {
+    let Some(url) = pg_url("an_apply_whose_commit_a_cancel_stops_applies_nothing_and_leaves_no_block") else {
+        return;
+    };
+    let name = table("stopped");
+    let _g = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{name}"));
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let mut c = Conn::open(&proxy.url(&url), SessionRole::Query, false).await;
+    c.ok(&format!("CREATE TABLE public.{name} (id int PRIMARY KEY, v text)")).await;
+    c.ok(&format!("INSERT INTO public.{name} VALUES (1, 'old')")).await;
+    let select = format!("SELECT id, v FROM public.{name} ORDER BY id");
+    let e = Editing::new(&url, &mut c, &name, &select).await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &text("new"), e.orig());
+    let plan = e.plan(&mut c, &b, &[]).await;
+    let stopped = "DO $$BEGIN RAISE EXCEPTION 'canceling statement due to user request' \
+                   USING ERRCODE = 'query_canceled'; END$$";
+    proxy.fault("COMMIT", pg_proxy::Fault::Instead(stopped.into()));
+    let (_, result) = c.apply(plan.steps, ApplyTx::Commit).await;
+    let failure = result.expect_err("not applied");
+    assert_eq!(failure.why, ApplyError::Db(DbError::Cancelled), "Apply cancelled; nothing was applied");
+    // No block left behind: the next statement runs, and the row is as it was.
+    let rows = c.rows(&select).await;
+    assert_eq!(rows, [[Some("1".to_string()), Some("old".to_string())]]);
+}

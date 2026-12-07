@@ -942,3 +942,23 @@ fn a_commit_before_quitting_stops_at_a_tab_rolled_back_for_sitting_idle_meanwhil
     assert!(ends(&mut h).is_empty());
     assert_eq!(status(&h), Some(Msg::TxEndStoppedCommit { tab: "2".into() }));
 }
+
+/// A rollback that the server answers as stopped by a cancel says so, with the key that rolls
+/// back again, and the transaction stays shown open and aborted.
+#[test]
+fn a_rollback_stopped_by_a_cancel_says_to_roll_back_again() {
+    let mut h = manual_on(false, rollback_rules());
+    write_in_tx(&mut h);
+    h.command("rollback");
+    let sent = ends(&mut h);
+    let &[(id, false)] = sent.as_slice() else { panic!("{sent:?}") };
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::TxEndStopped { commit: false }, cancelled: false });
+    h.tab_db(0, DbEvent::TxAborted(true));
+    let key = h.app.key_for(datarig_tui::app::action::Action::TxRollback, datarig_tui::keymap::Ctx::Nav);
+    let screen = h.screen(200, 45);
+    let said = format!(
+        "the ROLLBACK was stopped by a cancel, so the transaction is still open and aborted: roll it back again with {key}"
+    );
+    assert!(screen.contains(&said), "{said}\n{screen}");
+    assert!(h.app.tab().exec.user_tx(), "still open");
+}
