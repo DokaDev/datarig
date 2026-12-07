@@ -106,3 +106,43 @@ fn a_foreign_keys_definition_names_its_actions() {
     assert_eq!(fk_definition(&fk), "FOREIGN KEY (\"a\", \"b\") REFERENCES \"p\"(\"x\", \"y\") ON DELETE CASCADE");
     assert_eq!(fk_action("set null"), FkAction::SetNull);
 }
+
+/// A file whose tables have foreign and unique keys, read on a connection that refuses one
+/// pragma: as a read of a file another connection holds locked fails between two reads.
+fn refusing(pragma: &'static str) -> Connection {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE p(id INTEGER PRIMARY KEY, code TEXT UNIQUE);
+         CREATE TABLE c(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES p, code TEXT REFERENCES p(code));",
+    )
+    .unwrap();
+    conn.authorizer(Some(move |ctx: AuthContext<'_>| match ctx.action {
+        AuthAction::Pragma { pragma_name, .. } if pragma_name == pragma => Authorization::Deny,
+        _ => Authorization::Allow,
+    }))
+    .unwrap();
+    conn
+}
+
+#[test]
+fn a_key_read_that_fails_is_an_error_not_no_keys() {
+    for pragma in ["table_xinfo", "foreign_key_list", "index_list", "index_xinfo"] {
+        assert!(keys(&refusing(pragma)).is_err(), "keys, {pragma} refused");
+    }
+    assert!(catalog(&refusing("table_xinfo")).is_err(), "the catalogue");
+}
+
+#[test]
+fn a_keys_target_that_cannot_be_read_is_an_error_not_no_columns() {
+    // `REFERENCES p`: the target's columns are its primary key, read from `p`'s columns.
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    let mut conn = refusing("none");
+    conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+        AuthAction::Pragma { pragma_name: "table_xinfo", pragma_value: Some("p") } => Authorization::Deny,
+        _ => Authorization::Allow,
+    }))
+    .unwrap();
+    let read = structure(&conn, "main", "c");
+    assert!(read.is_err(), "{read:?}");
+}
