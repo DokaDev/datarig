@@ -19,8 +19,8 @@ pub const WHATS_NEW_URL: &str = "https://dokadev.github.io/datarig/whats-new.htm
 pub enum Install {
     /// In a Homebrew `Cellar/datarig/` (any prefix).
     Homebrew,
-    /// Built from the source: in Cargo's `bin` folder, or in a `target/release` or
-    /// `target/debug` folder.
+    /// Built from the source: in Cargo's `bin` folder, in a `target/release` or `target/debug`
+    /// folder, or in a folder Cargo builds into whatever its name ([`cargo_build_folder`]).
     Source,
     /// Anything else: an archive from a release, or not known.
     Other,
@@ -44,12 +44,24 @@ impl Install {
         if follows("Cellar", &["datarig"]) {
             return Install::Homebrew;
         }
-        if cargo_home.is_some_and(|h| exe.parent() == Some(&h.join("bin"))) || follows("target", &["release", "debug"])
+        if cargo_home.is_some_and(|h| exe.parent() == Some(&h.join("bin")))
+            || follows("target", &["release", "debug"])
+            || exe.parent().is_some_and(cargo_build_folder)
         {
             return Install::Source;
         }
         Install::Other
     }
+}
+
+/// Whether `dir` is a folder Cargo builds into, read from the disk: Cargo marks each profile
+/// folder with a file `.cargo-lock`, whatever the target folder is named (`CARGO_TARGET_DIR`,
+/// `build.target-dir`), with a `--target` triple, a profile of its own, or a separate
+/// `build.build-dir` (where the binary's folder has the mark alone). A test binary is in its
+/// `deps` folder.
+fn cargo_build_folder(dir: &Path) -> bool {
+    let marked = |d: &Path| d.join(".cargo-lock").is_file();
+    marked(dir) || (dir.file_name().is_some_and(|n| n == "deps") && dir.parent().is_some_and(marked))
 }
 
 /// Cargo's home: `CARGO_HOME` (`cargo_home_var`), else `.cargo` in the home folder. Empty values

@@ -41,7 +41,7 @@ and where What's new is.
 | Installed with | The notice says |
 |---|---|
 | Homebrew | `brew upgrade dokadev/tap/datarig` |
-| From the source: a binary in Cargo's `bin` folder (`$CARGO_HOME/bin`, else `~/.cargo/bin`) or in a `target/release` or `target/debug` folder | `git pull`, then `cargo install --locked --path crates/tui` |
+| From the source: a binary in Cargo's `bin` folder (`$CARGO_HOME/bin`, else `~/.cargo/bin`), in a `target/release` or `target/debug` folder, or in another folder Cargo built it in (a target folder of another name set with `CARGO_TARGET_DIR` or `build.target-dir`, a `--target` build, a profile of your own) | `git pull`, then `cargo install --locked --path crates/tui` |
 | A release archive, or anything else | Where to download it (the latest release's page) |
 
 | Key | What it does |

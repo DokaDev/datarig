@@ -64,6 +64,55 @@ fn cargo_s_home_is_cargo_home_else_in_the_home_folder() {
 
 #[test]
 fn the_running_test_is_built_from_the_source() {
-    // `cargo test` runs from target/debug/deps.
+    // `cargo test` runs from the `deps` folder of a folder Cargo builds into, whatever the
+    // target folder is named.
     assert_eq!(Install::current(None), Install::Source);
+}
+
+/// A folder for a test's files, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("datarig-install-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+
+    /// An empty file at `rel` (its folders made), with its path.
+    fn file(&self, rel: &str) -> PathBuf {
+        let p = rel.split('/').fold(self.0.clone(), |p, part| p.join(part));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "").unwrap();
+        p
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_build_in_a_cargo_build_folder_of_any_name_is_from_the_source() {
+    let d = Scratch::new("build-folder");
+    // Cargo marks each profile folder it builds into with `.cargo-lock`: a target folder of
+    // another name (`CARGO_TARGET_DIR`, `build.target-dir`), a `--target` triple, a profile
+    // of its own, a separate `build.build-dir` (the binary's folder then has the mark alone).
+    for profile in ["out/release", "out/debug", "out/aarch64-apple-darwin/release", "out/dist", "art/debug"] {
+        d.file(&format!("{profile}/.cargo-lock"));
+        let exe = d.file(&format!("{profile}/datarig"));
+        assert_eq!(Install::detect(&exe, None), Install::Source, "{profile}");
+    }
+    // A test binary is one folder down, in `deps`.
+    d.file("bd/debug/.cargo-lock");
+    let test = d.file("bd/debug/deps/core-0123abcd");
+    assert_eq!(Install::detect(&test, None), Install::Source);
+    // A folder named as cargo names them, without the mark, is not one.
+    for exe in ["dl/release/datarig", "dl/release/deps/datarig", "dl/x/.cargo-lock/datarig"] {
+        let exe = d.file(exe);
+        assert_eq!(Install::detect(&exe, None), Install::Other, "{}", exe.display());
+    }
 }
