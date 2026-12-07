@@ -4,13 +4,15 @@
 //! table's structure and keys (identity, computed, sparse, temporal, heap, clustered
 //! columnstore, a disabled check), a read that would wait for a lock giving up within a second,
 //! and the DDL of tables, views and routines (a table's runs again to the same DDL), and a
-//! foreign key to a table the user cannot see (not known whole, its DDL refused).
+//! foreign key to a table the user cannot see (not known whole, its DDL refused), and the links
+//! between tables the keys read when the session opens.
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`,
-//! `zz_meta_lock`, `zz_meta_ddl` and `zz_fkvis` of the profile's database, dropped before and
-//! after; the last test also makes login and user `zz_fkvis` through
-//! `DATARIG_TEST_MSSQL_ADMIN_URL` (a login that may make logins; unset, it prints `SKIPPED`). The
+//! `zz_meta_lock`, `zz_meta_ddl`, `zz_fkvis` and `zz_it_rel_<pid>`, `zz_it_rel2_<pid>`,
+//! `zz_it_vis_<pid>` of the profile's database, dropped before and after; two tests also make a
+//! login and user (`zz_fkvis`, `zz_it_vis_<pid>`) through `DATARIG_TEST_MSSQL_ADMIN_URL` (a login
+//! that may make logins; unset, they print `SKIPPED`). The
 //! tests run one at a time ([`SERIAL`]): a schema change one leaves uncommitted would make
 //! another's catalogue read give up.
 
@@ -610,6 +612,24 @@ fn limited_url(url: &str, user: &str, password: &str) -> String {
     format!("{scheme}://{user}:{password}@{host}")
 }
 
+/// Drops login `login` and its user of database `db`, when there. The test's own sessions of
+/// the login end first: a login with a session cannot be dropped, and the metadata session's may
+/// still be closing (one that ends before its KILL is fine).
+fn drop_login(login: &str, db: &str) -> String {
+    format!(
+        "DECLARE @k nvarchar(max) = N''; \
+         SELECT @k += N'KILL ' + CAST(session_id AS nvarchar(10)) + N'; ' \
+             FROM sys.dm_exec_sessions WHERE login_name = N'{login}'; \
+         BEGIN TRY EXEC (@k) END TRY BEGIN CATCH END CATCH; \
+         DECLARE @n int = 0; \
+         WHILE @n < 50 AND EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE login_name = N'{login}') \
+         BEGIN WAITFOR DELAY '00:00:00.100'; SET @n += 1 END; \
+         IF EXISTS (SELECT 1 FROM {db}.sys.database_principals WHERE name = N'{login}') \
+             EXEC (N'USE {db}; DROP USER {login}'); \
+         IF SUSER_ID(N'{login}') IS NOT NULL DROP LOGIN {login}"
+    )
+}
+
 /// A foreign key to a table the user cannot see. SQL Server lists the key (the user sees the
 /// table it is on), but not the table it references: no name, no columns. The key is not
 /// dropped silently: the Foreign Keys group says it is not known whole, the key still marks
@@ -626,20 +646,7 @@ async fn a_key_to_a_table_the_user_cannot_see_is_not_dropped_silently() {
     let (q, mut qrx) = open(&url, SessionRole::Query).await;
     let (a, mut arx) = open(&admin, SessionRole::Query).await;
     let db = "shop";
-    // The test's own sessions of the login end first: a login with a session cannot be dropped,
-    // and the metadata session's may still be closing (one that ends before its KILL is fine).
-    let drop_login = format!(
-        "DECLARE @k nvarchar(max) = N''; \
-         SELECT @k += N'KILL ' + CAST(session_id AS nvarchar(10)) + N'; ' \
-             FROM sys.dm_exec_sessions WHERE login_name = N'zz_fkvis'; \
-         BEGIN TRY EXEC (@k) END TRY BEGIN CATCH END CATCH; \
-         DECLARE @n int = 0; \
-         WHILE @n < 50 AND EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE login_name = N'zz_fkvis') \
-         BEGIN WAITFOR DELAY '00:00:00.100'; SET @n += 1 END; \
-         IF EXISTS (SELECT 1 FROM {db}.sys.database_principals WHERE name = N'zz_fkvis') \
-             EXEC (N'USE {db}; DROP USER zz_fkvis'); \
-         IF SUSER_ID(N'zz_fkvis') IS NOT NULL DROP LOGIN zz_fkvis"
-    );
+    let drop_login = drop_login("zz_fkvis", db);
     let drop_tables = "DROP TABLE IF EXISTS zz_fkvis.c, zz_fkvis.p; \
          IF SCHEMA_ID(N'zz_fkvis') IS NOT NULL EXEC (N'DROP SCHEMA zz_fkvis')";
     run(&q, &mut qrx, 1, drop_tables).await;
@@ -690,4 +697,292 @@ async fn a_key_to_a_table_the_user_cannot_see_is_not_dropped_silently() {
     let fk: Vec<_> = columns.iter().filter(|c| c.foreign_key).map(|c| c.name.as_str()).collect();
     assert_eq!(fk, ["pid"]);
     assert_eq!(script, Err(DbError::ReferenceHidden));
+}
+
+/// Drops schemas `schemas`, when there, with their tables and the foreign keys on them.
+fn drop_schemas(schemas: &[&str]) -> String {
+    let list = schemas.iter().map(|s| format!("N'{s}'")).collect::<Vec<_>>().join(", ");
+    let mut sql = format!(
+        "DECLARE @d nvarchar(max) = N''; \
+         SELECT @d += N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(f.parent_object_id)) + N'.' \
+             + QUOTENAME(OBJECT_NAME(f.parent_object_id)) + N' DROP CONSTRAINT ' + QUOTENAME(f.name) + N'; ' \
+             FROM sys.foreign_keys f WHERE OBJECT_SCHEMA_NAME(f.parent_object_id) IN ({list}); \
+         SELECT @d += N'DROP TABLE ' + QUOTENAME(SCHEMA_NAME(t.schema_id)) + N'.' + QUOTENAME(t.name) + N'; ' \
+             FROM sys.tables t WHERE SCHEMA_NAME(t.schema_id) IN ({list}); \
+         EXEC (@d); "
+    );
+    for s in schemas {
+        sql.push_str(&format!("IF SCHEMA_ID(N'{s}') IS NOT NULL EXEC (N'DROP SCHEMA {s}'); "));
+    }
+    sql
+}
+
+/// Runs `sql` on query session `q`; it must fail, and the failure is returned.
+async fn refused(q: &Session, rx: &mut UnboundedReceiver<DbEvent>, id: u64, sql: &str) -> DbError {
+    q.send(DbCommand::Execute {
+        id,
+        statements: vec![sql.to_string()],
+        paging: PagingMode::Hold,
+        tx: TxRule::Auto,
+        max_rows: None,
+    });
+    loop {
+        match next(rx).await {
+            DbEvent::Done { id: i, .. } | DbEvent::Page { id: i, .. } if i == id => panic!("{sql}: ran"),
+            DbEvent::Failed { id: i, error, .. } if i == id => return error,
+            _ => {}
+        }
+    }
+}
+
+/// The keys a metadata session of `url` reads when it opens.
+async fn opening_keys(url: &str) -> KeyCatalog {
+    let (m, mut rx) = open(url, SessionRole::Meta).await;
+    let keys = meta(&mut rx, |e| match e {
+        DbEvent::Keys(r) => Some(r),
+        _ => None,
+    })
+    .await;
+    drop(m);
+    keys.expect("the keys")
+}
+
+/// The connect key read keeps every foreign key as a link, and the relations graph built from
+/// it alone: a composite key keeps its column pairs in the key's order (not the table's); a
+/// self-reference is a loop; a key may reference a unique key that is not the primary key, or a
+/// table of another schema; the parent side is "one" for a NOT NULL key and "zero or one" for a
+/// nullable, not trusted (`WITH NOCHECK`) or disabled (`NOCHECK CONSTRAINT`) one; the child side
+/// is "zero or one" when the key is the child's own primary key. Key sets leave filtered,
+/// disabled and included columns out. A key between columns of two collations is refused by the
+/// server itself.
+#[tokio::test]
+async fn connect_keys_read_the_links_between_tables() {
+    use datarig_core::driver::keys::{Collation, KeySets, Link, LinkState, LinkTarget, Links};
+    use datarig_core::relations::{self, Card, Node, Unknown};
+    use futures::FutureExt;
+    let Some(url) = url("connect_keys_read_the_links_between_tables") else { return };
+    let _serial = SERIAL.lock().await;
+    let (s, s2) = (format!("zz_it_rel_{}", std::process::id()), format!("zz_it_rel2_{}", std::process::id()));
+    let drop_all = drop_schemas(&[&s2, &s]);
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    run(&q, &mut qrx, 1, &drop_all).await;
+    let body = async {
+        for (i, sql) in [
+            format!("CREATE SCHEMA {s}"),
+            format!("CREATE SCHEMA {s2}"),
+            format!("CREATE TABLE {s}.pair (a int NOT NULL, b int NOT NULL, CONSTRAINT pair_pk PRIMARY KEY (a, b))"),
+            format!("CREATE UNIQUE INDEX pair_b ON {s}.pair (b) INCLUDE (a)"),
+            format!(
+                "CREATE TABLE {s}.comp (id int NOT NULL PRIMARY KEY, x int NOT NULL, y int NOT NULL, \
+                 CONSTRAINT comp_pair FOREIGN KEY (y, x) REFERENCES {s}.pair (a, b))"
+            ),
+            format!(
+                "CREATE TABLE {s}.node (id int NOT NULL PRIMARY KEY, \
+                 parent int NULL CONSTRAINT node_parent REFERENCES {s}.node (id))"
+            ),
+            format!(
+                "CREATE TABLE {s}.acct (id int NOT NULL PRIMARY KEY, \
+                 code nvarchar(20) NOT NULL CONSTRAINT acct_code UNIQUE)"
+            ),
+            format!(
+                "CREATE TABLE {s}.by_code (id int NOT NULL PRIMARY KEY, \
+                 code nvarchar(20) NOT NULL CONSTRAINT by_code_acct REFERENCES {s}.acct (code))"
+            ),
+            format!(
+                "CREATE TABLE {s}.maybe (id int NOT NULL PRIMARY KEY, \
+                 acct_id int NULL CONSTRAINT maybe_acct REFERENCES {s}.acct)"
+            ),
+            format!(
+                "CREATE TABLE {s}.sure (id int NOT NULL PRIMARY KEY, \
+                 acct_id int NOT NULL CONSTRAINT sure_acct REFERENCES {s}.acct)"
+            ),
+            format!(
+                "CREATE TABLE {s}.profile (code nvarchar(20) NOT NULL PRIMARY KEY \
+                 CONSTRAINT profile_acct REFERENCES {s}.acct (code))"
+            ),
+            format!(
+                "CREATE TABLE {s2}.ext (id int NOT NULL PRIMARY KEY, \
+                 acct_id int NOT NULL CONSTRAINT ext_acct REFERENCES {s}.acct)"
+            ),
+            format!("CREATE TABLE {s}.legacy (id int NOT NULL PRIMARY KEY, acct_id int NOT NULL)"),
+            format!(
+                "ALTER TABLE {s}.legacy WITH NOCHECK ADD CONSTRAINT legacy_acct FOREIGN KEY (acct_id) \
+                 REFERENCES {s}.acct"
+            ),
+            format!(
+                "CREATE TABLE {s}.paused (id int NOT NULL PRIMARY KEY, \
+                 acct_id int NOT NULL CONSTRAINT paused_acct REFERENCES {s}.acct)"
+            ),
+            format!("ALTER TABLE {s}.paused NOCHECK CONSTRAINT paused_acct"),
+            format!("CREATE UNIQUE INDEX acct_some ON {s}.acct (code) WHERE id > 0"),
+            format!("CREATE UNIQUE INDEX acct_off ON {s}.acct (id, code)"),
+            format!("ALTER INDEX acct_off ON {s}.acct DISABLE"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            run(&q, &mut qrx, 10 + i as u64, sql).await;
+        }
+        // The server takes no key between columns of two collations.
+        let error = refused(
+            &q,
+            &mut qrx,
+            40,
+            &format!(
+                "CREATE TABLE {s}.other (code nvarchar(20) COLLATE Latin1_General_BIN2 NOT NULL \
+                 CONSTRAINT other_acct REFERENCES {s}.acct (code))"
+            ),
+        )
+        .await;
+        assert!(format!("{error:?}").contains("same collation"), "{error:?}");
+
+        let keys = opening_keys(&url).await;
+        let Links::Read(links) = keys.links() else { panic!("links not read: {:?}", keys.links()) };
+        let id = |schema: &str, t: &str| keys.table_id(schema, t).unwrap_or_else(|| panic!("{schema}.{t}"));
+        let name_of = |node: Node| match node {
+            Node::Table(t) => keys.table(t).map(|t| t.name.clone()).unwrap_or_default(),
+            Node::Stub(i) => format!("stub {i}"),
+        };
+        let column_names = |table: u32, numbers: &[i16]| -> Vec<String> {
+            numbers.iter().map(|n| keys.table(table).unwrap().columns[n].name.clone()).collect()
+        };
+        let own: Vec<&Link> =
+            links.iter().filter(|l| keys.table(l.table).is_some_and(|t| t.schema == s || t.schema == s2)).collect();
+        let comp = own.iter().find(|l| l.name.as_deref() == Some("comp_pair")).unwrap();
+        let LinkTarget::Id { table: pair, columns: pair_columns } = &comp.target else { panic!("{comp:?}") };
+        assert_eq!(*pair, id(&s, "pair"));
+        assert_eq!(
+            (column_names(comp.table, &comp.columns), column_names(*pair, pair_columns)),
+            (vec!["y".to_string(), "x".to_string()], vec!["a".to_string(), "b".to_string()]),
+            "the key's order"
+        );
+        let mut states: Vec<(Option<&str>, LinkState)> =
+            own.iter().filter(|l| l.state != LinkState::Enforced).map(|l| (l.name.as_deref(), l.state)).collect();
+        states.sort_by_key(|(name, _)| *name);
+        assert_eq!(states, [(Some("legacy_acct"), LinkState::NotTrusted), (Some("paused_acct"), LinkState::Disabled)]);
+        let sets = |t: &str| keys.table(id(&s, t)).unwrap().key_sets.clone();
+        assert_eq!(sets("pair"), Some(KeySets { primary: Some(vec![1, 2]), unique: vec![vec![2]] }));
+        assert_eq!(sets("acct"), Some(KeySets { primary: Some(vec![1]), unique: vec![vec![2]] }));
+        let column = |t: &str, n: i16| keys.table(id(&s, t)).unwrap().columns[&n].clone();
+        assert_eq!((column("acct", 1).not_null, column("acct", 1).collation), (Some(true), Some(Collation::None)));
+        assert_eq!(column("maybe", 2).not_null, Some(false));
+        let code = column("acct", 2).collation;
+        assert!(matches!(code, Some(Collation::Named(_))), "{code:?}");
+        assert_eq!(column("profile", 1).collation, code, "the database's collation");
+
+        let g = relations::build(&keys).expect("links were read");
+        // Every edge of the two schemas: (link, child, parent, parent side, child side).
+        let mut edges: Vec<(String, String, String, Card, Card)> = g
+            .edges()
+            .iter()
+            .filter(|e| own.iter().any(|l| std::ptr::eq(*l, &links[e.link])))
+            .map(|e| {
+                assert_eq!(e.multiplicity.unknown, Unknown::default(), "{e:?}");
+                let name = links[e.link].name.clone().unwrap_or_default();
+                (name, name_of(e.from), name_of(e.to), e.multiplicity.parent, e.multiplicity.child)
+            })
+            .collect();
+        edges.sort_by(|a, b| a.0.cmp(&b.0));
+        let edge = |name: &str, from: &str, to: &str, parent, child| {
+            (name.to_string(), from.to_string(), to.to_string(), parent, child)
+        };
+        assert_eq!(
+            edges,
+            [
+                edge("by_code_acct", "by_code", "acct", Card::One, Card::Many),
+                edge("comp_pair", "comp", "pair", Card::One, Card::Many),
+                edge("ext_acct", "ext", "acct", Card::One, Card::Many),
+                edge("legacy_acct", "legacy", "acct", Card::ZeroOrOne, Card::Many),
+                edge("maybe_acct", "maybe", "acct", Card::ZeroOrOne, Card::Many),
+                edge("node_parent", "node", "node", Card::ZeroOrOne, Card::Many),
+                edge("paused_acct", "paused", "acct", Card::ZeroOrOne, Card::Many),
+                edge("profile_acct", "profile", "acct", Card::One, Card::ZeroOrOne),
+                edge("sure_acct", "sure", "acct", Card::One, Card::Many),
+            ]
+        );
+        // The one-hop neighbourhood: every table that references `acct`, the second schema's
+        // too; a self-reference is a loop of its own.
+        let acct = g.neighbourhood(id(&s, "acct"));
+        let mut around: Vec<String> = acct.neighbours.iter().map(|n| name_of(*n)).collect();
+        around.sort();
+        assert_eq!(around, ["by_code", "ext", "legacy", "maybe", "paused", "profile", "sure"]);
+        assert_eq!((acct.outgoing.len(), acct.incoming.len()), (0, 7));
+        let node = g.neighbourhood(id(&s, "node"));
+        assert_eq!((node.outgoing.len(), node.incoming.len(), node.neighbours.len()), (1, 0, 0));
+    };
+    let result = std::panic::AssertUnwindSafe(body).catch_unwind().await;
+    run(&q, &mut qrx, 99, &drop_all).await;
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// A login that can see a child table but not the table it references, nor a table that
+/// references the child: the child's key stays a link to a table the catalogue does not hold (a
+/// stub the user cannot see), and the key of the table it cannot see is not there.
+#[tokio::test]
+async fn a_link_to_a_table_the_user_cannot_see_stays_as_a_stub() {
+    use datarig_core::driver::keys::{LinkTarget, Links};
+    use datarig_core::relations::{self, Node, Stub};
+    use futures::FutureExt;
+    let test = "a_link_to_a_table_the_user_cannot_see_stays_as_a_stub";
+    let Some(url) = url(test) else { return };
+    let Some(admin) = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED {test}: DATARIG_TEST_MSSQL_ADMIN_URL is unset");
+        return;
+    };
+    let _serial = SERIAL.lock().await;
+    let s = format!("zz_it_vis_{}", std::process::id());
+    let (db, login, password) = ("shop", s.clone(), "Zz-it-vis-pw-1");
+    let drop_all = drop_schemas(&[&s]);
+    let drop_user = drop_login(&login, db);
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    let (a, mut arx) = open(&admin, SessionRole::Query).await;
+    run(&a, &mut arx, 1, &drop_user).await;
+    run(&q, &mut qrx, 2, &drop_all).await;
+    let body = async {
+        for (i, sql) in [
+            format!("CREATE SCHEMA {s}"),
+            format!("CREATE TABLE {s}.p (id int NOT NULL PRIMARY KEY)"),
+            format!(
+                "CREATE TABLE {s}.c (id int NOT NULL PRIMARY KEY, pid int NOT NULL CONSTRAINT c_p REFERENCES {s}.p)"
+            ),
+            format!(
+                "CREATE TABLE {s}.g (id int NOT NULL PRIMARY KEY, cid int NOT NULL CONSTRAINT g_c REFERENCES {s}.c)"
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            run(&q, &mut qrx, 10 + i as u64, sql).await;
+        }
+        let grant = format!(
+            "CREATE LOGIN {login} WITH PASSWORD = N'{password}', DEFAULT_DATABASE = {db}, CHECK_POLICY = OFF; \
+             EXEC (N'USE {db}; CREATE USER {login} FOR LOGIN {login}; GRANT SELECT ON {s}.c TO {login}')"
+        );
+        run(&a, &mut arx, 20, &grant).await;
+        let keys = opening_keys(&limited_url(&url, &login, password)).await;
+        let Links::Read(links) = keys.links() else { panic!("links not read: {:?}", keys.links()) };
+        let c = keys.table_id(&s, "c").expect("the table it can see");
+        assert_eq!((keys.table_id(&s, "p"), keys.table_id(&s, "g")), (None, None));
+        assert!(keys.marks_by_name(&s, "c", "pid").fk, "the key still marks its column");
+        let own: Vec<_> = links.iter().filter(|l| l.table == c).collect();
+        assert_eq!(own.len(), 1, "{own:?}");
+        assert_eq!(own[0].name.as_deref(), Some("c_p"));
+        let LinkTarget::Id { table: p, columns } = &own[0].target else { panic!("{:?}", own[0]) };
+        assert!(keys.table(*p).is_none() && columns == &[1], "{:?}", own[0]);
+        assert!(links.iter().all(|l| l.name.as_deref() != Some("g_c")), "no key of a table it cannot see");
+
+        let g = relations::build(&keys).expect("links were read");
+        let around = g.neighbourhood(c);
+        assert_eq!(around.incoming.len(), 0, "the table that references it is not known");
+        let [Node::Stub(stub)] = around.neighbours[..] else { panic!("{:?}", around.neighbours) };
+        assert_eq!(g.stub(stub), Some(&Stub::Unseen { id: *p }));
+    };
+    let result = std::panic::AssertUnwindSafe(body).catch_unwind().await;
+    run(&a, &mut arx, 98, &drop_user).await;
+    run(&q, &mut qrx, 99, &drop_all).await;
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
 }

@@ -592,9 +592,11 @@ impl CatalogueRules for MssqlCatalogue {
         Fact::No(Why::NotBuilt)
     }
 
-    /// Not built: the key catalogue does not read the links between tables yet.
+    /// Yes: the key read takes every foreign key the user can see from `sys.foreign_keys`, its
+    /// target by id (`referenced_object_id`, a table the user cannot see too), and whether it is
+    /// disabled or not trusted.
     fn links(&self) -> Fact<()> {
-        Fact::No(Why::NotBuilt)
+        Fact::Known(())
     }
 }
 
