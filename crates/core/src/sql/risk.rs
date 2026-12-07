@@ -20,9 +20,11 @@
 //! **Never a crash.** Parsing and reading the tree recurse once per level of nesting, in C
 //! (libpg_query) and in Rust (the protobuf decoder, the tree walks), and a long left-deep
 //! expression (`SELECT 1 + 1 + …`) nests tens of thousands of levels. So the work runs on a
-//! thread of its own with a [`STACK`] of 256 MiB (address space; only what is used is
-//! committed), and a text longer than [`MAX_BYTES`] or nested deeper than [`MAX_DEPTH`] (a
-//! cheap estimate from the lexer, see [`depth`]) is not parsed at all: it is
+//! thread of the classifier with a [`STACK`] of 256 MiB (address space; only what is used is
+//! committed), a long-lived one reused for every reading ([`worker`]: the parser takes a
+//! pthread key of the process on each thread it parses on, for good). A text longer than
+//! [`MAX_BYTES`] or nested deeper than [`MAX_DEPTH`] (a cheap estimate from the lexer, see
+//! [`depth`]) is not parsed at all: it is
 //! [`Danger::TooComplex`], which asks like a text the parser rejects and which a read-only
 //! policy refuses. The caps also bound the time: libpg_query's output grows with the square of
 //! the depth (about 0.1 s at the depth cap in a release build). A panic on that thread is
@@ -115,6 +117,7 @@ pub mod path_names;
 pub mod repeat;
 pub mod session_set;
 pub mod sqlite;
+pub(crate) mod worker;
 
 pub use allow::{
     AllowedFunction, CallHint, CatalogFunction, ExtensionFunctions, ExtensionLookup, FunctionName, ReadOnlyContext,
@@ -459,13 +462,13 @@ pub const MAX_BYTES: usize = 256 * 1024;
 /// chain of `AND`/`OR` do not nest, so their length does not count.
 pub const MAX_DEPTH: usize = 16_000;
 
-/// The stack of the thread that parses and classifies. At [`MAX_DEPTH`] a release build uses
-/// under 32 MiB and a debug build (the tests, with pg_query optimized: see the workspace
+/// The stack of the threads that parse and classify ([`worker`]). At [`MAX_DEPTH`] a release
+/// build uses under 32 MiB and a debug build (the tests, with pg_query optimized: see the workspace
 /// manifest) under 96 MiB. It is address space; only the pages a parse touches are committed.
 pub const STACK: usize = 256 << 20;
 
-/// The name of that thread (the binary's panic hook leaves the terminal alone for a panic on
-/// it: the panic is caught and the statement reads as [`Danger::Unparsed`]).
+/// The name of those threads (the binary's panic hook leaves the terminal alone for a panic on
+/// one: the panic is caught and the statement reads as [`Danger::Unparsed`]).
 pub const THREAD: &str = "datarig-classify";
 
 /// The settings that make a transaction read-only.
@@ -693,15 +696,20 @@ impl Prepared {
             self.unsure(sql);
             return Risk::danger(Class::Unknown, Danger::TooComplex);
         }
-        let read = std::thread::scope(|scope| {
-            let worker = std::thread::Builder::new().name(THREAD.to_string()).stack_size(STACK);
-            let this = &mut *self;
-            worker.spawn_scoped(scope, move || this.classify_here(sql)).ok().and_then(|h| h.join().ok())
-        });
-        read.unwrap_or_else(|| {
-            self.0.clear();
-            Risk::danger(Class::Unknown, Danger::Unparsed)
-        })
+        let (mut this, text) = (self.clone(), sql.to_string());
+        match worker::run(move || {
+            let risk = this.classify_here(&text);
+            (this, risk)
+        }) {
+            Some((this, risk)) => {
+                *self = this;
+                risk
+            }
+            None => {
+                self.0.clear();
+                Risk::danger(Class::Unknown, Danger::Unparsed)
+            }
+        }
     }
 
     /// Forget every name when `sql`, which was not read, may prepare, deallocate or discard, or
@@ -1064,15 +1072,29 @@ pub const MAX_QUERY_TEXT_NESTING: usize = 8;
 
 thread_local! {
     /// For the caps of [`Prepared::query_text`], on the thread that classifies: how many query
-    /// texts deep the reading is now, and how many bytes of query texts it has read. Each
-    /// classification runs on a thread of its own ([`Prepared::classify`]), so both start at
-    /// zero for each.
+    /// texts deep the reading is now, and how many bytes of query texts it has read. A worker
+    /// sets both to zero before each job ([`worker`]), so they count one classification.
     static QUERY_TEXTS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 /// The parse tree of every statement of `sql`, as JSON (`{"node": {"<Kind>": {…}}}`), or `None`
-/// when PostgreSQL's parser rejects the text.
+/// when PostgreSQL's parser rejects the text. The parser runs on a worker ([`worker`]; in place
+/// when this is one), never on the caller's own thread.
 pub(crate) fn parse(sql: &str) -> Option<Vec<Value>> {
+    let text = sql.to_string();
+    worker::run(move || parse_here(&text)).flatten()
+}
+
+/// [`parse`] on the current thread.
+fn parse_here(sql: &str) -> Option<Vec<Value>> {
+    #[cfg(test)]
+    {
+        let mut seen = PARSE_THREADS.lock().unwrap_or_else(|e| e.into_inner());
+        let me = std::thread::current().id();
+        if !seen.contains(&me) {
+            seen.push(me);
+        }
+    }
     let tree = pg_query::parse(sql).ok()?;
     tree.protobuf.stmts.iter().map(|s| s.stmt.as_ref().and_then(|n| serde_json::to_value(n.as_ref()).ok())).collect()
 }
@@ -1250,6 +1272,11 @@ fn has_line_break(s: &str) -> bool {
     LINE_BREAK_SCANNED.with(|n| n.set(n.get() + s.len()));
     s.contains(['\n', '\r'])
 }
+
+/// Every thread that ever ran PostgreSQL's parser in this process: libpg_query takes a pthread
+/// key of the process on each, for good.
+#[cfg(test)]
+static PARSE_THREADS: std::sync::Mutex<Vec<std::thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
 thread_local! {
@@ -2175,17 +2202,15 @@ fn form(sql: &str) -> Option<Form> {
             _ => Form::Other,
         })
     };
-    let here = move || {
-        let standard = of(sql)?;
-        match non_conforming(sql) {
+    let text = sql.to_string();
+    worker::run(move || {
+        let standard = of(&text)?;
+        match non_conforming(&text) {
             Some(other) if of(&other)? != standard => None,
             _ => Some(standard),
         }
-    };
-    std::thread::scope(|scope| {
-        let worker = std::thread::Builder::new().name(THREAD.to_string()).stack_size(STACK);
-        worker.spawn_scoped(scope, here).ok().and_then(|h| h.join().ok()).flatten()
     })
+    .flatten()
 }
 
 /// Where a statement runs on a session that commits by hand while no transaction is open

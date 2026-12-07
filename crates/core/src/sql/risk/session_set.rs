@@ -17,7 +17,7 @@
 //! `SESSION`) and checked by parsing it again: the same setting, the same value, now for the
 //! transaction only. A statement that has no such form ([`NotLocal`]) is not sent there.
 
-use super::{Danger, ReadOnlyBlock, Risk, STACK, THREAD, classify, node, parse, text};
+use super::{Danger, ReadOnlyBlock, Risk, classify, node, parse, text};
 use crate::sql::lexer::{Tok, lex, reads_by_setting};
 use serde_json::Value;
 
@@ -194,10 +194,8 @@ pub fn session_set_pg(sql: &str) -> Result<SessionSet, SetProblem> {
         return Err(SetProblem::Unread);
     }
     // The tree is read on a thread with the classifier's stack, as the classifier reads it.
-    let shape = std::thread::scope(|scope| {
-        let worker = std::thread::Builder::new().name(THREAD.to_string()).stack_size(STACK);
-        worker.spawn_scoped(scope, || shape(sql)).ok().and_then(|h| h.join().ok())
-    });
+    let text = sql.to_string();
+    let shape = super::worker::run(move || shape(&text));
     let (per_transaction, settings) = shape.unwrap_or(Err(SetProblem::Unread))?;
     judge(&risk)?;
     Ok(SessionSet { risk, per_transaction: Some(per_transaction), settings })
