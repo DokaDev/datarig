@@ -10,16 +10,21 @@
 //! text: it keeps them in its own form (`([total]>=(0))`), not as they were written.
 //!
 //! **Another session's schema change.** A change not committed yet (an `ALTER`, a `CREATE`, a
-//! `DROP` in an open transaction) holds rows of the catalogue, and the views of foreign keys,
-//! checks and triggers pass every object's rows: read normally, they would give up behind a
-//! change of any other table. So the object is found first by its own row ([`object`]), which
-//! any change of a table holds (its columns, constraints, indexes, triggers, also a foreign key
-//! of another table to it): held, the read gives up ([`DbError::Locked`]), as the table is
-//! being changed. Not held, its parts are read past the rows other changes hold (`READPAST`),
-//! none of which are this table's, and its own row is read again after them ([`unchanged`]):
-//! held then, a change began meanwhile, and the read gives up too. The tables a foreign key
-//! references are read normally: one being changed makes the read give up, never a name or
-//! column of a change not committed.
+//! `DROP` in an open transaction) holds the catalogue's rows of what it changes, and the session
+//! reads none of them (it reads committed rows, and gives up rather than wait for a lock:
+//! [`DbError::Locked`]). Each part of a table is read by the table's own number (its columns,
+//! indexes, foreign keys, checks and triggers by `object_id`, `parent_object_id` or
+//! `parent_id`), so the server passes that table's rows alone: a change of the table makes the
+//! read give up, and most changes of another table are not in the way. Nothing is read past a
+//! held row, so a part being changed is never left out of what is shown. Some reads pass other
+//! tables' rows all the same, and give up beside their changes: a trigger's events
+//! (`sys.trigger_events`, beside a trigger made on another table), and the name and columns of
+//! a table a foreign key references, while that table is being changed. The estimates of rows
+//! and size (`sys.partitions`) are not read by the table alone either: beside a table made or
+//! dropped, or a column or an index added, not committed yet, they are unknown, and the rest is
+//! shown. The table's own row is read again after its parts ([`unchanged`]): changed meanwhile
+//! (a change committed between two of the reads), the read gives up too, rather than show parts
+//! of before and after it.
 
 use super::{TYPE_COLUMNS, base_at, big, flag, int, name, rows, text, type_at};
 use crate::connect::Conn;
@@ -32,20 +37,23 @@ use datarig_core::driver::structure::{
 use datarig_core::sql::ident::mssql::quote_ident;
 use tiberius::Row;
 
-/// A table or view of the tree: its number and whether it is a view.
-#[derive(Clone, Copy, Debug)]
+/// A table or view of the tree: its number, whether it is a view, and when it was last changed
+/// (`modify_date`, as text).
+#[derive(Clone, Debug)]
 pub(crate) struct Object {
     pub(crate) id: i32,
     pub(crate) view: bool,
+    pub(crate) modified: String,
 }
 
 /// Table or view `o` (`schema.table`) found again after its parts were read: the same object,
-/// its row not held by another session's schema change. Held (a change began while its parts
-/// were read), [`DbError::Locked`]; another object of that name now (dropped and made again),
-/// [`DbError::Locked`] too, as the parts may be the old one's; none, [`DbError::NotFound`].
-pub(crate) async fn unchanged(conn: &mut Conn, schema: &str, table: &str, o: Object) -> Result<(), DbError> {
+/// not changed since. Changed meanwhile (a schema change of it committed between two of the
+/// reads: they may be of before and after it), or another object of that name now (dropped
+/// and made again), [`DbError::Locked`], as for a change not committed yet; held by such a
+/// change, [`DbError::Locked`] too; none, [`DbError::NotFound`].
+pub(crate) async fn unchanged(conn: &mut Conn, schema: &str, table: &str, o: &Object) -> Result<(), DbError> {
     match object(conn, schema, table).await? {
-        again if again.id == o.id => Ok(()),
+        again if again.id == o.id && again.modified == o.modified => Ok(()),
         _ => Err(DbError::Locked),
     }
 }
@@ -54,7 +62,8 @@ pub(crate) async fn unchanged(conn: &mut Conn, schema: &str, table: &str, o: Obj
 /// or the user may not see it). Names compare as the database's collation compares them.
 pub(crate) async fn object(conn: &mut Conn, schema: &str, table: &str) -> Result<Object, DbError> {
     let sql = format!(
-        "SELECT o.object_id, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int) \
+        "SELECT o.object_id, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int), \
+             CONVERT(nvarchar(30), o.modify_date, 126) \
          FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id \
          WHERE s.name = @P1 AND o.name = @P2 AND {} AND {}",
         super::OWN_SCHEMAS,
@@ -62,7 +71,7 @@ pub(crate) async fn object(conn: &mut Conn, schema: &str, table: &str) -> Result
     );
     let found = rows(conn, &sql, &[&schema, &table]).await?;
     let row = found.first().ok_or(DbError::NotFound)?;
-    Ok(Object { id: int(row, 0), view: flag(row, 1) })
+    Ok(Object { id: int(row, 0), view: flag(row, 1), modified: name(row, 2) })
 }
 
 /// A column as the catalogue has it, with what the DDL of its table needs beyond the
@@ -108,10 +117,10 @@ pub(crate) async fn columns(conn: &mut Conn, id: i32) -> Result<Vec<Column>, DbE
              CAST(c.is_sparse AS int), CAST(c.is_rowguidcol AS int), CAST(c.generated_always_type AS int), \
              CAST(c.is_hidden AS int), {TYPE_COLUMNS}, \
              CAST(COLLATIONPROPERTY(c.collation_name, 'CodePage') AS int) \
-         FROM sys.columns c WITH (READPAST) JOIN sys.types t WITH (READPAST) ON t.user_type_id = c.user_type_id \
-             LEFT JOIN sys.default_constraints dc WITH (READPAST) ON dc.object_id = c.default_object_id \
-             LEFT JOIN sys.identity_columns ic WITH (READPAST) ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
-             LEFT JOIN sys.computed_columns cc WITH (READPAST) ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
+         FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
+             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
+             LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
+             LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
          WHERE c.object_id = @P1 ORDER BY c.column_id"
     );
     Ok(rows(conn, &sql, &[&id]).await?.iter().map(column_of).collect())
@@ -219,11 +228,15 @@ pub(crate) fn names(list: &[String]) -> String {
     list.iter().map(|n| quote_ident(n)).collect::<Vec<_>>().join(", ")
 }
 
-/// The indexes of object `id` (not a heap's row store), by name.
+/// The indexes of object `id` (not a heap's row store), by name. Sorted by the name as an
+/// expression (`i.name + N''`): sorted by the column itself, the server reads the indexes of
+/// every object in name order, and gives up beside a table made, dropped or indexed in another
+/// session; this way it reads the object's alone, then sorts them.
 pub(crate) async fn indexes(conn: &mut Conn, id: i32) -> Result<Vec<IndexRow>, DbError> {
     let sql = "SELECT i.index_id, i.name, i.type_desc, CAST(i.is_unique AS int), CAST(i.is_primary_key AS int), \
              CAST(i.is_unique_constraint AS int), CAST(i.is_disabled AS int), i.filter_definition \
-         FROM sys.indexes i WITH (READPAST) WHERE i.object_id = @P1 AND i.index_id > 0 AND i.is_hypothetical = 0 ORDER BY i.name";
+         FROM sys.indexes i WHERE i.object_id = @P1 AND i.index_id > 0 AND i.is_hypothetical = 0 \
+         ORDER BY i.name + N''";
     let mut out: Vec<IndexRow> = rows(conn, sql, &[&id])
         .await?
         .iter()
@@ -242,7 +255,7 @@ pub(crate) async fn indexes(conn: &mut Conn, id: i32) -> Result<Vec<IndexRow>, D
         .collect();
     let sql = "SELECT ic.index_id, c.name, CAST(ic.key_ordinal AS int), CAST(ic.is_descending_key AS int), \
              CAST(ic.is_included_column AS int) \
-         FROM sys.index_columns ic WITH (READPAST) JOIN sys.columns c WITH (READPAST) ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
+         FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
          WHERE ic.object_id = @P1 ORDER BY ic.index_id, ic.key_ordinal, ic.index_column_id";
     for r in rows(conn, sql, &[&id]).await? {
         let Some(ix) = out.iter_mut().find(|i| i.id == int(&r, 0)) else { continue };
@@ -265,16 +278,19 @@ pub(crate) struct ForeignKeys {
     pub(crate) unseen: Vec<Vec<String>>,
 }
 
-/// The foreign keys of table `id` ([`ForeignKeys`]).
+/// The foreign keys of table `id` ([`ForeignKeys`]). Their columns are read by the table's
+/// number too (`fkc.parent_object_id`): found by each key alone, the server may pass the columns
+/// of every key, and give up beside another table's change.
 pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys, DbError> {
     let sql = "SELECT fk.object_id, fk.name, OBJECT_SCHEMA_NAME(fk.referenced_object_id), \
              OBJECT_NAME(fk.referenced_object_id), CAST(fk.delete_referential_action AS int), \
              CAST(fk.update_referential_action AS int), pc.name, rc.name \
-         FROM sys.foreign_keys fk WITH (READPAST) JOIN sys.foreign_key_columns fkc WITH (READPAST) ON fkc.constraint_object_id = fk.object_id \
-             JOIN sys.columns pc WITH (READPAST) ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id \
+         FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+             JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id \
              LEFT JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id \
                  AND rc.column_id = fkc.referenced_column_id \
-         WHERE fk.parent_object_id = @P1 ORDER BY fk.name, fk.object_id, fkc.constraint_column_id";
+         WHERE fk.parent_object_id = @P1 AND fkc.parent_object_id = @P1 \
+         ORDER BY fk.name, fk.object_id, fkc.constraint_column_id";
     // Each key, and whether all it references was seen.
     let mut read: Vec<(i32, ForeignKey, bool)> = Vec::new();
     for r in rows(conn, sql, &[&id]).await? {
@@ -343,7 +359,7 @@ fn fk_definition(fk: &ForeignKey) -> String {
 pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Result<Vec<CheckConstraint>, DbError> {
     let sql = "SELECT cc.name, cc.definition, COL_NAME(cc.parent_object_id, cc.parent_column_id), \
              CAST(cc.is_disabled AS int) \
-         FROM sys.check_constraints cc WITH (READPAST) WHERE cc.parent_object_id = @P1 ORDER BY cc.name";
+         FROM sys.check_constraints cc WHERE cc.parent_object_id = @P1 ORDER BY cc.name";
     Ok(rows(conn, sql, &[&id])
         .await?
         .iter()
@@ -372,7 +388,7 @@ pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Resu
 pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, Option<String>)>, DbError> {
     let sql = "SELECT tr.object_id, tr.name, CAST(tr.is_instead_of_trigger AS int), CAST(tr.is_disabled AS int), \
              OBJECT_DEFINITION(tr.object_id) \
-         FROM sys.triggers tr WITH (READPAST) WHERE tr.parent_id = @P1 ORDER BY tr.name";
+         FROM sys.triggers tr WHERE tr.parent_id = @P1 ORDER BY tr.name";
     let mut out: Vec<(i32, Trigger, Option<String>)> = rows(conn, sql, &[&id])
         .await?
         .iter()
@@ -392,8 +408,8 @@ pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, O
             (int(r, 0), trigger, text)
         })
         .collect();
-    let sql = "SELECT te.object_id, CAST(te.type AS int) FROM sys.trigger_events te WITH (READPAST) \
-         JOIN sys.triggers tr WITH (READPAST) ON tr.object_id = te.object_id WHERE tr.parent_id = @P1 ORDER BY te.object_id, te.type";
+    let sql = "SELECT te.object_id, CAST(te.type AS int) FROM sys.trigger_events te \
+         JOIN sys.triggers tr ON tr.object_id = te.object_id WHERE tr.parent_id = @P1 ORDER BY te.object_id, te.type";
     for r in rows(conn, sql, &[&id]).await? {
         let event = match int(&r, 1) {
             1 => TriggerEvent::Insert,
@@ -409,16 +425,22 @@ pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, O
 }
 
 /// The server's estimates of table `id`'s rows (of its heap or clustered index) and size
-/// ([`super::size_of`]).
-async fn estimates(conn: &mut Conn, id: i32) -> Result<(Option<u64>, Option<u64>), DbError> {
+/// ([`super::size_of`]); `None` when another session's schema change holds rows they pass
+/// (`sys.partitions` is not read by the table alone: a table made or dropped and not committed
+/// yet is in the way of any other's), as they are not known then.
+async fn estimates(conn: &mut Conn, id: i32) -> Result<Option<(Option<u64>, Option<u64>)>, DbError> {
     let sql = format!(
-        "SELECT (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p WITH (READPAST) \
+        "SELECT (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p \
                  WHERE p.object_id = @P1 AND p.index_id IN (0, 1)), {}",
         super::size_of("@P1")
     );
-    let found = rows(conn, &sql, &[&id]).await?;
+    let found = match rows(conn, &sql, &[&id]).await {
+        Ok(found) => found,
+        Err(DbError::Locked) => return Ok(None),
+        Err(e) => return Err(e),
+    };
     let count = |i: usize| found.first().and_then(|r| big(r, i)).and_then(|n| u64::try_from(n).ok());
-    Ok((count(0), count(1)))
+    Ok(Some((count(0), count(1))))
 }
 
 /// What a structure shows of column `c`.
@@ -458,7 +480,11 @@ pub(crate) async fn structure(conn: &mut Conn, schema: &str, table: &str) -> Res
     s.columns = cols.iter().map(structure_column).collect();
     let ixs = indexes(conn, o.id).await?;
     if !o.view {
-        (s.estimated_rows, s.total_bytes) = estimates(conn, o.id).await?;
+        match estimates(conn, o.id).await? {
+            Some(e) => (s.estimated_rows, s.total_bytes) = e,
+            // Not known: the explorer keeps those of the schema's list.
+            None => s.estimates = false,
+        }
         let fks = foreign_keys(conn, o.id).await?;
         if !fks.unseen.is_empty() {
             s.hidden.push(StructureGroup::ForeignKeys);
@@ -481,7 +507,7 @@ pub(crate) async fn structure(conn: &mut Conn, schema: &str, table: &str) -> Res
     // An indexed view's indexes too.
     s.indexes = ixs.iter().map(|ix| index_of(ix, schema, table)).collect();
     s.triggers = triggers(conn, o.id).await?.into_iter().map(|(t, _)| t).collect();
-    unchanged(conn, schema, table, o).await?;
+    unchanged(conn, schema, table, &o).await?;
     Ok(s)
 }
 
@@ -544,6 +570,6 @@ pub(crate) async fn order_keys(conn: &mut Conn, schema: &str, table: &str) -> Re
             })
             .collect(),
     );
-    unchanged(conn, schema, table, o).await?;
+    unchanged(conn, schema, table, &o).await?;
     Ok(out)
 }
