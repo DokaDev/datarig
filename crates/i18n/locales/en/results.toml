@@ -29,6 +29,7 @@
 "query.cancel_closes_connection" = "This server cannot stop a running statement ({why}): cancelling a statement that is running closes the connection"
 "query.cancel_refused_runs_on" = "The server refused the cancel: the statement runs as another account and will run to its end. Closing the tab won't stop it. Ask a DBA or the routine's owner to KILL it."
 "query.cancelled" = "Query cancelled"
+"query.cancelled_elsewhere" = "Query stopped by the server or another session, not by a cancel of yours"
 "query.cancelled_rebound" = "Query cancelled by the connection change"
 "query.cancelled_session_closed" = "Cancelled: the tab's connection was closed while it ran"
 "query.cancel_unanswered" = "Query cancelled: the connection did not answer, so it was closed (the next run reconnects)"

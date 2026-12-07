@@ -2471,3 +2471,22 @@ fn backspace_goes_back_to_the_tab_stop_unless_turned_off() {
     h.key(KeyCode::Backspace);
     assert_eq!(h.app.tab().editor.text(), "   ", "off: one space");
 }
+
+/// A run stopped by a cancel the user did not ask for (another session's
+/// `pg_cancel_backend`, a server's timeout) says so; one the user cancelled says
+/// "Query cancelled" as before.
+#[test]
+fn a_cancel_from_elsewhere_is_told_from_the_users_own() {
+    let mut h = Harness::new(Lang::En);
+    h.db(DbEvent::Connected);
+    h.ctrl('e');
+    h.db(DbEvent::Failed { id: 1, error: "canceling statement due to user request".into(), cancelled: true });
+    let status = h.status(160, 45);
+    assert!(status.contains("stopped by the server or another session"), "{status}");
+    assert!(!status.contains("Query cancelled"), "{status}");
+    h.ctrl('e');
+    h.key_mod(KeyCode::Char('c'), ratatui::crossterm::event::KeyModifiers::CONTROL);
+    h.db(DbEvent::Failed { id: 2, error: "canceling statement due to user request".into(), cancelled: true });
+    let status = h.status(160, 45);
+    assert!(status.contains("Query cancelled"), "{status}");
+}
