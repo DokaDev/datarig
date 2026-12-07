@@ -981,18 +981,17 @@ impl App {
         }
     }
 
-    /// `:monitor [profile]`.
-    pub(super) fn monitor_command(&mut self, name: &str) -> Result<(), Notice> {
-        let id = match name.trim() {
-            "" => self.monitor_profile().ok_or(Notice::new(Label::MonitorNoProfile, Level::Error))?,
+    /// The profile `:monitor [profile]` opens a Monitor tab of; an error when there is none
+    /// (said on the command line, which stays open).
+    pub(super) fn monitor_command_profile(&self, name: &str) -> Result<ProfileId, Notice> {
+        match name.trim() {
+            "" => self.monitor_profile().ok_or(Notice::new(Label::MonitorNoProfile, Level::Error)),
             name => {
                 let p = self.profiles.iter().find(|p| p.name == name);
                 p.map(|p| p.id)
-                    .ok_or_else(|| Notice::new(Msg::MonitorNoSuchProfile { name: name.into() }, Level::Error))?
+                    .ok_or_else(|| Notice::new(Msg::MonitorNoSuchProfile { name: name.into() }, Level::Error))
             }
-        };
-        self.open_monitor(id);
-        Ok(())
+        }
     }
 
     /// Bring every Monitor tab in line with what is on screen: the active one reads (its

@@ -3434,3 +3434,31 @@ fn a_performance_schema_off_refusal_says_so() {
         assert!(said(&h).starts_with(text), "{ps}: {}", said(&h));
     }
 }
+
+/// `:monitor` with a profile that does not exist says so on the command line, which stays open,
+/// and opens nothing.
+#[test]
+fn monitor_of_an_unknown_profile_says_so_and_opens_nothing() {
+    let mut h = Harness::connected(Lang::En);
+    h.driver.monitor.store(true, Ordering::SeqCst);
+    let tabs = h.app.tabs.len();
+    h.command("monitor no-such-profile");
+    let error = h.cmdline().and_then(|c| c.error.as_ref()).map(|e| e.render(&h.app.i18n).to_string());
+    let said = datarig_i18n::Msg::MonitorNoSuchProfile { name: "no-such-profile".into() };
+    assert_eq!(error, Some(h.app.i18n.msg(&said).to_string()), "the command line says why");
+    assert_eq!(h.app.tabs.len(), tabs, "no tab opened");
+    assert!(!h.roles().contains(&SessionRole::Monitor), "no monitor session");
+}
+
+/// `:monitor` with no profile to watch (none chosen, the tab has none) says so on the command
+/// line, which stays open.
+#[test]
+fn monitor_without_a_profile_says_so() {
+    let mut h = Harness::with_config(&datarig_core::config::Config::default(), Lang::En);
+    let tabs = h.app.tabs.len();
+    h.command("monitor");
+    let error = h.cmdline().and_then(|c| c.error.as_ref()).map(|e| e.render(&h.app.i18n).to_string());
+    let said = h.app.i18n.label(datarig_i18n::Label::MonitorNoProfile).to_string();
+    assert_eq!(error, Some(said), "the command line says why");
+    assert_eq!(h.app.tabs.len(), tabs, "no tab opened");
+}

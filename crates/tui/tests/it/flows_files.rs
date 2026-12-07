@@ -838,3 +838,15 @@ fn long_path_question_screens() {
         }
     }
 }
+
+/// `:e!` on a tab that has no file says so on the command line, which stays open.
+#[test]
+fn e_bang_on_a_tab_without_a_file_says_so() {
+    let dirs = Dirs::new("reload-none");
+    let mut h = connected(&dirs);
+    assert!(h.app.tab().doc.file.is_none());
+    h.command("e!");
+    let error = h.cmdline().and_then(|c| c.error.as_ref()).map(|e| e.render(&h.app.i18n).to_string());
+    let said = h.app.i18n.label(datarig_i18n::Label::FilesNoFile).to_string();
+    assert_eq!(error, Some(said), "the command line says why");
+}
