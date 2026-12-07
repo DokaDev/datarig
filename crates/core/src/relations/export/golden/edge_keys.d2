@@ -1,0 +1,47 @@
+# Column types were not loaded for 2 tables: their columns show the type unknown.
+direction: right
+# table #999: a table you cannot see
+"table #999": {
+  shape: sql-table
+}
+"my schema": {
+  "a.b": {
+    shape: sql-table
+    order_id: unknown {constraint: [primary-key; foreign-key]}
+    line_no: unknown {constraint: primary-key}
+  }
+  "line \"items\"": {
+    shape: sql-table
+    id: unknown {constraint: primary-key}
+    order_id: unknown {constraint: foreign-key}
+    line_no: unknown {constraint: foreign-key}
+    note: unknown {constraint: foreign-key}
+  }
+}
+promo: {
+  # promo.coupons: missing, or you cannot see it
+  coupons: {
+    shape: sql-table
+    code: unknown
+  }
+}
+sales: {
+  order: {
+    shape: sql-table
+    id: bigint {constraint: primary-key}
+    "customer id": bigint {constraint: foreign-key}
+    parent_id: bigint {constraint: foreign-key}
+    coupon: "character varying(20)" {constraint: foreign-key}
+  }
+  "顧客": {
+    shape: sql-table
+    id: bigint {constraint: primary-key}
+  }
+}
+sales.order."customer id" -> sales."顧客".id: order_customer_fk
+sales.order.parent_id -> sales.order.id: order_parent_fk
+sales.order.coupon -> promo.coupons.code: order_coupon_fk
+"my schema"."a.b".order_id -> sales.order.id: "a.b.order_id"
+"my schema"."line \"items\"".order_id -> "my schema"."a.b".order_id: "items \"ab\" fk"
+"my schema"."line \"items\"".line_no -> "my schema"."a.b".line_no: "items \"ab\" fk"
+"my schema"."line \"items\"" -> "table #999": items_secret_fk

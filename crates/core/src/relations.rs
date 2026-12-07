@@ -13,6 +13,8 @@
 use crate::driver::keys::{Collation, KeyCatalog, KeySets, Link, LinkState, LinkTarget, Links, TableKeys};
 use std::collections::{HashMap, HashSet};
 
+pub mod export;
+
 /// A node of the graph: a table of the catalogue (a partitioned table stands for its
 /// partitions), or a table a link names that the catalogue does not hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

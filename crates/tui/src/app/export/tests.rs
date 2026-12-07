@@ -238,3 +238,23 @@ fn a_parquet_file_whose_disk_filled_up_keeps_nothing_and_says_the_disk_is_full()
     assert!(!partial.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Quitting waits for a text being written (a relations export) as it waits for a result
+/// export's writer: the file is whole and no partial file is left.
+#[test]
+fn quitting_waits_for_a_text_being_written() {
+    let dir = std::env::temp_dir().join(format!("datarig-quit-text-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("links.mmd");
+    let mut app = App::new(&datarig_core::config::Config::default(), None, datarig_i18n::Lang::En);
+    let len = 8 << 20;
+    let tab = app.tab().id;
+    let done =
+        Box::new(|path: String| Msg::RelationsExportWritten { format: String::new(), links: String::new(), path });
+    app.start_text_export(TextJob { tab, text: "x".repeat(len), path: path.clone(), fallback: None, done }, false);
+    app.end_exports_for_quit();
+    assert!(!partial_path(&path).exists(), "no partial file left");
+    assert_eq!(std::fs::metadata(&path).map(|m| m.len() as usize).ok(), Some(len), "the file whole");
+    let _ = std::fs::remove_dir_all(&dir);
+}

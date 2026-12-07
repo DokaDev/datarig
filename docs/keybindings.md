@@ -603,6 +603,7 @@ A Relations tab (`relations.open`: `E` on a table, view or schema in the explore
 | `/` | `relations.search` | Relations: search tables and columns, start at a hit |  |
 | `n` | `relations.next_hit` | Relations: start at the next hit of the search |  |
 | `N` | `relations.prev_hit` | Relations: start at the previous hit of the search |  |
+| `e` | `relations.export` | Relations: export as Mermaid or D2, to a file or the clipboard |  |
 | `r` | `relations.read` | Relations: read the keys again |  |
 | `q` | `relations.leave` | Relations: back to the explorer |  |
 | `Esc` | `relations.leave` | Relations: back to the explorer |  |

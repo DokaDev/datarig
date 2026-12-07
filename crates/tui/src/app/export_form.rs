@@ -21,6 +21,7 @@ use super::copy::{CopyWhat, Intent};
 use super::export::{ExportFormat, ExportRequest, ExportScope, expand_path};
 use super::overlay::Buttons;
 use super::picker::Picker;
+use super::relations::export::RelationsExport;
 use super::*;
 use crate::widgets::list_picker::{Entry, ListPicker, Outcome};
 use crate::widgets::text_input::InputResult;
@@ -37,6 +38,10 @@ pub enum ExportField {
     Quote,
     Header,
     Null,
+    /// The relations' tables, columns, and where they go ([`RelationsExport`]).
+    Tables,
+    Columns,
+    To,
     Path,
     Export,
     Cancel,
@@ -51,6 +56,9 @@ impl ExportField {
             ExportField::Quote => Label::ExportFieldQuote,
             ExportField::Header => Label::ExportFieldHeader,
             ExportField::Null => Label::ExportFieldNull,
+            ExportField::Tables => Label::RelationsExportFieldTables,
+            ExportField::Columns => Label::RelationsExportFieldColumns,
+            ExportField::To => Label::RelationsExportFieldTo,
             ExportField::Path => Label::ExportFieldPath,
             ExportField::Export => Label::DialogButtonExport,
             ExportField::Cancel => Label::DialogButtonCancel,
@@ -59,7 +67,15 @@ impl ExportField {
 
     /// A value picked from a list (`Enter`), or stepped through (`←`/`→`).
     pub fn is_choice(self) -> bool {
-        matches!(self, ExportField::Scope | ExportField::Format | ExportField::Quote)
+        matches!(
+            self,
+            ExportField::Scope
+                | ExportField::Format
+                | ExportField::Quote
+                | ExportField::Tables
+                | ExportField::Columns
+                | ExportField::To
+        )
     }
 
     /// Text typed in.
@@ -158,22 +174,87 @@ pub struct ExportForm {
     /// Where the renderer drew what can be clicked (most specific last).
     pub hits: Vec<(Rect, ExportHit)>,
     pub buttons: Buttons,
+    /// It exports the links of a Relations tab, not a result.
+    pub relations: Option<Box<RelationsExport>>,
 }
 
 impl ExportForm {
-    /// The file name made for format `f`.
-    fn made_name(&self, f: ExportFormat) -> String {
-        format!("{}-{}.{}", self.stem, self.stamp, f.extension())
+    /// The dialog over Relations tab `tab` with its relations part `part`: the path starts as
+    /// `folder` and `<stem>-<stamp>.<ext>`.
+    pub(super) fn for_relations(
+        tab: TabId,
+        intent: Intent,
+        name: String,
+        folder: String,
+        stem: String,
+        stamp: String,
+        part: RelationsExport,
+    ) -> Self {
+        let mut f = ExportForm {
+            tab,
+            intent,
+            result: 0,
+            selection: None,
+            name,
+            scopes: Vec::new(),
+            scope: ExportScope::All,
+            format: ExportFormat::Csv,
+            quote: Quote::Necessary,
+            header: false,
+            delimiter: TextInput::default(),
+            null: TextInput::default(),
+            path: TextInput::default(),
+            completion: None,
+            folder,
+            stem,
+            stamp,
+            focus: ExportField::Tables,
+            error: None,
+            hits: Vec::new(),
+            buttons: Buttons::default(),
+            relations: Some(Box::new(part)),
+        };
+        let text = f.default_text();
+        f.path.set(&text);
+        f
     }
 
-    /// The default path of format `f`, as the field shows it.
-    pub fn default_text(&self, f: ExportFormat) -> String {
-        format!("{}{}", self.folder, self.made_name(f))
+    /// The extension of the format chosen.
+    fn extension(&self) -> &'static str {
+        match &self.relations {
+            Some(r) => r.format.extension(),
+            None => self.format.extension(),
+        }
+    }
+
+    /// The file name made for extension `ext`.
+    fn made_name(&self, ext: &str) -> String {
+        format!("{}-{}.{ext}", self.stem, self.stamp)
+    }
+
+    /// The default path of the format chosen, as the field shows it.
+    pub fn default_text(&self) -> String {
+        format!("{}{}", self.folder, self.made_name(self.extension()))
+    }
+
+    /// A path whose file name is still the one made for extension `old` (its folder may have
+    /// been changed) gets the one made for `new`.
+    pub(super) fn rename_extension(&mut self, old: &str, new: &str) {
+        let made = self.made_name(old);
+        if let Some(folder) = self.path.text().strip_suffix(made.as_str())
+            && (folder.is_empty() || folder.ends_with(['/', '\\']))
+        {
+            let text = format!("{folder}{}", self.made_name(new));
+            self.path.set(&text);
+        }
     }
 
     /// The fields shown, in order, the buttons last.
     pub fn fields(&self) -> Vec<ExportField> {
         use ExportField::*;
+        if let Some(r) = &self.relations {
+            return r.fields();
+        }
         let mut v = vec![Scope, Format];
         match self.format {
             ExportFormat::Csv => v.extend([Delimiter, Quote, Header, Null]),
@@ -211,13 +292,7 @@ impl ExportForm {
     /// Format `f` from now on. A path whose file name is still the one made for the format
     /// before (its folder may have been changed) gets the one made for `f`.
     pub fn set_format(&mut self, f: ExportFormat) {
-        let made = self.made_name(self.format);
-        if let Some(folder) = self.path.text().strip_suffix(made.as_str())
-            && (folder.is_empty() || folder.ends_with(['/', '\\']))
-        {
-            let text = format!("{folder}{}", self.made_name(f));
-            self.path.set(&text);
-        }
+        self.rename_extension(self.format.extension(), f.extension());
         self.format = f;
         self.clear_error(ExportField::Format);
         // What was said at a field the format does not show is not said again later.
@@ -309,8 +384,9 @@ impl App {
             error: None,
             hits: Vec::new(),
             buttons: Buttons::default(),
+            relations: None,
         };
-        let text = form.default_text(ExportFormat::Csv);
+        let text = form.default_text();
         form.path.set(&text);
         let t = self.tab_mut();
         t.popup = None;
@@ -335,7 +411,7 @@ impl App {
         self.send_meta(pid, DbCommand::LoadStructure { schema: table.schema, table: table.name });
     }
 
-    fn close_export_dialog(&mut self) {
+    pub(super) fn close_export_dialog(&mut self) {
         self.overlays.close(OverlayKind::Export);
         if matches!(self.overlays.picker(), Some(Picker::Export { .. })) {
             self.overlays.close(OverlayKind::Picker);
@@ -499,6 +575,9 @@ impl App {
     /// The entries of choice field `field` of the dialog (each value's index in its list), and
     /// the current one's.
     fn export_choices(&self, f: &ExportForm, field: ExportField) -> (Vec<Entry<usize>>, Option<usize>) {
+        if let Some(r) = &f.relations {
+            return self.relations_export_choices(r, field);
+        }
         let i18n = &self.i18n;
         let entry = |i: usize, label: Label, hint: String| Entry::new(i, i18n.label(label).to_string(), hint);
         match field {
@@ -566,6 +645,9 @@ impl App {
 
     /// Choice field `field` takes value `i` of its list.
     fn export_set_choice(&mut self, field: ExportField, i: usize) {
+        if self.overlays.export_form().is_some_and(|f| f.relations.is_some()) {
+            return self.relations_export_set(field, i);
+        }
         let Some(f) = self.overlays.export_form_mut() else { return };
         match field {
             ExportField::Scope => {
@@ -668,6 +750,9 @@ impl App {
             self.close_export_dialog();
             return self.flash(Notice::new(Label::ExportStale, Level::Warning));
         }
+        if f.relations.is_some() {
+            return self.relations_export_submit();
+        }
         match self.export_form_request(f) {
             Ok(req) => {
                 self.close_export_dialog();
@@ -696,7 +781,7 @@ impl App {
             format: f.format,
             csv,
             path,
-            default_path: typed == f.default_text(f.format),
+            default_path: typed == f.default_text(),
             overwrite: false,
         })
     }

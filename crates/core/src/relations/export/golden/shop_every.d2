@@ -1,0 +1,47 @@
+direction: right
+shop: {
+  addresses: {
+    shape: sql-table
+    id: bigint {constraint: primary-key}
+    user_id: bigint {constraint: foreign-key}
+    city: text
+  }
+  order_items: {
+    shape: sql-table
+    order_id: bigint {constraint: [primary-key; foreign-key]}
+    line_no: int {constraint: primary-key}
+    product_id: bigint {constraint: foreign-key}
+    quantity: int
+  }
+  orders: {
+    shape: sql-table
+    id: bigint {constraint: primary-key}
+    user_id: bigint {constraint: foreign-key}
+    shipping_address_id: bigint {constraint: foreign-key}
+    total_amount: "decimal(12,2)"
+    ordered_at: timestamp with time zone
+  }
+  products: {
+    shape: sql-table
+    id: bigint {constraint: primary-key}
+    name: text
+  }
+  shipments: {
+    shape: sql-table
+    id: bigint {constraint: primary-key}
+    order_id: bigint {constraint: [foreign-key; unique]}
+    carrier: text
+  }
+  users: {
+    shape: sql-table
+    id: bigint {constraint: primary-key}
+    email: varchar {constraint: unique}
+    name: text
+  }
+}
+shop.orders.user_id -> shop.users.id: orders_user_id_fk
+shop.orders.shipping_address_id -> shop.addresses.id: orders_address_fk
+shop.addresses.user_id -> shop.users.id: addresses_user_id_fk
+shop.shipments.order_id -> shop.orders.id: shipments_order_id_fk
+shop.order_items.order_id -> shop.orders.id: order_items_order_id_fk
+shop.order_items.product_id -> shop.products.id: order_items_product_id_fk

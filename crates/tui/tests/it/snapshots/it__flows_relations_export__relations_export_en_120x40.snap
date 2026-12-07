@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_relations_export.rs
+expression: "screen(&mut h, 120, 40)"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×  2 relations · orders ×  +                                                 
+│  ＋ New connection         │╭ Relations · shop.orders ───────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ Start: shop.orders    Columns: keys only (c)    Read: 14:03 (r)    Search: /           │
+│  ▾ ●   local-pg            ││                                                                                        │
+│    ▾ datarig default       ││                                                                                        │
+│      ▸ analytics           ││                                                                                        │
+│      ▸ public              ││                                                                                        │
+│      ▸ shop                ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│         ╭ Export relations · local-pg ─────────────────────────────────────────────────────────────────────╮         │
+│         │                                                                                                  │         │
+│         │ Scope      This table and its neighbours (shop.orders) ▾                                         │         │
+│         │            3 tables · 3 links · 0 tables you cannot see or that are missing                      │         │
+│         │ Format     Mermaid ▾   .mmd                                                                      │         │
+│         │            A type of more than one word (decimal(12,2), timestamp with time zone) goes in the    │         │
+│         │            column's comment, as Mermaid asks. A table you cannot see is a box with its linked    │         │
+│         │            columns only.                                                                         │         │
+│         │ Columns    Keys only ▾                                                                           │         │
+│         │            Column types are not loaded for 2 tables (they come from what completion has read):   │         │
+│         │            their columns show the type unknown                                                   │         │
+│         │ To         File ▾                                                                                │         │
+│         │ File       ~/Downloads/local-pg-relations-YYYYMMDD-HHMMSS.mmd                          [Browse…] │         │
+│         │                                                                                                  │         │
+│         │                                     [ Export ]     Cancel                                        │         │
+│         ╰─────────────────────────────────── Tab/↑↓ field · Enter list or export · ←→ change · Esc cancel ─╯         │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││ PK FK UQ keys · type? may be NULL · 1 one · N many · 0..1 zero or one                  │
+│                            ││ Links from tables you cannot see are not known                                         │
+│                            ││ orders: the starting table · its 2 links lit                                           │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ local-pg │ shop.orders                                                                                              EN

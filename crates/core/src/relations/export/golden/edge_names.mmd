@@ -1,0 +1,16 @@
+erDiagram
+  direction LR
+  "my schema.a.b"
+  "my schema.line 'items'"
+  "sales.order"
+  "sales.顧客"
+  %% table #999: a table you cannot see
+  "table #999"
+  %% promo.coupons: missing, or you cannot see it
+  "promo.coupons"
+  "sales.顧客" ||--o{ "sales.order" : "order_customer_fk"
+  "sales.order" |o--o{ "sales.order" : "order_parent_fk"
+  "promo.coupons" }o--o{ "sales.order" : "order_coupon_fk"
+  "sales.order" ||--o{ "my schema.a.b" : "a.b.order_id"
+  "my schema.a.b" ||--o{ "my schema.line 'items'" : "items 'ab' fk"
+  "table #999" }o--o{ "my schema.line 'items'" : "items_secret_fk"

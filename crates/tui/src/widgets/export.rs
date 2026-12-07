@@ -29,7 +29,11 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
     let when = (app.overlays.top().map(|o| o.kind()) == Some(OverlayKind::Export), app.now());
     let f = app.overlays.export_form()?;
     let i18n = &app.i18n;
-    let title = i18n.msg(&Msg::ExportDialogTitle { name: f.name.clone() });
+    let rel = f.relations.as_deref();
+    let title = match rel {
+        Some(_) => i18n.msg(&Msg::RelationsExportTitle { name: f.name.clone() }),
+        None => i18n.msg(&Msg::ExportDialogTitle { name: f.name.clone() }),
+    };
     let footer = i18n.label(Label::ExportDialogKeys);
     let fields: Vec<ExportField> = f.fields().into_iter().filter(|x| !x.is_button()).collect();
     let w = area.width.saturating_sub(4).min(100);
@@ -42,6 +46,9 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
         ExportField::Quote,
         ExportField::Header,
         ExportField::Null,
+        ExportField::Tables,
+        ExportField::Columns,
+        ExportField::To,
         ExportField::Path,
     ];
     let label_w = every.iter().map(|x| width(&i18n.label(x.label()))).max().unwrap_or(8) + 2;
@@ -52,6 +59,9 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
     for &field in &fields {
         lines.push(Line::Field(field));
         let mut notes = match field {
+            _ if rel.is_some() && field != ExportField::Path => {
+                rel.map(|r| app.relations_export_notes(r, field)).unwrap_or_default()
+            }
             ExportField::Scope => app.export_scope_notes(f),
             ExportField::Format => app.export_refusal(f.scope, f.format).into_iter().collect(),
             ExportField::Quote if f.quote == Quote::Never => {
@@ -87,6 +97,9 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
         }
     }
     let value = |field: ExportField| -> String {
+        if let Some(r) = rel {
+            return app.relations_export_value(r, field);
+        }
         match field {
             ExportField::Scope => i18n.label(scope_label(f.scope)).to_string(),
             ExportField::Format => i18n.label(f.format.dialog_label()).to_string(),
@@ -100,6 +113,9 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
     let values: Vec<String> = fields.iter().map(|x| value(*x)).collect();
     let hint = |field: ExportField| -> Localized {
         match field {
+            ExportField::Format if rel.is_some() => {
+                Localized::verbatim(rel.map(|r| format!(".{}", r.format.extension())).unwrap_or_default())
+            }
             ExportField::Format => Localized::verbatim(format!(".{}", f.format.extension())),
             ExportField::Delimiter => i18n.label(Label::ExportDelimiterHint),
             ExportField::Null => i18n.label(Label::ExportNullHint),
