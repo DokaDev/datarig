@@ -59,6 +59,15 @@ fn module_missing(e: &DbError) -> bool {
     matches!(e, DbError::Server(m) if m.text.starts_with("no such module:"))
 }
 
+/// The columns of table `table`, a key's target: none for a table of a module not compiled in,
+/// which cannot be read (as the tree leaves its columns out); any other failed read is an error.
+fn target_columns(conn: &Connection, table: &str) -> Result<Vec<XColumn>, DbError> {
+    match columns(conn, table) {
+        Err(e) if module_missing(&e) => Ok(Vec::new()),
+        read => read,
+    }
+}
+
 /// The schemas: `main` alone.
 pub(crate) fn schemas() -> Vec<String> {
     vec![SCHEMA.to_string()]
@@ -215,7 +224,7 @@ fn foreign_keys(conn: &Connection, table: &str) -> Result<Vec<ForeignKey>, DbErr
     let mut keys = Vec::with_capacity(out.len());
     for (_, mut fk, implicit) in out {
         if implicit {
-            let mut pk: Vec<XColumn> = columns(conn, &fk.ref_table)?;
+            let mut pk = target_columns(conn, &fk.ref_table)?;
             pk.retain(|c| c.pk > 0);
             pk.sort_by_key(|c| c.pk);
             fk.ref_columns = pk.into_iter().map(|c| c.name).collect();

@@ -333,7 +333,13 @@ async fn a_table_and_a_trigger_of_one_name_are_ambiguous_unless_a_kind_is_given(
 #[tokio::test]
 async fn a_table_of_a_missing_module_does_not_stop_the_tree() {
     let dir = Scratch::new("meta-module");
-    let path = dir.db("m.db", "CREATE TABLE ok(a INTEGER PRIMARY KEY);");
+    // `keyed`'s keys reference `gone`: they still read, with the target's columns as written
+    // (none for a bare `REFERENCES gone`), as `gone`'s own columns cannot be read.
+    let path = dir.db(
+        "m.db",
+        "CREATE TABLE ok(a INTEGER PRIMARY KEY);
+         CREATE TABLE keyed(x INTEGER REFERENCES gone (a), y INTEGER REFERENCES gone);",
+    );
     {
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.execute_batch(
@@ -346,9 +352,14 @@ async fn a_table_of_a_missing_module_does_not_stop_the_tree() {
     }
     let (session, mut rx, _, catalog, keys) = meta(&profile(&path)).await;
     let names: Vec<&str> = catalog.relations.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, ["gone", "ok"]);
+    assert_eq!(names, ["gone", "keyed", "ok"]);
     assert!(catalog.relations[0].columns.is_empty());
     assert!(keys.table_id("main", "ok").is_some() && keys.table_id("main", "gone").is_none());
+    assert!(keys.marks_by_name("main", "keyed", "x").fk && keys.marks_by_name("main", "keyed", "y").fk);
+    let keyed = structure(&session, &mut rx, "keyed").await.expect("the structure of keyed");
+    let targets: Vec<(&str, Vec<String>)> =
+        keyed.foreign_keys.iter().map(|k| (k.ref_table.as_str(), k.ref_columns.clone())).collect();
+    assert_eq!(targets, [("gone", vec![]), ("gone", vec!["a".to_string()])]);
     match structure(&session, &mut rx, "gone").await {
         Err(DbError::Server(m)) => assert!(m.text.contains("no such module: nosuchmodule"), "{}", m.text),
         other => panic!("{other:?}"),
