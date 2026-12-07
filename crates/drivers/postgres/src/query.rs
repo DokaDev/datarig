@@ -1746,6 +1746,16 @@ async fn block_open(client: &Client, link: &mut Link) -> Result<Option<bool>, Cl
     })
 }
 
+/// Whether the session is in an aborted block now (the probe's read refused as in a failed
+/// transaction), read without reporting it; `None` when that is not known.
+async fn aborted_now(client: &Client, link: &mut Link) -> Result<Option<bool>, Closed> {
+    Ok(match link.guard(None, client.simple_query(IN_BLOCK)).await? {
+        Ok(_) => Some(false),
+        Err(e) if e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => Some(true),
+        Err(_) => None,
+    })
+}
+
 /// End the open block for the user (`DbCommand::EndTx` `id`): `COMMIT` (`commit`) or
 /// `ROLLBACK` as a query of its own, answered with exactly one `TxEnded` or `Failed`, then the
 /// state. The server's command tag tells a commit from the rollback it does instead of
@@ -1794,9 +1804,12 @@ async fn end_tx(
             tx.unsure = true;
         }
         // Stopped by a cancel (a second signal of one asked earlier): it did not run, and the
-        // block stays open, aborted; the probe says so.
+        // block stays open, aborted; the probe says so. Only when the block is there, aborted: a
+        // cancel during the `COMMIT`'s own work (a deferred constraint's trigger) is the same
+        // error, but the server rolled the block back and ended it.
         Err(e) => {
-            let error = if is_cancel(&e) { DbError::TxEndStopped { commit } } else { db_error(&e) };
+            let stopped = is_cancel(&e) && aborted_now(client, link).await? == Some(true);
+            let error = if stopped { DbError::TxEndStopped { commit } } else { db_error(&e) };
             let _ = env.events.send(DbEvent::Failed { id, error, cancelled: false });
             probe(client, link, env, tx).await?;
         }
