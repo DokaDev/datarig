@@ -219,6 +219,10 @@ pub enum DbError {
     /// The object exists, and the server gives no text of its definition (SQL Server: one made
     /// `WITH ENCRYPTION`, or a user without `VIEW DEFINITION` on it).
     DefinitionNotGiven,
+    /// A table's DDL was not written: one of its foreign keys references a table this user may
+    /// not see (SQL Server lists the key without that table's name and columns), and the DDL
+    /// without the key would be another table's.
+    ReferenceHidden,
     /// A name the user typed to look up is not one (MySQL: `name` or `database.name`, each part
     /// bare or quoted).
     NotAName,
@@ -483,6 +487,7 @@ impl DbError {
             | DbError::Ambiguous(_)
             | DbError::DefinitionHidden
             | DbError::DefinitionNotGiven
+            | DbError::ReferenceHidden
             | DbError::NotAName
             | DbError::NoDatabase
             | DbError::KindUnsupported(_)

@@ -3,6 +3,9 @@
 //! columns), its indexes and the constraints they keep (`sys.indexes`), its foreign keys,
 //! checks and triggers, and the server's estimates of its rows and size.
 //!
+//! The server lists a foreign key to a table the user may not see, without that table's name
+//! or columns: such a key is not shown as one it is not ([`ForeignKeys::unseen`]).
+//!
 //! Expressions (a default, a computed column, a check, an index's filter) are the server's own
 //! text: it keeps them in its own form (`([total]>=(0))`), not as they were written.
 
@@ -12,7 +15,7 @@ use datarig_core::driver::DbError;
 use datarig_core::driver::keys::{CatalogColumn, OrderKeys};
 use datarig_core::driver::structure::{
     CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, RelationKind, StructureColumn,
-    TableStructure, Trigger, TriggerEvent, TriggerTiming,
+    StructureGroup, TableStructure, Trigger, TriggerEvent, TriggerTiming,
 };
 use datarig_core::sql::ident::mssql::quote_ident;
 use tiberius::Row;
@@ -229,18 +232,30 @@ pub(crate) async fn indexes(conn: &mut Conn, id: i32) -> Result<Vec<IndexRow>, D
     Ok(out)
 }
 
-/// The foreign keys of table `id`, by name, each with its columns in order.
-pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<Vec<ForeignKey>, DbError> {
+/// The foreign keys of a table, as far as the user sees them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ForeignKeys {
+    /// The keys read whole, by name, each with its columns in order.
+    pub(crate) keys: Vec<ForeignKey>,
+    /// The table's own columns of each key the server lists without the table it references
+    /// (no name, no columns: the user may not see that table). Such a key is not known whole.
+    pub(crate) unseen: Vec<Vec<String>>,
+}
+
+/// The foreign keys of table `id` ([`ForeignKeys`]).
+pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys, DbError> {
     let sql = "SELECT fk.object_id, fk.name, OBJECT_SCHEMA_NAME(fk.referenced_object_id), \
              OBJECT_NAME(fk.referenced_object_id), CAST(fk.delete_referential_action AS int), \
              CAST(fk.update_referential_action AS int), pc.name, rc.name \
          FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
              JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id \
-             JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id \
+             LEFT JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id \
+                 AND rc.column_id = fkc.referenced_column_id \
          WHERE fk.parent_object_id = @P1 ORDER BY fk.name, fk.object_id, fkc.constraint_column_id";
-    let mut out: Vec<(i32, ForeignKey)> = Vec::new();
+    // Each key, and whether all it references was seen.
+    let mut read: Vec<(i32, ForeignKey, bool)> = Vec::new();
     for r in rows(conn, sql, &[&id]).await? {
-        if out.last().is_none_or(|(k, _)| *k != int(&r, 0)) {
+        if read.last().is_none_or(|(k, ..)| *k != int(&r, 0)) {
             let fk = ForeignKey {
                 name: name(&r, 1),
                 columns: Vec::new(),
@@ -251,20 +266,26 @@ pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<Vec<Foreign
                 on_update: fk_action(int(&r, 5)),
                 definition: String::new(),
             };
-            out.push((int(&r, 0), fk));
+            let seen = text(&r, 2).is_some() && text(&r, 3).is_some();
+            read.push((int(&r, 0), fk, seen));
         }
-        if let Some((_, fk)) = out.last_mut() {
+        if let Some((_, fk, seen)) = read.last_mut() {
             fk.columns.push(name(&r, 6));
-            fk.ref_columns.push(name(&r, 7));
+            let referenced = text(&r, 7);
+            *seen &= referenced.is_some();
+            fk.ref_columns.push(referenced.unwrap_or_default());
         }
     }
-    Ok(out
-        .into_iter()
-        .map(|(_, mut fk)| {
+    let mut out = ForeignKeys::default();
+    for (_, mut fk, seen) in read {
+        if seen {
             fk.definition = fk_definition(&fk);
-            fk
-        })
-        .collect())
+            out.keys.push(fk);
+        } else {
+            out.unseen.push(fk.columns);
+        }
+    }
+    Ok(out)
 }
 
 /// `sys.foreign_keys`' `delete_referential_action` (or `update_…`).
@@ -405,7 +426,8 @@ fn structure_column(c: &Column) -> StructureColumn {
     }
 }
 
-/// The structure of table (or view) `schema.table`, from the catalogue alone.
+/// The structure of table (or view) `schema.table`, from the catalogue alone. A foreign key not
+/// known whole is left out, and the Foreign Keys group marked not known whole (`hidden`).
 pub(crate) async fn structure(conn: &mut Conn, schema: &str, table: &str) -> Result<TableStructure, DbError> {
     let o = object(conn, schema, table).await?;
     let cols = columns(conn, o.id).await?;
@@ -414,7 +436,11 @@ pub(crate) async fn structure(conn: &mut Conn, schema: &str, table: &str) -> Res
     let ixs = indexes(conn, o.id).await?;
     if !o.view {
         (s.estimated_rows, s.total_bytes) = estimates(conn, o.id).await?;
-        s.foreign_keys = foreign_keys(conn, o.id).await?;
+        let fks = foreign_keys(conn, o.id).await?;
+        if !fks.unseen.is_empty() {
+            s.hidden.push(StructureGroup::ForeignKeys);
+        }
+        s.foreign_keys = fks.keys;
         s.checks = checks(conn, o.id, &cols).await?;
     }
     for ix in &ixs {
@@ -477,7 +503,9 @@ pub(crate) async fn order_keys(conn: &mut Conn, schema: &str, table: &str) -> Re
                 out.unique_not_null.push(keys);
             }
         }
-        fk_columns = foreign_keys(conn, o.id).await?.into_iter().flat_map(|fk| fk.columns).collect();
+        // A key not known whole is a foreign key of its columns all the same.
+        let fks = foreign_keys(conn, o.id).await?;
+        fk_columns = fks.keys.into_iter().map(|fk| fk.columns).chain(fks.unseen).flatten().collect();
     }
     out.columns = Some(
         cols.iter()

@@ -3,17 +3,20 @@
 //! the tables and views of a schema with their estimates, the profile's database alone, a
 //! table's structure and keys (identity, computed, sparse, temporal, heap, clustered
 //! columnstore, a disabled check), a read that would wait for a lock giving up within a second,
-//! and the DDL of tables, views and routines (a table's runs again to the same DDL).
+//! and the DDL of tables, views and routines (a table's runs again to the same DDL), and a
+//! foreign key to a table the user cannot see (not known whole, its DDL refused).
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`,
-//! `zz_meta_lock` and `zz_meta_ddl` of the profile's database, dropped before and after. The
+//! `zz_meta_lock`, `zz_meta_ddl` and `zz_fkvis` of the profile's database, dropped before and
+//! after; the last test also makes login and user `zz_fkvis` through
+//! `DATARIG_TEST_MSSQL_ADMIN_URL` (a login that may make logins; unset, it prints `SKIPPED`). The
 //! tests run one at a time ([`SERIAL`]): a schema change one leaves uncommitted would make
 //! another's catalogue read give up.
 
 use datarig_core::driver::keys::KeyCatalog;
 use datarig_core::driver::structure::{
-    ColumnFill, FkAction, RelationKind, TableStructure, TriggerEvent, TriggerTiming,
+    ColumnFill, FkAction, RelationKind, StructureGroup, TableStructure, TriggerEvent, TriggerTiming,
 };
 use datarig_core::driver::{
     ConnectOptions, DbCommand, DbError, DbEvent, Driver, PagingMode, SchemaObjects, Session, SessionRole, TxRule,
@@ -598,4 +601,93 @@ async fn the_ddl_of_tables_views_and_routines_runs_again_to_the_same_ddl() {
 
     drop(m);
     run(&q, &mut qrx, 30, DROP_DDL).await;
+}
+
+/// `url` with the user and password swapped for `user` and `password`.
+fn limited_url(url: &str, user: &str, password: &str) -> String {
+    let (scheme, rest) = url.split_once("://").expect("a URL with a scheme");
+    let (_, host) = rest.rsplit_once('@').expect("a URL with a user");
+    format!("{scheme}://{user}:{password}@{host}")
+}
+
+/// A foreign key to a table the user cannot see. SQL Server lists the key (the user sees the
+/// table it is on), but not the table it references: no name, no columns. The key is not
+/// dropped silently: the Foreign Keys group says it is not known whole, the key still marks
+/// its column, and the table's DDL, which could not be written with the key, is refused.
+#[tokio::test]
+async fn a_key_to_a_table_the_user_cannot_see_is_not_dropped_silently() {
+    use datarig_core::driver::ddl::DdlObject;
+    let Some(url) = url("a_key_to_a_table_the_user_cannot_see_is_not_dropped_silently") else { return };
+    let Some(admin) = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: DATARIG_TEST_MSSQL_ADMIN_URL is unset");
+        return;
+    };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    let (a, mut arx) = open(&admin, SessionRole::Query).await;
+    let db = "shop";
+    // The test's own sessions of the login end first: a login with a session cannot be dropped,
+    // and the metadata session's may still be closing (one that ends before its KILL is fine).
+    let drop_login = format!(
+        "DECLARE @k nvarchar(max) = N''; \
+         SELECT @k += N'KILL ' + CAST(session_id AS nvarchar(10)) + N'; ' \
+             FROM sys.dm_exec_sessions WHERE login_name = N'zz_fkvis'; \
+         BEGIN TRY EXEC (@k) END TRY BEGIN CATCH END CATCH; \
+         DECLARE @n int = 0; \
+         WHILE @n < 50 AND EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE login_name = N'zz_fkvis') \
+         BEGIN WAITFOR DELAY '00:00:00.100'; SET @n += 1 END; \
+         IF EXISTS (SELECT 1 FROM {db}.sys.database_principals WHERE name = N'zz_fkvis') \
+             EXEC (N'USE {db}; DROP USER zz_fkvis'); \
+         IF SUSER_ID(N'zz_fkvis') IS NOT NULL DROP LOGIN zz_fkvis"
+    );
+    let drop_tables = "DROP TABLE IF EXISTS zz_fkvis.c, zz_fkvis.p; \
+         IF SCHEMA_ID(N'zz_fkvis') IS NOT NULL EXEC (N'DROP SCHEMA zz_fkvis')";
+    run(&q, &mut qrx, 1, drop_tables).await;
+    run(&a, &mut arx, 2, &drop_login).await;
+    run(&q, &mut qrx, 3, "CREATE SCHEMA zz_fkvis").await;
+    run(&q, &mut qrx, 4, "CREATE TABLE zz_fkvis.p (id int NOT NULL CONSTRAINT zz_fkvis_p_pk PRIMARY KEY)").await;
+    run(
+        &q,
+        &mut qrx,
+        5,
+        "CREATE TABLE zz_fkvis.c (id int NOT NULL CONSTRAINT zz_fkvis_c_pk PRIMARY KEY, \
+             pid int NULL CONSTRAINT zz_fkvis_c_p FOREIGN KEY REFERENCES zz_fkvis.p (id))",
+    )
+    .await;
+    run(
+        &a,
+        &mut arx,
+        6,
+        &format!(
+            "CREATE LOGIN zz_fkvis WITH PASSWORD = N'Zz-fkvis-pw-1', DEFAULT_DATABASE = {db}, CHECK_POLICY = OFF; \
+             EXEC (N'USE {db}; CREATE USER zz_fkvis FOR LOGIN zz_fkvis; GRANT SELECT ON zz_fkvis.c TO zz_fkvis')"
+        ),
+    )
+    .await;
+    let (m, mut rx) = open(&limited_url(&url, "zz_fkvis", "Zz-fkvis-pw-1"), SessionRole::Meta).await;
+    m.send(DbCommand::LoadStructure { schema: "zz_fkvis".into(), table: "c".into() });
+    let c = meta(&mut rx, |e| match e {
+        DbEvent::Structure { result, .. } => Some(result),
+        _ => None,
+    })
+    .await;
+    m.send(DbCommand::LoadTableKeys { id: 7, schema: "zz_fkvis".into(), table: "c".into() });
+    let keys = meta(&mut rx, |e| match e {
+        DbEvent::TableKeys { id: 7, result } => Some(result),
+        _ => None,
+    })
+    .await;
+    let table = DdlObject::Relation { schema: "zz_fkvis".into(), name: "c".into() };
+    let script = ddl(&m, &mut rx, 8, table).await;
+    drop(m);
+    run(&a, &mut arx, 9, &drop_login).await;
+    run(&q, &mut qrx, 10, drop_tables).await;
+
+    let c = *c.expect("the structure of c");
+    assert!(c.foreign_keys.is_empty(), "{:?}", c.foreign_keys);
+    assert_eq!(c.hidden, [StructureGroup::ForeignKeys], "not known whole, rather than none");
+    let columns = keys.expect("the keys of c").columns.expect("its columns");
+    let fk: Vec<_> = columns.iter().filter(|c| c.foreign_key).map(|c| c.name.as_str()).collect();
+    assert_eq!(fk, ["pid"]);
+    assert_eq!(script, Err(DbError::ReferenceHidden));
 }

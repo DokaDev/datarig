@@ -96,6 +96,7 @@
 "db.ambiguous" = "the name names more than one object here ({kinds}): put its kind first, as in :ddl {kind} <name>"
 "db.definition_hidden" = "the server does not show its definition to this user (only to its definer, or to a user with the SHOW_ROUTINE privilege or SELECT on every database)"
 "db.definition_not_given" = "the server gives no text of its definition: it was made WITH ENCRYPTION, or this user lacks VIEW DEFINITION on it"
+"db.reference_hidden" = "a foreign key of it references a table this user cannot see: its DDL cannot be written whole"
 "db.not_a_name" = "this is not a name: write name or database.name, each part bare or quoted with backticks"
 "db.not_a_name_mssql" = "this is not a name: write name, schema.name or database.schema.name, each part bare or quoted with brackets [ ] or double quotes"
 "db.no_database" = "no database selected: name it as database.name"

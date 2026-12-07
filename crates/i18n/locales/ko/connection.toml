@@ -94,6 +94,7 @@
 "db.ambiguous" = "이 이름은 여기에서 둘 이상의 객체를 가리킵니다 ({kinds}): :ddl {kind} <name>처럼 종류를 앞에 붙이세요"
 "db.definition_hidden" = "서버가 이 사용자에게 정의를 보여 주지 않습니다 (정의자, 또는 SHOW_ROUTINE 권한이나 모든 데이터베이스의 SELECT 권한이 있는 사용자에게만 보여 줍니다)"
 "db.definition_not_given" = "서버가 정의의 텍스트를 주지 않습니다: WITH ENCRYPTION으로 만들어졌거나, 이 사용자에게 VIEW DEFINITION 권한이 없습니다"
+"db.reference_hidden" = "이 테이블의 외래 키가 이 사용자가 볼 수 없는 테이블을 참조합니다: DDL을 빠짐없이 쓸 수 없습니다"
 "db.not_a_name" = "이름이 아닙니다: name 또는 database.name 형태로, 각 부분은 그대로 쓰거나 백틱으로 감싸세요"
 "db.not_a_name_mssql" = "이름이 아닙니다: name, schema.name 또는 database.schema.name 형태로, 각 부분은 그대로 쓰거나 대괄호 [ ] 또는 큰따옴표로 감싸세요"
 "db.no_database" = "선택된 데이터베이스가 없습니다: database.name 형태로 지정하세요"
