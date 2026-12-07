@@ -803,7 +803,9 @@ async fn the_metadata_session_reads_the_databases_and_the_catalog() {
     match c.next(15).await {
         DbEvent::Objects { schema, result: Ok(o) } => {
             assert_eq!(schema, "shop");
-            assert!(o.tables.contains(&"events".to_string()) && o.views == ["order_summary"], "{o:?}");
+            // The seed's views, not the `zz_` ones other tests make in `shop` at the same time.
+            let views: Vec<&str> = o.views.iter().map(String::as_str).filter(|v| !v.starts_with("zz_")).collect();
+            assert!(o.tables.contains(&"events".to_string()) && views == ["order_summary"], "{o:?}");
             let events = o.stats["events"];
             assert!(events.rows.is_some_and(|r| r > 500_000), "an estimate: {events:?}");
             assert!(events.bytes.is_some_and(|b| b > 1 << 20), "{events:?}");
