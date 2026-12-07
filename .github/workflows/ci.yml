@@ -128,6 +128,35 @@ jobs:
       - if: needs.changes.outputs.code == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # Each crate's code and tests build with only the features its own manifest turns on. A
+  # workspace build unifies the features of every crate, so a crate that leaves one out (core's
+  # tests once used tokio's `time` without asking for it) still builds there, and only
+  # `cargo test -p <crate>` fails. Every crate is checked, also after one fails.
+  each-crate:
+    name: each crate on its own
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.code == 'true'
+      - name: C compiler and libclang for pg_query
+        if: needs.changes.outputs.code == 'true'
+        run: bash .github/scripts/pg-query-build-deps.sh
+      - if: needs.changes.outputs.code == 'true'
+        run: |
+          failed=""
+          for crate in $(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[].name'); do
+            echo "::group::$crate"
+            cargo check --locked --all-targets -p "$crate" || failed="$failed $crate"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::These crates do not build on their own:$failed"
+            exit 1
+          fi
+
   # For a docs-only pull request only the pages checked against the code run, on Linux (the
   # other steps are skipped one by one, as in `clippy`).
   test:
