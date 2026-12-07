@@ -785,9 +785,10 @@ impl CatalogueRules for PgCatalogue {
         Fact::No(super::Why::NotOnEngine)
     }
 
-    /// Not built: the key catalogue does not read the links between tables yet.
+    /// Yes: the key read takes every foreign key of the database from `pg_constraint`, its
+    /// target by id (`confrelid`), whether it was validated and, on 18 and later, enforced.
     fn links(&self) -> Fact<()> {
-        Fact::No(super::Why::NotBuilt)
+        Fact::Known(())
     }
 }
 

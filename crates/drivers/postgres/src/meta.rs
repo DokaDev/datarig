@@ -15,7 +15,7 @@
 
 use crate::connect::db_error;
 use crate::link::{Link, Next};
-use datarig_core::driver::keys::{Generated, KeyCatalog, KeyKind};
+use datarig_core::driver::keys::{Generated, KeyCatalog};
 use datarig_core::driver::structure::RelationStats;
 use datarig_core::driver::{ApplyError, ApplyFailure, DbCommand, DbError, DbEvent, SchemaObjects};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
@@ -131,7 +131,9 @@ macro_rules! stats_bytes {
 pub(crate) mod structure;
 pub(crate) mod ddl;
 pub(crate) mod extension_functions;
+pub(crate) mod keys;
 pub(crate) mod monitor;
+#[macro_use]
 pub(crate) mod order_keys;
 pub(crate) mod type_kinds;
 
@@ -428,90 +430,144 @@ fn keys_supported(version: u32) -> Result<(), DbError> {
     if version < 120_000 { Err(DbError::ServerTooOld) } else { Ok(()) }
 }
 
-/// The columns of the tables and views outside the system schemas ([`load_keys`]).
+/// The columns of the tables and views outside the system schemas ([`load_keys`]): with
+/// whether each is `NOT NULL`, its collation (NULL for a type that takes none, `attcollation`
+/// 0; else as `COLLATE` would name it: a collation of `pg_catalog` by its name, another with its
+/// schema) and, for a partition, the table it is a partition of.
 pub const KEY_COLUMNS: &str = concat!(
     "SELECT c.oid, n.nspname, c.relname, a.attnum, a.attname, a.attgenerated::pg_catalog.text, \
-     a.attidentity::pg_catalog.text, c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['v', 'm']::pg_catalog.\"char\"[]) \
+     a.attidentity::pg_catalog.text, c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['v', 'm']::pg_catalog.\"char\"[]), \
+     a.attnotnull, CASE WHEN co.oid IS NULL THEN NULL \
+       WHEN cn.nspname OPERATOR(pg_catalog.=) 'pg_catalog' THEN pg_catalog.quote_ident(co.collname) \
+       ELSE pg_catalog.concat(pg_catalog.quote_ident(cn.nspname), '.', pg_catalog.quote_ident(co.collname)) END, \
+     inh.inhparent \
      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
      JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid \
        AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped \
+     LEFT JOIN pg_catalog.pg_collation co ON co.oid OPERATOR(pg_catalog.=) a.attcollation \
+     LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid OPERATOR(pg_catalog.=) co.collnamespace \
+     LEFT JOIN pg_catalog.pg_inherits inh ON inh.inhrelid OPERATOR(pg_catalog.=) c.oid AND c.relispartition \
      WHERE c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['r', 'p', 'f', 'v', 'm']::pg_catalog.\"char\"[]) AND ",
     hidden_schemas!(),
     " ORDER BY c.oid, a.attnum"
 );
 
-/// The unique indexes on plain columns of those tables ([`load_keys`]).
+/// The unique indexes on plain columns of those tables ([`load_keys`]): their columns in the
+/// index's order, how many of them are its key (the rest are `INCLUDE`d), and whether it keeps
+/// the rows unique as the columns compare: valid (one a failed `CREATE INDEX CONCURRENTLY` left
+/// behind does not keep rows unique), and every key column compared as an `ORDER BY` of the
+/// column compares it ([`same_order!`]). An index of another collation or operator class
+/// (`COLLATE "C"` on a case-blind column) lets in values the column takes for equal. The
+/// common case, the default btree class of exactly the column's type, is checked first: it is
+/// the class [`same_order!`] picks then, and the full check costs far more per column.
 pub const KEY_INDEXES: &str = concat!(
-    "SELECT i.indrelid, i.indisprimary, i.indkey::pg_catalog.int2[] FROM pg_catalog.pg_index i \
+    "SELECT i.indrelid, i.indisprimary, i.indkey::pg_catalog.int2[], i.indnkeyatts, i.indisvalid AND ( \
+       SELECT pg_catalog.count(*) OPERATOR(pg_catalog.=) i.indnkeyatts AND pg_catalog.bool_and( \
+         (i.indcollation[k.k] OPERATOR(pg_catalog.=) a.attcollation AND EXISTS ( \
+           SELECT 1 FROM pg_catalog.pg_opclass d JOIN pg_catalog.pg_am m ON m.oid OPERATOR(pg_catalog.=) d.opcmethod \
+           WHERE d.oid OPERATOR(pg_catalog.=) i.indclass[k.k] AND d.opcintype OPERATOR(pg_catalog.=) a.atttypid \
+             AND d.opcdefault AND m.amname OPERATOR(pg_catalog.=) 'btree')) OR (",
+    same_order!(),
+    ")) FROM pg_catalog.generate_series(0, i.indnkeyatts OPERATOR(pg_catalog.-) 1) AS k(k) \
+       JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) i.indrelid \
+         AND a.attnum OPERATOR(pg_catalog.=) i.indkey[k.k]) \
+     FROM pg_catalog.pg_index i \
      JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.indrelid \
      JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
      WHERE i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL AND ",
-    hidden_schemas!()
+    hidden_schemas!(),
+    " ORDER BY i.indrelid, i.indexrelid"
 );
 
-/// Their foreign keys ([`load_keys`]).
-pub const KEY_FOREIGN: &str = concat!(
-    "SELECT con.conrelid, con.conkey FROM pg_catalog.pg_constraint con \
-     JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) con.conrelid \
-     JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
-     WHERE con.contype OPERATOR(pg_catalog.=) 'f' AND ",
-    hidden_schemas!()
-);
+/// Their foreign keys ([`load_keys`]), with `$enforced` as whether the server checks each: its
+/// table and columns, name, the table and columns it references (`conkey` and `confkey` pair
+/// up in the key's order), and whether the rows from before it were checked. A key the server
+/// adds on its own for each partition of a referenced partitioned table (its parent is a key
+/// of the same table) is left out; a partition's copy of its partitioned table's key is not.
+macro_rules! key_foreign {
+    ($enforced:literal) => {
+        concat!(
+            "SELECT con.conrelid, con.conkey, con.conname, con.confrelid, con.confkey, con.convalidated, ",
+            $enforced,
+            " FROM pg_catalog.pg_constraint con \
+             JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) con.conrelid \
+             JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
+             WHERE con.contype OPERATOR(pg_catalog.=) 'f' \
+             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint pc \
+               WHERE pc.oid OPERATOR(pg_catalog.=) con.conparentid AND pc.conrelid OPERATOR(pg_catalog.=) con.conrelid) \
+             AND ",
+            hidden_schemas!(),
+            " ORDER BY con.conrelid, con.conname"
+        )
+    };
+}
+
+/// [`key_foreign!`] before PostgreSQL 18: every foreign key is enforced.
+pub const KEY_FOREIGN: &str = key_foreign!("true");
+
+/// [`key_foreign!`] on PostgreSQL 18 and later, which has `NOT ENFORCED` (`conenforced`).
+pub const KEY_FOREIGN_18: &str = key_foreign!("con.conenforced");
+
+/// The foreign key statement for server version `version` (`server_version_num`).
+fn key_foreign(version: u32) -> &'static str {
+    if version >= 180_000 { KEY_FOREIGN_18 } else { KEY_FOREIGN }
+}
 
 /// The tables and views outside the system schemas with their columns (and which of them are
 /// generated: `attgenerated`, `attidentity`, PostgreSQL 12 or later), and their keys: the
 /// primary key and the unique keys (from their indexes: full ones on plain columns, so unique
 /// constraints and unique indexes alike), and the foreign keys. Every column of a composite key
-/// is marked.
+/// is marked. The same three statements read what the relations graph needs
+/// ([`keys::catalog`]).
 async fn load_keys(client: &Client, version: &Result<u32, DbError>) -> Result<KeyCatalog, DbError> {
-    keys_supported(version.clone()?)?;
-    let rows = read(client, KEY_COLUMNS, &[]).await?;
-    // A table and its columns (number, name), in the order they come.
-    struct Table {
-        schema: String,
-        name: String,
-        columns: Vec<(i16, String)>,
-        generated: Vec<(i16, Generated)>,
-        view: bool,
-    }
-    let mut tables: std::collections::BTreeMap<u32, Table> = std::collections::BTreeMap::new();
-    for r in rows {
-        let t = tables.entry(r.get(0)).or_insert_with(|| Table {
+    let version = version.clone()?;
+    keys_supported(version)?;
+    let columns = read(client, KEY_COLUMNS, &[])
+        .await?
+        .into_iter()
+        .map(|r| keys::ColumnRow {
+            table: r.get(0),
             schema: r.get(1),
             name: r.get(2),
-            columns: Vec::new(),
-            generated: Vec::new(),
+            number: r.get(3),
+            column: r.get(4),
+            generated: match (r.get::<_, &str>(5), r.get::<_, &str>(6)) {
+                // `s` stored, `v` virtual (PostgreSQL 18).
+                ("s" | "v", _) => Generated::Expression,
+                (_, "a") => Generated::IdentityAlways,
+                _ => Generated::No,
+            },
             view: r.get(7),
-        });
-        let g = match (r.get::<_, &str>(5), r.get::<_, &str>(6)) {
-            // `s` stored, `v` virtual (PostgreSQL 18).
-            ("s" | "v", _) => Generated::Expression,
-            (_, "a") => Generated::IdentityAlways,
-            _ => Generated::No,
-        };
-        if g != Generated::No {
-            t.generated.push((r.get(3), g));
-        }
-        t.columns.push((r.get(3), r.get(4)));
-    }
-    let mut keys = KeyCatalog::default();
-    for (id, t) in tables {
-        keys.add_table(id, &t.schema, &t.name, t.columns);
-        if t.view {
-            keys.set_view(id);
-        }
-        for (column, g) in t.generated {
-            keys.set_generated(id, column, g);
-        }
-    }
-    for r in read(client, KEY_INDEXES, &[]).await? {
-        let kind = if r.get::<_, bool>(1) { KeyKind::Primary } else { KeyKind::Unique };
-        keys.mark(r.get(0), &r.get::<_, Vec<i16>>(2), kind);
-    }
-    for r in read(client, KEY_FOREIGN, &[]).await? {
-        keys.mark(r.get(0), &r.get::<_, Vec<i16>>(1), KeyKind::Foreign);
-    }
-    Ok(keys)
+            not_null: r.get(8),
+            collation: r.get(9),
+            partition_of: r.get(10),
+        })
+        .collect();
+    let indexes = read(client, KEY_INDEXES, &[])
+        .await?
+        .into_iter()
+        .map(|r| keys::IndexRow {
+            table: r.get(0),
+            primary: r.get(1),
+            columns: r.get(2),
+            key_columns: r.get(3),
+            comparable: r.get(4),
+        })
+        .collect();
+    let foreign = read(client, key_foreign(version), &[])
+        .await?
+        .into_iter()
+        .map(|r| keys::ForeignRow {
+            table: r.get(0),
+            columns: r.get(1),
+            name: r.get(2),
+            target: r.get(3),
+            target_columns: r.get(4),
+            validated: r.get(5),
+            enforced: r.get(6),
+        })
+        .collect();
+    Ok(keys::catalog(columns, indexes, foreign))
 }
 
 #[cfg(test)]
@@ -520,6 +576,17 @@ mod path_names;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn not_enforced_is_read_from_postgresql_18() {
+        assert_eq!(key_foreign(170_011), KEY_FOREIGN);
+        assert_eq!(key_foreign(179_999), KEY_FOREIGN);
+        assert_eq!(key_foreign(180_000), KEY_FOREIGN_18);
+        assert_eq!(key_foreign(190_002), KEY_FOREIGN_18);
+        assert!(KEY_FOREIGN.contains("con.convalidated, true FROM"), "{KEY_FOREIGN}");
+        assert!(!KEY_FOREIGN.contains("conenforced"), "{KEY_FOREIGN}");
+        assert_eq!(KEY_FOREIGN_18, KEY_FOREIGN.replace("con.convalidated, true", "con.convalidated, con.conenforced"));
+    }
 
     #[test]
     fn key_metadata_needs_postgresql_12() {

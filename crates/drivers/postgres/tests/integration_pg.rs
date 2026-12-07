@@ -796,6 +796,193 @@ async fn table_structure_lists_a_key_to_a_partitioned_table_once() {
     }
 }
 
+/// The connect key read keeps every foreign key as a link, and the relations graph built from
+/// it alone: a composite key keeps its column pairs in the key's order (not the tables'); a
+/// self-reference is a loop; a key may reference a unique key that is not the primary key, or a
+/// table of another schema; the parent side is "one" for a NOT NULL key and "zero or one" for a
+/// nullable or NOT VALID one; the child side is "zero or one" when the key is the child's own
+/// unique key with the same collation, and "many" when the collation differs (`"C"` against
+/// the database's default). A key to a partitioned table is one link (the rows the server adds
+/// per referenced partition are left out), and the key of a partitioned table counts once
+/// though each partition holds its own copy; partitions fold into their table.
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_keys_read_the_links_between_tables() {
+    use datarig_core::driver::keys::{Link, LinkState, LinkTarget, Links};
+    use datarig_core::relations::{self, Card, Node, Unknown};
+    let Some(url) = pg_url("connect_keys_read_the_links_between_tables") else { return };
+    let (s, s2) = (format!("zz_rel_{}", std::process::id()), format!("zz_rel2_{}", std::process::id()));
+    let _guard = SchemaGuard::new(&url, &s);
+    let _guard2 = SchemaGuard::new(&url, &s2);
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE SCHEMA {s2}"),
+        format!("CREATE TABLE {s}.pair (a int, b int, PRIMARY KEY (a, b))"),
+        format!(
+            "CREATE TABLE {s}.comp (id int PRIMARY KEY, x int NOT NULL, y int NOT NULL, \
+             CONSTRAINT comp_pair FOREIGN KEY (y, x) REFERENCES {s}.pair (a, b))"
+        ),
+        format!("CREATE TABLE {s}.node (id int PRIMARY KEY, parent int CONSTRAINT node_parent REFERENCES {s}.node)"),
+        format!("CREATE TABLE {s}.acct (id int PRIMARY KEY, code text NOT NULL UNIQUE)"),
+        format!(
+            "CREATE TABLE {s}.by_code (id int PRIMARY KEY, code text NOT NULL CONSTRAINT by_code_acct REFERENCES {s}.acct (code))"
+        ),
+        format!("CREATE TABLE {s}.maybe (id int PRIMARY KEY, acct_id int CONSTRAINT maybe_acct REFERENCES {s}.acct)"),
+        format!(
+            "CREATE TABLE {s}.sure (id int PRIMARY KEY, acct_id int NOT NULL CONSTRAINT sure_acct REFERENCES {s}.acct)"
+        ),
+        format!("CREATE TABLE {s}.profile (code text PRIMARY KEY CONSTRAINT profile_acct REFERENCES {s}.acct (code))"),
+        format!(
+            "CREATE TABLE {s}.badge (code text COLLATE \"C\" PRIMARY KEY CONSTRAINT badge_acct REFERENCES {s}.acct (code))"
+        ),
+        format!(
+            "CREATE TABLE {s2}.ext (id int PRIMARY KEY, acct_id int NOT NULL CONSTRAINT ext_acct REFERENCES {s}.acct)"
+        ),
+        format!("CREATE TABLE {s}.legacy (id int PRIMARY KEY, acct_id int NOT NULL)"),
+        format!(
+            "ALTER TABLE {s}.legacy ADD CONSTRAINT legacy_acct FOREIGN KEY (acct_id) REFERENCES {s}.acct NOT VALID"
+        ),
+        format!("CREATE TABLE {s}.ev (id int PRIMARY KEY) PARTITION BY RANGE (id)"),
+        format!("CREATE TABLE {s}.ev1 PARTITION OF {s}.ev FOR VALUES FROM (0) TO (10)"),
+        format!("CREATE TABLE {s}.ev2 PARTITION OF {s}.ev FOR VALUES FROM (10) TO (20)"),
+        format!(
+            "CREATE TABLE {s}.ev_ref (id int PRIMARY KEY, ev_id int NOT NULL CONSTRAINT ev_ref_ev REFERENCES {s}.ev)"
+        ),
+        format!(
+            "CREATE TABLE {s}.log (id int, acct_id int NOT NULL CONSTRAINT log_acct REFERENCES {s}.acct, \
+             PRIMARY KEY (id)) PARTITION BY RANGE (id)"
+        ),
+        format!("CREATE TABLE {s}.log1 PARTITION OF {s}.log FOR VALUES FROM (0) TO (10)"),
+        format!("CREATE TABLE {s}.log2 PARTITION OF {s}.log FOR VALUES FROM (10) TO (20)"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let mut meta = Conn::open(&url, SessionRole::Meta).await;
+    let DbEvent::Keys(Ok(keys)) = meta.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await else { panic!("keys failed") };
+    let Links::Read(links) = keys.links() else { panic!("links not read: {:?}", keys.links()) };
+    assert!(keys.every_table());
+    let id = |schema: &str, t: &str| keys.table_id(schema, t).unwrap_or_else(|| panic!("{schema}.{t}"));
+    let name_of = |node: Node| match node {
+        Node::Table(t) => keys.table(t).map(|t| t.name.clone()).unwrap_or_default(),
+        Node::Stub(i) => format!("stub {i}"),
+    };
+    let column_names = |table: u32, numbers: &[i16]| -> Vec<String> {
+        numbers.iter().map(|n| keys.table(table).unwrap().columns[n].name.clone()).collect()
+    };
+    let own: Vec<&Link> =
+        links.iter().filter(|l| keys.table(l.table).is_some_and(|t| t.schema == s || t.schema == s2)).collect();
+    // The rows of one key: a key to a partitioned table is one (its per-partition rows are left
+    // out); a partitioned table's key is its own and each partition's copy.
+    let count = |table: &str| own.iter().filter(|l| keys.table(l.table).unwrap().name == table).count();
+    assert_eq!([count("ev_ref"), count("log"), count("log1"), count("log2")], [1, 1, 1, 1]);
+    let comp = own.iter().find(|l| l.name.as_deref() == Some("comp_pair")).unwrap();
+    let LinkTarget::Id { table: pair, columns: pair_columns } = &comp.target else { panic!("{comp:?}") };
+    assert_eq!(*pair, id(&s, "pair"));
+    assert_eq!(
+        (column_names(comp.table, &comp.columns), column_names(*pair, pair_columns)),
+        (vec!["y".to_string(), "x".to_string()], vec!["a".to_string(), "b".to_string()]),
+        "the key's order"
+    );
+    let states: Vec<(Option<&str>, LinkState)> =
+        own.iter().filter(|l| l.state != LinkState::Enforced).map(|l| (l.name.as_deref(), l.state)).collect();
+    assert_eq!(states, [(Some("legacy_acct"), LinkState::NotValidated)]);
+
+    let g = relations::build(&keys).expect("links were read");
+    // Every edge of the two schemas: (link, child, parent, parent side, child side).
+    let mut edges: Vec<(String, String, String, Card, Card)> = g
+        .edges()
+        .iter()
+        .filter(|e| own.iter().any(|l| std::ptr::eq(*l, &links[e.link])))
+        .map(|e| {
+            assert_eq!(e.multiplicity.unknown, Unknown::default(), "{e:?}");
+            let name = links[e.link].name.clone().unwrap_or_default();
+            (name, name_of(e.from), name_of(e.to), e.multiplicity.parent, e.multiplicity.child)
+        })
+        .collect();
+    edges.sort_by(|a, b| a.0.cmp(&b.0));
+    let e =
+        |n: &str, from: &str, to: &str, parent, child| (n.to_string(), from.to_string(), to.to_string(), parent, child);
+    use Card::{Many, One, ZeroOrOne};
+    assert_eq!(
+        edges,
+        [
+            e("badge_acct", "badge", "acct", One, Many),
+            e("by_code_acct", "by_code", "acct", One, Many),
+            e("comp_pair", "comp", "pair", One, Many),
+            e("ev_ref_ev", "ev_ref", "ev", One, Many),
+            e("ext_acct", "ext", "acct", One, Many),
+            e("legacy_acct", "legacy", "acct", ZeroOrOne, Many),
+            e("log_acct", "log", "acct", One, Many),
+            e("maybe_acct", "maybe", "acct", ZeroOrOne, Many),
+            e("node_parent", "node", "node", ZeroOrOne, Many),
+            e("profile_acct", "profile", "acct", One, ZeroOrOne),
+            e("sure_acct", "sure", "acct", One, Many),
+        ]
+    );
+    let parts = |t: &str| -> Vec<String> {
+        let mut p: Vec<String> = g.partitions(id(&s, t)).iter().map(|p| name_of(Node::Table(*p))).collect();
+        p.sort();
+        p
+    };
+    assert_eq!(
+        (parts("ev"), parts("log")),
+        (vec!["ev1".to_string(), "ev2".into()], vec!["log1".to_string(), "log2".into()])
+    );
+    assert_eq!(g.node_of(id(&s, "log2")), Node::Table(id(&s, "log")));
+    // The one-hop neighbourhood of the account table: every table that references it, once
+    // (the partitioned table for its partitions), none that it references.
+    let around = g.neighbourhood(id(&s, "acct"));
+    let mut neighbours: Vec<String> = around.neighbours.iter().map(|n| name_of(*n)).collect();
+    neighbours.sort();
+    assert_eq!(neighbours, ["badge", "by_code", "ext", "legacy", "log", "maybe", "profile", "sure"]);
+    assert!(around.outgoing.is_empty());
+    let node = g.neighbourhood(id(&s, "node"));
+    assert_eq!((node.outgoing.len(), node.incoming.len(), node.neighbours.len()), (1, 0, 0), "a loop");
+}
+
+/// A unique index makes its columns a key of the relations graph only when it compares them as
+/// the columns do: a unique index `COLLATE "C"` on a case-blind column (a nondeterministic ICU
+/// collation) lets in `a` and `A`, which the column and the link take for one value, so a link
+/// on it is "many" on the child side; a plain unique index on the same column makes it "zero
+/// or one". An index of another operator class (`text_pattern_ops`) counts as none too. Every
+/// unique index still marks its column.
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_keys_take_only_keys_that_compare_as_their_columns() {
+    use datarig_core::driver::KeyMarks;
+    use datarig_core::relations::{self, Card};
+    let Some(url) = pg_url("connect_keys_take_only_keys_that_compare_as_their_columns") else { return };
+    let s = format!("zz_relci_{}", std::process::id());
+    let _guard = SchemaGuard::new(&url, &s);
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE COLLATION {s}.ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"),
+        format!("CREATE TABLE {s}.acct (code text COLLATE {s}.ci PRIMARY KEY)"),
+        format!("CREATE TABLE {s}.bin (code text COLLATE {s}.ci NOT NULL CONSTRAINT bin_acct REFERENCES {s}.acct)"),
+        format!("CREATE UNIQUE INDEX bin_code ON {s}.bin (code COLLATE \"C\")"),
+        format!("CREATE TABLE {s}.plain (code text COLLATE {s}.ci NOT NULL CONSTRAINT plain_acct REFERENCES {s}.acct)"),
+        format!("CREATE UNIQUE INDEX plain_code ON {s}.plain (code)"),
+        format!("CREATE TABLE {s}.word (code text PRIMARY KEY)"),
+        format!("CREATE TABLE {s}.pat (code text NOT NULL CONSTRAINT pat_word REFERENCES {s}.word)"),
+        format!("CREATE UNIQUE INDEX pat_code ON {s}.pat (code text_pattern_ops)"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let mut meta = Conn::open(&url, SessionRole::Meta).await;
+    let DbEvent::Keys(Ok(keys)) = meta.wait(|e| matches!(e, DbEvent::Keys(_)), 30).await else { panic!("keys failed") };
+    let g = relations::build(&keys).expect("links were read");
+    let card = |table: &str| -> (Card, Card) {
+        let id = keys.table_id(&s, table).unwrap();
+        let e = &g.edges()[g.outgoing(g.node_of(id))[0]];
+        assert!(!e.multiplicity.unknown.child_keys && !e.multiplicity.unknown.comparison, "{table}: {e:?}");
+        (e.multiplicity.parent, e.multiplicity.child)
+    };
+    assert_eq!(
+        [card("bin"), card("plain"), card("pat")],
+        [(Card::One, Card::Many), (Card::One, Card::ZeroOrOne), (Card::One, Card::Many)]
+    );
+    let uq = KeyMarks { fk: true, unique: true, pk: false };
+    assert_eq!(["bin", "plain", "pat"].map(|t| keys.marks_by_name(&s, t, "code")), [uq, uq, uq]);
+}
+
 /// A lookup never waits on another session. Another session's `ACCESS EXCLUSIVE` lock on a
 /// table, held (an `ALTER TABLE`) or waited for behind a reader (a migration queued behind a
 /// long transaction): the table's structure answers at once with `DbError::Locked`, and the
