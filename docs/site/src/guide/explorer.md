@@ -42,6 +42,10 @@ opens (`r` reads it again; the table itself is never read). The groups:
 
 - **Columns**: key marks, type, `not null`, default.
 - **Primary Key** and **Foreign Keys**: `Enter` on a foreign key goes to the referenced table.
+- **Referenced By**: every table that references it (`order_items.order_id`, the schema named
+  when it is another one), from the keys read at connect. `Enter` on one goes to that table,
+  `E` opens the Relations tab from it. Until the keys are read, or where the server shows only
+  the tables you can see (MySQL, MariaDB, SQL Server), it says what is not known.
 - **Indexes**: columns or expressions with their order, operator class and collation (as in
   `(created DESC)`), `UNIQUE`, the method, a partial predicate, and whether a key or constraint
   owns it.

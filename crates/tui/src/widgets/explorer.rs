@@ -30,6 +30,7 @@ use crate::app::action::{Action, ExplorerAction};
 use crate::app::environments::rules_parts;
 use crate::app::explorer::{Row, RowKind};
 use crate::app::hover::PointerOn;
+use crate::app::relations::{Referrer, referenced_by};
 use crate::app::{App, Keys, NodeState};
 use crate::icons::{self, KeyMark, TreeIcon, TypeCategory};
 use crate::keymap::Ctx;
@@ -134,7 +135,7 @@ fn row_parts(app: &App, row: &Row) -> Vec<(String, Style)> {
                 };
                 vec![(text.to_string(), fg(th.fg_dim).add_modifier(Modifier::ITALIC))]
             }
-            (Some(c), n) if is_structure(*n) => structure_parts(app, &c.tree, *n),
+            (Some(c), n) if is_structure(*n) => structure_parts(app, (&c.tree, &c.keys), *n),
             (Some(c), _) => node_parts(app, &c.tree, *n),
             (None, _) => Vec::new(),
         },
@@ -168,7 +169,7 @@ fn row_parts(app: &App, row: &Row) -> Vec<(String, Style)> {
             (Some(_), Node::NoColumns(..)) | (None, _) => {
                 vec![(app.i18n.label(Label::TreeLoading).to_string(), fg(th.fg_dim).add_modifier(Modifier::ITALIC))]
             }
-            (Some(a), n) if is_structure(*n) => structure_parts(app, &a.tree, *n),
+            (Some(a), n) if is_structure(*n) => structure_parts(app, (&a.tree, &a.keys), *n),
             (Some(a), _) => node_parts(app, &a.tree, *n),
         },
         RowKind::ScriptsHeader => {
@@ -420,6 +421,7 @@ fn group_label(g: StructureGroup) -> Label {
         StructureGroup::Columns => Label::TreeGroupColumns,
         StructureGroup::PrimaryKey => Label::TreeGroupPrimaryKey,
         StructureGroup::ForeignKeys => Label::TreeGroupForeignKeys,
+        StructureGroup::ReferencedBy => Label::TreeGroupReferencedBy,
         StructureGroup::Indexes => Label::TreeGroupIndexes,
         StructureGroup::UniqueConstraints => Label::TreeGroupUniqueConstraints,
         StructureGroup::CheckConstraints => Label::TreeGroupCheckConstraints,
@@ -433,7 +435,7 @@ fn group_icon_style(g: StructureGroup) -> Style {
     let th = theme::cur();
     let color = match g {
         StructureGroup::PrimaryKey => th.key_color(KeyMark::Pk),
-        StructureGroup::ForeignKeys => th.key_color(KeyMark::Fk),
+        StructureGroup::ForeignKeys | StructureGroup::ReferencedBy => th.key_color(KeyMark::Fk),
         StructureGroup::UniqueConstraints => th.key_color(KeyMark::Uq),
         _ => th.fg_muted,
     };
@@ -442,8 +444,8 @@ fn group_icon_style(g: StructureGroup) -> Style {
 
 /// A node of an open object's structure: a group (`Columns (7)`; an empty one dim, without a
 /// count), an item with what it is in dim text, an item's line, an item's `Columns (2)` and
-/// each of them, or why the structure is not there.
-fn structure_parts(app: &App, tree: &Tree, n: Node) -> Vec<(String, Style)> {
+/// each of them, or why the structure is not there. Referenced By is read from `keys`.
+fn structure_parts(app: &App, (tree, keys): (&Tree, &Keys), n: Node) -> Vec<(String, Style)> {
     let th = theme::cur();
     let dim = Style::new().fg(th.fg_dim);
     let (Node::StructGroup(i, g, j, _)
@@ -467,6 +469,10 @@ fn structure_parts(app: &App, tree: &Tree, n: Node) -> Vec<(String, Style)> {
     };
     let on = app.icons_on();
     match n {
+        Node::StructGroup(.., StructureGroup::ReferencedBy) | Node::StructItem(.., StructureGroup::ReferencedBy, _) => {
+            let (schema, name) = tree.object_name(i, g, j).unwrap_or_default();
+            referrer_parts(app, &referenced_by(keys, &schema, &name), &schema, n)
+        }
         Node::StructGroup(.., sg) => {
             let count = st.count(sg);
             let mut parts = Vec::new();
@@ -556,6 +562,8 @@ fn item_parts(app: &App, st: &TableStructure, sg: StructureGroup, k: usize) -> V
             let Some(f) = st.foreign_keys.get(k) else { return Vec::new() };
             vec![name(&f.name), (format!("  → {}.{}", f.ref_schema, f.ref_table), dim)]
         }
+        // Drawn from the keys ([`referrer_parts`]).
+        StructureGroup::ReferencedBy => return Vec::new(),
         StructureGroup::Indexes => {
             let Some(x) = st.indexes.get(k) else { return Vec::new() };
             let mut detail = format!("({})", x.keys().join(", "));
@@ -624,6 +632,66 @@ fn item_parts(app: &App, st: &TableStructure, sg: StructureGroup, k: usize) -> V
     let mut out = icon;
     out.append(&mut parts);
     out
+}
+
+/// The Referenced By group of a table of schema `schema` (`lines`, [`referenced_by`]) or its
+/// line: the group with how many tables reference it (`…` while the keys are not read, none
+/// when the links are not known); a line as `order_items.order_id` (`(a, b)` for several
+/// columns, the schema named when it is another than the table's) with its constraint's name,
+/// dim, or what is not known.
+fn referrer_parts(app: &App, lines: &[Referrer], schema: &str, n: Node) -> Vec<(String, Style)> {
+    let th = theme::cur();
+    let dim = Style::new().fg(th.fg_dim);
+    let on = app.icons_on();
+    let icon = |style| (format!("{} ", icons::structure(StructureGroup::ReferencedBy)), style);
+    let links = lines.iter().filter(|l| matches!(l, Referrer::Link { .. })).count();
+    match n {
+        Node::StructGroup(..) => {
+            let mut parts = Vec::new();
+            if on {
+                parts.push(icon(if lines.is_empty() { dim } else { group_icon_style(StructureGroup::ReferencedBy) }));
+            }
+            let label = app.i18n.label(Label::TreeGroupReferencedBy).to_string();
+            if lines.is_empty() {
+                parts.push((label, dim));
+                return parts;
+            }
+            parts.push((label, Style::new().fg(th.fg_muted)));
+            if lines == [Referrer::NotRead] {
+                parts.push((" (…)".to_string(), dim));
+            } else if links > 0 {
+                parts.push((format!(" ({links})"), dim));
+            }
+            parts
+        }
+        Node::StructItem(.., k) => {
+            let Some(line) = lines.get(k) else { return Vec::new() };
+            let mut parts = if on { vec![icon(group_icon_style(StructureGroup::ReferencedBy))] } else { Vec::new() };
+            let note = match line {
+                Referrer::Link { table, columns, name } => {
+                    let from = if table.schema == schema { table.name.clone() } else { table.label() };
+                    let columns =
+                        if columns.len() == 1 { columns.join("") } else { format!("({})", columns.join(", ")) };
+                    parts.push((format!("{from}.{columns}"), Style::new().fg(th.fg)));
+                    if let Some(name) = name {
+                        parts.push((format!("  {name}"), dim));
+                    }
+                    return parts;
+                }
+                Referrer::NotRead => Label::TreeReferencedByNotRead,
+                Referrer::Failed => Label::TreeReferencedByFailed,
+                Referrer::NoLinks => Label::TreeReferencedByNoLinks,
+                Referrer::Unseen => Label::TreeReferencedByUnseen,
+            };
+            let style = match line {
+                Referrer::Unseen => Style::new().fg(th.warning),
+                _ => dim.add_modifier(Modifier::ITALIC),
+            };
+            parts.push((app.i18n.label(note).to_string(), style));
+            parts
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// What a column is, as its line says after its name: `bigint, not null, default …`, and

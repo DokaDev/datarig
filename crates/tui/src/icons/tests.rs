@@ -237,6 +237,7 @@ fn tree_and_type_icons_are_pinned_by_name() {
             ("nf-md-table_column", 0xf0835),
             ("nf-md-key", 0xf0306),
             ("nf-md-key_link", 0xf119f),
+            ("nf-md-table_arrow_left", 0xf13bc),
             ("nf-md-format_list_numbered", 0xf027b),
             ("nf-md-fingerprint", 0xf0237),
             ("nf-md-checkbox_marked_outline", 0xf0135),

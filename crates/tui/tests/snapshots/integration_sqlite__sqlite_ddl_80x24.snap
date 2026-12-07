@@ -13,6 +13,7 @@ expression: "screen(&mut app, &dir.0, 80, 24)"
 │          ▸ Primary K…││  6 CREATE TRIGGER orders_audit AFTER UPDATE OF total │
 │          ▾ Foreign K…││  7                                                   │
 │            ▸   → mai…││                                                      │
+│            Reference…││                                                      │
 │          ▾ Indexes (…││                                                      │
 │            ▸ orders_…││                                                      │
 │            Unique Co…││                                                      │
@@ -23,6 +24,5 @@ expression: "screen(&mut app, &dir.0, 80, 24)"
 │        ▸ seq         ││                                                      │
 │        ▸ users       ││                                                      │
 │      ▾ Views         ││                                                      │
-│        ▸ big         ││                                                      │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯
  NORMAL  it-sqlite │               │ Enter open · Tab next pane · : commands EN

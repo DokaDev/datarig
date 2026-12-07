@@ -19,6 +19,7 @@
 │                  id → anal…││ 16                                                                                     │
 │                ▸ Columns (…││                                                                                        │
 │              ▸ orders_user…││                                                                                        │
+│            ▸ Referenced By…││                                                                                        │
 │              Indexes       ││                                                                                        │
 │              Unique Constr…││                                                                                        │
 │            ▸ Check Constra…││                                                                                        │
@@ -27,6 +28,7 @@
 │            ▸ Columns (5)   ││                                                                                        │
 │            ▸ Primary Key   ││                                                                                        │
 │              Foreign Keys  ││                                                                                        │
+│            ▸ Referenced By…││                                                                                        │
 │            ▾ Indexes (3)   ││                                                                                        │
 │              ▸ users_email…││                                                                                        │
 │              ▸ users_nickn…││                                                                                        │
@@ -34,7 +36,5 @@
 │            ▸ Unique Constr…││                                                                                        │
 │              Check Constra…││                                                                                        │
 │            ▾ Triggers (2)  ││                                                                                        │
-│                users_audit…││                                                                                        │
-│              ▸ users_touch…││                                                                                        │
 ╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
  NORMAL  local-pg │ orders  rows unknown · ~8 KB   │ Enter open · Tab next pane · : commands · Space ? help · q quit EN

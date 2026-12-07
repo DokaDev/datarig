@@ -16,6 +16,7 @@ expression: "screen(&mut app, 80, 24)"
 │            ▸ Primary…││                                                      │
 │            ▾ Foreign…││                                                      │
 │              ▸ zz_or…││                                                      │
+│            ▸ Referen…││                                                      │
 │            ▾ Indexes…││                                                      │
 │              ▸ zz_or…││                                                      │
 │              ▸ zz_or…││                                                      │
@@ -23,6 +24,5 @@ expression: "screen(&mut app, 80, 24)"
 │            ▾ Check C…││                                                      │
 │              ▸ zz_or…││                                                      │
 │            ▾ Triggers││                                                      │
-│                zz_or…││                                                      │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯
  NORMAL  it-mssql │ zz_orders  ~0 rows · ~0 B   │ Enter open · Tab next pane EN

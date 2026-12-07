@@ -16,6 +16,7 @@ expression: "screen(&mut app, 120, 40)"
 │            ▸ Primary Key   ││                                                                                        │
 │            ▾ Foreign Keys …││                                                                                        │
 │              ▸ zz_orders_u…││                                                                                        │
+│            ▸ Referenced By ││                                                                                        │
 │            ▾ Indexes (2)   ││                                                                                        │
 │              ▸ zz_orders_pk││                                                                                        │
 │              ▸ zz_orders_u…││                                                                                        │
@@ -27,7 +28,6 @@ expression: "screen(&mut app, 120, 40)"
 │          ▸ zz_users        ││                                                                                        │
 │        ▾ Views             ││                                                                                        │
 │          ▸ zz_big          ││                                                                                        │
-│                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │

@@ -26,6 +26,9 @@ pub enum StructureGroup {
     Columns,
     PrimaryKey,
     ForeignKeys,
+    /// The links into a table from other tables (and from itself): read with the keys, not with
+    /// the structure, so a structure counts none.
+    ReferencedBy,
     Indexes,
     UniqueConstraints,
     CheckConstraints,
@@ -34,14 +37,22 @@ pub enum StructureGroup {
 
 impl RelationKind {
     /// The groups a relation of this kind can have, in the order they are shown: a table all of
-    /// them, a view its columns and triggers (`INSTEAD OF`), a materialized view its columns and
+    /// them (the tables that reference it after its own foreign keys), a view its columns and
+    /// triggers (`INSTEAD OF`), a materialized view its columns and
     /// indexes, a foreign table its columns, checks and triggers.
     pub fn groups(self) -> &'static [StructureGroup] {
         use StructureGroup::*;
         match self {
-            RelationKind::Table | RelationKind::PartitionedTable => {
-                &[Columns, PrimaryKey, ForeignKeys, Indexes, UniqueConstraints, CheckConstraints, Triggers]
-            }
+            RelationKind::Table | RelationKind::PartitionedTable => &[
+                Columns,
+                PrimaryKey,
+                ForeignKeys,
+                ReferencedBy,
+                Indexes,
+                UniqueConstraints,
+                CheckConstraints,
+                Triggers,
+            ],
             RelationKind::ForeignTable => &[Columns, CheckConstraints, Triggers],
             RelationKind::View => &[Columns, Triggers],
             RelationKind::MaterializedView => &[Columns, Indexes],
@@ -398,12 +409,13 @@ impl TableStructure {
         }
     }
 
-    /// How many items group `g` has.
+    /// How many items group `g` has (of the tables that reference it, which the keys tell: none).
     pub fn count(&self, g: StructureGroup) -> usize {
         match g {
             StructureGroup::Columns => self.columns.len(),
             StructureGroup::PrimaryKey => usize::from(self.primary_key.is_some()),
             StructureGroup::ForeignKeys => self.foreign_keys.len(),
+            StructureGroup::ReferencedBy => 0,
             StructureGroup::Indexes => self.indexes.len(),
             StructureGroup::UniqueConstraints => self.unique_constraints.len(),
             StructureGroup::CheckConstraints => self.checks.len(),
@@ -468,7 +480,7 @@ impl TableStructure {
                 let include = x.include_columns.iter().map(|c| ItemColumn { include: true, ..ItemColumn::column(c) });
                 keys.chain(include).collect()
             }
-            StructureGroup::Columns | StructureGroup::Triggers => Vec::new(),
+            StructureGroup::Columns | StructureGroup::ReferencedBy | StructureGroup::Triggers => Vec::new(),
         }
     }
 

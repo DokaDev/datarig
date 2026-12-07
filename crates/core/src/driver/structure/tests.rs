@@ -40,7 +40,8 @@ fn index(name: &str, columns: &[&str], unique: bool, predicate: Option<&str>) ->
 #[test]
 fn groups_follow_the_kind() {
     use StructureGroup::*;
-    assert_eq!(RelationKind::Table.groups().len(), 7);
+    assert_eq!(RelationKind::Table.groups().len(), 8);
+    assert_eq!(RelationKind::Table.groups()[3], ReferencedBy, "after its own foreign keys");
     assert_eq!(RelationKind::PartitionedTable.groups(), RelationKind::Table.groups());
     assert_eq!(RelationKind::View.groups(), [Columns, Triggers]);
     assert_eq!(RelationKind::MaterializedView.groups(), [Columns, Indexes]);

@@ -1292,7 +1292,8 @@ pub const REGISTRY: &[ActionSpec] = &[
         .short(Label::MenuShortChartCopyText),
     act(Action::Chart(C::GotoRow), "chart.goto_row", Label::ActionChartGotoRow, chart_focused)
         .short(Label::MenuShortChartGotoRow),
-    act(Action::Relations(RA::Open), "relations.open", Label::ActionRelationsOpen, relations_openable),
+    act(Action::Relations(RA::Open), "relations.open", Label::ActionRelationsOpen, relations_openable)
+        .short(Label::MenuShortRelationsOpen),
     mv(Action::Relations(RA::Down), "relations.down", Label::ActionRelationsDown, relations_focused),
     mv(Action::Relations(RA::Up), "relations.up", Label::ActionRelationsUp, relations_focused),
     mv(Action::Relations(RA::Left), "relations.left", Label::ActionRelationsLeft, relations_focused),
