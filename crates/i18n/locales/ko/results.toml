@@ -27,6 +27,7 @@
 "query.cancel_closes_connection" = "이 서버는 실행 중인 문장을 멈출 수 없습니다({why}): 실행 중인 문장을 취소하면 연결이 닫힙니다"
 "query.cancel_refused_runs_on" = "서버가 취소를 거부했습니다: 문장이 다른 계정으로 실행 중이며 끝까지 실행됩니다. 탭을 닫아도 멈추지 않습니다. DBA나 루틴 소유자에게 KILL을 요청하세요."
 "query.cancelled" = "쿼리를 취소했습니다"
+"query.cancelled_elsewhere" = "서버 또는 다른 세션이 쿼리를 중단했습니다 (직접 취소한 것이 아닙니다)"
 "query.cancelled_rebound" = "연결을 바꿔서 쿼리를 취소했습니다"
 "query.cancelled_session_closed" = "취소됨: 실행 중에 탭의 연결이 닫혔습니다"
 "query.cancel_unanswered" = "쿼리를 취소했습니다: 연결이 응답하지 않아 연결을 닫았습니다 (다음 실행 때 다시 연결합니다)"

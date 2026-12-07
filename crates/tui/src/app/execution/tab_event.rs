@@ -1186,6 +1186,9 @@ impl App {
                 t.exec.unsure();
                 t.exec.released = false;
                 let was_fetch = t.exec.running.is_some_and(|r| r.fetch);
+                // A cancel the user did not ask for (the app's own all set `cancelling` first):
+                // another session's (PostgreSQL's `pg_cancel_backend`) or the server's (a timeout).
+                let elsewhere = cancelled && t.exec.running.is_some_and(|r| r.cancelling.is_none());
                 fetch_failed = was_fetch;
                 t.exec.running = None;
                 if was_fetch {
@@ -1226,11 +1229,15 @@ impl App {
                         let (step, total) = ((i + 1).to_string(), t.exec.run.len().to_string());
                         let sql = crate::app::runlog::excerpt(&t.exec.run.statements[i].sql, 40);
                         if cancelled {
+                            if elsewhere {
+                                t.exec.run.notes.push(Notice::new(Label::QueryCancelledElsewhere, Level::Warning));
+                            }
                             Notice::new(Msg::QueryStepCancelled { step, total, sql }, Level::Warning)
                         } else {
                             Notice::new(Msg::QueryStepFailed { step, total, sql, error: text.clone() }, Level::Error)
                         }
                     }
+                    (None, None) if elsewhere => Notice::new(Label::QueryCancelledElsewhere, Level::Warning),
                     (None, None) if cancelled => Notice::new(Label::QueryCancelled, Level::Warning),
                     (None, None) => match needs_no_tx.clone() {
                         Some(database) => {
