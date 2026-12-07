@@ -760,6 +760,8 @@ impl App {
 
     /// Start `req` on the active tab's result (one export per tab).
     pub fn start_export(&mut self, req: ExportRequest) {
+        // Key columns a lock kept from being read: read again for this export (said below).
+        self.keys_read_again_now();
         let id = self.tab().id;
         if self.exports.jobs.contains_key(&id) {
             return self.flash(Notice::new(Label::ExportBusyTab, Level::Warning));

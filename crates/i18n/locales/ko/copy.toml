@@ -30,6 +30,7 @@
 "copy.insert.why.view" = "테이블이 아니라 뷰를 읽습니다"
 "copy.insert.why.no_catalog" = "테이블의 열 정보를 아직 모르거나 읽지 못했습니다"
 "copy.insert.why.keys_failed" = "테이블의 열 정보를 읽지 못했습니다 ({error})"
+"copy.insert.why.keys_reading_again" = "키 열을 다시 읽는 중입니다. 잠시 후 다시 복사하세요"
 "copy.insert.why.keys_loading" = "테이블의 키 정보를 아직 읽는 중입니다 (잠시 후 다시 시도하세요)"
 "copy.insert.why.not_in_keys" = "테이블이나 그 열 중 하나가 키 캐시에 없습니다: 키를 읽은 뒤에 만들어졌거나 이 사용자에게 보이지 않습니다 (탐색기에서 연결을 다시 불러오면 다시 읽습니다)"
 "copy.sql_not_whole" = "SQL로 복사하지 않았습니다: 열 “{column}”은(는) {reason}"

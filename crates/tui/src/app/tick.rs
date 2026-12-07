@@ -27,6 +27,7 @@ impl App {
             || self.monitor_due().is_some()
             || self.filter_history_due().is_some()
             || self.table_view_due().is_some()
+            || self.keys_retry_due().is_some()
     }
 
     /// Aux session `a` is open and no tab works in its database: it closes
@@ -115,6 +116,10 @@ impl App {
         if let Some(due) = self.table_view_due() {
             at(due);
         }
+        // The next read of key columns that a lock kept from being read.
+        if let Some(due) = self.keys_retry_due() {
+            at(due);
+        }
         // Never sooner than a fine tick, never in the past.
         next.map(|n| n.max(now + Duration::from_millis(1)))
     }
@@ -139,6 +144,7 @@ impl App {
         self.autosave_tick(now);
         self.filter_history_tick(now);
         self.table_view_tick(now);
+        self.keys_retry_tick(now);
         // Aux sessions no tab works in, unused for a while, close; what they read stays.
         let idle: Vec<u64> = self
             .conns

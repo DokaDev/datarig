@@ -865,11 +865,55 @@ impl App {
     }
 
     /// Read profile `id`'s key columns again (a refresh, or DDL run in the app), when its
-    /// driver reports them.
+    /// driver reports them. The reads planned after a lock start over.
     pub(super) fn reload_keys(&mut self, id: ProfileId) {
-        if self.conns.get(id).and_then(|c| c.meta.as_ref()).is_some_and(|s| s.caps.key_metadata) {
-            self.conns.entry(id).keys = Keys::Unknown;
-            self.send_meta(id, DbCommand::LoadKeys);
+        if self.read_keys(id) {
+            self.conns.entry(id).keys_retry = None;
+        }
+    }
+
+    /// Send the read of profile `id`'s key columns; whether its driver reports them.
+    fn read_keys(&mut self, id: ProfileId) -> bool {
+        if !self.conns.get(id).and_then(|c| c.meta.as_ref()).is_some_and(|s| s.caps.key_metadata) {
+            return false;
+        }
+        self.conns.entry(id).keys = Keys::Unknown;
+        self.send_meta(id, DbCommand::LoadKeys);
+        true
+    }
+
+    /// The key columns that a lock kept from being read, read again now that their wait
+    /// ([`conn::KEYS_RETRY`]) is over.
+    pub(super) fn keys_retry_tick(&mut self, now: Instant) {
+        let due: Vec<ProfileId> = self
+            .conns
+            .iter()
+            .filter(|(_, c)| c.keys_retry.and_then(|r| r.due).is_some_and(|d| d <= now))
+            .map(|(id, _)| id)
+            .collect();
+        for id in due {
+            if self.read_keys(id)
+                && let Some(r) = self.conns.entry(id).keys_retry.as_mut()
+            {
+                *r = conn::KeysRetry { tries: r.tries + 1, due: None, reading: true, by_timer: true };
+            } else {
+                self.conns.entry(id).keys_retry = None;
+            }
+        }
+    }
+
+    /// When the next planned read of key columns goes ([`App::keys_retry_tick`]).
+    pub(super) fn keys_retry_due(&self) -> Option<Instant> {
+        self.conns.iter().filter_map(|(_, c)| c.keys_retry.and_then(|r| r.due)).min()
+    }
+
+    /// For a copy or an export that needs the key columns: when a lock kept the active tab's
+    /// profile's keys from being read, read them again at once (unless a read is on its way).
+    pub(super) fn keys_read_again_now(&mut self) {
+        let Some(id) = (!self.tabs.is_empty()).then(|| self.tab().profile).flatten() else { return };
+        let Some(r) = self.conns.get(id).and_then(|c| c.keys_retry) else { return };
+        if !r.reading && self.read_keys(id) {
+            self.conns.entry(id).keys_retry = Some(conn::KeysRetry { due: None, reading: true, by_timer: false, ..r });
         }
     }
 

@@ -532,6 +532,8 @@ impl App {
     }
 
     fn copy_request(&mut self, mut req: CopyRequest, confirmed: bool) {
+        // Key columns a lock kept from being read: read again for this copy (said below).
+        self.keys_read_again_now();
         // `y` and `Y` replace the cells `g p` pastes, with nothing when they keep none (refused,
         // asked about, not kept): `g p` never pastes an older copy in their place.
         if req.keys {
@@ -1381,6 +1383,12 @@ impl App {
             Keys::Failed(error) => Some(error.clone()),
             _ => None,
         });
+        // Being read again after a lock kept them from being read: in a moment.
+        let profile = (!self.tabs.is_empty()).then(|| self.tab().profile).flatten();
+        let reading = profile.and_then(|p| self.conns.get(p)).and_then(|c| c.keys_retry).is_some_and(|r| r.reading);
+        if matches!(why, NoCatalog) && reading {
+            return self.i18n.label(Label::CopyInsertWhyKeysReadingAgain).to_string();
+        }
         if let (NoCatalog, Some(error)) = (why, failed) {
             return self.i18n.msg(&Msg::CopyInsertWhyKeysFailed { error }).to_string();
         }
