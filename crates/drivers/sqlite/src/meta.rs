@@ -223,16 +223,43 @@ fn foreign_keys(conn: &Connection, table: &str) -> Result<Vec<ForeignKey>, DbErr
     }
     let mut keys = Vec::with_capacity(out.len());
     for (_, mut fk, implicit) in out {
+        // The target as written (`REFERENCES Users (ID)`), named as the file keeps it: SQLite
+        // finds tables and columns ignoring ASCII case. A target the file does not have keeps
+        // the names as written.
+        let target = table_name(conn, &fk.ref_table)?;
+        if let Some(name) = &target {
+            fk.ref_table.clone_from(name);
+        }
         if implicit {
             let mut pk = target_columns(conn, &fk.ref_table)?;
             pk.retain(|c| c.pk > 0);
             pk.sort_by_key(|c| c.pk);
             fk.ref_columns = pk.into_iter().map(|c| c.name).collect();
+        } else if target.is_some() {
+            // A target of a module not compiled in has no columns to read: they stay as written.
+            let cols = target_columns(conn, &fk.ref_table)?;
+            for c in &mut fk.ref_columns {
+                if let Some(own) = cols.iter().find(|x| x.name.eq_ignore_ascii_case(c)) {
+                    c.clone_from(&own.name);
+                }
+            }
         }
         fk.definition = fk_definition(&fk);
         keys.push(fk);
     }
     Ok(keys)
+}
+
+/// The name of table `name` as the file keeps it, found ignoring ASCII case as SQLite finds it;
+/// `None` when the file has no such table.
+fn table_name(conn: &Connection, name: &str) -> Result<Option<String>, DbError> {
+    conn.query_row(
+        "SELECT name FROM main.sqlite_schema WHERE type = 'table' AND name = ?1 COLLATE NOCASE",
+        [name],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(read_error)
 }
 
 fn fk_action(text: &str) -> FkAction {
