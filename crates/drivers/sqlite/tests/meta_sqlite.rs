@@ -389,3 +389,37 @@ async fn a_locked_file_answers_locked_at_once() {
     session.send(DbCommand::LoadObjects { schema: "main".into() });
     assert!(matches!(next(&mut rx).await, DbEvent::Objects { result: Ok(o), .. } if o.tables == ["t"]));
 }
+
+/// A key names its target as written, and SQLite finds tables and columns ignoring ASCII case:
+/// the structure names the target table and its columns as the file keeps them, so that the
+/// explorer finds the table. A target the file does not have keeps the name as written.
+#[tokio::test]
+async fn a_keys_target_is_named_as_the_file_keeps_it() {
+    let dir = Scratch::new("meta-target-case");
+    let path = dir.db(
+        "case.db",
+        "CREATE TABLE users(id INTEGER PRIMARY KEY, code TEXT UNIQUE);
+         CREATE TABLE orders(
+             id INTEGER PRIMARY KEY, uid INTEGER, c TEXT, bare INTEGER, gone INTEGER,
+             FOREIGN KEY (uid) REFERENCES Users (ID),
+             FOREIGN KEY (c) REFERENCES USERS (Code),
+             FOREIGN KEY (bare) REFERENCES uSeRs,
+             FOREIGN KEY (gone) REFERENCES Missing (Id)
+         );",
+    );
+    let (session, mut rx, ..) = meta(&profile(&path)).await;
+    let orders = structure(&session, &mut rx, "orders").await.unwrap();
+    let mut targets: Vec<(String, String, String)> = orders
+        .foreign_keys
+        .iter()
+        .map(|k| (k.columns.join(","), k.ref_table.clone(), k.ref_columns.join(",")))
+        .collect();
+    targets.sort();
+    let t = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+    assert_eq!(
+        targets,
+        [t("bare", "users", "id"), t("c", "users", "code"), t("gone", "Missing", "Id"), t("uid", "users", "id")]
+    );
+    let uid = orders.foreign_keys.iter().find(|k| k.columns == ["uid"]).unwrap();
+    assert_eq!(uid.definition, "FOREIGN KEY (\"uid\") REFERENCES \"users\"(\"id\")");
+}
