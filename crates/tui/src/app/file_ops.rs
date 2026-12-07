@@ -363,20 +363,26 @@ impl App {
         self.flash(Notice::new(msg, Level::Info));
     }
 
-    /// `:e!`: the active tab's file (or saved query) read again from disk; asked first when
-    /// that drops changes.
-    pub(super) fn request_reload(&mut self) -> Result<(), Notice> {
+    /// The name of what `:e!` reads again: the active tab's file, or its saved query; an error
+    /// when it has neither (said on the command line, which stays open).
+    pub(super) fn reload_name(&self) -> Result<String, Notice> {
+        let t = self.tab();
+        match (&t.doc.file, t.script()) {
+            (Some(f), _) => Ok(f.name()),
+            (None, Some(p)) => Ok(datarig_core::scripts::display_name(p, false).to_string()),
+            (None, None) => Err(Notice::new(Label::FilesNoFile, Level::Warning)),
+        }
+    }
+
+    /// `:e!`: the active tab's file (or saved query) `name` ([`App::reload_name`]) read again
+    /// from disk; asked first when that drops changes.
+    pub(super) fn request_reload(&mut self, name: String) {
         let t = self.tab();
         let id = t.id;
-        let name = match (&t.doc.file, t.script()) {
-            (Some(f), _) => f.name(),
-            (None, Some(p)) => datarig_core::scripts::display_name(p, false).to_string(),
-            (None, None) => return Err(Notice::new(Label::FilesNoFile, Level::Warning)),
-        };
         let changes = if t.is_file() { t.file_unsaved() } else { t.dirty() || t.doc.conflict };
         if !changes {
             self.reload_doc(id);
-            return Ok(());
+            return;
         }
         self.make_way_for_question();
         self.overlays.push(Overlay::Confirm(Confirm {
@@ -391,7 +397,6 @@ impl App {
             statement: None,
             buttons: Default::default(),
         }));
-        Ok(())
     }
 
     /// Tab `id`'s file or saved query read again from disk.

@@ -792,8 +792,10 @@ impl App {
                 }
             }
             (command::Command::Monitor, _) => {
+                // Said on the command line, which stays open, when there is no such profile.
+                let id = self.monitor_command_profile(arg.trim())?;
                 self.overlays.close(OverlayKind::Commands);
-                self.monitor_command(arg.trim())?;
+                self.open_monitor(id);
             }
             (command::Command::Explain, _) => {
                 let analyze = match arg.trim() {
@@ -1019,8 +1021,10 @@ impl App {
                 if !arg.is_empty() {
                     return err(Msg::CommandsErrorNoArgs { name });
                 }
+                // Said on the command line, which stays open, when the tab has no file.
+                let name = self.reload_name()?;
                 self.overlays.close(OverlayKind::Commands);
-                self.request_reload()?;
+                self.request_reload(name);
             }
             // Run whenever asked: what cannot run now says why (no transaction, one running, no
             // profile).
