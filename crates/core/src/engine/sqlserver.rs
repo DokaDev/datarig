@@ -591,6 +591,11 @@ impl CatalogueRules for MssqlCatalogue {
     fn invisible(&self) -> Fact<()> {
         Fact::No(Why::NotBuilt)
     }
+
+    /// Not built: the key catalogue does not read the links between tables yet.
+    fn links(&self) -> Fact<()> {
+        Fact::No(Why::NotBuilt)
+    }
 }
 
 /// How SQL Server orders and pages a table's rows.

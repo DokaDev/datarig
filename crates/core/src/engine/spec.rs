@@ -525,6 +525,10 @@ pub trait CatalogueRules: Sync {
     /// Whether a table read may name the columns `SELECT *` leaves out after `*`
     /// ([`crate::query::Query::with_invisible`]), as its catalogue lists them.
     fn invisible(&self) -> Fact<()>;
+
+    /// Whether the key catalogue (`DbCommand::LoadKeys`) holds the foreign keys between tables
+    /// ([`crate::driver::keys::Links`]), for [`crate::relations`].
+    fn links(&self) -> Fact<()>;
 }
 
 /// How a result names the table its columns come from ([`CatalogueRules::result_tables`]).

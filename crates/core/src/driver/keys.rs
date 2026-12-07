@@ -112,6 +112,19 @@ pub struct ColumnKeys {
     /// MariaDB's JSON column, as [`CatalogColumn::json`] says it: a type that is JSON itself is
     /// not marked.
     pub json: bool,
+    /// Whether the column is `NOT NULL`; `None`: not read.
+    pub not_null: Option<bool>,
+    /// How its values compare; `None`: not read.
+    pub collation: Option<Collation>,
+}
+
+/// How the values of a column compare.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Collation {
+    /// Its type takes no collation: values compare as the type compares them.
+    None,
+    /// By this collation, as the catalogue names it.
+    Named(String),
 }
 
 /// A table (or view): its schema, name and columns by number.
@@ -122,6 +135,90 @@ pub struct TableKeys {
     pub columns: BTreeMap<i16, ColumnKeys>,
     /// A view (or materialized view), not a table.
     pub view: bool,
+    /// Its primary and unique keys as sets of columns; `None`: not read.
+    pub key_sets: Option<KeySets>,
+    /// Reading its keys failed: its marks, key sets and links are not known (an empty set of
+    /// them says nothing).
+    pub keys_unknown: bool,
+    /// PostgreSQL: the partitioned table it is a partition of.
+    pub partition_of: Option<u32>,
+}
+
+/// The keys of a table that no two rows share: each a list of column numbers in the key's order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeySets {
+    /// The primary key; `None`: the table has none.
+    pub primary: Option<Vec<i16>>,
+    /// The unique keys other than the primary key.
+    pub unique: Vec<Vec<i16>>,
+}
+
+impl KeySets {
+    /// The primary key, then every unique key.
+    pub fn all(&self) -> impl Iterator<Item = &[i16]> {
+        self.primary.iter().chain(&self.unique).map(Vec::as_slice)
+    }
+}
+
+/// A foreign key: rows of one table name rows of another (or the same) table by the values of
+/// some of their columns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// The constraint's name (SQLite's have none).
+    pub name: Option<String>,
+    /// The id of the table whose rows reference (the child).
+    pub table: u32,
+    /// The child's columns, in the key's order.
+    pub columns: Vec<i16>,
+    /// The table referenced (the parent) and its columns, in the same order as `columns`.
+    pub target: LinkTarget,
+    pub state: LinkState,
+}
+
+/// The table a [`Link`] references and its columns, as the engine gives them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// By the table's id in the catalogue (PostgreSQL `confrelid`, SQL Server
+    /// `referenced_object_id`) and its column numbers. An id the catalogue does not hold is a
+    /// table the user cannot see.
+    Id { table: u32, columns: Vec<i16> },
+    /// By name as the constraint stores it (MySQL and MariaDB: the referenced database and
+    /// table; SQLite: `main` and the name written in `REFERENCES`), found through the
+    /// catalogue's [`NameRule`]. It may name a table that does not exist.
+    Named { schema: String, table: String, columns: Vec<String> },
+}
+
+/// Whether the server checks a [`Link`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkState {
+    /// Checked on every write, and every existing row was checked.
+    Enforced,
+    /// PostgreSQL `NOT VALID`: checked on new writes; rows from before were not checked.
+    NotValidated,
+    /// PostgreSQL `NOT ENFORCED`: never checked.
+    NotEnforced,
+    /// SQL Server `NOCHECK`: not checked.
+    Disabled,
+    /// SQL Server: checked on new writes, but rows written while it was disabled may break it.
+    NotTrusted,
+    /// SQLite with `foreign_keys` off: declared only; whether it is checked is a setting of each
+    /// connection (`PRAGMA foreign_keys`), not of the database.
+    Declared,
+    /// Checked on each write of a session that has checks on (MySQL and MariaDB
+    /// `foreign_key_checks`, SQLite `foreign_keys`); rows written while a session had them off
+    /// are never checked again, so some may break it.
+    CheckedOnWrite,
+}
+
+/// The links between the tables of a catalogue.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Links {
+    /// Not read: the driver, or the server's version, does not read them. Never "no links".
+    #[default]
+    NotRead,
+    /// Read: every link of the tables the catalogue holds. On PostgreSQL a partition's own copy
+    /// of its partitioned table's key may be listed too; the relations graph counts it once.
+    Read(Vec<Link>),
 }
 
 /// How the names of a catalog compare: as the server compares them.
@@ -133,6 +230,8 @@ pub enum NameRule {
     /// MySQL: a column's name never minds the case; a database's or a table's does with
     /// `lower_case_table_names = 0`, and does not with 1 or 2 (`tables_ignore_case`).
     MySql { tables_ignore_case: bool },
+    /// SQLite: no name minds the case of ASCII letters; other letters compare exactly.
+    Sqlite,
 }
 
 impl NameRule {
@@ -140,6 +239,7 @@ impl NameRule {
     pub fn same_table(self, a: &str, b: &str) -> bool {
         match self {
             NameRule::MySql { tables_ignore_case: true } => same_ignoring_case(a, b),
+            NameRule::Sqlite => a.eq_ignore_ascii_case(b),
             NameRule::Exact | NameRule::MySql { .. } => a == b,
         }
     }
@@ -149,6 +249,7 @@ impl NameRule {
         match self {
             NameRule::Exact => a == b,
             NameRule::MySql { .. } => same_ignoring_case(a, b),
+            NameRule::Sqlite => a.eq_ignore_ascii_case(b),
         }
     }
 
@@ -166,9 +267,10 @@ impl NameRule {
     }
 
     /// The key a table (or schema) name is looked up by: the same for names that are the same.
-    fn table_key(self, name: &str) -> String {
+    pub(crate) fn table_key(self, name: &str) -> String {
         match self {
             NameRule::MySql { tables_ignore_case: true } => name.to_lowercase(),
+            NameRule::Sqlite => name.to_ascii_lowercase(),
             NameRule::Exact | NameRule::MySql { .. } => name.to_string(),
         }
     }
@@ -191,6 +293,11 @@ pub struct KeyCatalog {
     /// The server's own time zone (MySQL's `@@system_time_zone`, the zone `SYSTEM` stands for),
     /// when the driver read it.
     server_zone: Option<String>,
+    /// The foreign keys between its tables.
+    links: Links,
+    /// It holds every table of its namespace, not only those the user may see (PostgreSQL's
+    /// and SQLite's catalogues): a name that finds no table names one that does not exist.
+    every_table: bool,
 }
 
 impl KeyCatalog {
@@ -199,12 +306,33 @@ impl KeyCatalog {
         let columns = columns
             .into_iter()
             .map(|(n, name)| {
-                (n, ColumnKeys { name, marks: KeyMarks::default(), generated: Generated::No, json: false })
+                (
+                    n,
+                    ColumnKeys {
+                        name,
+                        marks: KeyMarks::default(),
+                        generated: Generated::No,
+                        json: false,
+                        not_null: None,
+                        collation: None,
+                    },
+                )
             })
             .collect();
         let (s, n) = (self.names.table_key(schema), self.names.table_key(name));
         self.by_name.entry(s).or_default().entry(n).or_default().push(id);
-        self.tables.insert(id, TableKeys { schema: schema.to_string(), name: name.to_string(), columns, view: false });
+        self.tables.insert(
+            id,
+            TableKeys {
+                schema: schema.to_string(),
+                name: name.to_string(),
+                columns,
+                view: false,
+                key_sets: None,
+                keys_unknown: false,
+                partition_of: None,
+            },
+        );
     }
 
     /// Compare names by `rule` from now on (the tables known so far too).
@@ -237,6 +365,63 @@ impl KeyCatalog {
         if let Some(t) = self.tables.get_mut(&id) {
             t.view = true;
         }
+    }
+
+    /// Column `column` of table `id` is `NOT NULL` or not (unknown tables and columns are
+    /// skipped).
+    pub fn set_not_null(&mut self, id: u32, column: i16, not_null: bool) {
+        if let Some(c) = self.tables.get_mut(&id).and_then(|t| t.columns.get_mut(&column)) {
+            c.not_null = Some(not_null);
+        }
+    }
+
+    /// Column `column` of table `id` compares by `collation` (unknown tables and columns are
+    /// skipped).
+    pub fn set_collation(&mut self, id: u32, column: i16, collation: Collation) {
+        if let Some(c) = self.tables.get_mut(&id).and_then(|t| t.columns.get_mut(&column)) {
+            c.collation = Some(collation);
+        }
+    }
+
+    /// The primary and unique keys of table `id` are `sets` (an unknown table is skipped).
+    pub fn set_key_sets(&mut self, id: u32, sets: KeySets) {
+        if let Some(t) = self.tables.get_mut(&id) {
+            t.key_sets = Some(sets);
+        }
+    }
+
+    /// Reading the keys of table `id` failed (an unknown table is skipped).
+    pub fn set_keys_unknown(&mut self, id: u32) {
+        if let Some(t) = self.tables.get_mut(&id) {
+            t.keys_unknown = true;
+        }
+    }
+
+    /// Table `id` is a partition of table `parent` (an unknown table is skipped).
+    pub fn set_partition_of(&mut self, id: u32, parent: u32) {
+        if let Some(t) = self.tables.get_mut(&id) {
+            t.partition_of = Some(parent);
+        }
+    }
+
+    /// The links between its tables are `links`.
+    pub fn set_links(&mut self, links: Links) {
+        self.links = links;
+    }
+
+    /// The links between its tables.
+    pub fn links(&self) -> &Links {
+        &self.links
+    }
+
+    /// It holds every table of its namespace, not only those the user may see.
+    pub fn set_every_table(&mut self) {
+        self.every_table = true;
+    }
+
+    /// Whether it holds every table of its namespace, not only those the user may see.
+    pub fn every_table(&self) -> bool {
+        self.every_table
     }
 
     /// Mark the columns `columns` of table `id` as part of a key of kind `kind` (each member
@@ -361,6 +546,11 @@ impl KeyCatalog {
             [] => Err(NotInsertable::NoSuchTable),
             _ => Err(NotInsertable::AmbiguousTable),
         }
+    }
+
+    /// Every table and view with its id, by id.
+    pub fn tables(&self) -> impl Iterator<Item = (u32, &TableKeys)> {
+        self.tables.iter().map(|(id, t)| (*id, t))
     }
 
     /// How many tables it knows.

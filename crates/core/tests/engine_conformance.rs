@@ -435,6 +435,12 @@ fn invisible_columns_on_every_engine() {
 }
 
 #[test]
+fn links_on_every_engine() {
+    engines_are_the_registrys();
+    run("links", &catalogue::links_cases(), catalogue::links);
+}
+
+#[test]
 fn filter_type_cases_on_every_engine() {
     engines_are_the_registrys();
     run("filter types", &catalogue::filter_type_cases(), catalogue::filter_types);
@@ -500,6 +506,7 @@ fn every_case_names_every_engine() {
         named("monitor terms", &monitor::term_cases()),
         named_versioned("row lock waits", &monitor::row_lock_wait_cases()),
         named("catalogue rules", &catalogue::catalogue_cases()),
+        named("links", &catalogue::links_cases()),
         named("ddl rules", &catalogue::ddl_cases()),
         named("hierarchy", &catalogue::hierarchy_cases()),
         named("language", &form::language_cases()),
