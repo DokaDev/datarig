@@ -79,9 +79,14 @@ a field such as a filter, `Ctrl+W` deletes the word before the cursor instead.
   or schema), else without a connection. A console without one says so in its first line and
   in its tab ("no connection"): `Space c s` picks one, and a run there asks for one first, then
   runs, as the hint line says.
-- When the tabs do not fit, their names are shortened, then the "no connection" of a tab
-  without a connection ("no conn", then "○"), then the bar scrolls (`‹` and `›` show that more
-  tabs are hidden) and the `+` stays at its right end.
+- When the tabs do not fit, their names give way in steps, keeping the part that tells them
+  apart: first the schema or database (`shop.orders` is written `orders`, unless another open tab
+  of that kind has the same name), then the kind is written short (`rel orders`, `mon local-pg`,
+  `con 2`), then names are cut in their middle (`orde…ems`). The active tab always shows its
+  whole title. Then the "no connection" of a tab without a connection gives way ("no conn",
+  then "○"), and last the bar scrolls (`‹` and `›` show that more tabs are hidden) and the `+`
+  stays at its right end. A table tab showing filtered rows is marked `=` (with icons on, the
+  filter icon); `*` marks text not saved.
 - `Space t t` (or `:tabs`, `:ls`, `:buffers`) lists the open tabs, the most recently used first
   with the previous one selected, then the tabs closed in this session. Type to filter by name,
   kind, connection, database or schema; `Enter` goes to a tab or brings a closed one back,
