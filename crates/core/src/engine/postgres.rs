@@ -790,6 +790,11 @@ impl CatalogueRules for PgCatalogue {
     fn links(&self) -> Fact<()> {
         Fact::Known(())
     }
+
+    /// Each column of any statement (the row description).
+    fn origins_of_one_table_only(&self) -> bool {
+        false
+    }
 }
 
 /// How the DDL of PostgreSQL's objects is shown and opened in a console.

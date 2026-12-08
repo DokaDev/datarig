@@ -614,6 +614,8 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     // the Relations tab
     (Explorer, "E", "relations.open"),
     (Grid, "E", "relations.open"),
+    (Grid, "g d", "relations.referenced"),
+    (Grid, "g r", "relations.referencing"),
     (Relations, "j", "relations.down"),
     (Relations, "down", "relations.down"),
     (Relations, "k", "relations.up"),

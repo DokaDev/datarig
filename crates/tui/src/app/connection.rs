@@ -810,19 +810,51 @@ impl App {
     /// (without running it again: `Ctrl+E` reloads it), and runs its query there only when the
     /// tab has not run since it opened or was restored (opening it is the intent
     /// that loads a new one). Never another profile's or database's tab. The focus stays in
-    /// the explorer.
+    /// the explorer. [`App::open_table_filtered`] without a filter.
     pub(super) fn open_table(&mut self, id: ProfileId, database: Option<String>, schema: &str, name: &str) {
+        self.open_table_filtered(id, database, schema, name, None);
+    }
+
+    /// The one way a table tab opens, with or without a filter: the table tab of `schema.name`
+    /// of profile `id` in `database` (`None`: the profile's own), which tab it is returned.
+    ///
+    /// `filter` `None` is [`App::open_table`]: any open tab of that table goes, else a new tab
+    /// runs every row. `Some(text)` (a filter written by the query model, as following a key
+    /// writes one) opens the table already filtered: an open tab of that table whose filter
+    /// applied is exactly `text` goes and runs again; else a new tab opens with `text` as its
+    /// filter (the filter line shows it) and runs. A tab of that table with another filter, or
+    /// none, is never changed. The focus is left where it is.
+    pub(super) fn open_table_filtered(
+        &mut self,
+        id: ProfileId,
+        database: Option<String>,
+        schema: &str,
+        name: &str,
+        filter: Option<String>,
+    ) -> TabId {
         let table = super::tabs::TableRef { schema: schema.to_string(), name: name.to_string() };
         let context = self.session_context(id, database, None);
-        if let Some(t) = self.tabs.find_table(id, context.database.as_deref(), &table) {
+        let open = match &filter {
+            None => self.tabs.find_table(id, context.database.as_deref(), &table),
+            Some(text) => self.tabs.find_table_filtered(id, context.database.as_deref(), &table, text),
+        };
+        if let Some(t) = open {
             self.switch_tab(|m| m.position(t).is_some_and(|i| m.activate(i)));
+            if filter.is_some() {
+                // Run again: the rows the filter keeps now.
+                self.unstage_run(t);
+                if let Some(q) = self.table_query(t).map(|tq| tq.applied().clone()) {
+                    self.table_run(t, q);
+                }
+                return t;
+            }
             let not_loaded = self.tabs.get(t).is_some_and(|tab| !tab.ran) && !self.tab_busy(t);
             if not_loaded {
                 // Its query, not what `Ctrl+E` took in it before.
                 self.unstage_run(t);
                 self.table_rerun(t);
             }
-            return;
+            return t;
         }
         let query = table.query(self.profile_language(Some(id)).dialect());
         self.leave_tab();
@@ -835,7 +867,15 @@ impl App {
             t.context = context;
         }
         self.entered_tab();
+        if let Some(text) = filter {
+            // Seeded before the first run, as a filter typed in the filter line.
+            let recognised = self.table_target(tab).and_then(|target| datarig_core::query::recognise(&text, &target));
+            if let Some(tq) = self.table_query_mut(tab) {
+                tq.draft.filter = Some(datarig_core::query::Filter { text, recognised });
+            }
+        }
         self.table_rerun(tab);
+        tab
     }
 
     pub(super) fn clear_test(&mut self) {

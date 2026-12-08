@@ -34,6 +34,9 @@ fn env_url(var: &str, test: &str, example: &str) -> Option<String> {
     }
 }
 
+#[path = "follow_live/mod.rs"]
+mod follow_live;
+
 /// The server's URL and an administrator's (root) URL.
 fn urls(test: &str) -> Option<(String, String)> {
     let url = env_url("DATARIG_TEST_MYSQL_URL", test, "mysql://datarig:datarig@127.0.0.1:53306/shop")?;
@@ -1636,4 +1639,91 @@ async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
     let v: Option<Option<String>> = c.query_first(format!("SELECT v FROM {t} WHERE id = 1")).await.unwrap();
     let _ = c.disconnect().await;
     assert_eq!(v, Some(None), "set to NULL");
+}
+
+/// `g d` and `g r` (#324) on MySQL and MariaDB: a key of two columns (decimal and text with a
+/// quote) between tables of mixed-case names (compared as `lower_case_table_names` says), keys to
+/// unique keys of DATETIME, TIMESTAMP and VARBINARY, each opening the table filtered to the row
+/// it joins; a NULL key refused; a row written with `FOREIGN_KEY_CHECKS=0` that points to nothing
+/// opens with no row and says so; a key to a table of a database the user may not see is refused
+/// as "does not exist or you cannot see it". Makes databases `zz_follow_<pid>` and
+/// `zz_follow_<pid>_h` and the user's grant on the first, and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_opens_the_rows_it_joins() {
+    use follow_live::{follow, rows_of, tab_with};
+    let Some((url, admin)) = urls("following_a_key_opens_the_rows_it_joins") else { return };
+    let db = format!("zz_follow_{}", std::process::id());
+    let user = datarig_core::profile::dsn::parse(&url).unwrap().user;
+    // Taken back when the test ends (a grant never given makes the revoke fail: only warned).
+    let _grant =
+        Made { admin: admin.clone(), undo: vec![format!("REVOKE ALL PRIVILEGES ON {db}.* FROM '{user}'@'%'")] };
+    let _made = Made::make(
+        &admin,
+        &[
+            format!("CREATE DATABASE {db}"),
+            format!("CREATE DATABASE {db}_h"),
+            format!("CREATE TABLE {db}_h.h (id INT PRIMARY KEY)"),
+            format!(
+                "CREATE TABLE {db}.ZzParent (a DECIMAL(10,2), b VARCHAR(40), at DATETIME UNIQUE, ts TIMESTAMP NULL UNIQUE, \
+                 bin VARBINARY(8) UNIQUE, PRIMARY KEY (a, b))"
+            ),
+            format!(
+                "CREATE TABLE {db}.ZzChild (id INT PRIMARY KEY, a DECIMAL(10,2), b VARCHAR(40), at DATETIME, \
+                 ts TIMESTAMP NULL, bin VARBINARY(8), h INT, \
+                 CONSTRAINT zz_child_parent FOREIGN KEY (a, b) REFERENCES {db}.ZzParent (a, b), \
+                 CONSTRAINT zz_child_at FOREIGN KEY (at) REFERENCES {db}.ZzParent (at), \
+                 CONSTRAINT zz_child_ts FOREIGN KEY (ts) REFERENCES {db}.ZzParent (ts), \
+                 CONSTRAINT zz_child_bin FOREIGN KEY (bin) REFERENCES {db}.ZzParent (bin), \
+                 CONSTRAINT zz_child_h FOREIGN KEY (h) REFERENCES {db}_h.h (id))"
+            ),
+            format!("INSERT INTO {db}_h.h VALUES (4)"),
+            format!(
+                "INSERT INTO {db}.ZzParent VALUES (1.50, 'it''s', '2026-11-10 09:30:00', '2026-11-10 09:30:00', 0x01AB)"
+            ),
+            format!(
+                "INSERT INTO {db}.ZzChild VALUES (1, 1.50, 'it''s', '2026-11-10 09:30:00', '2026-11-10 09:30:00', 0x01AB, 4), \
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL)"
+            ),
+            // Written with the checks off: row 3 points to nothing.
+            "SET FOREIGN_KEY_CHECKS = 0".to_string(),
+            format!("INSERT INTO {db}.ZzChild VALUES (3, 9.99, 'gone', NULL, NULL, NULL, NULL)"),
+            "SET FOREIGN_KEY_CHECKS = 1".to_string(),
+            format!("GRANT SELECT ON {db}.* TO '{user}'@'%'"),
+        ],
+        &[
+            format!("DROP DATABASE IF EXISTS {db}"),
+            format!("DROP DATABASE IF EXISTS {db}_h"),
+        ],
+    )
+    .await;
+    let mine = format!("{}/{db}", url.rsplit_once('/').unwrap().0);
+    let (mut app, mut rx) = app_on(&mine, &format!("follow{}", std::process::id()), None).await;
+    let id = first(&app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {db}.ZzChild ORDER BY id")).await, 3);
+    let console = app.tabs.active_index();
+    let p = format!("{db}.ZzParent");
+    let two = "`a` = 1.50 AND `b` = 'it''s'";
+    let (table, filter, rows, said) = follow(&mut app, &mut rx, console, 0, "b", 'd', None).await.opened();
+    assert_eq!((table.as_str(), filter.as_str(), rows), (p.as_str(), two, 1), "{said}");
+    // A TIMESTAMP as the instant it was read (in UTC, converted to the session's zone as it runs).
+    for (col, want) in
+        [("at", "`at` = '2026-11-10 09:30:00'"), ("ts", "`ts` = CONVERT_TZ('"), ("bin", "`bin` = X'01AB'")]
+    {
+        let (table, filter, rows, said) = follow(&mut app, &mut rx, console, 0, col, 'd', None).await.opened();
+        assert_eq!((table.as_str(), rows), (p.as_str(), 1), "{col}: {filter} {said}");
+        assert!(filter.starts_with(want) && (col == "ts" || filter == want), "{col}: {filter}");
+    }
+    let said = follow(&mut app, &mut rx, console, 1, "a", 'd', None).await.refused();
+    assert_eq!(said, "The row references nothing: a is NULL");
+    let (_, filter, rows, said) = follow(&mut app, &mut rx, console, 2, "a", 'd', None).await.opened();
+    assert_eq!((filter.as_str(), rows), ("`a` = 9.99 AND `b` = 'gone'", 0));
+    assert_eq!(said, "No row matches: the row the key points to was not found");
+    let said = follow(&mut app, &mut rx, console, 0, "h", 'd', None).await.refused();
+    assert_eq!(said, format!("The key references {db}_h.h, which does not exist or which you cannot see"));
+    let parent = tab_with(&app, two);
+    let (table, filter, rows, _) =
+        follow(&mut app, &mut rx, parent, 0, "a", 'r', Some("zz_child_parent")).await.opened();
+    assert_eq!((table, filter.as_str(), rows), (format!("{db}.ZzChild"), two, 1));
+    app.dispatch(datarig_tui::app::action::Action::Quit);
 }

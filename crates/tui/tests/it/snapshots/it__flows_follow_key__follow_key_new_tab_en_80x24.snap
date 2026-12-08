@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_follow_key.rs
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users * ×  +                     "
+"│  ＋ New connection   │╭ [Result 1]  Chart  Messages  ╮╭ Cell [Row] · I ──────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ ▼1 + │ 0 rows              ⋯ ││ No rows              │"
+"│  ▾ ●   local-pg      ││   │ PK id ^v│ UQ email   │ na││                      │"
+"│    ▾ datarig default ││   │ int8    │ text       │ te││                      │"
+"│      ▸ analytics     ││                              ││                      │"
+"│      ▸ public        ││                              ││                      │"
+"│      ▸ shop          ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"╰──────────────────────╯╰──────────────────────────────╯╰──────────────────────╯"
+" local-pg │ No row matches: the row the key points to was not found          EN "

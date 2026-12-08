@@ -263,7 +263,7 @@ Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W`
 
 ## `grid`
 
-The result grid. The wheel scrolls the rows; a sideways wheel (a trackpad) or Shift+wheel scrolls the view sideways, four characters a step, the columns at its edges partly shown, until a key or a click moves the cell (`h`/`l` bring its column into view, moving the view as little as it takes). `/` searches the fetched rows forward, `?` backward (a Rust regular expression, case sensitive unless it starts with `(?i)`; NULL never matches). Inside `nav`.
+The result grid. The wheel scrolls the rows; a sideways wheel (a trackpad) or Shift+wheel scrolls the view sideways, four characters a step, the columns at its edges partly shown, until a key or a click moves the cell (`h`/`l` bring its column into view, moving the view as little as it takes). `/` searches the fetched rows forward, `?` backward (a Rust regular expression, case sensitive unless it starts with `(?i)`; NULL never matches). `g d` opens, in a table tab, the row the cell's foreign key references, and `g r` the rows that reference the cursor's row (a chooser when several keys qualify), each filtered by the key's columns and the row's values. Inside `nav`.
 
 | Keys | Action | Description | R |
 |---|---|---|---|
@@ -325,6 +325,8 @@ The result grid. The wheel scrolls the rows; a sideways wheel (a trackpad) or Sh
 | `Esc` | `pane.back` | Back to the editor |  |
 | `q` | `pane.back` | Back to the editor |  |
 | `E` | `relations.open` | Relations → the links of the table under the cursor |  |
+| `g d` | `relations.referenced` | Results: go to the row the cell's foreign key references, in a table tab |  |
+| `g r` | `relations.referencing` | Results: go to the rows that reference this row, in a table tab |  |
 
 ## `grid.matches`
 

@@ -90,6 +90,13 @@ const GRID_COPY: &[Action] = &[Action::Grid(GridAction::CopyCell), Action::Grid(
 /// The grid's column entry (a table tab's): its popup, after the copies.
 const FILTER_MENU: &[Action] = &[Action::Table(TableAction::ColumnMenu), Action::Table(TableAction::Invisible)];
 
+/// Following a foreign key from the grid's row (`g d`, `g r`): after the column's entry, each
+/// while the row has a key to follow that way ([`App::follow_choices`]).
+const FOLLOW_MENU: &[Action] = &[
+    Action::Relations(super::relations::RelationsAction::Referenced),
+    Action::Relations(super::relations::RelationsAction::Referencing),
+];
+
 /// The edits of the grid's cell or selection, after its copies, in groups (the cells, the rows,
 /// the pending changes): each only while its key would act now ([`App::edit_offered`]).
 const EDIT_MENU: &[&[EditAction]] = &[
@@ -1031,6 +1038,7 @@ impl App {
                 copy.push(MenuItem::Scope(MenuScope::Copy(CopyScope::Selection)));
             }
             own.extend(self.available(&[FILTER_MENU], &mut off));
+            own.push(self.follow_items(&mut off));
         }
         if cell.is_some() {
             // Why the whole result takes no edit is said once, on the first edit; why one does
@@ -1092,6 +1100,36 @@ impl App {
                 m.hints.push((MenuItem::Scope(MenuScope::Copy(CopyScope::Fetched)), hint));
             }
         }
+    }
+
+    /// The entries of [`FOLLOW_MENU`] for the grid's row: offered when its key would open a tab
+    /// or ask which key, dimmed with why when the row's one key cannot be followed now, left out
+    /// when the row has no key that way.
+    fn follow_items(&self, off: &mut Vec<(MenuItem, Off)>) -> Vec<MenuItem> {
+        use super::follow_key::Way;
+        let mut items = Vec::new();
+        for (&a, way) in FOLLOW_MENU.iter().zip([Way::Referenced, Way::Referencing]) {
+            if !(action::spec(a).when)(self) {
+                continue;
+            }
+            let item = MenuItem::Action(a);
+            let why = match self.follow_choices(way) {
+                Ok(choices) => match choices.as_slice() {
+                    [(_, Err(o))] => Some(*o.clone()),
+                    _ => None,
+                },
+                Err(o) => Some(*o),
+            };
+            match why {
+                None => items.push(item),
+                Some(o) if o.short.is_some() => {
+                    items.push(item);
+                    off.push((item, o));
+                }
+                Some(_) => {}
+            }
+        }
+        items
     }
 
     /// How many rows the active tab's result fetched, when the server has more.
@@ -1868,7 +1906,7 @@ mod tests {
     fn no_menu_row_names_its_area() {
         let tables: &[&[&[Action]]] = &[
             EXPLORER_GROUPS,
-            &[EXPLORER_PANE, GRID_VIEW, GRID_COPY, FILTER_MENU],
+            &[EXPLORER_PANE, GRID_VIEW, GRID_COPY, FILTER_MENU, FOLLOW_MENU],
             RESULTS_MENU,
             EDITOR_MENU,
             PLAN_MENU,

@@ -222,6 +222,9 @@ pub struct TableQuery {
     sorted: Option<Query>,
     /// The status line said which of the table's columns `SELECT *` leaves out: said once.
     invisible_said: bool,
+    /// The tab was opened (or used again) by following a key (`g d`, `g r`) with this filter:
+    /// when the rows of its first run with it come and there are none, the status line says so.
+    pub followed: Option<(String, super::follow_key::Way)>,
 }
 
 impl TableQuery {
@@ -251,6 +254,7 @@ impl TableQuery {
             order_keys: OrderKeysState::Unknown,
             sorted: None,
             invisible_said: false,
+            followed: None,
         }
     }
 
@@ -482,7 +486,7 @@ pub(crate) fn column_kind(c: &ColumnMeta) -> ColumnKind {
 }
 
 /// A result column of dialect `d` shown in the session's time zone ([`ColumnFacts::zoned`]).
-fn zoned(d: Dialect, c: &ColumnMeta) -> bool {
+pub(super) fn zoned(d: Dialect, c: &ColumnMeta) -> bool {
     d.engine().spec().values.shown_in_session_zone(c.kind)
 }
 

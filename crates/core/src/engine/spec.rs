@@ -529,6 +529,10 @@ pub trait CatalogueRules: Sync {
     /// Whether the key catalogue (`DbCommand::LoadKeys`) holds the foreign keys between tables
     /// ([`crate::driver::keys::Links`]), for [`crate::relations`].
     fn links(&self) -> Fact<()>;
+
+    /// Whether a result names the tables its columns come from only for a statement that reads
+    /// one table (SQL Server); else for each column of any statement.
+    fn origins_of_one_table_only(&self) -> bool;
 }
 
 /// How a result names the table its columns come from ([`CatalogueRules::result_tables`]).

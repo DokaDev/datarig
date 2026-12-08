@@ -19,6 +19,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+#[path = "follow_live/mod.rs"]
+mod follow_live;
+
 /// The tests of this file run side by side (in CI). A read of the database's catalogue (the
 /// keys an app reads as it connects, the tree, a table's structure) gives up, after pauses of
 /// under a second in all, behind another session's schema change that is not committed yet,
@@ -1314,4 +1317,174 @@ async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
     assert_eq!(cell(&app).as_deref(), Some("null"), "set to NULL: {}", told(&app));
     drop(app);
     setup(&url, &[DROP_ADVICE]).await;
+}
+
+/// Batches run on a fresh session of `url` when it drops (each may fail: what is gone is gone),
+/// also when the test fails.
+struct Undo(String, Vec<String>);
+
+impl Drop for Undo {
+    fn drop(&mut self) {
+        let (url, batches) = (self.0.clone(), self.1.clone());
+        let ended = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async {
+                use datarig_core::driver::{DbCommand, DbEvent, PagingMode, TxRule};
+                let (session, mut rx) = query_session(&url).await;
+                for (id, sql) in (1u64..).zip(&batches) {
+                    let statements = vec![sql.clone()];
+                    session.send(DbCommand::Execute {
+                        id,
+                        statements,
+                        paging: PagingMode::Hold,
+                        tx: TxRule::Auto,
+                        max_rows: None,
+                    });
+                    loop {
+                        match next_event(&mut rx).await {
+                            DbEvent::Done { id: i, .. } | DbEvent::Page { id: i, .. } if i == id => break,
+                            DbEvent::Failed { id: i, error, .. } if i == id => {
+                                let _ = writeln!(std::io::stderr(), "warning: {sql}: {error:?}");
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                session.close();
+            });
+        })
+        .join();
+        if ended.is_err() {
+            let _ = writeln!(std::io::stderr(), "warning: the cleanup session failed");
+        }
+    }
+}
+
+/// `g d` and `g r` (#324) on SQL Server: a key of three columns (decimal, text with a quote and
+/// bit), keys to unique keys of uniqueidentifier, datetime2 and varbinary, each opening the
+/// table filtered to the row it joins; a NULL key refused; a row written while the key was
+/// `NOCHECK` that points to nothing opens with no row and says so; a statement that joins two
+/// tables names no column's table, and is refused in words. With the administrator's URL
+/// (`DATARIG_TEST_MSSQL_ADMIN_URL`): a login that may read the referencing table only does not
+/// see the referenced one, and is refused in words. Makes schema `zz_follow_<pid>` in `shop`
+/// (and that login and its user), and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_opens_the_rows_it_joins() {
+    use follow_live::{follow, rows_of, tab_with};
+    let Some(url) = url("following_a_key_opens_the_rows_it_joins") else { return };
+    let admin = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty());
+    let _schema = SCHEMA.write().await;
+    let s = format!("zz_follow_{}", std::process::id());
+    let drop_tables = format!(
+        "DROP TABLE IF EXISTS {s}.c; DROP TABLE IF EXISTS {s}.p; IF SCHEMA_ID(N'{s}') IS NOT NULL EXEC (N'DROP SCHEMA {s}')"
+    );
+    let _undo = Undo(url.clone(), vec![drop_tables.clone()]);
+    let uuid = "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11";
+    setup(
+        &url,
+        &[
+            &drop_tables,
+            &format!("EXEC (N'CREATE SCHEMA {s}')"),
+            &format!(
+                "CREATE TABLE {s}.p (a decimal(10,2) NOT NULL, b nvarchar(40) NOT NULL, flag bit NOT NULL, \
+                 u uniqueidentifier UNIQUE, at datetime2(0) UNIQUE, bin varbinary(8) UNIQUE, PRIMARY KEY (a, b, flag))"
+            ),
+            &format!(
+                "CREATE TABLE {s}.c (id int PRIMARY KEY, a decimal(10,2), b nvarchar(40), flag bit, \
+                 u uniqueidentifier REFERENCES {s}.p (u), at datetime2(0) REFERENCES {s}.p (at), \
+                 bin varbinary(8) REFERENCES {s}.p (bin), \
+                 CONSTRAINT c_p_fk FOREIGN KEY (a, b, flag) REFERENCES {s}.p (a, b, flag))"
+            ),
+            &format!("INSERT INTO {s}.p VALUES (1.50, N'it''s', 1, '{uuid}', '2026-11-10 09:30:00', 0x01AB)"),
+            &format!(
+                "INSERT INTO {s}.c VALUES (1, 1.50, N'it''s', 1, '{uuid}', '2026-11-10 09:30:00', 0x01AB), \
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL)"
+            ),
+            // Written while the key is not checked: row 3 points to nothing.
+            &format!("ALTER TABLE {s}.c NOCHECK CONSTRAINT c_p_fk"),
+            &format!("INSERT INTO {s}.c VALUES (3, 9.99, N'gone', 0, NULL, NULL, NULL)"),
+        ],
+    )
+    .await;
+    let profile = |dsn: &str| ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(dsn.to_string()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile(&url));
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.c ORDER BY id")).await, 3);
+    let console = app.tabs.active_index();
+    let p = format!("{s}.p");
+    // A bit as read (`true`), which the server converts as it compares, as `=` writes it.
+    let three = "[a] = 1.50 AND [b] = N'it''s' AND [flag] = N'true'";
+    let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, "b", 'd', None).await.opened();
+    assert_eq!((table.as_str(), filter.as_str(), rows), (p.as_str(), three, 1));
+    for (col, want) in [
+        ("u", format!("[u] = N'{uuid}'")),
+        ("at", "[at] = N'2026-11-10T09:30:00'".to_string()),
+        ("bin", "[bin] = 0x01AB".to_string()),
+    ] {
+        let (table, filter, rows, said) = follow(&mut app, &mut rx, console, 0, col, 'd', None).await.opened();
+        assert_eq!((table.as_str(), rows), (p.as_str(), 1), "{col}: {filter} {said}");
+        assert_eq!(filter, want, "{col}");
+    }
+    let said = follow(&mut app, &mut rx, console, 1, "a", 'd', None).await.refused();
+    assert_eq!(said, "The row references nothing: a is NULL");
+    let (_, filter, rows, said) = follow(&mut app, &mut rx, console, 2, "a", 'd', None).await.opened();
+    assert_eq!((filter.as_str(), rows), ("[a] = 9.99 AND [b] = N'gone' AND [flag] = N'false'", 0));
+    assert_eq!(said, "No row matches: the row the key points to was not found");
+    let parent = tab_with(&app, three);
+    let (table, filter, rows, _) = follow(&mut app, &mut rx, parent, 0, "a", 'r', Some("c_p_fk")).await.opened();
+    assert_eq!((table, filter.as_str(), rows), (format!("{s}.c"), three, 1));
+    // A statement of two tables: SQL Server names no column's table.
+    assert!(app.tabs.activate(console));
+    let join = format!("SELECT c.id, c.u, p.at FROM {s}.c c JOIN {s}.p p ON p.u = c.u");
+    assert_eq!(rows_of(&mut app, &mut rx, &join).await, 1);
+    let said = follow(&mut app, &mut rx, console, 0, "u", 'd', None).await.refused();
+    assert!(
+        said.contains("SQL Server names a result column's table only for a statement that reads one table"),
+        "{said}"
+    );
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    drop(app);
+
+    // A login that may read only the referencing table: the referenced one is not seen.
+    let Some(admin) = admin else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED the hidden target: set DATARIG_TEST_MSSQL_ADMIN_URL");
+        return;
+    };
+    let shop_admin = in_database(&admin, "shop");
+    let _login = Undo(
+        admin.clone(),
+        // Once the app's sessions of that login are gone.
+        vec![format!(
+            "DECLARE @i int = 0; \
+             WHILE EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE login_name = N'{s}') AND @i < 100 \
+             BEGIN WAITFOR DELAY '00:00:00.200'; SET @i += 1; END; \
+             IF SUSER_ID(N'{s}') IS NOT NULL DROP LOGIN {s}"
+        )],
+    );
+    let _user = Undo(shop_admin.clone(), vec![format!("DROP USER IF EXISTS {s}")]);
+    setup(&admin, &[&format!("CREATE LOGIN {s} WITH PASSWORD = N'Zz-follow-1x', CHECK_POLICY = OFF")]).await;
+    setup(&shop_admin, &[&format!("CREATE USER {s} FOR LOGIN {s}"), &format!("GRANT SELECT ON {s}.c TO {s}")]).await;
+    let (server, _) = url.rsplit_once('@').expect("a URL with a login");
+    let (scheme, _) = server.split_once("//").expect("a scheme");
+    let login = format!("{scheme}//{s}:Zz-follow-1x@{}", url.rsplit_once('@').unwrap().1);
+    let (mut app, mut rx) = app_with(profile(&login));
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.c ORDER BY id")).await, 3);
+    let console = app.tabs.active_index();
+    let said = follow(&mut app, &mut rx, console, 0, "u", 'd', None).await.refused();
+    assert_eq!(said, "The key references a table you cannot see");
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    drop(app);
+    // The user and the login go before the tables do (`_user`, `_login`, then `_undo`).
 }

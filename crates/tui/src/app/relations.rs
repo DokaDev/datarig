@@ -35,6 +35,10 @@ pub enum RelationsAction {
     Read,
     /// Back to the explorer.
     Leave,
+    /// `g d` in the grid: the row the cell's foreign key references, in a table tab.
+    Referenced,
+    /// `g r` in the grid: the rows that reference the cursor's row, in a table tab.
+    Referencing,
 }
 
 /// Where a Relations tab is: what its profile's connection and keys allow it to show.
@@ -283,6 +287,11 @@ impl App {
 
     /// What a key of the Relations tab does.
     pub(super) fn relations_action(&mut self, a: RelationsAction) {
+        match a {
+            RelationsAction::Referenced => return self.follow_key(super::follow_key::Way::Referenced),
+            RelationsAction::Referencing => return self.follow_key(super::follow_key::Way::Referencing),
+            _ => {}
+        }
         if a == RelationsAction::Open {
             return match self.focus {
                 Focus::Tree => self.explorer_relations(),
@@ -335,7 +344,11 @@ impl App {
                 r.cursor = 0;
                 None
             }),
-            RelationsAction::Open | RelationsAction::Read | RelationsAction::Leave => None,
+            RelationsAction::Open
+            | RelationsAction::Read
+            | RelationsAction::Leave
+            | RelationsAction::Referenced
+            | RelationsAction::Referencing => None,
         };
         if let Some(l) = refused {
             self.flash(Notice::new(l, Level::Info));

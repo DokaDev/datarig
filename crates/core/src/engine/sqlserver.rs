@@ -598,6 +598,11 @@ impl CatalogueRules for MssqlCatalogue {
     fn links(&self) -> Fact<()> {
         Fact::Known(())
     }
+
+    /// `sys.dm_exec_describe_first_result_set` in browse mode names them only then.
+    fn origins_of_one_table_only(&self) -> bool {
+        true
+    }
 }
 
 /// How SQL Server orders and pages a table's rows.

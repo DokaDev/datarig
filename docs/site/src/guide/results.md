@@ -91,6 +91,44 @@ header, or `F`, opens that column's popup (its conditions, values and sort).
 hides the column, and `f` opens Advanced, the filter dialog with every part at once. See
 [Filtering and sorting a table](filtering.md).
 
+## Go to a table through a foreign key
+
+From a cell, `g d` opens the row the cell's foreign key references, and `g r` the rows that
+reference the cursor's row, each in a table tab whose filter is set to the key: every column of
+the key equal to this row's value of the matching column, in the key's order (a key of two
+columns gives `a = 1 AND b = 2`). The filter is written as `=` writes one, so the query bar shows
+it and it can be changed or undone like any other. When several keys go through the cell (`g d`)
+or reference the row's table (`g r`), a list asks which; `g r` lists each referencing table with
+its key and columns, and the columns referenced may be a unique key other than the primary key.
+The grid's menu (a right click on a cell) has both entries while the row has a key that way.
+
+A table tab of the same table with exactly that filter is used again and run again; any other
+tab, of that table or not, is never changed. The keys are the ones datarig read when it connected
+(the same as the Relations tab's, `E`); a partition's row follows its
+partitioned table's keys, and a key to a partition opens the partitioned table. When the new tab
+has no row, its status line says so: for `g d`, the row the key points to was not found (the key
+was not checked when the row was written: a `NOT VALID` or `NOCHECK` key, MySQL's
+`FOREIGN_KEY_CHECKS=0`, SQLite without `foreign_keys`), for `g r`, no row references this one.
+
+Nothing opens, and the status line says why, when:
+
+- a column of the key is NULL in the row (it references nothing), is not in the result or is in it
+  twice, or its value is not shown as stored (as for `=`);
+- the row is new, or a column of the key has a change not saved;
+- the cell's column comes from no table datarig knows (an expression, or see SQL Server below);
+- the keys are not read yet, could not be read, or another session's schema change not committed
+  yet held them;
+- the key references a table you cannot see, or one that does not exist, or names columns its
+  table does not have.
+
+On a table tab the row's table is the tab's own. On a query's result it is the table each column
+comes from, as the server says it: PostgreSQL, MySQL, MariaDB and SQLite say it for each column of
+any statement. SQL Server says it only for a statement that reads one table, so from a join `g d`
+and `g r` say that the column's table is not known. MySQL and MariaDB cannot tell a table that does
+not exist from one you may not see, and say "does not exist or you cannot see it"; on PostgreSQL
+every table is among the keys, so a table you may not read opens and the server refuses the read.
+On SQLite a value is compared as the kind it is stored as (a blob as bytes, text as text).
+
 ## The inspector
 
 `i` shows or hides the inspector next to the grid; `I` switches between its Row and Cell tabs.

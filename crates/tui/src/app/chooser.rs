@@ -24,6 +24,9 @@ pub enum ChooserPurpose {
         database: Option<String>,
         schema: String,
     },
+    /// The keys `g d` or `g r` can follow from the grid's row: the tab each opens, or why it
+    /// cannot (said when picked).
+    FollowKey(Vec<super::follow_key::Choice>),
 }
 
 pub struct Chooser {
@@ -214,6 +217,7 @@ impl App {
                     self.open_relations(profile, database, super::tabs::TableRef { schema, name });
                 }
             }
+            ChooserPurpose::FollowKey(choices) => self.follow_picked(choices, value),
         }
     }
 

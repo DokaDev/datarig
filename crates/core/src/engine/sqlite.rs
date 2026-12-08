@@ -430,6 +430,11 @@ impl CatalogueRules for SqliteCatalogue {
     fn links(&self) -> Fact<()> {
         Fact::Known(())
     }
+
+    /// Each column of any statement, by the names the library gives.
+    fn origins_of_one_table_only(&self) -> bool {
+        false
+    }
 }
 
 /// How SQLite's DDL is shown: the file's own `CREATE` text.
