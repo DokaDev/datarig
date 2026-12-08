@@ -46,9 +46,10 @@ foreign key is being changed, or a trigger is being made on another table. The t
 schema list beside such a change: the tree shows the committed objects it does not touch, and
 under Tables or Views a dim `⟳ N changing` line for those it is making, renaming or altering,
 never their names (selected, the status line says why; `r` once the change ends lists them).
-A table being dropped stays hidden until the drop ends. Beside some changes (a table made or
-dropped, a column or an index added), the list shows no estimates of rows and size. The keys and the completion's list of
-objects still say locked while any such change is held
+A table being dropped, or moved to another schema, stays hidden until the change ends. Beside
+some changes (a table made or dropped, a column or an index added), the list shows no estimates
+of rows and size. The keys and the completion's list of objects still say locked while any
+such change is held
 ([#689](https://github.com/DokaDev/datarig/issues/689)).
 
 **Dates and `sql_variant` in SQL.** SQL Server reads a `datetime` or a `smalldatetime` written
