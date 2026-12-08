@@ -173,3 +173,48 @@ fn shortening_the_titles_never_cuts_the_filter_or_the_unsaved_mark() {
         }
     }
 }
+
+/// An app whose active tab is a filtered, unsaved table tab named `name` (a console before it
+/// when `before`, after it when `after`).
+fn long_active(icons: datarig_core::config::IconsSetting, name: &str, before: bool, after: bool) -> crate::app::App {
+    let mut app = filtered_and_unsaved(icons, true);
+    app.tab_mut().doc.table.as_mut().expect("a table tab").name = name.into();
+    if !before {
+        let console = app.tabs.iter().next().expect("a console").id;
+        app.tabs.close(console);
+    }
+    if after {
+        app.tabs.open(crate::app::TabKind::Console, None, crate::widgets::editor::Editor::new(""));
+    }
+    app.tabs.activate(usize::from(before));
+    app
+}
+
+#[test]
+fn an_active_tab_wider_than_the_bar_keeps_its_close_mark_and_marks() {
+    use datarig_core::config::IconsSetting;
+    let (close, unsaved) = (super::CLOSE, super::UNSAVED);
+    let ascii = "n".repeat(100);
+    // Fifty Hangul syllables: 100 columns.
+    let wide = "\u{AC00}".repeat(50);
+    for icons in [IconsSetting::Off, IconsSetting::On] {
+        let mark = crate::icons::filter(icons == IconsSetting::On);
+        for name in [ascii.as_str(), wide.as_str()] {
+            for (before, after) in [(true, true), (true, false), (false, true), (false, false)] {
+                let what = format!("{icons:?} {} before {before} after {after}", name.len());
+                let mut app = long_active(icons, name, before, after);
+                let area = ratatui::layout::Rect::new(0, 0, 80, 1);
+                let mut buf = ratatui::buffer::Buffer::empty(area);
+                let hits = super::draw_tab_bar(&mut app, area, &mut buf);
+                let line: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+                assert!(hits.iter().all(|h| h.1 <= 80), "{what}: {hits:?}");
+                assert!(line.contains(&format!(" {mark} {unsaved} ")), "{what}: {line}");
+                let at = usize::from(before);
+                assert!(hits.iter().any(|h| h.2 == TabHit::Close(at)), "{what}: {line}");
+                assert!(line.contains(close), "{what}: {line}");
+                assert_eq!(line.starts_with('\u{2039}'), before, "{what}: {line}");
+                assert_eq!(line.contains('\u{203A}'), after, "{what}: {line}");
+            }
+        }
+    }
+}

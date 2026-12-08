@@ -704,15 +704,18 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
     let shortest = |i: usize| make(i, Shorten::Tag, &cut_middle(&titles[i].name, NAME_MIN), Mark::Glyph);
     let all: Vec<usize> = (0..n).collect();
     let mut labels = fit(&all, avail).unwrap_or_else(|| all.iter().map(|&i| shortest(i)).collect());
-    // The active tab alone wider than the bar: its name gives way to the rest of it.
-    let rest = label_width(&labels[active])
-        - labels[active].iter().filter(|p| p.kind == PartKind::Document).map(|p| width(&p.text)).sum::<usize>();
-    if rest + 1 < avail && label_width(&labels[active]) > avail {
-        let t = &titles[active];
-        let room = (avail - rest).saturating_sub(width(&filter_mark(app_ref, tabs[active]))).max(1);
-        let doc = clip(&t.text(app_ref, Shorten::None, &t.name), room);
-        labels[active] = label(app_ref, active, place[active], tabs[active], true, &doc, Mark::Glyph);
-    }
+    // The active tab alone wider than `room`: its name gives way to the rest of it.
+    let narrow = |labels: &mut [Vec<Part>], room: usize| {
+        let rest = label_width(&labels[active])
+            - labels[active].iter().filter(|p| p.kind == PartKind::Document).map(|p| width(&p.text)).sum::<usize>();
+        if rest + 1 < room && label_width(&labels[active]) > room {
+            let t = &titles[active];
+            let room = (room - rest).saturating_sub(width(&filter_mark(app_ref, tabs[active]))).max(1);
+            let doc = clip(&t.text(app_ref, Shorten::None, &t.name), room);
+            labels[active] = label(app_ref, active, place[active], tabs[active], true, &doc, Mark::Glyph);
+        }
+    };
+    narrow(&mut labels, avail);
     let ids: Vec<TabId> = tabs.iter().map(|t| t.id).collect();
     let mut widths: Vec<usize> = labels.iter().map(|l| label_width(l)).collect();
     let mut shown: Vec<usize> = order.iter().map(|i| widths[*i]).collect();
@@ -735,9 +738,12 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
             for (&i, l) in order[first..=last].iter().zip(fitted) {
                 labels[i] = l;
             }
-            widths = labels.iter().map(|l| label_width(l)).collect();
-            shown = order.iter().map(|i| widths[*i]).collect();
         }
+        // The active tab alone wider than that room (cut to the bar's above): cut to it, its
+        // `×` and marks in view between the scroll marks.
+        narrow(&mut labels, room);
+        widths = labels.iter().map(|l| label_width(l)).collect();
+        shown = order.iter().map(|i| widths[*i]).collect();
         (first, last)
     };
     if let Some((from, ..)) = drag {
