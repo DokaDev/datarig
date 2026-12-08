@@ -137,6 +137,7 @@ fn tree_all_kinds(icons: bool) -> Harness {
             ("zz_mv".to_string(), RelationStats { rows: Some(950), bytes: Some(16_384) }),
         ]
         .into(),
+        ..Default::default()
     };
     h.db(DbEvent::Objects { schema: "shop".into(), result: Ok(objects) });
     h.keys("jj"); // Tables, users

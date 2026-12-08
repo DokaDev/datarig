@@ -596,6 +596,7 @@ fn shop_with_estimates(lang: Lang) -> Harness {
             ("zz_mv".to_string(), known(950, 16_384)),
         ]
         .into(),
+        ..Default::default()
     };
     h.db(DbEvent::Objects { schema: "shop".into(), result: Ok(objects) });
     h.sent();

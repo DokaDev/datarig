@@ -110,7 +110,7 @@ impl App {
             | N::StructDetail(i, g, j, sg, k, _)
             | N::StructColumns(i, g, j, sg, k)
             | N::StructColumn(i, g, j, sg, k, _) => (i, g, j, Some((sg, k))),
-            N::Schema(_) | N::Group(..) | N::Loading(_) | N::Empty(_) | N::Error(_) => return None,
+            N::Schema(_) | N::Group(..) | N::Changing(..) | N::Loading(_) | N::Empty(_) | N::Error(_) => return None,
         };
         let (schema, name) = tree.object_name(i, g, j)?;
         let structure = || tree.object_view(i, g, j).and_then(|v| v.loaded());

@@ -32,12 +32,23 @@ pub const ESTIMATE_LIMIT: Duration = Duration::from_secs(5);
 /// explorer draws them with an icon of their own). `stats` has the estimates of each relation
 /// with storage (tables, partitioned tables, materialized views), by name, read with the list:
 /// a view or a foreign table has none, nor do the objects of a driver that does not read them.
+/// `changing` counts the objects of the schema left out of the lists because another session's
+/// schema change not committed yet holds them (SQL Server): their names are never read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SchemaObjects {
     pub tables: Vec<String>,
     pub views: Vec<String>,
     pub materialized: BTreeSet<String>,
     pub stats: BTreeMap<String, RelationStats>,
+    pub changing: Changing,
+}
+
+/// How many tables and views of a schema another session's schema change holds, not listed
+/// ([`SchemaObjects::changing`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changing {
+    pub tables: usize,
+    pub views: usize,
 }
 
 impl From<(Vec<String>, Vec<String>)> for SchemaObjects {

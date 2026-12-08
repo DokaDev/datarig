@@ -467,7 +467,7 @@ impl App {
                 }
                 return;
             }
-            N::Loading(_) | N::Empty(_) | N::Error(_) => None,
+            N::Changing(..) | N::Loading(_) | N::Empty(_) | N::Error(_) => None,
         };
         match object {
             Some((schema, name)) => self.open_relations(id, database, TableRef { schema, name }),

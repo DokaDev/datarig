@@ -1451,3 +1451,25 @@ fn a_lost_aux_session_asks_the_keys_again() {
     });
     assert_eq!(state(&h), before);
 }
+
+/// On the line that counts the objects another session's schema change holds, `Enter` opens
+/// nothing: the hint line offers the key that reads the schema again instead.
+#[test]
+fn the_changing_line_offers_r_not_enter() {
+    let mut h = Harness::connected(Lang::En);
+    h.app.icons = datarig_core::config::IconsSetting::Off;
+    h.key(KeyCode::BackTab);
+    cursor_on(&mut h, "    shop");
+    h.key(KeyCode::Char('l'));
+    let changing = datarig_core::driver::Changing { tables: 1, views: 0 };
+    let objects = datarig_core::driver::SchemaObjects { tables: vec!["users".into()], changing, ..Default::default() };
+    h.db(DbEvent::Objects { schema: "shop".into(), result: Ok(objects) });
+    let line = h.rows().into_iter().find(|r| r.contains("changing")).unwrap_or_else(|| panic!("{:?}", h.rows()));
+    cursor_on(&mut h, &line);
+    let hints: Vec<(String, String)> = h.app.hints().into_iter().map(|(k, l)| (k, l.to_string())).collect();
+    assert!(!hints.iter().any(|(k, _)| k == "Enter"), "{hints:?}");
+    assert!(hints.iter().any(|(k, l)| k == "r" && l == "read again"), "{hints:?}");
+    // Elsewhere `Enter` is offered as before.
+    cursor_on(&mut h, "    shop");
+    assert!(h.app.hints().iter().any(|(k, _)| k == "Enter"));
+}

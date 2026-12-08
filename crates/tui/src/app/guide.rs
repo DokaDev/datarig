@@ -517,6 +517,13 @@ impl App {
         // A run in a tab without a connection asks for one first (with no profile to pick from,
         // it says how to add one instead).
         let run_asks = !self.profiles.is_empty() && crate::widgets::tabbar::unbound(self, t).is_some();
+        // The line counting what another session's schema change holds opens nothing: its key
+        // reads the schema again.
+        let changing = ctx == Ctx::Explorer
+            && self.explorer_row().is_some_and(|r| {
+                matches!(r.kind, explorer::RowKind::Node(_, n) | explorer::RowKind::AuxNode(_, _, n)
+                    if matches!(n, crate::widgets::tree::Node::Changing(..)))
+            });
         if let Some((_, list)) = HINTS.iter().find(|(c, _)| *c == ctx) {
             let shown = list
                 .iter()
@@ -526,6 +533,7 @@ impl App {
                     // On a count of conditions the remove key opens them instead.
                     "table.bar.remove" if self.bar_on_count() => (id, Label::HintOpen),
                     "query.execute_current" if run_asks => (id, Label::HintRunAsks),
+                    "explorer.activate" if changing => ("explorer.refresh", Label::HintReload),
                     _ => (id, l),
                 });
             out.extend(shown.filter_map(action));

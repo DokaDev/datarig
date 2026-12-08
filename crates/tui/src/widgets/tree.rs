@@ -11,11 +11,15 @@
 //! selection; this is the model and the text of each node.
 
 use crate::theme;
-use datarig_core::driver::SchemaObjects;
 use datarig_core::driver::structure::{RelationStats, StructureGroup, TableStructure};
-use datarig_i18n::{I18n, Label};
+use datarig_core::driver::{Changing, SchemaObjects};
+use datarig_i18n::{I18n, Label, Msg};
 use ratatui::style::{Modifier, Style};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// The mark of a [`Node::Changing`] row: plain text, as the explorer's arrows and state marks
+/// (`▾`, `●`), drawn the same with icons on and off.
+pub const CHANGING: &str = "\u{27f3}";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Children {
@@ -23,13 +27,15 @@ pub enum Children {
     Loading,
     /// Materialized views are among `views` and named again in `materialized`; `stats` has the
     /// estimates of the objects with storage, by name, and `heat` the size tier of the largest
-    /// of them (see [`size_heat`]), kept with the estimates.
+    /// of them (see [`size_heat`]), kept with the estimates. `changing` counts the objects
+    /// another session's schema change holds, left out of the lists.
     Loaded {
         tables: Vec<String>,
         views: Vec<String>,
         materialized: BTreeSet<String>,
         stats: BTreeMap<String, RelationStats>,
         heat: BTreeMap<String, Heat>,
+        changing: Changing,
     },
     Failed(String),
 }
@@ -191,6 +197,9 @@ pub enum Node {
     StructColumn(usize, Group, usize, StructureGroup, usize, usize),
     /// An open object whose structure is being read, or why it could not be.
     StructNote(usize, Group, usize),
+    /// The objects of a group another session's schema change holds, counted after the listed
+    /// ones (never named: their names are not read).
+    Changing(usize, Group),
     /// Loading the schemas (`None`) or a schema's objects.
     Loading(Option<usize>),
     Empty(usize),
@@ -365,6 +374,7 @@ impl Tree {
             | Node::StructColumns(i, _, _, _, _)
             | Node::StructColumn(i, _, _, _, _, _)
             | Node::StructNote(i, _, _)
+            | Node::Changing(i, _)
             | Node::Empty(i)
             | Node::Error(i)
             | Node::Loading(Some(i)) => i,
@@ -376,9 +386,9 @@ impl Tree {
     pub fn set_objects(&mut self, schema: &str, result: Result<SchemaObjects, String>) {
         if let Some(s) = self.schemas.iter_mut().find(|s| s.name == schema) {
             s.children = match result {
-                Ok(SchemaObjects { tables, views, materialized, stats }) => {
+                Ok(SchemaObjects { tables, views, materialized, stats, changing }) => {
                     let heat = size_heat(&stats);
-                    Children::Loaded { tables, views, materialized, stats, heat }
+                    Children::Loaded { tables, views, materialized, stats, heat, changing }
                 }
                 Err(e) => Children::Failed(e),
             };
@@ -484,18 +494,26 @@ impl Tree {
         match &s.children {
             Children::NotLoaded | Children::Loading => out.push(Row::at(1, Node::Loading(Some(i)))),
             Children::Failed(_) => out.push(Row::at(1, Node::Error(i))),
-            Children::Loaded { tables, views, .. } => {
-                if tables.is_empty() && views.is_empty() {
+            Children::Loaded { tables, views, changing, .. } => {
+                let groups = [
+                    (Group::Tables, tables, s.tables_open, changing.tables),
+                    (Group::Views, views, s.views_open, changing.views),
+                ];
+                if groups.iter().all(|(_, items, _, held)| items.is_empty() && *held == 0) {
                     out.push(Row::at(1, Node::Empty(i)));
                 }
-                for (g, items, open) in [(Group::Tables, tables, s.tables_open), (Group::Views, views, s.views_open)] {
-                    if items.is_empty() {
+                // A group of objects being changed alone shows, with their count only.
+                for (g, items, open, held) in groups {
+                    if items.is_empty() && held == 0 {
                         continue;
                     }
                     out.push(Row::at(1, Node::Group(i, g)));
                     if open {
                         for (j, name) in items.iter().enumerate() {
                             self.push_object(out, (i, g, j), &s.name, name, columns, structured);
+                        }
+                        if held > 0 {
+                            out.push(Row::at(2, Node::Changing(i, g)));
                         }
                     }
                 }
@@ -836,6 +854,7 @@ impl Tree {
                 | Node::StructColumns(i, _, _, _, _)
                 | Node::StructColumn(i, _, _, _, _, _)
                 | Node::StructNote(i, _, _)
+                | Node::Changing(i, _)
                 | Node::Loading(Some(i))
                 | Node::Empty(i)
                 | Node::Error(i),
@@ -851,6 +870,16 @@ impl Tree {
                 self.schemas_loading = true;
                 TreeAction::LoadSchemas
             }
+        }
+    }
+
+    /// How many objects of group `g` of schema `i` another session's schema change holds
+    /// ([`Node::Changing`]).
+    pub fn changing(&self, i: usize, g: Group) -> usize {
+        match &self.schemas.get(i).map(|s| &s.children) {
+            Some(Children::Loaded { changing, .. }) if g == Group::Tables => changing.tables,
+            Some(Children::Loaded { changing, .. }) => changing.views,
+            _ => 0,
         }
     }
 
@@ -880,6 +909,10 @@ impl Tree {
             | Node::StructNote(..) => (String::new(), Style::new()),
             Node::Loading(_) => (i18n.label(Label::TreeLoading).to_string(), dim),
             Node::Empty(_) => (i18n.label(Label::TreeEmpty).to_string(), dim),
+            Node::Changing(i, g) => {
+                let count = self.changing(i, g) as u64;
+                (format!("{CHANGING} {}", i18n.msg(&Msg::TreeChanging { count })), dim)
+            }
             Node::Error(i) => match self.schemas.get(i).map(|s| &s.children) {
                 Some(Children::Failed(e)) => (e.clone(), Style::new().fg(th.error)),
                 _ => (String::new(), Style::new()),

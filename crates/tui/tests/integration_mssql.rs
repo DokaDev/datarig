@@ -284,9 +284,9 @@ async fn the_editor_runs_one_go_batch_at_a_time() {
     assert_eq!(count(&mut app, &mut rx).await.as_deref(), Some("2"), "status {}", tab_status(&app));
 }
 
-/// Runs `batches` in order on a query session of the driver's own, each of which must succeed.
-async fn setup(url: &str, batches: &[&str]) {
-    use datarig_core::driver::{ConnectOptions, DbCommand, DbEvent, Driver, PagingMode, SessionRole, TxRule};
+/// A query session of the driver's own, opened.
+async fn query_session(url: &str) -> (datarig_core::driver::Session, UnboundedReceiver<datarig_core::driver::DbEvent>) {
+    use datarig_core::driver::{ConnectOptions, DbEvent, Driver, SessionRole};
     let (events, mut rx) = unbounded_channel();
     let cfg = ConnectionConfig {
         name: "zz-setup".into(),
@@ -297,31 +297,43 @@ async fn setup(url: &str, batches: &[&str]) {
     };
     let opts = ConnectOptions::new(100, SessionRole::Query, "zz-setup");
     let session = datarig_driver_mssql::MssqlDriver.connect(&cfg, SessionRole::Query, opts, events);
-    let next = async |rx: &mut UnboundedReceiver<DbEvent>| {
-        tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("in time").expect("an event")
-    };
     loop {
-        match next(&mut rx).await {
-            DbEvent::Connected => break,
+        match next_event(&mut rx).await {
+            DbEvent::Connected => return (session, rx),
             DbEvent::ConnectFailed { error, .. } => panic!("the setup session opens: {error:?}"),
             _ => {}
         }
     }
-    for (id, sql) in (1u64..).zip(batches) {
-        session.send(DbCommand::Execute {
-            id,
-            statements: vec![sql.to_string()],
-            paging: PagingMode::Hold,
-            tx: TxRule::Auto,
-            max_rows: None,
-        });
-        loop {
-            match next(&mut rx).await {
-                DbEvent::Done { id: i, .. } | DbEvent::Page { id: i, .. } if i == id => break,
-                DbEvent::Failed { id: i, error, .. } if i == id => panic!("{sql}: {error:?}"),
-                _ => {}
-            }
+}
+
+async fn next_event(rx: &mut UnboundedReceiver<datarig_core::driver::DbEvent>) -> datarig_core::driver::DbEvent {
+    tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("in time").expect("an event")
+}
+
+/// Runs `sql` (one batch) on `session`; it must succeed.
+async fn execute(
+    session: &datarig_core::driver::Session,
+    rx: &mut UnboundedReceiver<datarig_core::driver::DbEvent>,
+    id: u64,
+    sql: &str,
+) {
+    use datarig_core::driver::{DbCommand, DbEvent, PagingMode, TxRule};
+    let statements = vec![sql.to_string()];
+    session.send(DbCommand::Execute { id, statements, paging: PagingMode::Hold, tx: TxRule::Auto, max_rows: None });
+    loop {
+        match next_event(rx).await {
+            DbEvent::Done { id: i, .. } | DbEvent::Page { id: i, .. } if i == id => return,
+            DbEvent::Failed { id: i, error, .. } if i == id => panic!("{sql}: {error:?}"),
+            _ => {}
         }
+    }
+}
+
+/// Runs `batches` in order on a query session of the driver's own, each of which must succeed.
+async fn setup(url: &str, batches: &[&str]) {
+    let (session, mut rx) = query_session(url).await;
+    for (id, sql) in (1u64..).zip(batches) {
+        execute(&session, &mut rx, id, sql).await;
     }
     session.close();
 }
@@ -443,6 +455,67 @@ async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
     insta::assert_snapshot!("mssql_ddl_80x24", screen(&mut app, 80, 24));
     drop(app);
     setup(&url, &[DROP_TREE]).await;
+}
+
+/// Drops the changing tree test's objects, when there.
+const DROP_CHANGING: &str = "DROP TABLE IF EXISTS zz_tui_chg.zz_kept, zz_tui_chg.zz_new; \
+     IF SCHEMA_ID(N'zz_tui_chg') IS NOT NULL EXEC (N'DROP SCHEMA zz_tui_chg')";
+
+/// While another session holds a table made in a schema, not committed yet, the explorer lists
+/// the schema's committed tables and counts the one being made on a dim line of its own, never
+/// by name; selected, the status line says why, and `r` once the change ends lists it whole. In
+/// database `datarig`, as the tree's other test.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_explorer_counts_the_tables_another_session_is_changing() {
+    use datarig_tui::app::Keys;
+    let Some(url) = url("the_explorer_counts_the_tables_another_session_is_changing") else { return };
+    let url = in_database(&url, "datarig");
+    let _schema = SCHEMA.write().await;
+    setup(&url, &[DROP_CHANGING, "CREATE SCHEMA zz_tui_chg", "CREATE TABLE zz_tui_chg.zz_kept (a int NULL)"]).await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    select(&mut app, "it-mssql");
+    key(&mut app, KeyCode::Enter);
+    // The keys and the completion's list, read as the profile connects, before the change.
+    pump(&mut app, &mut rx, 30, |a| {
+        a.conns.get(id).is_some_and(|c| {
+            matches!(c.keys, Keys::Loaded(_)) && c.catalog.relations.iter().any(|r| r.name == "zz_kept")
+        })
+    })
+    .await;
+    pump(&mut app, &mut rx, 30, |a| shows(a, "datarig")).await;
+    select(&mut app, "datarig default");
+    key(&mut app, KeyCode::Right);
+    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_tui_chg")).await;
+    // Another session makes a table and does not commit.
+    let (held, mut held_rx) = query_session(&url).await;
+    execute(&held, &mut held_rx, 1, "BEGIN TRAN; CREATE TABLE zz_tui_chg.zz_new (a int NULL)").await;
+    select(&mut app, "zz_tui_chg");
+    key(&mut app, KeyCode::Right);
+    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_kept")).await;
+    assert!(shows(&app, "\u{27f3} 1 changing"));
+    assert!(!shows(&app, "zz_new"), "never a name the change may undo");
+    select(&mut app, "changing");
+    key(&mut app, KeyCode::Enter);
+    assert!(shows(&app, "\u{27f3} 1 changing"), "Enter opens nothing");
+    let text = screen(&mut app, 120, 40);
+    assert!(text.contains("1 object being changed by another session; r after it ends"), "{text}");
+    insta::assert_snapshot!("mssql_tree_changing_120x40", text);
+    insta::assert_snapshot!("mssql_tree_changing_80x24", screen(&mut app, 80, 24));
+    execute(&held, &mut held_rx, 2, "ROLLBACK").await;
+    held.close();
+    key(&mut app, KeyCode::Char('r'));
+    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_kept")).await;
+    assert!(!shows(&app, "changing"), "the change ended");
+    drop(app);
+    setup(&url, &[DROP_CHANGING]).await;
 }
 
 /// The plan action on SQL Server: the statement under the cursor planned (never run) and shown

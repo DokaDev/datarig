@@ -7,6 +7,8 @@
 "tree.loading" = "Loading…"
 "tree.columns_only" = "Columns only: this database's keys, indexes and constraints are not shown yet"
 "tree.empty" = "(empty)"
+"tree.changing" = { one = "{count} changing", other = "{count} changing" }
+"tree.changing_reason" = { one = "{count} object being changed by another session; {key} after it ends", other = "{count} objects being changed by another session; {key} after the change ends" }
 "tree.group.columns" = "Columns"
 "tree.group.primary_key" = "Primary Key"
 "tree.group.foreign_keys" = "Foreign Keys"
