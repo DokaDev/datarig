@@ -670,15 +670,15 @@ fn tunnel_preset_screens() {
     }
 }
 
-/// A right click on a preset: its own actions, worded for a tunnel; on the section's head, a
-/// new one.
+/// A right click on a preset: its own actions, worded for a tunnel (no "Open": no profile is
+/// connected through it, so it has nothing to open); on the section's head, a new one.
 #[test]
 fn the_context_menu_of_a_preset() {
     let mut h = harness();
     h.right_click_row("~office");
     assert_eq!(
         h.menu_labels(),
-        ["Open", "New SSH tunnel", "Edit SSH tunnel", "Duplicate SSH tunnel", "Delete SSH tunnel", "Test SSH tunnel"]
+        ["New SSH tunnel", "Edit SSH tunnel", "Duplicate SSH tunnel", "Delete SSH tunnel", "Test SSH tunnel"]
     );
     // The keyboard opens the same menu on the row under the cursor.
     let by_mouse = h.menu_labels();

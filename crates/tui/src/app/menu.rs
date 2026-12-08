@@ -472,9 +472,14 @@ pub(crate) fn rank(query: &str, texts: &[&str]) -> Option<u8> {
 }
 
 impl App {
-    /// Whether `a` does something on the explorer row `row`.
-    fn applies(&self, a: Action, row: &explorer::RowKind) -> bool {
+    /// Whether `a` does something on the explorer row `r`.
+    fn applies(&self, a: Action, r: &explorer::Row) -> bool {
         use explorer::RowKind as R;
+        // `Enter` where it does something (on the first row the menu's "New connection" is it).
+        if a == Action::Explorer(ExplorerAction::Activate) {
+            return r.kind != R::NewConnection && self.enter_acts(r);
+        }
+        let row = &r.kind;
         let profile = match row {
             R::Profile(id)
             | R::ProfileError(id)
@@ -489,33 +494,21 @@ impl App {
         let script = matches!(row, R::Script(_) | R::ScriptFolder(_));
         let in_database = matches!(row, R::Node(..) | R::AuxNode(..) | R::Database(..) | R::DatabaseNote(..));
         let preset = matches!(row, R::Tunnel(_) | R::TunnelError(_));
-        // A profile listed under a preset: `Enter` goes to it, nothing else.
-        if matches!(row, R::TunnelUser(..)) {
-            return a == Action::Explorer(ExplorerAction::Activate);
-        }
-        // A profile listed under an environment or the default rules: the same.
-        if matches!(row, R::EnvironmentUser(..) | R::DefaultRulesUser(_)) {
-            return a == Action::Explorer(ExplorerAction::Activate);
+        // A profile listed under a preset, an environment or the default rules: `Enter` goes
+        // to it, nothing else.
+        if matches!(row, R::TunnelUser(..) | R::EnvironmentUser(..) | R::DefaultRulesUser(_)) {
+            return false;
         }
         // The "Environments" section: a new environment, and an environment's edit, copy,
         // rename and delete; the presets' row adds them.
         let env = matches!(row, R::Environment(_));
         // The default rules: edited only.
         if *row == R::DefaultRules {
-            return match a {
-                Action::NewProfile | Action::NewEnvironment | Action::EditProfile => true,
-                Action::Explorer(ExplorerAction::Activate) => {
-                    self.explorer_arrow(&explorer::Row::new(row.clone(), 1)).is_some()
-                }
-                _ => false,
-            };
+            return matches!(a, Action::NewProfile | Action::NewEnvironment | Action::EditProfile);
         }
         if env || matches!(row, R::EnvironmentsHeader | R::EnvironmentPresets) {
             return match a {
                 Action::NewProfile | Action::NewEnvironment => true,
-                Action::Explorer(ExplorerAction::Activate) => {
-                    !env || self.explorer_arrow(&explorer::Row::new(row.clone(), 1)).is_some()
-                }
                 Action::EditProfile
                 | Action::DuplicateProfile
                 | Action::Explorer(ExplorerAction::Rename)
@@ -525,7 +518,7 @@ impl App {
         }
         // A profile listed under a session preset: `Enter` goes to it, nothing else.
         if matches!(row, R::SessionUser(..)) {
-            return a == Action::Explorer(ExplorerAction::Activate);
+            return false;
         }
         // The "Session presets" section: a new preset, and a preset's edit, copy, test and
         // delete.
@@ -533,11 +526,6 @@ impl App {
         if session || matches!(row, R::SessionsHeader | R::SessionsEmpty) {
             return match a {
                 Action::NewProfile | Action::NewSession => true,
-                Action::Explorer(ExplorerAction::Activate) => match row {
-                    R::SessionsEmpty | R::SessionError(_) => false,
-                    R::Session(_) => self.explorer_arrow(&explorer::Row::new(row.clone(), 1)).is_some(),
-                    _ => true,
-                },
                 Action::EditProfile
                 | Action::DuplicateProfile
                 | Action::TestConnection
@@ -550,7 +538,6 @@ impl App {
         if tunnels {
             return match a {
                 Action::NewProfile | Action::NewTunnel => true,
-                Action::Explorer(ExplorerAction::Activate) => !matches!(row, R::TunnelsEmpty),
                 Action::EditProfile
                 | Action::DuplicateProfile
                 | Action::TestConnection
@@ -559,7 +546,6 @@ impl App {
             };
         }
         match a {
-            Action::Explorer(ExplorerAction::Activate) => !matches!(row, R::NewConnection | R::ScriptsEmpty),
             Action::Explorer(ExplorerAction::Refresh) => connected || script || matches!(row, R::ScriptsHeader),
             Action::Explorer(ExplorerAction::Delete) => matches!(row, R::Profile(_) | R::Folder(_)) || script,
             Action::Explorer(ExplorerAction::Rename) => matches!(row, R::Folder(_)) || script,
@@ -599,7 +585,7 @@ impl App {
                 || pane.contains(&a)
                 || NOT_IN_MENU.contains(&a)
                 || !(action::spec(a).when)(self)
-                || !self.applies(a, &row.kind)
+                || !self.applies(a, row)
             {
                 continue;
             }

@@ -31,6 +31,7 @@ mod flows_engine_seam;
 mod flows_env_colors;
 mod flows_environments;
 mod flows_explorer;
+mod flows_explorer_enter;
 mod flows_explorer_mouse;
 mod flows_explorer_search;
 mod flows_explorer_sections;
