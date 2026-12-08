@@ -207,19 +207,12 @@ async fn table_script(conn: &mut Conn, schema: &str, name: &str, o: &Object) -> 
         indexes: indexes(conn, id).await?,
         checks: checks(conn, id, &columns).await?,
         foreign_keys: fks.keys,
-        disabled_foreign_keys: disabled_foreign_keys(conn, id).await?,
+        disabled_foreign_keys: fks.disabled,
         triggers: structure::triggers(conn, id).await?.into_iter().map(|(t, text)| (t.name, text, t.enabled)).collect(),
         columns,
     };
     structure::unchanged(conn, schema, name, o).await?;
     write_table(&parts)
-}
-
-/// The names of table `id`'s disabled foreign keys.
-async fn disabled_foreign_keys(conn: &mut Conn, id: i32) -> Result<Vec<String>, DbError> {
-    let sql = "SELECT fk.name FROM sys.foreign_keys fk WHERE fk.parent_object_id = @P1 AND fk.is_disabled = 1 \
-         ORDER BY fk.name";
-    Ok(rows(conn, sql, &[&id]).await?.iter().map(|r| name(r, 0)).collect())
 }
 
 /// A table's DDL: its `CREATE TABLE` with its columns and constraints, its disabled checks and

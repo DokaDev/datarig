@@ -15,9 +15,11 @@
 //! [`DbError::Locked`]). Each part of a table is read by the table's own number (its columns,
 //! indexes, foreign keys, checks and triggers by `object_id`, `parent_object_id` or
 //! `parent_id`), so the server passes that table's rows alone: a change of the table makes the
-//! read give up, and most changes of another table are not in the way. Nothing is read past a
-//! held row, so a part being changed is never left out of what is shown. Some reads pass other
-//! tables' rows all the same, and give up beside their changes: a trigger's events
+//! read give up, and most changes of another table are not in the way. The plan of a read by the
+//! table's number does not hang on the first table it is run for ([`BY_PARENT`]), which could
+//! make it read every object. Nothing is read past a held row, so a part being changed is never
+//! left out of what is shown. Some reads pass other tables' rows all the same, and give up
+//! beside their changes: a trigger's events
 //! (`sys.trigger_events`, beside a trigger made on another table), and the name and columns of
 //! a table a foreign key references, while that table is being changed. The estimates of rows
 //! and size (`sys.partitions`) are not read by the table alone either: beside a table made or
@@ -276,15 +278,19 @@ pub(crate) struct ForeignKeys {
     /// The table's own columns of each key the server lists without the table it references
     /// (no name, no columns: the user may not see that table). Such a key is not known whole.
     pub(crate) unseen: Vec<Vec<String>>,
+    /// The names of the disabled keys (`NOCHECK CONSTRAINT`), by name.
+    pub(crate) disabled: Vec<String>,
 }
 
 /// The foreign keys of table `id` ([`ForeignKeys`]). Their columns are read by the table's
 /// number too (`fkc.parent_object_id`): found by each key alone, the server may pass the columns
-/// of every key, and give up beside another table's change.
+/// of every key, and give up beside another table's change. The server starts from those
+/// columns whatever its guess of the table's keys, so the disabled keys are read here too, not
+/// found by their table's number alone ([`BY_PARENT`]).
 pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys, DbError> {
     let sql = "SELECT fk.object_id, fk.name, OBJECT_SCHEMA_NAME(fk.referenced_object_id), \
              OBJECT_NAME(fk.referenced_object_id), CAST(fk.delete_referential_action AS int), \
-             CAST(fk.update_referential_action AS int), pc.name, rc.name \
+             CAST(fk.update_referential_action AS int), pc.name, rc.name, CAST(fk.is_disabled AS int) \
          FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
              JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id \
              LEFT JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id \
@@ -293,6 +299,7 @@ pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys
          ORDER BY fk.name, fk.object_id, fkc.constraint_column_id";
     // Each key, and whether all it references was seen.
     let mut read: Vec<(i32, ForeignKey, bool)> = Vec::new();
+    let mut disabled = Vec::new();
     for r in rows(conn, sql, &[&id]).await? {
         if read.last().is_none_or(|(k, ..)| *k != int(&r, 0)) {
             let fk = ForeignKey {
@@ -306,6 +313,9 @@ pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys
                 definition: String::new(),
             };
             let seen = text(&r, 2).is_some() && text(&r, 3).is_some();
+            if flag(&r, 8) {
+                disabled.push(fk.name.clone());
+            }
             read.push((int(&r, 0), fk, seen));
         }
         if let Some((_, fk, seen)) = read.last_mut() {
@@ -315,7 +325,7 @@ pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys
             fk.ref_columns.push(referenced.unwrap_or_default());
         }
     }
-    let mut out = ForeignKeys::default();
+    let mut out = ForeignKeys { disabled, ..ForeignKeys::default() };
     for (_, mut fk, seen) in read {
         if seen {
             fk.definition = fk_definition(&fk);
@@ -353,14 +363,24 @@ fn fk_definition(fk: &ForeignKey) -> String {
     out
 }
 
+/// Ends a read of a table's parts found by their table's number alone (`parent_object_id`,
+/// `parent_id`): its plan is made for an object of no parts (number 1) rather than for the table
+/// it is first run for. Made for a table numbered beyond the catalogue's statistics (one made
+/// since they were taken), the server guesses that it has as many parts as the average object,
+/// the many objects of no table counted in, and reads every object rather than the table's parts:
+/// beside another table's change, not committed yet, it gives up. Seen on a new database.
+const BY_PARENT: &str = "OPTION (OPTIMIZE FOR (@P1 = 1))";
+
 /// The checks of table `id`, by name; `columns` are the table's, for the ones each reads (its
 /// own column's, or those its text names: the server writes every column `[name]`). A disabled
 /// one's definition says so.
 pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Result<Vec<CheckConstraint>, DbError> {
-    let sql = "SELECT cc.name, cc.definition, COL_NAME(cc.parent_object_id, cc.parent_column_id), \
+    let sql = format!(
+        "SELECT cc.name, cc.definition, COL_NAME(cc.parent_object_id, cc.parent_column_id), \
              CAST(cc.is_disabled AS int) \
-         FROM sys.check_constraints cc WHERE cc.parent_object_id = @P1 ORDER BY cc.name";
-    Ok(rows(conn, sql, &[&id])
+         FROM sys.check_constraints cc WHERE cc.parent_object_id = @P1 ORDER BY cc.name {BY_PARENT}"
+    );
+    Ok(rows(conn, &sql, &[&id])
         .await?
         .iter()
         .map(|r| {
@@ -386,10 +406,12 @@ pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Resu
 /// when the server gives none: made `WITH ENCRYPTION`, or not shown to the user). SQL Server's
 /// triggers run once per statement.
 pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, Option<String>)>, DbError> {
-    let sql = "SELECT tr.object_id, tr.name, CAST(tr.is_instead_of_trigger AS int), CAST(tr.is_disabled AS int), \
+    let sql = format!(
+        "SELECT tr.object_id, tr.name, CAST(tr.is_instead_of_trigger AS int), CAST(tr.is_disabled AS int), \
              OBJECT_DEFINITION(tr.object_id) \
-         FROM sys.triggers tr WHERE tr.parent_id = @P1 ORDER BY tr.name";
-    let mut out: Vec<(i32, Trigger, Option<String>)> = rows(conn, sql, &[&id])
+         FROM sys.triggers tr WHERE tr.parent_id = @P1 ORDER BY tr.name {BY_PARENT}"
+    );
+    let mut out: Vec<(i32, Trigger, Option<String>)> = rows(conn, &sql, &[&id])
         .await?
         .iter()
         .map(|r| {
