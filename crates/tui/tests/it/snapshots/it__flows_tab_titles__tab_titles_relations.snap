@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_tab_titles.rs
+expression: bars(&RELATIONS)
+---
+ 4 80 E off |‹ 3 rel order_items ×  4 relations · customers ×      + |
+ 4 120 E off | 1 con 1 ×  2 rel orders ×  3 rel order_items ×  4 relations · customers ×  +             |
+ 4 80   off | 1 con 1 ×  2 rel orders ×  3 rel order_items ×  4 relations · customers ×  +   |
+ 4 120   off | 1 console 1 ×  2 relations · orders ×  3 relations · order_items ×  4 relations · customers ×  +                       |
+ 6 80 E off |‹ 5 relations · products ×  6 relations · users ×     + |
+ 6 120 E off |‹ 3 rel order_items ×  4 rel customers ×  5 rel products ×  6 relations · users ×       + |
+ 6 80   off |‹ 4 relations · customers ×  5 relations · products ×  6 relations · users ×  + |
+ 6 120   off | 1 con 1 ×  2 rel orders ×  3 rel order_items ×  4 rel customers ×  5 rel products ×  6 relations · users ×  +          |
+10 80 E off |‹ 9 rel invoices ×  10 relations · addresses ×        + |
+10 120 E off |‹ 7 rel shipments ×  8 rel payments ×  9 rel invoices ×  10 relations · addresses ×     + |
+10 80   off |‹ 8 rel payments ×  9 rel invoices ×  10 relations · addresses ×              + |
+10 120   off |‹ 5 rel products ×  6 rel users ×  7 rel shipments ×  8 rel payments ×  9 rel invoices ×  10 relations · addresses ×  + |
+ 4 80 E on  |‹ 3 rel order_items ×  4 relations · customers ×      + |
+ 4 120 E on  | 1 con 1 ×  2 rel orders ×  3 rel order_items ×  4 relations · customers ×  +             |
+ 4 80   on  | 1 con 1 ×  2 rel orders ×  3 rel order_items ×  4 relations · customers ×  +   |
+ 4 120   on  | 1 console 1 ×  2 relations · orders ×  3 relations · order_items ×  4 relations · customers ×  +                       |
+ 6 80 E on  |‹ 5 relations · products ×  6 relations · users ×     + |
+ 6 120 E on  |‹ 3 rel order_items ×  4 rel customers ×  5 rel products ×  6 relations · users ×       + |
+ 6 80   on  |‹ 4 relations · customers ×  5 relations · products ×  6 relations · users ×  + |
+ 6 120   on  | 1 con 1 ×  2 rel orders ×  3 rel order_items ×  4 rel customers ×  5 rel products ×  6 relations · users ×  +          |
+10 80 E on  |‹ 9 rel invoices ×  10 relations · addresses ×        + |
+10 120 E on  |‹ 7 rel shipments ×  8 rel payments ×  9 rel invoices ×  10 relations · addresses ×     + |
+10 80   on  |‹ 8 rel payments ×  9 rel invoices ×  10 relations · addresses ×              + |
+10 120   on  |‹ 5 rel products ×  6 rel users ×  7 rel shipments ×  8 rel payments ×  9 rel invoices ×  10 relations · addresses ×  + |

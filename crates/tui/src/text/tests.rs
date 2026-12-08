@@ -114,6 +114,20 @@ fn clip_start_keeps_the_end() {
 }
 
 #[test]
+fn cut_middle_keeps_the_start_and_the_end() {
+    assert_eq!(cut_middle("orders", 8), "orders");
+    assert_eq!(cut_middle("order_items", 8), "orde…ems");
+    assert_eq!(cut_middle("order_items", 9), "orde…tems");
+    assert_eq!(cut_middle("order_items", 10), "order…tems");
+    // Wide characters stay whole: a column the start cannot use goes to the end.
+    assert_eq!(cut_middle("주문_상세_내역", 8), "주문…역");
+    assert_eq!(cut_middle("주문_상세_내역", 9), "주문…내역");
+    assert_eq!(cut_middle("a주문_상세_내역", 8), "a주…내역");
+    assert_eq!(cut_middle("a주문_상세_내역", 9), "a주…_내역");
+    assert_eq!(cut_middle("abcdef", 2), "a…");
+}
+
+#[test]
 fn clip_middle_keeps_the_end() {
     let lock = "(structure unavailable: the table is locked by another session (try again))";
     assert_eq!(clip_middle(lock, 200), lock);

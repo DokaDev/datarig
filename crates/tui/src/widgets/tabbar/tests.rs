@@ -1,4 +1,4 @@
-use super::{Cell, Half, Part, PartKind, TabHit, drag_window, mend, put_tab, window};
+use super::{Cell, Half, NAME_MIN, Part, PartKind, TabHit, drag_window, mend, name_caps, put_tab, window};
 use ratatui::style::Style;
 
 #[test]
@@ -65,4 +65,29 @@ fn a_tab_drawn_over_another_never_leaves_half_a_wide_character() {
     put_tab(&mut line, 0, 4, 0, &plain("a\u{AC00}\u{B098}"), 0, None);
     mend(&mut line);
     assert_eq!(symbols(&line), "a\u{AC00}|\u{2026}");
+}
+
+#[test]
+fn names_are_cut_to_the_widest_that_fits_and_fill_the_room() {
+    // Two names of 11 and 9 columns, 10 columns besides each, an active tab (no name) of 20.
+    let names = ["order_items", "customers", ""];
+    let other = [10, 10, 20];
+    let whole = 10 + 11 + 10 + 9 + 20;
+    assert_eq!(name_caps(&names, &other, whole), Some(vec![11, 11, 11]), "no cut where all fits");
+    // One column less: one width for all, the largest that fits.
+    assert_eq!(name_caps(&names, &other, whole - 2), Some(vec![9, 9, 9]));
+    // A column left over goes to the first name still cut.
+    assert_eq!(name_caps(&names, &other, whole - 3), Some(vec![9, 8, 8]));
+    // Not below the shortest: the bar scrolls instead.
+    assert_eq!(name_caps(&names, &other, 10 + NAME_MIN + 10 + NAME_MIN + 20), Some(vec![NAME_MIN; 3]));
+    assert_eq!(name_caps(&names, &other, 10 + NAME_MIN + 10 + NAME_MIN + 20 - 1), None);
+}
+
+#[test]
+fn a_wide_name_grows_by_whole_characters() {
+    // 14 columns of Hangul and underscores: cut to 8 it is 7 wide (a syllable does not fit
+    // the eighth column), which stays free; at 9 it is 9 wide.
+    let names = ["주문_상세_내역"];
+    assert_eq!(name_caps(&names, &[0], 8), Some(vec![8]));
+    assert_eq!(name_caps(&names, &[0], 9), Some(vec![9]));
 }

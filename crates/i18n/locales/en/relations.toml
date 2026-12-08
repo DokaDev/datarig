@@ -3,6 +3,7 @@
 # docs/architecture.md, "UI strings (i18n)".
 
 "tab.relations" = "relations · {name}"
+"tab.relations_short" = "rel {name}"
 "tab_list.kind.relations" = "relations"
 "pane.relations" = "Relations"
 "keyctx.relations" = "Relations"
