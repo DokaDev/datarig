@@ -91,3 +91,85 @@ fn a_wide_name_grows_by_whole_characters() {
     assert_eq!(name_caps(&names, &[0], 8), Some(vec![8]));
     assert_eq!(name_caps(&names, &[0], 9), Some(vec![9]));
 }
+
+/// An app whose tabs are a console and a table tab on `shop.order_items_archive` whose rows are
+/// filtered and whose text could not be saved (here: changed on disk), that one active or not.
+fn filtered_and_unsaved(icons: datarig_core::config::IconsSetting, active: bool) -> crate::app::App {
+    use crate::app::table_query::TableQuery;
+    use crate::app::tabs::TableRef;
+    use datarig_core::query::{Filter, Query, TableName};
+    let mut app = crate::app::App::new(&datarig_core::config::Config::default(), None, datarig_i18n::Lang::En);
+    app.icons = icons;
+    app.tabs.open(crate::app::TabKind::Console, None, crate::widgets::editor::Editor::new(""));
+    let id = app.tabs.open(crate::app::TabKind::Table, None, crate::widgets::editor::Editor::new(""));
+    let t = app.tabs.get_mut(id).expect("opened");
+    t.doc.table = Some(TableRef { schema: "shop".into(), name: "order_items_archive".into() });
+    let name = TableName { database: None, schema: "shop".into(), name: "order_items_archive".into() };
+    let q = Query { filter: Some(Filter { text: "id = 7".into(), recognised: None }), ..Query::table(name) };
+    // The rows on screen were read with that filter.
+    let mut tq = TableQuery::restored(q.clone());
+    tq.shown = Some(q);
+    t.doc.table_query = Some(Box::new(tq));
+    t.doc.conflict = true;
+    if !active {
+        app.tabs.activate(0);
+    }
+    app
+}
+
+/// The tab bar of `app` drawn `w` columns wide.
+fn bar(app: &mut crate::app::App, w: u16) -> String {
+    let area = ratatui::layout::Rect::new(0, 0, w, 1);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    super::draw_tab_bar(app, area, &mut buf);
+    (0..w).map(|x| buf[(x, 0)].symbol()).collect()
+}
+
+#[test]
+fn a_tab_both_filtered_and_not_saved_shows_both_marks() {
+    use datarig_core::config::IconsSetting;
+    let filter = crate::icons::FILTER;
+    let unsaved = super::UNSAVED;
+    for active in [true, false] {
+        // Icons off: `=` for the filter, then `*`; the filter mark is not the unsaved one.
+        let line = bar(&mut filtered_and_unsaved(IconsSetting::Off, active), 120);
+        assert!(line.contains(&format!("shop.order_items_archive = {unsaved} ")), "active {active}: {line}");
+        // Icons on: the filter glyph, then `*`.
+        let line = bar(&mut filtered_and_unsaved(IconsSetting::On, active), 120);
+        assert!(line.contains(&format!("archive {filter} {unsaved} ")), "active {active}: {line}");
+    }
+    // Not filtered: `*` alone.
+    let mut app = filtered_and_unsaved(IconsSetting::Off, true);
+    app.tab_mut().doc.table_query = None;
+    let line = bar(&mut app, 120);
+    assert!(line.contains(&format!("shop.order_items_archive {unsaved} ")) && !line.contains(" = "), "{line}");
+}
+
+#[test]
+fn shortening_the_titles_never_cuts_the_filter_or_the_unsaved_mark() {
+    use datarig_core::config::IconsSetting;
+    let unsaved = super::UNSAVED;
+    for icons in [IconsSetting::Off, IconsSetting::On] {
+        let mark = crate::icons::filter(icons == IconsSetting::On);
+        // The table tab not active, after two consoles: its name is cut, its marks stay.
+        let mut app = filtered_and_unsaved(icons, false);
+        app.tabs.open(crate::app::TabKind::Console, None, crate::widgets::editor::Editor::new(""));
+        let whole = bar(&mut app, 200);
+        assert!(whole.contains(&format!("archive {mark} {unsaved} ")), "{icons:?}: {whole}");
+        // Its name cut in its middle at one width at least, the bar scrolled at others.
+        let mut cut = false;
+        for w in [60, 54, 50, 46] {
+            let line = bar(&mut app, w);
+            assert!(line.contains(&format!(" {mark} {unsaved} ")), "{icons:?} {w}: {line}");
+            cut |= !line.contains("order_items_archive");
+        }
+        assert!(cut, "{icons:?}: the name is cut somewhere");
+        // The table tab active and wider than the bar alone: its name gives way, not its marks.
+        let mut app = filtered_and_unsaved(icons, true);
+        for w in [24, 20, 16] {
+            let line = bar(&mut app, w);
+            assert!(line.contains(&format!(" {mark} {unsaved} ")), "{icons:?} {w}: {line}");
+            assert!(!line.contains("order_items_archive"), "{icons:?} {w}: {line}");
+        }
+    }
+}
