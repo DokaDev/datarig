@@ -16,13 +16,15 @@
 //! short pauses ([`LOCKED_PAUSES`], under a second in all): such a lock is often there for a
 //! moment only (the server updating the statistics of its own catalogue tables as a read of
 //! another session compiles, after schema changes). A read behind a schema change another
-//! session has not committed still gives up then ([`DbError::Locked`]).
+//! session has not committed still gives up then ([`DbError::Locked`]), but for the list of a
+//! schema's objects, which reads past such a change and counts what it leaves out ([`objects`]).
 
 use crate::connect::{Conn, db_error};
 use datarig_core::driver::keys::{Generated, KeyCatalog};
 use datarig_core::driver::structure::RelationStats;
 use datarig_core::driver::{DbCommand, DbError, DbEvent, SchemaObjects};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tiberius::{Row, ToSql};
 
@@ -188,28 +190,74 @@ pub(crate) fn size_of(object: &str) -> String {
 
 /// The tables and views of `schema`, the tables with the estimates of their rows (of the heap
 /// or the clustered index) and size ([`size_of`]).
+///
+/// Another session's schema change not committed yet holds the catalogue's rows of what it
+/// changes, and a plain read of the schema's objects passes every object's row: it would give
+/// up beside any such change in the database. The list is read past the rows a change holds
+/// (`READPAST`): it never waits, and never shows a name the change may still undo, but it
+/// leaves out the objects being changed (made, renamed or altered). A second read of the ids
+/// and types alone, uncommitted ones too (`NOLOCK`), finds them: they are counted
+/// ([`SchemaObjects::changing`]), and nothing else of that read is kept, so no name of a change
+/// not committed reaches the tree. A table being dropped is in neither read: it is left out,
+/// and not counted, until the drop ends. The estimates are a third read ([`estimates`]).
 pub(crate) async fn objects(conn: &mut Conn, schema: &str) -> Result<SchemaObjects, DbError> {
     let sql = format!(
-        "SELECT o.name, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int), \
-             (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p \
-                 WHERE p.object_id = o.object_id AND p.index_id IN (0, 1)), \
-             {} \
-         FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id \
-         WHERE s.name = @P1 AND {OWN_SCHEMAS} AND {LISTED} ORDER BY o.name",
-        size_of("o.object_id")
+        "SELECT o.object_id, o.name, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int) \
+         FROM sys.objects o WITH (READPAST) JOIN sys.schemas s WITH (READPAST) ON s.schema_id = o.schema_id \
+         WHERE s.name = @P1 AND {OWN_SCHEMAS} AND {LISTED} ORDER BY o.name"
     );
+    let listed = rows(conn, &sql, &[&schema]).await?;
+    let sql = format!(
+        "SELECT o.object_id, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int) \
+         FROM sys.objects o WITH (NOLOCK) JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id \
+         WHERE s.name = @P1 AND {OWN_SCHEMAS} AND {LISTED}"
+    );
+    let all = rows(conn, &sql, &[&schema]).await?;
+    let stats = estimates(conn, schema).await?;
     let mut out = SchemaObjects::default();
-    for r in rows(conn, &sql, &[&schema]).await? {
-        let name = name(&r, 0);
-        if flag(&r, 1) {
+    let mut ids = HashSet::new();
+    for r in &listed {
+        let (id, name) = (int(r, 0), name(r, 1));
+        ids.insert(id);
+        if flag(r, 2) {
             out.views.push(name);
             continue;
         }
-        let count = |v: Option<i64>| v.and_then(|n| u64::try_from(n).ok());
-        out.stats.insert(name.clone(), RelationStats { rows: count(big(&r, 2)), bytes: count(big(&r, 3)) });
+        if let Some(s) = stats.get(&id) {
+            out.stats.insert(name.clone(), *s);
+        }
         out.tables.push(name);
     }
+    for r in all.iter().filter(|r| !ids.contains(&int(r, 0))) {
+        match flag(r, 1) {
+            true => out.changing.views += 1,
+            false => out.changing.tables += 1,
+        }
+    }
     Ok(out)
+}
+
+/// The estimates of the tables of `schema` ([`objects`]), by number; none when another
+/// session's schema change holds rows they pass (`sys.partitions` is not read by the table
+/// alone: a table made or dropped and not committed yet is in the way of any other's), as they
+/// are not known then.
+async fn estimates(conn: &mut Conn, schema: &str) -> Result<HashMap<i32, RelationStats>, DbError> {
+    let sql = format!(
+        "SELECT o.object_id, \
+             (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p \
+                 WHERE p.object_id = o.object_id AND p.index_id IN (0, 1)), \
+             {} \
+         FROM sys.objects o WITH (READPAST) JOIN sys.schemas s WITH (READPAST) ON s.schema_id = o.schema_id \
+         WHERE s.name = @P1 AND {OWN_SCHEMAS} AND o.type = 'U' AND o.is_ms_shipped = 0",
+        size_of("o.object_id")
+    );
+    let found = match rows(conn, &sql, &[&schema]).await {
+        Ok(found) => found,
+        Err(DbError::Locked) => return Ok(HashMap::new()),
+        Err(e) => return Err(e),
+    };
+    let count = |v: Option<i64>| v.and_then(|n| u64::try_from(n).ok());
+    Ok(found.iter().map(|r| (int(r, 0), RelationStats { rows: count(big(r, 1)), bytes: count(big(r, 2)) })).collect())
 }
 
 /// One column of a listed table or view, as the catalogue and the keys read it.

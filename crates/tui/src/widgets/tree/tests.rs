@@ -1,5 +1,6 @@
 use super::*;
 use datarig_core::driver::structure::{ColumnFill, KeyConstraint, RelationKind, StructureColumn};
+use datarig_i18n::Lang;
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
@@ -64,6 +65,7 @@ fn size_tiers_are_kept_with_the_estimates_and_follow_a_structure_read() {
         views: vec!["v".into()],
         materialized: BTreeSet::new(),
         stats: stats(&[("big", Some(50 * MIB)), ("small", Some(2 * MIB))]),
+        changing: Changing::default(),
     };
     t.set_objects("public", Ok(objects));
     assert_eq!(t.object_heat(0, Group::Tables, 0), Some(Heat::Mib));
@@ -89,6 +91,7 @@ fn tree() -> Tree {
             views: vec!["order_totals".into()],
             materialized: BTreeSet::new(),
             stats: BTreeMap::new(),
+            changing: Changing::default(),
         }),
     );
     let mut st = TableStructure::new(RelationKind::Table);
@@ -181,4 +184,63 @@ fn a_matching_node_shows_its_own_expansion_and_unread_parts_are_not_searched() {
     t.schemas[1].expanded = false;
     assert!(matching(&t, "log").is_empty());
     assert!(matches!(t.schemas[1].children, Children::NotLoaded));
+}
+
+/// A tree with schemas `app` (table `users` listed, two tables and no view being changed) and
+/// `log` (nothing listed, a view being changed), both open.
+fn changing_tree() -> Tree {
+    let mut t = Tree::new();
+    t.set_schemas(vec!["app".into(), "log".into()]);
+    let app = SchemaObjects {
+        tables: vec!["users".into()],
+        changing: Changing { tables: 2, views: 0 },
+        ..SchemaObjects::default()
+    };
+    t.set_objects("app", Ok(app));
+    t.set_objects("log", Ok(SchemaObjects { changing: Changing { tables: 0, views: 1 }, ..SchemaObjects::default() }));
+    for s in &mut t.schemas {
+        s.expanded = true;
+    }
+    t
+}
+
+#[test]
+fn objects_being_changed_are_counted_after_their_groups_listed_ones() {
+    let t = changing_tree();
+    let rows: Vec<(usize, Node)> = t.rows().into_iter().map(|r| (r.depth, r.node)).collect();
+    assert_eq!(
+        rows,
+        [
+            (0, Node::Schema(0)),
+            (1, Node::Group(0, Group::Tables)),
+            (2, Node::Object(0, Group::Tables, 0)),
+            (2, Node::Changing(0, Group::Tables)),
+            (0, Node::Schema(1)),
+            // A group with objects being changed alone shows, and the schema is not empty.
+            (1, Node::Group(1, Group::Views)),
+            (2, Node::Changing(1, Group::Views)),
+        ]
+    );
+    let en = I18n::new(Lang::En);
+    let (text, style) = t.label(Node::Changing(0, Group::Tables), &en);
+    assert_eq!(text, "\u{27f3} 2 changing");
+    assert_eq!(style, t.label(Node::Empty(0), &en).1, "dim, as (empty)");
+    assert_eq!(t.label(Node::Changing(1, Group::Views), &en).0, "\u{27f3} 1 changing");
+    // Nothing being changed: the empty schema says so.
+    let mut t = changing_tree();
+    t.set_objects("log", Ok(SchemaObjects::default()));
+    assert_eq!(t.rows().last().map(|r| r.node), Some(Node::Empty(1)));
+}
+
+#[test]
+fn the_changing_row_opens_nothing_and_reads_its_schema_again() {
+    let mut t = changing_tree();
+    let row = Node::Changing(0, Group::Tables);
+    assert_eq!(t.is_expanded(row), None, "nothing to open");
+    assert!(matches!(t.activate(row), TreeAction::None));
+    let before: Vec<Node> = t.rows().into_iter().map(|r| r.node).collect();
+    assert!(before.contains(&row), "unchanged by Enter");
+    assert_eq!(t.schema_of(row), Some("app"));
+    assert!(matches!(t.refresh(Some(row), true), TreeAction::LoadObjects(s) if s == "app"));
+    assert!(matches!(t.schemas[0].children, Children::Loading));
 }

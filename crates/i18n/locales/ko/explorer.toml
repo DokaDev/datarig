@@ -5,6 +5,8 @@
 "tree.loading" = "불러오는 중…"
 "tree.columns_only" = "컬럼만 표시합니다: 이 데이터베이스의 키, 인덱스, 제약 조건은 아직 표시하지 않습니다"
 "tree.empty" = "(비어 있음)"
+"tree.changing" = "{count}개 변경 중"
+"tree.changing_reason" = "다른 세션이 객체 {count}개를 변경하는 중입니다. 변경이 끝난 뒤 {key}로 새로 고치세요"
 "tree.group.columns" = "컬럼"
 "tree.group.primary_key" = "기본 키"
 "tree.group.foreign_keys" = "외래 키"

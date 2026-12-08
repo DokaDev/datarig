@@ -10,11 +10,11 @@ pub mod text_style;
 
 pub use keys::{KeyCatalog, KeyMarks};
 pub use protocol::{
-    AppliedStep, ApplyError, ApplyFailure, ApplyTx, ArrayElement, COUNT_LOCK_WAIT, CancelFailure, Cell, ColumnMeta,
-    ColumnOrigin, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard,
-    ExportRead, ExportSink, GROUP_ROW_OVERHEAD, GroupBudget, GroupCounts, GroupValue, Isolation, Outcome, OwnSession,
-    PagingMode, ReadIn, SchemaObjects, ServerEnd, ServerMessage, SessionValues, StatementInfo, StorageClass,
-    StorageClasses, TxOutcome, TxRule, TxStep, ValueKind, not_decoded, not_decoded_bytes,
+    AppliedStep, ApplyError, ApplyFailure, ApplyTx, ArrayElement, COUNT_LOCK_WAIT, CancelFailure, Cell, Changing,
+    ColumnMeta, ColumnOrigin, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES, ExportBatch,
+    ExportGuard, ExportRead, ExportSink, GROUP_ROW_OVERHEAD, GroupBudget, GroupCounts, GroupValue, Isolation, Outcome,
+    OwnSession, PagingMode, ReadIn, SchemaObjects, ServerEnd, ServerMessage, SessionValues, StatementInfo,
+    StorageClass, StorageClasses, TxOutcome, TxRule, TxStep, ValueKind, not_decoded, not_decoded_bytes,
 };
 pub use text_style::{DatePart, Dated, TextStyle};
 

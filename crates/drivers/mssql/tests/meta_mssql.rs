@@ -9,7 +9,8 @@
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`,
-//! `zz_meta_lock`, `zz_meta_other`, `zz_meta_own`, `zz_meta_ddl`, `zz_fkvis` and
+//! `zz_meta_lock`, `zz_meta_other`, `zz_meta_own`, `zz_meta_ddl`, `zz_meta_chg`,
+//! `zz_meta_chg_quiet`, `zz_fkvis` and
 //! `zz_it_rel_<pid>`, `zz_it_rel2_<pid>`, `zz_it_vis_<pid>` of the profile's database, dropped
 //! before and after; two tests also make a login and user (`zz_fkvis`, `zz_it_vis_<pid>`)
 //! through `DATARIG_TEST_MSSQL_ADMIN_URL` (a login that may make logins; unset, they print
@@ -513,6 +514,124 @@ async fn a_tables_structure_reads_while_another_table_is_being_changed() {
     assert!(whole.stats().is_some(), "the estimates, nothing held");
     drop(m);
     run(&q, &mut qrx, 40, drop_all).await;
+}
+
+/// Drops schemas `zz_meta_chg` and `zz_meta_chg_quiet` and what the tests of a schema's objects
+/// beside a schema change make in them, when there.
+const DROP_CHG: &str = "DROP VIEW IF EXISTS zz_meta_chg.v, zz_meta_chg.nv; \
+     DROP TABLE IF EXISTS zz_meta_chg.a, zz_meta_chg.b, zz_meta_chg.zz_b_new, zz_meta_chg.d, zz_meta_chg.k, \
+         zz_meta_chg.n, zz_meta_chg_quiet.q; \
+     IF SCHEMA_ID(N'zz_meta_chg') IS NOT NULL EXEC (N'DROP SCHEMA zz_meta_chg'); \
+     IF SCHEMA_ID(N'zz_meta_chg_quiet') IS NOT NULL EXEC (N'DROP SCHEMA zz_meta_chg_quiet')";
+
+/// Schema `zz_meta_chg` (tables `a`, `b`, `d`, `k`, view `v`) and `zz_meta_chg_quiet` (table
+/// `q`), committed, on query session `q`; and a metadata session.
+async fn chg_fixture(
+    url: &str,
+    q: &Session,
+    qrx: &mut UnboundedReceiver<DbEvent>,
+) -> (Session, UnboundedReceiver<DbEvent>) {
+    run(q, qrx, 1, DROP_CHG).await;
+    for (i, sql) in (2u64..).zip([
+        "CREATE SCHEMA zz_meta_chg",
+        "CREATE SCHEMA zz_meta_chg_quiet",
+        "CREATE TABLE zz_meta_chg.a (x int NULL)",
+        "CREATE TABLE zz_meta_chg.b (x int NULL)",
+        "CREATE TABLE zz_meta_chg.d (x int NULL)",
+        "CREATE TABLE zz_meta_chg.k (x int NULL)",
+        "CREATE VIEW zz_meta_chg.v AS SELECT 1 AS one",
+        "CREATE TABLE zz_meta_chg_quiet.q (x int NULL)",
+        "INSERT INTO zz_meta_chg_quiet.q VALUES (1), (2), (3)",
+    ]) {
+        run(q, qrx, i, sql).await;
+    }
+    open(url, SessionRole::Meta).await
+}
+
+/// The objects of `schema`, read by metadata session `m`.
+async fn objects_of(m: &Session, rx: &mut UnboundedReceiver<DbEvent>, schema: &str) -> Result<SchemaObjects, DbError> {
+    m.send(DbCommand::LoadObjects { schema: schema.into() });
+    meta(rx, |e| match e {
+        DbEvent::Objects { schema: s, result } if s == schema => Some(result),
+        _ => None,
+    })
+    .await
+}
+
+/// While another session holds schema changes not committed yet in a schema (an `ALTER`, a
+/// `CREATE` of a table and of a view, a rename, a `DROP`), its objects are listed all the same:
+/// the committed ones the changes do not hold by name, and those being changed only counted. A
+/// table being dropped is neither (it shows again if the drop is rolled back). A schema the
+/// changes do not touch lists whole, nothing counted, its estimates unknown while a table is
+/// being made. Rolled back, everything lists again with its estimates.
+#[tokio::test]
+async fn a_schemas_objects_list_beside_another_sessions_schema_change() {
+    let Some(url) = url("a_schemas_objects_list_beside_another_sessions_schema_change") else { return };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    let (m, mut rx) = chg_fixture(&url, &q, &mut qrx).await;
+    let held = "BEGIN TRAN; ALTER TABLE zz_meta_chg.a ADD y int NULL; CREATE TABLE zz_meta_chg.n (x int NULL); \
+         EXEC sp_rename N'zz_meta_chg.b', N'zz_b_new'; EXEC (N'CREATE VIEW zz_meta_chg.nv AS SELECT 2 AS two'); \
+         DROP TABLE zz_meta_chg.d";
+    run(&q, &mut qrx, 20, held).await;
+    let o = objects_of(&m, &mut rx, "zz_meta_chg").await;
+    let quiet = objects_of(&m, &mut rx, "zz_meta_chg_quiet").await;
+    run(&q, &mut qrx, 21, "ROLLBACK").await;
+    let o = o.expect("the objects, beside the changes");
+    // The altered table is listed by its committed name or counted, never both, never neither.
+    let a = o.tables.iter().any(|t| t == "a");
+    let tables: Vec<&str> = o.tables.iter().map(String::as_str).filter(|t| *t != "a").collect();
+    assert_eq!(tables, ["k"], "{o:?}");
+    assert_eq!(o.views, ["v"], "{o:?}");
+    assert_eq!(o.changing.tables, 2 + usize::from(!a), "made, renamed (and altered): {o:?}");
+    assert_eq!(o.changing.views, 1, "{o:?}");
+    let quiet = quiet.expect("the objects of a schema the changes do not touch");
+    assert_eq!(quiet.tables, ["q"]);
+    assert_eq!(quiet.changing, Default::default());
+    assert!(quiet.stats.is_empty(), "the estimates are not known beside a table being made: {quiet:?}");
+    let o = objects_of(&m, &mut rx, "zz_meta_chg").await.expect("the objects, rolled back");
+    assert_eq!(
+        (o.tables, o.views, o.changing),
+        (vec!["a".into(), "b".into(), "d".into(), "k".into()], vec!["v".into()], Default::default())
+    );
+    let quiet = objects_of(&m, &mut rx, "zz_meta_chg_quiet").await.expect("the objects, rolled back");
+    assert_eq!(quiet.stats.get("q").and_then(|s| s.rows), Some(3));
+    drop(m);
+    run(&q, &mut qrx, 40, DROP_CHG).await;
+}
+
+/// Each schema change held alone, not committed yet: the list of the schema's objects has only
+/// names that are committed, never one the change makes (a table, a view, a new name), and
+/// counts what it leaves out.
+#[tokio::test]
+async fn a_schemas_objects_never_show_a_name_of_a_change_not_committed() {
+    let Some(url) = url("a_schemas_objects_never_show_a_name_of_a_change_not_committed") else { return };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    let (m, mut rx) = chg_fixture(&url, &q, &mut qrx).await;
+    let committed = ["a", "b", "d", "k", "v"];
+    // (the change, the tables and views it may leave out by name, how many of each it counts)
+    let cases: [(&str, &[&str], (usize, usize)); 5] = [
+        ("CREATE TABLE zz_meta_chg.n (x int NULL)", &[], (1, 0)),
+        ("EXEC (N'CREATE VIEW zz_meta_chg.nv AS SELECT 2 AS two')", &[], (0, 1)),
+        ("EXEC sp_rename N'zz_meta_chg.b', N'zz_b_new'", &["b"], (1, 0)),
+        ("EXEC sp_rename N'zz_meta_chg.v', N'nv'", &["v"], (0, 1)),
+        ("DROP TABLE zz_meta_chg.d", &["d"], (0, 0)),
+    ];
+    for (i, (change, out, counted)) in (50u64..).step_by(2).zip(cases) {
+        run(&q, &mut qrx, i, &format!("BEGIN TRAN; {change}")).await;
+        let o = objects_of(&m, &mut rx, "zz_meta_chg").await;
+        run(&q, &mut qrx, i + 1, "ROLLBACK").await;
+        let o = o.unwrap_or_else(|e| panic!("{change}: {e:?}"));
+        let names: Vec<&str> = o.tables.iter().chain(&o.views).map(String::as_str).collect();
+        let expected: Vec<&str> = committed.iter().copied().filter(|n| !out.contains(n)).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, expected, "{change}: {o:?}");
+        assert_eq!((o.changing.tables, o.changing.views), counted, "{change}: {o:?}");
+    }
+    drop(m);
+    run(&q, &mut qrx, 90, DROP_CHG).await;
 }
 
 /// While another session drops a check or a default of the table itself, not committed yet, the

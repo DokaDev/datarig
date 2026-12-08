@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/integration_mssql.rs
+expression: "screen(&mut app, 80, 24)"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +
+│  ＋  New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ it-mssql / datarig
+│  ▾ ●   it-mssql      ││  1                                                   │
+│    ▾ datarig default ││                                                      │
+│      ▸ dbo           ││                                                      │
+│      ▸ guest         ││                                                      │
+│      ▾ zz_tui_chg    ││                                                      │
+│        ▾ Tables      ││                                                      │
+│          ▸ zz_kept   ││                                                      │
+│            ⟳ 1 chang…││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  it-mssql │ 1 object being changed by another session; r after it e… EN

@@ -26,7 +26,7 @@
 //! is not allowed, in the error color, and, opened, the profiles that use it. Circles stand for a
 //! profile's connection alone (and for the marks with icons off).
 
-use crate::app::action::Action;
+use crate::app::action::{Action, ExplorerAction};
 use crate::app::environments::rules_parts;
 use crate::app::explorer::{Row, RowKind};
 use crate::app::hover::PointerOn;
@@ -841,7 +841,8 @@ pub(crate) fn row_name(app: &App, row: &Row) -> String {
 /// The whole text of the row under the explorer's cursor, for the status bar, when it is a
 /// tunnel preset (or why its connection was lost), part of a table's structure (the explorer is
 /// narrow, and cuts the details of deep lines) or an object with storage: its name and its
-/// estimates in words, also when it has none yet. A structure that could not be read shows why
+/// estimates in words, also when it has none yet, or the objects another session's schema
+/// change holds (why they are not listed). A structure that could not be read shows why
 /// alone (the reason and what to do), which the explorer's line wraps in "structure
 /// unavailable".
 pub(crate) fn line_preview(app: &App) -> Option<String> {
@@ -861,6 +862,11 @@ pub(crate) fn line_preview(app: &App) -> Option<String> {
         return Some(text.trim().to_string()).filter(|t| !t.is_empty());
     }
     let (tree, n) = row_node(app, &row)?;
+    // Objects another session's schema change holds: why they are not listed, and what to do.
+    if let Node::Changing(i, g) = n {
+        let key = app.key_for(Action::Explorer(ExplorerAction::Refresh), Ctx::Explorer);
+        return Some(app.i18n.msg(&Msg::TreeChangingReason { count: tree.changing(i, g) as u64, key }).to_string());
+    }
     if let (Node::Object(..), Some(stats)) = (n, row_stats(app, &row)) {
         return Some(format!("{}{}{}", tree.label(n, &app.i18n).0, " ".repeat(STATS_GAP), full_stats(app, stats)));
     }

@@ -29,6 +29,7 @@ fn objects(s: usize, per_schema: usize) -> SchemaObjects {
         views: views.into_iter().map(name).collect(),
         materialized: Default::default(),
         stats,
+        changing: Default::default(),
     }
 }
 
