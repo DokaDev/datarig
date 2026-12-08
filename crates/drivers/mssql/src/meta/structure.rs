@@ -8,6 +8,25 @@
 //!
 //! Expressions (a default, a computed column, a check, an index's filter) are the server's own
 //! text: it keeps them in its own form (`([total]>=(0))`), not as they were written.
+//!
+//! **Another session's schema change.** A change not committed yet (an `ALTER`, a `CREATE`, a
+//! `DROP` in an open transaction) holds the catalogue's rows of what it changes, and the session
+//! reads none of them (it reads committed rows, and gives up rather than wait for a lock:
+//! [`DbError::Locked`]). Each part of a table is read by the table's own number (its columns,
+//! indexes, foreign keys, checks and triggers by `object_id`, `parent_object_id` or
+//! `parent_id`), so the server passes that table's rows alone: a change of the table makes the
+//! read give up, and most changes of another table are not in the way. The plan of a read by the
+//! table's number does not hang on the first table it is run for ([`BY_PARENT`]), which could
+//! make it read every object. Nothing is read past a held row, so a part being changed is never
+//! left out of what is shown. Some reads pass other tables' rows all the same, and give up
+//! beside their changes: a trigger's events
+//! (`sys.trigger_events`, beside a trigger made on another table), and the name and columns of
+//! a table a foreign key references, while that table is being changed. The estimates of rows
+//! and size (`sys.partitions`) are not read by the table alone either: beside a table made or
+//! dropped, or a column or an index added, not committed yet, they are unknown, and the rest is
+//! shown. The table's own row is read again after its parts ([`unchanged`]): changed meanwhile
+//! (a change committed between two of the reads), the read gives up too, rather than show parts
+//! of before and after it.
 
 use super::{TYPE_COLUMNS, base_at, big, flag, int, name, rows, text, type_at};
 use crate::connect::Conn;
@@ -20,18 +39,33 @@ use datarig_core::driver::structure::{
 use datarig_core::sql::ident::mssql::quote_ident;
 use tiberius::Row;
 
-/// A table or view of the tree: its number and whether it is a view.
-#[derive(Clone, Copy, Debug)]
+/// A table or view of the tree: its number, whether it is a view, and when it was last changed
+/// (`modify_date`, as text).
+#[derive(Clone, Debug)]
 pub(crate) struct Object {
     pub(crate) id: i32,
     pub(crate) view: bool,
+    pub(crate) modified: String,
+}
+
+/// Table or view `o` (`schema.table`) found again after its parts were read: the same object,
+/// not changed since. Changed meanwhile (a schema change of it committed between two of the
+/// reads: they may be of before and after it), or another object of that name now (dropped
+/// and made again), [`DbError::Locked`], as for a change not committed yet; held by such a
+/// change, [`DbError::Locked`] too; none, [`DbError::NotFound`].
+pub(crate) async fn unchanged(conn: &mut Conn, schema: &str, table: &str, o: &Object) -> Result<(), DbError> {
+    match object(conn, schema, table).await? {
+        again if again.id == o.id && again.modified == o.modified => Ok(()),
+        _ => Err(DbError::Locked),
+    }
 }
 
 /// Table or view `schema.name`, as the tree lists it ([`DbError::NotFound`] when there is none,
 /// or the user may not see it). Names compare as the database's collation compares them.
 pub(crate) async fn object(conn: &mut Conn, schema: &str, table: &str) -> Result<Object, DbError> {
     let sql = format!(
-        "SELECT o.object_id, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int) \
+        "SELECT o.object_id, CAST(CASE o.type WHEN 'V' THEN 1 ELSE 0 END AS int), \
+             CONVERT(nvarchar(30), o.modify_date, 126) \
          FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id \
          WHERE s.name = @P1 AND o.name = @P2 AND {} AND {}",
         super::OWN_SCHEMAS,
@@ -39,7 +73,7 @@ pub(crate) async fn object(conn: &mut Conn, schema: &str, table: &str) -> Result
     );
     let found = rows(conn, &sql, &[&schema, &table]).await?;
     let row = found.first().ok_or(DbError::NotFound)?;
-    Ok(Object { id: int(row, 0), view: flag(row, 1) })
+    Ok(Object { id: int(row, 0), view: flag(row, 1), modified: name(row, 2) })
 }
 
 /// A column as the catalogue has it, with what the DDL of its table needs beyond the
@@ -196,11 +230,15 @@ pub(crate) fn names(list: &[String]) -> String {
     list.iter().map(|n| quote_ident(n)).collect::<Vec<_>>().join(", ")
 }
 
-/// The indexes of object `id` (not a heap's row store), by name.
+/// The indexes of object `id` (not a heap's row store), by name. Sorted by the name as an
+/// expression (`i.name + N''`): sorted by the column itself, the server reads the indexes of
+/// every object in name order, and gives up beside a table made, dropped or indexed in another
+/// session; this way it reads the object's alone, then sorts them.
 pub(crate) async fn indexes(conn: &mut Conn, id: i32) -> Result<Vec<IndexRow>, DbError> {
     let sql = "SELECT i.index_id, i.name, i.type_desc, CAST(i.is_unique AS int), CAST(i.is_primary_key AS int), \
              CAST(i.is_unique_constraint AS int), CAST(i.is_disabled AS int), i.filter_definition \
-         FROM sys.indexes i WHERE i.object_id = @P1 AND i.index_id > 0 AND i.is_hypothetical = 0 ORDER BY i.name";
+         FROM sys.indexes i WHERE i.object_id = @P1 AND i.index_id > 0 AND i.is_hypothetical = 0 \
+         ORDER BY i.name + N''";
     let mut out: Vec<IndexRow> = rows(conn, sql, &[&id])
         .await?
         .iter()
@@ -240,20 +278,28 @@ pub(crate) struct ForeignKeys {
     /// The table's own columns of each key the server lists without the table it references
     /// (no name, no columns: the user may not see that table). Such a key is not known whole.
     pub(crate) unseen: Vec<Vec<String>>,
+    /// The names of the disabled keys (`NOCHECK CONSTRAINT`), by name.
+    pub(crate) disabled: Vec<String>,
 }
 
-/// The foreign keys of table `id` ([`ForeignKeys`]).
+/// The foreign keys of table `id` ([`ForeignKeys`]). Their columns are read by the table's
+/// number too (`fkc.parent_object_id`): found by each key alone, the server may pass the columns
+/// of every key, and give up beside another table's change. The server starts from those
+/// columns whatever its guess of the table's keys, so the disabled keys are read here too, not
+/// found by their table's number alone ([`BY_PARENT`]).
 pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys, DbError> {
     let sql = "SELECT fk.object_id, fk.name, OBJECT_SCHEMA_NAME(fk.referenced_object_id), \
              OBJECT_NAME(fk.referenced_object_id), CAST(fk.delete_referential_action AS int), \
-             CAST(fk.update_referential_action AS int), pc.name, rc.name \
+             CAST(fk.update_referential_action AS int), pc.name, rc.name, CAST(fk.is_disabled AS int) \
          FROM sys.foreign_keys fk JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
              JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id \
              LEFT JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id \
                  AND rc.column_id = fkc.referenced_column_id \
-         WHERE fk.parent_object_id = @P1 ORDER BY fk.name, fk.object_id, fkc.constraint_column_id";
+         WHERE fk.parent_object_id = @P1 AND fkc.parent_object_id = @P1 \
+         ORDER BY fk.name, fk.object_id, fkc.constraint_column_id";
     // Each key, and whether all it references was seen.
     let mut read: Vec<(i32, ForeignKey, bool)> = Vec::new();
+    let mut disabled = Vec::new();
     for r in rows(conn, sql, &[&id]).await? {
         if read.last().is_none_or(|(k, ..)| *k != int(&r, 0)) {
             let fk = ForeignKey {
@@ -267,6 +313,9 @@ pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys
                 definition: String::new(),
             };
             let seen = text(&r, 2).is_some() && text(&r, 3).is_some();
+            if flag(&r, 8) {
+                disabled.push(fk.name.clone());
+            }
             read.push((int(&r, 0), fk, seen));
         }
         if let Some((_, fk, seen)) = read.last_mut() {
@@ -276,7 +325,7 @@ pub(crate) async fn foreign_keys(conn: &mut Conn, id: i32) -> Result<ForeignKeys
             fk.ref_columns.push(referenced.unwrap_or_default());
         }
     }
-    let mut out = ForeignKeys::default();
+    let mut out = ForeignKeys { disabled, ..ForeignKeys::default() };
     for (_, mut fk, seen) in read {
         if seen {
             fk.definition = fk_definition(&fk);
@@ -314,14 +363,24 @@ fn fk_definition(fk: &ForeignKey) -> String {
     out
 }
 
+/// Ends a read of a table's parts found by their table's number alone (`parent_object_id`,
+/// `parent_id`): its plan is made for an object of no parts (number 1) rather than for the table
+/// it is first run for. Made for a table numbered beyond the catalogue's statistics (one made
+/// since they were taken), the server guesses that it has as many parts as the average object,
+/// the many objects of no table counted in, and reads every object rather than the table's parts:
+/// beside another table's change, not committed yet, it gives up. Seen on a new database.
+const BY_PARENT: &str = "OPTION (OPTIMIZE FOR (@P1 = 1))";
+
 /// The checks of table `id`, by name; `columns` are the table's, for the ones each reads (its
 /// own column's, or those its text names: the server writes every column `[name]`). A disabled
 /// one's definition says so.
 pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Result<Vec<CheckConstraint>, DbError> {
-    let sql = "SELECT cc.name, cc.definition, COL_NAME(cc.parent_object_id, cc.parent_column_id), \
+    let sql = format!(
+        "SELECT cc.name, cc.definition, COL_NAME(cc.parent_object_id, cc.parent_column_id), \
              CAST(cc.is_disabled AS int) \
-         FROM sys.check_constraints cc WHERE cc.parent_object_id = @P1 ORDER BY cc.name";
-    Ok(rows(conn, sql, &[&id])
+         FROM sys.check_constraints cc WHERE cc.parent_object_id = @P1 ORDER BY cc.name {BY_PARENT}"
+    );
+    Ok(rows(conn, &sql, &[&id])
         .await?
         .iter()
         .map(|r| {
@@ -347,10 +406,12 @@ pub(crate) async fn checks(conn: &mut Conn, id: i32, columns: &[Column]) -> Resu
 /// when the server gives none: made `WITH ENCRYPTION`, or not shown to the user). SQL Server's
 /// triggers run once per statement.
 pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, Option<String>)>, DbError> {
-    let sql = "SELECT tr.object_id, tr.name, CAST(tr.is_instead_of_trigger AS int), CAST(tr.is_disabled AS int), \
+    let sql = format!(
+        "SELECT tr.object_id, tr.name, CAST(tr.is_instead_of_trigger AS int), CAST(tr.is_disabled AS int), \
              OBJECT_DEFINITION(tr.object_id) \
-         FROM sys.triggers tr WHERE tr.parent_id = @P1 ORDER BY tr.name";
-    let mut out: Vec<(i32, Trigger, Option<String>)> = rows(conn, sql, &[&id])
+         FROM sys.triggers tr WHERE tr.parent_id = @P1 ORDER BY tr.name {BY_PARENT}"
+    );
+    let mut out: Vec<(i32, Trigger, Option<String>)> = rows(conn, &sql, &[&id])
         .await?
         .iter()
         .map(|r| {
@@ -386,16 +447,22 @@ pub(crate) async fn triggers(conn: &mut Conn, id: i32) -> Result<Vec<(Trigger, O
 }
 
 /// The server's estimates of table `id`'s rows (of its heap or clustered index) and size
-/// ([`super::size_of`]).
-async fn estimates(conn: &mut Conn, id: i32) -> Result<(Option<u64>, Option<u64>), DbError> {
+/// ([`super::size_of`]); `None` when another session's schema change holds rows they pass
+/// (`sys.partitions` is not read by the table alone: a table made or dropped and not committed
+/// yet is in the way of any other's), as they are not known then.
+async fn estimates(conn: &mut Conn, id: i32) -> Result<Option<(Option<u64>, Option<u64>)>, DbError> {
     let sql = format!(
         "SELECT (SELECT CAST(SUM(p.rows) AS bigint) FROM sys.partitions p \
                  WHERE p.object_id = @P1 AND p.index_id IN (0, 1)), {}",
         super::size_of("@P1")
     );
-    let found = rows(conn, &sql, &[&id]).await?;
+    let found = match rows(conn, &sql, &[&id]).await {
+        Ok(found) => found,
+        Err(DbError::Locked) => return Ok(None),
+        Err(e) => return Err(e),
+    };
     let count = |i: usize| found.first().and_then(|r| big(r, i)).and_then(|n| u64::try_from(n).ok());
-    Ok((count(0), count(1)))
+    Ok(Some((count(0), count(1))))
 }
 
 /// What a structure shows of column `c`.
@@ -435,7 +502,11 @@ pub(crate) async fn structure(conn: &mut Conn, schema: &str, table: &str) -> Res
     s.columns = cols.iter().map(structure_column).collect();
     let ixs = indexes(conn, o.id).await?;
     if !o.view {
-        (s.estimated_rows, s.total_bytes) = estimates(conn, o.id).await?;
+        match estimates(conn, o.id).await? {
+            Some(e) => (s.estimated_rows, s.total_bytes) = e,
+            // Not known: the explorer keeps those of the schema's list.
+            None => s.estimates = false,
+        }
         let fks = foreign_keys(conn, o.id).await?;
         if !fks.unseen.is_empty() {
             s.hidden.push(StructureGroup::ForeignKeys);
@@ -458,6 +529,7 @@ pub(crate) async fn structure(conn: &mut Conn, schema: &str, table: &str) -> Res
     // An indexed view's indexes too.
     s.indexes = ixs.iter().map(|ix| index_of(ix, schema, table)).collect();
     s.triggers = triggers(conn, o.id).await?.into_iter().map(|(t, _)| t).collect();
+    unchanged(conn, schema, table, &o).await?;
     Ok(s)
 }
 
@@ -520,5 +592,6 @@ pub(crate) async fn order_keys(conn: &mut Conn, schema: &str, table: &str) -> Re
             })
             .collect(),
     );
+    unchanged(conn, schema, table, &o).await?;
     Ok(out)
 }

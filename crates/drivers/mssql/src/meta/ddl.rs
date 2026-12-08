@@ -42,7 +42,7 @@ pub(crate) async fn ddl(conn: &mut Conn, home: &str, object: &DdlObject) -> Resu
         DdlObject::Index { schema, name } => index_ddl(conn, home, schema, name).await,
         DdlObject::Trigger { schema, name, .. } => {
             let found = named_objects(conn, schema, name, &["TR"]).await?;
-            let (id, _) = found.first().ok_or(DbError::NotFound)?;
+            let (id, ..) = found.first().ok_or(DbError::NotFound)?;
             module(conn, home, schema, name, *id).await
         }
         // A trigger runs statements of its own: it calls no function.
@@ -56,7 +56,7 @@ async fn relation(conn: &mut Conn, home: &str, schema: &str, name: &str, o: Obje
     if o.view {
         return module(conn, home, schema, name, o.id).await;
     }
-    let text = table_script(conn, schema, name, o.id).await?;
+    let text = table_script(conn, schema, name, &o).await?;
     Ok(verbatim(home, schema, name, text))
 }
 
@@ -78,19 +78,25 @@ async fn index_ddl(conn: &mut Conn, home: &str, schema: &str, name: &str) -> Res
     }
 }
 
-/// The objects of `schema` named `name` of the `sys.objects` types `types`, with their types.
+/// The objects of `schema` named `name` of the `sys.objects` types `types`, with their types and
+/// when each was last changed (as [`Object::modified`]).
 async fn named_objects(
     conn: &mut Conn,
     schema: &str,
     name: &str,
     types: &[&str],
-) -> Result<Vec<(i32, String)>, DbError> {
+) -> Result<Vec<(i32, String, String)>, DbError> {
     let list = types.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(", ");
     let sql = format!(
-        "SELECT o.object_id, RTRIM(o.type) FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id \
+        "SELECT o.object_id, RTRIM(o.type), CONVERT(nvarchar(30), o.modify_date, 126) \
+         FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id \
          WHERE s.name = @P1 AND o.name = @P2 AND o.type IN ({list}) AND o.is_ms_shipped = 0 ORDER BY o.type"
     );
-    Ok(rows(conn, &sql, &[&schema, &name]).await?.iter().map(|r| (int(r, 0), super::name(r, 1))).collect())
+    Ok(rows(conn, &sql, &[&schema, &name])
+        .await?
+        .iter()
+        .map(|r| (int(r, 0), super::name(r, 1), super::name(r, 2)))
+        .collect())
 }
 
 /// A module's text as the server keeps it.
@@ -183,7 +189,8 @@ pub(crate) struct TableParts {
     pub(crate) triggers: Vec<(String, Option<String>, bool)>,
 }
 
-async fn table_script(conn: &mut Conn, schema: &str, name: &str, id: i32) -> Result<String, DbError> {
+async fn table_script(conn: &mut Conn, schema: &str, name: &str, o: &Object) -> Result<String, DbError> {
+    let id = o.id;
     let kind = table_kind(conn, id).await?;
     if let Some(word) = kind.refused {
         return Err(DbError::KindUnsupported(word.to_string()));
@@ -200,18 +207,12 @@ async fn table_script(conn: &mut Conn, schema: &str, name: &str, id: i32) -> Res
         indexes: indexes(conn, id).await?,
         checks: checks(conn, id, &columns).await?,
         foreign_keys: fks.keys,
-        disabled_foreign_keys: disabled_foreign_keys(conn, id).await?,
+        disabled_foreign_keys: fks.disabled,
         triggers: structure::triggers(conn, id).await?.into_iter().map(|(t, text)| (t.name, text, t.enabled)).collect(),
         columns,
     };
+    structure::unchanged(conn, schema, name, o).await?;
     write_table(&parts)
-}
-
-/// The names of table `id`'s disabled foreign keys.
-async fn disabled_foreign_keys(conn: &mut Conn, id: i32) -> Result<Vec<String>, DbError> {
-    let sql = "SELECT fk.name FROM sys.foreign_keys fk WHERE fk.parent_object_id = @P1 AND fk.is_disabled = 1 \
-         ORDER BY fk.name";
-    Ok(rows(conn, sql, &[&id]).await?.iter().map(|r| name(r, 0)).collect())
 }
 
 /// A table's DDL: its `CREATE TABLE` with its columns and constraints, its disabled checks and
@@ -387,14 +388,17 @@ async fn named(conn: &mut Conn, home: &str, typed: &str, schema: Option<&str>) -
         let found = named_objects(conn, &schema, name, types_of(wanted)).await?;
         match found.as_slice() {
             [] => continue,
-            [(id, t)] => {
+            [(id, t, modified)] => {
                 return match t.as_str() {
-                    "U" | "V" => relation(conn, home, &schema, name, Object { id: *id, view: t == "V" }).await,
+                    "U" | "V" => {
+                        let o = Object { id: *id, view: t == "V", modified: modified.clone() };
+                        relation(conn, home, &schema, name, o).await
+                    }
                     _ => module(conn, home, &schema, name, *id).await,
                 };
             }
             many => {
-                let mut kinds: Vec<ObjectKind> = many.iter().filter_map(|(_, t)| kind_of(t)).collect();
+                let mut kinds: Vec<ObjectKind> = many.iter().filter_map(|(_, t, _)| kind_of(t)).collect();
                 kinds.sort();
                 kinds.dedup();
                 return Err(DbError::Ambiguous(kinds));

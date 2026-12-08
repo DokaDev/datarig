@@ -37,7 +37,14 @@ a table's structure, the keys, a DDL) never wait inside the server for another s
 When a lock is in the way, datarig asks again three times within about 0.6 s, so a lock the
 server holds only for a moment (as it does while it updates the statistics of its own catalogue
 after tables were created or dropped) does not show. A schema change another session has not
-committed still makes the lookup say the object is locked, after those 0.6 s
+committed makes the lookup say the table being changed is locked, after those 0.6 s, until the
+change is committed or rolled back: never a structure or a DDL the change may still undo. The
+structure and the DDL of another table read beside most such changes. Beside some (a table
+made or dropped, a column or an index added), its estimates of rows and size are not read: the
+explorer keeps those of the schema's list. They still say locked while a table it references by a
+foreign key is being changed, or a trigger is being made on another table. The tables of a
+schema, the keys and the completion's list of objects still say locked while any such change
+is held
 ([#689](https://github.com/DokaDev/datarig/issues/689)).
 
 **Dates and `sql_variant` in SQL.** SQL Server reads a `datetime` or a `smalldatetime` written

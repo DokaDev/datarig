@@ -9,11 +9,11 @@
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`,
-//! `zz_meta_lock`, `zz_meta_ddl`, `zz_fkvis` and `zz_it_rel_<pid>`, `zz_it_rel2_<pid>`,
-//! `zz_it_vis_<pid>` of the profile's database, dropped before and after; two tests also make a
-//! login and user (`zz_fkvis`, `zz_it_vis_<pid>`) through `DATARIG_TEST_MSSQL_ADMIN_URL` (a login
-//! that may make logins; unset, they print `SKIPPED`). The
-//! tests run one at a time ([`SERIAL`]): a schema change one leaves uncommitted would make
+//! `zz_meta_lock`, `zz_meta_other`, `zz_meta_own`, `zz_meta_ddl`, `zz_fkvis` and
+//! `zz_it_rel_<pid>`, `zz_it_rel2_<pid>`, `zz_it_vis_<pid>` of the profile's database, dropped
+//! before and after; two tests also make a login and user (`zz_fkvis`, `zz_it_vis_<pid>`)
+//! through `DATARIG_TEST_MSSQL_ADMIN_URL` (a login that may make logins; unset, they print
+//! `SKIPPED`). The tests run one at a time ([`SERIAL`]): a schema change one leaves uncommitted would make
 //! another's catalogue read give up.
 
 use datarig_core::driver::keys::KeyCatalog;
@@ -420,8 +420,9 @@ async fn a_read_behind_another_sessions_schema_change_gives_up_within_a_second()
     })
     .await;
     assert!(keys.is_ok(), "{keys:?}");
-    // A schema change of another table, not committed, is in the way too: the structure reads
-    // the catalogue's foreign keys, checks and triggers by views that pass every table's rows.
+    // A schema change of another table, not committed, is not in the way of this table's
+    // structure: its parts are read by the table's own number, and the change holds none of
+    // them.
     run(&q, &mut qrx, 6, "BEGIN TRAN; CREATE TABLE zz_meta_lock.zz_other (a int NOT NULL)").await;
     m.send(DbCommand::LoadStructure { schema: "zz_meta_lock".into(), table: "zz_t".into() });
     let result = meta(&mut rx, |e| match e {
@@ -429,7 +430,7 @@ async fn a_read_behind_another_sessions_schema_change_gives_up_within_a_second()
         _ => None,
     })
     .await;
-    assert!(matches!(result, Err(DbError::Locked)), "{result:?}");
+    assert!(result.is_ok(), "{result:?}");
     run(&q, &mut qrx, 7, "ROLLBACK").await;
     m.send(DbCommand::LoadStructure { schema: "zz_meta_lock".into(), table: "zz_t".into() });
     let result = meta(&mut rx, |e| match e {
@@ -440,6 +441,163 @@ async fn a_read_behind_another_sessions_schema_change_gives_up_within_a_second()
     assert!(result.is_ok(), "{result:?}");
     drop(m);
     run(&q, &mut qrx, 8, "DROP TABLE zz_meta_lock.zz_t; EXEC (N'DROP SCHEMA zz_meta_lock')").await;
+}
+
+/// While another session holds a schema change of another table, not committed yet (an `ALTER`,
+/// a `CREATE`), a table's structure, order keys and DDL read whole: the catalogue rows the change
+/// holds are another object's, and the table's parts are read by its own number. Its estimates
+/// may be unknown then (a table made and not committed yet is in the way of reading them). The
+/// table being changed still answers that it is locked.
+#[tokio::test]
+async fn a_tables_structure_reads_while_another_table_is_being_changed() {
+    use datarig_core::driver::ddl::DdlObject;
+    let Some(url) = url("a_tables_structure_reads_while_another_table_is_being_changed") else { return };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    let drop_all = "DROP TABLE IF EXISTS zz_meta_other.t, zz_meta_other.o, zz_meta_other.p, zz_meta_other.n; \
+         IF SCHEMA_ID(N'zz_meta_other') IS NOT NULL EXEC (N'DROP SCHEMA zz_meta_other')";
+    run(&q, &mut qrx, 1, drop_all).await;
+    for (i, sql) in (2u64..).zip([
+        "CREATE SCHEMA zz_meta_other",
+        "CREATE TABLE zz_meta_other.p (id int NOT NULL CONSTRAINT zz_mo_p_pk PRIMARY KEY)",
+        "CREATE TABLE zz_meta_other.t (id int NOT NULL CONSTRAINT zz_mo_t_pk PRIMARY KEY, \
+             p int NULL CONSTRAINT zz_mo_t_p FOREIGN KEY REFERENCES zz_meta_other.p (id), \
+             n int NOT NULL CONSTRAINT zz_mo_t_n CHECK (n > 0) CONSTRAINT zz_mo_t_d DEFAULT (1))",
+        "CREATE INDEX zz_mo_t_i ON zz_meta_other.t (n)",
+        "CREATE TRIGGER zz_meta_other.zz_mo_t_tr ON zz_meta_other.t AFTER INSERT AS SET NOCOUNT ON;",
+        "CREATE TABLE zz_meta_other.o (a int NULL)",
+    ]) {
+        run(&q, &mut qrx, i, sql).await;
+    }
+    let (m, mut rx) = open(&url, SessionRole::Meta).await;
+    let read = async |m: &Session, rx: &mut UnboundedReceiver<DbEvent>, table: &str| {
+        m.send(DbCommand::LoadStructure { schema: "zz_meta_other".into(), table: table.into() });
+        meta(rx, |e| match e {
+            DbEvent::Structure { result, .. } => Some(result.map(|s| *s)),
+            _ => None,
+        })
+        .await
+    };
+    let whole = read(&m, &mut rx, "t").await.expect("the structure, nothing held");
+    let t_ddl =
+        ddl_text(ddl(&m, &mut rx, 20, DdlObject::Relation { schema: "zz_meta_other".into(), name: "t".into() }).await);
+    for held in ["ALTER TABLE zz_meta_other.o ADD b int NULL", "CREATE TABLE zz_meta_other.n (a int NULL)"] {
+        run(&q, &mut qrx, 30, &format!("BEGIN TRAN; {held}")).await;
+        let s = read(&m, &mut rx, "t").await;
+        // The structure but its estimates.
+        let known = |s: &TableStructure| TableStructure {
+            estimated_rows: None,
+            total_bytes: None,
+            estimates: true,
+            ..s.clone()
+        };
+        assert_eq!(s.as_ref().ok().map(known), Some(known(&whole)), "{held}: {s:?}");
+        if held.starts_with("CREATE") {
+            assert_eq!(s.as_ref().map(TableStructure::stats), Ok(None), "{held}: the estimates are not known");
+        }
+        m.send(DbCommand::LoadTableKeys { id: 31, schema: "zz_meta_other".into(), table: "t".into() });
+        let keys = meta(&mut rx, |e| match e {
+            DbEvent::TableKeys { id: 31, result } => Some(result),
+            _ => None,
+        })
+        .await;
+        assert_eq!(keys.map(|k| k.primary_key), Ok(vec!["id".to_string()]), "{held}");
+        let object = DdlObject::Relation { schema: "zz_meta_other".into(), name: "t".into() };
+        assert_eq!(ddl_text(ddl(&m, &mut rx, 32, object).await), t_ddl, "{held}");
+        if held.starts_with("ALTER") {
+            assert_eq!(read(&m, &mut rx, "o").await, Err(DbError::Locked), "the table being changed");
+        }
+        run(&q, &mut qrx, 33, "ROLLBACK").await;
+    }
+    assert_eq!((whole.foreign_keys.len(), whole.checks.len(), whole.triggers.len()), (1, 1, 1));
+    assert!(whole.stats().is_some(), "the estimates, nothing held");
+    drop(m);
+    run(&q, &mut qrx, 40, drop_all).await;
+}
+
+/// While another session drops a check or a default of the table itself, not committed yet, the
+/// table's structure and DDL answer that it is locked: never the table without the constraint,
+/// which the change may still roll back. Rolled back, they read whole again. A drop that begins
+/// while the table's parts are read and is rolled back soon after is not missed either.
+#[tokio::test]
+async fn a_tables_structure_is_locked_while_its_own_constraint_is_being_dropped() {
+    use datarig_core::driver::ddl::DdlObject;
+    let Some(url) = url("a_tables_structure_is_locked_while_its_own_constraint_is_being_dropped") else { return };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    let drop_all = "DROP TABLE IF EXISTS zz_meta_own.t; IF SCHEMA_ID(N'zz_meta_own') IS NOT NULL EXEC (N'DROP SCHEMA zz_meta_own')";
+    run(&q, &mut qrx, 1, drop_all).await;
+    run(&q, &mut qrx, 2, "CREATE SCHEMA zz_meta_own").await;
+    run(
+        &q,
+        &mut qrx,
+        3,
+        "CREATE TABLE zz_meta_own.t (id int NOT NULL CONSTRAINT zz_mw_t_pk PRIMARY KEY, \
+             n int NOT NULL CONSTRAINT zz_mw_t_n CHECK (n > 0) CONSTRAINT zz_mw_t_d DEFAULT (1))",
+    )
+    .await;
+    let (m, mut rx) = open(&url, SessionRole::Meta).await;
+    let read = async |m: &Session, rx: &mut UnboundedReceiver<DbEvent>| {
+        m.send(DbCommand::LoadStructure { schema: "zz_meta_own".into(), table: "t".into() });
+        meta(rx, |e| match e {
+            DbEvent::Structure { result, .. } => Some(result.map(|s| *s)),
+            _ => None,
+        })
+        .await
+    };
+    let object = || DdlObject::Relation { schema: "zz_meta_own".into(), name: "t".into() };
+    let whole = read(&m, &mut rx).await.expect("the structure, nothing held");
+    assert_eq!((whole.checks.len(), whole.columns[1].default.as_deref()), (1, Some("((1))")));
+    let t_ddl = ddl_text(ddl(&m, &mut rx, 10, object()).await);
+    for held in
+        ["ALTER TABLE zz_meta_own.t DROP CONSTRAINT zz_mw_t_n", "ALTER TABLE zz_meta_own.t DROP CONSTRAINT zz_mw_t_d"]
+    {
+        run(&q, &mut qrx, 20, &format!("BEGIN TRAN; {held}")).await;
+        let s = read(&m, &mut rx).await;
+        assert_eq!(s, Err(DbError::Locked), "{held}");
+        let d = ddl(&m, &mut rx, 21, object()).await;
+        assert!(matches!(d, Err(DbError::Locked)), "{held}: {d:?}");
+        run(&q, &mut qrx, 22, "ROLLBACK").await;
+        assert_eq!(read(&m, &mut rx).await.as_ref(), Ok(&whole), "{held}, rolled back");
+        assert_eq!(ddl_text(ddl(&m, &mut rx, 23, object()).await), t_ddl, "{held}, rolled back");
+    }
+    // A drop that begins while the parts are read, and is rolled back before the read ends:
+    // each read shows the check, or answers that the table is locked, never the table without it.
+    for i in 0..60u64 {
+        let id = 100 + i;
+        if i % 2 == 0 {
+            m.send(DbCommand::LoadStructure { schema: "zz_meta_own".into(), table: "t".into() });
+        } else {
+            m.send(DbCommand::LoadDdl { id, object: object() });
+        }
+        tokio::time::sleep(Duration::from_micros((i % 30) * 500)).await;
+        q.send(DbCommand::Execute {
+            id,
+            statements: vec![
+                "BEGIN TRAN; ALTER TABLE zz_meta_own.t DROP CONSTRAINT zz_mw_t_n; WAITFOR DELAY '00:00:00.030'; ROLLBACK"
+                    .into(),
+            ],
+            paging: PagingMode::Hold,
+            tx: TxRule::Auto,
+            max_rows: None,
+        });
+        let read = meta(&mut rx, |e| match e {
+            DbEvent::Structure { result, .. } => Some(result.map(|s| s.checks.len() == 1)),
+            DbEvent::Ddl { id: d, result } if d == id => Some(result.map(|d| ddl_text(Ok(d)).contains("zz_mw_t_n"))),
+            _ => None,
+        })
+        .await;
+        assert!(matches!(read, Ok(true) | Err(DbError::Locked)), "read {i}: {read:?}");
+        loop {
+            match next(&mut qrx).await {
+                DbEvent::Done { id: d, .. } | DbEvent::Page { id: d, .. } if d == id => break,
+                DbEvent::Failed { id: d, error, .. } if d == id => panic!("{error:?}"),
+                _ => {}
+            }
+        }
+    }
+    drop(m);
+    run(&q, &mut qrx, 30, drop_all).await;
 }
 
 /// The DDL of `object`.
