@@ -87,6 +87,20 @@ pub enum RowKind {
     SessionsEmpty,
 }
 
+/// What Enter (or a double click) does on a row ([`App::enter_action`]).
+enum Enter {
+    NewProfile,
+    OpenScript(String),
+    /// Go to the profile's own row.
+    Reveal(ProfileId),
+    AddPresets,
+    /// What the tree does on the node (of the profile's own database, or another one).
+    Tree(ProfileId, Node),
+    AuxTree(ProfileId, String, Node),
+    /// Open or close the row (a profile not connected connects, a note asks again).
+    Toggle,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub kind: RowKind,
@@ -1086,47 +1100,77 @@ impl App {
         }
     }
 
-    /// Enter (or a double click) on `row`. On a row the filter shows open, only what opens
-    /// something else (a table) runs: its own expansion does not change.
-    fn explorer_activate(&mut self, row: &Row) {
-        if row.opened
-            && !matches!(row.kind, RowKind::Node(_, Node::Object(..)) | RowKind::AuxNode(_, _, Node::Object(..)))
-        {
-            return;
+    /// What Enter (or a double click) does on `row`; `None` where it does nothing, and there
+    /// it is not offered (the hint line, the row's menu). On a row the filter shows open, only
+    /// what opens something else (a table) runs: its own expansion does not change.
+    fn enter_action(&self, row: &Row) -> Option<Enter> {
+        use RowKind as R;
+        if row.opened && !matches!(row.kind, R::Node(_, Node::Object(..)) | R::AuxNode(_, _, Node::Object(..))) {
+            return None;
         }
+        // Opened or closed (`explorer_set_open`) where that changes something.
+        let toggle = |acts: bool| acts.then_some(Enter::Toggle);
         match &row.kind {
-            RowKind::NewConnection => self.dispatch(Action::NewProfile),
-            RowKind::Script(p) => {
-                let p = p.clone();
-                self.open_script(&p);
-            }
-            RowKind::ScriptsEmpty
-            | RowKind::TunnelsEmpty
-            | RowKind::TunnelError(_)
-            | RowKind::SessionsEmpty
-            | RowKind::SessionError(_) => {}
+            R::NewConnection => Some(Enter::NewProfile),
+            R::Script(p) => Some(Enter::OpenScript(p.clone())),
+            R::ScriptsEmpty | R::TunnelsEmpty | R::TunnelError(_) | R::SessionsEmpty | R::SessionError(_) => None,
             // The profile's own row, in the connections above.
-            RowKind::TunnelUser(_, id)
-            | RowKind::EnvironmentUser(_, id)
-            | RowKind::DefaultRulesUser(id)
-            | RowKind::SessionUser(_, id) => {
-                let id = *id;
-                self.reveal_profile(id);
+            R::TunnelUser(_, id) | R::EnvironmentUser(_, id) | R::DefaultRulesUser(id) | R::SessionUser(_, id) => {
+                Some(Enter::Reveal(*id))
             }
-            RowKind::EnvironmentPresets => self.add_environment_presets(),
-            RowKind::Node(id, n) => {
-                let id = *id;
+            R::EnvironmentPresets => self.environments().is_empty().then_some(Enter::AddPresets),
+            R::Node(id, n) => self.conns.get(*id).filter(|c| c.tree.activates(*n)).map(|_| Enter::Tree(*id, *n)),
+            R::AuxNode(id, db, n) => {
+                self.conns.aux(*id, db).filter(|a| a.tree.activates(*n)).map(|_| Enter::AuxTree(*id, db.clone(), *n))
+            }
+            // A profile not connected connects; one connecting waits.
+            R::Profile(id) | R::ProfileError(id) => toggle(self.conns.state(*id) != NodeState::Connecting),
+            // Asked again: the list that could not be read (not while it is read).
+            R::DatabasesNote(id) => toggle(matches!(self.conns.get(*id).map(|c| &c.databases), Some(Some(Err(_))))),
+            // The database's session opens again (`ensure_aux`), unless it is open.
+            R::DatabaseNote(id, db) => toggle(
+                self.conns.get(*id).is_some_and(|c| c.connected && c.resolved.is_some())
+                    && self.conns.aux(*id, db).is_none_or(|a| a.session.is_none()),
+            ),
+            R::ConnectionsHeader
+            | R::Folder(_)
+            | R::Database(..)
+            | R::ScriptsHeader
+            | R::ScriptFolder(_)
+            | R::TunnelsHeader
+            | R::Tunnel(_)
+            | R::EnvironmentsHeader
+            | R::DefaultRules
+            | R::Environment(_)
+            | R::SessionsHeader
+            | R::Session(_) => toggle(self.row_expanded(row).is_some()),
+        }
+    }
+
+    /// Whether Enter does something on `row` (where the hint line and the row's menu offer it).
+    pub(crate) fn enter_acts(&self, row: &Row) -> bool {
+        self.enter_action(row).is_some()
+    }
+
+    /// Enter (or a double click) on `row`: what [`App::enter_action`] says.
+    fn explorer_activate(&mut self, row: &Row) {
+        let Some(enter) = self.enter_action(row) else { return };
+        match enter {
+            Enter::NewProfile => self.dispatch(Action::NewProfile),
+            Enter::OpenScript(p) => self.open_script(&p),
+            Enter::Reveal(id) => self.reveal_profile(id),
+            Enter::AddPresets => self.add_environment_presets(),
+            Enter::Tree(id, n) => {
                 let Some(c) = self.conns.get_mut(id) else { return };
-                let a = c.tree.activate(*n);
+                let a = c.tree.activate(n);
                 self.tree_action(id, a);
             }
-            RowKind::AuxNode(id, db, n) => {
-                let (id, db) = (*id, db.clone());
+            Enter::AuxTree(id, db, n) => {
                 let Some(a) = self.conns.aux_mut(id, &db) else { return };
-                let action = a.tree.activate(*n);
+                let action = a.tree.activate(n);
                 self.aux_tree_action(id, &db, action);
             }
-            _ => self.explorer_set_open(row, None),
+            Enter::Toggle => self.explorer_set_open(row, None),
         }
     }
 

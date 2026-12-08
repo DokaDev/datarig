@@ -821,6 +821,20 @@ impl Tree {
         }
     }
 
+    /// Whether [`Tree::activate`] does something on `node`: an object opens, a foreign key goes
+    /// to its table, a node with something under it toggles.
+    pub fn activates(&self, node: Node) -> bool {
+        match node {
+            Node::Object(i, g, j) => self.object_name(i, g, j).is_some(),
+            Node::StructItem(i, g, j, StructureGroup::ForeignKeys, k)
+            | Node::StructDetail(i, g, j, StructureGroup::ForeignKeys, k, _)
+            | Node::StructColumn(i, g, j, StructureGroup::ForeignKeys, k, _) => {
+                self.object_view(i, g, j).and_then(|v| v.loaded()).is_some_and(|s| k < s.foreign_keys.len())
+            }
+            n => self.is_expanded(n).is_some(),
+        }
+    }
+
     /// Reload what `node` shows (`None`: the profile itself, i.e. the schemas). With the table
     /// structure (`structured`) an open object, or anything of its structure, reads its
     /// structure again; otherwise its schema's objects are listed again.
