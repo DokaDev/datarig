@@ -41,4 +41,4 @@ expression: text
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 ╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
- NORMAL  it-mssql │ 1 object being changed by another session; r after it ends          │ Enter open · Tab next pane EN
+ NORMAL  it-mssql │ 1 object being changed by another session; r after it ends        │ r read again · Tab next pane EN
