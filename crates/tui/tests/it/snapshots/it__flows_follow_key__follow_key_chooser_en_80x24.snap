@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_follow_key.rs
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
+"│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │"
+"│  ▾ ●   local-pg      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│" Hidden by multi-width symbols: [(41, " ")]
+"│    ▾ datarig default ││  2▎SELECT * FROM shop.users WHERE id <= 8;           │"
+"│      ▸ analytics     ││  3                                                   │"
+"│      ▸ public        ││  4 SELECT u.name, o.status, o.total_amount           │"
+"│      ▸ shop          ││  5 FROM shop.orders o                                │"
+"│           ╭ Which rows that reference this row? ─────────────────╮           │"
+"│           │ /                                                    │───────────╯"
+"│           │                                                      │ · I ──────╮"
+"│           │ shop.order_items · order_items_order_fk (order_id)   │           │"
+"│           │ shop.shipments · shipments_order_fk (order_id)       │: 7        │"
+"│           ╰────── ↑↓ select · / filter · Enter pick · Esc close ─╯id         │"
+"│                      ││ 1 │     5 │          7 │ paid││                      │"
+"│                      ││ 2 │     6 │          8 │ paid││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"│                      ││                              ││                      │"
+"╰──────────────────────╯╰──────────────────────────────╯╰──────────────────────╯"
+" NORMAL  local-pg │ 2 rows · 0ms                                             EN "

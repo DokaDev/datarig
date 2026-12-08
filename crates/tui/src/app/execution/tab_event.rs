@@ -1270,6 +1270,7 @@ impl App {
         // The server answered the tab's query with its rows: it ran.
         if let Some(q) = landed {
             self.filter_history_record(id, &q);
+            self.follow_landed(id, &q);
         }
         // The rows of a table tab's query: its columns' values are remembered.
         if rows_for == Some(None) {

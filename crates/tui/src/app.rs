@@ -52,6 +52,7 @@ pub mod filter_history;
 pub mod filter_value;
 pub mod folder_pick;
 pub mod folder_read;
+pub mod follow_key;
 mod format;
 pub mod grid_search;
 pub mod grid_summary;

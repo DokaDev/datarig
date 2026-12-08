@@ -1528,6 +1528,28 @@ impl TabManager {
             .map(|t| t.id)
     }
 
+    /// The table tab of `table` on `profile` in `database` whose filter applied is exactly
+    /// `filter` (the text as written), if one is open.
+    pub fn find_table_filtered(
+        &self,
+        profile: ProfileId,
+        database: Option<&str>,
+        table: &TableRef,
+        filter: &str,
+    ) -> Option<TabId> {
+        self.tabs
+            .iter()
+            .find(|t| {
+                t.is_table()
+                    && t.profile == Some(profile)
+                    && t.context.database.as_deref() == database
+                    && t.doc.table.as_ref() == Some(table)
+                    && t.doc.table_query.as_ref().and_then(|q| super::table_query::filter_text(q.applied()))
+                        == Some(filter)
+            })
+            .map(|t| t.id)
+    }
+
     /// The DDL tab of `object` on `profile` in `database` (`None`: the profile's own), if one
     /// is open: asked for as `object`, or read as what `object` names (a name typed with `:ddl`
     /// that turned out to be that relation).

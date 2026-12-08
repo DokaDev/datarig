@@ -716,6 +716,12 @@ fn relations_openable(a: &App) -> bool {
     }
 }
 
+/// The grid has the focus on a tab with a connection: `g d` and `g r` can follow a key (whether
+/// the row can is said when it runs).
+fn follow_offered(a: &App) -> bool {
+    grid_rows_focused(a) && a.tab().profile.is_some()
+}
+
 /// The Relations tab is shown and has the focus.
 fn relations_focused(a: &App) -> bool {
     a.relations_shown() && matches!(a.focus, Focus::Results | Focus::Inspector)
@@ -1294,6 +1300,10 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::Relations(RA::Forward), "relations.forward", Label::ActionRelationsForward, relations_focused),
     act(Action::Relations(RA::Read), "relations.read", Label::ActionRelationsRead, relations_focused),
     act(Action::Relations(RA::Leave), "relations.leave", Label::ActionRelationsLeave, relations_focused),
+    act(Action::Relations(RA::Referenced), "relations.referenced", Label::ActionRelationsReferenced, follow_offered)
+        .short(Label::MenuShortRelationsReferenced),
+    act(Action::Relations(RA::Referencing), "relations.referencing", Label::ActionRelationsReferencing, follow_offered)
+        .short(Label::MenuShortRelationsReferencing),
     act(Action::Monitor(M::Open), "monitor.open", Label::ActionMonitorOpen, monitor_profile)
         .short(Label::MenuShortMonitorOpen),
     act(

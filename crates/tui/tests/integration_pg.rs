@@ -13,6 +13,9 @@
 #[path = "../../drivers/postgres/tests/pg_clean/mod.rs"]
 mod pg_clean;
 
+#[path = "follow_live/mod.rs"]
+mod follow_live;
+
 use datarig_core::config::Config;
 use datarig_core::driver::{PagingMode, TxRule};
 use datarig_core::profile::{ConnectionConfig, ProfileId};
@@ -3045,4 +3048,163 @@ async fn a_range_copied_in_another_date_style_is_not_pasted_as_other_dates() {
     assert!(said.contains("this session reads such text in DateStyle ISO"), "{said}");
     assert_eq!(pending, None);
     app.dispatch(Action::Quit);
+}
+
+/// Statements run on a fresh connection when it drops, also when the test fails.
+struct Undo(String, Vec<String>);
+
+impl Drop for Undo {
+    fn drop(&mut self) {
+        for sql in &self.1 {
+            if let Err(e) = pg_clean::run_fresh(&self.0, sql) {
+                let _ = writeln!(std::io::stderr(), "warning: {sql}: {e}");
+            }
+        }
+    }
+}
+
+/// `g d` and `g r` (#324) on PostgreSQL: a key of two columns (numeric and text with a quote),
+/// keys to unique keys of uuid, timestamptz and bytea, each opening the table filtered to the
+/// row it joins; a NULL key refused; a row a `NOT VALID` key points to nothing from opens with no
+/// row and says so; an open tab with exactly that filter used again. A role that may not read
+/// the referenced table sees it among the keys (PostgreSQL lists every table): its tab opens
+/// filtered and the server refuses the read. Makes schema `zz_follow_<pid>` and role
+/// `zz_follow_<pid>`, and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_opens_the_rows_it_joins() {
+    use follow_live::{follow, rows_of, tab_with};
+    let Some(url) = pg_url("following_a_key_opens_the_rows_it_joins") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let s = format!("zz_follow_{}", std::process::id());
+    let _undo =
+        Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE"), format!("DROP ROLE IF EXISTS {s}")]);
+    let uuid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!(
+            "CREATE TABLE {s}.p (a numeric(10,2), b text, u uuid UNIQUE, at timestamptz UNIQUE, bin bytea UNIQUE, \
+             PRIMARY KEY (a, b))"
+        ),
+        format!(
+            "CREATE TABLE {s}.c (id int PRIMARY KEY, a numeric(10,2), b text, u uuid REFERENCES {s}.p (u), \
+             at timestamptz REFERENCES {s}.p (at), bin bytea REFERENCES {s}.p (bin))"
+        ),
+        format!("INSERT INTO {s}.p VALUES (1.50, 'it''s', '{uuid}', '2026-11-10 09:30:00+00', '\\x01ab')"),
+        format!(
+            "INSERT INTO {s}.c VALUES (1, 1.50, 'it''s', '{uuid}', '2026-11-10 09:30:00+00', '\\x01ab'), \
+             (2, NULL, NULL, NULL, NULL, NULL), (3, 9.99, 'gone', NULL, NULL, NULL)"
+        ),
+        // Rows from before a NOT VALID key are not checked: row 3 points to nothing.
+        format!("ALTER TABLE {s}.c ADD CONSTRAINT c_p_fk FOREIGN KEY (a, b) REFERENCES {s}.p (a, b) NOT VALID"),
+        format!("CREATE ROLE {s} LOGIN PASSWORD 'zz-follow-1'"),
+        format!("GRANT USAGE ON SCHEMA {s} TO {s}"),
+        format!("GRANT SELECT ON {s}.c TO {s}"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let (mut app, mut rx) = app_with(&url, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.c ORDER BY id")).await, 3);
+    let console = app.tabs.active_index();
+    let p = format!("{s}.p");
+    // The key of two columns, from either of its columns.
+    let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, "b", 'd', None).await.opened();
+    let two = "a = 1.50 AND b = 'it''s'";
+    assert_eq!((table.as_str(), filter.as_str(), rows), (p.as_str(), two, 1));
+    // Keys to unique keys of other types.
+    for (col, want) in [
+        ("u", format!("u = '{uuid}'")),
+        // As read: in the session's time zone, with its offset (the same instant).
+        ("at", "at = '2026-11-10 ".to_string()),
+        ("bin", "bin = E'\\\\x01ab'::pg_catalog.bytea".to_string()),
+    ] {
+        let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, col, 'd', None).await.opened();
+        assert_eq!((table.as_str(), rows), (p.as_str(), 1), "{col}: {filter}");
+        assert!(if col == "at" { filter.starts_with(&want) } else { filter == want }, "{col}: {filter}");
+    }
+    // A NULL key references nothing.
+    let said = follow(&mut app, &mut rx, console, 1, "a", 'd', None).await.refused();
+    assert_eq!(said, "The row references nothing: a is NULL");
+    // A row a key not checked points to nothing from: the tab opens with no row, and says so.
+    let (table, filter, rows, said) = follow(&mut app, &mut rx, console, 2, "a", 'd', None).await.opened();
+    assert_eq!((table.as_str(), filter.as_str(), rows), (p.as_str(), "a = 9.99 AND b = 'gone'", 0));
+    assert_eq!(said, "No row matches: the row the key points to was not found");
+    // The same row and key again: the same tab, run again.
+    let tabs = app.tabs.len();
+    let again = app.tab().id;
+    follow(&mut app, &mut rx, console, 2, "a", 'd', None).await.opened();
+    assert_eq!((app.tabs.len(), app.tab().id), (tabs, again));
+    // `g r` from the referenced row: which key (four, by name), the one of two columns.
+    let parent = tab_with(&app, two);
+    let (table, filter, rows, _) = follow(&mut app, &mut rx, parent, 0, "a", 'r', Some("c_p_fk")).await.opened();
+    assert_eq!((table, filter, rows), (format!("{s}.c"), "a = 1.50 AND b = 'it''s'".to_string(), 1));
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+
+    // A role that may not read the referenced table: the tab opens filtered, the server refuses.
+    let d = datarig_core::profile::dsn::parse(&url).unwrap();
+    let host = format!("{}:{}", d.host, d.port.unwrap_or(5432));
+    let zz = format!("postgres://{s}:zz-follow-1@{host}/{}", d.database);
+    let (mut app, mut rx) = app_with(&zz, "zz-follow-1");
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.c ORDER BY id")).await, 3);
+    let console = app.tabs.active_index();
+    let (table, filter, rows, said) = follow(&mut app, &mut rx, console, 0, "u", 'd', None).await.opened();
+    assert_eq!((table.as_str(), filter.as_str(), rows), (p.as_str(), format!("u = '{uuid}'").as_str(), 0));
+    assert!(said.contains("permission denied"), "{said}");
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+}
+
+/// `g r` (#324) on PostgreSQL through a key whose column has another collation than the column
+/// it references: the server checks the key by the parent's (a case-insensitive one finds the
+/// child's `'a'` for the parent's `'A'`), a filter on the child compares by the child's
+/// (`pid = 'A'` finds nothing), so it is refused, in words. Keys between `int4` and `int8`, and
+/// `text` and `varchar` of one collation, compare alike: followed. Makes schema
+/// `zz_follow_cmp_<pid>` (with its collation) and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_back_needs_the_child_to_compare_as_the_parent() {
+    use follow_live::{follow, rows_of};
+    let Some(url) = pg_url("following_a_key_back_needs_the_child_to_compare_as_the_parent") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let s = format!("zz_follow_cmp_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE COLLATION {s}.ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"),
+        format!("CREATE TABLE {s}.p (id text COLLATE {s}.ci PRIMARY KEY, n int8 UNIQUE, v varchar(9) UNIQUE)"),
+        format!(
+            "CREATE TABLE {s}.c (id int PRIMARY KEY, pid text COLLATE \"C\" REFERENCES {s}.p (id), \
+             n int4 REFERENCES {s}.p (n), v text REFERENCES {s}.p (v))"
+        ),
+        format!("INSERT INTO {s}.p VALUES ('A', 1, 'x')"),
+        format!("INSERT INTO {s}.c VALUES (1, 'a', 1, 'x')"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let (mut app, mut rx) = app_with(&url, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.p")).await, 1);
+    let console = app.tabs.active_index();
+    // Three keys reference the row: which one is asked.
+    let said = follow(&mut app, &mut rx, console, 0, "id", 'r', Some("c_pid_fkey")).await.refused();
+    assert_eq!(
+        said,
+        "The rows that reference this one cannot be found exactly: the key's columns compare otherwise than the \
+         columns they reference (another collation or type)"
+    );
+    for (key, want) in [("c_n_fkey", "n = 1"), ("c_v_fkey", "v = 'x'")] {
+        let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, "id", 'r', Some(key)).await.opened();
+        assert_eq!((table, filter.as_str(), rows), (format!("{s}.c"), want, 1));
+    }
+    // `g d` filters the parent's own column: the child's `'a'` finds the parent's `'A'`.
+    assert!(app.tabs.activate(console));
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.c")).await, 1);
+    let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, "pid", 'd', None).await.opened();
+    assert_eq!((table, filter.as_str(), rows), (format!("{s}.p"), "id = 'a'", 1));
+    app.dispatch(datarig_tui::app::action::Action::Quit);
 }

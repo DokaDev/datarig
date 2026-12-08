@@ -602,6 +602,11 @@ impl CatalogueRules for FamilyCatalogue {
     fn links(&self) -> Fact<()> {
         Fact::Known(())
     }
+
+    /// Each column of any statement (`org_table`).
+    fn origins_of_one_table_only(&self) -> bool {
+        false
+    }
 }
 
 /// How the DDL of MySQL's and MariaDB's objects is shown and opened in a console.

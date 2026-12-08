@@ -410,7 +410,7 @@ impl App {
 
     /// Why a condition on column `m` of table `target` is not written ([`query::render`]), as an
     /// entry dimmed shows it and its key says it.
-    fn render_off(&self, e: RenderError, target: &Target, m: &ColumnMeta) -> Off {
+    pub(super) fn render_off(&self, e: RenderError, target: &Target, m: &ColumnMeta) -> Off {
         let column = m.name.clone();
         let warn = |n: Msg| Notice::new(n, Level::Warning);
         match e {
@@ -446,7 +446,7 @@ impl App {
     /// Value `v` of column `col` of result `rs` (as read, not NULL, of storage class `class` where
     /// the driver said it) as the filter compares it, or why it is not taken ([`admit`], with the
     /// rows' session values and the tab's now).
-    fn by_value_value(
+    pub(super) fn by_value_value(
         &self,
         t: &Tab,
         rs: &crate::widgets::grid::ResultSet,

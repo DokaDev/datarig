@@ -49,6 +49,7 @@ mod flows_filter_mouse;
 mod flows_filter_sql;
 mod flows_filter_values;
 mod flows_folder_pick;
+mod flows_follow_key;
 mod flows_form_discard;
 mod flows_form_files;
 mod flows_grid;
