@@ -877,3 +877,41 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let said = follow(&mut app, &mut rx, console, 0, "y", 'd', None).await.refused();
     assert_eq!(said, "The key references main.gone, which does not exist");
 }
+
+/// `g r` (#324) on SQLite where the key's columns compare otherwise than the columns they
+/// reference: SQLite checks a key with the parent's collation and affinity, a filter on the child
+/// compares with the child's. A `NOCASE` parent's `'A'` is referenced by the child's `'a'`, an
+/// `INTEGER` parent's `1` by the text `'01'`: `pid = 'A'` and `pid = 1` find neither row, so
+/// following such a key back is refused, in words. `g d` filters the parent's own column, which
+/// compares as the key does: it finds the row.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_back_needs_the_child_to_compare_as_the_parent() {
+    use follow_live::{follow, rows_of};
+    let dir = Scratch::new("follow_compare");
+    let path = dir.db("PRAGMA foreign_keys = ON;
+         CREATE TABLE np (id TEXT COLLATE NOCASE PRIMARY KEY);
+         CREATE TABLE nc (cid INTEGER PRIMARY KEY, pid TEXT REFERENCES np (id));
+         CREATE TABLE ip (id INTEGER PRIMARY KEY);
+         CREATE TABLE ic (cid INTEGER PRIMARY KEY, pid TEXT REFERENCES ip (id));
+         INSERT INTO np VALUES ('A');
+         INSERT INTO nc VALUES (1, 'a');
+         INSERT INTO ip VALUES (1);
+         INSERT INTO ic VALUES (1, '01');");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let refused = "The rows that reference this one cannot be found exactly: the key's columns compare \
+                   otherwise than the columns they reference (another collation or type)";
+    for (parent, child, value) in [("np", "nc", "'a'"), ("ip", "ic", "'01'")] {
+        assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {parent}")).await, 1);
+        let console = app.tabs.active_index();
+        let said = follow(&mut app, &mut rx, console, 0, "id", 'r', None).await.refused();
+        assert_eq!(said, refused, "{parent}");
+        assert!(app.tabs.activate(console));
+        assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {child}")).await, 1);
+        let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, "pid", 'd', None).await.opened();
+        assert_eq!((table, filter, rows), (format!("main.{parent}"), format!(r#""id" = {value}"#), 1));
+        assert!(app.tabs.activate(console));
+    }
+}

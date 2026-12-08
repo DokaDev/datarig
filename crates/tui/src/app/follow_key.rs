@@ -19,9 +19,12 @@
 //!
 //! Nothing opens, and the status line says why, when the row cannot be followed: no key through
 //! the cell or none referencing the table, a column of no known table, a key column not in the
-//! result (or in it twice), a NULL among the key's values, a new row or a key column with a change
-//! not saved, keys not read yet (or failed, or locked by a schema change not committed), a target
-//! the user cannot see or that does not exist, or a key naming columns its target does not have.
+//! result (or in it twice), `g r` through a key whose columns may compare otherwise than the
+//! columns they reference (another collation, or on SQLite another affinity: the key is checked
+//! the parent's way, the filter would compare the child's), a NULL among the key's values, a new
+//! row or a key column with a change not saved, keys not read yet (or failed, or locked by a
+//! schema change not committed), a target the user cannot see or that does not exist, or a key
+//! naming columns its target does not have.
 //! The tab opens with [`App::open_table_filtered`]: an open tab of the same table with exactly
 //! that filter is used again, else a new one; no other tab is ever changed. When its rows come
 //! and there are none, the status line says so: the row the key points to was not found (`g d`:
@@ -74,6 +77,11 @@ pub(crate) enum Blocked {
     NotInResult(String),
     /// A column of the row's table the key needs is in the result more than once.
     Twice(String),
+    /// `g r`: a column of the key may compare otherwise than the column it references (another
+    /// collation, or on SQLite another affinity), or how it compares is not known. The key is
+    /// checked the parent's way, a filter on the child compares the child's way: it could miss
+    /// rows that reference this one, or find rows that do not.
+    Compares,
 }
 
 /// One key the cursor's row can be followed through.
@@ -193,6 +201,15 @@ pub(crate) fn hops(
                     End::Stub(_) => String::new(),
                 };
                 Err(Blocked::Unresolved(name))
+            }
+            (End::Table(_), Some(_), Some(_))
+                if way == Way::Referencing
+                    && target_table
+                        .zip(edge.target_columns.as_deref())
+                        .and_then(|(t, cols)| relations::same_comparison(k, link, t, cols))
+                        != Some(true) =>
+            {
+                Err(Blocked::Compares)
             }
             (End::Table(_), Some(open), Some(row)) => {
                 open.into_iter().zip(row).map(|(o, r)| find(&r).map(|i| (o, i))).collect::<Result<Vec<_>, _>>()
@@ -476,6 +493,9 @@ impl App {
             }
             Err(Blocked::Twice(column)) => {
                 return Err(off(Label::FollowOffColumn, Msg::FollowTwice { column: column.clone() }));
+            }
+            Err(Blocked::Compares) => {
+                return Err(off(Label::FollowOffCompares, Msg::Label(Label::FollowComparesOtherwise)));
             }
         };
         let End::Table(table) = &h.end else { return Err(target_off(Msg::Label(Label::FollowUnseen))) };

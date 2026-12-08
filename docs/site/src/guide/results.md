@@ -120,6 +120,9 @@ Nothing opens, and the status line says why, when:
   yet held them;
 - the key references a table you cannot see, or one that does not exist, or names columns its
   table does not have.
+- for `g r`, a column of the key compares otherwise than the column it references: another
+  collation, or on SQLite another type affinity. The database checks the key the referenced
+  column's way, a filter on the referencing table would compare its own way and could miss rows.
 
 On a table tab the row's table is the tab's own. On a query's result it is the table each column
 comes from, as the server says it: PostgreSQL, MySQL, MariaDB and SQLite say it for each column of

@@ -3157,3 +3157,54 @@ async fn following_a_key_opens_the_rows_it_joins() {
     assert!(said.contains("permission denied"), "{said}");
     app.dispatch(datarig_tui::app::action::Action::Quit);
 }
+
+/// `g r` (#324) on PostgreSQL through a key whose column has another collation than the column
+/// it references: the server checks the key by the parent's (a case-insensitive one finds the
+/// child's `'a'` for the parent's `'A'`), a filter on the child compares by the child's
+/// (`pid = 'A'` finds nothing), so it is refused, in words. Keys between `int4` and `int8`, and
+/// `text` and `varchar` of one collation, compare alike: followed. Makes schema
+/// `zz_follow_cmp_<pid>` (with its collation) and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_back_needs_the_child_to_compare_as_the_parent() {
+    use follow_live::{follow, rows_of};
+    let Some(url) = pg_url("following_a_key_back_needs_the_child_to_compare_as_the_parent") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let s = format!("zz_follow_cmp_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE COLLATION {s}.ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"),
+        format!("CREATE TABLE {s}.p (id text COLLATE {s}.ci PRIMARY KEY, n int8 UNIQUE, v varchar(9) UNIQUE)"),
+        format!(
+            "CREATE TABLE {s}.c (id int PRIMARY KEY, pid text COLLATE \"C\" REFERENCES {s}.p (id), \
+             n int4 REFERENCES {s}.p (n), v text REFERENCES {s}.p (v))"
+        ),
+        format!("INSERT INTO {s}.p VALUES ('A', 1, 'x')"),
+        format!("INSERT INTO {s}.c VALUES (1, 'a', 1, 'x')"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let (mut app, mut rx) = app_with(&url, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.p")).await, 1);
+    let console = app.tabs.active_index();
+    // Three keys reference the row: which one is asked.
+    let said = follow(&mut app, &mut rx, console, 0, "id", 'r', Some("c_pid_fkey")).await.refused();
+    assert_eq!(
+        said,
+        "The rows that reference this one cannot be found exactly: the key's columns compare otherwise than the \
+         columns they reference (another collation or type)"
+    );
+    for (key, want) in [("c_n_fkey", "n = 1"), ("c_v_fkey", "v = 'x'")] {
+        let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, "id", 'r', Some(key)).await.opened();
+        assert_eq!((table, filter.as_str(), rows), (format!("{s}.c"), want, 1));
+    }
+    // `g d` filters the parent's own column: the child's `'a'` finds the parent's `'A'`.
+    assert!(app.tabs.activate(console));
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.c")).await, 1);
+    let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, "pid", 'd', None).await.opened();
+    assert_eq!((table, filter.as_str(), rows), (format!("{s}.p"), "id = 'a'", 1));
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+}

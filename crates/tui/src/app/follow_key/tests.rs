@@ -2,7 +2,7 @@ use super::*;
 use crate::app::table_query::TableQuery;
 use crate::app::tabs::{TabKind, TabManager};
 use crate::widgets::editor::Editor;
-use datarig_core::driver::keys::{Link, LinkState, NameRule};
+use datarig_core::driver::keys::{Collation, Link, LinkState, NameRule};
 use datarig_core::query::{ColumnKind, Filter, Query, TableName, Value};
 use datarig_core::sql::dialect::{DollarQuotes, MySqlMode};
 
@@ -42,7 +42,7 @@ fn catalog() -> KeyCatalog {
     k.add_table(ORDERS_2026, "shop", "orders_2026", cols(&["id", "user_id"]));
     k.add_table(NOTES, "shop", "notes", cols(&["id", "order_id", "secret_id"]));
     k.set_partition_of(ORDERS_2026, ORDERS);
-    k.set_links(Links::Read(vec![
+    let links = vec![
         link("orders_user_fk", ORDERS, vec![2], USERS, vec![1]),
         link("items_order_fk", ITEMS, vec![1], ORDERS, vec![1]),
         link("shipments_item_fk", SHIPMENTS, vec![2, 3], ITEMS, vec![1, 2]),
@@ -50,7 +50,17 @@ fn catalog() -> KeyCatalog {
         link("invites_email_fk", INVITES, vec![2], USERS, vec![2]),
         link("notes_order_fk", NOTES, vec![2], ORDERS_2026, vec![1]),
         link("notes_secret_fk", NOTES, vec![3], 99, vec![1]),
-    ]));
+    ];
+    // Each key's columns compare as the columns they reference (here as no collation: as the
+    // type compares).
+    for l in &links {
+        let LinkTarget::Id { table, columns } = &l.target else { continue };
+        for (c, t) in l.columns.iter().zip(columns) {
+            k.set_collation(l.table, *c, Collation::None);
+            k.set_collation(*table, *t, Collation::None);
+        }
+    }
+    k.set_links(Links::Read(links));
     k.set_every_table();
     k
 }
@@ -105,6 +115,30 @@ fn a_column_missing_or_twice_blocks_the_key() {
     row.push(Some(Traced { table: ORDERS, column: "order_id".into() }));
     let hops = found(&k, Way::Referenced, &row, 0).unwrap();
     assert_eq!(hops[0].pairs, Err(Blocked::NotInResult("order_id".into())));
+}
+
+/// `g r` through a key whose column compares otherwise than the column it references (another
+/// collation), or whose comparison is not read: refused, the key checked the parent's way and a
+/// filter on the child compares the child's. `g d` filters the parent's own column: followed.
+#[test]
+fn referencing_keys_compare_as_the_columns_they_reference() {
+    let mut k = catalog();
+    k.set_collation(INVITES, 2, Collation::Named("C".into()));
+    let row = traced(USERS, &["id", "email"]);
+    let other = |k: &KeyCatalog| {
+        let hops = found(k, Way::Referencing, &row, 1).unwrap();
+        hops.into_iter().map(|h| (h.end, h.pairs)).collect::<Vec<_>>()
+    };
+    assert_eq!(other(&k), [(table("invites"), Err(Blocked::Compares)), (table("orders"), pairs(&[("user_id", 0)]))]);
+    let hops = found(&k, Way::Referenced, &traced(INVITES, &["id", "email"]), 1).unwrap();
+    assert_eq!(hops[0].pairs, pairs(&[("email", 1)]));
+    // Not read on the child (SQLite: another affinity than the parent's): not known, refused.
+    let mut k = KeyCatalog::default();
+    k.add_table(USERS, "shop", "users", cols(&["id", "email"]));
+    k.add_table(INVITES, "shop", "invites", cols(&["id", "email"]));
+    k.set_collation(USERS, 2, Collation::Named("BINARY".into()));
+    k.set_links(Links::Read(vec![link("invites_email_fk", INVITES, vec![2], USERS, vec![2])]));
+    assert_eq!(other(&k), [(table("invites"), Err(Blocked::Compares))]);
 }
 
 /// `g r` pairs the child's columns with this row's values of the columns referenced: a unique

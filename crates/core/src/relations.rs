@@ -336,14 +336,16 @@ fn multiplicity(k: &KeyCatalog, link: &Link, target: Option<&Resolved>) -> Multi
         Card::One
     };
     let child_card = match key_sets(child) {
-        Some(sets) if holds_a_key(sets, &link.columns) => match same_comparison(k, link, target) {
-            Some(true) => Card::ZeroOrOne,
-            Some(false) => Card::Many,
-            None => {
-                unknown.comparison = true;
-                Card::Many
+        Some(sets) if holds_a_key(sets, &link.columns) => {
+            match target.and_then(|t| same_comparison(k, link, t.table, t.columns.as_ref()?)) {
+                Some(true) => Card::ZeroOrOne,
+                Some(false) => Card::Many,
+                None => {
+                    unknown.comparison = true;
+                    Card::Many
+                }
             }
-        },
+        }
         Some(_) => Card::Many,
         None => {
             unknown.child_keys = true;
@@ -366,20 +368,17 @@ fn multiplicity(k: &KeyCatalog, link: &Link, target: Option<&Resolved>) -> Multi
     Multiplicity { parent, child: child_card, unknown }
 }
 
-/// Whether every link column compares as its target column does; `None` when a collation is
-/// not read (or the target is a stub, or a target column did not resolve).
-fn same_comparison(k: &KeyCatalog, link: &Link, target: Option<&Resolved>) -> Option<bool> {
+/// Whether every link column compares as its target column does (the target's columns
+/// `columns` of its own table `table`, in the link's order); `None` when a collation is not read
+/// or the columns do not pair one for one. On SQLite a link column of another affinity than its
+/// target's has no collation read: not known.
+pub fn same_comparison(k: &KeyCatalog, link: &Link, table: u32, columns: &[i16]) -> Option<bool> {
     let collation = |table: u32, n: &i16| -> Option<&Collation> { k.table(table)?.columns.get(n)?.collation.as_ref() };
-    let target = target?;
-    if target.columns.as_ref()?.len() != link.columns.len() {
+    if columns.len() != link.columns.len() {
         return None;
     }
-    let pairs: Vec<(Option<&Collation>, Option<&Collation>)> = link
-        .columns
-        .iter()
-        .zip(target.columns.as_ref()?)
-        .map(|(c, t)| (collation(link.table, c), collation(target.table, t)))
-        .collect();
+    let pairs: Vec<(Option<&Collation>, Option<&Collation>)> =
+        link.columns.iter().zip(columns).map(|(c, t)| (collation(link.table, c), collation(table, t))).collect();
     if pairs.iter().any(|(c, t)| c.is_none() || t.is_none()) {
         return None;
     }

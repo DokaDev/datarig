@@ -8,7 +8,7 @@
 use crate::common;
 
 use common::*;
-use datarig_core::driver::keys::{KeyCatalog, Link, LinkState, LinkTarget, Links};
+use datarig_core::driver::keys::{Collation, KeyCatalog, Link, LinkState, LinkTarget, Links};
 use datarig_core::driver::{ColumnMeta, DbCommand, DbError, DbEvent};
 use datarig_i18n::Lang;
 use datarig_tui::app::Focus;
@@ -44,7 +44,7 @@ fn keys() -> KeyCatalog {
     k.add_table(AUDIT, "shop", "audit", cols(&["id", "secret_id"]));
     k.add_table(ORDERS_2026, "shop", "orders_2026", cols(&["id", "user_id", "status", "total_amount"]));
     k.set_partition_of(ORDERS_2026, ORDERS);
-    k.set_links(Links::Read(vec![
+    let links = vec![
         named("orders_user_fk", ORDERS, vec![2], USERS, vec![1]),
         named("order_items_order_fk", ORDER_ITEMS, vec![1], ORDERS, vec![1]),
         named("order_items_product_fk", ORDER_ITEMS, vec![3], PRODUCTS, vec![1]),
@@ -52,7 +52,17 @@ fn keys() -> KeyCatalog {
         named("shipments_order_fk", SHIPMENTS, vec![2], ORDERS, vec![1]),
         named("invites_email_fk", INVITES, vec![2], USERS, vec![2]),
         named("audit_secret_fk", AUDIT, vec![2], 99_999, vec![1]),
-    ]));
+    ];
+    // Each key's columns compare as the columns they reference (here as no collation: as the
+    // type compares).
+    for l in &links {
+        let LinkTarget::Id { table, columns } = &l.target else { continue };
+        for (c, t) in l.columns.iter().zip(columns) {
+            k.set_collation(l.table, *c, Collation::None);
+            k.set_collation(*table, *t, Collation::None);
+        }
+    }
+    k.set_links(Links::Read(links));
     k.set_every_table();
     k
 }
