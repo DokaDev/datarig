@@ -30,6 +30,7 @@ const SCREENS: &[(&str, &str)] = &[
     ("plan-summary-postgres", "it__flows_plan__plan_summary_en_160x45"),
     ("plan-tree-mysql", "it__flows_plan_mysql__plan_mysql_tree_en_120x40"),
     ("explorer-structure", "it__flows_structure__explorer_structure_text_en_120x40"),
+    ("relations", "it__flows_relations_draw__relations_draw_keys_en_120x40"),
     ("export-dialog", "it__flows_export_dialog__export_dialog_console_en_160x45"),
     ("chart-bars", "it__flows_chart__chart_bars_en_120x34"),
     ("profile-form", "it__ui_snapshots__profile_form_en_160x45"),

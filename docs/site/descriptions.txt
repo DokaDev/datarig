@@ -23,6 +23,7 @@ guide/editing.html Edit table data in the grid: change cells, add and delete row
 guide/plans.html Read a query plan: EXPLAIN and EXPLAIN ANALYZE as a tree with each node's share of the cost or time, a summary, and icicle, flame graph and treemap views.
 guide/monitoring.html Monitor a database server from the terminal: load, sessions, locks and replication, and cancel or end a session.
 guide/explorer.html The schema explorer: connections, databases, schemas and tables, row and size estimates, a table's structure and its DDL.
+guide/relations.html The Relations view: a table and the tables one link away as cards and lines, with how many rows each end has, read from the keys without a query.
 guide/postgresql.html PostgreSQL in datarig: supported versions, connecting through SSH, TLS and poolers, read-only profiles, query plans and the server monitor.
 guide/mysql.html MySQL and MariaDB in datarig: supported versions, what works and what does not, paging and locks, read-only profiles and editing data.
 guide/mariadb.html MariaDB in datarig: the versions CI tests, and what datarig does there, from filters and exports to plans and the server monitor.

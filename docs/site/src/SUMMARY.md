@@ -24,6 +24,7 @@
 - [Query plans (EXPLAIN)](guide/plans.md)
 - [Server monitor](guide/monitoring.md)
 - [Schema explorer](guide/explorer.md)
+  - [Relations](guide/relations.md)
 - [PostgreSQL](guide/postgresql.md)
 - [MySQL and MariaDB](guide/mysql.md)
   - [MariaDB](guide/mariadb.md)
