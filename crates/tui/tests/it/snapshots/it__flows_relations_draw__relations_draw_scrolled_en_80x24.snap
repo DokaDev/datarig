@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_relations_draw.rs
+expression: backend
+---
+" 1 console 1 ×  2 relations · accounts ×  +                                     "
+"╭ Relations · app.accounts ────────────────────────────────────── ▲ 885 lines ─╮"
+"│ Start: app.accounts    Columns: keys only (c)    Read: 14:03 (r)             │"
+"│                                                                              │"
+"│                                    │   │       … 1 more column │             │"
+"│                                    │   ╰───────────────────────╯             │"
+"│                                    │                                         │"
+"│                                    │   ╭ t148 ─────────────────╮             │"
+"│                                    │   │    PK id              │             │"
+"│                                    ├─N─┤    FK account_id      │             │"
+"│                                    │   │       … 1 more column │             │"
+"│                                    │   ╰───────────────────────╯             │"
+"│                                    │                                         │"
+"│                                    │   ┏ t149 ━━━━━━━━━━━━━━━━━┓             │"
+"│                                    │   ┃    PK id              ┃             │"
+"│                                    └─N─┨    FK account_id      ┃             │"
+"│                                        ┃       … 1 more column ┃             │"
+"│                                        ┗━━━━━━━━━━━━━━━━━━━━━━━┛             │"
+"│                                                                              │"
+"│ PK FK UQ keys · ? may be NULL · 1 one · N many · 0..1 zero or one            │"
+"│ Links from tables you cannot see are not known                               │"
+"│ t149.account_id → accounts.id · N t149 : 1 accounts · t149_account_fk, enfo… │"
+"╰──────────────────────────────────────────────────────────────────────────────╯"
+" local-pg │ app.accounts  │ Enter start here · Backspace back · r read again EN "

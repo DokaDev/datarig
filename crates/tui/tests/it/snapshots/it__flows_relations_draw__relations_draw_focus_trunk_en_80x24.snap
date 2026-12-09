@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_relations_draw.rs
+expression: backend
+---
+" 1 console 1 ×  2 relations · orders ×  +                                       "
+"╭ Relations · shop.orders ─────────────────────────────────────────────────────╮"
+"│ Start: shop.orders    Columns: keys only (c)    Read: 14:03 (r)    Search: / │"
+"│                                                                              │"
+"│     ╔ orders ═════════════════════╗          ╭ order_items ────────────────╮ │"
+"│ ┐   ║    PK id                    ╟─1─┬────N─┤ PK FK order_id              │ │"
+"│ └─N─╢    FK user_id               ║   │      │    PK line_no               │ │"
+"│ ──N─╢    FK shipping_address_id ? ║   │      │    FK product_id → products │ │"
+"│ ┌─N─╢    FK coupon_code ?         ║   │      │       +2                    │ │"
+"│ │   ║       status                ║   │      ╰─────────────────────────────╯ │"
+"│ │   ║       total_amount          ║   │                                      │"
+"‹ │   ║       ordered_at            ║   │      ┏ payments ━━━━━━━━━━━━━━━━━━━┓ │"
+"│ │   ║       note ?                ║   │      ┃    PK id                    ┃ │"
+"│ │   ╚ every column ═══════════════╝   ├────N─┨    FK order_id              ┃ │"
+"│ │                                     │      ┃       +4                    ┃ │"
+"│ │                                     │      ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ │"
+"│ │                                     │                                      │"
+"│ ┘                                     │      ╭ shipments ──────────────────╮ │"
+"│                                                                              │"
+"│ PK FK UQ keys · ? may be NULL · 1 one · N many · 0..1 zero or one            │"
+"│ 2 notes: Links from tables you cannot see are not known (I reads them)       │"
+"│ payments.order_id → orders.id · N payments : 1 orders · payments_order_id_f… │"
+"╰────────────────────────────────────────────────────────────────── ▼ 4 lines ─╯"
+" local-pg │ shop.orders   │ Enter start here · Backspace back · r read again EN "

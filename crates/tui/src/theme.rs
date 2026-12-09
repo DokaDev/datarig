@@ -577,7 +577,7 @@ tokens! {
         edit_inserted_row => "The background of a new row of the result grid, not applied yet: every cell, the separators and the row's number. Its values, its defaults (muted), the mark of a cell that needs a value and the gutter's marks must read on it; the cursor and a selection stand apart from it.",
         border => "Borders and rules between panes and around dialogs.",
         accent => "The main accent: the focused pane's border, dialog borders, labels and names to notice.",
-        accent_warm => "The warm accent: values on the settings screen, an open transaction, keys in menus.",
+        accent_warm => "The warm accent: values on the settings screen, an open transaction, keys in menus, what focus lights in the Relations view.",
         fg => "Body text.",
         fg_muted => "Secondary text: descriptions, labels and hints.",
         fg_dim => "Faint text: placeholders, empty lists and notes such as a database's default.",
@@ -763,6 +763,12 @@ impl Theme {
 
     pub fn base(&self) -> Style {
         Style::new().fg(self.fg).bg(self.bg)
+    }
+
+    /// What focus lights in the Relations view (the focused card's border, its lines, counts
+    /// and key rows): the warm accent, apart from the panel's focus and from every key mark.
+    pub fn relations_lit(&self) -> Color {
+        self.accent_warm
     }
 
     /// The color of a key column mark.

@@ -976,7 +976,27 @@ impl App {
             self.tabs.active_mut().cell_edit = None;
         }
         match m.kind {
-            // A Relations tab's body takes only the click that focuses it.
+            // A Relations tab's view: the wheel moves it (sideways with Shift), a right click
+            // focuses the card there and opens its menu; a left click is below.
+            MouseEventKind::ScrollDown
+            | MouseEventKind::ScrollUp
+            | MouseEventKind::ScrollLeft
+            | MouseEventKind::ScrollRight
+                if self.relations_shown() && inside(l.results) =>
+            {
+                let sideways = matches!(m.kind, MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight)
+                    || m.modifiers.contains(KeyModifiers::SHIFT);
+                let d = match m.kind {
+                    MouseEventKind::ScrollDown | MouseEventKind::ScrollRight => 1,
+                    _ => -1,
+                };
+                self.relations_wheel(d * if sideways { SIDE_STEP as isize } else { WHEEL_STEP }, sideways);
+            }
+            MouseEventKind::Down(MouseButton::Right) if self.relations_shown() && inside(l.results) => {
+                self.focus = Focus::Results;
+                self.relations_click(x, y, false);
+                self.open_relations_menu();
+            }
             _ if self.relations_shown()
                 && inside(l.results)
                 && !matches!(m.kind, MouseEventKind::Down(MouseButton::Left)) => {}
@@ -1237,6 +1257,10 @@ impl App {
             }
         } else if inside(l.results) && self.relations_shown() {
             self.focus = Focus::Results;
+            // A second click on a card starts there.
+            if self.relations_click(x, y, double) && double {
+                self.pointer.last_click = None;
+            }
         } else if inside(l.results) && self.monitor_shown() {
             self.focus = Focus::Results;
             // A second click on a session shows it in full.

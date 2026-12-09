@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_relations_draw.rs
+expression: backend
+---
+" 1 console 1 ×  2 relations · orders ×  +                                       "
+"╭ Relations · shop.orders ─────────────────────────────────────────────────────╮"
+"│ Start: shop.orders    Columns: keys only (c)    Read: 14:03 (r)    Search: / │"
+"│                                                                              │"
+"│ ╭ users ─────────────────╮           ╔ orders ═════════════════════╗         │"
+"│ ╭ Link orders_address_fk ──────────────────────────────────────────────────╮ │"
+"│ │                                                                          │ │"
+"│ │ shop.orders references shop.addresses                                    │ │"
+"│ │ shipping_address_id (may be NULL) → id                                   │ │"
+"│ │ It references the primary key                                            │ │"
+"│ │ State: enforced                                                          │ │"
+"│ │                                                                          │ ›"
+"│ │ each orders row has 0 or 1 addresses row; each addresses row has N       │ │"
+"│ │ orders rows                                                              │ │"
+"│ │                                                                          │ │"
+"│ │                                [ Close ]                                 │ │"
+"│ ╰───────────────────────────────────────────────── j/k scroll · Esc close ─╯ │"
+"│ ┆       code             ├─N─────┘                                     │     │"
+"│                                                                              │"
+"│ PK FK UQ keys · ? may be NULL · 1 one · N many · 0..1 zero or one            │"
+"│ 2 notes: Links from tables you cannot see are not known (I reads them)       │"
+"│ orders.shipping_address_id → addresses.id · N orders : 0..1 addresses · ord… │"
+"╰────────────────────────────────────────────────────────────────── ▼ 4 lines ─╯"
+" local-pg │ shop.orders                                                      EN "

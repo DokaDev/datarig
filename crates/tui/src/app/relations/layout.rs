@@ -13,22 +13,26 @@
 //! lines leave from, so the lines keep their order. In each gutter the lines leaving for a lower
 //! row take the outer tracks (the higher the row they leave, the further out) and the lines
 //! going up take the inner ones (the higher the row, the further in). Lines that leave from one
-//! row (they reach the same key of the starting table) share a trunk.
+//! row (they reach the same key of the starting table) share a trunk. Neighbouring tracks whose
+//! lines are rows apart share a column; columns of lines keep a blank column between them.
+//!
+//! A gutter leaves each label room of its own: one cell of line between the card and the
+//! label, then the label, then at least one cell of line before the track (on the left lane
+//! the label at the other card may meet its track's corner).
 //!
 //! The layout is linear in the columns of its cards and the links of its tables: the cards of a
 //! lane are put in order by bucketing them on the row their line leaves from, and stacked in
 //! one pass; the tracks follow the same order.
 
 use crate::text;
-use datarig_core::driver::keys::{KeyCatalog, KeyMarks, Link, LinkTarget, Links, TableKeys};
+use datarig_core::driver::keys::{KeyCatalog, KeyMarks, Link, LinkState, LinkTarget, Links, TableKeys};
 use datarig_core::relations::{Card as Count, Graph, Multiplicity, Node, Stub};
+use datarig_core::sql::complete::Catalog;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 /// The starting table's card is the first of [`Layout::cards`].
 pub const START: usize = 0;
-/// The room at each end of a line for its label (`1`, `N`, `0..1`).
-pub const LABEL_W: usize = 4;
 /// Blank rows between two cards of a lane.
 pub const GAP: usize = 1;
 /// The widest card of a lane of other tables, and the widest starting card.
@@ -37,12 +41,30 @@ pub const START_MAX_W: usize = 40;
 /// The narrowest card with column rows, and in Table names density.
 const MIN_W: usize = 20;
 const NAMES_MIN_W: usize = 8;
+/// The narrowest card of a table the keys do not hold: its bottom border says why in words.
+const STUB_MIN_W: usize = 26;
 /// The key marks of a row: `PK FK` (a primary key column is unique already, so two at most).
 pub const MARKS_W: usize = 5;
 /// A row's cells besides its text: the borders, a space each side, the marks and a space.
 pub const ROW_FRAME: usize = 2 + 1 + MARKS_W + 1 + 1;
 /// A title's cells besides its text: the corners, a space each side and one cell of border.
 pub const TITLE_FRAME: usize = 5;
+/// A Table names card's cells besides its name: the borders and a space each side.
+pub const NAME_FRAME: usize = 4;
+
+/// What the cards give up, in turn, before the view pans: the types, then the words of
+/// `… 8 more columns` (`+8`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fit {
+    #[default]
+    Full,
+    NoTypes,
+    Short,
+}
+
+impl Fit {
+    pub const ALL: [Fit; 3] = [Fit::Full, Fit::NoTypes, Fit::Short];
+}
 
 /// Which columns the cards show (`c` cycles them).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,13 +104,33 @@ pub enum RowKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub kind: RowKind,
-    /// The column's name, and for a foreign key the view draws no line for, ` → ` and the
-    /// table it references; cut to the card by display width with `…`. Empty for
+    /// The column's name, cut to the card by display width with `…`. Empty for
     /// [`RowKind::More`], whose words are the view's.
     pub text: String,
-    /// The column's type, right-aligned by the view: the keys carry none, so the slot stays
-    /// empty.
+    /// For a foreign key the view draws no line for: `→` and the table it references.
+    pub note: Option<String>,
+    /// The column's type, from the completion catalogue when it is read for the table (the
+    /// keys carry none).
     pub type_name: Option<String>,
+}
+
+impl Row {
+    /// The column may be NULL.
+    pub fn nullable(&self) -> bool {
+        matches!(self.kind, RowKind::Column { not_null: Some(false), .. })
+    }
+
+    /// What follows the name: the table a foreign key references, else the type when the card
+    /// shows types, then `?` when the column may be NULL (`bigint?`, `?`).
+    pub fn slot(&self, typed: bool) -> String {
+        let null = if self.nullable() { "?" } else { "" };
+        match (&self.note, &self.type_name) {
+            (Some(n), _) if null.is_empty() => n.clone(),
+            (Some(n), _) => format!("{n} ?"),
+            (None, Some(t)) if typed => format!("{t}{null}"),
+            _ => null.to_string(),
+        }
+    }
 }
 
 /// A table's card and where it sits: `x`, `y` its top left cell, `w`, `h` its size with the
@@ -103,6 +145,8 @@ pub struct TableCard {
     /// A table a link names that the keys do not hold (drawn dashed).
     pub stub: Option<Stub>,
     pub rows: Vec<Row>,
+    /// The rows show the columns' types, right-aligned (else `?` follows the name).
+    pub typed: bool,
     pub x: usize,
     pub y: usize,
     pub w: usize,
@@ -132,6 +176,11 @@ impl End {
             Count::ZeroOrOne => "0..1",
             Count::Many => "N",
         }
+    }
+
+    /// The columns of the label.
+    pub fn width(&self) -> usize {
+        self.label().len()
     }
 
     fn parent(m: &Multiplicity) -> Self {
@@ -200,6 +249,9 @@ pub struct Layout {
     pub lanes: [Vec<usize>; 3],
     pub width: usize,
     pub height: usize,
+    pub density: Density,
+    /// What the cards gave up to fit.
+    pub fit: Fit,
 }
 
 impl Layout {
@@ -262,8 +314,52 @@ struct Draft {
 }
 
 /// The first view from table `start` (or the partitioned table it is a partition of) in
-/// `density`; `None` when the keys hold no such table or their links were not read.
-pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option<Layout> {
+/// `density`, its cards giving up what `fit` says; the types of the columns from `types`, the
+/// completion catalogue of the keys' database when it is read. A lane whose types do not fit
+/// its cards widens into what is left of `room` (the view's width) before its cards give them
+/// up; the cards of a lane keep or give up their types together. `None` when the keys hold no
+/// such table or their links were not read.
+pub fn layout(
+    k: &KeyCatalog,
+    g: &Graph,
+    start: u32,
+    density: Density,
+    fit: Fit,
+    types: Option<&Catalog>,
+    room: Option<usize>,
+) -> Option<Layout> {
+    let caps = [MAX_W, START_MAX_W, MAX_W];
+    let (l, widths, wants) = layout_in(k, g, start, density, fit, types, caps)?;
+    let Some(room) = room.filter(|_| types.is_some() && fit == Fit::Full) else { return Some(l) };
+    // The other lanes' widths do not move the gutters: each wider lane widens the view by as much.
+    let mut free = room.saturating_sub(l.width);
+    let mut wider = caps;
+    for lane in [1, 0, 2] {
+        let need = wants[lane].saturating_sub(widths[lane]);
+        if wants[lane] > caps[lane] && need <= free {
+            wider[lane] = wants[lane];
+            free -= need;
+        }
+    }
+    if wider == caps {
+        return Some(l);
+    }
+    layout_in(k, g, start, density, fit, types, wider).map(|r| r.0)
+}
+
+/// The layout with each lane's cards (left, start, right) at most `caps` wide; with the width
+/// of each lane and the width each would take to show its types.
+type Sized = (Layout, [usize; 3], [usize; 3]);
+
+fn layout_in(
+    k: &KeyCatalog,
+    g: &Graph,
+    start: u32,
+    density: Density,
+    fit: Fit,
+    types: Option<&Catalog>,
+    caps: [usize; 3],
+) -> Option<Sized> {
     let Links::Read(links) = k.links() else { return None };
     let centre = g.node_of(start);
     let Node::Table(cid) = centre else { return None };
@@ -304,14 +400,16 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
         let target = edges[e].target_columns.as_deref().unwrap_or_default();
         columns_on(k, target_table(k, &links[edges[e].link]), edges[e].to, target)
     };
+    let types = types.filter(|_| fit == Fit::Full);
 
-    let (rows, index) = table_rows(ct, density, true, &[]);
+    let (rows, index) = table_rows(ct, density, true, &[], types);
     let mut start_card = TableCard {
         node: centre,
         lane: Lane::Centre,
         title: ct.name.clone(),
         stub: None,
         rows,
+        typed: false,
         x: 0,
         y: 0,
         w: 0,
@@ -332,9 +430,9 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
             // The columns a stub's link names, when it names them (the referenced side's).
             let named = match (&link.target, lane) {
                 (LinkTarget::Named { columns, .. }, Lane::Left) => columns.clone(),
-                _ => vec!["?".to_string()],
+                _ => Vec::new(),
             };
-            let (mut card, own_index) = draft(k, g, node, density, &own, named, &name);
+            let (mut card, own_index) = draft(k, g, node, density, &own, named, &name, types);
             card.lane = lane;
             let start_row = first_row(&index, &at_start);
             let far_row = first_row(&own_index, &own);
@@ -382,9 +480,9 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
             let edge = &edges[e];
             if let Some(i) = first(index, &child_columns(e))
                 && let Some(row) = card.rows.get_mut(i)
-                && !row.text.contains(" → ")
+                && row.note.is_none()
             {
-                row.text = format!("{} → {}", row.text, name(edge.to));
+                row.note = Some(format!("→ {}", name(edge.to)));
             }
         }
     };
@@ -394,17 +492,32 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
         mentioned(&mut d.card, &d.index, g.outgoing(node));
     }
 
-    // Sizes: each lane as wide as its widest card.
-    let fit = |cards: &mut [&mut TableCard], max: usize| -> usize {
-        let w = cards.iter().map(|c| natural_width(c, density)).max().unwrap_or(0).min(max);
+    // Sizes: each lane as wide as its widest card (in Table names each card its own width).
+    let short = fit == Fit::Short;
+    let fit_lane = |cards: &mut [&mut TableCard], max: usize| -> (usize, usize) {
+        let has_types = |c: &TableCard| {
+            density != Density::Names && types.is_some() && c.rows.iter().any(|r| r.type_name.is_some())
+        };
+        // The width its types ask for (none when no card has types: nothing to widen for).
+        let want = match cards.iter().any(|c| has_types(c)) {
+            true => cards.iter().map(|c| natural_width(c, density, has_types(c), short)).max().unwrap_or(0),
+            false => 0,
+        };
+        // A lane's cards keep their types together, or give them up together.
+        let all = cards.iter().filter(|c| has_types(c)).all(|c| natural_width(c, density, true, short) <= max);
         for c in cards.iter_mut() {
-            cut(c, w);
+            c.typed = all && has_types(c);
         }
-        w
+        let w = cards.iter().map(|c| natural_width(c, density, c.typed, short)).max().unwrap_or(0).min(max);
+        for c in cards.iter_mut() {
+            let own = natural_width(c, density, c.typed, short).min(max);
+            cut(c, if density == Density::Names { own } else { w }, density);
+        }
+        (w, want)
     };
-    let start_w = fit(&mut [&mut start_card], START_MAX_W);
-    let left_w = fit(&mut left.iter_mut().map(|d| &mut d.card).collect::<Vec<_>>(), MAX_W);
-    let right_w = fit(&mut right.iter_mut().map(|d| &mut d.card).collect::<Vec<_>>(), MAX_W);
+    let (start_w, start_want) = fit_lane(&mut [&mut start_card], caps[1]);
+    let (left_w, left_want) = fit_lane(&mut left.iter_mut().map(|d| &mut d.card).collect::<Vec<_>>(), caps[0]);
+    let (right_w, right_want) = fit_lane(&mut right.iter_mut().map(|d| &mut d.card).collect::<Vec<_>>(), caps[2]);
 
     // Each lane stacks from the starting card's top down; its lines climb or fall to it.
     for lane in [&mut left, &mut right] {
@@ -415,24 +528,68 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
         }
     }
 
+    // The ends of each line: at the starting card and at the other card.
+    let ends = |lane: Lane, e: usize| {
+        let m = &edges[e].multiplicity;
+        match lane {
+            Lane::Left => (End::child(m), End::parent(m)),
+            _ => (End::parent(m), End::child(m)),
+        }
+    };
+    let widest = |lane: Lane, list: &[Draft]| {
+        let (mut near, mut far) = (0, 0);
+        for d in list {
+            let (s, f) = ends(lane, d.edge);
+            (near, far) = (near.max(s.width()), far.max(f.width()));
+        }
+        (near, far)
+    };
+    let (left_near, mut left_far) = widest(Lane::Left, &left);
+    let (mut right_near, mut right_far) = widest(Lane::Right, &right);
+    for &(e, ..) in &drawn_loops {
+        let (s, f) = ends(Lane::Left, e);
+        right_near = right_near.max(s.width()).max(f.width());
+    }
+    // A dashed line needs some length to read as dashed: two more cells of it in its gutter.
+    let is_dashed = |e: usize| dashed(links[edges[e].link].state);
+    if left.iter().any(|d| is_dashed(d.edge)) {
+        left_far += 2;
+    }
+    if right.iter().any(|d| is_dashed(d.edge)) {
+        right_far += 2;
+    }
+    if drawn_loops.iter().any(|l| is_dashed(l.0)) {
+        right_near += 2;
+    }
+
     // Tracks, outer first: the trunks going down by the row they leave, then those going up from
-    // the lowest row.
+    // the lowest row; neighbours rows apart share a column.
     let left_tracks = tracks(&left);
     let right_tracks = tracks(&right);
-    let left_gutter = if left.is_empty() { 0 } else { 2 * LABEL_W + left_tracks.len() };
-    let inner = drawn_loops.len() + right_tracks.len();
-    let right_gutter = if inner == 0 { 0 } else { 2 * LABEL_W + inner };
+    let (left_cols, left_n) = columns(&left, &left_tracks);
+    let (right_cols, right_n) = columns(&right, &right_tracks);
+    // A gutter: a cell of line, the labels at the other cards, a cell of line (on the left the
+    // label may meet the track's corner), the tracks a blank apart, a cell of line, the labels
+    // at the starting card, a cell of line.
+    let span = |n: usize| (2 * n).saturating_sub(1);
+    let left_gutter = if left.is_empty() { 0 } else { 1 + left_far + span(left_n) + 1 + left_near + 1 };
+    let inner = drawn_loops.len() + right_n;
+    let right_gutter = match (inner, right.is_empty()) {
+        (0, _) => 0,
+        (_, true) => 1 + right_near + 1 + span(inner),
+        (_, false) => 1 + right_near + 1 + span(inner) + 1 + right_far + 1,
+    };
     start_card.x = left_w + left_gutter;
-    start_card.w = start_w;
     let start_right = start_card.x + start_w;
     let right_x = start_right + right_gutter;
+    let left_track = |col: usize| left_w + 1 + left_far + 2 * col;
+    let right_track = |col: usize| start_right + 1 + right_near + 1 + 2 * col;
     for d in &mut left {
-        d.card.x = 0;
-        d.card.w = left_w;
+        // Right-aligned against the gutter (in Table names a card is as wide as its name).
+        d.card.x = left_w - d.card.w;
     }
     for d in &mut right {
         d.card.x = right_x;
-        d.card.w = right_w;
     }
 
     let mut cards = vec![start_card];
@@ -443,7 +600,10 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
     // The left tracks run from the lane outwards in; the right ones from the starting card out,
     // after the loops.
     let mut trunk_base = 0;
-    for (lane, list, parts) in [(Lane::Left, left, &left_tracks), (Lane::Right, right, &right_tracks)] {
+    for (lane, list, parts, cols, n_cols) in [
+        (Lane::Left, left, &left_tracks, &left_cols, left_n),
+        (Lane::Right, right, &right_tracks, &right_cols, right_n),
+    ] {
         let (slot, count) = (if lane == Lane::Left { 0 } else { 2 }, parts.len());
         let mut part_of = vec![0; list.len()];
         for (part, cards) in parts.iter().enumerate() {
@@ -454,9 +614,9 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
         for (i, d) in list.into_iter().enumerate() {
             let at = cards.len();
             let part = part_of[i];
-            let (x, trunk) = match lane {
-                Lane::Left => (left_w + LABEL_W + part, trunk_base + part),
-                _ => (start_right + LABEL_W + drawn_loops.len() + count - 1 - part, trunk_base + part),
+            let x = match lane {
+                Lane::Left => left_track(cols[part]),
+                _ => right_track(drawn_loops.len() + n_cols - 1 - cols[part]),
             };
             let edge = &edges[d.edge];
             let (ys, yn) = (cards[START].row_y(d.start_row), d.card.row_y(d.far_row));
@@ -465,15 +625,13 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
                 _ => (start_right, d.card.x - 1),
             };
             let (child, parent) = (child_columns(d.edge), parent_columns(d.edge));
-            let (start_cols, far_cols, start_end, far_end) = match lane {
-                Lane::Left => (child, parent, End::child(&edge.multiplicity), End::parent(&edge.multiplicity)),
-                _ => (parent, child, End::parent(&edge.multiplicity), End::child(&edge.multiplicity)),
-            };
+            let (start_cols, far_cols) = if lane == Lane::Left { (child, parent) } else { (parent, child) };
+            let (start_end, far_end) = ends(lane, d.edge);
             routes.push(Route {
                 edge: d.edge,
                 lane,
                 card: at,
-                trunk,
+                trunk: trunk_base + part,
                 track: x,
                 points: [(near, ys), (x, ys), (x, yn), (far, yn)],
                 start_end,
@@ -491,7 +649,7 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
     }
     for (i, &(e, a, b)) in drawn_loops.iter().enumerate() {
         let edge = &edges[e];
-        let x = start_right + LABEL_W + i;
+        let x = right_track(i);
         let (ya, yb) = (cards[START].row_y(a), cards[START].row_y(b));
         routes.push(Route {
             edge: e,
@@ -523,7 +681,37 @@ pub fn layout(k: &KeyCatalog, g: &Graph, start: u32, density: Density) -> Option
         .collect();
     let width = cards.iter().map(|c| c.x + c.w).max().unwrap_or(0).max(start_right + right_gutter);
     let height = cards.iter().map(|c| c.y + c.h).max().unwrap_or(0);
-    Some(Layout { cards, routes, mentions, lanes, width, height })
+    let l = Layout { cards, routes, mentions, lanes, width, height, density, fit };
+    Some((l, [left_w, start_w, right_w], [left_want, start_want, right_want]))
+}
+
+/// A link the server does not check on every row: its line is dashed.
+pub fn dashed(state: LinkState) -> bool {
+    matches!(state, LinkState::NotValidated | LinkState::NotEnforced | LinkState::Disabled | LinkState::NotTrusted)
+}
+
+/// The column of each of a lane's tracks (outer first) and how many columns: a track shares
+/// the column of the one before it when its lines are a blank row or more away from those of
+/// every track there. Only neighbours share, so the tracks keep their order and no line crosses.
+fn columns(lane: &[Draft], parts: &[Vec<usize>]) -> (Vec<usize>, usize) {
+    let span = |part: &Vec<usize>| {
+        let ys = part.iter().flat_map(|&i| [1 + lane[i].start_row, lane[i].card.row_y(lane[i].far_row)]);
+        (ys.clone().min().unwrap_or(0), ys.max().unwrap_or(0))
+    };
+    let apart = |a: (usize, usize), b: (usize, usize)| a.1 + 1 < b.0 || b.1 + 1 < a.0;
+    let (mut cols, mut here): (Vec<usize>, Vec<(usize, usize)>) = (Vec::new(), Vec::new());
+    let mut n = 0;
+    for part in parts {
+        let s = span(part);
+        if n > 0 && here.iter().all(|&h| apart(h, s)) {
+            here.push(s);
+        } else {
+            n += 1;
+            here = vec![s];
+        }
+        cols.push(n - 1);
+    }
+    (cols, n)
 }
 
 /// The tracks of a lane's lines, outer first, each the lane's cards (by place) whose lines
@@ -564,8 +752,9 @@ fn tracks(lane: &[Draft]) -> Vec<Vec<usize>> {
     down
 }
 
-/// The card of `node`, whose columns a line reaches are `own` (a stub's are `named`), with
-/// its rows by column.
+/// The card of `node`, whose columns a line reaches are `own` (a stub's are `named`, `…` when
+/// the link does not name them), with its rows by column.
+#[allow(clippy::too_many_arguments)]
 fn draft(
     k: &KeyCatalog,
     g: &Graph,
@@ -574,15 +763,32 @@ fn draft(
     own: &[i16],
     named: Vec<String>,
     name: &dyn Fn(Node) -> String,
+    types: Option<&Catalog>,
 ) -> (TableCard, HashMap<i16, usize>) {
-    let card = |title, stub, rows| TableCard { node, lane: Lane::Left, title, stub, rows, x: 0, y: 0, w: 0, h: 0 };
+    let card = |title, stub, rows| TableCard {
+        node,
+        lane: Lane::Left,
+        title,
+        stub,
+        rows,
+        typed: false,
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 0,
+    };
+    let rows_of_named = |named: Vec<String>| match density {
+        Density::Names => Vec::new(),
+        _ if named.is_empty() => vec![Row { kind: RowKind::Named, text: "…".into(), note: None, type_name: None }],
+        _ => named.into_iter().map(|text| Row { kind: RowKind::Named, text, note: None, type_name: None }).collect(),
+    };
     let (mut card, index) = match node {
         Node::Table(id) => match k.table(id) {
             Some(t) => {
-                let (rows, index) = table_rows(t, density, false, own);
+                let (rows, index) = table_rows(t, density, false, own, types);
                 (card(name(node), None, rows), index)
             }
-            None => (card(String::new(), Some(Stub::Unseen { id }), Vec::new()), HashMap::new()),
+            None => (card(String::new(), Some(Stub::Unseen { id }), rows_of_named(Vec::new())), HashMap::new()),
         },
         Node::Stub(s) => {
             let stub = g.stub(s).cloned();
@@ -590,11 +796,7 @@ fn draft(
                 Some(Stub::Missing { .. } | Stub::MissingOrUnseen { .. }) => name(node),
                 _ => String::new(),
             };
-            let rows = match density {
-                Density::Names => Vec::new(),
-                _ => named.into_iter().map(|text| Row { kind: RowKind::Named, text, type_name: None }).collect(),
-            };
-            (card(title, stub, rows), HashMap::new())
+            (card(title, stub, rows_of_named(named)), HashMap::new())
         }
     };
     card.h = 2 + card.rows.len().max(1);
@@ -602,46 +804,137 @@ fn draft(
 }
 
 /// A table's rows in `density`, and the row of each column shown. `whole`: every column in
-/// Keys density (the starting card); `own`: columns a line reaches, kept too.
-fn table_rows(t: &TableKeys, density: Density, whole: bool, own: &[i16]) -> (Vec<Row>, HashMap<i16, usize>) {
+/// Keys density (the starting card); `own`: columns a line reaches, kept too. The types come
+/// from the completion catalogue's relation of the same schema and name, when it has one.
+fn table_rows(
+    t: &TableKeys,
+    density: Density,
+    whole: bool,
+    own: &[i16],
+    types: Option<&Catalog>,
+) -> (Vec<Row>, HashMap<i16, usize>) {
     let (mut rows, mut index, mut more) = (Vec::new(), HashMap::new(), 0);
     if density == Density::Names {
         return (rows, index);
     }
+    let relation = types.and_then(|c| c.relations.iter().find(|r| r.schema == t.schema && r.name == t.name));
+    let type_of = |column: &str| {
+        let c = relation?.columns.iter().find(|c| c.name == column)?;
+        (!c.type_name.is_empty()).then(|| short_type(&c.type_name))
+    };
     for (&number, c) in &t.columns {
         if density == Density::All || whole || c.marks.any() || own.contains(&number) {
             index.insert(number, rows.len());
             let kind = RowKind::Column { number, marks: c.marks, not_null: c.not_null };
-            rows.push(Row { kind, text: c.name.clone(), type_name: None });
+            rows.push(Row { kind, text: c.name.clone(), note: None, type_name: type_of(&c.name) });
         } else {
             more += 1;
         }
     }
     if more > 0 {
-        rows.push(Row { kind: RowKind::More(more), text: String::new(), type_name: None });
+        rows.push(Row { kind: RowKind::More(more), text: String::new(), note: None, type_name: None });
     }
     (rows, index)
 }
 
-/// The width a card's title and rows ask for, uncut.
-fn natural_width(c: &TableCard, density: Density) -> usize {
-    let rows = c.rows.iter().map(|r| {
-        ROW_FRAME
-            + match r.kind {
-                RowKind::More(n) => text::width(&format!("… {n} more columns")),
-                _ => text::width(&r.text),
-            }
+/// A type as a card shows it: PostgreSQL's long standard names in their short forms
+/// (`character varying(255)` as `varchar(255)`, `timestamp with time zone` as `timestamptz`).
+pub fn short_type(t: &str) -> String {
+    const SHORT: [(&str, &str); 7] = [
+        ("character varying", "varchar"),
+        ("timestamp without time zone", "timestamp"),
+        ("timestamp with time zone", "timestamptz"),
+        ("time without time zone", "time"),
+        ("time with time zone", "timetz"),
+        ("double precision", "float8"),
+        ("bit varying", "varbit"),
+    ];
+    for (long, short) in SHORT {
+        if let Some(rest) = t.strip_prefix(long)
+            && (rest.is_empty() || rest.starts_with('(') || rest.starts_with('['))
+        {
+            return format!("{short}{rest}");
+        }
+    }
+    // `timestamp(3) with time zone`: the precision stays.
+    for (long, short) in [(" with time zone", "tz"), (" without time zone", "")] {
+        if let Some(head) = t.strip_suffix(long)
+            && (head.starts_with("timestamp(") || head.starts_with("time("))
+        {
+            return format!("{head}{short}");
+        }
+    }
+    t.to_string()
+}
+
+/// The words of a row of `n` columns left out, in full or short (`+8`).
+pub fn more_text(n: usize, short: bool) -> String {
+    match (short, n) {
+        (true, _) => format!("+{n}"),
+        (false, 1) => "… 1 more column".to_string(),
+        (false, _) => format!("… {n} more columns"),
+    }
+}
+
+/// The width a card's title and rows ask for, uncut: `typed`, its rows with a column of types.
+fn natural_width(c: &TableCard, density: Density, typed: bool, short: bool) -> usize {
+    let min = match (c.stub.is_some(), density) {
+        (true, _) => STUB_MIN_W,
+        (false, Density::Names) => NAMES_MIN_W,
+        (false, _) => MIN_W,
+    };
+    if density == Density::Names {
+        return (text::width(&c.title) + NAME_FRAME).max(min);
+    }
+    let more = c.rows.iter().filter_map(|r| match r.kind {
+        RowKind::More(n) => Some(text::width(&more_text(n, short))),
+        _ => None,
     });
-    let min = if density == Density::Names { NAMES_MIN_W } else { MIN_W };
-    rows.max().unwrap_or(0).max(text::width(&c.title) + TITLE_FRAME).max(min)
+    let named = c.rows.iter().filter(|r| !matches!(r.kind, RowKind::More(_)));
+    let body = match typed {
+        true => {
+            let name = named.clone().map(|r| text::width(&r.text)).max().unwrap_or(0);
+            let slot = named.map(|r| text::width(&r.slot(true))).max().unwrap_or(0);
+            name + if slot > 0 { 1 + slot } else { 0 }
+        }
+        false => named
+            .map(|r| {
+                let slot = text::width(&r.slot(false));
+                text::width(&r.text) + if slot > 0 { 1 + slot } else { 0 }
+            })
+            .max()
+            .unwrap_or(0),
+    };
+    (ROW_FRAME + body.max(more.max().unwrap_or(0))).max(text::width(&c.title) + TITLE_FRAME).max(min)
 }
 
 /// Card `c` at width `w`, its title and rows cut by display width; its height from its rows.
-fn cut(c: &mut TableCard, w: usize) {
+/// A row keeps what follows its name (`?`, the table it references) and cuts the name first;
+/// a reference too long for both is cut too.
+fn cut(c: &mut TableCard, w: usize, density: Density) {
     c.w = w;
-    c.title = text::clip(&c.title, w.saturating_sub(TITLE_FRAME));
+    let frame = if density == Density::Names { NAME_FRAME } else { TITLE_FRAME };
+    c.title = text::clip(&c.title, w.saturating_sub(frame));
+    let room = w.saturating_sub(ROW_FRAME);
+    let typed = c.typed;
     for r in &mut c.rows {
-        r.text = text::clip(&r.text, w.saturating_sub(ROW_FRAME));
+        let slot = text::width(&r.slot(typed));
+        if slot == 0 {
+            r.text = text::clip(&r.text, room);
+            continue;
+        }
+        if text::width(&r.text) + 1 + slot <= room {
+            continue;
+        }
+        let name = text::width(&r.text).min(room / 2).max(1);
+        if let Some(note) = &r.note
+            && name + 1 + slot > room
+        {
+            let tail = if r.nullable() { 2 } else { 0 };
+            r.note = Some(text::clip(note, room.saturating_sub(name + 1 + tail)));
+        }
+        let slot = text::width(&r.slot(typed));
+        r.text = text::clip(&r.text, room.saturating_sub(1 + slot));
     }
     c.h = 2 + c.rows.len().max(1);
 }

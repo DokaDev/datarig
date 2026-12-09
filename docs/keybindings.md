@@ -570,18 +570,39 @@ Reserved (text input): `Backspace` `Delete` `Left` `Right` `Home` `End` `Ctrl+W`
 
 ## `relations`
 
-A Relations tab (`relations.open`: `E` on a table, view or schema in the explorer, `E` in the grid, `:relations [schema.table]` or `:erd`): the starting table's links to the tables it references and to the tables that reference it, with the columns of each, read from the keys the connection read (opening it sends nothing to the server). `j`/`k` select a link, `Enter` starts again from its table, `Backspace` and `[` go back to the earlier start, `]` forward again, `r` reads the keys again, `q` and `Esc` go back to the explorer. Inside `nav`.
+A Relations tab (`relations.open`: `E` on a table, view or schema in the explorer, `E` in the grid, `:relations [schema.table]` or `:erd`): the starting table and the tables one link away, as cards (the tables it references on the left, those that reference it on the right) joined by lines, read from the keys the connection read (opening it sends nothing to the server). `j`/`k` walk the cards of a lane, `h`/`l` go to the lane on the left or right; the focused card, its lines and the key rows at both ends are lit. `Enter` starts again from the focused table, `Backspace` and `[` go back to the earlier start, `]` forward again, `c` changes the columns shown, `t` and `D` open the focused table's rows and DDL, `y` copies the focused line's join condition, `i` shows it in full, `<` `>` move the view, `/` searches tables and columns, `r` reads the keys again, `q` and `Esc` go back to the explorer. Inside `nav`.
 
 | Keys | Action | Description | R |
 |---|---|---|---|
-| `j` | `relations.down` | Relations: next link | ✓ |
-| `Down` | `relations.down` | Relations: next link | ✓ |
-| `k` | `relations.up` | Relations: previous link | ✓ |
-| `Up` | `relations.up` | Relations: previous link | ✓ |
-| `Enter` | `relations.start` | Relations: start again from the selected link's table |  |
+| `j` | `relations.down` | Relations: next card in the lane | ✓ |
+| `Down` | `relations.down` | Relations: next card in the lane | ✓ |
+| `k` | `relations.up` | Relations: previous card in the lane | ✓ |
+| `Up` | `relations.up` | Relations: previous card in the lane | ✓ |
+| `h` | `relations.left` | Relations: the lane on the left | ✓ |
+| `Left` | `relations.left` | Relations: the lane on the left | ✓ |
+| `l` | `relations.right` | Relations: the lane on the right | ✓ |
+| `Right` | `relations.right` | Relations: the lane on the right | ✓ |
+| `g g` | `relations.first` | Relations: first card of the lane |  |
+| `Home` | `relations.first` | Relations: first card of the lane |  |
+| `G` | `relations.last` | Relations: last card of the lane |  |
+| `End` | `relations.last` | Relations: last card of the lane |  |
+| `Ctrl+D` | `relations.half_down` | Relations: half a page down the lane | ✓ |
+| `Ctrl+U` | `relations.half_up` | Relations: half a page up the lane | ✓ |
+| `Enter` | `relations.start` | Relations: start again from the focused table |  |
 | `Backspace` | `relations.back` | Relations: back to the earlier start |  |
 | `[` | `relations.back` | Relations: back to the earlier start |  |
 | `]` | `relations.forward` | Relations: forward to the later start |  |
+| `c` | `relations.density` | Relations: columns shown (every column, keys only, table names) |  |
+| `t` | `relations.table` | Relations: the focused table's rows in a table tab |  |
+| `D` | `relations.ddl` | Relations: the focused table's DDL in a DDL tab |  |
+| `y` | `relations.copy_join` | Relations: copy the focused line's join condition |  |
+| `i` | `relations.details` | Relations: the focused line in full |  |
+| `I` | `relations.notes` | Relations: the notes on what the keys cannot tell |  |
+| `<` | `relations.pan_left` | Relations: move the view left | ✓ |
+| `>` | `relations.pan_right` | Relations: move the view right | ✓ |
+| `/` | `relations.search` | Relations: search tables and columns, start at a hit |  |
+| `n` | `relations.next_hit` | Relations: start at the next hit of the search |  |
+| `N` | `relations.prev_hit` | Relations: start at the previous hit of the search |  |
 | `r` | `relations.read` | Relations: read the keys again |  |
 | `q` | `relations.leave` | Relations: back to the explorer |  |
 | `Esc` | `relations.leave` | Relations: back to the explorer |  |

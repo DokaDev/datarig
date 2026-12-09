@@ -75,7 +75,8 @@ pub const TERMINAL: Theme = Theme {
     syn_exec_comment: Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
     key_pk: Color::Yellow,
     key_fk: Color::Blue,
-    key_uq: Color::Magenta,
+    // Green, not magenta: the magenta is the warm accent, which lights the Relations view.
+    key_uq: Color::Green,
     mode_normal: Color::Blue,
     mode_insert: Color::Green,
     mode_visual: Color::Magenta,
@@ -877,7 +878,8 @@ pub const DRACULA: Theme = Theme {
     syn_identifier: Style::new().fg(rgb(0xF8F8F2)),
     syn_quoted_ident: Style::new().fg(rgb(0x8BE9FD)),
     syn_exec_comment: Style::new().fg(rgb(0xF1FA8C)).add_modifier(Modifier::BOLD),
-    key_pk: rgb(0xFFB86C),
+    // Its yellow, not its orange: the orange is the warm accent, which lights the Relations view.
+    key_pk: rgb(0xF1FA8C),
     key_fk: rgb(0x8BE9FD),
     key_uq: rgb(0xBD93F9),
     mode_normal: rgb(0xBD93F9),

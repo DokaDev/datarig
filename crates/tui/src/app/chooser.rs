@@ -27,6 +27,8 @@ pub enum ChooserPurpose {
     /// The keys `g d` or `g r` can follow from the grid's row: the tab each opens, or why it
     /// cannot (said when picked).
     FollowKey(Vec<super::follow_key::Choice>),
+    /// A table (or a column of it) of Relations tab `tab`'s keys to start at (`/`).
+    RelationsSearch(TabId),
 }
 
 pub struct Chooser {
@@ -168,6 +170,8 @@ impl App {
                     c.filtering = false;
                     c.filter.set("");
                 }
+                // The search of a Relations tab starts at the hit as it is typed.
+                KeyCode::Enter if matches!(c.purpose, ChooserPurpose::RelationsSearch(_)) => self.chooser_pick(),
                 KeyCode::Enter => c.filtering = false,
                 KeyCode::Down => c.step(1),
                 KeyCode::Up => c.step(-1),
@@ -195,6 +199,7 @@ impl App {
         let Some(c) = self.overlays.chooser() else { return };
         let Some(&i) = c.visible().get(c.selected) else { return };
         let (value, purpose) = (c.items[i].0.clone(), c.purpose.clone());
+        let query = c.filter.text().trim().to_string();
         // A chart's list closes itself (its values stay open to pick more).
         if self.chart_picked(&purpose, value.clone()) {
             return;
@@ -218,6 +223,7 @@ impl App {
                 }
             }
             ChooserPurpose::FollowKey(choices) => self.follow_picked(choices, value),
+            ChooserPurpose::RelationsSearch(tab) => self.relations_search_picked(tab, value, query),
         }
     }
 

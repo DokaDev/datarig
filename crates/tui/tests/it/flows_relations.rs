@@ -73,7 +73,7 @@ fn state(h: &Harness) -> RelationsState {
 }
 
 /// `E` on a table opens its Relations tab with the focus, sending nothing: the start, when the
-/// keys were read, the tables it references and those that reference it with their columns.
+/// keys were read, its card with the tables it references and those that reference it.
 /// `Esc` goes back to the explorer, and `E` again goes to the same tab.
 #[test]
 fn e_on_a_table_opens_its_links_and_sends_nothing() {
@@ -87,15 +87,15 @@ fn e_on_a_table_opens_its_links_and_sends_nothing() {
     let screen = h.screen(120, 40);
     for want in [
         "relations · orders ×",
-        "Start: shop.orders · read at 14:03, r reads again",
-        "References",
-        "› shop.users        user_id → id",
-        "Referenced by",
-        "  shop.order_items  order_id → id",
+        "Start: shop.orders    Columns: keys only (c)    Read: 14:03 (r)",
+        "╭ users ",
+        "╔ orders ",
+        "╭ order_items ",
+        "orders: the starting table · its 2 links lit",
     ] {
         assert!(screen.contains(want), "{want:?} in\n{screen}");
     }
-    assert!(!screen.contains("cannot see"), "every table is in the keys: {screen}");
+    assert!(!screen.contains("Links from tables you cannot see"), "every table is in the keys: {screen}");
     assert!(h.status(120, 40).contains(" │ shop.orders "), "the start in the status bar: {}", h.status(120, 40));
     let tabs = h.app.tabs.len();
     h.key(KeyCode::Esc);
@@ -118,7 +118,8 @@ fn e_on_a_schema_asks_for_the_starting_table() {
     h.key(KeyCode::Enter);
     assert!(h.app.tab().is_relations());
     assert_eq!(start(&h), "shop.products");
-    assert!(h.screen(120, 40).contains("› shop.order_items  product_id → id"), "{}", h.screen(120, 40));
+    let screen = h.screen(120, 40);
+    assert!(screen.contains("╔ products ") && screen.contains("╭ order_items "), "{screen}");
     assert!(h.sent().is_empty());
 }
 
@@ -185,17 +186,20 @@ fn the_relations_command_and_its_alias() {
     assert!(h.sent().is_empty());
 }
 
-/// `Enter` starts again from the selected link's table; `Backspace` and `[` go back, `]` forward;
-/// a new start drops the starts gone back from; nothing to go to is said.
+/// `Enter` starts again from the focused card's table; `Backspace` and `[` go back, `]`
+/// forward; a new start drops the starts gone back from; nothing to go to is said.
 #[test]
 fn enter_backspace_and_brackets_walk_the_starts() {
     let mut h = orders_open();
-    h.keys("j");
-    assert!(h.screen(120, 40).contains("› shop.order_items  order_id → id"));
-    h.keys("k");
+    h.key(KeyCode::Enter);
+    assert_eq!(start(&h), "shop.orders", "the starting card: nothing to do");
+    h.keys("l");
+    assert!(h.screen(120, 40).contains("order_items.order_id → orders.id"), "{}", h.screen(120, 40));
+    h.keys("hh");
     h.key(KeyCode::Enter);
     assert_eq!(start(&h), "shop.users");
-    assert!(h.screen(120, 40).contains("› shop.orders  user_id → id"), "{}", h.screen(120, 40));
+    assert!(h.screen(120, 40).contains("╔ users "), "{}", h.screen(120, 40));
+    h.keys("l");
     h.key(KeyCode::Enter);
     assert_eq!(start(&h), "shop.orders");
     h.key(KeyCode::Backspace);
@@ -213,6 +217,7 @@ fn enter_backspace_and_brackets_walk_the_starts() {
     assert!(h.status(120, 40).contains("No later start"));
     // A new start from an earlier one: nothing left to go forward to.
     h.keys("[");
+    h.keys("l");
     h.key(KeyCode::Enter);
     assert_eq!(start(&h), "shop.orders");
     let r = h.app.tab().doc.relations.clone().unwrap();
@@ -290,7 +295,7 @@ fn answers_of_another_connection_or_database_are_not_the_tabs() {
         ev: DbEvent::Keys(Ok(shop_links())),
     });
     assert_eq!(state(&h), RelationsState::Shown);
-    assert!(h.screen(120, 40).contains("Start: sales.shop.orders · read at 14:03"));
+    assert!(h.screen(120, 40).contains("Start: sales.shop.orders    Columns: keys only (c)    Read: 14:03"));
 }
 
 /// A catalogue without links says the connection does not read them; one of only the tables
@@ -321,14 +326,17 @@ fn what_the_keys_cannot_tell_is_said_once() {
     h.keys("r");
     h.db(DbEvent::Keys(Ok(k)));
     let screen = h.screen(120, 40);
+    for want in ["3 notes: Links from tables you cannot see are not known", "╰ cannot see or missing "] {
+        assert_eq!(screen.matches(want).count(), 1, "{want:?} once in\n{screen}");
+    }
+    let notes = h.app.relations_boxes().expect("cards and lines").notes;
     for want in [
         "Links from tables you cannot see are not known",
         "Rows written while foreign key checks were off are not checked again",
-        "shop.gone (missing, or you cannot see it)  user_id → id",
     ] {
-        assert_eq!(screen.matches(want).count(), 1, "{want:?} once in\n{screen}");
+        assert_eq!(notes.iter().filter(|n| *n == want).count(), 1, "{want:?} once in {notes:?}");
     }
-    h.keys("j");
+    h.keys("hj");
     h.key(KeyCode::Enter);
     assert_eq!(start(&h), "shop.orders", "not a table to start from");
     assert!(h.status(120, 40).contains("not a table among the keys read"));
@@ -369,6 +377,7 @@ fn the_tab_comes_back_with_the_workspace() {
     use datarig_tui::app::Startup;
     use std::sync::Arc;
     let mut h = orders_open();
+    h.keys("h");
     h.key(KeyCode::Enter);
     let saved = h.app.workspace_state();
     let tab = saved.tabs.iter().find(|t| t.kind == SavedKind::Relations).expect("saved");
@@ -399,6 +408,7 @@ fn the_tab_comes_back_with_the_workspace() {
     h.db(DbEvent::Connected);
     h.db(DbEvent::Keys(Ok(shop_links())));
     h.command("relations shop.orders");
+    h.keys("h");
     h.key(KeyCode::Enter);
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
@@ -419,7 +429,7 @@ fn the_tab_comes_back_with_the_workspace() {
     h.db(DbEvent::Connected);
     h.db(DbEvent::Keys(Ok(shop_links())));
     assert_eq!(state(&h), RelationsState::Shown);
-    assert!(h.screen(120, 40).contains("› shop.orders  user_id → id"));
+    assert!(h.screen(120, 40).contains("╭ orders "), "{}", h.screen(120, 40));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -501,7 +511,7 @@ fn r_on_another_database_reads_its_keys_once_the_profile_connects() {
         ev: DbEvent::Keys(Ok(shop_links())),
     });
     assert_eq!(state(&h), RelationsState::Shown, "after one r");
-    assert!(h.screen(120, 40).contains("› shop.users"));
+    assert!(h.screen(120, 40).contains("╭ users "));
 }
 
 /// `:relations` reads the name as SQL writes it in the tab's dialect: quoted parts are

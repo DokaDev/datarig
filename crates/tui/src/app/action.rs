@@ -1295,9 +1295,31 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::Relations(RA::Open), "relations.open", Label::ActionRelationsOpen, relations_openable),
     mv(Action::Relations(RA::Down), "relations.down", Label::ActionRelationsDown, relations_focused),
     mv(Action::Relations(RA::Up), "relations.up", Label::ActionRelationsUp, relations_focused),
-    act(Action::Relations(RA::Start), "relations.start", Label::ActionRelationsStart, relations_focused),
+    mv(Action::Relations(RA::Left), "relations.left", Label::ActionRelationsLeft, relations_focused),
+    mv(Action::Relations(RA::Right), "relations.right", Label::ActionRelationsRight, relations_focused),
+    act(Action::Relations(RA::First), "relations.first", Label::ActionRelationsFirst, relations_focused),
+    act(Action::Relations(RA::Last), "relations.last", Label::ActionRelationsLast, relations_focused),
+    mv(Action::Relations(RA::HalfDown), "relations.half_down", Label::ActionRelationsHalfDown, relations_focused),
+    mv(Action::Relations(RA::HalfUp), "relations.half_up", Label::ActionRelationsHalfUp, relations_focused),
+    act(Action::Relations(RA::Start), "relations.start", Label::ActionRelationsStart, relations_focused)
+        .short(Label::MenuShortRelationsStart),
     act(Action::Relations(RA::Back), "relations.back", Label::ActionRelationsBack, relations_focused),
     act(Action::Relations(RA::Forward), "relations.forward", Label::ActionRelationsForward, relations_focused),
+    act(Action::Relations(RA::Density), "relations.density", Label::ActionRelationsDensity, relations_focused),
+    act(Action::Relations(RA::Table), "relations.table", Label::ActionRelationsTable, relations_focused)
+        .short(Label::MenuShortRelationsTable),
+    act(Action::Relations(RA::Ddl), "relations.ddl", Label::ActionRelationsDdl, relations_focused)
+        .short(Label::MenuShortRelationsDdl),
+    act(Action::Relations(RA::CopyJoin), "relations.copy_join", Label::ActionRelationsCopyJoin, relations_focused)
+        .short(Label::MenuShortRelationsCopyJoin),
+    act(Action::Relations(RA::Details), "relations.details", Label::ActionRelationsDetails, relations_focused)
+        .short(Label::MenuShortRelationsDetails),
+    act(Action::Relations(RA::Notes), "relations.notes", Label::ActionRelationsNotes, relations_focused),
+    mv(Action::Relations(RA::PanLeft), "relations.pan_left", Label::ActionRelationsPanLeft, relations_focused),
+    mv(Action::Relations(RA::PanRight), "relations.pan_right", Label::ActionRelationsPanRight, relations_focused),
+    act(Action::Relations(RA::Search), "relations.search", Label::ActionRelationsSearch, relations_focused),
+    act(Action::Relations(RA::NextHit), "relations.next_hit", Label::ActionRelationsNextHit, relations_focused),
+    act(Action::Relations(RA::PrevHit), "relations.prev_hit", Label::ActionRelationsPrevHit, relations_focused),
     act(Action::Relations(RA::Read), "relations.read", Label::ActionRelationsRead, relations_focused),
     act(Action::Relations(RA::Leave), "relations.leave", Label::ActionRelationsLeave, relations_focused),
     act(Action::Relations(RA::Referenced), "relations.referenced", Label::ActionRelationsReferenced, follow_offered)

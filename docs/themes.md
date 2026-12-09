@@ -48,7 +48,7 @@ Each writes a new file and never replaces one: a name that is taken, that is not
 | `edit_inserted_row` | The background of a new row of the result grid, not applied yet: every cell, the separators and the row's number. Its values, its defaults (muted), the mark of a cell that needs a value and the gutter's marks must read on it; the cursor and a selection stand apart from it. |
 | `border` | Borders and rules between panes and around dialogs. |
 | `accent` | The main accent: the focused pane's border, dialog borders, labels and names to notice. |
-| `accent_warm` | The warm accent: values on the settings screen, an open transaction, keys in menus. |
+| `accent_warm` | The warm accent: values on the settings screen, an open transaction, keys in menus, what focus lights in the Relations view. |
 | `fg` | Body text. |
 | `fg_muted` | Secondary text: descriptions, labels and hints. |
 | `fg_dim` | Faint text: placeholders, empty lists and notes such as a database's default. |
