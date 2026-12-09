@@ -100,7 +100,7 @@ fn a_user_from_before_whats_new_sees_the_running_version_once() {
     assert_eq!(s.seen(), Some(running()));
     // Once: the next launch shows nothing.
     drop(h);
-    let h = launch_at(&no_profiles(), &s);
+    let h = relaunch(&s.0, || launch_at(&no_profiles(), &s));
     assert_eq!(shown(&h), None);
     // Profiles in the config count as having used it too.
     let s = State::new("profiles");
@@ -323,7 +323,7 @@ fn a_new_install_that_starts_on_the_first_steps_is_not_taken_for_an_update_later
     // The first steps are put away; the next start of the same version shows nothing.
     h.app.dispatch(datarig_tui::app::action::Action::DismissOnboarding);
     drop(h);
-    let h = launch_with_tips(&no_profiles(), &s);
+    let h = relaunch(&s.0, || launch_with_tips(&no_profiles(), &s));
     assert!(!h.app.onboarding_shown());
     assert_eq!(shown(&h), None);
 }

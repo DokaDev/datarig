@@ -489,7 +489,7 @@ fn a_new_console_without_a_connection_comes_back_with_its_text_and_a_blank_one_d
     let nos: Vec<u32> = h.app.tabs.iter().map(|t| t.doc.console_no).collect();
     assert_eq!(nos, [1, 2, 3, 4]);
     drop(h);
-    let h = launch(&cfg, &dirs);
+    let h = relaunch(&dirs.0.join("state"), || launch(&cfg, &dirs));
     let tabs: Vec<(u32, Option<String>, String)> = h
         .app
         .tabs

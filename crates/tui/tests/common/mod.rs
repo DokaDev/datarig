@@ -1621,3 +1621,51 @@ pub fn reconnect_keeping_the_result(h: &mut Harness, index: usize, sql: &str, sa
     assert_ne!(t.exec.generation, generation, "a new session");
     assert!(t.exec.current_facts().is_some(), "the new session said what its server is");
 }
+
+/// What a test's launch hands back: the app, its harness, or the harness with more.
+pub trait Launched {
+    fn launched_app(&self) -> &App;
+}
+
+impl Launched for App {
+    fn launched_app(&self) -> &App {
+        self
+    }
+}
+
+impl Launched for Harness {
+    fn launched_app(&self) -> &App {
+        &self.app
+    }
+}
+
+impl<T> Launched for (Harness, T) {
+    fn launched_app(&self) -> &App {
+        &self.0.app
+    }
+}
+
+/// Launch again on the state directory `state` that an earlier launch of the same test has
+/// let go of (dropped), and own its workspace.
+///
+/// The instance lock is an OS file lock (`flock` on unix) on `<state>/lock`, held by the open
+/// file, not by the process. When another test of this binary starts a process on its own
+/// thread while the earlier launch is still open, the child gets a copy of every open file,
+/// the lock's included, from the fork until it runs its program (the lock file is opened
+/// close-on-exec, so not after). A relaunch in that moment finds the lock taken and starts
+/// read-only, as a second instance would (not the read-only of a `workspace.toml` of a later
+/// version, which it restored). Such a launch is dropped and done again, every 10 ms for 5 s at
+/// most; then the launch must own the workspace.
+pub fn relaunch<T: Launched>(state: &Path, mut launch: impl FnMut() -> T) -> T {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let launched = launch();
+        let app = launched.launched_app();
+        if !app.read_only || app.workspace_newer.is_some() {
+            return launched;
+        }
+        assert!(Instant::now() < deadline, "the relaunch never owned the workspace at {}", state.display());
+        drop(launched);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

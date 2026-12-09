@@ -466,7 +466,7 @@ fn a_ddl_tab_survives_a_restart_without_reading() {
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
 
-    let mut h = launch();
+    let mut h = relaunch(&dir, launch);
     let i = h.app.tabs.iter().position(|t| t.is_ddl()).expect("the DDL tab is back");
     h.app.tabs.activate(i);
     assert_eq!(

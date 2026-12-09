@@ -1540,10 +1540,13 @@ fn keychain_unavailable_warning_is_shown_once_per_machine() {
     for run in 0..2 {
         let path = temp_config("once", body);
         let (cfg, _) = config::load(Some(path.clone()));
-        let mut app = new_app(&cfg, Lang::En);
-        app.set_secret_store(Arc::new(MemoryStore::unavailable("no secret service")) as Arc<dyn SecretStore>);
-        app.set_paths(datarig_core::paths::Paths { data: None, state: Some(state.clone()) });
-        app.launch(Startup::Normal);
+        let app = relaunch(&state, || {
+            let mut app = new_app(&cfg, Lang::En);
+            app.set_secret_store(Arc::new(MemoryStore::unavailable("no secret service")) as Arc<dyn SecretStore>);
+            app.set_paths(datarig_core::paths::Paths { data: None, state: Some(state.clone()) });
+            app.launch(Startup::Normal);
+            app
+        });
         let warned = app.notices.iter().any(|n| matches!(n.msg, datarig_i18n::Msg::SecretMigrateFailed { .. }));
         assert_eq!(warned, run == 0, "run {run}");
         assert!(std::fs::read_to_string(&path).unwrap().contains("password = \"pw\""), "kept in the file");

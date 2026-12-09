@@ -454,7 +454,7 @@ fn the_layout_survives_a_restart() {
     assert!(text.contains("version = 3") && text.contains("kind = \"table\""), "{text}");
     drop(h);
 
-    let mut h = launch(&cfg, &state);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
     assert_eq!(h.app.tabs.len(), 2);
     let first = h.app.tabs.iter().next().unwrap();
     assert_eq!((first.doc.console_no, first.pane.share, first.pane.zoom), (1, 45, Some(Focus::Results)));
@@ -606,7 +606,7 @@ fn a_tabs_database_and_schema_survive_a_restart() {
     let text = std::fs::read_to_string(state.0.join("workspace.toml")).unwrap();
     assert!(text.contains("context = { database = \"sales\", schema = \"shop\" }"), "{text}");
     drop(h);
-    let mut h = launch(&cfg, &state);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
     assert_eq!(h.app.tab().context, want);
     h.key(KeyCode::Tab);
     h.keys("iselect 1");
@@ -678,7 +678,7 @@ fn a_table_tab_of_another_database_survives_a_restart() {
     assert_eq!(h.app.tab().context, SessionContext::default());
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
-    let mut h = launch(&cfg, &state);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
     let back: Vec<_> = h.app.tabs.iter().filter(|t| t.is_table()).map(|t| t.context.clone()).collect();
     assert_eq!(back, [sales.clone(), SessionContext::default()], "both back, each in its database");
     let i = h.app.tabs.iter().position(|t| t.is_table() && t.context == sales).unwrap();
@@ -731,7 +731,7 @@ fn opening_a_restored_table_tab_from_the_explorer_loads_it() {
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
 
-    let mut h = launch(&cfg, &state);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
     assert_eq!(h.app.tabs.len(), 2);
     let table = h.app.tab().id;
     assert!(h.app.tab().is_table());
@@ -812,7 +812,7 @@ fn a_restored_table_tab_loaded_with_ctrl_e_is_not_in_a_transaction() {
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
 
-    let mut h = launch(&cfg, &state);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
     assert!(h.app.tab().is_table());
     h.key(KeyCode::Tab);
     assert_eq!(h.app.focus, Focus::Results);
@@ -877,7 +877,7 @@ fn opening_a_restored_table_tab_of_another_database_loads_it() {
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
 
-    let mut h = launch(&cfg, &state);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
     let table = h.app.tabs.iter().find(|t| t.is_table() && t.context == sales).expect("restored").id;
     open_sales_users(&mut h);
     assert_eq!(h.app.tab().id, table, "the restored tab");

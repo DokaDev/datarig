@@ -183,7 +183,7 @@ fn a_restored_table_tab_keeps_its_query_and_runs_it_only_when_asked() {
     assert_eq!(tab.order, [OrderKey::user("name", Dir::Desc)], "{text}");
     assert!(text.contains(r#"order = [{ column = "name", dir = "desc" }]"#) && !text.contains("limit"), "{text}");
 
-    let mut h = launch(&cfg, &state, Lang::En);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state, Lang::En));
     assert!(h.app.tab().is_table());
     assert_eq!(applied(&h), (Some("id > 1".into()), vec![OrderKey::user("name", Dir::Desc)]));
     assert_eq!(line_texts(&mut h), ("id > 1".into(), "name DESC".into()));
@@ -252,7 +252,7 @@ fn a_restored_filter_asks_again_about_its_calls() {
     answer(&mut h);
     quit(h);
 
-    let mut h = launch(&cfg, &state, Lang::En);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state, Lang::En));
     connect(&mut h);
     h.key(KeyCode::Tab);
     let id = h.app.tab().id;

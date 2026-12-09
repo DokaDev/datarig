@@ -218,7 +218,7 @@ fn autosave_writes_within_a_second_and_a_crash_loses_no_more() {
     type_sql(&mut h, "select 'lost';");
     h.advance(Duration::from_millis(500));
     drop(h);
-    let h = launch(&cfg, &dirs);
+    let h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     assert_eq!(h.app.tab().script(), Some("q.sql"));
     assert_eq!(h.app.tab().editor.text(), second, "everything up to the last second is back");
     let leftovers: Vec<_> = std::fs::read_dir(dirs.root.join("data").join("scripts"))
@@ -249,7 +249,7 @@ fn restart_restores_tabs_without_connecting_until_a_tab_has_the_focus() {
     assert!(h.app.quit);
     drop(h);
 
-    let mut h = launch(&cfg, &dirs);
+    let mut h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     let tabs: Vec<(Option<String>, Option<ProfileId>)> =
         h.app.tabs.iter().map(|t| (t.script().map(str::to_string), t.profile)).collect();
     assert_eq!(
@@ -296,7 +296,7 @@ fn a_restored_tab_of_a_missing_script_or_profile() {
     std::fs::remove_file(dirs.script("gone.sql")).unwrap();
     // `other` is deleted from the config.
     let fewer = Config { connections: vec![cfg.connections[0].clone()], ..Config::default() };
-    let mut h = launch(&fewer, &dirs);
+    let mut h = relaunch(&dirs.state(), || launch(&fewer, &dirs));
     assert_eq!(h.app.tabs.len(), 1, "the missing script's tab is dropped");
     assert_eq!(h.app.tab().profile, None, "a deleted profile: no connection");
     assert!(h.app.tab().editor.text().contains("select 'kept'"));
@@ -607,7 +607,7 @@ fn assert_all_recovered(mut h: Harness, dirs: &Dirs, consoles: &[(String, String
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     assert!(h.app.quit, "{what}");
     drop(h);
-    let h2 = launch(&config(), dirs);
+    let h2 = relaunch(&dirs.state(), || launch(&config(), dirs));
     let texts: Vec<String> = h2.app.tabs.iter().map(|t| t.editor.text()).collect();
     for (_, text) in consoles {
         assert!(texts.contains(text), "{what}: still there after a restart: {texts:?}");
@@ -737,7 +737,7 @@ fn an_unreadable_console_is_never_trashed_across_launches() {
     let locked = dirs.state().join("consoles").join("aaaa1111.sql");
     set_mode(&locked, 0o000);
     for launch_no in 1..=2 {
-        let mut h = launch(&config(), &dirs);
+        let mut h = relaunch(&dirs.state(), || launch(&config(), &dirs));
         assert!(
             h.app.notices.iter().any(|n| matches!(n.msg, Msg::WorkspaceConsolesUnreadable { count: 1, .. })),
             "launch {launch_no} says so"
@@ -749,7 +749,7 @@ fn an_unreadable_console_is_never_trashed_across_launches() {
     }
     // Readable again: it comes back as a recovered tab.
     set_mode(&locked, 0o600);
-    let h = launch(&config(), &dirs);
+    let h = relaunch(&dirs.state(), || launch(&config(), &dirs));
     assert_eq!(recovered_notice(&h), Some(1));
     assert!(h.app.tabs.iter().any(|t| t.editor.text() == consoles[0].1));
 }
@@ -777,7 +777,7 @@ fn closed_consoles_go_to_the_trash_and_the_cap_applies_only_at_launch() {
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
     // A relaunch keeps them all (they are young); old ones past the newest 50 go.
-    let h = launch(&cfg, &dirs);
+    let h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     assert_eq!(trash(&dirs).len(), 59);
     drop(h);
     let day_ms: u128 = 24 * 60 * 60 * 1000;
@@ -787,7 +787,7 @@ fn closed_consoles_go_to_the_trash_and_the_cap_applies_only_at_launch() {
         std::fs::write(dir.join(format!("{:013}-old{i}.sql", old + i)), "old").unwrap();
     }
     std::fs::write(dir.join("notes.txt"), "mine").unwrap();
-    let h = launch(&cfg, &dirs);
+    let h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     let left = trash(&dirs);
     assert_eq!(left.len(), 60, "59 young + the note; the 5 old ones are beyond the newest 50");
     assert!(left.iter().any(|(n, _)| n == "notes.txt"), "a file the trash did not name stays");
@@ -810,7 +810,7 @@ fn a_closed_console_comes_back_after_a_restart() {
     h.ctrl('w');
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
-    let mut h = launch(&cfg, &dirs);
+    let mut h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     let texts = |h: &Harness| h.app.tabs.iter().map(|t| t.editor.text()).collect::<Vec<_>>();
     assert!(!texts(&h).iter().any(|t| t.contains("closed")), "{:?}", texts(&h));
     h.app.focus = Focus::Editor;
@@ -824,7 +824,7 @@ fn a_closed_console_comes_back_after_a_restart() {
     // They are ordinary consoles again: kept by a restart.
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
-    let h = launch(&cfg, &dirs);
+    let h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     assert_eq!(texts(&h).iter().filter(|t| t.contains("closed")).count(), 2);
 }
 
@@ -1000,7 +1000,7 @@ fn a_broken_index_keeps_the_connections_it_can_and_says_so() {
         "version = 1\n[bindings.\"one.sql\"]\nprofile = \"{local}\"\n<<<<<<< merge\n[bindings.\"two.sql\"]\nprofile = \"{other}\"\n"
     );
     std::fs::write(&index, &broken).unwrap();
-    let mut h = launch(&cfg, &dirs);
+    let mut h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     let notice = h.app.notices.iter().find_map(|n| match &n.msg {
         Msg::ScriptsIndexRebuilt { count, path, .. } => Some((*count, path.clone())),
         _ => None,
@@ -1036,7 +1036,7 @@ fn wq_on_the_last_tab_quits_like_q_and_asks_the_same() {
     assert!(h.app.quit, ":wq on the last tab quits");
     drop(h);
     // A console asks for a name first, then quits.
-    let mut h = launch(&cfg, &dirs);
+    let mut h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     h.ctrl('w');
     assert!(h.app.tabs.is_empty(), "the last tab closed: none left");
     h.explore("local-pg");
@@ -1284,7 +1284,7 @@ fn an_unreadable_config_keeps_every_binding_until_it_is_fixed() {
 
     // The config cannot be read: no profiles, a notice that says why, and every binding is
     // written back as it was, through the ways a tab comes and goes.
-    let mut h = launch_unreadable_config(&dirs);
+    let mut h = relaunch(&dirs.state(), || launch_unreadable_config(&dirs));
     let en = notice_texts(&h, Lang::En);
     assert!(
         en.iter().any(|t| t.starts_with("The config file can't be read, so connections are unavailable")),
@@ -1310,7 +1310,7 @@ fn an_unreadable_config_keeps_every_binding_until_it_is_fixed() {
     assert_eq!(saved_binding(&dirs, "daily.sql"), Some(pg), "scripts.toml keeps the binding");
 
     // Fixed: the tabs are on their profiles again.
-    let h = launch(&cfg, &dirs);
+    let h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     let mut tabs: Vec<(Option<String>, Option<ProfileId>)> =
         h.app.tabs.iter().map(|t| (t.script().map(str::to_string), t.profile)).collect();
     tabs.sort();
@@ -1337,7 +1337,7 @@ fn only_deleting_a_profile_in_the_app_drops_its_bindings() {
     // one) is unknown, not deleted: the tabs have no connection but keep the binding, through
     // `:e`, closing and `Space t u`.
     let fewer = Config { connections: vec![cfg.connections[0].clone()], ..Config::default() };
-    let mut h = launch(&fewer, &dirs);
+    let mut h = relaunch(&dirs.state(), || launch(&fewer, &dirs));
     h.app.focus = Focus::Editor;
     assert!(h.app.tabs.iter().all(|t| t.profile.is_none()));
     h.command("e on-other");
@@ -1358,7 +1358,7 @@ fn only_deleting_a_profile_in_the_app_drops_its_bindings() {
     tabs.sort();
     assert_eq!(tabs, [(None, Some(other)), (Some("on-other.sql".into()), Some(other))]);
     // Deleted in the app: the binding goes.
-    let mut h = launch(&cfg, &dirs);
+    let mut h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
     h.explore("other");
     h.keys("dy");
     assert!(h.app.profiles.iter().all(|p| p.id != other));
@@ -1413,7 +1413,7 @@ fn a_console_listed_twice_opens_once_and_closing_never_takes_it_from_another_tab
     drop(h);
     let file = std::fs::read_to_string(dir.join(format!("{one}.sql"))).unwrap();
     assert_eq!(file, "select 'original'; -- edited");
-    let h = launch(&config(), &dirs);
+    let h = relaunch(&dirs.state(), || launch(&config(), &dirs));
     assert_eq!(h.app.tab().editor.text(), "select 'original'; -- edited");
 }
 
@@ -1492,7 +1492,7 @@ fn restore_never_brings_back_an_unused_console_without_a_connection() {
     h.ctrl('w');
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
-    let h = launch(&config(), &dirs);
+    let h = relaunch(&dirs.state(), || launch(&config(), &dirs));
     assert!(h.app.tabs.is_empty());
 }
 

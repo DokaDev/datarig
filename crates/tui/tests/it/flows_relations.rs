@@ -413,7 +413,7 @@ fn the_tab_comes_back_with_the_workspace() {
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
 
-    let mut h = launch();
+    let mut h = relaunch(&dir, launch);
     let i = h.app.tabs.iter().position(|t| t.is_relations()).expect("the Relations tab is back");
     h.app.tabs.activate(i);
     assert_eq!(start(&h), "shop.users");
