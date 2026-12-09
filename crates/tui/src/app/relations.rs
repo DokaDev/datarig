@@ -16,7 +16,27 @@ use super::tabs::{RelationsTab, TableRef};
 use super::*;
 use datarig_core::driver::ColumnOrigin;
 use datarig_core::driver::keys::{KeyCatalog, LinkState, LinkTarget, Links};
-use datarig_core::relations::{self, Node, Stub};
+use datarig_core::relations::{self, Graph, Node, Stub};
+use std::cell::Cell;
+
+pub mod layout;
+
+thread_local! {
+    /// Relations graphs built on this thread since the last [`take_graph_builds`].
+    static GRAPH_BUILDS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Relations graphs built on this thread since the last call: a read of the keys builds one,
+/// once, whatever the frames and keys after it.
+pub fn take_graph_builds() -> u64 {
+    GRAPH_BUILDS.with(|b| b.replace(0))
+}
+
+/// The graph of `k`'s links ([`Keys::graph`] keeps it for the read).
+pub(super) fn build_graph(k: &KeyCatalog) -> Option<Graph> {
+    GRAPH_BUILDS.with(|b| b.set(b.get() + 1));
+    relations::build(k)
+}
 
 /// What the keys of the Relations tab do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,8 +149,8 @@ impl App {
             }),
         };
         match keys {
-            Keys::Loaded(k) if matches!(k.links(), Links::NotRead) => RelationsState::Unsupported,
-            Keys::Loaded(_) => RelationsState::Shown,
+            Keys::Loaded(k, _) if matches!(k.links(), Links::NotRead) => RelationsState::Unsupported,
+            Keys::Loaded(..) => RelationsState::Shown,
             Keys::Failed(_) if read.locked => RelationsState::Locked,
             Keys::Failed(e) => RelationsState::Failed(e.clone()),
             Keys::Unknown if !reads => RelationsState::Unsupported,
@@ -142,9 +162,10 @@ impl App {
     /// The links of Relations tab `t`'s starting table, once its keys are read with links.
     pub fn relations_view(&self, t: &Tab) -> Option<RelationsView> {
         let r = t.doc.relations.as_ref()?;
-        let k = self.tab_keys(t).catalog()?;
+        let keys = self.tab_keys(t);
+        let k = keys.catalog()?;
         let Links::Read(links) = k.links() else { return None };
-        let graph = relations::build(k)?;
+        let graph = keys.graph()?;
         let mut v = RelationsView {
             hidden_links: !k.every_table(),
             unchecked_rows: links.iter().any(|l| matches!(l.state, LinkState::CheckedOnWrite | LinkState::Declared)),
@@ -443,7 +464,7 @@ impl App {
             return self.relations_connect(id, tab);
         }
         if let Some(db) = self.other_database(self.tab()).map(str::to_string)
-            && !matches!(self.conns.keys_in(Some(id), Some(&db)), Keys::Loaded(_))
+            && !matches!(self.conns.keys_in(Some(id), Some(&db)), Keys::Loaded(..))
         {
             self.ensure_aux(id, &db);
         }
@@ -492,9 +513,10 @@ impl App {
     /// most linked first; said instead when its keys are not read.
     fn relations_pick(&mut self, id: ProfileId, database: Option<String>, schema: &str) {
         let key = self.key_for(Action::Relations(RelationsAction::Read), Ctx::Relations);
-        let items = match self.conns.keys_in(Some(id), database.as_deref()) {
-            Keys::Loaded(k) => match relations::build(k) {
-                Some(g) => pick_items(k, &g, schema),
+        let keys = self.conns.keys_in(Some(id), database.as_deref());
+        let items = match keys {
+            Keys::Loaded(k, _) => match keys.graph() {
+                Some(g) => pick_items(k, g, schema),
                 None => return self.flash(Notice::new(Label::RelationsStateUnsupported, Level::Info)),
             },
             Keys::Failed(error) => {
@@ -613,7 +635,7 @@ fn column_names(k: &KeyCatalog, table: u32, columns: &[i16]) -> String {
 
 /// The tables of `schema` (partitions folded into their table) with how many links each has,
 /// the most linked first, then by name.
-fn pick_items(k: &KeyCatalog, g: &relations::Graph, schema: &str) -> Vec<(String, u64)> {
+fn pick_items(k: &KeyCatalog, g: &Graph, schema: &str) -> Vec<(String, u64)> {
     let mut items: Vec<(String, u64)> = k
         .tables()
         .filter(|(_, t)| t.partition_of.is_none() && k.names().same_table(&t.schema, schema))

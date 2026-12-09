@@ -10,7 +10,7 @@ use datarig_core::profile::{ConnectionConfig, ProfileId};
 use datarig_core::sql::complete::Catalog;
 use datarig_core::sql::values::CheckValues;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::Instant;
 
 /// What completion knows of a table's checks (the values they allow its columns), by
@@ -99,18 +99,36 @@ pub enum Keys {
     /// Not read yet (or being read again after a refresh), or the driver cannot tell.
     #[default]
     Unknown,
-    Loaded(KeyCatalog),
+    /// The catalog, and the relations graph of its links once something asks for it: a read
+    /// is a new value, so the graph is built once per read ([`Keys::graph`]).
+    Loaded(KeyCatalog, RelationsGraph),
     /// Reading them failed: why.
     Failed(String),
 }
 
+/// The relations graph of a read catalog, built the first time it is asked for.
+#[derive(Clone, Debug, Default)]
+pub struct RelationsGraph(OnceLock<Option<Box<datarig_core::relations::Graph>>>);
+
 impl Keys {
+    /// Catalog `k` as read, its graph not built yet.
+    pub fn loaded(k: KeyCatalog) -> Self {
+        Keys::Loaded(k, RelationsGraph::default())
+    }
+
     /// The catalog, when it was read.
     pub fn catalog(&self) -> Option<&KeyCatalog> {
         match self {
-            Keys::Loaded(k) => Some(k),
+            Keys::Loaded(k, _) => Some(k),
             _ => None,
         }
+    }
+
+    /// The relations graph of the catalog, when it was read with its links: built on the first
+    /// call after a read, the same one after that.
+    pub fn graph(&self) -> Option<&datarig_core::relations::Graph> {
+        let Keys::Loaded(k, g) = self else { return None };
+        g.0.get_or_init(|| super::relations::build_graph(k).map(Box::new)).as_deref()
     }
 
     /// The marks of the column `origin` names (none while the keys are not known).

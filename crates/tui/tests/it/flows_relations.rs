@@ -12,7 +12,7 @@ use datarig_core::driver::keys::{KeyCatalog, Link, LinkState, LinkTarget, Links}
 use datarig_core::driver::{DbCommand, DbError, DbEvent, SchemaObjects, SessionContext, SessionRole};
 use datarig_core::workspace::{TabKind as SavedKind, Walk};
 use datarig_i18n::Lang;
-use datarig_tui::app::relations::RelationsState;
+use datarig_tui::app::relations::{RelationsState, take_graph_builds};
 use datarig_tui::app::{AppEvent, EventTarget, Focus};
 use datarig_tui::keymap::Ctx;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
@@ -547,4 +547,23 @@ fn the_command_reads_mysql_backticks() {
     h.meta_db("local-maria", DbEvent::Keys(Ok(k)));
     h.command("relations `shop`.`order items`");
     assert_eq!(start(&h), "shop.order items");
+}
+
+/// The graph of the links is built once per read of the keys: the frames and keys after it
+/// use the same one, and the next read builds it again, once.
+#[test]
+fn the_graph_is_built_once_per_read() {
+    let mut h = orders_open();
+    h.db(DbEvent::Keys(Ok(shop_links())));
+    take_graph_builds();
+    for keys in ["j", "k", "j"] {
+        h.draw(120, 40);
+        h.keys(keys);
+    }
+    h.draw(120, 40);
+    assert_eq!(take_graph_builds(), 1);
+    h.db(DbEvent::Keys(Ok(shop_links())));
+    h.draw(120, 40);
+    h.draw(120, 40);
+    assert_eq!(take_graph_builds(), 1, "a new read builds it again");
 }

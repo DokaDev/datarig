@@ -956,7 +956,7 @@ fn keys_that_a_lock_kept_from_reading_are_read_again_later() {
     assert_eq!(reads(&mut h), 1, "after 2 s again");
     // Read in the end: nothing more is planned.
     h.db(DbEvent::Keys(Ok(Default::default())));
-    assert!(matches!(h.app.conns.get(pg).unwrap().keys, Keys::Loaded(_)));
+    assert!(matches!(h.app.conns.get(pg).unwrap().keys, Keys::Loaded(..)));
     h.advance(Duration::from_secs(300));
     assert_eq!(reads(&mut h), 0);
 }

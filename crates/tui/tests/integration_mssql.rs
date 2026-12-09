@@ -489,7 +489,7 @@ async fn the_explorer_counts_the_tables_another_session_is_changing() {
     // The keys and the completion's list, read as the profile connects, before the change.
     pump(&mut app, &mut rx, 30, |a| {
         a.conns.get(id).is_some_and(|c| {
-            matches!(c.keys, Keys::Loaded(_)) && c.catalog.relations.iter().any(|r| r.name == "zz_kept")
+            matches!(c.keys, Keys::Loaded(..)) && c.catalog.relations.iter().any(|r| r.name == "zz_kept")
         })
     })
     .await;
