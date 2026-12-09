@@ -31,6 +31,7 @@
 "action.relations.search" = "관계: 테이블과 열 검색, 찾은 곳에서 시작"
 "action.relations.next_hit" = "관계: 검색의 다음 결과에서 시작"
 "action.relations.prev_hit" = "관계: 검색의 이전 결과에서 시작"
+"menu.short.relations.open" = "관계"
 "menu.short.relations.start" = "여기서 시작"
 "menu.short.relations.table" = "행 열기"
 "menu.short.relations.ddl" = "DDL 보기"

@@ -16,18 +16,18 @@ expression: "screen(&mut app, 120, 40)"
 │            ▸ Primary Key   ││  9     CONSTRAINT [zz_orders_pk] PRIMARY KEY CLUSTERED ([id]),                         │
 │            ▾ Foreign Keys …││ 10     CONSTRAINT [zz_orders_total] CHECK ([total]>=(0)),                              │
 │              ▸ zz_orders_u…││ 11     CONSTRAINT [zz_orders_user] FOREIGN KEY ([user_id]) REFERENCES [zz_tui].[zz_user│
-│            ▾ Indexes (2)   ││ 12 );                                                                                  │
-│              ▸ zz_orders_pk││ 13 GO                                                                                  │
-│              ▸ zz_orders_u…││ 14                                                                                     │
-│              Unique Constr…││ 15 CREATE NONCLUSTERED INDEX [zz_orders_user_ix] ON [zz_tui].[zz_orders] ([user_id]);  │
-│            ▾ Check Constra…││ 16 GO                                                                                  │
-│              ▸ zz_orders_t…││ 17                                                                                     │
-│            ▾ Triggers (1)  ││ 18 CREATE TRIGGER zz_tui.zz_orders_audit ON zz_tui.zz_orders AFTER UPDATE AS SET NOCOUN│
-│                zz_orders_a…││ 19 GO                                                                                  │
-│          ▸ zz_users        ││ 20                                                                                     │
+│            ▸ Referenced By ││ 12 );                                                                                  │
+│            ▾ Indexes (2)   ││ 13 GO                                                                                  │
+│              ▸ zz_orders_pk││ 14                                                                                     │
+│              ▸ zz_orders_u…││ 15 CREATE NONCLUSTERED INDEX [zz_orders_user_ix] ON [zz_tui].[zz_orders] ([user_id]);  │
+│              Unique Constr…││ 16 GO                                                                                  │
+│            ▾ Check Constra…││ 17                                                                                     │
+│              ▸ zz_orders_t…││ 18 CREATE TRIGGER zz_tui.zz_orders_audit ON zz_tui.zz_orders AFTER UPDATE AS SET NOCOUN│
+│            ▾ Triggers (1)  ││ 19 GO                                                                                  │
+│                zz_orders_a…││ 20                                                                                     │
+│          ▸ zz_users        ││                                                                                        │
 │        ▾ Views             ││                                                                                        │
 │          ▸ zz_big          ││                                                                                        │
-│                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │

@@ -22,6 +22,8 @@ use std::cell::Cell;
 
 pub mod boxes;
 pub mod layout;
+#[cfg(test)]
+mod tests;
 
 thread_local! {
     /// Relations graphs built on this thread since the last [`take_graph_builds`].
@@ -140,6 +142,58 @@ pub struct RelationsView {
     /// A link is checked only on the writes of a session with checks on: rows written while
     /// they were off are not checked again.
     pub unchecked_rows: bool,
+}
+
+/// A line of a table's Referenced By group in the explorer ([`referenced_by`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Referrer {
+    /// A link into the table: from `table` (itself for a self-reference) through its
+    /// `columns`, by the constraint `name` when the engine names it.
+    Link { table: TableRef, columns: Vec<String>, name: Option<String> },
+    /// The keys are not read yet (or were read before the table was there).
+    NotRead,
+    /// The keys could not be read.
+    Failed,
+    /// The keys were read without the links between tables.
+    NoLinks,
+    /// The keys hold only the tables the user can see: links from the others are not known.
+    Unseen,
+}
+
+/// The lines of the Referenced By group of table `schema.name` from `keys`: every link into it
+/// (partitions folded into their table), by the referencing table then the constraint, and
+/// what the keys cannot tell, never an empty list for links not known.
+pub fn referenced_by(keys: &Keys, schema: &str, name: &str) -> Vec<Referrer> {
+    let k = match keys {
+        Keys::Unknown => return vec![Referrer::NotRead],
+        Keys::Failed(_) => return vec![Referrer::Failed],
+        Keys::Loaded(k, _) => k,
+    };
+    let (Links::Read(links), Some(g)) = (k.links(), keys.graph()) else { return vec![Referrer::NoLinks] };
+    let Some(id) = k.table_id(schema, name) else { return vec![Referrer::NotRead] };
+    let mut found: Vec<(&str, &str, Option<&String>, Vec<String>)> = g
+        .incoming(g.node_of(id))
+        .iter()
+        .filter_map(|&e| {
+            let Node::Table(from) = g.edges()[e].from else { return None };
+            let t = k.table(from)?;
+            let link = &links[g.edges()[e].link];
+            Some((t.schema.as_str(), t.name.as_str(), link.name.as_ref(), column_list(k, link.table, &link.columns)))
+        })
+        .collect();
+    found.sort();
+    let mut lines: Vec<Referrer> = found
+        .into_iter()
+        .map(|(schema, table, name, columns)| Referrer::Link {
+            table: TableRef { schema: schema.to_string(), name: table.to_string() },
+            columns,
+            name: name.cloned(),
+        })
+        .collect();
+    if !k.every_table() {
+        lines.push(Referrer::Unseen);
+    }
+    lines
 }
 
 /// How a line of the tab's body is drawn.
@@ -421,14 +475,20 @@ impl App {
             let tab = t.id;
             return self.relations_connect(id, tab);
         }
-        let Some(db) = database else { return self.reload_keys(id) };
+        self.reload_keys_in(id, database.as_deref());
+    }
+
+    /// Read the keys of profile `id`'s database `db` (`None`: its own) again; another
+    /// database's session opens first when it is closed.
+    pub(super) fn reload_keys_in(&mut self, id: ProfileId, db: Option<&str>) {
+        let Some(db) = db else { return self.reload_keys(id) };
         // A session that opens now reads the keys by itself.
-        let open = self.conns.aux(id, &db).is_some_and(|a| a.session.is_some());
-        if let Some(a) = self.conns.aux_mut(id, &db) {
+        let open = self.conns.aux(id, db).is_some_and(|a| a.session.is_some());
+        if let Some(a) = self.conns.aux_mut(id, db) {
             a.keys = Keys::Unknown;
         }
-        self.ensure_aux(id, &db);
-        if open && let Some(s) = self.conns.aux(id, &db).and_then(|a| a.session.as_ref()) {
+        self.ensure_aux(id, db);
+        if open && let Some(s) = self.conns.aux(id, db).and_then(|a| a.session.as_ref()) {
             s.send(DbCommand::LoadKeys);
         }
     }
@@ -503,7 +563,8 @@ impl App {
     }
 
     /// `E` in the explorer: the Relations tab of the table or view under the cursor (or the
-    /// one a line of its structure belongs to); on a schema, a list of its tables to start from.
+    /// one a line of its structure belongs to, but the table a line of Referenced By names); on
+    /// a schema, a list of its tables to start from.
     fn explorer_relations(&mut self) {
         use crate::widgets::tree::Node as N;
         let Some(row) = self.explorer_row() else { return };
@@ -517,6 +578,11 @@ impl App {
             Some(db) => self.conns.aux(id, db).map(|a| &a.tree),
         };
         let Some(tree) = tree else { return };
+        // A line of a table's Referenced By: the table that references it.
+        let keys = self.conns.keys_in(Some(id), database.as_deref());
+        if let Some(start) = super::explorer::referrer_of(tree, keys, node) {
+            return self.open_relations(id, database, start);
+        }
         let object = match node {
             N::Object(i, g, j)
             | N::Column(i, g, j, _)
@@ -660,9 +726,14 @@ impl App {
 
 /// The names of columns `columns` of table `table` (a number the keys do not hold as `#n`).
 fn column_names(k: &KeyCatalog, table: u32, columns: &[i16]) -> String {
+    column_list(k, table, columns).join(", ")
+}
+
+/// [`column_names`], one by one.
+fn column_list(k: &KeyCatalog, table: u32, columns: &[i16]) -> Vec<String> {
     let t = k.table(table);
     let name = |n: &i16| t.and_then(|t| t.columns.get(n)).map_or_else(|| format!("#{n}"), |c| c.name.clone());
-    columns.iter().map(name).collect::<Vec<_>>().join(", ")
+    columns.iter().map(name).collect()
 }
 
 /// The tables of `schema` (partitions folded into their table) with how many links each has,

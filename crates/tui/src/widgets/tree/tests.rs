@@ -118,7 +118,7 @@ fn tree() -> Tree {
 
 /// The rows the filter `q` shows: `node depth [open] [hit]`.
 fn matching(t: &Tree, q: &str) -> Vec<String> {
-    t.rows_matching(|_, _| None, true, |n| n.contains(q))
+    t.rows_matching((|_, _| None, |_, _| 0), true, |n| n.contains(q))
         .into_iter()
         .map(|r| {
             let name = match r.node {
@@ -178,7 +178,7 @@ fn a_matching_node_shows_its_own_expansion_and_unread_parts_are_not_searched() {
         "{rows:?}"
     );
     // Without the structure (another driver), its items are not searched.
-    assert!(t.rows_matching(|_, _| None, false, |n| n.contains("email")).is_empty());
+    assert!(t.rows_matching((|_, _| None, |_, _| 0), false, |n| n.contains("email")).is_empty());
     // A schema never listed has nothing searched in it, and stays unloaded.
     let mut t = tree();
     t.schemas[1].expanded = false;

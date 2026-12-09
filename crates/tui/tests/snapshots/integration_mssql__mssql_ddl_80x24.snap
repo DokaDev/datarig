@@ -16,13 +16,13 @@ expression: "screen(&mut app, 80, 24)"
 │            ▸ Primary…││  9     CONSTRAINT [zz_orders_pk] PRIMARY KEY CLUSTERE│
 │            ▾ Foreign…││ 10     CONSTRAINT [zz_orders_total] CHECK ([total]>=(│
 │              ▸ zz_or…││ 11     CONSTRAINT [zz_orders_user] FOREIGN KEY ([user│
-│            ▾ Indexes…││ 12 );                                                │
-│              ▸ zz_or…││ 13 GO                                                │
+│            ▸ Referen…││ 12 );                                                │
+│            ▾ Indexes…││ 13 GO                                                │
 │              ▸ zz_or…││ 14                                                   │
-│              Unique …││ 15 CREATE NONCLUSTERED INDEX [zz_orders_user_ix] ON [│
-│            ▾ Check C…││ 16 GO                                                │
-│              ▸ zz_or…││ 17                                                   │
-│            ▾ Triggers││ 18 CREATE TRIGGER zz_tui.zz_orders_audit ON zz_tui.zz│
-│                zz_or…││ 19 GO                                                │
+│              ▸ zz_or…││ 15 CREATE NONCLUSTERED INDEX [zz_orders_user_ix] ON [│
+│              Unique …││ 16 GO                                                │
+│            ▾ Check C…││ 17                                                   │
+│              ▸ zz_or…││ 18 CREATE TRIGGER zz_tui.zz_orders_audit ON zz_tui.zz│
+│            ▾ Triggers││ 19 GO                                                │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯
  NORMAL  it-mssql │ zz_orders  ~0 rows · ~0 B   │ Enter open · Tab next pane EN

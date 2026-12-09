@@ -13,6 +13,7 @@ expression: "screen(&mut app, &dir.0, 80, 24)"
 │          ▸ Primary K…││                                                      │
 │          ▾ Foreign K…││                                                      │
 │            ▸   → mai…││                                                      │
+│            Reference…││                                                      │
 │          ▾ Indexes (…││                                                      │
 │            ▸ orders_…││                                                      │
 │            Unique Co…││                                                      │
@@ -23,6 +24,5 @@ expression: "screen(&mut app, &dir.0, 80, 24)"
 │        ▸ seq         ││                                                      │
 │        ▸ users       ││                                                      │
 │      ▾ Views         ││                                                      │
-│        ▸ big         ││                                                      │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯
  NORMAL  it-sqlite │ Check Constraints (1)      │ Enter open · Tab next pane EN

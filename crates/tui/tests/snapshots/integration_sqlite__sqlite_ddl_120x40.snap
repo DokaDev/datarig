@@ -13,6 +13,7 @@ expression: "screen(&mut app, &dir.0, 120, 40)"
 │          ▸ Primary Key     ││  6 CREATE TRIGGER orders_audit AFTER UPDATE OF total ON orders BEGIN SELECT 1; END;    │
 │          ▾ Foreign Keys (1)││  7                                                                                     │
 │            ▸   → main.users││                                                                                        │
+│            Referenced By   ││                                                                                        │
 │          ▾ Indexes (1)     ││                                                                                        │
 │            ▸ orders_user  …││                                                                                        │
 │            Unique Constrai…││                                                                                        │
@@ -24,7 +25,6 @@ expression: "screen(&mut app, &dir.0, 120, 40)"
 │        ▸ users             ││                                                                                        │
 │      ▾ Views               ││                                                                                        │
 │        ▸ big               ││                                                                                        │
-│                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │

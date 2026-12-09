@@ -3,9 +3,10 @@
 //! of its rows and size read with its schema's list (and again with its structure), which its
 //! line shows. With a driver that reads a table's
 //! structure (`Capabilities::structure`) an open object shows its groups
-//! (Columns, Primary Key, Foreign Keys, Indexes, Unique and Check Constraints, Triggers: those
-//! of its kind, an empty one dim and without a count; a key, an index or a check opens to the
-//! `Columns` it covers), read once when it first opens and kept ([`Tree::structures`]); without
+//! (Columns, Primary Key, Foreign Keys, Referenced By, Indexes, Unique and Check Constraints,
+//! Triggers: those of its kind, an empty one dim and without a count; a key, an index or a check
+//! opens to the `Columns` it covers), read once when it first opens and kept
+//! ([`Tree::structures`]); without
 //! it, its columns from the profile's completion catalog. The
 //! explorer ([`crate::app::explorer`]) shows it under the profile's node and owns the
 //! selection; this is the model and the text of each node.
@@ -236,6 +237,8 @@ fn item_name(st: &TableStructure, sg: StructureGroup, k: usize) -> Option<&str> 
         StructureGroup::Columns => &st.columns.get(k)?.name,
         StructureGroup::PrimaryKey => &st.primary_key.as_ref().filter(|_| k == 0)?.name,
         StructureGroup::ForeignKeys => &st.foreign_keys.get(k)?.name,
+        // Named by the keys, not the structure: not searched.
+        StructureGroup::ReferencedBy => return None,
         StructureGroup::Indexes => &st.indexes.get(k)?.name,
         StructureGroup::UniqueConstraints => &st.unique_constraints.get(k)?.name,
         StructureGroup::CheckConstraints => &st.checks.get(k)?.name,
@@ -299,6 +302,10 @@ fn push_structure_matching(
         out.truncate(at);
     }
 }
+
+/// How many columns the catalog has for an object, and how many lines a table's Referenced By
+/// group has, each by `(schema, name)` ([`Tree::rows_with`]).
+type Counts<'a> = (&'a dyn Fn(&str, &str) -> Option<usize>, &'a dyn Fn(&str, &str) -> usize);
 
 pub enum TreeAction {
     None,
@@ -397,19 +404,25 @@ impl Tree {
 
     /// The visible nodes, in order (what open objects show left out).
     pub fn rows(&self) -> Vec<Row> {
-        self.rows_with(|_, _| None, false)
+        self.rows_with(|_, _| None, |_, _| 0, false)
     }
 
     /// The visible nodes, in order, with what open objects show: their structure (`structured`,
     /// the driver reads it) or their columns, `columns(schema, name)` being how many the
-    /// catalog has (`None`: it does not have the object).
-    pub fn rows_with(&self, columns: impl Fn(&str, &str) -> Option<usize>, structured: bool) -> Vec<Row> {
+    /// catalog has (`None`: it does not have the object) and `incoming(schema, name)` how many
+    /// lines a table's Referenced By group has (the keys tell them, not its structure).
+    pub fn rows_with(
+        &self,
+        columns: impl Fn(&str, &str) -> Option<usize>,
+        incoming: impl Fn(&str, &str) -> usize,
+        structured: bool,
+    ) -> Vec<Row> {
         let mut out = Vec::new();
         if self.schemas_loading {
             out.push(Row::at(0, Node::Loading(None)));
         }
         for i in 0..self.schemas.len() {
-            self.push_schema(&mut out, i, &columns, structured);
+            self.push_schema(&mut out, i, (&columns, &incoming), structured);
         }
         out
     }
@@ -423,15 +436,16 @@ impl Tree {
     /// Nothing is asked for, and no expansion changes.
     pub fn rows_matching(
         &self,
-        columns: impl Fn(&str, &str) -> Option<usize>,
+        (columns, incoming): (impl Fn(&str, &str) -> Option<usize>, impl Fn(&str, &str) -> usize),
         structured: bool,
         hit: impl Fn(&str) -> bool,
     ) -> Vec<Row> {
+        let counts: Counts = (&columns, &incoming);
         let mut out = Vec::new();
         for (i, s) in self.schemas.iter().enumerate() {
             if hit(&s.name) {
                 let at = out.len();
-                self.push_schema(&mut out, i, &columns, structured);
+                self.push_schema(&mut out, i, counts, structured);
                 out[at].hit = true;
                 continue;
             }
@@ -461,7 +475,7 @@ impl Tree {
                 for (j, name) in items.iter().enumerate() {
                     if hit(name) {
                         let o = out.len();
-                        self.push_object(&mut out, (i, g, j), &s.name, name, &columns, structured);
+                        self.push_object(&mut out, (i, g, j), &s.name, name, counts, structured);
                         out[o].hit = true;
                     } else if let Some((_, _, v, st)) = found.iter().find(|f| (f.0, f.1) == (g, j)) {
                         push_structure_matching(&mut out, (i, g, j), v, st, &hit);
@@ -479,13 +493,7 @@ impl Tree {
     }
 
     /// Schema `i` and, open, what it shows (see [`Tree::rows_with`]).
-    fn push_schema(
-        &self,
-        out: &mut Vec<Row>,
-        i: usize,
-        columns: &impl Fn(&str, &str) -> Option<usize>,
-        structured: bool,
-    ) {
+    fn push_schema(&self, out: &mut Vec<Row>, i: usize, counts: Counts, structured: bool) {
         let s = &self.schemas[i];
         out.push(Row::at(0, Node::Schema(i)));
         if !s.expanded {
@@ -510,7 +518,7 @@ impl Tree {
                     out.push(Row::at(1, Node::Group(i, g)));
                     if open {
                         for (j, name) in items.iter().enumerate() {
-                            self.push_object(out, (i, g, j), &s.name, name, columns, structured);
+                            self.push_object(out, (i, g, j), &s.name, name, counts, structured);
                         }
                         if held > 0 {
                             out.push(Row::at(2, Node::Changing(i, g)));
@@ -529,7 +537,7 @@ impl Tree {
         (i, g, j): (usize, Group, usize),
         schema: &str,
         name: &str,
-        columns: &impl Fn(&str, &str) -> Option<usize>,
+        (columns, incoming): Counts,
         structured: bool,
     ) {
         out.push(Row::at(2, Node::Object(i, g, j)));
@@ -537,7 +545,7 @@ impl Tree {
             return;
         }
         if structured {
-            return self.push_structure(out, (i, g, j), schema, name);
+            return self.push_structure(out, (i, g, j), schema, name, incoming(schema, name));
         }
         match columns(schema, name) {
             Some(n) => out.extend((0..n).map(|k| Row::at(3, Node::Column(i, g, j, k)))),
@@ -546,9 +554,16 @@ impl Tree {
     }
 
     /// The rows of open object `(i, g, j)`, `schema.name`, below it: the groups of its kind,
-    /// each open one with its items, an open item with its lines and its `Columns` (open: the
-    /// columns).
-    fn push_structure(&self, out: &mut Vec<Row>, (i, g, j): (usize, Group, usize), schema: &str, name: &str) {
+    /// each open one with its items (`incoming` lines in Referenced By), an open item with its
+    /// lines and its `Columns` (open: the columns).
+    fn push_structure(
+        &self,
+        out: &mut Vec<Row>,
+        (i, g, j): (usize, Group, usize),
+        schema: &str,
+        name: &str,
+        incoming: usize,
+    ) {
         let view = self.structures.get(&(schema.to_string(), name.to_string()));
         let Some((view, st)) = view.and_then(|v| v.loaded().map(|s| (v, s))) else {
             return out.push(Row::at(3, Node::StructNote(i, g, j)));
@@ -558,7 +573,8 @@ impl Tree {
             if !view.open_groups.contains(&sg) {
                 continue;
             }
-            for k in 0..st.count(sg) {
+            let count = if sg == StructureGroup::ReferencedBy { incoming } else { st.count(sg) };
+            for k in 0..count {
                 push_item(out, view, st, (i, g, j), sg, k);
             }
         }
@@ -783,6 +799,12 @@ impl Tree {
             Node::Group(i, Group::Tables) => self.schemas.get(i).map(|s| s.tables_open),
             Node::Group(i, Group::Views) => self.schemas.get(i).map(|s| s.views_open),
             Node::Object(i, g, j) => self.schemas.get(i).map(|s| s.open.contains(&(g, j))),
+            // Referenced By has lines the keys tell, not the structure: the explorer says
+            // whether it has any.
+            Node::StructGroup(i, g, j, StructureGroup::ReferencedBy) => {
+                let v = self.object_view(i, g, j)?;
+                v.loaded().map(|_| v.open_groups.contains(&StructureGroup::ReferencedBy))
+            }
             // An empty group, and an item with nothing under it, have nothing to open.
             Node::StructGroup(i, g, j, sg) => {
                 let v = self.object_view(i, g, j)?;

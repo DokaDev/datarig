@@ -285,10 +285,11 @@ impl TreeIcon {
 /// `(group, Nerd Fonts glyph name, glyph)` of the groups of a table's structure in the
 /// explorer: Material Design icons. The items of a group have its icon (a column keeps its key
 /// marks or its type's icon).
-pub const STRUCTURE: [(StructureGroup, &str, &str); 7] = [
+pub const STRUCTURE: [(StructureGroup, &str, &str); 8] = [
     (StructureGroup::Columns, "nf-md-table_column", "\u{f0835}"),
     (StructureGroup::PrimaryKey, "nf-md-key", "\u{f0306}"),
     (StructureGroup::ForeignKeys, "nf-md-key_link", "\u{f119f}"),
+    (StructureGroup::ReferencedBy, "nf-md-table_arrow_left", "\u{f13bc}"),
     (StructureGroup::Indexes, "nf-md-format_list_numbered", "\u{f027b}"),
     (StructureGroup::UniqueConstraints, "nf-md-fingerprint", "\u{f0237}"),
     (StructureGroup::CheckConstraints, "nf-md-checkbox_marked_outline", "\u{f0135}"),

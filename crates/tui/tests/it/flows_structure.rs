@@ -1,8 +1,8 @@
 //! A table's structure in the explorer: an open table shows its groups
-//! (Columns, Primary Key, Foreign Keys, Indexes, Unique and Check Constraints, Triggers), read
-//! once through the metadata session when it first opens and again with `r`; Enter on a foreign
-//! key goes to the table it references. A fake driver records the requests and the test feeds
-//! the answers.
+//! (Columns, Primary Key, Foreign Keys, Referenced By, Indexes, Unique and Check Constraints,
+//! Triggers), read once through the metadata session when it first opens and again with `r`;
+//! Enter on a foreign key goes to the table it references. A fake driver records the requests
+//! and the test feeds the answers.
 
 use crate::common;
 
@@ -77,13 +77,14 @@ fn an_open_table_shows_its_structure_read_once() {
     let at = tree.iter().position(|l| l.contains("▾ users")).unwrap();
     assert!(tree[at + 1].ends_with("▸ Columns (5)"), "the groups right under it: {:?}", tree[at + 1]);
     assert!(!tree.iter().any(|l| l.contains("~4.2 MB")), "{tree:?}");
-    let groups: Vec<&str> = tree[at + 1..at + 8].iter().map(|l| l.trim()).collect();
+    let groups: Vec<&str> = tree[at + 1..at + 9].iter().map(|l| l.trim()).collect();
     assert_eq!(
         groups,
         [
             "▸ Columns (5)",
             "▸ Primary Key",
             "Foreign Keys",
+            "▸ Referenced By (…)",
             "▸ Indexes (3)",
             "▸ Unique Constraints (1)",
             "Check Constraints",

@@ -33,6 +33,7 @@
 "action.relations.search" = "Relations: search tables and columns, start at a hit"
 "action.relations.next_hit" = "Relations: start at the next hit of the search"
 "action.relations.prev_hit" = "Relations: start at the previous hit of the search"
+"menu.short.relations.open" = "Relations"
 "menu.short.relations.start" = "Start here"
 "menu.short.relations.table" = "Open its rows"
 "menu.short.relations.ddl" = "Show its DDL"

@@ -17,8 +17,9 @@
 //! profile, an error line).
 
 use super::*;
-use crate::widgets::tree::{Node, Reveal, Tree};
+use crate::widgets::tree::{Node, Reveal, Tree, TreeAction};
 use datarig_core::driver::SessionContext;
+use datarig_core::driver::structure::StructureGroup;
 use datarig_core::profile::folder::FolderPath;
 use datarig_core::sql::complete::Catalog;
 
@@ -265,6 +266,52 @@ fn column_count(catalog: &Catalog, schema: &str, name: &str) -> Option<usize> {
     catalog.relations.iter().find(|r| r.schema == schema && r.name == name).map(|r| r.columns.len())
 }
 
+/// How many lines the Referenced By group of table `schema.name` has, from `keys`.
+fn incoming(keys: &Keys, schema: &str, name: &str) -> usize {
+    super::relations::referenced_by(keys, schema, name).len()
+}
+
+/// Whether `node` of `tree` can be expanded: `Some(open)`. A Referenced By group without lines
+/// (no table references it) has nothing to open.
+fn node_expanded(tree: &Tree, keys: &Keys, node: Node) -> Option<bool> {
+    if let Node::StructGroup(i, g, j, StructureGroup::ReferencedBy) = node {
+        let (schema, name) = tree.object_name(i, g, j)?;
+        if incoming(keys, &schema, &name) == 0 {
+            return None;
+        }
+    }
+    tree.is_expanded(node)
+}
+
+/// The table that references the table of `node`, a line of its Referenced By group (`None`:
+/// another node, or a line that says what is not known).
+pub(super) fn referrer_of(tree: &Tree, keys: &Keys, node: Node) -> Option<super::tabs::TableRef> {
+    let Node::StructItem(i, g, j, StructureGroup::ReferencedBy, k) = node else { return None };
+    let (schema, name) = tree.object_name(i, g, j)?;
+    match super::relations::referenced_by(keys, &schema, &name).into_iter().nth(k)? {
+        super::relations::Referrer::Link { table, .. } => Some(table),
+        _ => None,
+    }
+}
+
+/// Enter on `node` of `tree`: as [`Tree::activate`], and a line of a Referenced By group goes to
+/// the table that references it, as a foreign key goes to the table it references.
+fn activate_node(tree: &mut Tree, keys: &Keys, node: Node) -> TreeAction {
+    if !matches!(node, Node::StructItem(_, _, _, StructureGroup::ReferencedBy, _)) {
+        return tree.activate(node);
+    }
+    match referrer_of(tree, keys, node) {
+        Some(t) => TreeAction::Reveal { schema: t.schema, name: t.name },
+        None => TreeAction::None,
+    }
+}
+
+/// Whether Enter acts on `node` of `tree`: as [`Tree::activates`], and a line of a Referenced By
+/// group whose table the keys know.
+fn node_activates(tree: &Tree, keys: &Keys, node: Node) -> bool {
+    tree.activates(node) || referrer_of(tree, keys, node).is_some()
+}
+
 impl App {
     /// The explorer's rows: "＋ New connection", then the "Connections" section (its head, then,
     /// open, folders before profiles at each level, each by name ignoring case). With a filter,
@@ -501,7 +548,8 @@ impl App {
         let structured = self.structure_on(id);
         // One level (MySQL: a database is the schema): the schemas right under the profile.
         if self.schema_only(Some(id)) {
-            for r in c.tree.rows_with(|s, n| column_count(&c.catalog, s, n), structured) {
+            for r in c.tree.rows_with(|s, n| column_count(&c.catalog, s, n), |s, n| incoming(&c.keys, s, n), structured)
+            {
                 rows.push(Row::new(RowKind::Node(id, r.node), depth + r.depth));
             }
             return;
@@ -509,7 +557,8 @@ impl App {
         rows.push(Row::new(RowKind::Database(id, None), depth));
         if c.own_open {
             // An open table shows its structure, or its columns from the completion catalog.
-            for r in c.tree.rows_with(|s, n| column_count(&c.catalog, s, n), structured) {
+            for r in c.tree.rows_with(|s, n| column_count(&c.catalog, s, n), |s, n| incoming(&c.keys, s, n), structured)
+            {
                 rows.push(Row::new(RowKind::Node(id, r.node), depth + 1 + r.depth));
             }
         }
@@ -539,7 +588,9 @@ impl App {
             }
             Some(a) => {
                 let structured = self.structure_on(id);
-                for r in a.tree.rows_with(|s, n| column_count(&a.catalog, s, n), structured) {
+                for r in
+                    a.tree.rows_with(|s, n| column_count(&a.catalog, s, n), |s, n| incoming(&a.keys, s, n), structured)
+                {
                     rows.push(Row::new(RowKind::AuxNode(id, db.to_string(), r.node), depth + r.depth));
                 }
             }
@@ -553,27 +604,32 @@ impl App {
     fn push_databases_matching(&self, id: ProfileId, c: &ProfileConn, depth: usize, q: &Needle, rows: &mut Vec<Row>) {
         let structured = self.structure_on(id);
         // The matches of a schema tree, each node a row of `kind` at `depth` and below.
-        let matches =
-            |tree: &Tree, catalog: &Catalog, depth: usize, kind: &dyn Fn(Node) -> RowKind, rows: &mut Vec<Row>| {
-                for r in tree.rows_matching(|s, n| column_count(catalog, s, n), structured, |t| q.matches(t)) {
-                    rows.push(Row { opened: r.opened, hit: r.hit, ..Row::new(kind(r.node), depth + r.depth) });
-                }
-            };
+        let matches = |(tree, catalog, keys): (&Tree, &Catalog, &Keys),
+                       depth: usize,
+                       kind: &dyn Fn(Node) -> RowKind,
+                       rows: &mut Vec<Row>| {
+            let counts = (|s: &str, n: &str| column_count(catalog, s, n), |s: &str, n: &str| incoming(keys, s, n));
+            for r in tree.rows_matching(counts, structured, |t| q.matches(t)) {
+                rows.push(Row { opened: r.opened, hit: r.hit, ..Row::new(kind(r.node), depth + r.depth) });
+            }
+        };
         if self.schema_only(Some(id)) {
-            return matches(&c.tree, &c.catalog, depth, &|n| RowKind::Node(id, n), rows);
+            return matches((&c.tree, &c.catalog, &c.keys), depth, &|n| RowKind::Node(id, n), rows);
         }
         let own = self.own_database(id);
         if q.matches(&own) {
             rows.push(Row::hit(RowKind::Database(id, None), depth));
             if c.own_open {
-                for r in c.tree.rows_with(|s, n| column_count(&c.catalog, s, n), structured) {
+                for r in
+                    c.tree.rows_with(|s, n| column_count(&c.catalog, s, n), |s, n| incoming(&c.keys, s, n), structured)
+                {
                     rows.push(Row::new(RowKind::Node(id, r.node), depth + 1 + r.depth));
                 }
             }
         } else {
             let at = rows.len();
             rows.push(Row::opened(RowKind::Database(id, None), depth));
-            matches(&c.tree, &c.catalog, depth + 1, &|n| RowKind::Node(id, n), rows);
+            matches((&c.tree, &c.catalog, &c.keys), depth + 1, &|n| RowKind::Node(id, n), rows);
             if rows.len() == at + 1 {
                 rows.truncate(at);
             }
@@ -590,7 +646,7 @@ impl App {
             let Some(a) = self.conns.aux(id, db) else { continue };
             let at = rows.len();
             rows.push(Row::opened(RowKind::Database(id, Some(db.clone())), depth));
-            matches(&a.tree, &a.catalog, depth + 1, &|n| RowKind::AuxNode(id, db.clone(), n), rows);
+            matches((&a.tree, &a.catalog, &a.keys), depth + 1, &|n| RowKind::AuxNode(id, db.clone(), n), rows);
             if rows.len() == at + 1 {
                 rows.truncate(at);
             }
@@ -695,8 +751,8 @@ impl App {
             RowKind::Profile(id) => Some(self.conns.get(*id).is_some_and(|c| c.connected && c.expanded)),
             RowKind::Database(id, None) => self.conns.get(*id).map(|c| c.own_open),
             RowKind::Database(id, Some(db)) => self.conns.get(*id).map(|c| c.open_dbs.contains(db)),
-            RowKind::Node(id, n) => self.conns.get(*id).and_then(|c| c.tree.is_expanded(*n)),
-            RowKind::AuxNode(id, db, n) => self.conns.aux(*id, db).and_then(|a| a.tree.is_expanded(*n)),
+            RowKind::Node(id, n) => self.conns.get(*id).and_then(|c| node_expanded(&c.tree, &c.keys, *n)),
+            RowKind::AuxNode(id, db, n) => self.conns.aux(*id, db).and_then(|a| node_expanded(&a.tree, &a.keys, *n)),
             RowKind::ConnectionsHeader => Some(self.connections_expanded || self.filtering_on()),
             RowKind::ScriptsHeader => Some(self.scripts_expanded || self.filtering_on()),
             // A folder that cannot be read has nothing to open (never shown as an empty one).
@@ -928,7 +984,11 @@ impl App {
                     let structured = self.structure_on(id);
                     let Some(a) = self.conns.aux_mut(id, &db) else { return };
                     let action = a.tree.refresh(node, structured);
+                    let keys = matches!(action, TreeAction::LoadStructure { .. });
                     self.aux_tree_action(id, &db, action);
+                    if keys {
+                        self.reload_keys_in(id, Some(&db));
+                    }
                     return;
                 }
                 let node = match row.kind {
@@ -946,7 +1006,13 @@ impl App {
                 c.expanded = true;
                 c.own_open |= matches!(row.kind, RowKind::Database(..));
                 let a = c.tree.refresh(node, structured);
+                // A table's structure read again reads the keys again too: its Referenced By
+                // group lists what they say.
+                let keys = matches!(a, TreeAction::LoadStructure { .. });
                 self.tree_action(id, a);
+                if keys {
+                    self.reload_keys_in(id, None);
+                }
             }
             ExplorerAction::Filter => self.explorer.filtering = true,
             ExplorerAction::FilterClear => {
@@ -1119,10 +1185,14 @@ impl App {
                 Some(Enter::Reveal(*id))
             }
             R::EnvironmentPresets => self.environments().is_empty().then_some(Enter::AddPresets),
-            R::Node(id, n) => self.conns.get(*id).filter(|c| c.tree.activates(*n)).map(|_| Enter::Tree(*id, *n)),
-            R::AuxNode(id, db, n) => {
-                self.conns.aux(*id, db).filter(|a| a.tree.activates(*n)).map(|_| Enter::AuxTree(*id, db.clone(), *n))
+            R::Node(id, n) => {
+                self.conns.get(*id).filter(|c| node_activates(&c.tree, &c.keys, *n)).map(|_| Enter::Tree(*id, *n))
             }
+            R::AuxNode(id, db, n) => self
+                .conns
+                .aux(*id, db)
+                .filter(|a| node_activates(&a.tree, &a.keys, *n))
+                .map(|_| Enter::AuxTree(*id, db.clone(), *n)),
             // A profile not connected connects; one connecting waits.
             R::Profile(id) | R::ProfileError(id) => toggle(self.conns.state(*id) != NodeState::Connecting),
             // Asked again: the list that could not be read (not while it is read).
@@ -1162,12 +1232,12 @@ impl App {
             Enter::AddPresets => self.add_environment_presets(),
             Enter::Tree(id, n) => {
                 let Some(c) = self.conns.get_mut(id) else { return };
-                let a = c.tree.activate(n);
+                let a = activate_node(&mut c.tree, &c.keys, n);
                 self.tree_action(id, a);
             }
             Enter::AuxTree(id, db, n) => {
                 let Some(a) = self.conns.aux_mut(id, &db) else { return };
-                let action = a.tree.activate(n);
+                let action = activate_node(&mut a.tree, &a.keys, n);
                 self.aux_tree_action(id, &db, action);
             }
             Enter::Toggle => self.explorer_set_open(row, None),

@@ -46,8 +46,6 @@ const NOT_IN_MENU: &[Action] = &[
     Action::Explorer(ExplorerAction::FilterAccept),
     Action::Explorer(ExplorerAction::Back),
     Action::Explorer(ExplorerAction::ContextMenu),
-    // Its key only (`E`): what it opens is said when it runs.
-    Action::Relations(super::relations::RelationsAction::Open),
     Action::Quit,
 ];
 
@@ -57,7 +55,8 @@ const EXPLORER_PANE: &[Action] =
     &[Action::NewProfile, Action::Explorer(ExplorerAction::NewFolder), Action::Explorer(ExplorerAction::Filter)];
 
 /// The kinds of the explorer's actions for a row: opening it, managing it, its connection and
-/// its server, its consoles and DDL. A row's actions are listed in this order, each kind a group
+/// its server, its consoles, DDL and relations. A row's actions are listed in this order, each
+/// kind a group
 /// with a rule between two (any other action is a kind of its own, after these).
 const EXPLORER_GROUPS: &[&[Action]] = &[
     &[Action::Explorer(ExplorerAction::Activate), Action::Explorer(ExplorerAction::Refresh)],
@@ -79,6 +78,7 @@ const EXPLORER_GROUPS: &[&[Action]] = &[
         Action::Explorer(ExplorerAction::ConsoleHere),
         Action::Explorer(ExplorerAction::ShowDdl),
         Action::Explorer(ExplorerAction::ShowFunctionDdl),
+        Action::Relations(RelationsAction::Open),
     ],
 ];
 
@@ -571,6 +571,14 @@ impl App {
             // function on a trigger.
             Action::Explorer(ExplorerAction::ShowDdl) => self.ddl_menu(row, false),
             Action::Explorer(ExplorerAction::ShowFunctionDdl) => self.ddl_menu(row, true),
+            // On a schema, a table or view, or what is under it.
+            Action::Relations(RelationsAction::Open) => {
+                use crate::widgets::tree::Node as N;
+                match row {
+                    R::Node(_, n) | R::AuxNode(_, _, n) => !matches!(n, N::Loading(_) | N::Empty(_) | N::Error(_)),
+                    _ => false,
+                }
+            }
             // In a database or schema the console opens there (`O`), not with the profile's
             // defaults: one console item, which says where.
             Action::OpenConsole => profile.is_some() && !in_database,
