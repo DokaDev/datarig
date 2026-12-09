@@ -11,18 +11,20 @@
 //! lost connection, a failed profile or an aborted transaction; a tab with nothing to warn
 //! about has no mark. `×` closes the tab as `Ctrl+W` does. A tab without a connection says so
 //! in the mark's place. `+` right after the last tab opens a new console as `Ctrl+T` does. When
-//! the tabs do not fit, the documents' names are shortened first, then the bar scrolls to keep
-//! the active tab visible and `‹` / `›` show that more tabs are hidden, with `+` pinned at the
-//! right end after `›`. The active tab is on the theme's fill for it (`tab_active`), the others
-//! on the bar's background. A tab dragged by the mouse (`app::tab_drag`) is drawn in the theme's
+//! the tabs do not fit, the other tabs' titles are shortened from their head, never where they
+//! differ ([`Shorten`]): the schema goes first, then the kind becomes a short tag, then the names
+//! are cut in their middle to the room there is; only then the bar scrolls to keep the active tab
+//! visible and `‹` / `›` show that more tabs are hidden, with `+` pinned at the right end after
+//! `›`. The active tab keeps its whole title, on the theme's fill for it (`tab_active`), the
+//! others on the bar's background. A tab dragged by the mouse (`app::tab_drag`) is drawn in the theme's
 //! selection style where the pointer holds it, over its neighbours, which leave a gap where it
 //! would land (the bar then scrolls to keep that place visible); tabs it moves slide to their
 //! places. Over `+` a dragged tab goes as it would past the last tab shown.
 
 use crate::app::tab_drag;
-use crate::app::{App, NodeState, SessionState, Tab, TabId};
+use crate::app::{App, NodeState, SessionState, Tab, TabId, TabKind};
 use crate::icons;
-use crate::text::{clip, grapheme_width, width};
+use crate::text::{clip, cut_middle, grapheme_width, width};
 use crate::theme;
 use datarig_i18n::{Label, Msg};
 use ratatui::buffer::Buffer;
@@ -100,33 +102,149 @@ fn warning_mark(state: State, user_tx: bool, idle: bool) -> Option<(&'static str
 /// `console <n>`, a table tab's `schema.table`, a DDL tab's object (`database.` before either in
 /// another database than the profile's own).
 pub(crate) fn document_name(app: &App, tab: &Tab) -> String {
+    let t = title(app, tab);
+    match t.kind {
+        TitleKind::Monitor => app.i18n.msg(&Msg::TabMonitor { name: t.name }).to_string(),
+        TitleKind::Console => app.i18n.msg(&Msg::TabConsole { n: t.name }).to_string(),
+        _ => format!("{}{}", t.place, t.name),
+    }
+}
+
+/// What a tab's title says it is: the kind of tab, in words (or a glyph) around its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TitleKind {
+    /// A saved query or a file: the name alone.
+    Plain,
+    Table,
+    Ddl,
+    Relations,
+    Monitor,
+    Console,
+}
+
+/// A tab's title in its parts, so that it can be shortened from its head (`relations · `,
+/// `shop.`), which tabs share, and not where tabs differ.
+#[derive(Clone, Debug)]
+struct Title {
+    kind: TitleKind,
+    /// Where its object is: `database.` (another database than the profile's own) and
+    /// `schema.`, before its name.
+    place: String,
+    /// What tells it apart: the object's name, the profile's for a Monitor tab, the number for a
+    /// console.
+    name: String,
+    /// Another open tab of its kind has its name in another place: the place stays.
+    keep_place: bool,
+}
+
+/// How far the title of a tab other than the active one is shortened, each step when the one
+/// before does not fit: whole, without its place, then with its kind as a short tag (`rel`,
+/// `mon`, `con`, or the kind's glyph with icons on). The names are then cut in their middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shorten {
+    None,
+    Place,
+    Tag,
+}
+
+/// Tab `tab`'s title in its parts.
+fn title(app: &App, tab: &Tab) -> Title {
+    let title = |kind, place, name| Title { kind, place, name, keep_place: false };
     // A file from disk by its file name.
     if let Some(f) = &tab.doc.file {
-        return f.name();
+        return title(TitleKind::Plain, String::new(), f.name());
     }
     if let Some(path) = tab.script() {
-        return datarig_core::scripts::display_name(path, false).to_string();
+        return title(TitleKind::Plain, String::new(), datarig_core::scripts::display_name(path, false).to_string());
     }
     // A Monitor tab by its profile.
     if tab.is_monitor() {
         let profile = tab.profile.and_then(|id| app.profile(id)).map(|p| p.name.clone()).unwrap_or_default();
-        return app.i18n.msg(&Msg::TabMonitor { name: profile }).to_string();
+        return title(TitleKind::Monitor, String::new(), profile);
     }
     // A Relations tab by its starting table's name (its "Start:" line has the schema).
     let object = tab
         .doc
         .table
         .as_ref()
-        .map(|t| t.label())
-        .or_else(|| tab.doc.relations.as_ref().map(|r| r.start.name.clone()))
-        .or_else(|| tab.doc.ddl.as_ref().map(|d| d.label()));
-    if let Some(name) = object {
-        return match app.other_database(tab) {
-            Some(db) => format!("{db}.{name}"),
-            None => name,
+        .map(|t| (format!("{}.", t.schema), t.name.clone()))
+        .or_else(|| tab.doc.relations.as_ref().map(|r| (String::new(), r.start.name.clone())))
+        .or_else(|| tab.doc.ddl.as_ref().map(ddl_parts));
+    if let Some((schema, name)) = object {
+        let db = app.other_database(tab).map(|db| format!("{db}.")).unwrap_or_default();
+        let kind = match tab.kind {
+            TabKind::Table => TitleKind::Table,
+            TabKind::Ddl => TitleKind::Ddl,
+            TabKind::Relations => TitleKind::Relations,
+            _ => TitleKind::Plain,
         };
+        return title(kind, format!("{db}{schema}"), name);
     }
-    app.i18n.msg(&Msg::TabConsole { n: tab.doc.console_no.to_string() }).to_string()
+    title(TitleKind::Console, String::new(), tab.doc.console_no.to_string())
+}
+
+/// A DDL tab's object as its place (`schema.`) and its name (a trigger's `table.trigger`), as
+/// it names it; an object named as typed has no place of its own.
+fn ddl_parts(d: &crate::app::tabs::DdlTab) -> (String, String) {
+    use datarig_core::driver::ddl::DdlObject;
+    let label = d.label();
+    let schema = match &d.object {
+        DdlObject::Relation { schema, .. }
+        | DdlObject::Index { schema, .. }
+        | DdlObject::Trigger { schema, .. }
+        | DdlObject::TriggerFunction { schema, .. } => Some(schema),
+        DdlObject::Named { .. } => None,
+    };
+    match schema.and_then(|s| label.strip_prefix(s.as_str())).and_then(|r| r.strip_prefix('.')) {
+        Some(name) if !name.is_empty() => (label[..label.len() - name.len()].to_string(), name.to_string()),
+        _ => (String::new(), label),
+    }
+}
+
+/// The titles of the open tabs: a tab keeps its place where another tab of its kind has its
+/// name in another place (`shop.orders` and `archive.orders`).
+fn titles(app: &App) -> Vec<Title> {
+    let mut all: Vec<Title> = app.tabs.iter().map(|t| title(app, t)).collect();
+    let keep: Vec<bool> = all
+        .iter()
+        .map(|t| !t.place.is_empty() && all.iter().any(|o| o.kind == t.kind && o.name == t.name && o.place != t.place))
+        .collect();
+    for (t, keep) in all.iter_mut().zip(keep) {
+        t.keep_place = keep;
+    }
+    all
+}
+
+impl Title {
+    /// The title shortened by `s`, with `name` (cut or whole) as its name.
+    fn text(&self, app: &App, s: Shorten, name: &str) -> String {
+        let place = if s == Shorten::None || self.keep_place { self.place.as_str() } else { "" };
+        let name = format!("{place}{name}");
+        let short = s == Shorten::Tag;
+        let msg = |m: Msg| app.i18n.msg(&m).to_string();
+        match self.kind {
+            TitleKind::Plain => name,
+            TitleKind::Table if app.icons_on() => format!("{} {name}", icons::TABLE),
+            TitleKind::Table => name,
+            // A DDL tab says so, with its icon or in words (as short as a tag already).
+            TitleKind::Ddl if app.icons_on() => format!("{} {name}", icons::DDL),
+            TitleKind::Ddl => msg(Msg::TabDdl { name }),
+            TitleKind::Relations if short => msg(Msg::TabRelationsShort { name }),
+            TitleKind::Relations => msg(Msg::TabRelations { name }),
+            TitleKind::Monitor if short => msg(Msg::TabMonitorShort { name }),
+            TitleKind::Monitor => msg(Msg::TabMonitor { name }),
+            TitleKind::Console if short => msg(Msg::TabConsoleShort { n: name }),
+            TitleKind::Console => msg(Msg::TabConsole { n: name }),
+        }
+    }
+}
+
+/// The mark after a table tab's title whose rows are filtered (an order alone does not count):
+/// the filter glyph, or `=` with icons off; never cut.
+fn filter_mark(app: &App, tab: &Tab) -> String {
+    crate::app::table_query::applied_filter(tab)
+        .map(|_| format!(" {}", icons::filter(app.icons_on())))
+        .unwrap_or_default()
 }
 
 /// One part of a tab's label: its text, style and what it is.
@@ -231,13 +349,13 @@ enum Mark {
     Glyph,
 }
 
-/// One tab label, `doc_max` columns at most for the document's name and its `no connection`
-/// mark drawn as `form`, numbered as place `place` (where a dragged tab shows it). The active
+/// One tab label, its title as `doc` (then its filter mark) and its `no connection` mark drawn as
+/// `form`, numbered as place `place` (where a dragged tab shows it). The active
 /// tab is on the theme's fill for it, its colors made to read there (the name as text, the
 /// rest as marks) or replaced by the fill's own text color (a connected number then a chip of
 /// its profile's color); another tab under the pointer (its body or its `×`) is on the theme's
 /// hover background. The environment's badge keeps its own colors on both.
-fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max: usize, form: Mark) -> Vec<Part> {
+fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc: &str, form: Mark) -> Vec<Part> {
     let th = theme::cur();
     let hovered = !active
         && matches!(
@@ -256,7 +374,7 @@ fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max
     // (muted on an inactive tab), else the body text (muted on an inactive tab); bold on the
     // active tab.
     let env = tab.profile.filter(|id| app.profile(*id).is_some()).and_then(|id| app.name_env_color(id));
-    let mut doc = match (env, active) {
+    let mut name = match (env, active) {
         (Some(c), true) => Style::new().fg(th.name_color(Some(c))),
         (Some(c), false) => th.name_muted(th.name_color(Some(c))),
         (None, true) => Style::new().fg(th.fg),
@@ -264,31 +382,11 @@ fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc_max
     }
     .bg(bg);
     if active {
-        doc = doc.add_modifier(Modifier::BOLD);
+        name = name.add_modifier(Modifier::BOLD);
     }
     let mut parts = vec![Part { text: format!(" {n} "), style: num, kind: PartKind::Number }];
-    let mut name = document_name(app, tab);
-    if tab.is_table() && app.icons_on() {
-        name = format!("{} {name}", icons::TABLE);
-    }
-    // A table tab whose rows are filtered says so after its name (an order alone does not):
-    // a shortened name is cut before the mark, which stays.
-    let filtered = crate::app::table_query::applied_filter(tab)
-        .map(|_| format!(" {}", icons::filter(app.icons_on())))
-        .unwrap_or_default();
-    // A Relations tab says so in words.
-    if tab.is_relations() {
-        name = app.i18n.msg(&Msg::TabRelations { name }).to_string();
-    }
-    // A DDL tab says so, with its icon or in words.
-    if tab.is_ddl() {
-        name = match app.icons_on() {
-            true => format!("{} {name}", icons::DDL),
-            false => app.i18n.msg(&Msg::TabDdl { name }).to_string(),
-        };
-    }
-    let text = format!("{}{filtered}", clip(&name, doc_max.saturating_sub(width(&filtered)).max(1)));
-    parts.push(Part { text, style: doc, kind: PartKind::Document });
+    let text = format!("{doc}{}", filter_mark(app, tab));
+    parts.push(Part { text, style: name, kind: PartKind::Document });
     parts.extend(marks(app, tab, bg).into_iter().map(|(text, style)| part(text, style)));
     let unbound = unbound(app, tab).map(|l| match (l, form) {
         (Label::TabUnbound, Mark::Short) => Label::TabUnboundShort,
@@ -394,11 +492,49 @@ pub enum TabHit {
     New,
 }
 
-/// The longest a document's name is drawn when the tabs do not fit, tried in turn, with the
-/// `no connection` mark: its words until the names are at their shortest, then a shorter word,
-/// then one character.
-const STEPS: [(usize, Mark); 6] =
-    [(24, Mark::Words), (16, Mark::Words), (10, Mark::Words), (6, Mark::Words), (6, Mark::Short), (6, Mark::Glyph)];
+/// The fewest columns a name is cut to (`…` included) before the bar scrolls.
+const NAME_MIN: usize = 8;
+
+/// The width each name is cut to ([`cut_middle`]) so that the tabs fit `room` columns, the tab
+/// `i` taking `other[i]` columns besides its name `names[i]`: one width for all, the largest that
+/// fits, then a column more for each name still cut, from the first, while there are columns
+/// left. `None`: they do not fit even at [`NAME_MIN`].
+fn name_caps(names: &[&str], other: &[usize], room: usize) -> Option<Vec<usize>> {
+    let at = |i: usize, cap: usize| other[i] + width(&cut_middle(names[i], cap));
+    let total = |caps: &[usize]| caps.iter().enumerate().map(|(i, c)| at(i, *c)).sum::<usize>();
+    let mut cap = names.iter().map(|s| width(s)).max().unwrap_or(0).max(NAME_MIN);
+    let mut caps = vec![cap; names.len()];
+    while total(&caps) > room {
+        if cap == NAME_MIN {
+            return None;
+        }
+        cap -= 1;
+        caps = vec![cap; names.len()];
+    }
+    let mut used = total(&caps);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for i in 0..names.len() {
+            let now = at(i, caps[i]);
+            if now >= other[i] + width(names[i]) {
+                continue;
+            }
+            // The next width up: a wide character takes two columns at once.
+            let mut c = caps[i] + 1;
+            while at(i, c) == now {
+                c += 1;
+            }
+            let next = at(i, c);
+            if used - now + next <= room {
+                used = used - now + next;
+                caps[i] = c;
+                grew = true;
+            }
+        }
+    }
+    Some(caps)
+}
 
 /// What the tab bar drew last: a dragged tab follows the pointer by it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -530,39 +666,59 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
     for (k, i) in order.iter().enumerate() {
         place[*i] = k;
     }
-    // Full names when they fit with the `+`; else shorter ones (the number, RO, marks and ×
-    // stay), and at the shortest names a shorter `no connection` mark.
     let app_ref: &App = app;
-    let make = |(max, form): (usize, Mark)| -> Vec<Vec<Part>> {
-        app_ref.tabs.iter().enumerate().map(|(i, t)| label(app_ref, i, place[i], t, i == active, max, form)).collect()
+    let tabs: Vec<&Tab> = app_ref.tabs.iter().collect();
+    let titles = titles(app_ref);
+    // Tab `i`'s label, its title shortened by `s` with `name` as its name; the active tab's whole.
+    let make = |i: usize, s: Shorten, name: &str, form: Mark| -> Vec<Part> {
+        let t = &titles[i];
+        let doc = if i == active { t.text(app_ref, Shorten::None, &t.name) } else { t.text(app_ref, s, name) };
+        label(app_ref, i, place[i], tabs[i], i == active, &doc, form)
     };
-    let mut step = (usize::MAX, Mark::Words);
-    let mut labels = make(step);
-    for s in STEPS {
-        if labels.iter().map(|l| label_width(l)).sum::<usize>() <= avail {
-            break;
+    // The labels of tabs `set` within `room` columns, shortened only as far as they need: the
+    // titles from their head, then the names cut to the room there is, and at the shortest
+    // names a shorter `no connection` mark (the number, RO, marks and × stay). `None`: not even
+    // at the shortest.
+    let fit = |set: &[usize], room: usize| -> Option<Vec<Vec<Part>>> {
+        for s in [Shorten::None, Shorten::Place, Shorten::Tag] {
+            let labels: Vec<Vec<Part>> = set.iter().map(|&i| make(i, s, &titles[i].name, Mark::Words)).collect();
+            if labels.iter().map(|l| label_width(l)).sum::<usize>() <= room {
+                return Some(labels);
+            }
         }
-        step = s;
-        labels = make(step);
-    }
-    // The active tab alone wider than the bar: its name gives way to the rest of it.
-    let rest = label_width(&labels[active])
-        - labels[active].iter().filter(|p| p.kind == PartKind::Document).map(|p| width(&p.text)).sum::<usize>();
-    if rest + 1 < avail && label_width(&labels[active]) > avail {
-        let tab = app_ref.tabs.iter().nth(active).expect("active tab");
-        labels[active] = label(app_ref, active, place[active], tab, true, avail - rest, step.1);
-    }
-    if let Some((from, ..)) = drag {
-        // Lifted: the theme's selection style, but for the environment's badge (and a number
-        // drawn as its profile's chip).
-        let fill = th.tab_active_bg();
-        for p in labels[from].iter_mut().filter(|p| p.style.bg == Some(fill) || p.style.bg == Some(th.bg)) {
-            p.style = p.style.patch(th.selection);
+        for form in [Mark::Words, Mark::Short, Mark::Glyph] {
+            let other: Vec<usize> = set.iter().map(|&i| label_width(&make(i, Shorten::Tag, "", form))).collect();
+            let names: Vec<&str> =
+                set.iter().map(|&i| if i == active { "" } else { titles[i].name.as_str() }).collect();
+            if let Some(caps) = name_caps(&names, &other, room) {
+                return Some(
+                    set.iter()
+                        .zip(caps)
+                        .map(|(&i, c)| make(i, Shorten::Tag, &cut_middle(&titles[i].name, c), form))
+                        .collect(),
+                );
+            }
         }
-    }
-    let ids: Vec<TabId> = app_ref.tabs.iter().map(|t| t.id).collect();
-    let widths: Vec<usize> = labels.iter().map(|l| label_width(l)).collect();
-    let shown: Vec<usize> = order.iter().map(|i| widths[*i]).collect();
+        None
+    };
+    let shortest = |i: usize| make(i, Shorten::Tag, &cut_middle(&titles[i].name, NAME_MIN), Mark::Glyph);
+    let all: Vec<usize> = (0..n).collect();
+    let mut labels = fit(&all, avail).unwrap_or_else(|| all.iter().map(|&i| shortest(i)).collect());
+    // The active tab alone wider than `room`: its name gives way to the rest of it.
+    let narrow = |labels: &mut [Vec<Part>], room: usize| {
+        let rest = label_width(&labels[active])
+            - labels[active].iter().filter(|p| p.kind == PartKind::Document).map(|p| width(&p.text)).sum::<usize>();
+        if rest + 1 < room && label_width(&labels[active]) > room {
+            let t = &titles[active];
+            let room = (room - rest).saturating_sub(width(&filter_mark(app_ref, tabs[active]))).max(1);
+            let doc = clip(&t.text(app_ref, Shorten::None, &t.name), room);
+            labels[active] = label(app_ref, active, place[active], tabs[active], true, &doc, Mark::Glyph);
+        }
+    };
+    narrow(&mut labels, avail);
+    let ids: Vec<TabId> = tabs.iter().map(|t| t.id).collect();
+    let mut widths: Vec<usize> = labels.iter().map(|l| label_width(l)).collect();
+    let mut shown: Vec<usize> = order.iter().map(|i| widths[*i]).collect();
     // Every tab fits: the `+` follows the last one. Otherwise it is pinned at the right end.
     let fits = shown.iter().sum::<usize>() <= avail;
     let (first, last) = if fits {
@@ -571,11 +727,33 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
         // One column on each side for the scroll marks. In view: the active tab, or while one
         // is dragged the place it is shown at (the bar scrolls as it goes past an end).
         let room = avail.saturating_sub(2);
-        match drag {
+        let (first, last) = match drag {
             Some((_, slot, ..)) => drag_window(&shown, slot.min(n - 1), app_ref.pointer.tab_geom.first, room),
             None => window(&shown, active, room),
+        };
+        // The tabs in view take the room there is (a scroll mark only on a side with hidden
+        // tabs), shortened only as far as they need.
+        let room = avail - usize::from(first > 0) - usize::from(last + 1 < n);
+        if let Some(fitted) = fit(&order[first..=last], room) {
+            for (&i, l) in order[first..=last].iter().zip(fitted) {
+                labels[i] = l;
+            }
         }
+        // The active tab alone wider than that room (cut to the bar's above): cut to it, its
+        // `×` and marks in view between the scroll marks.
+        narrow(&mut labels, room);
+        widths = labels.iter().map(|l| label_width(l)).collect();
+        shown = order.iter().map(|i| widths[*i]).collect();
+        (first, last)
     };
+    if let Some((from, ..)) = drag {
+        // Lifted: the theme's selection style, but for the environment's badge (and a number
+        // drawn as its profile's chip).
+        let fill = th.tab_active_bg();
+        for p in labels[from].iter_mut().filter(|p| p.style.bg == Some(fill) || p.style.bg == Some(th.bg)) {
+            p.style = p.style.patch(th.selection);
+        }
+    }
     let end = area.x + area.width;
     // Where the tabs and `›` end: before a pinned `+`.
     let bar_end = if fits { end } else { end - plus as u16 };

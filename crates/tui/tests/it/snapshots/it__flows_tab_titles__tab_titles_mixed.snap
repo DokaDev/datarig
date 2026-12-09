@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_tab_titles.rs
+expression: bars(&MIXED)
+---
+ 4 80 E off |‹ 2 console 2 ×  3 orders ×  4 shop.order_items ×     + |
+ 4 120 E off | 1 console 1 ×  2 console 2 ×  3 shop.orders ×  4 shop.order_items ×  +                   |
+ 4 80   off | 1 console 1 ×  2 console 2 ×  3 shop.orders ×  4 shop.order_items ×  +         |
+ 4 120   off | 1 console 1 ×  2 console 2 ×  3 shop.orders ×  4 shop.order_items ×  +                                                 |
+ 6 80 E off |‹ 4 orde…tems ×  5 cust…ers = ×  6 DDL shop.orders ×  + |
+ 6 120 E off | 1 con 1 ×  2 con 2 ×  3 orders ×  4 orde…tems ×  5 customers = ×  6 DDL shop.orders ×  + |
+ 6 80   off |‹ 2 con 2 ×  3 orders ×  4 orde…tems ×  5 customers = ×  6 DDL shop.orders ×  + |
+ 6 120   off | 1 console 1 ×  2 console 2 ×  3 shop.orders ×  4 shop.order_items ×  5 shop.customers = ×  6 DDL shop.orders ×  +      |
+10 80 E off |‹ 8 mon local-pg ×  9 report.sql ×  10 daily_sales ×  + |
+10 120 E off |‹ 6 DDL orders ×  7 rel orders ×  8 mon local-pg ×  9 report.sql ×  10 daily_sales ×    + |
+10 80   off |‹ 7 rel orders ×  8 mon local-pg ×  9 report.sql ×  10 daily_sales ×          + |
+10 120   off |‹ 4 order…tems ×  5 customers = ×  6 DDL orders ×  7 rel orders ×  8 mon local-pg ×  9 repo….sql ×  10 daily_sales ×  + |
+ 4 80 E on  |‹ 2 con 2 ×  3  orders ×  4  shop.order_items ×     + |
+ 4 120 E on  | 1 console 1 ×  2 console 2 ×  3  shop.orders ×  4  shop.order_items ×  +               |
+ 4 80   on  | 1 console 1 ×  2 console 2 ×  3  shop.orders ×  4  shop.order_items ×  +     |
+ 4 120   on  | 1 console 1 ×  2 console 2 ×  3  shop.orders ×  4  shop.order_items ×  +                                             |
+ 6 80 E on  |‹ 5  shop.customers  ×  6  shop.orders ×           + |
+ 6 120 E on  |‹ 2 console 2 ×  3  orders ×  4  order_items ×  5  customers  ×  6  shop.orders ×  + |
+ 6 80   on  |‹ 3  orders ×  4  order_items ×  5  customers  ×  6  shop.orders ×       + |
+ 6 120   on  | 1 console 1 ×  2 console 2 ×  3  shop.orders ×  4  shop.order_items ×  5  shop.customers  ×  6  shop.orders ×  +  |
+10 80 E on  |‹ 8 mon local-pg ×  9 report.sql ×  10 daily_sales ×  + |
+10 120 E on  |‹ 6  orders ×  7 rel orders ×  8 mon local-pg ×  9 report.sql ×  10 daily_sales ×      + |
+10 80   on  |‹ 7 rel orders ×  8 mon local-pg ×  9 report.sql ×  10 daily_sales ×          + |
+10 120   on  |‹ 4  orde…tems ×  5  customers  ×  6  orders ×  7 rel orders ×  8 mon local-pg ×  9 repo…sql ×  10 daily_sales ×  + |

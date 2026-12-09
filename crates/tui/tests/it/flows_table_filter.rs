@@ -678,11 +678,13 @@ fn a_shortened_title_keeps_the_filter_mark() {
     }
     h.keys(" 2");
     assert!(h.app.tab().is_table());
+    // The active tab keeps its whole title; another one is shortened.
+    h.keys(" 1");
     let screen = h.screen(80, 24);
     let bar = screen.lines().next().unwrap_or_default().to_string();
     assert!(!bar.contains("shop.users"), "shortened: {bar}");
     let tab = bar.split(" 2 ").nth(1).unwrap_or_default();
-    assert!(tab.split('\u{d7}').next().is_some_and(|t| t.trim_end().ends_with('*')), "{bar}");
+    assert!(tab.split('\u{d7}').next().is_some_and(|t| t.trim_end().ends_with('=')), "{bar}");
 }
 
 /// `Ctrl+G`, and the text the binary is asked to edit (`None`: nothing asked).

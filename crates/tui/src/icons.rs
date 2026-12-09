@@ -72,12 +72,13 @@ pub const FILE: &str = "\u{f15b}";
 /// A table tab (nf-fa-table); with icons off the tab shows the name alone.
 pub const TABLE: &str = "\u{f0ce}";
 
-/// A table tab whose rows are filtered, after its name (nf-fa-filter); `*` with icons off.
+/// A table tab whose rows are filtered, after its name (nf-fa-filter); `=` with icons off.
 pub const FILTER: &str = "\u{f0b0}";
 
-/// The filter mark of a table tab's name: the glyph, or `*` with icons off.
+/// The filter mark of a table tab's name: the glyph, or `=` with icons off (`*` is the mark of
+/// text not saved).
 pub fn filter(on: bool) -> &'static str {
-    if on { FILTER } else { "*" }
+    if on { FILTER } else { "=" }
 }
 
 /// A table tab's column sorted going up and going down, after its name in the grid's header

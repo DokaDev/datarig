@@ -143,6 +143,7 @@
 "query.cancelled_before" = "Cancelled; statements {from}–{to} of {total} did not run"
 "query.cancelled_before_last" = "Cancelled; statement {step} of {total} ({sql}) did not run"
 "tab.console" = "console {n}"
+"tab.console_short" = "con {n}"
 "results.tab.result" = "Result {n}"
 "results.tab.rows" = "Result"
 "results.tab.messages" = "Messages"
@@ -216,6 +217,7 @@
 "results.tab.changes_plain" = "Changes"
 "results.tab.changes_plain_short" = "Chg"
 "tab.monitor" = "Monitor: {name}"
+"tab.monitor_short" = "mon {name}"
 "tab_list.kind.monitor" = "monitor"
 "tab_list.kind.file" = "file"
 

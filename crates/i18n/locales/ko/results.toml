@@ -141,6 +141,7 @@
 "query.cancelled_before_last" = "취소했습니다. 문장 {total}개 중 {step}번째({sql})는 실행하지 않았습니다"
 "query.step_cancelled" = "문장 {total}개 중 {step}번째에서 취소했습니다 ({sql}); 나머지는 실행하지 않았습니다"
 "tab.console" = "콘솔 {n}"
+"tab.console_short" = "콘솔 {n}"
 "results.tab.result" = "결과 {n}"
 "results.tab.rows" = "결과"
 "results.tab.messages" = "메시지"
@@ -214,6 +215,7 @@
 "results.tab.changes_plain" = "변경 사항"
 "results.tab.changes_plain_short" = "변경"
 "tab.monitor" = "모니터: {name}"
+"tab.monitor_short" = "모니터 {name}"
 "tab_list.kind.monitor" = "모니터"
 "tab_list.kind.file" = "파일"
 

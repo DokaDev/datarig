@@ -3,9 +3,9 @@ source: crates/tui/tests/it/ui_snapshots.rs
 expression: out
 ---
 icons 80: ╭ Explorer ────────────╮ ⠋ console 1 ◆ ×  2 console 2 ×  3 console 3 ! ×  +     
-last 80: ╭ Explorer ────────────╮‹ 12 conso… ×  13 conso… ×  14 conso… ×               + 
-last 160: ╭ Explorer ────────────────────────────╮‹ 6 conso… ×  7 conso… ×  8 conso… ×  9 conso… ×  10 conso… ×  11 conso… ×  12 conso… ×  13 conso… ×  14 conso… ×     + 
-middle 80: ╭ Explorer ────────────╮‹ 6 conso… ×  7 conso… ×  8 conso… ×  9 conso… ×    › + 
-middle 160: ╭ Explorer ────────────────────────────╮‹ 3 conso… ! ×  4 conso… ×  5 conso… ×  6 conso… ×  7 conso… ×  8 conso… ×  9 conso… ×  10 conso… ×  11 conso… ×    › + 
-first 80: ╭ Explorer ────────────╮ ⠋ conso… ◆ ×  2 conso… ×  3 conso… ! ×             › + 
-first 160: ╭ Explorer ────────────────────────────╮ ⠋ conso… ◆ ×  2 conso… ×  3 conso… ! ×  4 conso… ×  5 conso… ×  6 conso… ×  7 conso… ×  8 conso… ×  9 conso… ×     › +
+last 80: ╭ Explorer ────────────╮‹ 12 console 12 ×  13 console 13 ×  14 console 14 ×   + 
+last 160: ╭ Explorer ────────────────────────────╮‹ 6 con 6 ×  7 con 7 ×  8 con 8 ×  9 con 9 ×  10 con 10 ×  11 con 11 ×  12 con 12 ×  13 con 13 ×  14 console 14 ×     + 
+middle 80: ╭ Explorer ────────────╮‹ 6 con 6 ×  7 console 7 ×  8 con 8 ×  9 con 9 ×    › + 
+middle 160: ╭ Explorer ────────────────────────────╮‹ 3 con 3 ! ×  4 con 4 ×  5 con 5 ×  6 con 6 ×  7 console 7 ×  8 con 8 ×  9 con 9 ×  10 con 10 ×  11 con 11 ×       › + 
+first 80: ╭ Explorer ────────────╮ ⠋ console 1 ◆ ×  2 console 2 ×  3 console 3 ! ×    › + 
+first 160: ╭ Explorer ────────────────────────────╮ ⠋ console 1 ◆ ×  2 con 2 ×  3 con 3 ! ×  4 con 4 ×  5 con 5 ×  6 con 6 ×  7 con 7 ×  8 con 8 ×  9 con 9 ×          › +

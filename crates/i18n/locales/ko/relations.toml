@@ -1,6 +1,7 @@
 # datarig: Korean messages, relations (the same keys, in the same file, as locales/en/relations.toml).
 
 "tab.relations" = "관계 · {name}"
+"tab.relations_short" = "관계 {name}"
 "tab_list.kind.relations" = "관계"
 "pane.relations" = "관계"
 "keyctx.relations" = "관계"

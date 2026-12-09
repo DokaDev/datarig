@@ -219,6 +219,42 @@ pub fn clip_start(s: &str, w: usize) -> String {
     kept.concat()
 }
 
+/// Shorten `s` to at most `w` columns by cutting its middle, `…` in its place: its start and its
+/// end stay (names that share a start, `order_items` and `order_notes`, still read apart). The
+/// start gets the extra column of an odd width, and the columns a wide character does not fit
+/// in go to the end.
+pub fn cut_middle(s: &str, w: usize) -> String {
+    if width(s) <= w {
+        return s.to_string();
+    }
+    if w < 3 {
+        return clip(s, w);
+    }
+    let keep = w - 1;
+    let mut head = String::new();
+    let mut used = 0;
+    for g in s.graphemes(true) {
+        let gw = grapheme_width(g);
+        if used + gw > keep - keep / 2 {
+            break;
+        }
+        used += gw;
+        head.push_str(g);
+    }
+    let mut tail = Vec::new();
+    let mut tail_used = 0;
+    for g in s.graphemes(true).rev() {
+        let gw = grapheme_width(g);
+        if used + tail_used + gw > keep {
+            break;
+        }
+        tail_used += gw;
+        tail.push(g);
+    }
+    tail.reverse();
+    format!("{head}…{}", tail.concat())
+}
+
 /// The ` · ` parts of `s` that fit `w` columns: the first always (clipped when even it does not
 /// fit), then each next one while it fits whole, so no part is ever cut in its middle.
 pub fn whole_parts(s: &str, w: usize) -> String {
