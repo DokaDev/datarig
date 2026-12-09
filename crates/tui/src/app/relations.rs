@@ -21,6 +21,7 @@ use datarig_core::relations::{self, Graph, Node, Stub};
 use std::cell::Cell;
 
 pub mod boxes;
+pub mod export;
 pub mod layout;
 #[cfg(test)]
 mod tests;
@@ -85,6 +86,8 @@ pub enum RelationsAction {
     /// Start at the next or previous hit of the last search.
     NextHit,
     PrevHit,
+    /// Export the links as Mermaid or D2.
+    Export,
     /// Read the keys again.
     Read,
     /// Back to the explorer.
@@ -410,6 +413,9 @@ impl App {
         }
         if a == RelationsAction::Read {
             return self.relations_read();
+        }
+        if a == RelationsAction::Export {
+            return self.open_relations_export();
         }
         if a == RelationsAction::Leave {
             // A hidden explorer shows again when it takes the focus.

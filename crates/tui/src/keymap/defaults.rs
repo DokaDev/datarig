@@ -648,6 +648,7 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Relations, "/", "relations.search"),
     (Relations, "n", "relations.next_hit"),
     (Relations, "N", "relations.prev_hit"),
+    (Relations, "e", "relations.export"),
     (Relations, "r", "relations.read"),
     (Relations, "q", "relations.leave"),
     (Relations, "esc", "relations.leave"),

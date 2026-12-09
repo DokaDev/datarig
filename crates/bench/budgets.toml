@@ -254,8 +254,10 @@ first_frame_ms_p95_max = 250.0
 # and the 0.47.3 notes, which the binary carries, bring it to 33.001 MiB there: 34 MiB, which
 # also holds the code-page tables planned for SQL Server. Reading and writing text files from
 # disk (strict UTF-8 and UTF-16 decoding, the line endings, the file hash) adds 0.022 MiB there
-# (32.991 -> 33.013 MiB, measured without the 0.47 fixes), within 34 MiB.
-binary_mib_max = 34.0
+# (32.991 -> 33.013 MiB, measured without the 0.47 fixes), within 34 MiB. The relations view
+# (the links every engine reads with its keys, the view's layout and drawing, and its Mermaid and
+# D2 export) brings it to 34.021 MiB there: 35 MiB.
+binary_mib_max = 35.0
 
 [plan]
 # A plan of 666 nodes (40 joins deep with a subplan each, parallel workers, a CTE, an Append

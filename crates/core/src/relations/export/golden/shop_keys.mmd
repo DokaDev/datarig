@@ -1,0 +1,33 @@
+erDiagram
+  direction LR
+  "shop.addresses" {
+    bigint id PK
+    bigint user_id FK
+  }
+  "shop.order_items" {
+    bigint order_id PK, FK
+    int line_no PK
+    bigint product_id FK
+  }
+  "shop.orders" {
+    bigint id PK
+    bigint user_id FK
+    bigint shipping_address_id FK "may be NULL"
+  }
+  "shop.products" {
+    bigint id PK
+  }
+  "shop.shipments" {
+    bigint id PK
+    bigint order_id FK, UK
+  }
+  "shop.users" {
+    bigint id PK
+    varchar email UK
+  }
+  "shop.users" ||--o{ "shop.orders" : "orders_user_id_fk"
+  "shop.addresses" |o--o{ "shop.orders" : "orders_address_fk"
+  "shop.users" ||--o{ "shop.addresses" : "addresses_user_id_fk"
+  "shop.orders" ||--o| "shop.shipments" : "shipments_order_id_fk"
+  "shop.orders" ||--o{ "shop.order_items" : "order_items_order_id_fk"
+  "shop.products" ||--o{ "shop.order_items" : "order_items_product_id_fk"

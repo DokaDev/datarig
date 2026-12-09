@@ -443,6 +443,15 @@ impl App {
         true
     }
 
+    /// The node the active Relations tab shows focused (`None`: the starting table), as the
+    /// drawing and the keys take it ([`card_of`]): a saved focus the view no longer has (the
+    /// keys read again without its link) is the start.
+    pub(super) fn relations_focus(&self) -> Option<Node> {
+        let l = self.relations_layout()?;
+        let card = card_of(&l, self.tab().doc.relations.as_ref()?.focus);
+        (card != START).then(|| l.cards[card].node)
+    }
+
     /// The table of node `n` of the active tab's keys (`None`: the starting table).
     fn relations_table_of(&self, n: Option<Node>) -> Option<TableRef> {
         let t = self.tab();

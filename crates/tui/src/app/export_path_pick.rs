@@ -374,7 +374,7 @@ impl App {
         let typed = f.path.text().trim();
         // A field that names a folder (with or without `/`) has no file name of its own.
         let folder_typed = typed.is_empty() || typed.ends_with(['/', '\\']) || typed_dir;
-        let named = if folder_typed { f.default_text(f.format) } else { typed.to_string() };
+        let named = if folder_typed { f.default_text() } else { typed.to_string() };
         let cut = named.rfind(['/', '\\']).map_or(0, |i| i + 1);
         let name = named[cut..].to_string();
         self.export_path_picked(dir.join(name));

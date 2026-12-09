@@ -1,0 +1,34 @@
+erDiagram
+  %% Column types were not loaded for 2 tables: their columns show the type unknown.
+  direction LR
+  "my schema.a.b" {
+    unknown order_id PK, FK
+    unknown line_no PK
+  }
+  "my schema.line 'items'" {
+    unknown id PK
+    unknown order_id FK
+    unknown line_no FK
+    unknown note FK
+  }
+  "sales.order" {
+    bigint id PK
+    bigint customer_id FK "column customer id"
+    bigint parent_id FK "may be NULL"
+    character coupon FK "character varying(20)"
+  }
+  "sales.顧客" {
+    bigint id PK
+  }
+  %% table #999: a table you cannot see
+  "table #999"
+  %% promo.coupons: missing, or you cannot see it
+  "promo.coupons" {
+    unknown code
+  }
+  "sales.顧客" ||--o{ "sales.order" : "order_customer_fk"
+  "sales.order" |o--o{ "sales.order" : "order_parent_fk"
+  "promo.coupons" }o--o{ "sales.order" : "order_coupon_fk"
+  "sales.order" ||--o{ "my schema.a.b" : "a.b.order_id"
+  "my schema.a.b" ||--o{ "my schema.line 'items'" : "items 'ab' fk"
+  "table #999" }o--o{ "my schema.line 'items'" : "items_secret_fk"

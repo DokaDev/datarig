@@ -139,3 +139,37 @@ extension. `~` is the home folder; a relative path goes in `~/Downloads`.
   decimals are exact text.
 - A local export cannot be cancelled while the tab runs another statement.
 - Exports are tested on macOS and Linux; running datarig on Windows is untested.
+
+## Export the relations
+
+`e` in a Relations tab exports the links between tables as text, to a new file (never one
+that is there already) or the clipboard:
+
+- **Scope**: the focused table and the tables one link away, the focused table's schema (with
+  the tables its links reach in other schemas), or every schema you can see. The dialog counts
+  the tables, the links and the tables you cannot see (or that are missing) as you change it.
+- **Format**: Mermaid (`.mmd`, an `erDiagram`), Markdown with Mermaid (`.md`, the same in a
+  fenced `mermaid` block, which GitHub, GitLab and Obsidian draw), or D2 (`.d2`, a container
+  per schema and a `sql-table` per table).
+- **Columns**: every column, the keys only (primary, foreign and unique key columns, and the
+  columns a link names), or the table names only.
+
+Tables are named with their schema (`"shop.orders"`). Mermaid takes a type of one word only:
+`decimal(12,2)` is written as `decimal` and `timestamp with time zone` as `timestamp`, each
+with the whole type in the column's comment, next to "may be NULL" and the column's own name
+when Mermaid cannot take it as it is. Mermaid has no way to write a double quote in a name, a
+comment or a link's label, so one is written there as a single quote. D2 keeps the whole type,
+and quotes names that are not plain words.
+
+The column types come from what completion has already read for those schemas; the export
+reads nothing from the server. A column whose type is not read shows the type `unknown`, and
+the file says for how many tables at its top. A table a link names that you cannot see, or that
+is missing, is a box with only the columns the link names, and a comment that says which.
+
+Mermaid draws at most 500 links and 50,000 characters unless the viewer raises its limits
+(`maxEdges`, `maxTextSize`): the dialog warns, with both numbers, before an export over either.
+D2 has no such limit; or export one schema at a time.
+
+D2's command line turns a file into a picture: `d2 shop.d2 shop.svg` (or `.png`, `.pdf`).
+The file uses the names of D2 0.10 and later (`sql-table`, `primary-key`, `foreign-key`,
+`unique`); a d2 older than 0.10 may not know them.

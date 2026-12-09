@@ -9,3 +9,5 @@ docs/site/src/reference/*.md text eol=lf
 docs/site/src/screens/*.txt text eol=lf
 # SQL Server code page tables, written by crates/drivers/mssql/tests/code_page_tables_mssql.rs.
 crates/core/src/engine/sqlserver/code_page/cp*.rs linguist-generated
+# Export golden files: the writers' output is compared byte for byte (also on Windows).
+crates/core/src/relations/export/golden/** text eol=lf

@@ -1321,6 +1321,7 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::Relations(RA::Search), "relations.search", Label::ActionRelationsSearch, relations_focused),
     act(Action::Relations(RA::NextHit), "relations.next_hit", Label::ActionRelationsNextHit, relations_focused),
     act(Action::Relations(RA::PrevHit), "relations.prev_hit", Label::ActionRelationsPrevHit, relations_focused),
+    act(Action::Relations(RA::Export), "relations.export", Label::ActionRelationsExport, relations_focused),
     act(Action::Relations(RA::Read), "relations.read", Label::ActionRelationsRead, relations_focused),
     act(Action::Relations(RA::Leave), "relations.leave", Label::ActionRelationsLeave, relations_focused),
     act(Action::Relations(RA::Referenced), "relations.referenced", Label::ActionRelationsReferenced, follow_offered)

@@ -506,6 +506,24 @@ pub struct Exports {
     quiet: std::collections::HashSet<u64>,
     /// Without the event loop's channel (headless): where the writers' events go.
     local: Option<(mpsc::Sender<AppEvent>, mpsc::Receiver<AppEvent>)>,
+    /// Texts being written whole ([`App::start_text_export`]), by job id.
+    texts: HashMap<u64, TextJob>,
+    /// The threads writing them (quitting waits for them as for the exports' writers).
+    text_writers: Vec<std::thread::JoinHandle<()>>,
+    /// The text job whose file is in the way asks whether to replace it.
+    asking_text: Option<u64>,
+}
+
+/// A text written to a file on a writer thread, as an export's rows are: the tab it is said
+/// in, and what the message says once it is written.
+pub(super) struct TextJob {
+    pub tab: TabId,
+    pub text: String,
+    pub path: PathBuf,
+    /// The home folder, when the path is the default one (its folder may be missing).
+    pub fallback: Option<PathBuf>,
+    /// The message once written, given the path written.
+    pub done: Box<dyn Fn(String) -> Msg>,
 }
 
 /// Where a writer's events go.
@@ -755,7 +773,7 @@ impl App {
 
     /// Whether tab `id` has an export (asking, opening its file, or writing).
     pub fn exporting(&self, id: TabId) -> bool {
-        self.exports.jobs.contains_key(&id)
+        self.exports.jobs.contains_key(&id) || self.exports.texts.values().any(|t| t.tab == id)
     }
 
     /// Start `req` on the active tab's result (one export per tab).
@@ -1090,6 +1108,13 @@ impl App {
 
     /// The question about starting (or about the file in the way) was answered.
     pub(super) fn export_answered(&mut self, yes: bool, replace: bool) {
+        if let Some(job) = self.exports.asking_text.take() {
+            let Some(t) = self.exports.texts.remove(&job) else { return };
+            if !yes {
+                return self.export_said(t.tab, Notice::new(Label::ExportKept, Level::Info));
+            }
+            return self.start_text_export(t, true);
+        }
         let Some(id) = self.exports.asking.take() else { return };
         if !yes {
             let label = if replace { Label::ExportKept } else { Label::ExportDeclined };
@@ -1168,9 +1193,84 @@ impl App {
         n
     }
 
+    /// Write `t`'s text to its file on a writer thread (`overwrite`: replacing the file there
+    /// was confirmed); its one message comes when it ends ([`App::on_export_event`]).
+    pub(super) fn start_text_export(&mut self, t: TextJob, overwrite: bool) {
+        self.exports.seq += 1;
+        let (job, tab, out) = (self.exports.seq, t.tab, self.export_out());
+        let (text, path, fallback) = (t.text.clone(), t.path.clone(), t.fallback.clone());
+        self.exports.texts.insert(job, t);
+        let thread_out = out.clone();
+        let spawned = std::thread::Builder::new().name("datarig-export".into()).spawn(move || {
+            let mut end = EndGuard { out: thread_out, job, tab, sent: false, partial: Default::default() };
+            let outcome = write_text(&end, &text, path, overwrite, fallback);
+            end.send(ExportNews::Ended(outcome));
+            end.sent = true;
+        });
+        match spawned {
+            Ok(writer) => {
+                self.exports.text_writers.retain(|w| !w.is_finished());
+                self.exports.text_writers.push(writer);
+            }
+            Err(_) => {
+                let news = ExportNews::Ended(Outcome::Failed { why: Failure::Internal, rows: 0, partial: None });
+                out.send(AppEvent::Export(ExportEvent { job, tab, news }));
+            }
+        }
+    }
+
+    /// Text job `job` ended: asked when its file is in the way, else its one message.
+    fn text_export_ended(&mut self, job: u64, outcome: Outcome) {
+        let Some(t) = self.exports.texts.get(&job) else { return };
+        let tab = t.tab;
+        let notice = match outcome {
+            Outcome::Exists { .. } if !self.may_open_by_itself(false) => {
+                self.exports.texts.remove(&job);
+                Notice::new(Label::ExportQuestionBusy, Level::Warning)
+            }
+            Outcome::Exists { path, .. } => {
+                self.exports.asking_text = Some(job);
+                self.by_itself(|app| {
+                    app.confirm(
+                        Label::ExportReplaceTitle,
+                        Label::ExportReplaceTitle,
+                        Label::ExportReplaceKeys,
+                        ConfirmAction::ExportReplace,
+                    )
+                });
+                if let Some(c) = self.overlays.pushed_confirm_mut().filter(|c| c.action == ConfirmAction::ExportReplace)
+                {
+                    c.text = Msg::ExportReplaceText { path: path.display().to_string() };
+                }
+                return;
+            }
+            Outcome::Done { path, .. } => {
+                let done = self.exports.texts.remove(&job).map(|t| t.done);
+                let Some(done) = done else { return };
+                Notice::new(done(path.display().to_string()), Level::Success)
+            }
+            Outcome::Failed { why, .. } => {
+                self.exports.texts.remove(&job);
+                Notice::new(Msg::ExportFailedEmpty { reason: self.export_failure_text(&why) }, Level::Error)
+            }
+            // A text is written whole: it is never cancelled or dropped.
+            Outcome::Cancelled { .. } | Outcome::Dropped { .. } => {
+                self.exports.texts.remove(&job);
+                Notice::new(Label::ExportCancelledEmpty, Level::Warning)
+            }
+        };
+        self.export_said(tab, notice);
+    }
+
     /// An event of an export's writer.
     pub(super) fn on_export_event(&mut self, ev: ExportEvent) {
         let ExportEvent { job, tab, news } = ev;
+        if self.exports.texts.contains_key(&job) {
+            if let ExportNews::Ended(outcome) = news {
+                self.text_export_ended(job, outcome);
+            }
+            return;
+        }
         let ours = self.exports.jobs.get(&tab).is_some_and(|j| j.id == job);
         match news {
             ExportNews::Ready { path } => {
@@ -1529,10 +1629,12 @@ impl App {
     }
 
     /// Quitting: every export stops and ends its file (a partial file whose format is ended; a
-    /// workbook is dropped, its partial file removed), waiting a moment for the writers.
+    /// workbook is dropped, its partial file removed), waiting a moment for the writers, those
+    /// of the texts written whole too (they end by themselves).
     pub(super) fn end_exports_for_quit(&mut self) {
         let jobs: Vec<Job> = self.exports.jobs.drain().map(|(_, j)| j).collect();
-        let mut writers = Vec::new();
+        self.exports.texts.clear();
+        let mut writers = std::mem::take(&mut self.exports.text_writers);
         for j in jobs {
             if let Some(ctl) = &j.ctl {
                 // The rows stop; a workbook still being made when the app exits would be part of a
@@ -1976,33 +2078,17 @@ fn write(
     source: Source,
     ctl: &mut tokio::sync::mpsc::UnboundedReceiver<Ctl>,
 ) -> Outcome {
-    // The default folder may be missing: the home folder then.
-    let path = match (&fallback, path.parent(), path.file_name()) {
-        (Some(home), Some(dir), Some(name)) if !dir.is_dir() => home.join(name),
-        _ => path,
-    };
-    match std::fs::symlink_metadata(&path) {
-        // A folder or a link is never replaced (renaming over it would fail, or replace the
-        // link rather than what it names).
-        Ok(m) if !m.is_file() => return failed(Failure::NotAFile(path), 0, None),
-        Ok(_) if !overwrite => {
+    let exists_path = target_path(&path, fallback.as_deref());
+    let (path, partial, file) = match open_partial(path, overwrite, fallback) {
+        Ok(opened) => opened,
+        Err(None) => {
             let rows = match source {
                 Source::Local(s) => Some(s),
                 Source::Db => None,
             };
-            return Outcome::Exists { path, rows };
+            return Outcome::Exists { path: exists_path, rows };
         }
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return failed(Failure::Io(Fault::io_at(&e, &path), path.clone()), 0, None),
-    }
-    let partial = partial_path(&path);
-    let file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&partial) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            return failed(Failure::PartialInTheWay(partial), 0, None);
-        }
-        Err(e) => return failed(Failure::Io(Fault::io_at(&e, &partial), partial.clone()), 0, None),
+        Err(Some(why)) => return failed(why, 0, None),
     };
     *end.partial.borrow_mut() = Some(partial.clone());
     end.send(ExportNews::Ready { path: path.clone() });
@@ -2144,26 +2230,86 @@ fn write(
         }
     };
     match stopped {
-        Stopped::Done => {
-            let renamed = if overwrite {
-                std::fs::rename(&partial, &path).inspect(|()| {
-                    if let Some(dir) = path.parent() {
-                        datarig_core::fsutil::sync_dir(dir);
-                    }
-                })
-            } else {
-                datarig_core::fsutil::rename_new(&partial, &path)
-            };
-            match renamed {
-                Ok(()) => Outcome::Done { rows, bytes, path, damaged, sheets },
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    failed(Failure::TargetAppeared(path), rows, Some(partial.clone()))
-                }
-                Err(e) => failed(Failure::Io(Fault::io_at(&e, &path), path.clone()), rows, Some(partial.clone())),
-            }
-        }
+        Stopped::Done => match place(&partial, &path, overwrite) {
+            Ok(()) => Outcome::Done { rows, bytes, path, damaged, sheets },
+            Err(why) => failed(why, rows, Some(partial.clone())),
+        },
         Stopped::Cancelled => Outcome::Cancelled { rows, partial: keep(rows) },
         Stopped::Failed(why) => failed(why, rows, keep(rows)),
+    }
+}
+
+/// Where a file of `path` goes: the home folder (`fallback`) when the default folder is missing.
+fn target_path(path: &Path, fallback: Option<&Path>) -> PathBuf {
+    match (fallback, path.parent(), path.file_name()) {
+        (Some(home), Some(dir), Some(name)) if !dir.is_dir() => home.join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// The file to write at `path` (in `fallback` when the default folder is missing): its path,
+/// and its `.partial` file made new and open. `Err(None)`: a file is there and replacing it was
+/// not confirmed; `Err(Some(_))`: why it cannot be written.
+fn open_partial(
+    path: PathBuf,
+    overwrite: bool,
+    fallback: Option<PathBuf>,
+) -> Result<(PathBuf, PathBuf, std::fs::File), Option<Failure>> {
+    let path = target_path(&path, fallback.as_deref());
+    match std::fs::symlink_metadata(&path) {
+        // A folder or a link is never replaced (renaming over it would fail, or replace the
+        // link rather than what it names).
+        Ok(m) if !m.is_file() => return Err(Some(Failure::NotAFile(path))),
+        Ok(_) if !overwrite => return Err(None),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Some(Failure::Io(Fault::io_at(&e, &path), path.clone()))),
+    }
+    let partial = partial_path(&path);
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&partial) {
+        Ok(f) => Ok((path, partial, f)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(Some(Failure::PartialInTheWay(partial))),
+        Err(e) => Err(Some(Failure::Io(Fault::io_at(&e, &partial), partial.clone()))),
+    }
+}
+
+/// The finished `partial` file becomes `path`: replacing a file only when that was confirmed
+/// (`overwrite`), else never (a file that appeared meanwhile stays).
+fn place(partial: &Path, path: &Path, overwrite: bool) -> Result<(), Failure> {
+    let renamed = if overwrite {
+        std::fs::rename(partial, path).inspect(|()| {
+            if let Some(dir) = path.parent() {
+                datarig_core::fsutil::sync_dir(dir);
+            }
+        })
+    } else {
+        datarig_core::fsutil::rename_new(partial, path)
+    };
+    renamed.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Failure::TargetAppeared(path.to_path_buf()),
+        _ => Failure::Io(Fault::io_at(&e, path), path.to_path_buf()),
+    })
+}
+
+/// A text written whole, as an export's file is: a new `.partial` file, then its name
+/// (`fallback` and `overwrite` as [`write`] takes them). Its size is the outcome's `bytes`.
+fn write_text(end: &EndGuard, text: &str, path: PathBuf, overwrite: bool, fallback: Option<PathBuf>) -> Outcome {
+    let exists_path = target_path(&path, fallback.as_deref());
+    let (path, partial, mut file) = match open_partial(path, overwrite, fallback) {
+        Ok(opened) => opened,
+        Err(None) => return Outcome::Exists { path: exists_path, rows: None },
+        Err(Some(why)) => return failed(why, 0, None),
+    };
+    *end.partial.borrow_mut() = Some(partial.clone());
+    let written = std::io::Write::write_all(&mut file, text.as_bytes()).and_then(|()| file.sync_all());
+    drop(file);
+    let placed = written.map_err(|e| Failure::Io(Fault::io_at(&e, &partial), partial.clone()));
+    match placed.and_then(|()| place(&partial, &path, overwrite)) {
+        Ok(()) => Outcome::Done { rows: 0, bytes: text.len() as u64, path, damaged: 0, sheets: 1 },
+        Err(why) => {
+            let _ = std::fs::remove_file(&partial);
+            failed(why, 0, None)
+        }
     }
 }
 

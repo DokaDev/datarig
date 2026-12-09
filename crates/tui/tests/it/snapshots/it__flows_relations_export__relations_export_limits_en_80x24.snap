@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_relations_export.rs
+expression: "screen(&mut h, 80, 24)"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  2 relations · hub ×  +                  
+│  ＋ New connection   │╭ Relations · big.hub ─────────────────────────────────╮
+│▾╭ Export relations · local-pg ─────────────────────────────────────────────╮ │
+│ │                                                                          │ │
+│ │ Scope      This table and its neighbours (big.hub) ▾                     │ │
+│ │            502 tables · 501 links · 0 tables you cannot see or that are  │ │
+│ │            missing                                                       │ │
+│ │ Format     Mermaid ▾   .mmd                                              │ │
+│ │            Mermaid draws at most 500 links and 50,000 characters unless  │ │
+│ │            the viewer raises its limits. This export has 501 links and   │ │
+│ │            52,753 characters: a viewer with those limits refuses it. D2  │ │
+│ │            has no such limit; or export one schema at a time.            │ │
+│ │ Columns    Keys only ▾                                                   │ │
+│ │            Column types are not loaded for 502 tables (they come from    │ │
+│ │            what completion has read): their columns show the type        │ │
+│ │            unknown                                                       │ │
+│ │ To         File ▾                                                        │ │
+│ │ File       ~/Downloads/local-pg-relations-YYYYMMDD-HHMMSS.mmd  [Browse…] │ │
+│ │                                                                          │ │
+│ │                         [ Export ]     Cancel                            │ │
+│ ╰─────────── Tab/↑↓ field · Enter list or export · ←→ change · Esc cancel ─╯ │
+│                      ││ hub: the starting table · its 501 links lit          │
+╰──────────────────────╯╰────────────────────────────────────── ▼ 2,490 lines ─╯
+ local-pg │ big.hub                                                          EN
