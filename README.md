@@ -77,7 +77,7 @@ match, and move across columns while the row numbers stay in place.
 **Follow the links between tables.** The Relations tab draws a table with the tables it
 references and those that reference it as cards, and lights a link as you move between them;
 from a cell, `g d` opens the row its foreign key references.
-[Go to a table through a foreign key](https://dokadev.github.io/datarig/guide/results.html#go-to-a-table-through-a-foreign-key)
+[Relations](https://dokadev.github.io/datarig/guide/relations.html)
 
 ![The orders table's links in the Relations tab: moving between the cards lights each link, the columns shown change, a neighbour becomes the start and back, then a customer_id cell opens the customer it references](https://dokadev.github.io/datarig/demo/relations.gif)
 
