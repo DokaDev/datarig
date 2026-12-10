@@ -1,0 +1,1 @@
+- Clicking a selected file in the SSH key, profile file, or SQL file picker now picks that file even when a different path is typed in the filter. Enter still accepts the typed path.
