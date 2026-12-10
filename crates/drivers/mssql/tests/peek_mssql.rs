@@ -46,8 +46,13 @@ async fn next(rx: &mut UnboundedReceiver<DbEvent>) -> DbEvent {
 
 /// A query session of `url`, opened.
 async fn open(url: &str) -> (Session, UnboundedReceiver<DbEvent>) {
+    open_paged(url, 1000).await
+}
+
+/// A query session of `url` with `page` rows a page, opened.
+async fn open_paged(url: &str, page: usize) -> (Session, UnboundedReceiver<DbEvent>) {
     let (events, mut rx) = unbounded_channel();
-    let opts = ConnectOptions::new(1000, SessionRole::Query, "zz-peek");
+    let opts = ConnectOptions::new(page, SessionRole::Query, "zz-peek");
     let session = MssqlDriver.connect(&profile(url), SessionRole::Query, opts, events);
     loop {
         match next(&mut rx).await {
@@ -183,4 +188,57 @@ async fn a_peek_gives_up_behind_a_locked_row() {
     let p = peek(&s, &mut rx, 6, "SELECT * FROM dbo.zz_peek_lock WHERE id = 1", 100).await.expect("rows");
     assert_eq!(p.rows, [vec![text("1"), text("1")]]);
     run(&s, &mut rx, 7, "DROP TABLE IF EXISTS dbo.zz_peek_lock").await.unwrap();
+}
+
+/// While a result is held (rows still to read): refused at once with `ResultHeld`, sent as the
+/// app sends it (judged), and the result goes on paging to its end; a peek after it reads.
+#[tokio::test]
+async fn a_peek_while_a_result_is_held_is_refused_and_the_result_goes_on() {
+    let Some(url) = url("a_peek_while_a_result_is_held_is_refused_and_the_result_goes_on") else { return };
+    let (s, mut rx) = open_paged(&url, 10).await;
+    run(&s, &mut rx, 1, "DROP TABLE IF EXISTS dbo.zz_peek_held").await.unwrap();
+    run(&s, &mut rx, 2, "CREATE TABLE dbo.zz_peek_held (id int NOT NULL PRIMARY KEY)").await.unwrap();
+    run(
+        &s,
+        &mut rx,
+        3,
+        "INSERT INTO dbo.zz_peek_held SELECT TOP 25 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_columns",
+    )
+    .await
+    .unwrap();
+    s.send(DbCommand::Execute {
+        id: 4,
+        statements: vec!["SELECT id FROM dbo.zz_peek_held ORDER BY id".into()],
+        paging: PagingMode::Hold,
+        tx: TxRule::Auto,
+        max_rows: None,
+    });
+    let rows = loop {
+        match next(&mut rx).await {
+            DbEvent::Page { id: 4, rows, more: true, .. } => break rows,
+            DbEvent::Page { id: 4, .. } | DbEvent::Failed { id: 4, .. } => panic!("a first page with more"),
+            _ => {}
+        }
+    };
+    assert_eq!((rows.len(), rows[0][0].as_deref()), (10, Some("1")));
+    let judged = datarig_core::sql::risk::mysql::Judged::Own;
+    let refused = DbCommand::Peek { id: 5, sql: "SELECT * FROM dbo.zz_peek_held WHERE id = 1".into(), max_rows: 100 };
+    s.send(DbCommand::Judged { judged, command: Box::new(refused) });
+    let got = next(&mut rx).await;
+    assert!(matches!(got, DbEvent::Peeked { id: 5, result: Err(DbError::ResultHeld) }), "{got:?}");
+    s.send(DbCommand::FetchMore { id: 4 });
+    let DbEvent::Page { id: 4, rows, more: true, .. } = next(&mut rx).await else { panic!("a second page") };
+    assert_eq!((rows.len(), rows[0][0].as_deref()), (10, Some("11")));
+    s.send(DbCommand::FetchMore { id: 4 });
+    let rows = loop {
+        match next(&mut rx).await {
+            DbEvent::Page { id: 4, rows, more: false, .. } => break rows,
+            DbEvent::Page { id: 4, .. } | DbEvent::Failed { id: 4, .. } => panic!("the last page"),
+            _ => {}
+        }
+    };
+    assert_eq!((rows.len(), rows[0][0].as_deref()), (5, Some("21")));
+    let p = peek(&s, &mut rx, 6, "SELECT * FROM dbo.zz_peek_held WHERE id = 25", 100).await.expect("rows");
+    assert_eq!(p.rows, [vec![text("25")]]);
+    run(&s, &mut rx, 7, "DROP TABLE IF EXISTS dbo.zz_peek_held").await.unwrap();
 }

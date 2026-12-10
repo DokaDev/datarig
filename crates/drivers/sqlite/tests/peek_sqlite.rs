@@ -87,3 +87,28 @@ async fn a_peek_in_the_users_block_sees_what_the_block_wrote() {
     let p = peek(&session, &mut rx, 5, "SELECT * FROM t WHERE i = 7", 100).await.expect("rows");
     assert!(p.rows.is_empty(), "rolled back with the block");
 }
+
+/// While a result is held (rows still to read): refused at once with `ResultHeld`, sent as the
+/// app sends it (judged), and the result goes on paging to its end; a peek after it reads.
+#[tokio::test]
+async fn a_peek_while_a_result_is_held_is_refused_and_the_result_goes_on() {
+    let dir = Scratch::new("peek-held");
+    let path = dir.db("f.db", &table(25));
+    let (session, mut rx) = query(&profile(&path), options(10)).await;
+    execute_in(&session, 1, &["SELECT i FROM t ORDER BY i"], None, PagingMode::Hold);
+    let DbEvent::Page { id: 1, rows, more: true, .. } = next(&mut rx).await else { panic!("a first page") };
+    assert_eq!(rows.len(), 10);
+    let judged = datarig_core::sql::risk::mysql::Judged::Own;
+    let refused = DbCommand::Peek { id: 2, sql: "SELECT * FROM t WHERE i = 1".into(), max_rows: 100 };
+    session.send(DbCommand::Judged { judged, command: Box::new(refused) });
+    let got = next(&mut rx).await;
+    assert!(matches!(got, DbEvent::Peeked { id: 2, result: Err(DbError::ResultHeld) }), "{got:?}");
+    session.send(DbCommand::FetchMore { id: 1 });
+    let DbEvent::Page { id: 1, rows, more: true, .. } = next(&mut rx).await else { panic!("a second page") };
+    assert_eq!((rows.len(), rows[0][0].as_deref()), (10, Some("11")));
+    session.send(DbCommand::FetchMore { id: 1 });
+    let DbEvent::Page { id: 1, rows, more: false, .. } = next(&mut rx).await else { panic!("the last page") };
+    assert_eq!((rows.len(), rows[0][0].as_deref()), (5, Some("21")));
+    let p = peek(&session, &mut rx, 3, "SELECT * FROM t WHERE i = 25", 100).await.expect("rows");
+    assert_eq!(firsts(&p), ["25"]);
+}

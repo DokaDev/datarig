@@ -14,7 +14,8 @@
 //!   before them read and dropped.
 //! * Any other result with more rows than a page is held: its statement stays where it
 //!   stopped, and `FetchMore` reads on from there, until the result is read to its end,
-//!   `ClosePortal` closes it, or another command comes (which ends it first). A held statement
+//!   `ClosePortal` closes it, or another command comes (which ends it first; a peek is refused
+//!   instead, with `ResultHeld`, and the result goes on). A held statement
 //!   keeps the file's shared lock, so the app reads such a result to its end at once
 //!   (`reads_held_to_end`).
 //! * `max_rows`: no row past it is read; the result ends there.
@@ -240,7 +241,7 @@ fn rows_answer(
 }
 
 /// A held result: its next pages as the app asks for them, until it is read to its end, closed,
-/// or another command comes (returned, to be served once the statement ended).
+/// or another command than a peek comes (returned, to be served once the statement ended).
 fn hold(
     s: &mut Served<'_>,
     id: u64,
@@ -277,7 +278,17 @@ fn hold(
                 }
             }
             datarig_core::driver::DbCommand::ClosePortal { id: closed } if closed == id => return Next::Wait,
-            other => return Next::Serve(other),
+            other => {
+                // A peek is refused at once: served after the result ended, it would end it (the
+                // next fetch an empty last page). A run all the same, whose number is used up in
+                // its place. Any other command ends the result.
+                let (_, datarig_core::driver::DbCommand::Peek { id: peek, .. }) = other.clone().unwrap_judged() else {
+                    return Next::Serve(other);
+                };
+                if !other.cancelled_before_start(&s.mark, &s.events) {
+                    s.send(DbEvent::Peeked { id: peek, result: Err(DbError::ResultHeld) });
+                }
+            }
         }
     }
 }

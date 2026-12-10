@@ -11,7 +11,8 @@
 //!   outcome (`Done`).
 //! * A result with more rows than a page is held: its response stays where it stopped, and
 //!   `FetchMore` reads on from there, until the result is read to its end, `ClosePortal` closes
-//!   it, or another command comes (which ends it first, as the cap does). A held response keeps its request open on the server, with the
+//!   it, or another command comes (which ends it first, as the cap does; a peek is refused
+//!   instead, with `ResultHeld`, and the result goes on). A held response keeps its request open on the server, with the
 //!   locks its statement took, so the app reads such a result to its end at once
 //!   (`reads_held_to_end`).
 //! * Paging without holding (`PagingMode::NoHold`) is not built: such a result is held too, and
@@ -349,7 +350,7 @@ struct Held {
 }
 
 /// A held result: its next pages as the app asks for them, until it is read to its end, closed,
-/// or another command comes (to be served once the response ended). The rest of the response is
+/// or another command than a peek comes (to be served once the response ended). The rest of the response is
 /// read and dropped (see `statement`); a read's (`read`) is stopped when the result ends early,
 /// and every statement's when the app dropped the session.
 async fn hold(
@@ -387,7 +388,17 @@ async fn hold(
                 break (Next::Wait, Some((page, start)));
             }
             DbCommand::ClosePortal { id: closed } if closed == id => break (Next::Wait, None),
-            other => break (Next::Serve(other), None),
+            other => {
+                // A peek is refused at once: served after the response ended, it would end the
+                // result (the next fetch an empty last page). A run all the same, whose number is
+                // used up in its place. Any other command ends the result.
+                let (_, DbCommand::Peek { id: peek, .. }) = other.clone().unwrap_judged() else {
+                    break (Next::Serve(other), None);
+                };
+                if !io.cancelled_before_start(&other) {
+                    io.send(DbEvent::Peeked { id: peek, result: Err(DbError::ResultHeld) });
+                }
+            }
         }
     };
     let (next_set, capped) = last.as_ref().map_or((false, false), |(p, _)| (p.next_set, p.capped));

@@ -143,6 +143,12 @@ impl Io {
         (self.alive.strong_count() > 0).then_some(cmd)
     }
 
+    /// Starts run `cmd` ([`DbCommand::cancelled_before_start`]): `true` when it was cancelled
+    /// before it started, its one answer sent (it must not run).
+    pub(crate) fn cancelled_before_start(&self, cmd: &DbCommand) -> bool {
+        cmd.cancelled_before_start(&self.mark, &self.events)
+    }
+
     /// The next command, unless the run is stopped first (a cancel while a result is held:
     /// nothing else is sent to say so). `None` once the app dropped the session.
     pub(crate) async fn recv_or_stop(&mut self) -> Option<Watched<DbCommand>> {
