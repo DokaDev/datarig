@@ -460,6 +460,11 @@ fn the_view_pans_with_keys_and_the_wheel() {
     };
     let (pan, ..) = at(&h);
     assert!(pan > 0, "the starting card in view");
+    // Further right first, so `<` has a whole step back.
+    h.keys(">");
+    h.draw(80, 24);
+    let (pan, ..) = at(&h);
+    assert!(pan >= 8, "{pan}");
     h.keys("<");
     h.draw(80, 24);
     assert_eq!(at(&h), (pan - 8, 0, true));
@@ -679,8 +684,8 @@ fn the_header_keeps_whole_parts() {
 }
 
 /// A layout as wide as the view shows whole, with nothing to pan; one column more and the
-/// cards give up their types first; narrower still, the view pans, a mark on the panel's
-/// border on the side there is more.
+/// cards give up their types first; narrower, the lanes share the view; narrower than their
+/// floors, the view pans, a mark on the panel's border on the side there is more.
 #[test]
 fn the_view_fits_the_panel_exactly_or_pans_with_marks() {
     let mut h = shop_open();
@@ -701,9 +706,13 @@ fn the_view_fits_the_panel_exactly_or_pans_with_marks() {
     assert!(screen.contains("shipping_address_id ?"), "the ? after the name:\n{screen}");
     let narrow = h.app.relations_boxes_fit(Fit::Short, None).unwrap().layout.width;
     let screen = h.screen(narrow as u16 + 3, 40);
+    assert!(screen.contains("+3") && !screen.contains('›'), "the lanes share the view:\n{screen}");
+    let floors = h.app.relations_boxes_fit(Fit::Short, Some(0)).unwrap().layout.width;
+    assert!(floors < narrow, "{floors} {narrow}");
+    let screen = h.screen(floors as u16 + 3, 40);
     assert!(screen.contains("+3") && screen.contains("›") && !screen.contains('‹'), "{screen}");
     h.keys(">");
-    let screen = h.screen(narrow as u16 + 3, 40);
+    let screen = h.screen(floors as u16 + 3, 40);
     assert_eq!(pan(&h), 1);
     assert!(screen.contains('‹') && !screen.contains('›'), "{screen}");
     h.keys("l");
@@ -711,8 +720,9 @@ fn the_view_fits_the_panel_exactly_or_pans_with_marks() {
     assert_eq!(pan(&h), 0, "back to a width that fits: not panned");
 }
 
-/// No count on `screen` is cut: a cut `0..1` leaves `0.`, `0..`, `..1` or `.1`, so once the
-/// whole counts are taken out, a dot is only ever between two letters (`promo.coupons`).
+/// No count on `screen` is cut: a cut `0..1` leaves `0.`, `0..`, `..1` or `.1`, none of them
+/// next to a letter, so once the whole counts are taken out, a dot is only ever next to a letter
+/// (`promo.coupons`, or `.coupons` at the view's edge).
 fn no_cut_count(screen: &str) -> bool {
     screen.lines().all(|line| {
         let rest: Vec<char> = line.replace("0..1", "").chars().collect();
@@ -720,7 +730,7 @@ fn no_cut_count(screen: &str) -> bool {
         rest.iter()
             .enumerate()
             .filter(|(_, c)| **c == '.')
-            .all(|(i, _)| letter(i.checked_sub(1)) && letter(Some(i + 1)))
+            .all(|(i, _)| letter(i.checked_sub(1)) || letter(Some(i + 1)))
     })
 }
 
@@ -824,4 +834,141 @@ fn c_cycles_a_table_that_only_references_itself() {
         };
         assert!(screen.contains(link), "{want:?}: {screen}");
     }
+}
+
+/// The ledger example: `fin.ledger_entry` references a batch, a counterparty and a currency,
+/// whose own foreign keys reach tables the view does not draw (some may be NULL); four tables
+/// whose names share a long start reference it. With the types of its tables.
+fn ledger() -> (KeyCatalog, Catalog) {
+    let mut c = Cat::new();
+    let s = "fin";
+    let entry = ["id", "ledger_batch_id", "counterparty_profile_id", "currency_code", "posted_at", "amount"];
+    c.table(30_001, s, "ledger_entry", &entry);
+    let batch = ["id", "settlement_window_id", "approval_policy_version_id", "created_by_member_id", "opened_at"];
+    c.table(30_002, s, "ledger_batch", &batch).nullable(30_002, 3).nullable(30_002, 4);
+    let profile = [
+        "id",
+        "organisation_registration_id",
+        "billing_contact_person_id",
+        "default_payout_instruction_id",
+        "legal_name",
+    ];
+    c.table(30_003, s, "counterparty_profile", &profile).nullable(30_003, 3).nullable(30_003, 4);
+    c.table(30_004, s, "currency", &["code", "name"]);
+    let far = [
+        "settlement_window",
+        "approval_policy_version",
+        "organisation_member",
+        "organisation_registration",
+        "contact_person_directory",
+        "payout_instruction_template",
+    ];
+    for (i, name) in far.iter().enumerate() {
+        c.table(30_101 + i as u32, s, name, &["id"]);
+    }
+    let int8 = "bigint";
+    let relation = |name: &str, columns: &[(&str, &str)]| Relation {
+        schema: s.into(),
+        name: name.into(),
+        is_view: false,
+        columns: columns.iter().map(|(c, t)| ColumnInfo::new(*c, *t)).collect(),
+    };
+    let stamp = "timestamp with time zone";
+    let mut relations = vec![
+        relation(
+            "ledger_entry",
+            &[
+                ("id", int8),
+                ("ledger_batch_id", int8),
+                ("counterparty_profile_id", int8),
+                ("currency_code", "character(3)"),
+                ("posted_at", stamp),
+                ("amount", "numeric(18,2)"),
+            ],
+        ),
+        relation("ledger_batch", &batch.map(|c| (c, if c == "opened_at" { stamp } else { int8 }))),
+        relation("counterparty_profile", &profile.map(|c| (c, if c == "legal_name" { "text" } else { int8 }))),
+    ];
+    for (i, tail) in ["review_comment", "review_decision", "review_attachment", "approval_step"].iter().enumerate() {
+        let id = 30_010 + i as u32;
+        let name = format!("ledger_entry_adjustment_request_{tail}");
+        c.table(id, s, &name, &["id", "ledger_entry_id", "reviewer_member_id", "body"]).nullable(id, 3);
+        c.fk(&format!("{tail}_entry_fk"), id, 2, 30_001, LinkState::Enforced);
+        c.fk(&format!("{tail}_reviewer_fk"), id, 3, 30_103, LinkState::Enforced);
+        let columns = [("id", int8), ("ledger_entry_id", int8), ("reviewer_member_id", int8), ("body", "text")];
+        relations.push(relation(&name, &columns));
+    }
+    c.fk("entry_batch_fk", 30_001, 2, 30_002, LinkState::Enforced);
+    c.fk("entry_counterparty_fk", 30_001, 3, 30_003, LinkState::Enforced);
+    c.fk("entry_currency_fk", 30_001, 4, 30_004, LinkState::Enforced);
+    c.fk("batch_window_fk", 30_002, 2, 30_101, LinkState::Enforced);
+    c.fk("batch_policy_fk", 30_002, 3, 30_102, LinkState::Enforced);
+    c.fk("batch_member_fk", 30_002, 4, 30_103, LinkState::Enforced);
+    c.fk("counterparty_registration_fk", 30_003, 2, 30_104, LinkState::Enforced);
+    c.fk("counterparty_contact_fk", 30_003, 3, 30_105, LinkState::Enforced);
+    c.fk("counterparty_payout_fk", 30_003, 4, 30_106, LinkState::Enforced);
+    (c.done(), Catalog { schemas: vec![s.into()], relations })
+}
+
+fn ledger_open() -> Harness {
+    let (k, types) = ledger();
+    open_typed(k, Some(types), "fin.ledger_entry")
+}
+
+/// Lanes too wide for the view share it before it pans; names are cut in the middle, so the
+/// four tables whose names share a long start read apart.
+#[test]
+fn lanes_share_a_narrow_view() {
+    let mut h = ledger_open();
+    let screen = buffer_text(h.draw(120, 40).backend().buffer());
+    for end in ["_comment", "decision", "tachment", "val_step"] {
+        assert!(screen.contains(end), "{end}:\n{screen}");
+    }
+    assert!(!screen.contains('›'), "the explorer open, the view does not pan:\n{screen}");
+    shot(&mut h, "ledger_explorer");
+    hide_explorer(&mut h);
+    shot(&mut h, "ledger");
+}
+
+/// The focused card keeps its width and place, and names the tables its foreign keys
+/// reference, cut in the middle; the cards around it say `→` alone where the row is short.
+#[test]
+fn focus_keeps_the_layout_and_names_the_references() {
+    let mut h = ledger_open();
+    // The view with the explorer open: 86 columns.
+    let drawn = |h: &Harness| {
+        let mut last = None;
+        for fit in Fit::ALL {
+            let b = h.app.relations_boxes_fit(fit, Some(86)).expect("cards and lines");
+            let fits = b.layout.width <= 86;
+            last = Some(b);
+            if fits {
+                break;
+            }
+        }
+        last.expect("cards and lines")
+    };
+    let place = |h: &Harness| drawn(h).layout.cards.iter().map(|c| (c.x, c.y, c.w, c.h)).collect::<Vec<_>>();
+    let before = place(&h);
+    h.draw(120, 40);
+    h.keys("h");
+    assert_eq!(focused(&h), "ledger_batch");
+    assert_eq!(place(&h), before, "the focus moves nothing");
+    let b = drawn(&h);
+    let note = |card: usize, row: usize| b.layout.cards[card].rows[row].note.clone().unwrap_or_default();
+    let batch = note(b.focus, 1);
+    assert!(batch.starts_with("→ se") && batch.contains('…') && batch.ends_with('w'), "{batch}");
+    let profile = b.layout.lanes[0][1];
+    assert_eq!(note(profile, 1), "→", "not focused: the name keeps the room");
+    let screen = buffer_text(h.draw(120, 40).backend().buffer());
+    assert!(screen.contains(&batch), "{batch}:\n{screen}");
+}
+
+/// A wide view keeps the table a neighbour's foreign key references in full.
+#[test]
+fn a_wide_view_keeps_the_references_of_neighbours() {
+    let mut h = shop_open();
+    hide_explorer(&mut h);
+    let screen = buffer_text(h.draw(120, 40).backend().buffer());
+    assert!(screen.contains("product_id → products"), "{screen}");
 }

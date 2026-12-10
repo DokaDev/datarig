@@ -27,7 +27,9 @@ pub(crate) fn draw_relations(app: &mut App, area: Rect, buf: &mut Buffer) {
     let block = panel(&title, app.focus == Focus::Results, area.width);
     let inner = block.inner(area);
     block.render(area, buf);
-    // The cards give up their types, then the words of the rows left out, before the view pans.
+    // The cards give up their types, then the words of the rows left out; then the lanes share
+    // the view (the neighbours' references give way to `→`, then the widest lanes, down to a
+    // floor each) before it pans.
     let view_w = inner.width.saturating_sub(2) as usize;
     let mut boxes = None;
     for fit in Fit::ALL {
