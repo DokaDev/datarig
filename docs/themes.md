@@ -61,7 +61,7 @@ Each writes a new file and never replaces one: a name that is taken, that is not
 | `key_pk` | The mark of a primary key column. |
 | `key_fk` | The mark of a foreign key column. |
 | `key_uq` | The mark of a unique key column. |
-| `link` | A foreign key column's values in the result grid (not NULL), where K peeks at the row they reference; the cursor's value is underlined in it wherever K peeks. Keep it readable on bg, surface_alt, the cursor's row and the selection, and apart from fg and error. |
+| `link` | A foreign key column's values in the result grid (not NULL), where K peeks at the row they reference; the cursor's value is underlined in it wherever K peeks. Keep it readable on bg, surface_alt, the cursor's row and the selection, and apart from every other colour of a cell (fg, error, null_fg, the edit_* tokens, the selection, the matches, yank_flash). |
 | `mode_normal` | The background of the status bar's mode badge in Normal mode. |
 | `mode_insert` | The background of the mode badge in Insert mode. |
 | `mode_visual` | The background of the mode badge in Visual mode. |

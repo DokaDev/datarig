@@ -225,6 +225,52 @@ fn the_link_colour_reads_in_the_grid_and_stands_apart() {
     }
 }
 
+/// The link colour says one thing in a grid cell (a foreign key's value), so it is none of the
+/// colours that say something else there: body text, errors, NULL, the edits (changed, pending,
+/// new, deleted, applied, invalid, a new row's background), the cursor's row, the selection (also
+/// unfocused), a range, the hover, the search matches and the copy's flash. On RGB themes it also
+/// shows as another xterm-256 colour than each of them.
+#[test]
+fn the_link_colour_differs_from_every_colour_a_grid_cell_means_something_by() {
+    let mut clashes = Vec::new();
+    for (name, th) in BUILTINS.iter().copied() {
+        let styles = [
+            ("edit_changed", th.edit_changed),
+            ("edit_pending", th.edit_pending),
+            ("edit_inserted", th.edit_inserted),
+            ("edit_deleted", th.edit_deleted),
+            ("edit_applied", th.edit_applied),
+            ("edit_invalid", th.edit_invalid),
+            ("selection", th.selection),
+            ("selection_unfocused", th.selection_unfocused()),
+            ("range", th.range),
+            ("grid_cursor_row", th.grid_cursor_row),
+            ("hover", th.hover),
+            ("search_match", th.search_match),
+            ("grid_match", th.grid_match),
+            ("grid_match_current", th.grid_match_current),
+            ("yank_flash", th.yank_flash),
+        ];
+        let mut others: Vec<(String, Color)> = vec![
+            ("fg".into(), th.fg),
+            ("error".into(), th.error),
+            ("null_fg".into(), th.null_fg),
+            ("edit_inserted_row".into(), th.edit_inserted_row),
+        ];
+        for (token, s) in styles {
+            others.extend(s.fg.map(|c| (format!("{token}.fg"), c)));
+            others.extend(s.bg.map(|c| (format!("{token}.bg"), c)));
+        }
+        let rgb = matches!(th.dim, Dim::Blend { .. });
+        for (token, c) in others {
+            if c == th.link || (rgb && xterm256(c) == xterm256(th.link)) {
+                clashes.push(format!("{name}: link {:?} vs {token} {c:?}", th.link));
+            }
+        }
+    }
+    assert!(clashes.is_empty(), "{}", clashes.join("\n"));
+}
+
 /// Profile colors are the same in every theme (a profile's color is the user's choice): they
 /// read as text on `dark`'s background and at least as marks (3:1) on every other dark one.
 #[test]
