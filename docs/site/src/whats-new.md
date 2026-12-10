@@ -3,6 +3,31 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.50.0 (2026-12-10)
+
+A peek at the rows a foreign key links with `K` in the result grid, read-only and right below the row; a relations view that shares its width between lanes and keeps long names apart; and lit relation lines with a moving dash (`[ui] animations` turns it off).
+
+### Added
+
+- `K` on a cell peeks at the rows a foreign key links, right below the row, without opening a
+  tab: the row the cell's key references, or the rows that reference the cursor's row. The peek
+  reads at most 100 rows on the tab's own session, has its own cursor, views and copies its cells,
+  reads again with `r`, opens its rows in a tab with `g d` or `g r`, and closes with `Esc`.
+- A foreign key column's values are drawn in a new theme colour, `link`, set in every built-in
+  theme and overridable in a theme file; where `K` acts on the cursor's cell its value is
+  underlined and the hint line offers it.
+- Relations view: a dash runs along the lit lines the way the keys point, from the referencing
+  table to the referenced one. It stops a minute after the last key or mouse event. The new
+  `[ui] animations` setting (`:set ui.animations`) turns it on or off; `"auto"`, the default,
+  keeps it off in a remote session.
+
+### Fixed
+
+- Relations view: when the cards do not fit, the lanes now share the width before the view
+  pans, so one lane of wide cards no longer pushes another off the panel. Table and column
+  names are cut in the middle, so tables that share a long start can still be told apart, and
+  a neighbour card shortens its `→ table` note to `→` before its names give way.
+
 ## 0.49.1 (2026-12-10)
 
 A patch release: a write in the SQLite console no longer fails with "database is locked" because of datarig's own metadata reads.
