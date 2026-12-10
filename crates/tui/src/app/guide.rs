@@ -96,7 +96,7 @@ fn join(keys: &[Vec<KeyChord>]) -> String {
 impl App {
     /// After a key was resolved: start (or stop) the which-key timer of a leader sequence.
     pub(super) fn track_leader(&mut self, pending: bool) {
-        self.leader_at = (pending && is_leader(self.key_state.pending())).then(Instant::now);
+        self.leader_at = (pending && is_leader(self.key_state.pending())).then(|| self.now());
     }
 
     /// A leader sequence that matched nothing: say so (`Esc` just drops the sequence).

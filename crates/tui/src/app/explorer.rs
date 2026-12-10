@@ -1302,10 +1302,14 @@ impl App {
                     self.explorer_set_open(&rows[i], None);
                     return;
                 }
+                let now = self.now();
                 let double = self.explorer.index(&rows) == i
-                    && self.pointer.last_click.is_some_and(|(t, _, ly)| t.elapsed() < DOUBLE_CLICK && ly == y);
+                    && self
+                        .pointer
+                        .last_click
+                        .is_some_and(|(t, _, ly)| now.saturating_duration_since(t) < DOUBLE_CLICK && ly == y);
                 self.explorer.select(&rows, i);
-                self.pointer.last_click = Some((Instant::now(), x, y));
+                self.pointer.last_click = Some((now, x, y));
                 if double {
                     self.pointer.last_click = None;
                     self.explorer_activate(&rows[i]);

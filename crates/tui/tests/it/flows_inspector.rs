@@ -191,6 +191,37 @@ fn a_click_on_an_entry_moves_the_grids_cell_and_scrolls_the_grid() {
     assert_eq!(h.viewer().unwrap().text, format!("row 2 value of column {k:02}"));
 }
 
+/// Two clicks on the inspector's entry of column 1, the app's clock moved by `clock` and `real`
+/// passing for real between them: whether the second one showed the value whole.
+fn second_click_on_an_entry(clock: Duration, real: Duration) -> bool {
+    let mut h = wide(Lang::En, 40);
+    h.keys("j");
+    h.draw(W, H);
+    h.advance(ARM_DELAY);
+    let l = h.app.layout.detail_list;
+    click(&mut h, l.x + 3, l.y + 1);
+    assert_eq!((h.app.tab().grid.row, h.app.tab().grid.col), (1, 1));
+    assert!(h.viewer().is_none(), "one click selects");
+    h.advance(clock);
+    std::thread::sleep(real);
+    click(&mut h, l.x + 3, l.y + 1);
+    h.viewer().is_some()
+}
+
+/// The double-click interval (400 ms) is timed by the app's clock: a second click on an entry
+/// after it has passed there only picks the entry again.
+#[test]
+fn a_second_click_on_an_entry_past_the_double_click_interval_only_picks_it() {
+    assert!(!second_click_on_an_entry(Duration::from_millis(500), Duration::ZERO));
+}
+
+/// Within the interval by the app's clock the second click shows the value whole, however long
+/// it really took (a slow machine).
+#[test]
+fn a_second_click_on_an_entry_within_the_interval_by_the_apps_clock_shows_the_value() {
+    assert!(second_click_on_an_entry(Duration::ZERO, Duration::from_millis(450)));
+}
+
 /// The pointer lights the entry under it (not the selected one) and a frame that scrolls the
 /// entries drops it; only a release over the entry pressed picks it, and not a press right after
 /// the entries appeared (as on a dialog's rows).

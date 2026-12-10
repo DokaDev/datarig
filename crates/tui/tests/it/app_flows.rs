@@ -1232,6 +1232,36 @@ fn deleting_the_last_profile_shows_the_welcome_panel() {
     assert_eq!(h.rows(), ["+", "[connections]"]);
 }
 
+/// Two presses on the explorer's row of profile `分析-replica`, the app's clock moved by `clock`
+/// and `real` passing for real between them: whether the second one connected.
+fn second_click_on_a_profile(clock: Duration, real: Duration) -> bool {
+    let mut h = launch(&sample_config(None), Startup::Normal);
+    h.draw(80, 24);
+    let area = h.app.explorer.area;
+    let press = |h: &mut Harness| {
+        h.app.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: area.x + 5,
+            row: area.y + 4,
+            modifiers: NONE,
+        }))
+    };
+    press(&mut h);
+    assert!(h.connecting().is_none(), "one click selects");
+    h.advance(clock);
+    std::thread::sleep(real);
+    press(&mut h);
+    h.connecting().is_some_and(|c| c.0 == "分析-replica")
+}
+
+/// The double-click interval (400 ms) is timed by the app's clock: past it, a second click on a
+/// profile only selects it again; within it, it connects however long it really took.
+#[test]
+fn a_double_click_in_the_explorer_is_timed_by_the_apps_clock() {
+    assert!(!second_click_on_a_profile(Duration::from_millis(500), Duration::ZERO), "past the interval");
+    assert!(second_click_on_a_profile(Duration::ZERO, Duration::from_millis(450)), "within it by the app's clock");
+}
+
 #[test]
 fn explorer_mouse_and_delete() {
     let mut h = launch(&sample_config(None), Startup::Normal);

@@ -181,6 +181,28 @@ fn a_double_click_on_a_cell_opens_the_viewer() {
     assert!(h.viewer().is_none());
 }
 
+/// Two clicks on a cell, the app's clock moved by `clock` and `real` passing for real between
+/// them: whether the second one opened the cell viewer.
+fn second_click_on_a_cell(clock: Duration, real: Duration) -> bool {
+    let mut h = grid(Lang::En);
+    h.draw(160, 45);
+    let (x, y) = (h.app.tabs.active().grid.hit_cols[1].0 + 2, h.app.tabs.active().grid.data_y + 1);
+    click(&mut h, x, y, MouseButton::Left);
+    assert!(h.viewer().is_none(), "one click selects");
+    h.advance(clock);
+    std::thread::sleep(real);
+    click(&mut h, x, y, MouseButton::Left);
+    h.viewer().is_some()
+}
+
+/// The double-click interval (400 ms) is timed by the app's clock: past it, a second click on
+/// the cell only selects it again; within it, the viewer opens however long it really took.
+#[test]
+fn a_double_click_on_a_cell_is_timed_by_the_apps_clock() {
+    assert!(!second_click_on_a_cell(Duration::from_millis(500), Duration::ZERO), "past the interval");
+    assert!(second_click_on_a_cell(Duration::ZERO, Duration::from_millis(450)), "within it by the app's clock");
+}
+
 // ── copying ──────────────────────────────────────────────────────────────────
 
 /// The status line's message (between the first two `│`).
