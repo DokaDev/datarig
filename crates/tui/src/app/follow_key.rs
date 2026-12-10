@@ -265,6 +265,12 @@ impl App {
                 Err(off) => self.flash(off.notice),
             };
         }
+        self.choose_key(way, choices, false);
+    }
+
+    /// The chooser of the keys `choices` the row can be followed through `way`: the one picked
+    /// opens its tab, or (`peek`) is peeked at below the row.
+    pub(super) fn choose_key(&mut self, way: Way, choices: Vec<(String, Choice)>, peek: bool) {
         let items = choices
             .iter()
             .enumerate()
@@ -291,7 +297,10 @@ impl App {
             list: Default::default(),
             hover: None,
             press: Default::default(),
-            purpose: ChooserPurpose::FollowKey(choices.into_iter().map(|(_, c)| c).collect()),
+            purpose: match peek {
+                true => ChooserPurpose::PeekKey(choices.into_iter().map(|(_, c)| c).collect()),
+                false => ChooserPurpose::FollowKey(choices.into_iter().map(|(_, c)| c).collect()),
+            },
         }));
     }
 
@@ -307,7 +316,7 @@ impl App {
     }
 
     /// Open the filtered table tab of a key followed, the grid focused.
-    fn follow_open(&mut self, o: FollowOpen) {
+    pub(super) fn follow_open(&mut self, o: FollowOpen) {
         let tab =
             self.open_table_filtered(o.profile, o.database, &o.table.schema, &o.table.name, Some(o.filter.clone()));
         if let Some(tq) = self.tabs.get_mut(tab).and_then(|t| t.doc.table_query.as_deref_mut()) {

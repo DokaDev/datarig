@@ -285,7 +285,7 @@ fn draw_editor(app: &mut App, area: Rect, buf: &mut Buffer) -> (u16, u16) {
     let running = t
         .exec
         .running
-        .filter(|r| !r.fetch && !r.count && !r.export && !r.apply && t.editor.active_run() == Some(r.id))
+        .filter(|r| !r.fetch && !r.count && !r.export && !r.apply && !r.peek && t.editor.active_run() == Some(r.id))
         .and_then(|r| t.exec.run.current().map(|i| (i, crate::widgets::spinner_at(r.started, now))));
     let editor = &mut app.tabs.active_mut().editor;
     editor.set_running(running);
@@ -1553,6 +1553,10 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
         (id, t.grid.top, t.grid.x_off, t.grid.data_y, t.grid.hit_cols.clone())
     };
     let before = grid_was(app.tab());
+    // A peek below the grid's row: the lines it asks of the grid.
+    let gap =
+        app.tab().peek.as_deref().map(|p| crate::widgets::grid::Gap::new(p.anchor, p.body(&app.i18n, area.width)));
+    app.tabs.active_mut().grid.gap = gap;
     let t = app.tabs.active_mut();
     match &mut t.results {
         Results::Empty => {
@@ -1636,6 +1640,7 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
         }
         Results::Cancelled => msg_line(buf, &app.i18n.label(Label::QueryCancelled), th.warning),
     }
+    draw_peek(app, area, buf);
     if unapplied.is_some() {
         let below = strip.is_some() || (area.height > 3 && paging_note.is_some());
         let grid = Rect { height: area.height - u16::from(below), ..area };
@@ -1737,3 +1742,89 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
 
 #[cfg(test)]
 mod tests;
+
+/// The peek below the grid's row, full width over the lines the grid left it (#895): a title
+/// rule (its table and filter, how many rows), its rows as a grid of their own (or what it says
+/// in their place), a bottom rule with its keys.
+fn draw_peek(app: &mut App, area: Rect, buf: &mut Buffer) {
+    use crate::app::follow_key::Way;
+    use crate::app::peek::PeekState;
+    use crate::app::relations::RelationsAction as RA;
+    let th = theme::cur();
+    let t = app.tab();
+    let Some(g) = t.grid.gap.filter(|g| g.height >= 3) else { return };
+    let Some(p) = t.peek.as_deref() else { return };
+    let rect = Rect { y: g.y, height: g.height, ..area };
+    let w = rect.width as usize;
+    let lines = area.height.saturating_sub(2) as usize;
+    let key = |a: RA| app.key_for(crate::app::action::Action::Relations(a), Ctx::GridPeek);
+    let (close, again) = (key(RA::PeekClose), key(RA::PeekRead));
+    let open = key(match p.open.way {
+        Way::Referenced => RA::Referenced,
+        Way::Referencing => RA::Referencing,
+    });
+    let hints = match &p.state {
+        PeekState::Reading => Msg::PeekHintsReading { close },
+        PeekState::Failed(_) => Msg::PeekHintsFailed { again, close },
+        PeekState::Rows(_) => Msg::PeekHints { close, open, again },
+    };
+    let hints = app.i18n.msg(&hints).to_string();
+    let count = p.count(lines).map(|m| app.i18n.msg(&m).to_string()).unwrap_or_default();
+    let title = format!("{} · {}", p.open.table.label(), p.open.filter);
+    let text = p.text(&app.i18n);
+    let failed = matches!(p.state, PeekState::Failed(_));
+    let band = Style::new().bg(th.surface);
+    let rule_style = band.fg(th.border);
+    let words_style = band.fg(th.fg_muted);
+    // `── left ───── right ─`, cut to the width (the right part kept).
+    let rule = |buf: &mut Buffer, y: u16, left: &str, right: &str| {
+        buf.set_style(Rect { y, height: 1, ..rect }, rule_style);
+        let right = if right.is_empty() { String::new() } else { format!(" {right} ─") };
+        let room = w.saturating_sub(width(&right) + 4);
+        let left = clip(left, room);
+        let head = format!("── {left} ");
+        let fill = w.saturating_sub(width(&head) + width(&right));
+        buf.set_stringn(rect.x, y, "──", w, rule_style);
+        buf.set_stringn(rect.x + 3, y, &left, w.saturating_sub(3), words_style);
+        let x = rect.x + width(&head) as u16;
+        buf.set_stringn(x, y, "─".repeat(fill), fill, rule_style);
+        let rx = x + fill as u16;
+        buf.set_stringn(rx, y, &right, w.saturating_sub(width(&head) + fill), words_style);
+        if !right.is_empty() {
+            buf.set_stringn(rx + width(&right) as u16 - 1, y, "─", 1, rule_style);
+        }
+    };
+    rule(buf, rect.y, &title, &count);
+    rule(buf, rect.y + rect.height - 1, &hints, "");
+    let body = Rect { y: rect.y + 1, height: rect.height - 2, ..rect };
+    match text {
+        Some(text) => {
+            buf.set_style(body, band);
+            let color = if failed { th.warning } else { th.fg_dim };
+            let lines = wrap_words(&text, w.saturating_sub(2).max(1));
+            for (i, line) in lines.iter().take(body.height as usize).enumerate() {
+                buf.set_stringn(body.x + 1, body.y + i as u16, line, w.saturating_sub(1), band.fg(color));
+            }
+        }
+        None => {
+            let focused = app.focus == Focus::Results;
+            let icons = app.icons_on();
+            let keys = app.tab_keys(app.tab());
+            let marks: Vec<datarig_core::driver::KeyMarks> = match &p.state {
+                PeekState::Rows(rs) => rs.columns.iter().map(|c| keys.marks(c.meta.origin.as_ref())).collect(),
+                _ => Vec::new(),
+            };
+            let look = crate::widgets::grid::Look { marks: &marks, icons, ..Default::default() };
+            let i18n = &app.i18n;
+            let t = app.tabs.active_mut();
+            if let Some(p) = t.peek.as_deref_mut()
+                && let PeekState::Rows(rs) = &mut p.state
+            {
+                crate::widgets::grid::render(rs, &mut p.grid, body, buf, i18n, focused, look);
+            }
+        }
+    }
+    if let Some(p) = app.tabs.active_mut().peek.as_deref_mut() {
+        p.area = rect;
+    }
+}

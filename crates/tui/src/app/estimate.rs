@@ -186,6 +186,7 @@ impl App {
             refused: false,
             export: false,
             apply: false,
+            peek: false,
         });
         let note = Notice::new(Msg::ResultsEstimateSent { sql: super::runlog::excerpt(&sql, 120) }, Level::Info);
         t.exec.run.notes.push(note.clone());

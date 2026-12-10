@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_peek.rs
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
+"│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │"
+"│  ▾ ●   local-pg      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│" Hidden by multi-width symbols: [(41, " ")]
+"│    ▾ datarig default ││  2▎SELECT * FROM shop.users WHERE id <= 8;           │"
+"│      ▸ analytics     ││  3                                                   │"
+"│      ▸ public        ││  4 SELECT u.name, o.status, o.total_amount           │"
+"│      ▸ shop          ││  5 FROM shop.orders o                                │"
+"│                      ││  6 JOIN shop.users u ON u.id = o.user_id             │"
+"│                      │╰──────────────────────────────────────────────────────╯"
+"│                      │╭ Results · 2 rows ────────────╮╭ Cell [Row] · I ──────╮"
+"│                      ││ [Result 1]  Chart  Messages  ││ PK id: 7             │"
+"│                      ││   │ PK id │ FK user_id │ stat││ UQ email: ada@exampl…│"
+"│                      ││   │ int8  │ int8       │ text││ name: Ada Byrne      │"
+"│                      ││ 1 │     5 │          7 │ paid││                      │"
+"│                      ││── shop.users · id =…  1 row ─││                      │"
+"│                      ││   │ PK id │ UQ email         ││                      │"
+"│                      ││   │ int8  │ text             ││                      │"
+"│                      ││ 1 │     7 │ ada@example.test ││                      │"
+"│                      ││── Esc close · g d open in a… ││                      │"
+"│                      ││ 2 │     6 │          8 │ paid││                      │"
+"│                      ││                              ││                      │"
+"╰──────────────────────╯╰──────────────────────────────╯╰──────────────────────╯"
+" NORMAL  local-pg │ 2 rows · 0ms             │ Esc close · g d open in a tab EN "

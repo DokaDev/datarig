@@ -15,8 +15,8 @@ use datarig_tui::app::Focus;
 use ratatui::crossterm::event::KeyCode;
 use std::time::Duration;
 
-const PRODUCTS: u32 = 16_404;
-const SHIPMENTS: u32 = 16_405;
+pub(crate) const PRODUCTS: u32 = 16_404;
+pub(crate) const SHIPMENTS: u32 = 16_405;
 const INVITES: u32 = 16_406;
 const AUDIT: u32 = 16_407;
 const ORDERS_2026: u32 = 16_408;
@@ -34,7 +34,7 @@ fn named(name: &str, table: u32, columns: Vec<i16>, target: u32, target_columns:
 /// [`shop_keys`] with `products`, `shipments` (a key of two columns to `order_items`, and one
 /// to `orders`), `invites` (a key to `users.email`, a unique key), `audit` (a key to a table
 /// the user cannot see) and `orders_2026` (a partition of `orders`).
-fn keys() -> KeyCatalog {
+pub(crate) fn keys() -> KeyCatalog {
     let mut k = shop_keys();
     let cols =
         |names: &[&str]| names.iter().enumerate().map(|(i, n)| (i as i16 + 1, n.to_string())).collect::<Vec<_>>();
@@ -69,7 +69,7 @@ fn keys() -> KeyCatalog {
 
 /// Connected with `k` read, `sql` run in the console and answered with `rows` of `columns`, the
 /// grid focused on (0, `col`), nothing sent left over.
-fn result_with(
+pub(crate) fn result_with(
     k: Option<KeyCatalog>,
     sql: &str,
     columns: Vec<ColumnMeta>,
@@ -91,28 +91,28 @@ fn result_with(
     h
 }
 
-fn s(v: &str) -> Option<String> {
+pub(crate) fn s(v: &str) -> Option<String> {
     Some(v.to_string())
 }
 
-fn text_from(name: &str, table: u32, column: i16) -> ColumnMeta {
+pub(crate) fn text_from(name: &str, table: u32, column: i16) -> ColumnMeta {
     meta_from(name, "text", false, table, column)
 }
 
-fn int_from(name: &str, table: u32, column: i16) -> ColumnMeta {
+pub(crate) fn int_from(name: &str, table: u32, column: i16) -> ColumnMeta {
     meta_from(name, "int8", true, table, column)
 }
 
 /// `SELECT id, user_id, status FROM shop.orders`: order 5 of user 7 (`user_id` NULL when
 /// `user` is `None`).
-fn orders(user: Option<&str>, col: usize) -> Harness {
+pub(crate) fn orders(user: Option<&str>, col: usize) -> Harness {
     let columns = vec![int_from("id", ORDERS, 1), int_from("user_id", ORDERS, 2), text_from("status", ORDERS, 3)];
     let rows = vec![vec![s("5"), user.map(str::to_string), s("paid")], vec![s("6"), s("8"), s("paid")]];
     result_with(Some(keys()), "SELECT id, user_id, status FROM shop.orders", columns, rows, col)
 }
 
 /// The statements of the runs sent since the last look.
-fn runs(h: &mut Harness) -> Vec<Vec<String>> {
+pub(crate) fn runs(h: &mut Harness) -> Vec<Vec<String>> {
     h.sent()
         .into_iter()
         .filter_map(|c| match c {
@@ -123,7 +123,7 @@ fn runs(h: &mut Harness) -> Vec<Vec<String>> {
 }
 
 /// The active tab's run answered with no row of `columns`.
-fn no_rows(h: &mut Harness, columns: Vec<ColumnMeta>) {
+pub(crate) fn no_rows(h: &mut Harness, columns: Vec<ColumnMeta>) {
     let id = h.app.tab().exec.query_id;
     let index = h.app.tabs.active_index();
     h.tab_db(
@@ -132,11 +132,11 @@ fn no_rows(h: &mut Harness, columns: Vec<ColumnMeta>) {
     );
 }
 
-fn table_label(h: &Harness) -> String {
+pub(crate) fn table_label(h: &Harness) -> String {
     h.app.tab().doc.table.as_ref().expect("a table tab").label()
 }
 
-fn chooser_items(h: &Harness) -> Vec<String> {
+pub(crate) fn chooser_items(h: &Harness) -> Vec<String> {
     h.app.overlays.chooser().expect("a chooser").items.iter().map(|i| i.1.clone()).collect()
 }
 

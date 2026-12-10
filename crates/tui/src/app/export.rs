@@ -1376,6 +1376,7 @@ impl App {
             refused: false,
             export: true,
             apply: false,
+            peek: false,
         });
         self.export_noted(id);
         self.export_send(id, sql, guard);

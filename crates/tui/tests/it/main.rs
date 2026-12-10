@@ -77,6 +77,7 @@ mod flows_mysql;
 mod flows_new_console;
 mod flows_paging;
 mod flows_password_sources;
+mod flows_peek;
 mod flows_plan;
 mod flows_plan_mysql;
 mod flows_popup_safety;

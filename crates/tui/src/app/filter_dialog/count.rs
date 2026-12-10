@@ -146,6 +146,7 @@ impl App {
             refused: false,
             export: false,
             apply: false,
+            peek: false,
         });
         let (column, excerpt) = (c.name.clone(), super::super::runlog::excerpt(&sql, 120));
         let sent = match unbounded {

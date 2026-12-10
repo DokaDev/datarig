@@ -106,7 +106,7 @@ impl App {
         if !matches!(t.results, Results::Rows(_)) {
             t.results = Results::Cancelled;
         }
-        if !r.fetch && !r.count && !r.export && !r.apply {
+        if !r.fetch && !r.count && !r.export && !r.apply && !r.peek {
             // The statement it was at is cancelled (its hint says so).
             t.exec.run.answered(StatementOutcome::Cancelled, None);
             t.run_ended(true);

@@ -72,6 +72,7 @@ pub mod pages;
 pub mod paging;
 pub mod pane;
 mod password;
+pub mod peek;
 mod persist;
 pub mod picker;
 pub mod plan;
@@ -266,6 +267,8 @@ pub struct Running {
     pub export: bool,
     /// The Apply of a result's changes (`DbCommand::ApplyEdits`): no statement of a run.
     pub apply: bool,
+    /// A peek's read of the rows a key links (`DbCommand::Peek`): the result stays as it is.
+    pub peek: bool,
 }
 
 pub struct Popup {

@@ -2287,8 +2287,9 @@ fn keyboard_help_lists_filters_and_runs_actions() {
     assert!(matches!(help_selected(&h), HelpRow::Entry(ref e) if e.label == "Explorer: next item"));
     // The search covers every context and opens each section with a match.
     h.keys("/next row");
-    assert_eq!(help_entries(&h), ["j / Down = Results: next row"]);
-    assert_eq!(help_sections(&h), [(Ctx::Grid, true)]);
+    // The grid's, and a peek's (its own keys move in it).
+    assert_eq!(help_entries(&h), ["j / Down = Results: next row", "j / Down = Results: next row"]);
+    assert_eq!(help_sections(&h), [(Ctx::Grid, true), (Ctx::GridPeek, true)]);
     h.key(KeyCode::Enter);
     assert_eq!(h.app.key_context(), Ctx::Help, "Enter leaves the filter");
     h.key(KeyCode::Enter);

@@ -11,6 +11,7 @@
 //! │  │  ├─ grid
 //! │  │  │  ├─ grid.matches     (a search of the grid is on: `n`/`N` go to its matches)
 //! │  │  │  └─ grid.bar         (a table tab's query bar has the keys: its conditions)
+//! │  │  ├─ grid.peek          (a peek below the grid's row: its own keys, none of the grid's)
 //! │  │  ├─ inspector          (the result inspector panel, once clicked)
 //! │  │  ├─ plan               (the Plan tab of the results pane)
 //! │  │  ├─ chart              (the Chart tab of the results pane)
@@ -47,6 +48,7 @@ pub enum Ctx {
     ExplorerFilter,
     Grid,
     GridMatches,
+    GridPeek,
     GridSearch,
     QueryBar,
     QueryBarText,
@@ -99,7 +101,7 @@ pub enum Ctx {
 }
 
 impl Ctx {
-    pub const ALL: [Ctx; 56] = [
+    pub const ALL: [Ctx; 57] = [
         Ctx::Root,
         Ctx::Workspace,
         Ctx::Nav,
@@ -107,6 +109,7 @@ impl Ctx {
         Ctx::ExplorerFilter,
         Ctx::Grid,
         Ctx::GridMatches,
+        Ctx::GridPeek,
         Ctx::GridSearch,
         Ctx::QueryBar,
         Ctx::QueryBarText,
@@ -168,6 +171,7 @@ impl Ctx {
             Ctx::ExplorerFilter => "explorer.filter",
             Ctx::Grid => "grid",
             Ctx::GridMatches => "grid.matches",
+            Ctx::GridPeek => "grid.peek",
             Ctx::GridSearch => "grid.search",
             Ctx::QueryBar => "grid.bar",
             Ctx::QueryBarText => "grid.bar.limit",
@@ -240,6 +244,7 @@ impl Ctx {
             Ctx::GridMatches | Ctx::QueryBar => Some(Ctx::Grid),
             Ctx::Explorer
             | Ctx::Grid
+            | Ctx::GridPeek
             | Ctx::Inspector
             | Ctx::Plan
             | Ctx::Chart
@@ -323,6 +328,9 @@ impl Ctx {
             }
             Ctx::GridMatches => {
                 "The result grid while a search is on (after `/` or `?`): `n` goes to the next matching cell in the search's direction, `N` the other way, from page to page through every fetched row (in the spill file too), around the ends with a warning; `Esc` ends the search, and `n` shows the next page again."
+            }
+            Ctx::GridPeek => {
+                "A peek below the grid's row (`K` in the grid: on a cell of a foreign key the row it references, elsewhere the rows that reference this row, a chooser when several keys qualify), read on the tab's own session, at most 100 rows. It has its own keys, none of the grid's: the movement keys move in it, `Enter` views a cell, `y`/`Y` copy the cell or the row, `g d` and `g r` open its rows in a table tab and close it, `r` (and `Ctrl+E`) reads it again, `Esc` and `q` close it. `K` there, and the keys that change rows, say why not. The wheel over it scrolls it; a click or the wheel on the rows around it closes it. It closes when the focus leaves the grid, the tab changes, or the rows under it change."
             }
             Ctx::GridSearch => {
                 "The search prompt of `/` and `?` on the line under the grid: the cursor goes to the first matching cell while the pattern is typed, `Enter` searches (an empty pattern: the last one), `Esc` goes back to where the cursor was, `Ctrl+W` deletes the word before the cursor. The full values are searched as fetched (not the shown cut), cell by cell, row by row."
@@ -464,6 +472,7 @@ impl Ctx {
             Ctx::ExplorerFilter => Label::KeyctxExplorerFilter,
             Ctx::Grid => Label::KeyctxGrid,
             Ctx::GridMatches => Label::KeyctxGridMatches,
+            Ctx::GridPeek => Label::KeyctxGridPeek,
             Ctx::GridSearch => Label::KeyctxGridSearch,
             Ctx::QueryBar => Label::KeyctxGridBar,
             Ctx::QueryBarText => Label::KeyctxGridBarLimit,

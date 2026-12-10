@@ -13,7 +13,7 @@ use crate::icons;
 use crate::keymap::Ctx;
 use crate::text::{clip, sanitize_cell, width, wrap, wrap_words};
 use crate::theme;
-use crate::widgets::grid::{ResultSet, Shown, viewer_text_of};
+use crate::widgets::grid::{GridState, ResultSet, Shown, viewer_text_of};
 use crate::widgets::{panel, put};
 use datarig_core::driver::KeyMarks;
 use datarig_i18n::{I18n, Label, Localized, Msg};
@@ -91,23 +91,34 @@ pub(crate) fn draw_inspector(app: &mut App, area: Rect, buf: &mut Buffer) {
     let w = inner.width as usize;
     let body = inner;
     let t = app.tab();
-    let Results::Rows(rs) = &t.results else { return };
+    // A peek with the keys: its cursor's row (how a wide row of it is read).
+    let peeked = t.peek.as_deref().filter(|_| app.peek_focused()).and_then(|p| match &p.state {
+        crate::app::peek::PeekState::Rows(rs) if !rs.rows.is_empty() => Some((&**rs, &p.grid)),
+        _ => None,
+    });
+    let (rs, g) = match peeked {
+        Some(p) => p,
+        None => {
+            let Results::Rows(rs) = &t.results else { return };
+            (&**rs, &t.grid)
+        }
+    };
     if rs.rows.is_empty() && rs.edit.new_shown() == 0 {
         put(buf, body.x + 1, body.y, &app.i18n.label(Label::DetailNoRows), w - 1, dim());
         return;
     }
     // A new row (shown after the rows read) is no row of the result: never the one before it.
     // Nor is a row an Apply added (shown before them).
-    if t.grid.row >= rs.rows.len() {
-        let label = match t.grid.row - rs.rows.len() < rs.edit.applied_new() {
+    if g.row >= rs.rows.len() {
+        let label = match g.row - rs.rows.len() < rs.edit.applied_new() {
             true => Label::DetailAppliedRow,
             false => Label::DetailNewRow,
         };
         put(buf, body.x + 1, body.y, &app.i18n.label(label), w - 1, dim());
         // Why an Apply is refused for the cursor's cell of a new row, wrapped below.
-        let draft = (t.grid.row - rs.rows.len()).checked_sub(rs.edit.applied_new());
+        let draft = (g.row - rs.rows.len()).checked_sub(rs.edit.applied_new());
         let at = draft.and_then(|i| rs.edit.batch.drafts().get(i)).map(|d| crate::app::edit::RowAt::New(d.id));
-        if let Some(why) = at.and_then(|at| app.problem_reason(at, t.grid.inspected())) {
+        if let Some(why) = at.and_then(|at| app.problem_reason(at, g.inspected())) {
             let th = theme::cur();
             let style = Style::new().fg(th.edit_invalid.fg.unwrap_or(th.error));
             let room = (body.height as usize).saturating_sub(2);
@@ -120,9 +131,9 @@ pub(crate) fn draw_inspector(app: &mut App, area: Rect, buf: &mut Buffer) {
     }
     let marks = column_marks(app, rs);
     match active {
-        DetailTab::Cell => draw_cell(app, rs, &marks, body, buf),
+        DetailTab::Cell => draw_cell(app, rs, g, &marks, body, buf),
         DetailTab::Row => {
-            let (first, list) = draw_row(app, rs, &marks, body, buf);
+            let (first, list) = draw_row(app, rs, g, &marks, body, buf);
             // Scrolled since (or the pointer's column gone): what was under the pointer is not
             // there any more.
             let hovered = match app.pointer_on {
@@ -160,10 +171,9 @@ fn put_marks(m: KeyMarks, on: bool, x: u16, y: u16, room: usize, bg: Style, buf:
 }
 
 /// The Cell tab: the column's marks and name, its type and length, then the value wrapped.
-fn draw_cell(app: &App, rs: &ResultSet, marks: &[KeyMarks], body: Rect, buf: &mut Buffer) {
+fn draw_cell(app: &App, rs: &ResultSet, g: &GridState, marks: &[KeyMarks], body: Rect, buf: &mut Buffer) {
     let th = theme::cur();
-    let t = app.tab();
-    let (row, col) = (t.grid.row.min(rs.rows.len() - 1), t.grid.inspected().min(rs.columns.len().saturating_sub(1)));
+    let (row, col) = (g.row.min(rs.rows.len() - 1), g.inspected().min(rs.columns.len().saturating_sub(1)));
     let Some(column) = rs.columns.get(col) else { return };
     let w = body.width as usize - 1;
     let x = body.x + 1;
@@ -220,10 +230,17 @@ fn draw_cell(app: &App, rs: &ResultSet, marks: &[KeyMarks], body: Rect, buf: &mu
 /// first), the selected column highlighted (dimmer without the focus) and kept in view, the
 /// one under the pointer lit, or the one of the grid's cell under it.
 /// Returns the first column drawn and where the entries are.
-fn draw_row(app: &App, rs: &ResultSet, marks: &[KeyMarks], body: Rect, buf: &mut Buffer) -> (usize, Rect) {
+fn draw_row(
+    app: &App,
+    rs: &ResultSet,
+    g: &GridState,
+    marks: &[KeyMarks],
+    body: Rect,
+    buf: &mut Buffer,
+) -> (usize, Rect) {
     let th = theme::cur();
     let t = app.tab();
-    let row = t.grid.row.min(rs.rows.len() - 1);
+    let row = g.row.min(rs.rows.len() - 1);
     let w = body.width as usize - 1;
     let x = body.x + 1;
     let mut y = body.y;
@@ -234,7 +251,7 @@ fn draw_row(app: &App, rs: &ResultSet, marks: &[KeyMarks], body: Rect, buf: &mut
         y += 1;
     }
     let room = (bottom.saturating_sub(y)) as usize;
-    let col = t.grid.inspected().min(rs.columns.len().saturating_sub(1));
+    let col = g.inspected().min(rs.columns.len().saturating_sub(1));
     // As far as before, unless the grid's column went out of view; never past the last column.
     let mut first = app.detail.first;
     if col < first {

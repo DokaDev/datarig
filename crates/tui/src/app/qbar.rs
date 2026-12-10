@@ -274,7 +274,7 @@ impl App {
         let running = t
             .exec
             .running
-            .filter(|r| !r.count && !r.fetch && tq.requested.as_ref().is_some_and(|(id, _)| *id == r.id))
+            .filter(|r| !r.count && !r.fetch && !r.peek && tq.requested.as_ref().is_some_and(|(id, _)| *id == r.id))
             .filter(|_| !tq.shows_applied())
             .map(|r| crate::widgets::spinner_at(r.started, self.now()).to_string());
         let word = match tq.failure() {

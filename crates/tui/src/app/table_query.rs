@@ -1419,7 +1419,7 @@ impl App {
         let t = self.tabs.get(id)?;
         let tq = t.doc.table_query.as_ref()?;
         // Only the run itself: never a count, a page, an export or an apply of the same query.
-        let running = t.exec.running.as_ref().filter(|r| !(r.fetch || r.count || r.export || r.apply))?.id;
+        let running = t.exec.running.as_ref().filter(|r| !(r.fetch || r.count || r.export || r.apply || r.peek))?.id;
         let state = self.lock_state(id)?;
         (tq.requested.as_ref().is_some_and(|(qid, _)| *qid == running) && tq.locks_confirmed == Some(state))
             .then_some(state)
