@@ -127,6 +127,7 @@ async fn key_files_of_every_kind_log_in() {
     for (name, algo) in [
         ("ed", Algorithm::Ed25519),
         ("ecdsa", Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 }),
+        ("ecdsa521", Algorithm::Ecdsa { curve: EcdsaCurve::NistP521 }),
         ("rsa", Algorithm::Rsa { hash: None }),
     ] {
         let (path, public) = key_file(&d, name, algo);
@@ -149,7 +150,7 @@ async fn key_files_of_every_kind_log_in() {
         assert!(std::env::var_os("CI").is_none(), "ssh-keygen is needed on CI");
     }
     let server = TestServer::start(Accounts { keys: accepted, ..Accounts::default() }).await;
-    let signed = ["ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-512", "rsa-sha2-512"];
+    let signed = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp521", "rsa-sha2-512", "rsa-sha2-512"];
     for (path, signed) in files.into_iter().zip(signed) {
         let t = Tunnel::open(
             hop(&server, Auth::Key { path: path.clone(), passphrase: None }),
