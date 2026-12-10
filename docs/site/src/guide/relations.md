@@ -108,9 +108,13 @@ With the mouse, a click on a card focuses it, a double click starts there, a rig
 its menu, and the wheel moves the view (sideways too).
 
 **Small terminals.** When the view is narrower than the cards, the cards drop their types first,
-then shorten `… 8 more columns` to `+8`; then the view pans with the focus, and `‹` and `›` on the
-side borders show that there is more to that side. `▲ 4 lines` and `▼ 4 lines` on the top and
-bottom borders count the lines above and below the view.
+then shorten `… 8 more columns` to `+8`. Then the lanes share the width: the cards around the
+start shorten their `→ table` notes to `→` (the focused card keeps the table's name, cut in the
+middle), then the widest lanes give way, down to a minimum (20 columns for a side lane, 24 for
+the starting table). Only when even that does not fit does the view pan with the focus, and `‹`
+and `›` on the side borders show that there is more to that side. Long names are cut in the
+middle, so their ends stay visible (`ledger_en…_comment`, `ledger_en…decision`). `▲ 4 lines`
+and `▼ 4 lines` on the top and bottom borders count the lines above and below the view.
 
 ## Notes per engine
 

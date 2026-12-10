@@ -104,7 +104,7 @@ fn shop() -> Cat {
 
 fn lay(c: &mut Cat, start: u32, density: Density) -> Layout {
     let (k, g) = c.graph();
-    let l = layout(&k, &g, start, density, Fit::Full, None, None).expect("a layout");
+    let l = layout(&k, &g, start, density, Fit::Full, None, None, None).expect("a layout");
     check(&l);
     l
 }
@@ -390,7 +390,7 @@ fn no_two_lines_cross_in_generated_graphs() {
         for (density, fit) in
             [Density::All, Density::Keys, Density::Names].into_iter().flat_map(|d| Fit::ALL.map(|f| (d, f)))
         {
-            let l = layout(&k, &g, 1, density, fit, None, None).expect("a layout");
+            let l = layout(&k, &g, 1, density, fit, None, None, None).expect("a layout");
             let edges = g.neighbourhood(1);
             assert_eq!(
                 l.routes.len() + l.mentions.len(),
@@ -462,7 +462,7 @@ fn card_heights_follow_the_density() {
     assert!(names.width < l.width, "names narrow the cards");
 }
 
-/// A card's title and rows are cut by display width, with `…`.
+/// A card's title and rows are cut in the middle by display width, with `…`: their ends stay.
 #[test]
 fn wide_and_cjk_names_are_cut_by_display_width() {
     let mut c = Cat::default();
@@ -478,9 +478,11 @@ fn wide_and_cjk_names_are_cut_by_display_width() {
     }
     let other = &l.cards[l.lanes[0][0]];
     assert_eq!(other.w, MAX_W);
-    assert!(other.title.starts_with("다른.고객") && other.title.ends_with('…'), "{}", other.title);
+    let title = &other.title;
+    assert!(title.starts_with("다른.고") && title.contains('…') && title.ends_with("깁니다"), "{title}");
     let row = &l.cards[START].rows[1].text;
-    assert!(row.ends_with('…') && text::width(row) <= START_MAX_W - ROW_FRAME, "{row}");
+    assert!(row.starts_with("고객") && row.contains('…') && row.ends_with("입니다"), "{row}");
+    assert!(text::width(row) <= START_MAX_W - ROW_FRAME, "{row}");
 }
 
 /// A self-reference is a loop on the right of the starting card; one that another line leaving
@@ -511,7 +513,7 @@ fn a_self_reference_is_a_loop() {
     assert_eq!(texts(&l.cards[START])[2], "manager_id → employees");
     // Table names: no rows to loop between.
     let (k, g) = Cat::default().table(1, "s", "e", &["id", "parent"]).fk(1, 2, 1, 1).graph();
-    let l = layout(&k, &g, 1, Density::Names, Fit::Full, None, None).expect("a layout");
+    let l = layout(&k, &g, 1, Density::Names, Fit::Full, None, None, None).expect("a layout");
     assert_eq!((l.routes.len(), l.mentions.len()), (0, 1));
 }
 
@@ -556,7 +558,7 @@ fn unknown_counts_are_marked() {
     let target = LinkTarget::Id { table: 2, columns: vec![1] };
     k.set_links(Links::Read(vec![Link { name: None, table: 1, columns: vec![2], target, state: LinkState::Enforced }]));
     let g = build(&k).expect("links read");
-    let l = layout(&k, &g, 1, Density::Keys, Fit::Full, None, None).expect("a layout");
+    let l = layout(&k, &g, 1, Density::Keys, Fit::Full, None, None, None).expect("a layout");
     check(&l);
     let r = &l.routes[0];
     assert_eq!((r.far_end.label(), r.far_end.unknown), ("0..1", true), "nullability not read");
@@ -616,7 +618,7 @@ fn types_come_from_the_completion_catalogue() {
         }],
     };
     let slots = |c: &TableCard| c.rows.iter().map(|r| r.slot(c.typed)).collect::<Vec<_>>();
-    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&cat), None).expect("a layout");
+    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&cat), None, None).expect("a layout");
     check(&l);
     let s = &l.cards[START];
     assert!(s.typed);
@@ -625,13 +627,13 @@ fn types_come_from_the_completion_catalogue() {
     // Types too wide for the card: `?` after the name instead.
     let mut wide = cat.clone();
     wide.relations[0].columns[2] = ColumnInfo::new("coupon_code", "character varying(4000)");
-    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&wide), None).expect("a layout");
+    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&wide), None, None).expect("a layout");
     assert!(!l.cards[START].typed && slots(&l.cards[START])[3] == "?");
-    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::NoTypes, Some(&cat), None).expect("a layout");
+    let l = layout(&k, &g, ORDERS, Density::Keys, Fit::NoTypes, Some(&cat), None, None).expect("a layout");
     check(&l);
     assert!(l.cards.iter().all(|c| !c.typed));
     assert_eq!(slots(&l.cards[START])[..4], ["", "", "?", "?"]);
-    let short = layout(&k, &g, ORDERS, Density::Keys, Fit::Short, Some(&cat), None).expect("a layout");
+    let short = layout(&k, &g, ORDERS, Density::Keys, Fit::Short, Some(&cat), None, None).expect("a layout");
     check(&short);
     assert!(short.width <= l.width && short.fit == Fit::Short, "{} {}", short.width, l.width);
     assert_eq!((more_text(3, true), more_text(1, false)), ("+3".to_string(), "… 1 more column".to_string()));
@@ -690,7 +692,7 @@ fn a_lane_widens_for_its_types_when_the_view_has_room() {
         ],
     };
     let at = |room: Option<usize>| {
-        let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&cat), room).expect("a layout");
+        let l = layout(&k, &g, ORDERS, Density::Keys, Fit::Full, Some(&cat), room, None).expect("a layout");
         check(&l);
         l
     };
@@ -703,4 +705,260 @@ fn a_lane_widens_for_its_types_when_the_view_has_room() {
     assert!(wide.cards[START].typed && wide.cards[START].w > START_MAX_W, "widened for its types");
     assert!(card(&wide, "payments").1.typed && card(&wide, "shipments").1.typed, "the right lane together");
     assert!(wide.width <= 200);
+}
+
+const ENTRY: u32 = 30_001;
+const BATCH: u32 = 30_002;
+const COUNTERPARTY: u32 = 30_003;
+const CURRENCY: u32 = 30_004;
+const MEMBER: u32 = 30_103;
+
+/// The ledger example: `fin.ledger_entry` references a batch, a counterparty and a currency,
+/// whose own foreign keys reach tables the view does not draw (some may be NULL); four tables
+/// whose names share a long start reference it.
+fn ledger() -> Cat {
+    let mut c = Cat::default();
+    let s = "fin";
+    let entry = ["id", "ledger_batch_id", "counterparty_profile_id", "currency_code", "posted_at", "amount"];
+    c.table(ENTRY, s, "ledger_entry", &entry);
+    let batch = ["id", "settlement_window_id", "approval_policy_version_id", "created_by_member_id", "opened_at"];
+    c.table(BATCH, s, "ledger_batch", &batch).nullable(BATCH, 3).nullable(BATCH, 4);
+    let profile = [
+        "id",
+        "organisation_registration_id",
+        "billing_contact_person_id",
+        "default_payout_instruction_id",
+        "legal_name",
+    ];
+    c.table(COUNTERPARTY, s, "counterparty_profile", &profile).nullable(COUNTERPARTY, 3).nullable(COUNTERPARTY, 4);
+    c.table(CURRENCY, s, "currency", &["code", "name"]);
+    let far = [
+        "settlement_window",
+        "approval_policy_version",
+        "organisation_member",
+        "organisation_registration",
+        "contact_person_directory",
+        "payout_instruction_template",
+    ];
+    for (i, name) in far.iter().enumerate() {
+        c.table(30_101 + i as u32, s, name, &["id"]);
+    }
+    for (i, tail) in ["review_comment", "review_decision", "review_attachment", "approval_step"].iter().enumerate() {
+        let id = 30_010 + i as u32;
+        let name = format!("ledger_entry_adjustment_request_{tail}");
+        c.table(id, s, &name, &["id", "ledger_entry_id", "reviewer_member_id", "body"]).nullable(id, 3);
+        c.fk(id, 2, ENTRY, 1).fk(id, 3, MEMBER, 1);
+    }
+    c.fk(ENTRY, 2, BATCH, 1).fk(ENTRY, 3, COUNTERPARTY, 1).fk(ENTRY, 4, CURRENCY, 1);
+    c.fk(BATCH, 2, 30_101, 1).fk(BATCH, 3, 30_102, 1).fk(BATCH, 4, MEMBER, 1);
+    c.fk(COUNTERPARTY, 2, 30_104, 1).fk(COUNTERPARTY, 3, 30_105, 1).fk(COUNTERPARTY, 4, 30_106, 1);
+    c
+}
+
+/// The view as the Relations tab fits it into `room` columns: the cards give up what each fit
+/// says in turn, until one fits or none is left.
+fn fitted(c: &mut Cat, start: u32, room: usize) -> Layout {
+    let (k, g) = c.graph();
+    let mut last = None;
+    for fit in Fit::ALL {
+        let l = layout(&k, &g, start, Density::Keys, fit, None, Some(room), None).expect("a layout");
+        check(&l);
+        let fits = l.width <= room;
+        last = Some(l);
+        if fits {
+            break;
+        }
+    }
+    last.expect("a layout")
+}
+
+/// The width of each lane (left, start, right): its widest card's.
+fn lane_widths(l: &Layout) -> [usize; 3] {
+    l.lanes.each_ref().map(|lane| lane.iter().map(|&i| l.cards[i].w).max().unwrap_or(0))
+}
+
+/// The columns between the lanes: the layout's width less the lanes'.
+fn gutters(l: &Layout) -> usize {
+    l.width - lane_widths(l).iter().sum::<usize>()
+}
+
+/// Lanes too wide for the view share its width before it pans: the widest give way first, none
+/// below its floor (20 columns for a side lane, 24 for the start) and none past what it asks
+/// for; when even the floors do not fit, the view pans at them.
+#[test]
+fn lanes_share_the_width_before_the_view_pans() {
+    let natural_l = lay(&mut ledger(), ENTRY, Density::Keys);
+    let natural = lane_widths(&natural_l);
+    let gutters = gutters(&natural_l);
+    let floors = [MIN_W, 24, MIN_W];
+    for room in [116, 86, 76] {
+        let l = fitted(&mut ledger(), ENTRY, room);
+        let w = lane_widths(&l);
+        for i in 0..3 {
+            assert!(w[i] >= floors[i].min(natural[i]), "{room}: lane {i} below its floor: {w:?}");
+            assert!(w[i] <= natural[i], "{room}: lane {i} past its width: {w:?} {natural:?}");
+            // A lane that gave way is the widest, give or take a column: no lane gives way for
+            // another wider one.
+            if w[i] < natural[i] {
+                for j in 0..3 {
+                    assert!(w[j] <= (w[i] + 1).max(floors[j]), "{room}: lane {i} cut for lane {j}: {w:?}");
+                }
+            }
+        }
+        if floors.iter().sum::<usize>() + gutters <= room {
+            assert!(!l.pans(room), "{room}: {w:?} in {} columns", l.width);
+        } else {
+            assert_eq!(w, floors, "{room}: at the floors");
+            assert!(l.pans(room));
+        }
+    }
+    assert_eq!(lane_widths(&fitted(&mut ledger(), ENTRY, 116)), natural, "room enough: as they are");
+    assert!(lane_widths(&fitted(&mut ledger(), ENTRY, 86)) != natural, "86 columns: the lanes give way");
+}
+
+/// A lane narrower than its fair share of the view keeps its width while the others give way.
+#[test]
+fn a_narrow_lane_keeps_its_width() {
+    let narrow = || {
+        let mut c = ledger();
+        // The start references one table, a narrow one.
+        c.links.retain(|l| l.table != ENTRY);
+        c.table(30_005, "fin", "fx_rate_snapshot_daily", &["id", "rate"]).fk(ENTRY, 4, 30_005, 1);
+        c
+    };
+    let l = lay(&mut narrow(), ENTRY, Density::Keys);
+    let natural = lane_widths(&l);
+    assert_eq!(natural[0], TITLE_FRAME + text::width("fx_rate_snapshot_daily"), "{natural:?}");
+    let room = gutters(&l) + natural[0] + 2 * (natural[0] + 4);
+    let w = lane_widths(&fitted(&mut narrow(), ENTRY, room));
+    assert_eq!(w[0], natural[0], "{w:?}");
+    assert!(w[1] < natural[1] && w[2] < natural[2], "{w:?} {natural:?}");
+    assert_eq!(w.iter().sum::<usize>(), room - gutters(&l), "the lanes take the room: {w:?}");
+}
+
+/// A foreign key of a neighbour card that the view draws no line for names its table when
+/// the row has room; else it says `→` alone before the name gives way. In a short view the
+/// table it names is the first to give way: the card is then as wide as `→` asks for. The
+/// starting card's references count towards its width.
+#[test]
+fn notes_give_way_first_in_a_short_view() {
+    let cat = || {
+        let mut c = Cat::default();
+        c.table(1, "s", "ledger_entry", &["id", "batch_id", "prior_batch_id"]);
+        c.table(2, "s", "ledger_batch", &["id", "window_id"]).nullable(2, 2);
+        c.table(3, "s", "settlement_window_calendar_definition", &["id"]);
+        c.table(4, "s", "adjustment_request", &["id", "entry_id", "cal_id"]);
+        c.table(5, "s", "cal", &["id"]);
+        c.fk(1, 2, 2, 1).fk(1, 3, 2, 1).fk(2, 2, 3, 1).fk(4, 2, 1, 1).fk(4, 3, 5, 1);
+        c
+    };
+    let wide = lay(&mut cat(), 1, Density::Keys);
+    assert_eq!(card(&wide, "ledger_batch").1.w, MAX_W, "room enough: as wide as its note asks, up to its cap");
+    let need = MIN_W.max(ROW_FRAME + text::width("window_id → ?"));
+    let start = ROW_FRAME + text::width("prior_batch_id → ledger_batch");
+    let request = TITLE_FRAME + text::width("adjustment_request");
+    let l = fitted(&mut cat(), 1, gutters(&wide) + need + start + request);
+    assert!(!l.pans(l.width));
+    let (_, batch) = card(&l, "ledger_batch");
+    assert_eq!(texts(batch)[1], "window_id →");
+    assert_eq!(batch.rows[1].slot(false), "→ ?");
+    assert_eq!(batch.w, need, "the note gives way first");
+    let (_, request) = card(&l, "adjustment_request");
+    assert_eq!(texts(request)[2], "cal_id → cal", "room for it: in full");
+    let s = &l.cards[START];
+    assert_eq!(texts(s)[2], "prior_batch_id → ledger_batch");
+    assert_eq!(s.w, start, "the start's note counts towards its width");
+}
+
+/// Tables whose names share a long start keep the ends that tell them apart.
+#[test]
+fn names_that_share_a_start_read_apart() {
+    for l in [lay(&mut ledger(), ENTRY, Density::Keys), fitted(&mut ledger(), ENTRY, 86)] {
+        let titles: Vec<&str> = l.lanes[2].iter().map(|&i| l.cards[i].title.as_str()).collect();
+        assert_eq!(titles.len(), 4);
+        for (i, a) in titles.iter().enumerate() {
+            assert!(a.starts_with("ledger_") && a.contains('…'), "{a}");
+            for b in &titles[i + 1..] {
+                assert_ne!(a, b, "{titles:?}");
+            }
+        }
+    }
+}
+
+/// The focused card names the tables its foreign keys reference, cut in the middle, in the
+/// width it has without the focus: nothing moves as the focus walks.
+#[test]
+fn the_focused_card_names_its_references_in_its_own_width() {
+    let (k, g) = ledger().graph();
+    let at = |focus| {
+        let l = layout(&k, &g, ENTRY, Density::Keys, Fit::Short, None, Some(86), focus).expect("a layout");
+        check(&l);
+        l
+    };
+    let plain = at(None);
+    let (batch, _) = card(&plain, "ledger_batch");
+    let focused = at(Some(plain.cards[batch].node));
+    let place = |l: &Layout| l.cards.iter().map(|c| (c.x, c.y, c.w, c.h)).collect::<Vec<_>>();
+    assert_eq!((place(&focused), focused.width), (place(&plain), plain.width), "the focus moves nothing");
+    assert_eq!(plain.cards[batch].rows[1].note.as_deref(), Some("→"));
+    let c = &focused.cards[batch];
+    let note = c.rows[1].note.clone().unwrap_or_default();
+    assert!(note.starts_with("→ s") && note.contains('…') && note.ends_with('w'), "{note}");
+    for r in &c.rows {
+        let slot = text::width(&r.slot(c.typed));
+        assert!(text::width(&r.text) + 1 + slot <= c.w - ROW_FRAME, "{} {}", r.text, r.slot(c.typed));
+    }
+}
+
+/// A lane sharing a narrow view keeps the width a card of a table the keys do not hold needs,
+/// its bottom border saying why in words.
+#[test]
+fn a_stub_keeps_its_width_when_the_lanes_share() {
+    let l = fitted(&mut shop(), ORDERS, 40);
+    assert!(l.pans(40));
+    assert_eq!(lane_widths(&l), [STUB_MIN_W, 24, MIN_W]);
+    assert_eq!(card(&l, "promo.coupons").1.w, STUB_MIN_W);
+}
+
+/// With room to spare, a neighbour card is as wide as the tables its foreign keys reference
+/// ask for, up to its lane's usual width: the notes give way only when the view is short.
+#[test]
+fn a_wide_view_keeps_the_references_of_neighbours() {
+    for l in [lay(&mut shop(), ORDERS, Density::Keys), fitted(&mut shop(), ORDERS, 116)] {
+        let (_, items) = card(&l, "order_items");
+        assert!(texts(items).contains(&"product_id → products".to_string()), "{:?}", texts(items));
+    }
+}
+
+/// In Table names too, a lane sharing a narrow view keeps the width a card of a table the keys
+/// do not hold needs: its bottom border still says why in words.
+#[test]
+fn a_stub_keeps_its_width_in_table_names() {
+    let (k, g) = shop().graph();
+    let room = 30;
+    let mut last = None;
+    for fit in Fit::ALL {
+        let l = layout(&k, &g, ORDERS, Density::Names, fit, None, Some(room), None).expect("a layout");
+        check(&l);
+        let fits = l.width <= room;
+        last = Some(l);
+        if fits {
+            break;
+        }
+    }
+    let l = last.expect("a layout");
+    assert_eq!(card(&l, "promo.coupons").1.w, STUB_MIN_W, "{:?}", lane_widths(&l));
+}
+
+/// Free room for types goes to the smallest ask first, each when it fits what is left: a larger
+/// ask never takes the room a smaller one could have had.
+#[test]
+fn free_room_for_types_goes_to_the_smallest_ask_first() {
+    let caps = [MAX_W, START_MAX_W, MAX_W];
+    let sum = caps.iter().sum::<usize>();
+    // 10 columns free; the left lane asks 6, the right 7.
+    let wants = [MAX_W + 6, 0, MAX_W + 7];
+    assert_eq!(widen(caps, caps, wants, sum + 10), Some([MAX_W + 6, START_MAX_W, MAX_W]));
+    assert_eq!(widen(caps, caps, wants, sum + 13), Some([MAX_W + 6, START_MAX_W, MAX_W + 7]), "both fit");
+    assert_eq!(widen(caps, caps, wants, sum + 5), None, "neither fits");
 }

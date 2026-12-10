@@ -214,7 +214,7 @@ impl App {
         // The types of the completion catalogue already read for the tab's database; none sent.
         let catalog = self.conns.catalog_in(t.profile, self.other_database(t));
         let types = (!catalog.relations.is_empty()).then_some(catalog);
-        let l = layout::layout(k, g, id, r.density, fit, types, room)?;
+        let l = layout::layout(k, g, id, r.density, fit, types, room, r.focus)?;
         // A start with no links is its card alone; the focus line says it has none.
         Some(l)
     }

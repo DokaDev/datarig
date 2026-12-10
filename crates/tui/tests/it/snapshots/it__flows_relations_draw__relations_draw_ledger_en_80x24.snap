@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_relations_draw.rs
+expression: backend
+---
+" 1 console 1 ×  2 relations · ledger_entry ×  +                                 "
+"╭ Relations · fin.ledger_entry ────────────────────────────────────────────────╮"
+"│ Start: fin.ledger_entry    Columns: keys only (c)    Read: 14:03 (r)         │"
+"│                                                                              │"
+"│ ╭ ledger_batch ────╮        ╔ ledger_entry ════════╗       ╭ ledger_…comment │"
+"│ │    PK id         ├─1──┐   ║    PK id             ╟─1─┐   │    PK id        │"
+"│ │    FK sett…_id → │    └─N─╢    FK ledger_…tch_id ║   ├─N─┤    FK ledge…y_i │"
+"│ │    FK app…id → ? │  ┌───N─╢    FK counter…ile_id ║   │   │    FK rev…id →  │"
+"│ │    FK cre…id → ? │  │ ┌─N─╢    FK currency_code  ║   │   │       +1        │"
+"│ │       +1         │  │ │   ║       posted_at      ║   │   ╰──────────────── │"
+"│ ╰──────────────────╯  │ │   ║       amount         ║   │                     │"
+"│                       │ │   ╚ every column ════════╝   │   ╭ ledger_…ecision ›"
+"│ ╭ counter…profile ─╮  │ │                              │   │    PK id        │"
+"│ │    PK id         ├─1┘ │                              ├─N─┤    FK ledge…y_i │"
+"│ │    FK orga…_id → │    │                              │   │    FK rev…id →  │"
+"│ │    FK bil…id → ? │    │                              │   │       +1        │"
+"│ │    FK def…id → ? │    │                              │   ╰──────────────── │"
+"│ │       +1         │    │                              │                     │"
+"│                                                                              │"
+"│ PK FK UQ keys · ? may be NULL · 1 one · N many · 0..1 zero or one            │"
+"│ Links from tables you cannot see are not known                               │"
+"│ ledger_entry: the starting table · its 7 links lit                           │"
+"╰───────────────────────────────────────────────────────────────── ▼ 13 lines ─╯"
+" local-pg │ fin.ledger_entry             │ Enter start here · Backspace back EN "

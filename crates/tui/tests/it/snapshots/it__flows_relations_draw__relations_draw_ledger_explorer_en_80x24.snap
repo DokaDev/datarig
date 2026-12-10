@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_relations_draw.rs
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 console 1 ×  2 relations · ledger_entry ×  +         "
+"│  ＋ New connection   │╭ Relations · fin.ledger_entry ────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ Start: fin.ledger_entry    Columns: keys only (c)    │"
+"│  ▾ ●   local-pg      ││                                                      │"
+"│    ▾ datarig default ││ ╭ ledger_batch ────╮        ╔ ledger_entry ════════╗ │"
+"│      ▸ analytics     ││ │    PK id         ├─1──┐   ║    PK id             ╟ │"
+"│      ▸ public        ││ │    FK sett…_id → │    └─N─╢    FK ledger_…tch_id ║ │"
+"│      ▸ shop          ││ │    FK app…id → ? │  ┌───N─╢    FK counter…ile_id ║ │"
+"│                      ││ │    FK cre…id → ? │  │ ┌─N─╢    FK currency_code  ║ │"
+"│                      ││ │       +1         │  │ │   ║       posted_at      ║ │"
+"│                      ││ ╰──────────────────╯  │ │   ║       amount         ║ │"
+"│                      ││                       │ │   ╚ every column ════════╝ ›"
+"│                      ││ ╭ counter…profile ─╮  │ │                            │"
+"│                      ││ │    PK id         ├─1┘ │                            │"
+"│                      ││ │    FK orga…_id → │    │                            │"
+"│                      ││ │    FK bil…id → ? │    │                            │"
+"│                      ││ │    FK def…id → ? │    │                            │"
+"│                      ││ │       +1         │    │                            │"
+"│                      ││                                                      │"
+"│                      ││ PK FK UQ keys · ? may be NULL                        │"
+"│                      ││ Links from tables you cannot see are not known       │"
+"│                      ││ ledger_entry: the starting table · its 7 links lit   │"
+"╰──────────────────────╯╰───────────────────────────────────────── ▼ 13 lines ─╯"
+" local-pg │ fin.ledger_entry             │ Enter start here · Backspace back EN "

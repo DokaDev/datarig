@@ -40,9 +40,14 @@ pub const MAX_W: usize = 32;
 pub const START_MAX_W: usize = 40;
 /// The narrowest card with column rows, and in Table names density.
 const MIN_W: usize = 20;
+/// The narrowest the starting card's lane gets when the lanes share a narrow view (the other
+/// lanes' floor is [`MIN_W`]).
+const START_MIN_W: usize = 24;
 const NAMES_MIN_W: usize = 8;
 /// The narrowest card of a table the keys do not hold: its bottom border says why in words.
 const STUB_MIN_W: usize = 26;
+/// What a row of a foreign key the view draws no line for says before the table it references.
+const ARROW: &str = "→";
 /// The key marks of a row: `PK FK` (a primary key column is unique already, so two at most).
 pub const MARKS_W: usize = 5;
 /// A row's cells besides its text: the borders, a space each side, the marks and a space.
@@ -315,10 +320,17 @@ struct Draft {
 
 /// The first view from table `start` (or the partitioned table it is a partition of) in
 /// `density`, its cards giving up what `fit` says; the types of the columns from `types`, the
-/// completion catalogue of the keys' database when it is read. A lane whose types do not fit
-/// its cards widens into what is left of `room` (the view's width) before its cards give them
-/// up; the cards of a lane keep or give up their types together. `None` when the keys hold no
-/// such table or their links were not read.
+/// completion catalogue of the keys' database when it is read. `focus`: the focused card's
+/// node, whose rows name in full (cut in the middle) the tables their foreign keys reference;
+/// the widths never depend on it, so nothing moves as the focus walks.
+///
+/// In a view `room` columns wide, lanes whose types do not fit their cards widen into what is
+/// left of it before their cards give the types up, sharing it fairly; the cards of a lane keep
+/// or give up their types together. When the cards have given up all they can and still do not
+/// fit, the lanes share the room: first the tables the rows of neighbour cards reference give
+/// way to `→`, then the widest lanes, down to a floor each; then the view pans. `None` when the
+/// keys hold no such table or their links were not read.
+#[allow(clippy::too_many_arguments)]
 pub fn layout(
     k: &KeyCatalog,
     g: &Graph,
@@ -327,30 +339,88 @@ pub fn layout(
     fit: Fit,
     types: Option<&Catalog>,
     room: Option<usize>,
+    focus: Option<Node>,
 ) -> Option<Layout> {
     let caps = [MAX_W, START_MAX_W, MAX_W];
-    let (l, widths, wants) = layout_in(k, g, start, density, fit, types, caps)?;
-    let Some(room) = room.filter(|_| types.is_some() && fit == Fit::Full) else { return Some(l) };
-    // The other lanes' widths do not move the gutters: each wider lane widens the view by as much.
-    let mut free = room.saturating_sub(l.width);
+    let (l, widths, wants, needs) = layout_in(k, g, start, density, fit, types, caps, focus)?;
+    let Some(room) = room else { return Some(l) };
+    // The gutters do not move with the lanes' widths: the lanes share what they leave.
+    let lanes = room.saturating_sub(l.width - widths.iter().sum::<usize>());
+    // A lane's floor, never below the width a card of a table the keys do not hold needs (its
+    // bottom border says why in words, in every density).
+    let floor = |i: usize, lane: Lane| {
+        let stub = l.cards.iter().any(|c| c.lane == lane && c.stub.is_some());
+        [MIN_W, START_MIN_W, MIN_W][i].max(if stub { STUB_MIN_W } else { 0 })
+    };
+    // The notes of neighbour cards give way after the types and the words of the rows left out,
+    // before the names: between what the lanes need and what they wish for, then down to the
+    // floors.
+    let sized = match fit {
+        Fit::Full if types.is_some() => widen(caps, widths, wants, lanes),
+        Fit::Short if needs.iter().sum::<usize>() <= lanes => share(widths, needs, lanes),
+        Fit::Short => share(needs, [floor(0, Lane::Left), floor(1, Lane::Centre), floor(2, Lane::Right)], lanes),
+        _ => None,
+    };
+    match sized {
+        Some(caps) => layout_in(k, g, start, density, fit, types, caps, focus).map(|r| r.0),
+        None => Some(l),
+    }
+}
+
+/// The lanes' caps (left, start, right) when those whose types ask for more than `caps`
+/// (`wants`, over their `widths`) widen into what `room` columns leave: the smallest ask
+/// first, each when it fits what is left, so a larger ask never takes the room a smaller one
+/// could have had. `None` when none widens.
+fn widen(caps: [usize; 3], widths: [usize; 3], wants: [usize; 3], room: usize) -> Option<[usize; 3]> {
+    let mut free = room.saturating_sub(widths.iter().sum());
+    let mut asks: Vec<usize> = (0..3).filter(|&i| wants[i] > caps[i]).collect();
+    asks.sort_by_key(|&i| wants[i] - widths[i]);
     let mut wider = caps;
-    for lane in [1, 0, 2] {
-        let need = wants[lane].saturating_sub(widths[lane]);
-        if wants[lane] > caps[lane] && need <= free {
-            wider[lane] = wants[lane];
-            free -= need;
+    for i in asks {
+        let need = wants[i] - widths[i];
+        if need > free {
+            break;
+        }
+        wider[i] = wants[i];
+        free -= need;
+    }
+    (wider != caps).then_some(wider)
+}
+
+/// The lanes' widths (left, start, right) when their `natural` ones do not fit `room` columns:
+/// as if levelled, the widest give way first and a lane narrower than the level keeps its
+/// width; none goes below its floor in `floors`, nor is widened to it. At the floors when even
+/// they do not fit (the view pans). `None` when the natural widths fit.
+fn share(natural: [usize; 3], floors: [usize; 3], room: usize) -> Option<[usize; 3]> {
+    let sum = |w: [usize; 3]| w.iter().sum::<usize>();
+    if sum(natural) <= room {
+        return None;
+    }
+    let floor: [usize; 3] = std::array::from_fn(|i| floors[i].min(natural[i]));
+    let at = |level: usize| -> [usize; 3] { std::array::from_fn(|i| level.clamp(floor[i], natural[i])) };
+    let top = natural.iter().copied().max().unwrap_or(0);
+    let mut level = 0;
+    while level < top && sum(at(level + 1)) <= room {
+        level += 1;
+    }
+    let mut w = at(level);
+    // The columns left over go one each to lanes at the level, the start's first.
+    let mut left = room.saturating_sub(sum(w));
+    for i in [1, 0, 2] {
+        if left > 0 && w[i] == level && level < natural[i] {
+            w[i] += 1;
+            left -= 1;
         }
     }
-    if wider == caps {
-        return Some(l);
-    }
-    layout_in(k, g, start, density, fit, types, wider).map(|r| r.0)
+    Some(w)
 }
 
 /// The layout with each lane's cards (left, start, right) at most `caps` wide; with the width
-/// of each lane and the width each would take to show its types.
-type Sized = (Layout, [usize; 3], [usize; 3]);
+/// of each lane, the width each would take to show its types, and the width each needs with the
+/// rows of its neighbour cards saying `→` alone.
+type Sized = (Layout, [usize; 3], [usize; 3], [usize; 3]);
 
+#[allow(clippy::too_many_arguments)]
 fn layout_in(
     k: &KeyCatalog,
     g: &Graph,
@@ -359,6 +429,7 @@ fn layout_in(
     fit: Fit,
     types: Option<&Catalog>,
     caps: [usize; 3],
+    focus: Option<Node>,
 ) -> Option<Sized> {
     let Links::Read(links) = k.links() else { return None };
     let centre = g.node_of(start);
@@ -482,7 +553,7 @@ fn layout_in(
                 && let Some(row) = card.rows.get_mut(i)
                 && row.note.is_none()
             {
-                row.note = Some(format!("→ {}", name(edge.to)));
+                row.note = Some(format!("{ARROW} {}", name(edge.to)));
             }
         }
     };
@@ -494,30 +565,38 @@ fn layout_in(
 
     // Sizes: each lane as wide as its widest card (in Table names each card its own width).
     let short = fit == Fit::Short;
-    let fit_lane = |cards: &mut [&mut TableCard], max: usize| -> (usize, usize) {
+    let fit_lane = |cards: &mut [&mut TableCard], max: usize| -> (usize, usize, usize) {
         let has_types = |c: &TableCard| {
             density != Density::Names && types.is_some() && c.rows.iter().any(|r| r.type_name.is_some())
         };
         // The width its types ask for (none when no card has types: nothing to widen for).
         let want = match cards.iter().any(|c| has_types(c)) {
-            true => cards.iter().map(|c| natural_width(c, density, has_types(c), short)).max().unwrap_or(0),
+            true => cards.iter().map(|c| natural_width(c, density, has_types(c), short, true)).max().unwrap_or(0),
             false => 0,
         };
         // A lane's cards keep their types together, or give them up together.
-        let all = cards.iter().filter(|c| has_types(c)).all(|c| natural_width(c, density, true, short) <= max);
+        let all = cards.iter().filter(|c| has_types(c)).all(|c| natural_width(c, density, true, short, true) <= max);
         for c in cards.iter_mut() {
             c.typed = all && has_types(c);
         }
-        let w = cards.iter().map(|c| natural_width(c, density, c.typed, short)).max().unwrap_or(0).min(max);
+        let widest = |notes: bool| {
+            cards.iter().map(|c| natural_width(c, density, c.typed, short, notes)).max().unwrap_or(0).min(max)
+        };
+        // The width the lane wishes for, the tables its notes name in full, and the width it
+        // needs, those notes as `→` alone.
+        let (w, need) = (widest(true), widest(false));
         for c in cards.iter_mut() {
-            let own = natural_width(c, density, c.typed, short).min(max);
-            cut(c, if density == Density::Names { own } else { w }, density);
+            let own = natural_width(c, density, c.typed, short, true).min(max);
+            let focused = focus == Some(c.node);
+            cut(c, if density == Density::Names { own } else { w }, density, focused);
         }
-        (w, want)
+        (w, want, need)
     };
-    let (start_w, start_want) = fit_lane(&mut [&mut start_card], caps[1]);
-    let (left_w, left_want) = fit_lane(&mut left.iter_mut().map(|d| &mut d.card).collect::<Vec<_>>(), caps[0]);
-    let (right_w, right_want) = fit_lane(&mut right.iter_mut().map(|d| &mut d.card).collect::<Vec<_>>(), caps[2]);
+    let (start_w, start_want, start_need) = fit_lane(&mut [&mut start_card], caps[1]);
+    let (left_w, left_want, left_need) =
+        fit_lane(&mut left.iter_mut().map(|d| &mut d.card).collect::<Vec<_>>(), caps[0]);
+    let (right_w, right_want, right_need) =
+        fit_lane(&mut right.iter_mut().map(|d| &mut d.card).collect::<Vec<_>>(), caps[2]);
 
     // Each lane stacks from the starting card's top down; its lines climb or fall to it.
     for lane in [&mut left, &mut right] {
@@ -682,7 +761,7 @@ fn layout_in(
     let width = cards.iter().map(|c| c.x + c.w).max().unwrap_or(0).max(start_right + right_gutter);
     let height = cards.iter().map(|c| c.y + c.h).max().unwrap_or(0);
     let l = Layout { cards, routes, mentions, lanes, width, height, density, fit };
-    Some((l, [left_w, start_w, right_w], [left_want, start_want, right_want]))
+    Some((l, [left_w, start_w, right_w], [left_want, start_want, right_want], [left_need, start_need, right_need]))
 }
 
 /// A link the server does not check on every row: its line is dashed.
@@ -877,7 +956,9 @@ pub fn more_text(n: usize, short: bool) -> String {
 }
 
 /// The width a card's title and rows ask for, uncut: `typed`, its rows with a column of types.
-fn natural_width(c: &TableCard, density: Density, typed: bool, short: bool) -> usize {
+/// Without `notes`, the table a foreign key of another card than the start's references counts
+/// as `→` alone (the start's always in full).
+fn natural_width(c: &TableCard, density: Density, typed: bool, short: bool, notes: bool) -> usize {
     let min = match (c.stub.is_some(), density) {
         (true, _) => STUB_MIN_W,
         (false, Density::Names) => NAMES_MIN_W,
@@ -891,15 +972,19 @@ fn natural_width(c: &TableCard, density: Density, typed: bool, short: bool) -> u
         _ => None,
     });
     let named = c.rows.iter().filter(|r| !matches!(r.kind, RowKind::More(_)));
+    let slot = |r: &Row, typed: bool| match (&r.note, c.lane) {
+        (Some(_), Lane::Left | Lane::Right) if !notes => text::width(ARROW) + if r.nullable() { 2 } else { 0 },
+        _ => text::width(&r.slot(typed)),
+    };
     let body = match typed {
         true => {
             let name = named.clone().map(|r| text::width(&r.text)).max().unwrap_or(0);
-            let slot = named.map(|r| text::width(&r.slot(true))).max().unwrap_or(0);
+            let slot = named.map(|r| slot(r, true)).max().unwrap_or(0);
             name + if slot > 0 { 1 + slot } else { 0 }
         }
         false => named
             .map(|r| {
-                let slot = text::width(&r.slot(false));
+                let slot = slot(r, false);
                 text::width(&r.text) + if slot > 0 { 1 + slot } else { 0 }
             })
             .max()
@@ -908,19 +993,22 @@ fn natural_width(c: &TableCard, density: Density, typed: bool, short: bool) -> u
     (ROW_FRAME + body.max(more.max().unwrap_or(0))).max(text::width(&c.title) + TITLE_FRAME).max(min)
 }
 
-/// Card `c` at width `w`, its title and rows cut by display width; its height from its rows.
-/// A row keeps what follows its name (`?`, the table it references) and cuts the name first;
-/// a reference too long for both is cut too.
-fn cut(c: &mut TableCard, w: usize, density: Density) {
+/// Card `c` at width `w`, its title and rows cut in the middle by display width, so their ends
+/// stay; its height from its rows. A row keeps what follows its name (`?`, the table it
+/// references) and cuts the name first. A reference too long for both says `→` alone on a card
+/// other than the start's, unless `focused`; on those two its table is cut instead, once the
+/// name is down to half the row.
+fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
     c.w = w;
     let frame = if density == Density::Names { NAME_FRAME } else { TITLE_FRAME };
-    c.title = text::clip(&c.title, w.saturating_sub(frame));
+    c.title = text::cut_middle(&c.title, w.saturating_sub(frame));
     let room = w.saturating_sub(ROW_FRAME);
     let typed = c.typed;
+    let names_table = focused || c.lane == Lane::Centre;
     for r in &mut c.rows {
         let slot = text::width(&r.slot(typed));
         if slot == 0 {
-            r.text = text::clip(&r.text, room);
+            r.text = text::cut_middle(&r.text, room);
             continue;
         }
         if text::width(&r.text) + 1 + slot <= room {
@@ -928,13 +1016,18 @@ fn cut(c: &mut TableCard, w: usize, density: Density) {
         }
         let name = text::width(&r.text).min(room / 2).max(1);
         if let Some(note) = &r.note
-            && name + 1 + slot > room
+            && (!names_table || name + 1 + slot > room)
         {
             let tail = if r.nullable() { 2 } else { 0 };
-            r.note = Some(text::clip(note, room.saturating_sub(name + 1 + tail)));
+            let table = note.strip_prefix(ARROW).map_or(note.as_str(), str::trim_start);
+            let fits = room.saturating_sub(name + 1 + text::width(ARROW) + 1 + tail);
+            r.note = Some(match names_table && fits > 0 {
+                true => format!("{ARROW} {}", text::cut_middle(table, fits)),
+                false => ARROW.to_string(),
+            });
         }
         let slot = text::width(&r.slot(typed));
-        r.text = text::clip(&r.text, room.saturating_sub(1 + slot));
+        r.text = text::cut_middle(&r.text, room.saturating_sub(1 + slot));
     }
     c.h = 2 + c.rows.len().max(1);
 }
