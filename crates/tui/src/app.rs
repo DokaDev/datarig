@@ -1347,7 +1347,7 @@ impl App {
     /// Hangul was read as QWERTY keys a moment ago (the status bar shows the
     /// Hangul/Latin indicator `status.hangul`).
     pub fn hangul_hint_active(&self) -> bool {
-        self.hangul_hint.is_some_and(|t| t.elapsed() < TRANSIENT)
+        self.hangul_hint.is_some_and(|t| self.now().saturating_duration_since(t) < TRANSIENT)
     }
 
     /// Where each tab of the document tab bar was drawn last, and what it leads to (tests

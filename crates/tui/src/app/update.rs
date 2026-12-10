@@ -381,7 +381,7 @@ impl App {
         };
         match mapped {
             Some(keys) => {
-                self.hangul_hint = Some(Instant::now());
+                self.hangul_hint = Some(self.now());
                 // A syllable is several keys; each is resolved where the previous one left off.
                 for k in keys {
                     let ctx = self.key_context();
@@ -1218,10 +1218,14 @@ impl App {
         }
         // A second click on the same cell soon after the first: the cell viewer (a word
         // in the editor; a third click there: the line).
-        let again = self.pointer.last_click.is_some_and(|(t, lx, ly)| t.elapsed() < DOUBLE_CLICK && (lx, ly) == (x, y));
+        let now = self.now();
+        let again = self
+            .pointer
+            .last_click
+            .is_some_and(|(t, lx, ly)| now.saturating_duration_since(t) < DOUBLE_CLICK && (lx, ly) == (x, y));
         self.pointer.clicks = if again { (self.pointer.clicks + 1).min(3) } else { 1 };
         let double = self.pointer.clicks == 2;
-        self.pointer.last_click = Some((Instant::now(), x, y));
+        self.pointer.last_click = Some((now, x, y));
         if self.welcome_shown() {
             if inside(l.editor) {
                 self.focus = Focus::Editor;
