@@ -1656,9 +1656,20 @@ impl<T> Launched for (Harness, T) {
 /// read-only, as a second instance would (not the read-only of a `workspace.toml` of a later
 /// version, which it restored). Such a launch is dropped and done again, every 10 ms for 5 s at
 /// most; then the launch must own the workspace.
-pub fn relaunch<T: Launched>(state: &Path, mut launch: impl FnMut() -> T) -> T {
+///
+/// A launch does some work before it takes the lock (the saved queries' index is repaired, the
+/// usage file is written the first time, spill files of crashed runs are swept): a test whose
+/// fixture that work changes uses [`relaunch_with`].
+pub fn relaunch<T: Launched>(state: &Path, launch: impl FnMut() -> T) -> T {
+    relaunch_with(state, || {}, launch)
+}
+
+/// [`relaunch`], with `prepare` run before every attempt, so that each one starts from the
+/// fixture the test set up and not from what a dropped attempt changed before the lock.
+pub fn relaunch_with<T: Launched>(state: &Path, mut prepare: impl FnMut(), mut launch: impl FnMut() -> T) -> T {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
+        prepare();
         let launched = launch();
         let app = launched.launched_app();
         if !app.read_only || app.workspace_newer.is_some() {

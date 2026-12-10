@@ -999,8 +999,17 @@ fn a_broken_index_keeps_the_connections_it_can_and_says_so() {
     let broken = format!(
         "version = 1\n[bindings.\"one.sql\"]\nprofile = \"{local}\"\n<<<<<<< merge\n[bindings.\"two.sql\"]\nprofile = \"{other}\"\n"
     );
-    std::fs::write(&index, &broken).unwrap();
-    let mut h = relaunch(&dirs.state(), || launch(&cfg, &dirs));
+    // Before every attempt: an attempt dropped for the lock has repaired the index already.
+    let data = dirs.root.join("data");
+    let broken_again = || {
+        for e in std::fs::read_dir(&data).unwrap().flatten() {
+            if e.file_name().to_string_lossy().starts_with("scripts.toml.") {
+                std::fs::remove_file(e.path()).unwrap();
+            }
+        }
+        std::fs::write(&index, &broken).unwrap();
+    };
+    let mut h = relaunch_with(&dirs.state(), broken_again, || launch(&cfg, &dirs));
     let notice = h.app.notices.iter().find_map(|n| match &n.msg {
         Msg::ScriptsIndexRebuilt { count, path, .. } => Some((*count, path.clone())),
         _ => None,
