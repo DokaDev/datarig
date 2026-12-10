@@ -292,6 +292,8 @@ disconnect and Lock wait fields; empty takes the config's value, `"off"` turns i
   session connects again; behind a pooler the next transaction gets it again.
 - MySQL: `lock_wait_timeout` (metadata locks) and `innodb_lock_wait_timeout` (row locks), in
   whole seconds.
+- SQLite: how long a statement waits for another program's lock of the file. Off, it waits
+  250 ms, for datarig's own explorer reads of the file.
 - A statement that waited too long fails with "Waited longer than 5s for a lock another
   session holds, so the server cancelled the statement", followed by the server's own error.
   Once you set the limit yourself in that tab (`SET lock_timeout`, `SET innodb_lock_wait_timeout`,

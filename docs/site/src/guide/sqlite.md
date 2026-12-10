@@ -38,7 +38,9 @@ SQLite's own words.
 **Locks.** Another program may use the file at the same time. A result is read page by page with
 the file released between pages, so a writer elsewhere does not wait for you while you read; an
 export reads in chunks the same way. A statement that waits for another program's lock waits no
-longer than the profile's lock wait (none by default), then fails as a lock timeout.
+longer than the profile's lock wait, then fails as a lock timeout. Without one it waits 250 ms:
+datarig's explorer reads the file too (right after connecting, and as you browse), each read for
+a few milliseconds, and a write must not fail because of them.
 
 **One file, one schema.** The explorer shows the file's `main` schema. SQLite's own tables
 (`sqlite_schema`, `sqlite_sequence`, `sqlite_stat1`, …) are left out of the tree; a statement can

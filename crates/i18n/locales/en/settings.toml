@@ -122,7 +122,7 @@
 "setting.idle_disconnect.off" = "Off, connections stay open"
 "setting.idle_disconnect.on" = "Close a connection unused this long"
 "setting.lock_wait" = "Lock wait limit"
-"setting.lock_wait.about" = "How long a statement of a query session waits for a lock another session holds before the server cancels it (PostgreSQL lock_timeout; MySQL lock_wait_timeout and innodb_lock_wait_timeout). Off keeps the server's setting. Explorer lookups keep their own two seconds. An environment can set its own, and a Startup SQL or a profile's own startup SQL its own for its sessions."
+"setting.lock_wait.about" = "How long a statement of a query session waits for a lock another session holds before the server cancels it (PostgreSQL lock_timeout; MySQL lock_wait_timeout and innodb_lock_wait_timeout). Off keeps the server's setting; on SQLite it waits 250 ms, so datarig's own reads of the file do not fail a write. Explorer lookups keep their own two seconds. An environment can set its own, and a Startup SQL or a profile's own startup SQL its own for its sessions."
 "setting.lock_wait.off" = "Off, the server's setting"
 "setting.lock_wait.on" = "Give up waiting for a lock after this long"
 
