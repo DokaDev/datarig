@@ -74,6 +74,13 @@ match, and move across columns while the row numbers stay in place.
 
 ![Searching a wide result and moving across its columns](https://dokadev.github.io/datarig/demo/search.gif)
 
+**Follow the links between tables.** The Relations tab draws a table with the tables it
+references and those that reference it as cards, and lights a link as you move between them;
+from a cell, `g d` opens the row its foreign key references.
+[Relations](https://dokadev.github.io/datarig/guide/relations.html)
+
+![The orders table's links in the Relations tab: moving between the cards lights each link, the columns shown change, a neighbour becomes the start and back, then a customer_id cell opens the customer it references](https://dokadev.github.io/datarig/demo/relations.gif)
+
 **Chart a result.** The fetched rows as bars, horizontal bars or lines: a text column splits
 the values into series, and a cursor shows the exact values of each point. Nothing runs again.
 [Charts](https://dokadev.github.io/datarig/guide/charts.html)
