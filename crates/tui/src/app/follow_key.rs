@@ -265,6 +265,12 @@ impl App {
                 Err(off) => self.flash(off.notice),
             };
         }
+        self.choose_key(way, choices, false);
+    }
+
+    /// The chooser of the keys `choices` the row can be followed through `way`: the one picked
+    /// opens its tab, or (`peek`) is peeked at below the row.
+    pub(super) fn choose_key(&mut self, way: Way, choices: Vec<(String, Choice)>, peek: bool) {
         let items = choices
             .iter()
             .enumerate()
@@ -291,7 +297,10 @@ impl App {
             list: Default::default(),
             hover: None,
             press: Default::default(),
-            purpose: ChooserPurpose::FollowKey(choices.into_iter().map(|(_, c)| c).collect()),
+            purpose: match peek {
+                true => ChooserPurpose::PeekKey(choices.into_iter().map(|(_, c)| c).collect(), self.peek_from()),
+                false => ChooserPurpose::FollowKey(choices.into_iter().map(|(_, c)| c).collect()),
+            },
         }));
     }
 
@@ -307,7 +316,7 @@ impl App {
     }
 
     /// Open the filtered table tab of a key followed, the grid focused.
-    fn follow_open(&mut self, o: FollowOpen) {
+    pub(super) fn follow_open(&mut self, o: FollowOpen) {
         let tab =
             self.open_table_filtered(o.profile, o.database, &o.table.schema, &o.table.name, Some(o.filter.clone()));
         if let Some(tq) = self.tabs.get_mut(tab).and_then(|t| t.doc.table_query.as_deref_mut()) {
@@ -364,11 +373,13 @@ impl App {
             return Err(off(Label::TableFilterByValueOffNewRow, Msg::Label(Label::FollowNewRow)));
         }
         let k = self.follow_keys(t)?;
-        let Some(graph) = relations::build(k) else {
+        // The graph of this read of the keys (built once per read; the cell's look asks on
+        // every frame).
+        let Some(graph) = self.tab_keys(t).graph() else {
             return Err(Box::new(Off::said(Notice::new(Label::RelationsStateUnsupported, Level::Info))));
         };
         let traced: Vec<Option<Traced>> = (0..rs.columns.len()).map(|i| self.traced(t, k, i)).collect();
-        let found = hops(k, &graph, way, &traced, col).map_err(|why| match why {
+        let found = hops(k, graph, way, &traced, col).map_err(|why| match why {
             // Not offered in the menu: the cell has no key to follow, nothing to wait for.
             NoHop::Untraced if self.tab_dialect(t.id).engine().spec().catalogue.origins_of_one_table_only() => {
                 Box::new(Off::said(Notice::new(Label::FollowNoOriginOneTable, Level::Info)))

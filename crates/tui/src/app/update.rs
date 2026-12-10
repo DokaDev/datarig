@@ -478,6 +478,7 @@ impl App {
             Ctx::WhichKey => keys.iter().for_each(|k| self.which_key_key(*k, repeat)),
             Ctx::Help => self.help_keys(keys, repeat),
             Ctx::HelpFilter => keys.iter().for_each(|k| self.help_filter_key(k.to_event())),
+            Ctx::GridPeek => self.peek_forward(keys),
             _ => {}
         }
     }
@@ -1010,7 +1011,7 @@ impl App {
                     self.plan_scroll(d, true);
                 } else if self.chart_shown() {
                     self.chart_scroll(d);
-                } else {
+                } else if !self.peek_wheel(x, y, 0, d * SIDE_STEP as isize) {
                     self.scroll_grid(0, d * SIDE_STEP as isize);
                 }
             }
@@ -1040,7 +1041,11 @@ impl App {
                     self.chart_scroll(d);
                 } else if inside(l.results) && m.modifiers.contains(KeyModifiers::SHIFT) {
                     // Shift+wheel: sideways, as a horizontal wheel.
-                    self.scroll_grid(0, d.signum() * SIDE_STEP as isize);
+                    if !self.peek_wheel(x, y, 0, d.signum() * SIDE_STEP as isize) {
+                        self.scroll_grid(0, d.signum() * SIDE_STEP as isize);
+                    }
+                } else if inside(l.results) && self.peek_wheel(x, y, d, 0) {
+                    // A peek's rows scrolled.
                 } else if inside(l.results) {
                     self.scroll_grid(d, 0);
                     // A drag goes on: the selection follows the rows that came under the
@@ -1063,6 +1068,8 @@ impl App {
             MouseEventKind::Down(MouseButton::Right)
                 if inside(l.results) && !self.overlays.is_open(OverlayKind::CellViewer) =>
             {
+                // Its menu is the outer grid's: a peek closes first.
+                self.peek_close(false);
                 self.open_grid_menu(x, y);
             }
             MouseEventKind::Down(MouseButton::Right) if inside(l.tab_bar) && !self.tabs.is_empty() => {
@@ -1293,6 +1300,10 @@ impl App {
             }
         } else if inside(l.results) {
             self.focus = Focus::Results;
+            // A peek below the grid's row takes the clicks on it; one elsewhere closes it.
+            if self.peek_click(x, y, double) {
+                return;
+            }
             // A table tab's header sort zone (its last two columns) sorts by the column, as `s`
             // on it does; the column becomes the cursor's.
             let zone = match &self.tab().results {

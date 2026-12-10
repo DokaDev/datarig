@@ -322,6 +322,7 @@ impl App {
                 refused: false,
                 export: false,
                 apply: false,
+                peek: false,
             });
             if t.exec.path_per_transaction {
                 t.warn_session_path();

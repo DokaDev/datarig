@@ -105,7 +105,7 @@ use crate::session::{Gate, Killer, Tracked, my_error};
 use crate::values::{column_meta, display};
 use datarig_core::driver::{
     CancelFailure, CancelMark, Cell, ColumnMeta, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, Isolation, Outcome,
-    OwnSession, PagingMode, ServerEnd, SessionValues, StatementInfo, TxOutcome, TxRule, TxStep,
+    OwnSession, PagingMode, PeekedRows, ServerEnd, SessionValues, StatementInfo, TxOutcome, TxRule, TxStep,
 };
 use datarig_core::engine::ServerFacts;
 use datarig_core::sql::dialect::{Dialect, DollarQuotes};
@@ -665,6 +665,24 @@ pub(crate) async fn query_loop(
                     Err(stop) => Err(stop),
                 }
             }
+            Next::Command(DbCommand::Peek { id, sql, max_rows }) => {
+                link.serving(&events, id);
+                s.request = id;
+                killer.clear();
+                match peek(&mut conn, &mut link, &env, &mut s, &sql, max_rows).await {
+                    Ok(result) => {
+                        let _ = events.send(DbEvent::Peeked { id, result });
+                        Ok(())
+                    }
+                    // Answered with why the session is lost, before it says so.
+                    Err(Stop::Lost(error)) => {
+                        let error = link.lost_as(error);
+                        let _ = events.send(DbEvent::Peeked { id, result: Err(error.clone()) });
+                        Err(Stop::Lost(error))
+                    }
+                    Err(stop) => Err(stop),
+                }
+            }
             Next::Command(DbCommand::Estimate { id, sql }) => {
                 link.serving(&events, id);
                 s.request = id;
@@ -753,6 +771,7 @@ fn user_text(cmd: &DbCommand) -> Vec<&str> {
         DbCommand::Resume { sql, .. }
         | DbCommand::Count { sql, .. }
         | DbCommand::GroupCount { sql, .. }
+        | DbCommand::Peek { sql, .. }
         | DbCommand::Estimate { sql, .. }
         | DbCommand::CheckRepeat { sql, .. }
         | DbCommand::Export { sql, .. } => vec![sql.as_str()],
@@ -790,6 +809,7 @@ fn user_written(cmd: &DbCommand) -> Vec<&str> {
         DbCommand::Resume { sql, .. } | DbCommand::CheckRepeat { sql, .. } => vec![sql.as_str()],
         DbCommand::Count { .. }
         | DbCommand::GroupCount { .. }
+        | DbCommand::Peek { .. }
         | DbCommand::Estimate { .. }
         | DbCommand::Export { .. }
         | DbCommand::ApplyEdits { .. }
@@ -836,6 +856,7 @@ fn sends_first(cmd: &DbCommand) -> bool {
             | DbCommand::EndTx { .. }
             | DbCommand::Count { .. }
             | DbCommand::GroupCount { .. }
+            | DbCommand::Peek { .. }
             | DbCommand::Estimate { .. }
             | DbCommand::CheckRepeat { .. }
             | DbCommand::Export { .. }
@@ -851,6 +872,7 @@ fn unanswered(events: &UnboundedSender<DbEvent>, c: DbCommand, error: &DbError) 
         }
         DbCommand::Count { id, .. } => DbEvent::Counted { id, result: Err(error.clone()), snapshot: false },
         DbCommand::GroupCount { id, .. } => DbEvent::GroupCounted { id, result: Err(error.clone()), snapshot: false },
+        DbCommand::Peek { id, .. } => DbEvent::Peeked { id, result: Err(error.clone()) },
         DbCommand::Estimate { id, .. } => DbEvent::Estimated { id, result: Err(error.clone()) },
         DbCommand::CheckRepeat { id, .. } => DbEvent::RepeatChecked { id, result: Err(error.clone()) },
         DbCommand::Export { id, .. } => DbEvent::Exported { id, result: Err(error.clone()), cancelled: false },
@@ -1964,9 +1986,16 @@ async fn hold_on(
                 let error = if env.asked.begin() { DbError::Cancelled } else { DbError::NotSupported };
                 let _ = env.events.send(DbEvent::Estimated { id: cid, result: Err(error) });
             }
+            // So is a peek: it would wait unseen until the result ended (nothing is queued, nor
+            // is the result stopped for it). Behind a command that waits, it takes its turn.
+            Next::Command(DbCommand::Peek { id: cid, .. }) if held.waiting.is_empty() => {
+                let error = if env.asked.begin() { DbError::Cancelled } else { DbError::ResultHeld };
+                let _ = env.events.send(DbEvent::Peeked { id: cid, result: Err(error) });
+            }
             Next::Command(
                 c @ (DbCommand::Count { .. }
                 | DbCommand::GroupCount { .. }
+                | DbCommand::Peek { .. }
                 | DbCommand::Estimate { .. }
                 | DbCommand::CheckRepeat { .. }),
             ) => held.waiting.push(kept(c)),
@@ -2847,6 +2876,68 @@ async fn count(
     Ok((result, snapshot))
 }
 
+/// Read up to `max_rows` rows of `sql` (the app's plain read beside a result, on the allowlist,
+/// checked again here) and whether another followed, read as a count is ([`count`]): after the
+/// allowlist's question, inside the user's transaction (its snapshot at `REPEATABLE READ`),
+/// refused where a count is ([`no_locking_read`], [`keeps_next`]), waiting a short while at most
+/// behind a lock another session holds ([`count_text`]). The server stops the result one row
+/// past the peek (`sql_select_limit`, the session's, set as paging sets it): that row only says
+/// that more follow.
+async fn peek(
+    conn: &mut Conn,
+    link: &mut Link,
+    env: &Env<'_>,
+    s: &mut State,
+    sql: &str,
+    max_rows: usize,
+) -> Result<Result<PeekedRows, DbError>, Stop> {
+    if let Err(why) = risk::repeatable(sql, s.judge()) {
+        return Ok(Err(DbError::NotRepeatable(why)));
+    }
+    let was_open = open_before(conn, link, s).await?;
+    if let Err(why) = keeps_next(s, was_open) {
+        return Ok(Err(why));
+    }
+    if let Err(why) = no_locking_read(s, was_open) {
+        return Ok(Err(why));
+    }
+    let asked = match asked_server(conn, link, env, s, sql).await? {
+        Ok(asked) => asked,
+        Err(why) => return Ok(Err(why)),
+    };
+    let (text, applied) = count_text(sql, None, &asked, env.names.family());
+    let wanted = u64::try_from(max_rows).ok().and_then(|n| n.checked_add(1));
+    if wanted != s.limit.current {
+        let set = format!("SET SESSION sql_select_limit = {}", wanted.map_or("DEFAULT".to_string(), |n| n.to_string()));
+        if let Err(e) = link.guard(None, conn.query_drop(set)).await? {
+            return Ok(Err(my_error(&e)));
+        }
+        s.tracked.update(conn);
+        s.tracked.select_limit = None;
+        s.limit.current = wanted;
+    }
+    let read = read_own_as(conn, link, env, s, &text, was_open, applied, OwnWant::Peek(max_rows)).await?;
+    Ok(read.and_then(|got| match got {
+        OwnGot::Peek(rows) => Ok(rows),
+        OwnGot::First(_) | OwnGot::Rows(_) => Err(DbError::NoResult),
+    }))
+}
+
+/// Every row of `text`'s result, each value as the session shows a cell of it: at most `max`
+/// kept, and whether more came.
+async fn peek_rows(conn: &mut Conn, text: &str, max: usize) -> Result<PeekedRows, mysql_async::Error> {
+    let mut qr = conn.query_iter(text).await?;
+    let columns = qr.columns().unwrap_or_else(|| Arc::from(Vec::new()));
+    let (mut rows, mut more) = (Vec::new(), false);
+    while let Some(row) = qr.next().await? {
+        match rows.len() < max {
+            true => rows.push(cells(&columns, &row)),
+            false => more = true,
+        }
+    }
+    Ok(PeekedRows { columns: columns.iter().map(column_meta).collect(), rows, more })
+}
+
 /// The one value `text` (a read of the app's own, checked) answers, read as a count is
 /// ([`count`]): the session's row limit set aside when it is 0, in a read-only transaction of
 /// its own when there was none open before (`was_open`) and the session runs without
@@ -2865,7 +2956,7 @@ async fn read_own(
     let read = read_own_as(conn, link, env, s, text, was_open, applied, OwnWant::First).await?;
     Ok(read.map(|got| match got {
         OwnGot::First(value) => value,
-        OwnGot::Rows(..) => None,
+        OwnGot::Rows(..) | OwnGot::Peek(_) => None,
     }))
 }
 
@@ -2876,6 +2967,8 @@ enum OwnWant {
     First,
     /// Every row, each value as the session shows a cell of it ([`display`]).
     Rows,
+    /// At most this many rows, each value as a result's cell, and whether more came.
+    Peek(usize),
 }
 
 /// What a read of the app's own read ([`OwnWant`]).
@@ -2884,6 +2977,7 @@ enum OwnGot {
     /// The rows, and whether the server groups their first column by a prefix
     /// ([`group::rows_within`]).
     Rows(group::GroupRows),
+    Peek(PeekedRows),
 }
 
 /// [`read_own`], reading what `want` says.
@@ -2923,6 +3017,9 @@ async fn read_own_as(
         (true, _) => Ok(OwnGot::First(None)),
         (false, OwnWant::First) => {
             link.guard(Some(env.killer), conn.query_first::<String, _>(text)).await?.map(OwnGot::First)
+        }
+        (false, OwnWant::Peek(max)) => {
+            link.guard(Some(env.killer), peek_rows(conn, text, max)).await?.map(OwnGot::Peek)
         }
         (false, OwnWant::Rows) => match link.guard(Some(env.killer), group::rows_within(conn, text)).await? {
             Ok(Ok(rows)) => Ok(OwnGot::Rows(rows)),

@@ -263,6 +263,7 @@ pub(crate) async fn meta_loop(client: Client, mut link: Link, events: UnboundedS
                 DbCommand::GroupCount { id, .. } => {
                     DbEvent::GroupCounted { id, result: Err(DbError::NotSupported), snapshot: false }
                 }
+                DbCommand::Peek { id, .. } => DbEvent::Peeked { id, result: Err(DbError::NotSupported) },
                 DbCommand::Estimate { id, .. } => DbEvent::Estimated { id, result: Err(DbError::NotSupported) },
                 DbCommand::CheckRepeat { id, .. } => DbEvent::RepeatChecked { id, result: Err(DbError::NotSupported) },
                 DbCommand::Export { id, .. } => {

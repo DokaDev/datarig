@@ -414,6 +414,57 @@ pub struct GridState {
     /// cell is moved to a column ([`GridState::go_to`], [`GridState::move_col`]) or the columns
     /// shown change, and only while the grid's cell is on that column.
     pub inspect: Option<(usize, usize)>,
+    /// A peek drawn right below a row ([`Gap`]): set by the caller before each render, laid
+    /// out by it (where it is and how high); the rows after it move down.
+    pub gap: Option<Gap>,
+}
+
+/// The lines a peek takes below row `after` of the grid: what it holds asks for its height,
+/// the render says where it is (`y`) and how high it is (`height`, 0: not drawn).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gap {
+    pub after: usize,
+    pub body: GapBody,
+    pub y: u16,
+    pub height: u16,
+}
+
+/// What a peek holds: rows of a grid (their count), or lines of text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapBody {
+    Rows(usize),
+    Text(usize),
+}
+
+/// The least data lines a grid needs for a peek: the cursor's row, a peek of one row (5 lines)
+/// and one line more.
+pub const PEEK_MIN_LINES: usize = 7;
+
+/// The rows a peek of `rows` rows shows in a grid of `lines` data lines: at most 8, at most half
+/// the lines, leaving the cursor's row and one more line; never under 1.
+pub fn peek_rows(rows: usize, lines: usize) -> usize {
+    rows.min(8).min(lines / 2).min(lines.saturating_sub(6)).max(1)
+}
+
+impl Gap {
+    /// A peek below row `after` holding `body`, not laid out yet.
+    pub fn new(after: usize, body: GapBody) -> Self {
+        Self { after, body, y: 0, height: 0 }
+    }
+
+    /// Its height in a grid of `lines` data lines: a title rule, the rows with their two header
+    /// lines, a bottom rule; or the rules around one to three lines of text.
+    pub fn height_in(&self, lines: usize) -> u16 {
+        match self.body {
+            GapBody::Rows(n) => (peek_rows(n, lines) + 4) as u16,
+            GapBody::Text(n) => (n.clamp(1, 3) + 2) as u16,
+        }
+    }
+
+    /// Whether screen line `y` is one of its lines, as laid out last.
+    pub fn holds(&self, y: u16) -> bool {
+        self.height > 0 && y >= self.y && y < self.y + self.height
+    }
 }
 
 /// What a grid selection spans.
@@ -678,12 +729,38 @@ impl GridState {
         self.window(total).end == self.row + 1
     }
 
-    /// The cell at (x, y) as drawn last, if there is one.
-    pub fn cell_at(&self, x: u16, y: u16, total: usize) -> Option<(usize, usize)> {
+    /// The data row screen line `y` is of, as laid out last: counted from the view's top past a
+    /// peek's lines (`None` above the rows and on a peek's lines). Past the last line drawn it
+    /// goes on counting, as the rows would.
+    pub fn row_at(&self, y: u16) -> Option<usize> {
         if y < self.data_y {
             return None;
         }
-        let r = self.top + (y - self.data_y) as usize;
+        let mut off = (y - self.data_y) as usize;
+        if let Some(g) = self.gap.filter(|g| g.height > 0) {
+            if g.holds(y) {
+                return None;
+            }
+            if y >= g.y + g.height {
+                off -= g.height as usize;
+            }
+        }
+        Some(self.top + off)
+    }
+
+    /// The screen line data row `row` was drawn on last (after a peek's lines when it is below
+    /// one), if it was.
+    pub fn row_y(&self, row: usize) -> Option<u16> {
+        if row < self.top || row >= self.top + self.page_rows {
+            return None;
+        }
+        let below = self.gap.filter(|g| g.height > 0 && row > g.after).map_or(0, |g| g.height);
+        Some(self.data_y + (row - self.top) as u16 + below)
+    }
+
+    /// The cell at (x, y) as drawn last, if there is one.
+    pub fn cell_at(&self, x: u16, y: u16, total: usize) -> Option<(usize, usize)> {
+        let r = self.row_at(y)?;
         if r >= self.window(total).end {
             return None;
         }
@@ -696,7 +773,7 @@ impl GridState {
         let shown = self.top..(self.top + self.page_rows).min(self.window(total).end);
         let &(a, b, _) = self.hit_cols.iter().find(|h| h.2 == col).filter(|_| shown.contains(&row))?;
         let x = if self.cut_col == Some(col) { a } else { a + 1 };
-        Some(Rect::new(x, self.data_y + (row - self.top) as u16, b.saturating_sub(x), 1)).filter(|r| r.width > 0)
+        Some(Rect::new(x, self.row_y(row)?, b.saturating_sub(x), 1)).filter(|r| r.width > 0)
     }
 
     /// Where a drag at (x, y) takes the cursor: the cell there, clamped to
@@ -708,7 +785,8 @@ impl GridState {
         let row = if y < self.data_y {
             self.top.saturating_sub(1).max(w.start)
         } else {
-            let r = self.top + (y - self.data_y) as usize;
+            // On a peek's lines: the row it is below.
+            let r = self.row_at(y).or(self.gap.map(|g| g.after)).unwrap_or(self.top);
             if r >= self.top + self.page_rows.max(1) {
                 (self.top + self.page_rows).min(last_row)
             } else {
@@ -742,10 +820,10 @@ impl GridState {
 
     /// The row whose number is at (x, y) in the gutter, as drawn last.
     pub fn gutter_row(&self, x: u16, y: u16, total: usize) -> Option<usize> {
-        if x < self.gutter_x.0 || x >= self.gutter_x.1 || y < self.data_y {
+        if x < self.gutter_x.0 || x >= self.gutter_x.1 {
             return None;
         }
-        let r = self.top + (y - self.data_y) as usize;
+        let r = self.row_at(y)?;
         (r < self.window(total).end).then_some(r)
     }
 
@@ -779,10 +857,7 @@ impl GridState {
     }
 
     pub fn click(&mut self, x: u16, y: u16, total: usize) -> bool {
-        if y < self.data_y {
-            return false;
-        }
-        let r = self.top + (y - self.data_y) as usize;
+        let Some(r) = self.row_at(y) else { return false };
         if r >= self.window(total).end {
             return false;
         }
@@ -821,6 +896,8 @@ pub struct Look<'a> {
     pub sort_zone: bool,
     /// What the grid says in place of its columns when every one is hidden.
     pub all_hidden: &'a str,
+    /// `K` peeks from the cursor's cell: its value is underlined, in the link colour.
+    pub peek_here: bool,
 }
 
 /// What a column's header says of the table tab's query, after the column's name.
@@ -882,6 +959,9 @@ pub fn render(
     st.sort_zones.clear();
     st.cut_col = None;
     st.drawn_cells = 0;
+    if let Some(g) = st.gap.as_mut() {
+        g.height = 0;
+    }
     if area.height < 3 || area.width < 8 || rs.columns.is_empty() {
         return;
     }
@@ -890,7 +970,11 @@ pub fn render(
     // The page shown: the rows of the window, numbered as in the whole result.
     let win = st.window(total);
     let null_label = i18n.label(Label::ResultsNull);
-    let page_rows = area.height as usize - 2;
+    // A peek below a row takes its lines from the rows (none when it would not fit).
+    let lines = area.height as usize - 2;
+    let gap_h = st.gap.map_or(0, |g| g.height_in(lines) as usize).min(lines);
+    let gap_h = if gap_h + 1 > lines { 0 } else { gap_h };
+    let page_rows = lines - gap_h;
     st.page_rows = page_rows;
     st.row = st.row.clamp(win.start, win.end.saturating_sub(1).max(win.start));
     st.col = st.col.min(rs.columns.len() - 1);
@@ -918,6 +1002,18 @@ pub fn render(
         st.top = st.row;
     } else if !st.detached && st.row >= st.top + page_rows {
         st.top = st.row + 1 - page_rows;
+    }
+    // The row a peek is below and the whole peek in view: the rows scroll up near the bottom.
+    let data_y = area.y + 2;
+    if let Some(g) = st.gap.as_mut() {
+        let after = g.after.clamp(win.start, win.end.saturating_sub(1).max(win.start));
+        if gap_h == 0 {
+            g.height = 0;
+        } else {
+            st.top = st.top.min(after).max((after + 1).saturating_sub(page_rows));
+            g.y = data_y + (after - st.top) as u16 + 1;
+            g.height = gap_h as u16;
+        }
     }
     // The rows on screen (the selected one among them) from the spill file, when they are not
     // in memory.
@@ -1170,7 +1266,8 @@ pub fn render(
         if r >= win.end {
             break;
         }
-        let y = st.data_y + vy as u16;
+        let below = st.gap.filter(|g| g.height > 0 && r > g.after).map_or(0, |g| g.height);
+        let y = st.data_y + vy as u16 + below;
         // A new row is after the rows read and those an Apply added.
         let applied = rs.edit.applied.as_deref();
         let added = r.checked_sub(total);
@@ -1297,6 +1394,9 @@ pub fn render(
                 Style::new().fg(th.fg_muted).add_modifier(Modifier::DIM)
             } else if is_null || undecoded {
                 Style::new().fg(th.null_fg).add_modifier(Modifier::ITALIC)
+            } else if look.marks.get(ci).is_some_and(|m| m.fk) {
+                // A foreign key's value: `K` peeks at the row it references.
+                Style::new().fg(th.link)
             } else {
                 Style::new().fg(th.fg)
             };
@@ -1322,6 +1422,13 @@ pub fn render(
             put(buf, cx + 1, y, &" ".repeat(w + 2), bg);
             let text = fit(&text, w, align);
             put(buf, cx + 2, y, &text, style);
+            // Where `K` peeks from the cursor's cell: its value (not the blanks around it)
+            // underlined, bold, in the link colour; static.
+            if selected && look.peek_here && !is_null {
+                let lead = text.len() - text.trim_start().len();
+                let link = style.fg(th.link).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                put(buf, cx + 2 + width(&text[..lead]) as i32, y, text.trim(), link);
+            }
             // NULL (and a row not read) keeps its own look; what a new row's default shows is
             // marked where the view cuts it off, as a value is.
             if !is_null || drafted.is_some() {

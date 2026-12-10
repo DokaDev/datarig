@@ -19,6 +19,7 @@ impl App {
             refused: false,
             export: false,
             apply: false,
+            peek: false,
         });
         self.send_tab(id, DbCommand::FetchMore { id: qid });
     }

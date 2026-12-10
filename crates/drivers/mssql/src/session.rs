@@ -143,6 +143,12 @@ impl Io {
         (self.alive.strong_count() > 0).then_some(cmd)
     }
 
+    /// Starts run `cmd` ([`DbCommand::cancelled_before_start`]): `true` when it was cancelled
+    /// before it started, its one answer sent (it must not run).
+    pub(crate) fn cancelled_before_start(&self, cmd: &DbCommand) -> bool {
+        cmd.cancelled_before_start(&self.mark, &self.events)
+    }
+
     /// The next command, unless the run is stopped first (a cancel while a result is held:
     /// nothing else is sent to say so). `None` once the app dropped the session.
     pub(crate) async fn recv_or_stop(&mut self) -> Option<Watched<DbCommand>> {
@@ -426,6 +432,7 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
         (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
         (SessionRole::Query, DbCommand::Count { id, sql, limit }) => own::count(s, id, &sql, limit).await,
         (SessionRole::Query, DbCommand::GroupCount { id, sql, limit }) => own::group_count(s, id, &sql, limit).await,
+        (SessionRole::Query, DbCommand::Peek { id, sql, max_rows }) => own::peek(s, id, &sql, max_rows).await,
         (SessionRole::Query, DbCommand::Estimate { id, sql }) => own::estimate(s, id, &sql).await,
         (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx).await,
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {

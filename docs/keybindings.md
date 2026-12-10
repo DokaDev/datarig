@@ -327,6 +327,7 @@ The result grid. The wheel scrolls the rows; a sideways wheel (a trackpad) or Sh
 | `E` | `relations.open` | Relations → the links of the table under the cursor |  |
 | `g d` | `relations.referenced` | Results: go to the row the cell's foreign key references, in a table tab |  |
 | `g r` | `relations.referencing` | Results: go to the rows that reference this row, in a table tab |  |
+| `K` | `relations.peek` | Results: peek at the rows the cell's foreign key links, below the row |  |
 
 ## `grid.matches`
 
@@ -337,6 +338,40 @@ The result grid while a search is on (after `/` or `?`): `n` goes to the next ma
 | `n` | `grid.search_next` | Grid search: next match | ✓ |
 | `N` | `grid.search_prev` | Grid search: previous match | ✓ |
 | `Esc` | `grid.search_clear` | Grid search: end it (n shows the next page again) |  |
+
+## `grid.peek`
+
+A peek below the grid's row (`K` in the grid: on a cell of a foreign key the row it references, elsewhere the rows that reference this row, a chooser when several keys qualify), read on the tab's own session, at most 100 rows. It has its own keys, none of the grid's: the movement keys move in it, `Enter` views a cell, `y`/`Y` copy the cell or the row, `g d` and `g r` open its rows in a table tab and close it, `r` (and `Ctrl+E`) reads it again, `Esc` and `q` close it. `K` there, and the keys that change rows, say why not. The wheel over it scrolls it; a click or the wheel on the rows around it closes it. It closes when the focus leaves the grid, the tab changes, or the rows under it change. Inside `nav`.
+
+| Keys | Action | Description | R |
+|---|---|---|---|
+| `h` | `grid.left` | Results: previous column | ✓ |
+| `Left` | `grid.left` | Results: previous column | ✓ |
+| `j` | `grid.down` | Results: next row | ✓ |
+| `Down` | `grid.down` | Results: next row | ✓ |
+| `k` | `grid.up` | Results: previous row | ✓ |
+| `Up` | `grid.up` | Results: previous row | ✓ |
+| `l` | `grid.right` | Results: next column | ✓ |
+| `Right` | `grid.right` | Results: next column | ✓ |
+| `PageDown` | `grid.page_down` | Results: scroll one screen down | ✓ |
+| `PageUp` | `grid.page_up` | Results: scroll one screen up | ✓ |
+| `Ctrl+D` | `grid.half_down` | Results: scroll half a screen down | ✓ |
+| `Ctrl+U` | `grid.half_up` | Results: scroll half a screen up | ✓ |
+| `g g` | `grid.top` | Results: first row of the page |  |
+| `Home` | `grid.top` | Results: first row of the page |  |
+| `G` | `grid.bottom` | Results: last row of the page |  |
+| `End` | `grid.bottom` | Results: last row of the page |  |
+| `0` | `grid.first_col` | Results: first column |  |
+| `$` | `grid.last_col` | Results: last column |  |
+| `Enter` | `grid.view_cell` | Results: view cell value |  |
+| `y` | `grid.copy_cell` | Copy the cell (a selected range) |  |
+| `Y` | `grid.copy_row` | Copy the row (the selected rows) |  |
+| `g d` | `relations.referenced` | Results: go to the row the cell's foreign key references, in a table tab |  |
+| `g r` | `relations.referencing` | Results: go to the rows that reference this row, in a table tab |  |
+| `K` | `relations.peek` | Results: peek at the rows the cell's foreign key links, below the row |  |
+| `r` | `relations.peek_read` | Results: read the peek again |  |
+| `Esc` | `relations.peek_close` | Results: close the peek |  |
+| `q` | `relations.peek_close` | Results: close the peek |  |
 
 ## `grid.search` [text]
 

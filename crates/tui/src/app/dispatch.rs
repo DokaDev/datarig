@@ -111,6 +111,10 @@ impl App {
         {
             return;
         }
+        // A peek below the grid's row has the keys: the grid's go to its rows, none changes one.
+        if self.peek_focused() && self.peek_action(a) {
+            return;
+        }
         match a {
             // A DDL tab has nothing to run: the run key reads its DDL again.
             Action::RunStatement if self.tab().is_ddl() => self.load_ddl(self.tab().id),

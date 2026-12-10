@@ -607,6 +607,8 @@ pub struct Tab {
     pub find: super::grid_search::GridFind,
     /// The cell editor, while it is open over a cell of the shown result.
     pub cell_edit: Option<super::edit::CellEdit>,
+    /// The peek at the rows a key of the cursor's row links (`K`), while it is open.
+    pub peek: Option<Box<super::peek::Peek>>,
     pub exec: TabSession,
     /// The last statement outcome of this tab (the status bar shows it while the tab is active).
     pub status: Option<Notice>,
@@ -792,6 +794,7 @@ impl Tab {
             grid: GridState::default(),
             find: Default::default(),
             cell_edit: None,
+            peek: None,
             edit_said: None,
             exec: TabSession::new(),
             status: None,
@@ -1005,7 +1008,8 @@ impl Tab {
         let ended = match self.exec.running.take() {
             // An export says how it ended itself (its writer keeps what it wrote); so does an
             // Apply (`tx_reset`).
-            Some(r) if r.export || r.apply => false,
+            // A peek's read stops: the peek says so (`App::sweep_peek`).
+            Some(r) if r.export || r.apply || r.peek => false,
             Some(r) if !r.fetch && !r.count => {
                 self.exec.run.answered(super::runlog::StatementOutcome::Cancelled, None);
                 let note = Notice::new(datarig_i18n::Label::QueryCancelledSessionClosed, super::Level::Warning);

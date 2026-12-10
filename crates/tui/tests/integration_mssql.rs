@@ -1365,13 +1365,14 @@ impl Drop for Undo {
 /// bit), keys to unique keys of uniqueidentifier, datetime2 and varbinary, each opening the
 /// table filtered to the row it joins; a NULL key refused; a row written while the key was
 /// `NOCHECK` that points to nothing opens with no row and says so; a statement that joins two
-/// tables names no column's table, and is refused in words. With the administrator's URL
+/// tables names no column's table, and is refused in words; `K` (#895) peeks at the same rows
+/// below the cell. With the administrator's URL
 /// (`DATARIG_TEST_MSSQL_ADMIN_URL`): a login that may read the referencing table only does not
 /// see the referenced one, and is refused in words. Makes schema `zz_follow_<pid>` in `shop`
 /// (and that login and its user), and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_opens_the_rows_it_joins() {
-    use follow_live::{follow, rows_of, tab_with};
+    use follow_live::{follow, grid_rows, peek, rows_of, tab_with};
     let Some(url) = url("following_a_key_opens_the_rows_it_joins") else { return };
     let admin = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty());
     let _schema = SCHEMA.write().await;
@@ -1442,6 +1443,15 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let parent = tab_with(&app, three);
     let (table, filter, rows, _) = follow(&mut app, &mut rx, parent, 0, "a", 'r', Some("c_p_fk")).await.opened();
     assert_eq!((table, filter.as_str(), rows), (format!("{s}.c"), three, 1));
+    // `K` (#895): below the cell, the same rows the tabs of `g d` and `g r` opened.
+    let child = grid_rows(&app);
+    assert!(app.tabs.activate(parent));
+    let referenced = grid_rows(&app);
+    assert_eq!(peek(&mut app, &mut rx, console, 0, "b", None).await.rows(), referenced);
+    assert_eq!(peek(&mut app, &mut rx, parent, 0, "a", Some("c_p_fk")).await.rows(), child);
+    assert_eq!(peek(&mut app, &mut rx, console, 1, "a", None).await.refused(), "The row references nothing: a is NULL");
+    let said = peek(&mut app, &mut rx, console, 2, "a", None).await.text();
+    assert_eq!(said, "No row matches: the row the key points to was not found");
     // A statement of two tables: SQL Server names no column's table.
     assert!(app.tabs.activate(console));
     let join = format!("SELECT c.id, c.u, p.at FROM {s}.c c JOIN {s}.p p ON p.u = c.u");
@@ -1487,4 +1497,62 @@ async fn following_a_key_opens_the_rows_it_joins() {
     app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(app);
     // The user and the login go before the tables do (`_user`, `_login`, then `_undo`).
+}
+
+/// `K` (#895) on SQL Server behind a row another session's change not committed yet locks: the
+/// peek gives up after its short lock wait and says Locked (in seconds, not the session's own
+/// wait), and `r` reads it again once the change is rolled back. Makes schema `zz_peeklock_<pid>`
+/// in `shop`, and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peek_behind_a_locked_row_says_locked_and_reads_again() {
+    use follow_live::{draw, peek, peek_read, rows_of};
+    let Some(url) = url("a_peek_behind_a_locked_row_says_locked_and_reads_again") else { return };
+    let _schema = SCHEMA.write().await;
+    let s = format!("zz_peeklock_{}", std::process::id());
+    let drop_tables = format!(
+        "DROP TABLE IF EXISTS {s}.c; DROP TABLE IF EXISTS {s}.p; IF SCHEMA_ID(N'{s}') IS NOT NULL EXEC (N'DROP SCHEMA {s}')"
+    );
+    let _undo = Undo(url.clone(), vec![drop_tables.clone()]);
+    setup(
+        &url,
+        &[
+            &drop_tables,
+            &format!("EXEC (N'CREATE SCHEMA {s}')"),
+            &format!("CREATE TABLE {s}.p (id int PRIMARY KEY, name nvarchar(20) NOT NULL)"),
+            &format!("CREATE TABLE {s}.c (id int PRIMARY KEY, pid int REFERENCES {s}.p (id))"),
+            &format!("INSERT INTO {s}.p VALUES (1, N'one')"),
+            &format!("INSERT INTO {s}.c VALUES (1, 1)"),
+        ],
+    )
+    .await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    assert_eq!(rows_of(&mut app, &mut rx, &format!("SELECT * FROM {s}.c ORDER BY id")).await, 1);
+    let console = app.tabs.active_index();
+    // Another session changes the referenced row and does not commit.
+    let (held, mut held_rx) = query_session(&url).await;
+    execute(&held, &mut held_rx, 1, &format!("BEGIN TRAN; UPDATE {s}.p SET name = N'two' WHERE id = 1")).await;
+    let asked = Instant::now();
+    let said = peek(&mut app, &mut rx, console, 0, "pid", None).await.text();
+    assert_eq!(said, "Locked: another session is changing the table. Read again once it is done");
+    assert!(asked.elapsed() < Duration::from_secs(5), "{:?}", asked.elapsed());
+    execute(&held, &mut held_rx, 2, "ROLLBACK").await;
+    held.close();
+    // `r` in the peek reads it again: the row as it is now.
+    draw(&mut app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)));
+    let (columns, rows) = peek_read(&mut app, &mut rx).await.rows();
+    assert_eq!(columns, ["id", "name"]);
+    assert_eq!(rows, [vec![Some("1".to_string()), Some("one".to_string())]]);
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    drop(app);
 }

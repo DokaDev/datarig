@@ -1,4 +1,4 @@
-//! The app's own reads of a table on a query session: `Count`, `GroupCount` and `Export`.
+//! The app's own reads of a table on a query session: `Count`, `GroupCount`, `Peek` and `Export`.
 //!
 //! Each is one statement the library itself says reads only (`sqlite3_stmt_readonly`, after the
 //! classifier's own check): one that would write is refused before it steps. It runs where the
@@ -18,7 +18,8 @@ use crate::errors::{db_error, interrupted};
 use crate::session::Served;
 use crate::values;
 use datarig_core::driver::{
-    Cell, DbError, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink, GroupCounts, StorageClasses,
+    Cell, DbError, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink, GroupCounts, PeekedRows,
+    StorageClasses,
 };
 use datarig_core::sql::risk::Class;
 use datarig_core::sql::risk::sqlite::{classify, repeatable};
@@ -68,6 +69,29 @@ pub(crate) fn group_count(
         counts
     });
     (counted, snapshot)
+}
+
+/// At most `max_rows` rows of `sql` (a plain read on the allowlist, checked again here), each
+/// value as a result's cell is shown, and whether another row followed (read to tell, then the
+/// statement ends there), read as [`count`] reads: inside the user's block it sees what the block
+/// changed.
+pub(crate) fn peek(s: &mut Served<'_>, sql: &str, max_rows: usize) -> Result<PeekedRows, DbError> {
+    repeatable(sql).map_err(DbError::NotRepeatable)?;
+    let mut stmt = s.conn.prepare(sql).map_err(db_error)?;
+    if !stmt.readonly() || stmt.column_count() == 0 {
+        return Err(DbError::NotSupported);
+    }
+    let columns = values::columns(&stmt);
+    let width = columns.len();
+    let mut read = stmt.query([]).map_err(db_error)?;
+    let mut rows = Vec::new();
+    while let Some(row) = read.next().map_err(db_error)? {
+        if rows.len() == max_rows {
+            return Ok(PeekedRows { columns, rows, more: true });
+        }
+        rows.push(values::cells(row, width));
+    }
+    Ok(PeekedRows { columns, rows, more: false })
 }
 
 /// Whether `v` is shown as a value of another kind is shown too: bytes (`0x…`, also text that

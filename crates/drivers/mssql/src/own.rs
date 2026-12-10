@@ -1,5 +1,5 @@
-//! The app's own reads of a table on a query session: `Count`, `GroupCount`, `Export`, and the
-//! planner's `Estimate` (the read planned, never run).
+//! The app's own reads of a table on a query session: `Count`, `GroupCount`, `Peek`, `Export`,
+//! and the planner's `Estimate` (the read planned, never run).
 //!
 //! Each is one statement the classifier reads as a plain read; a count, a value count and an
 //! export but one the user confirmed are on the allowlist of statements the app runs again
@@ -9,7 +9,7 @@
 //! no savepoint stops. Outside one each is a statement of its own, which reads the rows
 //! committed as it runs.
 //!
-//! A count and a value count wait for a lock another session holds at most
+//! A count, a value count and a peek wait for a lock another session holds at most
 //! [`COUNT_LOCK_WAIT`], a chunk of a keyset export at most [`LOCK_WAIT_SECS`] (a shorter wait
 //! of the session's own stays): `SET LOCK_TIMEOUT` before the statement, and the session's own
 //! wait (`@@LOCK_TIMEOUT`, read first) set again after it, whatever it came to. A count's time
@@ -27,7 +27,7 @@ use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, Watched, ends_session};
 use datarig_core::driver::{
     COUNT_LOCK_WAIT, Cell, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead,
-    ExportSink, GroupCounts,
+    ExportSink, GroupCounts, PeekedRows,
 };
 use datarig_core::export::keyset::LOCK_WAIT_SECS;
 use datarig_core::sql::risk::{Class, mssql};
@@ -88,6 +88,32 @@ pub(crate) async fn group_count(s: &mut Served, id: u64, sql: &str, limit: Optio
         }),
     };
     answer(s, id, counted, |result, _| DbEvent::GroupCounted { id, result, snapshot: false })
+}
+
+/// `DbCommand::Peek`: at most `max_rows` rows of `sql` (a plain read on the allowlist) and
+/// whether another followed, the session's lock wait at most [`COUNT_LOCK_WAIT`] for it. The
+/// response is stopped with the attention signal once the row past them came: it is read no
+/// further.
+pub(crate) async fn peek(s: &mut Served, id: u64, sql: &str, max_rows: usize) -> Next {
+    let read = match checked(s, sql, true) {
+        Err(e) => Err(Own::refused(e)),
+        Ok(()) => match waits(s, COUNT_LOCK_WAIT).await {
+            Err(own) => Err(own),
+            Ok(prev) => {
+                let read = match read_capped(s, sql, max_rows).await {
+                    Ok((peeked, true)) => Ok(peeked),
+                    // More followed: the rest of the response is stopped.
+                    Ok((peeked, false)) => match s.halt(id).await {
+                        Ok(()) => Ok(peeked),
+                        Err(reason) => Err(Own { error: DbError::Closed, cancelled: false, lost: Some(reason) }),
+                    },
+                    Err(stop) => Err(stopped(s, id, stop).await),
+                };
+                restored(s, prev, read).await
+            }
+        },
+    };
+    answer(s, id, read, |result, _| DbEvent::Peeked { id, result })
 }
 
 /// `DbCommand::Estimate`: the rows the planner expects `sql` (the app's read of a table) to
@@ -260,6 +286,35 @@ async fn read_all(s: &mut Served, sql: &str) -> Result<(Vec<Vec<Cell>>, bool), S
             Read::Got(Item::Row(row)) if sets == 1 => rows.push(row),
             Read::Got(Item::Row(_)) => {}
             Read::Got(Item::End) => return Ok((rows, cut)),
+            Read::Stopped => return Err(Stop::Cancel),
+            Read::Failed(e) => return Err(Stop::Failed(e)),
+        }
+    }
+}
+
+/// At most `max` rows of the first result set of `sql`'s response, and whether the response
+/// was read to its end (`false`: a row past them came, and the response is where it stopped).
+async fn read_capped(s: &mut Served, sql: &str, max: usize) -> Result<(PeekedRows, bool), Stop> {
+    let mut stream = match s.io.watched(s.conn.simple_query(sql)).await {
+        Watched::Done(Ok(stream)) => stream,
+        Watched::Done(Err(e)) => return Err(Stop::Failed(e)),
+        Watched::Stopped => return Err(Stop::Cancel),
+    };
+    let (mut columns, mut rows, mut sets) = (Vec::new(), Vec::new(), 0);
+    loop {
+        match item(&s.io, &mut stream).await {
+            Read::Got(Item::Set(set)) => {
+                sets += 1;
+                if sets == 1 {
+                    columns = set;
+                }
+            }
+            Read::Got(Item::Row(_)) if sets == 1 && rows.len() == max => {
+                return Ok((PeekedRows { columns, rows, more: true }, false));
+            }
+            Read::Got(Item::Row(row)) if sets == 1 => rows.push(row),
+            Read::Got(Item::Row(_)) => {}
+            Read::Got(Item::End) => return Ok((PeekedRows { columns, rows, more: false }, true)),
             Read::Stopped => return Err(Stop::Cancel),
             Read::Failed(e) => return Err(Stop::Failed(e)),
         }

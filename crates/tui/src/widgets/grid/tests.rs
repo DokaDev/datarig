@@ -109,3 +109,61 @@ fn a_row_an_apply_is_refused_for_is_marked_first() {
     assert_eq!(row_mark(false, false, false, true), Some("~"));
     assert_eq!(row_mark(false, false, false, false), None);
 }
+
+/// A grid of 20 data lines from line 10, scrolled to row 4, with a peek of `height` lines below
+/// row `after` laid out as a render lays it out.
+fn with_gap(after: usize, height: u16) -> GridState {
+    let mut g =
+        GridState { top: 4, data_y: 10, page_rows: 20 - height as usize, gutter_x: (0, 4), ..GridState::default() };
+    g.hit_cols = vec![(4, 10, 0), (10, 20, 1)];
+    g.gap = Some(Gap { after, body: GapBody::Rows(1), y: 10 + (after - 4) as u16 + 1, height });
+    g
+}
+
+#[test]
+fn rows_below_a_peek_are_found_past_its_lines() {
+    let g = with_gap(6, 5);
+    // Rows 4..=6 on lines 10..=12, the peek on 13..=17, row 7 on 18.
+    assert_eq!(g.row_at(9), None, "the headers");
+    assert_eq!(g.row_at(12), Some(6));
+    for y in 13..18 {
+        assert_eq!(g.row_at(y), None, "the peek's line {y}");
+        assert_eq!(g.cell_at(12, y, 100), None);
+        assert_eq!(g.gutter_row(1, y, 100), None);
+    }
+    assert_eq!(g.row_at(18), Some(7));
+    assert_eq!(g.row_y(6), Some(12));
+    assert_eq!(g.row_y(7), Some(18));
+    assert_eq!(g.row_y(3), None, "above the view");
+    assert_eq!(g.row_y(4 + 15), None, "past the rows drawn");
+    assert_eq!(g.cell_at(12, 18, 100), Some((7, 1)));
+    assert_eq!(g.cell_rect(7, 1, 100).map(|r| r.y), Some(18));
+    assert_eq!(g.gutter_row(1, 18, 100), Some(7));
+    // A drag over the peek stays on the row it is below.
+    assert_eq!(g.drag_target(12, 15, 100, 2).0, 6);
+    let mut g = g;
+    assert!(!g.click(12, 14, 100), "a click on the peek is not the grid's");
+    assert!(g.click(12, 19, 100));
+    assert_eq!((g.row, g.col), (8, 1));
+}
+
+#[test]
+fn without_a_peek_lines_are_rows() {
+    let mut g = with_gap(6, 5);
+    g.gap = None;
+    g.page_rows = 20;
+    assert_eq!(g.row_at(13), Some(7));
+    assert_eq!(g.row_y(7), Some(13));
+}
+
+#[test]
+fn a_peek_shows_at_most_eight_rows_and_half_the_lines() {
+    assert_eq!(peek_rows(12, 33), 8);
+    assert_eq!(peek_rows(12, 17), 8);
+    assert_eq!(peek_rows(12, 15), 7);
+    assert_eq!(peek_rows(3, 33), 3);
+    assert_eq!(peek_rows(0, 33), 1);
+    assert_eq!(peek_rows(5, PEEK_MIN_LINES), 1, "the cursor's row and one line more stay");
+    assert_eq!(Gap::new(0, GapBody::Rows(12)).height_in(33), 12);
+    assert_eq!(Gap::new(0, GapBody::Text(5)).height_in(33), 5);
+}

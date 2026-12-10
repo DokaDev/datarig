@@ -447,6 +447,7 @@ impl App {
             refused: false,
             export: false,
             apply: true,
+            peek: false,
         });
         if let Some(p) = self.overlays.edit_preview_mut() {
             p.again = false;

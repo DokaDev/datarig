@@ -317,6 +317,7 @@ impl App {
             refused: false,
             export: false,
             apply: false,
+            peek: false,
         });
         t.exec.run.notes.push(note.clone());
         self.tab_status(id, note);
@@ -426,6 +427,7 @@ impl App {
             refused: false,
             export: false,
             apply: false,
+            peek: false,
         });
         let excerpt = super::runlog::excerpt(&sql, 120);
         let m = match unbounded {

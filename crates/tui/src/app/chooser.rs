@@ -27,6 +27,9 @@ pub enum ChooserPurpose {
     /// The keys `g d` or `g r` can follow from the grid's row: the tab each opens, or why it
     /// cannot (said when picked).
     FollowKey(Vec<super::follow_key::Choice>),
+    /// The keys `K` can peek through from the grid's row (the row it was pressed on): the rows
+    /// each links, or why it cannot (said when picked).
+    PeekKey(Vec<super::follow_key::Choice>, Option<super::peek::PeekFrom>),
     /// A table (or a column of it) of Relations tab `tab`'s keys to start at (`/`).
     RelationsSearch(TabId),
 }
@@ -223,6 +226,7 @@ impl App {
                 }
             }
             ChooserPurpose::FollowKey(choices) => self.follow_picked(choices, value),
+            ChooserPurpose::PeekKey(choices, from) => self.peek_picked(choices, from, value),
             ChooserPurpose::RelationsSearch(tab) => self.relations_search_picked(tab, value, query),
         }
     }

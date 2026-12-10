@@ -117,15 +117,21 @@ impl App {
     fn grid_cell_at(&self, x: u16, y: u16) -> Option<(usize, usize)> {
         let t = self.tab();
         let Results::Rows(rs) = &t.results else { return None };
-        if t.exec.view != tabs::ResultView::Rows || y >= t.grid.data_y + t.grid.page_rows as u16 {
+        // The data lines: its rows and a peek's lines between them.
+        let peek = t.grid.gap.map_or(0, |g| g.height);
+        if t.exec.view != tabs::ResultView::Rows || y >= t.grid.data_y + t.grid.page_rows as u16 + peek {
             return None;
         }
         t.grid.cell_at(x, y, rs.rows.len()).filter(|&cell| cell != (t.grid.row, t.grid.col))
     }
 
     /// The column of the inspector's Row tab drawn at (x, y) with the result it is of: what a
-    /// press there arms.
+    /// press there arms. None while a peek is open: the inspector shows the peek's row, whose
+    /// columns are not the grid's.
     pub(super) fn detail_hit(&self, x: u16, y: u16) -> Option<(u64, usize)> {
+        if self.tab().peek.is_some() {
+            return None;
+        }
         let Results::Rows(rs) = &self.tab().results else { return None };
         self.detail_entry_at(x, y).map(|c| (rs.id, c))
     }

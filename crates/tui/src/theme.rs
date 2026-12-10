@@ -144,6 +144,12 @@ pub struct Theme {
     pub key_pk: Color,
     pub key_fk: Color,
     pub key_uq: Color,
+    /// A foreign key column's values in the result grid (not NULL): where `K` peeks at the row
+    /// they reference, and the cursor's value, underlined, where `K` acts. Reads on the
+    /// background and the alternate rows (4.5:1), and on the cursor's row and cell (3:1); apart
+    /// from every other colour a cell means something by (body text, errors, NULL, the edits,
+    /// the selection, the cursor's row, the matches, the copy's flash), also in 256 colours.
+    pub link: Color,
     /// The mode badge at the left of the status bar (lualine style): a background per mode
     /// with [`Self::mode_fg`] bold on it. Each reads at 4.5:1 or more and stays apart from the
     /// others and from the status bar, also in 256 colors (theme tests).
@@ -261,6 +267,8 @@ pub const DARK: Theme = Theme {
     key_pk: rgb(0xE5C07B),
     key_fk: rgb(0x61AFEF),
     key_uq: rgb(0xC678DD),
+    // Cyan, not the foreign key's blue: that blue is an applied edit's in the cells.
+    link: rgb(0x56B6C2),
     mode_normal: rgb(0x61AFEF),
     mode_insert: rgb(0x98C379),
     mode_visual: rgb(0xC678DD),
@@ -590,6 +598,7 @@ tokens! {
         key_pk => "The mark of a primary key column.",
         key_fk => "The mark of a foreign key column.",
         key_uq => "The mark of a unique key column.",
+        link => "A foreign key column's values in the result grid (not NULL), where K peeks at the row they reference; the cursor's value is underlined in it wherever K peeks. Keep it readable on bg, surface_alt, the cursor's row and the selection, and apart from every other colour of a cell (fg, error, null_fg, the edit_* tokens, the selection, the matches, yank_flash).",
         mode_normal => "The background of the status bar's mode badge in Normal mode.",
         mode_insert => "The background of the mode badge in Insert mode.",
         mode_visual => "The background of the mode badge in Visual mode.",

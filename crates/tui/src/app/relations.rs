@@ -110,6 +110,12 @@ pub enum RelationsAction {
     Referenced,
     /// `g r` in the grid: the rows that reference the cursor's row, in a table tab.
     Referencing,
+    /// `K` in the grid: a peek below the row at the rows a key links.
+    Peek,
+    /// Close the peek.
+    PeekClose,
+    /// Read the peek again.
+    PeekRead,
 }
 
 /// Where a Relations tab is: what its profile's connection and keys allow it to show.
@@ -414,6 +420,9 @@ impl App {
         match a {
             RelationsAction::Referenced => return self.follow_key(super::follow_key::Way::Referenced),
             RelationsAction::Referencing => return self.follow_key(super::follow_key::Way::Referencing),
+            RelationsAction::Peek => return self.peek_key(),
+            // Only while a peek has the keys (`App::peek_action`).
+            RelationsAction::PeekClose | RelationsAction::PeekRead => return,
             _ => {}
         }
         if a == RelationsAction::Open {

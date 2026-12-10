@@ -143,6 +143,7 @@ impl App {
             DbError::NextTransactionSet => Label::DbNextTransactionSet,
             DbError::LockingRead => Label::DbLockingRead,
             DbError::TxWouldRollBack => Label::DbTxWouldRollBack,
+            DbError::ResultHeld => Label::DbResultHeld,
             DbError::TextNotRead => Label::DbTextNotReadUnknown,
             DbError::PooledIdentity => Label::SessionPooledIdentity,
             DbError::SessionSql { index, statement, error } => {
