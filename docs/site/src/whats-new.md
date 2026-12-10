@@ -3,6 +3,18 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.49.1 (2026-12-10)
+
+A patch release: a write in the SQLite console no longer fails with "database is locked" because of datarig's own metadata reads.
+
+### Fixed
+
+- SQLite: a write right after connecting (or while the explorer reads the file) no longer fails
+  with "database is locked" because of datarig's own reads of the file. Without a lock wait
+  limit, a statement now waits up to 250 ms for a lock; a limit you set still decides.
+- SQLite: a connection whose explorer finds the file locked while it opens says it did not wait
+  for the lock, instead of saying it waited too long.
+
 ## 0.49.0 (2026-12-10)
 
 A relations view on all five engines: `E` opens a table's Relations tab, with the tables it references and those that reference it drawn as cards and lines, Mermaid and D2 export, a Referenced By group in the explorer, and `g d` and `g r` to follow foreign keys from a result cell. Tab titles also stay apart when the tab bar is full, and on SQL Server the explorer keeps working beside another session's uncommitted schema change.
