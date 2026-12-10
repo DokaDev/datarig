@@ -309,11 +309,22 @@ fn draw_row(
 }
 
 /// The one-line preview of the selected cell for `detail_view = statusbar`.
+/// A peek with the keys: its cursor's cell.
 pub(crate) fn preview(app: &App) -> Option<Localized> {
     let t = app.tab();
-    let Results::Rows(rs) = &t.results else { return None };
-    let column = rs.columns.get(t.grid.col)?;
-    let value = match rs.shown(t.grid.row, t.grid.col) {
+    let peeked = t.peek.as_deref().filter(|_| app.peek_focused()).map(|p| match &p.state {
+        crate::app::peek::PeekState::Rows(rs) => Some((&**rs, &p.grid)),
+        _ => None,
+    });
+    let (rs, g) = match peeked {
+        Some(p) => p?,
+        None => {
+            let Results::Rows(rs) = &t.results else { return None };
+            (&**rs, &t.grid)
+        }
+    };
+    let column = rs.columns.get(g.col)?;
+    let value = match rs.shown(g.row, g.col) {
         Shown::Text(Some(v)) if column.not_decoded(v).is_some() => column.not_decoded_words(v, &app.i18n)?,
         Shown::Text(Some(v)) => sanitize_cell(v),
         Shown::Text(None) => app.i18n.label(Label::ResultsNull).to_string(),

@@ -19,7 +19,7 @@ use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKi
 use std::time::Duration;
 
 /// The peeks sent since the last look: (sql, max_rows).
-fn peeks(h: &mut Harness) -> Vec<(String, usize)> {
+pub(crate) fn peeks(h: &mut Harness) -> Vec<(String, usize)> {
     h.sent()
         .into_iter()
         .filter_map(|c| match c {
@@ -30,18 +30,18 @@ fn peeks(h: &mut Harness) -> Vec<(String, usize)> {
 }
 
 /// The answer to the active tab's peek in flight.
-fn peeked(h: &mut Harness, result: Result<PeekedRows, DbError>) {
+pub(crate) fn peeked(h: &mut Harness, result: Result<PeekedRows, DbError>) {
     let id = h.app.tab().exec.query_id;
     let index = h.app.tabs.active_index();
     h.tab_db(index, DbEvent::Peeked { id, result });
 }
 
-fn user_columns() -> Vec<ColumnMeta> {
+pub(crate) fn user_columns() -> Vec<ColumnMeta> {
     vec![int_from("id", USERS, 1), text_from("email", USERS, 2), text_from("name", USERS, 3)]
 }
 
 /// User 7 as the peek reads it.
-fn ada(h: &mut Harness) {
+pub(crate) fn ada(h: &mut Harness) {
     let rows = vec![vec![s("7"), s("ada@example.test"), s("Ada Byrne")]];
     peeked(h, Ok(PeekedRows { columns: user_columns(), rows, more: false }));
 }
@@ -55,13 +55,13 @@ fn item_columns() -> Vec<ColumnMeta> {
 }
 
 /// `n` lines of order 5, as the peek reads them.
-fn items(h: &mut Harness, n: usize, more: bool) {
+pub(crate) fn items(h: &mut Harness, n: usize, more: bool) {
     let rows = (1..=n).map(|i| vec![s("5"), Some(i.to_string()), Some((300 + i).to_string())]).collect();
     peeked(h, Ok(PeekedRows { columns: item_columns(), rows, more }));
 }
 
 /// `n` orders (ids from 1, each of user 7, 8, 9 in turn), the grid on row `row`, column `col`.
-fn many_orders(n: usize, row: usize, col: usize) -> Harness {
+pub(crate) fn many_orders(n: usize, row: usize, col: usize) -> Harness {
     let columns = vec![int_from("id", ORDERS, 1), int_from("user_id", ORDERS, 2), text_from("status", ORDERS, 3)];
     let rows = (1..=n).map(|i| vec![Some(i.to_string()), Some((7 + i % 3).to_string()), s("paid")]).collect();
     let mut h = result_with(Some(keys()), "SELECT id, user_id, status FROM shop.orders", columns, rows, col);
@@ -72,7 +72,7 @@ fn many_orders(n: usize, row: usize, col: usize) -> Harness {
 }
 
 /// The screen's line holding `text` (its row), and where `text` starts on it.
-fn find(screen: &str, text: &str) -> Option<(u16, u16)> {
+pub(crate) fn find(screen: &str, text: &str) -> Option<(u16, u16)> {
     screen.lines().enumerate().find_map(|(y, l)| {
         let at = l.find(text)?;
         Some((y as u16, datarig_tui::text::width(&l[..at]) as u16))

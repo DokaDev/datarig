@@ -149,6 +149,8 @@ pub(crate) fn draw_workspace(f: &mut Frame, app: &mut App) -> Option<(u16, u16)>
     if let Some(area) = results_area {
         draw_results_pane(app, area, f.buffer_mut());
     }
+    // A peek the results did not draw closes here, so the status line says why in this frame.
+    app.peek_frame_end();
     // The paging arrows: highlighted under the pointer, unless they moved since.
     if (app.layout.page_prev, app.layout.page_next) != old_pages
         && matches!(app.pointer_on, Some(PointerOn::PagePrev | PointerOn::PageNext))
@@ -1757,7 +1759,9 @@ fn draw_peek(app: &mut App, area: Rect, buf: &mut Buffer) {
     let Some(p) = t.peek.as_deref() else { return };
     let rect = Rect { y: g.y, height: g.height, ..area };
     let w = rect.width as usize;
-    let lines = area.height.saturating_sub(2) as usize;
+    // The grid's data lines as it laid them out (its rows and the peek's): the area it was
+    // drawn in may be shorter than the results (a note or the search's line below it).
+    let lines = t.grid.page_rows + g.height as usize;
     let key = |a: RA| app.key_for(crate::app::action::Action::Relations(a), Ctx::GridPeek);
     let (close, again) = (key(RA::PeekClose), key(RA::PeekRead));
     let open = key(match p.open.way {
@@ -1791,7 +1795,8 @@ fn draw_peek(app: &mut App, area: Rect, buf: &mut Buffer) {
         buf.set_stringn(x, y, "─".repeat(fill), fill, rule_style);
         let rx = x + fill as u16;
         buf.set_stringn(rx, y, &right, w.saturating_sub(width(&head) + fill), words_style);
-        if !right.is_empty() {
+        // Its last `─`, where the peek is wide enough for it.
+        if !right.is_empty() && usize::from(rx) + width(&right) <= usize::from(rect.right()) {
             buf.set_stringn(rx + width(&right) as u16 - 1, y, "─", 1, rule_style);
         }
     };

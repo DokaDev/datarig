@@ -146,17 +146,26 @@ way, its value is underlined in that colour and the hint line offers `K` with "p
 
 While it is open the peek has the keys: the moves move in its rows, `Enter` views a cell, `y` and
 `Y` copy a cell or a row, `g d` or `g r` open its rows in a table tab, `r` reads them again, and
-`Esc` or `q` close it (the outer rows scroll back to where they were). It is read only and one
-level deep: a key that changes a row, or `K` again, says how to open it in a tab instead. It also
-closes when the focus leaves the grid, another tab is shown, or the outer rows change.
+`Esc` or `q` close it (the outer rows scroll back to where they were). It is read only and one level
+deep: a key that changes a row, or `K` again, says how to open it in a tab instead. The leader keys
+and the command line copy its cell as TSV (`Space r y t`, `:copy tsv selection`) and say so for any
+other copy; what acts on the outer rows (their filter, sort, columns, pages, export or changes, the
+action menu) says to close the peek first. A right click on the results closes it and opens the
+outer grid's menu. It also closes when the focus leaves the grid, another tab is shown, the outer
+rows change, or the results pane no longer has room for it.
 
-The rows are read on the tab's own session, as a count is, never as a run: the tab's result and
-its pages stay as they are, and inside the tab's transaction the peek sees its changes. The read
-goes through the checks of a run (read-only rules, statements that ask first), and waits at most
-2 seconds for a row another session is changing: it then says Locked, and `r` reads it again.
-Nothing opens, and the status line says why, for every reason `g d` and `g r` give, while the tab
-runs, when the results pane has too little room for it (`g d` or `g r` still open a tab), and when
-the session cannot read it now:
+The rows are read on the tab's own session, as a count is, never as a run: the tab's result and its
+pages stay as they are, and inside the tab's transaction the peek sees its changes. The read goes
+through the checks of a run (read-only rules, statements that ask first) and of a table tab's
+filter, and reads the rows in the order of the table's primary key, else of its shortest unique key
+of NOT NULL columns, so the first 100 are the same each time (a table with neither: in the server's
+order). On PostgreSQL, MySQL, MariaDB and SQL Server it waits at most 2 seconds for a row another
+session is changing: it then says Locked, and `r` reads it again. On SQLite it waits for a file
+another connection has locked as long as the tab's session does (the profile's lock wait limit, else
+a quarter of a second), then says in the peek why it read nothing; `r` reads it again. Nothing
+opens, and the status line says why, for every reason `g d` and `g r` give, while the tab runs, when
+the results pane has too little room for it (`g d` or `g r` still open a tab), and when the session
+cannot read it now:
 
 - MySQL and MariaDB, while the tab's result is still being read: read the rest of it or run it
   again first;

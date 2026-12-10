@@ -16,6 +16,7 @@
 //! they were), and with anything that takes the outer rows or the focus away
 //! ([`App::sweep_peek`]).
 
+use super::copy::{CopyFormat, CopyScope};
 use super::follow_key::{Choice, FollowOpen, Way};
 use super::relations::RelationsAction as RA;
 use super::tabs::ResultView;
@@ -37,6 +38,15 @@ pub enum PeekState {
     Rows(Box<ResultSet>),
     /// Why it read nothing.
     Failed(Msg),
+}
+
+/// The row `K` was pressed on: the chooser's pick peeks only while the cursor is still there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeekFrom {
+    pub tab: TabId,
+    pub result: u64,
+    pub page: usize,
+    pub row: usize,
 }
 
 /// A peek below the grid's row.
@@ -157,13 +167,8 @@ impl App {
         if self.tabs.is_empty() {
             return;
         }
-        if self.tab_busy(self.tab().id) {
-            // A result still being read (MySQL and MariaDB read a held one to its end at once):
-            // said as the session would answer a peek then.
-            if self.tab().exec.running.is_some_and(|r| r.fetch) {
-                return self.flash(Notice::new(Label::PeekResultHeld, Level::Warning));
-            }
-            return self.flash_busy();
+        if self.peek_busy() {
+            return;
         }
         let (way, choices) = match self.follow_choices(Way::Referenced) {
             Ok(c) => (Way::Referenced, c),
@@ -175,10 +180,8 @@ impl App {
             }
             Err(off) => return self.flash(off.notice),
         };
-        // The data lines as drawn last: the cursor's row, a peek of one row and a line more.
-        if self.tab().grid.page_rows < PEEK_MIN_LINES {
-            let key = self.open_key(way);
-            return self.flash(Notice::new(Msg::PeekTooSmall { key }, Level::Warning));
+        if self.peek_no_room(way) {
+            return;
         }
         if let [(_, choice)] = choices.as_slice() {
             return match choice.clone() {
@@ -189,28 +192,92 @@ impl App {
         self.choose_key(way, choices, true);
     }
 
-    /// The key picked in the chooser `K` opened: peeked at, or why not is said.
-    pub(super) fn peek_picked(&mut self, choices: Vec<Choice>, value: Option<String>) {
+    /// The tab runs (a peek reads on its session): said, `true`.
+    fn peek_busy(&mut self) -> bool {
+        if !self.tab_busy(self.tab().id) {
+            return false;
+        }
+        // A result still being read (MySQL and MariaDB read a held one to its end at once):
+        // said as the session would answer a peek then.
+        if self.tab().exec.running.is_some_and(|r| r.fetch) {
+            self.flash(Notice::new(Label::PeekResultHeld, Level::Warning));
+        } else {
+            self.flash_busy();
+        }
+        true
+    }
+
+    /// Too few data lines (as drawn last) for the cursor's row, a peek of one row and a line
+    /// more: said with the key that opens it in a tab, `true`.
+    fn peek_no_room(&mut self, way: Way) -> bool {
+        if self.tab().grid.page_rows >= PEEK_MIN_LINES {
+            return false;
+        }
+        let key = self.open_key(way);
+        self.flash(Notice::new(Msg::PeekTooSmall { key }, Level::Warning));
+        true
+    }
+
+    /// The row `K` peeks from: the active tab's, its result, page and cursor row.
+    pub(super) fn peek_from(&self) -> Option<PeekFrom> {
+        let t = self.tab();
+        let Results::Rows(rs) = &t.results else { return None };
+        Some(PeekFrom { tab: t.id, result: rs.id, page: t.grid.page, row: t.grid.row })
+    }
+
+    /// The key picked in the chooser `K` opened on row `from`: peeked at after the checks `K`
+    /// makes, while the cursor is still on that row; or why not is said.
+    pub(super) fn peek_picked(&mut self, choices: Vec<Choice>, from: Option<PeekFrom>, value: Option<String>) {
         let Some(choice) = value.and_then(|v| v.parse::<usize>().ok()).and_then(|i| choices.into_iter().nth(i)) else {
             return;
         };
-        match choice {
-            Ok(open) => self.peek_start(open),
-            Err(off) => self.flash(off.notice),
+        let open = match choice {
+            Ok(open) => open,
+            Err(off) => return self.flash(off.notice),
+        };
+        if self.tabs.is_empty() || self.peek_busy() {
+            return;
         }
+        if from.is_none() || self.peek_from() != from {
+            let key = self.key_for(Action::Relations(RA::Peek), Ctx::Grid);
+            return self.flash(Notice::new(Msg::PeekRowChanged { key }, Level::Warning));
+        }
+        if self.peek_no_room(open.way) {
+            return;
+        }
+        self.peek_start(open);
     }
 
-    /// The statement that reads the rows of key `o` on tab `id`'s session, past the checks a
-    /// count goes by; or why there is none.
+    /// The statement that reads the rows of key `o` on tab `id`'s session, in the order of the
+    /// table's key, past the checks of a table tab's filter and those a count goes by; or why
+    /// there is none.
     fn peek_sql(&self, id: TabId, pid: ProfileId, o: &FollowOpen) -> Result<String, Notice> {
         let d = self.tab_dialect(id);
         let table =
             TableName { database: o.database.clone(), schema: o.table.schema.clone(), name: o.table.name.clone() };
-        let q =
-            Query { filter: Some(query::Filter { text: o.filter.clone(), recognised: None }), ..Query::table(table) };
-        let sql = query::compile(&q, &query::Target::new(d, Vec::new())).sql;
         let refused = |why: String| Notice::new(Msg::PeekFailed { error: why }, Level::Warning);
         let Some(t) = self.tabs.get(id) else { return Err(refused(String::new())) };
+        let target = query::Target::new(d, Vec::new());
+        // The filter as a table tab's is checked (it is written here, never typed): anything
+        // but a plain verdict is refused.
+        let read_only = self.read_only(pid);
+        match query::check_filter(&o.filter, &table, &target, &self.classifier(id), read_only) {
+            Ok(query::FilterVerdict::Clear) => {}
+            Ok(query::FilterVerdict::NeedsConfirm(_)) => {
+                return Err(refused(self.i18n.label(Label::RepeatWrites).to_string()));
+            }
+            Err(r) => return Err(refused(super::table_query::refusal_why(&self.i18n, &r))),
+        }
+        let order = peek_order(self.tab_keys(t), &o.table)
+            .into_iter()
+            .map(|col| query::OrderKey { col, dir: query::Dir::Asc, nulls: None, origin: query::KeyOrigin::User })
+            .collect();
+        let q = Query {
+            filter: Some(query::Filter { text: o.filter.clone(), recognised: None }),
+            order,
+            ..Query::table(table)
+        };
+        let sql = query::compile(&q, &target).sql;
         t.exec.prepared.repeatable(&sql).map_err(|r| refused(self.i18n.msg(&super::pages::why(&r)).to_string()))?;
         let statements = vec![sql.clone()];
         if let Some(n) = self.unsupported(id, &statements).or_else(|| self.read_only_refusal(id, pid, &statements)) {
@@ -226,6 +293,10 @@ impl App {
     fn peek_start(&mut self, open: FollowOpen) {
         let id = self.tab().id;
         let Some(pid) = self.tab().profile else { return };
+        // Never a peek left reading: the tab's session is free before it opens.
+        if self.peek_busy() {
+            return;
+        }
         let sql = match self.peek_sql(id, pid, &open) {
             Ok(sql) => sql,
             Err(n) => return self.flash(n),
@@ -374,10 +445,36 @@ impl App {
         }
     }
 
+    /// Before a frame is drawn: no peek is on screen yet (no area takes the
+    /// pointer).
+    pub(crate) fn peek_frame_start(&mut self) {
+        for p in self.tabs.iter_mut().filter_map(|t| t.peek.as_deref_mut()) {
+            p.area = Rect::default();
+        }
+    }
+
+    /// After a frame is drawn: a peek it did not draw (the results pane or the screen too short
+    /// for it, another view in its place) closes and says so, so that no key, copy or click acts
+    /// on rows not on screen.
+    pub(crate) fn peek_frame_end(&mut self) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let Some(way) = self.tab().peek.as_deref().filter(|p| p.area.height == 0).map(|p| p.open.way) else {
+            return;
+        };
+        self.peek_close(true);
+        self.tab_mut().grid.gap = None;
+        let key = self.open_key(way);
+        self.flash(Notice::new(Msg::PeekTooSmall { key }, Level::Warning));
+    }
+
     /// An action while the peek has the keys: its own, and the grid's it takes over; `false`
     /// for any other (it runs as usual).
     pub(super) fn peek_action(&mut self, a: Action) -> bool {
         match a {
+            // The format `y` and `Y` copy in is the outer grid's; the peek's is TSV.
+            Action::Grid(GridAction::CopyDefault) => self.peek_copy_only(),
             Action::Grid(g) => self.peek_grid(g),
             Action::Relations(RA::Referenced | RA::Referencing) => {
                 let Some(open) = self.tab().peek.as_ref().map(|p| p.open.clone()) else { return false };
@@ -388,11 +485,146 @@ impl App {
             Action::Relations(RA::PeekClose) => self.peek_close(true),
             Action::Relations(RA::PeekRead) | Action::RunStatement => self.peek_send(),
             Action::Edit(_) => self.peek_read_only(),
-            // Its few rows are not searched.
-            Action::GridSearch(_) => {}
-            _ => return false,
+            // The selection's copy is the peek's cell (TSV); other formats are the outer grid's.
+            Action::Copy(CopyScope::Selection, CopyFormat::Tsv | CopyFormat::TsvPlain) => self.peek_copy(false),
+            Action::Copy(CopyScope::Selection, _) => self.peek_copy_only(),
+            // What acts on the outer rows, their cursor, view, columns or query (or a menu of
+            // them): not while the peek has the keys.
+            Action::Copy(CopyScope::Fetched, _)
+            | Action::GridSearch(_)
+            | Action::OpenMenu
+            | Action::DetailStep(_)
+            | Action::ResultTab(_)
+            | Action::PageNext
+            | Action::PagePrev
+            | Action::CountRows
+            | Action::ExplainAsPlan
+            | Action::Plan(_)
+            | Action::Chart(_)
+            | Action::Relations(_)
+            | Action::Export
+            | Action::Table(_)
+            | Action::Changes(_) => self.peek_not_here(),
+            // The app, the tabs, the other panes, the editor, the session: as usual (what takes
+            // the outer rows or the focus away closes the peek, [`App::sweep_peek`]; a results
+            // pane too short for it, [`App::peek_frame_end`]).
+            Action::CancelQuery
+            | Action::OpenCommands
+            | Action::ShowCompletions
+            | Action::ExternalEdit
+            | Action::Suspend
+            | Action::FormatSql
+            | Action::ToggleComment
+            | Action::DismissOnboarding
+            | Action::TabMenu
+            | Action::NewProfile
+            | Action::TestConnection
+            | Action::TestCurrent
+            | Action::QuickConnect
+            | Action::EditProfile
+            | Action::DuplicateProfile
+            | Action::EditCurrent
+            | Action::Disconnect
+            | Action::DisconnectCurrent
+            | Action::ReconnectCurrent
+            | Action::TxCommit
+            | Action::TxRollback
+            | Action::TxSummary
+            | Action::OpenConsole
+            | Action::SetTabConnection
+            | Action::SetTabContext
+            | Action::SetLanguage(_)
+            | Action::FocusNext
+            | Action::FocusPrev
+            | Action::Quit
+            | Action::SetIcons(_)
+            | Action::ToggleIcons
+            | Action::SetDefaultSource(_)
+            | Action::Help
+            | Action::HelpAll
+            | Action::WhatsNew
+            | Action::UpdateStatus
+            | Action::PaneBack
+            | Action::Zoom
+            | Action::ToggleExplorer
+            | Action::ExplorerWidth(_)
+            | Action::NewTab
+            | Action::CloseTab
+            | Action::ReopenTab
+            | Action::TabList
+            | Action::NextTab
+            | Action::PrevTab
+            | Action::GotoTab(_)
+            | Action::MoveTab(_)
+            | Action::GrabTab
+            | Action::ScriptSave
+            | Action::ScriptSaveAs
+            | Action::ScriptRename
+            | Action::ScriptOpen
+            | Action::FileOpen
+            | Action::FileSaveAs
+            | Action::ScriptDelete
+            | Action::PickKeyFile
+            | Action::PickExportPath
+            | Action::NewTunnel
+            | Action::NewEnvironment
+            | Action::NewSession
+            | Action::SaveAsTunnel
+            | Action::SessionView
+            | Action::FormSessionView
+            | Action::OpenSettings
+            | Action::ToggleDetail
+            | Action::DetailTab
+            | Action::Explorer(_)
+            | Action::Panel(_)
+            | Action::ReloadDdl
+            | Action::DdlToConsole
+            | Action::CopyDdl
+            | Action::Explain(_)
+            | Action::Monitor(_)
+            | Action::FilterDialog(_) => return false,
         }
         true
+    }
+
+    /// An action on the outer rows while the peek has the keys: said, nothing acts.
+    fn peek_not_here(&mut self) {
+        let close = self.key_for(Action::Relations(RA::PeekClose), Ctx::GridPeek);
+        self.flash(Notice::new(Msg::PeekNotHere { close }, Level::Info));
+    }
+
+    /// A copy in another format than the peek's: said, with the keys that copy in it.
+    fn peek_copy_only(&mut self) {
+        let key = |a: Action| self.key_for(a, Ctx::GridPeek);
+        let (cell, row) = (key(Action::Grid(GridAction::CopyCell)), key(Action::Grid(GridAction::CopyRow)));
+        let close = key(Action::Relations(RA::PeekClose));
+        self.flash(Notice::new(Msg::PeekCopyOnly { cell, row, close }, Level::Info));
+    }
+
+    /// A command of the command line while the peek has the keys: one that acts on the outer
+    /// rows is refused (`Err`, said on the command line); a copy of the selection as TSV copies
+    /// the peek's cell (`Ok(true)`); any other runs as usual (`Ok(false)`).
+    pub(super) fn peek_command(&mut self, command: super::command::Command, arg: &str) -> Result<bool, Notice> {
+        use super::command::Command as C;
+        let close = self.key_for(Action::Relations(RA::PeekClose), Ctx::GridPeek);
+        let words: Vec<String> = arg.split_whitespace().map(str::to_lowercase).collect();
+        match command {
+            // Every table's history: not the outer rows'.
+            C::Filter if words == ["history", "clear", "all"] => Ok(false),
+            C::Where | C::OrderBy | C::Filter | C::Export => Err(Notice::new(Msg::PeekNotHere { close }, Level::Error)),
+            C::Copy => {
+                let tsv = words.first().and_then(|w| CopyFormat::parse(w)).is_some_and(|f| f == CopyFormat::TsvPlain);
+                if tsv && words.len() == 2 && words[1] == CopyScope::Selection.name() {
+                    self.overlays.close(OverlayKind::Commands);
+                    self.peek_copy(false);
+                    return Ok(true);
+                }
+                let key = |a: Action| self.key_for(a, Ctx::GridPeek);
+                let (cell, row) = (key(Action::Grid(GridAction::CopyCell)), key(Action::Grid(GridAction::CopyRow)));
+                Err(Notice::new(Msg::PeekCopyOnly { cell, row, close }, Level::Error))
+            }
+            _ => Ok(false),
+        }
     }
 
     /// A key that changes rows, in the peek: said, nothing changes.
@@ -443,7 +675,7 @@ impl App {
             }
             GridAction::CopyCell => self.peek_copy(false),
             GridAction::CopyRow => self.peek_copy(true),
-            // No selection, no other copy format in a peek.
+            // No selection in a peek; its copy format is TSV ([`App::peek_copy_only`]).
             GridAction::CopyDefault | GridAction::Select | GridAction::SelectRows | GridAction::SelectAll => {}
         }
     }
@@ -514,6 +746,10 @@ impl App {
             self.peek_close(false);
             return false;
         }
+        // Its bottom line (its keys) is no row of it.
+        if y + 1 == p.area.y + p.area.height {
+            return true;
+        }
         let hit = match &p.state {
             PeekState::Rows(rs) => p.grid.click(x, y, rs.rows.len()),
             _ => false,
@@ -542,6 +778,22 @@ impl App {
         }
         true
     }
+}
+
+/// The columns a peek of `table` is ordered by, so the rows read (and the first ones of more)
+/// are the same each time: its primary key, else its shortest unique key of `NOT NULL` columns
+/// (the first of that length); none when the keys do not say (an unordered read).
+fn peek_order(keys: &super::conn::Keys, table: &super::tabs::TableRef) -> Vec<String> {
+    let super::conn::Keys::Loaded(k, _) = keys else { return Vec::new() };
+    let Some(t) = k.table_id(&table.schema, &table.name).and_then(|id| k.table(id)) else { return Vec::new() };
+    let Some(sets) = t.key_sets.as_ref().filter(|_| !t.keys_unknown) else { return Vec::new() };
+    let not_null = |key: &&Vec<i16>| key.iter().all(|n| t.columns.get(n).is_some_and(|c| c.not_null == Some(true)));
+    let key = sets
+        .primary
+        .as_ref()
+        .or_else(|| sets.unique.iter().filter(|k| !k.is_empty()).filter(not_null).min_by_key(|k| k.len()));
+    key.and_then(|key| key.iter().map(|n| t.columns.get(n).map(|c| c.name.clone())).collect::<Option<Vec<_>>>())
+        .unwrap_or_default()
 }
 
 /// Whether (x, y) is in `r`.

@@ -685,6 +685,10 @@ impl App {
     }
 
     fn run_command_here(&mut self, spec: &'static CommandSpec, arg: &str) -> Result<(), Notice> {
+        // A peek has the keys: a command on the outer rows is refused, a copy may be its own.
+        if self.peek_focused() && self.peek_command(spec.command, arg)? {
+            return Ok(());
+        }
         let name = spec.name.to_string();
         let err = |m: Msg| Err(Notice::new(m, Level::Error));
         match (spec.command, spec.action) {

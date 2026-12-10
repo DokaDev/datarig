@@ -34,6 +34,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     app.note_top();
     f.buffer_mut().set_style(area, th.base());
+    // A peek takes the keys only while it is drawn ([`App::peek_frame_end`]).
+    app.peek_frame_start();
     if area.width < MIN_W || area.height < MIN_H {
         app.layout = Layout { too_small: true, ..Layout::default() };
         // Nothing of the filter dialog is drawn: its values are not either.
@@ -48,10 +50,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         if see_through(app) {
             th.unpaint(f.buffer_mut(), area);
         }
+        app.peek_frame_end();
         return;
     }
     let cursor = draw_screen(f, app);
     draw_overlays(f, app, cursor);
+    app.peek_frame_end();
 }
 
 /// `ui.background = "terminal"`: the workspace leaves the terminal's own background showing

@@ -298,7 +298,7 @@ impl App {
             hover: None,
             press: Default::default(),
             purpose: match peek {
-                true => ChooserPurpose::PeekKey(choices.into_iter().map(|(_, c)| c).collect()),
+                true => ChooserPurpose::PeekKey(choices.into_iter().map(|(_, c)| c).collect(), self.peek_from()),
                 false => ChooserPurpose::FollowKey(choices.into_iter().map(|(_, c)| c).collect()),
             },
         }));
