@@ -412,7 +412,7 @@ fn a_link_at_the_file_is_never_followed() {
     for target in [elsewhere.clone(), state.0.join("nowhere.toml")] {
         let _ = std::fs::remove_file(state.file());
         std::os::unix::fs::symlink(&target, state.file()).unwrap();
-        let mut h = users(&cfg, Some(&state));
+        let mut h = relaunch(&state.0, || users(&cfg, Some(&state)));
         ran(&mut h, "id > 1");
         let s = said(&mut h);
         assert!(s.contains("Filter history unavailable") && s.contains("not a plain file"), "{s}");
@@ -452,7 +452,7 @@ fn the_error_log_is_written_off_the_ui_thread() {
     drop(h);
 
     std::fs::remove_file(state.file()).unwrap();
-    let mut h = users(&cfg, Some(&state));
+    let mut h = relaunch(&state.0, || users(&cfg, Some(&state)));
     let lock = |mode| std::fs::set_permissions(&state.0, std::fs::Permissions::from_mode(mode)).unwrap();
     lock(0o500);
     let root = std::fs::write(state.0.join("probe"), "").is_ok();
@@ -624,7 +624,7 @@ fn a_clear_that_could_not_be_written_is_written_again() {
     h.app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(h);
     fh::save(&state.file(), &seed).unwrap();
-    let mut h = users(&cfg, Some(&state));
+    let mut h = relaunch(&state.0, || users(&cfg, Some(&state)));
     lock(0o500);
     h.command("filter history clear all");
     h.keys("y");
@@ -648,7 +648,7 @@ fn a_clear_asked_again_waits_for_the_write_on_its_way() {
     let lock = |mode| std::fs::set_permissions(&state.0, std::fs::Permissions::from_mode(mode)).unwrap();
     for fails in [false, true] {
         fh::save(&state.file(), &seed).unwrap();
-        let mut h = users(&cfg, Some(&state));
+        let mut h = relaunch(&state.0, || users(&cfg, Some(&state)));
         if fails {
             lock(0o500);
             if std::fs::write(state.0.join("probe"), "").is_ok() {

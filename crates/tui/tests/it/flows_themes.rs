@@ -514,7 +514,7 @@ fn a_theme_file_that_does_not_list_every_token_is_said_once_and_theme_update_add
     let drawn = (*h.app.theme).clone();
     drop(h);
     // Said once: the next launch does not.
-    let mut h = launched_with_state(&s.config(), &state);
+    let mut h = relaunch(&state, || launched_with_state(&s.config(), &state));
     assert!(!notices(&h).iter().any(|(t, _)| t.contains("does not list")), "{:?}", notices(&h));
     let kept = std::fs::read_to_string(state.join(datarig_core::shown::FILE)).unwrap();
     assert!(!kept.contains("mine"), "an opaque id, no name: {kept}");

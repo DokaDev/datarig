@@ -434,7 +434,7 @@ fn usage_is_written_with_the_workspace_and_read_at_the_next_launch() {
         assert!(!text.contains(absent), "{absent}: {text}");
     }
     drop(h);
-    let h = launch_at(&test_db_config(), &state);
+    let h = relaunch(&state.0, || launch_at(&test_db_config(), &state));
     assert_eq!(h.app.tips.usage.count(Via::Key, "help.context"), 1);
 }
 
@@ -447,7 +447,7 @@ fn dismissing_the_first_steps_is_saved_at_once() {
     let text = std::fs::read_to_string(state.usage()).unwrap();
     assert!(text.contains("onboarding = \"done\""), "{text}");
     drop(h);
-    let h = launch_at(&no_profiles(), &state);
+    let h = relaunch(&state.0, || launch_at(&no_profiles(), &state));
     assert!(!h.app.onboarding_shown());
 }
 
@@ -525,7 +525,7 @@ fn returning_users_get_no_first_steps_and_newcomers_do() {
     h.ctrl('q');
     assert!(state.usage().exists());
     drop(h);
-    let h = launch_at(&test_db_config(), &state);
+    let h = relaunch(&state.0, || launch_at(&test_db_config(), &state));
     assert!(h.app.onboarding_shown());
 }
 

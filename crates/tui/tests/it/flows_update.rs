@@ -152,7 +152,7 @@ fn the_check_waits_for_the_first_frame_keeps_its_attempt_first_and_runs_once_a_d
     drop(h);
     // The next launch the same day: no request, and the notice from what is kept.
     let fetch2 = FakeFetch::new(newer());
-    let (mut h, mut rx) = launch(&s.config(), Some(&s), &[], fetch2.clone());
+    let (mut h, mut rx) = relaunch(&s.0, || launch(&s.config(), Some(&s), &[], fetch2.clone()));
     assert_eq!(h.overlay_kind(), Some(OverlayKind::UpdateNotice));
     h.app.first_frame_drawn();
     quiet(&mut rx);
@@ -273,7 +273,7 @@ fn the_notice_closes_skips_or_turns_the_checks_off() {
     assert_eq!(h.overlay_kind(), None);
     assert_eq!(s.state().reminded.map(|r| r.0), Some(v("99.0.0")));
     drop(h);
-    let (h, _rx) = launch(&s.config(), Some(&s), &[], FakeFetch::new(newer()));
+    let (h, _rx) = relaunch(&s.0, || launch(&s.config(), Some(&s), &[], FakeFetch::new(newer())));
     assert_eq!(h.overlay_kind(), None, "not again within a week");
     // Skip this version.
     let s = State::new("skip");

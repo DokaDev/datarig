@@ -842,7 +842,7 @@ fn the_new_order_is_written_at_once_and_comes_back_on_restart() {
     assert!(ws.contains("active = 0"), "{ws}");
     // A crash (no quit): the order and the console numbers come back, the same tab active.
     drop(h);
-    let h = launch(&dirs);
+    let h = relaunch(&dirs.root.join("state"), || launch(&dirs));
     assert_eq!(texts(&h), ["c", "a", "b"]);
     assert_eq!(console_nos(&h), [3, 1, 2]);
     assert_eq!(h.app.tabs.active_index(), 0);

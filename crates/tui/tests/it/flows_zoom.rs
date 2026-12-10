@@ -350,7 +350,7 @@ fn the_explorers_layout_survives_a_restart() {
     assert!(text.contains("maximized = true"), "{text}");
     drop(h);
 
-    let mut h = launch(&cfg, &state);
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
     assert_eq!((h.app.explorer.hidden, h.app.explorer.width), (true, Some(44)));
     h.draw(160, 45);
     assert_eq!(h.app.layout.tree.width, 0);

@@ -228,7 +228,7 @@ fn quit_asks_nothing_and_the_next_start_brings_the_unsaved_text_back() {
     assert!(h.app.quit, "no question");
     drop(h);
     assert_eq!(std::fs::read(&file).unwrap(), b"select 1;\n", "the file as it was");
-    let mut h = launch(&cfg, &dirs);
+    let mut h = relaunch(&dirs.0.join("state"), || launch(&cfg, &dirs));
     assert!(text(&h).contains("select 'kept';"), "the unsaved text wins\n{}", h.screen(120, 40));
     assert!(h.screen(120, 40).contains("query.sql *"), "with its star\n{}", h.screen(120, 40));
 }
@@ -565,7 +565,7 @@ fn restore_keeps_a_gone_file_with_its_text_and_asks_about_a_changed_one() {
     std::fs::remove_file(&gone).unwrap();
     std::fs::remove_file(&clean).unwrap();
     std::fs::write(&changed, b"select 'outside';\n").unwrap();
-    let mut h = launch(&cfg, &dirs);
+    let mut h = relaunch(&dirs.0.join("state"), || launch(&cfg, &dirs));
     let names: Vec<String> = h.app.tabs.iter().filter_map(|t| t.doc.file.as_ref().map(|f| f.name())).collect();
     assert!(names.contains(&"gone.sql".to_string()) && !names.contains(&"clean.sql".to_string()), "{names:?}");
     let said = notices(&h).join("\n");
@@ -768,7 +768,7 @@ fn a_file_tab_saved_as_a_query_becomes_that_saved_query() {
     assert!(h.app.tab().doc.file.is_none(), "no file any more");
     h.command("qa");
     drop(h);
-    let h = launch(&cfg, &dirs);
+    let h = relaunch(&dirs.0.join("state"), || launch(&cfg, &dirs));
     assert!(h.app.tabs.iter().any(|t| t.script() == Some("report.sql")), "the saved query comes back");
     assert!(h.app.tabs.iter().all(|t| t.doc.file.is_none()), "not the file");
 }
