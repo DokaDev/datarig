@@ -5,7 +5,8 @@
 //! session is: inside the user's transaction block it reads there (seeing what the block
 //! changed, from one state of the file for the block's whole life); outside it, the statement is
 //! a transaction of its own, which ends with it, so no lock of the file is left once it answered.
-//! A wait for a file another connection locks is the session's (its lock wait limit, else none).
+//! A wait for a file another connection locks is the session's (its lock wait limit, else
+//! [`crate::OWN_READS_WAIT`]).
 //!
 //! A count's time limit stops it at its next steps (the progress handler, as a cancel does):
 //! [`DbError::TimedOut`]. An export sends its rows to the export's channel a batch at a time,

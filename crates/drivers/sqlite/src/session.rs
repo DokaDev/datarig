@@ -39,6 +39,23 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 /// Steps of the library's virtual machine between two looks of the progress handler.
 const STEPS_BETWEEN_LOOKS: i32 = 1000;
 
+/// How long a query session waits for a file another connection locks when the profile has no
+/// lock wait limit. The app's own metadata session reads the file too (at connect, and for the
+/// explorer), each read holding it for a few milliseconds (a file of 2000 tables: a write waited
+/// at most 35 ms beside the connect's reads in a debug build): a write must not fail for those.
+/// A lock held longer than this is another program's, and fails the statement as before.
+pub const OWN_READS_WAIT: Duration = Duration::from_millis(250);
+
+/// How long the metadata session's first read holds the file before it reads the schema: zero
+/// but in tests, which hold it to show that a write waits for the app's own reads.
+static HOLD_FIRST_META_READ: Mutex<Duration> = Mutex::new(Duration::ZERO);
+
+/// Tests only: hold the next metadata sessions' first read open for `d` (zero: not at all).
+#[doc(hidden)]
+pub fn hold_first_meta_read(d: Duration) {
+    *HOLD_FIRST_META_READ.lock().unwrap_or_else(PoisonError::into_inner) = d;
+}
+
 /// The connection's interrupt handle, once it is open, behind the lock a run takes to start.
 type Gate = Arc<Mutex<Option<InterruptHandle>>>;
 
@@ -186,13 +203,16 @@ fn serve(
         SessionRole::Query | SessionRole::Meta | SessionRole::Monitor => Access::ReadOnly,
     };
     // A query session waits for a file another connection locks as long as its lock wait limit,
-    // and not at all without one; a metadata session never waits.
+    // and briefly without one (the app's own reads: [`OWN_READS_WAIT`]); a metadata session
+    // never waits.
     let busy = match role {
-        SessionRole::Query => opts.lock_wait.unwrap_or(Duration::ZERO),
+        SessionRole::Query => opts.lock_wait.unwrap_or(OWN_READS_WAIT),
         SessionRole::Meta | SessionRole::Monitor => Duration::ZERO,
     };
     let mut conn = match open::open(&file, access, busy) {
         Ok(conn) => conn,
+        // A session that does not wait found the file locked: it did not wait for the lock.
+        Err(e) if busy.is_zero() => return failed(meta::read_error(e)),
         Err(e) => return failed(db_error(e)),
     };
     if access == Access::ReadOnly {
@@ -249,6 +269,12 @@ fn serve(
     };
     if role == SessionRole::Meta {
         // What the explorer and completion start with: the schema, the catalogue, the keys.
+        let hold = *HOLD_FIRST_META_READ.lock().unwrap_or_else(PoisonError::into_inner);
+        if !hold.is_zero() {
+            let _ = s.conn.execute_batch("BEGIN; SELECT count(*) FROM sqlite_schema;");
+            std::thread::sleep(hold);
+            let _ = s.conn.execute_batch("COMMIT");
+        }
         s.send(DbEvent::Schemas(Ok(meta::schemas())));
         s.send(DbEvent::Catalog(meta::catalog(s.conn)));
         s.send(DbEvent::Keys(meta::keys(s.conn)));

@@ -24,3 +24,6 @@ mod session;
 mod values;
 
 pub use driver::SqliteDriver;
+pub use session::OWN_READS_WAIT;
+#[doc(hidden)]
+pub use session::hold_first_meta_read;

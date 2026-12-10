@@ -50,7 +50,7 @@ const OBJECTS_WITH_TEXT: &str = "SELECT name, type, sql FROM main.sqlite_schema 
 
 /// A read's failure as the app hears it: a file another connection holds locked is
 /// [`DbError::Locked`] (the session never waits); the rest is the library's message.
-fn read_error(e: rusqlite::Error) -> DbError {
+pub(crate) fn read_error(e: rusqlite::Error) -> DbError {
     match e.sqlite_error_code() {
         Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => DbError::Locked,
         _ => db_error(e),
