@@ -77,8 +77,9 @@ pub const TERMINAL: Theme = Theme {
     key_fk: Color::Blue,
     // Green, not magenta: the magenta is the warm accent, which lights the Relations view.
     key_uq: Color::Green,
-    // The foreign key's blue: an applied edit is the bright blue.
-    link: Color::Blue,
+    // The bright magenta: the blues are an applied edit's and the foreign key mark's (too close
+    // on many terminals), the cyan a range's, the plain magenta the matches' background.
+    link: Color::LightMagenta,
     mode_normal: Color::Blue,
     mode_insert: Color::Green,
     mode_visual: Color::Magenta,

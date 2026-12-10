@@ -271,6 +271,66 @@ fn the_link_colour_differs_from_every_colour_a_grid_cell_means_something_by() {
     assert!(clashes.is_empty(), "{}", clashes.join("\n"));
 }
 
+/// The family of an ANSI colour: a colour and its bright form (`Blue`, `LightBlue`) are one, and so
+/// are the greys. `None` for the terminal's own colour, an indexed or an RGB one.
+fn ansi_family(c: Color) -> Option<u8> {
+    use Color::*;
+    match c {
+        Red | LightRed => Some(1),
+        Green | LightGreen => Some(2),
+        Yellow | LightYellow => Some(3),
+        Blue | LightBlue => Some(4),
+        Magenta | LightMagenta => Some(5),
+        Cyan | LightCyan => Some(6),
+        Black | DarkGray | Gray | White => Some(0),
+        _ => None,
+    }
+}
+
+/// On a theme of ANSI colours the terminal decides what each one looks like, and a colour and its
+/// bright form often look alike (`Blue` and `LightBlue`). So there the link colour is of another
+/// family than every colour a grid cell's text means something by (the same list as above, text
+/// colours only: a background, such as the matches', does not read as text in that colour).
+#[test]
+fn on_ansi_themes_the_link_colour_is_of_another_family_than_every_cell_text_colour() {
+    let mut clashes = Vec::new();
+    for (name, th) in BUILTINS.iter().copied() {
+        if matches!(th.dim, Dim::Blend { .. }) {
+            continue;
+        }
+        let link = ansi_family(th.link);
+        assert!(link.is_some(), "{name}: link {:?} is not an ANSI colour", th.link);
+        let texts = [
+            ("fg", Some(th.fg)),
+            ("error", Some(th.error)),
+            ("null_fg", Some(th.null_fg)),
+            ("edit_changed", th.edit_changed.fg),
+            ("edit_pending", th.edit_pending.fg),
+            ("edit_inserted", th.edit_inserted.fg),
+            ("edit_deleted", th.edit_deleted.fg),
+            ("edit_applied", th.edit_applied.fg),
+            ("edit_invalid", th.edit_invalid.fg),
+            ("selection", th.selection.fg),
+            ("selection_unfocused", th.selection_unfocused().fg),
+            ("range", th.range.fg),
+            ("grid_cursor_row", th.grid_cursor_row.fg),
+            ("hover", th.hover.fg),
+            ("search_match", th.search_match.fg),
+            ("grid_match", th.grid_match.fg),
+            ("grid_match_current", th.grid_match_current.fg),
+            ("yank_flash", th.yank_flash.fg),
+        ];
+        for (token, c) in texts {
+            if let Some(c) = c
+                && ansi_family(c) == link
+            {
+                clashes.push(format!("{name}: link {:?} vs {token} {c:?}", th.link));
+            }
+        }
+    }
+    assert!(clashes.is_empty(), "{}", clashes.join("\n"));
+}
+
 /// Profile colors are the same in every theme (a profile's color is the user's choice): they
 /// read as text on `dark`'s background and at least as marks (3:1) on every other dark one.
 #[test]
