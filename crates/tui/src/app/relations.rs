@@ -22,6 +22,7 @@ use std::cell::Cell;
 
 pub mod boxes;
 pub mod export;
+pub mod flow;
 pub mod layout;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,19 @@ mod tests;
 thread_local! {
     /// Relations graphs built on this thread since the last [`take_graph_builds`].
     static GRAPH_BUILDS: Cell<u64> = const { Cell::new(0) };
+    /// Relations views laid out on this thread since the last [`take_layout_builds`].
+    static LAYOUT_BUILDS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Relations views laid out on this thread since the last call: a frame that shows the same
+/// view as the one before lays out none.
+pub fn take_layout_builds() -> u64 {
+    LAYOUT_BUILDS.with(|b| b.replace(0))
+}
+
+/// One more view laid out.
+pub(super) fn count_layout_build() {
+    LAYOUT_BUILDS.with(|b| b.set(b.get() + 1));
 }
 
 /// Relations graphs built on this thread since the last call: a read of the keys builds one,

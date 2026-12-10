@@ -18,6 +18,42 @@ use datarig_core::relations::{Card as Count, Graph, Node, Stub};
 /// How far `<` and `>` move the view.
 const PAN_STEP: usize = 8;
 
+/// What a laid out view depends on: the tab, the keys read and the completion catalogue whose
+/// types it shows, its start, its columns, what its cards give up, its width and its focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LayoutKey {
+    tab: TabId,
+    keys: u64,
+    catalog: u64,
+    start: u32,
+    density: Density,
+    fit: Fit,
+    room: Option<usize>,
+    focus: Option<Node>,
+}
+
+/// The views laid out lately, the latest last: a frame draws up to one per [`Fit`], and the
+/// keys lay out one more without a width.
+#[derive(Debug, Default)]
+pub(crate) struct LayoutCache(std::cell::RefCell<Vec<(LayoutKey, Layout)>>);
+
+impl LayoutCache {
+    const KEEP: usize = Fit::ALL.len() + 1;
+
+    fn get(&self, key: &LayoutKey) -> Option<Layout> {
+        self.0.borrow().iter().find(|(k, _)| k == key).map(|(_, l)| l.clone())
+    }
+
+    fn put(&self, key: LayoutKey, l: Layout) {
+        let mut v = self.0.borrow_mut();
+        v.retain(|(k, _)| *k != key);
+        if v.len() >= Self::KEEP {
+            v.remove(0);
+        }
+        v.push((key, l));
+    }
+}
+
 /// A part of the header: `Columns: keys only (c)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadPart {
@@ -214,8 +250,23 @@ impl App {
         // The types of the completion catalogue already read for the tab's database; none sent.
         let catalog = self.conns.catalog_in(t.profile, self.other_database(t));
         let types = (!catalog.relations.is_empty()).then_some(catalog);
-        let l = layout::layout(k, g, id, r.density, fit, types, room, r.focus)?;
+        let key = LayoutKey {
+            tab: t.id,
+            keys: keys.read_id()?,
+            catalog: self.conns.catalog_read_in(t.profile, self.other_database(t)),
+            start: id,
+            density: r.density,
+            fit,
+            room,
+            focus: r.focus,
+        };
+        if let Some(l) = self.relations_layouts.get(&key) {
+            return Some(l);
+        }
+        super::count_layout_build();
         // A start with no links is its card alone; the focus line says it has none.
+        let l = layout::layout(k, g, id, r.density, fit, types, room, r.focus)?;
+        self.relations_layouts.put(key, l.clone());
         Some(l)
     }
 

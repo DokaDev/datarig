@@ -31,7 +31,8 @@
 //! dropped by the next save. `[explorer] size_heat` says whether, and in how many levels, the
 //! explorer colors the estimates of the largest tables of each schema (`on`, its old value,
 //! reads as `3`). `[ui] yank_flash` says whether the cells a copy took from the results grid
-//! flash briefly, `[ui] tips` whether empty places show a tip about a key (always, until the
+//! flash briefly, `[ui] animations` whether parts of the screen move (`auto`: unless the
+//! session is remote), `[ui] tips` whether empty places show a tip about a key (always, until the
 //! key was used, or never; and the welcome panel its first steps), `[ui] changes_view` which
 //! view the Changes tab of a result opens in (its list of changed cells, or its SQL), `[ui]
 //! background` whether the theme paints its background or leaves the terminal's showing.
@@ -415,6 +416,8 @@ struct ExplorerSection {
 struct UiSection {
     #[serde(default)]
     yank_flash: Option<String>,
+    #[serde(default)]
+    animations: Option<String>,
     /// A string, or `true` / `false` written without quotes.
     #[serde(default)]
     tips: Option<toml::Value>,
@@ -834,6 +837,28 @@ impl Choice for YankFlash {
     }
 }
 
+/// `[ui] animations`: whether parts of the screen move (the dash along the Relations view's lit
+/// lines). `auto` (the default) is on, except in a remote session, where each frame crosses
+/// the network.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Animations {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl Choice for Animations {
+    const ALL: &'static [Self] = &[Animations::Auto, Animations::On, Animations::Off];
+    fn as_str(self) -> &'static str {
+        match self {
+            Animations::Auto => "auto",
+            Animations::On => "on",
+            Animations::Off => "off",
+        }
+    }
+}
+
 /// `[history] filters`: whether a table tab keeps the filters and orders it ran in the state
 /// directory, to pick one again (on by default).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1168,6 +1193,8 @@ pub struct Prefs {
     pub size_heat: SizeHeat,
     /// `[ui] yank_flash`.
     pub yank_flash: YankFlash,
+    /// `[ui] animations`.
+    pub animations: Animations,
     /// `[ui] tips`.
     pub tips: Tips,
     /// `[ui] changes_view`.
@@ -1215,6 +1242,7 @@ impl Default for Prefs {
             keychain_access: KeychainAccess::default(),
             size_heat: SizeHeat::default(),
             yank_flash: YankFlash::default(),
+            animations: Animations::default(),
             tips: Tips::default(),
             changes_view: ChangesView::default(),
             background: UiBackground::default(),
@@ -1496,8 +1524,8 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
             )
         })
         .unwrap_or_default();
-    let (ui_flash, ui_tips, ui_changes, ui_background) =
-        f.ui.map(|u| (u.yank_flash, u.tips, u.changes_view, u.background)).unwrap_or_default();
+    let (ui_flash, ui_animations, ui_tips, ui_changes, ui_background) =
+        f.ui.map(|u| (u.yank_flash, u.animations, u.tips, u.changes_view, u.background)).unwrap_or_default();
     let paste_null = f.edit.and_then(|e| e.paste_null);
     let filter_history = f.history.and_then(|h| h.filters);
     let count_timeout = f.results.and_then(|r| r.count_timeout);
@@ -1548,6 +1576,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
             "3, 5, off",
         )?,
         yank_flash: choice("ui.yank_flash", ui_flash, "on, off")?,
+        animations: choice("ui.animations", ui_animations, "auto, on, off")?,
         tips: choice(
             "ui.tips",
             ui_tips.map(|v| match v {
@@ -2052,6 +2081,8 @@ pub fn save(path: &Path, settings: Settings, profiles: Option<Profiles>) -> Resu
     orphans += &nested_setting(&mut doc, "explorer", "size_heat", heat)?;
     let flash = (prefs.yank_flash.as_str().into(), prefs.yank_flash == YankFlash::default());
     orphans += &nested_setting(&mut doc, "ui", "yank_flash", flash)?;
+    let animations = (prefs.animations.as_str().into(), prefs.animations == Animations::default());
+    orphans += &nested_setting(&mut doc, "ui", "animations", animations)?;
     let tips = (prefs.tips.as_str().into(), prefs.tips == Tips::default());
     orphans += &nested_setting(&mut doc, "ui", "tips", tips)?;
     let changes = (prefs.changes_view.as_str().into(), prefs.changes_view == ChangesView::default());

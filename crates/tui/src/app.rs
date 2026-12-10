@@ -22,6 +22,7 @@
 //! that sent them; events of closed or replaced sessions are dropped.
 
 pub mod action;
+pub mod animation;
 pub mod chart;
 pub mod chooser;
 pub mod cmdline;
@@ -110,7 +111,7 @@ pub mod yank_flash;
 pub use cmdline::{CommandItem, CommandLine};
 pub use conn::{
     AUX_IDLE, AuxMeta, CHECKS_RETRY, ChecksCache, Connecting, ConnectionManager, Keys, KeysRead, NodeState,
-    ProfileConn, Queued, TableChecks,
+    ProfileConn, Queued, Stamped, TableChecks,
 };
 pub use conn_test::{ConnTest, TestState, TunnelTest};
 use conn_test::{encryption_text, reached_failures, reached_targets, test_msg};
@@ -482,6 +483,11 @@ pub struct App {
     pub hangul_hint: Option<Instant>,
     /// Cells a copy just took from the result grid, flashing (see [`yank_flash`]).
     pub copy_flash: Option<yank_flash::CopyFlash>,
+    /// The last key, mouse or paste event (the launch until the first): motion stops a while
+    /// after it ([`animation::IDLE`]).
+    last_input: Instant,
+    /// The Relations views laid out, ready for the next frame that shows the same one.
+    relations_layouts: relations::boxes::LayoutCache,
     /// The view of the Changes tab `s` chose for this run (`None`: `[ui] changes_view`).
     pub changes_view: Option<datarig_core::config::ChangesView>,
     /// The active tab's shown result and the revision of its changes as last seen, and since
@@ -812,6 +818,8 @@ impl App {
             keymap_notices: keymap_issues.iter().map(issue_msg).collect(),
             hangul_hint: None,
             copy_flash: None,
+            last_input: Instant::now(),
+            relations_layouts: Default::default(),
             changes_view: None,
             changes_seen: None,
             changes_body: None,
@@ -1143,6 +1151,17 @@ impl App {
     /// the caller).
     pub fn set_clock(&mut self, clock: Clock) {
         self.clock = clock;
+        self.last_input = self.now();
+    }
+
+    /// A key, mouse or paste event came now: what moves on screen moves again, from the
+    /// frame it held when it stopped for want of input.
+    pub(crate) fn input_came(&mut self) {
+        let (now, stopped) = (self.now(), self.last_input + animation::IDLE);
+        if now > stopped {
+            self.relations_flow_resume(now - stopped);
+        }
+        self.last_input = now;
     }
 
     /// Read the local time of day from `time_of_day` (tests pass a fixed one).

@@ -12,6 +12,7 @@ impl App {
             || self.leader_at.is_some()
             || self.quitting.is_some()
             || self.copy_flash.is_some()
+            || self.animation_due(self.now()).is_some()
             || self.pointer.tab_slide.due(self.now()).is_some()
             || self.tabs.iter().any(|t| {
                 matches!(t.exec.paging, Paging::Open { in_block: false, .. }) && self.paging_timeout(t).is_some()
@@ -40,11 +41,12 @@ impl App {
     /// When the event loop should next run [`App::on_tick`] (no timer while
     /// nothing waits for time). While something counts in tenths of a second or animates (a
     /// running statement's time, a connection attempt, a debounce, a key sequence, a flash, the
-    /// quit grace): [`FINE_TICK`] from `now`, or the next frame of a copy's flash or of sliding
-    /// tabs when that is sooner. Otherwise the earliest deadline: a tab's or the workspace's
-    /// autosave, an open portal's idle close, the next frame of a copy's flash (its end when it
-    /// cannot fade) or of sliding tabs, the next second the active tab's countdown shows, and
-    /// the next second of the active tab's open transaction's time. `None`: nothing waits.
+    /// quit grace): [`FINE_TICK`] from `now`, or the next frame of a copy's flash, of sliding
+    /// tabs or of what moves on screen when that is sooner. Otherwise the earliest deadline: a
+    /// tab's or the workspace's autosave, an open portal's idle close, the next frame of a
+    /// copy's flash (its end when it cannot fade), of sliding tabs or of what moves on screen,
+    /// the next second the active tab's countdown shows, and the next second of the active
+    /// tab's open transaction's time. `None`: nothing waits.
     pub fn next_tick(&self, now: Instant) -> Option<Instant> {
         if !self.needs_tick() {
             return None;
@@ -58,11 +60,17 @@ impl App {
             || self.quitting.is_some()
             || self.conn_test.as_ref().is_some_and(|t| t.state == TestState::Running);
         // A copy's flash wants its next frame (or, when it cannot fade, its end), tabs sliding
-        // after a drag theirs and the completion popup its deadline, also between fine ticks.
-        let flash = [self.copy_flash_due(now), self.pointer.tab_slide.due(now), self.tab().completion_due]
-            .into_iter()
-            .flatten()
-            .min();
+        // after a drag theirs, what moves on screen its next frame and the completion popup its
+        // deadline, also between fine ticks.
+        let flash = [
+            self.copy_flash_due(now),
+            self.pointer.tab_slide.due(now),
+            self.animation_due(now),
+            self.tab().completion_due,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if fine {
             let tick = flash.map_or(now + FINE_TICK, |f| f.min(now + FINE_TICK));
             return Some(tick.max(now + Duration::from_millis(1)));

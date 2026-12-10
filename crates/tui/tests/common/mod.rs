@@ -432,6 +432,12 @@ pub fn new_app_with_clock(cfg: &Config, lang: Lang) -> (App, FakeClock) {
     if cfg.theme == datarig_core::theme::DEFAULT {
         app.theme = Arc::new(datarig_tui::theme::DARK);
     }
+    // A session over SSH reads as local: the suite behaves the same wherever it runs (tests
+    // of remote sessions say so themselves).
+    app.set_env_lookup(Arc::new(|k: &str| match k {
+        "SSH_TTY" | "SSH_CONNECTION" => None,
+        _ => std::env::var(k).ok(),
+    }));
     let clock = FakeClock::new();
     let c = clock.clone();
     app.set_clock(Arc::new(move || c.now()));

@@ -104,6 +104,10 @@ while foreign key checks were off.
 Focus on a card lights it, its lines and the key rows at both ends; the line at the bottom of the
 tab says what the focused line is, its counts and how the server checks it.
 
+A dash runs along the lit lines the way the keys point: from a referencing table to the table it
+references. It stops a minute after your last key or mouse event, and `[ui] animations = "off"`
+keeps the lines still (`"auto"`, the default, keeps them still in a remote session).
+
 With the mouse, a click on a card focuses it, a double click starts there, a right click opens
 its menu, and the wheel moves the view (sideways too).
 
