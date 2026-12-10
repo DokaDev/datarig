@@ -251,14 +251,22 @@ impl App {
     }
 
     /// What the prompt says when the keychain could not give `fault`'s profile its password.
-    fn keychain_prompt_msg(&self, fault: &Fault) -> Msg {
+    fn keychain_prompt_msg(&self, fault: &Fault, test: bool) -> Msg {
         // `security unlock-keychain` is macOS's.
         let remote = self.remote_session() && cfg!(target_os = "macos");
-        match (&fault.kind, remote) {
-            (FaultKind::Keychain(KeychainFault::NoAnswer), true) => Label::PromptPasswordKeychainNoAnswerRemote.into(),
-            (FaultKind::Keychain(KeychainFault::NoAnswer), false) => Label::PromptPasswordKeychainNoAnswer.into(),
-            (_, true) => Msg::PromptPasswordKeychainFailedRemote { error: self.fault_words(fault) },
-            (_, false) => Msg::PromptPasswordKeychainFailed { error: self.fault_words(fault) },
+        match (&fault.kind, remote, test) {
+            (FaultKind::Keychain(KeychainFault::NoAnswer), true, _) => {
+                Label::PromptPasswordKeychainNoAnswerRemote.into()
+            }
+            (FaultKind::Keychain(KeychainFault::NoAnswer), false, true) => {
+                Label::PromptPasswordKeychainNoAnswerTest.into()
+            }
+            (FaultKind::Keychain(KeychainFault::NoAnswer), false, false) => {
+                Label::PromptPasswordKeychainNoAnswer.into()
+            }
+            (_, true, _) => Msg::PromptPasswordKeychainFailedRemote { error: self.fault_words(fault) },
+            (_, false, true) => Msg::PromptPasswordKeychainFailedTest { error: self.fault_words(fault) },
+            (_, false, false) => Msg::PromptPasswordKeychainFailed { error: self.fault_words(fault) },
         }
     }
 
@@ -518,7 +526,7 @@ impl App {
             Err(fault) => {
                 self.keychain_failed(&fault);
                 self.conns.entry(id).connecting = None;
-                let m = Notice::new(self.keychain_prompt_msg(&fault), Level::Warning);
+                let m = Notice::new(self.keychain_prompt_msg(&fault, false), Level::Warning);
                 self.status = Some(m.clone());
                 self.open_prompt(&conn, m, PromptPurpose::Connect);
             }
@@ -543,7 +551,7 @@ impl App {
             Err(fault) => {
                 self.keychain_failed(&fault);
                 self.clear_test();
-                let m = Notice::new(self.keychain_prompt_msg(&fault), Level::Warning);
+                let m = Notice::new(self.keychain_prompt_msg(&fault, true), Level::Warning);
                 let c = cfg.clone();
                 self.open_prompt(&c, m, PromptPurpose::Test(Box::new(cfg)));
             }

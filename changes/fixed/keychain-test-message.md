@@ -1,0 +1,1 @@
+- Correct the password prompt when a keychain read fails during Test Connection to say the password is only used for that test.

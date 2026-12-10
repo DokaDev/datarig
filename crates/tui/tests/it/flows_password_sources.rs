@@ -438,6 +438,45 @@ fn test_connection_prompt_note_follows_the_source() {
     assert!(screen.contains("Asked on every connect, never saved"), "{screen}");
 }
 
+#[test]
+fn test_connection_keychain_failure_shows_test_only_message() {
+    use datarig_core::fault::{Fault, FaultKind, KeychainFault};
+
+    let mut h = launched_with(PasswordSource::Keychain);
+    assert!(h.app.keychain_ok());
+
+    let locked = Fault::new(FaultKind::Keychain(KeychainFault::NoAnswer), "no answer");
+    h.app.set_secret_store(Arc::new(MemoryStore::failing(locked)));
+
+    h.keys("t");
+
+    let p = h.prompt().expect("the prompt opens for the test");
+    assert_eq!((p.save_to, p.save), (None, false), "no save checkbox during test");
+
+    let screen = h.screen(80, 24);
+    let text = screen.replace('│', "").split_whitespace().collect::<Vec<_>>().join(" ");
+
+    assert!(text.contains("Enter the password (used for this test only)"), "{screen}");
+    assert!(!text.contains("(kept for this session)"), "{screen}");
+
+    let mut h = launched_with(PasswordSource::Keychain);
+    assert!(h.app.keychain_ok());
+
+    let locked = Fault::new(FaultKind::Keychain(KeychainFault::Locked), "Locked");
+    h.app.set_secret_store(Arc::new(MemoryStore::failing(locked)));
+
+    h.keys("t");
+
+    let p = h.prompt().expect("the prompt opens for the test");
+    assert_eq!((p.save_to, p.save), (None, false), "no save checkbox during test");
+
+    let screen = h.screen(80, 24);
+    let text = screen.replace('│', "").split_whitespace().collect::<Vec<_>>().join(" ");
+
+    assert!(text.contains("Enter the password (used for this test only)"), "{screen}");
+    assert!(!text.contains("(kept for this session)"), "{screen}");
+}
+
 #[cfg(unix)]
 #[test]
 fn an_insecure_secrets_file_is_refused_with_the_fix() {
