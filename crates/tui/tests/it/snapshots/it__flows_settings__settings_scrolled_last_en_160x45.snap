@@ -4,12 +4,12 @@ expression: backend
 ---
 "╭ Explorer ────────────────────────────╮╭ Welcome ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮"
 "│  ＋ New connection          ╭ Settings ────────────────────────────────────────────────────────────────────────────────────────╮                             │" Hidden by multi-width symbols: [(4, " ")]
-"│▾ Connections 0              │   Nerd Font icons                   ‹ auto          ›  Nerd Font icons → ask agai ↑ 1 more line  │                             │"
-"│                             │   Command line position             ‹ popup         ›  A popup near the top of the screen        │                             │"
-"│ No connection profiles yet  │   Theme                             ‹ terminal      ›  Your terminal's own colours (the default) │                             │"
-"│ Press n to create one, or pa│   Explorer: size colours            ‹ 3             ›  3 levels: amber from 1 MiB, red from 1 G… │                             │"
-"│ postgres:// or mysql:// URL │   Tips                              ‹ always        ›  Always, in empty places                   │                             │"
-"│                             │   Background                        ‹ theme         ›  The theme's                               │                             │"
+"│▾ Connections 0              │   Command line position             ‹ popup         ›  A popup near the top of t ↑ 2 more lines  │                             │"
+"│                             │   Theme                             ‹ terminal      ›  Your terminal's own colours (the default) │                             │"
+"│ No connection profiles yet  │   Explorer: size colours            ‹ 3             ›  3 levels: amber from 1 MiB, red from 1 G… │                             │"
+"│ Press n to create one, or pa│   Tips                              ‹ always        ›  Always, in empty places                   │                             │"
+"│ postgres:// or mysql:// URL │   Background                        ‹ theme         ›  The theme's                               │                             │"
+"│                             │   Animations                        ‹ auto          ›  Auto, on except in a remote session       │                             │"
 "│                             │ Editor                                                                                           │                             │"
 "│                             │   Cursor shape                      ‹ on            ›  By mode (block or bar)                    │                             │"
 "│                             │   Yanks to the clipboard            ‹ on            ›  Yes, as Vim with clipboard=unnamedplus    │                             │"

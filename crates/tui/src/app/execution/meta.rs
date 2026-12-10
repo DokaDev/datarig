@@ -145,7 +145,7 @@ impl App {
                 }
             }
             DbEvent::Catalog(Ok(cat)) => {
-                a.catalog = cat;
+                a.catalog = Stamped::new(cat);
                 a.checks.clear();
             }
             DbEvent::Keys(Ok(keys)) => {
@@ -332,7 +332,7 @@ impl App {
             }
             DbEvent::Catalog(Ok(cat)) => {
                 let c = self.conns.entry(id);
-                c.catalog = cat;
+                c.catalog = Stamped::new(cat);
                 c.catalog_error = None;
                 c.checks.clear();
             }

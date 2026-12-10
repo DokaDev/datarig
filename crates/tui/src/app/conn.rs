@@ -101,7 +101,7 @@ pub enum Keys {
     Unknown,
     /// The catalog, and the relations graph of its links once something asks for it: a read
     /// is a new value, so the graph is built once per read ([`Keys::graph`]).
-    Loaded(KeyCatalog, RelationsGraph),
+    Loaded(Stamped<KeyCatalog>, RelationsGraph),
     /// Reading them failed: why.
     Failed(String),
 }
@@ -110,10 +110,44 @@ pub enum Keys {
 #[derive(Clone, Debug, Default)]
 pub struct RelationsGraph(OnceLock<Option<Box<datarig_core::relations::Graph>>>);
 
+/// A value read from the server and the number of its read. Every value put here is a new
+/// read with a number of its own (a copy keeps it), and the value cannot be changed in place:
+/// what was worked out from one read (a laid out view) is never taken for another's.
+#[derive(Clone, Debug)]
+pub struct Stamped<T> {
+    value: T,
+    read: u64,
+}
+
+impl<T> Stamped<T> {
+    pub fn new(value: T) -> Self {
+        static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self { value, read: READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 }
+    }
+
+    /// The number of the read (never 0).
+    pub fn read(&self) -> u64 {
+        self.read
+    }
+}
+
+impl<T: Default> Default for Stamped<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
+}
+
+impl<T> std::ops::Deref for Stamped<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
 impl Keys {
     /// Catalog `k` as read, its graph not built yet.
     pub fn loaded(k: KeyCatalog) -> Self {
-        Keys::Loaded(k, RelationsGraph::default())
+        Keys::Loaded(Stamped::new(k), RelationsGraph::default())
     }
 
     /// The catalog, when it was read.
@@ -129,6 +163,14 @@ impl Keys {
     pub fn graph(&self) -> Option<&datarig_core::relations::Graph> {
         let Keys::Loaded(k, g) = self else { return None };
         g.0.get_or_init(|| super::relations::build_graph(k).map(Box::new)).as_deref()
+    }
+
+    /// The number of the read, when the keys were read: another read has another.
+    pub fn read_id(&self) -> Option<u64> {
+        match self {
+            Keys::Loaded(k, _) => Some(k.read()),
+            _ => None,
+        }
     }
 
     /// The marks of the column `origin` names (none while the keys are not known).
@@ -195,7 +237,7 @@ pub struct ProfileConn {
     /// The current attempt's password was typed in the password prompt.
     pub prompted: bool,
     pub tree: Tree,
-    pub catalog: Catalog,
+    pub catalog: Stamped<Catalog>,
     /// Why the catalog could not be read (the last one read, if any, stays).
     pub catalog_error: Option<String>,
     /// The checks' values completion knows, of the profile's own database.
@@ -300,7 +342,7 @@ impl ProfileConn {
             error: None,
             prompted: false,
             tree: Tree::new(),
-            catalog: Catalog::default(),
+            catalog: Stamped::default(),
             catalog_error: None,
             checks: ChecksCache::new(),
             keys: Keys::Unknown,
@@ -378,7 +420,7 @@ pub struct AuxMeta {
     pub session: Option<Session>,
     /// The database's schemas, once read, or why they could not be (unknown until then).
     pub schemas: Option<Result<Vec<String>, String>>,
-    pub catalog: Catalog,
+    pub catalog: Stamped<Catalog>,
     /// The checks' values completion knows, of this database.
     pub checks: ChecksCache,
     pub keys: Keys,
@@ -467,6 +509,15 @@ impl ConnectionManager {
         self.conns.iter().filter_map(|(id, c)| c.connecting.as_ref().map(|a| (*id, a)))
     }
 
+    /// The number of the read of the completion catalog of `profile` in `database` (`None`:
+    /// the profile's own); 0 when it has none.
+    pub fn catalog_read_in(&self, profile: Option<ProfileId>, database: Option<&str>) -> u64 {
+        match database {
+            None => profile.and_then(|id| self.conns.get(&id)).map_or(0, |c| c.catalog.read()),
+            Some(d) => profile.and_then(|p| self.aux(p, d)).map_or(0, |a| a.catalog.read()),
+        }
+    }
+
     /// The completion catalog of profile `id` (empty when it has none).
     pub fn catalog(&self, id: Option<ProfileId>) -> &Catalog {
         id.and_then(|id| self.conns.get(&id)).map_or(&EMPTY_CATALOG, |c| &c.catalog)
@@ -502,7 +553,7 @@ impl ConnectionManager {
             database: database.to_string(),
             session: None,
             schemas: None,
-            catalog: Catalog::default(),
+            catalog: Stamped::default(),
             checks: ChecksCache::new(),
             keys: Keys::Unknown,
             keys_read: KeysRead::default(),

@@ -121,6 +121,8 @@ pub struct RelationsTab {
     pub hits: Vec<(ratatui::layout::Rect, usize)>,
     /// The last search (`/`) and the hit it started at (`n`, `N` go on from it).
     pub search: Option<(String, usize)>,
+    /// The dash along the lit lines as last drawn (`None`: no lit line drawn).
+    pub flow: Option<super::relations::flow::Flow>,
 }
 
 impl RelationsTab {
@@ -140,6 +142,7 @@ impl RelationsTab {
             page: 0,
             hits: Vec::new(),
             search: None,
+            flow: None,
         }
     }
 

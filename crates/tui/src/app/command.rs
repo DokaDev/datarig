@@ -13,6 +13,7 @@
 //! [`complete_arg`].
 
 use super::action::{Action, LangSetting};
+use datarig_core::config::Animations;
 use datarig_core::config::{
     AutoPairs, ClipboardSetting, CommandsPosition, CopyFormatSetting, CopyHeader, CursorShape, DetailView,
     EditorClipboard, FormatIndent, IconsSetting, KeychainAccess, KeywordCase, RunHints, SizeHeat, SoftTabBackspace,
@@ -584,6 +585,7 @@ pub enum Setting {
     KeychainAccess(KeychainAccess),
     SizeHeat(SizeHeat),
     YankFlash(YankFlash),
+    Animations(Animations),
     Tips(Tips),
     ChangesView(ChangesView),
     Background(UiBackground),
@@ -916,6 +918,17 @@ pub const SETTINGS: &[SettingSpec] = &[
         values: Values::Fixed(&[
             ("theme", Setting::Background(UiBackground::Theme), Label::SettingBackgroundTheme),
             ("terminal", Setting::Background(UiBackground::Terminal), Label::SettingBackgroundTerminal),
+        ]),
+    },
+    SettingSpec {
+        key: "ui.animations",
+        label: Label::SettingAnimations,
+        about: Label::SettingAnimationsAbout,
+        group: SettingGroup::Display,
+        values: Values::Fixed(&[
+            ("auto", Setting::Animations(Animations::Auto), Label::SettingAnimationsAuto),
+            ("on", Setting::Animations(Animations::On), Label::SettingAnimationsOn),
+            ("off", Setting::Animations(Animations::Off), Label::SettingAnimationsOff),
         ]),
     },
     // `:set` also takes any other duration these two take (`7m`); the screen shows it as is.

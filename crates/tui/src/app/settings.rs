@@ -89,6 +89,7 @@ impl App {
             Setting::KeychainAccess(a) => *a == self.prefs.keychain_access,
             Setting::SizeHeat(h) => *h == self.prefs.size_heat,
             Setting::YankFlash(f) => *f == self.prefs.yank_flash,
+            Setting::Animations(a) => *a == self.prefs.animations,
             Setting::Tips(t) => *t == self.prefs.tips,
             Setting::ChangesView(v) => *v == self.prefs.changes_view,
             Setting::Background(b) => *b == self.prefs.background,

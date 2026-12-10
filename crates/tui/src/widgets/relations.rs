@@ -5,6 +5,7 @@
 
 use crate::app::relations::Tone;
 use crate::app::relations::boxes::{Boxes, HeadPart};
+use crate::app::relations::flow::in_dash;
 use crate::app::relations::layout::{Density, Fit, Lane, RowKind, START, TableCard, more_text};
 use crate::app::{App, Focus};
 use crate::icons::KeyMark;
@@ -43,6 +44,7 @@ pub(crate) fn draw_relations(app: &mut App, area: Rect, buf: &mut Buffer) {
     if let Some(b) = boxes {
         return draw_boxes(app, b, area, inner, buf);
     }
+    app.relations_flow_frame(false);
     let w = inner.width.saturating_sub(1) as usize;
     // What the tab says wraps; a link stays on its line.
     let mut lines: Vec<(String, Tone)> = Vec::new();
@@ -300,31 +302,44 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
     let line_style = Style::new().fg(th.fg_muted).bg(th.bg);
 
     // The lines, cell by cell (only the rows on screen): what each cell joins, whether one of
-    // its lines is lit, whether one is solid; and where they meet the cards.
-    let mut cells: HashMap<(usize, usize), (u8, bool, bool)> = HashMap::new();
+    // its lines is lit, whether one is solid, and the frames of the dash (one bit per frame of
+    // four) at which a lit line through it draws it lit; and where they meet the cards.
+    let mut cells: HashMap<(usize, usize), (u8, bool, bool, u8)> = HashMap::new();
     let mut joins: Joins = HashMap::new();
     let rows = v.oy..v.oy + v.h;
     let s = &l.cards[START];
     for (i, route) in l.routes.iter().enumerate() {
         let lit = b.lit.routes.contains(&i);
         let solid = !b.dashed.get(i).copied().unwrap_or(false);
-        let mut mark = |x: usize, y: usize, m: u8| {
-            let c = cells.entry((x, y)).or_insert((0, false, false));
+        // The dash goes the way the key points, from the referencing table to the referenced
+        // one: out from the start on the left, in to it on the right. A loop runs from its
+        // referencing columns to the columns they reference, out along its points.
+        let outward = route.lane == Lane::Left || route.card == START;
+        let frames = |d: usize| (0..4).filter(|&f| in_dash(d, outward, f)).fold(0, |m, f| m | 1 << f);
+        let mut mark = |x: usize, y: usize, m: u8, d: usize| {
+            let c = cells.entry((x, y)).or_insert((0, false, false, 0));
             (c.0, c.1, c.2) = (c.0 | m, c.1 || lit, c.2 || solid);
+            if lit {
+                c.3 |= frames(d);
+            }
         };
+        // How far a cell is along the line from the starting card: the lines of one trunk
+        // share their cells there, in step.
         let [p0, p1, p2, p3] = route.points;
-        for (a, z) in [(p0, p1), (p2, p3)] {
+        let (first, track) = (p0.0.abs_diff(p1.0), p1.1.abs_diff(p2.1));
+        for (k, (a, z)) in [(p0, p1), (p2, p3)].into_iter().enumerate() {
             let (lo, hi) = (a.0.min(z.0), a.0.max(z.0));
             if rows.contains(&a.1) && lo < hi {
                 for x in lo.max(v.ox.saturating_sub(1))..=hi.min(v.ox + v.w) {
-                    mark(x, a.1, if x > lo { L } else { 0 } | if x < hi { R } else { 0 });
+                    let d = if k == 0 { x.abs_diff(p0.0) } else { first + track + x.abs_diff(p2.0) };
+                    mark(x, a.1, if x > lo { L } else { 0 } | if x < hi { R } else { 0 }, d);
                 }
             }
         }
         let (lo, hi) = (p1.1.min(p2.1), p1.1.max(p2.1));
         if lo < hi {
             for y in lo.max(v.oy)..=hi.min(v.oy + v.h) {
-                mark(p1.0, y, if y > lo { U } else { 0 } | if y < hi { D } else { 0 });
+                mark(p1.0, y, if y > lo { U } else { 0 } | if y < hi { D } else { 0 }, first + y.abs_diff(p1.1));
             }
         }
         // The border cells the line leaves from and reaches.
@@ -339,8 +354,13 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
             *joins.entry(key).or_default() |= lit;
         }
     }
-    for (&(x, y), &(m, lit, solid)) in &cells {
-        v.put(buf, x, y, glyph(m, solid), if lit { hl } else { line_style });
+    // The dash moves while a lit line is on screen.
+    let shown = |&(x, y): &(usize, usize)| (v.ox..v.ox + v.w).contains(&x) && rows.contains(&y);
+    let lit_shown = cells.iter().any(|(at, c)| c.1 && shown(at));
+    let frame = app.relations_flow_frame(lit_shown);
+    for (&(x, y), &(m, lit, solid, dash)) in &cells {
+        let on = lit && frame.is_none_or(|f| dash & 1 << (f % 4) != 0);
+        v.put(buf, x, y, glyph(m, solid), if on { hl } else { line_style });
     }
     // The counts at both ends, beside their cards with a cell of line between: at the starting
     // card one for each trunk; the lit ones last, over the others of their trunk. A count a fact

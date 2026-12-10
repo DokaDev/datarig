@@ -106,7 +106,8 @@ fn values_keys(app: &mut App, term: &mut Terminal<TestBackend>, n: usize, ender:
         columns: vec![ColumnInfo::new("id", "bigint"), status],
     };
     let pid = app.profiles[0].id;
-    app.conns.entry(pid).catalog = Catalog { schemas: vec!["shop".into()], relations: vec![orders] };
+    app.conns.entry(pid).catalog =
+        datarig_tui::app::Stamped::new(Catalog { schemas: vec!["shop".into()], relations: vec![orders] });
     apps::key(app, KeyCode::Esc, KeyModifiers::NONE);
     if top {
         apps::char(app, 'g');

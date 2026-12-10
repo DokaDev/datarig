@@ -656,6 +656,7 @@ fn step_2_settings_are_read_checked_and_saved_only_when_set() {
             keychain_access: KeychainAccess::Direct,
             size_heat: SizeHeat::Three,
             yank_flash: YankFlash::On,
+            animations: Animations::Auto,
             tips: Tips::Always,
             changes_view: ChangesView::List,
             background: UiBackground::Theme,
@@ -996,6 +997,36 @@ fn the_yank_flash_is_on_by_default_and_can_be_turned_off() {
     assert_eq!(load(Some(path.clone())).0.prefs, prefs);
     save(&path, settings("en"), None).unwrap();
     assert!(!std::fs::read_to_string(&path).unwrap().contains("yank_flash"), "on is the default: the key goes");
+}
+
+#[test]
+fn animations_are_auto_by_default_and_can_be_set() {
+    assert_eq!(parse("").unwrap().prefs.animations, Animations::Auto);
+    for (value, want) in [("auto", Animations::Auto), ("on", Animations::On), ("off", Animations::Off)] {
+        let text = format!("[ui]\nanimations = \"{value}\"\n");
+        assert_eq!(parse(&text).unwrap().prefs.animations, want, "{value}");
+    }
+    assert_eq!(
+        parse("[ui]\nanimations = \"fast\"\n").unwrap_err(),
+        ConfigError::Value {
+            key: "ui.animations".into(),
+            value: "fast".into(),
+            profile: None,
+            allowed: Some("auto, on, off")
+        }
+    );
+    let path = temp_file("animations");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "").unwrap();
+    for (value, want) in [("on", Animations::On), ("off", Animations::Off)] {
+        let prefs = Prefs { animations: want, ..Prefs::default() };
+        save(&path, Settings { prefs, ..settings("en") }, None).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&format!("[ui]\nanimations = \"{value}\"\n")), "{text}");
+        assert_eq!(load(Some(path.clone())).0.prefs, prefs);
+    }
+    save(&path, settings("en"), None).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("animations"), "auto is the default: the key goes");
 }
 
 #[test]

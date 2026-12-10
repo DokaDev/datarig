@@ -94,6 +94,7 @@ fn setting_action(s: Setting) -> Option<Action> {
         | Setting::KeychainAccess(_)
         | Setting::SizeHeat(_)
         | Setting::YankFlash(_)
+        | Setting::Animations(_)
         | Setting::Tips(_)
         | Setting::ChangesView(_)
         | Setting::Background(_)
@@ -1129,6 +1130,7 @@ impl App {
             Setting::KeychainAccess(a) => self.set_keychain_access(a),
             Setting::SizeHeat(h) => self.set_prefs(s, |x| x.size_heat = h),
             Setting::YankFlash(f) => self.set_prefs(s, |x| x.yank_flash = f),
+            Setting::Animations(a) => self.set_prefs(s, |x| x.animations = a),
             Setting::Tips(t) => self.set_prefs(s, |x| x.tips = t),
             Setting::ChangesView(v) => {
                 // The view `s` chose for this run gives way to the setting.

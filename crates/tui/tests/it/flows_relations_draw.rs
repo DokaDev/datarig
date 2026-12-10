@@ -10,17 +10,23 @@
 use crate::common;
 
 use common::*;
+use datarig_core::config::Animations;
 use datarig_core::driver::keys::{Collation, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links};
 use datarig_core::driver::{DbCommand, DbEvent};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use datarig_i18n::Lang;
 use datarig_tui::app::Focus;
+use datarig_tui::app::animation::IDLE;
+use datarig_tui::app::relations::flow::STEP;
 use datarig_tui::app::relations::layout::{Density, Fit};
+use datarig_tui::app::relations::take_layout_builds;
 use datarig_tui::theme;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::style::Modifier;
+use std::sync::Arc;
+use std::time::Duration;
 
 const T_USERS: u32 = 20_001;
 const T_ORDERS: u32 = 20_002;
@@ -260,6 +266,8 @@ fn focus_lights_the_cards_relations() {
         assert!(lit(&term, row), "{row} lit with the start focused");
     }
     assert!(!lit(&term, "email"), "a row no line reaches is not");
+    // The lit lines drawn whole (a dash moves along them while `[ui] animations` is on).
+    h.app.prefs.animations = Animations::Off;
     h.keys("h");
     assert_eq!(focused(&h), "users");
     let term = h.draw(120, 40);
@@ -971,4 +979,285 @@ fn a_wide_view_keeps_the_references_of_neighbours() {
     hide_explorer(&mut h);
     let screen = buffer_text(h.draw(120, 40).backend().buffer());
     assert!(screen.contains("product_id → products"), "{screen}");
+}
+
+/// The shop example with `[ui] animations = "on"`, the explorer hidden, not drawn yet.
+fn flowing() -> Harness {
+    let mut h = shop_open();
+    h.app.prefs.animations = Animations::On;
+    hide_explorer(&mut h);
+    h
+}
+
+/// `text`'s cells as the lines draw them: `#` lit, `.` an unlit line, `?` anything else.
+fn dash(term: &Terminal<TestBackend>, text: &str) -> String {
+    let th = theme::cur();
+    let cell = |c: &ratatui::buffer::Cell| match c.fg {
+        fg if fg == th.relations_lit() => '#',
+        fg if fg == th.fg_muted => '.',
+        _ => '?',
+    };
+    cells_of(term, text).iter().map(cell).collect()
+}
+
+/// The symbols of the whole screen, row by row.
+fn glyphs(term: &Terminal<TestBackend>) -> Vec<String> {
+    let buf = term.backend().buffer();
+    (0..buf.area.height).map(|y| row_text(buf, y)).collect()
+}
+
+/// With `[ui] animations` on, a dash moves along the lit lines one cell a frame, the way the
+/// key points: from the starting card out to the tables it references (left), and from the
+/// tables that reference it in to the starting card (right). Three cells of four are lit, the
+/// fourth drawn as an unlit line; the glyphs stay as they are. A new focus starts the dash over.
+#[test]
+fn a_dash_moves_along_the_lit_lines() {
+    let mut h = flowing();
+    let term = h.draw(120, 40);
+    // `users`: `├─1─────┐` then `└─N─╢`, from the far end to the start. The cells counted from
+    // the start: `─` 0, `N` 1, `─` 2, `└` 3, `┐` 4, `─────` 5 to 9 (right to left).
+    assert_eq!(dash(&term, "─────┐"), "##.###", "the first frame: the cell 7 from the start dark");
+    assert_eq!(dash(&term, "└─"), ".#");
+    // `payments`: the shared trunk leaves the start on the `id` row (`╟─1─┬`, `┬` 3), goes down
+    // to `├` (11), then `────` (12 to 15) to the card.
+    assert_eq!(dash(&term, "├────"), ".###.", "the cells 11 and 15 from the start dark");
+    h.advance(STEP);
+    let next = h.draw(120, 40);
+    assert_eq!(dash(&next, "─────┐"), "#.###.", "a cell further out: 8 and 4");
+    assert_eq!(dash(&next, "└─"), "##");
+    assert_eq!(dash(&next, "├────"), "###.#", "a cell further in: 14");
+    assert_eq!(glyphs(&next), glyphs(&term), "the glyphs stay");
+    h.advance(STEP);
+    assert_eq!(dash(&h.draw(120, 40), "├────"), "##.##", "every frame a cell on: 13");
+    h.advance(STEP);
+    assert_eq!(dash(&h.draw(120, 40), "├────"), "#.###", "12");
+    h.advance(STEP);
+    assert_eq!(dash(&h.draw(120, 40), "├────"), ".###.", "four frames make a round");
+    h.advance(STEP * 2);
+    // A new focus lights another line: its dash starts over; the others are unlit, whole.
+    h.keys("h");
+    assert_eq!(focused(&h), "users");
+    let term = h.draw(120, 40);
+    assert_eq!(dash(&term, "─────┐"), "##.###", "the first frame again");
+    assert_eq!(dash(&term, "├────"), ".....", "an unlit line has no dash");
+    assert_eq!(dash(&term, "┌───"), "....", "nor has an unlit one on the same side");
+    h.advance(STEP);
+    let next = h.draw(120, 40);
+    assert_eq!(dash(&next, "├────"), ".....");
+    assert_eq!(dash(&next, "─────┐"), "#.###.");
+}
+
+/// With `[ui] animations` off the lit lines are lit whole and the screen is the same as with
+/// them on: only the colours of a few cells move.
+#[test]
+fn without_animations_the_lit_lines_stay_whole() {
+    let mut h = flowing();
+    let on = h.draw(120, 40);
+    h.app.prefs.animations = Animations::Off;
+    let off = h.draw(120, 40);
+    assert_eq!(glyphs(&off), glyphs(&on));
+    assert_eq!(dash(&off, "─────┐"), "######");
+    assert_eq!(dash(&off, "└─"), "##");
+    assert_eq!(dash(&off, "├────"), "#####");
+    h.advance(STEP);
+    assert_eq!(dash(&h.draw(120, 40), "─────┐"), "######", "nothing moves");
+}
+
+/// No timer runs for the dash: `needs_tick` is false and `next_tick` has no deadline.
+fn still(h: &Harness, why: &str) {
+    let now = h.clock.now();
+    assert_eq!(h.app.animation_due(now), None, "{why}");
+    assert!(!h.app.needs_tick(), "{why}");
+    assert_eq!(h.app.next_tick(now), None, "{why}");
+}
+
+/// The dash's timer runs only while its lines are seen and used: the setting on, the Relations
+/// tab active with the focus in it, no dialog over it, the explorer not zoomed over it, a lit
+/// line drawn, and a key or the mouse used in the last minute. Otherwise the frame holds and
+/// nothing wakes; a key or the mouse starts it again.
+#[test]
+fn the_dash_wakes_only_while_its_lines_are_seen() {
+    let mut h = flowing();
+    h.draw(120, 40);
+    let now = h.clock.now();
+    assert_eq!(h.app.animation_due(now), Some(now + STEP));
+    assert!(h.app.needs_tick());
+    assert_eq!(h.app.next_tick(now), Some(now + STEP), "the next frame");
+    assert_eq!(h.app.next_tick(now + STEP / 2), Some(now + STEP), "the same frame, half way");
+
+    let mut off = flowing();
+    off.app.prefs.animations = Animations::Off;
+    off.draw(120, 40);
+    still(&off, "the setting off");
+
+    let mut other = flowing();
+    other.draw(120, 40);
+    other.keys("gt");
+    assert!(!other.app.tab().is_relations());
+    other.draw(120, 40);
+    still(&other, "another tab");
+
+    let mut modal = flowing();
+    modal.draw(120, 40);
+    modal.key(KeyCode::Char(':'));
+    assert!(modal.app.overlays.modal());
+    modal.draw(120, 40);
+    still(&modal, "a dialog over it");
+
+    let mut explorer = flowing();
+    explorer.draw(120, 40);
+    explorer.app.focus = Focus::Tree;
+    explorer.draw(120, 40);
+    still(&explorer, "the focus in the explorer");
+
+    let mut zoomed = shop_open();
+    zoomed.app.prefs.animations = Animations::On;
+    zoomed.draw(120, 40);
+    zoomed.app.tab_mut().pane.zoom = Some(Focus::Tree);
+    zoomed.draw(120, 40);
+    still(&zoomed, "the explorer zoomed");
+
+    let mut c = shop();
+    c.table(20_010, "shop", "settings", &["id", "value"]);
+    let mut alone = open_with(c.done(), "shop.settings");
+    alone.app.prefs.animations = Animations::On;
+    hide_explorer(&mut alone);
+    alone.draw(120, 40);
+    assert!(alone.app.relations_boxes().is_some(), "its card alone");
+    still(&alone, "no lit line");
+
+    let mut idle = flowing();
+    idle.draw(120, 40);
+    idle.advance(IDLE - STEP);
+    idle.draw(120, 40);
+    assert!(idle.app.animation_due(idle.clock.now()).is_some(), "used a while ago");
+    idle.advance(STEP);
+    idle.draw(120, 40);
+    still(&idle, "a minute without a key");
+    idle.mouse(MouseEventKind::Moved, 1, 1);
+    idle.draw(120, 40);
+    let now = idle.clock.now();
+    assert!(idle.app.animation_due(now).is_some_and(|d| d > now && d <= now + STEP), "the mouse woke it");
+    assert!(idle.app.needs_tick());
+}
+
+/// `[ui] animations = "auto"` (the default) moves the dash unless the session is remote (each
+/// frame would cross the network).
+#[test]
+fn auto_animations_stay_off_in_a_remote_session() {
+    let mut h = shop_open();
+    assert_eq!(h.app.prefs.animations, Animations::Auto);
+    h.app.set_env_lookup(Arc::new(|k: &str| (k == "SSH_CONNECTION").then(|| "10.0.0.2 50000 10.0.0.1 22".into())));
+    hide_explorer(&mut h);
+    let term = h.draw(120, 40);
+    assert_eq!(dash(&term, "─────┐"), "######", "lit whole");
+    still(&h, "a remote session");
+    h.app.set_env_lookup(Arc::new(|_: &str| None));
+    let term = h.draw(120, 40);
+    assert_eq!(dash(&term, "─────┐"), "##.###", "a local one moves it");
+    let now = h.clock.now();
+    assert!(h.app.animation_due(now).is_some());
+}
+
+/// A frame drawn with nothing changed (the dash's next one) lays the view out no more; a new
+/// focus or another width does.
+#[test]
+fn a_frame_with_nothing_changed_lays_nothing_out() {
+    let mut h = flowing();
+    take_layout_builds();
+    h.draw(120, 40);
+    assert!(take_layout_builds() > 0, "the first frame lays it out");
+    h.advance(STEP);
+    h.draw(120, 40);
+    h.advance(STEP);
+    h.draw(120, 40);
+    assert_eq!(take_layout_builds(), 0, "the same view");
+    h.keys("h");
+    h.draw(120, 40);
+    assert!(take_layout_builds() > 0, "another focus");
+    h.draw(120, 40);
+    assert_eq!(take_layout_builds(), 0);
+    h.draw(100, 30);
+    assert!(take_layout_builds() > 0, "another width");
+}
+
+/// A new read of the completion catalogue that changes a column's type shows the new type at
+/// the next frame (the view laid out for the old one is not used again).
+#[test]
+fn a_new_catalogue_shows_its_types_at_the_next_frame() {
+    let mut h = flowing();
+    let screen = buffer_text(h.draw(120, 40).backend().buffer());
+    assert!(screen.contains("PK id        bigint") && !screen.contains("uuid"), "{screen}");
+    let mut types = shop_types();
+    let users = types.relations.iter_mut().find(|r| r.name == "users").unwrap();
+    users.columns[0] = ColumnInfo::new("id", "uuid");
+    h.db(DbEvent::Catalog(Ok(types)));
+    let screen = buffer_text(h.draw(120, 40).backend().buffer());
+    assert!(screen.contains("PK id          uuid"), "{screen}");
+}
+
+/// A minute without input stops the dash on the frame it was at then: later frames (drawn for
+/// anything else) show that one, not where it would have moved to.
+#[test]
+fn an_idle_dash_holds_its_last_frame() {
+    let mut h = flowing();
+    h.draw(120, 40);
+    // At the cut-off the dash is at frame 480, a whole number of rounds: the first frame's
+    // pattern.
+    let held = |h: &mut Harness| {
+        let term = h.draw(120, 40);
+        (dash(&term, "─────┐"), dash(&term, "├────"))
+    };
+    let first = ("##.###".to_string(), ".###.".to_string());
+    h.advance(IDLE + Duration::from_secs(1));
+    assert_eq!(held(&mut h), first);
+    h.advance(STEP);
+    assert_eq!(held(&mut h), first, "a frame later it would have moved");
+    h.advance(Duration::from_secs(4) - STEP);
+    assert_eq!(held(&mut h), first);
+}
+
+/// The view seen but not in use (the focus in the explorer) draws its lit lines whole.
+#[test]
+fn lit_lines_are_whole_while_the_focus_is_elsewhere() {
+    let mut h = flowing();
+    assert_eq!(dash(&h.draw(120, 40), "─────┐"), "##.###");
+    h.app.focus = Focus::Tree;
+    h.advance(STEP);
+    let term = h.draw(120, 40);
+    assert_eq!(dash(&term, "─────┐"), "######");
+    assert_eq!(dash(&term, "├────"), "#####");
+}
+
+/// A screen too small to draw the view wakes nothing for the dash.
+#[test]
+fn a_screen_too_small_wakes_nothing() {
+    let mut h = flowing();
+    h.draw(120, 40);
+    assert!(h.app.needs_tick());
+    let screen = buffer_text(h.draw(20, 5).backend().buffer());
+    assert!(!screen.contains("orders"), "{screen}");
+    still(&h, "the screen too small");
+    h.draw(120, 40);
+    assert!(h.app.needs_tick(), "big enough again");
+}
+
+/// Input after the dash stopped for want of it moves it on from the frame it held.
+#[test]
+fn input_after_idle_moves_the_dash_on_from_the_frame_it_held() {
+    let mut h = flowing();
+    h.draw(120, 40);
+    let frame = |h: &mut Harness| {
+        let term = h.draw(120, 40);
+        (dash(&term, "─────┐"), dash(&term, "├────"))
+    };
+    h.advance(IDLE + Duration::from_millis(1300));
+    let held = frame(&mut h);
+    assert_eq!(held, ("##.###".to_string(), ".###.".to_string()), "frame 480");
+    h.mouse(MouseEventKind::Moved, 1, 1);
+    assert_eq!(frame(&mut h), held, "the frame it held");
+    let now = h.clock.now();
+    assert_eq!(h.app.animation_due(now), Some(now + STEP), "the next one a whole frame on");
+    h.advance(STEP);
+    assert_eq!(frame(&mut h), ("#.###.".to_string(), "###.#".to_string()), "then one on");
 }
