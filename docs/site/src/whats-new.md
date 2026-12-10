@@ -3,6 +3,84 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.49.0 (2026-12-10)
+
+A relations view on all five engines: `E` opens a table's Relations tab, with the tables it references and those that reference it drawn as cards and lines, Mermaid and D2 export, a Referenced By group in the explorer, and `g d` and `g r` to follow foreign keys from a result cell. Tab titles also stay apart when the tab bar is full, and on SQL Server the explorer keeps working beside another session's uncommitted schema change.
+
+### Added
+
+- A table's structure in the explorer has a Referenced By group after its Foreign Keys: every
+  table that references it, with the referencing columns and the constraint's name, read from
+  the keys datarig already reads when it connects. `Enter` on one goes to that table, and `E`
+  opens the Relations tab from it. Until the keys are read, or where the server shows only the
+  tables you can see, the group says what is not known.
+- `g d` on a cell of a foreign key column opens the row it references in a new table tab, and
+  `g r` opens the rows that reference the cursor's row, each filtered to the key's columns and
+  the row's values (a list asks which key when several qualify). It works on table tabs and on
+  query results whose columns come from a table; when it cannot (a NULL key, a column missing
+  from the result, a change not saved, a table you cannot see, or for `g r` a key whose columns
+  compare otherwise than the columns they reference), the status line says why.
+- `e` in a Relations tab exports the links as Mermaid (`.mmd`), Markdown with Mermaid (`.md`)
+  or D2 (`.d2`), to a new file or the clipboard: the focused table and its neighbours, its
+  schema or every schema, with every column, the keys only or the table names. The dialog
+  counts the tables and links, and warns before an export Mermaid's default limits (500 links,
+  50,000 characters) refuse. Nothing is sent to the server.
+- A Relations tab draws a table and the tables one link away as cards joined by lines: the
+  tables it references on the left, the tables that reference it on the right, "1", "0..1" and
+  "N" at the ends of each line, read from the keys datarig already reads when it connects
+  (nothing more is sent to the server). Open it with `E` on a table or schema in the explorer
+  or in a table tab, or with `:relations [schema.table]` (`:erd`). `j` `k` `h` `l` walk the
+  cards and light the focused card's lines and key columns; `Enter` (or a double click) starts
+  again from the focused table, `Backspace` and `[` `]` walk back and forward; `c` shows every
+  column, the keys only or the table names; `t` and `D` open the table's rows and DDL; `y`
+  copies a line's join condition and `i` shows it in full; `/` searches tables and columns;
+  `<` `>` and the wheel move the view; `r` reads the relations again.
+
+### Fixed
+
+- A query stopped by a cancel you did not ask for (another session's `pg_cancel_backend`, or
+  the server's own timeout) now says so, instead of "Query cancelled" as if you had cancelled
+  it.
+- `:monitor` with a connection that does not exist, or with none to watch, and `:e!` on a tab
+  without a file now say why on the command line, which stays open. They closed it first, so
+  the message had nowhere to show and the command seemed to do nothing.
+- The Explorer's hint line and a row's menu offer Enter only where it does something: no longer
+  on an empty section, an error or loading line, a column, a profile while it connects, a preset
+  without profiles, or a row the filter shows open.
+- Key columns that could not be read because another session held a lock are read again by
+  themselves (after 2, 10 and 30 seconds), and a copy as SQL or an export that needs them reads
+  them again at once and says to copy again in a moment. Before, every such copy and export was
+  refused until the explorer was refreshed (`r`).
+- MySQL and MariaDB: when you change one or all of several rows that look the same, the check
+  of the table's columns before the change now sees `INVISIBLE` columns. A temporary table of
+  the same name with an extra invisible column, on the session that applies the change, let
+  "all" change rows that differ in that column; the change is now refused, as for any other
+  column the rows were not compared on.
+- PostgreSQL: a ROLLBACK or COMMIT of your transaction that a cancel stopped (a second signal of
+  one asked earlier) now says so, that the transaction is still open and aborted, and which key
+  rolls it back again; before, the server's `canceling statement` error was all it said. An
+  Apply whose own COMMIT a cancel stopped is rolled back and said to be cancelled, where it left
+  an aborted transaction that refused every statement after it.
+- SQLite: a column that declares its collation twice (`COLLATE NOCASE COLLATE BINARY`) is read
+  by the last one, as SQLite compares it. The first was used, so a table view without a primary
+  key could take a unique key that compares otherwise than the column as its rows' order.
+- SQL Server: a table's structure and its DDL read while another session has a
+  schema change of another table not committed yet; they said "locked" before. The table being
+  changed itself still says it is locked until the change is committed or rolled back. Beside a
+  table made or dropped, or a column or an index added, the table's estimates of rows and size
+  are those of the schema's list.
+- SQL Server: the explorer lists a schema's tables and views while another session holds a
+  schema change not committed yet, instead of saying it is locked. The objects being made,
+  renamed or altered are counted on a dim "⟳ N changing" line, never by name; a table being
+  dropped stays hidden until the drop ends.
+- Tab titles stay apart when the tab bar is full: instead of cutting every title at its end
+  (`relat…`, `shop.…`), the bar first leaves out the schema (unless two open tabs have the same
+  name), then writes the kind short (`rel orders`, `mon local-pg`, `con 2`), then cuts the
+  names in their middle (`orde…ems`), and only then scrolls. The active tab always shows its
+  whole title, and the names take the room there is.
+- With icons off, a filtered table tab is marked `=` instead of `*`, which marks text that is
+  not saved.
+
 ## 0.48.1 (2026-12-07)
 
 A patch release: a long session no longer runs datarig out of thread keys, and foreign keys are shown as the server keeps them on PostgreSQL, SQL Server and SQLite.
