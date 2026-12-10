@@ -591,7 +591,7 @@ impl App {
                     _ if pick => self.folder_picked(),
                     TreeRow::Up if again => t.up(),
                     TreeRow::Folder(_) if arrow || again => t.set_open(None),
-                    TreeRow::File(_) if again && t.mode == TreeMode::KeyFile => self.key_picker_enter(),
+                    TreeRow::File(_) if again && t.mode == TreeMode::KeyFile => self.key_picker_row(),
                     TreeRow::Top | TreeRow::File(_) if again && matches!(t.mode, TreeMode::ExportPath(_)) => {
                         self.export_path_enter()
                     }

@@ -514,25 +514,17 @@ impl App {
             return self.form_file_enter();
         }
         let typed = t.input.text().trim().to_string();
-        let path = if is_path(&typed) {
-            expand(&typed, home.as_deref())
-        } else {
-            match t.row.clone() {
-                TreeRow::File(p) if t.disk.not_utf8.contains(&p) => {
-                    t.error = Some(not_utf8(&t.root.join(p), home.as_deref()));
-                    return;
-                }
-                TreeRow::File(p) => t.root.join(p),
-                TreeRow::Folder(_) => return t.set_open(None),
-                TreeRow::Up => return t.up(),
-                TreeRow::Top => return,
-            }
-        };
+        if !is_path(&typed) {
+            return self.key_picker_row();
+        }
+        self.ssh_key_picked(&expand(&typed, home.as_deref()), &typed);
+    }
+
+    fn ssh_key_picked(&mut self, path: &Path, text: &str) {
         self.overlays.close(OverlayKind::ScriptTree);
-        let text = if is_path(&typed) { typed } else { shown(&path, home.as_deref()) };
-        let note = key_note(&path, &text);
+        let note = key_note(path, text);
         if let Some(f) = self.overlays.form_mut() {
-            f.ssh_key.set(&text);
+            f.ssh_key.set(text);
             f.focus_field(profiles::Field::SshKeyFile);
             f.ssh_key_note = note;
         }
@@ -560,13 +552,24 @@ impl App {
             let p = path.clone();
             return t.ask(What::Typed { path: path.clone(), text: typed }, path, move |fs| Got::IsDir(fs.is_dir(&p)));
         }
+        self.key_picker_row();
+    }
+
+    /// Activate the selected row without interpreting the filter as a path.
+    pub(super) fn key_picker_row(&mut self) {
+        let home = self.home();
+        let Some(t) = self.overlays.script_tree_mut() else { return };
         match t.row.clone() {
             TreeRow::File(p) if t.disk.not_utf8.contains(&p) => {
                 t.error = Some(not_utf8(&t.root.join(p), home.as_deref()));
             }
             TreeRow::File(p) => {
                 let path = t.root.join(p);
-                self.form_file_picked(path);
+                if t.file.is_key_file() {
+                    self.ssh_key_picked(&path, &shown(&path, home.as_deref()));
+                } else {
+                    self.form_file_picked(path);
+                }
             }
             TreeRow::Folder(_) => t.set_open(None),
             TreeRow::Up => t.up(),

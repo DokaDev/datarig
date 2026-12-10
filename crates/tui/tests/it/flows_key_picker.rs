@@ -325,6 +325,23 @@ fn browsing_reads_no_file() {
     assert_eq!(note(&h), None, "its mode is 000: nobody else may read it");
 }
 
+#[test]
+fn clicking_a_key_picks_the_row_instead_of_the_typed_path() {
+    let home = home("click-path");
+    let mut h = form(&home, None);
+    h.ctrl('o');
+    h.type_text("~/.ssh/old.ppk");
+    h.draw(120, 40);
+    let t = h.app.overlays.script_tree().unwrap();
+    let row = TreeRow::File("id_ed25519".into());
+    let index = t.rows().iter().position(|(r, _)| *r == row).unwrap();
+    let (x, y) = (t.list.x + 3, t.list.y + (index - t.scroll) as u16);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), x, y);
+    assert_eq!(h.app.overlays.script_tree().unwrap().row, row);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), x, y);
+    assert_eq!(key_field(&h), "~/.ssh/id_ed25519");
+}
+
 /// A click on the picker's filter line puts the keyboard and the cursor there; one on a row
 /// gives the keyboard back to the tree.
 #[test]
