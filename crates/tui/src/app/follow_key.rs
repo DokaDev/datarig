@@ -373,11 +373,13 @@ impl App {
             return Err(off(Label::TableFilterByValueOffNewRow, Msg::Label(Label::FollowNewRow)));
         }
         let k = self.follow_keys(t)?;
-        let Some(graph) = relations::build(k) else {
+        // The graph of this read of the keys (built once per read; the cell's look asks on
+        // every frame).
+        let Some(graph) = self.tab_keys(t).graph() else {
             return Err(Box::new(Off::said(Notice::new(Label::RelationsStateUnsupported, Level::Info))));
         };
         let traced: Vec<Option<Traced>> = (0..rs.columns.len()).map(|i| self.traced(t, k, i)).collect();
-        let found = hops(k, &graph, way, &traced, col).map_err(|why| match why {
+        let found = hops(k, graph, way, &traced, col).map_err(|why| match why {
             // Not offered in the menu: the cell has no key to follow, nothing to wait for.
             NoHop::Untraced if self.tab_dialect(t.id).engine().spec().catalogue.origins_of_one_table_only() => {
                 Box::new(Off::said(Notice::new(Label::FollowNoOriginOneTable, Level::Info)))

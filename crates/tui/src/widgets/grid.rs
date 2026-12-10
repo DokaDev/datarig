@@ -896,6 +896,8 @@ pub struct Look<'a> {
     pub sort_zone: bool,
     /// What the grid says in place of its columns when every one is hidden.
     pub all_hidden: &'a str,
+    /// `K` peeks from the cursor's cell: its value is underlined, in the link colour.
+    pub peek_here: bool,
 }
 
 /// What a column's header says of the table tab's query, after the column's name.
@@ -1392,6 +1394,9 @@ pub fn render(
                 Style::new().fg(th.fg_muted).add_modifier(Modifier::DIM)
             } else if is_null || undecoded {
                 Style::new().fg(th.null_fg).add_modifier(Modifier::ITALIC)
+            } else if look.marks.get(ci).is_some_and(|m| m.fk) {
+                // A foreign key's value: `K` peeks at the row it references.
+                Style::new().fg(th.link)
             } else {
                 Style::new().fg(th.fg)
             };
@@ -1417,6 +1422,13 @@ pub fn render(
             put(buf, cx + 1, y, &" ".repeat(w + 2), bg);
             let text = fit(&text, w, align);
             put(buf, cx + 2, y, &text, style);
+            // Where `K` peeks from the cursor's cell: its value (not the blanks around it)
+            // underlined, bold, in the link colour; static.
+            if selected && look.peek_here && !is_null {
+                let lead = text.len() - text.trim_start().len();
+                let link = style.fg(th.link).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                put(buf, cx + 2 + width(&text[..lead]) as i32, y, text.trim(), link);
+            }
             // NULL (and a row not read) keeps its own look; what a new row's default shows is
             // marked where the view cuts it off, as a value is.
             if !is_null || drafted.is_some() {

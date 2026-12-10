@@ -317,6 +317,32 @@ async fn a_timestamp_filter_pages_again_in_the_zone_its_rows_were_read_in() {
     assert!(matches!(&app.tab().results, Results::Rows(rs) if rs.rows.len() == 1058 && !rs.more));
 }
 
+/// `K` (#895) while a held result is still being read (MySQL and MariaDB read it to its end at
+/// once): refused with why, in the status line, and the result goes on paging to its end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peek_while_a_held_result_is_read_is_refused_and_paging_goes_on() {
+    let Some((url, admin)) = urls("a_peek_while_a_held_result_is_read_is_refused_and_paging_goes_on") else { return };
+    let (_t, t) = numbers(&admin, "tuipeekheld", 2500).await;
+    let (mut app, mut rx) = app_on(&url, &format!("mk{}", std::process::id()), Some("it-hold")).await;
+    app.run(vec![format!("SELECT id FROM {t} ORDER BY id")]);
+    pump(&mut app, &mut rx, 30, |a| matches!(&a.tab().results, Results::Rows(rs) if !rs.rows.is_empty() && rs.more))
+        .await;
+    assert!(app.tab().exec.running.is_some_and(|r| r.fetch), "the next page on its way");
+    app.focus = Focus::Results;
+    press(&mut app, 'K');
+    assert!(app.tab().peek.is_none(), "no peek");
+    let said = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+    assert_eq!(
+        said,
+        "Can't peek while this tab's result is still being read: read the rest of it or run it again first"
+    );
+    pump(&mut app, &mut rx, 30, |a| {
+        idle(a) && matches!(&a.tab().results, Results::Rows(rs) if !rs.more && rs.rows.len() == 2500)
+    })
+    .await;
+    assert_eq!(shown_page(&app), (Some("1".into()), 2500));
+}
+
 /// `paging = "hold"`: the app reads the result to its end at once (the statement and its
 /// metadata locks end with it), page by page into its store.
 #[tokio::test(flavor = "multi_thread")]
@@ -1646,11 +1672,12 @@ async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
 /// unique keys of DATETIME, TIMESTAMP and VARBINARY, each opening the table filtered to the row
 /// it joins; a NULL key refused; a row written with `FOREIGN_KEY_CHECKS=0` that points to nothing
 /// opens with no row and says so; a key to a table of a database the user may not see is refused
-/// as "does not exist or you cannot see it". Makes databases `zz_follow_<pid>` and
+/// as "does not exist or you cannot see it"; `K` (#895) peeks at the same rows below the cell.
+/// Makes databases `zz_follow_<pid>` and
 /// `zz_follow_<pid>_h` and the user's grant on the first, and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_opens_the_rows_it_joins() {
-    use follow_live::{follow, rows_of, tab_with};
+    use follow_live::{follow, grid_rows, peek, rows_of, tab_with};
     let Some((url, admin)) = urls("following_a_key_opens_the_rows_it_joins") else { return };
     let db = format!("zz_follow_{}", std::process::id());
     let user = datarig_core::profile::dsn::parse(&url).unwrap().user;
@@ -1725,5 +1752,14 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let (table, filter, rows, _) =
         follow(&mut app, &mut rx, parent, 0, "a", 'r', Some("zz_child_parent")).await.opened();
     assert_eq!((table, filter.as_str(), rows), (format!("{db}.ZzChild"), two, 1));
+    // `K` (#895): below the cell, the same rows the tabs of `g d` and `g r` opened.
+    let child = grid_rows(&app);
+    assert!(app.tabs.activate(parent));
+    let referenced = grid_rows(&app);
+    assert_eq!(peek(&mut app, &mut rx, console, 0, "b", None).await.rows(), referenced);
+    assert_eq!(peek(&mut app, &mut rx, parent, 0, "a", Some("zz_child_parent")).await.rows(), child);
+    assert_eq!(peek(&mut app, &mut rx, console, 1, "a", None).await.refused(), "The row references nothing: a is NULL");
+    let said = peek(&mut app, &mut rx, console, 2, "a", None).await.text();
+    assert_eq!(said, "No row matches: the row the key points to was not found");
     app.dispatch(datarig_tui::app::action::Action::Quit);
 }

@@ -3068,11 +3068,12 @@ impl Drop for Undo {
 /// row it joins; a NULL key refused; a row a `NOT VALID` key points to nothing from opens with no
 /// row and says so; an open tab with exactly that filter used again. A role that may not read
 /// the referenced table sees it among the keys (PostgreSQL lists every table): its tab opens
-/// filtered and the server refuses the read. Makes schema `zz_follow_<pid>` and role
-/// `zz_follow_<pid>`, and drops them.
+/// filtered and the server refuses the read. `K` (#895) peeks at the same rows below the cell,
+/// says why not on a NULL key and that nothing matches the key not checked. Makes schema
+/// `zz_follow_<pid>` and role `zz_follow_<pid>`, and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_opens_the_rows_it_joins() {
-    use follow_live::{follow, rows_of, tab_with};
+    use follow_live::{follow, grid_rows, peek, rows_of, tab_with};
     let Some(url) = pg_url("following_a_key_opens_the_rows_it_joins") else { return };
     let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
     let s = format!("zz_follow_{}", std::process::id());
@@ -3140,6 +3141,15 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let parent = tab_with(&app, two);
     let (table, filter, rows, _) = follow(&mut app, &mut rx, parent, 0, "a", 'r', Some("c_p_fk")).await.opened();
     assert_eq!((table, filter, rows), (format!("{s}.c"), "a = 1.50 AND b = 'it''s'".to_string(), 1));
+    // `K` (#895): below the cell, the same rows the tabs of `g d` and `g r` opened.
+    let child = grid_rows(&app);
+    assert!(app.tabs.activate(parent));
+    let referenced = grid_rows(&app);
+    assert_eq!(peek(&mut app, &mut rx, console, 0, "b", None).await.rows(), referenced);
+    assert_eq!(peek(&mut app, &mut rx, parent, 0, "a", Some("c_p_fk")).await.rows(), child);
+    assert_eq!(peek(&mut app, &mut rx, console, 1, "a", None).await.refused(), "The row references nothing: a is NULL");
+    let said = peek(&mut app, &mut rx, console, 2, "a", None).await.text();
+    assert_eq!(said, "No row matches: the row the key points to was not found");
     app.dispatch(datarig_tui::app::action::Action::Quit);
 
     // A role that may not read the referenced table: the tab opens filtered, the server refuses.

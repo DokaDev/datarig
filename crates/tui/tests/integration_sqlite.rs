@@ -835,10 +835,11 @@ async fn a_filter_by_value_finds_the_kind_of_value_it_was_taken_from() {
 /// a key to a unique blob, each opening the table filtered to the row it joins, compared by the
 /// value's storage class; a NULL key refused; a row written with `foreign_keys` off that points
 /// to nothing opens with no row and says so; keys to a table that does not exist or naming a
-/// column the target has not are refused, in words.
+/// column the target has not are refused, in words. `K` (#895) peeks at the same rows below the
+/// cell.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_opens_the_rows_it_joins() {
-    use follow_live::{follow, rows_of, tab_with};
+    use follow_live::{follow, grid_rows, peek, rows_of, tab_with};
     let dir = Scratch::new("follow");
     let path = dir.db("PRAGMA foreign_keys = OFF;
          CREATE TABLE p (a REAL, b TEXT, bin BLOB UNIQUE, PRIMARY KEY (a, b));
@@ -868,6 +869,15 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let parent = tab_with(&app, two);
     let (table, filter, rows, _) = follow(&mut app, &mut rx, parent, 0, "a", 'r', Some("(a, b)")).await.opened();
     assert_eq!((table.as_str(), filter.as_str(), rows), ("main.c", two, 1));
+    // `K` (#895): below the cell, the same rows the tabs of `g d` and `g r` opened.
+    let child = grid_rows(&app);
+    assert!(app.tabs.activate(parent));
+    let referenced = grid_rows(&app);
+    assert_eq!(peek(&mut app, &mut rx, console, 0, "b", None).await.rows(), referenced);
+    assert_eq!(peek(&mut app, &mut rx, parent, 0, "a", Some("(a, b)")).await.rows(), child);
+    assert_eq!(peek(&mut app, &mut rx, console, 1, "a", None).await.refused(), "The row references nothing: a is NULL");
+    let said = peek(&mut app, &mut rx, console, 2, "a", None).await.text();
+    assert_eq!(said, "No row matches: the row the key points to was not found");
     // Keys this file declares but cannot keep: said, no tab.
     assert!(app.tabs.activate(console));
     assert_eq!(rows_of(&mut app, &mut rx, "SELECT * FROM bad").await, 1);

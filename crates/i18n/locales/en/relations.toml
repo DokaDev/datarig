@@ -194,6 +194,7 @@
 "action.relations.peek_close" = "Results: close the peek"
 "action.relations.peek_read" = "Results: read the peek again"
 "keyctx.grid.peek" = "Results (peek)"
+"hint.peek" = "peek"
 "hint.peek.open_tab" = "open in a tab"
 "hint.peek.read_again" = "read again"
 "hint.peek.close" = "close"

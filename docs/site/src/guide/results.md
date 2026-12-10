@@ -132,6 +132,37 @@ not exist from one you may not see, and say "does not exist or you cannot see it
 every table is among the keys, so a table you may not read opens and the server refuses the read.
 On SQLite a value is compared as the kind it is stored as (a blob as bytes, text as text).
 
+### Peek at the rows: K
+
+`K` on a cell shows, without opening a tab, the rows `g d` or `g r` would open: right below the
+cursor's row, across the whole results pane, under a line with the table, the filter and how many
+rows. On a cell of a foreign key column it shows the row the key references; on any other cell of
+a row that other rows reference, the rows that reference it (a list asks which key when several
+qualify, as for `g d` and `g r`). It reads at most 100 rows and says when there are more.
+
+The values of a foreign key column are drawn in the theme's link colour (`link` in a theme file;
+NULL keeps its own look), in the grid and in the peek. Where `K` acts on the cursor's cell, either
+way, its value is underlined in that colour and the hint line offers `K` with "peek".
+
+While it is open the peek has the keys: the moves move in its rows, `Enter` views a cell, `y` and
+`Y` copy a cell or a row, `g d` or `g r` open its rows in a table tab, `r` reads them again, and
+`Esc` or `q` close it (the outer rows scroll back to where they were). It is read only and one
+level deep: a key that changes a row, or `K` again, says how to open it in a tab instead. It also
+closes when the focus leaves the grid, another tab is shown, or the outer rows change.
+
+The rows are read on the tab's own session, as a count is, never as a run: the tab's result and
+its pages stay as they are, and inside the tab's transaction the peek sees its changes. The read
+goes through the checks of a run (read-only rules, statements that ask first), and waits at most
+2 seconds for a row another session is changing: it then says Locked, and `r` reads it again.
+Nothing opens, and the status line says why, for every reason `g d` and `g r` give, while the tab
+runs, when the results pane has too little room for it (`g d` or `g r` still open a tab), and when
+the session cannot read it now:
+
+- MySQL and MariaDB, while the tab's result is still being read: read the rest of it or run it
+  again first;
+- SQL Server, while a transaction is open (a read of its own could roll it back): commit or roll
+  back first, or open the rows in a tab.
+
 ## The inspector
 
 `i` shows or hides the inspector next to the grid; `I` switches between its Row and Cell tabs.

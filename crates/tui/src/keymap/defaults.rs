@@ -94,6 +94,7 @@ pub const HINTS: &[(Ctx, &[(&str, Label)])] = &[
     (
         Grid,
         &[
+            ("relations.peek", Label::HintPeek),
             ("grid.view_cell", Label::HintView),
             ("results.page.next", Label::HintNextPage),
             ("grid.copy_cell", Label::HintCopy),

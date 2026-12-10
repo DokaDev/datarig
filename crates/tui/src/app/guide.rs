@@ -532,6 +532,7 @@ impl App {
                 .copied()
                 .filter(|(id, _)| {
                     !(past_rows && *id == "grid.view_cell"
+                        || *id == "relations.peek" && !self.peek_acts()
                         || none_pending && *id == "edit.apply"
                         || no_enter && !changing && *id == "explorer.activate")
                 })

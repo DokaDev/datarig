@@ -114,6 +114,24 @@ impl App {
             && self.tab().exec.view == ResultView::Rows
     }
 
+    /// `K` would peek from the active tab's cursor cell: the grid focused with no peek open, and
+    /// a key through the cell that can be followed (`g d`'s way) or, with none through it, one
+    /// referencing the row (`g r`'s). The keys as read, no database call: asked on every frame
+    /// (the cell's underline, the hint line).
+    pub fn peek_acts(&self) -> bool {
+        if self.tabs.is_empty() || self.focus != Focus::Results || self.tab().peek.is_some() {
+            return false;
+        }
+        let any = |c: Vec<(String, Choice)>| c.iter().any(|(_, c)| c.is_ok());
+        match self.follow_choices(Way::Referenced) {
+            Ok(c) => any(c),
+            Err(off) if matches!(off.notice.msg, Msg::Label(Label::FollowNoKey)) => {
+                self.follow_choices(Way::Referencing).is_ok_and(any)
+            }
+            Err(_) => false,
+        }
+    }
+
     /// The key that opens the rows of a key followed `way` in a tab, as the grid binds it.
     fn open_key(&self, way: Way) -> String {
         let a = match way {
@@ -140,6 +158,11 @@ impl App {
             return;
         }
         if self.tab_busy(self.tab().id) {
+            // A result still being read (MySQL and MariaDB read a held one to its end at once):
+            // said as the session would answer a peek then.
+            if self.tab().exec.running.is_some_and(|r| r.fetch) {
+                return self.flash(Notice::new(Label::PeekResultHeld, Level::Warning));
+            }
             return self.flash_busy();
         }
         let (way, choices) = match self.follow_choices(Way::Referenced) {

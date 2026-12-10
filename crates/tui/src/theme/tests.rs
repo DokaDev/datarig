@@ -206,6 +206,25 @@ fn key_marks_read_on_the_background_and_differ_in_256_colors() {
     }
 }
 
+/// The link colour (a foreign key's values in the grid) reads where those values sit: on the
+/// background and the alternate rows as text does, on the cursor's row and cell (where it is
+/// underlined and bold) as a mark; and it is neither body text nor an error.
+#[test]
+fn the_link_colour_reads_in_the_grid_and_stands_apart() {
+    for (name, th) in rgb_themes() {
+        for back in [th.bg, th.surface_alt] {
+            assert!(contrast(th.link, back) >= 4.5, "{name}: on {back:?}: {:.2}", contrast(th.link, back));
+        }
+        for back in [bg(th.grid_cursor_row), bg(th.selection)] {
+            assert!(contrast(th.link, back) >= 3.0, "{name}: on {back:?}: {:.2}", contrast(th.link, back));
+        }
+    }
+    for (name, th) in BUILTINS.iter().copied() {
+        assert!(th.link != th.fg && th.link != th.error && th.link != th.null_fg, "{name}");
+        assert_ne!(Some(th.link), th.selection.bg, "{name}");
+    }
+}
+
 /// Profile colors are the same in every theme (a profile's color is the user's choice): they
 /// read as text on `dark`'s background and at least as marks (3:1) on every other dark one.
 #[test]
@@ -300,8 +319,18 @@ fn the_terminal_theme_uses_the_terminal_colors_by_role() {
     assert!(th.run_hint.add_modifier.contains(Modifier::ITALIC));
     assert_eq!(th.dim, Dim::Modifier);
     // No text role looks like body text, and no mark is invisible without color.
-    for c in [th.accent, th.accent_warm, th.success, th.warning, th.error, th.fg_muted, th.key_pk, th.key_fk, th.key_uq]
-    {
+    for c in [
+        th.accent,
+        th.accent_warm,
+        th.success,
+        th.warning,
+        th.error,
+        th.fg_muted,
+        th.key_pk,
+        th.key_fk,
+        th.key_uq,
+        th.link,
+    ] {
         assert!(!matches!(c, Color::Reset | Color::Rgb(..) | Color::Indexed(_)), "{c:?}: an ANSI role");
     }
     for s in [th.range, th.cursor_line, th.read_only_mark, th.danger_mark, th.search_match, th.match_paren] {
@@ -371,6 +400,7 @@ fn every_token_of_a_theme_can_be_set_by_name() {
         key_pk: _,
         key_fk: _,
         key_uq: _,
+        link: _,
         mode_normal: _,
         mode_insert: _,
         mode_visual: _,
@@ -406,7 +436,7 @@ fn every_token_of_a_theme_can_be_set_by_name() {
         dim: _,
     } = DARK;
     // Every field above but `dim`.
-    assert_eq!(COLOR_TOKENS.len() + STYLE_TOKENS.len(), 68);
+    assert_eq!(COLOR_TOKENS.len() + STYLE_TOKENS.len(), 69);
     let mut th = DARK;
     for (i, name) in COLOR_TOKENS.iter().enumerate() {
         *color_token(&mut th, name).unwrap() = Color::Indexed(i as u8);
@@ -414,7 +444,8 @@ fn every_token_of_a_theme_can_be_set_by_name() {
     for (i, name) in STYLE_TOKENS.iter().enumerate() {
         *style_token(&mut th, name).unwrap() = Style::new().bg(Color::Indexed(100 + i as u8));
     }
-    assert_eq!((th.bg, th.mode_fg), (Color::Indexed(0), Color::Indexed(23)));
+    assert_eq!((th.bg, th.mode_fg), (Color::Indexed(0), Color::Indexed(24)));
+    assert_eq!(th.link, Color::Indexed(19));
     assert_eq!(
         (th.grid_cursor_row, th.grid_cursor_header),
         (Style::new().bg(Color::Indexed(103)), Style::new().bg(Color::Indexed(104)))
@@ -430,7 +461,7 @@ fn every_token_of_a_theme_can_be_set_by_name() {
         (Style::new().bg(Color::Indexed(127)), Style::new().bg(Color::Indexed(128)))
     );
     assert_eq!(th.tab_active, Style::new().bg(Color::Indexed(129)));
-    assert_eq!(th.chart(), [24, 25, 26, 27, 28, 29].map(Color::Indexed));
+    assert_eq!(th.chart(), [25, 26, 27, 28, 29, 30].map(Color::Indexed));
     assert_eq!(th.edit_inserted_row, Color::Indexed(3));
     assert!(color_token(&mut th, "selection").is_none() && style_token(&mut th, "bg").is_none());
 }
