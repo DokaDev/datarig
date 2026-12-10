@@ -374,6 +374,8 @@ impl App {
             | DbEvent::CancelRefused { .. }
             | DbEvent::CancelUnconfirmed { .. }
             | DbEvent::ValuesNotKnown { .. } => None,
+            // The rows of a peek: the app sends none yet.
+            DbEvent::Peeked { .. } => None,
             // A monitor session's own.
             DbEvent::Monitor(_)
             | DbEvent::MonitorSnapshot { .. }

@@ -355,6 +355,14 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
             s.tx_after(id, failed);
             Next::Wait
         }
+        (SessionRole::Query, DbCommand::Peek { id, sql, max_rows }) => {
+            let result = own::peek(s, &sql, max_rows);
+            let failed = result.is_err();
+            s.send(DbEvent::Peeked { id, result });
+            // A failure may have ended the user's block (the library rolls one back on some).
+            s.tx_after(id, failed);
+            Next::Wait
+        }
         (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx),
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::sqlite::repeatable(&sql).map_err(DbError::NotRepeatable);

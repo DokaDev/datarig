@@ -68,7 +68,7 @@ pub(super) async fn group_count(
             }
             counts
         }),
-        OwnGot::First(_) => Err(DbError::NoResult),
+        OwnGot::First(_) | OwnGot::Peek(_) => Err(DbError::NoResult),
     });
     Ok((counted, snapshot))
 }

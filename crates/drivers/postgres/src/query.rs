@@ -764,6 +764,11 @@ fn cancelled_group_count(id: u64) -> DbEvent {
     DbEvent::GroupCounted { id, result: Err(DbError::Cancelled), snapshot: false }
 }
 
+/// Peek `id`'s answer when it was cancelled.
+fn cancelled_peek(id: u64) -> DbEvent {
+    DbEvent::Peeked { id, result: Err(DbError::Cancelled) }
+}
+
 /// Estimate `id`'s answer when it was cancelled.
 fn cancelled_estimate(id: u64) -> DbEvent {
     DbEvent::Estimated { id, result: Err(DbError::Cancelled) }
@@ -903,6 +908,16 @@ async fn command(
                     return None;
                 }
                 Err(closed) => unanswered(env.events, closed, cancelled_group_count(id)),
+            }
+        }
+        // Answered once; a session the UI closed meanwhile answers nothing.
+        Next::Command(DbCommand::Peek { id, sql, max_rows }) => {
+            match peek::peek(client, link, env, tx, &sql, max_rows).await {
+                Ok(result) => {
+                    let _ = env.events.send(DbEvent::Peeked { id, result });
+                    return None;
+                }
+                Err(closed) => unanswered(env.events, closed, cancelled_peek(id)),
             }
         }
         // Answered once; a session the UI closed meanwhile answers nothing.
@@ -2531,6 +2546,20 @@ async fn portal<'a>(
                 };
                 let _ = env.events.send(DbEvent::GroupCounted { id: cid, result, snapshot });
             }
+            // So does a peek at the rows a key of the result links.
+            Next::Command(DbCommand::Peek { id: cid, sql, max_rows }) => {
+                if env.cancel.begin() {
+                    let _ = env.events.send(cancelled_peek(cid));
+                    continue;
+                }
+                let result = match peek::peeked_in(&txn, link, env, &sql, max_rows, tx.block).await {
+                    Ok(result) => result,
+                    Err(closed) => {
+                        return Err(Halted { stop: unanswered(env.events, closed, cancelled_peek(cid)), reply: None });
+                    }
+                };
+                let _ = env.events.send(DbEvent::Peeked { id: cid, result });
+            }
             // Not while the portal holds a transaction open: the locks planning takes would last
             // as long as it does. Nothing is sent; the result goes on paging.
             Next::Command(DbCommand::Estimate { id: cid, .. }) => {
@@ -3393,6 +3422,7 @@ fn split_page<T>(carry: &mut Option<T>, fetched: Vec<T>, page_size: usize) -> (V
 mod apply;
 mod export;
 mod group;
+mod peek;
 mod style;
 
 #[cfg(test)]

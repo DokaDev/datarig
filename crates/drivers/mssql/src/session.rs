@@ -426,6 +426,7 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
         (SessionRole::Query, DbCommand::ClosePortal { .. }) => Next::Wait,
         (SessionRole::Query, DbCommand::Count { id, sql, limit }) => own::count(s, id, &sql, limit).await,
         (SessionRole::Query, DbCommand::GroupCount { id, sql, limit }) => own::group_count(s, id, &sql, limit).await,
+        (SessionRole::Query, DbCommand::Peek { id, sql, max_rows }) => own::peek(s, id, &sql, max_rows).await,
         (SessionRole::Query, DbCommand::Estimate { id, sql }) => own::estimate(s, id, &sql).await,
         (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx).await,
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {

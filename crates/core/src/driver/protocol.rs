@@ -422,6 +422,10 @@ pub enum DbError {
     /// error under `XACT_ABORT ON`) would roll the whole transaction back, which no savepoint
     /// stops. It was not sent.
     TxWouldRollBack,
+    /// MySQL / MariaDB: a peek ([`DbCommand::Peek`]) came while a result of the session is still
+    /// being read (its statement runs until it is read to its end): it would wait behind it, so
+    /// it was not sent. Read the rest of the result, or run it again, then peek again.
+    ResultHeld,
     /// Statement `index` (from 0) of what the query session starts with
     /// ([`super::ConnectOptions::session_sql`]), `statement`, failed: the session was closed
     /// before `Connected`. Why, as the server said it.
@@ -533,6 +537,7 @@ impl DbError {
             | DbError::NextTransactionSet
             | DbError::LockingRead
             | DbError::TxWouldRollBack
+            | DbError::ResultHeld
             | DbError::TextNotRead
             | DbError::ValuesMayBeCut
             | DbError::CancelUnconfirmed
@@ -810,6 +815,31 @@ pub enum DbCommand {
         id: u64,
         sql: String,
     },
+    /// Read up to `max_rows` rows of `sql` beside result `id`'s rows, on the same session, without
+    /// touching that result or its paging: a peek at the rows a key of the result links. `sql`
+    /// is one plain `SELECT` the app made from the user's result (the allowlist of
+    /// `sql::risk::repeat`, checked again here with the server's side asked first, as for a
+    /// [`DbCommand::Count`]: anything else answers [`DbError::NotRepeatable`] or
+    /// [`DbError::NotSupported`] and is not sent). Answered with exactly one
+    /// [`DbEvent::Peeked`] of the same `id`: at most `max_rows` rows, and whether another one
+    /// followed them (one more is read to tell, never shown). A cancel stops it.
+    ///
+    /// It runs where a count runs, never waiting for a lock longer than [`COUNT_LOCK_WAIT`]
+    /// (a shorter wait of the session's own stays; past it [`DbError::LockTimeout`]):
+    /// - PostgreSQL: in a read-only transaction of its own, or inside the user's block (or a held
+    ///   portal's transaction: the portal goes on paging) under a savepoint rolled back to after
+    ///   it, so it sees the block's changes and leaves nothing behind;
+    /// - MySQL / MariaDB: inside the user's transaction (its snapshot), refused where a count is
+    ///   ([`DbError::LockingRead`], [`DbError::NextTransactionSet`]); while a result of the
+    ///   session is still being read it is refused at once ([`DbError::ResultHeld`]);
+    /// - SQL Server: on its own, refused while a transaction is open
+    ///   ([`DbError::TxWouldRollBack`]);
+    /// - SQLite: inside the user's block when one is open, with the session's lock wait.
+    Peek {
+        id: u64,
+        sql: String,
+        max_rows: usize,
+    },
     /// Ask the server only what it can tell for the allowlist of `sql::risk::repeat` about
     /// `sql` (views, names a user's function or operator shadows, …: `repeat::check_query`),
     /// as before a `Resume` or a `Count`, without running `sql`: answered with exactly one
@@ -1051,6 +1081,16 @@ pub struct ExportRead {
     pub complete: bool,
 }
 
+/// The rows a peek read ([`DbEvent::Peeked`]): the columns of its statement, at most its
+/// `max_rows` rows, each value shown as a cell of a result is, and whether another row followed.
+#[derive(Clone, Debug)]
+pub struct PeekedRows {
+    pub columns: Vec<ColumnMeta>,
+    pub rows: Vec<Vec<Cell>>,
+    /// More rows followed the ones read.
+    pub more: bool,
+}
+
 /// The values of one column and the rows that hold each ([`DbEvent::GroupCounted`]), most rows
 /// first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1174,6 +1214,7 @@ impl DbCommand {
                 | DbCommand::Resume { .. }
                 | DbCommand::Count { .. }
                 | DbCommand::GroupCount { .. }
+                | DbCommand::Peek { .. }
                 | DbCommand::Estimate { .. }
                 | DbCommand::CheckRepeat { .. }
                 | DbCommand::Export { .. }
@@ -1216,6 +1257,7 @@ impl DbCommand {
             | DbCommand::EndTx { id, .. } => DbEvent::Failed { id: *id, error, cancelled: false },
             DbCommand::Count { id, .. } => DbEvent::Counted { id: *id, result: Err(error), snapshot: false },
             DbCommand::GroupCount { id, .. } => DbEvent::GroupCounted { id: *id, result: Err(error), snapshot: false },
+            DbCommand::Peek { id, .. } => DbEvent::Peeked { id: *id, result: Err(error) },
             DbCommand::Estimate { id, .. } => DbEvent::Estimated { id: *id, result: Err(error) },
             DbCommand::CheckRepeat { id, .. } => DbEvent::RepeatChecked { id: *id, result: Err(error) },
             DbCommand::Export { id, .. } => DbEvent::Exported { id: *id, result: Err(error), cancelled: false },
@@ -1799,6 +1841,12 @@ pub enum DbEvent {
         id: u64,
         result: Result<GroupCounts, DbError>,
         snapshot: bool,
+    },
+    /// The answer to [`DbCommand::Peek`] `id`: the rows it read, or why there are none (a cancel
+    /// is `DbError::Cancelled`).
+    Peeked {
+        id: u64,
+        result: Result<PeekedRows, DbError>,
     },
     /// The answer to [`DbCommand::Estimate`] `id`: the rows the planner expects, or why there is
     /// no estimate (a cancel is `DbError::Cancelled`).

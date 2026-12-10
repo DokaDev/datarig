@@ -13,7 +13,7 @@ pub use protocol::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, ArrayElement, COUNT_LOCK_WAIT, CancelFailure, Cell, Changing,
     ColumnMeta, ColumnOrigin, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES, ExportBatch,
     ExportGuard, ExportRead, ExportSink, GROUP_ROW_OVERHEAD, GroupBudget, GroupCounts, GroupValue, Isolation, Outcome,
-    OwnSession, PagingMode, ReadIn, SchemaObjects, ServerEnd, ServerMessage, SessionValues, StatementInfo,
+    OwnSession, PagingMode, PeekedRows, ReadIn, SchemaObjects, ServerEnd, ServerMessage, SessionValues, StatementInfo,
     StorageClass, StorageClasses, TxOutcome, TxRule, TxStep, ValueKind, not_decoded, not_decoded_bytes,
 };
 pub use text_style::{DatePart, Dated, TextStyle};
@@ -468,6 +468,7 @@ impl DbCommand {
                 | DbCommand::Resume { .. }
                 | DbCommand::Count { .. }
                 | DbCommand::GroupCount { .. }
+                | DbCommand::Peek { .. }
                 | DbCommand::Estimate { .. }
                 | DbCommand::CheckRepeat { .. }
                 | DbCommand::Export { .. }
@@ -490,6 +491,7 @@ impl DbCommand {
             }
             DbCommand::Count { id, .. } => DbEvent::Counted { id: *id, result: Err(error), snapshot: false },
             DbCommand::GroupCount { id, .. } => DbEvent::GroupCounted { id: *id, result: Err(error), snapshot: false },
+            DbCommand::Peek { id, .. } => DbEvent::Peeked { id: *id, result: Err(error) },
             DbCommand::Estimate { id, .. } => DbEvent::Estimated { id: *id, result: Err(error) },
             DbCommand::CheckRepeat { id, .. } => DbEvent::RepeatChecked { id: *id, result: Err(error) },
             DbCommand::Export { id, .. } => DbEvent::Exported { id: *id, result: Err(error), cancelled },
@@ -680,5 +682,17 @@ mod cancel_tests {
         session.send(DbCommand::Count { id: 4, sql: "x".into(), limit: None });
         session.cancel();
         assert_eq!(*recorded.0.lock().unwrap(), [1, 2]);
+    }
+
+    #[test]
+    fn a_peek_is_a_run_of_the_users_text_answered_with_its_own_event() {
+        let peek = DbCommand::Peek { id: 9, sql: "SELECT 1".into(), max_rows: 100 };
+        assert!(peek.starts_run());
+        assert!(peek.carries_user_text());
+        let judged =
+            DbCommand::Judged { judged: crate::sql::risk::mysql::Judged::Own, command: Box::new(peek.clone()) };
+        assert!(judged.starts_run());
+        assert!(matches!(judged.cancelled(), Some(DbEvent::Peeked { id: 9, result: Err(DbError::Cancelled) })));
+        assert!(matches!(peek.not_supported(), DbEvent::Peeked { id: 9, result: Err(DbError::NotSupported) }));
     }
 }

@@ -42,6 +42,7 @@ impl App {
             | DbEvent::Block(_)
             | DbEvent::Counted { .. }
             | DbEvent::GroupCounted { .. }
+            | DbEvent::Peeked { .. }
             | DbEvent::Estimated { .. }
             | DbEvent::RepeatChecked { .. }
             | DbEvent::Started { .. }
