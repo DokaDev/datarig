@@ -88,7 +88,7 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
             Ok(true) => match not_undone(s, req.statement).await {
                 Ok(objects) if objects.is_empty() => None,
                 Ok(objects) => Some(Refusal::NotUndone(objects)),
-                Err(came) => return failed(s, id, came).await,
+                Err(came) => return failed(s, id, req.statement, came).await,
             },
         },
     };
@@ -102,7 +102,7 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
         && let Err(e) = exec(s, &u.begin()).await
     {
         let came = broken(s, Read::Failed(e)).await;
-        return failed(s, id, came).await;
+        return failed(s, id, req.statement, came).await;
     }
     // From here on the end runs, whatever comes, unless the session is lost.
     let option = if req.analyze { "STATISTICS XML" } else { "SHOWPLAN_XML" };
@@ -111,8 +111,8 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
         Err(e) => broken(s, Read::Failed(e)).await,
     };
     match &came {
-        Came::Lost(..) => return failed(s, id, came).await,
-        Came::Failed(e) if ends_session(e) => return failed(s, id, came).await,
+        Came::Lost(..) => return failed(s, id, req.statement, came).await,
+        Came::Failed(e) if ends_session(e) => return failed(s, id, req.statement, came).await,
         Came::Plan(..) | Came::Cancelled | Came::Failed(_) => {}
     }
     // `SHOWPLAN_XML OFF` alone in its batch (the server takes it no other way); `STATISTICS XML
@@ -133,11 +133,11 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
             Came::Failed(e) => db_error(&e),
             Came::Lost(answer, _) => answer,
         };
-        return failed(s, id, Came::Lost(answer, reason)).await;
+        return failed(s, id, req.statement, Came::Lost(answer, reason)).await;
     }
     let (result, messages) = match came {
         Came::Plan(result, messages) => (result, messages),
-        other => return failed(s, id, other).await,
+        other => return failed(s, id, req.statement, other).await,
     };
     s.tx_after(id);
     if let Some(info) = info(messages, 0) {
@@ -159,11 +159,14 @@ pub(super) async fn run(s: &mut Served, id: u64, index: usize, last: bool, req: 
     Ran::Went
 }
 
-/// The run failed as `came` says: its answer, with the transaction as the server has it now; the
-/// session lost when the error ends it or a response could not be stopped.
-async fn failed(s: &mut Served, id: u64, came: Came) -> Ran {
+/// The run of statement `sql` failed as `came` says: its answer, with the transaction as the
+/// server has it now; the session lost when the error ends it or a response could not be
+/// stopped.
+async fn failed(s: &mut Served, id: u64, sql: &str, came: Came) -> Ran {
     let answered = match came {
-        Came::Failed(e) if matches!(e, tiberius::error::Error::Server(_)) || ends_session(&e) => s.failed(id, &e).await,
+        Came::Failed(e) if matches!(e, tiberius::error::Error::Server(_)) || ends_session(&e) => {
+            s.failed(id, &e, sql).await
+        }
         Came::Failed(e) => answer_after_stop(s, id, db_error(&e), false).await,
         Came::Cancelled => answer_after_stop(s, id, DbError::Cancelled, true).await,
         Came::Plan(..) => answer_after_stop(s, id, DbError::NoResult, false).await,

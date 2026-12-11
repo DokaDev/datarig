@@ -130,7 +130,8 @@ fn server_text(t: &tiberius::error::TokenError) -> String {
     format!("Msg {}, Level {}, State {}: {}", t.code(), t.class(), t.state(), t.message())
 }
 
-/// A statement waited for a lock longer than the session's `LOCK_TIMEOUT`.
+/// A statement waited for a lock longer than the session's `LOCK_TIMEOUT`, or found one held
+/// with no wait at all (a `LOCK_TIMEOUT` of 0, a `NOWAIT` hint): the server says the same.
 const LOCK_TIMEOUT: u32 = 1222;
 
 /// A client error as a [`DbError`]: the server's own message (a lock wait past the session's
@@ -144,6 +145,16 @@ pub(crate) fn db_error(e: &tiberius::error::Error) -> DbError {
         Error::Encoding(_) => DbError::TextNotRead,
         Error::Io { kind, message } => DbError::Connection(Fault::new(FaultKind::Io(*kind), message.clone())),
         e => DbError::Connection(Fault::other(e.to_string())),
+    }
+}
+
+/// A lock stop of a statement that may not have waited for the lock (a `NOWAIT` hint, a lock
+/// wait of 0): the server's message as it is ([`DbError::LockBusy`]), which says no wait; any
+/// other error as it is.
+pub(crate) fn not_waited(e: DbError) -> DbError {
+    match e {
+        DbError::LockTimeout(text) => DbError::LockBusy(text),
+        e => e,
     }
 }
 

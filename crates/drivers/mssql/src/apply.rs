@@ -26,7 +26,7 @@
 //! a change of one of several rows the same in every column: both are refused before anything
 //! runs ([`DbError::NotSupported`]).
 
-use crate::connect::{Conn, db_error};
+use crate::connect::{Conn, db_error, not_waited};
 use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, Watched, ends_session};
 use datarig_core::driver::{AppliedStep, ApplyError, ApplyFailure, ApplyTx, DbError, DbEvent};
@@ -40,8 +40,10 @@ const SETTINGS: &str = "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT, CAST(@@OPTIONS & 512
 /// What the Apply's transaction starts with.
 const START: &str = "SET LOCK_TIMEOUT 0; SET NOCOUNT OFF; SET IMPLICIT_TRANSACTIONS OFF; BEGIN TRANSACTION";
 
+/// The Apply failed at `step` with `error`. Its statements never wait for a lock ([`START`]): a
+/// lock stop found the lock held ([`DbError::LockBusy`]).
 fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
-    ApplyFailure { step, why: ApplyError::Db(error) }
+    ApplyFailure { step, why: ApplyError::Db(not_waited(error)) }
 }
 
 /// What the session had before an Apply: a transaction open, its lock wait (milliseconds, -1

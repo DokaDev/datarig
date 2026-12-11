@@ -539,8 +539,8 @@ async fn a_changed_row_or_a_later_failure_writes_nothing() {
     .await;
 }
 
-/// A row another session holds fails the Apply at once (no wait), nothing is written, and the
-/// session's own lock wait and counts are as they were after it.
+/// A row another session holds fails the Apply at once (no wait: `LockBusy`, not a lock wait),
+/// nothing is written, and the session's own lock wait and counts are as they were after it.
 #[tokio::test]
 async fn a_row_another_session_holds_fails_at_once() {
     with_fixture("a_row_another_session_holds_fails_at_once", async |e, url| {
@@ -557,7 +557,7 @@ async fn a_row_another_session_holds_fails_at_once() {
         let failed = e.q.apply(steps.clone()).await.unwrap_err();
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
         assert!(
-            matches!(failed, ApplyFailure { step: Some(0), why: ApplyError::Db(DbError::LockTimeout(_)) }),
+            matches!(failed, ApplyFailure { step: Some(0), why: ApplyError::Db(DbError::LockBusy(_)) }),
             "{failed:?}"
         );
         other.run("ROLLBACK").await;
@@ -587,7 +587,7 @@ async fn the_check_locks_its_row_for_an_update() {
         other.run("SET LOCK_TIMEOUT 0").await;
         assert_eq!(other.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
         let locked = other.try_run("SELECT name FROM zz_edit.zz_keyed WITH (UPDLOCK) WHERE id = 1").await;
-        assert!(matches!(locked, Err(DbError::LockTimeout(_))), "{locked:?}");
+        assert!(matches!(locked, Err(DbError::LockBusy(_))), "{locked:?}");
         other.run("SELECT name FROM zz_edit.zz_keyed WITH (UPDLOCK) WHERE id = 2").await;
         e.q.run("ROLLBACK").await;
         other.run("SELECT name FROM zz_edit.zz_keyed WITH (UPDLOCK) WHERE id = 1").await;

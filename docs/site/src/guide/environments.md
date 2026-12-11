@@ -299,6 +299,10 @@ disconnect and Lock wait fields; empty takes the config's value, `"off"` turns i
   Once you set the limit yourself in that tab (`SET lock_timeout`, `SET innodb_lock_wait_timeout`,
   a `RESET ALL`, a procedure), the message no longer names a time, as the one in force is not
   known.
+- A statement a lock stopped without waiting for it (a `NOWAIT`; on SQL Server also
+  `SET LOCK_TIMEOUT 0`) shows the server's own error alone, without saying it waited. On SQL
+  Server so does one that may have set its own wait (a batch that names `LOCK_TIMEOUT`, a
+  procedure).
 - It does not change how commits work: with automatic commit only that statement failed; in a
   manual transaction on PostgreSQL only that run is undone (its savepoint) and the transaction
   keeps what earlier runs did; on MySQL the server undoes the statement only (unless

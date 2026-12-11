@@ -72,3 +72,22 @@ fn only_set_textsize_alone_says_what_it_is() {
         assert_eq!(textsize_set(sql), None, "{sql:?}");
     }
 }
+
+#[test]
+fn a_lock_stop_is_a_wait_only_when_the_statement_cannot_have_skipped_it() {
+    for sql in [
+        "SELECT * FROM t WITH (NOWAIT)",
+        "select * from t with (updlock, nowait)",
+        "SET LOCK_TIMEOUT 0; SELECT * FROM t",
+        "UPDATE t SET v = 1 -- lock_timeout",
+        "EXEC dbo.p",
+        "EXECUTE sp_executesql N'SELECT 1'",
+        "dbo.p 1",
+        "SELECT dbo.f(v) FROM t",
+    ] {
+        assert!(may_skip_lock_wait(sql), "{sql}");
+    }
+    for sql in ["SELECT * FROM t", "UPDATE t SET v = 1 WHERE id = 2", "DELETE FROM t", "SELECT COUNT(*) FROM ##zz_t"] {
+        assert!(!may_skip_lock_wait(sql), "{sql}");
+    }
+}

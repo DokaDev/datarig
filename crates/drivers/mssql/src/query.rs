@@ -149,9 +149,9 @@ enum Ran {
     Stop(Next),
 }
 
-/// A failure while a statement's response is read (the stream dropped): the run's answer, and
-/// what comes after.
-async fn broke(s: &mut Served, id: u64, read: Read<std::convert::Infallible>) -> Ran {
+/// A failure while statement `sql`'s response is read (the stream dropped): the run's answer,
+/// and what comes after.
+async fn broke(s: &mut Served, id: u64, sql: &str, read: Read<std::convert::Infallible>) -> Ran {
     let answered = match read {
         Read::Stopped => match s.stop(id, &DbError::Cancelled).await {
             Some(()) => {
@@ -160,7 +160,7 @@ async fn broke(s: &mut Served, id: u64, read: Read<std::convert::Infallible>) ->
             }
             None => None,
         },
-        Read::Failed(e) => s.failed(id, &e).await,
+        Read::Failed(e) => s.failed(id, &e, sql).await,
         Read::Got(never) => match never {},
     };
     Ran::Stop(if answered.is_some() { Next::Wait } else { Next::End })
@@ -209,7 +209,7 @@ async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str,
         false => None,
         true => match split(origins::described(&mut s.conn, &s.io, sql).await) {
             Ok(described) => described,
-            Err(read) => return broke(s, id, read).await,
+            Err(read) => return broke(s, id, sql, read).await,
         },
     };
     let start = Instant::now();
@@ -232,8 +232,8 @@ async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str,
             s.io.send(DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed: start.elapsed() });
             Ran::Went
         }
-        Response::Held(held) => Ran::Stop(held_end(s, id, index, *held).await),
-        Response::Broke(read) => broke(s, id, read).await,
+        Response::Held(held) => Ran::Stop(held_end(s, id, index, sql, *held).await),
+        Response::Broke(read) => broke(s, id, sql, read).await,
     }
 }
 
@@ -410,12 +410,12 @@ async fn hold(
 }
 
 /// The end of a held result ([`Held`]): what it did to the transaction, its last page.
-async fn held_end(s: &mut Served, id: u64, index: usize, held: Held) -> Next {
+async fn held_end(s: &mut Served, id: u64, index: usize, sql: &str, held: Held) -> Next {
     let (sets, messages) = match held.rest {
         Ok(rest) => rest,
         Err(read) => {
             // The command that ended the result is still served, unless the session ends.
-            return match broke(s, id, read).await {
+            return match broke(s, id, sql, read).await {
                 Ran::Stop(Next::End) => Next::End,
                 Ran::Went | Ran::Stop(_) => held.then,
             };
@@ -454,16 +454,34 @@ pub(crate) fn plain_read(sql: &str) -> bool {
 /// number (a session still planning answers with a plan) is no answer: the session's state is
 /// not known.
 pub(crate) async fn trancount(conn: &mut crate::connect::Conn) -> Result<i32, DbError> {
+    let row = numbers(conn, "SELECT @@TRANCOUNT").await?;
+    number(&row, 0)
+}
+
+/// As [`trancount`], and the session's lock wait (`@@LOCK_TIMEOUT` in milliseconds, -1 for
+/// none) in the same round trip.
+pub(crate) async fn trancount_and_wait(conn: &mut crate::connect::Conn) -> Result<(i32, i32), DbError> {
+    let row = numbers(conn, "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT").await?;
+    Ok((number(&row, 0)?, number(&row, 1)?))
+}
+
+/// The row `sql` (a read of the session's numbers) answers.
+async fn numbers(conn: &mut crate::connect::Conn, sql: &str) -> Result<tiberius::Row, DbError> {
     let row = conn
-        .simple_query("SELECT @@TRANCOUNT")
+        .simple_query(sql)
         .await
         .map_err(|e| crate::connect::db_error(&e))?
         .into_row()
         .await
         .map_err(|e| crate::connect::db_error(&e))?;
-    match row.map(|r| r.try_get::<i32, _>(0)) {
-        Some(Ok(Some(n))) => Ok(n),
-        Some(Ok(None) | Err(_)) | None => Err(DbError::NoResult),
+    row.ok_or(DbError::NoResult)
+}
+
+/// Number `i` of `row`; anything else is no answer.
+fn number(row: &tiberius::Row, i: usize) -> Result<i32, DbError> {
+    match row.try_get::<i32, _>(i) {
+        Ok(Some(n)) => Ok(n),
+        Ok(None) | Err(_) => Err(DbError::NoResult),
     }
 }
 

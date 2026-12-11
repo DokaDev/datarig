@@ -359,6 +359,44 @@ async fn a_lock_held_past_the_sessions_limit_fails_as_a_lock_wait() {
     holder.close();
 }
 
+/// A statement a lock stopped without any wait did not wait: the session's own `SET LOCK_TIMEOUT
+/// 0`, a `NOWAIT` hint, a batch that sets the wait itself (`LockBusy`, the server's message as
+/// it is). One that waited past the limit the user set for the session is a lock wait
+/// (`LockTimeout`).
+#[tokio::test]
+async fn a_lock_stop_without_a_wait_is_not_a_lock_wait() {
+    let Some(env) = env("a_lock_stop_without_a_wait_is_not_a_lock_wait") else { return };
+    let table = format!("##zz_lock_stop_{}", std::process::id());
+    let (holder, mut hrx) = open(&env.admin, 100).await;
+    let create = format!("CREATE TABLE {table} (id int PRIMARY KEY, v int)");
+    let fill = format!("INSERT INTO {table} VALUES (1, 1), (2, 2)");
+    let _ = run(&holder, &mut hrx, 1, &[&create, &fill]).await;
+    let lock = format!("BEGIN TRAN UPDATE {table} SET v = 10 WHERE id = 1");
+    assert_eq!(tx(&run(&holder, &mut hrx, 2, &[&lock]).await), ["open true"]);
+    let (session, mut rx) = open(&env.url, 100).await;
+    let busy = |events: &[DbEvent]| matches!(events.last(), Some(DbEvent::Failed { error: DbError::LockBusy(m), .. }) if m.contains("Msg 1222"));
+    let read = format!("SELECT v FROM {table} WHERE id = 1");
+    let _ = run(&session, &mut rx, 1, &["SET LOCK_TIMEOUT 0"]).await;
+    let events = run(&session, &mut rx, 2, &[&read]).await;
+    assert!(busy(&events), "the session's wait of none: {events:?}");
+    let _ = run(&session, &mut rx, 3, &["SET LOCK_TIMEOUT 5000"]).await;
+    let start = std::time::Instant::now();
+    let events = run(&session, &mut rx, 4, &[&format!("SELECT v FROM {table} WITH (NOWAIT) WHERE id = 1")]).await;
+    assert!(busy(&events), "a NOWAIT hint: {events:?}");
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    let batch = format!("SET LOCK_TIMEOUT 0; {read}; SET LOCK_TIMEOUT 5000");
+    let events = run(&session, &mut rx, 5, &[&batch]).await;
+    assert!(busy(&events), "a batch that sets the wait: {events:?}");
+    let _ = run(&session, &mut rx, 6, &["SET LOCK_TIMEOUT 300"]).await;
+    let events = run(&session, &mut rx, 7, &[&read]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { error: DbError::LockTimeout(_), .. })), "{events:?}");
+    let _ = run(&holder, &mut hrx, 3, &["ROLLBACK"]).await;
+    let drop = format!("DROP TABLE {table}");
+    let _ = run(&holder, &mut hrx, 4, &[&drop]).await;
+    session.close();
+    holder.close();
+}
+
 #[tokio::test]
 async fn values_are_shown_as_the_server_writes_them() {
     let Some(env) = env("values_are_shown_as_the_server_writes_them") else { return };

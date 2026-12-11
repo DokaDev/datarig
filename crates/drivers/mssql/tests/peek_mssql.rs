@@ -190,6 +190,28 @@ async fn a_peek_gives_up_behind_a_locked_row() {
     run(&s, &mut rx, 7, "DROP TABLE IF EXISTS dbo.zz_peek_lock").await.unwrap();
 }
 
+/// Behind a locked row on a session whose own wait is none (`SET LOCK_TIMEOUT 0`, kept as the
+/// shorter): stopped at once, without a wait (`LockBusy`), the session's wait set again after
+/// it.
+#[tokio::test]
+async fn a_peek_on_a_session_that_never_waits_stops_without_a_wait() {
+    let Some(url) = url("a_peek_on_a_session_that_never_waits_stops_without_a_wait") else { return };
+    let table = format!("##zz_peek_stop_{}", std::process::id());
+    let (s, mut rx) = open(&url).await;
+    let (other, mut orx) = open(&url).await;
+    run(&s, &mut rx, 1, &format!("CREATE TABLE {table} (id int NOT NULL PRIMARY KEY, v int NOT NULL)")).await.unwrap();
+    run(&s, &mut rx, 2, &format!("INSERT INTO {table} VALUES (1, 1)")).await.unwrap();
+    run(&other, &mut orx, 1, &format!("BEGIN TRANSACTION; UPDATE {table} SET v = 10 WHERE id = 1")).await.unwrap();
+    run(&s, &mut rx, 3, "SET LOCK_TIMEOUT 0").await.unwrap();
+    let start = Instant::now();
+    let got = peek(&s, &mut rx, 4, &format!("SELECT * FROM {table} WHERE id = 1"), 100).await;
+    assert!(matches!(&got, Err(DbError::LockBusy(m)) if m.contains("Msg 1222")), "{got:?}");
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    assert_eq!(run(&s, &mut rx, 5, "SELECT @@LOCK_TIMEOUT").await, Ok(vec![vec![text("0")]]));
+    run(&other, &mut orx, 2, "ROLLBACK").await.unwrap();
+    run(&s, &mut rx, 6, &format!("DROP TABLE {table}")).await.unwrap();
+}
+
 /// While a result is held (rows still to read): refused at once with `ResultHeld`, sent as the
 /// app sends it (judged), and the result goes on paging to its end; a peek after it reads.
 #[tokio::test]
