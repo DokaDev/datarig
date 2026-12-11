@@ -558,9 +558,9 @@ impl App {
     }
 
     /// The mouse on the tree dialog: a click selects a row. On a folder's arrow, or again on
-    /// the selected folder, it opens or closes it; again on another selected row it does what
-    /// `Enter` does there (`../` goes up; a file is opened or picked; the export tree's top row
-    /// saves there), except in save as; again on any row of the folder picker, it picks it.
+    /// the selected folder, it opens or closes it. A second click on a file in a file picker
+    /// picks that row, ignoring the filter text. On `../` it goes up; in the export tree the
+    /// top row saves there. In the folder picker a second click picks the row.
     /// A click on the name or filter puts the keyboard and the cursor there; the wheel scrolls
     /// the rows.
     pub(super) fn script_tree_mouse(&mut self, m: MouseEvent) {
