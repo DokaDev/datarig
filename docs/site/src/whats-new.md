@@ -3,6 +3,28 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.51.0 (2026-12-11)
+
+Relations view: hover over cards and lines, a light sweeping across related names and a soft wave along lit lines; SQL Server lock stops without a wait are no longer said to have waited too long.
+
+### Added
+
+- Relations view: the pointer over a card lights that card's relations without moving the
+  focus, and over a line (or a count beside a card) lights that relation and spells it out at
+  the bottom of the tab. A stretch several lines share lights each of them and lists them. Any
+  key or a turn of the wheel brings the focused card's relations back.
+- Relations view: with `[ui] animations` on, a band of light sweeps across the names of the lit
+  cards and rows every few seconds, and on a terminal of 24-bit colours a soft wave of light
+  flows along the lit lines in place of the dash (256 colours and the terminal's own colours
+  keep the dash). Everything moves only while you use the view and stops a minute after your
+  last key or mouse event.
+
+### Fixed
+
+- SQL Server: a statement a lock stopped without any wait (`SET LOCK_TIMEOUT 0`, a `NOWAIT`
+  hint) now shows the server's own error instead of saying it waited too long. An Apply that
+  finds a row another session holds now says the row is locked, as on the other engines.
+
 ## 0.50.0 (2026-12-10)
 
 A peek at the rows a foreign key links with `K` in the result grid, read-only and right below the row; a relations view that shares its width between lanes and keeps long names apart; and lit relation lines with a moving dash (`[ui] animations` turns it off).
