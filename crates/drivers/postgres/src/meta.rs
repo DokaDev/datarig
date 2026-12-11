@@ -15,7 +15,7 @@
 
 use crate::connect::db_error;
 use crate::link::{Link, Next};
-use datarig_core::driver::keys::{Generated, KeyCatalog};
+use datarig_core::driver::keys::{Collation, Generated, KeyCatalog};
 use datarig_core::driver::structure::RelationStats;
 use datarig_core::driver::{ApplyError, ApplyFailure, DbCommand, DbError, DbEvent, SchemaObjects};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
@@ -441,7 +441,7 @@ pub const KEY_COLUMNS: &str = concat!(
      a.attnotnull, CASE WHEN co.oid IS NULL THEN NULL \
        WHEN cn.nspname OPERATOR(pg_catalog.=) 'pg_catalog' THEN pg_catalog.quote_ident(co.collname) \
        ELSE pg_catalog.concat(pg_catalog.quote_ident(cn.nspname), '.', pg_catalog.quote_ident(co.collname)) END, \
-     inh.inhparent \
+     inh.inhparent, co.collisdeterministic \
      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
      JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid \
        AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped \
@@ -572,7 +572,11 @@ async fn load_keys(client: &Client, version: &Result<u32, DbError>) -> Result<Ke
             },
             view: r.get(7),
             not_null: r.get(8),
-            collation: r.get(9),
+            collation: match r.get::<_, Option<String>>(9) {
+                Some(name) if r.get::<_, bool>(11) => Collation::PgDeterministic(name),
+                Some(name) => Collation::Named(name),
+                None => Collation::None,
+            },
             partition_of: r.get(10),
         })
         .collect();

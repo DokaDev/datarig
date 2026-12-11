@@ -389,7 +389,9 @@ pub fn same_comparison(k: &KeyCatalog, link: &Link, table: u32, columns: &[i16])
     if pairs.iter().any(|(c, t)| c.is_none() || t.is_none()) {
         return None;
     }
-    Some(pairs.iter().all(|(c, t)| c == t))
+    Some(pairs.iter().all(|(c, t)| {
+        c == t || matches!((c, t), (Some(Collation::PgDeterministic(_)), Some(Collation::PgDeterministic(_))))
+    }))
 }
 
 /// What makes two links one once partitions are folded: the folded ends and the column pairs,
