@@ -17,6 +17,15 @@ impl App {
         if matches!(ev, Event::Key(_) | Event::Mouse(_) | Event::Paste(_)) {
             self.input_came();
         }
+        // A key or the wheel acts on the focus or moves the view under a resting pointer, and a
+        // resize moves everything: the Relations view previews nothing until the pointer moves.
+        let wheel = |k: MouseEventKind| {
+            use MouseEventKind as K;
+            matches!(k, K::ScrollUp | K::ScrollDown | K::ScrollLeft | K::ScrollRight)
+        };
+        if matches!(ev, Event::Key(_) | Event::Resize(..)) || matches!(ev, Event::Mouse(m) if wheel(m.kind)) {
+            self.drop_relations_hover();
+        }
         // The query bar's keys leave with what they were for (another tab, the focus elsewhere,
         // a field over the grid), whatever event moved it.
         self.bar_settle();

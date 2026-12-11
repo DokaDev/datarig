@@ -120,6 +120,7 @@
 "relations.count.many" = "{table} 행 N개"
 "relations.uncertain" = "{amount} (확실하지 않음)"
 "relations.focus_line" = "{link} · {counts} · {state}"
+"relations.hover_lines" = "이 선의 관계 {count}개: {links}"
 "relations.focus_start" = "{name}: 시작 테이블 · 연결 {count}개가 밝게 표시됨"
 "relations.link.enforced" = "강제됨"
 "relations.link.not_validated" = "검증 안 됨"

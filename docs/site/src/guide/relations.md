@@ -111,6 +111,14 @@ keeps the lines still (`"auto"`, the default, keeps them still in a remote sessi
 With the mouse, a click on a card focuses it, a double click starts there, a right click opens
 its menu, and the wheel moves the view (sideways too).
 
+The pointer lights things without moving the focus. Over a card, it lights that card's
+relations as focus on it would, and the card's border takes the lit colour; the line at the
+bottom still describes the focused card, since the keys act on it. Over a line, or over a count
+beside a card, it lights that relation alone and the line at the bottom spells it out. Over a
+stretch that several lines share, it lights each of them and the line at the bottom lists them.
+Off the cards and lines, and after any key or a turn of the wheel, the focused card's relations
+are lit again.
+
 **Small terminals.** When the view is narrower than the cards, the cards drop their types first,
 then shorten `… 8 more columns` to `+8`. Then the lanes share the width: the cards around the
 start shorten their `→ table` notes to `→` (the focused card keeps the table's name, cut in the

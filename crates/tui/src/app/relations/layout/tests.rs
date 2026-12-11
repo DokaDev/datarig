@@ -962,3 +962,41 @@ fn free_room_for_types_goes_to_the_smallest_ask_first() {
     assert_eq!(widen(caps, caps, wants, sum + 13), Some([MAX_W + 6, START_MAX_W, MAX_W + 7]), "both fit");
     assert_eq!(widen(caps, caps, wants, sum + 5), None, "neither fits");
 }
+
+/// The pointer over a line lights its routes, the rows of their columns at both ends and both
+/// cards, and nothing else: a single line as focus on its card would (here it has no stubs);
+/// the lines of a trunk each.
+#[test]
+fn lit_routes_lights_the_lines_under_the_pointer() {
+    let l = lay(&mut shop(), ORDERS, Density::Keys);
+    let sorted = |mut v: Vec<usize>| {
+        v.sort_unstable();
+        v
+    };
+    let (users, _) = card(&l, "users");
+    let one = l.routes.iter().position(|r| r.card == users).expect("a line to users");
+    let lit = l.lit_routes(&[one]);
+    let focus = l.lit(users);
+    assert_eq!(lit.routes, [one]);
+    assert_eq!(sorted(lit.cards.clone()), sorted(focus.cards.clone()));
+    assert_eq!(lit.rows, focus.rows);
+    assert!(lit.mentions.is_empty());
+    let trunk: Vec<usize> = ["order_items", "payments", "shipments"]
+        .iter()
+        .map(|t| l.routes.iter().position(|r| r.card == card(&l, t).0).expect("a line"))
+        .collect();
+    assert!(trunk.iter().all(|&i| l.routes[i].trunk == l.routes[trunk[0]].trunk), "one trunk");
+    let lit = l.lit_routes(&trunk);
+    assert_eq!(lit.routes, trunk);
+    let far: Vec<usize> = trunk.iter().map(|&i| l.routes[i].card).collect();
+    assert_eq!(sorted(lit.cards.clone()), sorted([vec![START], far.clone()].concat()));
+    for &i in &trunk {
+        let r = &l.routes[i];
+        assert!(r.start_rows.iter().all(|&row| lit.rows.contains(&(START, row))));
+        assert!(r.far_rows.iter().all(|&row| lit.rows.contains(&(r.card, row))));
+    }
+    let others = l.routes.iter().enumerate().filter(|(i, _)| !trunk.contains(i));
+    for (_, r) in others {
+        assert!(r.far_rows.iter().all(|&row| !lit.rows.contains(&(r.card, row))), "another line's rows");
+    }
+}

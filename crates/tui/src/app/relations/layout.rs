@@ -279,6 +279,23 @@ impl Layout {
         (axis(c.x, c.w, view.0, at.0, self.width), axis(c.y, c.h, view.1, at.1, self.height))
     }
 
+    /// What the pointer over a line lights: the routes `routes`, the rows of their columns at
+    /// both ends and the cards at both ends.
+    pub fn lit_routes(&self, routes: &[usize]) -> Lit {
+        let mut lit = Lit::default();
+        for (i, r) in routes.iter().filter_map(|&i| Some((i, self.routes.get(i)?))) {
+            lit.routes.push(i);
+            lit.rows.extend(r.start_rows.iter().map(|&row| (START, row)));
+            lit.rows.extend(r.far_rows.iter().map(|&row| (r.card, row)));
+            for c in [START, r.card] {
+                if !lit.cards.contains(&c) {
+                    lit.cards.push(c);
+                }
+            }
+        }
+        lit
+    }
+
     /// What focus on card `card` lights; on the starting card, every line and stub.
     pub fn lit(&self, card: usize) -> Lit {
         let mut lit = Lit { cards: vec![card], ..Lit::default() };

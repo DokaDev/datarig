@@ -122,6 +122,7 @@
 "relations.count.many" = "N {table} rows"
 "relations.uncertain" = "{amount} (not certain)"
 "relations.focus_line" = "{link} · {counts} · {state}"
+"relations.hover_lines" = { one = "{count} relation on this line: {links}", other = "{count} relations on this line: {links}" }
 "relations.focus_start" = { one = "{name}: the starting table · its {count} link lit", other = "{name}: the starting table · its {count} links lit" }
 "relations.link.enforced" = "enforced"
 "relations.link.not_validated" = "not validated"

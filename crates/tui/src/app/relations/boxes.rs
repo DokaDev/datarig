@@ -3,11 +3,13 @@
 //! `Enter` starts again from the focused table; `t` and `D` open its rows and its DDL; `y` copies
 //! the focused line's join condition and `i` shows it in full; `I` shows the notes on what the
 //! keys cannot tell; `c` changes the columns the cards show; `<` `>` and the wheel move the
-//! view; `/` searches the tables and columns of the keys.
+//! view; `/` searches the tables and columns of the keys. The pointer over a card or a line
+//! lights its relations in the place of the focused card's, without moving the focus.
 
 use super::layout::{self, Density, End, Fit, Lane, Layout, Lit, START};
 use super::{RelationsAction, RelationsState};
 use crate::app::chooser::{Chooser, ChooserPurpose};
+use crate::app::hover::PointerOn;
 use crate::app::overlay::{SessionLine, SessionView, Tone as ViewTone};
 use crate::app::tabs::TableRef;
 use crate::app::*;
@@ -82,8 +84,10 @@ pub struct Boxes {
     pub notes: Vec<String>,
     /// The key that shows the notes.
     pub notes_key: String,
-    /// The focused relation in one line.
+    /// The focused relation in one line; the lines under the pointer while it is over one.
     pub focus_line: String,
+    /// The card under the pointer, its relations lit in the place of the focused card's.
+    pub hovered: Option<usize>,
 }
 
 /// The card of node `n` in `l` (the starting card when it is not there).
@@ -285,7 +289,22 @@ impl App {
         let Links::Read(links) = k.links() else { return None };
         let v = self.relations_view(t)?;
         let focus = card_of(&l, r.focus);
-        let lit = l.lit(focus);
+        // The pointer over a card or a line lights its relations in the place of the focus's,
+        // while it still names a card or lines of this layout.
+        let hover = self.pointer_hover();
+        let hovered = match hover {
+            Some(PointerOn::RelationsCard(c)) if c < l.cards.len() => Some(c),
+            _ => None,
+        };
+        let lines = match hover {
+            Some(PointerOn::RelationsLine(i)) => r.line_sets.get(i).filter(|s| s.iter().all(|&j| j < l.routes.len())),
+            _ => None,
+        };
+        let lit = match (hovered, lines) {
+            (Some(c), _) => l.lit(c),
+            (None, Some(set)) => l.lit_routes(set),
+            (None, None) => l.lit(focus),
+        };
         let say = |m: Msg| self.i18n.msg(&m).to_string();
         let label = |l: Label| self.i18n.label(l).to_string();
         let key = |a: RelationsAction| self.key_for(Action::Relations(a), Ctx::Relations);
@@ -337,10 +356,35 @@ impl App {
                 notes.push(label(l));
             }
         }
-        let focus_line = self.relations_focus_line(&l, focus, k, g);
+        let focus_line = match lines {
+            Some(set) => self.relations_lines_line(&l, set, k, g),
+            None => self.relations_focus_line(&l, focus, k, g),
+        };
         let start_ends = start_ends(&l, &lit);
         let notes_key = key(RelationsAction::Notes);
-        Some(Boxes { layout: l, focus, lit, dashed, start_ends, header, legend, notes, notes_key, focus_line })
+        Some(Boxes { layout: l, focus, lit, dashed, start_ends, header, legend, notes, notes_key, focus_line, hovered })
+    }
+
+    /// What the pointer at (`x`, `y`) is over in the view as last drawn: a card first (the
+    /// lines meet the cards on their borders), else a count, else a cell of a line.
+    pub(in crate::app) fn relations_hover_at(&self, x: u16, y: u16) -> Option<PointerOn> {
+        if let Some(c) = self.relations_card_at(x, y) {
+            return Some(PointerOn::RelationsCard(c));
+        }
+        let r = self.tab().doc.relations.as_ref()?;
+        let hit = r.count_hits.get(&(x, y)).or_else(|| r.line_hits.get(&(x, y)));
+        hit.map(|&i| PointerOn::RelationsLine(i))
+    }
+
+    /// The lines under the pointer in one line: one as the focus line says it, without the key
+    /// that starts there (the keys act on the focus); several as how many and their links.
+    fn relations_lines_line(&self, l: &Layout, set: &[usize], k: &KeyCatalog, g: &Graph) -> String {
+        if let [i] = set {
+            return self.relations_route_line(l, *i, k, g).0;
+        }
+        let links: Vec<String> = set.iter().map(|&i| self.relations_route_line(l, i, k, g).1).collect();
+        let count = set.len() as u64;
+        self.i18n.msg(&Msg::RelationsHoverLines { count, links: links.join(", ") }).to_string()
     }
 
     /// A card's title as words say it (a table the server named only by its id has none).
@@ -385,17 +429,33 @@ impl App {
     /// orders_user_id_fk, enforced · Enter start here` (`i` says it in full); on the starting
     /// card, how many of its links are lit.
     fn relations_focus_line(&self, l: &Layout, focus: usize, k: &KeyCatalog, g: &Graph) -> String {
-        let Links::Read(links) = k.links() else { return String::new() };
+        if !matches!(k.links(), Links::Read(_)) {
+            return String::new();
+        }
         if l.routes.is_empty() && l.mentions.is_empty() {
             let view = self.relations_view(self.tab()).is_some_and(|v| v.view);
             let words = if view { Label::RelationsView } else { Label::RelationsNone };
             return self.i18n.label(words).to_string();
         }
-        let Some(route) = l.routes.iter().find(|r| r.card == focus) else {
+        let Some(i) = l.routes.iter().position(|r| r.card == focus) else {
             let name = self.relations_card_name(l, START);
             let count = (l.routes.len() + l.mentions.len()) as u64;
             return self.i18n.msg(&Msg::RelationsFocusStart { name, count }).to_string();
         };
+        let (line, _) = self.relations_route_line(l, i, k, g);
+        let node = (focus != START).then(|| l.cards[focus].node);
+        if self.relations_table_of(node).is_some() && focus != START {
+            let key = self.key_for(Action::Relations(RelationsAction::Start), Ctx::Relations);
+            return format!("{line} · {key} {}", self.i18n.label(Label::HintRelationsStart));
+        }
+        line
+    }
+
+    /// Route `i` in one line, `orders.user_id → users.id · N orders : 1 users ·
+    /// orders_user_id_fk, enforced`, and its link alone, `orders.user_id → users.id`.
+    fn relations_route_line(&self, l: &Layout, i: usize, k: &KeyCatalog, g: &Graph) -> (String, String) {
+        let Links::Read(links) = k.links() else { return Default::default() };
+        let route = &l.routes[i];
         let edge = &g.edges()[route.edge];
         let link = &links[edge.link];
         let (child, parent) = match route.lane {
@@ -428,16 +488,9 @@ impl App {
             parent_count: parent_end.label().to_string(),
             parent,
         });
-        let mut line = self
-            .i18n
-            .msg(&Msg::RelationsFocusLine { link: format!("{from} → {to}"), counts: counts.to_string(), state })
-            .to_string();
-        let node = (route.card != START).then(|| l.cards[route.card].node);
-        if self.relations_table_of(node).is_some() && route.card != START {
-            let key = self.key_for(Action::Relations(RelationsAction::Start), Ctx::Relations);
-            line = format!("{line} · {key} {}", self.i18n.label(Label::HintRelationsStart));
-        }
-        line
+        let link = format!("{from} → {to}");
+        let line = self.i18n.msg(&Msg::RelationsFocusLine { link: link.clone(), counts: counts.to_string(), state });
+        (line.to_string(), link)
     }
 
     /// What a key does to the first view; `false`: the list's own (or not the view's).

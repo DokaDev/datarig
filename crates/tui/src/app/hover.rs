@@ -1,9 +1,10 @@
 //! The pointer over the workspace's small clickable targets (no dialog open): the explorer
 //! rows' arrows, the document tab bar's tabs, their `×` and scroll marks, the result tab strip, the paging arrows, the
 //! parts of a table tab's query bar, the Plan
-//! tab's view names, the entries of the inspector's Row tab and the grid's cells. The one
-//! under the pointer is drawn highlighted (an inspector entry and the grid's cell of its column
-//! in the selected row light each other; a hover never moves the selection or the focus); it
+//! tab's view names, the entries of the inspector's Row tab, the grid's cells and the Relations
+//! view's cards and lines. The one under the pointer is drawn highlighted (an inspector entry and
+//! the grid's cell of its column in the selected row light each other; a card or a line of the
+//! Relations view lights its relations; a hover never moves the selection or the focus); it
 //! is found in what the last frame drew (the same hits a click uses), and a frame that lays
 //! those targets out differently drops it, so no highlight is left on something else.
 
@@ -33,6 +34,11 @@ pub enum PointerOn {
     Detail(usize),
     /// A cell of the grid (row, column), not the selected one.
     Cell(usize, usize),
+    /// A card of the Relations view.
+    RelationsCard(usize),
+    /// A cell of the Relations view's lines, or of a count beside a card: the lines through it,
+    /// an index into the sets of lines the last frame drew (`RelationsTab::line_sets`).
+    RelationsLine(usize),
 }
 
 impl App {
@@ -85,6 +91,8 @@ impl App {
         } else if !self.tabs.is_empty() && self.chart_shown() && l.results.contains(at) {
             let chart = self.tab().exec.chart.as_ref();
             chart.and_then(|c| c.field_hits.iter().find(|(r, _)| r.contains(at))).map(|h| PointerOn::Chart(h.1))
+        } else if self.relations_shown() && l.results.contains(at) {
+            self.relations_hover_at(m.column, m.row)
         } else if !self.tabs.is_empty() && l.results.contains(at) {
             self.grid_cell_at(m.column, m.row).map(|(r, c)| PointerOn::Cell(r, c))
         } else {
@@ -94,13 +102,26 @@ impl App {
         std::mem::replace(&mut self.pointer_on, on) != on
     }
 
-    /// A grid cell or an inspector entry lit for another tab than the active one (the tab
-    /// changed under the pointer): no longer under it.
+    /// A grid cell, an inspector entry or a Relations card or line lit for another tab than the
+    /// active one (the tab changed under the pointer): no longer under it.
     pub(crate) fn drop_hover_of_other_tab(&mut self) {
         let here = (!self.tabs.is_empty()).then(|| self.tab().id);
-        if matches!(self.pointer_on, Some(PointerOn::Cell(..) | PointerOn::Detail(_)))
-            && self.pointer.pointer_tab != here
-        {
+        let of_tab = matches!(
+            self.pointer_on,
+            Some(
+                PointerOn::Cell(..) | PointerOn::Detail(_) | PointerOn::RelationsCard(_) | PointerOn::RelationsLine(_)
+            )
+        );
+        if of_tab && self.pointer.pointer_tab != here {
+            self.pointer_on = None;
+        }
+    }
+
+    /// The Relations view's card or line under the pointer lights nothing until the pointer
+    /// moves again: a key or the wheel acts on the focus or moves the view under a resting
+    /// pointer, and a frame drawn differently leaves something else there.
+    pub(crate) fn drop_relations_hover(&mut self) {
+        if matches!(self.pointer_on, Some(PointerOn::RelationsCard(_) | PointerOn::RelationsLine(_))) {
             self.pointer_on = None;
         }
     }

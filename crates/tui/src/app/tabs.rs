@@ -6,6 +6,7 @@ use crate::widgets::editor::Editor;
 use crate::widgets::grid::GridState;
 use datarig_core::driver::{Session, SessionContext};
 use datarig_core::profile::ProfileId;
+use datarig_core::relations::{Node, Stub};
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::risk::Classifier;
 use datarig_core::textfile::path::FileId;
@@ -123,6 +124,18 @@ pub struct RelationsTab {
     pub search: Option<(String, usize)>,
     /// The dash along the lit lines as last drawn (`None`: no lit line drawn).
     pub flow: Option<super::relations::flow::Flow>,
+    /// The screen cells of the lines as last drawn, each with the lines through it: an index
+    /// into `line_sets`.
+    pub line_hits: std::collections::HashMap<(u16, u16), usize>,
+    /// The same for the cells of the counts beside the cards (drawn over the lines): the lines
+    /// each counts.
+    pub count_hits: std::collections::HashMap<(u16, u16), usize>,
+    /// The sets of lines on screen in the last frame, each its routes in order, the sets in
+    /// order.
+    pub line_sets: Vec<Vec<usize>>,
+    /// Each card's table or stub as last drawn, by index (the starting table's first): a card
+    /// under the pointer is the same card in the next frame only while both are the same.
+    pub cards: Vec<(Node, Option<Stub>)>,
 }
 
 impl RelationsTab {
@@ -143,6 +156,10 @@ impl RelationsTab {
             hits: Vec::new(),
             search: None,
             flow: None,
+            line_hits: Default::default(),
+            count_hits: Default::default(),
+            line_sets: Vec::new(),
+            cards: Vec::new(),
         }
     }
 
