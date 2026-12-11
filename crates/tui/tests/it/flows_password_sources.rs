@@ -443,6 +443,7 @@ fn test_connection_keychain_failure_shows_test_only_message() {
     use datarig_core::fault::{Fault, FaultKind, KeychainFault};
 
     let mut h = launched_with(PasswordSource::Keychain);
+    h.app.set_env_lookup(env_with(&[]));
     assert!(h.app.keychain_ok());
 
     let locked = Fault::new(FaultKind::Keychain(KeychainFault::NoAnswer), "no answer");
@@ -460,6 +461,7 @@ fn test_connection_keychain_failure_shows_test_only_message() {
     assert!(!text.contains("(kept for this session)"), "{screen}");
 
     let mut h = launched_with(PasswordSource::Keychain);
+    h.app.set_env_lookup(env_with(&[]));
     assert!(h.app.keychain_ok());
 
     let locked = Fault::new(FaultKind::Keychain(KeychainFault::Locked), "Locked");

@@ -1,1 +1,1 @@
-- Correct the password prompt when a keychain read fails during Test Connection to say the password is only used for that test.
+- When Test connection cannot read the password from the keychain, the prompt now says the password is used for that test only, not that it is kept for this session.
