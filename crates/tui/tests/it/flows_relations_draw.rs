@@ -5,7 +5,8 @@
 //! again from a card, change the columns shown (`c`), open a table's rows or DDL (`t`, `D`),
 //! copy a line's join condition (`y`), show it in full (`i`), show the notes (`I`), move the
 //! view (`<` `>`, the wheel), search tables and columns (`/`, `n`, `N`); the mouse focuses and
-//! starts. The columns' types come from the completion catalogue when it is read.
+//! starts, and the pointer over a card or a line lights its relations. The columns' types come
+//! from the completion catalogue when it is read.
 
 use crate::common;
 
@@ -17,13 +18,14 @@ use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use datarig_i18n::Lang;
 use datarig_tui::app::Focus;
 use datarig_tui::app::animation::IDLE;
+use datarig_tui::app::relations::boxes::Boxes;
 use datarig_tui::app::relations::flow::STEP;
-use datarig_tui::app::relations::layout::{Density, Fit};
+use datarig_tui::app::relations::layout::{Density, Fit, Lane, START};
 use datarig_tui::app::relations::take_layout_builds;
 use datarig_tui::theme;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
+use ratatui::crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::style::Modifier;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1260,4 +1262,374 @@ fn input_after_idle_moves_the_dash_on_from_the_frame_it_held() {
     assert_eq!(h.app.animation_due(now), Some(now + STEP), "the next one a whole frame on");
     h.advance(STEP);
     assert_eq!(frame(&mut h), ("#.###.".to_string(), "###.#".to_string()), "then one on");
+}
+
+/// The cards and lines as the view last drew them: the first fit as narrow as the view, else
+/// the last one tried.
+fn drawn(h: &Harness) -> Boxes {
+    let w = h.app.layout.results.width.saturating_sub(4) as usize;
+    let mut last = None;
+    for fit in Fit::ALL {
+        let Some(b) = h.app.relations_boxes_fit(fit, Some(w)) else { break };
+        let fits = b.layout.width <= w;
+        last = Some(b);
+        if fits {
+            break;
+        }
+    }
+    last.expect("cards and lines")
+}
+
+/// The route to the card titled `title`.
+fn route_to(b: &Boxes, title: &str) -> usize {
+    let card = b.layout.cards.iter().position(|c| c.title == title).unwrap_or_else(|| panic!("no card {title}"));
+    b.layout.routes.iter().position(|r| r.card == card).unwrap_or_else(|| panic!("no line to {title}"))
+}
+
+/// The routes the view lights now.
+fn lit_routes(h: &Harness) -> Vec<usize> {
+    let mut lit = drawn(h).lit.routes;
+    lit.sort_unstable();
+    lit
+}
+
+/// The routes focus on the card titled `title` lights.
+fn lit_by(h: &Harness, title: &str) -> Vec<usize> {
+    let b = drawn(h);
+    let card = b.layout.cards.iter().position(|c| c.title == title).unwrap_or_else(|| panic!("no card {title}"));
+    let mut lit = b.layout.lit(card).routes;
+    lit.sort_unstable();
+    lit
+}
+
+/// Where layout cell `at` of `b` is on screen, from a card drawn whole.
+fn on_screen(h: &Harness, b: &Boxes, at: (usize, usize)) -> (u16, u16) {
+    let r = h.app.tab().doc.relations.as_ref().expect("a Relations tab");
+    let whole = |(rect, i): &&(ratatui::layout::Rect, usize)| {
+        let c = &b.layout.cards[*i];
+        rect.width as usize == c.w && rect.height as usize == c.h
+    };
+    let (rect, i) = r.hits.iter().find(whole).expect("a card drawn whole");
+    let c = &b.layout.cards[*i];
+    let x = rect.x as isize + at.0 as isize - c.x as isize;
+    let y = rect.y as isize + at.1 as isize - c.y as isize;
+    (x as u16, y as u16)
+}
+
+/// The layout cells route `r`'s line goes through, from the starting card's side.
+fn route_cells(r: &datarig_tui::app::relations::layout::Route) -> Vec<(usize, usize)> {
+    let [p0, p1, p2, p3] = r.points;
+    let span = |a: usize, z: usize| -> Vec<usize> { if a <= z { (a..=z).collect() } else { (z..=a).rev().collect() } };
+    let mut cells: Vec<(usize, usize)> = span(p0.0, p1.0).into_iter().map(|x| (x, p0.1)).collect();
+    cells.extend(span(p1.1, p2.1).into_iter().map(|y| (p1.0, y)));
+    cells.extend(span(p2.0, p3.0).into_iter().map(|x| (x, p2.1)));
+    cells
+}
+
+/// A screen cell of the view drawn as a line that exactly the lines to the cards titled
+/// `titles` go through, the one nearest the starting card.
+fn line_cell(h: &Harness, term: &Terminal<TestBackend>, titles: &[&str]) -> (u16, u16) {
+    let b = drawn(h);
+    let l = &b.layout;
+    let mut want: Vec<usize> = titles.iter().map(|t| route_to(&b, t)).collect();
+    want.sort_unstable();
+    let buf = term.backend().buffer();
+    let view = h.app.layout.results;
+    for at in route_cells(&l.routes[want[0]]) {
+        let through: Vec<usize> = (0..l.routes.len()).filter(|&i| route_cells(&l.routes[i]).contains(&at)).collect();
+        if through != want {
+            continue;
+        }
+        let (x, y) = on_screen(h, &b, at);
+        let inside = x >= view.x + 2 && x + 2 < view.x + view.width && y >= view.y + 3 && y + 1 < view.y + view.height;
+        if inside && "─│┄┆└┘┌┐┬┴├┤┼".contains(buf[(x, y)].symbol()) {
+            return (x, y);
+        }
+    }
+    panic!("no line cell of {titles:?} alone on screen");
+}
+
+/// The screen cell of the first character of the count drawn at one end of the line to the
+/// card titled `title`: at that card (`far`), or at the starting card.
+fn count_cell(h: &Harness, term: &Terminal<TestBackend>, title: &str, far: bool) -> (u16, u16) {
+    let b = drawn(h);
+    let i = route_to(&b, title);
+    let r = &b.layout.routes[i];
+    let [p0, .., p3] = r.points;
+    let looped = r.card == START;
+    let (label, at) = if far {
+        let label = r.far_end.label();
+        let x = match (r.lane, looped) {
+            (Lane::Right, false) => p3.0 - label.len(),
+            _ => p3.0 + 1,
+        };
+        (label, (x, p3.1))
+    } else {
+        let label = b.start_ends[i].label();
+        let x = match r.lane {
+            Lane::Left => p0.0 - label.len(),
+            _ => p0.0 + 1,
+        };
+        (label, (x, p0.1))
+    };
+    let (x, y) = on_screen(h, &b, at);
+    let first = &label[..1];
+    assert_eq!(term.backend().buffer()[(x, y)].symbol(), first, "the count {label} of the line to {title}");
+    (x, y)
+}
+
+/// A cell of the view's blank line under the header: no card, no line.
+fn empty_cell(h: &Harness) -> (u16, u16) {
+    let r = h.app.layout.results;
+    (r.x + 2, r.y + 2)
+}
+
+/// Move the pointer to (x, y); `true` when the move needs a frame.
+fn hover(h: &mut Harness, (x, y): (u16, u16)) -> bool {
+    h.mouse(MouseEventKind::Moved, x, y);
+    !h.app.take_idle_event()
+}
+
+/// The shop example with the lit lines drawn whole, the explorer hidden, drawn at 120x40.
+fn hovering() -> (Harness, Terminal<TestBackend>) {
+    let mut h = shop_open();
+    h.app.prefs.animations = Animations::Off;
+    hide_explorer(&mut h);
+    let term = h.draw(120, 40);
+    (h, term)
+}
+
+/// The pointer over a card lights that card's relations, as focus on it would, without moving
+/// the focus, the start or the view; its border takes the lit colour and the foot line keeps the
+/// focused relation. Off the cards and lines the focused card's relations are back.
+#[test]
+fn pointer_over_a_card_previews_its_relations() {
+    let (mut h, _) = hovering();
+    let all = lit_routes(&h);
+    let r = h.app.tab().doc.relations.as_ref().unwrap();
+    let before = (r.pan, r.scroll, r.detached, r.focus, start(&h));
+    let foot = drawn(&h).focus_line;
+    let users = card_at(&h, "users");
+    assert!(hover(&mut h, users), "a new target: a frame");
+    let term = h.draw(120, 40);
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"), "the line to users alone");
+    assert!(lit(&term, "user_id"), "the start's row of the line");
+    assert!(!lit(&term, "shipping_address_id"), "another line's row");
+    let b = drawn(&h);
+    let users = b.layout.cards.iter().position(|c| c.title == "users").unwrap();
+    let (rect, _) = h.app.tab().doc.relations.as_ref().unwrap().hits.iter().find(|x| x.1 == users).copied().unwrap();
+    let corner = &term.backend().buffer()[(rect.x, rect.y)];
+    assert_eq!((corner.symbol(), corner.fg), ("╭", theme::cur().relations_lit()), "its border lit, still rounded");
+    assert_eq!(focused(&h), "orders", "the focus stays");
+    assert_eq!(b.focus_line, foot, "the foot line keeps the focused relation");
+    let r = h.app.tab().doc.relations.as_ref().unwrap();
+    assert_eq!((r.pan, r.scroll, r.detached, r.focus, start(&h)), before);
+    let empty = empty_cell(&h);
+    assert!(hover(&mut h, empty), "off it: a frame");
+    let term = h.draw(120, 40);
+    assert_eq!(lit_routes(&h), all, "the focused card's relations back");
+    assert!(lit(&term, "shipping_address_id"));
+    assert!(h.sent().is_empty(), "hovering sends nothing");
+}
+
+/// The pointer over a line lights that relation alone: the line, its rows at both ends, and the
+/// foot line says it as the focus line would, without the key that starts there.
+#[test]
+fn pointer_over_a_line_lights_that_relation() {
+    let (mut h, term) = hovering();
+    let cell = line_cell(&h, &term, &["users"]);
+    assert!(hover(&mut h, cell));
+    let term = h.draw(120, 40);
+    let b = drawn(&h);
+    assert_eq!(b.lit.routes, [route_to(&b, "users")]);
+    assert!(lit(&term, "user_id"));
+    assert!(!lit(&term, "shipping_address_id"));
+    let line = "orders.user_id → users.id · N orders : 1 users · orders_user_id_fk, enforced";
+    assert_eq!(b.focus_line, line);
+    let screen = buffer_text(term.backend().buffer());
+    assert!(screen.contains(line), "{screen}");
+    assert!(!screen.contains("enforced · Enter start here"), "{screen}");
+    assert_eq!(focused(&h), "orders");
+}
+
+/// A cell shared by several lines (the trunk of the tables that reference `orders.id`) lights
+/// each of them and the foot line lists them; a branch one of them alone.
+#[test]
+fn a_shared_trunk_lights_every_line_on_it() {
+    let (mut h, term) = hovering();
+    let trunk = ["order_items", "payments", "shipments"];
+    let cell = line_cell(&h, &term, &trunk);
+    assert!(hover(&mut h, cell));
+    let term = h.draw(120, 40);
+    let b = drawn(&h);
+    let mut want: Vec<usize> = trunk.iter().map(|t| route_to(&b, t)).collect();
+    want.sort_unstable();
+    assert_eq!(lit_routes(&h), want);
+    assert!(!lit(&term, "user_id"), "a line not on the trunk");
+    assert_eq!(
+        b.focus_line,
+        "3 relations on this line: order_items.order_id → orders.id, payments.order_id → orders.id, \
+         shipments.order_id → orders.id"
+    );
+    let cell = line_cell(&h, &term, &["payments"]);
+    assert!(hover(&mut h, cell), "onto a branch: a frame");
+    h.draw(120, 40);
+    let b = drawn(&h);
+    assert_eq!(b.lit.routes, [route_to(&b, "payments")]);
+    assert!(b.focus_line.starts_with("payments.order_id → orders.id · N payments : 1 orders"), "{}", b.focus_line);
+}
+
+/// A key or the wheel drops the preview while the pointer rests: the keys act on the focus and
+/// show it. The next move brings the preview back.
+#[test]
+fn keys_and_the_wheel_drop_the_hover() {
+    let (mut h, _) = hovering();
+    let users = card_at(&h, "users");
+    hover(&mut h, users);
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"));
+    h.keys("l");
+    let term = h.draw(120, 40);
+    assert_eq!(focused(&h), "order_items");
+    assert_eq!(lit_routes(&h), lit_by(&h, "order_items"), "the new focus's, the pointer resting on users");
+    assert!(!lit(&term, "user_id"));
+    assert!(hover(&mut h, users), "the pointer moved: the preview back");
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"));
+    h.mouse(MouseEventKind::ScrollDown, users.0, users.1);
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), lit_by(&h, "order_items"), "the wheel drops it too");
+    let cell = (users.0 + 1, users.1);
+    assert!(hover(&mut h, cell));
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"));
+}
+
+/// Moves over cards, lines and empty cells never pan, scroll, detach, focus or start.
+#[test]
+fn hover_never_moves_the_view() {
+    let mut h = shop_open();
+    h.app.prefs.animations = Animations::Off;
+    hide_explorer(&mut h);
+    let term = h.draw(80, 24);
+    let state = |h: &Harness| {
+        let r = h.app.tab().doc.relations.as_ref().unwrap();
+        (r.pan, r.scroll, r.detached, r.focus, start(h))
+    };
+    let before = state(&h);
+    let view = h.app.layout.results;
+    let mut cells = vec![line_cell(&h, &term, &["order_items", "payments", "shipments"]), empty_cell(&h)];
+    cells.extend((0..18).map(|k| (view.x + 1 + (k * 7) % (view.width - 2), view.y + 3 + (k * 5) % (view.height - 4))));
+    for cell in cells {
+        h.mouse(MouseEventKind::Moved, cell.0, cell.1);
+        h.draw(80, 24);
+        assert_eq!(state(&h), before, "after a move to {cell:?}");
+    }
+}
+
+/// A move that stays on the same card, or on cells of the same lines, draws no frame.
+#[test]
+fn a_move_on_the_same_target_draws_no_frame() {
+    let (mut h, term) = hovering();
+    let (x, y) = card_at(&h, "users");
+    assert!(hover(&mut h, (x, y)));
+    h.draw(120, 40);
+    assert!(!hover(&mut h, (x + 3, y + 1)), "the same card");
+    let (x, y) = line_cell(&h, &term, &["order_items", "payments", "shipments"]);
+    assert!(hover(&mut h, (x, y)), "onto the trunk");
+    h.draw(120, 40);
+    assert!(!hover(&mut h, (x + 1, y)), "along the same trunk");
+    let empty = empty_cell(&h);
+    assert!(hover(&mut h, empty));
+    assert!(!hover(&mut h, (empty.0 + 1, empty.1)), "nothing, still");
+}
+
+/// Under a dialog nothing is previewed; when it closes, the next move previews again.
+#[test]
+fn no_hover_under_a_dialog() {
+    let (mut h, _) = hovering();
+    let all = lit_routes(&h);
+    let users = card_at(&h, "users");
+    h.keys("  ");
+    assert!(h.overlay_kind().is_some(), "the card's menu");
+    h.draw(120, 40);
+    h.mouse(MouseEventKind::Moved, users.0, users.1);
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), all, "no preview under the menu");
+    h.key(KeyCode::Esc);
+    assert!(h.overlay_kind().is_none());
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), all, "none until the pointer moves");
+    assert!(hover(&mut h, (users.0 + 1, users.1)));
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"));
+}
+
+/// A resize drops a preview; so does a frame whose lines are laid out on screen differently from
+/// the frame the pointer found its line in, at once (that frame shows the focused relation).
+#[test]
+fn a_resize_drops_a_line_hover() {
+    let (mut h, term) = hovering();
+    let all = lit_routes(&h);
+    let cell = line_cell(&h, &term, &["users"]);
+    hover(&mut h, cell);
+    h.draw(120, 40);
+    let users = vec![route_to(&drawn(&h), "users")];
+    assert_eq!(lit_routes(&h), users);
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), users, "the same frame again keeps it");
+    h.event(Event::Resize(80, 24));
+    assert_eq!(lit_routes(&h), all, "a resize drops it");
+    h.draw(120, 40);
+    hover(&mut h, cell);
+    assert_eq!(lit_routes(&h), users);
+    let small = buffer_text(h.draw(80, 24).backend().buffer());
+    assert_eq!(lit_routes(&h), all, "the lines moved: dropped");
+    assert!(!small.contains("orders.user_id → users.id"), "that very frame shows the focused relation");
+    h.draw(120, 40);
+    let users = card_at(&h, "users");
+    hover(&mut h, users);
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"));
+    h.event(Event::Resize(80, 24));
+    assert_eq!(lit_routes(&h), all, "a card's preview too");
+}
+
+/// A count beside a card is part of its line: the pointer over it lights the line it counts; a
+/// count a trunk shares lights the trunk's lines.
+#[test]
+fn a_count_lights_the_lines_it_counts() {
+    let (mut h, term) = hovering();
+    let cell = count_cell(&h, &term, "users", true);
+    assert!(hover(&mut h, cell));
+    h.draw(120, 40);
+    let b = drawn(&h);
+    assert_eq!(b.lit.routes, [route_to(&b, "users")]);
+    let cell = count_cell(&h, &term, "addresses", true);
+    hover(&mut h, cell);
+    h.draw(120, 40);
+    assert_eq!(drawn(&h).lit.routes, [route_to(&b, "addresses")], "`0..1` at addresses");
+    let cell = count_cell(&h, &term, "payments", false);
+    hover(&mut h, cell);
+    h.draw(120, 40);
+    let mut trunk: Vec<usize> = ["order_items", "payments", "shipments"].iter().map(|t| route_to(&b, t)).collect();
+    trunk.sort_unstable();
+    assert_eq!(lit_routes(&h), trunk, "the trunk's count at the start");
+}
+
+/// The foot line of a hovered line, and of a hovered trunk, at both sizes.
+#[test]
+fn snapshots_of_hovered_lines() {
+    for (w, ht) in [(120, 40), (80, 24)] {
+        let mut h = shop_open();
+        h.app.prefs.animations = Animations::Off;
+        hide_explorer(&mut h);
+        let term = h.draw(w, ht);
+        let cell = line_cell(&h, &term, &["users"]);
+        hover(&mut h, cell);
+        assert_screen!(format!("relations_hover_line_en_{w}x{ht}"), Lang::En, h.draw(w, ht));
+        let term = h.draw(w, ht);
+        let cell = line_cell(&h, &term, &["order_items", "payments", "shipments"]);
+        hover(&mut h, cell);
+        assert_screen!(format!("relations_hover_trunk_en_{w}x{ht}"), Lang::En, h.draw(w, ht));
+    }
 }

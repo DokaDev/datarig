@@ -123,6 +123,15 @@ pub struct RelationsTab {
     pub search: Option<(String, usize)>,
     /// The dash along the lit lines as last drawn (`None`: no lit line drawn).
     pub flow: Option<super::relations::flow::Flow>,
+    /// The screen cells of the lines as last drawn, each with the lines through it: an index
+    /// into `line_sets`.
+    pub line_hits: std::collections::HashMap<(u16, u16), usize>,
+    /// The same for the cells of the counts beside the cards (drawn over the lines): the lines
+    /// each counts.
+    pub count_hits: std::collections::HashMap<(u16, u16), usize>,
+    /// The sets of lines on screen in the last frame, each its routes in order, the sets in
+    /// order.
+    pub line_sets: Vec<Vec<usize>>,
 }
 
 impl RelationsTab {
@@ -143,6 +152,9 @@ impl RelationsTab {
             hits: Vec::new(),
             search: None,
             flow: None,
+            line_hits: Default::default(),
+            count_hits: Default::default(),
+            line_sets: Vec::new(),
         }
     }
 

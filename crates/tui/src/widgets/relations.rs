@@ -3,6 +3,7 @@
 //! line; or, while there is no view to draw, what the tab waits for or what the keys cannot
 //! tell, and the starting table's links as a list ([`crate::app::relations`]).
 
+use crate::app::hover::PointerOn;
 use crate::app::relations::Tone;
 use crate::app::relations::boxes::{Boxes, HeadPart};
 use crate::app::relations::flow::in_dash;
@@ -18,7 +19,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Widget;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) fn draw_relations(app: &mut App, area: Rect, buf: &mut Buffer) {
     let title = match app.relations_start_label() {
@@ -42,7 +43,16 @@ pub(crate) fn draw_relations(app: &mut App, area: Rect, buf: &mut Buffer) {
         }
     }
     if let Some(b) = boxes {
-        return draw_boxes(app, b, area, inner, buf);
+        // The lines under the pointer, found in another frame's lines, light something else in
+        // this one: dropped, and the view drawn again over what was there before it.
+        let before = matches!(app.pointer_hover(), Some(PointerOn::RelationsLine(_))).then(|| buf.clone());
+        if draw_boxes(app, b, area, inner, buf)
+            && let Some(before) = before
+        {
+            *buf = before;
+            draw_relations(app, area, buf);
+        }
+        return;
     }
     app.relations_flow_frame(false);
     let w = inner.width.saturating_sub(1) as usize;
@@ -90,6 +100,12 @@ struct View {
 }
 
 impl View {
+    /// The screen cell of layout cell (`x`, `y`), when it is in the view.
+    fn cell(&self, x: usize, y: usize) -> Option<(u16, u16)> {
+        let on = (self.ox..self.ox + self.w).contains(&x) && (self.oy..self.oy + self.h).contains(&y);
+        on.then(|| (self.sx + (x - self.ox) as u16, self.sy + (y - self.oy) as u16))
+    }
+
     /// `text` from cell (`x`, `y`) of the layout, the part on screen.
     fn put(&self, buf: &mut Buffer, x: usize, y: usize, text: &str, style: Style) {
         if y < self.oy || y >= self.oy + self.h {
@@ -105,18 +121,19 @@ impl View {
     }
 
     /// `text` from cell (`x`, `y`) when the whole of it is on screen, else nothing: a label
-    /// is never cut (`0..1` must not read as `1`).
-    fn put_whole(&self, buf: &mut Buffer, x: usize, y: usize, text: &str, style: Style) {
+    /// is never cut (`0..1` must not read as `1`). Whether it was drawn.
+    fn put_whole(&self, buf: &mut Buffer, x: usize, y: usize, text: &str, style: Style) -> bool {
         if x < self.ox || x + width(text) > self.ox + self.w || y < self.oy || y >= self.oy + self.h {
-            return;
+            return false;
         }
         // A popup over the view would cover part of it, or all of it: not drawn.
         let (sx, sy) = (self.sx + (x - self.ox) as u16, self.sy + (y - self.oy) as u16);
         let label = Rect::new(sx, sy, width(text) as u16, 1);
         if self.cover.is_some_and(|c| c.intersects(label)) {
-            return;
+            return false;
         }
         self.put(buf, x, y, text, style);
+        true
     }
 }
 
@@ -224,7 +241,14 @@ const HEAVY_DASHED: Frame = ["┏", "┓", "┗", "┛", "╍", "┇", "┨", "�
 /// Where lines meet the cards' borders: (card, cell) and whether one of them is lit.
 type Joins = HashMap<(usize, (usize, usize)), bool>;
 
-fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer) {
+/// The lines through screen cell `at` in a frame's `hits` and `sets`.
+fn routes_at<'a>(hits: &HashMap<(u16, u16), usize>, sets: &'a [Vec<usize>], at: &(u16, u16)) -> Option<&'a Vec<usize>> {
+    hits.get(at).and_then(|&i| sets.get(i))
+}
+
+/// The view of `b`; `true` when it dropped the lines under the pointer, found where another
+/// frame drew its lines (drawn lit all the same).
+fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer) -> bool {
     let th = theme::cur();
     // Words and the view keep a blank column each side.
     let w = inner.width.saturating_sub(2) as usize;
@@ -259,7 +283,7 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
     }
     let vh = room(foot.len());
     let l = &b.layout;
-    let Some(r) = app.tab_mut().doc.relations.as_mut() else { return };
+    let Some(r) = app.tab_mut().doc.relations.as_mut() else { return false };
     if !r.detached {
         (r.pan, r.scroll) = l.scroll_to(b.focus, (w, vh), (r.pan, r.scroll));
     }
@@ -305,6 +329,8 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
     // its lines is lit, whether one is solid, and the frames of the dash (one bit per frame of
     // four) at which a lit line through it draws it lit; and where they meet the cards.
     let mut cells: HashMap<(usize, usize), (u8, bool, bool, u8)> = HashMap::new();
+    // The routes through each cell, in order.
+    let mut through: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     let mut joins: Joins = HashMap::new();
     let rows = v.oy..v.oy + v.h;
     let s = &l.cards[START];
@@ -321,6 +347,10 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
             (c.0, c.1, c.2) = (c.0 | m, c.1 || lit, c.2 || solid);
             if lit {
                 c.3 |= frames(d);
+            }
+            let routes = through.entry((x, y)).or_default();
+            if routes.last() != Some(&i) {
+                routes.push(i);
             }
         };
         // How far a cell is along the line from the starting card: the lines of one trunk
@@ -362,6 +392,11 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
         let on = lit && frame.is_none_or(|f| dash & 1 << (f % 4) != 0);
         v.put(buf, x, y, glyph(m, solid), if on { hl } else { line_style });
     }
+    // What the pointer finds on screen: on a line the routes through the cell, on a count the
+    // routes it counts (drawn over the line).
+    let on_line: HashMap<(u16, u16), Vec<usize>> =
+        through.into_iter().filter_map(|((x, y), routes)| Some((v.cell(x, y)?, routes))).collect();
+    let mut counted: HashMap<(u16, u16), Vec<usize>> = HashMap::new();
     // The counts at both ends, beside their cards with a cell of line between: at the starting
     // card one for each trunk; the lit ones last, over the others of their trunk. A count a fact
     // it rests on was not read is dim, lit or not.
@@ -387,9 +422,26 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
             (Lane::Right, false) => p3.0.saturating_sub(width(f_label)),
             _ => p3.0 + 1,
         };
-        v.put_whole(buf, sx, p0.1, s_label, style(start.unknown));
-        v.put_whole(buf, fx, p3.1, f_label, style(route.far_end.unknown));
+        for (x, y, label, unknown) in [(sx, p0.1, s_label, start.unknown), (fx, p3.1, f_label, route.far_end.unknown)] {
+            if v.put_whole(buf, x, y, label, style(unknown)) {
+                for at in (x..x + width(label)).filter_map(|x| v.cell(x, y)) {
+                    counted.entry(at).or_default().push(i);
+                }
+            }
+        }
     }
+    for routes in counted.values_mut() {
+        routes.sort_unstable();
+        routes.dedup();
+    }
+    // Each set of routes once, in order, so a frame that draws the same lines numbers them alike;
+    // a count's set no cell of a line has after them (the counts follow what is lit).
+    let mut line_sets: Vec<Vec<usize>> = on_line.values().cloned().collect::<BTreeSet<_>>().into_iter().collect();
+    let only_counted: BTreeSet<&Vec<usize>> = counted.values().filter(|s| !line_sets.contains(s)).collect();
+    line_sets.extend(only_counted.into_iter().cloned().collect::<Vec<_>>());
+    let id = |(at, routes): ((u16, u16), Vec<usize>)| Some((at, line_sets.iter().position(|s| *s == routes)?));
+    let line_hits: HashMap<(u16, u16), usize> = on_line.into_iter().filter_map(id).collect();
+    let count_hits: HashMap<(u16, u16), usize> = counted.into_iter().filter_map(id).collect();
 
     // The cards over the lines.
     let on = app.icons_on();
@@ -405,14 +457,32 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
         let rect = Rect::new(v.sx + x as u16, v.sy + y as u16, (x1 - x) as u16, (y1 - y) as u16);
         hits.push((rect, i));
     }
-    if let Some(r) = app.tab_mut().doc.relations.as_mut() {
-        r.hits = hits;
+    let cards = l.cards.len();
+    let Some(r) = app.tab_mut().doc.relations.as_mut() else { return false };
+    // The lines drawn elsewhere on screen than in the last frame, or other lines (the counts
+    // aside: they follow what is lit).
+    let moved = r.line_hits.len() != line_hits.len()
+        || line_hits
+            .keys()
+            .any(|at| routes_at(&r.line_hits, &r.line_sets, at) != routes_at(&line_hits, &line_sets, at));
+    (r.hits, r.line_hits, r.count_hits, r.line_sets) = (hits, line_hits, count_hits, line_sets);
+    // Lines found among other lines than this frame's mean something else now, and a card past
+    // the layout's is none of its cards: the pointer is over neither until it moves.
+    let stale = match app.pointer_on {
+        Some(PointerOn::RelationsLine(_)) => moved,
+        Some(PointerOn::RelationsCard(c)) => c >= cards,
+        _ => false,
+    };
+    if stale {
+        app.drop_relations_hover();
     }
+    stale && moved
 }
 
 /// Card `i`: its border by kind (the start double, the focus heavy, a table the keys do not hold
-/// dashed, the others rounded) with a joint where a line meets it, its title, and its rows with
-/// their marks and types; the rows focus lights in the highlight colour.
+/// dashed, the others rounded, the focused and the hovered one in the highlight colour) with a
+/// joint where a line meets it, its title, and its rows with their marks and types; the rows
+/// focus lights in the highlight colour.
 #[allow(clippy::too_many_arguments)]
 fn draw_card(app: &App, b: &Boxes, v: &View, i: usize, c: &TableCard, on: bool, joins: &Joins, buf: &mut Buffer) {
     let th = theme::cur();
@@ -426,7 +496,7 @@ fn draw_card(app: &App, b: &Boxes, v: &View, i: usize, c: &TableCard, on: bool, 
     };
     let hl = Style::new().fg(th.relations_lit()).bg(th.bg);
     let dim = Style::new().fg(th.fg_dim).bg(th.bg);
-    let border = match (focused, i == START) {
+    let border = match (focused || b.hovered == Some(i), i == START) {
         (true, _) => hl,
         (false, true) => Style::new().fg(th.fg).bg(th.bg),
         (false, false) => Style::new().fg(th.border).bg(th.bg),
