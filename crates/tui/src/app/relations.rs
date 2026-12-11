@@ -24,6 +24,7 @@ pub mod boxes;
 pub mod export;
 pub mod flow;
 pub mod layout;
+pub mod shimmer;
 #[cfg(test)]
 mod tests;
 

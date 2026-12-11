@@ -43,7 +43,7 @@ impl ColorDepth {
 const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
 /// The RGB of palette index `i` (16 to 255: the cube, then the 24 grays).
-fn rgb_of(i: u8) -> (u8, u8, u8) {
+pub fn rgb_of(i: u8) -> (u8, u8, u8) {
     match i {
         16..=231 => {
             let n = i - 16;

@@ -204,7 +204,7 @@
 "setting.background.theme" = "The theme's"
 "setting.background.terminal" = "The terminal's own"
 "setting.animations" = "Animations"
-"setting.animations.about" = "Whether parts of the screen move: in the Relations view, a dash runs along the lit lines the way the keys point. Auto: on, except in a remote session (over SSH), where each frame crosses the network. Motion stops a minute after the last key or mouse event and starts again with the next one."
+"setting.animations.about" = "Whether parts of the screen move: in the Relations view, a light runs along the lit lines the way the keys point and sweeps across the lit names. Auto: on, except in a remote session (over SSH), where each frame crosses the network. Motion stops a minute after the last key or mouse event and starts again with the next one."
 "setting.animations.auto" = "Auto, on except in a remote session"
 "setting.animations.on" = "On"
 "setting.animations.off" = "Off, nothing moves"

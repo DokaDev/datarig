@@ -21,8 +21,9 @@ use datarig_tui::app::animation::IDLE;
 use datarig_tui::app::relations::boxes::Boxes;
 use datarig_tui::app::relations::flow::STEP;
 use datarig_tui::app::relations::layout::{Density, Fit, Lane, START};
+use datarig_tui::app::relations::shimmer;
 use datarig_tui::app::relations::take_layout_builds;
-use datarig_tui::theme;
+use datarig_tui::theme::{self, ColorDepth};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
@@ -182,12 +183,12 @@ fn shop_types() -> Catalog {
     }
 }
 
-fn shop_open() -> Harness {
+pub(crate) fn shop_open() -> Harness {
     open_typed(shop().done(), Some(shop_types()), "shop.orders")
 }
 
 /// The explorer hidden (`Space b`), as the view is meant to be seen.
-fn hide_explorer(h: &mut Harness) {
+pub(crate) fn hide_explorer(h: &mut Harness) {
     h.key(KeyCode::Char(' '));
     h.keys("b");
     assert_eq!(h.app.focus, Focus::Results);
@@ -198,7 +199,7 @@ fn start(h: &Harness) -> String {
 }
 
 /// The focused card's title.
-fn focused(h: &Harness) -> String {
+pub(crate) fn focused(h: &Harness) -> String {
     let b = h.app.relations_boxes().expect("cards and lines");
     b.layout.cards[b.focus].title.clone()
 }
@@ -209,7 +210,7 @@ fn shot(h: &mut Harness, name: &str) {
 }
 
 /// The cells of the screen's line holding `text`, from where it starts, `text`'s width of them.
-fn cells_of(term: &Terminal<TestBackend>, text: &str) -> Vec<ratatui::buffer::Cell> {
+pub(crate) fn cells_of(term: &Terminal<TestBackend>, text: &str) -> Vec<ratatui::buffer::Cell> {
     let buf = term.backend().buffer();
     let w = buf.area.width as usize;
     for y in 0..buf.area.height {
@@ -249,7 +250,7 @@ fn snapshots_of_each_density() {
 }
 
 /// The hit rectangle of the card titled `title`, as last drawn.
-fn card_at(h: &Harness, title: &str) -> (u16, u16) {
+pub(crate) fn card_at(h: &Harness, title: &str) -> (u16, u16) {
     let b = h.app.relations_boxes().expect("cards and lines");
     let i = b.layout.cards.iter().position(|c| c.title == title).unwrap_or_else(|| panic!("no card {title}"));
     let r = h.app.tab().doc.relations.as_ref().unwrap();
@@ -984,15 +985,24 @@ fn a_wide_view_keeps_the_references_of_neighbours() {
 }
 
 /// The shop example with `[ui] animations = "on"`, the explorer hidden, not drawn yet.
-fn flowing() -> Harness {
+pub(crate) fn flowing() -> Harness {
     let mut h = shop_open();
     h.app.prefs.animations = Animations::On;
     hide_explorer(&mut h);
     h
 }
 
+/// [`flowing`] on a terminal of 256 colours, where the lit lines take the dash (on 24-bit
+/// colours a soft wave, see `flows_relations_shimmer`).
+pub(crate) fn dashing() -> Harness {
+    let mut h = flowing();
+    h.app.theme_name = "dark".into();
+    h.app.set_color_depth(ColorDepth::Indexed256);
+    h
+}
+
 /// `text`'s cells as the lines draw them: `#` lit, `.` an unlit line, `?` anything else.
-fn dash(term: &Terminal<TestBackend>, text: &str) -> String {
+pub(crate) fn dash(term: &Terminal<TestBackend>, text: &str) -> String {
     let th = theme::cur();
     let cell = |c: &ratatui::buffer::Cell| match c.fg {
         fg if fg == th.relations_lit() => '#',
@@ -1003,18 +1013,18 @@ fn dash(term: &Terminal<TestBackend>, text: &str) -> String {
 }
 
 /// The symbols of the whole screen, row by row.
-fn glyphs(term: &Terminal<TestBackend>) -> Vec<String> {
+pub(crate) fn glyphs(term: &Terminal<TestBackend>) -> Vec<String> {
     let buf = term.backend().buffer();
     (0..buf.area.height).map(|y| row_text(buf, y)).collect()
 }
 
-/// With `[ui] animations` on, a dash moves along the lit lines one cell a frame, the way the
-/// key points: from the starting card out to the tables it references (left), and from the
+/// With `[ui] animations` on, on 256 colours, a dash moves along the lit lines one cell a frame,
+/// the way the key points: from the starting card out to the tables it references (left), and from the
 /// tables that reference it in to the starting card (right). Three cells of four are lit, the
 /// fourth drawn as an unlit line; the glyphs stay as they are. A new focus starts the dash over.
 #[test]
 fn a_dash_moves_along_the_lit_lines() {
-    let mut h = flowing();
+    let mut h = dashing();
     let term = h.draw(120, 40);
     // `users`: `├─1─────┐` then `└─N─╢`, from the far end to the start. The cells counted from
     // the start: `─` 0, `N` 1, `─` 2, `└` 3, `┐` 4, `─────` 5 to 9 (right to left).
@@ -1066,7 +1076,7 @@ fn without_animations_the_lit_lines_stay_whole() {
 }
 
 /// No timer runs for the dash: `needs_tick` is false and `next_tick` has no deadline.
-fn still(h: &Harness, why: &str) {
+pub(crate) fn still(h: &Harness, why: &str) {
     let now = h.clock.now();
     assert_eq!(h.app.animation_due(now), None, "{why}");
     assert!(!h.app.needs_tick(), "{why}");
@@ -1082,10 +1092,10 @@ fn the_dash_wakes_only_while_its_lines_are_seen() {
     let mut h = flowing();
     h.draw(120, 40);
     let now = h.clock.now();
-    assert_eq!(h.app.animation_due(now), Some(now + STEP));
+    assert_eq!(h.app.animation_due(now), Some(now + shimmer::STEP), "the names' sweep, twice as often");
     assert!(h.app.needs_tick());
-    assert_eq!(h.app.next_tick(now), Some(now + STEP), "the next frame");
-    assert_eq!(h.app.next_tick(now + STEP / 2), Some(now + STEP), "the same frame, half way");
+    assert_eq!(h.app.next_tick(now), Some(now + shimmer::STEP), "the next frame");
+    assert_eq!(h.app.next_tick(now + STEP / 2), Some(now + STEP), "the lines' next frame, half way");
 
     let mut off = flowing();
     off.app.prefs.animations = Animations::Off;
@@ -1135,6 +1145,9 @@ fn the_dash_wakes_only_while_its_lines_are_seen() {
     assert!(idle.app.animation_due(idle.clock.now()).is_some(), "used a while ago");
     idle.advance(STEP);
     idle.draw(120, 40);
+    assert!(idle.app.animation_due(idle.clock.now()).is_some(), "the sweep under way ends first");
+    idle.advance(shimmer::STEP * shimmer::SWEEP as u32);
+    idle.draw(120, 40);
     still(&idle, "a minute without a key");
     idle.mouse(MouseEventKind::Moved, 1, 1);
     idle.draw(120, 40);
@@ -1148,6 +1161,8 @@ fn the_dash_wakes_only_while_its_lines_are_seen() {
 #[test]
 fn auto_animations_stay_off_in_a_remote_session() {
     let mut h = shop_open();
+    h.app.theme_name = "dark".into();
+    h.app.set_color_depth(ColorDepth::Indexed256);
     assert_eq!(h.app.prefs.animations, Animations::Auto);
     h.app.set_env_lookup(Arc::new(|k: &str| (k == "SSH_CONNECTION").then(|| "10.0.0.2 50000 10.0.0.1 22".into())));
     hide_explorer(&mut h);
@@ -1202,7 +1217,7 @@ fn a_new_catalogue_shows_its_types_at_the_next_frame() {
 /// anything else) show that one, not where it would have moved to.
 #[test]
 fn an_idle_dash_holds_its_last_frame() {
-    let mut h = flowing();
+    let mut h = dashing();
     h.draw(120, 40);
     // At the cut-off the dash is at frame 480, a whole number of rounds: the first frame's
     // pattern.
@@ -1222,7 +1237,7 @@ fn an_idle_dash_holds_its_last_frame() {
 /// The view seen but not in use (the focus in the explorer) draws its lit lines whole.
 #[test]
 fn lit_lines_are_whole_while_the_focus_is_elsewhere() {
-    let mut h = flowing();
+    let mut h = dashing();
     assert_eq!(dash(&h.draw(120, 40), "─────┐"), "##.###");
     h.app.focus = Focus::Tree;
     h.advance(STEP);
@@ -1247,7 +1262,7 @@ fn a_screen_too_small_wakes_nothing() {
 /// Input after the dash stopped for want of it moves it on from the frame it held.
 #[test]
 fn input_after_idle_moves_the_dash_on_from_the_frame_it_held() {
-    let mut h = flowing();
+    let mut h = dashing();
     h.draw(120, 40);
     let frame = |h: &mut Harness| {
         let term = h.draw(120, 40);
@@ -1259,7 +1274,8 @@ fn input_after_idle_moves_the_dash_on_from_the_frame_it_held() {
     h.mouse(MouseEventKind::Moved, 1, 1);
     assert_eq!(frame(&mut h), held, "the frame it held");
     let now = h.clock.now();
-    assert_eq!(h.app.animation_due(now), Some(now + STEP), "the next one a whole frame on");
+    // The sweep held at the start of one (frame 960) goes on from there: its next frame first.
+    assert_eq!(h.app.animation_due(now), Some(now + shimmer::STEP), "the next one a whole frame on");
     h.advance(STEP);
     assert_eq!(frame(&mut h), ("#.###.".to_string(), "###.#".to_string()), "then one on");
 }
@@ -1385,7 +1401,7 @@ fn empty_cell(h: &Harness) -> (u16, u16) {
 }
 
 /// Move the pointer to (x, y); `true` when the move needs a frame.
-fn hover(h: &mut Harness, (x, y): (u16, u16)) -> bool {
+pub(crate) fn hover(h: &mut Harness, (x, y): (u16, u16)) -> bool {
     h.mouse(MouseEventKind::Moved, x, y);
     !h.app.take_idle_event()
 }

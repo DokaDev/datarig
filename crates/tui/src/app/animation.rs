@@ -18,7 +18,9 @@
 //! held; a new source shifts its own there too.
 //!
 //! [`App::animation_due`] combines the sources: the earliest next frame of those whose check
-//! holds, while [`App::animations_on`] and [`App::input_recent`] allow. A new source adds its
+//! holds, while [`App::animations_on`] allows. A source stops when [`App::input_recent`] no
+//! longer holds, past at most the end of a movement under way then (a band sweeping the
+//! Relations view's names ends its sweep, so the frame left on screen is a still one). A new source adds its
 //! deadline there; the event loop's timer ([`App::next_tick`]) takes it from there.
 
 use super::App;
@@ -92,13 +94,14 @@ impl App {
     }
 
     /// When the next frame of something moving on screen is due at `now`: the earliest of
-    /// the sources seen now, while animations are on and the user is there. `None`: nothing
-    /// moves, no timer.
+    /// the sources seen now, while animations are on and the user is there (or a source
+    /// finishes what it was doing when they left). `None`: nothing moves, no timer.
     pub fn animation_due(&self, now: Instant) -> Option<Instant> {
-        if !self.input_recent(now) || !self.animations_on() {
+        if !self.animations_on() {
             return None;
         }
-        // Each source: its visibility check, then its motion's next frame.
+        // Each source: its visibility check, then its motion's next frame (after a minute
+        // without input, only one that finishes what was under way).
         let relations = self.relations_animating().then(|| self.relations_motion_due(now)).flatten();
         [relations].into_iter().flatten().min()
     }

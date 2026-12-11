@@ -30,7 +30,7 @@ mod indexed;
 
 pub use authoring::*;
 pub use builtins::*;
-pub use indexed::ColorDepth;
+pub use indexed::{ColorDepth, nearest, rgb_of};
 
 const fn rgb(hex: u32) -> Color {
     Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -46,17 +46,19 @@ fn blend(a: Color, b: Color, keep: u16) -> Color {
     Color::Rgb(mix(r, r2), mix(g, g2), mix(bl, b2))
 }
 
+/// The WCAG relative luminance of an RGB color, 0 (black) to 1 (white); `None` for another.
+pub fn luminance(c: Color) -> Option<f64> {
+    let Color::Rgb(r, g, b) = c else { return None };
+    let ch = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    Some(0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b))
+}
+
 /// The WCAG contrast ratio of two RGB colors (1 when either is not RGB).
 pub fn contrast_ratio(a: Color, b: Color) -> f64 {
-    let lum = |c: Color| {
-        let Color::Rgb(r, g, b) = c else { return None };
-        let ch = |v: u8| {
-            let v = f64::from(v) / 255.0;
-            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-        };
-        Some(0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b))
-    };
-    let (Some(x), Some(y)) = (lum(a), lum(b)) else { return 1.0 };
+    let (Some(x), Some(y)) = (luminance(a), luminance(b)) else { return 1.0 };
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
