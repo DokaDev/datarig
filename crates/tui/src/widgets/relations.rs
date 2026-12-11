@@ -8,6 +8,7 @@ use crate::app::relations::Tone;
 use crate::app::relations::boxes::{Boxes, HeadPart};
 use crate::app::relations::flow::in_dash;
 use crate::app::relations::layout::{Density, Fit, Lane, RowKind, START, TableCard, more_text};
+use crate::app::relations::shimmer::{self, Glow};
 use crate::app::{App, Focus};
 use crate::icons::KeyMark;
 use crate::text::{clip, slice_cols, width, wrap_words};
@@ -17,7 +18,7 @@ use datarig_core::relations::Stub;
 use datarig_i18n::{Label, Msg};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::Widget;
 use std::collections::{BTreeSet, HashMap};
 
@@ -119,6 +120,16 @@ impl View {
         let shown = slice_cols(text, from - x, to - from);
         let (sx, sy) = (self.sx + (from - self.ox) as u16, self.sy + (y - self.oy) as u16);
         buf.set_stringn(sx, sy, &shown, to - from, style);
+    }
+
+    /// A sweep's band over the `w` cells from cell (`x`, `y`) of the layout, a name drawn in
+    /// `base`, `t` along the sweep.
+    fn shine(&self, buf: &mut Buffer, (x, y, w): (usize, usize, usize), base: Color, (t, glow): (f32, Glow)) {
+        for k in 0..w {
+            if let (Some(at), Some(style)) = (self.cell(x + k, y), glow.name(base, shimmer::band(k, w, t))) {
+                buf[at].set_style(style);
+            }
+        }
     }
 
     /// `text` from cell (`x`, `y`) when the whole of it is on screen, else nothing: a label
@@ -330,6 +341,9 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
     // its lines is lit, whether one is solid, and the frames of the dash (one bit per frame of
     // four) at which a lit line through it draws it lit; and where they meet the cards.
     let mut cells: HashMap<(usize, usize), (u8, bool, bool, u8)> = HashMap::new();
+    // How far along its line from the starting card each lit cell is, and whether the line
+    // leaves the start there (the wave's way).
+    let mut along: HashMap<(usize, usize), (usize, bool)> = HashMap::new();
     // The routes through each cell, in order.
     let mut through: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     let mut joins: Joins = HashMap::new();
@@ -348,6 +362,7 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
             (c.0, c.1, c.2) = (c.0 | m, c.1 || lit, c.2 || solid);
             if lit {
                 c.3 |= frames(d);
+                along.entry((x, y)).or_insert((d, outward));
             }
             let routes = through.entry((x, y)).or_default();
             if routes.last() != Some(&i) {
@@ -385,13 +400,23 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
             *joins.entry(key).or_default() |= lit;
         }
     }
-    // The dash moves while a lit line is on screen.
+    // The lit lines move while one is on screen: a soft wave where the colours blend, else the
+    // dash; and a band sweeps the lit names.
     let shown = |&(x, y): &(usize, usize)| (v.ox..v.ox + v.w).contains(&x) && rows.contains(&y);
     let lit_shown = cells.iter().any(|(at, c)| c.1 && shown(at));
-    let frame = app.relations_flow_frame(lit_shown);
+    let frames = app.relations_flow_frame(lit_shown);
+    let glow = Glow::of(&th, app.color_depth);
+    let sweep = frames.and_then(|(_, s)| shimmer::phase(s)).map(|t| (t, glow));
     for (&(x, y), &(m, lit, solid, dash)) in &cells {
-        let on = lit && frame.is_none_or(|f| dash & 1 << (f % 4) != 0);
-        v.put(buf, x, y, glyph(m, solid), if on { hl } else { line_style });
+        let style = match (lit, frames, along.get(&(x, y))) {
+            (false, ..) => line_style,
+            (true, Some((f, _)), Some(&(d, out))) if glow.smooth() => {
+                hl.fg(glow.line(th.relations_lit(), shimmer::wave(d, out, f)))
+            }
+            (true, Some((f, _)), _) if dash & 1 << (f % 4) == 0 => line_style,
+            (true, ..) => hl,
+        };
+        v.put(buf, x, y, glyph(m, solid), style);
     }
     // What the pointer finds on screen: on a line the routes through the cell, on a count the
     // routes it counts (drawn over the line).
@@ -452,7 +477,7 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
         if cx + c.w as isize <= 0 || cy + c.h as isize <= 0 || cx >= v.w as isize || cy >= v.h as isize {
             continue;
         }
-        draw_card(app, &b, &v, i, c, on, &joins, buf);
+        draw_card(app, &b, &v, i, c, on, &joins, buf, sweep);
         let (x1, y1) = ((cx + c.w as isize).min(v.w as isize), (cy + c.h as isize).min(v.h as isize));
         let (x, y) = (cx.max(0), cy.max(0));
         let rect = Rect::new(v.sx + x as u16, v.sy + y as u16, (x1 - x) as u16, (y1 - y) as u16);
@@ -489,9 +514,19 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
 /// Card `i`: its border by kind (the start double, the focus heavy, a table the keys do not hold
 /// dashed, the others rounded, the focused and the hovered one in the highlight colour) with a
 /// joint where a line meets it, its title, and its rows with their marks and types; the rows
-/// focus lights in the highlight colour.
+/// focus lights in the highlight colour. A `sweep` under way crosses the lit names.
 #[allow(clippy::too_many_arguments)]
-fn draw_card(app: &App, b: &Boxes, v: &View, i: usize, c: &TableCard, on: bool, joins: &Joins, buf: &mut Buffer) {
+fn draw_card(
+    app: &App,
+    b: &Boxes,
+    v: &View,
+    i: usize,
+    c: &TableCard,
+    on: bool,
+    joins: &Joins,
+    buf: &mut Buffer,
+    sweep: Option<(f32, Glow)>,
+) {
     let th = theme::cur();
     let focused = i == b.focus;
     let frame = match (i == START, focused, c.stub.is_some()) {
@@ -530,10 +565,17 @@ fn draw_card(app: &App, b: &Boxes, v: &View, i: usize, c: &TableCard, on: bool, 
         _ => c.title.clone(),
     };
     let names = b.layout.density == Density::Names;
+    let shown = clip(&title, room);
+    let title_y = if names { c.y + 1 } else { c.y };
     if names {
-        v.put(buf, c.x + 2, c.y + 1, &clip(&title, room), bold);
+        v.put(buf, c.x + 2, title_y, &shown, bold);
     } else if !title.is_empty() {
-        v.put(buf, c.x + 1, c.y, &format!(" {} ", clip(&title, room)), bold);
+        v.put(buf, c.x + 1, title_y, &format!(" {shown} "), bold);
+    }
+    if let Some(sweep) = sweep
+        && b.lit.cards.contains(&i)
+    {
+        v.shine(buf, (c.x + 2, title_y, width(&shown)), th.fg, sweep);
     }
     let caption = match &c.stub {
         Some(Stub::Unseen { .. }) => Some(Label::RelationsStubUnseen),
@@ -572,17 +614,30 @@ fn draw_card(app: &App, b: &Boxes, v: &View, i: usize, c: &TableCard, on: bool, 
                     true => (c.x + c.w - 2).saturating_sub(width(&slot)),
                     false => text_x + width(&row.text) + 1,
                 };
-                match &row.note {
+                let end = match &row.note {
                     Some(note) => {
                         v.put(buf, sx, y, note, text);
                         if row.nullable() {
                             v.put(buf, sx + width(note), y, " ?", dim);
                         }
+                        sx + width(note)
                     }
-                    None => v.put(buf, sx, y, &slot, dim),
+                    None => {
+                        v.put(buf, sx, y, &slot, dim);
+                        text_x + width(&row.text)
+                    }
+                };
+                // A lit row's name and the table it references take the band.
+                if let (true, Some(sweep)) = (lit, sweep) {
+                    v.shine(buf, (text_x, y, end.saturating_sub(text_x)), th.relations_lit(), sweep);
                 }
             }
-            RowKind::Named => v.put(buf, text_x, y, &row.text, text),
+            RowKind::Named => {
+                v.put(buf, text_x, y, &row.text, text);
+                if let (true, Some(sweep)) = (lit, sweep) {
+                    v.shine(buf, (text_x, y, width(&row.text)), th.relations_lit(), sweep);
+                }
+            }
             RowKind::More(n) => {
                 let more = match b.layout.fit {
                     Fit::Short => more_text(*n, true),

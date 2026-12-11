@@ -104,9 +104,12 @@ while foreign key checks were off.
 Focus on a card lights it, its lines and the key rows at both ends; the line at the bottom of the
 tab says what the focused line is, its counts and how the server checks it.
 
-A dash runs along the lit lines the way the keys point: from a referencing table to the table it
-references. It stops a minute after your last key or mouse event, and `[ui] animations = "off"`
-keeps the lines still (`"auto"`, the default, keeps them still in a remote session).
+A soft wave of light runs along the lit lines the way the keys point: from a referencing table to
+the table it references. A terminal of 256 colours, or a theme of the terminal's own colours,
+shows a moving dash instead. Every few seconds a band of light also sweeps across the names of the
+lit cards and rows, all together. Motion stops a minute after your last key or mouse event (a
+sweep under way first ends), and `[ui] animations = "off"` keeps everything still (`"auto"`, the
+default, keeps it still in a remote session).
 
 With the mouse, a click on a card focuses it, a double click starts there, a right click opens
 its menu, and the wheel moves the view (sideways too).

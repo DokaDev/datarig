@@ -837,8 +837,8 @@ impl Choice for YankFlash {
     }
 }
 
-/// `[ui] animations`: whether parts of the screen move (the dash along the Relations view's lit
-/// lines). `auto` (the default) is on, except in a remote session, where each frame crosses
+/// `[ui] animations`: whether parts of the screen move (the light along the Relations view's
+/// lit lines and across its lit names). `auto` (the default) is on, except in a remote session, where each frame crosses
 /// the network.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Animations {
