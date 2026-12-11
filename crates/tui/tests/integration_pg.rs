@@ -3188,7 +3188,9 @@ async fn following_a_key_back_needs_the_child_to_compare_as_the_parent() {
     for sql in [
         format!("CREATE SCHEMA {s}"),
         format!("CREATE COLLATION {s}.ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"),
-        format!("CREATE TABLE {s}.p (id text COLLATE {s}.ci PRIMARY KEY, n int8 UNIQUE, v varchar(9) COLLATE \"POSIX\" UNIQUE)"),
+        format!(
+            "CREATE TABLE {s}.p (id text COLLATE {s}.ci PRIMARY KEY, n int8 UNIQUE, v varchar(9) COLLATE \"POSIX\" UNIQUE)"
+        ),
         format!(
             "CREATE TABLE {s}.c (id int PRIMARY KEY, pid text COLLATE \"C\" REFERENCES {s}.p (id), \
              n int4 REFERENCES {s}.p (n), v text COLLATE \"C\" REFERENCES {s}.p (v))"
