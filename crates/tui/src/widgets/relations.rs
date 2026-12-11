@@ -43,9 +43,10 @@ pub(crate) fn draw_relations(app: &mut App, area: Rect, buf: &mut Buffer) {
         }
     }
     if let Some(b) = boxes {
-        // The lines under the pointer, found in another frame's lines, light something else in
-        // this one: dropped, and the view drawn again over what was there before it.
-        let before = matches!(app.pointer_hover(), Some(PointerOn::RelationsLine(_))).then(|| buf.clone());
+        // The card or the lines under the pointer, found in another frame, may be something
+        // else in this one: dropped, and the view drawn again over what was there before it.
+        let pointed = matches!(app.pointer_hover(), Some(PointerOn::RelationsCard(_) | PointerOn::RelationsLine(_)));
+        let before = pointed.then(|| buf.clone());
         if draw_boxes(app, b, area, inner, buf)
             && let Some(before) = before
         {
@@ -246,8 +247,8 @@ fn routes_at<'a>(hits: &HashMap<(u16, u16), usize>, sets: &'a [Vec<usize>], at: 
     hits.get(at).and_then(|&i| sets.get(i))
 }
 
-/// The view of `b`; `true` when it dropped the lines under the pointer, found where another
-/// frame drew its lines (drawn lit all the same).
+/// The view of `b`; `true` when it dropped the card or the lines under the pointer, found in a
+/// frame whose cards or lines were others (drawn lit all the same).
 fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer) -> bool {
     let th = theme::cur();
     // Words and the view keep a blank column each side.
@@ -457,7 +458,8 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
         let rect = Rect::new(v.sx + x as u16, v.sy + y as u16, (x1 - x) as u16, (y1 - y) as u16);
         hits.push((rect, i));
     }
-    let cards = l.cards.len();
+    let cards: Vec<_> = l.cards.iter().map(|c| (c.node, c.stub.clone())).collect();
+    let on = app.pointer_on;
     let Some(r) = app.tab_mut().doc.relations.as_mut() else { return false };
     // The lines drawn elsewhere on screen than in the last frame, or other lines (the counts
     // aside: they follow what is lit).
@@ -466,17 +468,22 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
             .keys()
             .any(|at| routes_at(&r.line_hits, &r.line_sets, at) != routes_at(&line_hits, &line_sets, at));
     (r.hits, r.line_hits, r.count_hits, r.line_sets) = (hits, line_hits, count_hits, line_sets);
-    // Lines found among other lines than this frame's mean something else now, and a card past
-    // the layout's is none of its cards: the pointer is over neither until it moves.
-    let stale = match app.pointer_on {
+    // A card is the same card only while the view starts at the same table and its index names
+    // the same table (a new start, keys read again or other columns lay the cards out anew).
+    let was = std::mem::replace(&mut r.cards, cards);
+    let same = |i: usize| was.get(i).is_some_and(|x| r.cards.get(i) == Some(x));
+    let same_card = |c: usize| same(START) && same(c);
+    // Lines found among other lines than this frame's, or a card that is another one now, are
+    // not what the pointer was over: it is over neither until it moves.
+    let stale = match on {
         Some(PointerOn::RelationsLine(_)) => moved,
-        Some(PointerOn::RelationsCard(c)) => c >= cards,
+        Some(PointerOn::RelationsCard(c)) => !same_card(c),
         _ => false,
     };
     if stale {
         app.drop_relations_hover();
     }
-    stale && moved
+    stale
 }
 
 /// Card `i`: its border by kind (the start double, the focus heavy, a table the keys do not hold

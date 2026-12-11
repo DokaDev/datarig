@@ -1633,3 +1633,59 @@ fn snapshots_of_hovered_lines() {
         assert_screen!(format!("relations_hover_trunk_en_{w}x{ht}"), Lang::En, h.draw(w, ht));
     }
 }
+
+/// The index of the card titled `title` in the view as last drawn.
+fn card_index(h: &Harness, title: &str) -> usize {
+    drawn(h).layout.cards.iter().position(|c| c.title == title).unwrap_or_else(|| panic!("no card {title}"))
+}
+
+/// The top left corner of card `i` as last drawn is in the lit colour, or not.
+fn border_lit(h: &Harness, term: &Terminal<TestBackend>, i: usize) -> bool {
+    let r = h.app.tab().doc.relations.as_ref().unwrap();
+    let (rect, _) = r.hits.iter().find(|x| x.1 == i).copied().unwrap_or_else(|| panic!("card {i} not drawn"));
+    term.backend().buffer()[(rect.x, rect.y)].fg == theme::cur().relations_lit()
+}
+
+/// A double click on the hovered card starts there: the new view lights the new start's
+/// relations at once, not those of whichever card now has the index the hovered one had.
+#[test]
+fn a_double_click_on_a_hovered_card_previews_nothing_of_the_new_view() {
+    let (mut h, _) = hovering();
+    let old = card_index(&h, "users");
+    let users = card_at(&h, "users");
+    assert!(hover(&mut h, users));
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"));
+    h.mouse(MouseEventKind::Down(MouseButton::Left), users.0, users.1);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), users.0, users.1);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), users.0, users.1);
+    assert_eq!(start(&h), "shop.users", "a double click starts there");
+    let term = h.draw(120, 40);
+    let b = drawn(&h);
+    assert!(old < b.layout.cards.len() && b.layout.cards[old].title != "users", "another card has its index now");
+    assert_eq!(b.hovered, None, "the pointer is over no card of this view until it moves");
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"), "the new start's own relations");
+    assert!(!border_lit(&h, &term, old), "that very frame previews no other card");
+}
+
+/// Keys read again under a resting pointer lay the view out anew: a card that now has the index
+/// the hovered one had is not previewed.
+#[test]
+fn keys_read_again_drop_a_card_hover_on_another_card() {
+    let (mut h, _) = hovering();
+    let old = card_index(&h, "users");
+    let users = card_at(&h, "users");
+    assert!(hover(&mut h, users));
+    h.draw(120, 40);
+    assert_eq!(lit_routes(&h), lit_by(&h, "users"));
+    // The same tables, orders no longer referencing users.
+    let mut c = shop();
+    c.1.retain(|l| l.name.as_deref() != Some("orders_user_id_fk"));
+    h.db(DbEvent::Keys(Ok(c.done())));
+    let term = h.draw(120, 40);
+    let b = drawn(&h);
+    assert!(old < b.layout.cards.len() && b.layout.cards[old].title != "users", "another card has its index now");
+    assert_eq!(b.hovered, None);
+    assert_eq!(lit_routes(&h), lit_by(&h, "orders"), "the focused card's relations");
+    assert!(!border_lit(&h, &term, old), "that very frame previews no other card");
+}
