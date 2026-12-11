@@ -22,7 +22,7 @@
 //! it reads on (the server waits meanwhile); when nobody reads the channel any more (the file
 //! failed) the statement is stopped there and the answer says it was not read to its end.
 
-use crate::connect::db_error;
+use crate::connect::{db_error, not_waited};
 use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, Watched, ends_session};
 use datarig_core::driver::{
@@ -195,7 +195,9 @@ pub(crate) async fn export(
                 }
             }
         }
-        Ok(()) => streamed(s, id, sql, &sink, batch).await,
+        // The session's own lock wait applies, which may be none: a lock stop is not said to
+        // have waited.
+        Ok(()) => streamed(s, id, sql, &sink, batch).await.map_err(|own| Own { error: not_waited(own.error), ..own }),
     };
     // The answer comes once nothing is sent to the sink any more.
     drop(sink);
@@ -443,8 +445,10 @@ async fn waits(s: &mut Served, wait: Duration) -> Result<i32, Own> {
 }
 
 /// The session's lock wait set again to `prev` after an own read that came to `read`. A lost
-/// session is left as it is.
+/// session is left as it is. With `prev` 0 the read did not wait: a lock stop found the lock
+/// held ([`DbError::LockBusy`]).
 async fn restored<T>(s: &mut Served, prev: i32, read: Result<T, Own>) -> Result<T, Own> {
+    let read = read.map_err(|own| if prev == 0 { Own { error: not_waited(own.error), ..own } } else { own });
     if matches!(read, Err(Own { lost: Some(_), .. })) {
         return read;
     }

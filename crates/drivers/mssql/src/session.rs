@@ -20,13 +20,15 @@
 //! acknowledge loses the session.
 //!
 //! **Errors.** A statement that waited for a lock past `LOCK_TIMEOUT` (1222) is a lock wait
-//! timeout; an error of severity 20 or more, or one of the connection, ends the session: the
-//! server closes it.
+//! timeout, unless it may not have waited at all (the session's wait 0 or none, or
+//! [`may_skip_lock_wait`]): then the server's message is said as it is. An error of severity 20
+//! or more, or one of the connection, ends the session: the server closes it.
 
-use crate::connect::{Conn, db_error};
+use crate::connect::{Conn, db_error, not_waited};
 use crate::engine::capabilities;
 use crate::{apply, meta, own, query};
 use datarig_core::driver::{CancelMark, Canceller, DbCommand, DbError, DbEvent, ServerEnd, Session, SessionRole};
+use datarig_core::sql::risk::{Class, Classifier};
 use std::future::Future;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -291,21 +293,35 @@ impl Served {
         self.io.open
     }
 
-    /// Run `id` failed with `e`. The server's error comes once its response was read to its
-    /// end; any other (a value that could not be read) leaves the response where it stopped, so
-    /// it is stopped first. Then the server is asked whether a transaction is still open: it
-    /// says that it rolled one back on a batch-aborting error only with its next response. When
-    /// the error ends the session (the server closed it, or the connection broke), the session
-    /// is lost after the run's answer: `None`.
-    pub(crate) async fn failed(&mut self, id: u64, e: &tiberius::error::Error) -> Option<()> {
-        let error = db_error(e);
+    /// Run `id` failed with `e` in statement `sql`. The server's error comes once its response
+    /// was read to its end; any other (a value that could not be read) leaves the response
+    /// where it stopped, so it is stopped first. Then the server is asked whether a transaction
+    /// is still open: it says that it rolled one back on a batch-aborting error only with its
+    /// next response. A lock stop is a lock wait only when the session's lock wait, asked in
+    /// the same round trip, is a limit of more than 0 ms (not 0, not -1 for none, which a
+    /// statement can only have stopped at with a wait of its own) and `sql` cannot have skipped
+    /// it ([`may_skip_lock_wait`]). When the error ends the session (the server closed it, or
+    /// the connection broke), the session is lost after the run's answer: `None`.
+    pub(crate) async fn failed(&mut self, id: u64, e: &tiberius::error::Error, sql: &str) -> Option<()> {
+        let mut error = db_error(e);
         if ends_session(e) {
             return self.lost(id, error.clone(), error);
         }
         if !matches!(e, tiberius::error::Error::Server(_)) {
             self.stop(id, &error).await?;
         }
-        let open = query::trancount(&mut self.conn).await;
+        let open = match error {
+            DbError::LockTimeout(_) => match query::trancount_and_wait(&mut self.conn).await {
+                Ok((open, wait)) => {
+                    if wait <= 0 || may_skip_lock_wait(sql) {
+                        error = not_waited(error);
+                    }
+                    Ok(open)
+                }
+                Err(lost) => Err(lost),
+            },
+            _ => query::trancount(&mut self.conn).await,
+        };
         let _ = self.conn.take_transaction_events();
         match open {
             Ok(n) => {
@@ -332,6 +348,19 @@ impl Served {
 /// judges it (a read sets nothing: `SELECT @@TEXTSIZE` does not).
 pub(crate) fn may_set_textsize(sql: &str) -> bool {
     sql.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"TEXTSIZE")) && !query::plain_read(sql)
+}
+
+/// Whether statement `sql`, stopped by a lock, may have run without the session's lock wait: it
+/// names `NOWAIT` or `LOCK_TIMEOUT` anywhere, in any case (a hint, a wait of its own, a
+/// comment), or may run code the text does not show (`EXEC`, a procedure's call, a function
+/// not built in), whose waits and hints are its own.
+pub(crate) fn may_skip_lock_wait(sql: &str) -> bool {
+    let names = |word: &str| sql.as_bytes().windows(word.len()).any(|w| w.eq_ignore_ascii_case(word.as_bytes()));
+    if ["NOWAIT", "LOCK_TIMEOUT", "EXEC"].into_iter().any(names) {
+        return true;
+    }
+    let r = Classifier::classify_once(crate::engine::spec().language, sql);
+    matches!(r.class, Class::Procedural | Class::Unknown) || r.unchecked_call.is_some()
 }
 
 /// What `sql` sets when it is `SET TEXTSIZE n` alone (blanks, and a `;` after it at most): no
