@@ -13,7 +13,7 @@ fn col(table: u32, tname: &str, number: i16, name: &str) -> ColumnRow {
         generated: Generated::No,
         view: false,
         not_null: false,
-        collation: None,
+        collation: Collation::None,
         partition_of: None,
     }
 }
@@ -24,7 +24,7 @@ fn not_null(mut c: ColumnRow) -> ColumnRow {
 }
 
 fn collated(mut c: ColumnRow, collation: &str) -> ColumnRow {
-    c.collation = Some(collation.into());
+    c.collation = Collation::Named(collation.into());
     c
 }
 

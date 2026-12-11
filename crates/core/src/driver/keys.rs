@@ -125,6 +125,8 @@ pub enum Collation {
     None,
     /// By this collation, as the catalogue names it.
     Named(String),
+    /// PostgreSQL: ordered by this collation, but equality is bytewise for every deterministic collation.
+    PgDeterministic(String),
 }
 
 /// A table (or view): its schema, name and columns by number.

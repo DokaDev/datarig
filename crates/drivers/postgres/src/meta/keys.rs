@@ -29,8 +29,8 @@ pub(crate) struct ColumnRow {
     pub generated: Generated,
     pub view: bool,
     pub not_null: bool,
-    /// Its collation's name; `None`: its type takes no collation.
-    pub collation: Option<String>,
+    /// Its collation and how it compares values for equality.
+    pub collation: Collation,
     /// The partitioned table the table is a partition of.
     pub partition_of: Option<u32>,
 }
@@ -163,7 +163,7 @@ pub(crate) fn catalog(columns: Vec<ColumnRow>, indexes: Vec<IndexRow>, foreign: 
                 keys.set_generated(id, c.number, c.generated);
             }
             keys.set_not_null(id, c.number, c.not_null);
-            keys.set_collation(id, c.number, c.collation.map_or(Collation::None, Collation::Named));
+            keys.set_collation(id, c.number, c.collation);
         }
     }
     for i in indexes {
