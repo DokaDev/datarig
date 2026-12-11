@@ -345,6 +345,20 @@ fn enter_on_a_file_puts_its_absolute_path_in_the_field() {
 }
 
 #[test]
+fn clicking_a_sqlite_file_picks_the_row_instead_of_the_typed_path() {
+    let s = scratch("click-path");
+    let mut h = sqlite_form(&s, Some(&s.data().join("shop.db")));
+    h.ctrl('o');
+    h.type_text("~/elsewhere/other.sqlite");
+    let at = find(&mut h, "archive.db", "archive.db");
+    click(&mut h, at);
+    assert_eq!(h.app.overlays.script_tree().unwrap().row, TreeRow::File("archive.db".into()));
+    click(&mut h, at);
+    assert!(h.app.overlays.script_tree().is_none());
+    assert_eq!(path_field(&h), s.data().join("archive.db").display().to_string());
+}
+
+#[test]
 fn the_dot_shows_and_hides_hidden_files() {
     let s = scratch("hidden");
     let mut h = sqlite_form(&s, Some(&s.data().join("shop.db")));
