@@ -26,6 +26,7 @@
 use super::action::{ChartAction, MonitorAction, PanelAction, PlanAction, PlanView, RelationsAction};
 use super::copy::{CopyFormat, CopyScope};
 use super::edit::{EditAction, NotOffered};
+use super::explorer::view::Line;
 use super::monitor::MonitorView;
 use super::table_filter::TableAction;
 use super::tabs::ResultView;
@@ -953,9 +954,11 @@ impl App {
         self.focus = Focus::Tree;
         self.explorer.filtering = false;
         let rows = self.explorer_rows();
-        let area = self.explorer.area;
-        let i = if y <= area.y { 0 } else { 1 + self.explorer.scroll + usize::from(y - area.y - 1) };
-        self.explorer.select(&rows, if i < rows.len() { i } else { 0 });
+        let i = match self.explorer_line(&rows, y) {
+            Line::Row(i) => i,
+            Line::Blank => 0,
+        };
+        self.explorer.select(&rows, i);
         self.open_explorer_menu((x, y));
     }
 
@@ -991,8 +994,11 @@ impl App {
         let rows = self.explorer_rows();
         let i = self.explorer.index(&rows);
         let area = self.explorer.area;
-        let y = if i == 0 { area.y } else { area.y + 1 + (i - 1).saturating_sub(self.explorer.scroll) as u16 };
-        self.open_explorer_menu((area.x + 4, y.min(area.y + area.height.saturating_sub(1))));
+        let view = self.explorer_view(&rows);
+        // A row the wheel scrolled away: the end of the list nearest to it.
+        let last = usize::from(area.height.saturating_sub(1));
+        let at = view.line_of(i).unwrap_or(if i <= view.scroll { last.min(1) } else { last });
+        self.open_explorer_menu((area.x + 4, area.y + at as u16));
     }
 
     /// Right click on the grid at (x, y): on the selected range, the menu for that range;
