@@ -82,6 +82,10 @@ pub struct Theme {
     pub border: Color,
     pub accent: Color,
     pub accent_warm: Color,
+    /// What is lit in the Relations view (the lines, counts and column rows of the relations
+    /// shown, the card's border), and the base its moving light is blended from: apart from the
+    /// panel's focus, the unlit lines and every key mark.
+    pub relations: Color,
     pub fg: Color,
     pub fg_muted: Color,
     pub fg_dim: Color,
@@ -234,6 +238,7 @@ pub const DARK: Theme = Theme {
     border: rgb(0x2E3440),
     accent: rgb(0x4FB3A9),
     accent_warm: rgb(0xE0A96D),
+    relations: rgb(0xE0A96D),
     fg: rgb(0xD8DEE9),
     fg_muted: rgb(0x8A93A6),
     fg_dim: rgb(0x5C6577),
@@ -460,6 +465,9 @@ pub fn from_spec(spec: &ThemeSpec, mut base: Theme) -> Theme {
     let leaves = |token: &str| !spec.styles.iter().any(|(n, _)| n == token);
     let derive_row = leaves("grid_cursor_row") && sets(&["bg", "selection"]);
     let derive_header = leaves("grid_cursor_header") && sets(&["surface", "selection"]);
+    // The Relations view lit in the warm accent of a file that sets one and no colour for it.
+    let names_color = |token: &str| spec.colors.iter().any(|(n, _)| n == token);
+    let derive_relations = !names_color("relations") && names_color("accent_warm");
     for (name, c) in &spec.colors {
         if let Some(slot) = color_token(&mut base, name) {
             *slot = color(*c);
@@ -469,6 +477,9 @@ pub fn from_spec(spec: &ThemeSpec, mut base: Theme) -> Theme {
         if let Some(slot) = style_token(&mut base, name) {
             *slot = style(s);
         }
+    }
+    if derive_relations {
+        base.relations = base.accent_warm;
     }
     if derive {
         base.tab_active = base.tab_active_derived();
@@ -587,7 +598,8 @@ tokens! {
         edit_inserted_row => "The background of a new row of the result grid, not applied yet: every cell, the separators and the row's number. Its values, its defaults (muted), the mark of a cell that needs a value and the gutter's marks must read on it; the cursor and a selection stand apart from it.",
         border => "Borders and rules between panes and around dialogs.",
         accent => "The main accent: the focused pane's border, dialog borders, labels and names to notice.",
-        accent_warm => "The warm accent: values on the settings screen, an open transaction, keys in menus, what focus lights in the Relations view.",
+        accent_warm => "The warm accent: values on the settings screen, an open transaction, keys in menus.",
+        relations => "What is lit in the Relations view: the lines, counts and column rows of the relations shown, and the card's border; the light that moves over them is blended from it. Keep it readable on bg, and apart from accent, fg_muted (the other lines) and the key marks. A file that leaves it out but sets accent_warm gets that colour.",
         fg => "Body text.",
         fg_muted => "Secondary text: descriptions, labels and hints.",
         fg_dim => "Faint text: placeholders, empty lists and notes such as a database's default.",
@@ -774,12 +786,6 @@ impl Theme {
 
     pub fn base(&self) -> Style {
         Style::new().fg(self.fg).bg(self.bg)
-    }
-
-    /// What focus lights in the Relations view (the focused card's border, its lines, counts
-    /// and key rows): the warm accent, apart from the panel's focus and from every key mark.
-    pub fn relations_lit(&self) -> Color {
-        self.accent_warm
     }
 
     /// The color of a key column mark.

@@ -93,7 +93,7 @@ impl Glow {
     /// colour and background, else a step. A background darker than 0.4 (or not known) is dark.
     pub fn of(th: &Theme, depth: ColorDepth) -> Self {
         let dark = luminance(th.bg).is_none_or(|l| l < 0.4);
-        let rgb = matches!((th.relations_lit(), th.bg), (Color::Rgb(..), Color::Rgb(..)));
+        let rgb = matches!((th.relations, th.bg), (Color::Rgb(..), Color::Rgb(..)));
         match depth == ColorDepth::TrueColor && rgb {
             true => Glow::Blend { dark },
             false => Glow::Step { dark },
