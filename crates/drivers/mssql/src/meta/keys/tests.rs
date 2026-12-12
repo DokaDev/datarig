@@ -158,6 +158,7 @@ fn foreign_keys_are_links_by_id() {
         columns: columns.to_vec(),
         target: LinkTarget::Id { table: target, columns: target_columns.to_vec() },
         state,
+        types: TypesAlike::BOTH,
     };
     assert_eq!(
         k.links(),

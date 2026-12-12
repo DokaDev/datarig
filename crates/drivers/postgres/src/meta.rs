@@ -480,16 +480,48 @@ pub const KEY_INDEXES: &str = concat!(
     " ORDER BY i.indrelid, i.indexrelid"
 );
 
+/// The types of columns `$columns` of table `$table`, in that order, as [`keys::alike`] takes
+/// them: a domain as the type under it (under a domain over a domain too), a type of `pg_catalog`
+/// and `citext` by name, any other by its number.
+macro_rules! key_types {
+    ($table:literal, $columns:literal) => {
+        concat!(
+            "ARRAY(SELECT CASE WHEN tn.nspname OPERATOR(pg_catalog.=) 'pg_catalog' \
+                 OR u.typname OPERATOR(pg_catalog.=) 'citext' THEN u.typname::pg_catalog.text \
+               ELSE u.oid::pg_catalog.text END \
+             FROM pg_catalog.unnest(",
+            $columns,
+            ") WITH ORDINALITY k(n, i) JOIN pg_catalog.pg_attribute a \
+               ON a.attnum OPERATOR(pg_catalog.=) k.n AND a.attrelid OPERATOR(pg_catalog.=) ",
+            $table,
+            " JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) a.atttypid \
+             JOIN pg_catalog.pg_type u ON u.oid OPERATOR(pg_catalog.=) \
+               CASE WHEN t.typbasetype OPERATOR(pg_catalog.=) 0::pg_catalog.oid THEN t.oid ELSE ( \
+                 WITH RECURSIVE b(id, under) AS (SELECT t.oid, t.typbasetype \
+                   UNION ALL SELECT d.oid, d.typbasetype \
+                   FROM b JOIN pg_catalog.pg_type d ON d.oid OPERATOR(pg_catalog.=) b.under) \
+                 SELECT b.id FROM b WHERE b.under OPERATOR(pg_catalog.=) 0::pg_catalog.oid) END \
+             JOIN pg_catalog.pg_namespace tn ON tn.oid OPERATOR(pg_catalog.=) u.typnamespace",
+            " ORDER BY k.i)"
+        )
+    };
+}
+
 /// Their foreign keys ([`load_keys`]), with `$enforced` as whether the server checks each: its
 /// table and columns, name, the table and columns it references (`conkey` and `confkey` pair
 /// up in the key's order), and whether the rows from before it were checked. A key the server
 /// adds on its own for each partition of a referenced partitioned table (its parent is a key
 /// of the same table) is left out; a partition's copy of its partitioned table's key is not.
+/// Then the types of both lists of columns ([`key_types!`]).
 macro_rules! key_foreign {
     ($enforced:literal) => {
         concat!(
             "SELECT con.conrelid, con.conkey, con.conname, con.confrelid, con.confkey, con.convalidated, ",
             $enforced,
+            ", ",
+            key_types!("con.conrelid", "con.conkey"),
+            ", ",
+            key_types!("con.confrelid", "con.confkey"),
             " FROM pg_catalog.pg_constraint con \
              JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) con.conrelid \
              JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
@@ -566,6 +598,8 @@ async fn load_keys(client: &Client, version: &Result<u32, DbError>) -> Result<Ke
             target_columns: r.get(4),
             validated: r.get(5),
             enforced: r.get(6),
+            types: r.get(7),
+            target_types: r.get(8),
         })
         .collect();
     Ok(keys::catalog(columns, indexes, foreign))
@@ -584,7 +618,7 @@ mod tests {
         assert_eq!(key_foreign(179_999), KEY_FOREIGN);
         assert_eq!(key_foreign(180_000), KEY_FOREIGN_18);
         assert_eq!(key_foreign(190_002), KEY_FOREIGN_18);
-        assert!(KEY_FOREIGN.contains("con.convalidated, true FROM"), "{KEY_FOREIGN}");
+        assert!(KEY_FOREIGN.contains("con.convalidated, true, ARRAY("), "{KEY_FOREIGN}");
         assert!(!KEY_FOREIGN.contains("conenforced"), "{KEY_FOREIGN}");
         assert_eq!(KEY_FOREIGN_18, KEY_FOREIGN.replace("con.convalidated, true", "con.convalidated, con.conenforced"));
     }

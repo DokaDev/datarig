@@ -45,7 +45,11 @@ fn profile(url: &str) -> ConnectionConfig {
 }
 
 fn app_with(url: &str, stored_password: &str) -> (App, UnboundedReceiver<AppEvent>) {
-    let p = profile(url);
+    app_of(profile(url), stored_password)
+}
+
+/// The app of the one profile `p`, its password in the store.
+fn app_of(p: ConnectionConfig, stored_password: &str) -> (App, UnboundedReceiver<AppEvent>) {
     let store = Arc::new(MemoryStore::new());
     store.set(&p.id.account(), stored_password).unwrap();
     let cfg = Config { connections: vec![p], ..Config::default() };
@@ -3217,4 +3221,132 @@ async fn following_a_key_back_needs_the_child_to_compare_as_the_parent() {
     let (table, filter, rows, _) = follow(&mut app, &mut rx, console, 0, "pid", 'd', None).await.opened();
     assert_eq!((table, filter.as_str(), rows), (format!("{s}.p"), "id = 'a'", 1));
     app.dispatch(datarig_tui::app::action::Action::Quit);
+}
+
+/// Following a key between two types on PostgreSQL (#922): the server checks a key with the
+/// operator of the referenced column's type, a filter compares with the filtered column's. `g d`,
+/// `g r` and `K` show exactly the rows the key joins, or are refused; keys whose types compare
+/// alike are followed both ways. Makes schema `zz_follow_types_<pid>` (with the `citext`
+/// extension in it) and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_between_types_shows_the_rows_it_joins() {
+    use follow_live::{Pair, wrong};
+    let Some(url) = pg_url("following_a_key_between_types_shows_the_rows_it_joins") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let s = format!("zz_follow_types_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let pair = |name, parent, child, parents, children, open| Pair { name, parent, child, parents, children, open };
+    let c = "text COLLATE \"C\"";
+    let pairs = [
+        pair("char_text", "char(5)", "text", "(1, 'ab')", "(1, 'ab', 1), (2, 'ab ', 1)", "d"),
+        pair("dchar_dtext", "dchar", "dtext", "(1, 'ab')", "(1, 'ab', 1), (2, 'ab ', 1)", "d"),
+        pair("text_char", "text", "char(5)", "(1, 'ab'), (2, 'ab   ')", "(1, 'ab', 1)", ""),
+        pair("text_citext", "text", "citext", "(1, 'a'), (2, 'A')", "(1, 'a', 1)", "d"),
+        pair("text_name", c, "name", "(1, repeat('a', 63)), (2, repeat('a', 64))", "(1, repeat('a', 63), 1)", "d"),
+        pair(
+            "name_varchar",
+            "name",
+            "varchar(80) COLLATE \"C\"",
+            "(1, repeat('a', 63))",
+            "(1, repeat('a', 63), 1), (2, repeat('a', 64), 1)",
+            "d",
+        ),
+        pair("f4_f8", "float4", "float8", "(1, 0.1)", "(1, 0.1::float4::float8, 1)", "d"),
+        pair("f8_f4", "float8", "float4", "(1, 0.1), (2, 0.1::float4::float8)", "(1, 0.1, 2)", ""),
+        pair("f4_int", "float4", "int4", "(1, 16777216)", "(1, 16777216, 1), (2, 16777217, 1)", ""),
+        pair("f4_num", "float4", "numeric", "(1, 0.1)", "(1, 0.1, 1)", ""),
+        pair(
+            "f8_int8",
+            "float8",
+            "int8",
+            "(1, 9007199254740992)",
+            "(1, 9007199254740992, 1), (2, 9007199254740993, 1)",
+            "d",
+        ),
+        pair("f8_num", "float8", "numeric", "(1, 0.1)", "(1, 0.1, 1), (2, 0.1000000000000000055, 1)", "d"),
+        pair(
+            "ts_date",
+            "timestamp",
+            "date",
+            "(1, '2024-01-01 00:00'), (2, '2024-01-01 12:00')",
+            "(1, '2024-01-01', 1)",
+            "d",
+        ),
+        pair(
+            "tstz_date",
+            "timestamptz",
+            "date",
+            "(1, '2024-01-01 00:00'), (2, '2024-01-01 12:00')",
+            "(1, '2024-01-01', 1)",
+            "",
+        ),
+        pair("interval_time", "interval", "time", "(1, '10:00'), (2, '1 day')", "(1, '10:00', 1)", "d"),
+        pair("mac8_mac", "macaddr8", "macaddr", "(1, '08:00:2b:ff:fe:01:02:03')", "(1, '08:00:2b:01:02:03', 1)", "d"),
+        pair("oid_int", "oid", "int4", "(1, 4294967295)", "(1, -1, 1)", "d"),
+        pair("text_varchar", "text", "varchar(50)", "(1, 'ab'), (2, 'ab ')", "(1, 'ab', 1), (2, 'ab ', 2)", "dr"),
+        pair("varchar_text", "varchar(50)", "dtext", "(1, 'ab'), (2, 'ab ')", "(1, 'ab', 1), (2, 'ab ', 2)", "dr"),
+        pair("char_char", "char(5)", "dchar9", "(1, 'ab')", "(1, 'ab', 1)", "dr"),
+        pair("int_int8", "int4", "int8", "(1, 7)", "(1, 7, 1)", "dr"),
+        pair("int8_int2", "int8", "int2", "(1, 7), (2, 70000)", "(1, 7, 1)", "dr"),
+        pair("num_int", "numeric(10,2)", "int8", "(1, 7), (2, 7.5)", "(1, 7, 1)", "dr"),
+        pair("f8_int", "float8", "int4", "(1, 7), (2, 7.5), (3, 1e20)", "(1, 7, 1)", "dr"),
+        pair("date_ts", "date", "timestamp", "(1, '2024-01-01')", "(1, '2024-01-01 00:00', 1)", "dr"),
+        pair(
+            "inet_cidr",
+            "inet",
+            "cidr",
+            "(1, '10.0.0.0/24'), (2, '10.0.0.1')",
+            "(1, '10.0.0.0/24', 1), (2, '10.0.0.1', 2)",
+            "dr",
+        ),
+        pair(
+            "cidr_inet",
+            "cidr",
+            "inet",
+            "(1, '10.0.0.0/24'), (2, '10.0.0.1')",
+            "(1, '10.0.0.0/24', 1), (2, '10.0.0.1', 2)",
+            "dr",
+        ),
+        pair("bit_varbit", "bit(5)", "varbit(9)", "(1, '10101')", "(1, '10101', 1)", "dr"),
+    ];
+    let mut setup = vec![
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE EXTENSION citext SCHEMA {s}"),
+        format!("CREATE DOMAIN {s}.dchar AS char(5)"),
+        format!("CREATE DOMAIN {s}.dchar9 AS char(9)"),
+        format!("CREATE DOMAIN {s}.dtext0 AS text"),
+        format!("CREATE DOMAIN {s}.dtext AS {s}.dtext0"),
+    ];
+    for p in &pairs {
+        let own = |t: &str| {
+            if t.starts_with('d') && t != "date" || t == "citext" { format!("{s}.{t}") } else { t.to_string() }
+        };
+        setup.extend([
+            format!("CREATE TABLE {s}.p_{} (n int PRIMARY KEY, v {} UNIQUE)", p.name, own(p.parent)),
+            format!("INSERT INTO {s}.p_{} VALUES {}", p.name, p.parents),
+            format!(
+                "CREATE TABLE {s}.c_{0} (id int PRIMARY KEY, v {1} UNIQUE REFERENCES {s}.p_{0} (v), pn int)",
+                p.name,
+                own(p.child)
+            ),
+            format!("INSERT INTO {s}.c_{} VALUES {}", p.name, p.children),
+        ]);
+    }
+    for sql in setup {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    // The extension's operators are found on the search path, as where it is in `public`.
+    let mut p = profile(&url);
+    let sep = if url.contains('?') { '&' } else { '?' };
+    p.dsn = Some(format!("{url}{sep}options=-c%20search_path%3Dpublic,{s}"));
+    let (mut app, mut rx) = app_of(p, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let mut all = Vec::new();
+    for p in &pairs {
+        all.extend(wrong(&mut app, &mut rx, &s, p).await);
+    }
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
 }

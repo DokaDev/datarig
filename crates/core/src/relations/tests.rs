@@ -1,5 +1,5 @@
 use super::*;
-use crate::driver::keys::{Collation, LinkState, NameRule};
+use crate::driver::keys::{Collation, LinkState, NameRule, TypesAlike};
 
 fn cols(names: &[&str]) -> Vec<(i16, String)> {
     names.iter().enumerate().map(|(i, n)| (i as i16 + 1, n.to_string())).collect()
@@ -22,6 +22,7 @@ fn by_id(name: &str, table: u32, columns: &[i16], target: u32, target_columns: &
         columns: columns.to_vec(),
         target: LinkTarget::Id { table: target, columns: target_columns.to_vec() },
         state: LinkState::Enforced,
+        types: TypesAlike::BOTH,
     }
 }
 
@@ -36,6 +37,7 @@ fn by_name(table: u32, columns: &[i16], schema: &str, target: &str, target_colum
             columns: target_columns.iter().map(|c| c.to_string()).collect(),
         },
         state: LinkState::Declared,
+        types: TypesAlike::BOTH,
     }
 }
 
@@ -445,6 +447,24 @@ fn child_side(child: Option<Collation>, parent: Option<Option<Collation>>) -> (C
     k.set_links(Links::Read(vec![by_id("fk", 2, &[2], target, &[1])]));
     let m = graph(&k).edges()[0].multiplicity;
     (m.child, Unknown { parent_keys: false, ..m.unknown })
+}
+
+/// A unique child key of a type that may compare otherwise than the parent's: two children of
+/// one parent are not ruled out, whatever the collations. Types that agree only towards the
+/// parent say nothing of it either.
+#[test]
+fn the_child_side_is_not_known_between_types_that_compare_otherwise() {
+    for types in [TypesAlike::NEITHER, TypesAlike { referenced: true, referencing: false }] {
+        let mut k = KeyCatalog::default();
+        table(&mut k, 1, "main", "parent", &["id"], &[1]);
+        table(&mut k, 2, "main", "child", &["id", "x"], &[1]);
+        k.set_key_sets(2, KeySets { primary: Some(vec![1]), unique: vec![vec![2]] });
+        k.set_collation(1, 1, Collation::Named("C".into()));
+        k.set_collation(2, 2, Collation::Named("C".into()));
+        k.set_links(Links::Read(vec![Link { types, ..by_id("fk", 2, &[2], 1, &[1]) }]));
+        let m = graph(&k).edges()[0].multiplicity;
+        assert_eq!((m.child, m.unknown.comparison), (Card::Many, true), "{types:?}");
+    }
 }
 
 #[test]

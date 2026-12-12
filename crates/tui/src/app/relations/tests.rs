@@ -1,10 +1,17 @@
 use super::*;
-use datarig_core::driver::keys::Link;
+use datarig_core::driver::keys::{Link, TypesAlike};
 
 /// A link from columns `columns` of table `from` to columns `to_columns` of table `to`.
 fn link(name: Option<&str>, from: u32, columns: &[i16], to: u32, to_columns: &[i16]) -> Link {
     let target = LinkTarget::Id { table: to, columns: to_columns.to_vec() };
-    Link { name: name.map(str::to_string), table: from, columns: columns.to_vec(), target, state: LinkState::Enforced }
+    Link {
+        name: name.map(str::to_string),
+        table: from,
+        columns: columns.to_vec(),
+        target,
+        state: LinkState::Enforced,
+        types: TypesAlike::BOTH,
+    }
 }
 
 /// `shop.orders` (1), referenced by `shop.payments` (2), `shop.order_items` (3, by two links:

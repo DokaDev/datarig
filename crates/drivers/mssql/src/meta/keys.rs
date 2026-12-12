@@ -16,7 +16,7 @@
 
 use super::ListedColumn;
 use datarig_core::driver::keys::{
-    Collation, Generated, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links,
+    Collation, Generated, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links, TypesAlike,
 };
 use std::collections::BTreeMap;
 
@@ -114,6 +114,9 @@ pub(crate) fn catalog(columns: Vec<ListedColumn>, indexes: Vec<IndexRow>, foreig
                 columns: f.columns,
                 target: LinkTarget::Id { table: target, columns: f.target_columns },
                 state: link_state(f.disabled, f.not_trusted),
+                // The server takes a key only between columns of one type, length, scale and
+                // collation (an alias type counts as the type it names).
+                types: TypesAlike::BOTH,
             })
         })
         .collect();

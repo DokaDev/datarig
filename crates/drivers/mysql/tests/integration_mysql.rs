@@ -5917,7 +5917,7 @@ async fn keys_at_connect(url: &str, test: &str) -> datarig_core::driver::keys::K
 /// for a table whose engine drops `REFERENCES` (MyISAM; on MariaDB Aria too).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_key_metadata_reads_the_links_between_tables() {
-    use datarig_core::driver::keys::{KeySets, Link, LinkState, LinkTarget, Links};
+    use datarig_core::driver::keys::{KeySets, Link, LinkState, LinkTarget, Links, TypesAlike};
     use datarig_core::relations::{Card, Node, Stub, build};
     let test = "the_key_metadata_reads_the_links_between_tables";
     let Some((url, admin)) = urls(test) else { return };
@@ -5976,6 +5976,7 @@ async fn the_key_metadata_reads_the_links_between_tables() {
         columns,
         target,
         state: LinkState::CheckedOnWrite,
+        types: TypesAlike::BOTH,
     };
     let child = id(&a, "child");
     // `pa` is the child's third column and the key's first.
@@ -5983,7 +5984,8 @@ async fn the_key_metadata_reads_the_links_between_tables() {
         link("fk_code", child, vec![4], named(&b, "parent", &["code"])),
         link("fk_pair", child, vec![3, 2], named(&b, "parent", &["a", "b"])),
         link("fk_up", child, vec![5], named(&a, "child", &["id"])),
-        link("fk_gone", id(&a, "orphan"), vec![2], named(&a, "gone", &["id"])),
+        // Of a table that is not there no type is known.
+        Link { types: TypesAlike::NEITHER, ..link("fk_gone", id(&a, "orphan"), vec![2], named(&a, "gone", &["id"])) },
         link("fk_profile", id(&a, "profile"), vec![1], named(&a, "child", &["id"])),
     ];
     assert_eq!(mine.len(), want.len(), "{mine:#?}");

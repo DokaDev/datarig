@@ -8,7 +8,7 @@
 use crate::common;
 
 use common::*;
-use datarig_core::driver::keys::{KeyCatalog, Link, LinkState, LinkTarget, Links};
+use datarig_core::driver::keys::{KeyCatalog, Link, LinkState, LinkTarget, Links, TypesAlike};
 use datarig_core::driver::{DbCommand, DbError, DbEvent, SchemaObjects, SessionContext, SessionRole};
 use datarig_core::workspace::{TabKind as SavedKind, Walk};
 use datarig_i18n::Lang;
@@ -21,7 +21,14 @@ const PRODUCTS: u32 = 16_404;
 
 /// A link of `table`'s `columns` to `target`'s first column (its `id`).
 fn link(table: u32, columns: Vec<i16>, target: u32, state: LinkState) -> Link {
-    Link { name: None, table, columns, target: LinkTarget::Id { table: target, columns: vec![1] }, state }
+    Link {
+        name: None,
+        table,
+        columns,
+        target: LinkTarget::Id { table: target, columns: vec![1] },
+        state,
+        types: TypesAlike::BOTH,
+    }
 }
 
 /// [`shop_keys`] with `products` and the links between them, as PostgreSQL's catalogue reads
@@ -321,6 +328,7 @@ fn what_the_keys_cannot_tell_is_said_once() {
             columns: vec![2],
             target: LinkTarget::Named { schema: "shop".into(), table: "gone".into(), columns: vec!["id".into()] },
             state: LinkState::CheckedOnWrite,
+            types: TypesAlike::BOTH,
         },
     ]));
     h.keys("r");

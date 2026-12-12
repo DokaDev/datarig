@@ -119,10 +119,16 @@ Nothing opens, and the status line says why, when:
 - the keys are not read yet, could not be read, or another session's schema change not committed
   yet held them;
 - the key references a table you cannot see, or one that does not exist, or names columns its
-  table does not have.
-- for `g r`, a column of the key compares otherwise than the column it references: another
-  collation, or on SQLite another type affinity. The database checks the key the referenced
-  column's way, a filter on the referencing table would compare its own way and could miss rows.
+  table does not have;
+- a column of the key may compare otherwise than the column it references. The database checks the
+  key its own way, mostly the referenced column's; a filter compares as the column it is on does,
+  and could miss rows or show others. That is so for `g r` with another collation, and either way
+  with another type: for example `char` and `text`, `float4` and `float8` or `date` and `timestamp`
+  on PostgreSQL, two `ENUM`s with their values in another order or two `DECIMAL`s of other scales
+  on MySQL and MariaDB, another type affinity on SQLite. Types that compare alike are followed:
+  `text` and `varchar`, integers of any size on PostgreSQL, `VARCHAR`s of any length. Some pairs
+  are followed one way only: a `text` column that references a `char` one has `g d` but not `g r`.
+  SQL Server takes a key only between columns of one type.
 
 On a table tab the row's table is the tab's own. On a query's result it is the table each column
 comes from, as the server says it: PostgreSQL, MySQL, MariaDB and SQLite say it for each column of

@@ -12,7 +12,9 @@ use crate::common;
 
 use common::*;
 use datarig_core::config::Animations;
-use datarig_core::driver::keys::{Collation, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links};
+use datarig_core::driver::keys::{
+    Collation, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links, TypesAlike,
+};
 use datarig_core::driver::{DbCommand, DbEvent};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use datarig_i18n::Lang;
@@ -78,7 +80,14 @@ impl Cat {
     fn fk(&mut self, name: &str, from: u32, column: i16, to: u32, state: LinkState) -> &mut Self {
         self.0.mark(from, &[column], KeyKind::Foreign);
         let target = LinkTarget::Id { table: to, columns: vec![1] };
-        self.1.push(Link { name: Some(name.into()), table: from, columns: vec![column], target, state });
+        self.1.push(Link {
+            name: Some(name.into()),
+            table: from,
+            columns: vec![column],
+            target,
+            state,
+            types: TypesAlike::BOTH,
+        });
         self
     }
 
@@ -86,7 +95,14 @@ impl Cat {
         self.0.mark(from, &[column], KeyKind::Foreign);
         let target = LinkTarget::Named { schema: schema.into(), table: table.into(), columns: vec![target.into()] };
         let state = LinkState::Enforced;
-        self.1.push(Link { name: Some(name.into()), table: from, columns: vec![column], target, state });
+        self.1.push(Link {
+            name: Some(name.into()),
+            table: from,
+            columns: vec![column],
+            target,
+            state,
+            types: TypesAlike::BOTH,
+        });
         self
     }
 

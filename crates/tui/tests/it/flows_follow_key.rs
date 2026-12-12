@@ -8,7 +8,7 @@
 use crate::common;
 
 use common::*;
-use datarig_core::driver::keys::{Collation, KeyCatalog, Link, LinkState, LinkTarget, Links};
+use datarig_core::driver::keys::{Collation, KeyCatalog, Link, LinkState, LinkTarget, Links, TypesAlike};
 use datarig_core::driver::{ColumnMeta, DbCommand, DbError, DbEvent};
 use datarig_i18n::Lang;
 use datarig_tui::app::Focus;
@@ -28,6 +28,7 @@ fn named(name: &str, table: u32, columns: Vec<i16>, target: u32, target_columns:
         columns,
         target: LinkTarget::Id { table: target, columns: target_columns },
         state: LinkState::Enforced,
+        types: TypesAlike::BOTH,
     }
 }
 
@@ -364,6 +365,7 @@ fn a_key_to_a_table_not_found() {
             columns: vec![2],
             target: LinkTarget::Named { schema: "shop".into(), table: "gone".into(), columns: vec!["id".into()] },
             state: LinkState::Enforced,
+            types: TypesAlike::BOTH,
         }]));
         if every {
             k.set_every_table();

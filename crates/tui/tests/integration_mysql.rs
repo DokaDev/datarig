@@ -1763,3 +1763,86 @@ async fn following_a_key_opens_the_rows_it_joins() {
     assert_eq!(said, "No row matches: the row the key points to was not found");
     app.dispatch(datarig_tui::app::action::Action::Quit);
 }
+
+/// Following a key between two types on MySQL and MariaDB (#922): InnoDB checks a key by the
+/// values as it stores them, a filter compares them as SQL does. `g d`, `g r` and `K` show exactly
+/// the rows the key joins, or are refused; keys whose types compare alike are followed both ways.
+/// Makes database `zz_follow_types_<pid>` and the user's grant on it, and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_between_types_shows_the_rows_it_joins() {
+    use follow_live::{Pair, wrong};
+    let Some((url, admin)) = urls("following_a_key_between_types_shows_the_rows_it_joins") else { return };
+    let db = format!("zz_follow_types_{}", std::process::id());
+    let user = datarig_core::profile::dsn::parse(&url).unwrap().user;
+    let _grant =
+        Made { admin: admin.clone(), undo: vec![format!("REVOKE ALL PRIVILEGES ON {db}.* FROM '{user}'@'%'")] };
+    let pair = |name, parent, child, parents, children, open| Pair { name, parent, child, parents, children, open };
+    // A collation that does not pad with spaces.
+    let (vc, ch) = match mariadb(&url).await {
+        true => ("VARCHAR(20) COLLATE utf8mb4_nopad_bin", "CHAR(5) COLLATE utf8mb4_nopad_bin"),
+        false => ("VARCHAR(20) COLLATE utf8mb4_0900_bin", "CHAR(5) COLLATE utf8mb4_0900_bin"),
+    };
+    let pairs = [
+        pair("vc_ch", vc, ch, "(1, 'ab ')", "(1, 'ab', 1)", ""),
+        pair("ch_vc", ch, vc, "(1, 'ab')", "(1, 'ab   ', 1)", ""),
+        pair("enum_enum", "ENUM('a','b')", "ENUM('b','a')", "(1, 'a'), (2, 'b')", "(1, 'b', 1), (2, 'a', 2)", ""),
+        pair("year_enum", "YEAR", "ENUM('a','b')", "(1, 1901)", "(1, 'a', 1)", ""),
+        pair("dec_dec", "DECIMAL(10,2)", "DECIMAL(10,4)", "(1, 1.50)", "(1, 0.0306, 1)", ""),
+        pair(
+            "pad_vc_ch",
+            "VARCHAR(20) COLLATE utf8mb4_bin",
+            "CHAR(5) COLLATE utf8mb4_bin",
+            "(1, 'ab ')",
+            "(1, 'ab', 1)",
+            "dr",
+        ),
+        pair(
+            "pad_ch_vc",
+            "CHAR(5) COLLATE utf8mb4_bin",
+            "VARCHAR(20) COLLATE utf8mb4_bin",
+            "(1, 'ab')",
+            "(1, 'ab ', 1)",
+            "dr",
+        ),
+        pair("vc_vc", vc, "VARCHAR(30)", "(1, 'ab'), (2, 'ab ')", "(1, 'ab', 1), (2, 'ab ', 2)", "dr"),
+        pair("enum_more", "ENUM('a','b')", "ENUM('a','b','c')", "(1, 'a'), (2, 'b')", "(1, 'b', 2), (2, 'a', 1)", "dr"),
+        pair("bin_varbin", "BINARY(5)", "VARBINARY(20)", "(1, 'ab')", "(1, 0x6162000000, 1)", "dr"),
+        pair("varbin_bin", "VARBINARY(20)", "BINARY(5)", "(1, 0x6162000000)", "(1, 'ab', 1)", "dr"),
+        pair("bool_tiny", "BOOLEAN", "TINYINT", "(1, 1)", "(1, 1, 1)", "dr"),
+        pair("dec_same", "DECIMAL(10,2)", "DECIMAL(9,2)", "(1, 1.50)", "(1, 1.50, 1)", "dr"),
+        pair(
+            "dt_dt",
+            "DATETIME(3)",
+            "DATETIME(4)",
+            "(1, '2024-01-01 10:00:00.5')",
+            "(1, '2024-01-01 10:00:00.5', 1)",
+            "dr",
+        ),
+    ];
+    let mut setup = vec![format!("CREATE DATABASE {db} CHARACTER SET utf8mb4")];
+    for p in &pairs {
+        let child = if p.name == "vc_vc" { p.parent.replace("(20)", "(30)") } else { p.child.to_string() };
+        setup.extend([
+            format!("CREATE TABLE {db}.p_{} (n INT PRIMARY KEY, v {} NOT NULL, UNIQUE KEY (v))", p.name, p.parent),
+            format!(
+                "CREATE TABLE {db}.c_{0} (id INT PRIMARY KEY, v {child}, pn INT, UNIQUE KEY (v), \
+                 FOREIGN KEY (v) REFERENCES {db}.p_{0} (v))",
+                p.name
+            ),
+            format!("INSERT INTO {db}.p_{} VALUES {}", p.name, p.parents),
+            format!("INSERT INTO {db}.c_{} VALUES {}", p.name, p.children),
+        ]);
+    }
+    setup.push(format!("GRANT SELECT ON {db}.* TO '{user}'@'%'"));
+    let _made = Made::make(&admin, &setup, &[format!("DROP DATABASE IF EXISTS {db}")]).await;
+    let mine = format!("{}/{db}", url.rsplit_once('/').unwrap().0);
+    let (mut app, mut rx) = app_on(&mine, &format!("types{}", std::process::id()), None).await;
+    let id = first(&app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let mut all = Vec::new();
+    for p in &pairs {
+        all.extend(wrong(&mut app, &mut rx, &db, p).await);
+    }
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
+}

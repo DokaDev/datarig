@@ -925,3 +925,47 @@ async fn following_a_key_back_needs_the_child_to_compare_as_the_parent() {
         assert!(app.tabs.activate(console));
     }
 }
+
+/// Following a key between two declared types on SQLite (#922): the library checks a key with the
+/// referenced column's affinity and collation, a filter with the filtered column's. `g d`, `g r`
+/// and `K` show exactly the rows the key joins, or are refused; keys whose types compare alike are
+/// followed both ways.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_between_types_shows_the_rows_it_joins() {
+    use follow_live::{Pair, wrong};
+    let dir = Scratch::new("follow_types");
+    let pair = |name, parent, child, parents, children, open| Pair { name, parent, child, parents, children, open };
+    let pairs = [
+        pair("text_vc", "TEXT", "VARCHAR(50)", "(1, 'ab'), (2, 'ab ')", "(1, 'ab', 1), (2, 'ab ', 2)", "dr"),
+        pair("char_text", "CHAR(5)", "TEXT", "(1, 'ab'), (2, 'ab ')", "(1, 'ab', 1), (2, 'ab ', 2)", "dr"),
+        pair("int_big", "INTEGER", "BIGINT", "(1, 7)", "(1, 7, 1)", "dr"),
+        pair("rtrim", "TEXT COLLATE RTRIM", "TEXT", "(1, 'ab')", "(1, 'ab', 1), (2, 'ab ', 1)", "d"),
+        pair("text_int", "TEXT", "INTEGER", "(1, '1'), (2, '01')", "(1, 1, 1)", "d"),
+        pair("int_text", "INTEGER", "TEXT", "(1, 1)", "(1, '1', 1), (2, '01', 1)", "d"),
+        pair("real_int", "REAL", "INTEGER", "(1, 1.0), (2, 1.5)", "(1, 1, 1)", "d"),
+        pair("blob_text", "BLOB", "TEXT", "(1, '1'), (2, 1)", "(1, '1', 1)", ""),
+        pair("any_any", "ANY", "ANY", "(1, '01'), (2, 1)", "(1, '01', 2)", ""),
+        pair("date_dt", "DATE", "DATE", "(1, '2024-01-01')", "(1, '2024-01-01', 1)", "dr"),
+    ];
+    let mut sql = "PRAGMA foreign_keys = ON;".to_string();
+    for p in &pairs {
+        // `ANY` keeps its values as they come in a STRICT table only.
+        let strict = if p.name == "any_any" { " STRICT" } else { "" };
+        sql += &format!(
+            "CREATE TABLE p_{0} (n INTEGER PRIMARY KEY, v {1} UNIQUE){strict}; INSERT INTO p_{0} VALUES {2};
+             CREATE TABLE c_{0} (id INTEGER PRIMARY KEY, v {3} UNIQUE REFERENCES p_{0} (v), pn INTEGER);
+             INSERT INTO c_{0} VALUES {4};",
+            p.name, p.parent, p.parents, p.child, p.children
+        );
+    }
+    let path = dir.db(&sql);
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let mut all = Vec::new();
+    for p in &pairs {
+        all.extend(wrong(&mut app, &mut rx, "main", p).await);
+    }
+    assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
+}

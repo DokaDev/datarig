@@ -12,13 +12,14 @@ fn row(
     d: Option<&str>,
 ) -> RawRow {
     let s = |v: Option<&str>| v.map(str::to_string);
-    (kind.into(), schema.into(), table.into(), s(a), s(b), s(c), s(d), None, None)
+    (kind.into(), schema.into(), table.into(), s(a), s(b), s(c), s(d), None, None, None)
 }
 
-/// A column that may be NULL.
+/// An `int` column that may be NULL.
 fn col(schema: &str, table: &str, n: &str, name: &str, extra: &str, kind: &str) -> RawRow {
     let mut r = row("C", schema, table, Some(n), Some(name), Some(extra), Some(kind));
     r.7 = Some("YES".into());
+    r.9 = Some("int".into());
     r
 }
 
@@ -37,6 +38,7 @@ fn fk(schema: &str, table: &str, name: &str, n: u32, column: &str, to: (&str, &s
         s(to_schema),
         s(to_table),
         s(to_column),
+        None,
     )
 }
 
@@ -276,20 +278,23 @@ fn foreign_keys_are_links_in_the_keys_order() {
         table: table.into(),
         columns: columns.iter().map(|c| c.to_string()).collect(),
     };
-    let link = |name: &str, columns: Vec<i16>, target: LinkTarget| Link {
+    let link = |name: &str, columns: Vec<i16>, target: LinkTarget, types| Link {
         name: Some(name.into()),
         table: id("lines"),
         columns,
         target,
         state: LinkState::CheckedOnWrite,
+        types,
     };
+    // The types of a table that is not listed are not known.
+    let (same, unknown) = (TypesAlike::BOTH, TypesAlike::NEITHER);
     assert_eq!(
         links(&k),
         [
-            link("fk_gone", vec![6], named("shop", "gone", &["id"])),
-            link("fk_order", vec![2, 1], named("shop", "orders", &["region", "number"])),
-            link("fk_parent", vec![4], named("shop", "lines", &["n"])),
-            link("fk_user", vec![5], named("crm", "Users", &["id"])),
+            link("fk_gone", vec![6], named("shop", "gone", &["id"]), unknown),
+            link("fk_order", vec![2, 1], named("shop", "orders", &["region", "number"]), same),
+            link("fk_parent", vec![4], named("shop", "lines", &["n"]), same),
+            link("fk_user", vec![5], named("crm", "Users", &["id"]), unknown),
         ]
     );
     for column in ["order_number", "order_region", "parent_n", "user_id", "gone_id"] {
@@ -445,4 +450,60 @@ fn columns_keep_their_collation_and_links_compare_by_it() {
     assert_eq!(child(&k).child, Card::ZeroOrOne);
     let other = catalog(r("utf8mb4_general_ci")).unwrap();
     assert_eq!(child(&other).child, Card::Many, "another collation: values that differ may compare equal");
+}
+
+/// A key between two types is followed only where InnoDB stores equal values alike: never for a
+/// type not said, and one pair of columns of a key that is not takes the whole key.
+#[test]
+fn types_compare_alike_only_where_they_are_stored_alike() {
+    let alike = |a: &str, b: &str, by: &str| {
+        let by = if by.is_empty() { Collation::None } else { Collation::Named(by.into()) };
+        let one = stored_alike(a, b, &by);
+        assert_eq!(one, stored_alike(b, a, &by), "{a} {b}: the same both ways");
+        one
+    };
+    for (a, b, by) in [
+        ("int", "int(11)", ""),
+        ("tinyint(1)", "tinyint", ""),
+        ("int unsigned", "int(10) unsigned", ""),
+        ("varchar(20)", "varchar(30)", "utf8mb4_0900_ai_ci"),
+        ("char(5)", "varchar(30)", "utf8mb4_general_ci"),
+        ("char(5)", "varchar(30)", "utf8mb4_uca1400_ai_ci"),
+        ("binary(5)", "varbinary(20)", ""),
+        ("decimal(10,2)", "decimal(9,2)", ""),
+        ("datetime(3)", "datetime(4)", ""),
+        ("bit(5)", "bit(8)", ""),
+        ("enum('a','b')", "enum('a','b','c')", "utf8mb4_0900_ai_ci"),
+        ("float", "float(7,3)", ""),
+        ("year", "year", ""),
+    ] {
+        assert!(alike(a, b, by), "{a} {b} {by}");
+    }
+    for (a, b, by) in [
+        ("int", "", ""),
+        ("int", "int unsigned", ""),
+        ("int", "bigint", ""),
+        ("char(5)", "varchar(30)", "utf8mb4_0900_ai_ci"),
+        ("char(5)", "varchar(30)", "utf8mb4_ja_0900_as_cs"),
+        ("char(5)", "varchar(30)", "utf8mb4_uca1400_nopad_ai_ci"),
+        ("decimal(10,2)", "decimal(10,4)", ""),
+        ("decimal(10,2)", "decimal(6,2)", ""),
+        ("datetime", "datetime(6)", ""),
+        ("datetime", "datetime /* mariadb-5.3 */", ""),
+        ("datetime", "timestamp", ""),
+        ("bit(5)", "bit(9)", ""),
+        ("enum('a','b')", "enum('b','a')", "utf8mb4_0900_ai_ci"),
+        ("enum('a')", "enum('a'',b')", "utf8mb4_0900_ai_ci"),
+        ("enum('a','b')", "set('a','b')", "utf8mb4_0900_ai_ci"),
+        ("year", "enum('a','b')", ""),
+        ("decimal(10,2)", "binary(5)", ""),
+    ] {
+        assert!(!alike(a, b, by), "{a} {b} {by}");
+    }
+    let mut r = linked("0");
+    let region = r.iter_mut().find(|r| r.0 == "C" && r.4.as_deref() == Some("region")).unwrap();
+    region.9 = Some("bigint".into());
+    let k = catalog(r).unwrap();
+    let order = links(&k).iter().find(|l| l.name.as_deref() == Some("fk_order")).unwrap();
+    assert_eq!(order.types, TypesAlike::NEITHER);
 }

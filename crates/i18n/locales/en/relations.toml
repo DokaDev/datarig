@@ -98,6 +98,7 @@
 "follow.missing_or_unseen" = "The key references {name}, which does not exist or which you cannot see"
 "follow.unresolved" = "The key names columns {name} does not have"
 "follow.compares_otherwise" = "The rows that reference this one cannot be found exactly: the key's columns compare otherwise than the columns they reference (another collation or type)"
+"follow.referenced_compares_otherwise" = "The row this one references cannot be found exactly: the key's columns compare otherwise than the columns they reference (another type)"
 "follow.not_found" = "No row matches: the row the key points to was not found"
 "follow.none_reference" = "No row references this one through this key"
 "follow.off.unsaved" = "unsaved change"

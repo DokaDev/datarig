@@ -7,7 +7,9 @@ use crate::common;
 
 use common::*;
 use datarig_core::driver::DbEvent;
-use datarig_core::driver::keys::{Collation, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links};
+use datarig_core::driver::keys::{
+    Collation, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links, TypesAlike,
+};
 use datarig_i18n::Lang;
 use datarig_tui::app::export_form::ExportField;
 use datarig_tui::app::overlay::ConfirmAction;
@@ -36,6 +38,7 @@ fn fk(k: &mut KeyCatalog, links: &mut Vec<Link>, name: &str, from: u32, column: 
         columns: vec![column],
         target,
         state: LinkState::Enforced,
+        types: TypesAlike::BOTH,
     });
 }
 
