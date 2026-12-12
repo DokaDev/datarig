@@ -25,8 +25,9 @@ are not read yet, the tab says so and which key reads them.
 
 ## Reading the cards and lines
 
-The starting table has the double border (`╔═╗`), the focused card a heavy one (`┏━┓`). Each row
-of a card is a column:
+The starting table has the double border (`╔═╗`), the focused card a heavy one (`┏━┓`). The
+focused card's border is lit, and so is the border of every card related to it, which tells them
+from the rest. Each row of a card is a column:
 
 - `PK`, `FK` and `UQ` mark primary, foreign and unique key columns.
 - The type follows the name when completion has read it for that schema; `bigint?` (or a lone
@@ -101,8 +102,9 @@ while foreign key checks were off.
 | `r` | Read the keys again |
 | `q` `Esc` | Back to the explorer |
 
-Focus on a card lights it, its lines and the key rows at both ends; the line at the bottom of the
-tab says what the focused line is, its counts and how the server checks it.
+Focus on a card lights it, its lines, the cards they reach and the key rows at both ends; the
+line at the bottom of the tab says what the focused line is, its counts and how the server checks
+it.
 
 A soft wave of light runs along the lit lines the way the keys point: from a referencing table to
 the table it references. A terminal of 256 colours, or a theme of the terminal's own colours,
@@ -119,10 +121,12 @@ Everything lit, the moving light included, is drawn in the theme's `relations` c
 `accent_warm`.
 
 The pointer lights things without moving the focus. Over a card, it lights that card's
-relations as focus on it would, and the card's border takes the lit colour; the line at the
-bottom still describes the focused card, since the keys act on it. Over a line, or over a count
-beside a card, it lights that relation alone and the line at the bottom spells it out. Over a
-stretch that several lines share, it lights each of them and the line at the bottom lists them.
+relations as focus on it would: that card has the heavy border, the cards related to it a thin lit
+one, and the focused card, unless it is one of them, a plain one. The line at the bottom still
+describes the focused card, since the keys act on it. Over a line, or over a count beside a card,
+it lights that relation alone, with the borders of the two cards it joins, and the line at the
+bottom spells it out. Over a stretch that several lines share, it lights each of them and the line
+at the bottom lists them.
 Off the cards and lines, and after any key or a turn of the wheel, the focused card's relations
 are lit again.
 

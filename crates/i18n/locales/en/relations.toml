@@ -115,6 +115,7 @@
 "relations.stub.missing" = "missing"
 "relations.stub.missing_or_unseen" = "cannot see or missing"
 "relations.legend.borders" = "╔═╗ start · ┏━┓ focus"
+"relations.legend.borders_pointer" = "╔═╗ start · ┏━┓ pointer"
 "relations.legend.dashed" = "A dashed line is a link the server does not check on every row (not validated, not enforced, disabled or not trusted)"
 "relations.legend.unknown" = "A grey 1, 0..1 or N may be wrong: something it rests on was not read"
 "relations.count.one" = "1 {table} row"

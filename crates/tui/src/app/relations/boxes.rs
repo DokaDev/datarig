@@ -86,8 +86,9 @@ pub struct Boxes {
     pub notes_key: String,
     /// The focused relation in one line; the lines under the pointer while it is over one.
     pub focus_line: String,
-    /// The card under the pointer, its relations lit in the place of the focused card's.
-    pub hovered: Option<usize>,
+    /// The card whose relations are lit: the one under the pointer, else the focused one; none
+    /// while the pointer is over a line (that relation alone is lit, no card's).
+    pub shown: Option<usize>,
 }
 
 /// The card of node `n` in `l` (the starting card when it is not there).
@@ -300,10 +301,10 @@ impl App {
             Some(PointerOn::RelationsLine(i)) => r.line_sets.get(i).filter(|s| s.iter().all(|&j| j < l.routes.len())),
             _ => None,
         };
-        let lit = match (hovered, lines) {
-            (Some(c), _) => l.lit(c),
-            (None, Some(set)) => l.lit_routes(set),
-            (None, None) => l.lit(focus),
+        let (shown, lit) = match (hovered, lines) {
+            (Some(c), _) => (Some(c), l.lit(c)),
+            (None, Some(set)) => (None, l.lit_routes(set)),
+            (None, None) => (Some(focus), l.lit(focus)),
         };
         let say = |m: Msg| self.i18n.msg(&m).to_string();
         let label = |l: Label| self.i18n.label(l).to_string();
@@ -339,7 +340,12 @@ impl App {
             legend.push(label(if typed { Label::RelationsLegendTypeNull } else { Label::RelationsLegendNull }));
         }
         legend.push(label(Label::RelationsLegendCounts));
-        legend.push(label(Label::RelationsLegendBorders));
+        // The heavy border is the hovered card's while another has the focus.
+        let previewed = shown.is_some_and(|c| c != focus);
+        legend.push(label(match previewed {
+            true => Label::RelationsLegendBordersPointer,
+            false => Label::RelationsLegendBorders,
+        }));
         if l.cards.iter().any(|c| c.stub.is_some()) {
             legend.push(label(Label::RelationsLegendStub));
         }
@@ -362,7 +368,7 @@ impl App {
         };
         let start_ends = start_ends(&l, &lit);
         let notes_key = key(RelationsAction::Notes);
-        Some(Boxes { layout: l, focus, lit, dashed, start_ends, header, legend, notes, notes_key, focus_line, hovered })
+        Some(Boxes { layout: l, focus, lit, dashed, start_ends, header, legend, notes, notes_key, focus_line, shown })
     }
 
     /// What the pointer at (`x`, `y`) is over in the view as last drawn: a card first (the

@@ -49,7 +49,7 @@ Each writes a new file and never replaces one: a name that is taken, that is not
 | `border` | Borders and rules between panes and around dialogs. |
 | `accent` | The main accent: the focused pane's border, dialog borders, labels and names to notice. |
 | `accent_warm` | The warm accent: values on the settings screen, an open transaction, keys in menus. |
-| `relations` | What is lit in the Relations view: the lines, counts and column rows of the relations shown, and the card's border; the light that moves over them is blended from it. Keep it readable on bg, and apart from accent, fg_muted (the other lines) and the key marks. A file that leaves it out but sets accent_warm gets that colour. |
+| `relations` | What is lit in the Relations view: the lines, counts and column rows of the relations shown, and the borders of the cards they join; the light that moves over them is blended from it. Keep it readable on bg, and apart from accent, fg_muted (the other lines) and the key marks. A file that leaves it out but sets accent_warm gets that colour. |
 | `fg` | Body text. |
 | `fg_muted` | Secondary text: descriptions, labels and hints. |
 | `fg_dim` | Faint text: placeholders, empty lists and notes such as a database's default. |
