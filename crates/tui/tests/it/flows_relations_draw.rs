@@ -225,10 +225,10 @@ pub(crate) fn cells_of(term: &Terminal<TestBackend>, text: &str) -> Vec<ratatui:
     panic!("{text:?} not on screen");
 }
 
-/// `text` is drawn lit (the theme's warm accent, not bold), or not.
+/// `text` is drawn lit (the theme's `relations` colour, not bold), or not.
 fn lit(term: &Terminal<TestBackend>, text: &str) -> bool {
     let th = theme::cur();
-    cells_of(term, text).iter().all(|c| c.fg == th.relations_lit() && !c.modifier.contains(Modifier::BOLD))
+    cells_of(term, text).iter().all(|c| c.fg == th.relations && !c.modifier.contains(Modifier::BOLD))
 }
 
 /// The shop example in each density at 120x40 and 80x24, the focus on the start.
@@ -1005,7 +1005,7 @@ pub(crate) fn dashing() -> Harness {
 pub(crate) fn dash(term: &Terminal<TestBackend>, text: &str) -> String {
     let th = theme::cur();
     let cell = |c: &ratatui::buffer::Cell| match c.fg {
-        fg if fg == th.relations_lit() => '#',
+        fg if fg == th.relations => '#',
         fg if fg == th.fg_muted => '.',
         _ => '?',
     };
@@ -1435,7 +1435,7 @@ fn pointer_over_a_card_previews_its_relations() {
     let users = b.layout.cards.iter().position(|c| c.title == "users").unwrap();
     let (rect, _) = h.app.tab().doc.relations.as_ref().unwrap().hits.iter().find(|x| x.1 == users).copied().unwrap();
     let corner = &term.backend().buffer()[(rect.x, rect.y)];
-    assert_eq!((corner.symbol(), corner.fg), ("╭", theme::cur().relations_lit()), "its border lit, still rounded");
+    assert_eq!((corner.symbol(), corner.fg), ("╭", theme::cur().relations), "its border lit, still rounded");
     assert_eq!(focused(&h), "orders", "the focus stays");
     assert_eq!(b.focus_line, foot, "the foot line keeps the focused relation");
     let r = h.app.tab().doc.relations.as_ref().unwrap();
@@ -1659,7 +1659,7 @@ fn card_index(h: &Harness, title: &str) -> usize {
 fn border_lit(h: &Harness, term: &Terminal<TestBackend>, i: usize) -> bool {
     let r = h.app.tab().doc.relations.as_ref().unwrap();
     let (rect, _) = r.hits.iter().find(|x| x.1 == i).copied().unwrap_or_else(|| panic!("card {i} not drawn"));
-    term.backend().buffer()[(rect.x, rect.y)].fg == theme::cur().relations_lit()
+    term.backend().buffer()[(rect.x, rect.y)].fg == theme::cur().relations
 }
 
 /// A double click on the hovered card starts there: the new view lights the new start's

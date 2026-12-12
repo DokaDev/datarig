@@ -334,7 +334,7 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
             buf.set_stringn(area.x + area.width - 2 - tw as u16, y, &text, tw, marks);
         }
     }
-    let hl = Style::new().fg(th.relations_lit()).bg(th.bg);
+    let hl = Style::new().fg(th.relations).bg(th.bg);
     let line_style = Style::new().fg(th.fg_muted).bg(th.bg);
 
     // The lines, cell by cell (only the rows on screen): what each cell joins, whether one of
@@ -411,7 +411,7 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
         let style = match (lit, frames, along.get(&(x, y))) {
             (false, ..) => line_style,
             (true, Some((f, _)), Some(&(d, out))) if glow.smooth() => {
-                hl.fg(glow.line(th.relations_lit(), shimmer::wave(d, out, f)))
+                hl.fg(glow.line(th.relations, shimmer::wave(d, out, f)))
             }
             (true, Some((f, _)), _) if dash & 1 << (f % 4) == 0 => line_style,
             (true, ..) => hl,
@@ -536,7 +536,7 @@ fn draw_card(
         (false, false, true) => DASHED,
         (false, false, false) => ROUNDED,
     };
-    let hl = Style::new().fg(th.relations_lit()).bg(th.bg);
+    let hl = Style::new().fg(th.relations).bg(th.bg);
     let dim = Style::new().fg(th.fg_dim).bg(th.bg);
     let border = match (focused || b.hovered == Some(i), i == START) {
         (true, _) => hl,
@@ -629,13 +629,13 @@ fn draw_card(
                 };
                 // A lit row's name and the table it references take the band.
                 if let (true, Some(sweep)) = (lit, sweep) {
-                    v.shine(buf, (text_x, y, end.saturating_sub(text_x)), th.relations_lit(), sweep);
+                    v.shine(buf, (text_x, y, end.saturating_sub(text_x)), th.relations, sweep);
                 }
             }
             RowKind::Named => {
                 v.put(buf, text_x, y, &row.text, text);
                 if let (true, Some(sweep)) = (lit, sweep) {
-                    v.shine(buf, (text_x, y, width(&row.text)), th.relations_lit(), sweep);
+                    v.shine(buf, (text_x, y, width(&row.text)), th.relations, sweep);
                 }
             }
             RowKind::More(n) => {

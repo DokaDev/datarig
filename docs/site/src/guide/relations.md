@@ -114,6 +114,10 @@ default, keeps it still in a remote session).
 With the mouse, a click on a card focuses it, a double click starts there, a right click opens
 its menu, and the wheel moves the view (sideways too).
 
+Everything lit, the moving light included, is drawn in the theme's `relations` colour. A
+[theme file](themes.md#your-own-theme) can set it; one that does not lights the view in its
+`accent_warm`.
+
 The pointer lights things without moving the focus. Over a card, it lights that card's
 relations as focus on it would, and the card's border takes the lit colour; the line at the
 bottom still describes the focused card, since the keys act on it. Over a line, or over a count

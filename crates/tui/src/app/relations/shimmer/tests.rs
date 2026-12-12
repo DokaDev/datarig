@@ -16,7 +16,7 @@ fn rgb(i: u8) -> Color {
 #[test]
 fn a_truecolor_peak_never_reads_less_well_than_the_lit_colour() {
     for (name, th) in BUILTINS.iter().copied() {
-        let (lit, bg) = (th.relations_lit(), th.bg);
+        let (lit, bg) = (th.relations, th.bg);
         let glow = Glow::of(th, ColorDepth::TrueColor);
         if !matches!((lit, bg), (Color::Rgb(..), Color::Rgb(..))) {
             assert!(!glow.smooth(), "{name}: no RGB, no blend");
@@ -41,20 +41,20 @@ fn a_truecolor_peak_never_reads_less_well_than_the_lit_colour() {
 fn on_256_colours_the_band_is_one_palette_step() {
     for &(name, th) in BUILTINS {
         let th = th.for_256();
-        let (Color::Rgb(r, g, b), Color::Rgb(..)) = (th.relations_lit(), th.bg) else { continue };
+        let (Color::Rgb(r, g, b), Color::Rgb(..)) = (th.relations, th.bg) else { continue };
         let glow = Glow::of(&th, ColorDepth::Indexed256);
         assert!(!glow.smooth(), "{name}: the lines keep the dash");
         let lit = nearest((r, g, b));
-        let Some(Color::Indexed(band)) = glow.name(th.relations_lit(), 1.0).and_then(|s| s.fg) else {
+        let Some(Color::Indexed(band)) = glow.name(th.relations, 1.0).and_then(|s| s.fg) else {
             panic!("{name}: a palette colour")
         };
         assert_ne!(band, lit, "{name}");
         assert!(contrast_ratio(rgb(band), th.bg) > contrast_ratio(rgb(lit), th.bg), "{name}: {lit} -> {band}");
-        assert_eq!(glow.name(th.relations_lit(), 0.4), None, "{name}: two states only");
-        assert!(glow.name(th.relations_lit(), 0.5).is_some(), "{name}");
+        assert_eq!(glow.name(th.relations, 0.4), None, "{name}: two states only");
+        assert!(glow.name(th.relations, 0.5).is_some(), "{name}");
     }
     // A dark background: every channel up a level; a light one: the strongest down a level.
-    let step = |th: &Theme| match Glow::of(&th.for_256(), ColorDepth::Indexed256).name(th.relations_lit(), 1.0) {
+    let step = |th: &Theme| match Glow::of(&th.for_256(), ColorDepth::Indexed256).name(th.relations, 1.0) {
         Some(Style { fg: Some(Color::Indexed(i)), .. }) => i,
         other => panic!("{other:?}"),
     };
@@ -70,7 +70,7 @@ fn named_colours_take_the_bright_variant_and_bold() {
     let glow = Glow::of(&TERMINAL, ColorDepth::TrueColor);
     assert!(!glow.smooth(), "the terminal's colours: the lines keep the dash");
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    assert_eq!(glow.name(TERMINAL.relations_lit(), 1.0), Some(bold.fg(Color::LightMagenta)));
+    assert_eq!(glow.name(TERMINAL.relations, 1.0), Some(bold.fg(Color::LightMagenta)));
     assert_eq!(glow.name(Color::Yellow, 0.5), Some(bold.fg(Color::LightYellow)));
     assert_eq!(glow.name(Color::Reset, 1.0), Some(bold));
     assert_eq!(glow.name(Color::White, 1.0), Some(bold));
@@ -85,7 +85,7 @@ fn named_colours_take_the_bright_variant_and_bold() {
 #[test]
 fn the_band_core_is_bold() {
     let glow = Glow::of(&crate::theme::DARK, ColorDepth::TrueColor);
-    let lit = crate::theme::DARK.relations_lit();
+    let lit = crate::theme::DARK.relations;
     let bold = |l: f32| glow.name(lit, l).unwrap().add_modifier.contains(Modifier::BOLD);
     assert!(bold(0.9) && bold(0.61));
     assert!(!bold(0.6) && !bold(0.3));

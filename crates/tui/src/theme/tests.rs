@@ -79,13 +79,14 @@ fn rgb_themes() -> impl Iterator<Item = (&'static str, &'static Theme)> {
     BUILTINS.iter().copied().filter(|(_, th)| matches!(th.dim, Dim::Blend { .. }))
 }
 
-fn text(th: &Theme) -> [Color; 10] {
+fn text(th: &Theme) -> [Color; 11] {
     [
         th.fg,
         th.fg_muted,
         th.fg_dim,
         th.accent,
         th.accent_warm,
+        th.relations,
         th.success,
         th.warning,
         th.error,
@@ -428,6 +429,7 @@ fn the_terminal_theme_uses_the_terminal_colors_by_role() {
     for c in [
         th.accent,
         th.accent_warm,
+        th.relations,
         th.success,
         th.warning,
         th.error,
@@ -476,6 +478,7 @@ fn every_token_of_a_theme_can_be_set_by_name() {
         border: _,
         accent: _,
         accent_warm: _,
+        relations: _,
         fg: _,
         fg_muted: _,
         fg_dim: _,
@@ -542,7 +545,7 @@ fn every_token_of_a_theme_can_be_set_by_name() {
         dim: _,
     } = DARK;
     // Every field above but `dim`.
-    assert_eq!(COLOR_TOKENS.len() + STYLE_TOKENS.len(), 69);
+    assert_eq!(COLOR_TOKENS.len() + STYLE_TOKENS.len(), 70);
     let mut th = DARK;
     for (i, name) in COLOR_TOKENS.iter().enumerate() {
         *color_token(&mut th, name).unwrap() = Color::Indexed(i as u8);
@@ -550,8 +553,8 @@ fn every_token_of_a_theme_can_be_set_by_name() {
     for (i, name) in STYLE_TOKENS.iter().enumerate() {
         *style_token(&mut th, name).unwrap() = Style::new().bg(Color::Indexed(100 + i as u8));
     }
-    assert_eq!((th.bg, th.mode_fg), (Color::Indexed(0), Color::Indexed(24)));
-    assert_eq!(th.link, Color::Indexed(19));
+    assert_eq!((th.bg, th.mode_fg), (Color::Indexed(0), Color::Indexed(25)));
+    assert_eq!((th.relations, th.link), (Color::Indexed(7), Color::Indexed(20)));
     assert_eq!(
         (th.grid_cursor_row, th.grid_cursor_header),
         (Style::new().bg(Color::Indexed(103)), Style::new().bg(Color::Indexed(104)))
@@ -567,7 +570,7 @@ fn every_token_of_a_theme_can_be_set_by_name() {
         (Style::new().bg(Color::Indexed(127)), Style::new().bg(Color::Indexed(128)))
     );
     assert_eq!(th.tab_active, Style::new().bg(Color::Indexed(129)));
-    assert_eq!(th.chart(), [25, 26, 27, 28, 29, 30].map(Color::Indexed));
+    assert_eq!(th.chart(), [26, 27, 28, 29, 30, 31].map(Color::Indexed));
     assert_eq!(th.edit_inserted_row, Color::Indexed(3));
     assert!(color_token(&mut th, "selection").is_none() && style_token(&mut th, "bg").is_none());
 }
@@ -668,6 +671,34 @@ fn a_theme_file_without_the_active_tab_fill_gets_one_of_its_own_colors() {
     // Without a background of its own the active tab is on the alternate surface.
     let th = Theme { tab_active: Style::new().fg(Color::Red), ..DARK };
     assert_eq!(th.tab_active_bg(), DARK.surface_alt);
+}
+
+/// What the Relations view lights has a colour of its own, the warm accent unless a theme says
+/// otherwise: in every built-in theme, and in a theme file that leaves it out, whether it sets
+/// its own warm accent or takes the one of the theme it extends. Setting it moves nothing else.
+#[test]
+fn a_theme_file_without_a_relations_colour_lights_relations_in_its_warm_accent() {
+    for (name, th) in BUILTINS.iter().copied() {
+        assert_eq!(th.relations, th.accent_warm, "{name}");
+    }
+    let d = ThemesDir::new("relations");
+    let dir = Some(d.0.as_path());
+    let read = |name: &str| resolve(name, Background::Dark, dir).unwrap();
+    d.file("warm", "extends = \"nord\"\n[colors]\naccent_warm = \"#123456\"\n");
+    assert_eq!(read("warm").relations, Color::Rgb(0x12, 0x34, 0x56), "a file that sets only the warm accent");
+    d.file("named", "[colors]\naccent_warm = \"yellow\"\n");
+    assert_eq!(read("named").relations, Color::Yellow);
+    d.file("same", "extends = \"nord\"\n[colors]\naccent = \"#ff0000\"\n");
+    assert_eq!(read("same").relations, NORD.accent_warm, "the warm accent of the theme it extends");
+    d.file("bare", "[colors]\naccent = \"#ff0000\"\n");
+    assert_eq!(read("bare").relations, TERMINAL.accent_warm);
+    d.file("pink", "extends = \"nord\"\n[colors]\nrelations = \"#ff69b4\"\n");
+    let pink = read("pink");
+    assert_eq!((pink.relations, pink.accent_warm), (Color::Rgb(0xFF, 0x69, 0xB4), NORD.accent_warm));
+    // Both set, in either order.
+    d.file("both", "extends = \"nord\"\n[colors]\nrelations = \"#ff69b4\"\naccent_warm = \"#123456\"\n");
+    let both = read("both");
+    assert_eq!((both.relations, both.accent_warm), (Color::Rgb(0xFF, 0x69, 0xB4), Color::Rgb(0x12, 0x34, 0x56)));
 }
 
 #[test]
@@ -1504,9 +1535,9 @@ fn unpainting_leaves_only_the_default_backgrounds_and_dimming_keeps_them() {
 /// In every built-in theme the Relations view's lit colour and the three key marks are four
 /// colours: a lit row never reads as a mark.
 #[test]
-fn relations_lit_differs_from_every_key_mark() {
+fn the_relations_colour_differs_from_every_key_mark() {
     for &(name, th) in BUILTINS {
-        let lit = th.relations_lit();
+        let lit = th.relations;
         for (mark, c) in [("PK", th.key_pk), ("FK", th.key_fk), ("UQ", th.key_uq)] {
             assert_ne!(lit, c, "{name}: lit is the {mark} mark's colour");
         }

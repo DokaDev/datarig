@@ -4,14 +4,16 @@
 
 use crate::flows_relations_draw::{card_at, cells_of, dash, dashing, flowing, glyphs, hover, still};
 
+use datarig_core::config::Animations;
 use datarig_tui::app::animation::IDLE;
 use datarig_tui::app::relations::flow;
 use datarig_tui::app::relations::shimmer::{self, CYCLE, Glow, SWEEP, band, phase, wave};
-use datarig_tui::theme::{self, ColorDepth};
+use datarig_tui::theme::{self, ColorDepth, Theme};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::MouseEventKind;
 use ratatui::style::{Color, Modifier};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Each cell of `text` as drawn: its colour and whether it is bold.
@@ -43,7 +45,7 @@ fn truecolor() -> Glow {
 #[test]
 fn a_band_sweeps_across_the_lit_names_then_rests() {
     let mut h = flowing();
-    let (fg, lit) = (theme::DARK.fg, theme::DARK.relations_lit());
+    let (fg, lit) = (theme::DARK.fg, theme::DARK.relations);
     let (mut title_lit, mut row_lit) = (false, false);
     for f in 0..CYCLE + 2 {
         let term = h.draw(120, 40);
@@ -103,7 +105,7 @@ fn unlit_names_never_change() {
 #[test]
 fn a_soft_wave_flows_along_the_lit_lines() {
     let mut h = flowing();
-    let lit = theme::DARK.relations_lit();
+    let lit = theme::DARK.relations;
     let expect = |ds: &[usize], out: bool, f: u64| -> Vec<Color> {
         ds.iter().map(|&d| truecolor().line(lit, wave(d, out, f))).collect()
     };
@@ -143,7 +145,7 @@ fn a_soft_wave_flows_along_the_lit_lines() {
 fn on_256_colours_the_lines_dash_and_the_band_steps() {
     let mut h = dashing();
     let glow = Glow::of(&theme::DARK.for_256(), ColorDepth::Indexed256);
-    let lit = theme::DARK.relations_lit();
+    let lit = theme::DARK.relations;
     let term = h.draw(120, 40);
     assert_eq!(dash(&term, "─────┐"), "##.###");
     assert_eq!(dash(&term, "├────"), ".###.");
@@ -186,7 +188,7 @@ fn the_sweep_wakes_twice_as_often_as_the_lines() {
     }
     // Nothing moving, nothing wakes (the cases of the lines' own test hold for the names).
     let mut off = flowing();
-    off.app.prefs.animations = datarig_core::config::Animations::Off;
+    off.app.prefs.animations = Animations::Off;
     off.draw(120, 40);
     still(&off, "the setting off");
 }
@@ -197,7 +199,7 @@ fn the_sweep_wakes_twice_as_often_as_the_lines() {
 fn an_idle_sweep_finishes_then_the_names_rest() {
     let mut h = flowing();
     h.draw(120, 40);
-    let (fg, lit) = (theme::DARK.fg, theme::DARK.relations_lit());
+    let (fg, lit) = (theme::DARK.fg, theme::DARK.relations);
     // Input five sweep frames in: the minute runs out at sweep frame 965, 5 into a sweep that
     // ends at 980.
     h.advance(shimmer::STEP * 5);
@@ -238,7 +240,7 @@ fn a_hover_change_starts_the_sweep_over() {
     let mut h = flowing();
     h.draw(120, 40);
     h.advance(shimmer::STEP * 9);
-    let lit = theme::DARK.relations_lit();
+    let lit = theme::DARK.relations;
     assert!(drawn_as(&h.draw(120, 40), "user_id").iter().any(|c| c.0 != lit), "the band on the row");
     let users = card_at(&h, "users");
     h.advance(shimmer::STEP);
@@ -253,4 +255,66 @@ fn a_hover_change_starts_the_sweep_over() {
     assert!(!hover(&mut h, (users.0 + 1, users.1)));
     h.draw(120, 40);
     assert_eq!(h.app.tab().doc.relations.as_ref().unwrap().flow.as_ref().unwrap().motion.since, now);
+}
+
+/// A theme with a Relations colour of its own lights the whole view in it: every cell of the
+/// view the warm accent lit before, and no other cell of the screen. The sweep and the lines'
+/// motion are blended from it too: a blend on 24-bit colours, a palette step on 256, the bright
+/// variant of a named colour.
+#[test]
+fn everything_lit_follows_the_themes_relations_colour() {
+    let pink = Color::Rgb(0xFF, 0x69, 0xB4);
+    let looks = [
+        (theme::DARK, pink, ColorDepth::TrueColor),
+        (theme::DARK.for_256(), pink, ColorDepth::Indexed256),
+        (theme::TERMINAL, Color::Green, ColorDepth::TrueColor),
+    ];
+    for (base, own, depth) in looks {
+        let th = Theme { relations: own, ..base.clone() };
+        let screen = |th: &Theme, animations: Animations, frame: u32| {
+            let mut h = flowing();
+            h.app.prefs.animations = animations;
+            h.app.color_depth = depth;
+            h.app.theme = Arc::new(th.clone());
+            h.draw(120, 40);
+            h.advance(shimmer::STEP * frame);
+            let term = h.draw(120, 40);
+            (term, h.app.layout.results)
+        };
+        // Still: the same screen, the lit cells of the view in the new colour.
+        let (before, view) = screen(&base, Animations::Off, 0);
+        let (after, _) = screen(&th, Animations::Off, 0);
+        let (before, after) = (before.backend().buffer(), after.backend().buffer());
+        let mut lit = 0;
+        for at in view.positions() {
+            let (old, new) = (&before[at], &after[at]);
+            let mut want = old.clone();
+            if old.fg == base.accent_warm {
+                want.fg = own;
+                lit += 1;
+            }
+            assert_eq!(*new, want, "{depth:?} {own:?} at {at:?}");
+        }
+        assert!(lit > 100, "{depth:?} {own:?}: {lit} lit cells");
+        for at in before.area.positions().filter(|at| !view.contains(*at)) {
+            assert_eq!(after[at], before[at], "{depth:?} {own:?}: outside the view at {at:?}");
+        }
+        // Moving, the band in the middle of `user_id`.
+        let glow = Glow::of(&th, depth);
+        let (term, _) = screen(&th, Animations::On, 10);
+        let row = drawn_as(&term, "user_id");
+        assert_eq!(row, swept(glow, own, false, 7, 10), "{depth:?} {own:?}");
+        assert!(row.iter().any(|c| c.0 != own && c.1), "{depth:?} {own:?}: the band on the row");
+        // `─────┐`, 9 to 4 cells out from the start, at the lines' frame 5.
+        let line: Vec<Color> = cells_of(&term, "─────┐").iter().map(|c| c.fg).collect();
+        let want: Vec<Color> = [9, 8, 7, 6, 5, 4]
+            .into_iter()
+            .map(|d| match glow.smooth() {
+                true => glow.line(own, wave(d, true, 5)),
+                false if flow::in_dash(d, true, 5) => own,
+                false => th.fg_muted,
+            })
+            .collect();
+        assert_eq!(line, want, "{depth:?} {own:?}");
+    }
 }
