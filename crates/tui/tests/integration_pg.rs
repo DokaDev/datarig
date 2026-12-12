@@ -3241,6 +3241,15 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
     let c = "text COLLATE \"C\"";
     let pairs = [
         pair("char_text", "char(5)", "text", "(1, 'ab')", "(1, 'ab', 1), (2, 'ab ', 1)", "d"),
+        // Two deterministic collations (#921) do not make the types compare alike: `g r` is refused.
+        pair(
+            "char_text_coll",
+            "char(5) COLLATE \"C\"",
+            "text COLLATE \"POSIX\"",
+            "(1, 'ab')",
+            "(1, 'ab', 1), (2, 'ab ', 1)",
+            "d",
+        ),
         pair("dchar_dtext", "dchar", "dtext", "(1, 'ab')", "(1, 'ab', 1), (2, 'ab ', 1)", "d"),
         pair("text_char", "text", "char(5)", "(1, 'ab'), (2, 'ab   ')", "(1, 'ab', 1)", ""),
         pair("text_citext", "text", "citext", "(1, 'a'), (2, 'A')", "(1, 'a', 1)", "d"),
