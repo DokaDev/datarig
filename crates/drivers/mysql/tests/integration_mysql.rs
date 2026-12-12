@@ -5984,7 +5984,8 @@ async fn the_key_metadata_reads_the_links_between_tables() {
         link("fk_code", child, vec![4], named(&b, "parent", &["code"])),
         link("fk_pair", child, vec![3, 2], named(&b, "parent", &["a", "b"])),
         link("fk_up", child, vec![5], named(&a, "child", &["id"])),
-        link("fk_gone", id(&a, "orphan"), vec![2], named(&a, "gone", &["id"])),
+        // Of a table that is not there no type is known.
+        Link { types: TypesAlike::NEITHER, ..link("fk_gone", id(&a, "orphan"), vec![2], named(&a, "gone", &["id"])) },
         link("fk_profile", id(&a, "profile"), vec![1], named(&a, "child", &["id"])),
     ];
     assert_eq!(mine.len(), want.len(), "{mine:#?}");
