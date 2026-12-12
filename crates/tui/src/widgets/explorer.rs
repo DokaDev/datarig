@@ -1,4 +1,5 @@
-//! Drawing the explorer: "＋ New connection" pinned on top, then sections whose heads look
+//! Drawing the explorer: "＋ New connection" pinned on top, under it the rows the top of a scrolled
+//! list is in (see [`crate::app::explorer::view`]), then sections whose heads look
 //! alike (an icon with icons on, the name, how many): "Connections" with the folders and each
 //! profile with its state (`○` not connected, a spinner while connecting,
 //! `●` connected, `✕` failed) in the profile's color, its icon and name (the name in its
@@ -28,7 +29,7 @@
 
 use crate::app::action::{Action, ExplorerAction};
 use crate::app::environments::rules_parts;
-use crate::app::explorer::view::{Line, View};
+use crate::app::explorer::view::{self, Line, View};
 use crate::app::explorer::{Row, RowKind};
 use crate::app::hover::PointerOn;
 use crate::app::relations::{Referrer, referenced_by};
@@ -1015,6 +1016,75 @@ fn draw_row(app: &App, row: &Row, line: Rect, bg: Style, hover: Option<(u16, u16
     lit
 }
 
+/// The name of `row`, a pinned one, on the path line: its name alone, without icon, marks, counts
+/// or details.
+fn path_name(app: &App, row: &Row) -> String {
+    let label = |l: Label| app.i18n.label(l).to_string();
+    match &row.kind {
+        RowKind::ConnectionsHeader => label(Label::ExplorerConnections),
+        RowKind::Folder(f) => f.name().to_string(),
+        RowKind::Profile(id) => app.profile(*id).map(|p| p.name.clone()).unwrap_or_default(),
+        RowKind::Database(id, db) => db.clone().unwrap_or_else(|| app.own_database(*id)),
+        RowKind::TunnelsHeader => label(Label::ExplorerTunnels),
+        RowKind::Tunnel(id) => app.presets.iter().find(|p| p.id == *id).map(|p| p.name.clone()).unwrap_or_default(),
+        RowKind::EnvironmentsHeader => label(Label::ExplorerEnvironments),
+        RowKind::DefaultRules => label(Label::ExplorerDefaultRules),
+        RowKind::Environment(id) => app.environment(*id).map(|e| e.name.clone()).unwrap_or_default(),
+        RowKind::SessionsHeader => label(Label::ExplorerSessions),
+        RowKind::Session(id) => app.session_preset(*id).map(|p| p.name.clone()).unwrap_or_default(),
+        RowKind::ScriptsHeader => label(Label::ExplorerScripts),
+        RowKind::ScriptFolder(p) => datarig_core::scripts::display_name(p, true).to_string(),
+        _ => match row_node(app, row) {
+            Some((tree, Node::Object(i, g, j))) => tree.object_name(i, g, j).map(|(_, name)| name).unwrap_or_default(),
+            Some((tree, n)) => tree.schema_of(n).unwrap_or_default().to_string(),
+            // Nothing is listed under the other rows.
+            None => String::new(),
+        },
+    }
+}
+
+/// The path line of the `pinned` rows in `w` columns: where each part starts, its text and, for a
+/// name, its row (see [`view::path`]).
+pub(crate) fn path_parts(app: &App, rows: &[Row], pinned: &[usize], w: usize) -> Vec<(usize, String, Option<usize>)> {
+    let names: Vec<String> = pinned.iter().map(|i| path_name(app, &rows[*i])).collect();
+    view::path(&names, w).into_iter().map(|(x, text, k)| (x, text, k.map(|k| pinned[k]))).collect()
+}
+
+/// Draw the path line of the `pinned` rows on `line`: the selected row's name on `selected`, the
+/// name of row `lit` (under the pointer) lit. Returns whether it lit one.
+fn draw_path(
+    app: &App,
+    (rows, pinned): (&[Row], &[usize]),
+    line: Rect,
+    (sel, selected): (usize, Style),
+    lit: Option<usize>,
+    buf: &mut Buffer,
+) -> bool {
+    let th = theme::cur();
+    let w = usize::from(line.width);
+    buf.set_stringn(line.x, line.y, fit("", w, Align::Left), w, Style::new().bg(th.surface));
+    let mut found = false;
+    for (x, text, row) in path_parts(app, rows, pinned, w) {
+        if x >= w {
+            break;
+        }
+        let mut style = Style::new().fg(if row.is_some() { th.fg } else { th.fg_dim }).bg(th.surface);
+        if row == Some(sel) {
+            style = style.patch(selected);
+        } else if row.is_some() && row == lit {
+            style = style.patch(pinned_lit());
+        }
+        found |= row.is_some() && row == lit;
+        put(buf, line.x + x as u16, line.y, &text, w - x, style);
+    }
+    found
+}
+
+/// A pinned row (or its name) under the pointer, as a lit arrow.
+fn pinned_lit() -> Style {
+    Style::new().fg(theme::cur().accent).add_modifier(Modifier::BOLD)
+}
+
 /// The explorer inside `area`; returns the hardware cursor while the filter is typed.
 pub(crate) fn draw_explorer(app: &mut App, area: Rect, buf: &mut Buffer, focused: bool) -> Option<(u16, u16)> {
     let th = theme::cur();
@@ -1041,32 +1111,53 @@ pub(crate) fn draw_explorer(app: &mut App, area: Rect, buf: &mut Buffer, focused
     if y >= bottom {
         return cursor;
     }
-    let hover = match app.pointer_hover() {
-        Some(PointerOn::Arrow(x, y)) => Some((x, y)),
-        _ => None,
+    let (hover, on_pinned) = match app.pointer_hover() {
+        Some(PointerOn::Arrow(x, y)) => (Some((x, y)), None),
+        Some(PointerOn::Pinned(y, i)) => (None, Some((y, i))),
+        _ => (None, None),
     };
     let mut lit = false;
     let list = Rect::new(area.x, y, area.width, bottom - y);
     app.explorer.area = list;
     let height = usize::from(list.height);
+    // By the height with the filter's line, so that opening it changes nothing here.
+    let folded = view::folds(area.height.into());
+    app.explorer.folded = folded;
     let view = match app.explorer.detached {
-        true => View::of(&rows, app.explorer.scroll, height),
-        false => View::showing(&rows, sel, app.explorer.scroll, height),
+        true => View::of(&rows, app.explorer.scroll, height, folded),
+        false => View::showing(&rows, sel, app.explorer.scroll, height, folded),
     };
     app.explorer.scroll = view.scroll;
     for at in 0..height {
         let line = Rect::new(list.x, list.y + at as u16, list.width, 1);
         match view.line(at) {
             Line::Row(i) => lit |= draw_row(app, &rows[i], line, row_bg(&th, i == sel, focused), hover, buf),
+            Line::Pinned(i) => {
+                draw_row(app, &rows[i], line, row_bg(&th, i == sel, focused), None, buf);
+                if on_pinned == Some((line.y, i)) {
+                    lit = true;
+                    if i != sel {
+                        buf.set_style(line, pinned_lit());
+                    }
+                }
+            }
+            Line::Path => {
+                let on = on_pinned.filter(|(y, _)| *y == line.y).map(|(_, i)| i);
+                let selected = (sel, row_bg(&th, true, focused));
+                lit |= draw_path(app, (&rows, &view.pinned), line, selected, on, buf);
+            }
+            Line::Rule => {
+                put(buf, line.x, line.y, &"─".repeat(w), w, Style::new().fg(th.border).bg(th.bg));
+            }
             Line::Blank => break,
         }
     }
     y += 1;
     let h = (bottom - y) as usize;
     let n = rows.len().saturating_sub(1);
-    // An arrow lit by the last move that this frame draws elsewhere (or not at all: the list
-    // scrolled, a row closed) is no longer under the pointer.
-    if hover.is_some() && !lit {
+    // An arrow or a pinned row lit by the last move that this frame draws elsewhere (or not at
+    // all: the list scrolled, a row closed) is no longer under the pointer.
+    if (hover.is_some() || on_pinned.is_some()) && !lit {
         app.pointer_on = None;
     }
     // Empty states: no profile at all (under the Connections head), or none matching the

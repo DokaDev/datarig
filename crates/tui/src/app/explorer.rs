@@ -152,7 +152,7 @@ pub struct Explorer {
     cursor: RowKind,
     /// Index of the cursor when it was last placed (where it goes when its row disappears).
     last: usize,
-    /// First scrolled row shown below the pinned first row, kept by the renderer.
+    /// How far the rows below the first are scrolled (see [`view::View`]), kept by the renderer.
     pub scroll: usize,
     /// The wheel scrolled the list: it stays there, even with the cursor off
     /// screen, until the cursor moves.
@@ -162,6 +162,8 @@ pub struct Explorer {
     pub filtering: bool,
     /// Screen area of the rows (mouse), kept by the renderer.
     pub area: Rect,
+    /// The pinned rows fold into one line, kept by the renderer ([`view::folds`]).
+    pub folded: bool,
     /// The user hid the explorer (the panes take the whole width); focusing it shows it again.
     pub hidden: bool,
     /// The width the user chose, in columns (`None`: [`App::explorer_width`]'s default); kept
@@ -179,6 +181,7 @@ impl Default for Explorer {
             filter: TextInput::default(),
             filtering: false,
             area: Rect::default(),
+            folded: false,
             hidden: false,
             width: None,
         }
@@ -955,7 +958,10 @@ impl App {
         match e {
             ExplorerAction::Down => self.explorer_move(|i, _| i + 1),
             ExplorerAction::Up => self.explorer_move(|i, _| i.saturating_sub(1)),
-            ExplorerAction::Top => self.explorer_move(|_, _| 0),
+            ExplorerAction::Top => {
+                self.explorer_move(|_, _| 0);
+                self.explorer.scroll = 0;
+            }
             ExplorerAction::Bottom => self.explorer_move(|_, n| n.saturating_sub(1)),
             ExplorerAction::Expand => self.explorer_set_open(&row, Some(true)),
             ExplorerAction::Collapse => {
@@ -1260,12 +1266,31 @@ impl App {
 
     /// Which of `rows` each line of the explorer shows, as the last frame laid them out.
     pub(super) fn explorer_view(&self, rows: &[Row]) -> View {
-        View::of(rows, self.explorer.scroll, self.explorer.area.height.into())
+        View::of(rows, self.explorer.scroll, self.explorer.area.height.into(), self.explorer.folded)
     }
 
     /// What the explorer shows on the screen line `y` (above its rows: the first).
     pub(super) fn explorer_line(&self, rows: &[Row], y: u16) -> Line {
         self.explorer_view(rows).line(y.saturating_sub(self.explorer.area.y).into())
+    }
+
+    /// The pinned row at (x, y): the one on that line, or the one named there on the path line.
+    pub(super) fn explorer_pinned_at(&self, rows: &[Row], x: u16, y: u16) -> Option<usize> {
+        let area = self.explorer.area;
+        if !area.contains(ratatui::layout::Position::new(x, y)) {
+            return None;
+        }
+        match self.explorer_line(rows, y) {
+            Line::Pinned(i) => Some(i),
+            Line::Path => {
+                let at = usize::from(x - area.x);
+                crate::widgets::explorer::path_parts(self, rows, &self.explorer_view(rows).pinned, area.width.into())
+                    .into_iter()
+                    .find(|(from, text, _)| (*from..from + crate::text::width(text)).contains(&at))?
+                    .2
+            }
+            _ => None,
+        }
     }
 
     /// The explorer row drawn at (x, y) (its index in `rows`) and whether (x, y) is on its
@@ -1290,7 +1315,8 @@ impl App {
     }
 
     /// Mouse on the explorer: a click selects (on a row's arrow it also expands or collapses
-    /// the row, as `l`/`h` would), a double click activates, the wheel scrolls.
+    /// the row, as `l`/`h` would), a double click activates, the wheel scrolls. A click on a
+    /// pinned row, its arrow included, selects it and so scrolls to it.
     pub(super) fn explorer_mouse(&mut self, m: MouseEvent) {
         match m.kind {
             // The wheel scrolls the list, not the cursor; the renderer clamps it.
@@ -1299,12 +1325,26 @@ impl App {
                 self.explorer.detached = true;
             }
             MouseEventKind::ScrollUp => {
-                self.explorer.scroll = self.explorer.scroll.saturating_sub(WHEEL_STEP as usize);
+                let rows = self.explorer_rows();
+                self.explorer.scroll = self.explorer_view(&rows).back(&rows, WHEEL_STEP as usize);
                 self.explorer.detached = true;
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 let (x, y) = (m.column, m.row);
                 let rows = self.explorer_rows();
+                let now = self.now();
+                let pinned = self.pointer.pinned_click.take();
+                if pinned
+                    .is_some_and(|(t, px, py)| now.saturating_duration_since(t) < DOUBLE_CLICK && (px, py) == (x, y))
+                {
+                    return;
+                }
+                if let Some(i) = self.explorer_pinned_at(&rows, x, y) {
+                    self.explorer.select(&rows, i);
+                    self.pointer.last_click = None;
+                    self.pointer.pinned_click = Some((now, x, y));
+                    return;
+                }
                 let Some((i, on_arrow)) = self.explorer_hit(&rows, x, y) else { return };
                 if on_arrow {
                     // A click on the arrow toggles the row; a second one toggles it back (it
@@ -1314,7 +1354,6 @@ impl App {
                     self.explorer_set_open(&rows[i], None);
                     return;
                 }
-                let now = self.now();
                 let double = self.explorer.index(&rows) == i
                     && self
                         .pointer

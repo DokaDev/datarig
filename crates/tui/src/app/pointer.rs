@@ -5,6 +5,9 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct PointerState {
     pub(super) last_click: Option<(Instant, u16, u16)>,
+    /// The last click on a pinned row of the explorer: it scrolled the list, so the second click
+    /// of a double click there would be on another row.
+    pub(super) pinned_click: Option<(Instant, u16, u16)>,
     /// Clicks in a row at the same place (1, 2 for a double click, 3 for a triple click).
     pub(super) clicks: u8,
     /// A left-button drag in progress.
