@@ -3176,7 +3176,7 @@ async fn following_a_key_opens_the_rows_it_joins() {
 /// it references: the server checks the key by the parent's (a case-insensitive one finds the
 /// child's `'a'` for the parent's `'A'`), a filter on the child compares by the child's
 /// (`pid = 'A'` finds nothing), so it is refused, in words. Keys between `int4` and `int8`, and
-/// `text` and `varchar` of one collation, compare alike: followed. Makes schema
+/// `text` and `varchar` with different deterministic collations, compare alike: followed. Makes schema
 /// `zz_follow_cmp_<pid>` (with its collation) and drops it.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_back_needs_the_child_to_compare_as_the_parent() {
@@ -3188,10 +3188,12 @@ async fn following_a_key_back_needs_the_child_to_compare_as_the_parent() {
     for sql in [
         format!("CREATE SCHEMA {s}"),
         format!("CREATE COLLATION {s}.ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"),
-        format!("CREATE TABLE {s}.p (id text COLLATE {s}.ci PRIMARY KEY, n int8 UNIQUE, v varchar(9) UNIQUE)"),
+        format!(
+            "CREATE TABLE {s}.p (id text COLLATE {s}.ci PRIMARY KEY, n int8 UNIQUE, v varchar(9) COLLATE \"POSIX\" UNIQUE)"
+        ),
         format!(
             "CREATE TABLE {s}.c (id int PRIMARY KEY, pid text COLLATE \"C\" REFERENCES {s}.p (id), \
-             n int4 REFERENCES {s}.p (n), v text REFERENCES {s}.p (v))"
+             n int4 REFERENCES {s}.p (n), v text COLLATE \"C\" REFERENCES {s}.p (v))"
         ),
         format!("INSERT INTO {s}.p VALUES ('A', 1, 'x')"),
         format!("INSERT INTO {s}.c VALUES (1, 'a', 1, 'x')"),
@@ -3239,6 +3241,15 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
     let c = "text COLLATE \"C\"";
     let pairs = [
         pair("char_text", "char(5)", "text", "(1, 'ab')", "(1, 'ab', 1), (2, 'ab ', 1)", "d"),
+        // Two deterministic collations (#921) do not make the types compare alike: `g r` is refused.
+        pair(
+            "char_text_coll",
+            "char(5) COLLATE \"C\"",
+            "text COLLATE \"POSIX\"",
+            "(1, 'ab')",
+            "(1, 'ab', 1), (2, 'ab ', 1)",
+            "d",
+        ),
         pair("dchar_dtext", "dchar", "dtext", "(1, 'ab')", "(1, 'ab', 1), (2, 'ab ', 1)", "d"),
         pair("text_char", "text", "char(5)", "(1, 'ab'), (2, 'ab   ')", "(1, 'ab', 1)", ""),
         pair("text_citext", "text", "citext", "(1, 'a'), (2, 'A')", "(1, 'a', 1)", "d"),

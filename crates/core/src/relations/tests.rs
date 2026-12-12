@@ -483,6 +483,18 @@ fn the_child_side_is_unique_only_where_both_ends_compare_alike() {
 }
 
 #[test]
+fn two_deterministic_postgresql_collations_compare_alike() {
+    let det = |n: &str| Some(Collation::PgDeterministic(n.into()));
+    let none = Unknown::default();
+    // Deterministic collations are equal only byte for byte: "C" and the default agree on `=`.
+    assert_eq!(child_side(det("\"C\""), Some(det("\"default\""))), (Card::ZeroOrOne, none));
+    // A nondeterministic end may call two different strings equal.
+    assert_eq!(child_side(det("\"C\""), Some(Some(Collation::Named("ci".into())))), (Card::Many, none));
+    assert_eq!(child_side(Some(Collation::Named("ci".into())), Some(det("\"C\""))), (Card::Many, none));
+    assert_eq!(child_side(Some(Collation::None), Some(det("\"C\""))), (Card::Many, none));
+}
+
+#[test]
 fn a_postgresql_key_not_validated_reads_zero_or_one_on_the_parent_side() {
     let mut k = KeyCatalog::default();
     table(&mut k, 1, "public", "users", &["id"], &[1]);

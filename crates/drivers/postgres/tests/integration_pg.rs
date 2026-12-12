@@ -801,7 +801,7 @@ async fn table_structure_lists_a_key_to_a_partitioned_table_once() {
 /// self-reference is a loop; a key may reference a unique key that is not the primary key, or a
 /// table of another schema; the parent side is "one" for a NOT NULL key and "zero or one" for a
 /// nullable or NOT VALID one; the child side is "zero or one" when the key is the child's own
-/// unique key with the same collation, and "many" when the collation differs (`"C"` against
+/// unique key with the same collation or another deterministic one (`"C"` against
 /// the database's default). A key to a partitioned table is one link (the rows the server adds
 /// per referenced partition are left out), and the key of a partitioned table counts once
 /// though each partition holds its own copy; partitions fold into their table.
@@ -905,7 +905,7 @@ async fn connect_keys_read_the_links_between_tables() {
     assert_eq!(
         edges,
         [
-            e("badge_acct", "badge", "acct", One, Many),
+            e("badge_acct", "badge", "acct", One, ZeroOrOne),
             e("by_code_acct", "by_code", "acct", One, Many),
             e("comp_pair", "comp", "pair", One, Many),
             e("ev_ref_ev", "ev_ref", "ev", One, Many),

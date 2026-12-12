@@ -55,7 +55,8 @@ What decides the count at the referenced end:
 
 At the referencing end it is `0..1` when the foreign key's columns hold a unique key of their
 own table (the primary key or another) and compare as the referenced columns do (the same
-collation, and types known to compare alike); else `N`.
+collation, or two deterministic collations on PostgreSQL, and types known to compare alike);
+else `N`.
 
 A grey count rests on a fact that was not read (whether a column may be NULL, a table's unique
 keys, a collation, or how two different types compare): it is the weakest count the facts that were read allow, and may be wrong.

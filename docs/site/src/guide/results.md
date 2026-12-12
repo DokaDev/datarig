@@ -129,6 +129,8 @@ Nothing opens, and the status line says why, when:
   `text` and `varchar`, integers of any size on PostgreSQL, `VARCHAR`s of any length. Some pairs
   are followed one way only: a `text` column that references a `char` one has `g d` but not `g r`.
   SQL Server takes a key only between columns of one type.
+  On PostgreSQL, two different deterministic collations agree on equality, so `g r` can follow
+  that key. If the collations differ and either is nondeterministic, `g r` still refuses.
 
 On a table tab the row's table is the tab's own. On a query's result it is the table each column
 comes from, as the server says it: PostgreSQL, MySQL, MariaDB and SQLite say it for each column of
