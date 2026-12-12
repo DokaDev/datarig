@@ -1325,7 +1325,8 @@ impl App {
                 self.explorer.detached = true;
             }
             MouseEventKind::ScrollUp => {
-                self.explorer.scroll = self.explorer.scroll.saturating_sub(WHEEL_STEP as usize);
+                let rows = self.explorer_rows();
+                self.explorer.scroll = self.explorer_view(&rows).back(&rows, WHEEL_STEP as usize);
                 self.explorer.detached = true;
             }
             MouseEventKind::Down(MouseButton::Left) => {

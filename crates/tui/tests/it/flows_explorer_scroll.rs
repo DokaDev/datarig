@@ -426,6 +426,42 @@ fn other_sections_have_their_parents_on_top() {
     assert_eq!(drawn(&mut h, 80, 24)[1], "Conne…ions › … › north");
 }
 
+/// Where a level ends its pinned lines go all at once: the wheel gets past there both ways.
+#[test]
+fn the_wheel_goes_back_up_over_the_end_of_a_long_list() {
+    use datarig_core::config::Config;
+    use datarig_core::profile::{ConnectionConfig, ProfileId};
+    let mut connections = vec![ConnectionConfig::test_db()];
+    connections.extend((0..50).map(|i| {
+        let mut c = ConnectionConfig::test_db();
+        c.id = ProfileId::new();
+        c.name = format!("other-{i:02}");
+        c
+    }));
+    for (w, hh) in [(120, 40), (80, 24)] {
+        let cfg = Config { connections: connections.clone(), ..Config::default() };
+        let mut h = Harness::connected_with(&cfg, Lang::En);
+        h.app.icons = IconsSetting::Off;
+        h.key(KeyCode::BackTab);
+        open_shop(&mut h);
+        let top = drawn(&mut h, w, hh);
+        for kind in [MouseEventKind::ScrollDown, MouseEventKind::ScrollUp] {
+            loop {
+                let before = drawn(&mut h, w, hh);
+                let there = match kind {
+                    MouseEventKind::ScrollDown => before.iter().any(|l| l.contains("other-49")),
+                    _ => before == top,
+                };
+                if there {
+                    break;
+                }
+                wheel(&mut h, w, hh, kind, 1);
+                assert_ne!(drawn(&mut h, w, hh), before, "{w}x{hh}: {kind:?} is stuck");
+            }
+        }
+    }
+}
+
 #[test]
 fn pinned_parents_screens() {
     for lang in [Lang::En, Lang::Ko] {

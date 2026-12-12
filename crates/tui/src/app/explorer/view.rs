@@ -40,8 +40,8 @@ pub enum Line {
 /// The list as laid out in some lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
-    /// The scroll position: the same for every position that shows the same lines, so one step
-    /// more always scrolls.
+    /// The scroll position: the furthest of those that show the same lines, so one step more
+    /// always scrolls. One step back may not ([`View::back`]).
     pub scroll: usize,
     /// The pinned rows, the outermost first.
     pub pinned: Vec<usize>,
@@ -127,6 +127,15 @@ impl View {
             sel + 1 - height
         };
         Self::of(rows, to, height, folded)
+    }
+
+    /// The scroll position `by` steps back from this view of `rows`. Where a level ends its
+    /// pinned lines go all at once, so several positions show the same lines: the steps count from
+    /// the first of them, and one always scrolls.
+    pub fn back(&self, rows: &[Row], by: usize) -> usize {
+        let same = |scroll: &usize| View::of(rows, *scroll, self.height, self.folded) == *self;
+        let first = (0..self.scroll).rev().take_while(same).last().unwrap_or(self.scroll);
+        first.saturating_sub(by)
     }
 
     fn head(&self) -> usize {
@@ -276,6 +285,14 @@ mod tests {
                         }
                         assert_eq!(View::of(&rows, v.scroll, height, folded), v, "the next frame is the same");
                         before = Some(v);
+                    }
+                    // Back from the end, every step moves the rows down, up to the start.
+                    let mut v = View::of(&rows, usize::MAX, height, folded);
+                    while v.scroll > 0 {
+                        let up = View::of(&rows, v.back(&rows, 1), height, folded);
+                        let moved = (v.top + up.head()) as isize - (up.top + v.head()) as isize;
+                        assert!(up.top <= v.top && moved > 0, "{up:?} before {v:?}");
+                        v = up;
                     }
                     // The end can be reached.
                     let end = View::of(&rows, usize::MAX, height, folded);
