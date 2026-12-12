@@ -3,6 +3,37 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.52.0 (2026-12-12)
+
+The Explorer keeps the connection, database and schema in sight while you scroll; the Relations view lights the borders of related cards and has a theme colour of its own (`relations`); following a key no longer shows wrong rows when the two columns are of different types. Thanks to @fsmw for the file picker fix in #906 and to @Isaac-Atkinson for the clearer Test connection password prompt in #907.
+
+### Added
+
+- While you scroll a long list in the explorer, the connection, database, schema and group it
+  belongs to stay at the top, so you always see where the tables are. A click on one of them goes
+  to it. In a terminal of fewer than 29 lines they share one line (`local-pg › appdb › public`).
+- Theme files can give what the Relations view lights a colour of its own, `relations`: the lines,
+  counts, column rows and card borders, and the light that moves over them. A theme file without it
+  keeps the colour it has now, its `accent_warm`.
+
+### Changed
+
+- `gg` in the explorer also scrolls the list to its top. It used to select the first row and leave
+  the list where it was.
+- In the Relations view, every card related to the focused one has a lit border too. While the
+  pointer previews another card, that card takes the heavy border, the cards related to it a thin
+  lit one, and the focused card goes back to a plain border unless it is one of them. The pointer
+  over a line lights the borders of the two cards it joins.
+
+### Fixed
+
+- Clicking a selected file in the SSH key, SQLite, TLS, or SQL file picker now picks that file even when a different path is typed in the filter. Enter still accepts the typed path.
+- Following a key between columns of different types (`g d`, `g r` and the peek, `K`) no longer shows the
+  wrong rows, or none: where the two types may compare differently, such as `char` and `text` on
+  PostgreSQL or two `ENUM`s with their values in another order on MySQL and MariaDB, it is refused and the
+  status line says why. The Relations view shows the count of such a key as a grey `N`.
+- When Test connection cannot read the password from the keychain, the prompt now says the password is used for that test only, not that it is kept for this session.
+
 ## 0.51.0 (2026-12-11)
 
 Relations view: hover over cards and lines, a light sweeping across related names and a soft wave along lit lines; SQL Server lock stops without a wait are no longer said to have waited too long.
