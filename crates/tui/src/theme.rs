@@ -83,8 +83,8 @@ pub struct Theme {
     pub accent: Color,
     pub accent_warm: Color,
     /// What is lit in the Relations view (the lines, counts and column rows of the relations
-    /// shown, the card's border), and the base its moving light is blended from: apart from the
-    /// panel's focus, the unlit lines and every key mark.
+    /// shown, the borders of the cards they join), and the base its moving light is blended
+    /// from: apart from the panel's focus, the unlit lines and every key mark.
     pub relations: Color,
     pub fg: Color,
     pub fg_muted: Color,
@@ -599,7 +599,7 @@ tokens! {
         border => "Borders and rules between panes and around dialogs.",
         accent => "The main accent: the focused pane's border, dialog borders, labels and names to notice.",
         accent_warm => "The warm accent: values on the settings screen, an open transaction, keys in menus.",
-        relations => "What is lit in the Relations view: the lines, counts and column rows of the relations shown, and the card's border; the light that moves over them is blended from it. Keep it readable on bg, and apart from accent, fg_muted (the other lines) and the key marks. A file that leaves it out but sets accent_warm gets that colour.",
+        relations => "What is lit in the Relations view: the lines, counts and column rows of the relations shown, and the borders of the cards they join; the light that moves over them is blended from it. Keep it readable on bg, and apart from accent, fg_muted (the other lines) and the key marks. A file that leaves it out but sets accent_warm gets that colour.",
         fg => "Body text.",
         fg_muted => "Secondary text: descriptions, labels and hints.",
         fg_dim => "Faint text: placeholders, empty lists and notes such as a database's default.",

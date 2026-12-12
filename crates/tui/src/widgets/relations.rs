@@ -511,10 +511,11 @@ fn draw_boxes(app: &mut App, b: Boxes, area: Rect, inner: Rect, buf: &mut Buffer
     stale
 }
 
-/// Card `i`: its border by kind (the start double, the focus heavy, a table the keys do not hold
-/// dashed, the others rounded, the focused and the hovered one in the highlight colour) with a
-/// joint where a line meets it, its title, and its rows with their marks and types; the rows
-/// focus lights in the highlight colour. A `sweep` under way crosses the lit names.
+/// Card `i`: its border by kind (the start double, the card whose relations are shown heavy, a
+/// table the keys do not hold dashed, the others rounded), in the highlight colour for the card
+/// shown and every card related to it (a line's two ends while the pointer is over one), with a
+/// joint where a line meets it, as lit as the line, its title, and its rows with their marks and
+/// types; the lit rows in the highlight colour. A `sweep` under way crosses the lit names.
 #[allow(clippy::too_many_arguments)]
 fn draw_card(
     app: &App,
@@ -528,8 +529,7 @@ fn draw_card(
     sweep: Option<(f32, Glow)>,
 ) {
     let th = theme::cur();
-    let focused = i == b.focus;
-    let frame = match (i == START, focused, c.stub.is_some()) {
+    let frame = match (i == START, b.shown == Some(i), c.stub.is_some()) {
         (true, ..) => DOUBLE,
         (false, true, true) => HEAVY_DASHED,
         (false, true, false) => HEAVY,
@@ -538,11 +538,7 @@ fn draw_card(
     };
     let hl = Style::new().fg(th.relations).bg(th.bg);
     let dim = Style::new().fg(th.fg_dim).bg(th.bg);
-    let border = match (focused || b.hovered == Some(i), i == START) {
-        (true, _) => hl,
-        (false, true) => Style::new().fg(th.fg).bg(th.bg),
-        (false, false) => Style::new().fg(th.border).bg(th.bg),
-    };
+    let border = if b.lit.cards.contains(&i) { hl } else { Style::new().fg(th.border).bg(th.bg) };
     let base = Style::new().fg(th.fg).bg(th.bg);
     let bold = base.add_modifier(Modifier::BOLD);
     let across = frame[4].repeat(c.w.saturating_sub(2));

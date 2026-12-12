@@ -1416,7 +1416,7 @@ fn hovering() -> (Harness, Terminal<TestBackend>) {
 }
 
 /// The pointer over a card lights that card's relations, as focus on it would, without moving
-/// the focus, the start or the view; its border takes the lit colour and the foot line keeps the
+/// the focus, the start or the view; its border is the heavy one and the foot line keeps the
 /// focused relation. Off the cards and lines the focused card's relations are back.
 #[test]
 fn pointer_over_a_card_previews_its_relations() {
@@ -1435,7 +1435,7 @@ fn pointer_over_a_card_previews_its_relations() {
     let users = b.layout.cards.iter().position(|c| c.title == "users").unwrap();
     let (rect, _) = h.app.tab().doc.relations.as_ref().unwrap().hits.iter().find(|x| x.1 == users).copied().unwrap();
     let corner = &term.backend().buffer()[(rect.x, rect.y)];
-    assert_eq!((corner.symbol(), corner.fg), ("╭", theme::cur().relations), "its border lit, still rounded");
+    assert_eq!((corner.symbol(), corner.fg), ("┏", theme::cur().relations), "its border heavy and lit");
     assert_eq!(focused(&h), "orders", "the focus stays");
     assert_eq!(b.focus_line, foot, "the foot line keeps the focused relation");
     let r = h.app.tab().doc.relations.as_ref().unwrap();
@@ -1655,11 +1655,11 @@ fn card_index(h: &Harness, title: &str) -> usize {
     drawn(h).layout.cards.iter().position(|c| c.title == title).unwrap_or_else(|| panic!("no card {title}"))
 }
 
-/// The top left corner of card `i` as last drawn is in the lit colour, or not.
-fn border_lit(h: &Harness, term: &Terminal<TestBackend>, i: usize) -> bool {
+/// Card `i` as last drawn has the heavy border of the card whose relations are shown, or not.
+fn border_heavy(h: &Harness, term: &Terminal<TestBackend>, i: usize) -> bool {
     let r = h.app.tab().doc.relations.as_ref().unwrap();
     let (rect, _) = r.hits.iter().find(|x| x.1 == i).copied().unwrap_or_else(|| panic!("card {i} not drawn"));
-    term.backend().buffer()[(rect.x, rect.y)].fg == theme::cur().relations
+    term.backend().buffer()[(rect.x, rect.y)].symbol() == "┏"
 }
 
 /// A double click on the hovered card starts there: the new view lights the new start's
@@ -1679,9 +1679,9 @@ fn a_double_click_on_a_hovered_card_previews_nothing_of_the_new_view() {
     let term = h.draw(120, 40);
     let b = drawn(&h);
     assert!(old < b.layout.cards.len() && b.layout.cards[old].title != "users", "another card has its index now");
-    assert_eq!(b.hovered, None, "the pointer is over no card of this view until it moves");
+    assert_eq!(b.shown, Some(START), "the pointer is over no card of this view until it moves");
     assert_eq!(lit_routes(&h), lit_by(&h, "users"), "the new start's own relations");
-    assert!(!border_lit(&h, &term, old), "that very frame previews no other card");
+    assert!(!border_heavy(&h, &term, old), "that very frame previews no other card");
 }
 
 /// Keys read again under a resting pointer lay the view out anew: a card that now has the index
@@ -1701,7 +1701,249 @@ fn keys_read_again_drop_a_card_hover_on_another_card() {
     let term = h.draw(120, 40);
     let b = drawn(&h);
     assert!(old < b.layout.cards.len() && b.layout.cards[old].title != "users", "another card has its index now");
-    assert_eq!(b.hovered, None);
+    assert_eq!(b.shown, Some(START));
     assert_eq!(lit_routes(&h), lit_by(&h, "orders"), "the focused card's relations");
-    assert!(!border_lit(&h, &term, old), "that very frame previews no other card");
+    assert!(!border_heavy(&h, &term, old), "that very frame previews no other card");
+}
+
+/// Each card on screen with its border as last drawn, the cards in the layout's order: its title,
+/// the border's first cell on screen (the top left corner of a card not cut) and its colour,
+/// `LIT` or `plain` (`?` when the border's cells differ; the joints of lines are the lines').
+fn borders(h: &Harness, term: &Terminal<TestBackend>) -> Vec<String> {
+    let th = theme::cur();
+    let (b, buf) = (drawn(h), term.backend().buffer());
+    let r = h.app.tab().doc.relations.as_ref().unwrap();
+    let mut hits = r.hits.clone();
+    hits.sort_by_key(|x| x.1);
+    let ink = |cells: &[ratatui::buffer::Cell]| match cells {
+        _ if cells.iter().all(|c| c.fg == th.relations) => "LIT",
+        _ if cells.iter().all(|c| c.fg == th.border) => "plain",
+        _ => "?",
+    };
+    hits.iter()
+        .map(|(rect, i)| {
+            let frame: Vec<_> = rect
+                .positions()
+                .map(|at| buf[at].clone())
+                .filter(|c| "╔╗╚╝═║┏┓┗┛━┃╍┇╭╮╰╯─│╌┆".contains(c.symbol()))
+                .collect();
+            format!("{} {} {}", b.layout.cards[*i].title, frame[0].symbol(), ink(&frame))
+        })
+        .collect()
+}
+
+/// The card whose relations are shown has the heavy border, every card related to it the thin
+/// one, all in the lit colour; the starting card keeps its double border and a table the keys do
+/// not hold its dashes. The other cards' borders are plain.
+#[test]
+fn the_cards_related_to_the_focused_one_have_lit_borders() {
+    let (mut h, term) = hovering();
+    let all = [
+        "orders ╔ LIT",
+        "users ╭ LIT",
+        "addresses ╭ LIT",
+        "promo.coupons ╭ LIT",
+        "order_items ╭ LIT",
+        "payments ╭ LIT",
+        "shipments ╭ LIT",
+    ];
+    assert_eq!(borders(&h, &term), all, "the start focused: every card is related to it");
+    assert!(lit(&term, "╌╌"), "a stub keeps its dashes");
+    h.keys("h");
+    let term = h.draw(120, 40);
+    let users = [
+        "orders ╔ LIT",
+        "users ┏ LIT",
+        "addresses ╭ plain",
+        "promo.coupons ╭ plain",
+        "order_items ╭ plain",
+        "payments ╭ plain",
+        "shipments ╭ plain",
+    ];
+    assert_eq!(borders(&h, &term), users);
+    h.keys("G");
+    assert_eq!(focused(&h), "promo.coupons");
+    let term = h.draw(120, 40);
+    assert_eq!(borders(&h, &term)[..4], ["orders ╔ LIT", "users ╭ plain", "addresses ╭ plain", "promo.coupons ┏ LIT"]);
+    assert!(lit(&term, "╍╍"), "a stub's heavy border keeps its dashes");
+}
+
+/// While the pointer previews a card, that card has the heavy border and the focused one is a
+/// card like the others: plain, or lit when it is related to the hovered one. The line at the
+/// bottom keeps naming the focused relation, and the focused card has its heavy border back when
+/// the pointer leaves.
+#[test]
+fn a_preview_takes_the_heavy_border_from_the_focused_card() {
+    let (mut h, _) = hovering();
+    h.keys("h");
+    let term = h.draw(120, 40);
+    let (focus, foot) = (borders(&h, &term), drawn(&h).focus_line);
+    let payments = card_at(&h, "payments");
+    assert!(hover(&mut h, payments));
+    let term = h.draw(120, 40);
+    let want = [
+        "orders ╔ LIT",
+        "users ╭ plain",
+        "addresses ╭ plain",
+        "promo.coupons ╭ plain",
+        "order_items ╭ plain",
+        "payments ┏ LIT",
+        "shipments ╭ plain",
+    ];
+    assert_eq!(borders(&h, &term), want, "the focused card is not related to it");
+    assert_eq!((focused(&h).as_str(), drawn(&h).focus_line), ("users", foot.clone()));
+    let screen = buffer_text(term.backend().buffer());
+    assert!(screen.contains("orders.user_id → users.id"), "the foot line:\n{screen}");
+    assert!(screen.contains("┏━┓ pointer") && !screen.contains("┏━┓ focus"), "the legend:\n{screen}");
+    // Over the start, every card is related to it: the focused one's border is thin and lit.
+    let orders = card_at(&h, "orders");
+    assert!(hover(&mut h, orders));
+    let term = h.draw(120, 40);
+    let cards = borders(&h, &term);
+    assert_eq!(cards[..2], ["orders ╔ LIT", "users ╭ LIT"]);
+    assert!(cards.iter().all(|c| c.ends_with(" LIT")), "{cards:?}");
+    // Over the focused card itself: as focus alone.
+    let users = card_at(&h, "users");
+    assert!(hover(&mut h, users));
+    let term = h.draw(120, 40);
+    assert_eq!(borders(&h, &term), focus);
+    let empty = empty_cell(&h);
+    hover(&mut h, payments);
+    h.draw(120, 40);
+    hover(&mut h, empty);
+    let term = h.draw(120, 40);
+    assert_eq!((borders(&h, &term), drawn(&h).focus_line), (focus, foot));
+    assert!(buffer_text(term.backend().buffer()).contains("┏━┓ focus"), "the legend");
+}
+
+/// The pointer over a line shows a relation, not a card's relations: the cards at its two ends
+/// have the thin lit border, none the heavy one. Over a shared stretch, every line's two ends.
+#[test]
+fn a_hovered_line_lights_the_borders_at_both_ends() {
+    let (mut h, _) = hovering();
+    h.keys("l");
+    let term = h.draw(120, 40);
+    assert_eq!(focused(&h), "order_items");
+    let cell = line_cell(&h, &term, &["users"]);
+    assert!(hover(&mut h, cell));
+    let term = h.draw(120, 40);
+    let want = [
+        "orders ╔ LIT",
+        "users ╭ LIT",
+        "addresses ╭ plain",
+        "promo.coupons ╭ plain",
+        "order_items ╭ plain",
+        "payments ╭ plain",
+        "shipments ╭ plain",
+    ];
+    assert_eq!(borders(&h, &term), want, "the focused card is at neither end");
+    let cell = line_cell(&h, &term, &["order_items", "payments", "shipments"]);
+    assert!(hover(&mut h, cell));
+    let term = h.draw(120, 40);
+    let want = [
+        "orders ╔ LIT",
+        "users ╭ plain",
+        "addresses ╭ plain",
+        "promo.coupons ╭ plain",
+        "order_items ╭ LIT",
+        "payments ╭ LIT",
+        "shipments ╭ LIT",
+    ];
+    assert_eq!(borders(&h, &term), want, "the focused card is at an end: thin like the others");
+}
+
+/// A table that references itself is not a card related to itself: the starting card's double
+/// border is lit, and its loop under the pointer lights no other card.
+#[test]
+fn a_self_reference_lights_the_starting_card_alone() {
+    let mut c = Cat::new();
+    c.table(1, "hr", "employees", &["id", "manager_id", "name", "team_id"]).nullable(1, 2);
+    c.table(2, "hr", "teams", &["id", "name"]);
+    c.fk("employees_manager_fk", 1, 2, 1, LinkState::Enforced);
+    c.fk("employees_team_fk", 1, 4, 2, LinkState::Enforced);
+    let mut h = open_with(c.done(), "hr.employees");
+    h.app.prefs.animations = Animations::Off;
+    hide_explorer(&mut h);
+    let term = h.draw(120, 40);
+    assert_eq!(borders(&h, &term), ["employees ╔ LIT", "teams ╭ LIT"]);
+    let cell = line_cell(&h, &term, &["employees"]);
+    assert!(hover(&mut h, cell));
+    let term = h.draw(120, 40);
+    assert_eq!(borders(&h, &term), ["employees ╔ LIT", "teams ╭ plain"]);
+}
+
+/// A card the view's edge cuts keeps the border it has whole on the part on screen; one out of
+/// the view draws nothing.
+#[test]
+fn a_card_cut_by_the_view_keeps_its_border() {
+    let mut h = shop_open();
+    h.app.prefs.animations = Animations::Off;
+    hide_explorer(&mut h);
+    h.keys("cc");
+    assert_eq!(h.app.tab().doc.relations.as_ref().unwrap().density, Density::All);
+    let term = h.draw(80, 24);
+    let cut = |h: &Harness| -> Vec<String> {
+        let b = drawn(h);
+        let r = h.app.tab().doc.relations.as_ref().unwrap();
+        let short = |(rect, i): &&(ratatui::layout::Rect, usize)| (rect.height as usize) < b.layout.cards[*i].h;
+        r.hits.iter().filter(short).map(|x| b.layout.cards[x.1].title.clone()).collect()
+    };
+    let cards = borders(&h, &term);
+    assert!(!cut(&h).is_empty() && cards.len() < 7, "cards cut and out of the view: {cards:?}");
+    assert!(cards.iter().all(|c| c.ends_with(" LIT")), "{cards:?}");
+    // The view scrolled so that the previewed card is cut at its top: its sides stay heavy.
+    let users = card_at(&h, "users");
+    h.mouse(MouseEventKind::ScrollDown, users.0, users.1);
+    h.draw(80, 24);
+    let users = card_at(&h, "users");
+    assert!(hover(&mut h, users));
+    let term = h.draw(80, 24);
+    assert!(cut(&h).contains(&"users".to_string()), "{:?}", cut(&h));
+    let cards = borders(&h, &term);
+    assert!(cards.contains(&"users ┃ LIT".to_string()), "{cards:?}");
+}
+
+/// The borders do not move: with `[ui] animations` on they are as with it off, in every frame of
+/// the sweep, for the focused card and for a preview.
+#[test]
+fn the_lit_borders_stand_still() {
+    for preview in [false, true] {
+        let shown = |animations: Animations, frames: u32| {
+            let (mut h, _) = hovering();
+            h.app.prefs.animations = animations;
+            h.keys("h");
+            h.draw(120, 40);
+            if preview {
+                let payments = card_at(&h, "payments");
+                hover(&mut h, payments);
+                h.draw(120, 40);
+            }
+            h.advance(shimmer::STEP * frames);
+            let term = h.draw(120, 40);
+            borders(&h, &term)
+        };
+        let off = shown(Animations::Off, 0);
+        let heavy = if preview { "payments ┏ LIT" } else { "users ┏ LIT" };
+        assert!(off.contains(&heavy.to_string()), "{off:?}");
+        for f in [0, 5, 10, 15, 30] {
+            assert_eq!(shown(Animations::On, f), off, "frame {f}, a preview: {preview}");
+        }
+    }
+}
+
+/// The preview of a card while another has the focus, at both sizes.
+#[test]
+fn snapshots_of_a_hovered_card() {
+    for (w, ht) in [(120, 40), (80, 24)] {
+        let mut h = shop_open();
+        h.app.prefs.animations = Animations::Off;
+        hide_explorer(&mut h);
+        h.draw(w, ht);
+        h.keys("h");
+        assert_eq!(focused(&h), "users");
+        h.draw(w, ht);
+        let items = card_at(&h, "order_items");
+        hover(&mut h, items);
+        assert_screen!(format!("relations_hover_card_en_{w}x{ht}"), Lang::En, h.draw(w, ht));
+    }
 }

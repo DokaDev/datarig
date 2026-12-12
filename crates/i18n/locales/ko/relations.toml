@@ -113,6 +113,7 @@
 "relations.stub.missing" = "없음"
 "relations.stub.missing_or_unseen" = "없거나 볼 수 없음"
 "relations.legend.borders" = "╔═╗ 시작 · ┏━┓ 초점"
+"relations.legend.borders_pointer" = "╔═╗ 시작 · ┏━┓ 포인터"
 "relations.legend.dashed" = "점선은 서버가 모든 행을 확인하지 않는 연결입니다 (검증 안 됨, 강제 안 됨, 꺼짐, 신뢰 안 됨)"
 "relations.legend.unknown" = "흐린 1, 0..1, N은 틀릴 수 있습니다: 그 근거를 읽지 못했습니다"
 "relations.count.one" = "{table} 행 1개"
