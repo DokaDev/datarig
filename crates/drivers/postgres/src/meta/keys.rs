@@ -15,7 +15,7 @@
 //! graph shows as a table it cannot name.
 
 use datarig_core::driver::keys::{
-    Collation, Generated, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links,
+    Collation, Generated, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links, TypesAlike,
 };
 use std::collections::BTreeMap;
 
@@ -57,6 +57,10 @@ pub(crate) struct ForeignRow {
     pub target_columns: Vec<i16>,
     pub validated: bool,
     pub enforced: bool,
+    /// The types of `columns` and of `target_columns`: a domain as the type under it, a type of
+    /// `pg_catalog` (and `citext`) by its name, any other by its number.
+    pub types: Vec<Option<String>>,
+    pub target_types: Vec<Option<String>>,
 }
 
 /// Whether the server checks a foreign key: never, for new rows only, or always.
@@ -66,6 +70,58 @@ pub(crate) fn link_state(validated: bool, enforced: bool) -> LinkState {
         (true, false) => LinkState::NotValidated,
         (true, true) => LinkState::Enforced,
     }
+}
+
+/// Whether a filter finds the rows a key from a column of type `child` to one of type `parent`
+/// joins (both as [`ForeignRow::types`] has them), each way. The key is checked with an operator
+/// of the parent's type; a filter reads the value shown as a literal of the type of the column
+/// it is on. So `char` pads (`'ab   '` is no `text` `'ab'`), `name` cuts a longer value, `date`
+/// drops the time, `float4` reads `0.1` as another number than `float8` does, and a time with a
+/// zone depends on the session's. `checked`: every row of the key was checked, so a child value
+/// the parent cannot hold is not there.
+fn alike(parent: &str, child: &str, checked: bool) -> TypesAlike {
+    let text = |t| matches!(t, "text" | "varchar");
+    let both = parent == child
+        || (text(parent) && text(child))
+        || matches!(
+            (parent, child),
+            ("int2" | "int4" | "int8" | "numeric", "int2" | "int4" | "int8")
+                | ("float8", "int2" | "int4")
+                | ("float4", "int2")
+                | ("inet" | "cidr", "inet" | "cidr")
+                | ("bit" | "varbit", "bit" | "varbit")
+        );
+    if both {
+        return TypesAlike::BOTH;
+    }
+    let referenced = match (parent, child) {
+        ("text" | "varchar", "citext" | "name") | ("bpchar" | "name", "varchar") | ("bpchar", "text") => true,
+        // Compared whole, where the filter cuts it: the same only for a value that fits.
+        ("name", "text") | ("date", "timestamp") => checked,
+        ("float8", "int8" | "numeric")
+        | ("float4", "float8")
+        | ("oid", "int2" | "int4" | "int8")
+        | ("timestamp", "date")
+        | ("interval", "time")
+        | ("macaddr8", "macaddr") => true,
+        _ => false,
+    };
+    let referencing = matches!((parent, child), ("date", "timestamp") | ("macaddr", "macaddr8"));
+    TypesAlike { referenced, referencing }
+}
+
+/// [`alike`] for every pair of columns of key `f`.
+fn types_alike(f: &ForeignRow) -> TypesAlike {
+    if f.types.len() != f.columns.len() || f.target_types.len() != f.target_columns.len() {
+        return TypesAlike::NEITHER;
+    }
+    let checked = f.validated && f.enforced;
+    f.types.iter().zip(&f.target_types).fold(TypesAlike::BOTH, |all, (c, p)| {
+        all.and(match (p, c) {
+            (Some(p), Some(c)) => alike(p, c, checked),
+            _ => TypesAlike::NEITHER,
+        })
+    })
 }
 
 /// The catalogue of the rows of the three statements, each in the order they come.
@@ -131,6 +187,7 @@ pub(crate) fn catalog(columns: Vec<ColumnRow>, indexes: Vec<IndexRow>, foreign: 
         .map(|f| {
             keys.mark(f.table, &f.columns, KeyKind::Foreign);
             Link {
+                types: types_alike(&f),
                 name: Some(f.name),
                 table: f.table,
                 columns: f.columns,

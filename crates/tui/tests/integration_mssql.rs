@@ -1556,3 +1556,57 @@ async fn a_peek_behind_a_locked_row_says_locked_and_reads_again() {
     app.dispatch(datarig_tui::app::action::Action::Quit);
     drop(app);
 }
+
+/// Following a key between two types on SQL Server (#922): the server takes a key only between
+/// columns of one type, length, scale and collation, so only an alias type differs by name. `g d`,
+/// `g r` and `K` show exactly the rows the key joins, trailing spaces included. Makes schema
+/// `zz_follow_types_<pid>` in `shop`, with an alias type, and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn following_a_key_between_types_shows_the_rows_it_joins() {
+    use follow_live::{Pair, wrong};
+    let Some(url) = url("following_a_key_between_types_shows_the_rows_it_joins") else { return };
+    let _schema = SCHEMA.write().await;
+    let s = format!("zz_follow_types_{}", std::process::id());
+    let pair = |name, parent, child, parents, children| Pair { name, parent, child, parents, children, open: "dr" };
+    let pairs = [
+        pair("alias", "varchar(20)", "alias", "(1, 'ab ')", "(1, 'ab', 1)"),
+        pair("char_char", "char(5)", "char(5)", "(1, 'ab')", "(1, 'ab ', 1)"),
+        pair("varbin", "varbinary(8)", "varbinary(8)", "(1, 0x61)", "(1, 0x6100, 1)"),
+        pair("real_real", "real", "real", "(1, 0.1)", "(1, 0.1, 1)"),
+    ];
+    let mut drop_all = String::new();
+    for p in &pairs {
+        drop_all += &format!("DROP TABLE IF EXISTS {s}.c_{0}; DROP TABLE IF EXISTS {s}.p_{0}; ", p.name);
+    }
+    drop_all += &format!("DROP TYPE IF EXISTS {s}.alias; IF SCHEMA_ID(N'{s}') IS NOT NULL EXEC (N'DROP SCHEMA {s}')");
+    let _undo = Undo(url.clone(), vec![drop_all.clone()]);
+    let mut batches =
+        vec![drop_all, format!("EXEC (N'CREATE SCHEMA {s}')"), format!("CREATE TYPE {s}.alias FROM varchar(20)")];
+    for p in &pairs {
+        let child = if p.child == "alias" { format!("{s}.alias") } else { p.child.to_string() };
+        batches.push(format!("CREATE TABLE {s}.p_{} (n int PRIMARY KEY, v {} UNIQUE)", p.name, p.parent));
+        batches.push(format!(
+            "CREATE TABLE {s}.c_{0} (id int PRIMARY KEY, v {child} UNIQUE REFERENCES {s}.p_{0} (v), pn int)",
+            p.name
+        ));
+        batches.push(format!("INSERT INTO {s}.p_{} VALUES {}", p.name, p.parents));
+        batches.push(format!("INSERT INTO {s}.c_{} VALUES {}", p.name, p.children));
+    }
+    setup(&url, &batches.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let (mut app, mut rx) = app_with(ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    });
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let mut all = Vec::new();
+    for p in &pairs {
+        all.extend(wrong(&mut app, &mut rx, &s, p).await);
+    }
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
+}

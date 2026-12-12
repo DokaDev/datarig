@@ -250,3 +250,110 @@ pub async fn peek(
     }
     peek_read(app, rx).await
 }
+
+/// A key between two column types: table `p_<name>` (`n`, `v`) and `c_<name>` (`id`, `v`, which
+/// references it, and `pn`: the `n` of the parent row the server's key joins the row to).
+pub struct Pair {
+    pub name: &'static str,
+    /// The type of the referenced column.
+    pub parent: &'static str,
+    /// The type of the column that references it.
+    pub child: &'static str,
+    /// The rows of `p_<name>`, as `VALUES` lists them.
+    pub parents: &'static str,
+    /// The rows of `c_<name>`.
+    pub children: &'static str,
+    /// The ways that must open (`d`, `r`): the types compare alike so. The other way a refusal is
+    /// as good as the rows.
+    pub open: &'static str,
+}
+
+/// Why `g d` and `g r` refuse a key whose types may compare otherwise.
+pub const OTHERWISE: [&str; 2] = [
+    "The row this one references cannot be found exactly: the key's columns compare otherwise than the columns \
+     they reference (another type)",
+    "The rows that reference this one cannot be found exactly: the key's columns compare otherwise than the \
+     columns they reference (another collation or type)",
+];
+
+/// The value of column `name` in each row of `rows`, sorted.
+fn column((columns, rows): (Vec<String>, Vec<Vec<Option<String>>>), name: &str) -> Vec<String> {
+    let c = columns.iter().position(|c| c == name).unwrap_or_else(|| panic!("no column {name} in {columns:?}"));
+    let mut v: Vec<String> = rows.into_iter().map(|r| r[c].clone().unwrap_or_default()).collect();
+    v.sort();
+    v
+}
+
+/// What the app gets wrong of key `p` in schema `s`: for every row of either table, `g r` (or
+/// `g d`) and `K` must show exactly the rows the key joins it to, or be refused; and the relation
+/// must not say "at most one" at the referencing end where a parent row has several. Empty: all
+/// right.
+pub async fn wrong(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>, s: &str, p: &Pair) -> Vec<String> {
+    let mut out = Vec::new();
+    let name = p.name;
+    rows_of(app, rx, &format!("SELECT id, v, pn FROM {s}.c_{name} ORDER BY id")).await;
+    let (_, children) = grid_rows(app);
+    let cell = |r: &[Option<String>], i: usize| r[i].clone().unwrap_or_default();
+    let links: Vec<(String, String)> = children.iter().map(|r| (cell(r, 0), cell(r, 2))).collect();
+    for (way, table, key, other) in [('r', "p", "n", "id"), ('d', "c", "id", "n")] {
+        let must_open = p.open.contains(way);
+        rows_of(app, rx, &format!("SELECT {key}, v FROM {s}.{table}_{name} ORDER BY {key}")).await;
+        let (_, rows) = grid_rows(app);
+        let console = app.tabs.active_index();
+        for (i, row) in rows.iter().enumerate() {
+            let at = cell(row, 0);
+            let mut want: Vec<String> = match way {
+                'r' => links.iter().filter(|(_, n)| *n == at).map(|(id, _)| id.clone()).collect(),
+                _ => links.iter().filter(|(id, _)| *id == at).map(|(_, n)| n.clone()).collect(),
+            };
+            want.sort();
+            let what = format!("{name}: {} <- {}: {key} {at}", p.parent, p.child);
+            match follow(app, rx, console, i, "v", way, None).await {
+                Followed::Opened { filter, said, .. } => {
+                    let got = match &app.tab().results {
+                        Results::Rows(_) => column(grid_rows(app), other),
+                        _ => vec![format!("error: {said}")],
+                    };
+                    if got != want {
+                        out.push(format!("{what}: g {way}: {filter}: {got:?}, the key joins {want:?}"));
+                    }
+                }
+                Followed::Refused(said) if must_open => out.push(format!("{what}: g {way} refused: {said}")),
+                // For its types, or for a value no filter writes (SQLite's kinds shown alike).
+                Followed::Refused(said) => assert!(
+                    said == OTHERWISE[usize::from(way == 'r')] || said.starts_with("Not filtered: "),
+                    "{what}: {said}"
+                ),
+            }
+            // `K` on a column that is part of a key peeks at the referenced row, else at the
+            // rows that reference this one.
+            match peek(app, rx, console, i, "v", None).await {
+                Peeked::Rows { columns, rows } => {
+                    let got = column((columns, rows), other);
+                    if got != want {
+                        out.push(format!("{what}: K ({way}): {got:?}, the key joins {want:?}"));
+                    }
+                }
+                Peeked::Text(_) if want.is_empty() => {}
+                Peeked::Text(said) => out.push(format!("{what}: K ({way}): {said}, the key joins {want:?}")),
+                Peeked::Refused(said) if must_open => out.push(format!("{what}: K ({way}) refused: {said}")),
+                Peeked::Refused(_) => {}
+            }
+            app.tab_mut().peek = None;
+        }
+        assert!(app.tabs.activate(console));
+    }
+    let keys = app.conns.iter().find_map(|(_, c)| c.keys.catalog()).expect("the keys").clone();
+    let graph = datarig_core::relations::build(&keys).expect("links read");
+    let child = keys.table_id(s, &format!("c_{name}")).expect("the child");
+    let edge = &graph.edges()[graph.outgoing(graph.node_of(child))[0]];
+    let many = links.iter().any(|(id, n)| links.iter().any(|(i, m)| n == m && i != id));
+    let end = edge.multiplicity.child;
+    if many && end != datarig_core::relations::Card::Many {
+        out.push(format!("{name}: {} <- {}: the count says {end:?}, a parent row has several", p.parent, p.child));
+    }
+    if p.open.contains('r') && !many && end != datarig_core::relations::Card::ZeroOrOne {
+        out.push(format!("{name}: {} <- {}: the count says {end:?}, the key is unique", p.parent, p.child));
+    }
+    out
+}

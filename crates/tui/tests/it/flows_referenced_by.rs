@@ -6,7 +6,7 @@
 use crate::common;
 
 use common::*;
-use datarig_core::driver::keys::{KeyCatalog, Link, LinkState, LinkTarget, Links};
+use datarig_core::driver::keys::{KeyCatalog, Link, LinkState, LinkTarget, Links, TypesAlike};
 use datarig_core::driver::structure::{RelationKind, TableStructure};
 use datarig_core::driver::{DbCommand, DbEvent, SchemaObjects};
 use datarig_i18n::Lang;
@@ -17,7 +17,7 @@ const EVENTS: u32 = 16_501;
 /// A link of `table`'s `columns` to `orders.id`, by constraint `name`.
 fn to_orders(name: &str, table: u32, columns: Vec<i16>) -> Link {
     let target = LinkTarget::Id { table: ORDERS, columns: vec![1] };
-    Link { name: Some(name.into()), table, columns, target, state: LinkState::Enforced }
+    Link { name: Some(name.into()), table, columns, target, state: LinkState::Enforced, types: TypesAlike::BOTH }
 }
 
 /// [`shop_keys`] with `analytics.events`: `order_items.order_id` and `analytics.events.order_id`

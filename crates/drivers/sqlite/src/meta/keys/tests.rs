@@ -113,6 +113,7 @@ fn a_link_keeps_its_columns_in_the_keys_order_and_names_its_target() {
                 columns: vec!["x".into(), "y".into()]
             },
             state: LinkState::Declared,
+            types: TypesAlike::BOTH,
         }
     );
     assert_eq!(k.names(), NameRule::Sqlite);
@@ -267,6 +268,24 @@ fn a_link_across_affinities_has_no_known_comparison() {
     let m = relations::build(&k).unwrap().edges()[0].multiplicity;
     assert_eq!((m.parent, m.child), (Card::One, Card::ZeroOrOne));
     assert_eq!(m.unknown, relations::Unknown::default());
+}
+
+/// `ANY` keeps a value as it comes in a `STRICT` table and turns text into a number in any other:
+/// between the two a link compares by no known rule; between two of a kind it does.
+#[test]
+fn any_compares_alike_only_where_both_tables_are_strict_or_neither_is() {
+    let known = |parent: &str, child: &str| {
+        let mut p = table(0, "p", &format!("CREATE TABLE p(id ANY UNIQUE) {parent}"), vec![col(0, "id", "ANY")]);
+        p.indexes = vec![index("sqlite_autoindex_p_1", "u", false, &[(0, "BINARY")])];
+        let sql = format!("CREATE TABLE c(strict ANY CHECK (strict <> 1) REFERENCES p(id)) {child}");
+        let mut c = table(1, "c", &sql, vec![col(0, "strict", "ANY")]);
+        c.foreign = vec![fk(&["strict"], "p", &["id"])];
+        catalog(vec![p, c], true).table(1).unwrap().columns[&0].collation.is_some()
+    };
+    assert!(!known("STRICT", ""));
+    assert!(!known("", "strict"));
+    assert!(known("STRICT", "STRICT"));
+    assert!(known("", ""));
 }
 
 /// The connect key read on a real (in-memory) database with `foreign_keys` off and on.

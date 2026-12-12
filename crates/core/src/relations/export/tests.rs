@@ -1,5 +1,5 @@
 use super::*;
-use crate::driver::keys::{Collation, KeyKind, KeySets, Link, LinkState};
+use crate::driver::keys::{Collation, KeyKind, KeySets, Link, LinkState, TypesAlike};
 use crate::relations::build;
 use crate::sql::complete::{ColumnInfo, Relation};
 
@@ -55,6 +55,7 @@ impl Fixture {
             columns: columns.to_vec(),
             target: LinkTarget::Id { table: to, columns: target.to_vec() },
             state: LinkState::Enforced,
+            types: TypesAlike::BOTH,
         });
         self
     }
@@ -67,6 +68,7 @@ impl Fixture {
             columns: vec![column],
             target: LinkTarget::Named { schema: schema.into(), table: table.into(), columns: vec![target.into()] },
             state: LinkState::Enforced,
+            types: TypesAlike::BOTH,
         });
         self
     }

@@ -27,11 +27,11 @@
 //! The file holds every table there is, and names compare as SQLite compares them (ASCII case
 //! ignored).
 
-use super::{SCHEMA, TableText, XColumn, XIndex, XKey, is_word, rowid_alias};
+use super::{SCHEMA, TableText, Tok, XColumn, XIndex, XKey, is_word, rowid_alias};
 use crate::values::kind_of;
 use datarig_core::driver::ValueKind;
 use datarig_core::driver::keys::{
-    Collation, Generated, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links, NameRule,
+    Collation, Generated, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links, NameRule, TypesAlike,
 };
 use datarig_core::driver::structure::ForeignKey;
 use std::collections::BTreeMap;
@@ -63,9 +63,9 @@ pub(super) fn catalog(tables: Vec<Listed>, checks_on: bool) -> KeyCatalog {
     out.set_names(NameRule::Sqlite);
     out.set_every_table();
     let mut links = Vec::new();
-    // Every column's collation and declared type, by table id and column number, set once the
-    // links are known.
-    let mut compare: BTreeMap<(u32, i16), (Option<String>, String)> = BTreeMap::new();
+    // Every column's collation and affinity, by table id and column number, set once the links
+    // are known.
+    let mut compare: BTreeMap<(u32, i16), (Option<String>, ValueKind)> = BTreeMap::new();
     for t in tables {
         let id = t.id;
         let number = |cid: i64| i16::try_from(cid).ok();
@@ -82,6 +82,7 @@ pub(super) fn catalog(tables: Vec<Listed>, checks_on: bool) -> KeyCatalog {
             }
         }
         let text = t.sql.as_deref().map(TableText::read).filter(|d| !virtual_table(d));
+        let strict = text.as_ref().is_some_and(strict);
         let mut in_pk: Vec<&XColumn> = t.columns.iter().filter(|c| c.pk > 0).collect();
         in_pk.sort_by_key(|c| c.pk);
         let indexes: Vec<XIndex> = t.indexes.iter().map(|(ix, _)| ix.clone()).collect();
@@ -93,7 +94,7 @@ pub(super) fn catalog(tables: Vec<Listed>, checks_on: bool) -> KeyCatalog {
             let Some(n) = number(c.cid) else { continue };
             out.set_not_null(id, n, c.not_null || (alias && c.pk > 0));
             let collation = text.as_ref().and_then(|d| d.compares_by(&c.name)).map(|s| s.to_ascii_uppercase());
-            compare.insert((id, n), (collation.clone(), c.type_name.clone()));
+            compare.insert((id, n), (collation.clone(), affinity(&c.type_name, strict)));
             collations.push((c.cid, collation));
         }
         // Whether index key `k` compares as its column does.
@@ -126,6 +127,9 @@ pub(super) fn catalog(tables: Vec<Listed>, checks_on: bool) -> KeyCatalog {
                 columns: from,
                 target: LinkTarget::Named { schema: SCHEMA.to_string(), table: fk.ref_table, columns: fk.ref_columns },
                 state: link_state(checks_on),
+                // `g d` compares as the key does; the other way, a pair of two affinities has no
+                // collation (below).
+                types: TypesAlike::BOTH,
             });
         }
         for (ix, keys) in &t.indexes {
@@ -149,8 +153,8 @@ pub(super) fn catalog(tables: Vec<Listed>, checks_on: bool) -> KeyCatalog {
         let Some(parent) = out.table_id(schema, table) else { continue };
         for (c, target) in l.columns.iter().zip(columns) {
             let Some(p) = out.column_number(parent, target) else { continue };
-            let declared = |key| compare.get(&key).map(|(_, ty)| affinity(ty));
-            if declared((l.table, *c)) != declared((parent, p))
+            let of = |key| compare.get(&key).map(|(_, affinity)| *affinity);
+            if of((l.table, *c)) != of((parent, p))
                 && let Some((collation, _)) = compare.get_mut(&(l.table, *c))
             {
                 *collation = None;
@@ -167,9 +171,18 @@ pub(super) fn catalog(tables: Vec<Listed>, checks_on: bool) -> KeyCatalog {
 }
 
 /// The affinity a declared type gives, by SQLite's rules: as the kind its values read as
-/// ([`kind_of`]), with no type at all the `BLOB` affinity (bytes), not `NUMERIC`.
-fn affinity(declared: &str) -> ValueKind {
-    if declared.trim().is_empty() { ValueKind::Bytes } else { kind_of(declared) }
+/// ([`kind_of`]), with no type at all the `BLOB` affinity (bytes), not `NUMERIC`; `ANY` has none
+/// either in a `STRICT` table, and is `NUMERIC` in any other.
+fn affinity(declared: &str, strict: bool) -> ValueKind {
+    let declared = declared.trim();
+    let none = declared.is_empty() || (strict && declared.eq_ignore_ascii_case("ANY"));
+    if none { ValueKind::Bytes } else { kind_of(declared) }
+}
+
+/// Whether `text` is of a `STRICT` table: the word is among the options after its columns.
+fn strict(text: &TableText) -> bool {
+    let end = text.tokens.iter().rposition(|t| t.kind == Tok::RParen).map_or(0, |i| i + 1);
+    text.tokens[end..].iter().any(|t| is_word(t, &text.src, "STRICT"))
 }
 
 /// Whether `text` is a `CREATE VIRTUAL TABLE`, whose list is the module's arguments, not columns.

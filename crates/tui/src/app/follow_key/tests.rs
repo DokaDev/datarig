@@ -2,7 +2,7 @@ use super::*;
 use crate::app::table_query::TableQuery;
 use crate::app::tabs::{TabKind, TabManager};
 use crate::widgets::editor::Editor;
-use datarig_core::driver::keys::{Collation, Link, LinkState, NameRule};
+use datarig_core::driver::keys::{Collation, Link, LinkState, NameRule, TypesAlike};
 use datarig_core::query::{ColumnKind, Filter, Query, TableName, Value};
 use datarig_core::sql::dialect::{DollarQuotes, MySqlMode};
 
@@ -25,6 +25,7 @@ fn link(name: &str, table: u32, columns: Vec<i16>, target: u32, target_columns: 
         columns,
         target: LinkTarget::Id { table: target, columns: target_columns },
         state: LinkState::Enforced,
+        types: TypesAlike::BOTH,
     }
 }
 
@@ -141,6 +142,25 @@ fn referencing_keys_compare_as_the_columns_they_reference() {
     assert_eq!(other(&k), [(table("invites"), Err(Blocked::Compares))]);
 }
 
+/// A key between types that may compare otherwise is refused the way they do, and only that way.
+#[test]
+fn keys_between_types_are_followed_only_the_ways_they_compare_alike() {
+    for (referenced, referencing) in [(true, false), (false, true), (false, false)] {
+        let mut k = KeyCatalog::default();
+        k.add_table(USERS, "shop", "users", cols(&["id", "email"]));
+        k.add_table(INVITES, "shop", "invites", cols(&["id", "email"]));
+        k.set_collation(USERS, 2, Collation::None);
+        k.set_collation(INVITES, 2, Collation::None);
+        let types = TypesAlike { referenced, referencing };
+        k.set_links(Links::Read(vec![Link { types, ..link("fk", INVITES, vec![2], USERS, vec![2]) }]));
+        let want = |alike| if alike { pairs(&[("email", 1)]) } else { Err(Blocked::Compares) };
+        let hops = found(&k, Way::Referenced, &traced(INVITES, &["id", "email"]), 1).unwrap();
+        assert_eq!(hops[0].pairs, want(referenced));
+        let hops = found(&k, Way::Referencing, &traced(USERS, &["id", "email"]), 1).unwrap();
+        assert_eq!(hops[0].pairs, want(referencing));
+    }
+}
+
 /// `g r` pairs the child's columns with this row's values of the columns referenced: a unique
 /// key that is not the primary key too.
 #[test]
@@ -198,6 +218,7 @@ fn stubs_and_unresolved_columns_are_blocked() {
         columns: vec![2],
         target: LinkTarget::Named { schema: "main".into(), table: table.into(), columns: vec![column.into()] },
         state: LinkState::Declared,
+        types: TypesAlike::BOTH,
     };
     k.set_links(Links::Read(vec![named("PARENT", "nope"), named("gone", "id")]));
     k.set_every_table();

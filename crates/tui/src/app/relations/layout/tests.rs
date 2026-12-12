@@ -1,5 +1,5 @@
 use super::*;
-use datarig_core::driver::keys::{Collation, KeyKind, KeySets, Link, LinkState};
+use datarig_core::driver::keys::{Collation, KeyKind, KeySets, Link, LinkState, TypesAlike};
 use datarig_core::relations::build;
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use std::collections::BTreeMap;
@@ -46,7 +46,14 @@ impl Cat {
     fn fk(&mut self, from: u32, column: i16, to: u32, target: i16) -> &mut Self {
         self.k.mark(from, &[column], KeyKind::Foreign);
         let target = LinkTarget::Id { table: to, columns: vec![target] };
-        self.links.push(Link { name: None, table: from, columns: vec![column], target, state: LinkState::Enforced });
+        self.links.push(Link {
+            name: None,
+            table: from,
+            columns: vec![column],
+            target,
+            state: LinkState::Enforced,
+            types: TypesAlike::BOTH,
+        });
         self
     }
 
@@ -54,7 +61,14 @@ impl Cat {
         self.k.mark(from, &[column], KeyKind::Foreign);
         let target =
             LinkTarget::Named { schema: schema.into(), table: table.into(), columns: vec![target.to_string()] };
-        self.links.push(Link { name: None, table: from, columns: vec![column], target, state: LinkState::Enforced });
+        self.links.push(Link {
+            name: None,
+            table: from,
+            columns: vec![column],
+            target,
+            state: LinkState::Enforced,
+            types: TypesAlike::BOTH,
+        });
         self
     }
 
@@ -384,6 +398,7 @@ fn no_two_lines_cross_in_generated_graphs() {
                 columns: vec![1],
                 target: LinkTarget::Id { table: 1, columns: vec![key] },
                 state: LinkState::Enforced,
+                types: TypesAlike::BOTH,
             });
         }
         let (k, g) = c.graph();
@@ -556,7 +571,14 @@ fn unknown_counts_are_marked() {
     k.add_table(2, "s", "b", [(1, "id".to_string())]);
     k.set_key_sets(2, KeySets { primary: Some(vec![1]), unique: Vec::new() });
     let target = LinkTarget::Id { table: 2, columns: vec![1] };
-    k.set_links(Links::Read(vec![Link { name: None, table: 1, columns: vec![2], target, state: LinkState::Enforced }]));
+    k.set_links(Links::Read(vec![Link {
+        name: None,
+        table: 1,
+        columns: vec![2],
+        target,
+        state: LinkState::Enforced,
+        types: TypesAlike::BOTH,
+    }]));
     let g = build(&k).expect("links read");
     let l = layout(&k, &g, 1, Density::Keys, Fit::Full, None, None, None).expect("a layout");
     check(&l);

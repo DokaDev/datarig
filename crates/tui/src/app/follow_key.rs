@@ -19,9 +19,9 @@
 //!
 //! Nothing opens, and the status line says why, when the row cannot be followed: no key through
 //! the cell or none referencing the table, a column of no known table, a key column not in the
-//! result (or in it twice), `g r` through a key whose columns may compare otherwise than the
-//! columns they reference (another collation, or on SQLite another affinity: the key is checked
-//! the parent's way, the filter would compare the child's), a NULL among the key's values, a new
+//! result (or in it twice), a key whose columns may compare otherwise than the columns they
+//! reference (types the driver does not know to agree that way, and for `g r` another collation:
+//! the filter would not find the rows the key joins), a NULL among the key's values, a new
 //! row or a key column with a change not saved, keys not read yet (or failed, or locked by a
 //! schema change not committed), a target the user cannot see or that does not exist, or a key
 //! naming columns its target does not have.
@@ -77,10 +77,10 @@ pub(crate) enum Blocked {
     NotInResult(String),
     /// A column of the row's table the key needs is in the result more than once.
     Twice(String),
-    /// `g r`: a column of the key may compare otherwise than the column it references (another
-    /// collation, or on SQLite another affinity), or how it compares is not known. The key is
-    /// checked the parent's way, a filter on the child compares the child's way: it could miss
-    /// rows that reference this one, or find rows that do not.
+    /// A column of the key may compare otherwise than the column it references (another type, or
+    /// for `g r` another collation), or how it compares is not known. The key is checked one way,
+    /// mostly the parent's, a filter compares as the column it is on does: it could miss rows
+    /// the key joins, or find others.
     Compares,
 }
 
@@ -201,6 +201,9 @@ pub(crate) fn hops(
                     End::Stub(_) => String::new(),
                 };
                 Err(Blocked::Unresolved(name))
+            }
+            (End::Table(_), Some(_), Some(_)) if way == Way::Referenced && !link.types.referenced => {
+                Err(Blocked::Compares)
             }
             (End::Table(_), Some(_), Some(_))
                 if way == Way::Referencing
@@ -506,7 +509,11 @@ impl App {
                 return Err(off(Label::FollowOffColumn, Msg::FollowTwice { column: column.clone() }));
             }
             Err(Blocked::Compares) => {
-                return Err(off(Label::FollowOffCompares, Msg::Label(Label::FollowComparesOtherwise)));
+                let why = match way {
+                    Way::Referenced => Label::FollowReferencedComparesOtherwise,
+                    Way::Referencing => Label::FollowComparesOtherwise,
+                };
+                return Err(off(Label::FollowOffCompares, Msg::Label(why)));
             }
         };
         let End::Table(table) = &h.end else { return Err(target_off(Msg::Label(Label::FollowUnseen))) };

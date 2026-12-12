@@ -59,7 +59,8 @@ pub struct Unknown {
     pub child_keys: bool,
     /// The parent's unique keys, or which of its columns the link names.
     pub parent_keys: bool,
-    /// How the values of a link column and of its target column compare (their collations).
+    /// How the values of a link column and of its target column compare (their types and
+    /// collations).
     pub comparison: bool,
 }
 
@@ -85,8 +86,9 @@ pub struct Unknown {
 ///
 /// When a fact is not read the answer is the weaker one and [`Unknown`] says which: nullability
 /// not known gives `ZeroOrOne` on the parent side; the child's keys, or a collation of a link or
-/// target column (a stub's too), not known give `Many` on the child side; the parent's keys not
-/// known (a stub, a table whose keys were not read) give `Many` on the parent side.
+/// target column (a stub's too), not known, or types that may compare otherwise
+/// ([`Link::types`]), give `Many` on the child side; the parent's keys not known (a stub, a table
+/// whose keys were not read) give `Many` on the parent side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Multiplicity {
     /// Parent rows for one child row.
@@ -371,10 +373,13 @@ fn multiplicity(k: &KeyCatalog, link: &Link, target: Option<&Resolved>) -> Multi
 }
 
 /// Whether every link column compares as its target column does (the target's columns
-/// `columns` of its own table `table`, in the link's order); `None` when a collation is not read
-/// or the columns do not pair one for one. On SQLite a link column of another affinity than its
+/// `columns` of its own table `table`, in the link's order); `None` when their types are not known
+/// to compare alike ([`Link::types`]), a collation is not read or the columns do not pair one for one. On SQLite a link column of another affinity than its
 /// target's has no collation read: not known.
 pub fn same_comparison(k: &KeyCatalog, link: &Link, table: u32, columns: &[i16]) -> Option<bool> {
+    if !link.types.referencing {
+        return None;
+    }
     let collation = |table: u32, n: &i16| -> Option<&Collation> { k.table(table)?.columns.get(n)?.collation.as_ref() };
     if columns.len() != link.columns.len() {
         return None;

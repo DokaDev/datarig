@@ -173,6 +173,31 @@ pub struct Link {
     /// The table referenced (the parent) and its columns, in the same order as `columns`.
     pub target: LinkTarget,
     pub state: LinkState,
+    pub types: TypesAlike,
+}
+
+/// Whether a filter finds the rows a [`Link`] joins, by the types of its columns alone (their
+/// collations apart, [`Collation`]). The server checks a key with one comparison, mostly the
+/// parent's; `column = value` compares as the column filtered does. Each side is `true` only for a
+/// pair of types the driver knows to agree on every value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TypesAlike {
+    /// The parent's columns equal to a child row's values find the row it references.
+    pub referenced: bool,
+    /// The child's columns equal to a parent row's values find the rows that reference it.
+    pub referencing: bool,
+}
+
+impl TypesAlike {
+    /// The types compare alike both ways.
+    pub const BOTH: Self = Self { referenced: true, referencing: true };
+    /// They may compare otherwise, or how they compare is not known.
+    pub const NEITHER: Self = Self { referenced: false, referencing: false };
+
+    /// Each way holds only where it holds for both (the pairs of columns of one key).
+    pub fn and(self, other: Self) -> Self {
+        Self { referenced: self.referenced && other.referenced, referencing: self.referencing && other.referencing }
+    }
 }
 
 /// The table a [`Link`] references and its columns, as the engine gives them.

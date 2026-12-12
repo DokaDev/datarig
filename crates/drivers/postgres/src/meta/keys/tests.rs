@@ -41,6 +41,8 @@ fn fk(table: u32, columns: &[i16], name: &str, target: u32, target_columns: &[i1
         target_columns: target_columns.to_vec(),
         validated: true,
         enforced: true,
+        types: vec![Some("int4".into()); columns.len()],
+        target_types: vec![Some("int4".into()); target_columns.len()],
     }
 }
 
@@ -178,6 +180,7 @@ fn foreign_keys_are_links_by_id() {
         columns: columns.to_vec(),
         target: LinkTarget::Id { table: target, columns: target_columns.to_vec() },
         state,
+        types: TypesAlike::BOTH,
     };
     assert_eq!(
         k.links(),
@@ -225,4 +228,68 @@ fn the_graph_reads_multiplicity_and_folds_partitions() {
     );
     assert_eq!(g.partitions(40), [41]);
     assert_eq!(g.neighbourhood(10).incoming.len(), 3);
+}
+
+/// Which way a key between two types is followed: both, only to the row referenced, only to
+/// the rows that reference, or neither (every pair not known).
+#[test]
+fn types_compare_alike_each_way() {
+    let ways = |parent, child| {
+        let t = alike(parent, child, true);
+        (t.referenced, t.referencing)
+    };
+    for (parent, child) in [
+        ("text", "varchar"),
+        ("varchar", "text"),
+        ("bpchar", "bpchar"),
+        ("int4", "int8"),
+        ("int8", "int2"),
+        ("numeric", "int8"),
+        ("float8", "int4"),
+        ("cidr", "inet"),
+        ("varbit", "bit"),
+        ("citext", "citext"),
+        ("16999", "16999"),
+    ] {
+        assert_eq!(ways(parent, child), (true, true), "{parent} <- {child}");
+    }
+    for (parent, child) in [
+        ("bpchar", "text"),
+        ("text", "citext"),
+        ("varchar", "name"),
+        ("name", "varchar"),
+        ("float4", "float8"),
+        ("float8", "int8"),
+        ("timestamp", "date"),
+        ("macaddr8", "macaddr"),
+    ] {
+        assert_eq!(ways(parent, child), (true, false), "{parent} <- {child}");
+    }
+    assert_eq!(ways("macaddr", "macaddr8"), (false, true));
+    for (parent, child) in [
+        ("text", "bpchar"),
+        ("name", "bpchar"),
+        ("float8", "float4"),
+        ("float4", "int4"),
+        ("float4", "numeric"),
+        ("timestamptz", "date"),
+        ("timestamptz", "timestamp"),
+        ("16999", "17000"),
+    ] {
+        assert_eq!(ways(parent, child), (false, false), "{parent} <- {child}");
+    }
+    // A value the filter would cut is there only while the key is not checked.
+    assert_eq!(ways("date", "timestamp"), (true, true));
+    assert_eq!(alike("date", "timestamp", false), TypesAlike { referenced: false, referencing: true });
+    assert_eq!(ways("name", "text"), (true, false));
+    assert_eq!(alike("name", "text", false), TypesAlike::NEITHER);
+    // One pair of columns takes the whole key; a type not read is not known.
+    let mut f = fk(20, &[1, 2], "k", 10, &[1, 2]);
+    assert_eq!(types_alike(&f), TypesAlike::BOTH);
+    (f.target_types[1], f.types[1]) = (Some("bpchar".into()), Some("text".into()));
+    assert_eq!(types_alike(&f), TypesAlike { referenced: true, referencing: false });
+    f.types[0] = None;
+    assert_eq!(types_alike(&f), TypesAlike::NEITHER);
+    f.types.clear();
+    assert_eq!(types_alike(&f), TypesAlike::NEITHER);
 }

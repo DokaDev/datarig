@@ -9,7 +9,8 @@
 //! `ORDINAL_POSITION`. A unique key marks its columns only when it is on whole columns: a key on
 //! a prefix (`b(10)`) or an expression does not make a column unique. The same statement reads
 //! whether each column is `NOT NULL` and its collation (none for a type without one), each table's primary key and unique keys on whole columns
-//! in their order, and its foreign keys ([`Links`]): each by its constraint name, its columns in
+//! in their order, its type (a key between two types is followed only where InnoDB stores their
+//! values alike, [`stored_alike`]), and its foreign keys ([`Links`]): each by its constraint name, its columns in
 //! `ORDINAL_POSITION` order and the database, table and columns it references by name, which
 //! the catalog finds by its [`NameRule`]. The server checks them on each write of a session
 //! with `foreign_key_checks` on, and never again rows written while a session had it off
@@ -40,15 +41,15 @@ use super::{HIDDEN, order_keys};
 use crate::engine::Family;
 use datarig_core::driver::DbError;
 use datarig_core::driver::keys::{
-    Collation, Generated, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links, NameRule,
+    Collation, Generated, KeyCatalog, KeyKind, KeySets, Link, LinkState, LinkTarget, Links, NameRule, TypesAlike,
 };
 use mysql_async::Conn;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One row of the statement: what it is (`L` the server's `lower_case_table_names`, `C` a
 /// column, `P` a primary key column, `F` a foreign key column, `U` a unique key part), its
-/// database and table, and six values by kind (`C`: the position, the name, `EXTRA`, the
-/// table's type, `IS_NULLABLE`, `COLLATION_NAME`; `P`: the position in the key, the column; `F`:
+/// database and table, and seven values by kind (`C`: the position, the name, `EXTRA`, the
+/// table's type, `IS_NULLABLE`, `COLLATION_NAME`, `COLUMN_TYPE`; `P`: the position in the key, the column; `F`:
 /// the position in the key, the column, the constraint's name, the database, table and column
 /// it references; `U`: the key, the column or NULL for an expression, the prefix length, the
 /// position in the key); `Z` has the server's time zone first; `J` (MariaDB) a column check's
@@ -64,29 +65,30 @@ pub(crate) type RawRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 /// The statement on a server of family `f`.
 pub(crate) fn statement(f: &dyn Family) -> String {
     let json = super::fill(f.catalogue_json_checks(), &[("hidden", HIDDEN)]);
     format!(
-        "SELECT 'L', '', '', CAST(@@lower_case_table_names AS CHAR), NULL, NULL, NULL, NULL, NULL \
-         UNION ALL SELECT 'Z', '', '', @@system_time_zone, NULL, NULL, NULL, NULL, NULL \
+        "SELECT 'L', '', '', CAST(@@lower_case_table_names AS CHAR), NULL, NULL, NULL, NULL, NULL, NULL \
+         UNION ALL SELECT 'Z', '', '', @@system_time_zone, NULL, NULL, NULL, NULL, NULL, NULL \
          UNION ALL SELECT 'C', c.TABLE_SCHEMA, c.TABLE_NAME, CAST(c.ORDINAL_POSITION AS CHAR), c.COLUMN_NAME, \
            c.EXTRA, t.TABLE_TYPE, c.IS_NULLABLE, \
-           CONVERT(c.COLLATION_NAME USING utf8mb4) \
+           CONVERT(c.COLLATION_NAME USING utf8mb4), c.COLUMN_TYPE \
          FROM information_schema.COLUMNS c JOIN information_schema.TABLES t \
            ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \
          WHERE c.TABLE_SCHEMA NOT IN {HIDDEN} \
          UNION ALL SELECT IF(k.REFERENCED_TABLE_NAME IS NULL, 'P', 'F'), k.TABLE_SCHEMA, k.TABLE_NAME, \
            CAST(k.ORDINAL_POSITION AS CHAR), k.COLUMN_NAME, k.CONSTRAINT_NAME, k.REFERENCED_TABLE_SCHEMA, \
-           k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME \
+           k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, NULL \
          FROM information_schema.KEY_COLUMN_USAGE k \
          WHERE k.TABLE_SCHEMA NOT IN {HIDDEN} \
            AND ((k.CONSTRAINT_NAME = 'PRIMARY' AND k.REFERENCED_TABLE_NAME IS NULL) \
              OR k.REFERENCED_TABLE_NAME IS NOT NULL) \
          UNION ALL SELECT 'U', x.TABLE_SCHEMA, x.TABLE_NAME, x.INDEX_NAME, x.COLUMN_NAME, \
-           CAST(x.SUB_PART AS CHAR), CAST(x.SEQ_IN_INDEX AS CHAR), NULL, NULL \
+           CAST(x.SUB_PART AS CHAR), CAST(x.SEQ_IN_INDEX AS CHAR), NULL, NULL, NULL \
          FROM information_schema.STATISTICS x \
          WHERE x.TABLE_SCHEMA NOT IN {HIDDEN} AND x.NON_UNIQUE = 0 AND x.INDEX_NAME <> 'PRIMARY'{json}"
     )
@@ -98,12 +100,14 @@ pub(crate) async fn load_keys(conn: &mut Conn, f: &dyn Family) -> Result<KeyCata
     catalog(rows)
 }
 
-/// A column of a table being built: its name, `EXTRA`, whether it is `NOT NULL`, its collation.
+/// A column of a table being built: its name, `EXTRA`, whether it is `NOT NULL`, its collation, its type
+/// (`COLUMN_TYPE`; empty when not said).
 struct Col {
     name: String,
     extra: String,
     not_null: bool,
     collation: Collation,
+    ty: String,
 }
 
 /// A table being built: whether it is a view, its columns by position.
@@ -111,6 +115,63 @@ struct Col {
 struct Table {
     view: bool,
     columns: BTreeMap<i16, Col>,
+}
+
+/// Whether InnoDB stores equal values of column types `a` and `b` (`COLUMN_TYPE`) alike, and only
+/// them, both of collation `by`: it checks a key by the values as stored (an `ENUM` by its
+/// number, a `DECIMAL` by its packed digits), where a filter compares them as SQL does. `false`
+/// for a pair it is not known of.
+fn stored_alike(a: &str, b: &str, by: &Collation) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    // The type's word, and what its parentheses hold.
+    let parts = |t: &str| -> (String, Vec<u32>, bool) {
+        let word = t.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default().to_ascii_lowercase();
+        let inner = t.split_once('(').and_then(|(_, r)| r.split_once(')')).map_or("", |(i, _)| i);
+        (word, inner.split(',').filter_map(|n| n.trim().parse().ok()).collect(), t.contains(" unsigned"))
+    };
+    let ((x, p, x_unsigned), (y, q, y_unsigned)) = (parts(a), parts(b));
+    // The bytes of `digits` decimal digits: nine in four bytes, the rest in as few as hold them.
+    let packed = |digits: u32| digits / 9 * 4 + (digits % 9).div_ceil(2);
+    let decimal = |p: &[u32]| match *p {
+        [m, d] => Some((packed(m.checked_sub(d)?), d)),
+        _ => None,
+    };
+    // A fraction of a second takes a byte for each two digits. A type with a comment is stored
+    // in the format of an older version.
+    let fraction = |t: &str, p: &[u32]| (!t.contains("/*")).then(|| p.first().copied().unwrap_or(0).div_ceil(2));
+    // One list of values goes on where the other ends: each has the same number in both.
+    let goes_on = |short: &str, long: &str| {
+        short.strip_suffix(')').is_some_and(|s| long.strip_prefix(s).is_some_and(|rest| rest.starts_with(',')))
+    };
+    match (x.as_str(), y.as_str()) {
+        // The display width says nothing of the value.
+        ("tinyint", "tinyint")
+        | ("smallint", "smallint")
+        | ("mediumint", "mediumint")
+        | ("int", "int")
+        | ("bigint", "bigint") => x_unsigned == y_unsigned,
+        ("float", "float") | ("double", "double") | ("varchar", "varchar") | ("char", "char") => true,
+        ("binary" | "varbinary", "binary" | "varbinary") => true,
+        ("char", "varchar") | ("varchar", "char") => pads(by),
+        ("decimal", "decimal") => decimal(&p).is_some() && decimal(&p) == decimal(&q),
+        ("datetime", "datetime") | ("timestamp", "timestamp") | ("time", "time") => {
+            fraction(a, &p).is_some() && fraction(a, &p) == fraction(b, &q)
+        }
+        ("bit", "bit") => matches!((&p[..], &q[..]), ([m], [n]) if m.div_ceil(8) == n.div_ceil(8)),
+        ("enum", "enum") | ("set", "set") => goes_on(a, b) || goes_on(b, a),
+        _ => false,
+    }
+}
+
+/// Whether collation `by` takes trailing spaces for nothing, as a `CHAR` is stored without them:
+/// every one but MySQL's `0900` ones and MariaDB's `nopad` ones.
+fn pads(by: &Collation) -> bool {
+    matches!(by, Collation::Named(n) if !n.contains("_0900_") && !n.contains("nopad") && n != "binary")
 }
 
 /// The catalog the statement's rows describe. A row the model has no words for (a kind, a
@@ -136,7 +197,7 @@ pub(crate) fn catalog(rows: Vec<RawRow>) -> Result<KeyCatalog, DbError> {
     type Check = (Option<String>, Option<String>, Option<String>);
     let mut checks: BTreeMap<(String, String), Vec<Check>> = BTreeMap::new();
     let position = |p: Option<&str>| p.and_then(|p| p.parse::<u32>().ok());
-    for (kind, schema, table, a, b, c, d, e, f) in rows {
+    for (kind, schema, table, a, b, c, d, e, f, g) in rows {
         match kind.as_str() {
             "L" => {
                 rule = Some(match a.as_deref() {
@@ -160,7 +221,8 @@ pub(crate) fn catalog(rows: Vec<RawRow>) -> Result<KeyCatalog, DbError> {
                 t.view = d.as_deref() == Some("VIEW");
                 // NULL: a type without a collation (a number, a date, a binary string).
                 let collation = f.map_or(Collation::None, Collation::Named);
-                t.columns.insert(position, Col { name, extra: c.unwrap_or_default(), not_null, collation });
+                let (extra, ty) = (c.unwrap_or_default(), g.unwrap_or_default());
+                t.columns.insert(position, Col { name, extra, not_null, collation, ty });
             }
             "P" => {
                 let (Some(n), Some(column)) = (position(a.as_deref()), b) else {
@@ -208,6 +270,8 @@ pub(crate) fn catalog(rows: Vec<RawRow>) -> Result<KeyCatalog, DbError> {
     }
     // The key sets of every table (not of a view), filled below.
     let mut sets: BTreeMap<u32, KeySets> = BTreeMap::new();
+    // Each column's type and collation, by table id and position.
+    let mut types: BTreeMap<(u32, i16), (String, Collation)> = BTreeMap::new();
     for (id, ((schema, name), t)) in (1u32..).zip(tables) {
         out.add_table(id, &schema, &name, t.columns.iter().map(|(n, c)| (*n, c.name.clone())));
         if t.view {
@@ -219,6 +283,7 @@ pub(crate) fn catalog(rows: Vec<RawRow>) -> Result<KeyCatalog, DbError> {
         for (n, c) in &t.columns {
             out.set_not_null(id, *n, c.not_null);
             out.set_collation(id, *n, c.collation.clone());
+            types.insert((id, *n), (c.ty.clone(), c.collation.clone()));
             if own.iter().any(|(k, l, x)| order_keys::json_check(k.as_deref(), l.as_deref(), x.as_deref(), &c.name)) {
                 out.set_json(id, *n);
             }
@@ -273,9 +338,18 @@ pub(crate) fn catalog(rows: Vec<RawRow>) -> Result<KeyCatalog, DbError> {
         let columns: Vec<&str> = parts.iter().map(|p| p.1.as_str()).collect();
         let Some((id, columns)) = numbers(&out, &schema, &table, &columns) else { continue };
         let (to_schema, to_table) = (parts[0].2.clone(), parts[0].3.clone());
+        let parent = out.table_id(&to_schema, &to_table);
+        let alike = columns.iter().zip(&parts).all(|(n, part)| {
+            let to = parent.and_then(|p| Some((p, out.column_number(p, &part.4)?)));
+            match (types.get(&(id, *n)), to.and_then(|to| types.get(&to))) {
+                (Some((child, by)), Some((parent, _))) => stored_alike(parent, child, by),
+                _ => false,
+            }
+        });
+        let types = if alike { TypesAlike::BOTH } else { TypesAlike::NEITHER };
         let target =
             LinkTarget::Named { schema: to_schema, table: to_table, columns: parts.into_iter().map(|p| p.4).collect() };
-        links.push(Link { name: Some(name), table: id, columns, target, state: LinkState::CheckedOnWrite });
+        links.push(Link { name: Some(name), table: id, columns, target, state: LinkState::CheckedOnWrite, types });
     }
     for (id, s) in sets {
         if !unknown.contains(&id) {
