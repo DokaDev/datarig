@@ -1,1 +1,0 @@
-- Clicking a selected file in the SSH key, SQLite, TLS, or SQL file picker now picks that file even when a different path is typed in the filter. Enter still accepts the typed path.
