@@ -14,6 +14,21 @@ opens or toggles, `r` reloads. The full key list is in the
 {{#include ../screens/explorer-structure.txt}}
 ```
 
+## Long lists
+
+While you scroll through a long list, the rows it is in stay at the top, under "＋ New
+connection", with a rule under them: the connection, the database, the schema and the group
+(Tables or Views), or the connection, the schema and the group where a server has no level
+between them (MySQL, MariaDB, SQLite). Inside an open table the table's row stays too, in the
+group's place when there are already four. In the other sections it is the section's head and the
+folders. A row is there only while its own row is scrolled away.
+
+In a terminal of fewer than 29 lines they share one line, such as `local-pg › appdb › public`,
+without the group. Where the explorer is too narrow for it, `…` stands for the middle.
+
+A click on one of these rows, or on a name of the line, selects that row and scrolls to it; a
+right click also opens its menu. `gg` goes back to the top of the list.
+
 ## Marks
 
 - A profile through an SSH tunnel carries the tunnel mark (`SSH` with icons off), and one with
@@ -107,6 +122,8 @@ Not supported: DDL of objects the explorer does not list (functions on their own
 - A double click on a row does what `Enter` does: a table opens in a tab, any other row opens
   or closes.
 - The wheel scrolls the list without moving the selection.
+- A click on a row kept at the top of a [long list](#long-lists) goes to it, also on its arrow,
+  which opens and closes nothing there.
 - A right click opens the row's menu.
 
 ## Layout

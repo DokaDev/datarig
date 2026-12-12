@@ -1,5 +1,5 @@
 //! The pointer over the workspace's small clickable targets (no dialog open): the explorer
-//! rows' arrows, the document tab bar's tabs, their `×` and scroll marks, the result tab strip, the paging arrows, the
+//! rows' arrows and its pinned rows, the document tab bar's tabs, their `×` and scroll marks, the result tab strip, the paging arrows, the
 //! parts of a table tab's query bar, the Plan
 //! tab's view names, the entries of the inspector's Row tab, the grid's cells and the Relations
 //! view's cards and lines. The one under the pointer is drawn highlighted (an inspector entry and
@@ -17,6 +17,9 @@ use ratatui::layout::Position;
 pub enum PointerOn {
     /// The arrow of an explorer row: the screen cell its `▸` is drawn on.
     Arrow(u16, u16),
+    /// A pinned row of the explorer, on its line or by its name on the path line: the screen line
+    /// and the row's index.
+    Pinned(u16, usize),
     /// A tab of the document tab bar, its `×` or a scroll mark.
     Tab(TabHit),
     /// A result tab of the strip: its statement (`None`: the Messages or Plan view).
@@ -72,7 +75,9 @@ impl App {
         let on = if l.too_small {
             None
         } else if l.tree.contains(at) {
-            self.explorer_arrow_at(m.column, m.row).map(|(x, y)| PointerOn::Arrow(x, y))
+            let pinned = self.explorer_pinned_at(&self.explorer_rows(), m.column, m.row);
+            let arrow = || self.explorer_arrow_at(m.column, m.row).map(|(x, y)| PointerOn::Arrow(x, y));
+            pinned.map(|i| PointerOn::Pinned(m.row, i)).or_else(arrow)
         } else if !self.tabs.is_empty() && l.detail_list.contains(at) {
             self.detail_entry_at(m.column, m.row).filter(|c| *c != self.tab().grid.col).map(PointerOn::Detail)
         } else if l.tab_bar.contains(at) {

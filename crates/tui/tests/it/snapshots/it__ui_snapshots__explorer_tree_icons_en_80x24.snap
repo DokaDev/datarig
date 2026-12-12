@@ -4,7 +4,7 @@ expression: "h.draw(w, hh).backend()"
 ---
 "╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
 "│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
-"│        ▾ 󱏈 Tables    ││  local-pg / datarig  127.0.0.1:55432                │"
+"│local-pg › … › shop   ││  local-pg / datarig  127.0.0.1:55432                │"
 "│          ▾ 󰓫 users   ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│" Hidden by multi-width symbols: [(41, " ")]
 "│               id  b…││  2▎SELECT * FROM shop.users WHERE id <= 8;           │"
 "│               email…││  3                                                   │"

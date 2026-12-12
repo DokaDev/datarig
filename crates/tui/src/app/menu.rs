@@ -949,7 +949,8 @@ impl App {
     }
 
     /// Right click on the explorer at (x, y): select the row there (blank space: the
-    /// "＋ New connection" row) and open its menu.
+    /// "＋ New connection" row; on a pinned row or its name: that row) and open its menu. Nothing
+    /// on the rule under the pinned rows and between their names.
     pub(super) fn open_context_menu(&mut self, x: u16, y: u16) {
         self.focus = Focus::Tree;
         self.explorer.filtering = false;
@@ -957,6 +958,10 @@ impl App {
         let i = match self.explorer_line(&rows, y) {
             Line::Row(i) => i,
             Line::Blank => 0,
+            Line::Pinned(_) | Line::Path | Line::Rule => match self.explorer_pinned_at(&rows, x, y) {
+                Some(i) => i,
+                None => return,
+            },
         };
         self.explorer.select(&rows, i);
         self.open_explorer_menu((x, y));
@@ -997,7 +1002,7 @@ impl App {
         let view = self.explorer_view(&rows);
         // A row the wheel scrolled away: the end of the list nearest to it.
         let last = usize::from(area.height.saturating_sub(1));
-        let at = view.line_of(i).unwrap_or(if i <= view.scroll { last.min(1) } else { last });
+        let at = view.line_of(i).unwrap_or(if i < view.top { last.min(1) } else { last });
         self.open_explorer_menu((area.x + 4, area.y + at as u16));
     }
 
