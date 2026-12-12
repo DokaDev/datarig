@@ -1,0 +1,1 @@
+- When Test connection cannot read the password from the keychain, the prompt now says the password is used for that test only, not that it is kept for this session.
