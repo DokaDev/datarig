@@ -16,12 +16,15 @@
 //! the same node while rows appear or disappear around it (a schema list arriving for another
 //! profile, an error line).
 
+pub mod view;
+
 use super::*;
 use crate::widgets::tree::{Node, Reveal, Tree, TreeAction};
 use datarig_core::driver::SessionContext;
 use datarig_core::driver::structure::StructureGroup;
 use datarig_core::profile::folder::FolderPath;
 use datarig_core::sql::complete::Catalog;
+use view::{Line, View};
 
 /// What a row of the explorer shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1255,6 +1258,16 @@ impl App {
         self.conns.connecting().max_by_key(|(_, c)| c.started).map(|(id, _)| id)
     }
 
+    /// Which of `rows` each line of the explorer shows, as the last frame laid them out.
+    pub(super) fn explorer_view(&self, rows: &[Row]) -> View {
+        View::of(rows, self.explorer.scroll, self.explorer.area.height.into())
+    }
+
+    /// What the explorer shows on the screen line `y` (above its rows: the first).
+    pub(super) fn explorer_line(&self, rows: &[Row], y: u16) -> Line {
+        self.explorer_view(rows).line(y.saturating_sub(self.explorer.area.y).into())
+    }
+
     /// The explorer row drawn at (x, y) (its index in `rows`) and whether (x, y) is on its
     /// arrow: the two cells of `▸ ` on a row that draws one.
     pub(super) fn explorer_hit(&self, rows: &[Row], x: u16, y: u16) -> Option<(usize, bool)> {
@@ -1262,8 +1275,7 @@ impl App {
         if !area.contains(ratatui::layout::Position::new(x, y)) {
             return None;
         }
-        // The first row is pinned; the others scroll below it.
-        let i = if y == area.y { 0 } else { 1 + self.explorer.scroll + usize::from(y - area.y - 1) };
+        let Line::Row(i) = self.explorer_line(rows, y) else { return None };
         let row = rows.get(i)?;
         let at = usize::from(x - area.x);
         let indent = row.depth * 2;

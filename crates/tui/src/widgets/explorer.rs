@@ -28,6 +28,7 @@
 
 use crate::app::action::{Action, ExplorerAction};
 use crate::app::environments::rules_parts;
+use crate::app::explorer::view::{Line, View};
 use crate::app::explorer::{Row, RowKind};
 use crate::app::hover::PointerOn;
 use crate::app::relations::{Referrer, referenced_by};
@@ -1040,35 +1041,29 @@ pub(crate) fn draw_explorer(app: &mut App, area: Rect, buf: &mut Buffer, focused
     if y >= bottom {
         return cursor;
     }
-    // The first row is pinned; the others scroll below it.
     let hover = match app.pointer_hover() {
         Some(PointerOn::Arrow(x, y)) => Some((x, y)),
         _ => None,
     };
     let mut lit = false;
-    let first = rows.first().cloned();
-    if let Some(r) = &first {
-        lit |= draw_row(app, r, Rect::new(area.x, y, area.width, 1), row_bg(&th, sel == 0, focused), hover, buf);
-    }
     let list = Rect::new(area.x, y, area.width, bottom - y);
     app.explorer.area = list;
+    let height = usize::from(list.height);
+    let view = match app.explorer.detached {
+        true => View::of(&rows, app.explorer.scroll, height),
+        false => View::showing(&rows, sel, app.explorer.scroll, height),
+    };
+    app.explorer.scroll = view.scroll;
+    for at in 0..height {
+        let line = Rect::new(list.x, list.y + at as u16, list.width, 1);
+        match view.line(at) {
+            Line::Row(i) => lit |= draw_row(app, &rows[i], line, row_bg(&th, i == sel, focused), hover, buf),
+            Line::Blank => break,
+        }
+    }
     y += 1;
     let h = (bottom - y) as usize;
     let n = rows.len().saturating_sub(1);
-    if sel > 0 && !app.explorer.detached {
-        let s = sel - 1;
-        if s < app.explorer.scroll {
-            app.explorer.scroll = s;
-        } else if h > 0 && s >= app.explorer.scroll + h {
-            app.explorer.scroll = s + 1 - h;
-        }
-    }
-    app.explorer.scroll = app.explorer.scroll.min(n.saturating_sub(h));
-    let scroll = app.explorer.scroll;
-    for (i, r) in rows.iter().enumerate().skip(1 + scroll).take(h) {
-        let ry = y + (i - 1 - scroll) as u16;
-        lit |= draw_row(app, r, Rect::new(area.x, ry, area.width, 1), row_bg(&th, i == sel, focused), hover, buf);
-    }
     // An arrow lit by the last move that this frame draws elsewhere (or not at all: the list
     // scrolled, a row closed) is no longer under the pointer.
     if hover.is_some() && !lit {

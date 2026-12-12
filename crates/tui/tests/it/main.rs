@@ -33,6 +33,7 @@ mod flows_environments;
 mod flows_explorer;
 mod flows_explorer_enter;
 mod flows_explorer_mouse;
+mod flows_explorer_scroll;
 mod flows_explorer_search;
 mod flows_explorer_sections;
 mod flows_export;
