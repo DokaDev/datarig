@@ -342,7 +342,10 @@ impl App {
         self.close_monitors(&which);
         let generation = self.tabs.next_generation();
         let mut ended = Vec::new();
+        let mut held = Vec::new();
         for t in self.tabs.iter_mut().filter(|t| which(t)) {
+            // A run that waited for the session never runs.
+            held.extend(t.exec.held.take());
             if let Some(s) = t.exec.session.take() {
                 s.close();
                 // What ran in it ends with it: its answers are never read (a new generation).
@@ -355,6 +358,11 @@ impl App {
         }
         for id in ended {
             self.settle_run_hints(id);
+        }
+        for q in held {
+            self.unstage_run(q.tab);
+            let name = self.profile(q.profile).map(|p| p.name.clone()).unwrap_or_default();
+            self.tab_status(q.tab, Notice::new(Msg::QueryQueuedDropped { name }, Level::Warning));
         }
     }
 

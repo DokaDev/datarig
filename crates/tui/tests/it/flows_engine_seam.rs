@@ -683,10 +683,9 @@ async fn a_queued_run_is_judged_in_the_profiles_last_language_before_connect() {
     assert_eq!(executes(&mut h), [vec!["SELECT 'a\\'".to_string(), "SELECT 2".to_string()]]);
 }
 
-/// `SELECT BIN_TO_UUID(a) FROM t` on a read-only MySQL profile is judged in the driver's
-/// default (MySQL) before the server said anything: it waits and runs once connected. When the
-/// server says it is MariaDB before `Connected`, the check made again right before it is sent
-/// refuses it (MariaDB has no such built-in).
+/// `SELECT BIN_TO_UUID(a) FROM t` on a read-only MySQL profile is judged in its
+/// own session's language, not before: it waits and runs once that session connected on MySQL.
+/// On MariaDB the check made then refuses it (MariaDB has no such built-in).
 #[tokio::test(flavor = "multi_thread")]
 async fn bin_to_uuid_runs_on_a_mysql_read_only_profile_before_connect() {
     let sql = "SELECT BIN_TO_UUID(a) FROM t";
@@ -702,6 +701,8 @@ async fn bin_to_uuid_runs_on_a_mysql_read_only_profile_before_connect() {
             h.meta_db("slow", DbEvent::Language(mariadb()));
         }
         h.meta_db("slow", DbEvent::Connected);
+        assert_held(&mut h, "for its own session");
+        tab_connects(&mut h, 0, if mariadb_said { on_mariadb() } else { on_mysql() });
         if mariadb_said {
             assert!(executes(&mut h).is_empty(), "refused once the server said MariaDB");
             assert!(matches!(tab_status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{:?}", tab_status(&h));
@@ -714,7 +715,7 @@ async fn bin_to_uuid_runs_on_a_mysql_read_only_profile_before_connect() {
 /// What became of a run on a read-only profile, at each step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Verdict {
-    /// Sent to the server (or, before connect, waiting to be).
+    /// Sent to the server.
     Runs,
     /// Refused before anything was sent.
     Refused,
@@ -723,9 +724,9 @@ enum Verdict {
 /// The profile's `driver` key (`mysql` or `mariadb`) and the server the MySQL driver reaches
 /// (it says MySQL or MariaDB with its first `Language`) are independent: on a read-only
 /// profile a call only one of them provides (`BIN_TO_UUID` MySQL's, `` `POINT`(1, 2) ``
-/// quoted MariaDB's) is judged before connect by the key's engine, judged again right before it
-/// is sent in what the server said, and judged in what the server said once connected: the key
-/// decides only what happens before the server answers.
+/// quoted MariaDB's) waits whatever the key, is judged right before it is sent in what the
+/// tab's own session said, and so once connected: the key decides only the language the text is
+/// shown in before the server answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_profile_key_and_the_servers_language_decide_independently() {
     use Verdict::{Refused, Runs};
@@ -739,31 +740,25 @@ async fn the_profile_key_and_the_servers_language_decide_independently() {
                 let (mut h, mut rx) = slow_harness_key(key, true, true);
                 let resolved = console_on_slow(&mut h, &mut rx).await;
                 let tab = h.app.tab().id;
-                let (language, on_key) =
-                    if key == "mariadb" { (mariadb(), on_mariadb) } else { (mysql(MySqlMode::default()), on_mysql) };
+                let language = if key == "mariadb" { mariadb() } else { mysql(MySqlMode::default()) };
                 assert_eq!(h.app.tab_language(tab), language, "{case}: the key's engine's");
                 h.sent();
                 run_all(&mut h, sql);
-                let before = if h.app.is_queued(tab) { Runs } else { Refused };
-                assert_eq!(before, on_key, "{case}: before connect");
-                if before == Refused {
-                    assert!(matches!(tab_status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{case}");
-                }
+                assert!(h.app.is_queued(tab), "{case}: waits before connect");
                 h.app.on_app_event(resolved);
-                h.meta_db("slow", DbEvent::Language(server.said().expect("a MySQL-family server")));
+                let said = server.said().expect("a MySQL-family server");
+                h.meta_db("slow", DbEvent::Language(said));
                 h.meta_db("slow", DbEvent::Connected);
+                assert_held(&mut h, &case);
+                tab_connects(&mut h, 0, (server, said));
                 let sent = executes(&mut h);
-                if before == Runs {
-                    let at_send = if sent.is_empty() { Refused } else { Runs };
-                    assert_eq!(at_send, on_server, "{case}: right before it is sent");
-                    if at_send == Runs {
-                        assert_eq!(sent, [[sql]], "{case}");
-                        done(&mut h);
-                    } else {
-                        assert!(matches!(tab_status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{case}");
-                    }
+                let at_send = if sent.is_empty() { Refused } else { Runs };
+                assert_eq!(at_send, on_server, "{case}: right before it is sent");
+                if at_send == Runs {
+                    assert_eq!(sent, [[sql]], "{case}");
+                    done(&mut h);
                 } else {
-                    assert!(sent.is_empty(), "{case}: a refused run is not sent later");
+                    assert!(matches!(tab_status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{case}");
                 }
                 // Connected: run once more.
                 h.app.focus = Focus::Editor;
@@ -1632,15 +1627,14 @@ fn a_read_only_mariadb_profile_says_why_it_refuses_a_mariadb_only_comment() {
 }
 
 /// A run queued before its profile connects, on a profile with the MySQL driver key whose server
-/// turns out to be MariaDB, is refused once the session says so, after the user's yes to its
-/// executable comment before connect: nothing of it is sent.
+/// turns out to be MariaDB, is refused once the session says so: nothing of it is sent, and
+/// nothing is asked before the server is known.
 #[test]
 fn a_queued_run_with_a_mariadb_only_comment_is_refused_once_the_server_is_mariadb() {
     let sql = "SELECT 1 /*M! , 2 */";
     let mut h = connecting_two();
     run_all(&mut h, sql);
-    assert!(h.app.overlays.run_confirm().is_some(), "asked about before connect");
-    h.keys("y");
+    assert!(h.app.overlays.run_confirm().is_none(), "not asked about before connect");
     assert!(h.app.is_queued(h.app.tab().id), "queued until the profile connects");
     h.meta_db("two", facts_of(Engine::MariaDb));
     h.meta_db("two", DbEvent::Language(mariadb()));
@@ -1913,6 +1907,7 @@ fn a_closed_sessions_refusal_does_not_stay() {
     h.app.focus = Focus::Editor;
     run_all(&mut h, sql);
     meta_says(&mut h, facts_of(Engine::MySql));
+    tab_connects(&mut h, 0, on_mysql());
     assert_eq!(executes(&mut h), [[sql]], "it runs on the new connection: {:?}", tab_status(&h));
 }
 
@@ -2020,8 +2015,8 @@ fn a_question_answered_after_the_rules_changed_is_asked_again_for_what_is_new() 
     h.meta_db("two", DbEvent::Language(mysql(MySqlMode::default())));
     h.db(DbEvent::Connected);
     h.app.focus = Focus::Editor;
-    // The tab's session opens and answers before it says what its server is.
     run_all(&mut h, "SELECT 1");
+    tab_connects(&mut h, 0, on_mysql());
     done(&mut h);
     h.sent();
     run_all(&mut h, "DROP TABLE t;\nDO BIN_TO_UUID(a);");
@@ -2038,11 +2033,12 @@ fn a_question_answered_after_the_rules_changed_is_asked_again_for_what_is_new() 
     assert_eq!(executes(&mut h), [["DROP TABLE t", "DO BIN_TO_UUID(a)"]]);
 }
 
-/// An approval covers what the user saw: a run whose `DROP` was confirmed under MariaDB's rules,
-/// queued while its profile connects again, asks again once the server is MySQL, where its
-/// `DO` of a quoted `DATABASE` (a stored function to MySQL) asks too, and nothing is sent.
+/// A run whose statements the two engines judge differently is not asked about while its profile
+/// connects again, though the profile's last language is MariaDB's: it is asked about once, for
+/// all its own session's engine asks about (on MySQL the `DO` of a quoted `DATABASE`, a stored
+/// function there, as well as the `DROP`).
 #[test]
-fn an_approval_under_one_engine_does_not_cover_what_another_asks_about() {
+fn a_run_the_engines_judge_differently_is_asked_about_once_on_its_own_session() {
     // The profile's server said it is MariaDB, then the profile was disconnected: its last
     // language is MariaDB's.
     let p = ConnectionConfig { name: "two".into(), driver: "mysql".into(), ..ConnectionConfig::test_db() };
@@ -2059,12 +2055,17 @@ fn an_approval_under_one_engine_does_not_cover_what_another_asks_about() {
         h.app.overlays.run_confirm().map(|c| c.items.iter().map(|d| d.index).collect()).unwrap_or_default()
     };
     run_all(&mut h, "DROP TABLE t;\nDO `DATABASE`();");
-    assert_eq!(asked(&h), [0], "MariaDB's rules ask about the DROP only");
-    h.keys("y");
-    assert!(h.app.is_queued(h.app.tab().id), "queued once confirmed");
+    assert!(asked(&h).is_empty(), "not asked before connect");
+    assert!(h.app.is_queued(h.app.tab().id), "queued for its profile");
     meta_says(&mut h, facts_of(Engine::MySql));
+    assert!(asked(&h).is_empty(), "not asked on the metadata session's word");
+    assert_held(&mut h, "for its session");
+    tab_connects(&mut h, 0, on_mysql());
     assert!(executes(&mut h).is_empty(), "nothing sent");
-    assert_eq!(asked(&h), [0, 1], "asked again: MySQL asks about the DO");
+    assert_eq!(asked(&h), [0, 1], "asked once, about both");
+    h.seen();
+    h.keys("y");
+    assert_eq!(executes(&mut h), [["DROP TABLE t", "DO `DATABASE`()"]]);
 }
 
 /// Questions are asked one at a time: two tabs whose runs waited for their profile to connect
@@ -2157,6 +2158,7 @@ fn judged_sent(h: &mut Harness, i: usize) -> Vec<Option<datarig_core::sql::risk:
 /// (one engine, its metadata session's reports agree); the driver refuses it once the session
 /// found two engines, the refusal is worded, and run again it is judged on both: it asks
 /// first, and goes with both.
+/// The first run is one both engines judge alike: any other waits for the session's word.
 #[test]
 fn a_run_judged_before_its_session_named_two_engines_is_refused_and_judged_anew() {
     use datarig_core::sql::risk::mysql::Judged;
@@ -2166,7 +2168,7 @@ fn a_run_judged_before_its_session_named_two_engines_is_refused_and_judged_anew(
     meta_says(&mut h, facts_of(Engine::MySql));
     h.app.focus = Focus::Editor;
     let sql = "DO BIN_TO_UUID(a)";
-    run_all(&mut h, sql);
+    run_all(&mut h, "SELECT 1");
     assert!(h.app.overlays.run_confirm().is_none(), "one engine: not asked");
     let query = h.roles().iter().rposition(|r| *r == SessionRole::Query).expect("a query session");
     assert_eq!(judged_sent(&mut h, query), [Some(Judged::Own)]);
@@ -2180,7 +2182,7 @@ fn a_run_judged_before_its_session_named_two_engines_is_refused_and_judged_anew(
     let shown = h.status(400, 45);
     let start: String = want.chars().take(30).collect();
     assert!(shown.contains(&start), "{shown}");
-    // Run again: judged on both, it asks, and goes with both.
+    // The next run: judged on both, it asks, and goes with both.
     run_all(&mut h, sql);
     assert!(h.app.overlays.run_confirm().is_some(), "asked: two engines");
     h.keys("y");
@@ -2492,46 +2494,235 @@ fn a_sibling_server_is_noticed_once() {
     }
 }
 
-/// The first run of a tab goes to a session that has not said what it reached: it is judged on
-/// the profile's metadata session and goes with the dialect it was read in, so the driver of a
-/// session of another engine or sql mode refuses it. Run again, it is judged on the tab's own
-/// session: what that one asks about asks first.
+// ── A run whose verdict only the tab's own session can say ──────────────────────────────────
+
+/// A MySQL-driver profile `two` in an environment of `rules`, whose metadata session reached
+/// `meta`; no tab has a session yet.
+fn first_run_on(meta: (Engine, Language), rules: Policy) -> Harness {
+    let p = ConnectionConfig {
+        name: "two".into(),
+        driver: "mysql".into(),
+        policy: Some("env".into()),
+        ..ConnectionConfig::test_db()
+    };
+    let mut cfg = Config { connections: vec![p], ..Config::default() };
+    cfg.policies.insert("env", rules);
+    let mut h = Harness::with_driver(&cfg, Lang::En, driver(true));
+    h.meta_db("two", facts_of(meta.0));
+    h.meta_db("two", DbEvent::Language(meta.1));
+    h.meta_db("two", DbEvent::Connected);
+    h.app.focus = Focus::Editor;
+    h.sent();
+    h
+}
+
+/// The session of tab `index` says what it reached, then that it connected.
+fn tab_connects(h: &mut Harness, index: usize, own: (Engine, Language)) {
+    h.tab_db(index, facts_of(own.0));
+    h.tab_db(index, DbEvent::Language(own.1));
+    h.tab_db(index, DbEvent::Connected);
+}
+
+fn on_mysql() -> (Engine, Language) {
+    (Engine::MySql, mysql(MySqlMode::default()))
+}
+
+fn on_mariadb() -> (Engine, Language) {
+    (Engine::MariaDb, mariadb())
+}
+
+/// The run of the active tab is held for its session: nothing sent, no question, and the tab
+/// says what it waits for.
+fn assert_held(h: &mut Harness, what: &str) {
+    assert!(h.app.overlays.run_confirm().is_none(), "{what}: not asked before its session connected");
+    assert!(executes(h).is_empty(), "{what}: nothing sent before its session connected");
+    assert!(h.app.is_queued(h.app.tab().id), "{what}: it waits");
+    assert!(matches!(tab_status(h), Some(Msg::QueryHeldForSession { .. })), "{what}: {:?}", tab_status(h));
+}
+
+/// A tab's first run that its session may judge otherwise than the profile's metadata session
+/// waits for the tab's own session, and is judged once, on what that one said: it asks first
+/// where that session's engine or sql mode asks, and is sent once the answer is yes.
 #[test]
-fn a_first_run_goes_with_the_dialect_it_was_judged_in_and_is_judged_anew() {
+fn a_first_run_waits_for_its_own_session_and_is_judged_on_it() {
     let spaced = MySqlMode { ignore_space: true, ..MySqlMode::default() };
-    let plain = mysql(MySqlMode::default());
     for (meta, own, sql) in [
-        ((Engine::MySql, plain), (Engine::MariaDb, mariadb()), "DO BIN_TO_UUID(a)"),
-        ((Engine::MariaDb, mariadb()), (Engine::MySql, plain), "DO `DATABASE`()"),
-        ((Engine::MySql, mysql(spaced)), (Engine::MySql, plain), "DO NOW ()"),
+        (on_mysql(), on_mariadb(), "DO BIN_TO_UUID(a)"),
+        (on_mariadb(), on_mysql(), "DO `DATABASE`()"),
+        ((Engine::MySql, mysql(spaced)), on_mysql(), "DO NOW ()"),
     ] {
-        let p = ConnectionConfig { name: "two".into(), driver: "mysql".into(), ..ConnectionConfig::test_db() };
-        let cfg = Config { connections: vec![p], ..Config::default() };
-        let mut h = Harness::with_driver(&cfg, Lang::En, driver(true));
-        h.meta_db("two", facts_of(meta.0));
-        h.meta_db("two", DbEvent::Language(meta.1));
-        h.meta_db("two", DbEvent::Connected);
+        let mut h = first_run_on(meta, Policy::default());
+        run_all(&mut h, sql);
+        assert_held(&mut h, sql);
+        assert_eq!(query_sessions(&h), 1, "{sql}: its session opens");
+        let shown = h.status(80, 24);
+        assert!(shown.contains("Waiting for this tab's session to connect (Ctrl+C cancels)"), "{shown}");
+        tab_connects(&mut h, 0, own);
+        assert!(h.app.overlays.run_confirm().is_some(), "{sql}: asked on the tab's own session");
+        assert!(executes(&mut h).is_empty(), "{sql}: nothing sent before the answer");
+        assert!(tab_status(&h).is_none() && status(&h).is_none(), "{sql}: it waits no longer: {:?}", status(&h));
+        h.seen();
+        h.keys("y");
+        assert_eq!(executes(&mut h), [[sql]], "{sql}: sent once");
+        let query = h.roles().iter().rposition(|r| *r == SessionRole::Query).expect("a query session");
+        let read_in = h.driver.sessions.lock().unwrap()[query].read_in.clone();
+        assert_eq!(read_in, [Some(own.1.dialect())], "{sql}: judged in its session's dialect");
+    }
+}
+
+/// The other way round: what the metadata session's engine would ask about and the tab's own
+/// does not is sent without a question, once the tab's session connected.
+#[test]
+fn a_first_run_its_own_session_does_not_ask_about_is_sent_without_a_question() {
+    for (meta, own, sql) in [
+        (on_mariadb(), on_mysql(), "DO BIN_TO_UUID(a)"),
+        (on_mysql(), on_mariadb(), "DO `DATABASE`()"),
+        (on_mysql(), on_mysql(), "DO BIN_TO_UUID(a)"),
+    ] {
+        let mut h = first_run_on(meta, Policy::default());
+        run_all(&mut h, sql);
+        assert_held(&mut h, sql);
+        tab_connects(&mut h, 0, own);
+        assert!(h.app.overlays.run_confirm().is_none(), "{sql}: not asked");
+        assert_eq!(executes(&mut h), [[sql]], "{sql}: sent");
+        assert!(!h.app.is_queued(h.app.tab().id), "{sql}: nothing waits");
+    }
+}
+
+/// A run every session of the profile judges alike is judged and sent at once, as before: a
+/// read, a write, and what asks whatever the server is. So is every run of PostgreSQL's.
+#[test]
+fn a_run_every_session_judges_alike_does_not_wait() {
+    for sql in ["SELECT 1", "SELECT count(*), now() FROM t WHERE a = 'b'", "INSERT INTO t VALUES (1)"] {
+        let mut h = first_run_on(on_mysql(), Policy::default());
+        run_all(&mut h, sql);
+        assert_eq!(executes(&mut h), [[sql]], "{sql}: sent to the session that opens");
+    }
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    run_all(&mut h, "DROP TABLE t");
+    assert!(h.app.overlays.run_confirm().is_some(), "asked at once");
+    assert_eq!(query_sessions(&h), 0, "no session opens for a question");
+    let mut h = connected_in(Engine::Postgres, "plain");
+    run_all(&mut h, "SELECT bin_to_uuid(a), now () FROM t");
+    assert_eq!(executes(&mut h).len(), 1, "PostgreSQL's is sent");
+}
+
+/// A held run judged on a read-only profile is refused by its own session's rules; with manual
+/// commit it gets the transaction its own session's rules open for it.
+#[test]
+fn a_held_run_is_refused_or_given_its_transaction_by_its_own_sessions_rules() {
+    let sql = "SELECT BIN_TO_UUID(a) FROM t";
+    let mut h = first_run_on(on_mysql(), Policy { read_only: true, ..Policy::default() });
+    run_all(&mut h, sql);
+    assert_held(&mut h, "read-only");
+    tab_connects(&mut h, 0, on_mariadb());
+    assert!(executes(&mut h).is_empty(), "refused");
+    assert!(matches!(tab_status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{:?}", tab_status(&h));
+    for (own, step) in [(on_mariadb(), TxStep::Open), (on_mysql(), TxStep::ReadOnly)] {
+        let mut h = first_run_on(on_mysql(), Policy { commit: CommitRule::Manual, ..Policy::default() });
+        run_all(&mut h, sql);
+        assert_held(&mut h, "manual commit");
+        tab_connects(&mut h, 0, own);
+        let sent: Vec<TxRule> = h
+            .sent()
+            .into_iter()
+            .filter_map(|c| if let DbCommand::Execute { tx, .. } = c { Some(tx) } else { None })
+            .collect();
+        assert!(matches!(&sent[..], [TxRule::Manual { steps, .. }] if steps[..] == [step]), "{own:?}: {sent:?}");
+    }
+}
+
+/// `Ctrl+C` drops a held run before anything was sent; its session goes on opening, and the
+/// next run of the tab goes to it. While it waits, another run of the tab is refused as busy.
+#[test]
+fn a_held_run_is_cancelled_before_anything_is_sent() {
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    run_all(&mut h, "DO BIN_TO_UUID(a)");
+    assert_held(&mut h, "first");
+    h.app.run(vec!["SELECT 2".into()]);
+    assert!(executes(&mut h).is_empty(), "the tab is busy");
+    assert!(h.app.is_queued(h.app.tab().id), "the first still waits");
+    h.app.cancel();
+    assert_eq!(tab_status(&h), Some(Msg::Label(Label::QueryCancelled)));
+    assert!(!h.app.is_queued(h.app.tab().id));
+    tab_connects(&mut h, 0, on_mariadb());
+    assert!(h.app.overlays.run_confirm().is_none() && executes(&mut h).is_empty(), "it never runs");
+    run_all(&mut h, "SELECT 2");
+    assert_eq!(executes(&mut h), [["SELECT 2"]]);
+    assert_eq!(query_sessions(&h), 1, "on the session that opened for the first");
+}
+
+/// The session of a held run does not open: the run never runs, the tab shows why, and the next
+/// run opens another session.
+#[test]
+fn a_held_run_whose_session_does_not_open_never_runs() {
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    run_all(&mut h, "DO BIN_TO_UUID(a)");
+    assert_held(&mut h, "first");
+    h.tab_db(0, DbEvent::ConnectFailed { error: DbError::Server("Too many connections".into()), auth: false });
+    assert!(!h.app.is_queued(h.app.tab().id), "nothing waits");
+    assert!(matches!(tab_status(&h), Some(Msg::ConnFailed { .. })), "{:?}", tab_status(&h));
+    assert!(executes(&mut h).is_empty());
+    run_all(&mut h, "DO BIN_TO_UUID(a)");
+    assert_eq!(query_sessions(&h), 2, "another session opens");
+    tab_connects(&mut h, 0, on_mysql());
+    assert_eq!(executes(&mut h), [["DO BIN_TO_UUID(a)"]], "only the second run");
+}
+
+/// The connection of a held run's tab ends (the profile disconnects): the run never runs, also
+/// not once the profile connects again, and the tab says so.
+#[test]
+fn a_held_run_is_dropped_with_its_connection() {
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    run_all(&mut h, "DO BIN_TO_UUID(a)");
+    assert_held(&mut h, "first");
+    h.app.dispatch(Action::DisconnectCurrent);
+    assert!(!h.app.is_queued(h.app.tab().id), "nothing waits");
+    assert_eq!(tab_status(&h), Some(Msg::Label(Label::QueryCancelled)), "as a run waiting for its profile");
+    run_all(&mut h, "SELECT 2");
+    meta_says(&mut h, facts_of(Engine::MySql));
+    assert_eq!(executes(&mut h), [["SELECT 2"]], "only the new run");
+}
+
+/// Held runs of two tabs, each asked about by its own session: one question at a time, the
+/// second once the first is answered. A tab closed while its run waits takes the run with it.
+#[test]
+fn held_runs_of_several_tabs_are_asked_about_in_turn() {
+    let sql = "DO BIN_TO_UUID(a)";
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    run_all(&mut h, sql);
+    for _ in 0..2 {
+        h.app.dispatch(Action::NewTab);
         h.app.focus = Focus::Editor;
         run_all(&mut h, sql);
-        let query = h.roles().iter().rposition(|r| *r == SessionRole::Query).expect("a query session");
-        assert_eq!(h.sent_to(query).len(), 1, "{sql}: sent to the session that opens");
-        let read_in = h.driver.sessions.lock().unwrap()[query].read_in.clone();
-        assert_eq!(read_in, [Some(meta.1.dialect())], "{sql}: with the dialect it was judged in");
-        h.tab_db(0, facts_of(own.0));
-        h.tab_db(0, DbEvent::Language(own.1));
-        let id = h.app.tab().exec.query_id;
-        h.tab_db(0, DbEvent::Failed { id, error: DbError::JudgedOtherwise, cancelled: false });
-        assert!(h.app.tab().exec.running.is_none(), "{sql}: the run ended");
-        let want = h.app.i18n.label(Label::EngineJudgedOtherwise).to_string();
-        let start: String = want.chars().take(30).collect();
-        let shown = h.status(400, 45);
-        assert!(shown.contains(&start), "{sql}: {shown}");
-        run_all(&mut h, sql);
-        assert!(h.app.overlays.run_confirm().is_some(), "{sql}: asked on the tab's own session");
-        assert!(h.sent_to(query).is_empty(), "{sql}: nothing sent before the answer");
-        h.keys("y");
-        assert_eq!(h.sent_to(query).len(), 1, "{sql}: sent after the yes");
-        let read_in = h.driver.sessions.lock().unwrap()[query].read_in.clone();
-        assert_eq!(read_in.last(), Some(&Some(own.1.dialect())), "{sql}: judged in its session's dialect");
+        assert_held(&mut h, "another tab");
     }
+    let third = h.app.tab().id;
+    tab_connects(&mut h, 0, on_mariadb());
+    let asked = |h: &Harness| h.app.overlays.run_confirm().map(|c| c.tab);
+    let (first, second) = (h.app.tabs.iter().next().unwrap().id, h.app.tabs.iter().nth(1).unwrap().id);
+    assert_eq!(asked(&h), Some(first));
+    tab_connects(&mut h, 1, on_mariadb());
+    assert_eq!(asked(&h), Some(first), "no question replaces another");
+    h.seen();
+    h.keys("n");
+    assert_eq!(asked(&h), Some(second), "the next, once the first is answered");
+    h.seen();
+    h.keys("y");
+    assert_eq!(executes(&mut h), [[sql]], "the second runs, the first does not");
+    assert!(h.app.is_queued(third), "the third still waits for its session");
+}
+
+/// A run the driver found judged otherwise than its session judges it (the last check, when the
+/// session's word changed after the run was sent) ends with the reason, and nothing is sent.
+#[test]
+fn a_run_its_session_judges_otherwise_is_worded() {
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    run_all(&mut h, "SELECT 1");
+    let id = h.app.tab().exec.query_id;
+    h.tab_db(0, DbEvent::Failed { id, error: DbError::JudgedOtherwise, cancelled: false });
+    assert!(h.app.tab().exec.running.is_none(), "the run ended");
+    let want: String = h.app.i18n.label(Label::EngineJudgedOtherwise).to_string().chars().take(30).collect();
+    let shown = h.status(400, 45);
+    assert!(shown.contains(&want), "{shown}");
 }

@@ -1019,3 +1019,34 @@ fn only_the_settings_an_apply_refusal_names_keep_pending_changes() {
         }
     }
 }
+
+/// Which statements the sessions of a profile may judge differently: on the MySQL family a call
+/// one engine has and the other does not, a built-in written with a blank before its
+/// parenthesis, and MariaDB's own executable comment; nothing every session judges alike, and
+/// nothing on an engine whose sessions read their text one way. Judged on both engines already,
+/// only the sql mode is left to tell them apart.
+#[test]
+fn which_statements_the_sessions_of_a_profile_may_judge_differently() {
+    use crate::sql::risk::mysql::Judged::{Own, WithSibling};
+    let calls = ["DO BIN_TO_UUID(a)", "SELECT BIN_TO_UUID(a) FROM t", "DO `DATABASE`()"];
+    let spaced = ["DO NOW ()", "SELECT COUNT (*) FROM t"];
+    let comment = "SELECT 1 /*M! , 2 */";
+    let alike = ["SELECT 1", "SELECT count(*), now() FROM t", "INSERT INTO t VALUES (1)", "DROP TABLE t", "COMMIT", ""];
+    for key in ["mysql", "mariadb"] {
+        let e = expected(key);
+        for sql in calls.iter().chain(&spaced).chain([&comment]) {
+            assert!(sessions_may_differ(&e, Own, sql), "{key}: {sql}");
+        }
+        for sql in alike {
+            assert!(!sessions_may_differ(&e, Own, sql), "{key}: {sql}");
+        }
+        for sql in spaced {
+            assert!(sessions_may_differ(&e, WithSibling, sql), "{key}: {sql}");
+        }
+    }
+    for key in ["postgres", "sqlite", "sqlserver", "redis"] {
+        for sql in calls.iter().chain(&spaced).chain([&comment]).chain(&alike) {
+            assert!(!sessions_may_differ(&expected(key), Own, sql), "{key}: {sql}");
+        }
+    }
+}
