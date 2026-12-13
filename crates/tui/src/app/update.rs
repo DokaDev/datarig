@@ -1362,7 +1362,15 @@ impl App {
                 Results::Rows(rs) => t.grid.click(x, y, rs.rows.len()),
                 _ => false,
             };
-            if hit && double {
+            if hit && m.modifiers.contains(KeyModifiers::CONTROL) {
+                // Ctrl+click: the peek from that cell, where `K` would show one; a second one
+                // soon after is a first click again.
+                self.tab_mut().grid.anchor = None;
+                self.pointer.last_click = None;
+                if self.peek_acts() {
+                    self.peek_key();
+                }
+            } else if hit && double {
                 self.pointer.last_click = None;
                 self.grid_action(GridAction::ViewCell);
             } else if hit {

@@ -475,7 +475,9 @@ impl App {
                 return None;
             }
             let k = self.keymap.hint_keys(spec.action, ctx, self.enhanced_keys)?;
-            Some((keys::label(&k), self.i18n.label(label)))
+            // What the peek would show is named.
+            let label = if id == "relations.peek" { self.peek_hint() } else { None }.unwrap_or(self.i18n.label(label));
+            Some((keys::label(&k), label))
         };
         let mut out = Vec::new();
         // A running query: its cancel key first, then where typing starts or stops.

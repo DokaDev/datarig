@@ -100,7 +100,8 @@ columns gives `a = 1 AND b = 2`). The filter is written as `=` writes one, so th
 it and it can be changed or undone like any other. When several keys go through the cell (`g d`)
 or reference the row's table (`g r`), a list asks which; `g r` lists each referencing table with
 its key and columns, and the columns referenced may be a unique key other than the primary key.
-The grid's menu (a right click on a cell) has both entries while the row has a key that way.
+The grid's menu (a right click on a cell) has both entries while the row has a key that way, after
+the [peek](#peek-at-the-rows-k).
 
 A table tab of the same table with exactly that filter is used again and run again; any other
 tab, of that table or not, is never changed. The keys are the ones datarig read when it connected
@@ -148,7 +149,19 @@ qualify, as for `g d` and `g r`). It reads at most 100 rows and says when there 
 
 The values of a foreign key column are drawn in the theme's link colour (`link` in a theme file;
 NULL keeps its own look), in the grid and in the peek. Where `K` acts on the cursor's cell, either
-way, its value is underlined in that colour and the hint line offers `K` with "peek".
+way, its value is underlined in that colour, and the peek is offered in three more places:
+
+- the hint line starts with it and names the table (`K peek at users`), or says how many tables
+  there are to pick from (`K peek at 2 tables`). With changes pending, the keys that apply and undo
+  them come before it, and while a search is on, the search's own keys;
+- the grid's menu (a right click on the cell, or `Space Space`) starts with it;
+- Ctrl+click on the cell opens it. Where `K` shows nothing, Ctrl+click only selects the cell.
+
+Ctrl+click needs a terminal that passes it on to programs. Alacritty, Ghostty, GNOME Terminal,
+kitty, Konsole, WezTerm and Windows Terminal do, and so does tmux. iTerm2 opens its own menu
+instead, until "^-Click reported to apps, does not open menu" is on in its Pointer settings. On
+macOS, Apple's Terminal and the terminal of VS Code may open a menu of their own too. There, use
+`K` or the grid's menu.
 
 While it is open the peek has the keys: the moves move in its rows, `Enter` views a cell, `y` and
 `Y` copy a cell or a row, `g d` or `g r` open its rows in a table tab, `r` reads them again, and

@@ -21,7 +21,7 @@ const INVITES: u32 = 16_406;
 const AUDIT: u32 = 16_407;
 const ORDERS_2026: u32 = 16_408;
 
-fn named(name: &str, table: u32, columns: Vec<i16>, target: u32, target_columns: Vec<i16>) -> Link {
+pub(crate) fn named(name: &str, table: u32, columns: Vec<i16>, target: u32, target_columns: Vec<i16>) -> Link {
     Link {
         name: Some(name.to_string()),
         table,

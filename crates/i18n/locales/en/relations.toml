@@ -198,6 +198,11 @@
 "action.relations.peek_read" = "Results: read the peek again"
 "keyctx.grid.peek" = "Results (peek)"
 "hint.peek" = "peek"
+"hint.peek_at" = "peek at {table}"
+"hint.peek_at_tables" = { one = "peek at {count} table", other = "peek at {count} tables" }
+"menu.peek_at" = "Peek at {table}"
+"menu.peek_at_tables" = { one = "Peek at {count} table\u2026", other = "Peek at {count} tables\u2026" }
+"menu.short.relations.peek" = "Peek at the linked rows"
 "hint.peek.open_tab" = "open in a tab"
 "hint.peek.read_again" = "read again"
 "hint.peek.close" = "close"

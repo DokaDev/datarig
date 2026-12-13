@@ -91,6 +91,10 @@ const GRID_COPY: &[Action] = &[Action::Grid(GridAction::CopyCell), Action::Grid(
 /// The grid's column entry (a table tab's): its popup, after the copies.
 const FILTER_MENU: &[Action] = &[Action::Table(TableAction::ColumnMenu), Action::Table(TableAction::Invisible)];
 
+/// The peek below the grid's row (`K`), first in its menu: where its key acts
+/// ([`App::peek_acts`]).
+const PEEK_MENU: &[Action] = &[Action::Relations(super::relations::RelationsAction::Peek)];
+
 /// Following a foreign key from the grid's row (`g d`, `g r`): after the column's entry, each
 /// while the row has a key to follow that way ([`App::follow_choices`]).
 const FOLLOW_MENU: &[Action] = &[
@@ -903,6 +907,10 @@ impl App {
                 .filter_map(|i| if let MenuItem::Action(a) = i { Some(*a) } else { None })
                 .filter_map(|a| self.explorer_menu_label(a, row).map(|l| (MenuItem::Action(a), l)))
                 .collect(),
+            MenuTarget::Grid { .. } => {
+                let peek = MenuItem::Action(PEEK_MENU[0]);
+                self.peek_menu_label().filter(|_| own.contains(&peek)).map(|l| (peek, l)).into_iter().collect()
+            }
             _ => Vec::new(),
         };
         self.overlays.push(Overlay::ContextMenu(ContextMenu {
@@ -1061,6 +1069,9 @@ impl App {
         let mut own: Groups = Vec::new();
         let mut pane: Groups = Vec::new();
         if read {
+            if self.peek_acts() {
+                own.extend(self.available(&[PEEK_MENU], &mut off));
+            }
             own.extend(self.available(&[GRID_VIEW, GRID_COPY], &mut off));
             if let Some(copy) = own.last_mut() {
                 copy.push(MenuItem::Scope(MenuScope::Copy(CopyScope::Selection)));
@@ -1953,7 +1964,7 @@ mod tests {
     fn no_menu_row_names_its_area() {
         let tables: &[&[&[Action]]] = &[
             EXPLORER_GROUPS,
-            &[EXPLORER_PANE, GRID_VIEW, GRID_COPY, FILTER_MENU, FOLLOW_MENU],
+            &[EXPLORER_PANE, PEEK_MENU, GRID_VIEW, GRID_COPY, FILTER_MENU, FOLLOW_MENU],
             RESULTS_MENU,
             EDITOR_MENU,
             PLAN_MENU,

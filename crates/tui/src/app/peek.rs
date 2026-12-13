@@ -49,6 +49,18 @@ pub struct PeekFrom {
     pub row: usize,
 }
 
+/// What `K` would peek at from the cursor's cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PeekAt {
+    /// The rows of one table, by its name without the schema (cut in the middle when long).
+    Table(String),
+    /// Rows of one of several tables: `K` asks which key.
+    Tables(usize),
+}
+
+/// The most columns of a table's name in the hint line and the menu.
+const PEEK_NAME: usize = 24;
+
 /// A peek below the grid's row.
 pub struct Peek {
     /// The key followed: the table and the filter of its rows (what `g d` / `g r` open).
@@ -144,17 +156,52 @@ impl App {
     /// referencing the row (`g r`'s). The keys as read, no database call: asked on every frame
     /// (the cell's underline, the hint line).
     pub fn peek_acts(&self) -> bool {
+        self.peek_at().is_some()
+    }
+
+    /// What `K` would peek at from the active tab's cursor cell ([`App::peek_acts`]).
+    pub fn peek_at(&self) -> Option<PeekAt> {
         if self.tabs.is_empty() || self.focus != Focus::Results || self.tab().peek.is_some() {
-            return false;
+            return None;
         }
-        let any = |c: Vec<(String, Choice)>| c.iter().any(|(_, c)| c.is_ok());
-        match self.follow_choices(Way::Referenced) {
-            Ok(c) => any(c),
+        let choices = match self.follow_choices(Way::Referenced) {
+            Ok(c) => c,
             Err(off) if matches!(off.notice.msg, Msg::Label(Label::FollowNoKey)) => {
-                self.follow_choices(Way::Referencing).is_ok_and(any)
+                self.follow_choices(Way::Referencing).ok()?
             }
-            Err(_) => false,
+            Err(_) => return None,
+        };
+        let mut tables: Vec<_> = choices.iter().filter_map(|(_, c)| c.as_ref().ok()).map(|o| &o.table).collect();
+        tables.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
+        tables.dedup();
+        match tables.as_slice() {
+            [] => None,
+            [t] => Some(PeekAt::Table(crate::text::cut_middle(&crate::text::sanitize_cell(&t.name), PEEK_NAME))),
+            many => Some(PeekAt::Tables(many.len())),
         }
+    }
+
+    /// What the hint line says `K` does on the cursor's cell.
+    pub(super) fn peek_hint(&self) -> Option<Localized> {
+        Some(self.i18n.msg(&match self.peek_at()? {
+            PeekAt::Table(table) => Msg::HintPeekAt { table },
+            PeekAt::Tables(n) => Msg::HintPeekAtTables { count: n as u64 },
+        }))
+    }
+
+    /// The grid's hint line entry for `K` without what it peeks at.
+    pub(crate) fn peek_hint_short(&self) -> Option<(String, Localized)> {
+        let ctx = Some(self.key_context()).filter(|c| matches!(c, Ctx::Grid | Ctx::GridMatches))?;
+        let key = self.keymap.hint_keys(Action::Relations(RA::Peek), ctx, self.enhanced_keys)?;
+        Some((crate::keymap::keys::label(&key), self.i18n.label(Label::HintPeek)))
+    }
+
+    /// What the grid's menu says `K` does on the cursor's cell.
+    pub(super) fn peek_menu_label(&self) -> Option<Localized> {
+        Some(self.i18n.msg(&match self.peek_at()? {
+            PeekAt::Table(table) => Msg::MenuPeekAt { table },
+            PeekAt::Tables(n) => Msg::MenuPeekAtTables { count: n as u64 },
+        }))
     }
 
     /// The key that opens the rows of a key followed `way` in a tab, as the grid binds it.

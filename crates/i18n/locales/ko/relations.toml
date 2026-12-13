@@ -196,6 +196,11 @@
 "action.relations.peek_read" = "결과: 미리 보기 다시 읽기"
 "keyctx.grid.peek" = "결과 (미리 보기)"
 "hint.peek" = "미리 보기"
+"hint.peek_at" = "{table} 미리 보기"
+"hint.peek_at_tables" = { one = "테이블 {count}개 미리 보기", other = "테이블 {count}개 미리 보기" }
+"menu.peek_at" = "{table} 미리 보기"
+"menu.peek_at_tables" = { one = "테이블 {count}개 미리 보기\u2026", other = "테이블 {count}개 미리 보기\u2026" }
+"menu.short.relations.peek" = "연결된 행 미리 보기"
 "hint.peek.open_tab" = "탭으로 열기"
 "hint.peek.read_again" = "다시 읽기"
 "hint.peek.close" = "닫기"
