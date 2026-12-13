@@ -1,6 +1,7 @@
-//! The cells a copy took from the result grid flash once the copy reached the clipboard
-//! (`[ui] yank_flash`, Neovim's highlight on yank). The flash is bound to the tab, the result
-//! and the session generation it was copied from: another result or tab never shows it.
+//! The cells a copy took from the result grid, or from the peek below one of its rows, flash
+//! once the copy reached the clipboard (`[ui] yank_flash`, Neovim's highlight on yank). The flash
+//! is bound to the tab, the rows and the session generation it was copied from: another result,
+//! peek or tab never shows it.
 //!
 //! On a theme whose flash colours are RGB the cells light up at the full flash colour, hold it
 //! for [`HOLD`], then fade back to how each cell is drawn anyway over [`FADE`], one frame every
@@ -39,7 +40,7 @@ pub const FRAME: Duration = Duration::from_millis(40);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CopyFlash {
     pub tab: TabId,
-    /// [`ResultSet::id`] of the result copied from.
+    /// [`ResultSet::id`] of the rows copied from: the tab's result, or its peek's.
     pub result: u64,
     /// The tab's session generation when it was copied.
     pub generation: u64,
@@ -154,19 +155,34 @@ impl App {
     /// A copy of cells `rows` × `cols` of the active tab's result reached the clipboard: they
     /// flash (unless `[ui] yank_flash = "off"`, or the tab shows its chart, plan or messages
     /// instead of the rows), a flash still on screen starting over.
-    pub(super) fn flash_copied(&mut self, rows: Range<usize>, mut cols: Vec<usize>) {
-        self.copy_flash = None;
-        if self.prefs.yank_flash == YankFlash::Off {
+    pub(super) fn flash_copied(&mut self, rows: Range<usize>, cols: Vec<usize>) {
+        let Results::Rows(rs) = &self.tab().results else {
+            self.copy_flash = None;
             return;
-        }
+        };
+        self.flash_copied_from(rs.id, rows, cols);
+    }
+
+    /// A copy of cells `rows` × `cols` of the active tab's peek reached the clipboard: they flash
+    /// as the grid's do ([`App::flash_copied`]).
+    pub(super) fn flash_peek_copied(&mut self, rows: Range<usize>, cols: Vec<usize>) {
+        let Some(id) = self.tab().peek.as_deref().and_then(|p| p.rows()).map(|rs| rs.id) else {
+            self.copy_flash = None;
+            return;
+        };
+        self.flash_copied_from(id, rows, cols);
+    }
+
+    /// Cells `rows` × `cols` of the rows `result` ([`ResultSet::id`]) of the active tab flash.
+    fn flash_copied_from(&mut self, result: u64, rows: Range<usize>, mut cols: Vec<usize>) {
+        self.copy_flash = None;
         let t = self.tab();
-        let Results::Rows(rs) = &t.results else { return };
-        if t.exec.view != tabs::ResultView::Rows {
+        if self.prefs.yank_flash == YankFlash::Off || t.exec.view != tabs::ResultView::Rows {
             return;
         }
         cols.sort_unstable();
         cols.dedup();
-        let (tab, result, generation) = (t.id, rs.id, t.exec.generation);
+        let (tab, generation) = (t.id, t.exec.generation);
         self.copy_flash = Some(CopyFlash { tab, result, generation, rows, cols, since: self.now() });
     }
 
@@ -175,12 +191,14 @@ impl App {
         fades(&self.theme)
     }
 
-    /// The flash to draw over the active tab's grid now: none once it ended, or when the tab,
-    /// its result or its session is not the one copied from.
+    /// The flash to draw over the active tab's grid or its peek now: none once it ended, or when
+    /// the tab, its session or the rows (its result's, its peek's) are not those copied from.
     pub fn copy_flash_shown(&self) -> Option<&CopyFlash> {
         let f = self.copy_flash.as_ref()?;
         let t = self.tab();
-        let same = matches!(&t.results, Results::Rows(rs) if rs.id == f.result);
+        let peek = t.peek.as_deref().and_then(|p| p.rows());
+        let same =
+            matches!(&t.results, Results::Rows(rs) if rs.id == f.result) || peek.is_some_and(|rs| rs.id == f.result);
         let on = self.now() < f.end(self.copy_flash_fades());
         (same && t.id == f.tab && t.exec.generation == f.generation && on).then_some(f)
     }

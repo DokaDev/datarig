@@ -79,6 +79,8 @@ mod flows_new_console;
 mod flows_paging;
 mod flows_password_sources;
 mod flows_peek;
+mod flows_peek_flash;
+mod flows_peek_hover;
 mod flows_peek_keys;
 mod flows_peek_look;
 mod flows_plan;

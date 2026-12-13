@@ -1178,8 +1178,8 @@ impl App {
             t.grid.scroll(rows, chars, rs.rows.len());
             // The cells moved under the pointer: the one it lit is not under it any more (the
             // frame keeps the scrolled view, so it cannot tell).
-            if (t.grid.top, t.grid.x_off) != was && matches!(self.pointer_on, Some(hover::PointerOn::Cell(..))) {
-                self.pointer_on = None;
+            if (t.grid.top, t.grid.x_off) != was {
+                self.drop_cell_hover();
             }
         }
     }
