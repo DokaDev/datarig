@@ -31,6 +31,25 @@ pub enum Rules {
     Server { facts: Arc<ServerFacts>, language: Language },
 }
 
+/// Whether two sessions of a profile that expects `expected`, judged on `judged`, may judge
+/// statement `sql` differently: what it risks, where it runs on a session that commits by hand,
+/// or whether it is refused for MariaDB's own executable comments. Only a family's sessions may
+/// (one reaches MySQL, another MariaDB, or they start in another sql mode); every other engine
+/// reads its text one way.
+pub fn sessions_may_differ(expected: &Expected, judged: Judged, sql: &str) -> bool {
+    let Expected::Family { family, .. } = expected else { return false };
+    let m_bang = crate::sql::lexer::mysql::has_m_bang(sql);
+    let mut verdicts = family.iter().flat_map(|e| {
+        let risk = e.spec().risk;
+        super::mysql_family::session_readings(e.spec().language.dialect()).into_iter().map(move |d| {
+            let mut c = risk.new_classifier(d, judged);
+            (c.classify(sql), c.tx_step(sql), m_bang && risk.refuses_m_bang(judged))
+        })
+    });
+    let Some(first) = verdicts.next() else { return false };
+    verdicts.any(|v| v != first)
+}
+
 impl Rules {
     /// The language the tab's text is read in.
     pub fn language(&self) -> Language {

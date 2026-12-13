@@ -1054,7 +1054,9 @@ impl App {
         let sql = tq.pending.as_ref().filter(|p| same_query(&p.query, q)).map(|p| p.sql.clone());
         let queued = sql.is_some_and(|sql| {
             let one = std::slice::from_ref(&sql);
-            self.conns.iter().any(|(_, c)| c.pending.iter().any(|w| w.tab == id && w.statements == one))
+            let waits = |w: &crate::app::conn::Queued| w.tab == id && w.statements == one;
+            self.conns.iter().any(|(_, c)| c.pending.iter().any(waits))
+                || self.tabs.get(id).and_then(|t| t.exec.held.as_ref()).is_some_and(waits)
         });
         if queued {
             self.take_queued(id);

@@ -135,6 +135,19 @@ Whether the statement then stops is the server's: it may run on, and outside a t
 block commit what it changes. An open transaction is rolled back once the server ends the
 session.
 
+### The first run of a tab
+
+A tab opens its session at its first run. A few statements depend on what that session reaches:
+on one server a call is a built-in function and on another a stored function of yours, for
+example `BIN_TO_UUID(…)`, which only MySQL has, or `NOW ()` with a space, which needs
+`IGNORE_SPACE` in the `sql_mode`. datarig asks before it runs a stored function with `DO`, and
+refuses it on a read-only environment.
+
+Such a statement waits until the tab's session has connected, is checked for that session, and
+then runs, asks or is refused. The status line says it waits, and `Ctrl+C` cancels it before
+anything is sent. Every other statement is checked at once, and runs as soon as the session is
+open.
+
 ### Show DDL
 
 `D` on a table, view or trigger (or its menu), or `:ddl [kind] name` (`name` or `db.name`, in

@@ -97,7 +97,16 @@ impl App {
             return;
         }
         // Checked before anything is queued or sent.
-        if let Some(refused) = self.m_bang_refusal(id, &statements).or_else(|| self.unsupported(id, &statements)) {
+        if let Some(refused) = self.m_bang_refusal(id, &statements) {
+            self.unstage_run(id);
+            return self.tab_status(id, refused);
+        }
+        // Only the tab's own session can say how it is judged: checked once, when that has
+        // connected.
+        if self.waits_for_session(id, &statements) {
+            return self.run_approved(id, statements, read_in);
+        }
+        if let Some(refused) = self.unsupported(id, &statements) {
             self.unstage_run(id);
             return self.tab_status(id, refused);
         }
@@ -155,7 +164,9 @@ impl App {
     /// Statements that waited (for their profile to connect, for the user's answer) are judged
     /// again from scratch on the session they go to, right before they are sent, as a new run
     /// is (refused, read-only, the open transaction, what asks): the rules may have changed
-    /// meanwhile (the server said its reports name two engines, or is another engine). A
+    /// meanwhile (the server said its reports name two engines, or is another engine). One whose
+    /// verdict only the tab's own session can say waits for that session to connect, and is
+    /// judged then ([`App::waits_for_session`]). A
     /// refusal sends nothing; when the verdict asks for anything the user's yes did not cover
     /// ([`crate::app::safety::covers`]), it is asked again with all it asks for.
     pub(in crate::app) fn run_approved_as(
@@ -181,6 +192,8 @@ impl App {
         if !self.table_pending_holds(id, &statements) {
             return self.unstage_run(id);
         }
+        // A run whose verdict is its own session's to say is not judged before that connected.
+        let waits = !as_is && self.waits_for_session(id, &statements);
         // Refused for MariaDB's own executable comments first, as a new run is.
         if let Some(refused) = self.m_bang_refusal(id, &statements) {
             self.unstage_run(id);
@@ -188,12 +201,13 @@ impl App {
         }
         // The allowed extensions' functions, if this connection has not asked for them yet.
         self.ask_extension_functions(pid);
-        if let Some(refused) = self.read_only_refusal(id, pid, &statements) {
+        if !waits && let Some(refused) = self.read_only_refusal(id, pid, &statements) {
             self.unstage_run(id);
             self.connect_for_extensions(id, pid);
             return self.tab_status(id, refused);
         }
         let Some(t) = self.tabs.get(id) else { return };
+        let binding = t.binding;
         // Outside a transaction: only on the session it was asked for, never queued for another.
         if as_is && t.exec.session.is_none() {
             self.unstage_run(id);
@@ -223,6 +237,9 @@ impl App {
             && self.read_for_other(id, read_in, now)
         {
             return;
+        }
+        if waits {
+            return self.hold_for_session(Queued { tab: id, profile: pid, binding, statements, confirmed, read_in });
         }
         // Judged again on the session it goes to, under its rules as they are now (a run that
         // waited for its connection or for the user's answer).

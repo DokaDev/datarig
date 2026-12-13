@@ -431,6 +431,7 @@ impl App {
             for id in waiting {
                 app.send_waiting(id);
             }
+            app.send_all_held();
         });
     }
 

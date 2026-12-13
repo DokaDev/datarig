@@ -149,6 +149,13 @@ fn assert_not_sent_then_run_again(h: &mut Harness, sql: &str, cursor: bool, case
         assert!(note.as_deref().is_some_and(|n| n.contains("EngineCommentUnsupported")), "{case}: {note:?}");
         return;
     }
+    // Only the tab's own session can say whether its server runs a MariaDB comment: the run waits
+    // for it.
+    if sql.contains("/*M!") {
+        assert!(asked(h).is_empty() && executes(h).is_empty(), "{case}: waits for its session");
+        h.tab_db(0, DbEvent::Connected);
+        h.seen();
+    }
     let shown = asked(h);
     assert!(shown.iter().any(|(why, _)| *why == Some(Why::Danger(Danger::ExecutableComment))), "{case}: {shown:?}");
     assert!(executes(h).is_empty(), "{case}: nothing before the yes");

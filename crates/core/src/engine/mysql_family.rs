@@ -41,6 +41,18 @@ pub(super) const DEFAULT_MODE: MySqlMode = MySqlMode {
     ignore_space: false,
 };
 
+/// The ways a session may read text in dialect `d` as far as the family's rules tell them apart
+/// and no reading of the text itself covers: without `IGNORE_SPACE` and with it. The classifier
+/// reads a text in every quoting mode anyway.
+pub(super) fn session_readings(d: Dialect) -> Vec<Dialect> {
+    let modes = |m: MySqlMode| [false, true].map(|ignore_space| MySqlMode { ignore_space, ..m });
+    match d {
+        Dialect::MySql(m) => modes(m).map(Dialect::MySql).to_vec(),
+        Dialect::MariaDb(m) => modes(m).map(Dialect::MariaDb).to_vec(),
+        Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => vec![d],
+    }
+}
+
 /// The family's engine-only fields of the profile form: the server key, no statement cache.
 pub(super) const FAMILY_FORM: FormFields = FormFields { statement_cache: false, server_key: true };
 

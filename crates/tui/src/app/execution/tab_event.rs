@@ -355,6 +355,7 @@ impl App {
         };
         let connected = matches!(ev, DbEvent::Connected);
         let failed = matches!(ev, DbEvent::ConnectFailed { .. });
+        let gone = failed || matches!(ev, DbEvent::Lost { .. });
         let notice = match ev {
             DbEvent::Connected => {
                 t.exec.state = SessionState::Ready;
@@ -1336,6 +1337,10 @@ impl App {
         self.keys_after_ddl(id, profile, run_ended, tx_ended);
         if connected {
             self.table_session_ready(id);
+            self.send_held(id);
+        }
+        if gone {
+            self.held_failed(id, connecting);
         }
         if failed {
             self.table_session_failed(id);

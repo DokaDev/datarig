@@ -373,6 +373,9 @@ pub struct TabSession {
     /// What `session` found its server to be (`DbEvent::Server`), with the generation of the
     /// session that said it: only that session's ([`TabSession::current_facts`]).
     pub facts: Option<(u64, std::sync::Arc<datarig_core::engine::ServerFacts>)>,
+    /// A run that waits for `session` to connect, as only that session's word decides how it is
+    /// judged ([`super::App::waits_for_session`]): judged and sent once it has.
+    pub held: Option<super::conn::Queued>,
     /// What `session`'s values are read in (`DbEvent::SessionValues`: a MySQL session's time
     /// zone and results character set); `None` until it says, and for a driver whose sessions
     /// do not.
@@ -512,6 +515,7 @@ impl TabSession {
             path_per_transaction: false,
             language: None,
             facts: None,
+            held: None,
             values: None,
             text: None,
             reading: Reading::default(),

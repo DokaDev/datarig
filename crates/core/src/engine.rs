@@ -33,7 +33,7 @@ pub use mariadb::MARIADB_MONITOR;
 pub use mysql_family::{MYSQL_FILTER_CALLS, MYSQL_REFUSED_CALLS};
 pub use postgres::{PG_FILTER_CALLS, PG_REFUSED_CALLS};
 pub use postgres::{PG_PLAN, TX_ROLLBACK_ANSWER_WAIT};
-pub use rules::{Rules, UNBOUND_TAB_DIALECT, UNBOUND_TAB_PLAN};
+pub use rules::{Rules, UNBOUND_TAB_DIALECT, UNBOUND_TAB_PLAN, sessions_may_differ};
 pub use session::{OpenVerdict, READ_ONLY_NOT_PROVEN, ReadOnlyProof};
 pub use spec::{
     ApplierName, CancelRules, CatalogueRules, ChannelWords, Charts, DdlOfIndex, DdlRules, DdlToConsole, EditRules,

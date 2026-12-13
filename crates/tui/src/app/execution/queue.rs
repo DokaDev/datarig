@@ -123,12 +123,13 @@ impl App {
         }
     }
 
-    /// Tab `id` has a statement waiting for its profile to connect, or a table tab's query
+    /// Tab `id` has a statement waiting for its profile or its session to connect, or a table tab's query
     /// waiting for its table's keys or for its session to say its state.
     pub fn is_queued(&self, id: TabId) -> bool {
         self.conns.iter().any(|(_, c)| c.pending.iter().any(|q| q.tab == id))
             || self.table_keys_waiting(id)
             || self.table_session_waiting(id)
+            || self.tabs.get(id).is_some_and(|t| t.exec.held.is_some())
     }
 
     /// Tab `id` runs a statement, has one waiting for its connection, or waits for the answer
@@ -140,10 +141,88 @@ impl App {
 
     /// Remove the statement waiting in tab `id`, if any.
     pub(in crate::app) fn take_queued(&mut self, id: TabId) -> Option<Queued> {
-        self.conns.iter_mut().find_map(|(_, c)| {
+        let queued = self.conns.iter_mut().find_map(|(_, c)| {
             let i = c.pending.iter().position(|q| q.tab == id)?;
             Some(c.pending.remove(i))
-        })
+        });
+        queued.or_else(|| self.tabs.get_mut(id)?.exec.held.take())
+    }
+
+    /// Whether `statements`, run in tab `id` now, wait for the tab's own session to connect: the
+    /// profile's sessions may judge one of them differently
+    /// ([`datarig_core::engine::sessions_may_differ`]) and the tab's has not said what it
+    /// reached and how it reads its text. Any other run is judged as soon as it is asked for.
+    pub(in crate::app) fn waits_for_session(&self, id: TabId, statements: &[String]) -> bool {
+        let Some(t) = self.tabs.get(id) else { return false };
+        let Some(profile) = t.profile.and_then(|p| self.profile(p)) else { return false };
+        let said = t.exec.current_facts().is_some() && t.exec.language.is_some();
+        if t.exec.state == SessionState::Ready || said {
+            return false;
+        }
+        let (expected, judged) = (profile.expected(), self.rules_classifier(id).judged());
+        statements.iter().any(|sql| datarig_core::engine::sessions_may_differ(&expected, judged, sql))
+    }
+
+    /// Run `q` waits for its tab's session, which is opening: nothing of it is sent, and the tab
+    /// says what it waits for and how to cancel it.
+    pub(in crate::app) fn hold_for_session(&mut self, q: Queued) {
+        let id = q.tab;
+        let Some(t) = self.tabs.get_mut(id) else { return };
+        t.exec.held = Some(q);
+        let key = self.key_for(Action::CancelQuery, Ctx::Nav);
+        self.tab_status(id, Notice::new(Msg::QueryHeldForSession { key }, Level::Info));
+    }
+
+    /// Tab `id`'s session connected: the run held for it is judged on what that session said,
+    /// then refused, asked about or sent ([`App::run_approved_as`]). While another run's question
+    /// is open it waits on, and goes once that one is answered.
+    pub(in crate::app) fn send_held(&mut self, id: TabId) {
+        if self.overlays.asked(OverlayKind::RunConfirm) {
+            return;
+        }
+        let Some(t) = self.tabs.get_mut(id).filter(|t| t.exec.state == SessionState::Ready) else { return };
+        let Some(q) = t.exec.held.take() else { return };
+        // It waits no longer: the status line does not say so behind the question.
+        let waits = |n: &Notice| matches!(n.msg, Msg::QueryHeldForSession { .. });
+        t.status.take_if(|n| waits(n));
+        if self.tab().id == id {
+            self.status.take_if(|n| waits(n));
+        }
+        let Some(t) = self.tabs.get(id) else { return };
+        if t.profile == Some(q.profile) && t.binding == q.binding {
+            return self.run_approved_as(id, q.statements, false, q.confirmed, q.read_in);
+        }
+        self.unstage_run(id);
+        let name = self.profile(q.profile).map(|p| p.name.clone()).unwrap_or_default();
+        self.tab_status(id, Notice::new(Msg::QueryQueuedDropped { name }, Level::Warning));
+    }
+
+    /// Every run held for a session that has connected since, one question at a time.
+    pub(in crate::app) fn send_all_held(&mut self) {
+        let held: Vec<TabId> = self.tabs.iter().filter(|t| t.exec.held.is_some()).map(|t| t.id).collect();
+        for id in held {
+            self.send_held(id);
+        }
+    }
+
+    /// Tab `id`'s session did not open: the run held for it never runs. The tab shows why the
+    /// session did not open, or with `say` (the profile did not connect, which its own node
+    /// tells) that the run waited for it. The session is closed, so that the next run opens
+    /// another.
+    pub(in crate::app) fn held_failed(&mut self, id: TabId, say: bool) {
+        let Some(t) = self.tabs.get_mut(id) else { return };
+        let Some(q) = t.exec.held.take() else { return };
+        if t.exec.state == SessionState::Opening {
+            if let Some(s) = t.exec.session.take() {
+                s.close();
+            }
+            t.exec.state = SessionState::Idle;
+        }
+        self.unstage_run(id);
+        if say {
+            let name = self.profile(q.profile).map(|p| p.name.clone()).unwrap_or_default();
+            self.tab_status(id, Notice::new(Msg::QueryQueuedFailed { name }, Level::Warning));
+        }
     }
 
     /// Drop the statement waiting in tab `id`; the tab says why (`why` gets the name of the
@@ -164,6 +243,11 @@ impl App {
         let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
         // So do the table tabs' queries waiting for their keys, in any database of it.
         self.table_keys_dropped(id, &name);
+        let held: Vec<TabId> =
+            self.tabs.iter().filter(|t| t.profile == Some(id) && t.exec.held.is_some()).map(|t| t.id).collect();
+        for t in held {
+            self.held_failed(t, true);
+        }
         for q in pending {
             self.unstage_run(q.tab);
             self.tab_status(q.tab, Notice::new(Msg::QueryQueuedFailed { name: name.clone() }, Level::Warning));
