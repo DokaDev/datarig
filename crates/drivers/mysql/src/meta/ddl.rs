@@ -94,7 +94,9 @@ pub(crate) async fn load_ddl(conn: &mut Conn, s: Session<'_>, object: &DdlObject
             (ObjectKind::Trigger, schema.clone(), name.clone(), Some(table.clone()))
         }
         DdlObject::Named { name, schema } => find(conn, s.dialect, name, schema.as_deref().or(s.home)).await?,
-        DdlObject::Index { .. } | DdlObject::TriggerFunction { .. } => return Err(DbError::NotSupported),
+        DdlObject::Index { .. } | DdlObject::TriggerFunction { .. } | DdlObject::Routine { .. } => {
+            return Err(DbError::NotSupported);
+        }
     };
     if s.current.as_deref() != Some(schema.as_str()) {
         enter(conn, s.current, s.dialect, &schema).await?;

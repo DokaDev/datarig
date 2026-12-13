@@ -112,6 +112,8 @@ pub struct FakeDriver {
     /// Without `Capabilities::structure` (as a driver that cannot read a table's structure):
     /// an open table shows its columns from the completion catalog.
     pub no_structure: Arc<AtomicBool>,
+    /// With `Capabilities::routines` (a driver that lists a schema's procedures and functions).
+    pub routines: Arc<AtomicBool>,
     /// Without `Capabilities::ddl` (as a driver that cannot show an object's DDL).
     pub no_ddl: Arc<AtomicBool>,
     /// Without `Capabilities::explain` (as a driver that cannot produce a statement's plan).
@@ -166,6 +168,7 @@ impl Driver for FakeDriver {
             key_metadata: true,
             contexts: true,
             structure: !self.no_structure.load(Ordering::SeqCst),
+            routines: self.routines.load(Ordering::SeqCst),
             ddl: !self.no_ddl.load(Ordering::SeqCst),
             explain: (!self.no_explain.load(Ordering::SeqCst)).then(|| match self.mysql.load(Ordering::SeqCst) {
                 true => ExplainFormat::MySqlTree,

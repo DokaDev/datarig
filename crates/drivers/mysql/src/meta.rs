@@ -146,10 +146,11 @@ pub(crate) async fn meta_loop(
                 // A database is the schema: the server's databases are its schemas.
                 DbCommand::LoadDatabases => DbEvent::Databases(load_schemas(&mut conn).await),
                 // MySQL's columns say no kinds to look up (`Dated::Lookup` is PostgreSQL's), and its
-                // read-only policy allows no extensions.
-                cmd @ (DbCommand::LoadTypeKinds { .. } | DbCommand::LoadExtensionFunctions { .. }) => {
-                    cmd.not_supported()
-                }
+                // read-only policy allows no extensions. Routines are not listed yet
+                // (`Capabilities::routines`).
+                cmd @ (DbCommand::LoadTypeKinds { .. }
+                | DbCommand::LoadExtensionFunctions { .. }
+                | DbCommand::LoadRoutines { .. }) => cmd.not_supported(),
                 DbCommand::LoadKeys => DbEvent::Keys(keys::load_keys(&mut conn, catalogue).await),
                 DbCommand::LoadStructure { schema, table } => {
                     let result =

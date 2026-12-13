@@ -659,6 +659,11 @@ impl App {
         }
     }
 
+    /// Whether the driver of profile `id` lists a schema's routines (`Capabilities::routines`).
+    pub(super) fn routines_on(&self, id: ProfileId) -> bool {
+        self.profile(id).and_then(|p| self.driver(&p.driver)).is_some_and(|d| d.capabilities().routines)
+    }
+
     /// Profile `id`'s driver reads a table's structure (`Capabilities::structure`): an open
     /// table shows it instead of its catalog columns.
     pub(super) fn structure_on(&self, id: ProfileId) -> bool {
@@ -1095,7 +1100,18 @@ impl App {
     pub(super) fn aux_tree_action(&mut self, id: ProfileId, db: &str, action: TreeAction) {
         let cmds = match action {
             TreeAction::None => return,
-            TreeAction::LoadObjects(schema) => vec![DbCommand::LoadObjects { schema }],
+            TreeAction::LoadObjects(schema) => {
+                let routines = self.routines_on(id);
+                if let Some(a) = self.conns.aux_mut(id, db).filter(|_| routines) {
+                    a.tree.routines_loading(&schema);
+                }
+                let mut cmds = vec![DbCommand::LoadObjects { schema: schema.clone() }];
+                if routines {
+                    cmds.push(DbCommand::LoadRoutines { schema });
+                }
+                cmds
+            }
+            TreeAction::ShowDdl(object) => return self.open_ddl(id, Some(db.to_string()), object),
             TreeAction::LoadStructure { schema, name } => {
                 if !self.structure_on(id) {
                     return;
@@ -1180,7 +1196,13 @@ impl App {
     /// what opens something else (a table) runs: its own expansion does not change.
     fn enter_action(&self, row: &Row) -> Option<Enter> {
         use RowKind as R;
-        if row.opened && !matches!(row.kind, R::Node(_, Node::Object(..)) | R::AuxNode(_, _, Node::Object(..))) {
+        if row.opened
+            && !matches!(
+                row.kind,
+                R::Node(_, Node::Object(..) | Node::Routine(..))
+                    | R::AuxNode(_, _, Node::Object(..) | Node::Routine(..))
+            )
+        {
             return None;
         }
         // Opened or closed (`explorer_set_open`) where that changes something.

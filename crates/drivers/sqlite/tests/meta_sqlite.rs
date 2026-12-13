@@ -84,6 +84,7 @@ async fn the_tree_lists_main_and_its_objects_but_sqlites_own() {
     let path = dir.db("shop.db", SHOP);
     let before = bytes(&path);
     let (session, mut rx, schemas, catalog, _) = meta(&profile(&path)).await;
+    assert!(!session.caps.routines, "SQLite has none: none are asked for, no group shows");
     assert_eq!(schemas, ["main"]);
     session.send(DbCommand::LoadObjects { schema: "main".into() });
     let DbEvent::Objects { schema, result: Ok(objects) } = next(&mut rx).await else { panic!() };

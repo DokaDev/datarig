@@ -43,6 +43,31 @@ pub struct SchemaObjects {
     pub changing: Changing,
 }
 
+/// A stored procedure or function of a schema.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Routine {
+    pub name: String,
+}
+
+/// The procedures and functions of a schema whose definition the driver reads
+/// (`DbCommand::LoadRoutines`), each list by name. `changing` counts those left out of the lists
+/// because another session's schema change not committed yet holds them, as
+/// [`SchemaObjects::changing`] does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SchemaRoutines {
+    pub procedures: Vec<Routine>,
+    pub functions: Vec<Routine>,
+    pub changing: ChangingRoutines,
+}
+
+/// How many procedures and functions of a schema another session's schema change holds, not
+/// listed ([`SchemaRoutines::changing`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChangingRoutines {
+    pub procedures: usize,
+    pub functions: usize,
+}
+
 /// How many tables and views of a schema another session's schema change holds, not listed
 /// ([`SchemaObjects::changing`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -685,6 +710,12 @@ pub enum DbCommand {
     LoadObjects {
         schema: String,
     },
+    /// The procedures and functions of a schema (`Capabilities::routines`): answered with
+    /// [`DbEvent::Routines`]. Apart from its tables, which never wait for them, nor fail with
+    /// them.
+    LoadRoutines {
+        schema: String,
+    },
     LoadCatalog,
     /// The key constraints of every table (`Capabilities::key_metadata`): answered with
     /// [`DbEvent::Keys`]. Sent again when the schema is refreshed.
@@ -1248,6 +1279,7 @@ impl DbCommand {
         match self {
             DbCommand::LoadSchemas => DbEvent::Schemas(Err(error)),
             DbCommand::LoadObjects { schema } => DbEvent::Objects { schema: schema.clone(), result: Err(error) },
+            DbCommand::LoadRoutines { schema } => DbEvent::Routines { schema: schema.clone(), result: Err(error) },
             DbCommand::LoadCatalog => DbEvent::Catalog(Err(error)),
             DbCommand::LoadKeys => DbEvent::Keys(Err(error)),
             DbCommand::LoadDatabases => DbEvent::Databases(Err(error)),
@@ -1301,6 +1333,7 @@ impl DbCommand {
             self,
             DbCommand::LoadSchemas
                 | DbCommand::LoadObjects { .. }
+                | DbCommand::LoadRoutines { .. }
                 | DbCommand::LoadCatalog
                 | DbCommand::LoadKeys
                 | DbCommand::LoadDatabases
@@ -1710,6 +1743,11 @@ pub enum DbEvent {
     Objects {
         schema: String,
         result: Result<SchemaObjects, DbError>,
+    },
+    /// The answer to [`DbCommand::LoadRoutines`] of `schema`, or why they could not be read.
+    Routines {
+        schema: String,
+        result: Result<SchemaRoutines, DbError>,
     },
     /// The completion catalog (schemas, relations, columns), or why it could not be read.
     Catalog(Result<Catalog, DbError>),

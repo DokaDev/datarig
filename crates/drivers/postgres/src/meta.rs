@@ -251,6 +251,8 @@ pub(crate) async fn meta_loop(client: Client, mut link: Link, events: UnboundedS
                     };
                     DbEvent::Ddl { id, result }
                 }
+                // Not listed yet (`Capabilities::routines`).
+                cmd @ DbCommand::LoadRoutines { .. } => cmd.not_supported(),
                 // Statements run on a tab's query session, never on the shared metadata one.
                 DbCommand::Execute { id, .. }
                 | DbCommand::Resume { id, .. }

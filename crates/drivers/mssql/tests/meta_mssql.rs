@@ -10,7 +10,7 @@
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schemas `zz_meta`,
 //! `zz_meta_lock`, `zz_meta_other`, `zz_meta_own`, `zz_meta_ddl`, `zz_meta_chg`,
-//! `zz_meta_chg_quiet`, `zz_fkvis` and
+//! `zz_meta_chg_quiet`, `zz_meta_rt`, `zz_rtvis`, `zz_fkvis` and
 //! `zz_it_rel_<pid>`, `zz_it_rel2_<pid>`, `zz_it_vis_<pid>` of the profile's database, dropped
 //! before and after; two tests also make a login and user (`zz_fkvis`, `zz_it_vis_<pid>`)
 //! through `DATARIG_TEST_MSSQL_ADMIN_URL` (a login that may make logins; unset, they print
@@ -1262,4 +1262,178 @@ async fn a_link_to_a_table_the_user_cannot_see_stays_as_a_stub() {
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
+}
+
+/// Drops schema `schema` with its routines, its type and its tables, when there.
+fn drop_routines(schema: &str) -> String {
+    format!(
+        "DECLARE @d nvarchar(max) = N''; \
+         SELECT @d += CASE o.type WHEN 'P' THEN N'DROP PROCEDURE ' WHEN 'U' THEN N'DROP TABLE ' ELSE N'DROP FUNCTION ' END \
+             + QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name) + N'; ' \
+             FROM sys.objects o WHERE SCHEMA_NAME(o.schema_id) = N'{schema}' AND o.type IN ('P', 'FN', 'IF', 'TF', 'U'); \
+         EXEC (@d); IF SCHEMA_ID(N'{schema}') IS NOT NULL EXEC (N'DROP SCHEMA {schema}')"
+    )
+}
+
+/// The routines of `schema`, read by metadata session `m`.
+async fn routines_of(
+    m: &Session,
+    rx: &mut UnboundedReceiver<DbEvent>,
+    schema: &str,
+) -> Result<datarig_core::driver::SchemaRoutines, DbError> {
+    m.send(DbCommand::LoadRoutines { schema: schema.into() });
+    meta(rx, |e| match e {
+        DbEvent::Routines { schema: s, result } if s == schema => Some(result),
+        _ => None,
+    })
+    .await
+}
+
+fn names_of(list: &[datarig_core::driver::Routine]) -> Vec<&str> {
+    list.iter().map(|r| r.name.as_str()).collect()
+}
+
+fn routine(
+    schema: &str,
+    name: &str,
+    kind: datarig_core::driver::ddl::RoutineKind,
+) -> datarig_core::driver::ddl::DdlObject {
+    datarig_core::driver::ddl::DdlObject::Routine { schema: schema.into(), name: name.into(), kind }
+}
+
+/// A schema's procedures and functions of every T-SQL kind, by name, apart from its tables; the
+/// definition of one by its kind; every number of a numbered procedure, which run again to the
+/// same; an encrypted one listed, its definition not given. Beside another session's change the
+/// list does not wait, and counts what the change holds.
+#[tokio::test]
+async fn a_schemas_routines_and_their_definitions() {
+    use datarig_core::driver::ddl::{DdlObject, RoutineKind::*};
+    let Some(url) = url("a_schemas_routines_and_their_definitions") else { return };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    let drop_all = drop_routines("zz_meta_rt");
+    run(&q, &mut qrx, 1, &drop_all).await;
+    for (i, sql) in (2u64..).zip([
+        "CREATE SCHEMA zz_meta_rt",
+        "CREATE TABLE zz_meta_rt.t (x int NULL)",
+        "CREATE PROCEDURE zz_meta_rt.plain AS SELECT 1 AS one",
+        "CREATE PROCEDURE zz_meta_rt.[odd ]] name] AS SELECT 2 AS two",
+        "CREATE PROCEDURE zz_meta_rt.secret WITH ENCRYPTION AS SELECT 3 AS three",
+        "CREATE PROCEDURE zz_meta_rt.numbered;1 AS SELECT 'one' AS a",
+        "CREATE PROCEDURE zz_meta_rt.numbered;2 AS SELECT 'two' AS a",
+        "CREATE PROCEDURE zz_meta_rt.numbered;7 AS SELECT 'seven' AS a",
+        "CREATE FUNCTION zz_meta_rt.scalar (@x int) RETURNS int AS BEGIN RETURN @x END",
+        "CREATE FUNCTION zz_meta_rt.inline_rows () RETURNS TABLE AS RETURN SELECT 1 AS one",
+        "CREATE FUNCTION zz_meta_rt.many_rows () RETURNS @r TABLE (x int) AS BEGIN INSERT @r VALUES (1); RETURN END",
+    ]) {
+        run(&q, &mut qrx, i, sql).await;
+    }
+    let (m, mut rx) = open(&url, SessionRole::Meta).await;
+    let r = routines_of(&m, &mut rx, "zz_meta_rt").await.expect("the routines");
+    assert_eq!(names_of(&r.procedures), ["numbered", "odd ] name", "plain", "secret"]);
+    assert_eq!(names_of(&r.functions), ["inline_rows", "many_rows", "scalar"]);
+    assert_eq!(r.changing, Default::default());
+    let o = objects_of(&m, &mut rx, "zz_meta_rt").await.expect("the objects");
+    assert_eq!((o.tables, o.views), (vec!["t".to_string()], vec![]), "the tables have no routine among them");
+    assert_eq!(routines_of(&m, &mut rx, "zz_meta_none").await, Ok(Default::default()), "no such schema");
+
+    let text = ddl_text(ddl(&m, &mut rx, 20, routine("zz_meta_rt", "odd ] name", Procedure)).await);
+    assert!(text.contains("SELECT 2 AS two"), "{text}");
+    for f in ["inline_rows", "many_rows", "scalar"] {
+        let text = ddl_text(ddl(&m, &mut rx, 21, routine("zz_meta_rt", f, Function)).await);
+        assert!(text.starts_with(&format!("CREATE FUNCTION zz_meta_rt.{f}")), "{text}");
+    }
+    // Its kind is part of what is asked; a table is none.
+    for (name, kind) in [("scalar", Procedure), ("plain", Function), ("t", Procedure), ("gone", Procedure)] {
+        assert_eq!(ddl(&m, &mut rx, 22, routine("zz_meta_rt", name, kind)).await, Err(DbError::NotFound), "{name}");
+    }
+    assert_eq!(
+        ddl(&m, &mut rx, 23, routine("zz_meta_rt", "secret", Procedure)).await,
+        Err(DbError::DefinitionNotGiven)
+    );
+
+    // Every number, from the tree and by its name; they run again to the same.
+    let whole = ddl_text(ddl(&m, &mut rx, 24, routine("zz_meta_rt", "numbered", Procedure)).await);
+    let at = |t: &str| whole.find(t).unwrap_or_else(|| panic!("{t} in {whole}"));
+    assert!(at("numbered;1") < at("numbered;2") && at("numbered;2") < at("numbered;7"), "{whole}");
+    assert_eq!(whole.lines().filter(|l| *l == "GO").count(), 3, "{whole}");
+    let typed = DdlObject::Named { name: "procedure zz_meta_rt.numbered".into(), schema: None };
+    assert_eq!(ddl_text(ddl(&m, &mut rx, 25, typed).await), whole);
+    run(&q, &mut qrx, 30, "DROP PROCEDURE zz_meta_rt.numbered").await;
+    run_script(&q, &mut qrx, &whole).await;
+    let again = ddl_text(ddl(&m, &mut rx, 26, routine("zz_meta_rt", "numbered", Procedure)).await);
+    assert_eq!(again, whole);
+    assert!(!whole.contains("--"), "nothing to note: {whole}");
+    // Made under other settings: known of number 1, said to be unknown of the others.
+    for sql in [
+        "DROP PROCEDURE zz_meta_rt.numbered",
+        "SET QUOTED_IDENTIFIER OFF",
+        "CREATE PROCEDURE zz_meta_rt.numbered;1 AS SELECT \"one\" AS a",
+        "CREATE PROCEDURE zz_meta_rt.numbered;2 AS SELECT \"two\" AS a",
+        "SET QUOTED_IDENTIFIER ON",
+    ] {
+        run(&q, &mut qrx, 30, sql).await;
+    }
+    let off = ddl_text(ddl(&m, &mut rx, 26, routine("zz_meta_rt", "numbered", Procedure)).await);
+    let at = |t: &str| off.find(t).unwrap_or_else(|| panic!("{t} in {off}"));
+    assert!(at("-- Made under SET QUOTED_IDENTIFIER OFF") < at("numbered;1"), "{off}");
+    assert!(at("numbered;1") < at("-- The server does not say under which settings"), "{off}");
+    assert!(at("-- The server does not say under which settings") < at("numbered;2"), "{off}");
+
+    // Another session alters one, makes one and drops one, not committed yet.
+    let held = "BEGIN TRAN; EXEC (N'ALTER PROCEDURE zz_meta_rt.plain AS SELECT 9 AS nine'); \
+         EXEC (N'CREATE FUNCTION zz_meta_rt.brand_new () RETURNS int AS BEGIN RETURN 1 END'); \
+         DROP FUNCTION zz_meta_rt.scalar";
+    run(&q, &mut qrx, 31, held).await;
+    let began = Instant::now();
+    let r = routines_of(&m, &mut rx, "zz_meta_rt").await;
+    let took = began.elapsed();
+    let plain = ddl(&m, &mut rx, 27, routine("zz_meta_rt", "plain", Procedure)).await;
+    let other = ddl(&m, &mut rx, 28, routine("zz_meta_rt", "many_rows", Function)).await;
+    run(&q, &mut qrx, 32, "ROLLBACK").await;
+    let r = r.expect("the routines, beside the change");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    assert_eq!(names_of(&r.procedures), ["numbered", "odd ] name", "secret"]);
+    assert_eq!(names_of(&r.functions), ["inline_rows", "many_rows"], "no name of a change not committed");
+    assert_eq!((r.changing.procedures, r.changing.functions), (1, 1));
+    assert_eq!(plain, Err(DbError::Locked), "never the text the change may still undo");
+    assert!(ddl_text(other).contains("many_rows"), "another one reads");
+    let r = routines_of(&m, &mut rx, "zz_meta_rt").await.expect("the routines, rolled back");
+    assert_eq!((r.procedures.len(), r.functions.len(), r.changing), (4, 3, Default::default()));
+    drop(m);
+    run(&q, &mut qrx, 40, &drop_all).await;
+}
+
+/// An account that may run one procedure and nothing else: that one is listed, its definition is
+/// not given, and the others do not exist for it.
+#[tokio::test]
+async fn a_routine_the_user_may_only_run() {
+    use datarig_core::driver::ddl::RoutineKind::Procedure;
+    let Some(url) = url("a_routine_the_user_may_only_run") else { return };
+    let Some(admin) = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED: DATARIG_TEST_MSSQL_ADMIN_URL is unset");
+        return;
+    };
+    let _serial = SERIAL.lock().await;
+    let (q, mut qrx) = open(&url, SessionRole::Query).await;
+    let (a, mut arx) = open(&admin, SessionRole::Query).await;
+    let (drop_all, drop_login) = (drop_routines("zz_rtvis"), drop_login("zz_rtvis", "shop"));
+    run(&q, &mut qrx, 1, &drop_all).await;
+    run(&a, &mut arx, 2, &drop_login).await;
+    run(&q, &mut qrx, 3, "CREATE SCHEMA zz_rtvis").await;
+    run(&q, &mut qrx, 4, "CREATE PROCEDURE zz_rtvis.may_run AS SELECT 1 AS one").await;
+    run(&q, &mut qrx, 5, "CREATE PROCEDURE zz_rtvis.unseen AS SELECT 2 AS two").await;
+    let login = "CREATE LOGIN zz_rtvis WITH PASSWORD = N'Zz-rtvis-pw-1', DEFAULT_DATABASE = shop, CHECK_POLICY = OFF; \
+         EXEC (N'USE shop; CREATE USER zz_rtvis FOR LOGIN zz_rtvis; GRANT EXECUTE ON zz_rtvis.may_run TO zz_rtvis')";
+    run(&a, &mut arx, 6, login).await;
+    let (m, mut rx) = open(&limited_url(&url, "zz_rtvis", "Zz-rtvis-pw-1"), SessionRole::Meta).await;
+    let r = routines_of(&m, &mut rx, "zz_rtvis").await;
+    let may_run = ddl(&m, &mut rx, 7, routine("zz_rtvis", "may_run", Procedure)).await;
+    let unseen = ddl(&m, &mut rx, 8, routine("zz_rtvis", "unseen", Procedure)).await;
+    drop(m);
+    run(&a, &mut arx, 9, &drop_login).await;
+    run(&q, &mut qrx, 10, &drop_all).await;
+    assert_eq!(names_of(&r.expect("the routines").procedures), ["may_run"]);
+    assert_eq!(may_run, Err(DbError::DefinitionNotGiven));
+    assert_eq!(unseen, Err(DbError::NotFound));
 }

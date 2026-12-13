@@ -382,6 +382,11 @@ fn shows(app: &App, text: &str) -> bool {
     app.explorer_rows().iter().any(|r| app.explorer_line_text(r).contains(text))
 }
 
+/// An open schema lists `text`, its routines read too (they come after its tables).
+fn listed(app: &App, text: &str) -> bool {
+    shows(app, text) && !shows(app, "Loading")
+}
+
 /// The explorer shows the profile's database alone, its schemas (not the server's own), a
 /// schema's tables and views, and a table's structure; a table's DDL opens in a tab. In database
 /// `datarig`, whose schemas no other test changes.
@@ -428,7 +433,7 @@ async fn the_explorer_shows_the_databases_tree_and_a_tables_structure() {
     }
     select(&mut app, "zz_tui");
     key(&mut app, KeyCode::Right);
-    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_orders")).await;
+    pump(&mut app, &mut rx, 30, |a| listed(a, "zz_orders")).await;
     select(&mut app, "zz_orders");
     key(&mut app, KeyCode::Right);
     pump(&mut app, &mut rx, 30, |a| shows(a, "Columns (4)")).await;
@@ -502,7 +507,7 @@ async fn the_explorer_counts_the_tables_another_session_is_changing() {
     execute(&held, &mut held_rx, 1, "BEGIN TRAN; CREATE TABLE zz_tui_chg.zz_new (a int NULL)").await;
     select(&mut app, "zz_tui_chg");
     key(&mut app, KeyCode::Right);
-    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_kept")).await;
+    pump(&mut app, &mut rx, 30, |a| listed(a, "zz_kept")).await;
     assert!(shows(&app, "\u{27f3} 1 changing"));
     assert!(!shows(&app, "zz_new"), "never a name the change may undo");
     select(&mut app, "changing");
@@ -515,7 +520,7 @@ async fn the_explorer_counts_the_tables_another_session_is_changing() {
     execute(&held, &mut held_rx, 2, "ROLLBACK").await;
     held.close();
     key(&mut app, KeyCode::Char('r'));
-    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_kept")).await;
+    pump(&mut app, &mut rx, 30, |a| listed(a, "zz_kept")).await;
     assert!(!shows(&app, "changing"), "the change ended");
     drop(app);
     setup(&url, &[DROP_CHANGING]).await;

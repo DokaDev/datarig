@@ -699,13 +699,15 @@ fn merge(old: &toml_edit::DocumentMut, new: &mut toml_edit::DocumentMut) {
 /// A DDL tab's object from its keys (`object`, `schema`, `on`, `name`); `None` when they do not
 /// make one.
 fn ddl_object(text: &dyn Fn(&str) -> Option<String>) -> Option<crate::driver::ddl::DdlObject> {
-    use crate::driver::ddl::DdlObject as O;
+    use crate::driver::ddl::{DdlObject as O, RoutineKind};
     let (schema, on, name) = (text("schema"), text("on"), text("name"));
     Some(match text("object")?.as_str() {
         "relation" => O::Relation { schema: schema?, name: name? },
         "index" => O::Index { schema: schema?, name: name? },
         "trigger" => O::Trigger { schema: schema?, table: on?, name: name? },
         "trigger_function" => O::TriggerFunction { schema: schema?, table: on?, trigger: name? },
+        "procedure" => O::Routine { schema: schema?, name: name?, kind: RoutineKind::Procedure },
+        "function" => O::Routine { schema: schema?, name: name?, kind: RoutineKind::Function },
         "named" => O::Named { name: name?, schema },
         _ => return None,
     })
@@ -713,8 +715,10 @@ fn ddl_object(text: &dyn Fn(&str) -> Option<String>) -> Option<crate::driver::dd
 
 /// The keys of a DDL tab's object (see [`ddl_object`]).
 fn write_ddl_object(tt: &mut toml_edit::Table, o: &crate::driver::ddl::DdlObject) {
-    use crate::driver::ddl::DdlObject as O;
+    use crate::driver::ddl::{DdlObject as O, RoutineKind};
     let (object, schema, on, name) = match o {
+        O::Routine { schema, name, kind: RoutineKind::Procedure } => ("procedure", Some(schema), None, name),
+        O::Routine { schema, name, kind: RoutineKind::Function } => ("function", Some(schema), None, name),
         O::Relation { schema, name } => ("relation", Some(schema), None, name),
         O::Index { schema, name } => ("index", Some(schema), None, name),
         O::Trigger { schema, table, name } => ("trigger", Some(schema), Some(table), name),

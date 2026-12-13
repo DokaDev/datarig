@@ -6,7 +6,8 @@ restarts): **Connections**, **Tunnels** ([SSH tunnels](ssh-tunnels.md)), **Envir
 and **Saved queries**. Each section's head shows its name and how many it has.
 
 Under a connected profile it lists the server's databases, their schemas, tables and views
-(materialised views with an icon of their own). `j`/`k` move, `l`/`h` open and close, `Enter`
+(materialised views with an icon of their own), and on SQL Server their
+[procedures and functions](#procedures-and-functions). `j`/`k` move, `l`/`h` open and close, `Enter`
 opens or toggles, `r` reloads. The full key list is in the
 [keybindings reference](../reference/keybindings.md).
 
@@ -18,8 +19,8 @@ opens or toggles, `r` reloads. The full key list is in the
 
 While you scroll through a long list, the rows it is in stay at the top, under "＋ New
 connection", with a rule under them: the connection, the database, the schema and the group
-(Tables or Views), or the connection, the schema and the group where a server has no level
-between them (MySQL, MariaDB, SQLite). Inside an open table the table's row stays too, in the
+(Tables, Views, Procedures or Functions), or the connection, the schema and the group where a
+server has no level between them (MySQL, MariaDB, SQLite). Inside an open table the table's row stays too, in the
 group's place when there are already four. In the other sections it is the section's head and the
 folders. A row is there only while its own row is scrolled away.
 
@@ -81,20 +82,39 @@ the table is locked, without queueing behind that lock: at once when the lock is
 after at most 2 s when it is taken while the structure is read. On SQL Server it asks again a few
 times first, and says so after about 0.6 s ([SQL Server](sqlserver.md)).
 
+## Procedures and functions
+
+After Tables and Views a schema has the groups **Procedures** and **Functions**, each with how many
+it has (`Procedures (12)`). They start closed, as a schema may have thousands; `l` or `Enter` opens
+one. A schema without any has no such group.
+
+A procedure or a function only shows its definition: `Enter`, `D` or a double click on it opens
+it in the read-only tab of [Show DDL](#show-ddl). Nothing here runs it. When the server does not
+give its definition to this user, the tab says so.
+
+They are read when the schema opens, apart from its tables: the tables show without waiting for
+them, and when they cannot be read the schema says why under its tables. `r` reads both again.
+
+| Server | Listed |
+|---|---|
+| SQL Server | T-SQL procedures and functions (scalar, inline and table-valued). Not those of CLR assemblies and extended procedures, which have no text ([SQL Server](sqlserver.md)). |
+| PostgreSQL, MySQL, MariaDB | Not listed yet; `:ddl` shows the definition of one by its name. |
+| SQLite | It has none. |
+
 ## Filter
 
 `/` filters the explorer by a part of a name, ignoring case: profiles (by name, host or
 database), folders (a matching folder shows everything in it), tunnel presets, environments,
 Startup SQL presets and saved queries, and under a connected profile the databases, schemas,
-tables, views and structure items the explorer has already read. Nothing is asked of the
+tables, views, routines and structure items the explorer has already read. Nothing is asked of the
 server: a schema whose tables were never listed, a table whose structure was never opened, and
 the tree of a profile that is not connected are not searched. Matches show with the way to them
 opened; `Esc` gives the tree back as it was.
 
 ## Show DDL
 
-`D` on a table, view, materialised view, index or trigger (or its menu, or `:ddl [schema.name]`)
-opens its `CREATE` statements in a read-only tab; `F` on a trigger shows its function's.
+`D` on a table, view, materialised view, index, trigger, procedure or function (or its menu, or
+`:ddl [schema.name]`) opens its `CREATE` statements in a read-only tab; `F` on a trigger shows its function's.
 
 - On PostgreSQL the DDL is rebuilt from the catalog in one round trip, and its first line says
   so. It covers owned sequences, columns with their collations, defaults, identity and generated
@@ -112,7 +132,7 @@ opens its `CREATE` statements in a read-only tab; `F` on a trigger shows its fun
 - Reading never waits on another session: when the object, or a table its definition reads, is
   locked, the tab says so and shows nothing.
 
-Not supported: DDL of objects the explorer does not list (functions on their own, sequences, types).
+Not supported: DDL of sequences and types.
 
 ## Mouse
 

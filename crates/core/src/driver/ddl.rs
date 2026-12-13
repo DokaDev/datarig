@@ -11,6 +11,13 @@
 use super::structure::TableStructure;
 use crate::sql::dialect::Dialect;
 
+/// The two kinds of stored routine (MySQL: a procedure and a function may share a name).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RoutineKind {
+    Procedure,
+    Function,
+}
+
 /// The object whose DDL is asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum DdlObject {
@@ -22,6 +29,8 @@ pub enum DdlObject {
     Trigger { schema: String, table: String, name: String },
     /// The function trigger `trigger` of `schema.table` calls.
     TriggerFunction { schema: String, table: String, trigger: String },
+    /// A stored procedure or function: its definition, which nothing here ever runs.
+    Routine { schema: String, name: String, kind: RoutineKind },
     /// What `name` names, written as SQL writes a name (`shop.users`, `"Mixed Case"`,
     /// `area(int)`): a relation, an index or a function, looked up in `schema` (the session's
     /// search path when `None`).
@@ -33,7 +42,9 @@ impl DdlObject {
     /// `schema.table.trigger`, the function of one with `()`; a named one as it was typed.
     pub fn label(&self) -> String {
         match self {
-            DdlObject::Relation { schema, name } | DdlObject::Index { schema, name } => format!("{schema}.{name}"),
+            DdlObject::Relation { schema, name }
+            | DdlObject::Index { schema, name }
+            | DdlObject::Routine { schema, name, .. } => format!("{schema}.{name}"),
             DdlObject::Trigger { schema, table, name } => format!("{schema}.{table}.{name}"),
             DdlObject::TriggerFunction { schema, table, trigger } => format!("{schema}.{table}.{trigger}()"),
             DdlObject::Named { name, .. } => name.clone(),

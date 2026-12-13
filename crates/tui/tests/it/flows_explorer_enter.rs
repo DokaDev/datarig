@@ -96,6 +96,10 @@ kinds! {
     "tree StructColumn" => Node::StructColumn(..),
     "tree StructNote" => Node::StructNote(..),
     "tree Changing" => Node::Changing(..),
+    "tree Routines" => Node::Routines(..),
+    "tree Routine" => Node::Routine(..),
+    "tree ChangingRoutines" => Node::ChangingRoutines(..),
+    "tree RoutinesError" => Node::RoutinesError(..),
     "tree Loading" => Node::Loading(_),
     "tree Empty" => Node::Empty(_),
     "tree Error" => Node::Error(_),
@@ -245,6 +249,31 @@ fn tree() -> Harness {
     });
     open(&mut h, "        users");
     expand_structure(&mut h);
+    h
+}
+
+/// Schemas with routines: both groups open, one with a procedure another session's change holds;
+/// a schema whose routines could not be read, and one that has none.
+fn routines() -> Harness {
+    let driver = FakeDriver::default();
+    driver.routines.store(true, Ordering::SeqCst);
+    let mut h = connected(&test_db_config(), driver, &["empty", "hr", "shop"]);
+    for s in ["empty", "hr", "shop"] {
+        open(&mut h, &format!("    {s}"));
+        h.db(DbEvent::Objects { schema: s.into(), result: Ok(objects(&[], &[])) });
+    }
+    let one = |n: &str| vec![datarig_core::driver::Routine { name: n.into() }];
+    let shop = datarig_core::driver::SchemaRoutines {
+        procedures: one("close_month"),
+        functions: one("area"),
+        changing: datarig_core::driver::ChangingRoutines { procedures: 1, functions: 0 },
+    };
+    h.db(DbEvent::Routines { schema: "shop".into(), result: Ok(shop) });
+    h.db(DbEvent::Routines { schema: "hr".into(), result: Err("permission denied".into()) });
+    h.db(DbEvent::Routines { schema: "empty".into(), result: Ok(Default::default()) });
+    for group in ["      Procedures (1) ⟳ 1", "      Functions (1)"] {
+        open(&mut h, group);
+    }
     h
 }
 
@@ -434,6 +463,7 @@ const SCENARIOS: &[(&str, Setup)] = &[
     ("empty sections", empty_sections),
     ("tree", tree),
     ("columns", columns),
+    ("routines", routines),
     ("schemas loading", schemas_loading),
     ("connecting", connecting),
     ("failed", failed),

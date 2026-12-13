@@ -33,6 +33,7 @@ pub(crate) fn capabilities() -> Capabilities {
         // The profile's database alone: a session does not move to another (no `USE`).
         contexts: false,
         structure: true,
+        routines: true,
         ddl: true,
         explain: Some(ExplainFormat::MssqlShowplanXml),
         reads_held_to_end: true,

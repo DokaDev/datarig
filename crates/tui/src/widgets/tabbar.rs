@@ -191,6 +191,7 @@ fn ddl_parts(d: &crate::app::tabs::DdlTab) -> (String, String) {
     let schema = match &d.object {
         DdlObject::Relation { schema, .. }
         | DdlObject::Index { schema, .. }
+        | DdlObject::Routine { schema, .. }
         | DdlObject::Trigger { schema, .. }
         | DdlObject::TriggerFunction { schema, .. } => Some(schema),
         DdlObject::Named { .. } => None,

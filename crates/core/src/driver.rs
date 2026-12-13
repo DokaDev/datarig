@@ -11,10 +11,11 @@ pub mod text_style;
 pub use keys::{KeyCatalog, KeyMarks};
 pub use protocol::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, ArrayElement, COUNT_LOCK_WAIT, CancelFailure, Cell, Changing,
-    ColumnMeta, ColumnOrigin, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES, ExportBatch,
-    ExportGuard, ExportRead, ExportSink, GROUP_ROW_OVERHEAD, GroupBudget, GroupCounts, GroupValue, Isolation, Outcome,
-    OwnSession, PagingMode, PeekedRows, ReadIn, SchemaObjects, ServerEnd, ServerMessage, SessionValues, StatementInfo,
-    StorageClass, StorageClasses, TxOutcome, TxRule, TxStep, ValueKind, not_decoded, not_decoded_bytes,
+    ChangingRoutines, ColumnMeta, ColumnOrigin, DbCommand, DbError, DbEvent, ESTIMATE_LIMIT, EXPORT_BATCH_BYTES,
+    ExportBatch, ExportGuard, ExportRead, ExportSink, GROUP_ROW_OVERHEAD, GroupBudget, GroupCounts, GroupValue,
+    Isolation, Outcome, OwnSession, PagingMode, PeekedRows, ReadIn, Routine, SchemaObjects, SchemaRoutines, ServerEnd,
+    ServerMessage, SessionValues, StatementInfo, StorageClass, StorageClasses, TxOutcome, TxRule, TxStep, ValueKind,
+    not_decoded, not_decoded_bytes,
 };
 pub use text_style::{DatePart, Dated, TextStyle};
 
@@ -50,6 +51,11 @@ pub struct Capabilities {
     /// with [`DbEvent::Structure`]); the explorer shows them under the table's node. Without
     /// it an open table shows its columns from the completion catalog.
     pub structure: bool,
+    /// Stored routines: the metadata session lists a schema's procedures and functions when asked
+    /// (`DbCommand::LoadRoutines`, answered with [`DbEvent::Routines`]) and reads the definition
+    /// of one ([`ddl::DdlObject::Routine`]); the explorer shows them in groups of their own.
+    /// Without it nothing is asked and no group shows.
+    pub routines: bool,
     /// DDL: the metadata session reads what an object's `CREATE` statement needs from the
     /// catalog when asked (`DbCommand::LoadDdl`, answered with [`DbEvent::Ddl`]), never
     /// waiting for a lock; the UI shows it as SQL in a read-only tab. PostgreSQL answers with
@@ -663,6 +669,7 @@ mod cancel_tests {
             key_metadata: false,
             contexts: false,
             structure: false,
+            routines: false,
             ddl: false,
             explain: None,
             reads_held_to_end: false,

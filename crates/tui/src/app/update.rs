@@ -850,7 +850,14 @@ impl App {
     pub(super) fn tree_action(&mut self, id: ProfileId, action: TreeAction) {
         match action {
             TreeAction::None => {}
-            TreeAction::LoadObjects(schema) => self.send_meta(id, DbCommand::LoadObjects { schema }),
+            TreeAction::LoadObjects(schema) => {
+                self.send_meta(id, DbCommand::LoadObjects { schema: schema.clone() });
+                if self.routines_on(id) {
+                    self.conns.entry(id).tree.routines_loading(&schema);
+                    self.send_meta(id, DbCommand::LoadRoutines { schema });
+                }
+            }
+            TreeAction::ShowDdl(object) => self.open_ddl(id, None, object),
             TreeAction::LoadSchemas => {
                 self.send_meta(id, DbCommand::LoadSchemas);
                 self.send_meta(id, DbCommand::LoadCatalog);

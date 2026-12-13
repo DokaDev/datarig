@@ -22,7 +22,7 @@
 use crate::connect::{Conn, db_error};
 use datarig_core::driver::keys::{Generated, KeyCatalog};
 use datarig_core::driver::structure::RelationStats;
-use datarig_core::driver::{DbCommand, DbError, DbEvent, SchemaObjects};
+use datarig_core::driver::{DbCommand, DbError, DbEvent, Routine, SchemaObjects, SchemaRoutines};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -114,6 +114,10 @@ const OWN_SCHEMAS: &str = "s.schema_id < 16384 AND s.name NOT IN (N'sys', N'INFO
 
 /// The tables and views the tree lists (`o` is `sys.objects`).
 const LISTED: &str = "o.type IN ('U', 'V') AND o.is_ms_shipped = 0";
+
+/// The routines the tree lists, on `sys.objects o`: T-SQL procedures and functions (scalar, inline
+/// and table-valued) of the user's.
+const ROUTINES: &str = "o.type IN ('P', 'FN', 'IF', 'TF') AND o.is_ms_shipped = 0";
 
 /// The columns a type is written from, of `sys.columns c` joined with `sys.types t`: the
 /// type's name, its system type's, its length in bytes, precision and scale, and whether it is
@@ -232,6 +236,40 @@ pub(crate) async fn objects(conn: &mut Conn, schema: &str) -> Result<SchemaObjec
         match flag(r, 1) {
             true => out.changing.views += 1,
             false => out.changing.tables += 1,
+        }
+    }
+    Ok(out)
+}
+
+/// The procedures and functions of `schema` written in T-SQL: those with a text to show. CLR and
+/// extended ones have none, and are left out. Read as [`objects`] reads the tables: past the rows
+/// another session's schema change holds, then the ids and types alone with those, to count the
+/// ones left out.
+pub(crate) async fn routines(conn: &mut Conn, schema: &str) -> Result<SchemaRoutines, DbError> {
+    let procedure = "CAST(CASE o.type WHEN 'P' THEN 1 ELSE 0 END AS int)";
+    let sql = format!(
+        "SELECT o.object_id, o.name, {procedure} \
+         FROM sys.objects o WITH (READPAST) JOIN sys.schemas s WITH (READPAST) ON s.schema_id = o.schema_id \
+         WHERE s.name = @P1 AND {OWN_SCHEMAS} AND {ROUTINES} ORDER BY o.name"
+    );
+    let listed = rows(conn, &sql, &[&schema]).await?;
+    let sql = format!(
+        "SELECT o.object_id, {procedure} \
+         FROM sys.objects o WITH (NOLOCK) JOIN sys.schemas s WITH (NOLOCK) ON s.schema_id = o.schema_id \
+         WHERE s.name = @P1 AND {OWN_SCHEMAS} AND {ROUTINES}"
+    );
+    let all = rows(conn, &sql, &[&schema]).await?;
+    let mut out = SchemaRoutines::default();
+    let mut ids = HashSet::new();
+    for r in &listed {
+        ids.insert(int(r, 0));
+        let list = if flag(r, 2) { &mut out.procedures } else { &mut out.functions };
+        list.push(Routine { name: name(r, 1) });
+    }
+    for r in all.iter().filter(|r| !ids.contains(&int(r, 0))) {
+        match flag(r, 1) {
+            true => out.changing.procedures += 1,
+            false => out.changing.functions += 1,
         }
     }
     Ok(out)
@@ -398,6 +436,7 @@ pub(crate) fn serves(cmd: &DbCommand) -> bool {
         cmd,
         DbCommand::LoadSchemas
             | DbCommand::LoadObjects { .. }
+            | DbCommand::LoadRoutines { .. }
             | DbCommand::LoadCatalog
             | DbCommand::LoadKeys
             | DbCommand::LoadDatabases
@@ -414,6 +453,10 @@ pub(crate) async fn answer(conn: &mut Conn, home: &str, cmd: DbCommand) -> DbEve
         DbCommand::LoadObjects { schema } => {
             let result = objects(conn, &schema).await;
             DbEvent::Objects { schema, result }
+        }
+        DbCommand::LoadRoutines { schema } => {
+            let result = routines(conn, &schema).await;
+            DbEvent::Routines { schema, result }
         }
         DbCommand::LoadCatalog => DbEvent::Catalog(catalog(conn).await),
         DbCommand::LoadKeys => DbEvent::Keys(keys(conn).await),

@@ -15,7 +15,7 @@ use super::structure::{self, Column, IndexRow, Object, checks, foreign_keys, ind
 use super::{flag, int, name, rows, text};
 use crate::connect::Conn;
 use datarig_core::driver::DbError;
-use datarig_core::driver::ddl::{DdlObject, DdlSource, ObjectKind};
+use datarig_core::driver::ddl::{DdlObject, DdlSource, ObjectKind, RoutineKind};
 use datarig_core::driver::structure::{CheckConstraint, ForeignKey};
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::ident::mssql::quote_ident;
@@ -47,6 +47,15 @@ pub(crate) async fn ddl(conn: &mut Conn, home: &str, object: &DdlObject) -> Resu
         }
         // A trigger runs statements of its own: it calls no function.
         DdlObject::TriggerFunction { .. } => Err(DbError::NotSupported),
+        DdlObject::Routine { schema, name, kind } => {
+            let wanted = match kind {
+                RoutineKind::Procedure => Wanted::Procedure,
+                RoutineKind::Function => Wanted::Function,
+            };
+            let found = named_objects(conn, schema, name, types_of(Some(wanted))).await?;
+            let (id, ..) = found.first().ok_or(DbError::NotFound)?;
+            module(conn, home, schema, name, *id).await
+        }
         DdlObject::Named { name, schema } => named(conn, home, name, schema.as_deref()).await,
     }
 }
@@ -99,14 +108,28 @@ async fn named_objects(
         .collect())
 }
 
-/// A module's text as the server keeps it.
+/// A module's text as the server keeps it. `OBJECT_DEFINITION` gives a numbered procedure's
+/// (`p;1`, `p;2`) number 1 alone: the others follow, each with its `GO`, as they run and are
+/// dropped with it. One whose text is not given fails the whole, as a table's trigger does. The
+/// server keeps no settings of theirs to read: where number 1 has a note of its own, theirs says
+/// that they are not known.
 async fn module(conn: &mut Conn, home: &str, schema: &str, name: &str, id: i32) -> Result<DdlSource, DbError> {
     let sql = "SELECT OBJECT_DEFINITION(@P1), CAST(m.uses_ansi_nulls AS int), CAST(m.uses_quoted_identifier AS int) \
          FROM sys.objects o LEFT JOIN sys.sql_modules m ON m.object_id = o.object_id WHERE o.object_id = @P1";
     let found = rows(conn, sql, &[&id]).await?;
     let r = found.first().ok_or(DbError::NotFound)?;
     let body = text(r, 0).ok_or(DbError::DefinitionNotGiven)?;
-    Ok(verbatim(home, schema, name, module_text(&body, flag(r, 1), flag(r, 2))))
+    let (ansi_nulls, quoted_identifier) = (flag(r, 1), flag(r, 2));
+    let mut out = module_text(&body, ansi_nulls, quoted_identifier);
+    let sql = "SELECT n.definition FROM sys.numbered_procedures n WHERE n.object_id = @P1 ORDER BY n.procedure_number";
+    for r in &rows(conn, sql, &[&id]).await? {
+        let body = text(r, 0).ok_or(DbError::DefinitionNotGiven)?;
+        if !(ansi_nulls && quoted_identifier) {
+            out.push_str("-- The server does not say under which settings this number was made\n");
+        }
+        out.push_str(&module_text(&body, true, true));
+    }
+    Ok(verbatim(home, schema, name, out))
 }
 
 /// A module's text `body` (the blank lines around it left out: a script run again keeps the
