@@ -1298,7 +1298,7 @@ fn routine(
     name: &str,
     kind: datarig_core::driver::ddl::RoutineKind,
 ) -> datarig_core::driver::ddl::DdlObject {
-    datarig_core::driver::ddl::DdlObject::Routine { schema: schema.into(), name: name.into(), kind }
+    datarig_core::driver::ddl::DdlObject::Routine { schema: schema.into(), name: name.into(), kind, args: None }
 }
 
 /// A schema's procedures and functions of every T-SQL kind, by name, apart from its tables; the

@@ -20,6 +20,9 @@ impl App {
             DbEvent::Structure { result: Err(DbError::ServerTooOld), .. } => {
                 self.i18n.label(Label::TreeStructureTooOld).to_string()
             }
+            DbEvent::Routines { result: Err(DbError::ServerTooOld), .. } => {
+                self.i18n.label(Label::TreeRoutinesTooOld).to_string()
+            }
             DbEvent::Structure { result: Err(DbError::Locked), .. } => {
                 self.i18n.label(Label::TreeStructureLocked).to_string()
             }

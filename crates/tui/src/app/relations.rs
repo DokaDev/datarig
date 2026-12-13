@@ -629,7 +629,11 @@ impl App {
                 }
                 return;
             }
-            N::Routines(..) | N::Routine(..) | N::ChangingRoutines(..) | N::RoutinesError(_) => None,
+            N::Routines(..)
+            | N::Routine(..)
+            | N::ExtensionRoutines(..)
+            | N::ChangingRoutines(..)
+            | N::RoutinesError(_) => None,
             N::Changing(..) | N::Loading(_) | N::Empty(_) | N::Error(_) => None,
         };
         match object {

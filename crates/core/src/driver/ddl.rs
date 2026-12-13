@@ -18,6 +18,22 @@ pub enum RoutineKind {
     Function,
 }
 
+/// The type of an argument of [`DdlObject::Routine`], without its schema: after the first dot that
+/// is not the schema's own (`~.`).
+fn argument_type(arg: &str) -> &str {
+    let mut chars = arg.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '~' => {
+                chars.next();
+            }
+            '.' => return &arg[at + 1..],
+            _ => {}
+        }
+    }
+    arg
+}
+
 /// The object whose DDL is asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum DdlObject {
@@ -29,8 +45,11 @@ pub enum DdlObject {
     Trigger { schema: String, table: String, name: String },
     /// The function trigger `trigger` of `schema.table` calls.
     TriggerFunction { schema: String, table: String, trigger: String },
-    /// A stored procedure or function: its definition, which nothing here ever runs.
-    Routine { schema: String, name: String, kind: RoutineKind },
+    /// A stored procedure or function: its definition, which nothing here ever runs. `args`: the
+    /// types of its input arguments, each `schema.type` (a dot of the schema's own name written
+    /// `~.`, a `~` `~~`), where they tell overloads apart (PostgreSQL); `None` where a schema has
+    /// one routine of a name and kind.
+    Routine { schema: String, name: String, kind: RoutineKind, args: Option<Vec<String>> },
     /// What `name` names, written as SQL writes a name (`shop.users`, `"Mixed Case"`,
     /// `area(int)`): a relation, an index or a function, looked up in `schema` (the session's
     /// search path when `None`).
@@ -44,7 +63,11 @@ impl DdlObject {
         match self {
             DdlObject::Relation { schema, name }
             | DdlObject::Index { schema, name }
-            | DdlObject::Routine { schema, name, .. } => format!("{schema}.{name}"),
+            | DdlObject::Routine { schema, name, args: None, .. } => format!("{schema}.{name}"),
+            DdlObject::Routine { schema, name, args: Some(args), .. } => {
+                let types: Vec<&str> = args.iter().map(|a| argument_type(a)).collect();
+                format!("{schema}.{name}({})", types.join(", "))
+            }
             DdlObject::Trigger { schema, table, name } => format!("{schema}.{table}.{name}"),
             DdlObject::TriggerFunction { schema, table, trigger } => format!("{schema}.{table}.{trigger}()"),
             DdlObject::Named { name, .. } => name.clone(),
@@ -378,4 +401,22 @@ pub struct FunctionDdl {
     /// The privileges granted on it, when they are not the defaults (`EXECUTE` to `PUBLIC`):
     /// `None` for the defaults. The owner's are left out.
     pub grants: Option<Vec<Grant>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A routine's label has the types of its arguments without their schemas, whose names may
+    /// have a dot.
+    #[test]
+    fn a_routines_label_has_its_types() {
+        let label = |args: Option<&[&str]>| {
+            let args = args.map(|a| a.iter().map(|t| t.to_string()).collect());
+            DdlObject::Routine { schema: "s".into(), name: "f".into(), kind: RoutineKind::Function, args }.label()
+        };
+        assert_eq!(label(None), "s.f");
+        assert_eq!(label(Some(&[])), "s.f()");
+        assert_eq!(label(Some(&["pg_catalog.int4", "a.b.c", "a~.b.c", "x~~.d", "???"])), "s.f(int4, b.c, c, d, ???)");
+    }
 }

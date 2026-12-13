@@ -60,10 +60,11 @@
 //! [[tabs]]
 //! id = "e5f6…"
 //! kind = "ddl"
-//! object = "trigger"      # relation | index | trigger | trigger_function | named
+//! object = "trigger"      # relation | index | trigger | trigger_function | procedure | function | named
 //! schema = "shop"
 //! on = "users"            # a trigger's table (and the table of a trigger's function)
 //! name = "users_touch"    # the trigger's name (a named one: the name as typed)
+//! args = "pg_catalog.int4"   # an overloaded routine's argument types, a line each
 //! profile = "3f0b8f5e-…"
 //!
 //! [[tabs]]
@@ -607,12 +608,13 @@ fn tab_key(t: &dyn toml_edit::TableLike) -> Option<String> {
         "table" => Some(format!("table:{}:{}.{}", text("profile"), text("schema"), text("table"))),
         "relations" => Some(format!("relations:{}:{}.{}", text("profile"), text("schema"), text("table"))),
         "ddl" => Some(format!(
-            "ddl:{}:{}:{}.{}.{}",
+            "ddl:{}:{}:{}.{}.{}({})",
             text("profile"),
             text("object"),
             text("schema"),
             text("on"),
-            text("name")
+            text("name"),
+            text("args")
         )),
         _ => None,
     }
@@ -696,8 +698,8 @@ fn merge(old: &toml_edit::DocumentMut, new: &mut toml_edit::DocumentMut) {
     }
 }
 
-/// A DDL tab's object from its keys (`object`, `schema`, `on`, `name`); `None` when they do not
-/// make one.
+/// A DDL tab's object from its keys (`object`, `schema`, `on`, `name`, `args`); `None` when they do
+/// not make one.
 fn ddl_object(text: &dyn Fn(&str) -> Option<String>) -> Option<crate::driver::ddl::DdlObject> {
     use crate::driver::ddl::{DdlObject as O, RoutineKind};
     let (schema, on, name) = (text("schema"), text("on"), text("name"));
@@ -706,8 +708,12 @@ fn ddl_object(text: &dyn Fn(&str) -> Option<String>) -> Option<crate::driver::dd
         "index" => O::Index { schema: schema?, name: name? },
         "trigger" => O::Trigger { schema: schema?, table: on?, name: name? },
         "trigger_function" => O::TriggerFunction { schema: schema?, table: on?, trigger: name? },
-        "procedure" => O::Routine { schema: schema?, name: name?, kind: RoutineKind::Procedure },
-        "function" => O::Routine { schema: schema?, name: name?, kind: RoutineKind::Function },
+        kind @ ("procedure" | "function") => O::Routine {
+            schema: schema?,
+            name: name?,
+            kind: if kind == "procedure" { RoutineKind::Procedure } else { RoutineKind::Function },
+            args: text("args").map(|a| a.lines().map(str::to_string).collect()),
+        },
         "named" => O::Named { name: name?, schema },
         _ => return None,
     })
@@ -717,8 +723,8 @@ fn ddl_object(text: &dyn Fn(&str) -> Option<String>) -> Option<crate::driver::dd
 fn write_ddl_object(tt: &mut toml_edit::Table, o: &crate::driver::ddl::DdlObject) {
     use crate::driver::ddl::{DdlObject as O, RoutineKind};
     let (object, schema, on, name) = match o {
-        O::Routine { schema, name, kind: RoutineKind::Procedure } => ("procedure", Some(schema), None, name),
-        O::Routine { schema, name, kind: RoutineKind::Function } => ("function", Some(schema), None, name),
+        O::Routine { schema, name, kind: RoutineKind::Procedure, .. } => ("procedure", Some(schema), None, name),
+        O::Routine { schema, name, kind: RoutineKind::Function, .. } => ("function", Some(schema), None, name),
         O::Relation { schema, name } => ("relation", Some(schema), None, name),
         O::Index { schema, name } => ("index", Some(schema), None, name),
         O::Trigger { schema, table, name } => ("trigger", Some(schema), Some(table), name),
@@ -733,6 +739,9 @@ fn write_ddl_object(tt: &mut toml_edit::Table, o: &crate::driver::ddl::DdlObject
         tt["on"] = toml_edit::value(t.as_str());
     }
     tt["name"] = toml_edit::value(name.as_str());
+    if let O::Routine { args: Some(args), .. } = o {
+        tt["args"] = toml_edit::value(args.join("\n"));
+    }
 }
 
 /// A file tab's keys ([`file_tab`] reads them back).

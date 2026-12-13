@@ -9,7 +9,7 @@
 #[allow(dead_code)]
 mod pg_clean;
 
-use datarig_core::driver::ddl::{DdlObject, DdlSource};
+use datarig_core::driver::ddl::{DdlObject, DdlSource, RoutineKind};
 use datarig_core::driver::structure::RelationKind;
 use datarig_core::driver::{ConnectOptions, DbCommand, DbError, DbEvent, Driver, Session, SessionContext, SessionRole};
 use datarig_core::driver::{PagingMode, TxRule};
@@ -712,4 +712,147 @@ async fn a_ddl_never_waits_for_a_lock() {
 
     // Asked again once the lock is gone.
     assert!(ask(&mut meta, relation(&s, "v")).await.0.is_ok());
+}
+
+/// A schema's procedures and functions, and the definition of each by its argument types: the
+/// overload asked for, never another of its name. Those of an extension say so and come last, an
+/// aggregate is left out. A dropped one, or one asked for as the other kind, is not found. The
+/// list waits for no lock, and what another session has not committed does not show.
+#[tokio::test(flavor = "multi_thread")]
+async fn routines_and_the_definition_of_each_overload() {
+    let Some(url) = pg_url("routines_and_the_definition_of_each_overload") else { return };
+    let db = format!("zz_ddl_routines_{}", std::process::id());
+    // An extension is of a database: one of its own.
+    let _drop = cleanup(&url, format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"));
+    pg_clean::run_fresh(&url, &format!("CREATE DATABASE {db}")).unwrap();
+    let url = in_database(&url, &db);
+    let mut q = Conn::open(&url, SessionRole::Query, &db).await;
+    let fixture = [
+        "CREATE SCHEMA yard",
+        "CREATE SCHEMA other",
+        "CREATE TABLE yard.boats (id int)",
+        "CREATE TYPE yard.box AS (w int, h int)",
+        "CREATE TYPE other.box AS (w int)",
+        // Two types, both `a.b.c` without their quotes.
+        "CREATE SCHEMA \"a.b\"",
+        "CREATE SCHEMA a",
+        "CREATE TYPE \"a.b\".c AS (w int)",
+        "CREATE TYPE a.\"b.c\" AS (w int)",
+        "CREATE FUNCTION yard.dotted(x \"a.b\".c) RETURNS int LANGUAGE sql AS 'SELECT 11'",
+        "CREATE FUNCTION yard.dotted(x a.\"b.c\") RETURNS int LANGUAGE sql AS 'SELECT 22'",
+        "CREATE FUNCTION yard.area(w int, h int) RETURNS int LANGUAGE sql AS 'SELECT w * h'",
+        "CREATE FUNCTION yard.area(r float8) RETURNS float8 LANGUAGE sql AS 'SELECT r * r'",
+        "CREATE FUNCTION yard.area(b yard.box) RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        "CREATE FUNCTION yard.area(b other.box) RETURNS int LANGUAGE sql AS 'SELECT 2'",
+        "CREATE FUNCTION yard.\"Odd, \"\"name\"(VARIADIC a text[]) RETURNS TABLE (id int) LANGUAGE sql AS 'SELECT 1'",
+        "CREATE FUNCTION yard.touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
+        "CREATE FUNCTION yard.place() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'",
+        "CREATE AGGREGATE yard.total(int) (SFUNC = int4pl, STYPE = int)",
+        "CREATE PROCEDURE yard.close_month(d date, INOUT n int) LANGUAGE plpgsql AS $$BEGIN n := 1; END$$",
+        "CREATE EXTENSION citext SCHEMA yard",
+    ];
+    q.run(fixture.iter().map(|s| s.to_string()).collect()).await.unwrap();
+    let mut meta = Conn::open(&url, SessionRole::Meta, &db).await;
+    let list = async |meta: &mut Conn, schema: &str| {
+        let t0 = Instant::now();
+        meta.session.send(DbCommand::LoadRoutines { schema: schema.into() });
+        let DbEvent::Routines { schema: s, result } = meta.wait(|e| matches!(e, DbEvent::Routines { .. }), 30).await
+        else {
+            unreachable!()
+        };
+        assert_eq!(s, schema);
+        assert!(t0.elapsed() < AT_ONCE, "{:?}", t0.elapsed());
+        result.expect("the routines")
+    };
+    let r = list(&mut meta, "yard").await;
+    let shown = |r: &datarig_core::driver::Routine| {
+        let s = r.signature.as_ref().expect("a signature");
+        (r.name.clone(), s.types.join(", "), s.args.join(", "), s.arguments.clone(), s.result.clone())
+    };
+    let row = |n: &str, types: &str, args: &str, arguments: &str, result: Option<&str>| {
+        (n.to_string(), types.to_string(), args.to_string(), arguments.to_string(), result.map(str::to_string))
+    };
+    let own: Vec<_> = r.functions.iter().take_while(|f| f.extension.is_none()).map(shown).collect();
+    let mut sorted = own.clone();
+    sorted.sort();
+    let mut expected = vec![
+        row("Odd, \"name", "text[]", "pg_catalog._text", "VARIADIC a text[]", Some("TABLE(id integer)")),
+        row("area", "double precision", "pg_catalog.float8", "r double precision", Some("double precision")),
+        row("area", "integer, integer", "pg_catalog.int4, pg_catalog.int4", "w integer, h integer", Some("integer")),
+        row("area", "other.box", "other.box", "b other.box", Some("integer")),
+        row("area", "yard.box", "yard.box", "b yard.box", Some("integer")),
+        row("dotted", "\"a.b\".c", "a~.b.c", "x \"a.b\".c", Some("integer")),
+        row("dotted", "a.\"b.c\"", "a.b.c", "x a.\"b.c\"", Some("integer")),
+        row("place", "", "", "", Some("bigint")),
+        row("touch", "", "", "", Some("trigger")),
+    ];
+    expected.sort();
+    assert_eq!(sorted, expected);
+    let names: Vec<_> = own.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names, ["Odd, \"name", "area", "area", "area", "area", "dotted", "dotted", "place", "touch"], "by name");
+    assert_eq!(
+        r.procedures.iter().map(shown).collect::<Vec<_>>(),
+        [row("close_month", "date, integer", "pg_catalog.date, pg_catalog.int4", "IN d date, INOUT n integer", None)]
+    );
+    let of_extension: Vec<_> = r.functions.iter().skip(own.len()).collect();
+    assert!(of_extension.len() > 20, "{}", of_extension.len());
+    assert!(of_extension.iter().all(|f| f.extension.as_deref() == Some("citext")));
+    assert_eq!(r.changing, Default::default());
+
+    // Every one opens as itself.
+    let object = |name: &str, kind, args: &[&str]| DdlObject::Routine {
+        schema: "yard".into(),
+        name: name.into(),
+        kind,
+        args: Some(args.iter().map(|a| a.to_string()).collect()),
+    };
+    use RoutineKind::{Function, Procedure};
+    for f in &r.functions {
+        let s = f.signature.as_ref().unwrap();
+        let args: Vec<&str> = s.args.iter().map(String::as_str).collect();
+        let (Ok(DdlSource::Function(d)), _) = meta.ddl(object(&f.name, Function, &args)).await else { panic!("{f:?}") };
+        assert_eq!((&d.name, d.procedure), (&f.name, false));
+        // The path is empty there: the same arguments, every type of the schemas qualified.
+        assert_eq!(d.arguments.matches(',').count(), s.arguments.matches(',').count(), "{f:?}: {}", d.arguments);
+        if f.name == "area" && s.types == ["other.box"] {
+            assert!(d.definition.contains("SELECT 2"), "{}", d.definition);
+        }
+        for (arg, body) in [("a~.b.c", "SELECT 11"), ("a.b.c", "SELECT 22")] {
+            if f.name == "dotted" && s.args == [arg] {
+                assert!(d.definition.contains(body), "{}", d.definition);
+            }
+        }
+        if f.name == "area" && s.types == ["yard.box"] {
+            assert!(d.definition.contains("SELECT 1"), "{}", d.definition);
+        }
+    }
+    let close = object("close_month", Procedure, &["pg_catalog.date", "pg_catalog.int4"]);
+    let text = meta.text(close).await;
+    assert!(text.contains("PROCEDURE yard.close_month(IN d date, INOUT n integer)"), "{text}");
+    for gone in [
+        object("area", Function, &["pg_catalog.int4"]),
+        object("area", Function, &[]),
+        object("area", Procedure, &["pg_catalog.float8"]),
+        object("close_month", Function, &["pg_catalog.date", "pg_catalog.int4"]),
+        object("total", Function, &["pg_catalog.int4"]),
+        object("boats", Function, &[]),
+    ] {
+        assert_eq!(meta.ddl(gone.clone()).await.0, Err(DbError::NotFound), "{gone:?}");
+    }
+
+    // A change another session has not committed, and a table it holds.
+    let held = [
+        "BEGIN",
+        "LOCK TABLE yard.boats IN ACCESS EXCLUSIVE MODE",
+        "DROP FUNCTION yard.touch()",
+        "CREATE FUNCTION yard.brand_new() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    ];
+    q.run(held.iter().map(|s| s.to_string()).collect()).await.unwrap();
+    assert_eq!(list(&mut meta, "yard").await, r, "what is committed");
+    q.run(vec!["COMMIT".into()]).await.unwrap();
+    let after = list(&mut meta, "yard").await;
+    let has = |n: &str| after.functions.iter().any(|f| f.name == n);
+    assert!(has("brand_new") && !has("touch"));
+    assert_eq!(meta.ddl(object("touch", Function, &[])).await.0, Err(DbError::NotFound));
+    assert_eq!(list(&mut meta, "other").await, Default::default());
 }

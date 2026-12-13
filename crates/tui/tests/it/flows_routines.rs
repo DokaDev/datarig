@@ -6,14 +6,16 @@ use crate::common;
 
 use common::*;
 use datarig_core::driver::ddl::{DdlObject, DdlSource, RoutineKind};
-use datarig_core::driver::{ChangingRoutines, DbCommand, DbError, DbEvent, Routine, SchemaObjects, SchemaRoutines};
+use datarig_core::driver::{
+    ChangingRoutines, DbCommand, DbError, DbEvent, Routine, SchemaObjects, SchemaRoutines, Signature,
+};
 use datarig_i18n::Lang;
 use datarig_tui::app::{AppEvent, EventTarget, Focus, TabKind};
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 use std::sync::atomic::Ordering;
 
 fn routines(procedures: &[&str], functions: &[&str]) -> SchemaRoutines {
-    let list = |names: &[&str]| names.iter().map(|n| Routine { name: n.to_string() }).collect();
+    let list = |names: &[&str]| names.iter().map(|n| Routine { name: n.to_string(), ..Default::default() }).collect();
     SchemaRoutines { procedures: list(procedures), functions: list(functions), ..Default::default() }
 }
 
@@ -53,7 +55,7 @@ fn tree(h: &Harness) -> Vec<String> {
 }
 
 fn procedure(name: &str) -> DdlObject {
-    DdlObject::Routine { schema: "shop".into(), name: name.into(), kind: RoutineKind::Procedure }
+    DdlObject::Routine { schema: "shop".into(), name: name.into(), kind: RoutineKind::Procedure, args: None }
 }
 
 /// Nothing was asked of the server but DDL reads of `object` (one each time).
@@ -179,7 +181,8 @@ fn routines_of_another_database() {
     h.goto("restock");
     h.sent();
     h.key(KeyCode::Enter);
-    let object = DdlObject::Routine { schema: "depot".into(), name: "restock".into(), kind: RoutineKind::Procedure };
+    let object =
+        DdlObject::Routine { schema: "depot".into(), name: "restock".into(), kind: RoutineKind::Procedure, args: None };
     only_ddl(&h.sent(), &object);
     assert_eq!(h.app.tab().kind, TabKind::Ddl);
     assert_eq!(h.app.tab().context.database.as_deref(), Some("sales"));
@@ -333,4 +336,133 @@ fn the_groups_in_both_languages() {
             h.draw(120, 40)
         );
     }
+}
+
+/// A function as PostgreSQL's driver reads it: its argument types as the path writes them, its
+/// arguments with their names, its result, and the extension it belongs to.
+fn function(name: &str, types: &[&str], arguments: &str, result: &str, extension: Option<&str>) -> Routine {
+    let args = types.iter().map(|t| if t.contains('.') { t.to_string() } else { format!("pg_catalog.{t}") }).collect();
+    Routine {
+        name: name.into(),
+        signature: Some(Signature {
+            types: types.iter().map(|t| t.to_string()).collect(),
+            args,
+            arguments: arguments.into(),
+            result: Some(result.into()),
+        }),
+        extension: extension.map(str::to_string),
+    }
+}
+
+/// `shop`'s functions open: three overloads of `area`, two with long names, one without an
+/// overload, and two of an extension.
+fn overloads() -> Harness {
+    let mut h = shop(Lang::En);
+    let window = "calculate_expected_arrival_window";
+    let (two, three) = (["integer", "timestamp with time zone"], ["integer", "timestamp with time zone", "numeric"]);
+    let functions = vec![
+        function("area", &["double precision"], "r double precision", "double precision", None),
+        function("area", &["integer", "integer"], "w integer, h integer", "integer", None),
+        function("area", &["shop.box"], "b shop.box", "integer", None),
+        function(window, &two, "ferry integer, leaves timestamp with time zone", "tstzrange", None),
+        function(window, &three, "ferry integer, leaves timestamp with time zone, tide numeric", "tstzrange", None),
+        function("price_of_lantern", &["bigint", "text[]"], "id bigint, tags text[]", "numeric", None),
+        function("crypt", &["text", "text"], "text, text", "text", Some("pgcrypto")),
+        function("ltree_in", &["cstring"], "cstring", "shop.ltree", Some("ltree")),
+    ];
+    let r = SchemaRoutines { functions, ..Default::default() };
+    h.db(DbEvent::Routines { schema: "shop".into(), result: Ok(r) });
+    h.goto("Functions (6)");
+    h.keys("l");
+    h
+}
+
+/// The explorer's line of each routine shown at `w` columns, without its indentation.
+fn lines(h: &mut Harness, w: u16) -> Vec<String> {
+    let screen = h.draw(w, 40);
+    let area = h.app.explorer.area;
+    (area.y..area.y + area.height)
+        .map(|y| row_text(screen.backend().buffer(), y).chars().skip(1).take(area.width as usize).collect::<String>())
+        .skip_while(|l| !l.contains("Functions ("))
+        .skip(1)
+        .take_while(|l| l.starts_with("          "))
+        .map(|l| l.trim().to_string())
+        .take_while(|l| !l.is_empty())
+        .collect()
+}
+
+/// Overloads are told apart by their argument types, short and without the schema where it is
+/// theirs; in a narrow explorer the types of a function without an overload go whole, an
+/// overload keeps a part of its name and of its types. The status bar has the whole.
+#[test]
+fn overloads_show_their_argument_types() {
+    let mut h = overloads();
+    h.draw(300, 40);
+    for _ in 0..40 {
+        h.keys(" >");
+        h.draw(300, 40);
+    }
+    let wide = lines(&mut h, 300);
+    let window = "calculate_expected_arrival_window";
+    assert_eq!(
+        wide,
+        [
+            "area(float8)".to_string(),
+            "area(int, int)".to_string(),
+            "area(box)".to_string(),
+            format!("{window}(int, timestamptz)"),
+            format!("{window}(int, timestamptz, numeric)"),
+            "price_of_lantern(bigint, text[])".to_string(),
+            "▸ Extensions (2)".to_string(),
+        ]
+    );
+    let mut h = overloads();
+    let narrow = lines(&mut h, 120);
+    assert_eq!(narrow[..3], wide[..3]);
+    assert!(narrow[3] != narrow[4] && narrow[3].contains('…') && narrow[3].contains("("), "{narrow:?}");
+    assert_eq!(narrow[5], "price_of_lantern");
+    h.goto("area(int, int)");
+    let status = h.status(160, 40);
+    assert!(status.contains("area(w integer, h integer) → integer"), "{status}");
+    assert_screen!("explorer_overloads_en_120x40", Lang::En, h.draw(120, 40));
+    assert_screen!("explorer_overloads_en_80x24", Lang::En, h.draw(80, 24));
+}
+
+/// `Enter` asks for the overload under the cursor, by its types: each opens a tab of its own.
+#[test]
+fn each_overload_opens_its_own_definition() {
+    let mut h = overloads();
+    for (line, args) in [("area(int, int)", vec!["pg_catalog.integer"; 2]), ("area(box)", vec!["shop.box"])] {
+        let tabs = h.app.tabs.len();
+        h.goto(line);
+        h.sent();
+        h.key(KeyCode::Enter);
+        let object = DdlObject::Routine {
+            schema: "shop".into(),
+            name: "area".into(),
+            kind: RoutineKind::Function,
+            args: Some(args.iter().map(|a| a.to_string()).collect()),
+        };
+        only_ddl(&h.sent(), &object);
+        assert_eq!(h.app.tabs.len(), tabs + 1, "{line}");
+    }
+}
+
+/// Functions of extensions are in a group of their own at the end, closed at first and counted
+/// apart; the status bar names the extensions, and `/` finds them with it open.
+#[test]
+fn functions_of_extensions_are_apart() {
+    let mut h = overloads();
+    let own = tree(&h).len();
+    h.goto("Extensions (2)");
+    assert!(h.status(160, 40).contains("Extensions (2): ltree, pgcrypto"), "{}", h.status(160, 40));
+    h.sent();
+    h.keys("l");
+    assert!(h.sent().is_empty(), "read already");
+    assert_eq!(tree(&h)[own..], ["      crypt", "      ltree_in"]);
+    h.keys("jh");
+    assert!(h.explorer_line().contains("Extensions (2)"), "{}", h.explorer_line());
+    h.keys("h/");
+    h.type_text("crypt");
+    assert_eq!(tree(&h), ["shop", "  Functions (6)", "    Extensions (2)", "      crypt"]);
 }

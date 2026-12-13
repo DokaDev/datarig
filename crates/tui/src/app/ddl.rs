@@ -106,7 +106,11 @@ impl App {
             return (!function).then_some((id, database, object));
         }
         let (i, g, j, item) = match node {
-            N::Routines(..) | N::Routine(..) | N::ChangingRoutines(..) | N::RoutinesError(_) => return None,
+            N::Routines(..)
+            | N::Routine(..)
+            | N::ExtensionRoutines(..)
+            | N::ChangingRoutines(..)
+            | N::RoutinesError(_) => return None,
             N::Object(i, g, j) | N::Column(i, g, j, _) | N::NoColumns(i, g, j) | N::StructNote(i, g, j) => {
                 (i, g, j, None)
             }

@@ -39,7 +39,7 @@ use super::structure::{Raw as RawStructure, model};
 use datarig_core::driver::DbError;
 use datarig_core::driver::ddl::{
     ColumnDdl, Comment, DdlObject, DdlSource, ForeignTable, FunctionDdl, Grant, IndexDdl, OwnedSequence, PartitionOf,
-    Policy, RelationDdl, ReplicaIdentity, SequenceDdl, TriggerDdl, TriggerExtra, TriggerMode,
+    Policy, RelationDdl, ReplicaIdentity, RoutineKind, SequenceDdl, TriggerDdl, TriggerExtra, TriggerMode,
 };
 use datarig_core::driver::structure::RelationKind;
 use serde::Deserialize;
@@ -385,6 +385,20 @@ pub(crate) const FIND_TRIGGER_FUNCTION: &str = "SELECT pg_catalog.set_config('da
      SELECT t.tgfoid::pg_catalog.text FROM pg_catalog.pg_trigger t \
      WHERE t.tgrelid OPERATOR(pg_catalog.=) pg_catalog.format('%I.%I', $1::pg_catalog.text, $2::pg_catalog.text)::pg_catalog.regclass AND t.tgname OPERATOR(pg_catalog.=) $3), ''), true)";
 
+/// Look up function (`$3` `f`) or procedure (`p`) `$1.$2` whose input arguments have the types
+/// `$4` (each `schema.type`, a line each), which tells it from the others of its name.
+pub(crate) const FIND_ROUTINE: &str = concat!(
+    "SELECT pg_catalog.set_config('datarig.ddl_target', 'f:' OPERATOR(pg_catalog.||) coalesce(( \
+     SELECT p.oid::pg_catalog.text FROM pg_catalog.pg_proc p \
+     JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace \
+     WHERE n.nspname OPERATOR(pg_catalog.=) $1 AND p.proname OPERATOR(pg_catalog.=) $2 \
+       AND p.prokind OPERATOR(pg_catalog.=) ANY (CASE WHEN $3 OPERATOR(pg_catalog.=) 'p' \
+         THEN ARRAY['p'] ELSE ARRAY['f', 'w'] END::pg_catalog.\"char\"[]) \
+       AND pg_catalog.array_to_string(",
+    super::routine_args!(),
+    ", pg_catalog.chr(10)) OPERATOR(pg_catalog.=) $4), ''), true)"
+);
+
 /// Look up what name `$1` names in the search path: a function by its signature (`f(int)`),
 /// else a relation (or an index), else a function by its name alone (when there is only one of
 /// that name). Before PostgreSQL 16 `to_regprocedure` and `to_regclass` fail on a name of the
@@ -415,8 +429,15 @@ pub(crate) async fn load_ddl(client: &Client, object: &DdlObject) -> Result<DdlS
         DdlObject::TriggerFunction { schema, table, trigger } => {
             (FIND_TRIGGER_FUNCTION, vec![text(schema), text(table), text(trigger)], None, &[FUNCTION])
         }
-        // Not listed yet (`Capabilities::routines`).
-        DdlObject::Routine { .. } => return Err(DbError::NotSupported),
+        DdlObject::Routine { schema, name, kind, args } => {
+            let kind = match kind {
+                RoutineKind::Procedure => "p",
+                RoutineKind::Function => "f",
+            };
+            // Without its types (none were read) it is the one of no arguments: never any other.
+            let types = args.as_deref().unwrap_or_default().join("\n");
+            (FIND_ROUTINE, vec![text(schema), text(name), kind.to_string(), types], None, &[FUNCTION])
+        }
         DdlObject::Named { name, schema } => (FIND_NAMED, vec![text(name)], schema.clone(), &[RELATION, FUNCTION]),
     };
     let params: Vec<(&(dyn ToSql + Sync), Type)> =

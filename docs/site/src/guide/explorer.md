@@ -6,7 +6,7 @@ restarts): **Connections**, **Tunnels** ([SSH tunnels](ssh-tunnels.md)), **Envir
 and **Saved queries**. Each section's head shows its name and how many it has.
 
 Under a connected profile it lists the server's databases, their schemas, tables and views
-(materialised views with an icon of their own), and on SQL Server their
+(materialised views with an icon of their own), and on PostgreSQL and SQL Server their
 [procedures and functions](#procedures-and-functions). `j`/`k` move, `l`/`h` open and close, `Enter`
 opens or toggles, `r` reloads. The full key list is in the
 [keybindings reference](../reference/keybindings.md).
@@ -95,10 +95,17 @@ give its definition to this user, the tab says so.
 They are read when the schema opens, apart from its tables: the tables show without waiting for
 them, and when they cannot be read the schema says why under its tables. `r` reads both again.
 
+On PostgreSQL functions of one name are told apart by the types of their arguments, so a line shows
+them: `area(int, int)`, `area(float8)`. Where the explorer is too narrow, a function that is the
+only one of its name shows the name alone, and the others a part of each; the status bar always has
+the whole (`area(w integer, h integer) → integer`). Functions that belong to an extension are in a
+closed group of their own at the end, `Extensions (36)`, and the status bar names the extensions.
+
 | Server | Listed |
 |---|---|
 | SQL Server | T-SQL procedures and functions (scalar, inline and table-valued). Not those of CLR assemblies and extended procedures, which have no text ([SQL Server](sqlserver.md)). |
-| PostgreSQL, MySQL, MariaDB | Not listed yet; `:ddl` shows the definition of one by its name. |
+| PostgreSQL (12 or newer) | Procedures and functions, window and trigger functions among them. Not aggregates, whose definition the server does not print. |
+| MySQL, MariaDB | Not listed yet; `:ddl` shows the definition of one by its name. |
 | SQLite | It has none. |
 
 ## Filter

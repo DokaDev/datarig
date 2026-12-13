@@ -36,15 +36,15 @@ use crate::app::relations::{Referrer, referenced_by};
 use crate::app::{App, Keys, NodeState};
 use crate::icons::{self, KeyMark, TreeIcon, TypeCategory};
 use crate::keymap::Ctx;
-use crate::text::{Align, clip, fit, human_bytes, human_count, width, wrap_words};
+use crate::text::{Align, clip, cut_middle, fit, human_bytes, human_count, width, wrap_words};
 use crate::theme::{self, Theme};
 use crate::widgets::tree::{Group, Heat, Node, ObjectView, Structure, Tree};
 use crate::widgets::{put, spinner_at};
-use datarig_core::driver::KeyMarks;
 use datarig_core::driver::ddl::RoutineKind;
 use datarig_core::driver::structure::{
     ColumnFill, FkAction, ItemColumn, RelationStats, StructureColumn, StructureGroup, TableStructure, TriggerEvent,
 };
+use datarig_core::driver::{KeyMarks, Routine, Signature};
 use datarig_core::sql::complete::Catalog;
 use datarig_i18n::{Label, Msg};
 use ratatui::buffer::Buffer;
@@ -400,6 +400,12 @@ fn node_parts(app: &App, tree: &Tree, n: Node) -> Vec<(String, Style)> {
         }
         _ => None,
     };
+    // A routine's argument types after its name (empty where its engine has no overloads).
+    if let Some((name, types)) = routine_text(tree, n, usize::MAX) {
+        let icon = icon.map(|i| (format!("{} ", i.glyph()), Style::new().fg(th.accent)));
+        let text = [(name, Style::new().fg(th.fg)), (types, Style::new().fg(th.fg_muted))];
+        return icon.into_iter().chain(text).collect();
+    }
     let label = tree.label(n, &app.i18n);
     match icon {
         // A group's icon is as muted as its name; a schema's and an object's in the accent, as
@@ -409,6 +415,54 @@ fn node_parts(app: &App, tree: &Tree, n: Node) -> Vec<(String, Style)> {
             vec![(format!("{} ", i.glyph()), Style::new().fg(color)), label]
         }
         None => vec![label],
+    }
+}
+
+/// A type as a routine's line writes it: PostgreSQL's own shorter name of it, and without its
+/// schema where that is the routine's (`schema`). The status bar has the server's words.
+fn short_type(t: &str, schema: &str) -> String {
+    let t = t.strip_prefix(schema).and_then(|r| r.strip_prefix('.')).unwrap_or(t);
+    let (base, array) = t.strip_suffix("[]").map_or((t, ""), |b| (b, "[]"));
+    let base = match base {
+        "timestamp with time zone" => "timestamptz",
+        "timestamp without time zone" => "timestamp",
+        "time with time zone" => "timetz",
+        "time without time zone" => "time",
+        "character varying" => "varchar",
+        "double precision" => "float8",
+        "integer" => "int",
+        "boolean" => "bool",
+        b => b,
+    };
+    format!("{base}{array}")
+}
+
+/// Routine `n` in `w` columns: its name, and the types of its arguments where its engine has
+/// overloads. Too long, the types of one without an overload go whole (a part of them would read
+/// as a part of the name); an overload keeps both, each cut in its middle, the name first.
+fn routine_text(tree: &Tree, n: Node, w: usize) -> Option<(String, String)> {
+    let Node::Routine(i, k, j) = n else { return None };
+    let r = tree.routine(i, k, j)?;
+    let Some(s) = &r.signature else { return Some((r.name.clone(), String::new())) };
+    let schema = tree.schema_of(n).unwrap_or_default();
+    let types: Vec<String> = s.types.iter().map(|t| short_type(t, schema)).collect();
+    let types = format!("({})", types.join(", "));
+    if width(&r.name) + width(&types) <= w {
+        return Some((r.name.clone(), types));
+    }
+    if !tree.overloaded(i, k, j) {
+        return Some((r.name.clone(), String::new()));
+    }
+    let name = width(&r.name).min(w.saturating_sub(width(&types)).max(w / 2));
+    Some((cut_middle(&r.name, name), cut_middle(&types, w.saturating_sub(name))))
+}
+
+/// A routine whole, for the status bar: `area(w integer, h integer) → integer`.
+fn routine_full(r: &Routine) -> String {
+    match &r.signature {
+        Some(Signature { arguments, result: Some(result), .. }) => format!("{}({arguments}) → {result}", r.name),
+        Some(Signature { arguments, .. }) => format!("{}({arguments})", r.name),
+        None => r.name.clone(),
     }
 }
 
@@ -952,7 +1006,15 @@ pub(crate) fn line_preview(app: &App) -> Option<String> {
     }
     match n {
         // Whole, as the narrow explorer cuts them.
-        Node::Routine(..) | Node::RoutinesError(_) => return Some(tree.label(n, &app.i18n).0),
+        Node::Routine(i, k, j) => return tree.routine(i, k, j).map(routine_full),
+        Node::RoutinesError(_) => return Some(tree.label(n, &app.i18n).0),
+        // Which extensions.
+        Node::ExtensionRoutines(i, k) => {
+            let list = tree.schemas.get(i).map_or(&[][..], |s| s.routines.list(k));
+            let names: std::collections::BTreeSet<&str> = list.iter().filter_map(|r| r.extension.as_deref()).collect();
+            let names: Vec<&str> = names.into_iter().collect();
+            return Some(format!("{}: {}", tree.label(n, &app.i18n).0, names.join(", ")));
+        }
         Node::ChangingRoutines(i, k) => {
             let count = tree.schemas.get(i).map_or(0, |s| s.routines.changing(k)) as u64;
             let key = app.key_for(Action::Explorer(ExplorerAction::Refresh), Ctx::Explorer);
@@ -1002,8 +1064,17 @@ fn draw_row(app: &App, row: &Row, line: Rect, bg: Style, hover: Option<(u16, u16
     }
     cx += 2;
     let mut parts = row_parts(app, row);
+    // A routine's name and types as they fit.
+    if let Some((tree, n @ Node::Routine(..))) = row_node(app, row) {
+        let icon: usize = if app.icons_on() { width(&parts[0].0) } else { 0 };
+        if let Some((name, types)) = routine_text(tree, n, w.saturating_sub(cx + icon))
+            && let [.., a, b] = &mut parts[..]
+        {
+            (a.0, b.0) = (name, types);
+        }
+    }
     // A routine group too long for the line keeps its count: its name gives way.
-    if let Some((_, Node::Routines(..))) = row_node(app, row) {
+    if let Some((_, Node::Routines(..) | Node::ExtensionRoutines(..))) = row_node(app, row) {
         let icon: usize = parts.iter().take(parts.len().saturating_sub(1)).map(|(t, _)| width(t)).sum();
         let room = w.saturating_sub(cx + icon);
         if let Some((text, _)) = parts.last_mut()
