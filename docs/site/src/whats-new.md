@@ -3,6 +3,16 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.52.1 (2026-12-13)
+
+A patch release: on MySQL and MariaDB, the first statement of a tab is checked for the tab's own session.
+
+### Fixed
+
+- On MySQL and MariaDB, a tab's first run is checked again when its session reads SQL differently
+  from the profile's other session; if the answer differs, nothing is sent and you are asked to
+  run it again.
+
 ## 0.52.0 (2026-12-12)
 
 The Explorer keeps the connection, database and schema in sight while you scroll; the Relations view lights the borders of related cards and has a theme colour of its own (`relations`); following a key no longer shows wrong rows when the two columns are of different types. Thanks to @fsmw for the file picker fix in #906 and to @Isaac-Atkinson for the clearer Test connection password prompt in #907.
