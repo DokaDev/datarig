@@ -498,12 +498,12 @@ fn a_mariadb_profile_asks_mariadbs_plan_before_its_server_said() {
     assert_eq!(plan_asked(&mut h), "sent: EXPLAIN FORMAT=TREE SELECT 1", "the facts decide");
 }
 
-/// A MariaDB tab is offered the plan, and asks for it as MySQL's tree, when another session
-/// of its profile, greeting as MySQL 8.4, said the tree after the tab's own session said its
-/// server gives MariaDB's JSON: the profile's word is the last one said, the tab's dialect its own
-/// session's. The server refuses the statement (MariaDB has no `FORMAT=TREE`).
+/// A MariaDB tab asks for MariaDB's plan, as its own session said its server gives, also after
+/// another session of its profile, greeting as MySQL 8.4, said MySQL's tree: each tab asks in
+/// the format of its own session, while that is open. Once it closed, the profile's last word
+/// holds until the tab's next session says its own.
 #[test]
-fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
+fn a_tab_asks_the_plan_its_own_session_gives() {
     let mut h = seam_profile("mysql", true);
     open_meta(&mut h);
     for ev in connect_words(Engine::MariaDb, true) {
@@ -528,7 +528,18 @@ fn a_mariadb_tab_offers_the_plan_another_session_of_its_profile_reported() {
     // Back on the MariaDB tab.
     h.app.tabs.activate(0);
     assert_eq!(h.app.tab_language(h.app.tab().id), mariadb(), "its own session's dialect");
-    assert_eq!(plan_asked(&mut h), "sent: EXPLAIN FORMAT=TREE SELECT 1", "offered, as MySQL's tree");
+    let (json, tree) = ("sent: EXPLAIN FORMAT=JSON SELECT 1", "sent: EXPLAIN FORMAT=TREE SELECT 1");
+    assert_eq!(plan_asked(&mut h), json, "its own session's plan");
+    h.app.tabs.activate(1);
+    assert_eq!(plan_asked(&mut h), tree, "the other tab's too");
+    // The metadata session's word changes neither.
+    h.meta_db("seam", mysql_facts_saying(false, None, None));
+    assert_eq!(plan_asked(&mut h), tree, "not the profile's later word");
+    h.app.tabs.activate(0);
+    assert_eq!(plan_asked(&mut h), json, "nor the first tab's");
+    h.meta_db("seam", DbEvent::Server(facts_at(Engine::MySql, v(8, 4, 6))));
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert_eq!(plan_asked(&mut h), tree, "without a session of its own, the profile's");
 }
 
 /// On MariaDB a plan with `ANALYZE` is asked as `ANALYZE FORMAT=JSON`, by the key and the

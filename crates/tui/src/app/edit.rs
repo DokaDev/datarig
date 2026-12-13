@@ -621,14 +621,15 @@ fn shown_whole(d: Dialect, rs: &ResultSet, col: usize, text: &str, server_zone: 
 }
 
 impl App {
-    /// The edits tab `tab`'s server takes: as a session of its profile said (`engine::said_words`),
-    /// else its driver's (`Capabilities::edit`). `None` without a profile, or when the profile or
+    /// The edits tab `tab`'s server takes: as the tab's own session said ([`App::own_words`]), else
+    /// as a session of its profile said last, else its driver's (`Capabilities::edit`). `None` without a profile, or when the profile or
     /// its driver is unknown.
     pub(crate) fn tab_edit_format(&self, tab: TabId) -> Option<EditFormat> {
         let profile = self.tabs.get(tab).and_then(|t| t.profile);
         let caps = self.profile_capabilities(profile)?;
         // Only a driver with a format has servers that say theirs.
-        let said = profile.and_then(|p| self.conns.get(p)).and_then(|c| c.edit);
+        let last = || profile.and_then(|p| self.conns.get(p)).and_then(|c| c.edit);
+        let said = self.own_words(tab).map(|(_, edit)| edit).or_else(last);
         caps.edit.and(said.unwrap_or(caps.edit))
     }
 

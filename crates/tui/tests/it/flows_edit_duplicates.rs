@@ -34,7 +34,6 @@ const TEXT_SQL: &str = "SELECT a, b, c FROM shop.items";
 /// one or all cannot be offered.
 const SESSIONS_DIFFER: &str = "matches 2 rows that look the same, but datarig cannot confirm that the session that read the table and the one that would change them report the same engine and version, so they may differ";
 const FORMAT_DIFFERS: &str = "matches 2 rows that look the same, but this edit format differs from the one the session that would change them takes, so one or all cannot be offered";
-const TOO_OLD: &str = "matches 2 rows that look the same, but this session's server is older than MySQL 8.0.17, which changing one of them or all needs";
 const NOT_CHECKED: &str = "matches 2 rows that look the same, but the server version of the session that read the table or of the one that would change them is not known, so they may differ. Run the query again to edit these rows.";
 
 fn v(major: u16, minor: u16, patch: u16) -> Version {
@@ -65,7 +64,8 @@ fn mysql(at: Version) -> DbEvent {
 }
 
 /// The profile's edits set to MySQL's without `nowait`, a format no server's facts say
-/// (`engine::said_words`: 8.0.17 on takes `nowait`), as another session's last word.
+/// (`engine::said_words`: 8.0.17 on takes `nowait`), as another session's last word: what a tab
+/// whose own session has not said its own follows.
 fn edits_no_server_says(h: &mut Harness) {
     let p = h.app.profiles[0].id;
     h.app.conns.entry(p).edit = Some(Some(EditFormat::MySql(MySqlEdit { nowait: false })));
@@ -231,6 +231,14 @@ fn no_apply_sent(h: &mut Harness) -> bool {
     h.sent().iter().all(|c| !matches!(c, DbCommand::ApplyEdits { .. }))
 }
 
+/// Edits of the tab's rows are refused up front: `e` on a cell opens nothing and says why.
+fn no_edits(h: &mut Harness) {
+    h.keys("le");
+    assert!(matches!(said(h), Some(Msg::EditReadOnly { .. })));
+    assert_eq!(h.app.key_context(), Ctx::Grid);
+    assert!(!h.sent().iter().any(|c| matches!(c, DbCommand::LoadStructure { .. })), "nothing asked");
+}
+
 /// The duplicate-row change is refused for `words`: the Changes tab shows it on the row (no
 /// preview, no one or all to pick), and nothing is applied, `y` included.
 fn withheld(h: &mut Harness, words: &str) {
@@ -338,15 +346,13 @@ fn a_duplicate_row_edit_is_withheld_while_the_metadata_session_has_said_no_facts
 }
 
 /// The tab's own session greets 8.0.15 (it takes no edits), the metadata session 8.4.6 said
-/// the profile's edits last: the greetings differ first.
+/// the profile's edits last: the tab's edits are its own session's, refused up front.
 #[test]
-fn a_duplicate_row_edit_is_withheld_when_the_tab_cannot_apply() {
+fn a_tab_whose_server_takes_no_edits_offers_none_whatever_the_profile_says() {
     let mut h = profile(vec![mysql(v(8, 4, 6))]);
     read(&mut h, vec![mysql(v(8, 0, 15))], false);
     meta_db(&mut h, mysql(v(8, 4, 6)));
-    change(&mut h, false);
-    apply_counted(&mut h, 2);
-    withheld(&mut h, SESSIONS_DIFFER);
+    no_edits(&mut h);
 }
 
 /// Open a second tab of the profile whose own session says `says`, then go back to the first.
@@ -364,53 +370,49 @@ fn third_tab(h: &mut Harness, says: Vec<DbEvent>) {
     h.sent();
 }
 
-/// Both sessions greet 8.0.15 (the Apply's would refuse it); another tab's session said the
-/// profile's edits last, so the change is not refused up front.
+/// Both sessions greet 8.0.15, which takes no edits: refused up front, also after another tab's
+/// session (8.4.6) said the profile's edits last.
 #[test]
-fn a_duplicate_row_edit_is_withheld_on_an_old_server_whose_format_came_from_another_tab() {
+fn an_old_servers_tab_offers_no_edits_after_another_tab_said_some() {
     let mut h = profile(vec![mysql(v(8, 0, 15))]);
     read(&mut h, vec![mysql(v(8, 0, 15))], false);
+    no_edits(&mut h);
     third_tab(&mut h, vec![mysql(v(8, 4, 6))]);
-    change(&mut h, false);
-    apply_counted(&mut h, 2);
-    withheld(&mut h, TOO_OLD);
-    // As before: with the tab's own word last, every edit is refused up front.
-    let mut h = profile(vec![mysql(v(8, 0, 15))]);
-    read(&mut h, vec![mysql(v(8, 0, 15))], false);
-    h.keys("le");
-    assert!(matches!(said(&mut h), Some(Msg::EditReadOnly { .. })));
-    assert_eq!(h.app.key_context(), Ctx::Grid);
-    assert!(!h.sent().iter().any(|c| matches!(c, DbCommand::LoadStructure { .. })), "nothing asked");
+    no_edits(&mut h);
 }
 
-/// The metadata session and the Apply's tab greet 8.4.6; a third tab's session (8.0.17) said
-/// the profile's edits last, in a format the Apply's own session does not take.
+/// The metadata session and the Apply's tab greet 8.4.6; what a third tab's session (8.0.15, no
+/// edits) and the profile's last word say changes nothing for the tab: its edits are its own
+/// session's, and both rows are offered and applied.
 #[test]
-fn a_duplicate_row_edit_is_withheld_when_a_third_tab_wrote_the_format() {
-    let mut h = profile(vec![mysql(v(8, 4, 6))]);
-    read(&mut h, vec![mysql(v(8, 4, 6))], false);
-    third_tab(&mut h, vec![mysql(v(8, 0, 17))]);
-    edits_no_server_says(&mut h);
-    change(&mut h, false);
-    apply_counted(&mut h, 2);
-    withheld(&mut h, FORMAT_DIFFERS);
+fn another_tabs_word_does_not_change_a_tabs_edits() {
+    for last in [|h: &mut Harness| third_tab(h, vec![mysql(v(8, 0, 15))]), edits_no_server_says] {
+        let mut h = profile(vec![mysql(v(8, 4, 6))]);
+        read(&mut h, vec![mysql(v(8, 4, 6))], false);
+        last(&mut h);
+        change(&mut h, false);
+        last(&mut h);
+        apply_counted(&mut h, 2);
+        offered(&h);
+        all_applied(&mut h);
+    }
 }
 
-/// One greeting, the table resolved with its choice; then another tab's session says another
-/// format, and the Apply is planned in it.
+/// The table resolved with its choice in the profile's format, while the tab's own session had
+/// not said its own; then it does, another one, and the Apply is planned in that.
 #[test]
 fn a_format_written_after_the_target_was_ready_withholds_the_choice() {
     let mut h = profile(vec![mysql(v(8, 4, 6))]);
-    read(&mut h, vec![mysql(v(8, 4, 6))], false);
+    read(&mut h, Vec::new(), false);
+    edits_no_server_says(&mut h);
     change(&mut h, false);
     assert!(matches!(&rows(&h).edit.target, Target::Ready(_)));
-    third_tab(&mut h, vec![mysql(v(8, 4, 6))]);
-    edits_no_server_says(&mut h);
+    h.tab_db(0, mysql(v(8, 4, 6)));
     apply_counted(&mut h, 2);
     withheld(&mut h, FORMAT_DIFFERS);
 }
 
-/// While the Apply waits for its counts, the profile's format changes and changes back: the
+/// While the Apply waits for its counts, the tab's format changes and changes back: the
 /// Apply is cancelled, said so, and nothing is applied; the Changes tab plans in the format now
 /// in force.
 #[test]
@@ -424,6 +426,9 @@ fn a_format_change_while_the_rows_are_counted_cancels_the_apply() {
     assert!(h.app.apply_wait.is_some(), "waiting for the count");
     meta_db(&mut h, mysql(v(8, 0, 15)));
     meta_db(&mut h, mysql(v(8, 4, 6)));
+    assert!(h.app.apply_wait.is_some(), "another session's word is not the tab's");
+    h.tab_db(0, mysql(v(8, 0, 15)));
+    h.tab_db(0, mysql(v(8, 4, 6)));
     assert!(h.app.apply_wait.is_none(), "the wait is cancelled");
     assert_eq!(said_text(&mut h).as_deref(), Some("The edit format changed while the rows were counted; apply again"));
     h.db(DbEvent::Counted { id: asked[0].0, result: Ok(2), snapshot: false });
@@ -436,12 +441,11 @@ fn a_format_change_while_the_rows_are_counted_cancels_the_apply() {
     assert!(m.problems[0].choice, "{:?}", m.problems[0].text);
 }
 
-/// A MariaDB tab of a profile whose MySQL tab said the profile's edits: the MariaDB tab's
-/// rows may be edited in that format (the server answers its statements), but one or all of
-/// identical rows is never offered there, since its own session takes MariaDB's format. A row
-/// that matches one row goes to its session as before.
+/// A MariaDB tab of a profile whose MySQL tab said the profile's edits last: the tab's edits are
+/// written in MariaDB's format, which its own session takes, so a text is compared under
+/// MariaDB's collation and identical rows are offered as on any MariaDB profile.
 #[test]
-fn a_mariadb_tab_withholds_duplicates_when_a_mysql_tab_set_the_format() {
+fn a_mariadb_tab_writes_mariadbs_edits_after_a_mysql_tab_said_its_own() {
     let maria = || {
         vec![
             DbEvent::Server(facts(EngineId::MariaDb, Fact::Known(v(11, 4, 13)), EngineId::MariaDb, v(11, 4, 13))),
@@ -449,17 +453,19 @@ fn a_mariadb_tab_withholds_duplicates_when_a_mysql_tab_set_the_format() {
         ]
     };
     let mut h = profile(maria());
-    read(&mut h, maria(), false);
+    read(&mut h, maria(), true);
     third_tab(&mut h, vec![mysql(v(8, 4, 6))]);
     assert!(matches!(h.app.tab().exec.prepared.language().dialect(), Dialect::MariaDb(_)), "a MariaDB tab");
-    change(&mut h, false);
-    apply_counted(&mut h, 2);
-    withheld(&mut h, FORMAT_DIFFERS);
-    // The row matches one row now: the Apply is asked and sent as before.
-    apply_counted(&mut h, 1);
-    assert!(h.app.ask.is_some(), "asked in the status bar");
-    h.key(KeyCode::Char('y'));
-    assert!(h.sent().iter().any(|c| matches!(c, DbCommand::ApplyEdits { .. })), "the Apply sent");
+    change(&mut h, true);
+    h.command("apply");
+    let asked = counts(&mut h);
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].1.contains("utf8mb4_nopad_bin"), "{}", asked[0].1);
+    assert!(!asked[0].1.contains("utf8mb4_0900_bin"), "{}", asked[0].1);
+    h.db(DbEvent::Counted { id: asked[0].0, result: Ok(2), snapshot: false });
+    h.seen();
+    offered(&h);
+    all_applied(&mut h);
 }
 
 // ── Judged at `y`: what changes while the preview is open ──────────────────────────────────
@@ -487,12 +493,26 @@ fn all_then_yes_refused(h: &mut Harness, words: &str) {
     assert_eq!(said_text(h), Some(format!("Can't apply yet: {words}")));
 }
 
-/// Another session says another edit format while the preview offers one or all.
+/// Another session says another edit format while the preview offers one or all: the tab's
+/// stays, and both rows are applied.
 #[test]
-fn a_format_change_with_the_preview_open_applies_nothing() {
+fn another_sessions_format_with_the_preview_open_changes_nothing() {
     let mut h = previewed();
     edits_no_server_says(&mut h);
-    all_then_yes_refused(&mut h, FORMAT_DIFFERS);
+    offered(&h);
+    all_applied(&mut h);
+}
+
+/// The tab's own session says that its server takes no edits while the preview offers one or all.
+#[test]
+fn a_format_change_of_the_tabs_session_with_the_preview_open_applies_nothing() {
+    let mut h = previewed();
+    h.tab_db(0, mysql(v(8, 0, 15)));
+    h.app.transient = None;
+    h.key(KeyCode::Char('a'));
+    h.key(KeyCode::Char('y'));
+    assert!(no_apply_sent(&mut h), "nothing applied");
+    assert!(h.app.edit_preview_view().is_none(), "the preview is closed");
 }
 
 /// The metadata session that read the structure is lost while the preview is open: `y` sends
@@ -756,14 +776,13 @@ fn an_aux_session_closed_while_idle_forgets_its_facts() {
     }
 }
 
-/// The tab's own session greets 8.0.15, another session said the profile's edits; a text
-/// column's count compares with a collation that server lacks: the count fails with the
-/// server's words, and nothing is written.
+/// The tab's own session has not said what its server is, another session said the profile's
+/// edits; a text column's count compares with a collation the tab's server may lack: the count
+/// fails with the server's words, and nothing is written.
 #[test]
-fn a_text_duplicate_on_an_old_tab_fails_at_its_count() {
+fn a_text_duplicate_whose_server_lacks_the_collation_fails_at_its_count() {
     let mut h = profile(vec![mysql(v(8, 4, 6))]);
-    read(&mut h, vec![mysql(v(8, 0, 15))], true);
-    meta_db(&mut h, mysql(v(8, 4, 6)));
+    read(&mut h, Vec::new(), true);
     change(&mut h, true);
     h.command("apply");
     let asked = counts(&mut h);

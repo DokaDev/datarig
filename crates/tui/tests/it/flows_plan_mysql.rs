@@ -421,6 +421,8 @@ fn a_server_without_a_plan_the_app_reads_offers_no_plan_action() {
     assert_eq!(h.app.tab().exec.view, ResultView::Rows);
     // A word of an older attempt is dropped; a new attempt forgets the last one's (the driver's
     // holds until a session says).
+    // The tab's own session, whose word is the tab's, ends with the attempt.
+    h.tab_db(0, DbEvent::Lost { error: datarig_core::driver::DbError::Closed });
     let id = h.app.profiles[0].id;
     let old = h.app.conns.get(id).unwrap().generation;
     h.app.conns.next_generation(id);
