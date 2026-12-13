@@ -209,6 +209,12 @@ fn ddl_tabs_round_trip_with_their_objects() {
     use crate::driver::ddl::{DdlObject, RoutineKind};
     let dir = temp_dir("ddl");
     let p = ProfileId::new();
+    let routine = |kind, args: Option<&[&str]>| DdlObject::Routine {
+        schema: "shop".into(),
+        name: "p".into(),
+        kind,
+        args: args.map(|a| a.iter().map(|t| t.to_string()).collect()),
+    };
     let tab = |object: DdlObject, database: Option<&str>| TabState {
         id: new_id(),
         kind: TabKind::Ddl,
@@ -236,8 +242,10 @@ fn ddl_tabs_round_trip_with_their_objects() {
             tab(DdlObject::TriggerFunction { schema: "s".into(), table: "t".into(), trigger: "x".into() }, None),
             tab(DdlObject::Named { name: "\"Mixed\".f(int)".into(), schema: Some("shop".into()) }, None),
             tab(DdlObject::Named { name: "users".into(), schema: None }, None),
-            tab(DdlObject::Routine { schema: "shop".into(), name: "p".into(), kind: RoutineKind::Procedure }, None),
-            tab(DdlObject::Routine { schema: "shop".into(), name: "p".into(), kind: RoutineKind::Function }, None),
+            tab(routine(RoutineKind::Procedure, None), None),
+            tab(routine(RoutineKind::Function, None), None),
+            tab(routine(RoutineKind::Function, Some(&[])), None),
+            tab(routine(RoutineKind::Function, Some(&["pg_catalog.int4", "shop.Odd, type"])), None),
         ],
         ..WorkspaceState::default()
     };

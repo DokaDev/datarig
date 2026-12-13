@@ -10,8 +10,7 @@
 #[allow(dead_code)]
 mod pg_clean;
 
-use datarig_core::driver::ddl::DdlObject;
-use datarig_core::driver::ddl::DdlSource;
+use datarig_core::driver::ddl::{DdlObject, DdlSource, RoutineKind};
 use datarig_core::driver::keys::{KeyCatalog, OrderKeys};
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
@@ -140,6 +139,11 @@ async fn read_all(url: &str, s: &str, tag: &str) -> Vec<(&'static str, Answer)> 
     meta.session.send(DbCommand::LoadObjects { schema: s.to_string() });
     let objects = meta.next(|e| if let DbEvent::Objects { result, .. } = e { Some(result) } else { None }).await;
     out.push(("objects", answer(objects, Answer::Objects)));
+    meta.session.send(DbCommand::LoadRoutines { schema: s.to_string() });
+    let routines = meta.next(|e| if let DbEvent::Routines { result, .. } = e { Some(result) } else { None }).await;
+    // The planted operators are functions of the schema too.
+    let routines = routines.map(|r| r.functions.into_iter().filter(|f| f.name == "touch").collect::<Vec<_>>());
+    out.push(("routines", text(routines.map(|r| format!("{r:?}")))));
     meta.session.send(DbCommand::LoadStructure { schema: s.to_string(), table: "t".into() });
     let structure = meta.next(|e| if let DbEvent::Structure { result, .. } = e { Some(result) } else { None }).await;
     out.push(("structure", answer(structure, Answer::Structure)));
@@ -153,6 +157,15 @@ async fn read_all(url: &str, s: &str, tag: &str) -> Vec<(&'static str, Answer)> 
         (
             "ddl trigger function",
             DdlObject::TriggerFunction { schema: s.to_string(), table: "t".into(), trigger: "t_touch".into() },
+        ),
+        (
+            "ddl routine",
+            DdlObject::Routine {
+                schema: s.to_string(),
+                name: "touch".into(),
+                kind: RoutineKind::Function,
+                args: Some(Vec::new()),
+            },
         ),
         ("ddl named relation", DdlObject::Named { name: "child".into(), schema: Some(s.to_string()) }),
         ("ddl named function", DdlObject::Named { name: "touch()".into(), schema: Some(s.to_string()) }),

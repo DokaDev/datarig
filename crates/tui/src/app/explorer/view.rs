@@ -90,7 +90,12 @@ fn ancestors(rows: &[Row], i: usize, folded: bool) -> Vec<usize> {
         _ => None,
     };
     found.retain(|j| {
-        node(*j).is_none_or(|n| matches!(n, Node::Schema(_) | Node::Group(..) | Node::Object(..) | Node::Routines(..)))
+        node(*j).is_none_or(|n| {
+            matches!(
+                n,
+                Node::Schema(_) | Node::Group(..) | Node::Object(..) | Node::Routines(..) | Node::ExtensionRoutines(..)
+            )
+        })
     });
     if folded || found.len() > PINNED_MOST {
         found.retain(|j| !matches!(node(*j), Some(Node::Group(..) | Node::Routines(..))));
@@ -376,6 +381,11 @@ mod tests {
         rows.push(Row::new(node(Node::Routine(0, k, 0)), depth + 1));
         assert_eq!(ancestors(&rows, 12, false), [3, 4, 5, 11]);
         assert_eq!(ancestors(&rows, 12, true), [3, 4, 5]);
+        // Those of extensions are a level more: their group takes the place of Functions.
+        rows.push(Row::new(node(Node::ExtensionRoutines(0, k)), depth + 1));
+        rows.push(Row::new(node(Node::Routine(0, k, 1)), depth + 2));
+        assert_eq!(ancestors(&rows, 14, false), [3, 4, 5, 13]);
+        assert_eq!(ancestors(&rows, 14, true), [3, 4, 5, 13]);
         // Folders in folders: the nearest.
         let deep = listed(&[0, 1, 2, 3, 4, 5]);
         assert_eq!(ancestors(&deep, 6, false), [2, 3, 4, 5]);

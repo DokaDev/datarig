@@ -17,7 +17,9 @@ use crate::connect::db_error;
 use crate::link::{Link, Next};
 use datarig_core::driver::keys::{Generated, KeyCatalog};
 use datarig_core::driver::structure::RelationStats;
-use datarig_core::driver::{ApplyError, ApplyFailure, DbCommand, DbError, DbEvent, SchemaObjects};
+use datarig_core::driver::{
+    ApplyError, ApplyFailure, DbCommand, DbError, DbEvent, Routine, SchemaObjects, SchemaRoutines, Signature,
+};
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -216,6 +218,14 @@ pub(crate) async fn meta_loop(client: Client, mut link: Link, events: UnboundedS
                     let result = load_objects(&client, &schema).await;
                     DbEvent::Objects { schema, result }
                 }
+                DbCommand::LoadRoutines { schema } => {
+                    // It reads `prokind` (11); their DDL asks for 12.
+                    let result = match version.clone().and_then(keys_supported) {
+                        Ok(()) => load_routines(&client, &schema).await,
+                        Err(e) => Err(e),
+                    };
+                    DbEvent::Routines { schema, result }
+                }
                 DbCommand::LoadCatalog => DbEvent::Catalog(load_catalog(&client).await),
                 DbCommand::LoadKeys => DbEvent::Keys(load_keys(&client, &version).await),
                 DbCommand::LoadDatabases => DbEvent::Databases(load_databases(&client).await),
@@ -251,8 +261,6 @@ pub(crate) async fn meta_loop(client: Client, mut link: Link, events: UnboundedS
                     };
                     DbEvent::Ddl { id, result }
                 }
-                // Not listed yet (`Capabilities::routines`).
-                cmd @ DbCommand::LoadRoutines { .. } => cmd.not_supported(),
                 // Statements run on a tab's query session, never on the shared metadata one.
                 DbCommand::Execute { id, .. }
                 | DbCommand::Resume { id, .. }
@@ -350,6 +358,59 @@ async fn load_objects(client: &Client, schema: &str) -> Result<SchemaObjects, Db
             _ => out.tables.push(name),
         }
     }
+    Ok(out)
+}
+
+/// The types of the input arguments of routine `p` (`pg_proc`), in order, each `schema.type`
+/// whatever the search path: what tells the overloads of a name apart, an array of text (`???`,
+/// as the server writes it, for a type that is gone). A dot of the schema's own name is `~.` and a
+/// `~` is `~~`: `"a.b".c` and `a."b.c"` are two types.
+macro_rules! routine_args {
+    () => {
+        "ARRAY(SELECT coalesce((SELECT pg_catalog.concat( \
+             pg_catalog.replace(pg_catalog.replace(tn.nspname::pg_catalog.text, '~', '~~'), '.', '~.'), \
+             '.', ty.typname) FROM pg_catalog.pg_type ty \
+           JOIN pg_catalog.pg_namespace tn ON tn.oid OPERATOR(pg_catalog.=) ty.typnamespace \
+           WHERE ty.oid OPERATOR(pg_catalog.=) a.t), '???') \
+         FROM pg_catalog.unnest(p.proargtypes) WITH ORDINALITY a(t, i) ORDER BY a.i)"
+    };
+}
+pub(crate) use routine_args;
+
+/// A schema's procedures and functions (window functions among them), by name and argument
+/// types, with the extension each belongs to. Not its aggregates: the server prints no
+/// definition of one. It reads catalogs only and locks no relation, whose types and the
+/// extensions' members are looked up by index per routine: the cost stays linear in them.
+pub const SCHEMA_ROUTINES: &str = concat!(
+    "SELECT p.proname::pg_catalog.text, p.prokind OPERATOR(pg_catalog.=) 'p', \
+       ARRAY(SELECT pg_catalog.format_type(a.t, NULL) \
+         FROM pg_catalog.unnest(p.proargtypes) WITH ORDINALITY a(t, i) ORDER BY a.i) AS types, ",
+    routine_args!(),
+    ", pg_catalog.pg_get_function_identity_arguments(p.oid), pg_catalog.pg_get_function_result(p.oid), \
+       (SELECT e.extname::pg_catalog.text FROM pg_catalog.pg_depend d \
+         JOIN pg_catalog.pg_extension e ON e.oid OPERATOR(pg_catalog.=) d.refobjid \
+         WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass \
+           AND d.objid OPERATOR(pg_catalog.=) p.oid \
+           AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_extension'::pg_catalog.regclass \
+           AND d.deptype OPERATOR(pg_catalog.=) 'e' LIMIT 1) \
+     FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace \
+     WHERE n.nspname OPERATOR(pg_catalog.=) $1 \
+       AND p.prokind OPERATOR(pg_catalog.=) ANY (ARRAY['f', 'p', 'w']::pg_catalog.\"char\"[]) \
+     ORDER BY p.proname, types"
+);
+
+async fn load_routines(client: &Client, schema: &str) -> Result<SchemaRoutines, DbError> {
+    let mut out = SchemaRoutines::default();
+    for r in read(client, SCHEMA_ROUTINES, &[(&schema, Type::TEXT)]).await? {
+        // The server's function has no answer (`NULL`) for a routine it no longer finds: dropped.
+        let Some(arguments) = r.get(4) else { continue };
+        let signature = Signature { types: r.get(2), args: r.get(3), arguments, result: r.get(5) };
+        let routine = Routine { name: r.get(0), signature: Some(signature), extension: r.get(6) };
+        if r.get(1) { &mut out.procedures } else { &mut out.functions }.push(routine);
+    }
+    // Those of extensions after the schema's own, each in the order read.
+    out.procedures.sort_by_key(|r| r.extension.is_some());
+    out.functions.sort_by_key(|r| r.extension.is_some());
     Ok(out)
 }
 

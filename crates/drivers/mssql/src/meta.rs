@@ -264,7 +264,7 @@ pub(crate) async fn routines(conn: &mut Conn, schema: &str) -> Result<SchemaRout
     for r in &listed {
         ids.insert(int(r, 0));
         let list = if flag(r, 2) { &mut out.procedures } else { &mut out.functions };
-        list.push(Routine { name: name(r, 1) });
+        list.push(Routine { name: name(r, 1), ..Routine::default() });
     }
     for r in all.iter().filter(|r| !ids.contains(&int(r, 0))) {
         match flag(r, 1) {

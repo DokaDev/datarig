@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_routines.rs
+expression: backend
+---
+"╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
+"│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │"
+"│  ▾ ●   local-pg      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│" Hidden by multi-width symbols: [(41, " ")]
+"│    ▾ datarig default ││  2▎SELECT * FROM shop.users WHERE id <= 8;           │"
+"│      ▸ hr            ││  3                                                   │"
+"│      ▾ shop          ││  4 SELECT u.name, o.status, o.total_amount           │"
+"│        ▾ Tables      ││  5 FROM shop.orders o                                │"
+"│          ▸ orders    ││  6 JOIN shop.users u ON u.id = o.user_id             │"
+"│          ▸ users     ││  7 WHERE o.status = 'paid';                          │"
+"│        ▾ Views       ││  8                                                   │"
+"│          ▸ order_sum…││  9 SELECT * FROM analytics.events;                   │"
+"│        ▾ Functio… (6)││ 10                                                   │"
+"│            area(fl…8)││ 11 SELECT * FROM analytics.events ORDER BY created_at│"
+"│            area(in…t)││ 12                                                   │"
+"│            area(box) ││ 13 SELECT analytics.slow(30);                        │"
+"│            ca…ow(i…z)││ 14                                                   │"
+"│            ca…ow(i…c)││ 15 SELECT $$a body; with a semicolon$$ AS dollar, 'it│"
+"│            price_of_…││ 16                                                   │"
+"│          ▸ Exten… (2)││                                                      │"
+"│                      ││                                                      │"
+"│                      ││                                                      │"
+"╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
+" NORMAL  local-pg │ area(w integer, h integer) → integer        │ Enter open EN "

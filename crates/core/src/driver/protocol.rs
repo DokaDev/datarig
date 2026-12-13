@@ -47,12 +47,32 @@ pub struct SchemaObjects {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Routine {
     pub name: String,
+    /// Its arguments and result, where a schema may have several routines of one name
+    /// (PostgreSQL); `None`: they were not read, as the name alone tells it.
+    pub signature: Option<Signature>,
+    /// The extension it belongs to, if one.
+    pub extension: Option<String>,
+}
+
+/// A routine's arguments and result, as the server writes them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signature {
+    /// The types of its input arguments, as the session's search path writes them: what tells
+    /// overloads apart.
+    pub types: Vec<String>,
+    /// The same types, each `schema.type` whatever the path: what [`super::ddl::DdlObject::Routine`]
+    /// asks by.
+    pub args: Vec<String>,
+    /// All its arguments with their modes and names (`IN ferry integer, OUT name text`).
+    pub arguments: String,
+    /// What it returns; `None` for a procedure.
+    pub result: Option<String>,
 }
 
 /// The procedures and functions of a schema whose definition the driver reads
-/// (`DbCommand::LoadRoutines`), each list by name. `changing` counts those left out of the lists
-/// because another session's schema change not committed yet holds them, as
-/// [`SchemaObjects::changing`] does.
+/// (`DbCommand::LoadRoutines`), each list by name, those of extensions after the schema's own.
+/// `changing` counts those left out of the lists because another session's schema change not
+/// committed yet holds them, as [`SchemaObjects::changing`] does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SchemaRoutines {
     pub procedures: Vec<Routine>,

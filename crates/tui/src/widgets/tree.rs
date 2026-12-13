@@ -114,6 +114,11 @@ impl Routines {
         }
     }
 
+    /// How many of kind `k` are the schema's own: those of extensions follow them.
+    pub fn own(&self, k: RoutineKind) -> usize {
+        self.list(k).iter().take_while(|r| r.extension.is_none()).count()
+    }
+
     /// How many of kind `k` another session's schema change holds, not listed.
     pub fn changing(&self, k: RoutineKind) -> usize {
         match (self, k) {
@@ -132,6 +137,8 @@ pub struct SchemaNode {
     pub routines: Routines,
     /// The open groups of routines: each is closed at first, as a schema may have thousands.
     pub routines_open: BTreeSet<RoutineKind>,
+    /// The groups whose routines of extensions are shown ([`Node::ExtensionRoutines`]).
+    pub extensions_open: BTreeSet<RoutineKind>,
     pub name: String,
     pub expanded: bool,
     pub children: Children,
@@ -246,6 +253,9 @@ pub enum Node {
     Routines(usize, RoutineKind),
     /// Routine `k` of a group: it opens its definition, and has nothing under it.
     Routine(usize, RoutineKind, usize),
+    /// The routines of a group that belong to extensions, after the schema's own: closed at
+    /// first, as one extension may bring hundreds.
+    ExtensionRoutines(usize, RoutineKind),
     /// As [`Node::Changing`], of a group of routines.
     ChangingRoutines(usize, RoutineKind),
     /// Why a schema's routines could not be read.
@@ -409,6 +419,7 @@ impl Tree {
                     name,
                     routines: Routines::None,
                     routines_open: BTreeSet::new(),
+                    extensions_open: BTreeSet::new(),
                     expanded: false,
                     children: Children::NotLoaded,
                     tables_open: true,
@@ -437,6 +448,7 @@ impl Tree {
             | Node::Changing(i, _)
             | Node::Routines(i, _)
             | Node::Routine(i, _, _)
+            | Node::ExtensionRoutines(i, _)
             | Node::ChangingRoutines(i, _)
             | Node::RoutinesError(i)
             | Node::Empty(i)
@@ -480,12 +492,25 @@ impl Tree {
         self.schemas.get(i)?.routines.list(k).get(j)
     }
 
+    /// Whether another routine of the list has the name of routine `(i, k, j)`.
+    pub fn overloaded(&self, i: usize, k: RoutineKind, j: usize) -> bool {
+        let Some(list) = self.schemas.get(i).map(|s| s.routines.list(k)) else { return false };
+        let name = |j: usize| list.get(j).map(|r| r.name.as_str());
+        let same = |other: Option<usize>| other.is_some_and(|o| name(o).is_some() && name(o) == name(j));
+        same(j.checked_sub(1)) || same(Some(j + 1))
+    }
+
     /// What to read for the definition of routine `n`; `None` for any other node.
     pub fn routine_ddl(&self, n: Node) -> Option<DdlObject> {
         let Node::Routine(i, kind, j) = n else { return None };
         let r = self.routine(i, kind, j)?;
         let schema = self.schemas.get(i)?.name.clone();
-        Some(DdlObject::Routine { schema, name: r.name.clone(), kind })
+        Some(DdlObject::Routine {
+            schema,
+            name: r.name.clone(),
+            kind,
+            args: r.signature.as_ref().map(|s| s.args.clone()),
+        })
     }
 
     /// The visible nodes, in order (what open objects show left out).
@@ -579,8 +604,13 @@ impl Tree {
             for k in KINDS {
                 let group = out.len();
                 out.push(Row::opened(1, Node::Routines(i, k)));
-                for (j, _) in s.routines.list(k).iter().enumerate().filter(|(_, r)| hit(&r.name)) {
-                    out.push(Row { hit: true, ..Row::at(2, Node::Routine(i, k, j)) });
+                let mut extensions = false;
+                for (j, r) in s.routines.list(k).iter().enumerate().filter(|(_, r)| hit(&r.name)) {
+                    let of_extension = r.extension.is_some();
+                    if of_extension && !std::mem::replace(&mut extensions, true) {
+                        out.push(Row::opened(2, Node::ExtensionRoutines(i, k)));
+                    }
+                    out.push(Row { hit: true, ..Row::at(2 + usize::from(of_extension), Node::Routine(i, k, j)) });
                 }
                 if out.len() == group + 1 {
                     out.truncate(group);
@@ -650,7 +680,7 @@ impl Tree {
             Routines::Failed(_) => out.push(Row::at(1, Node::RoutinesError(i))),
         }
         for k in KINDS {
-            let (count, held) = (s.routines.list(k).len(), s.routines.changing(k));
+            let (count, own, held) = (s.routines.list(k).len(), s.routines.own(k), s.routines.changing(k));
             if count == 0 && held == 0 {
                 continue;
             }
@@ -658,9 +688,15 @@ impl Tree {
             if !s.routines_open.contains(&k) {
                 continue;
             }
-            out.extend((0..count).map(|j| Row::at(2, Node::Routine(i, k, j))));
+            out.extend((0..own).map(|j| Row::at(2, Node::Routine(i, k, j))));
             if held > 0 {
                 out.push(Row::at(2, Node::ChangingRoutines(i, k)));
+            }
+            if count > own {
+                out.push(Row::at(2, Node::ExtensionRoutines(i, k)));
+                if s.extensions_open.contains(&k) {
+                    out.extend((own..count).map(|j| Row::at(3, Node::Routine(i, k, j))));
+                }
             }
         }
     }
@@ -873,12 +909,16 @@ impl Tree {
                 let open = if g == Group::Tables { &mut s.tables_open } else { &mut s.views_open };
                 *open = want.unwrap_or(!*open);
             }
-            Node::Routines(i, k) => {
+            Node::Routines(i, k) | Node::ExtensionRoutines(i, k) => {
                 let Some(s) = self.schemas.get_mut(i) else { return TreeAction::None };
-                if want.unwrap_or(!s.routines_open.contains(&k)) {
-                    s.routines_open.insert(k);
+                let open = match node {
+                    Node::Routines(..) => &mut s.routines_open,
+                    _ => &mut s.extensions_open,
+                };
+                if want.unwrap_or(!open.contains(&k)) {
+                    open.insert(k);
                 } else {
-                    s.routines_open.remove(&k);
+                    open.remove(&k);
                 }
             }
             Node::Object(i, g, j) => {
@@ -943,6 +983,7 @@ impl Tree {
             Node::Group(i, Group::Tables) => self.schemas.get(i).map(|s| s.tables_open),
             Node::Group(i, Group::Views) => self.schemas.get(i).map(|s| s.views_open),
             Node::Routines(i, k) => self.schemas.get(i).map(|s| s.routines_open.contains(&k)),
+            Node::ExtensionRoutines(i, k) => self.schemas.get(i).map(|s| s.extensions_open.contains(&k)),
             Node::Object(i, g, j) => self.schemas.get(i).map(|s| s.open.contains(&(g, j))),
             // Referenced By has lines the keys tell, not the structure: the explorer says
             // whether it has any.
@@ -1040,6 +1081,7 @@ impl Tree {
                 | Node::Changing(i, _)
                 | Node::Routines(i, _)
                 | Node::Routine(i, _, _)
+                | Node::ExtensionRoutines(i, _)
                 | Node::ChangingRoutines(i, _)
                 | Node::RoutinesError(i)
                 | Node::Loading(Some(i))
@@ -1096,13 +1138,17 @@ impl Tree {
             | Node::StructNote(..) => (String::new(), Style::new()),
             Node::Routines(i, k) => {
                 let s = self.schemas.get(i).map(|s| &s.routines);
-                let (count, held) = s.map_or((0, 0), |r| (r.list(k).len(), r.changing(k)));
+                let (count, held) = s.map_or((0, 0), |r| (r.own(k), r.changing(k)));
                 let l = match k {
                     RoutineKind::Procedure => Label::TreeGroupProcedures,
                     RoutineKind::Function => Label::TreeGroupFunctions,
                 };
                 let held = if held > 0 { format!(" {CHANGING} {held}") } else { String::new() };
                 (format!("{} ({count}){held}", i18n.label(l)), Style::new().fg(th.fg_muted))
+            }
+            Node::ExtensionRoutines(i, k) => {
+                let count = self.schemas.get(i).map_or(0, |s| s.routines.list(k).len() - s.routines.own(k));
+                (format!("{} ({count})", i18n.label(Label::TreeGroupExtensions)), dim)
             }
             Node::Routine(i, k, j) => {
                 (self.routine(i, k, j).map(|r| r.name.clone()).unwrap_or_default(), Style::new().fg(th.fg))

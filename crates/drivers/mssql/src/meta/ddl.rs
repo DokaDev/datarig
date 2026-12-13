@@ -47,7 +47,7 @@ pub(crate) async fn ddl(conn: &mut Conn, home: &str, object: &DdlObject) -> Resu
         }
         // A trigger runs statements of its own: it calls no function.
         DdlObject::TriggerFunction { .. } => Err(DbError::NotSupported),
-        DdlObject::Routine { schema, name, kind } => {
+        DdlObject::Routine { schema, name, kind, .. } => {
             let wanted = match kind {
                 RoutineKind::Procedure => Wanted::Procedure,
                 RoutineKind::Function => Wanted::Function,

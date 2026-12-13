@@ -98,6 +98,7 @@ kinds! {
     "tree Changing" => Node::Changing(..),
     "tree Routines" => Node::Routines(..),
     "tree Routine" => Node::Routine(..),
+    "tree ExtensionRoutines" => Node::ExtensionRoutines(..),
     "tree ChangingRoutines" => Node::ChangingRoutines(..),
     "tree RoutinesError" => Node::RoutinesError(..),
     "tree Loading" => Node::Loading(_),
@@ -262,16 +263,20 @@ fn routines() -> Harness {
         open(&mut h, &format!("    {s}"));
         h.db(DbEvent::Objects { schema: s.into(), result: Ok(objects(&[], &[])) });
     }
-    let one = |n: &str| vec![datarig_core::driver::Routine { name: n.into() }];
+    let routine = |n: &str, extension: Option<&str>| datarig_core::driver::Routine {
+        name: n.into(),
+        extension: extension.map(str::to_string),
+        ..Default::default()
+    };
     let shop = datarig_core::driver::SchemaRoutines {
-        procedures: one("close_month"),
-        functions: one("area"),
+        procedures: vec![routine("close_month", None)],
+        functions: vec![routine("area", None), routine("crypt", Some("pgcrypto"))],
         changing: datarig_core::driver::ChangingRoutines { procedures: 1, functions: 0 },
     };
     h.db(DbEvent::Routines { schema: "shop".into(), result: Ok(shop) });
     h.db(DbEvent::Routines { schema: "hr".into(), result: Err("permission denied".into()) });
     h.db(DbEvent::Routines { schema: "empty".into(), result: Ok(Default::default()) });
-    for group in ["      Procedures (1) ⟳ 1", "      Functions (1)"] {
+    for group in ["      Procedures (1) ⟳ 1", "      Functions (1)", "        Extensions (1)"] {
         open(&mut h, group);
     }
     h
