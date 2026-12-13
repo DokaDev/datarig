@@ -95,6 +95,7 @@
 "db.not_found" = "it does not exist (any more): renamed or dropped?"
 "db.ambiguous" = "the name names more than one object here ({kinds}): put its kind first, as in :ddl {kind} <name>"
 "db.definition_hidden" = "the server does not show its definition to this user (only to its definer, or to a user with the SHOW_ROUTINE privilege or SELECT on every database)"
+"db.definition_hidden_mariadb" = "the server does not show its definition to this user (only to its definer, or to a user with SELECT on mysql.proc or, on MariaDB 11.3 and later, SHOW CREATE ROUTINE on it)"
 "db.definition_not_given" = "the server gives no text of its definition: it was made WITH ENCRYPTION, or this user lacks VIEW DEFINITION on it"
 "db.reference_hidden" = "a foreign key of it references a table this user cannot see: its DDL cannot be written whole"
 "db.not_a_name" = "this is not a name: write name or database.name, each part bare or quoted with backticks"

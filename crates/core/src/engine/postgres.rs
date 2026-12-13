@@ -3,7 +3,7 @@
 use super::Why;
 use super::{
     ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
-    SessionIdName, VersionLine, WaitsAsked,
+    RoutinesShownTo, SessionIdName, VersionLine, WaitsAsked,
 };
 use super::{
     CancelRules, CatalogueRules, CountInTx, DdlLock, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineId,
@@ -814,6 +814,11 @@ impl DdlRules for PgDdl {
     /// Read by the server (`to_regclass`, `to_regproc`): a name it cannot read is not found.
     fn typed_name(&self) -> TypedName {
         TypedName::ServerReads
+    }
+
+    /// Never hidden: every user sees the definition of every routine.
+    fn routines_shown_to(&self) -> RoutinesShownTo {
+        RoutinesShownTo::NeverHidden
     }
 }
 

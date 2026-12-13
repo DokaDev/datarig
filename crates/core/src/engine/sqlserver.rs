@@ -11,8 +11,8 @@ use super::{
     CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineFacts, EngineId,
     EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
     InputRules, Like, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, ReadOnlyProof, ResultTables,
-    RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement, TxVerdict,
-    TypedName, ValueRules, Why,
+    RiskRules, RoutinesShownTo, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules,
+    TxStatement, TxVerdict, TypedName, ValueRules, Why,
 };
 use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
@@ -569,6 +569,11 @@ impl DdlRules for MssqlDdl {
     /// schema between a database and a name.
     fn typed_name(&self) -> TypedName {
         TypedName::Brackets
+    }
+
+    /// Never hidden: the driver says that the text is not given, whatever the reason.
+    fn routines_shown_to(&self) -> RoutinesShownTo {
+        RoutinesShownTo::NeverHidden
     }
 }
 

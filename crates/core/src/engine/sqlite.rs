@@ -7,8 +7,8 @@ use super::{
     CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineFacts, EngineId,
     EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
     InputRules, Like, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
-    ResultTables, RiskRules, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules, TxStatement,
-    TxVerdict, TypedName, ValueRules, Why,
+    ResultTables, RiskRules, RoutinesShownTo, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport,
+    TxRules, TxStatement, TxVerdict, TypedName, ValueRules, Why,
 };
 use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
@@ -456,6 +456,11 @@ impl DdlRules for SqliteDdl {
     /// a table.
     fn typed_name(&self) -> TypedName {
         TypedName::Backticks
+    }
+
+    /// Never hidden: SQLite has no stored routines.
+    fn routines_shown_to(&self) -> RoutinesShownTo {
+        RoutinesShownTo::NeverHidden
     }
 }
 

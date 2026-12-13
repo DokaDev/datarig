@@ -7,7 +7,7 @@ use super::mysql_family::{
 };
 use super::{
     ApplierName, ChannelWords, Charts, LagBytes, LastMessage, ReceiverName, ReplicaWho, ReplicationTerms, RoleWords,
-    SessionIdName, VersionLine, WaitsAsked,
+    RoutinesShownTo, SessionIdName, VersionLine, WaitsAsked,
 };
 use super::{
     EditRules, EngineFacts, EngineId, EngineSpec, Fact, FilterCalls, MYSQL_FAMILY, MonitorRules, MonitorTerms,
@@ -45,7 +45,7 @@ pub static SPEC: EngineSpec = EngineSpec {
     export: Fact::Known(&FamilyExport),
     edit: Fact::Known(&MysqlEdits),
     catalogue: &FamilyCatalogue,
-    ddl: Fact::Known(&FamilyDdl),
+    ddl: Fact::Known(&FamilyDdl { routines_shown_to: RoutinesShownTo::ShowRoutine }),
     sort: &FamilySort,
     filter: Fact::Known(&FamilyFilter),
     plan: Fact::Known(&MysqlPlan),

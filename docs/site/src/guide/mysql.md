@@ -165,7 +165,8 @@ needed only when one name names several), opens the server's own `SHOW CREATE` t
   reads it, so it makes the same object there; the DDL tab keeps the server's text.
 - The `DEFINER` is kept, so running it again as another user needs `SET_USER_ID` (MySQL 8.0)
   or `SET_ANY_DEFINER` (8.2 and later). A routine you may run but not see
-  says its definition is hidden.
+  is [listed in the explorer](explorer.md#procedures-and-functions), and its definition says which
+  privilege shows it.
 - Reading waits at most 2 s on another session: an object whose table is locked shows
   "locked", and `r` reads it again.
 

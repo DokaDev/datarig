@@ -42,7 +42,7 @@
 //! holds none once it has answered.
 
 use datarig_core::driver::DbError;
-use datarig_core::driver::ddl::{DdlObject, DdlSource, ObjectKind};
+use datarig_core::driver::ddl::{DdlObject, DdlSource, ObjectKind, RoutineKind};
 use datarig_core::fault::Fault;
 use datarig_core::sql::dialect::{Dialect, MySqlMode};
 use mysql_async::prelude::Queryable;
@@ -94,9 +94,14 @@ pub(crate) async fn load_ddl(conn: &mut Conn, s: Session<'_>, object: &DdlObject
             (ObjectKind::Trigger, schema.clone(), name.clone(), Some(table.clone()))
         }
         DdlObject::Named { name, schema } => find(conn, s.dialect, name, schema.as_deref().or(s.home)).await?,
-        DdlObject::Index { .. } | DdlObject::TriggerFunction { .. } | DdlObject::Routine { .. } => {
-            return Err(DbError::NotSupported);
+        DdlObject::Routine { schema, name, kind, .. } => {
+            let kind = match kind {
+                RoutineKind::Procedure => ObjectKind::Procedure,
+                RoutineKind::Function => ObjectKind::Function,
+            };
+            (kind, schema.clone(), name.clone(), None)
         }
+        DdlObject::Index { .. } | DdlObject::TriggerFunction { .. } => return Err(DbError::NotSupported),
     };
     if s.current.as_deref() != Some(schema.as_str()) {
         enter(conn, s.current, s.dialect, &schema).await?;

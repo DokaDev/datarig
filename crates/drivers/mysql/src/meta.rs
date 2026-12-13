@@ -20,7 +20,9 @@ use crate::engine::{Family, Greeting};
 use crate::link::{Link, Next};
 use crate::session::{Tracked, quit};
 use datarig_core::driver::structure::RelationStats;
-use datarig_core::driver::{ApplyError, ApplyFailure, DbCommand, DbError, DbEvent, SchemaObjects};
+use datarig_core::driver::{
+    ApplyError, ApplyFailure, DbCommand, DbError, DbEvent, Routine, SchemaObjects, SchemaRoutines,
+};
 use datarig_core::engine::Version;
 use datarig_core::fault::Fault;
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
@@ -142,15 +144,18 @@ pub(crate) async fn meta_loop(
                     let result = load_objects(&mut conn, &schema, dialect).await;
                     DbEvent::Objects { schema, result }
                 }
+                DbCommand::LoadRoutines { schema } => {
+                    let result = load_routines(&mut conn, &schema, dialect).await;
+                    DbEvent::Routines { schema, result }
+                }
                 DbCommand::LoadCatalog => DbEvent::Catalog(load_catalog(&mut conn, dialect).await),
                 // A database is the schema: the server's databases are its schemas.
                 DbCommand::LoadDatabases => DbEvent::Databases(load_schemas(&mut conn).await),
                 // MySQL's columns say no kinds to look up (`Dated::Lookup` is PostgreSQL's), and its
-                // read-only policy allows no extensions. Routines are not listed yet
-                // (`Capabilities::routines`).
-                cmd @ (DbCommand::LoadTypeKinds { .. }
-                | DbCommand::LoadExtensionFunctions { .. }
-                | DbCommand::LoadRoutines { .. }) => cmd.not_supported(),
+                // read-only policy allows no extensions.
+                cmd @ (DbCommand::LoadTypeKinds { .. } | DbCommand::LoadExtensionFunctions { .. }) => {
+                    cmd.not_supported()
+                }
                 DbCommand::LoadKeys => DbEvent::Keys(keys::load_keys(&mut conn, catalogue).await),
                 DbCommand::LoadStructure { schema, table } => {
                     let result =
@@ -247,6 +252,24 @@ async fn load_objects(conn: &mut Conn, schema: &str, d: Dialect) -> Result<Schem
         } else {
             out.views.push(name);
         }
+    }
+    Ok(out)
+}
+
+/// The procedures and functions of database `schema` the account has some privilege on: one
+/// statement. A procedure and a function may share a name. Their arguments are not read: they
+/// tell nothing apart, and are in the definition. MariaDB's packages are routines to its server
+/// too, and are left out: their definition is not read.
+const SCHEMA_ROUTINES: &str = "SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES \
+     WHERE ROUTINE_SCHEMA = {schema} AND ROUTINE_TYPE IN ('PROCEDURE', 'FUNCTION') ORDER BY ROUTINE_NAME";
+
+async fn load_routines(conn: &mut Conn, schema: &str, d: Dialect) -> Result<SchemaRoutines, DbError> {
+    let sql = SCHEMA_ROUTINES.replace("{schema}", &d.quote_literal(schema));
+    let rows: Vec<(String, String)> = rows_of(conn, sql).await?;
+    let mut out = SchemaRoutines::default();
+    for (name, kind) in rows {
+        let list = if kind == "PROCEDURE" { &mut out.procedures } else { &mut out.functions };
+        list.push(Routine { name, ..Routine::default() });
     }
     Ok(out)
 }

@@ -774,6 +774,22 @@ fn mysql_shows_the_servers_own_ddl() {
     assert!(screen.contains("the server does not show its definition to this user"), "{screen}");
 }
 
+/// A definition the server does not show names the privileges of its engine.
+#[test]
+fn a_hidden_definition_names_the_privileges_of_its_engine() {
+    for (driver, has, not) in [
+        ("mysql", "the SHOW_ROUTINE privilege", "SHOW CREATE ROUTINE"),
+        ("mariadb", "SHOW CREATE ROUTINE on it", "SHOW_ROUTINE"),
+    ] {
+        let mut h = family_shop_open(driver);
+        h.command("ddl zz_hidden");
+        let id = asked(&h.sent())[0].0;
+        h.meta_db("local-my", DbEvent::Ddl { id, result: Err(DbError::DefinitionHidden) });
+        let screen = h.screen(260, 30);
+        assert!(screen.contains(has) && !screen.contains(not), "{driver}: {screen}");
+    }
+}
+
 /// A `mariadb` profile reads DDL as a `mysql` one does: `D` on an index asks for its table's,
 /// `o` writes the strings for the new console's sql_mode in the object's database, and `:ddl
 /// name` looks the name up in the tab's database (the profile's own here).

@@ -556,6 +556,12 @@ pub trait DdlRules: Sync {
 
     /// How a name typed for its DDL is written, as the words for one that is not a name say.
     fn typed_name(&self) -> TypedName;
+
+    /// Who the server shows a routine's definition to, as the words for one it hides from the
+    /// user say ([`DbError::DefinitionHidden`]).
+    ///
+    /// [`DbError::DefinitionHidden`]: crate::driver::DbError::DefinitionHidden
+    fn routines_shown_to(&self) -> RoutinesShownTo;
 }
 
 /// What the DDL of an index is ([`DdlRules::index_ddl`]).
@@ -581,6 +587,19 @@ pub enum TypedName {
     /// Read by the server itself: a name it cannot read is not found, never refused as not a
     /// name.
     ServerReads,
+}
+
+/// Who a server shows a routine's definition to, besides its definer
+/// ([`DdlRules::routines_shown_to`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutinesShownTo {
+    /// Its driver never says that a definition is hidden: everyone sees one (PostgreSQL), there
+    /// are none (SQLite), or it says why otherwise (SQL Server).
+    NeverHidden,
+    /// A user with `SHOW_ROUTINE`, or `SELECT` on every database.
+    ShowRoutine,
+    /// A user with `SELECT` on `mysql.proc`, or with `SHOW CREATE ROUTINE` on it (MariaDB 11.3).
+    ShowCreateRoutine,
 }
 
 /// How the text of a DDL tab opens in a console ([`DdlRules::to_console`]).

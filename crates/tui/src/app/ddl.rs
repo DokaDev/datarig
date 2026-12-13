@@ -20,7 +20,7 @@ use super::*;
 use datarig_core::driver::ddl::{DdlObject, DdlSource};
 use datarig_core::driver::structure::StructureGroup;
 use datarig_core::driver::{DbError, SessionContext};
-use datarig_core::engine::{DdlOfIndex, DdlRules, DdlToConsole, Fact, TypedName};
+use datarig_core::engine::{DdlOfIndex, DdlRules, DdlToConsole, Fact, RoutinesShownTo, TypedName};
 use datarig_core::sql::ddl::ddl_text;
 use datarig_core::sql::dialect::Language;
 
@@ -70,6 +70,19 @@ impl App {
                 TypedName::Backticks | TypedName::ServerReads => Label::DbNotAName,
             },
             Fact::No(_) | Fact::Unknown(_) => Label::DbNotAName,
+        }
+    }
+
+    /// The words for a definition the server of profile `id` does not show to its user, with the
+    /// privileges that show it there ([`DdlRules::routines_shown_to`]).
+    fn definition_hidden(&self, id: ProfileId) -> Label {
+        let shown_to = match self.ddl_rules(id) {
+            Fact::Known(rules) => rules.routines_shown_to(),
+            Fact::No(_) | Fact::Unknown(_) => RoutinesShownTo::NeverHidden,
+        };
+        match shown_to {
+            RoutinesShownTo::ShowCreateRoutine => Label::DbDefinitionHiddenMariadb,
+            RoutinesShownTo::ShowRoutine | RoutinesShownTo::NeverHidden => Label::DbDefinitionHidden,
         }
     }
 
@@ -303,6 +316,10 @@ impl App {
             Err(DbError::Locked) => self.set_ddl(tab, DdlState::Locked, None),
             Err(DbError::NotAName) => {
                 let text = self.i18n.label(self.not_a_name(id)).to_string();
+                self.set_ddl(tab, DdlState::Failed(text), None);
+            }
+            Err(DbError::DefinitionHidden) => {
+                let text = self.i18n.label(self.definition_hidden(id)).to_string();
                 self.set_ddl(tab, DdlState::Failed(text), None);
             }
             Err(e) => {
