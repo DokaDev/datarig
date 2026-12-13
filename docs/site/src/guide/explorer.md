@@ -6,9 +6,9 @@ restarts): **Connections**, **Tunnels** ([SSH tunnels](ssh-tunnels.md)), **Envir
 and **Saved queries**. Each section's head shows its name and how many it has.
 
 Under a connected profile it lists the server's databases, their schemas, tables and views
-(materialised views with an icon of their own), and on PostgreSQL and SQL Server their
-[procedures and functions](#procedures-and-functions). `j`/`k` move, `l`/`h` open and close, `Enter`
-opens or toggles, `r` reloads. The full key list is in the
+(materialised views with an icon of their own), and their
+[procedures and functions](#procedures-and-functions). `j`/`k` move, `l`/`h` open and close,
+`Enter` opens or toggles, `r` reloads. The full key list is in the
 [keybindings reference](../reference/keybindings.md).
 
 ```text
@@ -105,7 +105,7 @@ closed group of their own at the end, `Extensions (36)`, and the status bar name
 |---|---|
 | SQL Server | T-SQL procedures and functions (scalar, inline and table-valued). Not those of CLR assemblies and extended procedures, which have no text ([SQL Server](sqlserver.md)). |
 | PostgreSQL (12 or newer) | Procedures and functions, window and trigger functions among them. Not aggregates, whose definition the server does not print. |
-| MySQL, MariaDB | Not listed yet; `:ddl` shows the definition of one by its name. |
+| MySQL, MariaDB | The procedures and functions this account has a privilege on. Not MariaDB's packages. |
 | SQLite | It has none. |
 
 ## Filter

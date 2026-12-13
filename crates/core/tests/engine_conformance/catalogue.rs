@@ -54,6 +54,7 @@ pub enum DdlQuestion {
     ToConsole,
     /// `DdlRules::typed_name`.
     TypedName,
+    RoutinesShownTo,
 }
 
 /// `CatalogueRules::result_tables` of engine `e`.
@@ -68,6 +69,7 @@ pub fn ddl(e: Engine, q: &DdlQuestion) -> String {
             DdlQuestion::IndexDdl => format!("{:?}", rules.index_ddl()),
             DdlQuestion::ToConsole => format!("{:?}", rules.to_console()),
             DdlQuestion::TypedName => format!("{:?}", rules.typed_name()),
+            DdlQuestion::RoutinesShownTo => format!("{:?}", rules.routines_shown_to()),
         },
         Fact::No(why) => format!("No({why:?})"),
         Fact::Unknown(why) => format!("Unknown({why:?})"),
@@ -120,6 +122,17 @@ pub fn ddl_cases() -> Vec<Case<DdlQuestion>> {
                 (MariaDb, "Backticks"),
                 (Sqlite, "Backticks"),
                 (Engine::SqlServer, "Brackets"),
+            ],
+        },
+        Case {
+            name: "who sees a routine's definition",
+            input: DdlQuestion::RoutinesShownTo,
+            expect: &[
+                (Pg, "NeverHidden"),
+                (MySql, "ShowRoutine"),
+                (MariaDb, "ShowCreateRoutine"),
+                (Sqlite, "NeverHidden"),
+                (Engine::SqlServer, "NeverHidden"),
             ],
         },
     ]

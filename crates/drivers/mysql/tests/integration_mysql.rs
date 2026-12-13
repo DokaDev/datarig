@@ -5394,7 +5394,7 @@ async fn a_ddl_read_never_queues_behind_a_metadata_lock_nor_keeps_one() {
 /// but not see).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_ddl_the_user_may_not_see_says_why() {
-    use datarig_core::driver::ddl::DdlObject;
+    use datarig_core::driver::ddl::{DdlObject, RoutineKind};
     let test = "a_ddl_the_user_may_not_see_says_why";
     let Some((url, admin)) = urls(test) else { return };
     let t = Table::make(&admin, "ddlpriv", &["CREATE TABLE {t} (id INT PRIMARY KEY)"]).await;
@@ -5415,9 +5415,101 @@ async fn a_ddl_the_user_may_not_see_says_why() {
     assert!(matches!(&r, Err(DbError::Server(e)) if e.contains("the TRIGGER privilege")), "{r:?}");
     let r = ddl_of(&mut m, DdlObject::Named { name: proc.clone(), schema: None }).await;
     assert_eq!(r, Err(DbError::DefinitionHidden));
+    // It is listed all the same, and its definition is not shown from there either.
+    let listed = routines_of(&mut m, "shop").await.expect("the routines");
+    assert_eq!(listed.procedures.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), [proc.as_str()]);
+    assert_eq!(ddl_of(&mut m, routine("shop", &proc, RoutineKind::Procedure)).await, Err(DbError::DefinitionHidden));
     // Its table it may read: shown.
     let r = ddl_of(&mut m, DdlObject::Relation { schema: "shop".into(), name: t.name.clone() }).await;
     assert!(verbatim(r).1.starts_with("CREATE TABLE "));
+}
+
+/// The routines of database `schema`, read by metadata session `m`.
+async fn routines_of(m: &mut Conn, schema: &str) -> Result<datarig_core::driver::SchemaRoutines, DbError> {
+    m.session.send(DbCommand::LoadRoutines { schema: schema.into() });
+    match m.wait(|e| matches!(e, DbEvent::Routines { schema: s, .. } if s == schema), 15).await {
+        DbEvent::Routines { result, .. } => result,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn routine(
+    schema: &str,
+    name: &str,
+    kind: datarig_core::driver::ddl::RoutineKind,
+) -> datarig_core::driver::ddl::DdlObject {
+    datarig_core::driver::ddl::DdlObject::Routine { schema: schema.into(), name: name.into(), kind, args: None }
+}
+
+/// A database's procedures and functions, apart and by name: one of each with the same name
+/// opens as the kind asked for. A table is none, nor a MariaDB package. The list and the
+/// definition do not wait while a `DROP PROCEDURE` waits for a transaction that called it.
+#[tokio::test(flavor = "multi_thread")]
+async fn routines_and_the_definition_of_each_kind() {
+    use datarig_core::driver::ddl::RoutineKind::{Function, Procedure};
+    let test = "routines_and_the_definition_of_each_kind";
+    let Some((_, admin)) = urls(test) else { return };
+    let db = format!("zz_it_routines_{}", std::process::id());
+    let _db = Cleanup { url: admin.clone(), sql: format!("DROP DATABASE IF EXISTS {db}") };
+    let mut a = side(&admin).await;
+    let maria = is_mariadb(&mut a).await;
+    for sql in [
+        format!("DROP DATABASE IF EXISTS {db}"),
+        format!("CREATE DATABASE {db}"),
+        format!("CREATE TABLE {db}.twin (id INT)"),
+        format!("CREATE PROCEDURE {db}.twin() SELECT 'the procedure'"),
+        format!("CREATE FUNCTION {db}.twin() RETURNS INT DETERMINISTIC RETURN 42"),
+        format!("CREATE PROCEDURE {db}.`Odd ``name`(IN a INT) SELECT a"),
+        format!("CREATE FUNCTION {db}.area(w INT, h INT) RETURNS INT DETERMINISTIC RETURN w * h"),
+    ] {
+        a.query_drop(&sql).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    if maria {
+        for sql in [
+            "SET sql_mode = 'ORACLE'".to_string(),
+            format!("CREATE PACKAGE {db}.pack AS PROCEDURE p1(a INT); END"),
+            format!("CREATE PACKAGE BODY {db}.pack AS PROCEDURE p1(a INT) AS BEGIN SELECT a; END; END"),
+            "SET sql_mode = DEFAULT".to_string(),
+        ] {
+            a.query_drop(&sql).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+    }
+    let mut m = Conn::start(&admin, SessionRole::Meta, false, test);
+    m.wait(|e| matches!(e, DbEvent::Catalog(_)), 30).await;
+    let names = |r: &[datarig_core::driver::Routine]| r.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    let r = routines_of(&mut m, &db).await.expect("the routines");
+    assert_eq!(
+        (names(&r.procedures), names(&r.functions)),
+        (vec!["Odd `name".to_string(), "twin".to_string()], vec!["area".to_string(), "twin".to_string()])
+    );
+    let text = verbatim(ddl_of(&mut m, routine(&db, "twin", Procedure)).await).1;
+    assert!(text.contains("SELECT 'the procedure'"), "{text}");
+    let text = verbatim(ddl_of(&mut m, routine(&db, "twin", Function)).await).1;
+    assert!(text.contains("RETURN 42"), "{text}");
+    assert!(verbatim(ddl_of(&mut m, routine(&db, "Odd `name", Procedure)).await).1.contains("SELECT a"));
+    for (name, kind) in [("area", Procedure), ("gone", Function), ("pack", Procedure)] {
+        assert_eq!(ddl_of(&mut m, routine(&db, name, kind)).await, Err(DbError::NotFound), "{name}");
+    }
+    assert_eq!(routines_of(&mut m, "zz_it_no_such_db").await, Ok(Default::default()));
+
+    // A transaction that called it, and a drop that waits for it (MariaDB drops it at once).
+    let mut caller = side(&admin).await;
+    caller.query_drop("START TRANSACTION").await.unwrap();
+    caller.query_drop(format!("CALL {db}.twin()")).await.unwrap();
+    let sql = format!("DROP PROCEDURE {db}.twin");
+    let dropping = tokio::spawn(async move { a.query_drop(sql).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let began = Instant::now();
+    let r = routines_of(&mut m, &db).await.expect("the routines, beside the drop");
+    let text = ddl_of(&mut m, routine(&db, "twin", Procedure)).await;
+    assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+    assert_eq!(names(&r.functions), ["area", "twin"]);
+    // Listed and shown while it is there; not found once it is gone: never anything else.
+    assert!(matches!(text, Ok(_) | Err(DbError::NotFound)), "{text:?}");
+    caller.query_drop("COMMIT").await.unwrap();
+    dropping.await.unwrap().unwrap();
+    assert_eq!(names(&routines_of(&mut m, &db).await.unwrap().procedures), ["Odd `name"]);
+    assert_eq!(ddl_of(&mut m, routine(&db, "twin", Procedure)).await, Err(DbError::NotFound));
 }
 
 /// A trigger's or a routine's body of one statement may end in a comment (`-- note`, `# note`): the

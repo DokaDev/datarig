@@ -4,9 +4,9 @@
 use super::{
     CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EngineFacts, EngineId, ExportRules,
     Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules, Like, NameMatch,
-    NullSafe, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, ServerFacts,
-    SessionRules, SortRules, Support, TextRules, TxAsk, TxNote, TxRefusal, TxRules, TxStatement, TxVerdict, TypedName,
-    ValueRules, Version, Why,
+    NullSafe, OpenVerdict, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof, ResultTables, RoutinesShownTo,
+    ServerFacts, SessionRules, SortRules, Support, TextRules, TxAsk, TxNote, TxRefusal, TxRules, TxStatement,
+    TxVerdict, TypedName, ValueRules, Version, Why,
 };
 use crate::driver::{
     ColumnMeta, EditFormat, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass, ValueKind,
@@ -622,7 +622,10 @@ impl CatalogueRules for FamilyCatalogue {
 }
 
 /// How the DDL of MySQL's and MariaDB's objects is shown and opened in a console.
-pub(super) struct FamilyDdl;
+pub(super) struct FamilyDdl {
+    /// Who sees a routine's definition: the engines name the privileges each its own way.
+    pub(super) routines_shown_to: RoutinesShownTo,
+}
 
 impl DdlRules for FamilyDdl {
     /// Its table's: an index has no DDL of its own, its table's `CREATE TABLE` defines it.
@@ -640,6 +643,11 @@ impl DdlRules for FamilyDdl {
     /// Backticks: a database is the only level above a table.
     fn typed_name(&self) -> TypedName {
         TypedName::Backticks
+    }
+
+    /// The engine's own.
+    fn routines_shown_to(&self) -> RoutinesShownTo {
+        self.routines_shown_to
     }
 }
 
