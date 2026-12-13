@@ -3,6 +3,41 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.53.0 (2026-12-13)
+
+The Explorer lists procedures and functions and opens their definitions; the peek below a row is easier to find (right-click menu, bottom line, `Ctrl`+click) and reacts like the grid; on MySQL and MariaDB a tab's first run waits for its own session when the answer depends on it.
+
+### Added
+
+- The explorer lists the procedures and functions of a database on MySQL and MariaDB too.
+- The explorer lists the procedures and functions of a schema on PostgreSQL too. Overloads show
+  their argument types, and each opens its own definition; those of extensions are in a closed
+  group of their own, and counted as such where a schema has no other.
+- The explorer lists the procedures and functions of a schema on SQL Server, in groups of their
+  own with a count. `Enter` on one shows its definition; nothing there runs it.
+- The peek below a row is easier to find: on a foreign key value (or a row others reference) the
+  hint line starts with `K` and names the table it shows, the grid's menu starts with it, and
+  Ctrl+click on the cell opens it, in the terminals that pass Ctrl+click on.
+
+### Changed
+
+- On MySQL and MariaDB, a tab's first run that its session may read differently from the profile's
+  other session now waits for the tab's session to connect and is checked for that one. You no
+  longer have to run it a second time. The status line says it waits, and `Ctrl+C` cancels it.
+
+### Fixed
+
+- On a MySQL or MariaDB connection whose sessions reach different servers, each tab now asks for
+  plans and writes edits as the server of its own session takes them. It used to follow
+  whichever session of the connection had opened last, so a tab could be refused a plan or an
+  edit that its own server takes.
+- MariaDB: a routine whose definition the account may not see names the privileges that show it
+  there. It named one that only MySQL has.
+- The peek below a row (`K`) reacts like the grid: what `y` or `Y` copies flashes, and the cell
+  under the mouse is lit, together with its entry in the inspector.
+- SQL Server: the definition of a numbered procedure (`p;1`, `p;2`) shows every number. It showed
+  the first one alone, as if it were the whole.
+
 ## 0.52.1 (2026-12-13)
 
 A patch release: on MySQL and MariaDB, the first statement of a tab is checked for the tab's own session.

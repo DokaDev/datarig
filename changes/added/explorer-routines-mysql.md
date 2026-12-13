@@ -1,1 +1,0 @@
-- The explorer lists the procedures and functions of a database on MySQL and MariaDB too.
