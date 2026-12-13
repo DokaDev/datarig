@@ -79,8 +79,8 @@ impl App {
         if matches!(ev, DbEvent::StatementCacheOff) {
             return self.statement_cache_off(id, profile);
         }
-        // What the server is: the tab's rules while this session is open. The plan format and
-        // the edits it says of the profile's server: a query session's word is the profile's.
+        // What the server is: the tab's rules while this session is open, with the plan format and
+        // the edits it says. The profile keeps the last word for tabs without a session.
         if let DbEvent::Server(facts) = ev {
             if let Some(p) = profile
                 && let Some((explain, edit)) = datarig_core::engine::said_words(&facts)

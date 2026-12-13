@@ -304,12 +304,14 @@ pub struct ProfileConn {
     /// `None` until it says, and from when that session is lost or closed or another attempt
     /// starts.
     pub facts: Option<std::sync::Arc<datarig_core::engine::ServerFacts>>,
-    /// The plan format the current attempt's server gives, as a session of it said
+    /// The plan format the current attempt's server gives, as the last session of it said, for a
+    /// tab whose own session has not (`App::own_words`)
     /// (`engine::said_words` of its `DbEvent::Server`); `None` until one says, or on an engine
     /// whose sessions say none, when the format asked of the engine a tab's text is read in
     /// holds (`App::tab_explain`).
     pub explain: Option<Option<datarig_core::driver::ExplainFormat>>,
-    /// The edits the current attempt's server takes, as a session of it said
+    /// The edits the current attempt's server takes, as the last session of it said, for a tab
+    /// whose own session has not (`App::own_words`)
     /// (`engine::said_words` of its `DbEvent::Server`); `None` until one says, or on an engine
     /// whose sessions say none, when the driver's (`Capabilities::edit`) holds.
     pub edit: Option<Option<datarig_core::driver::EditFormat>>,

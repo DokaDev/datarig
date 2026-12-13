@@ -1064,8 +1064,19 @@ impl App {
         self.tab_explain(tab).is_some()
     }
 
-    /// The plan format tab `tab`'s server gives: as a session of its profile's current attempt
-    /// said (`engine::said_words`), else the one asked of the engine the tab's text is read in
+    /// The plan format and the edits the server of tab `tab`'s own open session gives and takes,
+    /// as that session said (`engine::said_words`); `None` before it said, without a session, and
+    /// on an engine whose sessions say none.
+    pub(crate) fn own_words(
+        &self,
+        tab: TabId,
+    ) -> Option<(Option<datarig_core::driver::ExplainFormat>, Option<datarig_core::driver::EditFormat>)> {
+        datarig_core::engine::said_words(self.tabs.get(tab)?.exec.current_facts()?)
+    }
+
+    /// The plan format tab `tab`'s server gives: as the tab's own session said
+    /// ([`App::own_words`]), else as a session of its profile's current attempt said last (the
+    /// tab has none yet, and the profile's servers may differ), else the one asked of the engine the tab's text is read in
     /// ([`App::tab_language`]: the engine a session of the profile last said, else the one its
     /// driver name names), so a `mariadb` profile asks MariaDB's before its server answered. Only
     /// when its driver gives a plan at all (`Capabilities::explain`). A tab without a profile, or
@@ -1079,7 +1090,8 @@ impl App {
             return Some(datarig_core::engine::UNBOUND_TAB_PLAN);
         };
         // Only a driver with a format has servers that say theirs.
-        let said = profile.and_then(|p| self.conns.get(p)).and_then(|c| c.explain);
+        let last = || profile.and_then(|p| self.conns.get(p)).and_then(|c| c.explain);
+        let said = self.own_words(tab).map(|(explain, _)| explain).or_else(last);
         let engine = || self.tab_language(tab).dialect().engine();
         caps.explain.and(said.unwrap_or_else(|| datarig_core::engine::plan_before_facts(engine())))
     }
