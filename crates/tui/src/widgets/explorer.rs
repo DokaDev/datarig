@@ -457,6 +457,16 @@ fn routine_text(tree: &Tree, n: Node, w: usize) -> Option<(String, String)> {
     Some((cut_middle(&r.name, name), cut_middle(&types, w.saturating_sub(name))))
 }
 
+/// The count ` (85 from extensions)` of group `n` of routines, of extensions alone, in words for a
+/// line with room for `room` columns in all: shorter (` (85 ext.)`), then ` (+85)`, where less than
+/// four columns of the group's name would be left. `None` for any other node.
+fn extensions_count(app: &App, tree: &Tree, n: Node, room: usize) -> Option<String> {
+    let Node::Routines(i, k) = n else { return None };
+    let count = tree.schemas.get(i)?.routines.of_extensions_alone(k)? as u64;
+    let short = format!(" ({})", app.i18n.msg(&Msg::TreeFromExtensionsShort { count }));
+    Some(if room >= width(&short) + 4 { short } else { format!(" (+{count})") })
+}
+
 /// A routine whole, for the status bar: `area(w integer, h integer) → integer`.
 fn routine_full(r: &Routine) -> String {
     match &r.signature {
@@ -1008,8 +1018,9 @@ pub(crate) fn line_preview(app: &App) -> Option<String> {
         // Whole, as the narrow explorer cuts them.
         Node::Routine(i, k, j) => return tree.routine(i, k, j).map(routine_full),
         Node::RoutinesError(_) => return Some(tree.label(n, &app.i18n).0),
+        Node::Routines(i, k) if tree.schemas.get(i)?.routines.of_extensions_alone(k).is_none() => {}
         // Which extensions.
-        Node::ExtensionRoutines(i, k) => {
+        Node::ExtensionRoutines(i, k) | Node::Routines(i, k) => {
             let list = tree.schemas.get(i).map_or(&[][..], |s| s.routines.list(k));
             let names: std::collections::BTreeSet<&str> = list.iter().filter_map(|r| r.extension.as_deref()).collect();
             let names: Vec<&str> = names.into_iter().collect();
@@ -1074,7 +1085,7 @@ fn draw_row(app: &App, row: &Row, line: Rect, bg: Style, hover: Option<(u16, u16
         }
     }
     // A routine group too long for the line keeps its count: its name gives way.
-    if let Some((_, Node::Routines(..) | Node::ExtensionRoutines(..))) = row_node(app, row) {
+    if let Some((tree, n @ (Node::Routines(..) | Node::ExtensionRoutines(..)))) = row_node(app, row) {
         let icon: usize = parts.iter().take(parts.len().saturating_sub(1)).map(|(t, _)| width(t)).sum();
         let room = w.saturating_sub(cx + icon);
         if let Some((text, _)) = parts.last_mut()
@@ -1082,6 +1093,7 @@ fn draw_row(app: &App, row: &Row, line: Rect, bg: Style, hover: Option<(u16, u16
             && let Some(at) = text.rfind(" (")
         {
             let count = text.split_off(at);
+            let count = extensions_count(app, tree, n, room).unwrap_or(count);
             *text = format!("{}{count}", clip(text, room.saturating_sub(width(&count))));
         }
     }

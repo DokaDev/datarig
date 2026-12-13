@@ -119,6 +119,12 @@ impl Routines {
         self.list(k).iter().take_while(|r| r.extension.is_none()).count()
     }
 
+    /// How many of kind `k` there are when every one listed belongs to an extension.
+    pub fn of_extensions_alone(&self, k: RoutineKind) -> Option<usize> {
+        let count = self.list(k).len();
+        (count > 0 && self.own(k) == 0).then_some(count)
+    }
+
     /// How many of kind `k` another session's schema change holds, not listed.
     pub fn changing(&self, k: RoutineKind) -> usize {
         match (self, k) {
@@ -1144,6 +1150,11 @@ impl Tree {
                     RoutineKind::Function => Label::TreeGroupFunctions,
                 };
                 let held = if held > 0 { format!(" {CHANGING} {held}") } else { String::new() };
+                // `0` would read as nothing there.
+                let count = match s.and_then(|r| r.of_extensions_alone(k)) {
+                    Some(n) => i18n.msg(&Msg::TreeFromExtensions { count: n as u64 }).to_string(),
+                    None => count.to_string(),
+                };
                 (format!("{} ({count}){held}", i18n.label(l)), Style::new().fg(th.fg_muted))
             }
             Node::ExtensionRoutines(i, k) => {
