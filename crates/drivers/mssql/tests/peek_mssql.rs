@@ -245,7 +245,7 @@ async fn a_peek_while_a_result_is_held_is_refused_and_the_result_goes_on() {
     assert_eq!((rows.len(), rows[0][0].as_deref()), (10, Some("1")));
     let judged = datarig_core::sql::risk::mysql::Judged::Own;
     let refused = DbCommand::Peek { id: 5, sql: "SELECT * FROM dbo.zz_peek_held WHERE id = 1".into(), max_rows: 100 };
-    s.send(DbCommand::Judged { judged, command: Box::new(refused) });
+    s.send(DbCommand::Judged { judged, dialect: None, command: Box::new(refused) });
     let got = next(&mut rx).await;
     assert!(matches!(got, DbEvent::Peeked { id: 5, result: Err(DbError::ResultHeld) }), "{got:?}");
     s.send(DbCommand::FetchMore { id: 4 });

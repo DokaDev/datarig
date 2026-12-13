@@ -689,8 +689,11 @@ mod cancel_tests {
         let peek = DbCommand::Peek { id: 9, sql: "SELECT 1".into(), max_rows: 100 };
         assert!(peek.starts_run());
         assert!(peek.carries_user_text());
-        let judged =
-            DbCommand::Judged { judged: crate::sql::risk::mysql::Judged::Own, command: Box::new(peek.clone()) };
+        let judged = DbCommand::Judged {
+            judged: crate::sql::risk::mysql::Judged::Own,
+            dialect: None,
+            command: Box::new(peek.clone()),
+        };
         assert!(judged.starts_run());
         assert!(matches!(judged.cancelled(), Some(DbEvent::Peeked { id: 9, result: Err(DbError::Cancelled) })));
         assert!(matches!(peek.not_supported(), DbEvent::Peeked { id: 9, result: Err(DbError::NotSupported) }));

@@ -673,7 +673,7 @@ fn only_user_written_text_is_checked_for_mariadb_comments() {
     assert_eq!(user_written(&check), [sql.as_str()]);
     let count = DbCommand::Count { id: 3, sql: "SELECT COUNT(*) FROM t WHERE `v` = '/*M!'".into(), limit: None };
     assert!(user_written(&count).is_empty());
-    let judged = DbCommand::Judged { judged: Judged::WithSibling, command: Box::new(count) };
+    let judged = DbCommand::Judged { judged: Judged::WithSibling, dialect: None, command: Box::new(count) };
     assert!(user_written(&judged).is_empty());
 }
 
@@ -748,5 +748,55 @@ fn a_diagnostic_statement_is_one_and_nothing_else() {
         "",
     ] {
         assert!(!diagnostic(sql, d), "{sql}");
+    }
+}
+
+/// Every command of user text is compared, an Apply's statements, an `ANALYZE` and an export's
+/// among them: one whose text the session's dialect judges otherwise than the one it was judged
+/// in is told apart, and one judged alike, in the same dialect, or in none said, is not.
+#[test]
+fn every_command_of_user_text_is_compared_with_the_sessions_verdict() {
+    use datarig_core::driver::{ApplyTx, ExportGuard};
+    use datarig_core::edit::{Expect, Origin, Step as EditStep};
+    let (mysql, maria) = (Dialect::MySql(Default::default()), Dialect::MariaDb(Default::default()));
+    let commands = |call: &str| {
+        let select = format!("SELECT {call}");
+        let run = |sql: String| DbCommand::Execute {
+            id: 1,
+            statements: vec!["SELECT 1".into(), sql],
+            paging: PagingMode::NoHold,
+            tx: TxRule::Auto,
+            max_rows: None,
+        };
+        let (sink, _) = tokio::sync::mpsc::channel(1);
+        let step = EditStep {
+            sql: format!("UPDATE t SET a = {call}"),
+            expect: Expect::Affected(1),
+            origin: Origin::Row(0),
+            one: false,
+        };
+        vec![
+            run(format!("DO {call}")),
+            run(format!("ANALYZE FORMAT=JSON {select}")),
+            run(format!("EXPLAIN ANALYZE {select}")),
+            DbCommand::Resume { id: 1, sql: select.clone(), skip: 1, paging: PagingMode::NoHold, max_rows: None },
+            DbCommand::Count { id: 1, sql: select.clone(), limit: None },
+            DbCommand::GroupCount { id: 1, sql: select.clone(), limit: None },
+            DbCommand::Peek { id: 1, sql: select.clone(), max_rows: 1 },
+            DbCommand::Estimate { id: 1, sql: select.clone() },
+            DbCommand::CheckRepeat { id: 1, sql: select.clone() },
+            DbCommand::Export { id: 1, sql: select, guard: ExportGuard::Confirmed, sink, batch: 1 },
+            DbCommand::ApplyEdits { id: 1, steps: vec![step], tx: ApplyTx::Commit },
+        ]
+    };
+    for cmd in commands("BIN_TO_UUID(1)") {
+        assert!(cmd.carries_user_text(), "{cmd:?}");
+        assert!(judged_otherwise(Some(mysql), Judged::Own, maria, &cmd), "{cmd:?}");
+        assert!(!judged_otherwise(Some(maria), Judged::Own, maria, &cmd), "{cmd:?}");
+        assert!(!judged_otherwise(None, Judged::Own, maria, &cmd), "{cmd:?}");
+    }
+    let alike = commands("ABS(1)").into_iter().filter(|c| !user_text(c).iter().any(|s| s.contains("ANALYZE")));
+    for cmd in alike {
+        assert!(!judged_otherwise(Some(mysql), Judged::Own, maria, &cmd), "{cmd:?}");
     }
 }

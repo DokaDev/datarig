@@ -922,7 +922,7 @@ impl TwoEngines {
     /// command once the session said its reports name two engines.
     async fn ask_both(&mut self, id: u64, cmd: DbCommand) -> Result<String, DbError> {
         let judged = datarig_core::sql::risk::mysql::Judged::WithSibling;
-        self.ask(id, DbCommand::Judged { judged, command: Box::new(cmd) }).await
+        self.ask(id, DbCommand::Judged { judged, dialect: None, command: Box::new(cmd) }).await
     }
 
     fn execute(id: u64, sql: &str) -> DbCommand {
@@ -1786,4 +1786,49 @@ async fn a_disagreeing_sessions_catalogue_reads_are_the_servers() {
         assert_eq!(got.1.0, want.1.0, "{what}: the structure");
         assert_eq!(got.1.1, want.1.1, "{what}: the order keys");
     }
+}
+
+/// A statement whose call the session's server reads otherwise than the profile's other session
+/// may have said, with the dialect that one reads it in: the other engine, and a sql mode with
+/// `IGNORE_SPACE`.
+fn read_otherwise(server: &Server) -> [(&'static str, Dialect); 2] {
+    use datarig_core::sql::dialect::MySqlMode;
+    let plain = MySqlMode::default();
+    let spaced = MySqlMode { ignore_space: true, ..plain };
+    match server.mariadb {
+        true => [("DO BIN_TO_UUID(1)", Dialect::MySql(plain)), ("DO NOW ()", Dialect::MariaDb(spaced))],
+        false => [("DO `DATABASE`()", Dialect::MariaDb(plain)), ("DO NOW ()", Dialect::MySql(spaced))],
+    }
+}
+
+/// A command checked in another dialect than the session's is sent only when the session's own
+/// dialect gives its text the same answer: one that differs fails as such and reaches no server.
+/// Checked in the session's dialect it is sent, and so is a text both dialects read alike.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_judged_otherwise_than_the_session_judges_it_is_not_sent() {
+    let test = "a_command_judged_otherwise_than_the_session_judges_it_is_not_sent";
+    let Some(url) = my_url(test) else { return };
+    let server = Server::of(&url).await;
+    let (mut s, f) = TwoEngines::behind(&Setup::default(), &url, test, false, &[]).await;
+    assert!(!f.reports_disagree(), "the session's reports agree");
+    let own = match server.mariadb {
+        true => Dialect::MariaDb(Default::default()),
+        false => Dialect::MySql(Default::default()),
+    };
+    let judged = datarig_core::sql::risk::mysql::Judged::Own;
+    let mut id = 0;
+    let mut wrong = Vec::new();
+    for (sql, other) in read_otherwise(&server) {
+        for (text, dialect, sent) in [(sql, other, false), ("SELECT 1 AS a", other, true), (sql, own, true)] {
+            id += 1;
+            let from = s.proxy.queries().len();
+            let command = Box::new(TwoEngines::execute(id, text));
+            let got = s.ask(id, DbCommand::Judged { judged, dialect: Some(dialect), command }).await;
+            let reached = s.proxy.queries()[from..].iter().any(|q| q == text);
+            if reached != sent || matches!(got, Err(DbError::JudgedOtherwise)) == sent {
+                wrong.push(format!("{text} read in {dialect:?}: {got:?}, reached the server: {reached}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -554,12 +554,12 @@ pub(crate) async fn query_loop(
     };
     let stop = loop {
         // A command of user text comes with the engines whose rules the app judged it on.
-        let (judged, next) = match link.next().await {
+        let ((judged, read_in), next) = match link.next().await {
             Next::Command(cmd) => {
-                let (judged, cmd) = cmd.unwrap_judged();
-                (judged, Next::Command(cmd))
+                let (on, cmd) = cmd.unwrap_judged();
+                (on, Next::Command(cmd))
             }
-            next => (Judged::Own, next),
+            next => ((Judged::Own, None), next),
         };
         // Cancelled while it waited its turn: answered, never run.
         if let Next::Command(cmd) = &next
@@ -598,6 +598,17 @@ pub(crate) async fn query_loop(
             && judged_on_fewer(judged, s.judged)
         {
             if let Some(answer) = cmd.unsent(DbError::ReportsChanged, false) {
+                let _ = events.send(answer);
+            }
+            continue;
+        }
+        // Nor one judged in another dialect whose verdict differs from the session's own (the
+        // app judged it on what another session of the profile said).
+        if let Next::Command(cmd) = &next
+            && cmd.carries_user_text()
+            && judged_otherwise(read_in, judged, s.dialect, cmd)
+        {
+            if let Some(answer) = cmd.unsent(DbError::JudgedOtherwise, false) {
                 let _ = events.send(answer);
             }
             continue;
@@ -843,6 +854,18 @@ fn judged_on_fewer(judged: Judged, session: Judged) -> bool {
         (Judged::Own, Judged::WithSibling) => true,
         (Judged::Own, Judged::Own) | (Judged::WithSibling, _) => false,
     }
+}
+
+/// Whether the text of `cmd`, judged on `judged` as read in dialect `read_in` (`None`: not
+/// said), gets another verdict in the session's dialect `session`: its risk, or where it runs on
+/// a session that commits by hand. The same dialect asks nothing; a text both judge alike is sent.
+fn judged_otherwise(read_in: Option<Dialect>, judged: Judged, session: Dialect, cmd: &DbCommand) -> bool {
+    let Some(read_in) = read_in.filter(|d| *d != session) else { return false };
+    let verdict = |sql: &str, d: Dialect| {
+        let mut c = d.engine().spec().risk.new_classifier(d, judged);
+        (c.classify(sql), c.tx_step(sql))
+    };
+    user_text(cmd).into_iter().any(|sql| verdict(sql, read_in) != verdict(sql, session))
 }
 
 /// Answer a request the session took and did not get to before it was lost (`error`, why): a
@@ -1941,11 +1964,13 @@ async fn hold_on(
         // A command that waits keeps the engines it was judged on (checked when its turn
         // comes); what it is decides what happens here.
         let (judged, next) = match next {
-            Next::Command(DbCommand::Judged { judged, command }) => (Some(judged), Next::Command(*command)),
+            Next::Command(DbCommand::Judged { judged, dialect, command }) => {
+                (Some((judged, dialect)), Next::Command(*command))
+            }
             next => (None, next),
         };
         let kept = |command: DbCommand| match judged {
-            Some(judged) => DbCommand::Judged { judged, command: Box::new(command) },
+            Some((judged, dialect)) => DbCommand::Judged { judged, dialect, command: Box::new(command) },
             None => command,
         };
         match next {

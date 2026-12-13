@@ -182,7 +182,11 @@ async fn on_server(a: &mut mysql_async::Conn, marker: &str) -> Option<u64> {
 /// `cmd` judged on both engines' rules: no session's reports name more, so only what the
 /// session itself decides answers it.
 fn both(cmd: DbCommand) -> DbCommand {
-    DbCommand::Judged { judged: datarig_core::sql::risk::mysql::Judged::WithSibling, command: Box::new(cmd) }
+    DbCommand::Judged {
+        judged: datarig_core::sql::risk::mysql::Judged::WithSibling,
+        dialect: None,
+        command: Box::new(cmd),
+    }
 }
 
 struct Conn {

@@ -2491,3 +2491,47 @@ fn a_sibling_server_is_noticed_once() {
         assert_eq!(said(&h), None, "{key}: the server is the profile's engine");
     }
 }
+
+/// The first run of a tab goes to a session that has not said what it reached: it is judged on
+/// the profile's metadata session and goes with the dialect it was read in, so the driver of a
+/// session of another engine or sql mode refuses it. Run again, it is judged on the tab's own
+/// session: what that one asks about asks first.
+#[test]
+fn a_first_run_goes_with_the_dialect_it_was_judged_in_and_is_judged_anew() {
+    let spaced = MySqlMode { ignore_space: true, ..MySqlMode::default() };
+    let plain = mysql(MySqlMode::default());
+    for (meta, own, sql) in [
+        ((Engine::MySql, plain), (Engine::MariaDb, mariadb()), "DO BIN_TO_UUID(a)"),
+        ((Engine::MariaDb, mariadb()), (Engine::MySql, plain), "DO `DATABASE`()"),
+        ((Engine::MySql, mysql(spaced)), (Engine::MySql, plain), "DO NOW ()"),
+    ] {
+        let p = ConnectionConfig { name: "two".into(), driver: "mysql".into(), ..ConnectionConfig::test_db() };
+        let cfg = Config { connections: vec![p], ..Config::default() };
+        let mut h = Harness::with_driver(&cfg, Lang::En, driver(true));
+        h.meta_db("two", facts_of(meta.0));
+        h.meta_db("two", DbEvent::Language(meta.1));
+        h.meta_db("two", DbEvent::Connected);
+        h.app.focus = Focus::Editor;
+        run_all(&mut h, sql);
+        let query = h.roles().iter().rposition(|r| *r == SessionRole::Query).expect("a query session");
+        assert_eq!(h.sent_to(query).len(), 1, "{sql}: sent to the session that opens");
+        let read_in = h.driver.sessions.lock().unwrap()[query].read_in.clone();
+        assert_eq!(read_in, [Some(meta.1.dialect())], "{sql}: with the dialect it was judged in");
+        h.tab_db(0, facts_of(own.0));
+        h.tab_db(0, DbEvent::Language(own.1));
+        let id = h.app.tab().exec.query_id;
+        h.tab_db(0, DbEvent::Failed { id, error: DbError::JudgedOtherwise, cancelled: false });
+        assert!(h.app.tab().exec.running.is_none(), "{sql}: the run ended");
+        let want = h.app.i18n.label(Label::EngineJudgedOtherwise).to_string();
+        let start: String = want.chars().take(30).collect();
+        let shown = h.status(400, 45);
+        assert!(shown.contains(&start), "{sql}: {shown}");
+        run_all(&mut h, sql);
+        assert!(h.app.overlays.run_confirm().is_some(), "{sql}: asked on the tab's own session");
+        assert!(h.sent_to(query).is_empty(), "{sql}: nothing sent before the answer");
+        h.keys("y");
+        assert_eq!(h.sent_to(query).len(), 1, "{sql}: sent after the yes");
+        let read_in = h.driver.sessions.lock().unwrap()[query].read_in.clone();
+        assert_eq!(read_in.last(), Some(&Some(own.1.dialect())), "{sql}: judged in its session's dialect");
+    }
+}
