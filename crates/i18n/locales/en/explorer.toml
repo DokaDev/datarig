@@ -7,6 +7,8 @@
 "tree.group.procedures" = "Procedures"
 "tree.group.functions" = "Functions"
 "tree.group.extensions" = "Extensions"
+"tree.from_extensions" = { one = "{count} from extensions", other = "{count} from extensions" }
+"tree.from_extensions_short" = { one = "{count} ext.", other = "{count} ext." }
 "tree.routines_unreadable" = "(procedures and functions can't be read: {error})"
 "tree.loading" = "Loading…"
 "tree.columns_only" = "Columns only: this database's keys, indexes and constraints are not shown yet"

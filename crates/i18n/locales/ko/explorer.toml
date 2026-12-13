@@ -5,6 +5,8 @@
 "tree.group.procedures" = "프로시저"
 "tree.group.functions" = "함수"
 "tree.group.extensions" = "확장 기능"
+"tree.from_extensions" = "확장 기능 {count}개"
+"tree.from_extensions_short" = "확장 {count}"
 "tree.routines_unreadable" = "(프로시저와 함수를 읽을 수 없습니다: {error})"
 "tree.loading" = "불러오는 중…"
 "tree.columns_only" = "컬럼만 표시합니다: 이 데이터베이스의 키, 인덱스, 제약 조건은 아직 표시하지 않습니다"

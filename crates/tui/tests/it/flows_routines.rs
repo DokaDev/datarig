@@ -466,3 +466,44 @@ fn functions_of_extensions_are_apart() {
     h.type_text("crypt");
     assert_eq!(tree(&h), ["shop", "  Functions (6)", "    Extensions (2)", "      crypt"]);
 }
+
+/// `shop` with functions of extensions alone, as PostgreSQL's `public` often is.
+fn of_extensions_alone(lang: Lang) -> Harness {
+    let mut h = shop(lang);
+    let functions = (0..85).map(|n| function(&format!("f{n:02}"), &[], "", "text", Some("pgcrypto"))).collect();
+    let r = SchemaRoutines { functions, ..Default::default() };
+    h.db(DbEvent::Routines { schema: "shop".into(), result: Ok(r) });
+    h
+}
+
+/// A group without a function of the schema's own says how many come from extensions, never a
+/// `0` that reads as nothing there; shorter as the explorer is narrower, whole in the status bar.
+#[test]
+fn a_group_of_extensions_alone_counts_them() {
+    let mut h = of_extensions_alone(Lang::En);
+    assert_eq!(tree(&h).last().unwrap(), "  Functions (85 from extensions)");
+    h.goto("Functions");
+    assert!(h.status(160, 40).contains("Functions (85 from extensions): pgcrypto"), "{}", h.status(160, 40));
+    let shown = |h: &mut Harness, w, rows| {
+        let screen = h.draw(w, rows);
+        let area = h.app.explorer.area;
+        (area.y..area.y + area.height)
+            .map(|y| {
+                row_text(screen.backend().buffer(), y).chars().skip(1).take(area.width as usize).collect::<String>()
+            })
+            .find(|l| l.contains("85"))
+            .map(|l| l.trim().to_string())
+            .expect("the group")
+    };
+    assert_eq!(shown(&mut h, 120, 40), "▸ Functio… (85 ext.)");
+    assert_eq!(shown(&mut h, 80, 24), "▸ Funct… (+85)");
+    assert_screen!("explorer_extensions_alone_en_120x40", Lang::En, h.draw(120, 40));
+    assert_screen!("explorer_extensions_alone_en_80x24", Lang::En, h.draw(80, 24));
+    h.keys("l");
+    assert_eq!(tree(&h).last().unwrap(), "    Extensions (85)");
+    let mut h = of_extensions_alone(Lang::Ko);
+    h.goto("85");
+    assert!(shown(&mut h, 120, 40).contains("85") && shown(&mut h, 80, 24).contains("85"), "whole at every width");
+    assert_screen!("explorer_extensions_alone_ko_120x40", Lang::Ko, h.draw(120, 40));
+    assert_screen!("explorer_extensions_alone_ko_80x24", Lang::Ko, h.draw(80, 24));
+}

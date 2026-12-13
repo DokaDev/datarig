@@ -99,7 +99,9 @@ On PostgreSQL functions of one name are told apart by the types of their argumen
 them: `area(int, int)`, `area(float8)`. Where the explorer is too narrow, a function that is the
 only one of its name shows the name alone, and the others a part of each; the status bar always has
 the whole (`area(w integer, h integer) → integer`). Functions that belong to an extension are in a
-closed group of their own at the end, `Extensions (36)`, and the status bar names the extensions.
+closed group of their own at the end, `Extensions (36)`, and the status bar names the extensions. A schema
+with functions of extensions alone says so on the group: `Functions (36 from extensions)`, or
+`(36 ext.)` and `(+36)` where the explorer is too narrow.
 
 | Server | Listed |
 |---|---|
