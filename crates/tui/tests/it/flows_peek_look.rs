@@ -43,7 +43,7 @@ fn plain(h: &Harness, buf: &Buffer, row: usize, col: usize) -> bool {
 }
 
 fn hint_peek(h: &Harness) -> bool {
-    h.app.hints().iter().any(|(k, l)| k == "K" && **l == *"peek")
+    h.app.hints().iter().any(|(k, l)| k == "K" && l.starts_with("peek at "))
 }
 
 /// The values of a foreign key column are in the link colour, NULL and the other columns are

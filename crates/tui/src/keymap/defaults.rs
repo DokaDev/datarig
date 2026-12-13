@@ -122,6 +122,7 @@ pub const HINTS: &[(Ctx, &[(&str, Label)])] = &[
         &[
             ("grid.search_next", Label::HintNextMatch),
             ("grid.search_clear", Label::HintClear),
+            ("relations.peek", Label::HintPeek),
             ("grid.view_cell", Label::HintView),
             ("grid.copy_cell", Label::HintCopy),
             ("pane.back", Label::HintBack),

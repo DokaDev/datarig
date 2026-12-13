@@ -86,7 +86,7 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     // transaction.
     let autocommit = exec.autocommit_off.then(|| app.i18n.label(Label::StatusAutocommitOff).to_string());
     let lang = lang_segment(app);
-    let hints = app.hints();
+    let mut hints = app.hints();
     let status = app.status_line();
     // `detail_view = statusbar`: the selected cell in the message's place while the grid has
     // the focus (a fresh notice still comes first).
@@ -202,7 +202,9 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         _ => 0,
     };
     let pending = (pending > 0).then(|| app.i18n.msg(&Msg::EditBadgePending { count: pending as u64 }).to_string());
-    let hint_segs = |n: usize| -> Vec<(String, Style)> {
+    // The peek's hint names its table: without the name where that alone does not fit.
+    let seg_w = |v: &[(String, Style)]| v.iter().map(|(s, _)| width(s)).sum::<usize>();
+    let hint_segs = |hints: &[(String, datarig_i18n::Localized)], n: usize| -> Vec<(String, Style)> {
         let mut v: Vec<(String, Style)> = Vec::new();
         if let Some(p) = &pending {
             v.push((p.clone(), th.edit_pending.bg(th.surface)));
@@ -217,12 +219,18 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         }
         v
     };
-    let seg_w = |v: &[(String, Style)]| v.iter().map(|(s, _)| width(s)).sum::<usize>();
+    let fits = |v: &[(String, Style)]| avail > msg_w + seg_w(v) + width(sep);
+    if let Some(short) = app.peek_hint_short()
+        && let Some(i) = hints.iter().position(|(k, _)| *k == short.0)
+        && !fits(&hint_segs(&hints, i + 1))
+    {
+        hints[i] = short;
+    }
     let mut hint = Vec::new();
     let mut hints_shown = 0;
     for n in (1..=hints.len()).rev() {
-        let v = hint_segs(n);
-        if avail > msg_w + seg_w(&v) + width(sep) {
+        let v = hint_segs(&hints, n);
+        if fits(&v) {
             hint = v;
             hints_shown = n;
             break;
