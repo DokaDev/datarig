@@ -122,9 +122,7 @@ pub(crate) fn draw_workspace(f: &mut Frame, app: &mut App) -> Option<(u16, u16)>
         }
         Some(Focus::Inspector) => {
             // No grid drawn: a cell lit there is not under the pointer.
-            if matches!(app.pointer_on, Some(PointerOn::Cell(..))) {
-                app.pointer_on = None;
-            }
+            app.drop_cell_hover();
             app.layout.detail = body;
             crate::widgets::inspector::draw_inspector(app, body, f.buffer_mut());
             (None, None)
@@ -358,8 +356,8 @@ fn draw_results_pane(app: &mut App, area: Rect, buf: &mut Buffer) {
     let rows = !matches!(app.tab().exec.view, ResultView::Messages | ResultView::Changes)
         && !app.plan_shown()
         && !app.chart_shown();
-    if !rows && matches!(app.pointer_on, Some(PointerOn::Cell(..))) {
-        app.pointer_on = None;
+    if !rows {
+        app.drop_cell_hover();
     }
     if app.tab().exec.view == ResultView::Messages {
         draw_messages(app, content, buf);
@@ -1552,8 +1550,12 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
     // Where the grid's cells were before this frame: laid out otherwise (scrolled, another
     // result), the cell under the pointer is not there any more.
     let grid_was = |t: &crate::app::Tab| {
+        let at = |g: &crate::widgets::grid::GridState| (g.top, g.x_off, g.data_y, g.hit_cols.clone());
         let id = if let Results::Rows(rs) = &t.results { Some(rs.id) } else { None };
-        (id, t.grid.top, t.grid.x_off, t.grid.data_y, t.grid.hit_cols.clone())
+        // A peek moves the rows below it down, and has cells of its own.
+        let gap = t.grid.gap.filter(|g| g.height > 0).map(|g| (g.y, g.height));
+        let peek = t.peek.as_deref().and_then(|p| Some((p.rows()?.id, at(&p.grid))));
+        (id, at(&t.grid), gap, peek)
     };
     let before = grid_was(app.tab());
     // A peek below the grid's row: the lines it asks of the grid.
@@ -1705,34 +1707,43 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
         let cx = e.input.render(text, buf, style, true, false, None);
         app.layout.grid_prompt_cursor = Some((cx, cell.y));
     }
-    if grid_was(app.tab()) != before && matches!(app.pointer_on, Some(PointerOn::Cell(..))) {
-        app.pointer_on = None;
+    if grid_was(app.tab()) != before {
+        app.drop_cell_hover();
     }
-    // The cell under the pointer, or the one of the inspector's entry under it (in the selected
-    // row): on the hover background, in a selected range too, never selected.
+    // The cell under the pointer, or the one of the inspector's entry under it (in the row it
+    // shows, the grid's or the peek's): on the hover background, in a selected range too, never
+    // selected.
     let t = app.tab();
-    let hovered = match app.pointer_hover() {
-        Some(PointerOn::Cell(r, c)) => Some((r, c)),
-        Some(PointerOn::Detail(c)) => Some((t.grid.row, c)),
+    let outer = match &t.results {
+        Results::Rows(rs) => Some((&**rs, &t.grid)),
         _ => None,
     };
-    if let (Some((r, c)), Results::Rows(rs)) = (hovered.filter(|&h| h != (t.grid.row, t.grid.col)), &t.results)
-        && let Some(cell) = t.grid.cell_rect(r, c, rs.rows.len())
+    let hovered = match app.pointer_hover() {
+        Some(PointerOn::Cell(r, c)) => outer.map(|g| (g, r, c)),
+        Some(PointerOn::PeekCell(r, c)) => app.peek_rows().map(|g| (g, r, c)),
+        Some(PointerOn::Detail(c)) => app.peek_rows().or(outer).map(|g| (g, g.1.row, c)),
+        _ => None,
+    };
+    if let Some(((rs, g), r, c)) = hovered.filter(|((_, g), r, c)| (*r, *c) != (g.row, g.col))
+        && let Some(cell) = g.cell_rect(r, c, rs.rows.len())
     {
         buf.set_style(cell.intersection(area), crate::widgets::hover_style());
     }
-    // Cells a copy just took flash over everything else, the cursor's cell included, fading
-    // back to how each is drawn now (selection, cursor, hover, stripes).
-    if let (Some(f), Results::Rows(rs)) = (app.copy_flash_shown(), &t.results) {
-        let now = app.now();
-        let level = app.copy_flash_fades().then(|| f.level(now));
-        let on = now < f.since + crate::app::yank_flash::YANK_FLASH;
-        let g = &t.grid;
-        let shown = g.top.max(f.rows.start)..(g.top + g.page_rows).min(f.rows.end);
-        for r in shown {
-            for &(_, _, c) in g.hit_cols.iter().filter(|h| f.covers(r, h.2)) {
-                if let Some(cell) = g.cell_rect(r, c, rs.rows.len()) {
-                    crate::app::yank_flash::paint(buf, cell.intersection(area), th.yank_flash, level, on);
+    // Cells a copy just took, from the grid or from the peek, flash over everything else, the
+    // cursor's cell included, fading back to how each is drawn now (selection, cursor, hover,
+    // stripes).
+    if let Some(f) = app.copy_flash_shown() {
+        let peek = t.peek.as_deref().and_then(|p| Some((p.rows()?, &p.grid)));
+        if let Some((rs, g)) = [outer, peek].into_iter().flatten().find(|(rs, _)| rs.id == f.result) {
+            let now = app.now();
+            let level = app.copy_flash_fades().then(|| f.level(now));
+            let on = now < f.since + crate::app::yank_flash::YANK_FLASH;
+            let shown = g.top.max(f.rows.start)..(g.top + g.page_rows).min(f.rows.end);
+            for r in shown {
+                for &(_, _, c) in g.hit_cols.iter().filter(|h| f.covers(r, h.2)) {
+                    if let Some(cell) = g.cell_rect(r, c, rs.rows.len()) {
+                        crate::app::yank_flash::paint(buf, cell.intersection(area), th.yank_flash, level, on);
+                    }
                 }
             }
         }

@@ -72,6 +72,14 @@ pub struct Peek {
 }
 
 impl Peek {
+    /// The rows it read, once they came.
+    pub fn rows(&self) -> Option<&ResultSet> {
+        match &self.state {
+            PeekState::Rows(rs) => Some(rs),
+            PeekState::Reading | PeekState::Failed(_) => None,
+        }
+    }
+
     /// The text it shows in place of rows, if any (reading, none found, failed).
     pub fn text(&self, i18n: &I18n) -> Option<String> {
         match &self.state {
@@ -122,6 +130,13 @@ impl App {
             && self.focus == Focus::Results
             && self.tab().peek.is_some()
             && self.tab().exec.view == ResultView::Rows
+    }
+
+    /// The rows of the active tab's peek and its own grid, while it has the keys and some rows:
+    /// what the inspector shows, and whose cells the pointer lights.
+    pub(crate) fn peek_rows(&self) -> Option<(&ResultSet, &GridState)> {
+        let p = self.peek_focused().then(|| self.tab().peek.as_deref())??;
+        p.rows().filter(|rs| !rs.rows.is_empty()).map(|rs| (rs, &p.grid))
     }
 
     /// `K` would peek from the active tab's cursor cell: the grid focused with no peek open, and
@@ -339,6 +354,8 @@ impl App {
         p.state = PeekState::Reading;
         p.grid = GridState::default();
         let sql = p.sql.clone();
+        self.drop_cell_hover();
+        let t = self.tab_mut();
         t.exec.running = Some(Running {
             id: qid,
             started: now,
@@ -405,6 +422,11 @@ impl App {
         if self.tabs.is_empty() {
             return;
         }
+        if self.tab().peek.is_none() {
+            return;
+        }
+        // The rows below it move back up under the pointer.
+        self.drop_cell_hover();
         let t = self.tab_mut();
         let Some(p) = t.peek.take() else { return };
         let same = matches!(&t.results, Results::Rows(rs) if rs.id == p.result) && t.grid.page == p.page;
@@ -422,6 +444,7 @@ impl App {
         }
         let active = self.tab().id;
         let focused = self.focus == Focus::Results && !self.bar_focused() && !self.bar_editing();
+        let mut closed = false;
         for t in self.tabs.iter_mut() {
             let Some(p) = t.peek.as_deref_mut() else { continue };
             if p.asked.is_some() && !t.exec.running.is_some_and(|r| r.peek) {
@@ -441,7 +464,11 @@ impl App {
                 }
                 t.peek = None;
                 t.grid.gap = None;
+                closed |= t.id == active;
             }
+        }
+        if closed {
+            self.drop_cell_hover();
         }
     }
 
@@ -720,6 +747,7 @@ impl App {
         match self.deliver(&text) {
             Ok(m) => {
                 let method = self.method_text(m);
+                self.flash_peek_copied(r..r + 1, cols);
                 let done = if row { Msg::PeekCopiedRow { method } } else { Msg::PeekCopiedCell { method } };
                 let done = Notice::new(done, Level::Success);
                 self.show_status(done.clone());
@@ -774,7 +802,11 @@ impl App {
             return false;
         }
         if let PeekState::Rows(rs) = &p.state {
+            let was = (p.grid.top, p.grid.x_off);
             p.grid.scroll(rows, chars, rs.rows.len());
+            if (p.grid.top, p.grid.x_off) != was {
+                self.drop_cell_hover();
+            }
         }
         true
     }

@@ -92,11 +92,7 @@ pub(crate) fn draw_inspector(app: &mut App, area: Rect, buf: &mut Buffer) {
     let body = inner;
     let t = app.tab();
     // A peek with the keys: its cursor's row (how a wide row of it is read).
-    let peeked = t.peek.as_deref().filter(|_| app.peek_focused()).and_then(|p| match &p.state {
-        crate::app::peek::PeekState::Rows(rs) if !rs.rows.is_empty() => Some((&**rs, &p.grid)),
-        _ => None,
-    });
-    let (rs, g) = match peeked {
+    let (rs, g) = match app.peek_rows() {
         Some(p) => p,
         None => {
             let Results::Rows(rs) = &t.results else { return };
@@ -261,11 +257,13 @@ fn draw_row(
     }
     let first = first.min(rs.columns.len().saturating_sub(room));
     let list = Rect::new(body.x, y, body.width, room.min(rs.columns.len() - first) as u16);
-    // The entry under the pointer, or the one of the grid's cell under it (in the selected
-    // row): lit as a hover is, never selected.
+    // The entry under the pointer, or the one of the cell under it in the row shown (the grid's,
+    // or the peek's while it has the keys): lit as a hover is, never selected.
+    let peeked = app.peek_rows().is_some();
     let hovered = match app.pointer_hover() {
         Some(PointerOn::Detail(c)) => Some(c),
-        Some(PointerOn::Cell(r, c)) if r == row => Some(c),
+        Some(PointerOn::Cell(r, c)) if r == row && !peeked => Some(c),
+        Some(PointerOn::PeekCell(r, c)) if r == row && peeked => Some(c),
         _ => None,
     };
     let null = app.i18n.label(Label::ResultsNull);

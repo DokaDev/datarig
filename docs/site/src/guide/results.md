@@ -152,7 +152,8 @@ way, its value is underlined in that colour and the hint line offers `K` with "p
 
 While it is open the peek has the keys: the moves move in its rows, `Enter` views a cell, `y` and
 `Y` copy a cell or a row, `g d` or `g r` open its rows in a table tab, `r` reads them again, and
-`Esc` or `q` close it (the outer rows scroll back to where they were). It is read only and one level
+`Esc` or `q` close it (the outer rows scroll back to where they were). Its cells answer a copy and
+the pointer as the grid's do, and the inspector shows its row. It is read only and one level
 deep: a key that changes a row, or `K` again, says how to open it in a tab instead. The leader keys
 and the command line copy its cell as TSV (`Space r y t`, `:copy tsv selection`) and say so for any
 other copy; what acts on the outer rows (their filter, sort, columns, pages, export or changes, the
@@ -208,8 +209,8 @@ does the same from the command line (for example `:copy csv all`).
 - Copies go to the system clipboard, or through OSC 52 over SSH (`clipboard`: `auto`,
   `system` or `osc52`; `osc52_max_bytes` is the longest copy sent through OSC 52).
 - The status bar names the format: `Copied 5 rows as CSV (OSC 52)`.
-- The copied cells flash briefly and fade back (with the terminal's own colours the flash goes
-  off at once); `[ui] yank_flash = "off"` turns that off.
+- The copied cells, in the grid or in a [peek](#peek-at-the-rows-k), flash briefly and fade back
+  (with the terminal's own colours the flash goes off at once); `[ui] yank_flash = "off"` turns that off.
 
 ### The format of y and Y
 
