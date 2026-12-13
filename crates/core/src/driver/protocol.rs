@@ -194,6 +194,10 @@ pub enum DbError {
     /// (the app judged it before the session said its greeting and `VERSION()` name two
     /// engines): nothing of it was sent. Run again, it is judged anew.
     ReportsChanged,
+    /// The command was judged in another dialect than the session's (the app judged it on what
+    /// another session of the profile said: another engine, another sql mode), and the session's
+    /// gives its text another verdict: nothing of it was sent. Run again, it is judged anew.
+    JudgedOtherwise,
     /// The server started a COPY to or from the client that no request asked for (a `COPY …
     /// TO STDOUT` or `FROM STDIN` the driver's own check missed): the connection was closed, so
     /// the server stopped it.
@@ -500,6 +504,7 @@ impl DbError {
             | DbError::DollarQuotesUnknown
             | DbError::CommentUnsupported
             | DbError::ReportsChanged
+            | DbError::JudgedOtherwise
             | DbError::CopyStarted
             | DbError::NotRepeatable(_)
             | DbError::Locked
@@ -963,11 +968,14 @@ pub enum DbCommand {
     ServerSession {
         request: u64,
     },
-    /// A command of user text (`command`), with the engines whose rules the app judged it on.
-    /// A MySQL-family session whose server's reports name more engines sends nothing of it and
-    /// answers [`DbError::ReportsChanged`]; any other session takes `command` as it is.
+    /// A command of user text (`command`), with the engines whose rules the app judged it on and
+    /// the dialect it read it in (`None`: not said). A MySQL-family session whose server's
+    /// reports name more engines sends nothing of it and answers [`DbError::ReportsChanged`];
+    /// one whose own dialect gives its text another verdict sends nothing either and answers
+    /// [`DbError::JudgedOtherwise`]; any other session takes `command` as it is.
     Judged {
         judged: crate::sql::risk::mysql::Judged,
+        dialect: Option<crate::sql::dialect::Dialect>,
         command: Box<DbCommand>,
     },
 }
@@ -1222,12 +1230,14 @@ impl DbCommand {
         )
     }
 
-    /// The command and the engines it was judged on: those a [`DbCommand::Judged`] names, else
-    /// its own engine's (a command no judgement names claims no more).
-    pub fn unwrap_judged(self) -> (crate::sql::risk::mysql::Judged, DbCommand) {
+    /// The command, the engines it was judged on and the dialect it was read in: those a
+    /// [`DbCommand::Judged`] names, else its own engine's (a command no judgement names claims
+    /// no more).
+    #[allow(clippy::type_complexity)]
+    pub fn unwrap_judged(self) -> ((crate::sql::risk::mysql::Judged, Option<crate::sql::dialect::Dialect>), DbCommand) {
         match self {
-            DbCommand::Judged { judged, command } => (judged, *command),
-            command => (crate::sql::risk::mysql::Judged::Own, command),
+            DbCommand::Judged { judged, dialect, command } => ((judged, dialect), *command),
+            command => ((crate::sql::risk::mysql::Judged::Own, None), command),
         }
     }
 

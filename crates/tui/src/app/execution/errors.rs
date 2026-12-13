@@ -119,6 +119,7 @@ impl App {
             DbError::DollarQuotesUnknown => Label::EngineDollarQuotesUnknown,
             DbError::CommentUnsupported => Label::EngineCommentUnsupported,
             DbError::ReportsChanged => Label::EngineReportsChanged,
+            DbError::JudgedOtherwise => Label::EngineJudgedOtherwise,
             DbError::CopyStarted => Label::DbCopyStarted,
             DbError::ReadOnlyLost => Label::DbReadOnlyLost,
             DbError::NoTransaction => Label::DbNoTransaction,

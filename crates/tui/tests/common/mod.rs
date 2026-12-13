@@ -74,6 +74,8 @@ pub struct FakeSession {
     /// The engines each command of user text was judged on, in the order sent (`None`: sent
     /// without them), kept for the test to read; `seen` holds the commands themselves.
     pub judged: Vec<Option<datarig_core::sql::risk::mysql::Judged>>,
+    /// The dialect each of those was read in, in order (`None`: not said).
+    pub read_in: Vec<Option<datarig_core::sql::dialect::Dialect>>,
 }
 
 impl FakeSession {
@@ -81,13 +83,15 @@ impl FakeSession {
     pub fn closed(&mut self) -> bool {
         loop {
             match self.cmds.try_recv() {
-                Ok(DbCommand::Judged { judged, command }) => {
+                Ok(DbCommand::Judged { judged, dialect, command }) => {
                     self.judged.push(Some(judged));
+                    self.read_in.push(dialect);
                     self.seen.push(*command);
                 }
                 Ok(c) => {
                     if c.carries_user_text() {
                         self.judged.push(None);
+                        self.read_in.push(None);
                     }
                     self.seen.push(c);
                 }
@@ -196,6 +200,7 @@ impl Driver for FakeDriver {
             cancelled: own,
             seen: Vec::new(),
             judged: Vec::new(),
+            read_in: Vec::new(),
         });
         Session::new(self.capabilities(), role, tx, cancel)
     }
