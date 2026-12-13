@@ -41,6 +41,7 @@ use crate::theme::{self, Theme};
 use crate::widgets::tree::{Group, Heat, Node, ObjectView, Structure, Tree};
 use crate::widgets::{put, spinner_at};
 use datarig_core::driver::KeyMarks;
+use datarig_core::driver::ddl::RoutineKind;
 use datarig_core::driver::structure::{
     ColumnFill, FkAction, ItemColumn, RelationStats, StructureColumn, StructureGroup, TableStructure, TriggerEvent,
 };
@@ -391,6 +392,12 @@ fn node_parts(app: &App, tree: &Tree, n: Node) -> Vec<(String, Style)> {
         Node::Object(_, Group::Tables, _) => Some(TreeIcon::Table),
         Node::Object(i, Group::Views, j) if tree.is_materialized(i, j) => Some(TreeIcon::MaterializedView),
         Node::Object(_, Group::Views, _) => Some(TreeIcon::View),
+        Node::Routines(_, RoutineKind::Procedure) | Node::Routine(_, RoutineKind::Procedure, _) => {
+            Some(TreeIcon::Procedure)
+        }
+        Node::Routines(_, RoutineKind::Function) | Node::Routine(_, RoutineKind::Function, _) => {
+            Some(TreeIcon::Function)
+        }
         _ => None,
     };
     let label = tree.label(n, &app.i18n);
@@ -398,7 +405,7 @@ fn node_parts(app: &App, tree: &Tree, n: Node) -> Vec<(String, Style)> {
         // A group's icon is as muted as its name; a schema's and an object's in the accent, as
         // a database's.
         Some(i) => {
-            let color = if matches!(n, Node::Group(..)) { th.fg_muted } else { th.accent };
+            let color = if matches!(n, Node::Group(..) | Node::Routines(..)) { th.fg_muted } else { th.accent };
             vec![(format!("{} ", i.glyph()), Style::new().fg(color)), label]
         }
         None => vec![label],
@@ -886,6 +893,9 @@ pub(crate) fn row_text(app: &App, row: &Row) -> String {
 /// places in lists that a reload may change; nothing for other rows, whose kind says it all.
 pub(crate) fn row_key(app: &App, row: &Row) -> String {
     let Some((tree, n)) = row_node(app, row) else { return String::new() };
+    if let Some(object) = tree.routine_ddl(n) {
+        return format!("{object:?}");
+    }
     let object = match n {
         Node::Object(i, g, j)
         | Node::NoColumns(i, g, j)
@@ -940,6 +950,16 @@ pub(crate) fn line_preview(app: &App) -> Option<String> {
     if let (Node::Object(..), Some(stats)) = (n, row_stats(app, &row)) {
         return Some(format!("{}{}{}", tree.label(n, &app.i18n).0, " ".repeat(STATS_GAP), full_stats(app, stats)));
     }
+    match n {
+        // Whole, as the narrow explorer cuts them.
+        Node::Routine(..) | Node::RoutinesError(_) => return Some(tree.label(n, &app.i18n).0),
+        Node::ChangingRoutines(i, k) => {
+            let count = tree.schemas.get(i).map_or(0, |s| s.routines.changing(k)) as u64;
+            let key = app.key_for(Action::Explorer(ExplorerAction::Refresh), Ctx::Explorer);
+            return Some(app.i18n.msg(&Msg::TreeChangingReason { count, key }).to_string());
+        }
+        _ => {}
+    }
     if !is_structure(n) {
         return None;
     }
@@ -981,7 +1001,19 @@ fn draw_row(app: &App, row: &Row, line: Rect, bg: Style, hover: Option<(u16, u16
         put(buf, x + cx as u16, y, arrow, w - cx, style.patch(bg));
     }
     cx += 2;
-    let parts = row_parts(app, row);
+    let mut parts = row_parts(app, row);
+    // A routine group too long for the line keeps its count: its name gives way.
+    if let Some((_, Node::Routines(..))) = row_node(app, row) {
+        let icon: usize = parts.iter().take(parts.len().saturating_sub(1)).map(|(t, _)| width(t)).sum();
+        let room = w.saturating_sub(cx + icon);
+        if let Some((text, _)) = parts.last_mut()
+            && width(text) > room
+            && let Some(at) = text.rfind(" (")
+        {
+            let count = text.split_off(at);
+            *text = format!("{}{count}", clip(text, room.saturating_sub(width(&count))));
+        }
+    }
     // Where the last part drawn starts, and whether it is a separator (` · `).
     let mut last: Option<(usize, bool)> = None;
     for (k, (text, style)) in parts.iter().enumerate() {

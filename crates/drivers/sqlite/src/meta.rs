@@ -591,7 +591,7 @@ pub(crate) fn ddl(conn: &Connection, object: &DdlObject) -> Result<DdlSource, Db
             Ok(verbatim(format!("{SCHEMA}.{name}"), vec![text]))
         }
         // A trigger runs statements of its own: it calls no function.
-        DdlObject::TriggerFunction { .. } => Err(DbError::NotSupported),
+        DdlObject::TriggerFunction { .. } | DdlObject::Routine { .. } => Err(DbError::NotSupported),
         DdlObject::Named { name, schema } => named_ddl(conn, name, schema.as_deref()),
     }
 }

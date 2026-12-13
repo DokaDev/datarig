@@ -89,9 +89,11 @@ fn ancestors(rows: &[Row], i: usize, folded: bool) -> Vec<usize> {
         RowKind::Node(_, n) | RowKind::AuxNode(_, _, n) => Some(n),
         _ => None,
     };
-    found.retain(|j| node(*j).is_none_or(|n| matches!(n, Node::Schema(_) | Node::Group(..) | Node::Object(..))));
+    found.retain(|j| {
+        node(*j).is_none_or(|n| matches!(n, Node::Schema(_) | Node::Group(..) | Node::Object(..) | Node::Routines(..)))
+    });
     if folded || found.len() > PINNED_MOST {
-        found.retain(|j| !matches!(node(*j), Some(Node::Group(..))));
+        found.retain(|j| !matches!(node(*j), Some(Node::Group(..) | Node::Routines(..))));
     }
     if !folded {
         found.drain(..found.len().saturating_sub(PINNED_MOST));
@@ -366,6 +368,14 @@ mod tests {
         rows.remove(4);
         assert_eq!(ancestors(&rows, 6, false), [3, 4, 5], "a table: connection, schema, group");
         assert_eq!(ancestors(&rows, 8, false), [3, 4, 5, 6], "a column: and the table");
+        // A group of routines is pinned as a group of tables, and left out of the path line.
+        let mut rows = postgres();
+        let k = datarig_core::driver::ddl::RoutineKind::Function;
+        let (node, depth) = (|n| RowKind::Node(ProfileId::new(), n), rows[6].depth);
+        rows.push(Row::new(node(Node::Routines(0, k)), depth));
+        rows.push(Row::new(node(Node::Routine(0, k, 0)), depth + 1));
+        assert_eq!(ancestors(&rows, 12, false), [3, 4, 5, 11]);
+        assert_eq!(ancestors(&rows, 12, true), [3, 4, 5]);
         // Folders in folders: the nearest.
         let deep = listed(&[0, 1, 2, 3, 4, 5]);
         assert_eq!(ancestors(&deep, 6, false), [2, 3, 4, 5]);

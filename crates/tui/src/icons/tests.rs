@@ -213,6 +213,8 @@ fn tree_and_type_icons_are_pinned_by_name() {
             ("nf-md-eye_outline", 0xf06d0),
             ("nf-md-table_eye", 0xf1094),
             ("nf-md-table_refresh", 0xf13a0),
+            ("nf-md-script_text", 0xf0bc2),
+            ("nf-md-function", 0xf0295),
         ]
     );
     let types: Vec<(&str, u32)> = TYPES.iter().map(|t| (t.1, t.2.chars().next().unwrap() as u32)).collect();

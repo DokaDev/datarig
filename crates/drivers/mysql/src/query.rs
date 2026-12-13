@@ -793,6 +793,7 @@ fn user_text(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::ServerSession { .. }
         | DbCommand::LoadSchemas
         | DbCommand::LoadObjects { .. }
+        | DbCommand::LoadRoutines { .. }
         | DbCommand::LoadCatalog
         | DbCommand::LoadKeys
         | DbCommand::LoadDatabases
@@ -830,6 +831,7 @@ fn user_written(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::ServerSession { .. }
         | DbCommand::LoadSchemas
         | DbCommand::LoadObjects { .. }
+        | DbCommand::LoadRoutines { .. }
         | DbCommand::LoadCatalog
         | DbCommand::LoadKeys
         | DbCommand::LoadDatabases

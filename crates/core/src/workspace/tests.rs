@@ -206,7 +206,7 @@ fn a_query_that_cannot_be_read_is_left_out_and_kept() {
 
 #[test]
 fn ddl_tabs_round_trip_with_their_objects() {
-    use crate::driver::ddl::DdlObject;
+    use crate::driver::ddl::{DdlObject, RoutineKind};
     let dir = temp_dir("ddl");
     let p = ProfileId::new();
     let tab = |object: DdlObject, database: Option<&str>| TabState {
@@ -236,6 +236,8 @@ fn ddl_tabs_round_trip_with_their_objects() {
             tab(DdlObject::TriggerFunction { schema: "s".into(), table: "t".into(), trigger: "x".into() }, None),
             tab(DdlObject::Named { name: "\"Mixed\".f(int)".into(), schema: Some("shop".into()) }, None),
             tab(DdlObject::Named { name: "users".into(), schema: None }, None),
+            tab(DdlObject::Routine { schema: "shop".into(), name: "p".into(), kind: RoutineKind::Procedure }, None),
+            tab(DdlObject::Routine { schema: "shop".into(), name: "p".into(), kind: RoutineKind::Function }, None),
         ],
         ..WorkspaceState::default()
     };

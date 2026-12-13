@@ -263,17 +263,22 @@ pub enum TreeIcon {
     Views,
     View,
     MaterializedView,
+    /// A group of procedures and each of them; likewise functions.
+    Procedure,
+    Function,
 }
 
 /// `(node, Nerd Fonts glyph name, glyph)` of the schema tree's nodes: Material Design icons.
 /// A database keeps [`DATABASE`] (Font Awesome, as the profile icon of that name).
-pub const TREE: [(TreeIcon, &str, &str); 6] = [
+pub const TREE: [(TreeIcon, &str, &str); 8] = [
     (TreeIcon::Schema, "nf-md-folder_table", "\u{f12e3}"),
     (TreeIcon::Tables, "nf-md-table_multiple", "\u{f13c8}"),
     (TreeIcon::Table, "nf-md-table", "\u{f04eb}"),
     (TreeIcon::Views, "nf-md-eye_outline", "\u{f06d0}"),
     (TreeIcon::View, "nf-md-table_eye", "\u{f1094}"),
     (TreeIcon::MaterializedView, "nf-md-table_refresh", "\u{f13a0}"),
+    (TreeIcon::Procedure, "nf-md-script_text", "\u{f0bc2}"),
+    (TreeIcon::Function, "nf-md-function", "\u{f0295}"),
 ];
 
 impl TreeIcon {

@@ -415,6 +415,8 @@ pub(crate) async fn load_ddl(client: &Client, object: &DdlObject) -> Result<DdlS
         DdlObject::TriggerFunction { schema, table, trigger } => {
             (FIND_TRIGGER_FUNCTION, vec![text(schema), text(table), text(trigger)], None, &[FUNCTION])
         }
+        // Not listed yet (`Capabilities::routines`).
+        DdlObject::Routine { .. } => return Err(DbError::NotSupported),
         DdlObject::Named { name, schema } => (FIND_NAMED, vec![text(name)], schema.clone(), &[RELATION, FUNCTION]),
     };
     let params: Vec<(&(dyn ToSql + Sync), Type)> =

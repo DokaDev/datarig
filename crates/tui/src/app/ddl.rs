@@ -2,8 +2,9 @@
 //! its profile and database (`DbCommand::LoadDdl`, `Capabilities::ddl`) and shown as SQL in a
 //! read-only tab of its own ([`TabKind::Ddl`]).
 //!
-//! A DDL tab is opened from the explorer (`D` on a table, view, materialized view, index or
-//! trigger, `F` on a trigger for its function; the node's menu) or with `:ddl [name]`. It
+//! A DDL tab is opened from the explorer (`D` on a table, view, materialized view, index, trigger
+//! or routine, `Enter` on a routine, `F` on a trigger for its function; the node's menu) or with
+//! `:ddl [name]`. It
 //! reads its object when it opens and again on `r` or the run key; a restored or reopened one
 //! waits for that. Each read is a request of its own: the answer of an older request, of
 //! another profile or database, or for a tab that went is dropped. A locked object shows only
@@ -84,8 +85,8 @@ impl App {
     /// The object explorer row `row` stands for, and where: its profile and database (`None`: the
     /// profile's own). A table, view or materialized view, or anything under one, is that
     /// relation; an index or a trigger (or a line under it) is that index or trigger (on MySQL an
-    /// index is its table), and with `function` a trigger is the function it calls. `None` for
-    /// anything else.
+    /// index is its table), and with `function` a trigger is the function it calls; a routine is
+    /// itself. `None` for anything else.
     pub(super) fn ddl_object_of_row(
         &self,
         row: &RowKind,
@@ -101,7 +102,11 @@ impl App {
             Some(db) => &self.conns.aux(id, db)?.tree,
         };
         use crate::widgets::tree::Node as N;
+        if let Some(object) = tree.routine_ddl(node) {
+            return (!function).then_some((id, database, object));
+        }
         let (i, g, j, item) = match node {
+            N::Routines(..) | N::Routine(..) | N::ChangingRoutines(..) | N::RoutinesError(_) => return None,
             N::Object(i, g, j) | N::Column(i, g, j, _) | N::NoColumns(i, g, j) | N::StructNote(i, g, j) => {
                 (i, g, j, None)
             }

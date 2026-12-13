@@ -343,6 +343,11 @@ Held by CI budgets (`docs/perf.md`).
   of the views that are materialized, and `stats`: the `RelationStats` of each relation with
   storage); `widgets::tree::Children::Loaded` keeps them and
   `Tree::is_materialized` picks the icon.
+- **Routines.** With `Capabilities::routines` an opened schema also sends `DbCommand::LoadRoutines`,
+  answered with `DbEvent::Routines` (`SchemaRoutines`): the tables never wait for it nor fail with
+  it. The tree shows them as `Node::Routines` and `Node::Routine`, apart from `Node::Group` and
+  `Node::Object`, so that nothing that acts on a table takes a routine for one; a routine only
+  opens its definition (`DdlObject::Routine`).
 - **Estimates on the object lines.** The PostgreSQL driver lists a schema's objects with their
   row and size estimates in one statement (`meta::SCHEMA_OBJECTS`, one round trip as before,
   budget `rtt.schema_objects`). The estimates are the `stats_ctes!` of `meta`, which the table

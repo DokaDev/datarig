@@ -600,6 +600,7 @@ impl App {
             }
             DbEvent::Schemas(_)
             | DbEvent::Objects { .. }
+            | DbEvent::Routines { .. }
             | DbEvent::Catalog(_)
             | DbEvent::Keys(_)
             | DbEvent::Structure { .. }

@@ -1,4 +1,5 @@
-//! The schema tree of one connected profile: schema -> Tables / Views -> objects -> their
+//! The schema tree of one connected profile: schema -> Tables / Views / Procedures / Functions
+//! (a routine opens its definition, and has nothing under it) -> objects -> their
 //! structure, with lazy loading of schema children. Each object with storage has the estimates
 //! of its rows and size read with its schema's list (and again with its structure), which its
 //! line shows. With a driver that reads a table's
@@ -12,8 +13,9 @@
 //! selection; this is the model and the text of each node.
 
 use crate::theme;
+use datarig_core::driver::ddl::{DdlObject, RoutineKind};
 use datarig_core::driver::structure::{RelationStats, StructureGroup, TableStructure};
-use datarig_core::driver::{Changing, SchemaObjects};
+use datarig_core::driver::{Changing, Routine, SchemaObjects, SchemaRoutines};
 use datarig_i18n::{I18n, Label, Msg};
 use ratatui::style::{Modifier, Style};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -90,8 +92,46 @@ pub fn size_heat(stats: &BTreeMap<String, RelationStats>) -> BTreeMap<String, He
         .collect()
 }
 
+/// A schema's procedures and functions, read by a request of their own beside its objects.
+#[derive(Clone, Debug, Default)]
+pub enum Routines {
+    /// The engine has none, or they were not asked for.
+    #[default]
+    None,
+    Loading,
+    Loaded(SchemaRoutines),
+    /// Why they could not be read.
+    Failed(String),
+}
+
+impl Routines {
+    /// Those of kind `k` (none while they are not read).
+    pub fn list(&self, k: RoutineKind) -> &[Routine] {
+        match (self, k) {
+            (Routines::Loaded(r), RoutineKind::Procedure) => &r.procedures,
+            (Routines::Loaded(r), RoutineKind::Function) => &r.functions,
+            _ => &[],
+        }
+    }
+
+    /// How many of kind `k` another session's schema change holds, not listed.
+    pub fn changing(&self, k: RoutineKind) -> usize {
+        match (self, k) {
+            (Routines::Loaded(r), RoutineKind::Procedure) => r.changing.procedures,
+            (Routines::Loaded(r), RoutineKind::Function) => r.changing.functions,
+            _ => 0,
+        }
+    }
+}
+
+/// The groups of routines, in their order after Views.
+const KINDS: [RoutineKind; 2] = [RoutineKind::Procedure, RoutineKind::Function];
+
 #[derive(Clone, Debug)]
 pub struct SchemaNode {
+    pub routines: Routines,
+    /// The open groups of routines: each is closed at first, as a schema may have thousands.
+    pub routines_open: BTreeSet<RoutineKind>,
     pub name: String,
     pub expanded: bool,
     pub children: Children,
@@ -201,6 +241,15 @@ pub enum Node {
     /// The objects of a group another session's schema change holds, counted after the listed
     /// ones (never named: their names are not read).
     Changing(usize, Group),
+    /// A schema's procedures or functions. Apart from [`Node::Group`]: what acts on a table or a
+    /// view never takes a routine for one.
+    Routines(usize, RoutineKind),
+    /// Routine `k` of a group: it opens its definition, and has nothing under it.
+    Routine(usize, RoutineKind, usize),
+    /// As [`Node::Changing`], of a group of routines.
+    ChangingRoutines(usize, RoutineKind),
+    /// Why a schema's routines could not be read.
+    RoutinesError(usize),
     /// Loading the schemas (`None`) or a schema's objects.
     Loading(Option<usize>),
     Empty(usize),
@@ -321,6 +370,8 @@ pub enum TreeAction {
         schema: String,
         name: String,
     },
+    /// Show a routine's definition; never runs it.
+    ShowDdl(DdlObject),
     /// Put the cursor on table `schema.name` (a foreign key's target).
     Reveal {
         schema: String,
@@ -356,6 +407,8 @@ impl Tree {
             .map(|name| {
                 old.iter().find(|s| s.name == name).cloned().unwrap_or(SchemaNode {
                     name,
+                    routines: Routines::None,
+                    routines_open: BTreeSet::new(),
                     expanded: false,
                     children: Children::NotLoaded,
                     tables_open: true,
@@ -382,6 +435,10 @@ impl Tree {
             | Node::StructColumn(i, _, _, _, _, _)
             | Node::StructNote(i, _, _)
             | Node::Changing(i, _)
+            | Node::Routines(i, _)
+            | Node::Routine(i, _, _)
+            | Node::ChangingRoutines(i, _)
+            | Node::RoutinesError(i)
             | Node::Empty(i)
             | Node::Error(i)
             | Node::Loading(Some(i)) => i,
@@ -400,6 +457,35 @@ impl Tree {
                 Err(e) => Children::Failed(e),
             };
         }
+    }
+
+    /// The routines of `schema` are being read (asked now).
+    pub fn routines_loading(&mut self, schema: &str) {
+        if let Some(s) = self.schemas.iter_mut().find(|s| s.name == schema) {
+            s.routines = Routines::Loading;
+        }
+    }
+
+    /// The routines of `schema` came, or why they could not be read.
+    pub fn set_routines(&mut self, schema: &str, result: Result<SchemaRoutines, String>) {
+        if let Some(s) = self.schemas.iter_mut().find(|s| s.name == schema) {
+            s.routines = match result {
+                Ok(r) => Routines::Loaded(r),
+                Err(e) => Routines::Failed(e),
+            };
+        }
+    }
+
+    pub fn routine(&self, i: usize, k: RoutineKind, j: usize) -> Option<&Routine> {
+        self.schemas.get(i)?.routines.list(k).get(j)
+    }
+
+    /// What to read for the definition of routine `n`; `None` for any other node.
+    pub fn routine_ddl(&self, n: Node) -> Option<DdlObject> {
+        let Node::Routine(i, kind, j) = n else { return None };
+        let r = self.routine(i, kind, j)?;
+        let schema = self.schemas.get(i)?.name.clone();
+        Some(DdlObject::Routine { schema, name: r.name.clone(), kind })
     }
 
     /// The visible nodes, in order (what open objects show left out).
@@ -449,7 +535,12 @@ impl Tree {
                 out[at].hit = true;
                 continue;
             }
-            let Children::Loaded { tables, views, .. } = &s.children else { continue };
+            let (tables, views): (&[String], &[String]) = match &s.children {
+                Children::Loaded { tables, views, .. } => (tables, views),
+                // Its routines may have been read all the same.
+                Children::Failed(_) => (&[], &[]),
+                Children::NotLoaded | Children::Loading => continue,
+            };
             // The objects of this schema with a matching item in the structure read for them.
             let found: Vec<(Group, usize, &ObjectView, &TableStructure)> = if structured {
                 self.structures
@@ -485,6 +576,16 @@ impl Tree {
                     out.truncate(group);
                 }
             }
+            for k in KINDS {
+                let group = out.len();
+                out.push(Row::opened(1, Node::Routines(i, k)));
+                for (j, _) in s.routines.list(k).iter().enumerate().filter(|(_, r)| hit(&r.name)) {
+                    out.push(Row { hit: true, ..Row::at(2, Node::Routine(i, k, j)) });
+                }
+                if out.len() == group + 1 {
+                    out.truncate(group);
+                }
+            }
             if out.len() == at + 1 {
                 out.truncate(at);
             }
@@ -501,13 +602,22 @@ impl Tree {
         }
         match &s.children {
             Children::NotLoaded | Children::Loading => out.push(Row::at(1, Node::Loading(Some(i)))),
-            Children::Failed(_) => out.push(Row::at(1, Node::Error(i))),
+            Children::Failed(_) => {
+                out.push(Row::at(1, Node::Error(i)));
+                self.push_routines(out, i);
+            }
             Children::Loaded { tables, views, changing, .. } => {
                 let groups = [
                     (Group::Tables, tables, s.tables_open, changing.tables),
                     (Group::Views, views, s.views_open, changing.views),
                 ];
-                if groups.iter().all(|(_, items, _, held)| items.is_empty() && *held == 0) {
+                // Empty only once both answers say so.
+                let no_routines = match &s.routines {
+                    Routines::None => true,
+                    Routines::Loading | Routines::Failed(_) => false,
+                    r => KINDS.iter().all(|k| r.list(*k).is_empty() && r.changing(*k) == 0),
+                };
+                if no_routines && groups.iter().all(|(_, items, _, held)| items.is_empty() && *held == 0) {
                     out.push(Row::at(1, Node::Empty(i)));
                 }
                 // A group of objects being changed alone shows, with their count only.
@@ -525,6 +635,32 @@ impl Tree {
                         }
                     }
                 }
+                self.push_routines(out, i);
+            }
+        }
+    }
+
+    /// The groups of routines of open schema `i` after its objects; or that they are being read,
+    /// or why they could not be.
+    fn push_routines(&self, out: &mut Vec<Row>, i: usize) {
+        let s = &self.schemas[i];
+        match &s.routines {
+            Routines::None | Routines::Loaded(_) => {}
+            Routines::Loading => out.push(Row::at(1, Node::Loading(Some(i)))),
+            Routines::Failed(_) => out.push(Row::at(1, Node::RoutinesError(i))),
+        }
+        for k in KINDS {
+            let (count, held) = (s.routines.list(k).len(), s.routines.changing(k));
+            if count == 0 && held == 0 {
+                continue;
+            }
+            out.push(Row::at(1, Node::Routines(i, k)));
+            if !s.routines_open.contains(&k) {
+                continue;
+            }
+            out.extend((0..count).map(|j| Row::at(2, Node::Routine(i, k, j))));
+            if held > 0 {
+                out.push(Row::at(2, Node::ChangingRoutines(i, k)));
             }
         }
     }
@@ -737,6 +873,14 @@ impl Tree {
                 let open = if g == Group::Tables { &mut s.tables_open } else { &mut s.views_open };
                 *open = want.unwrap_or(!*open);
             }
+            Node::Routines(i, k) => {
+                let Some(s) = self.schemas.get_mut(i) else { return TreeAction::None };
+                if want.unwrap_or(!s.routines_open.contains(&k)) {
+                    s.routines_open.insert(k);
+                } else {
+                    s.routines_open.remove(&k);
+                }
+            }
             Node::Object(i, g, j) => {
                 let Some(s) = self.schemas.get_mut(i) else { return TreeAction::None };
                 let open = s.open.contains(&(g, j));
@@ -798,6 +942,7 @@ impl Tree {
             Node::Schema(i) => self.schemas.get(i).map(|s| s.expanded),
             Node::Group(i, Group::Tables) => self.schemas.get(i).map(|s| s.tables_open),
             Node::Group(i, Group::Views) => self.schemas.get(i).map(|s| s.views_open),
+            Node::Routines(i, k) => self.schemas.get(i).map(|s| s.routines_open.contains(&k)),
             Node::Object(i, g, j) => self.schemas.get(i).map(|s| s.open.contains(&(g, j))),
             // Referenced By has lines the keys tell, not the structure: the explorer says
             // whether it has any.
@@ -826,6 +971,7 @@ impl Tree {
     /// goes to the table it references, anything else toggles.
     pub fn activate(&mut self, node: Node) -> TreeAction {
         match node {
+            Node::Routine(..) => self.routine_ddl(node).map_or(TreeAction::None, TreeAction::ShowDdl),
             Node::Object(i, g, j) => match self.object_name(i, g, j) {
                 Some((schema, name)) => TreeAction::Open { schema, name },
                 None => TreeAction::None,
@@ -847,6 +993,7 @@ impl Tree {
     /// to its table, a node with something under it toggles.
     pub fn activates(&self, node: Node) -> bool {
         match node {
+            Node::Routine(i, k, j) => self.routine(i, k, j).is_some(),
             Node::Object(i, g, j) => self.object_name(i, g, j).is_some(),
             Node::StructItem(i, g, j, StructureGroup::ForeignKeys, k)
             | Node::StructDetail(i, g, j, StructureGroup::ForeignKeys, k, _)
@@ -891,6 +1038,10 @@ impl Tree {
                 | Node::StructColumn(i, _, _, _, _, _)
                 | Node::StructNote(i, _, _)
                 | Node::Changing(i, _)
+                | Node::Routines(i, _)
+                | Node::Routine(i, _, _)
+                | Node::ChangingRoutines(i, _)
+                | Node::RoutinesError(i)
                 | Node::Loading(Some(i))
                 | Node::Empty(i)
                 | Node::Error(i),
@@ -943,6 +1094,29 @@ impl Tree {
             | Node::StructColumns(..)
             | Node::StructColumn(..)
             | Node::StructNote(..) => (String::new(), Style::new()),
+            Node::Routines(i, k) => {
+                let s = self.schemas.get(i).map(|s| &s.routines);
+                let (count, held) = s.map_or((0, 0), |r| (r.list(k).len(), r.changing(k)));
+                let l = match k {
+                    RoutineKind::Procedure => Label::TreeGroupProcedures,
+                    RoutineKind::Function => Label::TreeGroupFunctions,
+                };
+                let held = if held > 0 { format!(" {CHANGING} {held}") } else { String::new() };
+                (format!("{} ({count}){held}", i18n.label(l)), Style::new().fg(th.fg_muted))
+            }
+            Node::Routine(i, k, j) => {
+                (self.routine(i, k, j).map(|r| r.name.clone()).unwrap_or_default(), Style::new().fg(th.fg))
+            }
+            Node::ChangingRoutines(i, k) => {
+                let count = self.schemas.get(i).map_or(0, |s| s.routines.changing(k)) as u64;
+                (format!("{CHANGING} {}", i18n.msg(&Msg::TreeChanging { count })), dim)
+            }
+            Node::RoutinesError(i) => match self.schemas.get(i).map(|s| &s.routines) {
+                Some(Routines::Failed(e)) => {
+                    (i18n.msg(&Msg::TreeRoutinesUnreadable { error: e.clone() }).to_string(), Style::new().fg(th.error))
+                }
+                _ => (String::new(), Style::new()),
+            },
             Node::Loading(_) => (i18n.label(Label::TreeLoading).to_string(), dim),
             Node::Empty(_) => (i18n.label(Label::TreeEmpty).to_string(), dim),
             Node::Changing(i, g) => {

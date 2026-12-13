@@ -25,6 +25,7 @@ impl App {
             }
             DbEvent::Schemas(Err(error))
             | DbEvent::Objects { result: Err(error), .. }
+            | DbEvent::Routines { result: Err(error), .. }
             | DbEvent::Structure { result: Err(error), .. }
             | DbEvent::Catalog(Err(error))
             | DbEvent::Keys(Err(error)) => self.db_error_text(error),

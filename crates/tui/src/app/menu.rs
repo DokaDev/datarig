@@ -498,9 +498,13 @@ impl App {
         use explorer::RowKind as R;
         // `Enter` where it does something (on the first row the menu's "New connection" is it).
         if a == Action::Explorer(ExplorerAction::Activate) {
-            return r.kind != R::NewConnection && self.enter_acts(r);
+            let routine = self.on_routine(&r.kind);
+            return r.kind != R::NewConnection && self.enter_acts(r) && (!routine || self.ddl_menu(&r.kind, false));
         }
         let row = &r.kind;
+        if a == Action::Explorer(ExplorerAction::ShowDdl) && self.on_routine(row) {
+            return false;
+        }
         let profile = match row {
             R::Profile(id)
             | R::ProfileError(id)
@@ -580,7 +584,20 @@ impl App {
             Action::Relations(RelationsAction::Open) => {
                 use crate::widgets::tree::Node as N;
                 match row {
-                    R::Node(_, n) | R::AuxNode(_, _, n) => !matches!(n, N::Loading(_) | N::Empty(_) | N::Error(_)),
+                    R::Node(_, n) | R::AuxNode(_, _, n) => matches!(
+                        n,
+                        N::Schema(_)
+                            | N::Group(..)
+                            | N::Object(..)
+                            | N::Column(..)
+                            | N::NoColumns(..)
+                            | N::StructGroup(..)
+                            | N::StructItem(..)
+                            | N::StructDetail(..)
+                            | N::StructColumns(..)
+                            | N::StructColumn(..)
+                            | N::StructNote(..)
+                    ),
                     _ => false,
                 }
             }
@@ -597,6 +614,13 @@ impl App {
             }
             _ => true,
         }
+    }
+
+    /// Whether `row` is a procedure or a function: `Enter` shows its DDL, so the menu lists that
+    /// once, first.
+    fn on_routine(&self, row: &explorer::RowKind) -> bool {
+        use crate::widgets::tree::Node as N;
+        matches!(row, explorer::RowKind::Node(_, N::Routine(..)) | explorer::RowKind::AuxNode(_, _, N::Routine(..)))
     }
 
     /// Whether "Show DDL" (`function`: the trigger function's) has an object on `row`, with a
@@ -652,6 +676,7 @@ impl App {
                 return Some(self.i18n.msg(&Msg::MenuConsoleIn { place }));
             }
             (Action::Explorer(ExplorerAction::ShowDdl), _) => Label::MenuShowDdl,
+            (Action::Explorer(ExplorerAction::Activate), r) if self.on_routine(r) => Label::MenuShowDdl,
             (Action::Explorer(ExplorerAction::ShowFunctionDdl), _) => Label::MenuShowFunctionDdl,
             (Action::Explorer(ExplorerAction::Rename), R::Script(_)) => Label::MenuRenameQuery,
             (Action::Explorer(ExplorerAction::Rename), R::Folder(_) | R::ScriptFolder(_)) => Label::MenuRenameFolder,

@@ -32,6 +32,8 @@ pub(crate) fn capabilities() -> Capabilities {
         // One file is one database: no other to switch to.
         contexts: false,
         structure: true,
+        // SQLite has no stored routines.
+        routines: false,
         ddl: true,
         explain: Some(ExplainFormat::SqliteQueryPlan),
         // A result held open keeps its statement, and with it the file's shared lock, until it

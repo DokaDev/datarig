@@ -125,6 +125,7 @@ impl App {
                 let (database, profile) = (a.database.clone(), a.profile);
                 self.use_answered(profile, crate::app::cmdline::UseAsk::Schemas(database), false);
             }
+            DbEvent::Routines { schema, result } => a.tree.set_routines(&schema, result.map_err(|_| text)),
             DbEvent::Objects { schema, result } => {
                 a.tree.set_objects(&schema, result.map_err(|_| text));
                 let (profile, database) = (a.profile, a.database.clone());
@@ -312,6 +313,9 @@ impl App {
                 self.status = Some(Notice::new(Msg::QueryError { error: text }, Level::Error));
                 let own = self.own_database(id);
                 self.use_answered(id, crate::app::cmdline::UseAsk::Schemas(own), false);
+            }
+            DbEvent::Routines { schema, result } => {
+                self.conns.entry(id).tree.set_routines(&schema, result.map_err(|_| text));
             }
             DbEvent::Objects { schema, result } => {
                 self.conns.entry(id).tree.set_objects(&schema, result.map_err(|_| text));

@@ -97,6 +97,7 @@ mod flows_relations_draw;
 mod flows_relations_export;
 mod flows_relations_shimmer;
 mod flows_result_tabs;
+mod flows_routines;
 mod flows_run_after_connection_pick;
 mod flows_run_feedback;
 mod flows_runs;

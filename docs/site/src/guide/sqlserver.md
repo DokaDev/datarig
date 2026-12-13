@@ -44,8 +44,8 @@ made or dropped, a column or an index added), its estimates of rows and size are
 explorer keeps those of the schema's list. They still say locked while a table it references by a
 foreign key is being changed, or a trigger is being made on another table. The tables of a
 schema list beside such a change: the tree shows the committed objects it does not touch, and
-under Tables or Views a dim `⟳ N changing` line for those it is making, renaming or altering,
-never their names (selected, the status line says why; `r` once the change ends lists them).
+under Tables, Views, Procedures or Functions a dim `⟳ N changing` line for those it is making,
+renaming or altering, never their names (selected, the status line says why; `r` once the change ends lists them).
 A table being dropped, or moved to another schema, stays hidden until the change ends. Beside
 some changes (a table made or dropped, a column or an index added), the list shows no estimates
 of rows and size. The keys and the completion's list of objects still say locked while any
@@ -82,7 +82,7 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 | Copy as SQL | Partly | Text as Unicode strings (`N'…'`), bytes as `0x…`, dates and times with a `T`, a date alone as `CAST(N'…' AS date)`; a `sql_variant` value is refused (see Dates and `sql_variant` in SQL, above). |
 | Edit and apply | Yes | One transaction per apply that never waits for another session's lock; a table with triggers is refused. How rows are found is below ([Editing data](editing.md)). |
 | Manual commit | No | Not built for SQL Server yet ([#677](https://github.com/DokaDev/datarig/issues/677)). A `BEGIN TRAN` you type is followed. |
-| Show and open DDL | Yes | A view's, procedure's, function's or trigger's text as the server keeps it; a table written from the catalogue. An encrypted module is refused, and so is a table with a foreign key to a table this user cannot see. |
+| Show and open DDL | Yes | A view's, procedure's, function's or trigger's text as the server keeps it; a table written from the catalogue. Procedures and functions are [listed in the explorer](explorer.md#procedures-and-functions). Of a numbered procedure (`p;1`, `p;2`) every number is shown, in order; the server keeps the settings (`ANSI_NULLS`, `QUOTED_IDENTIFIER`) of the first alone. An encrypted module is refused, and so is a table with a foreign key to a table this user cannot see. |
 | Query plans | Yes | The XML showplan; with `ANALYZE` measured with `STATISTICS XML` and rolled back, with the refusals below ([Plans](plans.md#sql-server)). |
 | Row estimates | Yes | The root's estimate of the plan, never run. |
 | Startup SQL | Partly | Only `SET` of `DEADLOCK_PRIORITY`, `LOCK_TIMEOUT`, `NOCOUNT`, `XACT_ABORT` and `TRANSACTION ISOLATION LEVEL` ([Startup SQL](startup-sql.md)). |
