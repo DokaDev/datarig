@@ -16,6 +16,7 @@ use datarig_core::policy::Policy;
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::profile::session::{Dbms, SessionMap, SessionPreset, SessionRef};
 use datarig_core::secret::MemoryStore;
+use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
 use datarig_i18n::Lang;
 use datarig_tui::app::explorer::RowKind;
 use datarig_tui::app::overlay::{ConfirmAction, OverlayKind};
@@ -1185,6 +1186,33 @@ fn the_session_view_lists_what_a_profiles_sessions_start_with_and_from_where() {
     h.command("session");
     click_on(&mut h, "[ Close ]");
     assert_eq!(h.overlay_kind(), None);
+}
+
+/// `:session` on a connected `mariadb` profile names MariaDB, the session's engine, not MySQL
+/// from the driver family.
+#[test]
+fn the_session_view_names_a_mariadb_profile_as_mariadb() {
+    let cfg = config(|p| {
+        p.name = "prod-maria".into();
+        p.driver = "mariadb".into();
+    });
+    let mut h = connected(&cfg);
+    h.command("session");
+    let screen = h.screen(100, 30);
+    assert!(screen.contains("prod-maria · MariaDB · environment prod"), "{screen}");
+    assert!(!screen.contains("prod-maria · MySQL"), "{screen}");
+
+    // A `mysql` profile whose session said MariaDB names MariaDB too.
+    let cfg = config(|p| {
+        p.name = "prod-maria".into();
+        p.driver = "mysql".into();
+    });
+    let mut h = connected(&cfg);
+    h.tab_db(0, DbEvent::Language(Language::Sql(Dialect::MariaDb(MySqlMode::default()))));
+    h.command("session");
+    let screen = h.screen(100, 30);
+    assert!(screen.contains("prod-maria · MariaDB · environment prod"), "{screen}");
+    assert!(!screen.contains("prod-maria · MySQL"), "{screen}");
 }
 
 /// `:startup` is another name of `:session`: the same view of the same profile.
