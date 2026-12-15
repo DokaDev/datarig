@@ -390,7 +390,9 @@ async fn a_plan_is_asked_as_explain_query_plan_and_shown_as_a_tree() {
     let id = first(&app);
     select(&mut app, "it-sqlite");
     key(&mut app, KeyCode::Enter);
-    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    // Wait for the explorer's catalogue before taking the plan snapshot, so it shows the tree
+    // instead of the loading row.
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id) && shows(a, "main")).await;
     let before = std::fs::read(&path).unwrap();
     let edit = |app: &mut App, sql: &str| {
         let mut editor = datarig_tui::widgets::editor::Editor::new(sql);
