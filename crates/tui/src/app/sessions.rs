@@ -320,8 +320,19 @@ impl App {
             (true, false) => self.i18n.msg(&Msg::SessionViewTitleUnsaved { name: cfg.name.clone() }),
             (true, true) => self.i18n.label(Label::SessionViewTitleNew),
         };
-        // The profile, its database, its environment.
-        let dbms = cfg.dbms().map_or(cfg.driver.clone(), |d| d.display().to_string());
+        // The profile, its database, its environment. The engine is the one a session of the
+        // profile said it is (a MySQL profile may reach MariaDB, and the reverse), else the one
+        // its driver name names rather than its family's preset name.
+        let expected = cfg.expected();
+        let last = profile
+            .and_then(|p| self.conns.get(p))
+            .and_then(|c| c.language)
+            .filter(|l| expected.admits(l.dialect().engine()));
+        let engine = last.map(|l| l.dialect().engine()).or_else(|| expected.named());
+        let dbms = engine.map_or_else(
+            || cfg.dbms().map_or(cfg.driver.clone(), |d| d.display().to_string()),
+            |e| crate::app::profiles::engine_name(e).to_string(),
+        );
         let place = self.session_source_text(&match env {
             Some(e) => Source::Environment(e.to_string()),
             None => Source::DefaultRules,
