@@ -1,0 +1,1 @@
+- The profile form's session view (`Ctrl+E`) now names MariaDB when the profile's session is on MariaDB, as `:session` does.

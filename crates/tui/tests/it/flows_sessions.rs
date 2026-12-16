@@ -1213,6 +1213,32 @@ fn the_session_view_names_a_mariadb_profile_as_mariadb() {
     let screen = h.screen(100, 30);
     assert!(screen.contains("prod-maria · MariaDB · environment prod"), "{screen}");
     assert!(!screen.contains("prod-maria · MySQL"), "{screen}");
+
+    // A `mariadb` profile whose session said MySQL names MySQL.
+    let cfg = config(|p| {
+        p.name = "prod-maria".into();
+        p.driver = "mariadb".into();
+    });
+    let mut h = connected(&cfg);
+    h.tab_db(0, DbEvent::Language(Language::Sql(Dialect::MySql(MySqlMode::default()))));
+    h.command("session");
+    let screen = h.screen(100, 30);
+    assert!(screen.contains("prod-maria · MySQL · environment prod"), "{screen}");
+    assert!(!screen.contains("prod-maria · MariaDB"), "{screen}");
+
+    // The profile form's session view takes the engine from the edited profile's connection too.
+    let cfg = config(|p| {
+        p.name = "prod-maria".into();
+        p.driver = "mysql".into();
+    });
+    let mut h = connected(&cfg);
+    h.tab_db(0, DbEvent::Language(Language::Sql(Dialect::MariaDb(MySqlMode::default()))));
+    profile_field(&mut h, "prod-maria", Field::SessionSql);
+    h.ctrl('e');
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::SessionView));
+    let screen = h.screen(100, 30);
+    assert!(screen.contains("prod-maria · MariaDB · environment prod"), "{screen}");
+    assert!(!screen.contains("prod-maria · MySQL"), "{screen}");
 }
 
 /// `:startup` is another name of `:session`: the same view of the same profile.

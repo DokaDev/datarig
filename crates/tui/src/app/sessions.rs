@@ -289,20 +289,22 @@ impl App {
         let cfg = f.to_test_profile();
         // A value of the plan that differs from the saved profile's (or a new profile): unsaved.
         let saved = f.editing.and_then(|i| self.profiles.get(i));
+        let profile = saved.map(|p| p.id);
         let unsaved = saved.is_none_or(|p| {
             (&p.name, p.dbms(), &p.policy, &p.session, &p.session_sql)
                 != (&cfg.name, cfg.dbms(), &cfg.policy, &cfg.session, &cfg.session_sql)
         });
         // The environment the form makes when it is saved has its rules there only.
         let made = f.made_environment().map(|e| e.policy.clone());
-        self.open_session_view(&cfg, unsaved, made, None);
+        self.open_session_view(&cfg, unsaved, made, profile);
     }
 
     /// The session view of `cfg` (`unsaved`: a form's values the file does not have yet; `made`:
     /// the rules of the environment that form makes), made now: it does not follow later
     /// changes. An environment that is not defined says what the connect refuses with.
-    /// `profile`: the saved profile it shows, whose connection says whether a metadata or
-    /// monitor session runs although the server did not keep it read-only.
+    /// `profile`: the saved profile it shows, whose connection says the engine a session found
+    /// and whether a metadata or monitor session runs although the server did not keep it
+    /// read-only.
     fn open_session_view(
         &mut self,
         cfg: &ConnectionConfig,
