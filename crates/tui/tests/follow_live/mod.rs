@@ -201,6 +201,20 @@ pub fn said(app: &App) -> String {
     }
 }
 
+/// From tab `from`'s result (by position): the cursor on row `row` of column `col`, the screen
+/// drawn; whether `K` acts there, and whether the value is underlined as a key `K` peeks through
+/// (#963: a foreign key's value or a column of a key other rows reference, not plain data).
+pub fn on_key(app: &mut App, from: usize, row: usize, col: &str) -> (bool, bool) {
+    assert!(app.tabs.activate(from));
+    let Results::Rows(rs) = &app.tab().results else { panic!("no rows") };
+    let c = rs.columns.iter().position(|c| c.meta.name == col).unwrap_or_else(|| panic!("no column {col}"));
+    let g = &mut app.tab_mut().grid;
+    (g.row, g.col, g.anchor) = (row, c, None);
+    app.focus = Focus::Results;
+    draw(app);
+    (app.peek_acts(), app.peek_on_key())
+}
+
 /// Wait for the active tab's peek to be read; what it shows (or why it closed).
 pub async fn peek_read(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>) -> Peeked {
     let read = |a: &App| a.tab().peek.as_ref().is_none_or(|p| !matches!(p.state, PeekState::Reading));

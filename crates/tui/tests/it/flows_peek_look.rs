@@ -1,6 +1,7 @@
 //! How the grid shows where `K` acts (#895): a foreign key column's values (not NULL) in the
 //! theme's link colour, in the outer grid and inside the peek; the cursor's value underlined,
-//! static, only where `K` would peek from it (either way); the hint line offers `K peek` there.
+//! static, only where it is itself a key `K` peeks through: a foreign key's value, or a column
+//! of the key other rows reference (#963); the hint line offers `K peek` wherever `K` acts.
 
 use crate::common;
 use crate::flows_follow_key::{int_from, keys, orders, result_with, s, text_from};
@@ -109,9 +110,10 @@ fn the_peek_draws_its_key_values_in_the_link_colour() {
     assert_ne!(Some(buf[(two, y)].fg), link(&h), "a line number: {line}");
 }
 
-/// The cursor's value is underlined, in the link colour, where `K` peeks from it: a key cell
-/// (to the row it references) or a cell of a row other rows reference; not on NULL, not where
-/// no key goes either way, not while the grid is not focused; and the hint line offers it.
+/// The cursor's value is underlined, in the link colour, where it is a key `K` peeks through:
+/// a key cell (to the row it references) or the key other rows reference; not on another cell
+/// of a referenced row (plain data, though `K` still peeks there and the hint line offers it),
+/// not on NULL, not where no key goes either way, not while the grid is not focused.
 #[test]
 fn the_cursor_value_is_underlined_where_k_acts() {
     // On `user_id` 7: K peeks at user 7.
@@ -123,12 +125,20 @@ fn the_cursor_value_is_underlined_where_k_acts() {
     assert!(plain(&h, buf, 1, 1), "only the cursor's cell");
     assert!(plain(&h, buf, 0, 0) && plain(&h, buf, 0, 2), "only the cursor's cell");
     assert!(hint_peek(&h), "{:?}", h.app.hints());
-    // On `status`: no key through it, but order 5 is referenced: K peeks the other way.
+    // On `status`: no key through it; order 5 is referenced, so K peeks the other way, but a
+    // status is plain data, not a key: no underline. The hint line still offers K.
     h.keys("l");
     let t = h.draw(120, 40);
     let buf = t.backend().buffer();
-    assert!(underlined(&h, buf, 0, 2), "a referenced row");
+    assert!(plain(&h, buf, 0, 2), "a plain column of a referenced row");
     assert!(plain(&h, buf, 0, 1), "the key cell left");
+    assert!(hint_peek(&h), "{:?}", h.app.hints());
+    // On `id`: the key the order's items and shipments reference.
+    h.keys("hh");
+    let t = h.draw(120, 40);
+    let buf = t.backend().buffer();
+    assert!(underlined(&h, buf, 0, 0), "the referenced key");
+    assert!(plain(&h, buf, 0, 1) && plain(&h, buf, 0, 2), "only the cursor's cell");
     assert!(hint_peek(&h));
     // The grid not focused: nothing to peek from.
     h.app.focus = Focus::Editor;
@@ -166,4 +176,55 @@ fn no_underline_outside_while_the_peek_is_open() {
     let t = h.draw(120, 40);
     assert!(plain(&h, t.backend().buffer(), 0, 1));
     assert!(!hint_peek(&h));
+}
+
+/// `SELECT order_id, line_no, product_id, quantity FROM shop.order_items`: item (5, 1) of
+/// product 301, the cursor on column `col`.
+fn items(col: usize) -> Harness {
+    let columns = vec![
+        int_from("order_id", ORDER_ITEMS, 1),
+        int_from("line_no", ORDER_ITEMS, 2),
+        int_from("product_id", ORDER_ITEMS, 3),
+        int_from("quantity", ORDER_ITEMS, 4),
+    ];
+    let rows = vec![vec![s("5"), s("1"), s("301"), s("2")]];
+    let sql = "SELECT order_id, line_no, product_id, quantity FROM shop.order_items";
+    result_with(Some(keys()), sql, columns, rows, col)
+}
+
+/// A key of two columns other rows reference (shipments reference an item by `order_id` and
+/// `line_no`): each of its columns underlined; a foreign key's value too; a plain column of the
+/// row not, though `K` peeks from it.
+#[test]
+fn each_column_of_a_composite_referenced_key_is_underlined() {
+    for (col, key) in [(0, true), (1, true), (2, true), (3, false)] {
+        let mut h = items(col);
+        let t = h.draw(120, 40);
+        let buf = t.backend().buffer();
+        if key {
+            assert!(underlined(&h, buf, 0, col), "column {col}: a key");
+            assert!(all_fg(&h, buf, 0, col, link(&h)), "column {col}: in the link colour");
+        } else {
+            assert!(plain(&h, buf, 0, col), "column {col}: plain data");
+        }
+        assert!(hint_peek(&h), "column {col}: {:?}", h.app.hints());
+        assert!((0..4).filter(|&c| c != col).all(|c| plain(&h, buf, 0, c)), "only the cursor's cell");
+    }
+}
+
+/// A row referenced through two keys (orders by the user's `id`, invites by the user's unique
+/// `email`): the columns of each underlined; the user's name, a plain column, not.
+#[test]
+fn every_referenced_key_of_a_row_is_underlined() {
+    let columns = vec![int_from("id", USERS, 1), text_from("email", USERS, 2), text_from("name", USERS, 3)];
+    let sql = "SELECT id, email, name FROM shop.users";
+    for (col, key) in [(0, true), (1, true), (2, false)] {
+        let rows = vec![vec![s("7"), s("ada@example.com"), s("Ada")]];
+        let mut h = result_with(Some(keys()), sql, columns.clone(), rows, col);
+        let t = h.draw(120, 40);
+        let buf = t.backend().buffer();
+        assert_eq!(underlined(&h, buf, 0, col), key, "column {col}");
+        assert!(plain(&h, buf, 0, col) != key, "column {col}");
+        assert!(hint_peek(&h), "column {col}: {:?}", h.app.hints());
+    }
 }

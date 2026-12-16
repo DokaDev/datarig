@@ -841,14 +841,14 @@ async fn a_filter_by_value_finds_the_kind_of_value_it_was_taken_from() {
 /// cell.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_opens_the_rows_it_joins() {
-    use follow_live::{follow, grid_rows, peek, rows_of, tab_with};
+    use follow_live::{follow, grid_rows, on_key, peek, rows_of, tab_with};
     let dir = Scratch::new("follow");
     let path = dir.db("PRAGMA foreign_keys = OFF;
-         CREATE TABLE p (a REAL, b TEXT, bin BLOB UNIQUE, PRIMARY KEY (a, b));
+         CREATE TABLE p (a REAL, b TEXT, bin BLOB UNIQUE, note TEXT, PRIMARY KEY (a, b));
          CREATE TABLE c (id INTEGER PRIMARY KEY, a REAL, b TEXT, bin BLOB REFERENCES p (bin),
            FOREIGN KEY (a, b) REFERENCES p (a, b));
          CREATE TABLE bad (id INTEGER PRIMARY KEY, x INTEGER REFERENCES p (nope), y INTEGER REFERENCES gone (id));
-         INSERT INTO p VALUES (1.5, 'it''s', X'01AB');
+         INSERT INTO p VALUES (1.5, 'it''s', X'01AB', 'plain');
          INSERT INTO c VALUES (1, 1.5, 'it''s', X'01AB'), (2, NULL, NULL, NULL), (3, 9.5, 'gone', NULL);
          INSERT INTO bad VALUES (1, 7, 8);");
     let (mut app, mut rx) = app_with(profile(&path));
@@ -875,6 +875,12 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let child = grid_rows(&app);
     assert!(app.tabs.activate(parent));
     let referenced = grid_rows(&app);
+    // The underline (#963): a foreign key's value and each column of a key other rows reference;
+    // not a plain column of the referenced row, where `K` still acts.
+    assert_eq!(on_key(&mut app, console, 0, "a"), (true, true), "a foreign key's value");
+    for (col, key) in [("a", true), ("b", true), ("bin", true), ("note", false)] {
+        assert_eq!(on_key(&mut app, parent, 0, col), (true, key), "{col}");
+    }
     assert_eq!(peek(&mut app, &mut rx, console, 0, "b", None).await.rows(), referenced);
     assert_eq!(peek(&mut app, &mut rx, parent, 0, "a", Some("(a, b)")).await.rows(), child);
     assert_eq!(peek(&mut app, &mut rx, console, 1, "a", None).await.refused(), "The row references nothing: a is NULL");

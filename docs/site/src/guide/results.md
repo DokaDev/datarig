@@ -150,8 +150,12 @@ a row that other rows reference, the rows that reference it (a list asks which k
 qualify, as for `g d` and `g r`). It reads at most 100 rows and says when there are more.
 
 The values of a foreign key column are drawn in the theme's link colour (`link` in a theme file;
-NULL keeps its own look), in the grid and in the peek. Where `K` acts on the cursor's cell, either
-way, its value is underlined in that colour, and the peek is offered in three more places:
+NULL keeps its own look), in the grid and in the peek. Where the cursor's value is itself a key
+`K` follows, it is underlined in that colour: a foreign key's value, or a column of the key other
+rows reference (the primary key or a unique key; each column of a key of several, and the columns
+of each key when other rows reference the row through more than one). Any other value of such a
+row is plain data and is not underlined, but `K` still peeks from it. Wherever `K` acts on the
+cursor's cell, either way, the peek is offered in three more places:
 
 - the hint line starts with it and names the table (`K peek at users`), or says how many tables
   there are to pick from (`K peek at 2 tables`). With changes pending, the keys that apply and undo

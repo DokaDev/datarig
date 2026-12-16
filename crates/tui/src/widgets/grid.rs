@@ -896,7 +896,8 @@ pub struct Look<'a> {
     pub sort_zone: bool,
     /// What the grid says in place of its columns when every one is hidden.
     pub all_hidden: &'a str,
-    /// `K` peeks from the cursor's cell: its value is underlined, in the link colour.
+    /// The cursor's value is a key `K` peeks through (a foreign key's value, or a column of the
+    /// key other rows reference): underlined, in the link colour.
     pub peek_here: bool,
 }
 
@@ -1422,8 +1423,9 @@ pub fn render(
             put(buf, cx + 1, y, &" ".repeat(w + 2), bg);
             let text = fit(&text, w, align);
             put(buf, cx + 2, y, &text, style);
-            // Where `K` peeks from the cursor's cell: its value (not the blanks around it)
-            // underlined, bold, in the link colour; static.
+            // Where the cursor's value is a key `K` peeks through: the value (not the blanks
+            // around it) underlined, bold, in the link colour; static. Not another value of a row
+            // `K` peeks from: plain data, not a link.
             if selected && look.peek_here && !is_null {
                 let lead = text.len() - text.trim_start().len();
                 let link = style.fg(th.link).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);

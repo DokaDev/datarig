@@ -3077,7 +3077,7 @@ impl Drop for Undo {
 /// `zz_follow_<pid>` and role `zz_follow_<pid>`, and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_opens_the_rows_it_joins() {
-    use follow_live::{follow, grid_rows, peek, rows_of, tab_with};
+    use follow_live::{follow, grid_rows, on_key, peek, rows_of, tab_with};
     let Some(url) = pg_url("following_a_key_opens_the_rows_it_joins") else { return };
     let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
     let s = format!("zz_follow_{}", std::process::id());
@@ -3087,14 +3087,14 @@ async fn following_a_key_opens_the_rows_it_joins() {
     for sql in [
         format!("CREATE SCHEMA {s}"),
         format!(
-            "CREATE TABLE {s}.p (a numeric(10,2), b text, u uuid UNIQUE, at timestamptz UNIQUE, bin bytea UNIQUE, \
+            "CREATE TABLE {s}.p (a numeric(10,2), b text, u uuid UNIQUE, at timestamptz UNIQUE, bin bytea UNIQUE, note text, \
              PRIMARY KEY (a, b))"
         ),
         format!(
             "CREATE TABLE {s}.c (id int PRIMARY KEY, a numeric(10,2), b text, u uuid REFERENCES {s}.p (u), \
              at timestamptz REFERENCES {s}.p (at), bin bytea REFERENCES {s}.p (bin))"
         ),
-        format!("INSERT INTO {s}.p VALUES (1.50, 'it''s', '{uuid}', '2026-11-10 09:30:00+00', '\\x01ab')"),
+        format!("INSERT INTO {s}.p VALUES (1.50, 'it''s', '{uuid}', '2026-11-10 09:30:00+00', '\\x01ab', 'plain')"),
         format!(
             "INSERT INTO {s}.c VALUES (1, 1.50, 'it''s', '{uuid}', '2026-11-10 09:30:00+00', '\\x01ab'), \
              (2, NULL, NULL, NULL, NULL, NULL), (3, 9.99, 'gone', NULL, NULL, NULL)"
@@ -3149,6 +3149,12 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let child = grid_rows(&app);
     assert!(app.tabs.activate(parent));
     let referenced = grid_rows(&app);
+    // The underline (#963): a foreign key's value and each column of a key other rows reference;
+    // not a plain column of the referenced row, where `K` still acts.
+    assert_eq!(on_key(&mut app, console, 0, "a"), (true, true), "a foreign key's value");
+    for (col, key) in [("a", true), ("b", true), ("u", true), ("at", true), ("bin", true), ("note", false)] {
+        assert_eq!(on_key(&mut app, parent, 0, col), (true, key), "{col}");
+    }
     assert_eq!(peek(&mut app, &mut rx, console, 0, "b", None).await.rows(), referenced);
     assert_eq!(peek(&mut app, &mut rx, parent, 0, "a", Some("c_p_fk")).await.rows(), child);
     assert_eq!(peek(&mut app, &mut rx, console, 1, "a", None).await.refused(), "The row references nothing: a is NULL");

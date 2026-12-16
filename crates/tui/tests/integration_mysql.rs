@@ -1677,7 +1677,7 @@ async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
 /// `zz_follow_<pid>_h` and the user's grant on the first, and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_opens_the_rows_it_joins() {
-    use follow_live::{follow, grid_rows, peek, rows_of, tab_with};
+    use follow_live::{follow, grid_rows, on_key, peek, rows_of, tab_with};
     let Some((url, admin)) = urls("following_a_key_opens_the_rows_it_joins") else { return };
     let db = format!("zz_follow_{}", std::process::id());
     let user = datarig_core::profile::dsn::parse(&url).unwrap().user;
@@ -1692,7 +1692,7 @@ async fn following_a_key_opens_the_rows_it_joins() {
             format!("CREATE TABLE {db}_h.h (id INT PRIMARY KEY)"),
             format!(
                 "CREATE TABLE {db}.ZzParent (a DECIMAL(10,2), b VARCHAR(40), at DATETIME UNIQUE, ts TIMESTAMP NULL UNIQUE, \
-                 bin VARBINARY(8) UNIQUE, PRIMARY KEY (a, b))"
+                 bin VARBINARY(8) UNIQUE, note VARCHAR(20), PRIMARY KEY (a, b))"
             ),
             format!(
                 "CREATE TABLE {db}.ZzChild (id INT PRIMARY KEY, a DECIMAL(10,2), b VARCHAR(40), at DATETIME, \
@@ -1705,7 +1705,7 @@ async fn following_a_key_opens_the_rows_it_joins() {
             ),
             format!("INSERT INTO {db}_h.h VALUES (4)"),
             format!(
-                "INSERT INTO {db}.ZzParent VALUES (1.50, 'it''s', '2026-11-10 09:30:00', '2026-11-10 09:30:00', 0x01AB)"
+                "INSERT INTO {db}.ZzParent VALUES (1.50, 'it''s', '2026-11-10 09:30:00', '2026-11-10 09:30:00', 0x01AB, 'plain')"
             ),
             format!(
                 "INSERT INTO {db}.ZzChild VALUES (1, 1.50, 'it''s', '2026-11-10 09:30:00', '2026-11-10 09:30:00', 0x01AB, 4), \
@@ -1756,6 +1756,12 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let child = grid_rows(&app);
     assert!(app.tabs.activate(parent));
     let referenced = grid_rows(&app);
+    // The underline (#963): a foreign key's value and each column of a key other rows reference;
+    // not a plain column of the referenced row, where `K` still acts.
+    assert_eq!(on_key(&mut app, console, 0, "a"), (true, true), "a foreign key's value");
+    for (col, key) in [("a", true), ("b", true), ("at", true), ("ts", true), ("bin", true), ("note", false)] {
+        assert_eq!(on_key(&mut app, parent, 0, col), (true, key), "{col}");
+    }
     assert_eq!(peek(&mut app, &mut rx, console, 0, "b", None).await.rows(), referenced);
     assert_eq!(peek(&mut app, &mut rx, parent, 0, "a", Some("zz_child_parent")).await.rows(), child);
     assert_eq!(peek(&mut app, &mut rx, console, 1, "a", None).await.refused(), "The row references nothing: a is NULL");
