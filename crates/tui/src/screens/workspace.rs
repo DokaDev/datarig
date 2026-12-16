@@ -1499,7 +1499,7 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
         heads: &heads,
         sort_zone: app.tab().is_table(),
         all_hidden: &all_hidden,
-        peek_here: focused && app.peek_acts(),
+        peek_here: focused && app.peek_on_key(),
     };
     let text_plan = app.text_plan_hint();
     let paging_note = app.paging_note();

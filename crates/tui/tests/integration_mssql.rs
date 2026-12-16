@@ -1377,7 +1377,7 @@ impl Drop for Undo {
 /// (and that login and its user), and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn following_a_key_opens_the_rows_it_joins() {
-    use follow_live::{follow, grid_rows, peek, rows_of, tab_with};
+    use follow_live::{follow, grid_rows, on_key, peek, rows_of, tab_with};
     let Some(url) = url("following_a_key_opens_the_rows_it_joins") else { return };
     let admin = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty());
     let _schema = SCHEMA.write().await;
@@ -1394,7 +1394,7 @@ async fn following_a_key_opens_the_rows_it_joins() {
             &format!("EXEC (N'CREATE SCHEMA {s}')"),
             &format!(
                 "CREATE TABLE {s}.p (a decimal(10,2) NOT NULL, b nvarchar(40) NOT NULL, flag bit NOT NULL, \
-                 u uniqueidentifier UNIQUE, at datetime2(0) UNIQUE, bin varbinary(8) UNIQUE, PRIMARY KEY (a, b, flag))"
+                 u uniqueidentifier UNIQUE, at datetime2(0) UNIQUE, bin varbinary(8) UNIQUE, note nvarchar(20), PRIMARY KEY (a, b, flag))"
             ),
             &format!(
                 "CREATE TABLE {s}.c (id int PRIMARY KEY, a decimal(10,2), b nvarchar(40), flag bit, \
@@ -1402,7 +1402,7 @@ async fn following_a_key_opens_the_rows_it_joins() {
                  bin varbinary(8) REFERENCES {s}.p (bin), \
                  CONSTRAINT c_p_fk FOREIGN KEY (a, b, flag) REFERENCES {s}.p (a, b, flag))"
             ),
-            &format!("INSERT INTO {s}.p VALUES (1.50, N'it''s', 1, '{uuid}', '2026-11-10 09:30:00', 0x01AB)"),
+            &format!("INSERT INTO {s}.p VALUES (1.50, N'it''s', 1, '{uuid}', '2026-11-10 09:30:00', 0x01AB, N'plain')"),
             &format!(
                 "INSERT INTO {s}.c VALUES (1, 1.50, N'it''s', 1, '{uuid}', '2026-11-10 09:30:00', 0x01AB), \
                  (2, NULL, NULL, NULL, NULL, NULL, NULL)"
@@ -1452,6 +1452,14 @@ async fn following_a_key_opens_the_rows_it_joins() {
     let child = grid_rows(&app);
     assert!(app.tabs.activate(parent));
     let referenced = grid_rows(&app);
+    // The underline (#963): a foreign key's value and each column of a key other rows reference;
+    // not a plain column of the referenced row, where `K` still acts.
+    assert_eq!(on_key(&mut app, console, 0, "a"), (true, true), "a foreign key's value");
+    for (col, key) in
+        [("a", true), ("b", true), ("flag", true), ("u", true), ("at", true), ("bin", true), ("note", false)]
+    {
+        assert_eq!(on_key(&mut app, parent, 0, col), (true, key), "{col}");
+    }
     assert_eq!(peek(&mut app, &mut rx, console, 0, "b", None).await.rows(), referenced);
     assert_eq!(peek(&mut app, &mut rx, parent, 0, "a", Some("c_p_fk")).await.rows(), child);
     assert_eq!(peek(&mut app, &mut rx, console, 1, "a", None).await.refused(), "The row references nothing: a is NULL");

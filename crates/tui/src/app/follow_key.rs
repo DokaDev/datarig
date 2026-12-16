@@ -352,6 +352,13 @@ impl App {
     /// names it with the tab it opens or why it cannot; or why there is none (what the key says,
     /// and the menu shows dimmed).
     pub(crate) fn follow_choices(&self, way: Way) -> Result<Vec<(String, Choice)>, Box<Off>> {
+        Ok(self.follow_choices_keyed(way)?.into_iter().map(|(label, open, _)| (label, open)).collect())
+    }
+
+    /// [`App::follow_choices`], each with whether the cursor's cell is a column of the key on
+    /// this row's side (the key's own columns `g d`'s way, the columns it references `g r`'s):
+    /// known for a key that can be followed, `false` for one that cannot.
+    pub(crate) fn follow_choices_keyed(&self, way: Way) -> Result<Vec<(String, Choice, bool)>, Box<Off>> {
         let warn = |m: Msg| Notice::new(m, Level::Warning);
         let off = |short: Label, m: Msg| Box::new(Off::new(short, warn(m)));
         if self.tabs.is_empty() {
@@ -397,7 +404,10 @@ impl App {
             .map(|h| {
                 let label = self.hop_label(way, &h);
                 let open = self.follow_plan(way, &h, profile, database.clone());
-                (label, open)
+                // The result column of each of the key's columns on this row's side, the
+                // cursor's own when it is one of them.
+                let keyed = h.pairs.as_ref().is_ok_and(|p| p.iter().any(|&(_, i)| i == col));
+                (label, open, keyed)
             })
             .collect())
     }

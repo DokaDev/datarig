@@ -1,0 +1,1 @@
+- The results grid underlines the cursor's value only where it is a key `K` peeks through: a foreign key's value, or a column of the key other rows reference. A plain value of a row other rows reference (a timestamp, a name) is no longer underlined as a link; `K` still peeks from it and the hint line still offers it.

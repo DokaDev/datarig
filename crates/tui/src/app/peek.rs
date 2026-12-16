@@ -154,24 +154,23 @@ impl App {
     /// `K` would peek from the active tab's cursor cell: the grid focused with no peek open, and
     /// a key through the cell that can be followed (`g d`'s way) or, with none through it, one
     /// referencing the row (`g r`'s). The keys as read, no database call: asked on every frame
-    /// (the cell's underline, the hint line).
+    /// (the hint line, the menu).
     pub fn peek_acts(&self) -> bool {
         self.peek_at().is_some()
     }
 
+    /// The cursor's value is itself a key `K` peeks through (#963): a foreign key's value, or a
+    /// column of a key other rows reference (each column of a key of several, of every such key
+    /// that can be followed). Its value is underlined; another value of a row `K` peeks from is
+    /// plain data, not a link, though `K` acts there too. Asked on every frame.
+    pub fn peek_on_key(&self) -> bool {
+        self.peek_choices().is_some_and(|c| c.iter().any(|(open, keyed)| open.is_ok() && *keyed))
+    }
+
     /// What `K` would peek at from the active tab's cursor cell ([`App::peek_acts`]).
     pub fn peek_at(&self) -> Option<PeekAt> {
-        if self.tabs.is_empty() || self.focus != Focus::Results || self.tab().peek.is_some() {
-            return None;
-        }
-        let choices = match self.follow_choices(Way::Referenced) {
-            Ok(c) => c,
-            Err(off) if matches!(off.notice.msg, Msg::Label(Label::FollowNoKey)) => {
-                self.follow_choices(Way::Referencing).ok()?
-            }
-            Err(_) => return None,
-        };
-        let mut tables: Vec<_> = choices.iter().filter_map(|(_, c)| c.as_ref().ok()).map(|o| &o.table).collect();
+        let choices = self.peek_choices()?;
+        let mut tables: Vec<_> = choices.iter().filter_map(|(c, _)| c.as_ref().ok()).map(|o| &o.table).collect();
         tables.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
         tables.dedup();
         match tables.as_slice() {
@@ -179,6 +178,22 @@ impl App {
             [t] => Some(PeekAt::Table(crate::text::cut_middle(&crate::text::sanitize_cell(&t.name), PEEK_NAME))),
             many => Some(PeekAt::Tables(many.len())),
         }
+    }
+
+    /// The keys `K` would choose from on the active tab's cursor cell, each with whether the
+    /// cell is one of its columns on this row's side; none while it cannot peek at all.
+    fn peek_choices(&self) -> Option<Vec<(Choice, bool)>> {
+        if self.tabs.is_empty() || self.focus != Focus::Results || self.tab().peek.is_some() {
+            return None;
+        }
+        let choices = match self.follow_choices_keyed(Way::Referenced) {
+            Ok(c) => c,
+            Err(off) if matches!(off.notice.msg, Msg::Label(Label::FollowNoKey)) => {
+                self.follow_choices_keyed(Way::Referencing).ok()?
+            }
+            Err(_) => return None,
+        };
+        Some(choices.into_iter().map(|(_, open, keyed)| (open, keyed)).collect())
     }
 
     /// What the hint line says `K` does on the cursor's cell.
