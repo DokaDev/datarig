@@ -617,6 +617,7 @@ const ESCAPES: Dialect = Dialect::MySql(MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 /// And without them (`NO_BACKSLASH_ESCAPES`).
 const NO_ESCAPES: Dialect = Dialect::MySql(MySqlMode {
@@ -624,6 +625,7 @@ const NO_ESCAPES: Dialect = Dialect::MySql(MySqlMode {
     no_backslash_escapes: true,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 
 /// The server's own text of `name` in `database`, written with backslash escapes.

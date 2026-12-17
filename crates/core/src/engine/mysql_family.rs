@@ -39,6 +39,7 @@ pub(super) const DEFAULT_MODE: MySqlMode = MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 };
 
 /// The ways a session may read text in dialect `d` as far as the family's rules tell them apart

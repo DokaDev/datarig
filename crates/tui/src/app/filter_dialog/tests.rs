@@ -107,6 +107,7 @@ pub(crate) fn dialects() -> Vec<Dialect> {
                     no_backslash_escapes: bits & 2 != 0,
                     dollar_quotes,
                     ignore_space: false,
+                    foreign_charset: false,
                 };
                 let d = engine.with_mode(mode);
                 let maria_dollars = matches!(d, Dialect::MariaDb(m) if m.dollar_quotes == DollarQuotes::Read);

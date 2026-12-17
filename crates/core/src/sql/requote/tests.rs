@@ -6,18 +6,21 @@ const ESC: Dialect = Dialect::MySql(MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 const NBE: Dialect = Dialect::MySql(MySqlMode {
     ansi_quotes: false,
     no_backslash_escapes: true,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 const ANSI: Dialect = Dialect::MySql(MySqlMode {
     ansi_quotes: true,
     no_backslash_escapes: true,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 
 /// Every string goes over as the same value; names, comments, client commands and strings

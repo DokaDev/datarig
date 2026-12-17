@@ -8,6 +8,7 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 
 fn target(d: Dialect) -> Target {

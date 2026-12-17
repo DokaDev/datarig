@@ -103,11 +103,12 @@ fn one_set_sets_the_session_up_by_role() {
         init_sql(&names(&MYSQL_84), &q),
         "SET NAMES utf8mb4, SESSION session_track_system_variables = \
          'sql_mode,transaction_read_only,sql_select_limit,time_zone,character_set_results,character_set_connection,\
-         transaction_isolation', \
+         character_set_client,transaction_isolation', \
          SESSION session_track_schema = ON, SESSION sql_mode = @@SESSION.sql_mode, \
          SESSION time_zone = @@SESSION.time_zone, \
          SESSION character_set_results = @@SESSION.character_set_results, \
          SESSION character_set_connection = @@SESSION.character_set_connection, \
+         SESSION character_set_client = @@SESSION.character_set_client, \
          SESSION transaction_isolation = @@SESSION.transaction_isolation, SESSION autocommit = 1, \
          SESSION sql_select_limit = 501"
     );
@@ -145,7 +146,8 @@ fn one_set_sets_the_session_up_by_role() {
 
 #[test]
 fn the_mode_follows_the_sql_mode_the_version_and_the_server() {
-    let tracked = |mode: &str| Tracked { sql_mode: Some(mode.into()), ..Tracked::default() };
+    let tracked =
+        |mode: &str| Tracked { sql_mode: Some(mode.into()), client_charset: Some("utf8mb4".into()), ..Tracked::utf8() };
     assert_eq!(
         tracked("").mode(dollar_quotes(&MYSQL_84)),
         MySqlMode { dollar_quotes: DollarQuotes::Read, ..MySqlMode::default() }
@@ -160,7 +162,7 @@ fn the_mode_follows_the_sql_mode_the_version_and_the_server() {
     );
     assert!(
         !tracked("").mode(dollar_quotes(&MYSQL_84)).ignore_space
-            && !Tracked::default().mode(dollar_quotes(&MYSQL_84)).ignore_space
+            && !Tracked::utf8().mode(dollar_quotes(&MYSQL_84)).ignore_space
     );
     assert!(!tracked("NO_IGNORE_SPACE_X").mode(dollar_quotes(&MYSQL_84)).ignore_space);
     assert!(tracked("STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES").mode(dollar_quotes(&MYSQL_84)).no_backslash_escapes);
@@ -177,6 +179,70 @@ fn the_mode_follows_the_sql_mode_the_version_and_the_server() {
     assert_eq!(crate::engine::dialect(&MYSQL_84, mode), Dialect::MySql(mode));
     let mode = tracked("").mode(dollar_quotes(&mysql80));
     assert_eq!(crate::engine::dialect(&mysql80, mode), Dialect::MySql(mode));
+}
+
+/// The client character set the session reads its text in follows what the server reported or
+/// answered: one the lexer reads as the server does reads the text; another one, or one not known
+/// (not reported yet, or forgotten after code of the server's ran), makes the text foreign.
+#[test]
+fn the_mode_follows_the_client_charset() {
+    let with = |cs: Option<&str>| Tracked { client_charset: cs.map(str::to_string), ..Tracked::utf8() };
+    let foreign = |t: &Tracked| t.mode(DollarQuotes::NotRead).foreign_charset;
+    for cs in ["utf8mb4", "utf8mb3", "utf8", "UTF8MB4"] {
+        assert!(!foreign(&with(Some(cs))), "{cs}");
+    }
+    for cs in
+        ["latin1", "ascii", "binary", "gbk", "sjis", "big5", "cp932", "euckr", "utf16", "", SessionValues::UNKNOWN]
+    {
+        assert!(foreign(&with(Some(cs))), "{cs}");
+    }
+    assert!(foreign(&with(None)));
+    let mut t = with(Some("utf8mb4"));
+    t.forget_values();
+    assert!(foreign(&t));
+    t.set_asked(("".into(), "SYSTEM".into(), "utf8mb4".into(), "utf8mb4".into(), "utf8mb4".into()));
+    assert!(!foreign(&t));
+    t.set_asked(("".into(), "SYSTEM".into(), "utf8mb4".into(), "utf8mb4".into(), "gbk".into()));
+    assert!(foreign(&t));
+    assert!(ASK_VALUES.ends_with("@@SESSION.character_set_client"));
+    assert!(ask_unreported(&names(&MYSQL_84)).ends_with("@@SESSION.character_set_client"));
+}
+
+/// The statements that may set the client character set, in any case and form, which the session
+/// asks about when the server did not report it; others are not asked about.
+#[test]
+fn statements_that_may_set_the_client_charset_are_told() {
+    for sql in [
+        "SET NAMES gbk",
+        "set names 'sjis' collate sjis_bin",
+        "SET CHARACTER SET big5",
+        "SET CHARSET cp932",
+        "SET SESSION character_set_client = gbk",
+        "SET @@session.character_set_client = 'gbk'",
+        "SET @@character_set_client = gbk",
+        "SET LOCAL character_set_client = gbk, sql_mode = ''",
+        "  -- note\n  /* more */ SET NAMES gbk",
+        "/*!40101 SET NAMES utf8mb4 */",
+        "/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */",
+        "/*M!100100 SET NAMES utf8mb4 */",
+    ] {
+        assert!(may_set_client_charset(sql), "{sql}");
+    }
+    for sql in [
+        "SELECT 1",
+        "SET sql_mode = ''",
+        "SET autocommit = 1",
+        "UPDATE t SET a = 1",
+        "SELECT SQL_CALC_FOUND_ROWS names FROM t LIMIT 1",
+        "SELECT character_id FROM t",
+        "INSERT INTO t (names) VALUES ('x')",
+        "CREATE TABLE t (a varchar(8)) DEFAULT CHARSET=utf8mb4",
+        "-- SET NAMES gbk\nSELECT names FROM t",
+        "/* SET NAMES gbk */ SELECT 1",
+        "SETTINGS names",
+    ] {
+        assert!(!may_set_client_charset(sql), "{sql}");
+    }
 }
 
 #[test]
@@ -545,7 +611,7 @@ fn the_server_key_file_must_be_an_rsa_public_key() {
 /// sets; the one that is not `utf8mb4` is the one that matters.
 #[test]
 fn session_values_are_known_only_as_reported() {
-    let mut t = Tracked::default();
+    let mut t = Tracked::utf8();
     assert_eq!(t.values(), None, "nothing reported: not known");
     t.time_zone = Some("SYSTEM".into());
     t.results_charset = Some("utf8mb4".into());
@@ -565,8 +631,8 @@ fn session_values_are_known_only_as_reported() {
 /// the values unknown (no fixed zone, no UTF-8), never the old ones.
 #[test]
 fn asked_values_replace_the_old_and_a_failed_question_forgets_them() {
-    let mut t = Tracked::default();
-    t.set_asked(("NO_BACKSLASH_ESCAPES".into(), "+09:00".into(), "latin1".into(), "utf8mb4".into()));
+    let mut t = Tracked::utf8();
+    t.set_asked(("NO_BACKSLASH_ESCAPES".into(), "+09:00".into(), "latin1".into(), "utf8mb4".into(), "utf8mb4".into()));
     assert_eq!(t.sql_mode.as_deref(), Some("NO_BACKSLASH_ESCAPES"));
     assert_eq!(t.values().map(|v| (v.time_zone, v.charset)), Some(("+09:00".into(), "latin1".into())));
     t.forget_values();
@@ -578,7 +644,7 @@ fn asked_values_replace_the_old_and_a_failed_question_forgets_them() {
 #[test]
 fn the_isolation_level_is_known_only_as_reported() {
     use datarig_core::driver::Isolation;
-    let mut t = Tracked::default();
+    let mut t = Tracked::utf8();
     assert_eq!(t.isolation(), None, "nothing reported: not known");
     t.isolation = Some("REPEATABLE-READ".into());
     assert_eq!(t.isolation(), Some(Isolation::RepeatableRead));
@@ -601,7 +667,7 @@ fn the_isolation_level_is_known_only_as_reported() {
 #[test]
 fn the_open_transaction_keeps_its_level() {
     use datarig_core::driver::Isolation;
-    let mut t = Tracked { isolation: Some("SERIALIZABLE".into()), ..Tracked::default() };
+    let mut t = Tracked { isolation: Some("SERIALIZABLE".into()), ..Tracked::utf8() };
     t.transaction_began();
     t.isolation = Some("READ-COMMITTED".into());
     assert_eq!(t.isolation(), Some(Isolation::Serializable), "the open one's");
@@ -1050,7 +1116,7 @@ async fn a_result_answered_while_its_kill_hangs_is_read_to_its_end_then_the_sess
         events,
         crate::query::Settings { page_size: 100, read_only: false, read_only_functions: Vec::new() },
         facts_84(),
-        Tracked::default(),
+        Tracked::utf8(),
         None,
         None,
         false,
@@ -1164,7 +1230,7 @@ async fn held_while_its_kill_hangs(close: bool) {
         events,
         crate::query::Settings { page_size: 1, read_only: false, read_only_functions: Vec::new() },
         facts_84(),
-        Tracked::default(),
+        Tracked::utf8(),
         None,
         None,
         false,
@@ -1300,6 +1366,11 @@ struct Faked {
 }
 
 async fn faked() -> Faked {
+    faked_with(Tracked::utf8()).await
+}
+
+/// [`faked`], its session set up as `tracked` says.
+async fn faked_with(tracked: Tracked) -> Faked {
     let (kill_client, mut kill_server) = tokio::io::duplex(1 << 16);
     let dialed = Arc::new(tokio::sync::Notify::new());
     let cfg = mysql("127.0.0.1");
@@ -1339,7 +1410,7 @@ async fn faked() -> Faked {
         events_tx,
         crate::query::Settings { page_size: 100, read_only: false, read_only_functions: Vec::new() },
         facts_84(),
-        Tracked::default(),
+        tracked,
         None,
         None,
         false,
@@ -2634,4 +2705,214 @@ fn performance_schema_is_read_from_the_servers_answer() {
     ] {
         assert_eq!(performance_schema(answer), want, "{answer:?}");
     }
+}
+
+/// On a session whose client character set the app does not read, a statement the app wrote that
+/// holds a byte outside ASCII (a peek of a table with such a name) is not sent, and says why. On a
+/// session in `utf8mb4` the same peek is sent.
+#[tokio::test(start_paused = true)]
+async fn an_app_statement_outside_ascii_is_not_sent_in_a_foreign_charset() {
+    use datarig_core::driver::{DbCommand, DbEvent};
+    let peek = |id: u64, sql: &str| DbCommand::Peek { id, sql: sql.to_string(), max_rows: 10 };
+    let foreign = Tracked { client_charset: Some("gbk".into()), ..Tracked::utf8() };
+    let Faked { mut server, commands, mut events, .. } = faked_with(foreign).await;
+    commands.send(peek(1, "SELECT * FROM `shop`.`zz_\u{d45c}`")).unwrap();
+    let evs = events_until(&mut events, |e| matches!(e, DbEvent::Peeked { .. })).await;
+    assert!(
+        matches!(
+            evs.last(),
+            Some(DbEvent::Peeked { id: 1, result: Err(DbError::ForeignCharsetText { reconnect: false }) })
+        ),
+        "{evs:?}"
+    );
+    assert!(nothing_sent(&mut server).await, "nothing sent");
+    let Faked { mut server, commands, .. } = faked().await;
+    commands.send(peek(3, "SELECT * FROM `shop`.`zz_\u{d45c}`")).unwrap();
+    assert!(read_packet(&mut server).await.is_some(), "sent in utf8mb4");
+}
+
+/// Whether the client sent nothing for a while (nor closed).
+async fn nothing_sent(server: &mut tokio::io::DuplexStream) -> bool {
+    let mut byte = [0u8; 1];
+    tokio::time::timeout(std::time::Duration::from_millis(50), server.read(&mut byte)).await.is_err()
+}
+
+/// A run whose procedure switched the session's client character set to one the app does not
+/// read (the session asks what the call changed, and the server answers `gbk`) stops there: the
+/// statement after it is not sent, and the run says why. Answered `utf8mb4`, the run goes on.
+#[tokio::test(start_paused = true)]
+async fn a_charset_turned_foreign_during_a_run_stops_it() {
+    use datarig_core::driver::{DbCommand, DbEvent, PagingMode, TxRule};
+    for (client, goes_on) in [("gbk", false), ("utf8mb4", true)] {
+        let Faked { mut server, commands, mut events, .. } = faked().await;
+        let statements = vec!["CALL zz_p()".to_string(), "SELECT 1".to_string()];
+        commands
+            .send(DbCommand::Execute {
+                max_rows: None,
+                id: 1,
+                statements,
+                paging: PagingMode::NoHold,
+                tx: TxRule::Auto,
+            })
+            .unwrap();
+        assert_eq!(answered(&mut server, &ok_packet(0x0002)).await, "CALL zz_p()");
+        let values = text_row(&[Some(""), Some("SYSTEM"), Some(client), Some(client), Some(client)]);
+        assert_eq!(answered(&mut server, &values).await, crate::session::ASK_VALUES, "{client}");
+        if goes_on {
+            // The session's page limit may go first.
+            let mut sent = answered(&mut server, &ok_packet(0x0002)).await;
+            if sent.starts_with("SET SESSION sql_select_limit") {
+                sent = answered(&mut server, &ok_packet(0x0002)).await;
+            }
+            assert_eq!(sent, "SELECT 1");
+            continue;
+        }
+        let evs = events_until(&mut events, |e| matches!(e, DbEvent::Failed { .. } | DbEvent::Done { .. })).await;
+        assert!(
+            matches!(evs.last(), Some(DbEvent::Failed { id: 1, error: DbError::CharsetChangedInRun, .. })),
+            "{evs:?}"
+        );
+        assert!(nothing_sent(&mut server).await, "the statement after the call is not sent");
+    }
+}
+
+/// On a session whose client character set the app does not read, no text that holds a character
+/// outside ASCII is sent, a run of the user's included and one the app wrote (a filter on a
+/// value of a cell): each fails at once saying why. A run of ASCII alone is sent.
+#[tokio::test(start_paused = true)]
+async fn a_run_outside_ascii_is_not_sent_in_a_foreign_charset() {
+    use datarig_core::driver::{DbCommand, DbEvent, PagingMode, TxRule};
+    let foreign = Tracked { client_charset: Some("gbk".into()), ..Tracked::utf8() };
+    let Faked { mut server, commands, mut events, .. } = faked_with(foreign).await;
+    let run = |id: u64, sql: &str| DbCommand::Execute {
+        max_rows: None,
+        id,
+        statements: vec![sql.to_string()],
+        paging: PagingMode::NoHold,
+        tx: TxRule::Auto,
+    };
+    for (id, sql) in [(1, "SELECT '\u{d45c}'"), (2, "SELECT * FROM `shop`.`t` WHERE `v` = '\u{d45c}' LIMIT 501")] {
+        commands.send(run(id, sql)).unwrap();
+        let evs = events_until(&mut events, |e| matches!(e, DbEvent::Failed { .. } | DbEvent::Done { .. })).await;
+        assert!(
+            matches!(evs.last(), Some(DbEvent::Failed { id: i, error: DbError::ForeignCharsetText { reconnect: false }, .. }) if *i == id),
+            "{sql}: {evs:?}"
+        );
+    }
+    assert!(nothing_sent(&mut server).await, "nothing sent");
+    commands.send(run(3, "SELECT 1")).unwrap();
+    assert_eq!(next_request(&mut server).await, "SELECT 1");
+}
+
+/// The server's answer to whatever the session asks in [`serve_utf8mb4`]: the session's values
+/// and its client character set in `utf8mb4`, an `OK` to anything else.
+fn utf8mb4_answer(request: &str) -> Vec<u8> {
+    if request == crate::session::ASK_VALUES {
+        text_row(&[Some(""), Some("SYSTEM"), Some("utf8mb4"), Some("utf8mb4"), Some("utf8mb4")])
+    } else if request == crate::session::ASK_CLIENT_CHARSET {
+        text_row(&[Some("utf8mb4")])
+    } else {
+        ok_packet(0x0002)
+    }
+}
+
+/// A script as a dump tool writes it (its executable comments that save, set and give back the
+/// client's character set, a table in `utf8mb4`), run on a session in `utf8mb4`, runs whole: its
+/// character set never leaves one the app reads.
+#[tokio::test(start_paused = true)]
+async fn a_dump_style_script_runs_whole_in_utf8mb4() {
+    use datarig_core::driver::{DbCommand, DbEvent, PagingMode, TxRule};
+    let Faked { mut server, commands, mut events, .. } = faked().await;
+    let script = [
+        "/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */",
+        "/*!40101 SET NAMES utf8mb4 */",
+        "CREATE TABLE `zz_dump` (`id` int NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+        "INSERT INTO `zz_dump` VALUES (1)",
+        "/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */",
+    ];
+    let statements = script.iter().map(|s| s.to_string()).collect();
+    commands
+        .send(DbCommand::Execute { max_rows: None, id: 1, statements, paging: PagingMode::NoHold, tx: TxRule::Auto })
+        .unwrap();
+    let log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let served = tokio::spawn({
+        let log = log.clone();
+        async move {
+            while let Some(p) = read_packet_within(&mut server, std::time::Duration::from_secs(3600)).await {
+                let request = String::from_utf8_lossy(&p[1..]).into_owned();
+                if server.write_all(&utf8mb4_answer(&request)).await.is_err() {
+                    break;
+                }
+                log.lock().unwrap().push(request);
+            }
+        }
+    });
+    let evs = events_until(&mut events, |e| matches!(e, DbEvent::Failed { .. } | DbEvent::Done { .. })).await;
+    let sent = log.lock().unwrap().clone();
+    served.abort();
+    assert!(matches!(evs.last(), Some(DbEvent::Done { id: 1, .. })), "{evs:?}: sent {sent:?}");
+    for sql in script {
+        assert!(sent.iter().any(|s| s == sql), "{sql} sent: {sent:?}");
+    }
+}
+
+/// A run with `SET NAMES gbk` in its middle, which the server does not report, stops right after
+/// it: the session asks its client character set, and the statement after it is not sent.
+#[tokio::test(start_paused = true)]
+async fn a_switch_in_the_middle_of_a_run_stops_it_right_after() {
+    use datarig_core::driver::{DbCommand, DbEvent, PagingMode, TxRule};
+    let Faked { mut server, commands, mut events, .. } = faked().await;
+    let statements = ["SELECT 1", "SET NAMES gbk", "SELECT 2"].map(String::from).to_vec();
+    commands
+        .send(DbCommand::Execute { max_rows: None, id: 1, statements, paging: PagingMode::NoHold, tx: TxRule::Auto })
+        .unwrap();
+    assert_eq!(answered(&mut server, &ok_packet(0x0002)).await, "SELECT 1");
+    assert_eq!(answered(&mut server, &ok_packet(0x0002)).await, "SET NAMES gbk");
+    assert_eq!(answered(&mut server, &text_row(&[Some("gbk")])).await, crate::session::ASK_CLIENT_CHARSET);
+    let evs = events_until(&mut events, |e| matches!(e, DbEvent::Failed { .. } | DbEvent::Done { .. })).await;
+    assert!(matches!(evs.last(), Some(DbEvent::Failed { id: 1, error: DbError::CharsetChangedInRun, .. })), "{evs:?}");
+    assert!(nothing_sent(&mut server).await, "SELECT 2 is not sent");
+}
+
+/// A read that names a column such as `names`, on a session in `utf8mb4` whose server reports no
+/// change, sends nothing after it: `SELECT FOUND_ROWS()` that follows is the next request, and
+/// answers the read's count.
+#[tokio::test(start_paused = true)]
+async fn a_read_naming_a_charset_word_sends_nothing_after_it() {
+    use datarig_core::driver::{DbCommand, DbEvent, PagingMode, TxRule};
+    let Faked { mut server, commands, mut events, .. } = faked().await;
+    let statements =
+        ["SELECT SQL_CALC_FOUND_ROWS names FROM t LIMIT 1", "SELECT FOUND_ROWS()"].map(String::from).to_vec();
+    commands
+        .send(DbCommand::Execute { max_rows: None, id: 1, statements, paging: PagingMode::NoHold, tx: TxRule::Auto })
+        .unwrap();
+    let mut sent = Vec::new();
+    loop {
+        let request = next_request(&mut server).await;
+        let answer = if request == "SELECT FOUND_ROWS()" { text_row(&[Some("3")]) } else { ok_packet(0x0002) };
+        server.write_all(&answer).await.unwrap();
+        let last = request == "SELECT FOUND_ROWS()";
+        sent.push(request);
+        if last {
+            break;
+        }
+    }
+    let evs = events_until(&mut events, |e| {
+        matches!(e, DbEvent::Failed { .. } | DbEvent::Page { columns: Some(_), .. } | DbEvent::Done { .. })
+    })
+    .await;
+    assert!(
+        !sent.iter().any(|s| s.contains("@@SESSION.character_set_client")),
+        "no question between the two: {sent:?}"
+    );
+    let at = sent.iter().position(|s| s.starts_with("SELECT SQL_CALC_FOUND_ROWS")).expect("the read");
+    assert_eq!(
+        sent[at + 1..].iter().filter(|s| !s.starts_with("SET SESSION sql_select_limit")).collect::<Vec<_>>(),
+        ["SELECT FOUND_ROWS()"],
+        "{sent:?}"
+    );
+    assert!(
+        matches!(evs.last(), Some(DbEvent::Page { rows, .. }) if rows == &[vec![Some("3".to_string())]]),
+        "{evs:?}"
+    );
 }

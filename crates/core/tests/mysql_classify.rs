@@ -28,6 +28,7 @@ const MODE: MySqlMode = MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 };
 
 const MY: Language = Language::Sql(Dialect::MySql(MODE));

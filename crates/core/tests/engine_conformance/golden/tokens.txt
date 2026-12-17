@@ -3,35 +3,35 @@ text "SELECT [a;b] FROM t; SELECT 2"
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote "SELECT [a;b] FROM t; SELECT 2" | "SELECT [a;b] FROM t; SELECT 2" | 'SELECT [a;b] FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote `SELECT [a;b] FROM t; SELECT 2` | `SELECT [a;b] FROM t; SELECT 2` | 'SELECT [a;b] FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote `SELECT [a;b] FROM t; SELECT 2` | `SELECT [a;b] FROM t; SELECT 2` | 'SELECT [a;b] FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote `SELECT [a;b] FROM t; SELECT 2` | `SELECT [a;b] FROM t; SELECT 2` | 'SELECT [a;b] FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote `SELECT [a;b] FROM t; SELECT 2` | `SELECT [a;b] FROM t; SELECT 2` | 'SELECT [a;b] FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote `SELECT [a;b] FROM t; SELECT 2` | `SELECT [a;b] FROM t; SELECT 2` | 'SELECT [a;b] FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote `SELECT [a;b] FROM t; SELECT 2` | `SELECT [a;b] FROM t; SELECT 2` | 'SELECT [a;b] FROM t; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote `SELECT [a;b] FROM t; SELECT 2` | `SELECT [a;b] FROM t; SELECT 2` | 'SELECT [a;b] FROM t; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote `SELECT [a;b] FROM t; SELECT 2` | `SELECT [a;b] FROM t; SELECT 2` | 'SELECT [a;b] FROM t; SELECT 2'
@@ -40,35 +40,35 @@ text "SELECT `a;b` FROM t; SELECT 2"
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..9 Semi@9..10 Ident@10..11 Op@11..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..9..10 10..19..20 21..29..29
     quote "SELECT `a;b` FROM t; SELECT 2" | "SELECT `a;b` FROM t; SELECT 2" | 'SELECT `a;b` FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT ``a;b`` FROM t; SELECT 2` | `SELECT ``a;b`` FROM t; SELECT 2` | 'SELECT `a;b` FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT ``a;b`` FROM t; SELECT 2` | `SELECT ``a;b`` FROM t; SELECT 2` | 'SELECT `a;b` FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT ``a;b`` FROM t; SELECT 2` | `SELECT ``a;b`` FROM t; SELECT 2` | 'SELECT `a;b` FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT ``a;b`` FROM t; SELECT 2` | `SELECT ``a;b`` FROM t; SELECT 2` | 'SELECT `a;b` FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT ``a;b`` FROM t; SELECT 2` | `SELECT ``a;b`` FROM t; SELECT 2` | 'SELECT `a;b` FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT ``a;b`` FROM t; SELECT 2` | `SELECT ``a;b`` FROM t; SELECT 2` | 'SELECT `a;b` FROM t; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT ``a;b`` FROM t; SELECT 2` | `SELECT ``a;b`` FROM t; SELECT 2` | 'SELECT `a;b` FROM t; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT ``a;b`` FROM t; SELECT 2` | `SELECT ``a;b`` FROM t; SELECT 2` | 'SELECT `a;b` FROM t; SELECT 2'
@@ -77,35 +77,35 @@ text "SELECT \"a;b\" FROM t; SELECT 2"
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote "SELECT ""a;b"" FROM t; SELECT 2" | "SELECT ""a;b"" FROM t; SELECT 2" | 'SELECT "a;b" FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT "a;b" FROM t; SELECT 2` | `SELECT "a;b" FROM t; SELECT 2` | 'SELECT "a;b" FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT "a;b" FROM t; SELECT 2` | `SELECT "a;b" FROM t; SELECT 2` | 'SELECT "a;b" FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT "a;b" FROM t; SELECT 2` | `SELECT "a;b" FROM t; SELECT 2` | 'SELECT "a;b" FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT "a;b" FROM t; SELECT 2` | `SELECT "a;b" FROM t; SELECT 2` | 'SELECT "a;b" FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT "a;b" FROM t; SELECT 2` | `SELECT "a;b" FROM t; SELECT 2` | 'SELECT "a;b" FROM t; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT "a;b" FROM t; SELECT 2` | `SELECT "a;b" FROM t; SELECT 2` | 'SELECT "a;b" FROM t; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT "a;b" FROM t; SELECT 2` | `SELECT "a;b" FROM t; SELECT 2` | 'SELECT "a;b" FROM t; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..12 Whitespace@12..13 Keyword@13..17 Whitespace@17..18 Ident@18..19 Semi@19..20 Whitespace@20..21 Keyword@21..27 Whitespace@27..28 Number@28..29
     split 0..19..20 21..29..29
     quote `SELECT "a;b" FROM t; SELECT 2` | `SELECT "a;b" FROM t; SELECT 2` | 'SELECT "a;b" FROM t; SELECT 2'
@@ -114,35 +114,35 @@ text "SELECT X'00ff', x'AB' ; SELECT 'it''s'"
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote "SELECT X'00ff', x'AB' ; SELECT 'it''s'" | "SELECT X'00ff', x'AB' ; SELECT 'it''s'" | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..14 Comma@14..15 Whitespace@15..16 Str@16..21 Whitespace@21..22 Semi@22..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Str@31..38
     split 0..21..23 24..38..38
     quote `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | `SELECT X'00ff', x'AB' ; SELECT 'it''s'` | 'SELECT X''00ff'', x''AB'' ; SELECT ''it''''s'''
@@ -151,35 +151,35 @@ text "SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1"
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Comma@8..9 Whitespace@9..10 Op@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Op@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Op@23..24 Ident@24..25 Comma@25..26 Whitespace@26..27 Op@27..28 Ident@28..29 Comma@29..30 Whitespace@30..31 Op@31..32 Ident@32..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote "SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1" | "SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1" | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Param@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Variable@23..25 Comma@25..26 Whitespace@26..27 Ident@27..29 Comma@29..30 Whitespace@30..31 Ident@31..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Param@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Variable@23..25 Comma@25..26 Whitespace@26..27 Ident@27..29 Comma@29..30 Whitespace@30..31 Ident@31..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Param@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Variable@23..25 Comma@25..26 Whitespace@26..27 Ident@27..29 Comma@29..30 Whitespace@30..31 Ident@31..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Param@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Variable@23..25 Comma@25..26 Whitespace@26..27 Ident@27..29 Comma@29..30 Whitespace@30..31 Ident@31..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Param@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Variable@23..25 Comma@25..26 Whitespace@26..27 Ident@27..29 Comma@29..30 Whitespace@30..31 Ident@31..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Param@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Variable@23..25 Comma@25..26 Whitespace@26..27 Ident@27..29 Comma@29..30 Whitespace@30..31 Ident@31..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Param@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Variable@23..25 Comma@25..26 Whitespace@26..27 Ident@27..29 Comma@29..30 Whitespace@30..31 Ident@31..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Param@7..8 Comma@8..9 Whitespace@9..10 Param@10..11 Number@11..12 Comma@12..13 Whitespace@13..14 Param@14..15 Number@15..17 Comma@17..18 Whitespace@18..19 Op@19..20 Ident@20..21 Comma@21..22 Whitespace@22..23 Variable@23..25 Comma@25..26 Whitespace@26..27 Ident@27..29 Comma@29..30 Whitespace@30..31 Ident@31..33 Op@33..34 Op@34..35 Ident@35..36 LParen@36..37 Ident@37..38 RParen@38..39 Comma@39..40 Whitespace@40..41 Op@41..42 Number@42..43
     split 0..43..43
     quote `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | `SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1` | 'SELECT ?, ?1, ?42, :a, @a, $a, $a::b(c), :1'
@@ -188,35 +188,35 @@ text "SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3"
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..33 34..42..42
     quote "SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3" | "SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3" | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..19 20..31..33 34..42..42
     quote `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..19 20..31..33 34..42..42
     quote `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..19 20..31..33 34..42..42
     quote `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..19 20..31..33 34..42..42
     quote `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..19 20..31..33 34..42..42
     quote `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..19 20..31..33 34..42..42
     quote `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..19 20..31..33 34..42..42
     quote `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..17 Whitespace@17..18 Semi@18..19 Whitespace@19..20 Keyword@20..26 Whitespace@26..27 Number@27..28 Whitespace@28..29 Op@29..30 Op@30..31 Whitespace@31..32 Semi@32..33 Whitespace@33..34 Keyword@34..40 Whitespace@40..41 Number@41..42
     split 0..8..19 20..31..33 34..42..42
     quote `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | `SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3` | 'SELECT 1 /* /* */ ; SELECT 2 */ ; SELECT 3'
@@ -225,35 +225,35 @@ text "SELECT 1 /* open to the end; SELECT 2"
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote "SELECT 1 /* open to the end; SELECT 2" | "SELECT 1 /* open to the end; SELECT 2" | 'SELECT 1 /* open to the end; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote `SELECT 1 /* open to the end; SELECT 2` | `SELECT 1 /* open to the end; SELECT 2` | 'SELECT 1 /* open to the end; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote `SELECT 1 /* open to the end; SELECT 2` | `SELECT 1 /* open to the end; SELECT 2` | 'SELECT 1 /* open to the end; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote `SELECT 1 /* open to the end; SELECT 2` | `SELECT 1 /* open to the end; SELECT 2` | 'SELECT 1 /* open to the end; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote `SELECT 1 /* open to the end; SELECT 2` | `SELECT 1 /* open to the end; SELECT 2` | 'SELECT 1 /* open to the end; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote `SELECT 1 /* open to the end; SELECT 2` | `SELECT 1 /* open to the end; SELECT 2` | 'SELECT 1 /* open to the end; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote `SELECT 1 /* open to the end; SELECT 2` | `SELECT 1 /* open to the end; SELECT 2` | 'SELECT 1 /* open to the end; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote `SELECT 1 /* open to the end; SELECT 2` | `SELECT 1 /* open to the end; SELECT 2` | 'SELECT 1 /* open to the end; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 BlockComment@9..37
     split 0..8..8
     quote `SELECT 1 /* open to the end; SELECT 2` | `SELECT 1 /* open to the end; SELECT 2` | 'SELECT 1 /* open to the end; SELECT 2'
@@ -262,35 +262,35 @@ text "SELECT 'a\\'; SELECT 2; -- '"
     lex Keyword@0..6 Whitespace@6..7 Str@7..11 Semi@11..12 Whitespace@12..13 Keyword@13..19 Whitespace@19..20 Number@20..21 Semi@21..22 Whitespace@22..23 LineComment@23..27
     split 0..11..12 13..21..22
     quote "SELECT 'a\'; SELECT 2; -- '" | "SELECT 'a\'; SELECT 2; -- '" | E'SELECT ''a\\''; SELECT 2; -- '''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..27
     split 0..27..27
     quote `SELECT 'a\'; SELECT 2; -- '` | `SELECT 'a\'; SELECT 2; -- '` | 'SELECT ''a\\''; SELECT 2; -- '''
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..27
     split 0..27..27
     quote `SELECT 'a\'; SELECT 2; -- '` | `SELECT 'a\'; SELECT 2; -- '` | 'SELECT ''a\\''; SELECT 2; -- '''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..11 Semi@11..12 Whitespace@12..13 Keyword@13..19 Whitespace@19..20 Number@20..21 Semi@21..22 Whitespace@22..23 LineComment@23..27
     split 0..11..12 13..21..22
     quote `SELECT 'a\'; SELECT 2; -- '` | `SELECT 'a\'; SELECT 2; -- '` | 'SELECT ''a\''; SELECT 2; -- '''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..27
     split 0..27..27
     quote `SELECT 'a\'; SELECT 2; -- '` | `SELECT 'a\'; SELECT 2; -- '` | 'SELECT ''a\\''; SELECT 2; -- '''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..27
     split 0..27..27
     quote `SELECT 'a\'; SELECT 2; -- '` | `SELECT 'a\'; SELECT 2; -- '` | 'SELECT ''a\\''; SELECT 2; -- '''
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..27
     split 0..27..27
     quote `SELECT 'a\'; SELECT 2; -- '` | `SELECT 'a\'; SELECT 2; -- '` | 'SELECT ''a\\''; SELECT 2; -- '''
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..27
     split 0..27..27
     quote `SELECT 'a\'; SELECT 2; -- '` | `SELECT 'a\'; SELECT 2; -- '` | 'SELECT ''a\\''; SELECT 2; -- '''
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..27
     split 0..27..27
     quote `SELECT 'a\'; SELECT 2; -- '` | `SELECT 'a\'; SELECT 2; -- '` | 'SELECT ''a\\''; SELECT 2; -- '''
@@ -302,56 +302,56 @@ text "SELECT 1 -- a comment\r; SELECT 2\n; SELECT 3"
 ; SELECT 3" | "SELECT 1 -- a comment; SELECT 2
 ; SELECT 3" | 'SELECT 1 -- a comment; SELECT 2
 ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
     split 0..8..34 35..43..43
     quote `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | 'SELECT 1 -- a comment; SELECT 2
 ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
     split 0..8..34 35..43..43
     quote `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | 'SELECT 1 -- a comment; SELECT 2
 ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
     split 0..8..34 35..43..43
     quote `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | 'SELECT 1 -- a comment; SELECT 2
 ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
     split 0..8..34 35..43..43
     quote `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | 'SELECT 1 -- a comment; SELECT 2
 ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
     split 0..8..34 35..43..43
     quote `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | 'SELECT 1 -- a comment; SELECT 2
 ; SELECT 3'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
     split 0..8..34 35..43..43
     quote `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | 'SELECT 1 -- a comment; SELECT 2
 ; SELECT 3'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
     split 0..8..34 35..43..43
     quote `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | `SELECT 1 -- a comment; SELECT 2
 ; SELECT 3` | 'SELECT 1 -- a comment; SELECT 2
 ; SELECT 3'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Whitespace@8..9 LineComment@9..32 Whitespace@32..33 Semi@33..34 Whitespace@34..35 Keyword@35..41 Whitespace@41..42 Number@42..43
     split 0..8..34 35..43..43
     quote `SELECT 1 -- a comment; SELECT 2
@@ -363,35 +363,35 @@ text "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Ident@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1" | "CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1" | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Keyword@7..14 Whitespace@14..15 Ident@15..17 Whitespace@17..18 Keyword@18..23 Whitespace@23..24 Keyword@24..30 Whitespace@30..31 Keyword@31..33 Whitespace@33..34 Ident@34..35 Whitespace@35..36 Keyword@36..41 Whitespace@41..42 Keyword@42..48 Whitespace@48..49 Keyword@49..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..62 Whitespace@62..63 LParen@63..64 Number@64..65 RParen@65..66 Semi@66..67 Whitespace@67..68 Keyword@68..74 Whitespace@74..75 Ident@75..76 Whitespace@76..77 Keyword@77..80 Whitespace@80..81 Ident@81..82 Whitespace@82..83 Op@83..84 Whitespace@84..85 Number@85..86 Semi@86..87 Whitespace@87..88 Keyword@88..91 Semi@91..92 Whitespace@92..93 Keyword@93..99 Whitespace@99..100 Number@100..101
     split 0..66..67 68..86..87 88..91..92 93..101..101
     quote `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | `CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1` | 'CREATE TRIGGER tr AFTER INSERT ON t BEGIN INSERT INTO u VALUES (1); UPDATE u SET a = 2; END; SELECT 1'
@@ -400,35 +400,35 @@ text "CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN 
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Ident@12..19 Whitespace@19..20 Ident@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote "CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;" | "CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;" | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..11 Whitespace@11..12 Keyword@12..19 Whitespace@19..20 Keyword@20..22 Whitespace@22..23 Keyword@23..26 Whitespace@26..27 Keyword@27..33 Whitespace@33..34 Ident@34..36 Whitespace@36..37 Ident@37..43 Whitespace@43..44 Keyword@44..50 Whitespace@50..51 Keyword@51..53 Whitespace@53..54 Ident@54..55 Whitespace@55..56 Keyword@56..59 Whitespace@59..60 Ident@60..64 Whitespace@64..65 Keyword@65..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Ident@74..77 Dot@77..78 Ident@78..79 Whitespace@79..80 Op@80..81 Whitespace@81..82 Number@82..83 Whitespace@83..84 Keyword@84..89 Whitespace@89..90 Keyword@90..96 Whitespace@96..97 Ident@97..102 LParen@102..103 Ident@103..108 Comma@108..109 Whitespace@109..110 Str@110..114 RParen@114..115 Semi@115..116 Whitespace@116..117 Keyword@117..120 Semi@120..121
     split 0..115..116 117..120..121
     quote `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | `CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, 'no'); END;` | 'CREATE TEMP TRIGGER IF NOT EXISTS tr BEFORE DELETE ON t FOR EACH ROW WHEN old.a > 0 BEGIN SELECT RAISE(ABORT, ''no''); END;'
@@ -437,35 +437,35 @@ text "EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Ident@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Ident@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote "EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1" | "EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1" | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..7 Whitespace@7..8 Keyword@8..14 Whitespace@14..15 Keyword@15..22 Whitespace@22..23 Ident@23..25 Whitespace@25..26 Keyword@26..31 Whitespace@31..32 Keyword@32..38 Whitespace@38..39 Keyword@39..41 Whitespace@41..42 Ident@42..43 Whitespace@43..44 Keyword@44..49 Whitespace@49..50 Keyword@50..56 Whitespace@56..57 Keyword@57..61 Whitespace@61..62 Keyword@62..66 Whitespace@66..67 Number@67..68 Whitespace@68..69 Keyword@69..73 Whitespace@73..74 Number@74..75 Whitespace@75..76 Keyword@76..79 Semi@79..80 Whitespace@80..81 Keyword@81..84 Semi@84..85 Whitespace@85..86 Keyword@86..92 Whitespace@92..93 Number@93..94
     split 0..79..80 81..84..85 86..94..94
     quote `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | `EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1` | 'EXPLAIN CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT CASE WHEN 1 THEN 2 END; END; SELECT 1'
@@ -474,35 +474,35 @@ text "SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc"
     lex Keyword@0..6 Whitespace@6..7 Number@7..8 Ident@8..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Number@26..27 Ident@27..31 Comma@31..32 Whitespace@32..33 Number@33..35 Ident@35..38
     split 0..38..38
     quote "SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc" | "SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc" | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Ident@26..31 Comma@31..32 Whitespace@32..33 Ident@33..38
     split 0..38..38
     quote `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Ident@26..31 Comma@31..32 Whitespace@32..33 Ident@33..38
     split 0..38..38
     quote `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Ident@26..31 Comma@31..32 Whitespace@32..33 Ident@33..38
     split 0..38..38
     quote `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Ident@26..31 Comma@31..32 Whitespace@32..33 Ident@33..38
     split 0..38..38
     quote `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Ident@26..31 Comma@31..32 Whitespace@32..33 Ident@33..38
     split 0..38..38
     quote `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Ident@26..31 Comma@31..32 Whitespace@32..33 Ident@33..38
     split 0..38..38
     quote `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Ident@26..31 Comma@31..32 Whitespace@32..33 Ident@33..38
     split 0..38..38
     quote `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Number@7..11 Comma@11..12 Whitespace@12..13 Number@13..16 Comma@16..17 Whitespace@17..18 Number@18..20 Comma@20..21 Whitespace@21..22 Number@22..24 Comma@24..25 Whitespace@25..26 Ident@26..31 Comma@31..32 Whitespace@32..33 Ident@33..38
     split 0..38..38
     quote `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | `SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc` | 'SELECT 0x1F, 1e5, .5, 5., 1_000, 12abc'
@@ -511,35 +511,35 @@ text "SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2"
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote "SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2" | "SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2" | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..8 Op@8..9 Op@9..10 Op@10..11 Str@11..16 Comma@16..17 Whitespace@17..18 Ident@18..19 Whitespace@19..20 Op@20..21 Op@21..22 Whitespace@22..23 Str@23..26 Comma@26..27 Whitespace@27..28 Ident@28..29 Whitespace@29..30 Op@30..31 Op@31..32 Whitespace@32..33 Ident@33..34 Comma@34..35 Whitespace@35..36 Ident@36..37 Whitespace@37..38 Op@38..39 Op@39..40 Whitespace@40..41 Ident@41..42 Comma@42..43 Whitespace@43..44 Ident@44..45 Whitespace@45..46 Op@46..47 Op@47..48 Whitespace@48..49 Ident@49..50 Comma@50..51 Whitespace@51..52 Ident@52..53 Whitespace@53..54 Op@54..55 Op@55..56 Whitespace@56..57 Ident@57..58 Comma@58..59 Whitespace@59..60 Op@60..61 Ident@61..62 Comma@62..63 Whitespace@63..64 Ident@64..65 Whitespace@65..66 Op@66..67 Op@67..68 Whitespace@68..69 Number@69..70
     split 0..70..70
     quote `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | `SELECT a->>'$.b', a -> 'c', a || b, a == b, a <> b, a != b, ~a, a << 2` | 'SELECT a->>''$.b'', a -> ''c'', a || b, a == b, a <> b, a != b, ~a, a << 2'
@@ -548,35 +548,35 @@ text "PRAGMA table_info(\"t\"); PRAGMA main.user_version = 3; PRAGMA foreign_key
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 QuotedIdent@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote "PRAGMA table_info(""t""); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)" | "PRAGMA table_info(""t""); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)" | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 Str@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 QuotedIdent@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 Str@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 Str@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 Str@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 Str@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 Str@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Ident@0..6 Whitespace@6..7 Ident@7..17 LParen@17..18 QuotedIdent@18..21 RParen@21..22 Semi@22..23 Whitespace@23..24 Ident@24..30 Whitespace@30..31 Ident@31..35 Dot@35..36 Ident@36..48 Whitespace@48..49 Op@49..50 Whitespace@50..51 Number@51..52 Semi@52..53 Whitespace@53..54 Ident@54..60 Whitespace@60..61 Ident@61..73 LParen@73..74 Number@74..75 RParen@75..76
     split 0..22..23 24..52..53 54..76..76
     quote `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | `PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)` | 'PRAGMA table_info("t"); PRAGMA main.user_version = 3; PRAGMA foreign_keys(1)'
@@ -585,35 +585,35 @@ text "SELECT [unclosed; SELECT 2"
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote "SELECT [unclosed; SELECT 2" | "SELECT [unclosed; SELECT 2" | 'SELECT [unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote `SELECT [unclosed; SELECT 2` | `SELECT [unclosed; SELECT 2` | 'SELECT [unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote `SELECT [unclosed; SELECT 2` | `SELECT [unclosed; SELECT 2` | 'SELECT [unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote `SELECT [unclosed; SELECT 2` | `SELECT [unclosed; SELECT 2` | 'SELECT [unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote `SELECT [unclosed; SELECT 2` | `SELECT [unclosed; SELECT 2` | 'SELECT [unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote `SELECT [unclosed; SELECT 2` | `SELECT [unclosed; SELECT 2` | 'SELECT [unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote `SELECT [unclosed; SELECT 2` | `SELECT [unclosed; SELECT 2` | 'SELECT [unclosed; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote `SELECT [unclosed; SELECT 2` | `SELECT [unclosed; SELECT 2` | 'SELECT [unclosed; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Op@7..8 Ident@8..16 Semi@16..17 Whitespace@17..18 Keyword@18..24 Whitespace@24..25 Number@25..26
     split 0..16..17 18..26..26
     quote `SELECT [unclosed; SELECT 2` | `SELECT [unclosed; SELECT 2` | 'SELECT [unclosed; SELECT 2'
@@ -622,35 +622,35 @@ text "SELECT \"unclosed; SELECT 2"
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..26
     split 0..26..26
     quote "SELECT ""unclosed; SELECT 2" | "SELECT ""unclosed; SELECT 2" | 'SELECT "unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..26
     split 0..26..26
     quote `SELECT "unclosed; SELECT 2` | `SELECT "unclosed; SELECT 2` | 'SELECT "unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..26
     split 0..26..26
     quote `SELECT "unclosed; SELECT 2` | `SELECT "unclosed; SELECT 2` | 'SELECT "unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..26
     split 0..26..26
     quote `SELECT "unclosed; SELECT 2` | `SELECT "unclosed; SELECT 2` | 'SELECT "unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..26
     split 0..26..26
     quote `SELECT "unclosed; SELECT 2` | `SELECT "unclosed; SELECT 2` | 'SELECT "unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..26
     split 0..26..26
     quote `SELECT "unclosed; SELECT 2` | `SELECT "unclosed; SELECT 2` | 'SELECT "unclosed; SELECT 2'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..26
     split 0..26..26
     quote `SELECT "unclosed; SELECT 2` | `SELECT "unclosed; SELECT 2` | 'SELECT "unclosed; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Str@7..26
     split 0..26..26
     quote `SELECT "unclosed; SELECT 2` | `SELECT "unclosed; SELECT 2` | 'SELECT "unclosed; SELECT 2'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 QuotedIdent@7..26
     split 0..26..26
     quote `SELECT "unclosed; SELECT 2` | `SELECT "unclosed; SELECT 2` | 'SELECT "unclosed; SELECT 2'
@@ -659,35 +659,35 @@ text "SELECT abc$def, été FROM t"
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote "SELECT abc$def, été FROM t" | "SELECT abc$def, été FROM t" | 'SELECT abc$def, été FROM t'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote `SELECT abc$def, été FROM t` | `SELECT abc$def, été FROM t` | 'SELECT abc$def, été FROM t'
-  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote `SELECT abc$def, été FROM t` | `SELECT abc$def, été FROM t` | 'SELECT abc$def, été FROM t'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: true, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote `SELECT abc$def, été FROM t` | `SELECT abc$def, été FROM t` | 'SELECT abc$def, été FROM t'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: Read, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote `SELECT abc$def, été FROM t` | `SELECT abc$def, été FROM t` | 'SELECT abc$def, été FROM t'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotKnown, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote `SELECT abc$def, été FROM t` | `SELECT abc$def, été FROM t` | 'SELECT abc$def, été FROM t'
-  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true })
+  MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: true, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote `SELECT abc$def, été FROM t` | `SELECT abc$def, été FROM t` | 'SELECT abc$def, été FROM t'
-  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote `SELECT abc$def, été FROM t` | `SELECT abc$def, été FROM t` | 'SELECT abc$def, été FROM t'
-  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false })
+  MariaDb(MySqlMode { ansi_quotes: true, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false })
     lex Keyword@0..6 Whitespace@6..7 Ident@7..14 Comma@14..15 Whitespace@15..16 Ident@16..21 Whitespace@21..22 Keyword@22..26 Whitespace@26..27 Ident@27..28
     split 0..28..28
     quote `SELECT abc$def, été FROM t` | `SELECT abc$def, été FROM t` | 'SELECT abc$def, été FROM t'

@@ -112,6 +112,7 @@ fn mysql_modes() -> Vec<MySqlMode> {
                 no_backslash_escapes: bits & 2 != 0,
                 dollar_quotes,
                 ignore_space: bits & 4 != 0,
+                foreign_charset: false,
             });
         }
     }

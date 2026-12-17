@@ -8,6 +8,7 @@ const MODE: MySqlMode = MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::Read,
     ignore_space: false,
+    foreign_charset: false,
 };
 const MYSQL: Greeting = Greeting { mariadb: false, handshake: Version::new(8, 4, 0) };
 
@@ -581,7 +582,7 @@ fn reported_dialect(greeting: (u16, u16, u16), line: &str) -> Dialect {
     };
     let report = crate::engine::judge(&g, Some(mysql_async::Value::Bytes(line.as_bytes().to_vec()))).expect("a line");
     let facts = crate::engine::facts(&g, &report, Some(true));
-    let datarig_core::sql::dialect::Language::Sql(d) = crate::engine::derive(&facts, &Tracked::default()).language;
+    let datarig_core::sql::dialect::Language::Sql(d) = crate::engine::derive(&facts, &Tracked::utf8()).language;
     d
 }
 

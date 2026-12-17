@@ -1832,3 +1832,65 @@ async fn a_command_judged_otherwise_than_the_session_judges_it_is_not_sent() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A session whose server (or a proxy in front of it) reports no session state still follows its
+/// client character set: it asks it at connect, and again after a statement that may have set it,
+/// so the session's language says a foreign set (`gbk`) and the one it reads (`utf8mb4`) again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreported_client_charset_is_asked() {
+    use datarig_core::sql::dialect::MySqlMode;
+    let test = "an_unreported_client_charset_is_asked";
+    let Some(url) = my_url(test) else { return };
+    let proxy = Proxy::start(&upstream(&url)).await;
+    // The session's set-up asks for no report at all.
+    proxy.fault_start(
+        "SET NAMES utf8mb4, SESSION session_track_system_variables",
+        Fault::Instead("SET NAMES utf8mb4, SESSION session_track_system_variables = ''".into()),
+    );
+    let (tx, mut rx) = unbounded_channel();
+    let o = ConnectOptions::new(PAGE, SessionRole::Query, &format!("x8{}-{test}", std::process::id()));
+    let session = MyDriver.connect(&profile(&proxy.url(&url), "mysql"), SessionRole::Query, o, tx);
+    let mut said: Option<MySqlMode> = None;
+    async fn next(rx: &mut tokio::sync::mpsc::UnboundedReceiver<DbEvent>) -> DbEvent {
+        tokio::time::timeout(Duration::from_secs(30), rx.recv()).await.expect("an answer").expect("open")
+    }
+    loop {
+        match next(&mut rx).await {
+            DbEvent::Language(Language::Sql(Dialect::MySql(m) | Dialect::MariaDb(m))) => said = Some(m),
+            DbEvent::Connected => break,
+            DbEvent::ConnectFailed { error, .. } => panic!("{error:?}"),
+            _ => {}
+        }
+    }
+    assert!(!proxy.fault_pending(), "the set-up went as the proxy changed it");
+    assert!(said.is_some_and(|m| !m.foreign_charset), "{said:?}");
+    for (id, (sql, foreign)) in (1..).zip([("SET NAMES gbk", true), ("SET NAMES utf8mb4", false)]) {
+        let statements = vec![sql.to_string()];
+        session.send(DbCommand::Execute {
+            max_rows: None,
+            id,
+            statements,
+            paging: PagingMode::NoHold,
+            tx: TxRule::Auto,
+        });
+        let mut mode = None;
+        loop {
+            match next(&mut rx).await {
+                DbEvent::Language(Language::Sql(Dialect::MySql(m) | Dialect::MariaDb(m))) => mode = Some(m),
+                DbEvent::Done { id: i, .. } if i == id => break,
+                DbEvent::Failed { error, .. } => panic!("{sql}: {error:?}"),
+                _ => {}
+            }
+        }
+        assert_eq!(mode.map(|m| m.foreign_charset), Some(foreign), "{sql}");
+    }
+    // Each switch is followed by a question that reads the client's set: the set alone, or, on a
+    // session whose text is not read (every statement may then run code of the server's), all
+    // the values the session follows.
+    let log = proxy.queries();
+    for sql in ["SET NAMES gbk", "SET NAMES utf8mb4"] {
+        let at = log.iter().position(|q| q == sql).unwrap_or_else(|| panic!("{sql}: {log:?}"));
+        let next = log.get(at + 1).map(String::as_str).unwrap_or("");
+        assert!(next.starts_with("SELECT ") && next.ends_with("@@SESSION.character_set_client"), "{sql}: {log:?}");
+    }
+}

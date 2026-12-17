@@ -302,3 +302,26 @@ fn line_comments_holding_executable_comments_are_kept() {
     assert_eq!(bodies_in("SELECT 1 -- note\n", Dialect::Postgres), ["SELECT 1"]);
     assert_eq!(bodies_in("SELECT 1 # note\n", Dialect::MySql(mysql)), ["SELECT 1"]);
 }
+
+/// On a session whose client character set the lexer does not read, a MySQL text is not cut:
+/// all of it is one statement, without the blanks around it and a last `;`; a text of blanks and
+/// comments alone is none. Back in a set it reads, it is cut as before.
+#[test]
+fn a_foreign_client_charset_keeps_the_text_whole() {
+    use crate::sql::dialect::MySqlMode;
+    let foreign = MySqlMode { foreign_charset: true, ..MySqlMode::default() };
+    for d in [Dialect::MySql(foreign), Dialect::MariaDb(foreign)] {
+        let src = "  SELECT 1;\nSELECT 'a;b';  \n";
+        let st = split_in(src, d);
+        assert_eq!(st.len(), 1, "{d:?}");
+        assert_eq!(st[0].body(src), "SELECT 1;\nSELECT 'a;b'");
+        assert_eq!(&src[st[0].start..st[0].end], "SELECT 1;\nSELECT 'a;b';");
+        assert_eq!(split_in("SELECT 1", d)[0].body("SELECT 1"), "SELECT 1");
+        assert!(split_in("  -- note\n/* more */ ", d).is_empty());
+        assert!(split_in("", d).is_empty());
+        // A comment after the last `;` is left out with it.
+        let src = "SELECT 1;\nSELECT 2; -- done\n";
+        assert_eq!(split_in(src, d)[0].body(src), "SELECT 1;\nSELECT 2");
+        assert_eq!(split_in(src, Dialect::MySql(MySqlMode::default())).len(), 2);
+    }
+}

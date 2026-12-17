@@ -38,7 +38,7 @@ fn table() -> Vec<Row> {
 fn derived_answers_per_engine_and_version() {
     for (g, explain, edit, dollar_quotes, mariadb) in table() {
         for own in [Some(true), Some(false), None] {
-            let d = derive(&facts(&g, &VersionReport::agreeing(&g), own), &Tracked::default());
+            let d = derive(&facts(&g, &VersionReport::agreeing(&g), own), &Tracked::utf8());
             assert_eq!(d.explain, explain, "{g:?}");
             assert_eq!(d.edit, edit, "{g:?}");
             let dollar_quotes = if dollar_quotes { DollarQuotes::Read } else { DollarQuotes::NotRead };
@@ -48,7 +48,7 @@ fn derived_answers_per_engine_and_version() {
         }
     }
     // The session's sql mode is the session's: the server's answers stay.
-    let tracked = Tracked { sql_mode: Some("ANSI_QUOTES,NO_BACKSLASH_ESCAPES".into()), ..Tracked::default() };
+    let tracked = Tracked { sql_mode: Some("ANSI_QUOTES,NO_BACKSLASH_ESCAPES".into()), ..Tracked::utf8() };
     let g = maria(11, 4, 13);
     let d = derive(&facts(&g, &VersionReport::agreeing(&g), Some(true)), &tracked);
     let mode = MySqlMode { ansi_quotes: true, no_backslash_escapes: true, ..MySqlMode::default() };
@@ -62,7 +62,7 @@ fn per_server_capabilities_are_the_drivers_with_the_servers_answers() {
     assert_eq!(CAPABILITIES.explain, Some(ExplainFormat::MySqlTree));
     assert_eq!(CAPABILITIES.edit, Some(EditFormat::MySql(MySqlEdit { nowait: true })));
     for (g, ..) in table() {
-        let d = derive(&facts(&g, &VersionReport::agreeing(&g), None), &Tracked::default());
+        let d = derive(&facts(&g, &VersionReport::agreeing(&g), None), &Tracked::utf8());
         let c = d.capabilities;
         assert_eq!((c.explain, c.edit), (d.explain, d.edit), "{g:?}");
         let rest = Capabilities { explain: CAPABILITIES.explain, edit: CAPABILITIES.edit, ..c };
@@ -92,7 +92,7 @@ fn the_greeting_of_facts_is_the_sessions() {
     assert_eq!(Greeting::of(&pg), Greeting::UNREAD);
     assert_eq!(Greeting::UNREAD.handshake, Version::new(0, 0, 0));
     assert!(Greeting::UNREAD.check().is_err());
-    let d = derive(&pg, &Tracked::default());
+    let d = derive(&pg, &Tracked::utf8());
     assert_eq!((d.explain, d.edit), (None, None));
     // The engine's plan rules give PostgreSQL's facts its JSON; this driver's sessions say none.
     assert_eq!(datarig_core::engine::plan_of(&pg), Fact::Known(ExplainFormat::PostgresJson));
@@ -234,7 +234,7 @@ fn legacy_answers_follow_the_greeting_when_the_line_names_the_other_engine() {
             // Everything a session says and sends follows the greeting, as when both agree.
             assert_eq!(Greeting::of(&f), g, "{g:?}");
             let agreeing = facts(&g, &VersionReport::agreeing(&g), own);
-            let tracked = Tracked { sql_mode: Some("ANSI_QUOTES".into()), ..Tracked::default() };
+            let tracked = Tracked { sql_mode: Some("ANSI_QUOTES".into()), ..Tracked::utf8() };
             let (d, a) = (derive(&f, &tracked), derive(&agreeing, &tracked));
             let language = match greeting_reads == line_reads {
                 true => a.language,
@@ -271,7 +271,7 @@ fn the_mysql_edit_writer_reads_the_greeting_whatever_the_line_names() {
                 Fact::Known(format) => Some(*format),
                 Fact::No(_) | Fact::Unknown(_) => None,
             };
-            let d = derive(&f, &Tracked::default());
+            let d = derive(&f, &Tracked::utf8());
             assert_eq!((d.edit, d.capabilities.edit), (derived, derived), "{g:?} {own:?}");
         }
     }
@@ -308,7 +308,7 @@ fn the_plan_format_follows_the_greeting_on_every_facts_shape() {
             for own in [Some(true), Some(false), None] {
                 let f = facts(&g, &report, own);
                 assert_eq!(f.version, version, "{g:?} {}", report.line);
-                let d = derive(&f, &Tracked::default());
+                let d = derive(&f, &Tracked::utf8());
                 assert_eq!((d.explain, d.capabilities.explain), (explain, explain), "{g:?} {} {own:?}", report.line);
             }
         }
@@ -867,7 +867,7 @@ fn derived_words() -> String {
         let line = |l: &str| judge(&g, Some(Value::Bytes(l.as_bytes().to_vec()))).expect("a line");
         for report in [VersionReport::agreeing(&g), line(other_number), line(no_number), line(other_engine)] {
             for own in [Some(true), Some(false), None] {
-                let d = derive(&facts(&g, &report, own), &Tracked::default());
+                let d = derive(&facts(&g, &report, own), &Tracked::utf8());
                 let _ = writeln!(out, "{} {:?} {own:?}: {:?} {:?}", g.label(), report.line, d.explain, d.edit);
             }
         }
@@ -879,7 +879,7 @@ fn derived_words() -> String {
         topology: Fact::Known(Topology::Direct),
         detail: EngineFacts::Postgres(PgFacts::default()),
     };
-    let d = derive(&pg, &Tracked::default());
+    let d = derive(&pg, &Tracked::utf8());
     let _ = writeln!(out, "PostgreSQL 17.2: {:?} {:?}", d.explain, d.edit);
     out
 }

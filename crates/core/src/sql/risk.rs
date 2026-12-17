@@ -264,6 +264,9 @@ pub enum Danger {
     /// MySQL: reads or writes a file of the server or of the client (`LOAD DATA`, `SELECT …
     /// INTO OUTFILE`/`DUMPFILE`).
     FileAccess,
+    /// MySQL: the session's client character set is not one the classifier reads the text in
+    /// ([`crate::sql::dialect::MySqlMode::foreign_charset`]): what the text does is not known.
+    ClientCharset,
 }
 
 /// What a statement may do.
@@ -391,6 +394,9 @@ pub enum ReadOnlyBlock {
     Locks,
     /// It reads or writes a file ([`Danger::FileAccess`]).
     FileAccess,
+    /// The session's client character set keeps the app from reading it ([`Danger::ClientCharset`]):
+    /// a new session starts in one it reads.
+    ClientCharset,
 }
 
 /// Why a statement needs a confirmation before it runs.
@@ -605,6 +611,7 @@ impl Risk {
     /// named as written. With the default context the answer is [`Risk::read_only`]'s.
     pub fn read_only_in(&self, cx: &ReadOnlyContext) -> Result<(), ReadOnlyBlock> {
         match self.danger {
+            Some(Danger::ClientCharset) => return Err(ReadOnlyBlock::ClientCharset),
             Some(Danger::Unparsed) => return Err(ReadOnlyBlock::Unparsed),
             Some(Danger::TooComplex) => return Err(ReadOnlyBlock::TooComplex),
             // The server's read-only transaction does not stop them.

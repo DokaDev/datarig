@@ -37,6 +37,7 @@ pub fn split_in(src: &str, d: Dialect) -> Vec<Statement> {
 /// [`lex_from`]): what ends a statement is the terminator in effect there.
 pub fn split_from(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
     match d {
+        Dialect::MySql(m) | Dialect::MariaDb(m) if m.foreign_charset => return unsplit(src, d, state),
         Dialect::Postgres | Dialect::MySql(_) | Dialect::MariaDb(_) => {}
         // A trigger's body is cut as the library cuts it; its text has no state of the client's.
         Dialect::Sqlite => return split_sqlite(src),
@@ -66,6 +67,22 @@ pub fn split_from(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
         out.push(Statement { start: s, body_end, end: body_end });
     }
     out
+}
+
+/// The statements of MySQL text `src` on a session whose client character set the lexer does not
+/// read as the server does ([`super::dialect::MySqlMode::foreign_charset`]): where a statement
+/// ends is not known, so all of the text is one statement, from its first character that is not
+/// blank to the end of the last statement the lexer finds (what follows it, a last `;` and the
+/// blanks and comments after it, is left out); none when the lexer finds only blanks and comments.
+fn unsplit(src: &str, d: Dialect, state: LexState) -> Vec<Statement> {
+    let read = match d {
+        Dialect::MySql(m) => Dialect::MySql(super::dialect::MySqlMode { foreign_charset: false, ..m }),
+        Dialect::MariaDb(m) => Dialect::MariaDb(super::dialect::MySqlMode { foreign_charset: false, ..m }),
+        Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => d,
+    };
+    let Some(last) = split_from(src, read, state).pop() else { return Vec::new() };
+    let start = (src.len() - src.trim_start().len()).min(last.start);
+    vec![Statement { start, body_end: last.body_end, end: last.end }]
 }
 
 /// The statements of SQLite text `src`, as the library cuts it: on `;` outside strings, names,
