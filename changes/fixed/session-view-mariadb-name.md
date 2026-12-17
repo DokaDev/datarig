@@ -1,1 +1,0 @@
-- `:session` now names MariaDB on a MariaDB profile or session instead of showing MySQL.
