@@ -932,6 +932,56 @@ fn the_focused_card_names_its_references_in_its_own_width() {
     }
 }
 
+/// At minimum width, a focused card preserves both ends of referenced table
+/// names for nullable and non-nullable columns.
+#[test]
+fn the_focused_card_names_its_references_at_minimum_width() {
+    let (k, g) = ledger().graph();
+
+    let (focused, _, _, _) = layout_in(
+        &k,
+        &g,
+        ENTRY,
+        Density::Keys,
+        Fit::Short,
+        None,
+        [MIN_W, START_MIN_W, MIN_W],
+        Some(Node::Table(BATCH)),
+    )
+    .expect("a layout");
+
+    check(&focused);
+
+    let (_, batch) = card(&focused, "ledger_batch");
+    assert_eq!(batch.w, MIN_W);
+
+    // Nullable column
+    assert!(batch.rows[2].nullable());
+
+    let note = batch.rows[2].note.clone().unwrap_or_default();
+    assert!(note.starts_with("→ a") && note.contains('…') && note.ends_with('n'), "{note}");
+
+    // Non-nullable column
+    assert!(!batch.rows[1].nullable());
+
+    let note = batch.rows[1].note.clone().unwrap_or_default();
+    assert!(note.starts_with("→ s") && note.contains('…') && note.ends_with('w'), "{note}");
+
+    for r in &batch.rows {
+        let slot = text::width(&r.slot(batch.typed));
+        assert!(text::width(&r.text) + 1 + slot <= batch.w - ROW_FRAME, "{} {}", r.text, r.slot(batch.typed));
+    }
+
+    // Unfocused cards do not show referenced table name
+    let (plain, _, _, _) =
+        layout_in(&k, &g, ENTRY, Density::Keys, Fit::Short, None, [MIN_W, START_MIN_W, MIN_W], None).expect("a layout");
+
+    check(&plain);
+
+    let (_, batch) = card(&plain, "ledger_batch");
+    assert_eq!(batch.rows[2].note.as_deref(), Some("→"));
+}
+
 /// A lane sharing a narrow view keeps the width a card of a table the keys do not hold needs,
 /// its bottom border saying why in words.
 #[test]
