@@ -1016,6 +1016,9 @@ fn natural_width(c: &TableCard, density: Density, typed: bool, short: bool, note
 /// other than the start's, unless `focused`; on those two its table is cut instead, once the
 /// name is down to half the row.
 fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
+    // Enough cells for both ends of a truncated table name to be visible
+    const MIN_TABLE_W: usize = 3;
+
     c.w = w;
     let frame = if density == Density::Names { NAME_FRAME } else { TITLE_FRAME };
     c.title = text::cut_middle(&c.title, w.saturating_sub(frame));
@@ -1031,11 +1034,23 @@ fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
         if text::width(&r.text) + 1 + slot <= room {
             continue;
         }
-        let name = text::width(&r.text).min(room / 2).max(1);
+
+        let tail = if r.nullable() { 2 } else { 0 };
+
+        let mut name = text::width(&r.text).min(room / 2).max(1);
+
+        if focused && let Some(note) = &r.note {
+            let table = note.strip_prefix(ARROW).map_or(note.as_str(), str::trim_start);
+            let table_width = text::width(table).min(MIN_TABLE_W);
+
+            let required = 1 + text::width(ARROW) + 1 + tail + table_width;
+
+            name = name.min(room.saturating_sub(required)).max(1);
+        }
+
         if let Some(note) = &r.note
             && (!names_table || name + 1 + slot > room)
         {
-            let tail = if r.nullable() { 2 } else { 0 };
             let table = note.strip_prefix(ARROW).map_or(note.as_str(), str::trim_start);
             let fits = room.saturating_sub(name + 1 + text::width(ARROW) + 1 + tail);
             r.note = Some(match names_table && fits > 0 {
