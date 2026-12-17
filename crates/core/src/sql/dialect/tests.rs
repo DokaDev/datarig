@@ -88,6 +88,7 @@ fn literals_open_by_dialect() {
             no_backslash_escapes,
             dollar_quotes: DollarQuotes::Read,
             ignore_space: false,
+            foreign_charset: false,
         })
     };
     assert_eq!(my(false, false).literal_open("", "'a'"), open(0, '\'', true));
@@ -133,6 +134,7 @@ fn literal_bodies_round_trip() {
             no_backslash_escapes: bits & 2 != 0,
             dollar_quotes: if bits & 4 != 0 { DollarQuotes::Read } else { DollarQuotes::NotRead },
             ignore_space: false,
+            foreign_charset: false,
         };
         dialects.push(Dialect::MySql(m));
     }
@@ -198,6 +200,7 @@ fn every_mode() -> Vec<MySqlMode> {
             no_backslash_escapes: b & 2 != 0,
             dollar_quotes: if b & 4 != 0 { DollarQuotes::Read } else { DollarQuotes::NotRead },
             ignore_space: b & 8 != 0,
+            foreign_charset: false,
         })
         .collect()
 }

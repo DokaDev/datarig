@@ -14,6 +14,7 @@ use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::profile::dsn::{self, Scheme};
 use datarig_core::sql::dialect::{DollarQuotes, MySqlMode};
+use datarig_core::sql::risk::mysql::reads_as_lexed;
 use datarig_core::tls::{Encryption, TlsProblem, TlsSettings};
 use datarig_core::transport::{BoxedStream, DialerRef};
 use mysql_async::prelude::Queryable;
@@ -385,7 +386,8 @@ pub(crate) fn init_sql(names: &SessionNames, s: &Settings) -> String {
         "NAMES utf8mb4".to_string(),
         format!(
             "SESSION session_track_system_variables = \
-             'sql_mode,{ro},sql_select_limit,time_zone,character_set_results,character_set_connection,{iso}'"
+             'sql_mode,{ro},sql_select_limit,time_zone,character_set_results,character_set_connection,\
+             character_set_client,{iso}'"
         ),
         "SESSION session_track_schema = ON".to_string(),
         "SESSION sql_mode = @@SESSION.sql_mode".to_string(),
@@ -394,6 +396,7 @@ pub(crate) fn init_sql(names: &SessionNames, s: &Settings) -> String {
         "SESSION time_zone = @@SESSION.time_zone".to_string(),
         "SESSION character_set_results = @@SESSION.character_set_results".to_string(),
         "SESSION character_set_connection = @@SESSION.character_set_connection".to_string(),
+        "SESSION character_set_client = @@SESSION.character_set_client".to_string(),
         // The isolation level, reported back as it is: only a level the server reports is
         // known, as only a server that reports it says when it changes.
         format!("SESSION {iso} = @@SESSION.{iso}"),
@@ -430,9 +433,51 @@ pub(crate) fn init_sql(names: &SessionNames, s: &Settings) -> String {
 }
 
 /// What a statement that ran code of the server's may have changed in the session without
-/// reporting it, asked in one statement: the sql mode, the time zone and the character sets.
+/// reporting it, asked in one statement: the sql mode, the time zone and the character sets
+/// (the client's last).
 pub(crate) const ASK_VALUES: &str = "SELECT @@SESSION.sql_mode, @@SESSION.time_zone, \
-     IFNULL(@@SESSION.character_set_results, ''), @@SESSION.character_set_connection";
+     IFNULL(@@SESSION.character_set_results, ''), @@SESSION.character_set_connection, \
+     @@SESSION.character_set_client";
+
+/// What a statement that may have set the session's client character set without the server
+/// reporting it ([`may_set_client_charset`]) asks it with.
+pub(crate) const ASK_CLIENT_CHARSET: &str = "SELECT @@SESSION.character_set_client";
+
+/// Whether statement `sql` may set the session's client character set: a `SET` (its first word,
+/// also inside an executable comment `/*! … */` or `/*M! … */`) that names `NAMES`, `CHARACTER
+/// SET`, `CHARSET` or `character_set_client`, in any case or form. The session asks the set after
+/// one when the server did not report it ([`Tracked::client_reported`]); any other statement
+/// sends nothing more (a read keeps what `FOUND_ROWS()`, `ROW_COUNT()` and the diagnostics say
+/// of it). Code of the server's (`CALL`, `EXECUTE`) is asked about on its own (`query`'s
+/// `runs_server_code`).
+pub(crate) fn may_set_client_charset(sql: &str) -> bool {
+    let lower = sql.to_ascii_lowercase();
+    leading_word(&lower) == "set" && ["names", "charset", "character"].iter().any(|w| lower.contains(w))
+}
+
+/// The first word of statement `sql` past blanks, comments and the opening of an executable
+/// comment (`/*!`, `/*M!`, with its version), as written.
+fn leading_word(sql: &str) -> &str {
+    let mut rest = sql;
+    loop {
+        rest = rest.trim_start();
+        if let Some(r) =
+            rest.strip_prefix("/*!").or_else(|| rest.strip_prefix("/*M!").or_else(|| rest.strip_prefix("/*m!")))
+        {
+            rest = r.trim_start_matches(|c: char| c.is_ascii_digit());
+        } else if let Some(r) = rest.strip_prefix("/*") {
+            rest = r.split_once("*/").map_or("", |(_, after)| after);
+        } else if rest.starts_with('#')
+            || (rest.starts_with("--") && rest[2..].starts_with(|c: char| c.is_whitespace()))
+        {
+            rest = rest.split_once('\n').map_or("", |(_, after)| after);
+        } else {
+            break;
+        }
+    }
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+    &rest[..end]
+}
 
 /// The statement a read-only session holds its mode with after each statement of the user's
 /// text, its read-only named as `names` says: it sets the session's read-only on again (and with
@@ -442,6 +487,10 @@ pub(crate) fn hold_read_only(names: &SessionNames) -> String {
     let ro = names.read_only_var();
     format!("SET SESSION {ro} = IF(@@SESSION.{ro} = 1, 'ON', 'not on')")
 }
+
+/// What [`ASK_VALUES`] answers: the sql mode, the time zone, and the character sets of the
+/// results, the connection and the client.
+pub(crate) type AskedValues = (String, String, String, String, String);
 
 /// What the server reported of the session (its session state tracking), as far as the driver
 /// follows it; `None`: not reported yet.
@@ -461,6 +510,12 @@ pub(crate) struct Tracked {
     /// at connect sets, until the server reports another).
     pub(crate) results_charset: Option<String>,
     pub(crate) connection_charset: Option<String>,
+    /// `character_set_client`: the set the server reads the session's text in (`utf8mb4`, which
+    /// `SET NAMES` at connect sets, until the server reports another). Not one the lexer reads
+    /// as the server does, or not known ([`Tracked::mode`]): the text is not read.
+    pub(crate) client_charset: Option<String>,
+    /// Whether the last OK packet [`Tracked::update`] took reported `character_set_client`.
+    pub(crate) client_reported: bool,
     /// The next transaction has settings of its own, or may have, which the server does not
     /// report: a statement set them, or may have, since a transaction last started or ended
     /// (`query::sets_next_transaction`). A read of the app's own outside a transaction would
@@ -485,8 +540,16 @@ pub(crate) struct Tracked {
 }
 
 impl Tracked {
+    /// What a session set up as the app sets it up reports first: nothing but its client
+    /// character set, `utf8mb4`.
+    #[cfg(test)]
+    pub(crate) fn utf8() -> Self {
+        Tracked { client_charset: Some("utf8mb4".into()), ..Tracked::default() }
+    }
+
     /// Take what the last OK packet of `conn` reports.
     pub(crate) fn update(&mut self, conn: &Conn) {
+        self.client_reported = false;
         let Some(ok) = conn.last_ok_packet() else { return };
         let Ok(changes) = ok.session_state_info() else { return };
         for change in changes {
@@ -505,6 +568,10 @@ impl Tracked {
                             "time_zone" => self.time_zone = Some(value),
                             "character_set_results" => self.results_charset = Some(value),
                             "character_set_connection" => self.connection_charset = Some(value),
+                            "character_set_client" => {
+                                self.client_charset = Some(value);
+                                self.client_reported = true;
+                            }
                             "transaction_isolation" | "tx_isolation" => {
                                 self.isolation = Some(value);
                                 self.isolation_lost = false;
@@ -576,11 +643,12 @@ impl Tracked {
     }
 
     /// What [`ASK_VALUES`] answered.
-    pub(crate) fn set_asked(&mut self, (mode, zone, results, connection): (String, String, String, String)) {
+    pub(crate) fn set_asked(&mut self, (mode, zone, results, connection, client): AskedValues) {
         self.sql_mode = Some(mode);
         self.time_zone = Some(zone);
         self.results_charset = Some(results);
         self.connection_charset = Some(connection);
+        self.client_charset = Some(client);
     }
 
     /// The session's values are not known any more: reported as [`SessionValues::UNKNOWN`], which
@@ -588,6 +656,7 @@ impl Tracked {
     pub(crate) fn forget_values(&mut self) {
         let unknown = || Some(SessionValues::UNKNOWN.to_string());
         (self.time_zone, self.results_charset, self.connection_charset) = (unknown(), unknown(), unknown());
+        self.client_charset = unknown();
     }
 
     /// The mode the session's text is read in, on a server that reads dollar quotes as
@@ -600,6 +669,8 @@ impl Tracked {
             dollar_quotes,
             // Only a reported `IGNORE_SPACE` counts: unknown reads as off, which refuses more.
             ignore_space: flags.contains(&"IGNORE_SPACE"),
+            // Only a reported set the lexer reads as the server does counts: unknown is foreign.
+            foreign_charset: !self.client_charset.as_deref().is_some_and(reads_as_lexed),
         }
     }
 }
@@ -634,7 +705,8 @@ pub(crate) fn ask_unreported(names: &SessionNames) -> String {
     let ro = names.read_only_var();
     format!(
         "SELECT @@SESSION.sql_mode, CAST(@@SESSION.{ro} AS CHAR), @@SESSION.time_zone, \
-         IFNULL(@@SESSION.character_set_results, ''), @@SESSION.character_set_connection"
+         IFNULL(@@SESSION.character_set_results, ''), @@SESSION.character_set_connection, \
+         @@SESSION.character_set_client"
     )
 }
 
@@ -815,6 +887,10 @@ pub(crate) async fn open(
             return Err((error, false));
         }
         tracked.update(&conn);
+        // One that may have set the client's character set unreported: asked below.
+        if !tracked.client_reported && may_set_client_charset(sql) {
+            tracked.client_charset = None;
+        }
         // Settings for the next transaction only, which the server does not report.
         let dialect = crate::engine::dialect(&greeting, tracked.mode(dollar_quotes));
         if crate::query::sets_next_transaction(sql, dialect, judged) != crate::query::SetsNext::No {
@@ -843,15 +919,20 @@ pub(crate) async fn open(
     }
     let read_only = settings.read_only || matches!(settings.role, SessionRole::Meta | SessionRole::Monitor);
     // A server (or a proxy in front of it) that did not report them is asked.
-    if tracked.sql_mode.is_none() || tracked.values().is_none() || (read_only && tracked.read_only.is_none()) {
-        let row: Option<(String, String, String, String, String)> =
+    if tracked.sql_mode.is_none()
+        || tracked.values().is_none()
+        || tracked.client_charset.is_none()
+        || (read_only && tracked.read_only.is_none())
+    {
+        let row: Option<(String, String, String, String, String, String)> =
             conn.query_first(ask_unreported(&names)).await.map_err(|e| (my_error(&e), false))?;
-        if let Some((mode, ro, zone, results, connection)) = row {
+        if let Some((mode, ro, zone, results, connection, client)) = row {
             tracked.sql_mode = Some(mode);
             tracked.read_only = Some(on(&ro));
             tracked.time_zone = Some(zone);
             tracked.results_charset = Some(results);
             tracked.connection_charset = Some(connection);
+            tracked.client_charset = Some(client);
         }
     }
     // What the server reported is not trusted to say no: a value that is missing or not on is

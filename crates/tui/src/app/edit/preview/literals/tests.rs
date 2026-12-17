@@ -6,6 +6,7 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 
 fn text(part: Part, c: &str, v: &str) -> (Part, String, Decoded) {

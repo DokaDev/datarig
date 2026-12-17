@@ -1,6 +1,6 @@
 use super::*;
 use crate::sql::risk::mariadb::MARIADB_NOT_RESERVED;
-use crate::sql::risk::{Classifier, ReadOnlyBlock, TxStep};
+use crate::sql::risk::{Classifier, ReadOnlyBlock, TxStep, Why};
 
 include!("corpus.rs");
 
@@ -9,6 +9,7 @@ const MODE: MySqlMode = MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 };
 /// MySQL's judge in the default mode.
 const MYSQL: Judge = Judge::mysql(MODE);
@@ -60,6 +61,7 @@ fn render(r: &Risk) -> String {
             Danger::DynamicSql => "dynamic-sql",
             Danger::ServerCommand => "server-command",
             Danger::FileAccess => "file-access",
+            Danger::ClientCharset => "client-charset",
         };
         let how = match r.no_where {
             Some(NoWhere::Missing) => ":missing",
@@ -396,6 +398,7 @@ fn no_text_makes_the_classifier_panic() {
             no_backslash_escapes: true,
             dollar_quotes: DollarQuotes::Read,
             ignore_space: false,
+            foreign_charset: false,
         },
     ];
     let mut texts: Vec<&str> = CORPUS.iter().map(|(sql, _)| *sql).collect();
@@ -1764,4 +1767,47 @@ fn a_period_bound_takes_a_sequence_value() {
     }
     let (ws, _) = words("DELETE FROM shop.nextval WHERE id = 1", MARIADB).unwrap_or_else(|_| panic!());
     assert!(!advances_sequence(&ws, MARIADB));
+}
+
+/// The client character sets in which the server reads the text as the lexer does: UTF-8, in
+/// any case. Every other set, and any name not known, is not.
+#[test]
+fn only_utf8_client_charsets_read_as_lexed() {
+    for cs in ["utf8mb4", "UTF8MB4", "utf8mb3", "utf8"] {
+        assert!(reads_as_lexed(cs), "{cs}");
+    }
+    for cs in [
+        "latin1", "ascii", "binary", "cp1251", "koi8r", "swe7", "gbk", "GBK", "big5", "sjis", "cp932", "gb18030",
+        "gb2312", "ujis", "eucjpms", "euckr", "ucs2", "utf16", "utf16le", "utf32", "", "?", "utf8mb5", "latin",
+    ] {
+        assert!(!reads_as_lexed(cs), "{cs}");
+    }
+}
+
+/// On a session whose client character set the lexer does not read, no text is read: every
+/// statement asks (a plain read too), on MySQL and on MariaDB, and none may run again or be
+/// counted; back in a set it reads, the same text reads as before.
+#[test]
+fn a_foreign_client_charset_makes_every_statement_ask() {
+    let foreign = MySqlMode { foreign_charset: true, ..MODE };
+    for judge in [Judge::mysql(foreign), Judge::mariadb(foreign), Judge::mysql(foreign).with_sibling()] {
+        for sql in ["SELECT 1", "SELECT * FROM t WHERE a = 'x'", "SHOW TABLES", "SET NAMES utf8mb4", "COMMIT", ""] {
+            let r = classify(sql, judge);
+            assert_eq!(r.danger, Some(Danger::ClientCharset), "{sql}: {r:?}");
+            assert_eq!(r.class, Class::Unknown, "{sql}");
+            assert_eq!(r.confirm(false), Some(Why::Danger(Danger::ClientCharset)), "{sql}");
+            assert_eq!(r.read_only(), Err(ReadOnlyBlock::ClientCharset), "{sql}");
+        }
+        assert_eq!(repeatable("SELECT a FROM t", judge), Err(NotRepeatable::Unreadable));
+        assert_eq!(count_query("SELECT a FROM t", judge), Err(NotRepeatable::Unreadable));
+        assert_eq!(named("SELECT a FROM t", judge), None);
+        assert_eq!(called("SELECT f(1)", judge), None);
+    }
+    let lang = crate::sql::dialect::Language::Sql(Dialect::MySql(foreign));
+    let mut c = Classifier::new(lang);
+    assert_eq!(c.classify("SELECT 1").confirm(false), Some(Why::Danger(Danger::ClientCharset)));
+    assert_eq!(c.tx_step("SELECT 1"), TxStep::Opens);
+    assert_eq!(c.repeatable("SELECT 1"), Err(NotRepeatable::Unreadable));
+    assert_eq!(risk("SELECT 1").confirm(false), None);
+    assert_eq!(repeatable("SELECT a FROM t", MYSQL), Ok(()));
 }

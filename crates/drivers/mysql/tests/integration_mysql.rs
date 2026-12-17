@@ -10166,3 +10166,144 @@ async fn a_sequence_value_is_never_taken_again_or_on_a_read_only_profile() {
     assert_eq!(first_cells(page_of(&evs).1).first().cloned(), Some(Some("501".into())));
     a.disconnect().await.unwrap();
 }
+
+/// The sql mode a run said last (its `Language`), if it said one.
+fn said_mode(evs: &[DbEvent]) -> Option<MySqlMode> {
+    evs.iter().rev().find_map(|e| match e {
+        DbEvent::Language(Language::Sql(Dialect::MySql(m) | Dialect::MariaDb(m))) => Some(*m),
+        _ => None,
+    })
+}
+
+/// A session follows its client character set, however it is set (`SET NAMES`, `SET CHARACTER
+/// SET`, `SET … character_set_client`, each a session's own setting): in one whose bytes datarig
+/// does not read as the server does (`gbk`, `sjis`, `big5`, `cp932`), the session's language says
+/// so and a harmless `SELECT` asks for a confirmation; back in `utf8mb4` (or `utf8mb3`) it does
+/// not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_client_charset_makes_every_statement_ask() {
+    let Some(url) = my_url("a_foreign_client_charset_makes_every_statement_ask") else { return };
+    let mut c = Conn::start(&url, SessionRole::Query, false, "charset");
+    let DbEvent::Language(first) = c.wait(|e| matches!(e, DbEvent::Language(_)), 15).await else { unreachable!() };
+    c.wait(|e| matches!(e, DbEvent::Connected), 15).await;
+    let asks =
+        |lang: Language| datarig_core::sql::risk::Classifier::classify_once(lang, "SELECT 1").confirm(false).is_some();
+    assert!(!asks(first), "{first:?}");
+    let steps = [
+        ("SET NAMES gbk", true),
+        ("SET NAMES utf8mb4", false),
+        ("SET NAMES sjis", true),
+        ("SET SESSION character_set_client = utf8mb4", false),
+        ("SET CHARACTER SET big5", true),
+        ("SET @@character_set_client = 'utf8mb3'", false),
+        ("SET @@SESSION.character_set_client = cp932", true),
+        ("SET NAMES utf8mb4", false),
+    ];
+    for (id, (sql, foreign)) in (1..).zip(steps) {
+        let evs = c.run(id, &[sql]).await;
+        assert!(matches!(evs.last(), Some(DbEvent::Done { .. })), "{sql}: {evs:?}");
+        let mode = said_mode(&evs).unwrap_or_else(|| panic!("{sql}: the language is said: {evs:?}"));
+        assert_eq!(mode.foreign_charset, foreign, "{sql}: {mode:?}");
+        let lang = evs
+            .iter()
+            .rev()
+            .find_map(|e| if let DbEvent::Language(l) = e { Some(*l) } else { None })
+            .expect("a language");
+        assert_eq!(asks(lang), foreign, "{sql}: a harmless SELECT asks only in a foreign set");
+        // The session itself runs what it is sent, whatever the set.
+        let evs = c.run(100 + id, &["SELECT 1"]).await;
+        assert!(!matches!(evs.last(), Some(DbEvent::Failed { .. })), "{sql}: {evs:?}");
+    }
+}
+
+/// A run stops as soon as the session learns its client character set became one the app does
+/// not read, whatever statement did it: an `EXECUTE` of a statement prepared before (`SET NAMES
+/// gbk`, which the run's own text does not show) stops it after the `EXECUTE`, and the statement
+/// after it is not sent. A procedure that runs `SET NAMES gbk` does not: the server gives the
+/// session its client character set back when the procedure ends, so the run goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_charset_turned_foreign_during_a_run_stops_it() {
+    let Some((url, admin)) = urls("a_charset_turned_foreign_during_a_run_stops_it") else { return };
+    let p = format!("zz_it_names_{}", std::process::id());
+    let _p = Cleanup { url: admin.clone(), sql: format!("DROP PROCEDURE IF EXISTS shop.{p}") };
+    let mut a = side(&admin).await;
+    a.query_drop(format!("DROP PROCEDURE IF EXISTS shop.{p}")).await.unwrap();
+    a.query_drop(format!("CREATE PROCEDURE shop.{p}() SQL SECURITY INVOKER SET NAMES gbk")).await.unwrap();
+    a.disconnect().await.unwrap();
+    let mut c = Conn::open(&url, SessionRole::Query, false, "charsetcall").await;
+    let client = async |c: &mut Conn, id: u64| {
+        let evs = c.run(id, &["SELECT @@SESSION.character_set_client"]).await;
+        page_of(&evs).1[0][0].clone()
+    };
+    // The procedure: the client's set is given back, the run goes on.
+    let evs = c.run(1, &[&format!("CALL shop.{p}()"), "SELECT 'sent'"]).await;
+    assert!(matches!(evs.last(), Some(DbEvent::Page { .. })), "{evs:?}");
+    assert_eq!(client(&mut c, 2).await.as_deref(), Some("utf8mb4"));
+    c.ok(3, "SET NAMES utf8mb4").await;
+    // A prepared `SET NAMES gbk`, run by an `EXECUTE` before another statement: the run stops.
+    c.ok(4, "PREPARE zz_it_names FROM 'SET NAMES gbk'").await;
+    let evs = c.run(5, &["EXECUTE zz_it_names", "SELECT 'not sent'"]).await;
+    assert!(matches!(evs.last(), Some(DbEvent::Failed { error: DbError::CharsetChangedInRun, .. })), "{evs:?}");
+    assert!(!evs.iter().any(|e| matches!(e, DbEvent::Page { .. })), "the statement after it is not sent: {evs:?}");
+    assert!(said_mode(&evs).is_some_and(|m| m.foreign_charset), "the language says it: {evs:?}");
+    assert_eq!(client(&mut c, 6).await.as_deref(), Some("gbk"), "the EXECUTE ran");
+    c.ok(7, "SET NAMES utf8mb4").await;
+    c.ok(8, "DEALLOCATE PREPARE zz_it_names").await;
+}
+
+/// A script as a dump tool writes it (executable comments that save, set and give back the
+/// client's character set, a table in `utf8mb4`) runs whole on a session in `utf8mb4`; a run with
+/// `SET NAMES gbk` in its middle stops right after it, the statement after it not sent; and in
+/// that session no text outside ASCII is sent, nor after it while it stays so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dump_style_script_runs_whole_and_a_switch_stops_the_run() {
+    let Some((url, admin)) = urls("a_dump_style_script_runs_whole_and_a_switch_stops_the_run") else { return };
+    let t = format!("zz_it_dump_{}", std::process::id());
+    let _t = Cleanup { url: admin.clone(), sql: format!("DROP TABLE IF EXISTS shop.{t}") };
+    let mut c = Conn::open(&url, SessionRole::Query, false, "dump").await;
+    let script = [
+        "/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */".to_string(),
+        "/*!40101 SET NAMES utf8mb4 */".to_string(),
+        format!(
+            "CREATE TABLE shop.`{t}` (`id` int NOT NULL, `v` varchar(8), PRIMARY KEY (`id`)) DEFAULT CHARSET=utf8mb4"
+        ),
+        format!("INSERT INTO shop.`{t}` VALUES (1, 'x')"),
+        "/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */".to_string(),
+        format!("SELECT COUNT(*) FROM shop.`{t}`"),
+    ];
+    let refs: Vec<&str> = script.iter().map(String::as_str).collect();
+    let evs = c.run(1, &refs).await;
+    let (_, rows, _) = page_of(&evs);
+    assert_eq!(*rows, [vec![Some("1".to_string())]], "the script ran whole: {evs:?}");
+    let evs = c.run(2, &["SELECT 1", "SET NAMES gbk", "SELECT 'not sent'"]).await;
+    assert!(matches!(evs.last(), Some(DbEvent::Failed { error: DbError::CharsetChangedInRun, .. })), "{evs:?}");
+    assert!(!evs.iter().any(|e| matches!(e, DbEvent::Page { columns: Some(c), .. } if c[0].name == "not sent")));
+    let evs = c.run(3, &["SELECT '\u{d45c}'"]).await;
+    assert!(
+        matches!(evs.last(), Some(DbEvent::Failed { error: DbError::ForeignCharsetText { reconnect: false }, .. })),
+        "{evs:?}"
+    );
+    c.ok(4, "SET NAMES utf8mb4").await;
+    let evs = c.run(5, &["SELECT '\u{d45c}'"]).await;
+    assert!(matches!(evs.last(), Some(DbEvent::Page { .. })), "back in utf8mb4: {evs:?}");
+}
+
+/// A read that names a column such as `names` sends nothing after it on a session in `utf8mb4`:
+/// the `FOUND_ROWS()` that follows it in the run counts the table's rows, not another
+/// statement's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_naming_a_charset_word_keeps_found_rows() {
+    let Some((url, admin)) = urls("a_read_naming_a_charset_word_keeps_found_rows") else { return };
+    let t = format!("zz_it_found_{}", std::process::id());
+    let _t = Cleanup { url: admin.clone(), sql: format!("DROP TABLE IF EXISTS shop.{t}") };
+    let mut a = side(&admin).await;
+    a.query_drop(format!("DROP TABLE IF EXISTS shop.{t}")).await.unwrap();
+    a.query_drop(format!("CREATE TABLE shop.{t} (id INT PRIMARY KEY, names VARCHAR(8))")).await.unwrap();
+    a.query_drop(format!("INSERT INTO shop.{t} VALUES (1, 'a'), (2, 'b'), (3, 'c')")).await.unwrap();
+    a.disconnect().await.unwrap();
+    let mut c = Conn::open(&url, SessionRole::Query, false, "foundrows").await;
+    let read = format!("SELECT SQL_CALC_FOUND_ROWS names FROM shop.{t} ORDER BY id LIMIT 1");
+    let evs = c.run(1, &[&read, "SELECT FOUND_ROWS()"]).await;
+    let (_, rows, _) = page_of(&evs);
+    assert_eq!(*rows, [vec![Some("3".to_string())]], "{evs:?}");
+}

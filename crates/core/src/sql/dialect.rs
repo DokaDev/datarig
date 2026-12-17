@@ -60,6 +60,13 @@ pub struct MySqlMode {
     /// Without it, the server reads a call of some built-ins written so as a stored function's
     /// (`risk::mysql::MYSQL_TIGHT_CALLS`), so off (the default) is the reading that refuses more.
     pub ignore_space: bool,
+    /// The session's client character set is not one in which the lexer reads the text as the
+    /// server does (any set other than UTF-8, or one not known: see
+    /// `risk::mysql::reads_as_lexed`). Its text is not read: every statement asks
+    /// (`risk::Danger::ClientCharset`), the app repeats none, and a text is not split
+    /// (`split::split_in`: all of it is one statement, which the server refuses when it holds
+    /// several, as the app never asks for several statements in one).
+    pub foreign_charset: bool,
 }
 
 /// Whether a MySQL session's server reads dollar quotes ([`MySqlMode::dollar_quotes`]).
@@ -78,6 +85,15 @@ pub enum DollarQuotes {
 }
 
 impl Dialect {
+    /// Whether the session's client character set is one the app does not read as the server
+    /// does ([`MySqlMode::foreign_charset`]); never in a dialect without one of its own.
+    pub fn foreign_charset(self) -> bool {
+        match self {
+            Self::MySql(m) | Self::MariaDb(m) => m.foreign_charset,
+            Self::Postgres | Self::Sqlite | Self::Mssql => false,
+        }
+    }
+
     /// The engine whose text this is.
     pub fn engine(self) -> EngineId {
         match self {

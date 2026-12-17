@@ -256,6 +256,7 @@ fn the_condition_is_each_column_equal_and_null_refused() {
         no_backslash_escapes: false,
         dollar_quotes: DollarQuotes::NotRead,
         ignore_space: false,
+        foreign_charset: false,
     });
     let mut t = Target::new(my, kinds);
     t.utf8mb4 = true;

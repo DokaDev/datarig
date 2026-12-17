@@ -1039,3 +1039,38 @@ async fn a_timestamp_read_in_the_sessions_zone_finds_its_row_and_round_trips() {
     assert_eq!(rows, [(2, "2024-01-02 00:00:00".to_string())], "the same instant, in UTC");
     s.disconnect().await.unwrap();
 }
+
+/// A session switched to a client character set the app does not read (`gbk`) sends no edit of
+/// a table whose name is outside ASCII: nothing of it reaches the server, and it says why. Back
+/// in `utf8mb4` (`SET NAMES utf8mb4`) the same edit applies.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_outside_ascii_is_not_sent_in_a_foreign_client_charset() {
+    let Some(url) = url("an_edit_outside_ascii_is_not_sent_in_a_foreign_client_charset") else { return };
+    let t = Table::make(
+        &url,
+        "\u{d45c}",
+        &["CREATE TABLE {t} (id INT PRIMARY KEY, v VARCHAR(20))", "INSERT INTO {t} VALUES (1, 'a')"],
+    )
+    .await;
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    let select = format!("SELECT id, v FROM {}", t.q());
+    let e = Editing::new(&url, &mut c, &t, &select).await;
+    let mut b = EditBatch::new();
+    b.set(&[(0, 1)], &text("b"), e.orig());
+    let steps = e.plan(&mut c, &b, &[]).await.steps;
+    assert!(steps.iter().any(|s| !s.sql.is_ascii()), "{steps:?}");
+    c.ok("SET NAMES gbk").await;
+    let refused = c.apply(steps.clone(), ApplyTx::Commit).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(ApplyFailure { step: None, why: ApplyError::Db(DbError::ForeignCharsetText { reconnect: false }) })
+        ),
+        "{refused:?}"
+    );
+    c.ok("SET NAMES utf8mb4").await;
+    assert_eq!(cells(&c.rows(&select).await), [vec![Some("1"), Some("a")]], "nothing was written");
+    let done = c.apply(steps, ApplyTx::Commit).await.expect("applied in utf8mb4");
+    assert_eq!(counts(&done), [1, 1]);
+    assert_eq!(cells(&c.rows(&select).await), [vec![Some("1"), Some("b")]]);
+}

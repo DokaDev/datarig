@@ -613,6 +613,19 @@ pub(crate) async fn query_loop(
             }
             continue;
         }
+        // A session whose client character set the app does not read as the server does: no
+        // text that holds a character outside ASCII is sent, the user's own or one the app wrote
+        // (a table's query, a filter, a count, a peek, an export, an edit, …).
+        if let Next::Command(cmd) = &next
+            && s.dialect.foreign_charset()
+            && user_text(cmd).into_iter().any(|sql| !sql.is_ascii())
+        {
+            let error = DbError::ForeignCharsetText { reconnect: env.read_only };
+            if let Some(answer) = cmd.unsent(error, false) {
+                let _ = events.send(answer);
+            }
+            continue;
+        }
         // A mode left to hold ([`after`]) is held before a command that sends anything; a run
         // holds it before each of its statements that is not a diagnostic one.
         if s.unheld
@@ -1024,6 +1037,13 @@ async fn run<'a>(
             // which only a cancel sends).
             if i > 0 && (env.asked.asked() || link.tainted()) {
                 reply.fail(DbError::Cancelled, true);
+                return Ok(());
+            }
+            // The session's client character set became one the app does not read during the
+            // run (a statement set it, or code of the server's did): the rest was split and judged
+            // before, so none of it is sent.
+            if i > 0 && s.dialect.foreign_charset() {
+                reply.fail(DbError::CharsetChangedInRun, false);
                 return Ok(());
             }
             let _ = env.events.send(DbEvent::Started { id: reply.id, index: i });
@@ -1633,7 +1653,7 @@ async fn after(
     if routine && link.tainted() {
         s.tracked.forget_values();
     } else if routine {
-        let asked: Option<(String, String, String, String)> =
+        let asked: Option<crate::session::AskedValues> =
             match link.guard(None, conn.query_first(crate::session::ASK_VALUES)).await? {
                 Ok(row) => row,
                 Err(e) if e.is_fatal() => return Ok(Some(my_error(&e))),
@@ -1644,6 +1664,20 @@ async fn after(
             // Not known: the app refuses what depends on them until the session says.
             None => s.tracked.forget_values(),
         }
+    } else if (!ok || !s.tracked.client_reported) && crate::session::may_set_client_charset(sql) {
+        // A statement that may have set the client's character set, which the server (or a
+        // proxy in front of it) did not report, or that failed (it may have set it before it
+        // did): asked. Not known: foreign ([`Tracked::mode`]).
+        let asked: Option<String> = if link.tainted() {
+            None
+        } else {
+            match link.guard(None, conn.query_first(crate::session::ASK_CLIENT_CHARSET)).await? {
+                Ok(row) => row,
+                Err(e) if e.is_fatal() => return Ok(Some(my_error(&e))),
+                Err(_) => None,
+            }
+        };
+        s.tracked.client_charset = Some(asked.unwrap_or_else(|| SessionValues::UNKNOWN.to_string()));
     }
     if status.is_none() && (ask || !ok) && (s.tx.open || ask) && !link.tainted() {
         status = match link.guard(None, conn.ping()).await? {
@@ -3185,9 +3219,13 @@ mod tests;
 /// Whether `sql` may run code of the server's that changes the session without the server saying
 /// so (see [`State::routine`]): `runs_code` (a `CALL`, a stored function), an `EXECUTE` (the
 /// prepared text is not read), or an executable comment (`/*! CALL p() */`, whose text the
-/// classifier reads as a comment).
+/// classifier reads as a comment); on a session whose client character set the app does not
+/// read, any statement.
 fn runs_server_code(sql: &str, d: Dialect, runs_code: bool) -> bool {
+    // On a session whose client character set the app does not read, any statement may: its text
+    // is not read.
     runs_code
+        || d.foreign_charset()
         || words(sql, d).first().is_some_and(|w| w == "EXECUTE")
         || lex_in(sql, d).iter().any(|t| t.kind == Tok::ExecComment)
 }

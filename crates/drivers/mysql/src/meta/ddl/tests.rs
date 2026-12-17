@@ -7,12 +7,14 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 const ANSI: Dialect = Dialect::MySql(MySqlMode {
     ansi_quotes: true,
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 
 fn parts(name: &str, d: Dialect) -> Option<Vec<String>> {

@@ -9,6 +9,7 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 
 fn users() -> TableName {
@@ -792,6 +793,7 @@ fn render_like_patterns_read_the_same_in_every_mysql_mode() {
             no_backslash_escapes: true,
             dollar_quotes: DollarQuotes::NotRead,
             ignore_space: false,
+            foreign_charset: false,
         }),
     ];
     let starts = |value: &str| Cond::Like {
@@ -2345,7 +2347,13 @@ fn every_group_count_statement_has_three_columns() {
         for no_backslash_escapes in [false, true] {
             for ignore_space in [false, true] {
                 for dollar_quotes in [DollarQuotes::NotRead, DollarQuotes::Read, DollarQuotes::NotKnown] {
-                    let m = MySqlMode { ansi_quotes, no_backslash_escapes, dollar_quotes, ignore_space };
+                    let m = MySqlMode {
+                        ansi_quotes,
+                        no_backslash_escapes,
+                        dollar_quotes,
+                        ignore_space,
+                        foreign_charset: false,
+                    };
                     dialects.extend([Dialect::MySql(m), Dialect::MariaDb(m)]);
                 }
             }

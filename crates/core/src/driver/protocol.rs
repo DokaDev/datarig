@@ -243,6 +243,14 @@ pub enum DbError {
     /// another session of the profile said: another engine, another sql mode), and the session's
     /// gives its text another verdict: nothing of it was sent. Run again, it is judged anew.
     JudgedOtherwise,
+    /// The command's text holds characters outside ASCII, which the session's client character
+    /// set may read otherwise than the app (`sql::dialect::MySqlMode::foreign_charset`): nothing
+    /// of it was sent. `reconnect`: the session cannot switch back itself (a read-only profile's,
+    /// which refuses the change), a new session can.
+    ForeignCharsetText { reconnect: bool },
+    /// The session's client character set became one the app does not read during a run (a
+    /// statement or code of the server's changed it): the statements after that one were not sent.
+    CharsetChangedInRun,
     /// The server started a COPY to or from the client that no request asked for (a `COPY …
     /// TO STDOUT` or `FROM STDIN` the driver's own check missed): the connection was closed, so
     /// the server stopped it.
@@ -550,6 +558,8 @@ impl DbError {
             | DbError::CommentUnsupported
             | DbError::ReportsChanged
             | DbError::JudgedOtherwise
+            | DbError::ForeignCharsetText { .. }
+            | DbError::CharsetChangedInRun
             | DbError::CopyStarted
             | DbError::NotRepeatable(_)
             | DbError::Locked

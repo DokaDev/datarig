@@ -18,5 +18,8 @@
 "engine.unconfirmed" = "the server's engine could not be confirmed: VERSION() gave no answer ({greeting} by its greeting), so the session was closed before anything else ran on it"
 "engine.reports_changed" = "The server's greeting and VERSION() turned out to name two engines after this was checked: nothing was sent. Run it again to have it checked by both engines' rules"
 "engine.judged_otherwise" = "This was checked by the rules of another session of the profile, and this tab's session reads it differently: nothing was sent. Run it again to have it checked for this session"
+"engine.foreign_charset_text" = "The session's character set keeps datarig from sending text with characters outside ASCII reliably: nothing was sent. Switch the session back to utf8mb4 (SET NAMES utf8mb4) to run it"
+"engine.foreign_charset_text_reconnect" = "The session's character set keeps datarig from sending text with characters outside ASCII reliably: nothing was sent. Reconnect to start a new session, then run it"
+"engine.charset_changed_in_run" = "The session's character set changed during the run, so the statements after the one that changed it were not sent. Run the rest on its own"
 "engine.comment_unsupported" = "MariaDB-only executable comments (`/*M! … */`) are not supported here: write `/*! … */` instead. Nothing was sent"
 "engine.dollar_quotes_unknown" = "This text has a `$$` quote, and the server's greeting and VERSION() disagree on whether it reads them: nothing was sent"

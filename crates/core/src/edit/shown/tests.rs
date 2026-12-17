@@ -21,6 +21,7 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 
 fn shown(d: Dialect, not_null: bool, default: Option<&str>) -> DefaultShown {

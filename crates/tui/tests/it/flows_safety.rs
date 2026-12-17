@@ -1847,3 +1847,104 @@ fn the_run_confirmation_takes_clicks_and_the_pointer_moves_no_focus() {
     click(&mut h, (run_b.x + 1, run_b.y));
     assert_eq!(executes(&mut h), [vec!["DROP TABLE shop.orders".to_string()]]);
 }
+
+/// Connected to a writable MySQL profile (`mariadb`: MariaDB), its sessions saying their engine in
+/// sql mode `mode`; a tab's query session open.
+fn connected_mysql_writable(mariadb: bool, mode: datarig_core::sql::dialect::MySqlMode) -> Harness {
+    use datarig_core::sql::dialect::{Dialect, Language};
+    let driver = if mariadb { "mariadb" } else { "mysql" };
+    let p = ConnectionConfig { name: "my".into(), driver: driver.into(), ..ConnectionConfig::test_db() };
+    let cfg = Config { connections: vec![p], ..Config::default() };
+    let fake = FakeDriver::default();
+    fake.mysql.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut h = Harness::with_driver(&cfg, Lang::En, fake);
+    let dialect = if mariadb { Dialect::MariaDb(mode) } else { Dialect::MySql(mode) };
+    h.meta_db("my", DbEvent::Language(Language::Sql(dialect)));
+    h.db(DbEvent::Connected);
+    h.app.focus = Focus::Editor;
+    run_in_tab(&mut h, "SELECT 1");
+    h.tab_db(0, DbEvent::Language(Language::Sql(dialect)));
+    done(&mut h);
+    h.sent();
+    h
+}
+
+/// A MySQL or MariaDB session whose client character set datarig does not read (the driver says
+/// so in the session's language, as after `SET NAMES gbk` or `SET NAMES sjis`) asks before every
+/// statement, a harmless read too, saying why, and sends a text as one statement; back in a set it
+/// reads (`SET NAMES utf8mb4`), a harmless read runs at once again.
+#[test]
+fn a_session_in_a_foreign_client_charset_asks_before_every_statement() {
+    use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
+    let (utf8, foreign) = (MySqlMode::default(), MySqlMode { foreign_charset: true, ..MySqlMode::default() });
+    for mariadb in [false, true] {
+        let lang = |m: MySqlMode| Language::Sql(if mariadb { Dialect::MariaDb(m) } else { Dialect::MySql(m) });
+        let mut h = connected_mysql_writable(mariadb, utf8);
+        assert_eq!(run_in_tab(&mut h, "SELECT 1"), ["SELECT 1"], "a read runs at once");
+        assert_eq!(h.overlay_kind(), None);
+        done(&mut h);
+        // Two switches, as after `SET NAMES gbk` and after `SET NAMES sjis`.
+        for _ in ["gbk", "sjis"] {
+            h.tab_db(0, DbEvent::Language(lang(foreign)));
+            assert!(run_in_tab(&mut h, "SELECT 1").is_empty(), "nothing is sent before the answer");
+            assert_eq!(h.overlay_kind(), Some(OverlayKind::RunConfirm));
+            let screen = h.screen(160, 45);
+            assert!(
+                screen.contains("the session's character set keeps datarig from reading the statement reliably"),
+                "{screen}"
+            );
+            h.keys("n");
+            assert!(executes(&mut h).is_empty());
+            // Several statements go as one text, after the answer.
+            assert!(run_in_tab(&mut h, "SELECT 1;\nSELECT 2;").is_empty());
+            assert_eq!(asked(&h), Some(vec![0]));
+            h.keys("y");
+            assert_eq!(executes(&mut h), [vec!["SELECT 1;\nSELECT 2".to_string()]]);
+            done(&mut h);
+        }
+        // Back to a set it reads (`SET NAMES utf8mb4`): a read runs at once again.
+        h.tab_db(0, DbEvent::Language(lang(utf8)));
+        assert_eq!(run_in_tab(&mut h, "SELECT 1"), ["SELECT 1"]);
+        assert_eq!(h.overlay_kind(), None);
+    }
+}
+
+/// A run the driver refused because a character set change came before more of its statements,
+/// one refused because a statement the app wrote holds what the session's character set may read
+/// otherwise, and one stopped because the character set changed during it, end with their reason.
+#[test]
+fn the_charset_refusals_are_worded() {
+    use datarig_core::driver::DbError;
+    for (error, label) in [
+        (DbError::ForeignCharsetText { reconnect: false }, Label::EngineForeignCharsetText),
+        (DbError::ForeignCharsetText { reconnect: true }, Label::EngineForeignCharsetTextReconnect),
+        (DbError::CharsetChangedInRun, Label::EngineCharsetChangedInRun),
+    ] {
+        let mut h = connected_mysql_writable(false, datarig_core::sql::dialect::MySqlMode::default());
+        run_in_tab(&mut h, "SELECT 1");
+        let id = h.app.tab().exec.query_id;
+        h.tab_db(0, DbEvent::Failed { id, error, cancelled: false });
+        assert!(h.app.tab().exec.running.is_none(), "the run ended");
+        let want: String = h.app.i18n.label(label).to_string().chars().take(30).collect();
+        let shown = h.status(400, 45);
+        assert!(shown.contains(&want), "{label:?}: {shown}");
+    }
+}
+
+/// A read-only MySQL or MariaDB session whose client character set datarig does not read (one it
+/// could not tell, as after code of the server's it could not ask about) refuses every statement,
+/// and says to reconnect: the session itself refuses the change back.
+#[test]
+fn a_read_only_session_in_a_foreign_client_charset_says_to_reconnect() {
+    use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
+    let foreign = MySqlMode { foreign_charset: true, ..MySqlMode::default() };
+    for mariadb in [false, true] {
+        let mut h = connected_mysql(mariadb, &[], &[]);
+        let d = if mariadb { Dialect::MariaDb(foreign) } else { Dialect::MySql(foreign) };
+        h.tab_db(0, DbEvent::Language(Language::Sql(d)));
+        assert!(run_in_tab(&mut h, "SELECT 1").is_empty(), "nothing is sent");
+        let want: String = h.app.i18n.label(Label::SafetyBlockedClientCharset).to_string().chars().take(30).collect();
+        let shown = format!("{:?} {}", refusal(&h), h.status(400, 45));
+        assert!(shown.contains(&want), "{shown}");
+    }
+}

@@ -509,6 +509,17 @@ const READ_ONLY_SETTINGS: &[&str] = &["transaction_read_only", "tx_read_only"];
 /// character as a quote or a backslash.
 const CLIENT_CHARSETS: &[&str] = &["utf8", "utf8mb3", "utf8mb4"];
 
+/// The client character sets in which the server reads the text the app sends (UTF-8) as the
+/// lexer does: UTF-8 itself. Text in any other set is not read byte for byte as UTF-8 is.
+const READ_AS_LEXED: &[&str] = &["utf8", "utf8mb3", "utf8mb4"];
+
+/// Whether a session whose client character set is `name` (as the server reports it, in any
+/// case) reads its text as the lexer does ([`READ_AS_LEXED`]). Any other name, one not known
+/// among them, does not.
+pub fn reads_as_lexed(name: &str) -> bool {
+    READ_AS_LEXED.iter().any(|cs| cs.eq_ignore_ascii_case(name.trim()))
+}
+
 /// Words that open a statement's write, or other non-read, inside a text that is otherwise a
 /// read: a query, `SHOW`, `SET`, … in which one appears is not one this module knows. Reserved
 /// words only, so none is a bare name.
@@ -800,6 +811,9 @@ enum Unread {
 /// one the server would refuse as a syntax error. It runs on a thread of its own ([`THREAD`]),
 /// as PostgreSQL's does: a panic there reads as [`Danger::Unrecognized`].
 pub fn classify(sql: &str, judge: Judge) -> Risk {
+    if judge.mode.foreign_charset {
+        return Risk::danger(Class::Unknown, Danger::ClientCharset);
+    }
     guarded(unrecognized, || {
         let mut modes = readings(sql, judge).into_iter();
         let first = modes.next().and_then(|m| classify_as(sql, m)).unwrap_or_else(unrecognized);
@@ -913,6 +927,9 @@ fn statements(sql: &str, judge: Judge) -> Result<(Vec<Vec<W<'_>>>, bool), Unread
 /// the text is not read in that mode (see [`Unread`]).
 /// Each name comes once, looked up when any call of it is, on any engine `judge` judges for.
 pub(crate) fn called(sql: &str, judge: Judge) -> Option<Vec<(String, bool)>> {
+    if judge.mode.foreign_charset {
+        return None;
+    }
     let (stmts, _) = statements(sql, judge).ok()?;
     let mut out: Vec<(String, bool)> = Vec::new();
     for j in judge.engines() {
@@ -2561,6 +2578,9 @@ const SYSTEM_SCHEMAS: &[&str] = &["information_schema", "mysql", "performance_sc
 /// [`repeatable`], with every name the statement writes (each table, column, alias or schema,
 /// as written, qualified ones joined with `.`): a superset of the tables and views it reads.
 pub fn names(sql: &str, judge: Judge) -> Result<Vec<String>, NotRepeatable> {
+    if judge.mode.foreign_charset {
+        return Err(NotRepeatable::Unreadable);
+    }
     guarded(
         || Err(NotRepeatable::Unreadable),
         || {
@@ -2591,6 +2611,9 @@ pub fn names(sql: &str, judge: Judge) -> Result<Vec<String>, NotRepeatable> {
 /// are valid table names unquoted (`transaction`, `view`, `first`). `None` when the text cannot be
 /// read in the session's own mode, or no reading gives a name.
 pub fn named(sql: &str, judge: Judge) -> Option<Vec<String>> {
+    if judge.mode.foreign_charset {
+        return None;
+    }
     guarded(
         || None,
         || {
@@ -2739,6 +2762,9 @@ pub fn reads_zone(sql: &str, judge: Judge) -> bool {
 /// or `EXPLAIN` (a plain read; what it calls and whether it runs anything is in its risk), or
 /// something else. `None` otherwise.
 pub(super) fn form(sql: &str, judge: Judge) -> Option<super::Form> {
+    if judge.mode.foreign_charset {
+        return None;
+    }
     use super::Form;
     guarded(
         || None,

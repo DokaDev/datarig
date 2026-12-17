@@ -438,6 +438,7 @@ const MY: Dialect = Dialect::MySql(crate::sql::dialect::MySqlMode {
     no_backslash_escapes: false,
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
+    foreign_charset: false,
 });
 
 /// MySQL's bytes (`0x…`) and bits (`b'…'`) are written as hexadecimal and bit literals;

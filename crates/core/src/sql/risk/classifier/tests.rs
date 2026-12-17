@@ -196,6 +196,7 @@ fn where_statements_run_on_mysql() {
         no_backslash_escapes: false,
         dollar_quotes: DollarQuotes::NotRead,
         ignore_space: false,
+        foreign_charset: false,
     };
     let c = Classifier::new(Language::Sql(Dialect::MySql(mode)));
     for (sql, step) in [
@@ -268,6 +269,7 @@ fn every_mode() -> Vec<MySqlMode> {
             no_backslash_escapes: b & 2 != 0,
             dollar_quotes: if b & 4 != 0 { DollarQuotes::Read } else { DollarQuotes::NotRead },
             ignore_space: b & 8 != 0,
+            foreign_charset: false,
         })
         .collect()
 }
