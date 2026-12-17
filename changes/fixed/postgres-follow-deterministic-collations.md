@@ -1,1 +1,0 @@
-- On PostgreSQL, `g r` can now show the rows that reference a key when its columns use different deterministic collations.

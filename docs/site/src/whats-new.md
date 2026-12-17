@@ -3,6 +3,21 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.53.1 (2026-12-17)
+
+On MySQL and MariaDB the check before a run follows more of a session's settings; the results grid underlines only keys, `:session` names MariaDB, and `g r` on PostgreSQL handles keys across deterministic collations. Thanks to @fsmw for following keys across deterministic collations on PostgreSQL in #921, the MariaDB name in `:session` in #959 and a steadier SQLite test in #960.
+
+### Fixed
+
+- On MySQL and MariaDB, the check before a run follows more of the session's settings: when a
+  session's settings keep datarig from reading statements reliably, every statement asks for a
+  confirmation, the text runs as one statement, and datarig sends no text it cannot send
+  reliably for that session. A run stops right after a statement that changes those settings
+  so; run the rest on its own.
+- On PostgreSQL, `g r` can now show the rows that reference a key when its columns use different deterministic collations.
+- `:session` now names MariaDB on a MariaDB profile or session instead of showing MySQL.
+- The results grid underlines the cursor's value only where it is a key `K` peeks through: a foreign key's value, or a column of the key other rows reference. A plain value of a row other rows reference (a timestamp, a name) is no longer underlined as a link; `K` still peeks from it and the hint line still offers it.
+
 ## 0.53.0 (2026-12-13)
 
 The Explorer lists procedures and functions and opens their definitions; the peek below a row is easier to find (right-click menu, bottom line, `Ctrl`+click) and reacts like the grid; on MySQL and MariaDB a tab's first run waits for its own session when the answer depends on it.
