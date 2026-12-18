@@ -19,8 +19,8 @@ expression: "screen(h, w, hh, home)"
 │          ▸ zz_events_2025   │            8 read in chunks by their key; 2 have no usable key and are read in one statement     │                             │
 │          ▸ zz_events_2026   │            each: z╭ Replace files? ──────────────────────────────────────────╮                   │                             │
 │          ▸ zz_notes         │            Each ta│                                                          │n time.            │                             │
-│          ▸ zz_order_items   │ Format     CSV ▾  │ 3 of the 10 files are already in ~/out/: zz_orders.csv,  │                   │                             │
-│          ▸ zz_orders        │ Delimiter  ,      │ zz_products.csv, zz_stock.csv. Replace them?             │                   │                             │
+│          ▸ zz_order_items   │ Format     CSV ▾  │ 3 of the 10 files are already in ~/out/ (zz_orders.csv,  │                   │                             │
+│          ▸ zz_orders        │ Delimiter  ,      │ zz_products.csv, zz_stock.csv). Replace them?            │                   │                             │
 │          ▸ zz_products      │ Quotes     As need│ The other 7 are new.                                     │                   │                             │
 │          ▸ zz_stock         │ Header     [x] col│                                                          │                   │                             │
 │        ▾ Views              │ NULL as           │                  [ Keep ]     Replace                    │                   │                             │

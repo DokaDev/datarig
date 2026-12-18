@@ -51,7 +51,7 @@
 "export.tables.renamed" = "Renamed to fit a file name (or to differ when case is ignored): {names}"
 "export.tables.no_folder" = "Name the folder to write in"
 "export.tables.replace_title" = "Replace files?"
-"export.tables.replace_text" = { one = "{count} of the {total} files is already in {folder}: {names}. Replace it?", other = "{count} of the {total} files are already in {folder}: {names}. Replace them?" }
+"export.tables.replace_text" = { one = "{count} of the {total} files is already in {folder} ({names}). Replace it?", other = "{count} of the {total} files are already in {folder} ({names}). Replace them?" }
 "export.tables.replace_new" = { one = "The other {count} is new.", other = "The other {count} are new." }
 "export.tables.start_title" = "Start the export?"
 "export.tables.start_text" = "The export asks before it starts:"

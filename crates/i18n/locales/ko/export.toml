@@ -49,7 +49,7 @@
 "export.tables.renamed" = "파일 이름에 맞게 (또는 대소문자를 무시해도 겹치지 않게) 바꾼 이름: {names}"
 "export.tables.no_folder" = "쓸 폴더 이름을 지정하세요"
 "export.tables.replace_title" = "파일을 바꿀까요?"
-"export.tables.replace_text" = "파일 {total}개 중 {count}개가 이미 {folder}에 있습니다: {names}. 바꿀까요?"
+"export.tables.replace_text" = "파일 {total}개 중 {count}개가 이미 {folder}에 있습니다({names}). 바꿀까요?"
 "export.tables.replace_new" = "나머지 {count}개는 새 파일입니다."
 "export.tables.start_title" = "내보내기를 시작할까요?"
 "export.tables.start_text" = "내보내기를 시작하기 전에 확인합니다:"

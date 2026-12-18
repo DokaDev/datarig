@@ -11,8 +11,8 @@ expression: "screen(h, w, hh, home)"
 │ │            8 read in chunks by their key; 2 have no usable key and are   │ │
 │ │       ╭ Replace files? ──────────────────────────────────────────╮       │ │
 │ │       │                                                          │one    │ │
-│ │       │ 3 of the 10 files are already in ~/out/: zz_orders.csv,  │       │ │
-│ │ Format│ zz_products.csv, zz_stock.csv. Replace them?             │       │ │
+│ │       │ 3 of the 10 files are already in ~/out/ (zz_orders.csv,  │       │ │
+│ │ Format│ zz_products.csv, zz_stock.csv). Replace them?            │       │ │
 │ │ Delimi│ The other 7 are new.                                     │       │ │
 │ │ Quotes│                                                          │       │ │
 │ │ Header│                  [ Keep ]     Replace                    │       │t│
