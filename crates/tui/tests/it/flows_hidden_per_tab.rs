@@ -276,3 +276,33 @@ fn each_tab_comes_back_with_its_own_set() {
     let text = std::fs::read_to_string(state.workspace()).unwrap();
     assert!(text.contains("hidden = 3"), "kept in the file: {text}");
 }
+
+/// A tab that comes back with both its hidden set and its invisible choice in the file still
+/// keeps its later changes as the table's saved set: a new tab starts from the last change, not
+/// from what the file held before it.
+#[test]
+fn a_restored_tabs_change_is_the_tables_saved_set() {
+    let state = State::new("restored-change");
+    let cfg = test_db_config();
+    let mut h = launch(&cfg, &state);
+    let first = users(&mut h);
+    go(&mut h, first);
+    hide(&mut h, 1);
+    h.app.dispatch(Action::Quit);
+    assert!(h.app.quit);
+    drop(h);
+    // The tab's entry holds both keys.
+    let text = std::fs::read_to_string(state.workspace()).unwrap();
+    assert!(text.contains(r#"hidden = ["email"]"#), "{text}");
+    let text = text.replacen(r#"hidden = ["email"]"#, "hidden = [\"email\"]\ninvisible = false", 1);
+    std::fs::write(state.workspace(), &text).unwrap();
+
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
+    let restored = users(&mut h);
+    assert_eq!(h.app.hidden_columns(restored), ["email"]);
+    go(&mut h, restored);
+    hide(&mut h, 2);
+    assert_eq!(h.app.hidden_columns(restored), ["email", "nickname"]);
+    let fresh = new_tab(&mut h);
+    assert_eq!(mask(&h, fresh), [false, true, true], "the last change");
+}

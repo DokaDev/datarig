@@ -135,15 +135,16 @@ impl App {
     }
 
     /// Table tab `id` takes its table's saved view (the file read first) for what it has none
-    /// of yet.
+    /// of yet. The file is read also when the tab has its own view of everything: its later
+    /// changes are kept as the table's saved view, which is written only once the file was read.
     pub(super) fn table_view_seed(&mut self, id: TabId) {
         let Some(key) = self.filter_history_key(id) else { return };
+        let view = self.table_view_held();
+        let (hidden, invisible) = (view.hidden(&key).to_vec(), view.invisible(&key));
         let own = self.tabs.get(id).map(|t| t.doc.columns.clone()).unwrap_or_default();
         if own.hidden.is_some() && own.invisible.is_some() {
             return;
         }
-        let view = self.table_view_held();
-        let (hidden, invisible) = (view.hidden(&key).to_vec(), view.invisible(&key));
         if let Some(t) = self.tabs.get_mut(id) {
             let hidden = t.doc.columns.hidden.get_or_insert(hidden).clone();
             t.doc.columns.invisible.get_or_insert(invisible);
