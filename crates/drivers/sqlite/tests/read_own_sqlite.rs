@@ -239,7 +239,9 @@ async fn a_bounded_export_gives_up_behind_a_lock_after_the_bound() {
     let waited = started.elapsed();
     assert!(matches!(read, Err(DbError::LockTimeout(_))), "{read:?}");
     assert!(rows.is_empty());
-    assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(10), "{waited:?}");
+    // Well under the session's 30 s; a loaded CI machine overshoots SQLite's busy sleeps (10.3 s
+    // seen on macOS), so the upper limit only tells the bound from the session's wait.
+    assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(20), "{waited:?}");
     execute_in(&session, 2, &["PRAGMA busy_timeout"], None, PagingMode::NoHold);
     let Some(DbEvent::Page { rows, .. }) = answer(&mut rx, 2).await.pop() else { panic!("the session's wait") };
     assert_eq!(rows, [[Some("30000".to_string())]]);
