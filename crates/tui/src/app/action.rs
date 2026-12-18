@@ -716,6 +716,12 @@ fn relations_openable(a: &App) -> bool {
     }
 }
 
+/// The editor of a query or DDL tab with a profile has the focus: the table under its cursor
+/// can open in a Relations tab (whether the cursor is on one is said when it runs).
+fn editor_relations_offered(a: &App) -> bool {
+    a.focus == Focus::Editor && has_tab(a) && (a.tab().is_query() || a.tab().is_ddl()) && a.tab().profile.is_some()
+}
+
 /// The grid has the focus on a tab with a connection: `g d` and `g r` can follow a key (whether
 /// the row can is said when it runs).
 fn follow_offered(a: &App) -> bool {
@@ -1299,6 +1305,13 @@ pub const REGISTRY: &[ActionSpec] = &[
         .short(Label::MenuShortChartGotoRow),
     act(Action::Relations(RA::Open), "relations.open", Label::ActionRelationsOpen, relations_openable)
         .short(Label::MenuShortRelationsOpen),
+    act(
+        Action::Relations(RA::AtCursor),
+        "relations.at_cursor",
+        Label::ActionRelationsAtCursor,
+        editor_relations_offered,
+    )
+    .short(Label::MenuShortRelationsOpen),
     mv(Action::Relations(RA::Down), "relations.down", Label::ActionRelationsDown, relations_focused),
     mv(Action::Relations(RA::Up), "relations.up", Label::ActionRelationsUp, relations_focused),
     mv(Action::Relations(RA::Left), "relations.left", Label::ActionRelationsLeft, relations_focused),

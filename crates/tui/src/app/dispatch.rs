@@ -66,6 +66,15 @@ impl App {
                 let why = self.tab_explain(self.tab().id).and_then(|f| f.analyse_refused())?;
                 Off::said(Notice::new(super::engine_why::why_text(&why), Level::Warning))
             }
+            // An editor whose tab has no connection: said in its menu.
+            Action::Relations(super::relations::RelationsAction::AtCursor)
+                if tab
+                    && self.focus == Focus::Editor
+                    && (self.tab().is_query() || ddl)
+                    && self.tab().profile.is_none() =>
+            {
+                Off::new(Label::MenuOffNotConnected, Notice::new(Label::RelationsNoConnection, Level::Warning))
+            }
             _ => return None,
         })
     }

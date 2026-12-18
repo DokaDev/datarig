@@ -14,8 +14,15 @@ nothing to the server, and `r` reads the keys again.
 - `E` on a table, view or schema in the explorer, or the explorer menu's **Relations** item. On a
   schema, a list asks which of its tables to start from, the most linked first.
 - `E` in the grid: the table tab's table, or the table a result's column is read from.
+- In the editor (a console or a DDL tab), `Space e r` or the editor menu's **Relations of
+  <table>** entry: the table under the cursor. A name counts after `FROM`, `JOIN`, `UPDATE`,
+  `INTO`, `TABLE`, `USING` or `REFERENCES` (any part of it, quoted as the engine quotes), as its
+  alias, or as the qualifier of a column (`o.id`). Anywhere else the entry is greyed with the
+  reason (`no table here`, `WITH query`, `not a known table`, `several tables`), and choosing it
+  says why in full. `q` in the tab goes back to the editor.
 - `:relations [schema.table]` (or `:erd`). Without a name it takes the explorer's table or schema
-  when the explorer has the focus, else the table tab's table, else a list of the tab's schema.
+  when the explorer has the focus, the table under the editor's cursor when the editor has it,
+  else the table tab's table, else a list of the tab's schema.
 - In a table's structure in the explorer, the **Referenced By** group lists every table that
   references it; `E` on one of them starts from that table (see
   [Schema explorer](explorer.md#a-tables-structure)).

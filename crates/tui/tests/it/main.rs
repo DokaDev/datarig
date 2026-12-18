@@ -94,6 +94,7 @@ mod flows_queued;
 mod flows_referenced_by;
 mod flows_relations;
 mod flows_relations_draw;
+mod flows_relations_editor;
 mod flows_relations_export;
 mod flows_relations_shimmer;
 mod flows_result_tabs;

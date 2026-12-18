@@ -136,6 +136,8 @@ pub struct RelationsTab {
     /// Each card's table or stub as last drawn, by index (the starting table's first): a card
     /// under the pointer is the same card in the next frame only while both are the same.
     pub cards: Vec<(Node, Option<Stub>)>,
+    /// The tab whose editor opened it: `q` goes back to that editor while the tab is open.
+    pub from: Option<TabId>,
 }
 
 impl RelationsTab {
@@ -160,6 +162,7 @@ impl RelationsTab {
             count_hits: Default::default(),
             line_sets: Vec::new(),
             cards: Vec::new(),
+            from: None,
         }
     }
 
