@@ -815,23 +815,25 @@ impl App {
     /// Enter on a table or view of profile `id` in `database` (`None`: the profile's own):
     /// its own table tab on that profile and database (another database's table too, bound to that database with its default schema), which runs
     /// its query; a table already open in a tab of the profile and database goes to that tab
-    /// (without running it again: `Ctrl+E` reloads it), and runs its query there only when the
-    /// tab has not run since it opened or was restored (opening it is the intent
-    /// that loads a new one). Never another profile's or database's tab. The focus stays in
-    /// the explorer. [`App::open_table_filtered`] without a filter.
+    /// (the one used most recently when there are several; without running it again: `Ctrl+E`
+    /// reloads it), and runs its query there only when the tab has not run since it opened or
+    /// was restored (opening it is the intent that loads a new one). Never another profile's or
+    /// database's tab. The focus stays in the explorer. [`App::open_table_filtered`] without a
+    /// filter.
     pub(super) fn open_table(&mut self, id: ProfileId, database: Option<String>, schema: &str, name: &str) {
         self.open_table_filtered(id, database, schema, name, None);
     }
 
-    /// The one way a table tab opens, with or without a filter: the table tab of `schema.name`
-    /// of profile `id` in `database` (`None`: the profile's own), which tab it is returned.
+    /// [`App::open_table_tab`] with a filter or none: the table tab of `schema.name` of profile
+    /// `id` in `database` (`None`: the profile's own), which tab it is returned.
     ///
-    /// `filter` `None` is [`App::open_table`]: any open tab of that table goes, else a new tab
-    /// runs every row. `Some(text)` (a filter written by the query model, as following a key
-    /// writes one) opens the table already filtered: an open tab of that table whose filter
-    /// applied is exactly `text` goes and runs again; else a new tab opens with `text` as its
-    /// filter (the filter line shows it) and runs. A tab of that table with another filter, or
-    /// none, is never changed. The focus is left where it is.
+    /// `filter` `None` is [`App::open_table`]: an open tab of that table goes, whatever its
+    /// filter, else a new tab runs every row. `Some(text)` (a filter written by the query
+    /// model, as following a key writes one) opens the table already filtered: an open tab of
+    /// that table whose filter applied is exactly `text` goes and runs again; else a new tab
+    /// opens with `text` as its filter (the filter line shows it) and runs. A tab of that table
+    /// with another filter, or none, is never changed. Of several open tabs that fit, the one
+    /// used most recently goes. The focus is left where it is.
     pub(super) fn open_table_filtered(
         &mut self,
         id: ProfileId,
@@ -840,15 +842,61 @@ impl App {
         name: &str,
         filter: Option<String>,
     ) -> TabId {
+        let how = filter.map_or(OpenTable::Reuse, OpenTable::Filtered);
+        self.open_table_tab(id, database, schema, name, how)
+    }
+
+    /// `T` in the explorer (its menu entry, a middle click on the row): a new tab of the table
+    /// `schema.name` of profile `id` in `database`, reading every row, also when a tab of it is
+    /// open.
+    pub(super) fn open_table_new(&mut self, id: ProfileId, database: Option<String>, schema: &str, name: &str) {
+        self.open_table_tab(id, database, schema, name, OpenTable::New);
+    }
+
+    /// `tab.duplicate`: a new tab of the active table tab's table on the same profile and
+    /// database, right after it, with its filter, order and limit as applied (not what is
+    /// typed and not applied yet) and its results pane's layout; it reads the rows again. Its
+    /// rows, pages, cursor, selection, search, peek, pending edits and session are its own.
+    pub(super) fn duplicate_tab(&mut self) {
+        let src = self.tab();
+        let (Some(id), Some(table)) = (src.profile, src.doc.table.clone()) else { return };
+        let (context, pane) = (src.context.clone(), src.pane);
+        let query = self.table_query(src.id).map(|tq| Box::new(tq.applied().clone()));
+        self.open_table_in(id, context, table, OpenTable::Copy { query, pane });
+    }
+
+    /// The one way a table tab opens: the table tab of `schema.name` of profile `id` in
+    /// `database` (`None`: the profile's own) as `how` says, which tab it is returned.
+    pub(super) fn open_table_tab(
+        &mut self,
+        id: ProfileId,
+        database: Option<String>,
+        schema: &str,
+        name: &str,
+        how: OpenTable,
+    ) -> TabId {
         let table = super::tabs::TableRef { schema: schema.to_string(), name: name.to_string() };
         let context = self.session_context(id, database, None);
-        let open = match &filter {
-            None => self.tabs.find_table(id, context.database.as_deref(), &table),
-            Some(text) => self.tabs.find_table_filtered(id, context.database.as_deref(), &table, text),
+        self.open_table_in(id, context, table, how)
+    }
+
+    /// [`App::open_table_tab`] in `context` (the tab's database, as a table tab holds it).
+    fn open_table_in(
+        &mut self,
+        id: ProfileId,
+        context: datarig_core::driver::SessionContext,
+        table: super::tabs::TableRef,
+        how: OpenTable,
+    ) -> TabId {
+        let database = context.database.as_deref();
+        let open = match &how {
+            OpenTable::Reuse => self.tabs.find_table(id, database, &table),
+            OpenTable::Filtered(text) => self.tabs.find_table_filtered(id, database, &table, text),
+            OpenTable::New | OpenTable::Copy { .. } => None,
         };
         if let Some(t) = open {
             self.switch_tab(|m| m.position(t).is_some_and(|i| m.activate(i)));
-            if filter.is_some() {
+            if matches!(how, OpenTable::Filtered(_)) {
                 // Run again: the rows the filter keeps now.
                 self.unstage_run(t);
                 if let Some(q) = self.table_query(t).map(|tq| tq.applied().clone()) {
@@ -875,12 +923,25 @@ impl App {
             t.context = context;
         }
         self.entered_tab();
-        if let Some(text) = filter {
-            // Seeded before the first run, as a filter typed in the filter line.
-            let recognised = self.table_target(tab).and_then(|target| datarig_core::query::recognise(&text, &target));
-            if let Some(tq) = self.table_query_mut(tab) {
-                tq.draft.filter = Some(datarig_core::query::Filter { text, recognised });
+        match how {
+            OpenTable::Filtered(text) => {
+                // Seeded before the first run, as a filter typed in the filter line.
+                let recognised =
+                    self.table_target(tab).and_then(|target| datarig_core::query::recognise(&text, &target));
+                if let Some(tq) = self.table_query_mut(tab) {
+                    tq.draft.filter = Some(datarig_core::query::Filter { text, recognised });
+                }
             }
+            OpenTable::Copy { query, pane } => {
+                // The first run is the copied query (the draft is what a first run sends).
+                if let (Some(q), Some(tq)) = (query, self.table_query_mut(tab)) {
+                    tq.draft = *q;
+                }
+                if let Some(t) = self.tabs.get_mut(tab) {
+                    t.pane = pane;
+                }
+            }
+            OpenTable::Reuse | OpenTable::New => {}
         }
         self.table_rerun(tab);
         tab
@@ -1200,4 +1261,18 @@ impl App {
             self.read_form_password(&p);
         }
     }
+}
+
+/// How [`App::open_table_tab`] opens a table.
+pub(super) enum OpenTable {
+    /// An open tab of the table goes, whatever its filter; else a new tab with every row.
+    Reuse,
+    /// An open tab of the table whose filter applied is exactly this text goes; else a new tab
+    /// with it as its filter.
+    Filtered(String),
+    /// Always a new tab, with every row.
+    New,
+    /// Always a new tab, which runs `query` first (none: every row) with the results pane laid
+    /// out as `pane`: a copy of another tab.
+    Copy { query: Option<Box<datarig_core::query::Query>>, pane: super::tabs::PaneLayout },
 }

@@ -640,6 +640,7 @@ impl App {
             | Action::NewTab
             | Action::CloseTab
             | Action::ReopenTab
+            | Action::DuplicateTab
             | Action::TabList
             | Action::NextTab
             | Action::PrevTab

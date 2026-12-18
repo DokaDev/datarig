@@ -1582,21 +1582,13 @@ impl TabManager {
     }
 
     /// The table tab of `table` on `profile` in `database` (`None`: the profile's own), if one
-    /// is open.
+    /// is open: of several, the one used most recently ([`TabManager::by_recent`]).
     pub fn find_table(&self, profile: ProfileId, database: Option<&str>, table: &TableRef) -> Option<TabId> {
-        self.tabs
-            .iter()
-            .find(|t| {
-                t.is_table()
-                    && t.profile == Some(profile)
-                    && t.context.database.as_deref() == database
-                    && t.doc.table.as_ref() == Some(table)
-            })
-            .map(|t| t.id)
+        self.table_tabs_by_recent(profile, database, table).next().map(|t| t.id)
     }
 
     /// The table tab of `table` on `profile` in `database` whose filter applied is exactly
-    /// `filter` (the text as written), if one is open.
+    /// `filter` (the text as written), if one is open: of several, the one used most recently.
     pub fn find_table_filtered(
         &self,
         profile: ProfileId,
@@ -1604,17 +1596,27 @@ impl TabManager {
         table: &TableRef,
         filter: &str,
     ) -> Option<TabId> {
-        self.tabs
-            .iter()
+        self.table_tabs_by_recent(profile, database, table)
             .find(|t| {
-                t.is_table()
-                    && t.profile == Some(profile)
-                    && t.context.database.as_deref() == database
-                    && t.doc.table.as_ref() == Some(table)
-                    && t.doc.table_query.as_ref().and_then(|q| super::table_query::filter_text(q.applied()))
-                        == Some(filter)
+                t.doc.table_query.as_ref().and_then(|q| super::table_query::filter_text(q.applied())) == Some(filter)
             })
             .map(|t| t.id)
+    }
+
+    /// The open table tabs of `table` on `profile` in `database`, the one used most recently
+    /// first.
+    fn table_tabs_by_recent<'a>(
+        &'a self,
+        profile: ProfileId,
+        database: Option<&'a str>,
+        table: &'a TableRef,
+    ) -> impl Iterator<Item = &'a Tab> + 'a {
+        self.by_recent().into_iter().filter_map(|id| self.get(id)).filter(move |t| {
+            t.is_table()
+                && t.profile == Some(profile)
+                && t.context.database.as_deref() == database
+                && t.doc.table.as_ref() == Some(table)
+        })
     }
 
     /// The DDL tab of `object` on `profile` in `database` (`None`: the profile's own), if one

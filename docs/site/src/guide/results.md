@@ -91,6 +91,22 @@ header, or `F`, opens that column's popup (its conditions, values and sort).
 hides the column, and `f` opens Advanced, the filter dialog with every part at once. See
 [Filtering and sorting a table](filtering.md).
 
+## Two tabs of one table
+
+`Enter` on a table in the explorer goes to its tab when one is open; with several tabs of that
+table, to the one used most recently. `T` on a table or view in the explorer ("Open in new tab" in
+its menu, or a middle click on its row) always opens a new tab of it, reading every row.
+`Space t d` ("Duplicate tab" in the tab menu, or `:tabduplicate`) copies the active table tab
+into a new tab right after it: the filter, order and limit as applied (not what is typed and not
+applied yet) and the results pane's layout. The copy reads its rows again; its pages, cursor,
+selection, search, peek, pending changes and session are its own. Only a table tab is
+duplicated: on another tab the menu entry is dimmed and the key says why.
+
+The second and later tabs of one table on one connection and database are titled `orders (2)`,
+`orders (3)` in the order they opened, before the filter mark, and the number is never cut. When
+one closes, the ones after it are numbered again. Each tab keeps its own filter, order and limit,
+also across a restart.
+
 ## Go to a table through a foreign key
 
 From a cell, `g d` opens the row the cell's foreign key references, and `g r` the rows that
@@ -103,8 +119,8 @@ its key and columns, and the columns referenced may be a unique key other than t
 The grid's menu (a right click on a cell) has both entries while the row has a key that way, after
 the [peek](#peek-at-the-rows-k).
 
-A table tab of the same table with exactly that filter is used again and run again; any other
-tab, of that table or not, is never changed. The keys are the ones datarig read when it connected
+A table tab of the same table with exactly that filter is used again and run again (of several,
+the one used most recently); any other tab, of that table or not, is never changed. The keys are the ones datarig read when it connected
 (the same as the Relations tab's, `E`); a partition's row follows its
 partitioned table's keys, and a key to a partition opens the partitioned table. When the new tab
 has no row, its status line says so: for `g d`, the row the key points to was not found (the key

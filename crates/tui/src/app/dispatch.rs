@@ -38,6 +38,10 @@ impl App {
             {
                 Off::new(Label::MenuOffOnlyTableTabs, info(Label::TableSortOnlyTableTabs))
             }
+            // Only a table tab is duplicated.
+            Action::DuplicateTab if tab && !table => {
+                Off::new(Label::MenuOffOnlyTableTabs, info(Label::TabDuplicateOnlyTableTabs))
+            }
             // Invisible columns the engine has not, that are not known yet, or none: said.
             // Left out of a menu where it is not offered.
             Action::Table(super::table_filter::TableAction::Invisible) if !table => {
@@ -279,6 +283,7 @@ impl App {
             Action::NewTab => self.new_tab(),
             Action::CloseTab => self.request_close_tab(),
             Action::ReopenTab => self.reopen_tab(),
+            Action::DuplicateTab => self.duplicate_tab(),
             Action::TabList => self.open_tab_list(),
             Action::NextTab => self.switch_tab(|t| {
                 t.cycle(1);

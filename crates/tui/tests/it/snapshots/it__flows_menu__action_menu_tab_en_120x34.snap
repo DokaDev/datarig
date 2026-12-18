@@ -3,30 +3,30 @@ source: crates/tui/tests/it/flows_menu.rs
 expression: "h.draw(120, 34).backend()"
 ---
 "╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         "
-"│  ＋ New connection         │╭──────────────────────────────────╮─────────────────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
-"│▾ Connections 1             ││ › type to filter                 │2                        Space c s switch connection │"
-"│  ▾ ●   local-pg            ││ console 1                        │statement under the cursor                           │"
-"│    ▾ datarig default       ││  Close tab                Ctrl+W │id <= 8;  ✓ 8 rows · 12ms · 14:03                    │"
-"│      ▸ analytics           ││──────────────────────────────────│                                                     │"
-"│      ▸ public              ││  Save query               Ctrl+S │l_amount                                             │"
-"│      ▸ shop                ││  Save query as…        Space s a │                                                     │"
-"│                            ││──────────────────────────────────│ser_id                                               │"
-"│                            ││  Connection…           Space c s │                                                     │"
-"│                            ││  Database and schema…  Space c d │                                                     │"
-"│                            ││──────────────────────────────────│                                                     │"
-"│                            ││  Reconnect             Space c r │                                                     │"
-"│                            ││  Disconnect            Space c x │─────────────────────────────────────────────────────╯"
-"│                            ││ Tabs                             │─────────────────╮╭ Cell [Row] · I ──────────────────╮"
-"│                            ││  New console tab          Ctrl+T │                 ││ id: 2                            │"
-"│                            ││  List tabs             Space t t │nickname    │ add││ name: 林美玲                     │" Hidden by multi-width symbols: [(93, " "), (95, " "), (97, " ")]
-"│                            ││  Reopen closed tab     Space t u │text        │ tex││ nickname: NULL                   │"
-"│                            ││──────────────────────────────────│大文🐘      │ 臺 ││ address: 高雄市前鎮區成功二路 55…│" Hidden by multi-width symbols: [(67, " "), (69, " "), (71, " "), (81, " "), (96, " "), (98, " "), (100, " "), (102, " "), (104, " "), (106, " "), (108, " "), (110, " "), (112, " "), (114, " ")]
-"│                            ││  Zoom pane               Space z │NULL        │ 高 ││ profile: {}                      │" Hidden by multi-width symbols: [(81, " ")]
-"│                            ││  Show / hide explorer    Space b │👨‍👩‍👧‍👦 family   │ NUL││                                  │" Hidden by multi-width symbols: [(67, " ")]
-"│                            ││  Narrow explorer         Space < │🔥🚀✨🎉    │ 沖 ││                                  │" Hidden by multi-width symbols: [(67, " "), (69, " "), (71, " "), (73, " "), (81, " ")]
-"│                            ││  Widen explorer          Space > │やまだ      │ 東 ││                                  │" Hidden by multi-width symbols: [(67, " "), (69, " "), (71, " "), (81, " ")]
-"│                            │╰──────────────────────────────────╯NULL        │ 北 ││                                  │" Hidden by multi-width symbols: [(81, " ")]
-"│                            ││ 7 │    7 │ Plain ASCII User     │ ascii_only  │ 160││                                  │"
+"│  ＋ New connection         │╭───────────────────────────────────────────╮────────────────────────────────────────────╮" Hidden by multi-width symbols: [(4, " ")]
+"│▾ Connections 1             ││ › type to filter                          │                Space c s switch connection │"
+"│  ▾ ●   local-pg            ││ console 1                                 │ under the cursor                           │"
+"│    ▾ datarig default       ││  Close tab                         Ctrl+W │ ✓ 8 rows · 12ms · 14:03                    │"
+"│      ▸ analytics           ││  Duplicate tab         only on table tabs │                                            │"
+"│      ▸ public              ││───────────────────────────────────────────│                                            │"
+"│      ▸ shop                ││  Save query                        Ctrl+S │                                            │"
+"│                            ││  Save query as…                 Space s a │                                            │"
+"│                            ││───────────────────────────────────────────│                                            │"
+"│                            ││  Connection…                    Space c s │                                            │"
+"│                            ││  Database and schema…           Space c d │                                            │"
+"│                            ││───────────────────────────────────────────│                                            │"
+"│                            ││  Reconnect                      Space c r │────────────────────────────────────────────╯"
+"│                            ││  Disconnect                     Space c x │────────╮╭ Cell [Row] · I ──────────────────╮"
+"│                            ││ Tabs                                      │        ││ id: 2                            │"
+"│                            ││  New console tab                   Ctrl+T │   │ add││ name: 林美玲                     │" Hidden by multi-width symbols: [(93, " "), (95, " "), (97, " ")]
+"│                            ││  List tabs                      Space t t │   │ tex││ nickname: NULL                   │"
+"│                            ││  Reopen closed tab              Space t u │   │ 臺 ││ address: 高雄市前鎮區成功二路 55…│" Hidden by multi-width symbols: [(81, " "), (96, " "), (98, " "), (100, " "), (102, " "), (104, " "), (106, " "), (108, " "), (110, " "), (112, " "), (114, " ")]
+"│                            ││───────────────────────────────────────────│   │ 高 ││ profile: {}                      │" Hidden by multi-width symbols: [(81, " ")]
+"│                            ││  Zoom pane                        Space z │   │ NUL││                                  │"
+"│                            ││  Show / hide explorer             Space b │   │ 沖 ││                                  │" Hidden by multi-width symbols: [(81, " ")]
+"│                            ││  Narrow explorer                  Space < │   │ 東 ││                                  │" Hidden by multi-width symbols: [(81, " ")]
+"│                            ││  Widen explorer                   Space > │   │ 北 ││                                  │" Hidden by multi-width symbols: [(81, " ")]
+"│                            │╰───────────────────────────────────────────╯y  │ 160││                                  │"
 "│                            ││ 8 │    8 │ 全角 ＡＢＣ 半角 ｱｲｳ │ é combining │ タ ││                                  │" Hidden by multi-width symbols: [(44, " "), (46, " "), (49, " "), (51, " "), (53, " "), (56, " "), (58, " "), (81, " ")]
 "│                            ││                                                    ││                                  │"
 "│                            ││                                                    ││                                  │"

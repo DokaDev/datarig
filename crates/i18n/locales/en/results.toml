@@ -63,6 +63,7 @@
 "tab.closed_query" = "Tab closed; its running query was cancelled"
 "tab.closed_queued" = "Tab closed; the statement waiting for its connection was dropped"
 "tab.reopen_none" = "No closed tab to reopen"
+"tab.duplicate.only_table_tabs" = "Not duplicated: only table tabs can be duplicated"
 "tab.read_only" = "RO"
 "query.lost" = "This tab's connection was lost: {error}"
 "query.reconnected" = "Reconnected"

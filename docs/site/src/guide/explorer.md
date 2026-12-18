@@ -8,8 +8,10 @@ and **Saved queries**. Each section's head shows its name and how many it has.
 Under a connected profile it lists the server's databases, their schemas, tables and views
 (materialised views with an icon of their own), and their
 [procedures and functions](#procedures-and-functions). `j`/`k` move, `l`/`h` open and close,
-`Enter` opens or toggles, `r` reloads. The full key list is in the
-[keybindings reference](../reference/keybindings.md).
+`Enter` opens or toggles, `r` reloads. `Enter` on a table goes to its tab when one is open (with
+several, the one used most recently); `T` opens the table or view in a new tab, reading every row,
+also when a tab of it is open (see [Two tabs of one table](results.md#two-tabs-of-one-table)).
+The full key list is in the [keybindings reference](../reference/keybindings.md).
 
 ```text
 {{#include ../screens/explorer-structure.txt}}
@@ -150,6 +152,8 @@ Not supported: DDL of sequences and types.
   The arrow under the pointer is highlighted.
 - A double click on a row does what `Enter` does: a table opens in a tab, any other row opens
   or closes.
+- A middle click on a table or view opens it in a new tab, as `T` does; on any other row it
+  does nothing.
 - The wheel scrolls the list without moving the selection.
 - A click on a row kept at the top of a [long list](#long-lists) goes to it, also on its arrow,
   which opens and closes nothing there.
