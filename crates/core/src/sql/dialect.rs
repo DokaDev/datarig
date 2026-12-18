@@ -383,6 +383,16 @@ impl Dialect {
         out
     }
 
+    /// Whether table hints may follow a table name in parentheses without `WITH`
+    /// (`FROM orders (NOLOCK)`), so a name followed by `(` in a FROM list is not always a call:
+    /// SQL Server's older form.
+    pub fn bare_table_hints(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => false,
+            Self::Mssql => true,
+        }
+    }
+
     /// Whether a string has no backslash escapes in this dialect: a backslash in it is an
     /// ordinary character (MySQL and MariaDB under `NO_BACKSLASH_ESCAPES`, SQLite and SQL Server
     /// always).

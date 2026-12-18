@@ -330,7 +330,7 @@ fn read_refs(d: Dialect, toks: &[Token], src: &str) -> Vec<TableRef> {
         if from_list && sig.get(i).is_some_and(|t| t.kind == Tok::LParen) {
             // SQL Server's hints without `WITH` (`orders (NOLOCK)`) are no call.
             let close = matching_paren(&sig, i);
-            let hints = matches!(d, Dialect::Mssql) && table_hints(&sig[i + 1..close.min(sig.len())], src);
+            let hints = d.bare_table_hints() && table_hints(&sig[i + 1..close.min(sig.len())], src);
             if hints {
                 i = close + 1;
             }
@@ -1257,7 +1257,7 @@ fn statement_around(d: Dialect, src: &str, state: LexState, cursor: usize) -> Op
     let mut lexed = state;
     for t in lex_from(src, d, state) {
         lexed = lexed.after(&t, src, d);
-        if t.ends_statement() || (matches!(d, Dialect::Mssql) && go_separator(src, &t)) {
+        if t.ends_statement() || (crate::sql::split::runs_need_whole_text(d) && go_separator(src, &t)) {
             if cursor <= t.start {
                 end = t.start;
                 break;
