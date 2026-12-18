@@ -836,8 +836,10 @@ impl App {
         }
         let Some(profile) = self.tab().profile else { return Err(not_connected()) };
         let d = self.tab_dialect(self.tab().id);
+        // In Insert mode the cursor sits after the word just typed.
+        let typing = self.tab().editor.mode == crate::widgets::editor::Mode::Insert;
         let (_, text, state, c) = self.tab_mut().editor.completion_context();
-        let at = name_at(d, &text, state, c);
+        let at = name_at(d, &text, state, c, typing);
         let t = self.tab();
         let own = t.context.database.clone().unwrap_or_else(|| self.own_database(profile));
         let path = self.tab_path(t);
@@ -845,15 +847,17 @@ impl App {
         Ok(EditorTable { profile, database: other.or_else(|| t.context.database.clone()), table })
     }
 
-    /// How the editor's menu names table `e`: alone in the tab's own schema, else with its
-    /// schema, and with its database when that is another than the tab's.
+    /// How the editor's menu names table `e`: alone in the tab's own schema (a DDL tab's: its
+    /// object's), else with its schema, and with its database when that is another than the
+    /// tab's.
     pub(super) fn editor_table_label(&self, e: &EditorTable) -> String {
         let t = self.tab();
         let TableRef { schema, name } = &e.table;
         if let Some(db) = e.database.as_ref().filter(|_| e.database != t.context.database) {
             return format!("{db}.{schema}.{name}");
         }
-        let own = match self.tab_path(t).first() {
+        let object = t.doc.ddl.as_ref().and_then(|d| ddl_schema(&d.object));
+        let own = match object.or(self.tab_path(t).first().map(String::as_str)) {
             Some(s) => s == schema,
             None => self.tab_dialect(t.id) == Dialect::Sqlite && schema == SQLITE_MAIN,
         };
@@ -876,6 +880,19 @@ impl App {
         if let Some(r) = self.tab_mut().doc.relations.as_mut() {
             r.from = Some(from);
         }
+    }
+}
+
+/// The schema DDL object `o` is in, when it is known.
+fn ddl_schema(o: &datarig_core::driver::ddl::DdlObject) -> Option<&str> {
+    use datarig_core::driver::ddl::DdlObject as O;
+    match o {
+        O::Relation { schema, .. }
+        | O::Index { schema, .. }
+        | O::Trigger { schema, .. }
+        | O::TriggerFunction { schema, .. }
+        | O::Routine { schema, .. } => Some(schema),
+        O::Named { schema, .. } => schema.as_deref(),
     }
 }
 
@@ -911,7 +928,8 @@ fn find_editor_table(
         (_, [t]) => (None, None, t.clone()),
         (_, [s, t]) => (None, Some(s.clone()), t.clone()),
         (Dialect::Postgres | Dialect::Mssql, [db, s, t]) => (Some(db.clone()), Some(s.clone()), t.clone()),
-        (Dialect::Postgres | Dialect::Mssql, _) => {
+        // A linked server's: PostgreSQL has none.
+        (Dialect::Mssql, _) => {
             return Err(said(Label::MenuOffOtherServer, Msg::RelationsEditorOtherServer { name }));
         }
         _ => return Err(no_table()),

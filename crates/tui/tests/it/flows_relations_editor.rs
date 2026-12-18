@@ -8,8 +8,8 @@ use crate::common;
 
 use common::*;
 use datarig_core::config::Config;
-use datarig_core::driver::DbEvent;
 use datarig_core::driver::keys::{KeyCatalog, Links, NameRule};
+use datarig_core::driver::{DbEvent, SessionContext};
 use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::Lang;
 use datarig_tui::app::Focus;
@@ -160,7 +160,7 @@ fn no_table_under_the_cursor_is_greyed_with_why() {
     assert_eq!(greyed(&mut h, "select na|me from orders"), "no table here");
     assert_eq!(greyed(&mut h, "select * from zz_arch|ive"), "not a known table");
     assert_eq!(greyed(&mut h, "select * from other.public.ord|ers"), "another database");
-    assert_eq!(greyed(&mut h, "select * from s.other.public.ord|ers"), "another server");
+    assert_eq!(greyed(&mut h, "select * from s.other.public.ord|ers"), "no table here", "no server part");
     let said = chosen(&mut h, "with recent as (select 1) select * from rec|ent");
     assert_eq!(said, "recent is a WITH query of this statement, not a table: it has no keys");
     h.draw(120, 30);
@@ -328,9 +328,71 @@ fn a_ddl_tab_has_the_entry() {
     h.app.focus = Focus::Editor;
     h.draw(120, 30);
     h.keys("  ");
-    assert!(h.menu_labels().contains(&"Relations of customers".to_string()), "{:?}", h.menu_labels());
-    h.menu_pick("Relations of customers");
+    // The DDL is of `shop.archive`: a table of another schema is named with it.
+    assert!(h.menu_labels().contains(&"Relations of public.customers".to_string()), "{:?}", h.menu_labels());
+    h.menu_pick("Relations of public.customers");
     assert_eq!(start(&h), "public.customers");
     h.keys("q");
     assert_eq!((h.app.tab().id, h.app.focus), (ddl, Focus::Editor));
+}
+
+/// The name is read in its own statement: an alias of another statement leads nowhere.
+#[test]
+fn an_alias_counts_in_its_own_statement_only() {
+    let mut h = pg();
+    let text = "select * from orders o;\nselect |o.id from customers p;";
+    assert_eq!(greyed(&mut h, text), "no table here");
+    assert_eq!(label(&mut h, "select * from orders o;\nselect p.id from custo|mers p;"), "Relations of customers");
+}
+
+/// Normal mode: the cursor on the blank after a name is on no name. Insert mode: the name just
+/// typed, ending at the cursor, counts (the menu by a right click there).
+#[test]
+fn after_a_name_counts_only_while_typing() {
+    let mut h = pg();
+    assert_eq!(greyed(&mut h, "select * from orders| where id = 1"), "no table here");
+    put(&mut h, "select * from orders| where id = 1");
+    let (x, y) = h.app.layout.editor_cursor;
+    h.keys("i");
+    h.mouse(MouseEventKind::Down(MouseButton::Right), x, y);
+    assert_eq!(h.app.tab().editor.col, 20);
+    assert!(h.menu_labels().contains(&"Relations of orders".to_string()), "{:?}", h.menu_labels());
+}
+
+/// A tab in `shop`: a table found only further along the path (`public`) is named with its
+/// schema, so a wrong guess shows before it opens.
+#[test]
+fn a_table_off_the_tabs_schema_is_named_with_its_schema() {
+    let mut h = pg();
+    h.app.tab_mut().context = SessionContext { database: None, schema: Some("shop".into()) };
+    assert_eq!(label(&mut h, "select * from cust|omers"), "Relations of public.customers");
+    assert_eq!(label(&mut h, "select * from arch|ive"), "Relations of archive");
+}
+
+/// SQL Server in `dbo`: a name matched only ignoring case opens; names differing only in case
+/// are several tables.
+#[test]
+fn sql_server_in_a_schema_matches_ignoring_case() {
+    let tables = [("dbo", "Orders"), ("dbo", "Item"), ("dbo", "ITEM")];
+    let mut h = engine("sqlserver", keys(NameRule::Exact, &tables));
+    h.app.tab_mut().context = SessionContext { database: None, schema: Some("dbo".into()) };
+    assert_eq!(label(&mut h, "select * from ord|ers"), "Relations of Orders");
+    assert_eq!(greyed(&mut h, "select * from it|em"), "several tables");
+    let said = chosen(&mut h, "select * from it|em");
+    assert_eq!(said, "item matches several tables whose names differ only in case: write it as the table is spelt");
+    h.key(KeyCode::Esc);
+    put(&mut h, "select * from ord|ers");
+    h.keys(" er");
+    assert_eq!(start(&h), "dbo.Orders");
+}
+
+/// SQL Server batches split by GO with no `;`: an alias of another batch leads nowhere.
+#[test]
+fn sql_server_reads_the_batch_around_the_cursor() {
+    let tables = [("dbo", "orders"), ("dbo", "items")];
+    let mut h = engine("sqlserver", keys(NameRule::Exact, &tables));
+    let text = "select * from orders o\nGO\nselect |o.id from items p\nGO";
+    assert_eq!(greyed(&mut h, text), "no table here");
+    assert_eq!(label(&mut h, "select * from orders o\nGO\nselect |p.id from items p\nGO"), "Relations of dbo.items");
+    assert_eq!(label(&mut h, "select * from or|ders o\nGO\nselect o.id from items p\nGO"), "Relations of dbo.orders");
 }
