@@ -383,6 +383,26 @@ impl Dialect {
         out
     }
 
+    /// Whether two names as the server reads them (unquoted, bare ones folded by [`Self::fold`])
+    /// are one name: exactly in PostgreSQL, whose quoted names keep their case; elsewhere
+    /// whatever their ASCII case, as the default collations and alias rules take them.
+    pub fn same_name(self, a: &str, b: &str) -> bool {
+        match self {
+            Self::Postgres => a == b,
+            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite | Self::Mssql => a.eq_ignore_ascii_case(b),
+        }
+    }
+
+    /// Whether table hints may follow a table name in parentheses without `WITH`
+    /// (`FROM orders (NOLOCK)`), so a name followed by `(` in a FROM list is not always a call:
+    /// SQL Server's older form.
+    pub fn bare_table_hints(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => false,
+            Self::Mssql => true,
+        }
+    }
+
     /// Whether a string has no backslash escapes in this dialect: a backslash in it is an
     /// ordinary character (MySQL and MariaDB under `NO_BACKSLASH_ESCAPES`, SQLite and SQL Server
     /// always).
