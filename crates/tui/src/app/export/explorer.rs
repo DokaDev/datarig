@@ -1018,7 +1018,43 @@ impl App {
 
     /// Ask before stopping the job: what the table being written keeps, what is not exported.
     pub(in crate::app) fn ask_tables_stop(&mut self) {
-        let Some(j) = self.tables_export().filter(|j| j.ended.is_none()) else { return };
+        let Some((text, details)) = self.tables_stop_text() else { return };
+        let (title, keys) = (Label::ExportTablesStopTitle, Label::ExportTablesStopKeys);
+        self.make_way_for_question();
+        self.overlays.push(Overlay::Confirm(Confirm {
+            title,
+            text,
+            details,
+            keys,
+            action: ConfirmAction::TablesStop,
+            folder: None,
+            path: None,
+            tx: None,
+            statement: None,
+            buttons: Default::default(),
+        }));
+    }
+
+    /// The stop question follows the job while it is open: the job goes on meanwhile, so what
+    /// stopping keeps and leaves out is said as it is now; once the job ended there is nothing
+    /// to stop and the question goes.
+    pub(in crate::app) fn follow_tables_stop(&mut self) {
+        if !self.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::TablesStop) {
+            return;
+        }
+        match self.tables_stop_text() {
+            Some((text, details)) => {
+                if let Some(c) = self.overlays.confirm_mut() {
+                    (c.text, c.details) = (text, details);
+                }
+            }
+            None => self.overlays.close(OverlayKind::Confirm),
+        }
+    }
+
+    /// The stop question's text and details as the job is now; `None` once it ended.
+    fn tables_stop_text(&self) -> Option<(Msg, Vec<Msg>)> {
+        let j = self.tables_export().filter(|j| j.ended.is_none())?;
         let file = |r: &TableRun| r.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let current = j.current().map(|c| &j.tables[c]);
         let text = match current {
@@ -1036,20 +1072,7 @@ impl App {
             true => Vec::new(),
             false => vec![Msg::ExportTablesStopRest { count: rest.len() as u64, names: listed(&rest, 8) }],
         };
-        let (title, keys) = (Label::ExportTablesStopTitle, Label::ExportTablesStopKeys);
-        self.make_way_for_question();
-        self.overlays.push(Overlay::Confirm(Confirm {
-            title,
-            text,
-            details,
-            keys,
-            action: ConfirmAction::TablesStop,
-            folder: None,
-            path: None,
-            tx: None,
-            statement: None,
-            buttons: Default::default(),
-        }));
+        Some((text, details))
     }
 
     /// The status bar shows the explorer's export (running, or how it ended): a click on it

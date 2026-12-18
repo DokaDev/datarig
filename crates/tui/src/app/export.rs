@@ -1572,6 +1572,7 @@ impl App {
     pub(super) fn sweep_exports(&mut self) {
         self.sweep_export_dialog();
         self.sweep_tables_export();
+        self.follow_tables_stop();
         let mut ended = Vec::new();
         let mut no_key = Vec::new();
         for (id, j) in &self.exports.jobs {

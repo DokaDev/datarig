@@ -7,7 +7,7 @@
 
 use crate::common;
 use crate::flows_export_tables::{
-    WAIT, answer_peek, answer_structure, ended, export_sent, feed, job_db, pump_until, read_all, states,
+    WAIT, answer_peek, answer_structure, ended, export_sent, feed, job_db, pump_until, read_all, rows, states,
 };
 
 use common::*;
@@ -575,4 +575,41 @@ fn a_summary_not_seen_shows_from_the_keys_before_a_new_export() {
     assert!(!h.app.tables_progress_open());
     h.keys(" re");
     assert!(form(&h).tables.as_deref().is_some_and(|t| !t.in_progress()), "a new export's dialog");
+}
+
+#[test]
+fn the_stop_question_follows_the_job_and_goes_when_it_ends() {
+    let (mut h, _) = shop(Lang::En, "stop-follows");
+    open_on(&mut h, "zz_orders");
+    set_path(&mut h, "~/o.csv");
+    export(&mut h);
+    answer_structure(&mut h, "zz_orders", true);
+    answer_peek(&mut h, Ok(()));
+    let (id, _, _, sink) = export_sent(&mut h);
+    let feeder = feed(sink, 5);
+    pump_until(&mut h, "the rows", |h| matches!(states(h)[0], TableState::Running { rows: 6, .. }));
+    h.ctrl('c');
+    let text = |h: &Harness| h.app.i18n.msg(&h.app.overlays.confirm().unwrap().text).to_string();
+    assert!(text(&h).contains("keeps the 6 rows"), "{}", text(&h));
+    // The job goes on under the question: what it says follows.
+    let sink = feeder.join().unwrap();
+    sink.blocking_send(datarig_core::driver::ExportBatch::Rows(rows(6, 5))).unwrap();
+    // After the writer's progress interval, one more: it says how far it got.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    sink.blocking_send(datarig_core::driver::ExportBatch::Rows(rows(11, 1))).unwrap();
+    pump_until(&mut h, "more rows", |h| matches!(states(h)[0], TableState::Running { rows: 12, .. }));
+    assert!(text(&h).contains("keeps the 12 rows"), "{}", text(&h));
+    // The job ends: nothing is left to stop, and the question goes.
+    drop(sink);
+    let last = rows(11, 1).pop();
+    job_db(
+        &mut h,
+        DbEvent::Exported {
+            id,
+            result: Ok(datarig_core::driver::ExportRead { rows: 12, last, complete: true }),
+            cancelled: false,
+        },
+    );
+    pump_until(&mut h, "the end", ended);
+    assert_eq!(asked(&h), None, "the question went with the job");
 }
