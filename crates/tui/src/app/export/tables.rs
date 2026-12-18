@@ -211,6 +211,9 @@ struct TableWriter {
     id: u64,
     ctl: CtlSender,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// It has every row and is finishing its file (a workbook is assembled then): a stop drops
+    /// the file instead of finishing it.
+    finishing: bool,
 }
 
 /// An explorer export: its tables and how far it got ([`App::tables_export`]).
@@ -742,7 +745,7 @@ impl App {
         j.plan = Some(plan);
         j.step = Step::Preflight;
         let (ctl, thread) = spawn_writer(writer, To::Tables, spec, path, overwrite, None, Source::Db(None), out);
-        j.writer = Some(TableWriter { id: writer, ctl, thread });
+        j.writer = Some(TableWriter { id: writer, ctl, thread, finishing: false });
     }
 
     /// `metas` with the text columns the catalogue says hold JSON marked, as a table tab's
@@ -886,6 +889,9 @@ impl App {
             }
             ExportNews::Columns(cols) => self.tables_columns_came(cols),
             ExportNews::Finishing { rows } => {
+                if let Some(w) = j.writer.as_mut() {
+                    w.finishing = true;
+                }
                 if let TableState::Running { rows: r, .. } = &mut j.tables[c].state {
                     *r = rows;
                 }
@@ -1008,7 +1014,7 @@ impl App {
         match j.step {
             Step::Preflight | Step::Reading => {
                 if let Some(w) = &j.writer {
-                    let _ = w.ctl.send(Ctl::Cancel);
+                    let _ = w.ctl.send(if w.finishing { Ctl::Drop } else { Ctl::Cancel });
                 }
                 if j.step == Step::Reading
                     && let Some(s) = &j.session
@@ -1017,8 +1023,13 @@ impl App {
                 }
                 j.step = Step::Ending;
             }
-            // Its writer ends by itself.
-            Step::Ending => {}
+            // Its writer ends by itself, unless it is finishing a file: that is dropped, as a tab
+            // export's is.
+            Step::Ending => {
+                if let Some(w) = j.writer.as_ref().filter(|w| w.finishing) {
+                    let _ = w.ctl.send(Ctl::Drop);
+                }
+            }
             Step::Structure(_) | Step::Columns => {
                 if let Some(c) = j.current {
                     j.tables[c].state = TableState::Cancelled { rows: 0, partial: None };
