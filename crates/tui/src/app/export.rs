@@ -56,7 +56,9 @@ use std::collections::HashMap;
 use std::io::BufWriter;
 use std::sync::mpsc;
 
+mod explorer;
 mod tables;
+pub use explorer::{CheckLine, Checklist, Parts, READ_AHEAD, TablesForm, TablesProgress, clock};
 pub use tables::{
     TableRun, TableState, TablesConfirm, TablesEvent, TablesJob, TablesRefused, TablesRequest, TablesTarget,
 };
@@ -529,6 +531,8 @@ pub struct Exports {
     tables: Option<TablesJob>,
     /// The last answer of [`App::check_tables_targets`]: its check, and the files there.
     targets: Option<(u64, Vec<PathBuf>)>,
+    /// The folder (or file) the explorer's last export writes to, as its dialog had it.
+    tables_folder: String,
 }
 
 /// A text written to a file on a writer thread, as an export's rows are: the tab it is said
@@ -760,8 +764,17 @@ impl App {
         })
     }
 
-    /// The `results.export` action: the export dialog on the active tab's result.
+    /// The `results.export` action (`:export` alone too): with the explorer focused, its
+    /// export of tables (the progress view while one runs); else the export dialog on the
+    /// active tab's result, or, without rows to export, the explorer's export's view while
+    /// there is one.
     pub(super) fn export_action(&mut self) {
+        if self.focus == Focus::Tree {
+            return self.explorer_export();
+        }
+        if !super::action::has_rows(self) && self.tables_export().is_some() {
+            return self.show_tables_export();
+        }
         self.open_export_dialog();
     }
 

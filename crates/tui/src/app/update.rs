@@ -1104,6 +1104,12 @@ impl App {
             {
                 self.open_editor_menu_at(x, y)
             }
+            // The explorer's export's line in the status bar: its view.
+            MouseEventKind::Down(MouseButton::Left)
+                if inside(l.status_message) && self.tables_status_shown() && self.overlays.is_empty() =>
+            {
+                self.show_tables_export()
+            }
             MouseEventKind::Down(MouseButton::Left) if inside(l.tab_bar) && !self.tabs.is_empty() => {
                 self.tab_bar_click(x, false)
             }

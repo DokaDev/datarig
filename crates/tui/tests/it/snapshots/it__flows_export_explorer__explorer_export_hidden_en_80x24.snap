@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_export_explorer.rs
+expression: "screen(h, w, hh, home)"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │
+│  ▾ ●   local-pg      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│
+│    ▾ datarig default ││  2▎SELECT * FROM shop.users WHERE id <= 8;           │
+│      ▸ analytics     ││  3                                                   │
+│      ▸ public        ││  4 SELECT u.name, o.status, o.total_amount           │
+│      ▾ shop          ││  5 FROM shop.orders o                                │
+│        ▾ Tables      ││  6 JOIN shop.users u ON u.id = o.user_id             │
+│          ▸ zz_Notes  ││  7 WHERE o.status = 'paid';                          │
+│          ▸ zz_a/b    ││  8                                                   │
+│          ▸ zz_audit_…││  9 SELECT * FROM analytics.events;                   │
+│          ▸ zz_custom…││ 10                                                   │
+│          ▸ zz_events ││ 11 SELECT * FROM analytics.events ORDER BY created_at│
+│          ▸ zz_events…││ 12                                                   │
+│          ▸ zz_events…││ 13 SELECT analytics.slow(30);                        │
+│          ▸ zz_notes  ││ 14                                                   │
+│          ▸ zz_order_…││ 15 SELECT $$a body; with a semicolon$$ AS dollar, 'it│
+│          ▸ zz_orders ││ 16                                                   │
+│          ▸ zz_produc…││                                                      │
+│          ▸ zz_stock  ││                                                      │
+│        ▾ Views       ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ ⠋ Exporting 3/4 zz_order_items · 6 rows     │ Enter open EN

@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_export_explorer.rs
+expression: "screen(h, w, hh, home)"
+---
+╭ Explorer ────────────────────────────╮ 1 console 1 ×  +                                                                                                       
+│  ＋ New connection                   │╭ Query · console 1 ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1                       ││ local-pg / datarig  127.0.0.1:55432                                                      Space c s switch connection │
+│  ▾ ●   local-pg                      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                                                         │
+│    ▾ datarig default                 ││  2▎SELECT * FROM shop.users WHERE id <= 8;                                                                           │
+│      ▸ analytics                     ││  3                                                                                                                   │
+│      ▸ public                        ││  4 SELECT u.name, o.status, o.total_amount                                                                           │
+│      ▾ shop                          ││  5 FROM shop.orders o                                                                                                │
+│        ▾ Tables                      ││  6 JOIN shop.users u ON u.id = o.user_id                                                                             │
+│          ▸ zz_Notes         ~11k rows││  7 WHERE o.status = 'paid';                                                                                          │
+│          ▸ zz_a/b  ~11k rows · 4.2 MB││  8                                                                                                                   │
+│          ▸ zz_audit_log     ~11k rows││  9 SELECT * FROM analytics.events;                                                                                   │
+│          ▸ zz_customers     ~11k rows││ 10                                                                                                                   │
+│          ▸ zz_events        ~11k rows││ 11 SELECT * FROM analytics.events ORDER BY created_at DESC;                                                          │
+│          ▸ zz_events_2025   ~11k rows││ 12                                                                                                                   │
+│          ▸ zz_events_2026   ~11k rows││ 13 SELECT analytics.slow(30);                                                                                        │
+│          ▸ zz_notes         ~11k rows││ 14                                                                                                                   │
+│          ▸ zz_order_items   ~11k rows││ 15 SELECT $$a body; with a semicolon$$ AS dollar, 'it''s; fine' AS quoted;                                           │
+│          ▸ zz_orders        ~11k rows││ 16                                                                                                                   │
+│          ▸ zz_products      ~11k rows││                                                                                                                      │
+│          ▸ zz_stock         ~11k rows││                                                                                                                      │
+│        ▾ Views                       ││                                                                                                                      │
+│          ▸ zz_city_counts            ││                                                                                                                      │
+│          ▸ zz_order_totals           ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ ⠋ Exporting 3/4 zz_order_items · 6 rows                   │ Enter open · Tab next pane · : commands · Space ? help · q quit · Space more EN

@@ -84,6 +84,8 @@ const EXPLORER_GROUPS: &[&[Action]] = &[
         Action::Explorer(ExplorerAction::ShowDdl),
         Action::Explorer(ExplorerAction::ShowFunctionDdl),
         Action::Relations(RelationsAction::Open),
+        // The tables of a schema, a group or one table or view (`Show export` while one runs).
+        Action::Export,
     ],
 ];
 
@@ -656,6 +658,10 @@ impl App {
                 own.push(a);
             }
         }
+        // The export of tables: a key of the panes' (`Space r e`), offered where it acts.
+        if self.explorer_export_label(row).is_some() {
+            own.push(Action::Export);
+        }
         (own, pane)
     }
 
@@ -684,6 +690,7 @@ impl App {
                 return Some(self.i18n.msg(&Msg::MenuConsoleIn { place }));
             }
             (Action::Explorer(ExplorerAction::ShowDdl), _) => Label::MenuShowDdl,
+            (Action::Export, _) => self.explorer_export_label(row)?,
             (Action::Explorer(ExplorerAction::Activate), r) if self.on_routine(r) => Label::MenuShowDdl,
             (Action::Explorer(ExplorerAction::ShowFunctionDdl), _) => Label::MenuShowFunctionDdl,
             (Action::Explorer(ExplorerAction::Rename), R::Script(_)) => Label::MenuRenameQuery,

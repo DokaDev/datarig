@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_export_explorer.rs
+expression: "screen(h, w, hh, home)"
+---
+╭ Explorer ────────────────────────────╮ 1 console 1 ×  +                                                                                                       
+│  ＋ New connection                   │╭ Query · console 1 ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1                       ││ local-pg / datarig  127.0.0.1:55432                                                      Space c s switch connection │
+│  ▾ ●   local-pg                      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                                                         │
+│    ▾ datarig default                 ││  2▎SELECT * FROM shop.users WHERE id <= 8;                                                                           │
+│      ▸ analytics                     ││  3                                                                                                                   │
+│      ▸ public                        ││  4 SELECT u.name, o.status, o.total_amount                                                                           │
+│      ▾ shop                          ││  5 FROM shop.orders o                                                                                                │
+│        ▾ Tables                      ││  6 JOIN shop.users u ON u.id = o.user_id                                                                             │
+│          ▸ zz_Notes         ~11k rows││  7 WHERE o.status = 'paid';                                                                                          │
+│          ▸ zz_a/b  ~11k rows · 4.2 MB││  8                                                                                                                   │
+│          ▸ zz_audit_log     ~11k rows││  9 SELECT * FROM analytics.events;                                                                                   │
+│          ▸ zz_customers     ~11k rows││ 10                                                                                                                   │
+│          ▸ zz_events        ╭ Exporting 4 tables of shop ──────────────────────────────────────────────────────────────────────╮                             │
+│          ▸ zz_events_2025   │                                                                                                  │                             │
+│          ▸ zz_events_2026   │ 2 of 4 tables · 9 rows · 0:00 · 1 failed                                                         │                             │
+│          ▸ zz_notes         │ ~/out/                                                                                           │                             │
+│          ▸ zz_order_items   │                                                                                                  │                             │
+│          ▸ zz_orders        │ ✓ zz_customers.csv    3 rows · 20 B                                                              │                             │
+│          ▸ zz_products      │ ✕ zz_events           busy: another session holds a lock on it                                   │                             │
+│          ▸ zz_stock         │ ⠋ zz_order_items.csv  6 of ~11,000 rows (~0%) · 34 B                                             │                             │
+│        ▾ Views              │ · zz_orders           waiting                                                                    │                             │
+│          ▸ zz_city_counts   │                                                                                                  │                             │
+│          ▸ zz_order_totals  │                                       [ Hide ]     Stop                                          │                             │
+│                             ╰───────────────────────────────────────────────────────────────────────── Esc hide · Ctrl+C stop ─╯                             │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ ⠋ Exporting 3/4 zz_order_items · 6 rows                                                                                                  EN

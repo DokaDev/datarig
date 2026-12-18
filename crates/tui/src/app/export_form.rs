@@ -18,7 +18,7 @@
 //! `export_path_pick`), which also completes names typed in the field (`Tab`).
 
 use super::copy::{CopyWhat, Intent};
-use super::export::{ExportFormat, ExportRequest, ExportScope, expand_path};
+use super::export::{ExportFormat, ExportRequest, ExportScope, TablesForm, expand_path};
 use super::overlay::Buttons;
 use super::picker::Picker;
 use super::relations::export::RelationsExport;
@@ -89,7 +89,7 @@ impl ExportField {
 }
 
 /// Why Export did not start, and the field to change.
-type Refusal = Box<(ExportField, Notice)>;
+pub(in crate::app) type Refusal = Box<(ExportField, Notice)>;
 
 /// CSV's quoting, in the order the list shows it.
 pub const QUOTES: [Quote; 4] = [Quote::Necessary, Quote::Always, Quote::NonNumeric, Quote::Never];
@@ -176,6 +176,8 @@ pub struct ExportForm {
     pub buttons: Buttons,
     /// It exports the links of a Relations tab, not a result.
     pub relations: Option<Box<RelationsExport>>,
+    /// It exports tables chosen in the explorer, not a result ([`TablesForm`]).
+    pub tables: Option<Box<TablesForm>>,
 }
 
 impl ExportForm {
@@ -213,10 +215,55 @@ impl ExportForm {
             hits: Vec::new(),
             buttons: Buttons::default(),
             relations: Some(Box::new(part)),
+            tables: None,
         };
         let text = f.default_text();
         f.path.set(&text);
         f
+    }
+
+    /// The dialog in its tables form ([`TablesForm`], with its own tab-less checks): the path
+    /// starts as `folder` and the form's default name stamped `stamp`.
+    pub(in crate::app) fn for_tables(intent: Intent, folder: String, stamp: String, part: TablesForm) -> Self {
+        let mut f = ExportForm {
+            tab: intent.tab,
+            intent,
+            result: 0,
+            selection: None,
+            name: part.schema.clone(),
+            scopes: Vec::new(),
+            scope: ExportScope::All,
+            format: ExportFormat::Csv,
+            quote: Quote::Necessary,
+            header: true,
+            delimiter: TextInput::new(","),
+            null: TextInput::default(),
+            path: TextInput::default(),
+            completion: None,
+            folder,
+            stem: String::new(),
+            stamp,
+            focus: ExportField::Tables,
+            error: None,
+            hits: Vec::new(),
+            buttons: Buttons::default(),
+            relations: None,
+            tables: Some(Box::new(part)),
+        };
+        let text = f.default_text();
+        f.path.set(&text);
+        f
+    }
+
+    /// The label of field `field` as this form names it (the tables form: Tables or Table, and
+    /// Folder for several tables).
+    pub fn field_label(&self, field: ExportField) -> Label {
+        match (&self.tables, field) {
+            (Some(t), ExportField::Tables) if t.one() => Label::ExportFieldTable,
+            (Some(_), ExportField::Tables) => Label::ExportFieldTables,
+            (Some(t), ExportField::Path) if !t.one() => Label::ExportFieldFolder,
+            _ => field.label(),
+        }
     }
 
     /// The extension of the format chosen.
@@ -229,6 +276,9 @@ impl ExportForm {
 
     /// The file name made for extension `ext`.
     fn made_name(&self, ext: &str) -> String {
+        if let Some(t) = &self.tables {
+            return t.default_text("", &self.stamp, ext);
+        }
         format!("{}-{}.{ext}", self.stem, self.stamp)
     }
 
@@ -255,7 +305,11 @@ impl ExportForm {
         if let Some(r) = &self.relations {
             return r.fields();
         }
-        let mut v = vec![Scope, Format];
+        let mut v = match &self.tables {
+            Some(t) if t.in_progress() => return vec![Export, Cancel],
+            Some(_) => vec![Tables, Format],
+            None => vec![Scope, Format],
+        };
         match self.format {
             ExportFormat::Csv => v.extend([Delimiter, Quote, Header, Null]),
             ExportFormat::Tsv => v.push(Header),
@@ -309,7 +363,7 @@ impl ExportForm {
 
     /// CSV's options as the fields have them (TSV's header line; the defaults for the other
     /// formats), or why they cannot be written.
-    fn delimited(&self) -> Result<Delimited, Refusal> {
+    pub(in crate::app) fn delimited(&self) -> Result<Delimited, Refusal> {
         let mut d = Delimited { header: self.header, ..Delimited::default() };
         if self.format != ExportFormat::Csv {
             return Ok(d);
@@ -385,6 +439,7 @@ impl App {
             hits: Vec::new(),
             buttons: Buttons::default(),
             relations: None,
+            tables: None,
         };
         let text = form.default_text();
         form.path.set(&text);
@@ -445,6 +500,9 @@ impl App {
     /// The dialog still shows what it was opened on: its tab is the active one, with the same
     /// result on the same session, and the same selection.
     fn export_form_holds(&self, f: &ExportForm) -> bool {
+        if let Some(t) = &f.tables {
+            return self.tables_form_holds(t);
+        }
         !self.tabs.is_empty()
             && self.tab().id == f.tab
             && f.intent.holds(self)
@@ -456,10 +514,11 @@ impl App {
     /// that answered, another tab made active over it) closes and says so; it never exports
     /// what it did not show.
     pub(super) fn sweep_export_dialog(&mut self) {
-        if self.overlays.export_form().is_some_and(|f| !self.export_form_holds(f)) {
-            self.close_export_dialog();
-            self.flash(Notice::new(Label::ExportStale, Level::Warning));
-        }
+        let Some(f) = self.overlays.export_form().filter(|f| !self.export_form_holds(f)) else { return };
+        // The tables form's connection closed under it.
+        let why = if f.tables.is_some() { Label::ExportTablesNotConnected } else { Label::ExportStale };
+        self.close_export_dialog();
+        self.flash(Notice::new(why, Level::Warning));
     }
 
     /// The dialog's scope notes: how its rows will be read, and that the columns hidden from
@@ -595,7 +654,11 @@ impl App {
                     .iter()
                     .enumerate()
                     .map(|(i, fmt)| {
-                        let refused = self.export_refusal_reason(f.scope, *fmt);
+                        // The tables are not a result: what a format cannot do is said per table.
+                        let refused = match f.tables {
+                            Some(_) => None,
+                            None => self.export_refusal_reason(f.scope, *fmt),
+                        };
                         let mut e = entry(
                             i,
                             fmt.dialog_label(),
@@ -622,6 +685,9 @@ impl App {
     /// `Enter` on a choice field: the list of what it can be, the current value selected.
     fn open_export_picker(&mut self, field: ExportField) {
         let Some(f) = self.overlays.export_form() else { return };
+        if f.tables.is_some() && field == ExportField::Tables {
+            return self.open_tables_checklist();
+        }
         let (entries, current) = self.export_choices(f, field);
         if entries.is_empty() {
             return;
@@ -691,6 +757,9 @@ impl App {
     /// Keys of the export dialog (`overlay.export`, text input).
     pub(super) fn export_form_key(&mut self, key: KeyEvent, _repeat: bool) {
         // The path completes the name typed before `Tab` moves the focus on.
+        if self.tables_form_key(key) {
+            return;
+        }
         let path = self.overlays.export_form().is_some_and(|f| f.focus == ExportField::Path);
         if key.code == KeyCode::Tab && path && self.export_path_complete() {
             return;
@@ -735,6 +804,17 @@ impl App {
     /// Text pasted while the export dialog has the keyboard: into the focused text field.
     pub(super) fn export_form_paste(&mut self, text: &str) {
         let Some(f) = self.overlays.export_form_mut() else { return };
+        if let Some(t) = f.tables.as_deref_mut() {
+            if t.in_progress() {
+                return;
+            }
+            if let Some(c) = t.checklist.as_mut() {
+                if c.filtering {
+                    c.filter.insert_str(text);
+                }
+                return;
+            }
+        }
         let focus = f.focus;
         if let Some(input) = f.input_mut(focus) {
             input.insert_str(text);
@@ -752,6 +832,9 @@ impl App {
         }
         if f.relations.is_some() {
             return self.relations_export_submit();
+        }
+        if f.tables.is_some() {
+            return self.tables_form_submit();
         }
         match self.export_form_request(f) {
             Ok(req) => {
@@ -790,6 +873,9 @@ impl App {
     /// under the pointer, a value opens its list (the header's checkbox ticks or clears), all on
     /// the press; Export and Cancel act on the release over the button pressed.
     pub(super) fn export_form_mouse(&mut self, m: MouseEvent) {
+        if self.tables_form_mouse(m) {
+            return;
+        }
         let now = self.now();
         let Some(f) = self.overlays.export_form_mut() else { return };
         let (x, y) = (m.column, m.row);

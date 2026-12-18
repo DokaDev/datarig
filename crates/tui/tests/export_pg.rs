@@ -328,3 +328,66 @@ async fn a_locked_table_fails_as_busy_and_the_next_one_is_exported() {
     run(&mut app, &mut rx, "ROLLBACK").await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The explorer's export through its dialog: `Space r e` on a schema preselects its tables,
+/// leaves the partitions of a ticked table out (read from the server as the dialog opens) and
+/// not its view; Export writes a file per table in the folder picked.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_explorer_dialog_exports_a_schema() {
+    use datarig_tui::app::Focus;
+    use datarig_tui::app::explorer::RowKind;
+    use datarig_tui::app::export::Parts;
+    use datarig_tui::widgets::tree::{Children, Node, Structure};
+    let Some(url) = pg_url("the_explorer_dialog_exports_a_schema") else { return };
+    let (_g, s) = tables_schema(&url, "ui");
+    let dir = scratch("tables-ui");
+    let (mut app, mut rx) = app(&url, &format!("exu{}", std::process::id()), None).await;
+    let id = app.profiles[0].id;
+    let key = |app: &mut App, code: KeyCode| app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    let schema_row = |app: &App| {
+        let tree = &app.conns.get(id).unwrap().tree;
+        app.explorer_rows().iter().position(
+            |r| matches!(r.kind, RowKind::Node(_, Node::Schema(i)) if tree.schemas.get(i).is_some_and(|x| x.name == s)),
+        )
+    };
+    pump(&mut app, &mut rx, 15, |a| schema_row(a).is_some()).await;
+    app.focus = Focus::Tree;
+    let rows = app.explorer_rows();
+    app.explorer.select(&rows, schema_row(&app).unwrap());
+    key(&mut app, KeyCode::Char('l'));
+    let listed = |a: &App| {
+        let tree = &a.conns.get(id).unwrap().tree;
+        tree.schemas.iter().any(|x| x.name == s && matches!(x.children, Children::Loaded { .. }))
+    };
+    pump(&mut app, &mut rx, 15, listed).await;
+    for c in [' ', 'r', 'e'] {
+        key(&mut app, KeyCode::Char(c));
+    }
+    let ready = |a: &App| {
+        let Some(t) = a.overlays.export_form().and_then(|f| f.tables.as_deref()) else { return false };
+        let tree = &a.conns.get(id).unwrap().tree;
+        t.parts == Parts::Read
+            && t.ticked().all(|e| {
+                matches!(
+                    tree.structures.get(&(s.clone(), e.name.clone())).map(|v| &v.structure),
+                    Some(Structure::Loaded(_))
+                )
+            })
+    };
+    pump(&mut app, &mut rx, 15, ready).await;
+    let t = app.overlays.export_form().unwrap().tables.as_deref().unwrap();
+    let ticked: Vec<&str> = t.ticked().map(|e| e.name.as_str()).collect();
+    assert_eq!(ticked, ["zz_k", "zz_n", "zz_p"], "the partitions and the view are not ticked");
+    let out = dir.join("out");
+    let f = app.overlays.export_form_mut().unwrap();
+    f.set_path(&format!("{}/", out.display()));
+    f.focus = datarig_tui::app::export_form::ExportField::Path;
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 90, |a| a.tables_export().is_some_and(|j| j.ended.is_some())).await;
+    assert!(app.tables_progress_open(), "the dialog shows the summary");
+    assert!(states(&app).iter().all(|t| matches!(t, TableState::Done { .. })), "{:?}", states(&app));
+    let lines = |name: &str| std::fs::read_to_string(out.join(name)).unwrap().lines().count();
+    assert_eq!((lines("zz_k.csv"), lines("zz_n.csv"), lines("zz_p.csv")), (1_201, 1_201, 901));
+    assert!(!out.join("zz_p1.csv").exists(), "a partition's rows are in its table's file only");
+    let _ = std::fs::remove_dir_all(&dir);
+}

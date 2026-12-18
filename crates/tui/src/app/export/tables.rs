@@ -541,7 +541,10 @@ impl App {
     /// A worker of the explorer's export answered.
     pub(in crate::app) fn on_tables_event(&mut self, ev: TablesEvent) {
         match ev {
-            TablesEvent::Targets { check, found } => self.exports.targets = Some((check, found)),
+            TablesEvent::Targets { check, found } => {
+                self.exports.targets = Some((check, found));
+                self.tables_targets_came(check);
+            }
             TablesEvent::Folder { job, result } => {
                 let ours = self.exports.tables.as_ref().is_some_and(|j| j.id == job && j.step == Step::Folder);
                 if !ours {
@@ -1102,6 +1105,7 @@ impl App {
             level,
         );
         self.show_status(m.clone());
+        self.tables_ended_hidden(&m);
         self.flash(m);
     }
 

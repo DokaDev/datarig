@@ -222,7 +222,7 @@
 "action.chart.goto_row" = "Chart: show the point's row in the grid"
 "action.env.new" = "New environment (rules, colour and badge that profiles share)"
 
-"action.results.export" = "Results → export to a file…"
+"action.results.export" = "Results → export (explorer: tables) to files…"
 "action.table.filter.edit" = "Table → filter and sort (dialog, on this column)"
 "action.table.order.edit" = "Table → the order (popup)"
 "action.table.filter.clear" = "Table → clear the filter, the order and the limit, and run it again"

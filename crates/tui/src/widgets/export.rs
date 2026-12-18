@@ -28,11 +28,17 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
     let th = theme::cur();
     let when = (app.overlays.top().map(|o| o.kind()) == Some(OverlayKind::Export), app.now());
     let f = app.overlays.export_form()?;
+    if f.tables.as_deref().is_some_and(|t| t.in_progress()) {
+        super::export_tables::draw_tables_progress(app, area, buf);
+        return None;
+    }
     let i18n = &app.i18n;
     let rel = f.relations.as_deref();
-    let title = match rel {
-        Some(_) => i18n.msg(&Msg::RelationsExportTitle { name: f.name.clone() }),
-        None => i18n.msg(&Msg::ExportDialogTitle { name: f.name.clone() }),
+    let tables = f.tables.as_deref();
+    let title = match (rel, tables) {
+        (Some(_), _) => i18n.msg(&Msg::RelationsExportTitle { name: f.name.clone() }),
+        (None, Some(t)) => app.tables_title(t),
+        (None, None) => i18n.msg(&Msg::ExportDialogTitle { name: f.name.clone() }),
     };
     let footer = i18n.label(Label::ExportDialogKeys);
     let fields: Vec<ExportField> = f.fields().into_iter().filter(|x| !x.is_button()).collect();
@@ -51,7 +57,7 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
         ExportField::To,
         ExportField::Path,
     ];
-    let label_w = every.iter().map(|x| width(&i18n.label(x.label()))).max().unwrap_or(8) + 2;
+    let label_w = every.iter().map(|x| width(&i18n.label(f.field_label(*x)))).max().unwrap_or(8) + 2;
     let note_w = iw.saturating_sub(label_w + 2).max(10);
     // The notes of each field as they are now; what Export did not like is the error's color
     // (a note that says it already takes that color).
@@ -62,6 +68,8 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
             _ if rel.is_some() && field != ExportField::Path => {
                 rel.map(|r| app.relations_export_notes(r, field)).unwrap_or_default()
             }
+            ExportField::Tables if tables.is_some() => tables.map(|t| app.tables_notes(t)).unwrap_or_default(),
+            ExportField::Format if tables.is_some() => app.tables_format_notes(f),
             ExportField::Scope => app.export_scope_notes(f),
             ExportField::Format => app.export_refusal(f.scope, f.format).into_iter().collect(),
             ExportField::Quote if f.quote == Quote::Never => {
@@ -81,6 +89,7 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
                     None => None,
                 })
                 .into_iter()
+                .chain(app.tables_path_notes(f))
                 .collect(),
             _ => Vec::new(),
         };
@@ -101,6 +110,7 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
             return app.relations_export_value(r, field);
         }
         match field {
+            ExportField::Tables if tables.is_some() => tables.map(|t| app.tables_value(t)).unwrap_or_default(),
             ExportField::Scope => i18n.label(scope_label(f.scope)).to_string(),
             ExportField::Format => i18n.label(f.format.dialog_label()).to_string(),
             ExportField::Quote => i18n.label(quote_label(f.quote)).to_string(),
@@ -117,13 +127,18 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
                 Localized::verbatim(rel.map(|r| format!(".{}", r.format.extension())).unwrap_or_default())
             }
             ExportField::Format => Localized::verbatim(format!(".{}", f.format.extension())),
+            ExportField::Tables if tables.is_some() => {
+                Localized::verbatim(tables.map(|t| app.tables_hint(t)).unwrap_or_default())
+            }
             ExportField::Delimiter => i18n.label(Label::ExportDelimiterHint),
             ExportField::Null => i18n.label(Label::ExportNullHint),
             _ => Localized::verbatim(String::new()),
         }
     };
     let hints: Vec<Localized> = fields.iter().map(|x| hint(*x)).collect();
-    let labels: Vec<Localized> = fields.iter().map(|x| i18n.label(x.label())).collect();
+    let labels: Vec<Localized> = fields.iter().map(|x| i18n.label(f.field_label(*x))).collect();
+    // One table's name is no list to open.
+    let one = tables.is_some_and(|t| t.one());
     let buttons = [i18n.label(Label::DialogButtonExport), i18n.label(Label::DialogButtonCancel)];
     let browse = format!("[{}]", i18n.label(Label::ExportPathBrowse));
     // Border (2), a blank line, the lines, a blank line, the buttons.
@@ -179,7 +194,8 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
                         x += used + 1;
                     }
                 } else {
-                    let text = if field.is_choice() { format!("{} ▾ ", values[i]) } else { values[i].clone() };
+                    let choice = field.is_choice() && !(one && *field == ExportField::Tables);
+                    let text = if choice { format!("{} ▾ ", values[i]) } else { values[i].clone() };
                     let used = put(buf, x, y, &text, room(x), Style::new().fg(th.fg).patch(bg));
                     f.hits.push((Rect::new(x, y, used, 1), ExportHit::Value(*field)));
                     x += used;
@@ -193,5 +209,9 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
     }
     let focus = Some(usize::from(f.focus == ExportField::Cancel));
     button_row(buf, inner, y + 1, &buttons, focus, &mut f.buttons, when);
+    // The checklist over the dialog, the keyboard's.
+    if f.tables.as_deref().is_some_and(|t| t.checklist.is_some()) {
+        return super::export_tables::draw_checklist(app, area, buf);
+    }
     cursor
 }

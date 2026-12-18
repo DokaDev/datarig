@@ -199,6 +199,10 @@ impl App {
     pub(super) fn open_export_path_pick(&mut self) {
         let (home, folder) = (self.home(), self.export_folder());
         let Some(f) = self.overlays.export_form_mut() else { return };
+        // The tables form's checklist and progress view have no path to pick.
+        if f.tables.as_deref().is_some_and(|t| t.in_progress() || t.checklist.is_some()) {
+            return;
+        }
         f.focus = ExportField::Path;
         f.completion = None;
         let typed = f.path.text().trim().to_string();
@@ -309,6 +313,11 @@ impl App {
             }
             TreeRow::File(p) => {
                 let path = t.root.join(p);
+                // A folder is picked for several tables: the file's.
+                if self.export_picks_folder() {
+                    let dir = path.parent().map(Path::to_path_buf).unwrap_or(path);
+                    return self.export_path_folder_picked(dir);
+                }
                 self.export_path_picked(path);
             }
         }
@@ -335,6 +344,10 @@ impl App {
             t.input.set("");
             t.focus = TreeFocus::Tree;
             return t.show_dir(path, None);
+        }
+        // A folder that is not there yet: the export makes it.
+        if self.export_picks_folder() {
+            return self.export_path_folder_picked(path);
         }
         self.export_path_picked(path);
     }
@@ -370,6 +383,9 @@ impl App {
 
     /// Save into folder `dir` (it can be listed); `typed_dir`: the field names a folder.
     pub(super) fn export_path_save_into(&mut self, dir: PathBuf, typed_dir: bool) {
+        if self.export_picks_folder() {
+            return self.export_path_folder_picked(dir);
+        }
         let Some(f) = self.overlays.export_form() else { return };
         let typed = f.path.text().trim();
         // A field that names a folder (with or without `/`) has no file name of its own.
@@ -378,6 +394,22 @@ impl App {
         let cut = named.rfind(['/', '\\']).map_or(0, |i| i + 1);
         let name = named[cut..].to_string();
         self.export_path_picked(dir.join(name));
+    }
+
+    /// The dialog writes several tables: the picker picks their folder (the field names it
+    /// with a `/` at its end), not a file.
+    fn export_picks_folder(&self) -> bool {
+        self.overlays.export_form().and_then(|f| f.tables.as_deref()).is_some_and(|t| !t.one())
+    }
+
+    /// Put folder `dir` in the export dialog's field (`~/…/`) and close the picker.
+    fn export_path_folder_picked(&mut self, dir: PathBuf) {
+        let text = key_picker::shown_folder(&dir, self.home().as_deref());
+        self.overlays.close(OverlayKind::ScriptTree);
+        if let Some(f) = self.overlays.export_form_mut() {
+            f.set_path(&text);
+            f.focus = ExportField::Path;
+        }
     }
 
     /// Put `path` in the export dialog's field (`~/…` under the home folder) and close the

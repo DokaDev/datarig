@@ -918,7 +918,7 @@ impl App {
                 }
                 if arg.trim().is_empty() {
                     self.overlays.close(OverlayKind::Commands);
-                    self.open_export_dialog();
+                    self.export_action();
                     return Ok(());
                 }
                 let request = self.export_request(arg)?;

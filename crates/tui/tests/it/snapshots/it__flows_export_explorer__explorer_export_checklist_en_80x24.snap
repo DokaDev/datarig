@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_export_explorer.rs
+expression: "screen(h, w, hh, home)"
+---
+╭ ╭ Export 10 tables of shop ────────────────────────────────────────────────╮  
+│ │                                                                          │─╮
+│▾│ Tabl╭ Tables of shop · 10 of 14 ticked ────────────────────────────╮     │ │
+│ │     │ › type / to filter                                           │     │e│
+│ │     │ [x] zz_Notes            ~0                                   │eir  │ │
+│ │     │ [x] zz_a/b              ~0                                   │     │ │
+│ │     │ [x] zz_audit_log      ~18k                                   │re   │ │
+│ │     │ [x] zz_customers       ~5k                                   │     │ │
+│ │     │ [x] zz_events         ~60k  partitioned                      │e    │ │
+│ │     │ [ ] zz_events_2025    ~32k  partition of zz_events           │     │ │
+│ │ Form│ [ ] zz_events_2026    ~28k  partition of zz_events           │     │ │
+│ │ Deli│ [x] zz_notes            ~0                                   │     │ │
+│ │ Quot│ [x] zz_order_items   ~720k                                   │     │ │
+│ │ Head│ [x] zz_orders        ~240k                                   │     │t│
+│ │ NULL│ [x] zz_products       ~400                                   │     │ │
+│ │ Fold│ [x] zz_stock          ~400                                   │se…] │ │
+│ │     │ Views                                                        │     │ │
+│ │     │ [ ] zz_city_counts          view                             │     │t│
+│ │     │ [ ] zz_order_totals         view                             │     │ │
+│ │     │                                                              │v    │ │
+│ │     ╰────── Space tick · a all · / filter · Enter done · Esc back ─╯     │ │
+│ │                         [ Export ]     Cancel                            │ │
+╰─╰─────────── Tab/↑↓ field · Enter list or export · ←→ change · Esc cancel ─╯─╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

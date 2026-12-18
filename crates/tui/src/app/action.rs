@@ -594,10 +594,16 @@ fn results_focused(a: &App) -> bool {
 }
 
 /// The active tab shows a result with rows (something to copy), not its Messages.
-fn has_rows(a: &App) -> bool {
+pub(super) fn has_rows(a: &App) -> bool {
     has_tab(a)
         && a.tab().exec.view == super::tabs::ResultView::Rows
         && matches!(&a.tab().results, super::Results::Rows(rs) if !rs.rows.is_empty())
+}
+
+/// Something to export: the active tab's rows, the explorer's tables (with it focused), or the
+/// explorer's export to show.
+fn export_here(a: &App) -> bool {
+    has_rows(a) || explorer_focused(a) || a.tables_export().is_some()
 }
 
 /// The active tab is a table tab: its filter and sort dialog filters and orders its rows.
@@ -1188,7 +1194,7 @@ pub const REGISTRY: &[ActionSpec] = &[
         Label::ActionResultsCopyAllUpdate,
         has_rows,
     ),
-    act(Action::Export, "results.export", Label::ActionResultsExport, has_rows).short(Label::MenuShortResultsExport),
+    act(Action::Export, "results.export", Label::ActionResultsExport, export_here).short(Label::MenuShortResultsExport),
     act(Action::ToggleDetail, "results.detail", Label::ActionResultsDetail, has_tab)
         .short(Label::MenuShortResultsDetail),
     act(Action::DetailTab, "results.detail_tab", Label::ActionResultsDetailTab, detail_panel),
