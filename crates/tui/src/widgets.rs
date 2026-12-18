@@ -21,6 +21,7 @@ pub(crate) mod condition_pane;
 pub(crate) mod dialog;
 pub(crate) mod explorer;
 pub(crate) mod export;
+pub(crate) mod export_tables;
 pub(crate) mod form;
 pub(crate) mod guide;
 pub(crate) mod inspector;

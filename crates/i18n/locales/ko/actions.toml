@@ -220,7 +220,7 @@
 "action.chart.goto_row" = "차트: 지점의 행을 표에서 보기"
 "action.env.new" = "새 환경 (프로필이 함께 쓰는 규칙, 색, 배지)"
 
-"action.results.export" = "결과 → 파일로 내보내기…"
+"action.results.export" = "결과 → 파일로 내보내기 (탐색기: 테이블)…"
 "action.table.filter.edit" = "테이블 → 필터와 정렬 (대화 상자, 이 열에서)"
 "action.table.order.edit" = "테이블 → 정렬 순서 (팝업)"
 "action.table.filter.clear" = "테이블 → 필터, 정렬, 행 제한을 지우고 다시 실행"

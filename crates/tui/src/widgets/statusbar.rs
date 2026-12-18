@@ -48,6 +48,7 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     let th = theme::cur();
     let bar = Style::new().bg(th.surface).fg(th.fg);
     buf.set_style(area, bar);
+    app.layout.status_message = Rect::default();
     let total = area.width as usize;
     // A question takes the whole bar: its longest form that fits, else what fits of the
     // shortest.
@@ -167,7 +168,8 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     let mut msg_segs: Vec<(String, Style)> = Vec::new();
     if let Some((text, level, running)) = status {
         if running {
-            let frame = app.tab().exec.running.map_or(SPINNER[0], |r| spinner_at(r.started, app.now()));
+            let started = app.tab().exec.running.map(|r| r.started).or(app.tables_export().map(|j| j.started));
+            let frame = started.map_or(SPINNER[0], |t| spinner_at(t, app.now()));
             msg_segs.push((format!("{frame} "), Style::new().fg(th.accent).bg(th.surface)));
         }
         msg_segs.push((text.to_string(), Style::new().fg(level_color(level)).bg(th.surface)));
@@ -264,6 +266,9 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         used += width(&c);
         segs.push((c, st));
     }
+    // Where the message is (a click on the explorer's export's line shows its view).
+    let before: usize = segs.iter().map(|(s, _)| width(s)).sum::<usize>() - used;
+    app.layout.status_message = Rect::new(area.x + before as u16, area.y, used as u16, 1);
     let pad = msg_room.saturating_sub(used);
     segs.push((" ".repeat(pad), bar));
     if show_hint {

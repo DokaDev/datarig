@@ -26,6 +26,73 @@
 "export.tables.confirm_environment" = { one = "{environment} is a read-only or prod-like environment: {count} table may be read in one statement, which holds its read lock until its last row is written.", other = "{environment} is a read-only or prod-like environment: {count} tables may be read in one statement each, which holds a read lock until its last row is written." }
 "export.tables.progress" = { one = "Exporting {index}/{total} {table} · {count} row", other = "Exporting {index}/{total} {table} · {count} rows" }
 "export.tables.ended" = { one = "Exported {count} table; {failed} failed, {skipped} not exported", other = "Exported {count} tables; {failed} failed, {skipped} not exported" }
+"export.tables.not_here" = "Export works on a table, a view, the Tables or Views group, or a schema: put the cursor on one"
+"export.tables.listing" = "Reading the tables of {schema}: export again once they are listed"
+"export.tables.none_listed" = "{schema} has no table or view to export"
+"export.tables.title" = { one = "Export {count} table of {schema}", other = "Export {count} tables of {schema}" }
+"export.tables.picked" = { one = "{count} of {total} tables", other = "{count} of {total} tables" }
+"export.tables.picked_views" = { one = "{count} of {total} tables and views", other = "{count} of {total} tables and views" }
+"export.tables.one_hint" = "every row, read again from the server"
+"export.tables.estimate" = { one = "About {count} row (the server's estimates).", other = "About {count} rows (the server's estimates)." }
+"export.tables.reading_parts" = "Reading which tables are partitions of others…"
+"export.tables.parts_failed" = "Which tables are partitions of others could not be read ({error}): a partition ticked with its table is written twice."
+"export.tables.parts_wait" = "Reading which tables are partitions of others: Export waits for it."
+"export.tables.left_out" = { one = "{names} is left out: it is a partition of {parent}, whose file holds its rows.", other = "{count} partitions of {parent} are left out: its file holds their rows ({names})." }
+"export.tables.reading_keys" = { one = "Reading the key of {count} table…", other = "Reading the keys of {count} tables…" }
+"export.tables.method_later" = "Each table's key is read as its export starts: by its key in chunks where it has one, else in one statement."
+"export.tables.method_keyed" = { one = "It is read in chunks by its key.", other = "All {count} are read in chunks by their key." }
+"export.tables.method_plain" = { one = "It has no usable key and is read in one statement.", other = "None has a usable key: all {count} are read in one statement each." }
+"export.tables.method_mixed" = { one = "{keyed} read in chunks by their key; {names} has no usable key and is read in one statement.", other = "{keyed} read in chunks by their key; {count} have no usable key and are read in one statement each: {names}." }
+"export.tables.snapshot" = "Each table is read on its own: the files may not match one moment in time."
+"export.tables.views_ask" = { one = "Asks first: {count} view is ticked, and reading it runs its query on the server.", other = "Asks first: {count} views are ticked, and reading them runs their queries on the server." }
+"export.tables.update_key" = "A table without a usable key fails: an UPDATE needs one (checked as each table starts)."
+"export.tables.files_new" = { one = "{count} file, made in a new folder: {names}", other = "{count} files, made in a new folder: {names}" }
+"export.tables.files_in" = { one = "{count} file in that folder: {names}", other = "{count} files in that folder: {names}" }
+"export.tables.renamed_one" = "{table} as {file}"
+"export.tables.renamed" = "Renamed to fit a file name (or to differ when case is ignored): {names}"
+"export.tables.no_folder" = "Name the folder to write in"
+"export.tables.replace_title" = "Replace files?"
+"export.tables.replace_text" = { one = "{count} of the {total} files is already in {folder} ({names}). Replace it?", other = "{count} of the {total} files are already in {folder} ({names}). Replace them?" }
+"export.tables.replace_new" = { one = "The other {count} is new.", other = "The other {count} are new." }
+"export.tables.start_title" = "Start the export?"
+"export.tables.start_text" = "The export asks before it starts:"
+"export.tables.stop_title" = "Stop the export?"
+"export.tables.stop_kept" = { one = "Stop the export? {file} keeps the {count} row written so far as {partial}.", other = "Stop the export? {file} keeps the {count} rows written so far as {partial}." }
+"export.tables.stop_nothing" = "Stop the export? Nothing of {file} is kept: no row was written yet."
+"export.tables.stop_rest" = { one = "{names} is not exported.", other = "{count} tables are not exported: {names}." }
+"export.tables.stop_keys" = "Enter keep going · y stop"
+"export.tables.progress_short" = "Export {index}/{total} · {rows} rows"
+"export.tables.checklist_title" = { one = "Tables of {schema} · {count} of {total} ticked", other = "Tables of {schema} · {count} of {total} ticked" }
+"export.tables.checklist_keys" = "Space tick · a all · / filter · Enter done · Esc back"
+"export.tables.checklist_filter" = "type / to filter"
+"export.tables.checklist_views" = "Views"
+"export.tables.checklist_none" = "No table matches the filter"
+"export.tables.kind_view" = "view"
+"export.tables.kind_materialized" = "materialised view"
+"export.tables.kind_foreign" = "foreign table"
+"export.tables.kind_partitioned" = "partitioned"
+"export.tables.kind_part_of" = "partition of {parent}"
+"export.tables.row_done" = { one = "{count} row · {size}", other = "{count} rows · {size}" }
+"export.tables.row_running_of" = { one = "{count} of ~{estimate} rows (~{percent}%) · {size}", other = "{count} of ~{estimate} rows (~{percent}%) · {size}" }
+"export.tables.row_running" = { one = "{count} row so far · {size}", other = "{count} rows so far · {size}" }
+"export.tables.row_waiting" = "waiting"
+"export.tables.row_failed_kept" = { one = "{reason}; the {count} row written is kept in {partial}", other = "{reason}; the {count} rows written are kept in {partial}" }
+"export.tables.row_stopped" = "stopped"
+"export.tables.row_stopped_kept" = { one = "stopped; the {count} row written is kept in {partial}", other = "stopped; the {count} rows written are kept in {partial}" }
+"export.tables.row_not_run" = "not exported"
+"export.tables.head_rows" = { one = "{count} row", other = "{count} rows" }
+"export.tables.head_running" = { one = "{count} of {total} tables", other = "{count} of {total} tables" }
+"export.tables.head_failed" = { one = "{count} failed", other = "{count} failed" }
+"export.tables.head_exported" = { one = "{count} exported", other = "{count} exported" }
+"export.tables.head_skipped" = { one = "{count} not exported", other = "{count} not exported" }
+"export.tables.title_running" = { one = "Exporting {count} table of {schema}", other = "Exporting {count} tables of {schema}" }
+"export.tables.title_stopped" = "Export of {schema} stopped"
+"export.tables.title_ended" = "Export of {schema} finished"
+"export.tables.progress_keys" = "Esc hide · Ctrl+C stop"
+"export.tables.summary_keys" = "Enter close"
+"export.field.tables" = "Tables"
+"export.field.table" = "Table"
+"export.field.folder" = "Folder"
 "export.why.busy" = "busy: another session holds a lock on it"
 "export.why.job_session_ended" = "the export's session ended (closed, lost or connected again)"
 "export.why.folder" = "the folder {path} could not be made: {error}"

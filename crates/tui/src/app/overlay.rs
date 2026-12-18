@@ -195,6 +195,14 @@ pub enum ConfirmAction {
     ExportStart,
     /// Replace the file an export would write. Keeping it is the default.
     ExportReplace,
+    /// Replace the files of the explorer's export already there (its dialog keeps the
+    /// request). Keeping them is the default.
+    TablesReplace,
+    /// Start the explorer's export although it reads views or reads in one statement in a
+    /// read-only or prod-like environment. Cancel is the default.
+    TablesStart,
+    /// Stop the explorer's export. Keeping it going is the default.
+    TablesStop,
     /// Send `kind` on the session Monitor tab `tab` asked about (it keeps what was asked).
     /// Keeping the session as it is is the default.
     MonitorAction { tab: super::TabId, kind: datarig_core::monitor::ActionKind },
@@ -369,7 +377,11 @@ impl Confirm {
             }
             ConfirmAction::KeychainSecurityTool => (Label::DialogButtonCancel, Label::DialogButtonTurnOn),
             ConfirmAction::ExportStart => (Label::DialogButtonCancel, Label::DialogButtonExport),
-            ConfirmAction::ExportReplace => (Label::DialogButtonKeep, Label::DialogButtonReplace),
+            ConfirmAction::ExportReplace | ConfirmAction::TablesReplace => {
+                (Label::DialogButtonKeep, Label::DialogButtonReplace)
+            }
+            ConfirmAction::TablesStart => (Label::DialogButtonCancel, Label::DialogButtonExport),
+            ConfirmAction::TablesStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
             ConfirmAction::MonitorAction { kind, .. } => match kind {
                 datarig_core::monitor::ActionKind::Cancel => {
                     (Label::DialogButtonKeep, Label::DialogButtonCancelStatement)
@@ -701,6 +713,15 @@ impl Overlays {
             self.top_since = None;
         }
         self.last = Some(Pushed::Open(kind));
+    }
+
+    /// Open `o` now over the dialog it answers, though no key opened it (a worker's answer the
+    /// user waits for): like a dialog that opens by itself, it takes keys only once it has been
+    /// on screen for [`ARM_DELAY`].
+    pub fn push_armed(&mut self, o: Overlay) {
+        let kind = o.kind();
+        self.push_user(o);
+        self.own.push(kind);
     }
 
     /// Open `o`, a dialog that opens by itself ([`Overlays`]): now when the way is clear

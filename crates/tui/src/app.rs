@@ -411,6 +411,9 @@ pub struct Layout {
     pub strip: Rect,
     /// The document tab bar above the panes (a click activates a tab).
     pub tab_bar: Rect,
+    /// The status bar's message, as drawn last (a click on the explorer's export's line shows
+    /// its view).
+    pub status_message: Rect,
     /// The previous and next page marks in the results title.
     pub page_prev: Rect,
     pub page_next: Rect,

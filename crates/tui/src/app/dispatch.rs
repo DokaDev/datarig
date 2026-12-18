@@ -90,6 +90,10 @@ impl App {
         if a == Action::CancelQuery && self.overlays.top().is_some_and(|o| o.kind() == OverlayKind::Busy) {
             return self.request_quit();
         }
+        // In the explorer's export's progress view `Ctrl+C` stops the export (asked first).
+        if a == Action::CancelQuery && self.tables_cancel_key() {
+            return;
+        }
         if !(action::spec(a).when)(self) {
             match a {
                 // No transaction, something runs, or it failed: said why.
@@ -623,6 +627,12 @@ impl App {
                 if matches!(action, ConfirmAction::ExportStart | ConfirmAction::ExportReplace) {
                     self.export_answered(false, action == ConfirmAction::ExportReplace);
                 }
+                if action == ConfirmAction::TablesReplace {
+                    self.tables_replace_answered(false);
+                }
+                if action == ConfirmAction::TablesStart {
+                    self.tables_start_answered(false);
+                }
                 if let ConfirmAction::MonitorAction { tab, .. } = action {
                     self.monitor_declined(tab);
                 }
@@ -693,6 +703,11 @@ impl App {
             ConfirmAction::KeychainSecurityTool => self.keychain_access_changed(KeychainAccess::SecurityTool),
             ConfirmAction::ExportStart => self.export_answered(true, false),
             ConfirmAction::ExportReplace => self.export_answered(true, true),
+            ConfirmAction::TablesReplace => self.tables_replace_answered(true),
+            ConfirmAction::TablesStart => self.tables_start_answered(true),
+            ConfirmAction::TablesStop => {
+                self.stop_tables_export();
+            }
             ConfirmAction::DiscardForm => self.cancel_form(),
             ConfirmAction::DiscardFormQuit => self.discard_forms_and_quit(),
             ConfirmAction::DiscardEdits { tab, result } => self.edit_discard(tab, result),

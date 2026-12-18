@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_export_explorer.rs
+expression: "screen(h, w, hh, home)"
+---
+╭ Explorer ────────────────────────────╮ 1 console 1 ×  +                                                                                                       
+│  ＋ New connection                   │╭ Query · console 1 ───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1                       ││ local-pg / datarig  127.0.0.1:55432                                                      Space c s switch connection │
+│  ▾ ●   local-pg                      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                                                         │
+│    ▾ datarig default                 ││  2▎SELECT * FROM shop.users WHERE id <= 8;                                                                           │
+│      ▸ analytics                     ││  3                                                                                                                   │
+│      ▸ public                        ││  4 SELECT u.name, o.status, o.total_amount                                                                           │
+│      ▾ shop                          ││  5 FROM shop.orders o                                                                                                │
+│        ▾ Tables             ╭ Export 10 tables of shop ────────────────────────────────────────────────────────────────────────╮                             │
+│          ▸ zz_Notes         │                                                                                                  │                             │
+│          ▸ zz_a/b  ~11k rows│ Tables     10 of 12 tables ▾   shop · local-pg / datarig                                         │                             │
+│          ▸ zz_audit_log     │            About 1,043,800 rows (the server's estimates).                                        │                             │
+│          ▸ zz_customers     │            2 partitions of zz_events are left out: its file holds their rows (zz_events_2025,    │                             │
+│          ▸ zz_events        │            zz_events_2026).                                                                      │                             │
+│          ▸ zz_events_2025   │            8 read in chunks by their key; 2 have no usable key and are read in one statement     │                             │
+│          ▸ zz_events_2026   │            each: zz_audit_log, zz_events.                                                        │                             │
+│          ▸ zz_notes         │            Each table is read on its own: the files may not match one moment in time.            │                             │
+│          ▸ zz_order_items   │ Format     CSV ▾   .csv                                                                          │                             │
+│          ▸ zz_orders        │ Delimiter  ,       one character; \t for a tab                                                   │                             │
+│          ▸ zz_products      │ Quotes     As needed ▾                                                                           │                             │
+│          ▸ zz_stock         │ Header     [x] column names on the first line                                                    │                             │
+│        ▾ Views              │ NULL as                      empty: NULL is an empty field                                       │                             │
+│          ▸ zz_city_counts   │ Folder     ~/Downloads/shop-YYYYMMDD-HHMMSS/                                           [Browse…] │                             │
+│          ▸ zz_order_totals  │            10 files, made in a new folder: zz_Notes.csv, zz_a_b.csv, zz_audit_log.csv,           │                             │
+│                             │            zz_customers.csv, …                                                                   │                             │
+│                             │            Renamed to fit a file name (or to differ when case is ignored): zz_a/b as zz_a_b.csv, │                             │
+│                             │            zz_notes as zz_notes~2.csv                                                            │                             │
+│                             │                                                                                                  │                             │
+│                             │                                     [ Export ]     Cancel                                        │                             │
+│                             ╰─────────────────────────────────── Tab/↑↓ field · Enter list or export · ←→ change · Esc cancel ─╯                             │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+│                                      ││                                                                                                                      │
+╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                                                                                                    EN

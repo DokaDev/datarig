@@ -76,6 +76,10 @@ impl App {
         if let DbEvent::TableKeys { id: request, result } = ev {
             return self.order_keys_answered(profile, Some(&database), request, result);
         }
+        // The parts of a schema's tables, for the explorer's export.
+        if let DbEvent::Children { id: request, result } = ev {
+            return self.tables_children_came(request, result);
+        }
         if matches!(ev, DbEvent::ConnectFailed { .. } | DbEvent::Lost { .. }) {
             self.ddl_stop(profile, Some(Some(&database)), crate::app::tabs::DdlState::Failed(text.clone()), true);
             self.table_keys_gone(profile, Some(&database), true);
@@ -470,8 +474,8 @@ impl App {
             | DbEvent::TxClosedBy { .. }
             | DbEvent::Autocommit(_)
             | DbEvent::Isolation(_)
-            | DbEvent::Applied { .. }
-            | DbEvent::Children { .. } => {}
+            | DbEvent::Applied { .. } => {}
+            DbEvent::Children { id: request, result } => self.tables_children_came(request, result),
             DbEvent::Ddl { id: request, result } => self.ddl_answered(id, None, request, result),
             DbEvent::TableKeys { id: request, result } => self.order_keys_answered(id, None, request, result),
         }

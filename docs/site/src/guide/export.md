@@ -140,6 +140,79 @@ extension. `~` is the home folder; a relative path goes in `~/Downloads`.
 - A local export cannot be cancelled while the tab runs another statement.
 - Exports are tested on macOS and Linux; running datarig on Windows is untested.
 
+## From the explorer
+
+The explorer exports whole tables, each to a file of its own, without opening them in a tab.
+Put the cursor on a table, a view, the Tables or Views group or a schema (on MySQL and MariaDB,
+a database), then use the row's menu item `Export tables…` (right click or `Space Space`),
+`Space r e`, or `:export` alone. Elsewhere in the explorer `Space r e` says where it works.
+
+The export dialog opens with the tables preselected from what you chose: the one table or
+view, every table of the group or schema (a schema's views are listed but not ticked), or every
+view of the Views group. `Enter` or a click on Tables opens a checklist of the schema's tables
+and views with the server's estimate of their rows: `j`/`k` move, `Space` or a click ticks,
+`a` ticks every row shown (or none when they are all ticked), `/` filters by name, `Enter`
+keeps the ticks and `Esc` drops them. Format and options are those of a result's export.
+
+Under Tables the dialog says the estimated rows, the tables left out (below), how each table
+is read, and the rules of a read-only or prod-like environment.
+
+- **Files**: one per table, named `<table>.<ext>`, in a new folder
+  `~/Downloads/<schema>-<YYYYMMDD-HHMMSS>/` (a SQLite file's name instead of the schema; on
+  MySQL and MariaDB the database's). `Ctrl+O` or `[Browse…]` picks another folder; one that is
+  not there is made when the export starts. A character a file name cannot have on macOS,
+  Linux or Windows becomes `_`, a Windows device name (`CON`, `NUL`, …) gets a `_` after it, a
+  very long name is cut and gets a short hash, and two tables whose names differ only in case
+  get `~2`, `~3`. The dialog lists the first file names and every name that had to change.
+- **One table**: chosen on its own, it goes to a file, `~/Downloads/<table>-<YYYYMMDD-HHMMSS>.<ext>`.
+- **Files already there** (only in a folder you picked): one question before anything runs
+  names them. `y` replaces those, `Enter` keeps them and goes back to the dialog. Nothing is
+  appended, and nothing is deleted when the export stops.
+- **How a table is read**: every row, read again from the server, one table after another on a
+  session the export opens for itself and closes at the end (the explorer and the tabs stay
+  free). A table with a primary key (or a unique key on columns that are never NULL) is read
+  by that key in short chunks; any other is read in one statement. Each read waits at most
+  5 seconds for another session's lock; a table that cannot get it fails as busy and the
+  export goes on. The dialog reads the keys ahead for up to 50 ticked tables; above that, it
+  says the way is chosen as each table starts.
+- **No common snapshot**: each table is read on its own, so the files may not match one moment
+  in time (the dialog says so). Use the database's own dump tool when they must.
+- **Asks first**: reading a view runs its query on the server, and in a read-only or prod-like
+  environment a table without a usable key holds its read lock until its last row is written.
+  One question covers the whole export: `y` starts it, `Enter` cancels.
+
+Export turns the dialog into the progress view: a line per table (`✓` its rows and size, a
+spinner with the rows so far and the share of the estimate, `·` waiting, `✕` why it failed,
+`–` not exported), the tables done, the rows and the time. `Esc` (or Hide) hides it and the
+export goes on, counted in the status bar; a click there, `:export` or `Space r e` in the
+explorer shows it again (the explorer's menu then says `Show export`). `Ctrl+C` (or Stop) asks
+first: `y` stops, the table being written keeps its `.partial` file with the rows so far, and
+the tables after it are not exported; `Enter` keeps going. Quitting, disconnecting the
+connection or deleting it asks too, as for running work.
+
+A table that fails (no permission, a value its format refuses, its columns changed while it
+was read, a lock in the way, a view that fails, a table dropped meanwhile) is marked with its
+reason, its `.partial` file kept when it holds rows, and the export goes on. A problem with the
+files (a full disk, the folder gone) or the session (the connection lost) stops it: the tables
+after it would fail the same way. An empty table gives a file with only its header (or `[]`),
+never no file. At the end the view is the summary: what was exported, failed or not exported,
+with each table's rows and size. If it was hidden, the status bar and the Messages say how it
+ended, and a click on the status bar shows the summary until the next export.
+
+One export of tables runs at a time; exports of tabs are not affected.
+
+Per engine:
+
+- **PostgreSQL**: a partitioned table's file has the rows of all its partitions. Partitions
+  (and tables that inherit from a ticked table) are left out of the ticks, and the dialog says
+  so; tick them again to have them in files of their own too. Foreign tables are read in one
+  statement; the remote server does the work.
+- **SQLite**: the `main` database only. A table without a declared key is read in one
+  statement.
+- **MySQL and MariaDB**: a slow reader may be dropped by the server's `net_write_timeout`: the
+  export then stops, as the session is lost.
+- **SQL Server**: another database's tables are exported from its own node.
+
 ## Export the relations
 
 `e` in a Relations tab exports the links between tables as text, to a new file (never one

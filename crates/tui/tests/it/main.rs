@@ -38,6 +38,7 @@ mod flows_explorer_search;
 mod flows_explorer_sections;
 mod flows_export;
 mod flows_export_dialog;
+mod flows_export_explorer;
 mod flows_export_parquet;
 mod flows_export_path;
 mod flows_export_tables;

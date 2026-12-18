@@ -5,6 +5,8 @@ use super::*;
 impl App {
     pub fn needs_tick(&self) -> bool {
         self.any_running()
+            // The explorer's export: its spinner and its time.
+            || self.tables_exporting()
             || self.transient.is_some()
             || self.tab().completion_due.is_some()
             || self.conns.attempt().is_some()
@@ -52,6 +54,7 @@ impl App {
             return None;
         }
         let fine = self.any_running()
+            || self.tables_exporting()
             || self.transient.is_some()
             || self.tab().completion_due.is_some()
             || self.conns.attempt().is_some()

@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_export_explorer.rs
+expression: "screen(h, w, hh, home)"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │
+│ ╭ Export zz_orders ────────────────────────────────────────────────────────╮e│
+│ │                                                                          │ │
+│ │ Table      shop.zz_orders  every row, read again from the server         │ │
+│ │            The table has about 240,000 rows (the server's estimate).     │ │
+│ │            Reads shop.zz_orders in chunks by its key, each a short read  │ │
+│ │            of its own: rows changed meanwhile may appear in a later      │ │
+│ │            state.                                                        │ │
+│ │ Format     CSV ▾   .csv                                                  │ │
+│ │ Delimiter  ,       one character; \t for a tab                           │ │
+│ │ Quotes     As needed ▾                                                   │ │
+│ │ Header     [x] column names on the first line                            │t│
+│ │ NULL as                      empty: NULL is an empty field               │ │
+│ │ File       ~/Downloads/zz_orders-YYYYMMDD-HHMMSS.csv           [Browse…] │ │
+│ │                                                                          │ │
+│ │                         [ Export ]     Cancel                            │t│
+│ ╰─────────── Tab/↑↓ field · Enter list or export · ←→ change · Esc cancel ─╯ │
+│          ▸ zz_produc…││                                                      │
+│          ▸ zz_stock  ││                                                      │
+│        ▾ Views       ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ zz_orders  ~11k rows · ~4.2 MB                           EN

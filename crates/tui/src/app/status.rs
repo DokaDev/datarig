@@ -11,6 +11,10 @@ impl App {
             (Some((n, _)), Some((of, forms))) if !self.tab_grabbed() && n.msg == *of => {
                 forms.iter().map(|m| self.i18n.msg(m).to_string()).collect()
             }
+            // The explorer's export's line, in short.
+            (None, _) if self.tab().exec.running.is_none() => {
+                self.tables_status_line().map(|(_, short)| vec![short]).unwrap_or_default()
+            }
             _ => Vec::new(),
         }
     }
@@ -75,6 +79,10 @@ impl App {
                 self.i18n.msg(&Msg::QueryRunning { elapsed: self.now().saturating_duration_since(r.started) })
             };
             return Some((text, if r.cancelling.is_some() { Level::Warning } else { Level::Info }, true));
+        }
+        // The explorer's export runs: which table, how far.
+        if let Some((text, _)) = self.tables_status_line() {
+            return Some((text, Level::Info, true));
         }
         // A file tab whose text is not in its file says so, over an outcome that is only
         // information (a warning or an error keeps its place).

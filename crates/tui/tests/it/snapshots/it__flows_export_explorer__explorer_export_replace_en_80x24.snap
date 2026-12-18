@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_export_explorer.rs
+expression: "screen(h, w, hh, home)"
+---
+╭ ╭ Export 10 tables of shop ────────────────────────────────────────────────╮  
+│ │                                                                          │─╮
+│▾│ Tables     10 of 12 tables ▾   shop · local-pg / datarig                 │ │
+│ │            About 1,043,800 rows (the server's estimates).                │e│
+│ │            2 partitions of zz_events are left out: its file holds their  │ │
+│ │            rows (zz_events_2025, zz_events_2026).                        │ │
+│ │            8 read in chunks by their key; 2 have no usable key and are   │ │
+│ │       ╭ Replace files? ──────────────────────────────────────────╮       │ │
+│ │       │                                                          │one    │ │
+│ │       │ 3 of the 10 files are already in ~/out/ (zz_orders.csv,  │       │ │
+│ │ Format│ zz_products.csv, zz_stock.csv). Replace them?            │       │ │
+│ │ Delimi│ The other 7 are new.                                     │       │ │
+│ │ Quotes│                                                          │       │ │
+│ │ Header│                  [ Keep ]     Replace                    │       │t│
+│ │ NULL a╰──────────────────────────── y replace · Enter/n keep it ─╯       │ │
+│ │ Folder     ~/out/                                              [Browse…] │ │
+│ │            10 files in that folder: zz_Notes.csv, zz_a_b.csv,            │ │
+│ │            zz_audit_log.csv, zz_customers.csv, …                         │t│
+│ │            Renamed to fit a file name (or to differ when case is         │ │
+│ │            ignored): zz_a/b as zz_a_b.csv, zz_notes as zz_notes~2.csv    │ │
+│ │                                                                          │ │
+│ │                         [ Export ]     Cancel                            │ │
+╰─╰─────────── Tab/↑↓ field · Enter list or export · ←→ change · Esc cancel ─╯─╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

@@ -20,26 +20,26 @@ use datarig_tui::app::{AppEvent, EventTarget};
 use std::path::PathBuf;
 use std::time::Duration;
 
-const WAIT: Duration = Duration::from_secs(10);
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
 /// A new empty folder for a test's files.
-fn scratch(tag: &str) -> PathBuf {
+pub(crate) fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("datarig-export-tables-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn columns() -> Vec<ColumnMeta> {
+pub(crate) fn columns() -> Vec<ColumnMeta> {
     vec![meta("id", "int4", true, false), meta("v", "text", false, false)]
 }
 
-fn rows(from: usize, n: usize) -> Vec<Vec<Option<String>>> {
+pub(crate) fn rows(from: usize, n: usize) -> Vec<Vec<Option<String>>> {
     (from..from + n).map(|i| vec![Some(i.to_string()), Some(format!("r{i}"))]).collect()
 }
 
 /// `shop.<name>` with columns `id`, `v`; keyed by `id` when `key`.
-fn structure(key: bool) -> datarig_core::driver::structure::TableStructure {
+pub(crate) fn structure(key: bool) -> datarig_core::driver::structure::TableStructure {
     let mut s = users_structure();
     s.columns.truncate(2);
     s.columns[1].name = "v".into();
@@ -67,7 +67,7 @@ fn request(h: &Harness, dir: &std::path::Path, tables: &[&str]) -> TablesRequest
 }
 
 /// An event of the job's session (its generation as it is now).
-fn job_db(h: &mut Harness, ev: DbEvent) {
+pub(crate) fn job_db(h: &mut Harness, ev: DbEvent) {
     let j = h.app.tables_export().expect("a job");
     let (target, generation) = (EventTarget::Export(j.id), j.generation());
     h.app.on_app_event(AppEvent::Db { target, generation, ev });
@@ -79,7 +79,7 @@ fn job_session(h: &Harness) -> usize {
 }
 
 /// Hand the workers' events in until a command `pick` takes was sent.
-fn wait_sent<T>(h: &mut Harness, what: &str, mut pick: impl FnMut(DbCommand) -> Option<T>) -> T {
+pub(crate) fn wait_sent<T>(h: &mut Harness, what: &str, mut pick: impl FnMut(DbCommand) -> Option<T>) -> T {
     let start = std::time::Instant::now();
     loop {
         if let Some(t) = h.sent().into_iter().find_map(&mut pick) {
@@ -91,7 +91,7 @@ fn wait_sent<T>(h: &mut Harness, what: &str, mut pick: impl FnMut(DbCommand) -> 
 }
 
 /// Hand the workers' events in until `done` holds.
-fn pump_until(h: &mut Harness, what: &str, done: impl Fn(&Harness) -> bool) {
+pub(crate) fn pump_until(h: &mut Harness, what: &str, done: impl Fn(&Harness) -> bool) {
     let start = std::time::Instant::now();
     while !done(h) {
         assert!(start.elapsed() < WAIT, "waited for {what}: {:?}", h.app.tables_export().map(|j| j.tables.clone()));
@@ -100,7 +100,7 @@ fn pump_until(h: &mut Harness, what: &str, done: impl Fn(&Harness) -> bool) {
 }
 
 /// The structure of `table` was asked for: answered (`key`: with a primary key).
-fn answer_structure(h: &mut Harness, table: &str, key: bool) {
+pub(crate) fn answer_structure(h: &mut Harness, table: &str, key: bool) {
     let t = table.to_string();
     wait_sent(h, "the structure", |c| {
         matches!(&c, DbCommand::LoadStructure { table, .. } if *table == t).then_some(())
@@ -112,20 +112,20 @@ fn answer_structure(h: &mut Harness, table: &str, key: bool) {
 }
 
 /// The peek of the current table's columns: its id and statement.
-fn peek_sent(h: &mut Harness) -> (u64, String) {
+pub(crate) fn peek_sent(h: &mut Harness) -> (u64, String) {
     wait_sent(h, "the peek", |c| match c {
         DbCommand::Peek { id, sql, max_rows: 0 } => Some((id, sql)),
         _ => None,
     })
 }
 
-fn answer_peek(h: &mut Harness, result: Result<(), DbError>) {
+pub(crate) fn answer_peek(h: &mut Harness, result: Result<(), DbError>) {
     let (id, _) = peek_sent(h);
     let result = result.map(|()| PeekedRows { columns: columns(), rows: Vec::new(), more: false });
     job_db(h, DbEvent::Peeked { id, result });
 }
 
-fn export_sent(h: &mut Harness) -> (u64, String, ExportGuard, ExportSink) {
+pub(crate) fn export_sent(h: &mut Harness) -> (u64, String, ExportGuard, ExportSink) {
     wait_sent(h, "the statement", |c| match c {
         DbCommand::Export { id, sql, guard, sink, .. } => Some((id, sql, guard, sink)),
         _ => None,
@@ -133,7 +133,7 @@ fn export_sent(h: &mut Harness) -> (u64, String, ExportGuard, ExportSink) {
 }
 
 /// Play the session: the columns and `rows` into `sink`.
-fn stream(sink: ExportSink, rows: Vec<Vec<Option<String>>>) {
+pub(crate) fn stream(sink: ExportSink, rows: Vec<Vec<Option<String>>>) {
     std::thread::spawn(move || {
         if sink.blocking_send(ExportBatch::Columns(columns())).is_err() {
             return;
@@ -145,7 +145,7 @@ fn stream(sink: ExportSink, rows: Vec<Vec<Option<String>>>) {
 }
 
 /// The current table's statement reads `n` rows to the end.
-fn read_all(h: &mut Harness, n: usize) {
+pub(crate) fn read_all(h: &mut Harness, n: usize) {
     let (id, _, _, sink) = export_sent(h);
     stream(sink, rows(0, n));
     let last = rows(n - 1, 1).pop();
@@ -158,7 +158,7 @@ fn read_all(h: &mut Harness, n: usize) {
 /// Play the session from a thread: the columns, `n` rows, then (after the writer's progress
 /// interval) one more, so the writer says how far it got; the sink is kept open (the statement
 /// still runs) and handed back.
-fn feed(sink: ExportSink, n: usize) -> std::thread::JoinHandle<ExportSink> {
+pub(crate) fn feed(sink: ExportSink, n: usize) -> std::thread::JoinHandle<ExportSink> {
     std::thread::spawn(move || {
         let _ = sink.blocking_send(ExportBatch::Columns(columns()));
         let _ = sink.blocking_send(ExportBatch::Rows(rows(0, n)));
@@ -168,11 +168,11 @@ fn feed(sink: ExportSink, n: usize) -> std::thread::JoinHandle<ExportSink> {
     })
 }
 
-fn states(h: &Harness) -> Vec<TableState> {
+pub(crate) fn states(h: &Harness) -> Vec<TableState> {
     h.app.tables_export().map(|j| j.tables.iter().map(|t| t.state.clone()).collect()).unwrap_or_default()
 }
 
-fn ended(h: &Harness) -> bool {
+pub(crate) fn ended(h: &Harness) -> bool {
     h.app.tables_export().is_some_and(|j| j.ended.is_some())
 }
 
