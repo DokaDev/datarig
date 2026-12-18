@@ -104,8 +104,11 @@ duplicated: on another tab the menu entry is dimmed and the key says why.
 
 The second and later tabs of one table on one connection and database are titled `orders (2)`,
 `orders (3)` in the order they opened, before the filter mark, and the number is never cut. When
-one closes, the ones after it are numbered again. Each tab keeps its own filter, order and limit,
-also across a restart.
+one closes, the ones after it are numbered again. Each tab keeps its own filter, order, limit,
+[hidden columns](filtering.md#hidden-columns) and choice of reading invisible columns (MySQL,
+MariaDB: `Space r u`), also across a restart: a change in one tab never changes another. A new
+tab of a table starts from the last choice made in any tab of it; a copy starts from the tab it
+copies.
 
 ## Go to a table through a foreign key
 

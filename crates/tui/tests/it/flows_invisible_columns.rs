@@ -269,6 +269,54 @@ fn the_choice_is_kept_per_table() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The active tab copied (`tab.duplicate`): its keys come (`columns`, those in `invisible`
+/// left out of `SELECT *`), its session opens and its first run is answered with `shown`. The
+/// statements it read.
+fn duplicate(h: &mut Harness, columns: &[&str], invisible: &[&str], shown: &[&str]) -> Vec<String> {
+    h.app.dispatch(datarig_tui::app::action::Action::DuplicateTab);
+    let index = h.app.tabs.active_index();
+    h.tab_db(index, DbEvent::Language(Language::Sql(Dialect::MySql(MySqlMode::default()))));
+    let mut sent = keys(h, columns, invisible);
+    h.tab_db(index, DbEvent::Connected);
+    sent.append(&mut h.sent());
+    answer(h, shown);
+    reads(&sent)
+}
+
+/// The choice belongs to the tab: chosen in the second tab of a table, only that tab reads its
+/// rows again with the invisible columns; the first tab is not run, and its next run still
+/// reads `SELECT *`. A copy starts with the choice of the tab it copies, and each tab's choice
+/// is what the workspace keeps for it.
+#[test]
+fn the_choice_is_the_tabs_own() {
+    use datarig_tui::app::action::Action;
+    let mut h = open("mysql", Lang::En);
+    keys(&mut h, &["id", "secret"], &["secret"]);
+    answer(&mut h, &["id"]);
+    let first = h.app.tab().id;
+    assert_eq!(duplicate(&mut h, &["id", "secret"], &["secret"], &["id"]), ["SELECT * FROM `shop`.`users`"]);
+    let second = h.app.tab().id;
+    choose(&mut h);
+    assert_eq!(reads(&h.sent()), ["SELECT *, `secret` FROM `shop`.`users`"], "the second tab only");
+    answer(&mut h, &["id", "secret"]);
+    let position = |h: &Harness, id| h.app.tabs.iter().position(|t| t.id == id).unwrap();
+    let n = position(&h, first);
+    h.app.dispatch(Action::GotoTab(u8::try_from(n + 1).unwrap()));
+    assert!(reads(&h.sent()).is_empty(), "the first tab is not run again");
+    h.ctrl('e');
+    assert_eq!(reads(&h.sent()), ["SELECT * FROM `shop`.`users`"], "the first tab's choice is its own");
+    answer(&mut h, &["id"]);
+    // A copy of the second tab reads them from its first run, which waits for its keys.
+    let n = position(&h, second);
+    h.app.dispatch(Action::GotoTab(u8::try_from(n + 1).unwrap()));
+    let copied = duplicate(&mut h, &["id", "secret"], &["secret"], &["id", "secret"]);
+    assert_eq!(copied, ["SELECT *, `secret` FROM `shop`.`users`"], "the source tab's choice");
+    let third = h.app.tab().id;
+    let ws = h.app.workspace_state();
+    let kept = |id| ws.tabs[position(&h, id)].invisible;
+    assert_eq!((kept(first), kept(second), kept(third)), (Some(false), Some(true), Some(true)));
+}
+
 /// The table's structure as the metadata session reads it: `columns` (integers) keyed by `id`,
 /// those in `invisible` left out of `SELECT *`.
 fn structure(columns: &[&str], invisible: &[&str]) -> TableStructure {

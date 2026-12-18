@@ -667,6 +667,8 @@ async fn a_restored_table_tab_pages_outside_any_user_transaction() {
         limit: None,
         file: None,
         walk: None,
+        hidden: None,
+        invisible: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
@@ -731,6 +733,8 @@ async fn a_server_error_in_a_table_filter_marks_where_it_points() {
         limit: None,
         file: None,
         walk: None,
+        hidden: None,
+        invisible: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
@@ -808,6 +812,8 @@ async fn a_table_tab_limit_caps_its_pages() {
             limit: Some(limit),
             file: None,
             walk: None,
+            hidden: None,
+            invisible: None,
         };
         let ws =
             WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
@@ -2467,6 +2473,8 @@ async fn sorting_a_table_tab_by_a_column_orders_its_rows_on_the_server() {
         limit: Some(5),
         file: None,
         walk: None,
+        hidden: None,
+        invisible: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
@@ -2621,6 +2629,8 @@ async fn filter_by_value_reads_back_the_rows_it_names() {
         limit: None,
         file: None,
         walk: None,
+        hidden: None,
+        invisible: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };
@@ -2716,6 +2726,8 @@ fn table_tab_app(url: &str, schema: &str, table: &str, dir: &std::path::Path) ->
         limit: None,
         file: None,
         walk: None,
+        hidden: None,
+        invisible: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };

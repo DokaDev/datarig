@@ -888,8 +888,10 @@ impl App {
             }
         }
         let (Some(target), Some(name)) = (self.table_target(id), self.table_name(id)) else { return false };
+        // The tab's own hidden columns (its table's saved ones, taken now, when it has none yet).
+        self.table_view_seed(id);
+        let hidden = self.hidden_columns(id);
         let Some(tq) = self.table_query(id) else { return false };
-        let hidden = tq.hidden.clone();
         let applied = Draft::from_query(tq.applied(), &target).with_hidden(&hidden);
         let before_last = tq
             .before_last

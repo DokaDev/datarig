@@ -858,11 +858,14 @@ impl App {
     /// typed and not applied yet) and its results pane's layout; it reads the rows again. Its
     /// rows, pages, cursor, selection, search, peek, pending edits and session are its own.
     pub(super) fn duplicate_tab(&mut self) {
+        let src = self.tab().id;
+        // The columns it hides and whether it reads the invisible ones: the source tab's.
+        self.table_view_seed(src);
         let src = self.tab();
         let (Some(id), Some(table)) = (src.profile, src.doc.table.clone()) else { return };
-        let (context, pane) = (src.context.clone(), src.pane);
+        let (context, pane, columns) = (src.context.clone(), src.pane, src.doc.columns.clone());
         let query = self.table_query(src.id).map(|tq| Box::new(tq.applied().clone()));
-        self.open_table_in(id, context, table, OpenTable::Copy { query, pane });
+        self.open_table_in(id, context, table, OpenTable::Copy { query, pane, columns: Box::new(columns) });
     }
 
     /// The one way a table tab opens: the table tab of `schema.name` of profile `id` in
@@ -932,17 +935,20 @@ impl App {
                     tq.draft.filter = Some(datarig_core::query::Filter { text, recognised });
                 }
             }
-            OpenTable::Copy { query, pane } => {
+            OpenTable::Copy { query, pane, columns } => {
                 // The first run is the copied query (the draft is what a first run sends).
                 if let (Some(q), Some(tq)) = (query, self.table_query_mut(tab)) {
                     tq.draft = *q;
                 }
                 if let Some(t) = self.tabs.get_mut(tab) {
                     t.pane = pane;
+                    t.doc.columns = *columns;
                 }
             }
             OpenTable::Reuse | OpenTable::New => {}
         }
+        // A new tab starts from its table's saved view of its columns (a copy has its own).
+        self.table_view_seed(tab);
         self.table_rerun(tab);
         tab
     }
@@ -1273,6 +1279,11 @@ pub(super) enum OpenTable {
     /// Always a new tab, with every row.
     New,
     /// Always a new tab, which runs `query` first (none: every row) with the results pane laid
-    /// out as `pane`: a copy of another tab.
-    Copy { query: Option<Box<datarig_core::query::Query>>, pane: super::tabs::PaneLayout },
+    /// out as `pane` and `columns` hidden and read as the source tab has them: a copy of
+    /// another tab.
+    Copy {
+        query: Option<Box<datarig_core::query::Query>>,
+        pane: super::tabs::PaneLayout,
+        columns: Box<super::table_view::TabColumns>,
+    },
 }

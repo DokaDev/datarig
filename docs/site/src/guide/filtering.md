@@ -543,12 +543,20 @@ and their undo takes a hide back. Hiding is a view only: the statement still rea
 - With every column hidden, the grid says how to show one again, and no key reads or changes a
   cell until then.
 
-Hidden columns are kept per table (its connection, database, schema and name) across restarts, in
-the file `table-view.toml` of the state directory, readable by you only (mode 0600 on Unix), never
-in the workspace file. A name the table no longer has is left out once the table's catalogue has
-been read. When the file cannot be read, hidden columns are kept for the session only and it says
-so once; datarig never writes over that file. The file keeps the last 500 tables and up to 1000
-names per table.
+Hidden columns belong to the tab: hiding or showing a column in one tab of a table leaves every
+other open tab of it as it is, and the undo of a tab only takes back that tab's own change. The
+same goes for reading a MySQL or MariaDB table's invisible columns (`Space r u`). The last change
+in any tab of a table is also kept as the table's saved choice (its connection, database, schema
+and name): a new tab of the table starts from it, a copy of a tab (`Space t d`) starts from the
+tab it copies, and a closed tab you bring back (`Space t u`) from what it had.
+
+Each table tab's hidden columns and invisible-columns choice come back with it after a restart
+(the workspace file keeps them with the tab; a tab saved by an earlier version takes the table's
+saved choice). The saved choices are kept in the file `table-view.toml` of the state directory,
+readable by you only (mode 0600 on Unix). A name the table no longer has is left out once the
+table's catalogue has been read. When that file cannot be read, the saved choices are kept for
+the session only and it says so once; datarig never writes over that file. The file keeps the
+last 500 tables and up to 1000 names per table.
 
 ## What runs is what you see
 

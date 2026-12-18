@@ -665,6 +665,8 @@ fn table_app(url: &str, table: &str, dir: &std::path::Path) -> (App, UnboundedRe
         limit: None,
         file: None,
         walk: None,
+        hidden: None,
+        invisible: None,
     };
     let ws =
         WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs: vec![tab], unknown_tabs: Vec::new() };

@@ -693,6 +693,9 @@ pub struct Doc {
     /// A table tab's query: its filter and order, as written, sent and shown (made at its
     /// first run).
     pub table_query: Option<Box<super::table_query::TableQuery>>,
+    /// A table tab's own view of its table's columns: what its grid hides, whether it reads
+    /// the invisible ones.
+    pub columns: super::table_view::TabColumns,
     /// The object a DDL tab shows.
     pub ddl: Option<DdlTab>,
     /// A Monitor tab's connection, reads and views.
@@ -758,6 +761,7 @@ impl Doc {
             console_no: 0,
             table: None,
             table_query: None,
+            columns: super::table_view::TabColumns::default(),
             ddl: None,
             monitor: None,
             relations: None,
@@ -1291,6 +1295,8 @@ pub struct ClosedTab {
     pub table: Option<TableRef>,
     /// A table tab's query as its line held it applied (it comes back there, not run).
     pub query: Option<datarig_core::query::Query>,
+    /// A table tab's view of its columns (it comes back with it).
+    pub columns: super::table_view::TabColumns,
     /// A DDL tab's object.
     pub ddl: Option<datarig_core::driver::ddl::DdlObject>,
     /// A Monitor tab's interval.
@@ -1442,6 +1448,7 @@ impl TabManager {
             trashed: None,
             table: tab.doc.table.clone(),
             query: tab.doc.table_query.as_ref().map(|q| q.applied().clone()),
+            columns: tab.doc.columns.clone(),
             ddl: tab.doc.ddl.as_ref().map(|d| d.object.clone()),
             monitor: tab.doc.monitor.as_ref().map(|m| m.interval),
             relations: tab.doc.relations.clone(),
@@ -1539,6 +1546,7 @@ impl TabManager {
             t.doc.kept_profile = c.kept_profile;
             t.doc.table = c.table;
             t.doc.table_query = c.query.map(|q| Box::new(super::table_query::TableQuery::restored(q)));
+            t.doc.columns = c.columns;
             t.pane = c.pane;
             t.context = c.context;
             // Not read again by itself: `r` reads it.

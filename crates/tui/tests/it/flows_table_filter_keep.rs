@@ -315,7 +315,7 @@ fn a_query_the_file_holds_that_cannot_be_read_is_said() {
         let h = launch(&cfg, &state, lang);
         assert!(h.app.notices.iter().any(|n| matches!(n.msg, Msg::WorkspaceQueriesUnread { count: 1 })));
         let texts: Vec<String> = h.app.notices.iter().map(|n| h.app.i18n.msg(&n.msg).to_string()).collect();
-        let en = "1 table tab's filter, order or row cap could not be read: it is left out of the tab and kept \
+        let en = "1 table tab's filter, order, row cap or column view could not be read: it is left out of the tab and kept \
                   in the file as it is";
         assert_eq!(texts.iter().any(|t| t == en), lang == Lang::En, "{texts:?}");
         assert_eq!(applied(&h), (None, vec![OrderKey::user("id", Dir::Desc)]));
