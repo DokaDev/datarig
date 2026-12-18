@@ -3,6 +3,48 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.54.0 (2026-12-18)
+
+The Explorer exports several tables at once, each to a file of its own; a table opens in a second tab, and a tab can be duplicated, each tab with its own filter, sort and hidden columns; and the editor opens the Relations view for the table under its cursor. Thanks to @fsmw for showing the right engine in the profile form's session view in #965.
+
+### Added
+
+- The editor opens the Relations tab of the table under its cursor: `Space e r`, the editor
+  menu's `Relations of <table>` entry, or `:relations` without a name. A table name, its alias
+  or a column written with either counts; elsewhere the entry is greyed with the reason. `q`
+  goes back to the editor.
+- The explorer exports tables: on a table, a view, the Tables or Views group or a schema,
+  `Export tables…` (or `Space r e`, `:export`) opens the export dialog with the tables
+  preselected and a checklist to change them. Each table goes to a file of its own in a new
+  folder, read one after another on a session of the export's own, by key in short chunks
+  where it has one. A table that fails is skipped, the progress can be hidden while the status
+  bar counts on, and a summary lists every table's rows or why it failed.
+- A table opens in a second tab: `T` in the explorer (or "Open in new tab" in its menu, or a
+  middle click on the row) opens a new tab reading every row, and `Space t d` (or "Duplicate tab"
+  in the tab menu, or `:tabduplicate`) copies a table tab with its filter, order and limit.
+- The later tabs of one table are titled `orders (2)`, `orders (3)`, and `Enter` on a table in
+  the explorer goes to the tab of it used most recently.
+- After changes applied in one table tab are committed, the other open tabs of that table say
+  "changed in tab 2 · Ctrl+E reads again" in their query bar until they are run again.
+
+### Changed
+
+- Hidden columns and the choice of reading a table's invisible columns (`Space r u`) belong to
+  the table tab: a change in one tab of a table no longer changes its other open tabs, and the
+  filter dialog's undo only takes back that tab's own change. A new tab of the table starts from
+  the last choice made in any tab of it, and a duplicated tab from the tab it copies.
+- `workspace.toml` gains two keys in a table tab's entry, `hidden` and `invisible`, so that each
+  tab comes back after a restart with its own hidden columns and choice. The file's version does
+  not change, and older versions keep the two keys as they are.
+
+### Fixed
+
+- The profile form's session view (`Ctrl+E`) now names the engine the profile's session found, MariaDB or MySQL, as `:session` does.
+- Two tabs of the same table, or of same-named tables in two databases, no longer swap what
+  the workspace keeps for them: a filter, order or row cap that could not be read back, and
+  settings written by a newer version, now stay with their own tab when the workspace is
+  saved.
+
 ## 0.53.1 (2026-12-17)
 
 On MySQL and MariaDB the check before a run follows more of a session's settings; the results grid underlines only keys, `:session` names MariaDB, and `g r` on PostgreSQL handles keys across deterministic collations. Thanks to @fsmw for following keys across deterministic collations on PostgreSQL in #921, the MariaDB name in `:session` in #959 and a steadier SQLite test in #960.
