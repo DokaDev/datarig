@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_export_explorer.rs
+expression: s
+---
+╭ ╭ Export 8 tables of shop ─────────────────────────────────────────────────╮  
+│ │                                                                          │─╮
+│▾│ Tables     8 of 40 tables ▾   shop · local-pg / datarig                  │ │
+│ │            About 8,000 rows (the server's estimates).                    │e│
+│ │            4 partitions of zz_measurements_by_region_and_hour_0 are left │ │
+│ │            out: its file holds their rows                                │ │
+│ │            (zz_measurements_by_region_and_hour_0_p2026_00,               │ │
+│ │            zz_measurements_by_region_and_hour_0_p2026_01,                │ │
+│ │            zz_measurements_by_region_and_hour_0_p2026_02, …). …          │ │
+│ │ Format     CSV ▾   .csv                                                  │ │
+│ │ Delimiter  ,       one character; \t for a tab                           │ │
+│ │ Quotes     As needed ▾                                                   │ │
+│ │ Header     [x] column names on the first line                            │ │
+│ │ NULL as                      empty: NULL is an empty field               │t│
+│ │ Folder     ~/Downloads/shop-YYYYMMDD-HHMMSS/                   [Browse…] │ │
+│ │            8 files, made in a new folder:                                │ │
+│ │            zz_measurements_by_region_and_hour_0.csv,                     │ │
+│ │            zz_measurements_by_region_and_hour_1.csv,                     │t│
+│ │            zz_measurements_by_region_and_hour_2.csv,                     │ │
+│ │            zz_measurements_by_region_and_hour_3.csv, …                   │ │
+│ │                                                                          │ │
+│ │                         [ Export ]     Cancel                            │ │
+╰─╰─────────── Tab/↑↓ field · Enter list or export · ←→ change · Esc cancel ─╯─╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

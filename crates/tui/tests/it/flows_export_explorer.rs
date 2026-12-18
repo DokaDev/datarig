@@ -50,6 +50,12 @@ fn scratch(tag: &str) -> PathBuf {
 /// Connected, its home a scratch folder, schema `shop` listed with twelve tables and two views
 /// and open in the explorer, which has the focus.
 fn shop(lang: Lang, tag: &str) -> (Harness, PathBuf) {
+    let tables: Vec<String> = TABLES.iter().map(|t| t.to_string()).collect();
+    shop_of(lang, tag, &tables, &ROWS)
+}
+
+/// [`shop`] with `tables` (and their `rows`) for its tables.
+fn shop_of(lang: Lang, tag: &str, tables: &[String], rows: &[u64]) -> (Harness, PathBuf) {
     let home = scratch(tag);
     let mut h = Harness::connected(lang);
     let env_home = home.display().to_string();
@@ -57,12 +63,10 @@ fn shop(lang: Lang, tag: &str) -> (Harness, PathBuf) {
     h.explore("local-pg");
     h.goto("shop");
     h.keys("l");
-    let mut objects = SchemaObjects::from((
-        TABLES.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
-        vec!["zz_city_counts".to_string(), "zz_order_totals".to_string()],
-    ));
-    for (t, r) in TABLES.iter().zip(ROWS) {
-        objects.stats.insert(t.to_string(), RelationStats { rows: Some(r), bytes: Some(16_384) });
+    let mut objects =
+        SchemaObjects::from((tables.to_vec(), vec!["zz_city_counts".to_string(), "zz_order_totals".to_string()]));
+    for (t, r) in tables.iter().zip(rows) {
+        objects.stats.insert(t.clone(), RelationStats { rows: Some(*r), bytes: Some(16_384) });
     }
     h.db(DbEvent::Objects { schema: "shop".into(), result: Ok(objects) });
     h.sent();
@@ -71,6 +75,15 @@ fn shop(lang: Lang, tag: &str) -> (Harness, PathBuf) {
 
 /// The partitions of `zz_events` (the answer of the dialog's ask).
 fn parts(h: &mut Harness) {
+    let mut children = datarig_core::driver::Children::new();
+    for p in ["zz_events_2025", "zz_events_2026"] {
+        children.insert(p.to_string(), vec!["zz_events".to_string()]);
+    }
+    parts_are(h, children);
+}
+
+/// `children` answer the dialog's ask for the partitions.
+fn parts_are(h: &mut Harness, children: datarig_core::driver::Children) {
     let id = h
         .sent()
         .into_iter()
@@ -79,10 +92,6 @@ fn parts(h: &mut Harness) {
             _ => None,
         })
         .expect("the parts were asked for");
-    let mut children = datarig_core::driver::Children::new();
-    for p in ["zz_events_2025", "zz_events_2026"] {
-        children.insert(p.to_string(), vec!["zz_events".to_string()]);
-    }
     h.meta_db("local-pg", DbEvent::Children { id, result: Ok(children) });
 }
 
@@ -340,6 +349,39 @@ fn export_waits_until_the_partitions_are_known() {
     assert!(!tables.iter().any(|t| t.starts_with("zz_events_")), "{tables:?}");
     h.app.stop_tables_export();
     pump_until(&mut h, "the end", ended);
+}
+
+#[test]
+fn many_partitions_leave_every_field_in_a_small_dialog() {
+    // Eight tables with long names, four partitions each.
+    let parent = |i: usize| format!("zz_measurements_by_region_and_hour_{i}");
+    let mut tables = Vec::new();
+    let mut children = datarig_core::driver::Children::new();
+    for i in 0..8 {
+        tables.push(parent(i));
+        for p in 0..4 {
+            let part = format!("{}_p2026_{p:02}", parent(i));
+            children.insert(part.clone(), vec![parent(i)]);
+            tables.push(part);
+        }
+    }
+    let rows = vec![1_000; tables.len()];
+    let (mut h, home) = shop_of(Lang::En, "many-parts", &tables, &rows);
+    on_row(&mut h, "Tables");
+    h.keys(" re");
+    parts_are(&mut h, children);
+    assert_eq!(ticked(&h).len(), 8);
+    let s = screen(&mut h, 80, 24, &home);
+    let f = form(&h);
+    for field in f.fields().into_iter().filter(|x| !x.is_button()) {
+        let label = h.app.i18n.label(f.field_label(field)).to_string();
+        assert!(s.contains(&format!("│ {label} ")), "{label}:\n{s}");
+    }
+    assert!(s.lines().any(|l| l.contains("[ Export ]") && l.contains("Cancel")), "the buttons:\n{s}");
+    // The notes were cut, and say so.
+    assert!(s.contains("zz_measurements_by_region_and_hour_0_p2026_02, …"), "names cut:\n{s}");
+    assert!(s.lines().any(|l| l.trim_end_matches(['│', ' ']).ends_with(" …")), "lines cut:\n{s}");
+    insta::assert_snapshot!("explorer_export_many_parts_en_80x24", s);
 }
 
 #[test]

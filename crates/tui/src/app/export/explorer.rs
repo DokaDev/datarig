@@ -39,6 +39,9 @@ pub const READ_AHEAD: usize = 50;
 /// The file names the folder's note lists before `…`.
 const NAMES_SHOWN: usize = 4;
 
+/// The partitions a note of a table left out lists before `…`.
+const LEFT_OUT_SHOWN: usize = 3;
+
 /// What the explorer's cursor chose to export.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Picked {
@@ -515,7 +518,7 @@ impl App {
                 for (parent, names) in by {
                     let m = Msg::ExportTablesLeftOut {
                         count: names.len() as u64,
-                        names: names.join(", "),
+                        names: listed(&names, LEFT_OUT_SHOWN),
                         parent: parent.to_string(),
                     };
                     out.push(info(m));
@@ -571,9 +574,11 @@ impl App {
             }
             (_, 0) => info(Msg::ExportTablesMethodKeyed { count: keyed }),
             (0, n) => info(Msg::ExportTablesMethodPlain { count: n as u64 }),
-            (k, n) => {
-                info(Msg::ExportTablesMethodMixed { count: n as u64, keyed: k.to_string(), names: plain.join(", ") })
-            }
+            (k, n) => info(Msg::ExportTablesMethodMixed {
+                count: n as u64,
+                keyed: k.to_string(),
+                names: listed(&plain, NAMES_SHOWN),
+            }),
         }
     }
 

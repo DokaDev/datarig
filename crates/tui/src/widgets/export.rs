@@ -1,6 +1,6 @@
 //! The export dialog ([`crate::app::export_form`]): a field a line, its label in a column, the
-//! notes under the rows, the format and the quoting as they are now, what Export did not like
-//! under its field, then Export and Cancel.
+//! notes under the rows (cut where the screen is too small for them), the format and the quoting as
+//! they are now, what Export did not like under its field, then Export and Cancel.
 
 use crate::app::export_form::{ExportField, ExportHit, quote_label, scope_label};
 use crate::app::overlay::OverlayKind;
@@ -21,6 +21,53 @@ enum Line {
     Field(ExportField),
     /// A note under a field, in its level's color.
     Note(String, Level),
+}
+
+/// Drop note lines until `lines` are at most `fit`: the last ones of the field with the most
+/// (its last line kept then ends with `…`); a field's line and what Export did not like stay.
+fn fit_notes(lines: &mut Vec<Line>, fit: usize, note_w: usize) {
+    let mut cut = Vec::new();
+    while lines.len() > fit {
+        // (how many can go, the last of them, its field's index) of the field with the most.
+        let (mut most, mut field) = ((0, 0, 0), 0);
+        let mut here = (0, 0, 0);
+        for (k, l) in lines.iter().enumerate() {
+            match l {
+                Line::Field(_) => {
+                    field += 1;
+                    here = (0, 0, field);
+                }
+                Line::Note(_, level) if *level != Level::Error => here = (here.0 + 1, k, field),
+                Line::Note(..) => {}
+            }
+            if here.0 > most.0 {
+                most = here;
+            }
+        }
+        if most.0 == 0 {
+            break;
+        }
+        lines.remove(most.1);
+        cut.push(most.2);
+    }
+    // The last note line left of each field cut says there was more.
+    let mut field = 0;
+    for k in 0..lines.len() {
+        if matches!(lines[k], Line::Field(_)) {
+            field += 1;
+        }
+        let last = lines.get(k + 1).is_none_or(|l| matches!(l, Line::Field(_)));
+        if let Line::Note(text, level) = &mut lines[k]
+            && last
+            && *level != Level::Error
+            && cut.contains(&field)
+        {
+            while !text.is_empty() && width(text) + 2 > note_w {
+                text.pop();
+            }
+            text.push_str(" …");
+        }
+    }
 }
 
 /// Draw the export dialog; returns the hardware cursor (the focused text field's).
@@ -105,6 +152,8 @@ pub(crate) fn draw_export_dialog(app: &mut App, area: Rect, buf: &mut Buffer) ->
             lines.extend(wrap_words(&n.render(i18n), note_w).into_iter().map(|l| Line::Note(l, n.level)));
         }
     }
+    // Border (2), a blank line, the lines, a blank line, the buttons: what does not fit is notes.
+    fit_notes(&mut lines, (area.height as usize).saturating_sub(5), note_w);
     let value = |field: ExportField| -> String {
         if let Some(r) = rel {
             return app.relations_export_value(r, field);
