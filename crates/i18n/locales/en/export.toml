@@ -16,6 +16,19 @@
 "export.unknown_format" = "Unknown export format: {format} (csv, tsv, json, json_pretty, jsonl, markdown, html, xml, insert, update, xlsx, parquet)"
 "export.unknown_extension" = "Which format is {path}? Name it first: :export csv {path}"
 "export.busy_tab" = "An export runs in this tab already (cancel it first)"
+"export.tables.running" = "An export of tables runs already: stop it first, or wait for it"
+"export.tables.none" = "No table is ticked for the export"
+"export.tables.one_file" = "A file takes one table: pick a folder for several"
+"export.tables.not_connected" = "Not exported: the connection is not open; connect it first"
+"export.tables.unsupported" = "This connection's driver cannot read a table for an export"
+"export.tables.not_confirmed" = "it is read in one statement or runs a view's query, which is asked about first, and that was not agreed to"
+"export.tables.confirm_views" = { one = "{count} view: reading it runs its query on the server.", other = "{count} views: reading them runs their query on the server." }
+"export.tables.confirm_environment" = { one = "{environment} is a read-only or prod-like environment: {count} table may be read in one statement, which holds its read lock until its last row is written.", other = "{environment} is a read-only or prod-like environment: {count} tables may be read in one statement each, which holds a read lock until its last row is written." }
+"export.tables.progress" = { one = "Exporting {index}/{total} {table} · {count} row", other = "Exporting {index}/{total} {table} · {count} rows" }
+"export.tables.ended" = { one = "Exported {count} table; {failed} failed, {skipped} not exported", other = "Exported {count} tables; {failed} failed, {skipped} not exported" }
+"export.why.busy" = "busy: another session holds a lock on it"
+"export.why.job_session_ended" = "the export's session ended (closed, lost or connected again)"
+"export.why.folder" = "the folder {path} could not be made: {error}"
 "export.bad_delimiter" = "Not exported: a double quote or a line break cannot separate CSV values"
 "export.bad_null" = "Not exported: the text for NULL holds the delimiter, a double quote or a line break"
 "export.nothing" = "Nothing to export: the tab shows no rows"

@@ -235,6 +235,7 @@ impl App {
             AppEvent::SharedTunnel { serial, ev } => self.on_shared_event(serial, ev),
             AppEvent::TestProbe { seq, probes } => self.on_test_probe(seq, probes),
             AppEvent::Export(ev) => self.on_export_event(ev),
+            AppEvent::Tables(ev) => self.on_tables_event(ev),
             AppEvent::Folder(a) => self.on_folder_answer(a),
             AppEvent::GridSearch(a) => self.on_grid_search_answer(a),
             AppEvent::GridSummary(a) => self.on_grid_summary(a),

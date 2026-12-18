@@ -54,6 +54,7 @@
 "explorer.delete_password_keychain" = "OS 키체인에 저장된 비밀번호도 함께 지웁니다."
 "explorer.delete_password_file" = "비밀 파일에 저장된 비밀번호도 함께 지웁니다."
 "explorer.delete_tabs" = "열린 탭 {count}개가 닫힙니다."
+"explorer.delete_export" = "이 연결의 테이블 내보내기가 진행 중입니다. 삭제하면 멈추고, 쓰던 테이블은 부분 파일로 남습니다."
 "explorer.delete_pending" = "결과의 대기 중인 변경 {count}건이 사라집니다."
 "explorer.delete_tab_running" = "탭 {tab}에서 쿼리가 아직 실행 중입니다. 삭제하면 쿼리를 취소하고 결과는 사라집니다."
 "explorer.delete_tab_tx" = "탭 {tab}에 트랜잭션이 열려 있습니다. 삭제하면 롤백되어 커밋하지 않은 변경은 사라집니다."

@@ -471,7 +471,8 @@ impl App {
             return;
         }
         // An export writing a file counts as work that runs.
-        let running = self.tabs.iter().any(|t| t.exec.running.is_some() || self.exporting(t.id));
+        let running =
+            self.tabs.iter().any(|t| t.exec.running.is_some() || self.exporting(t.id)) || self.tables_exporting();
         let queued = self.tabs.iter().any(|t| self.is_queued(t.id));
         let texts = [Label::QuitRunning, Label::QuitTx, Label::QuitRunningTx, Label::QuitQueued];
         let conflicts = self.conflicted(None) > 0;

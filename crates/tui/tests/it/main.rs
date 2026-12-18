@@ -40,6 +40,7 @@ mod flows_export;
 mod flows_export_dialog;
 mod flows_export_parquet;
 mod flows_export_path;
+mod flows_export_tables;
 mod flows_export_xlsx;
 mod flows_external;
 mod flows_files;

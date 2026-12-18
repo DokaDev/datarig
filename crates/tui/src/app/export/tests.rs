@@ -93,7 +93,7 @@ fn a_writer_that_stops_without_its_word_says_where_its_partial_file_is() {
     let partial = dir.join("x.csv.partial");
     std::fs::write(&partial, "id\n1\n").unwrap();
     let (tx, rx) = mpsc::channel();
-    let guard = EndGuard { out: Out::Local(tx), job: 1, tab: TabId(1), sent: false, partial: Default::default() };
+    let guard = EndGuard { out: Out::Local(tx), job: 1, to: To::Tab(TabId(1)), sent: false, partial: Default::default() };
     *guard.partial.borrow_mut() = Some(partial.clone());
     drop(guard);
     match rx.recv().unwrap() {

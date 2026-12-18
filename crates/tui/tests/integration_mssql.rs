@@ -1625,3 +1625,107 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
     app.dispatch(datarig_tui::app::action::Action::Quit);
     assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
 }
+
+/// Drops the explorer export test's objects, when there.
+const DROP_TABLES_EXPORT: &str = "DROP VIEW IF EXISTS zz_exptab.zz_v; DROP TABLE IF EXISTS zz_exptab.zz_k, zz_exptab.zz_n; \
+     IF SCHEMA_ID(N'zz_exptab') IS NOT NULL EXEC (N'DROP SCHEMA zz_exptab')";
+
+/// Runs [`DROP_TABLES_EXPORT`] when the test ends, also when it fails.
+struct DropTablesExport(String);
+
+impl Drop for DropTablesExport {
+    fn drop(&mut self) {
+        let url = self.0.clone();
+        let _ = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(setup(&url, &[DROP_TABLES_EXPORT]));
+        })
+        .join();
+    }
+}
+
+/// A table with a key, one without, and a view, exported from the explorer as CSV and as
+/// Parquet: each file is byte for byte the file a table tab's export of every row writes. In a
+/// schema `zz_exptab` of `shop`, dropped when the test ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_explorer_exports_tables_as_a_table_tab_does() {
+    use datarig_core::export::tables::Kind;
+    use datarig_tui::app::export::{ExportFormat, TableState, TablesRequest, TablesTarget};
+    let Some(url) = url("the_explorer_exports_tables_as_a_table_tab_does") else { return };
+    let _schema = SCHEMA.write().await;
+    let rows = "SELECT n, CASE WHEN n % 7 = 0 THEN NULL ELSE NCHAR(54620) + N', \"' + CAST(n AS nvarchar(10)) END, \
+                n * 1.25, DATEADD(minute, n, CAST('2026-01-01' AS datetime2(6))), CAST(n % 2 AS bit) \
+                FROM (SELECT TOP 1200 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n \
+                FROM sys.all_objects a CROSS JOIN sys.all_objects b) g";
+    setup(&url, &[DROP_TABLES_EXPORT]).await;
+    let _drop = DropTablesExport(url.clone());
+    // `datetime2(6)`: a value of 100 ns steps does not fit Parquet's timestamp (the tab's export
+    // refuses it the same).
+    let cols = "(id int{key}, v nvarchar(40) NULL, n decimal(10, 2), at datetime2(6), ok bit)";
+    setup(
+        &url,
+        &[
+            "CREATE SCHEMA zz_exptab",
+            &format!("CREATE TABLE zz_exptab.zz_k {}", cols.replace("{key}", " NOT NULL PRIMARY KEY")),
+            &format!("INSERT INTO zz_exptab.zz_k {rows}"),
+            &format!("CREATE TABLE zz_exptab.zz_n {}", cols.replace("{key}", " NULL")),
+            &format!("INSERT INTO zz_exptab.zz_n {rows}"),
+            "CREATE VIEW zz_exptab.zz_v AS SELECT * FROM zz_exptab.zz_k WHERE id % 3 = 0",
+        ],
+    )
+    .await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    let dir = std::env::temp_dir().join(format!("datarig-tui-mssql-tables-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let tables = [("zz_k", Kind::Table), ("zz_n", Kind::Table), ("zz_v", Kind::View)];
+    for (format, name) in [(ExportFormat::Csv, "csv"), (ExportFormat::Parquet, "parquet")] {
+        let out = dir.join(format!("job-{name}"));
+        let req = TablesRequest {
+            profile: id,
+            database: None,
+            schema: "zz_exptab".into(),
+            tables: tables.iter().map(|(n, k)| (n.to_string(), k.clone())).collect(),
+            format,
+            csv: Default::default(),
+            target: TablesTarget::Folder(out.clone()),
+            replace: Default::default(),
+            // The view is agreed to (the question the explorer asks).
+            confirmed: true,
+        };
+        app.start_tables_export(req).unwrap();
+        pump(&mut app, &mut rx, 90, |a| a.tables_export().is_some_and(|j| j.ended.is_some())).await;
+        let job = app.tables_export().unwrap();
+        let states: Vec<&TableState> = job.tables.iter().map(|t| &t.state).collect();
+        assert!(states.iter().all(|t| matches!(t, TableState::Done { .. })), "{states:?}");
+        assert_eq!(job.tables.iter().map(|t| t.keyset).collect::<Vec<_>>(), [Some(true), Some(false), Some(false)]);
+        for (table, _) in &tables {
+            let job_file = std::fs::read(out.join(format!("{table}.{name}"))).unwrap();
+            let t = datarig_tui::app::tabs::TableRef { schema: "zz_exptab".into(), name: table.to_string() };
+            app.tab_mut().doc.table = Some(t.clone());
+            app.run(vec![t.query(datarig_core::sql::dialect::Dialect::Mssql)]);
+            pump(&mut app, &mut rx, 30, idle).await;
+            let path = dir.join(format!("tab-{table}.{name}"));
+            let req = app.export_request(&format!("{name} all {}", path.display())).unwrap();
+            app.start_export(req);
+            let tab = app.tab().id;
+            pump(&mut app, &mut rx, 60, |a| !a.exporting(tab)).await;
+            let tab_file = std::fs::read(&path).unwrap_or_else(|e| panic!("{e}: {:?}", app.tab().status));
+            assert!(job_file == tab_file, "{table} as {name}: the job's file differs from the tab's");
+        }
+    }
+    let csv = std::fs::read_to_string(dir.join("job-csv").join("zz_k.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 1_201);
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    let _ = std::fs::remove_dir_all(&dir);
+}
