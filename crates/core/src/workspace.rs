@@ -342,6 +342,7 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
     }
     let mut consoles = std::collections::HashSet::new();
     let mut files = std::collections::HashSet::new();
+    let mut tables = std::collections::HashSet::new();
     let mut duplicates = 0;
     let mut unread_queries = 0;
     for (pos, t) in tabs.into_iter().flatten().enumerate() {
@@ -398,7 +399,10 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
         // Two file tabs of one unsaved text: the later one gets an id of its own and reads its
         // file (the text kept is the earlier tab's).
         let shared = kind == TabKind::File && id.as_ref().is_some_and(|i| !files.insert(i.clone()));
-        let id = if shared { None } else { id };
+        // Two table tabs with one id (a file edited by hand): the later one gets an id of its
+        // own, so a save never takes one tab's kept keys for the other.
+        let twin = kind == TabKind::Table && id.as_ref().is_some_and(|i| !tables.insert(i.clone()));
+        let id = if shared || twin { None } else { id };
         if let (true, Some(f)) = (shared, file.as_mut()) {
             f.unsaved = false;
         }
@@ -597,15 +601,24 @@ const RESULTS_KEYS: [&str; 3] = ["share", "hidden", "maximized"];
 const CONTEXT_KEYS: [&str; 2] = ["database", "schema"];
 
 /// What a tab of the file is, to find it again in the next one: a console by its file, a saved
-/// query or a file by its path, a table by its profile and name (a restored saved query gets a
-/// new id).
+/// query or a file by its path, a table by its own id, profile, database and name (two tabs may
+/// show one table; a restored saved query gets a new id).
 fn tab_key(t: &dyn toml_edit::TableLike) -> Option<String> {
     let text = |k: &str| t.get(k).and_then(toml_edit::Item::as_str).unwrap_or_default().to_string();
+    let database = t
+        .get("context")
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|c| c.get("database"))
+        .and_then(toml_edit::Item::as_str)
+        .unwrap_or_default()
+        .to_string();
     match t.get("kind").and_then(toml_edit::Item::as_str)? {
         "console" => Some(format!("console:{}", text("id"))),
         "script" => Some(format!("script:{}", text("script"))),
         "file" => Some(format!("file:{}", text("path"))),
-        "table" => Some(format!("table:{}:{}.{}", text("profile"), text("schema"), text("table"))),
+        "table" => {
+            Some(format!("table:{}:{}:{database}:{}.{}", text("id"), text("profile"), text("schema"), text("table")))
+        }
         "relations" => Some(format!("relations:{}:{}.{}", text("profile"), text("schema"), text("table"))),
         "ddl" => Some(format!(
             "ddl:{}:{}:{}.{}.{}({})",

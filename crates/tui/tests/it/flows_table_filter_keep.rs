@@ -690,3 +690,37 @@ fn a_sql_field_with_a_line_break_in_a_string_is_not_read_back_once_edited() {
     h.key(KeyCode::Tab);
     assert_eq!(h.app.filter_dialog_draft().unwrap().0, "id > 1 AND name = 'x' AND id < 9");
 }
+
+/// Two tabs of one table in the file: after a restart each keeps what the file holds for it, a
+/// filter that cannot be read and a key this version does not know included, and the next save
+/// writes them back to that tab, never to the other.
+#[test]
+fn two_restored_tabs_of_one_table_keep_their_own_kept_keys() {
+    let cfg = test_db_config();
+    let state = State::new("twin");
+    let p = cfg.connections[0].id;
+    let tab = |id: &str, keys: &str| {
+        format!(
+            "[[tabs]]\nid = \"{id}\"\nkind = \"table\"\nprofile = \"{p}\"\nschema = \"shop\"\ntable = \"users\"\n{keys}\n"
+        )
+    };
+    let text = format!(
+        "version = 3\nactive = 0\n\n{}\n{}",
+        tab("aaaa", "filter = \"id > 1\""),
+        tab("bbbb", "filter = 7\nfuture = \"b\"")
+    );
+    std::fs::write(state.file(), text).unwrap();
+    let h = launch(&cfg, &state, Lang::En);
+    let ids: Vec<&str> = h.app.tabs.iter().map(|t| t.doc.console_id.as_str()).collect();
+    assert_eq!(ids, ["aaaa", "bbbb"]);
+    quit(h);
+    let written = std::fs::read_to_string(state.file()).unwrap();
+    // Each tab's own lines, in the order written.
+    let tabs: Vec<&str> = written.split("[[tabs]]").skip(1).collect();
+    assert_eq!(tabs.len(), 2, "{written}");
+    assert!(tabs[0].contains("id = \"aaaa\"") && tabs[1].contains("id = \"bbbb\""), "{written}");
+    assert!(tabs[0].contains("filter = \"id > 1\""), "{written}");
+    assert!(!tabs[0].contains("future"), "{written}");
+    assert!(tabs[1].contains("filter = 7"), "{written}");
+    assert!(tabs[1].contains("future = \"b\""), "{written}");
+}
