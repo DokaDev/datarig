@@ -253,7 +253,7 @@ impl App {
         };
         let (prev, next) = crate::icons::page_arrows(icons);
         // Another tab changed the table: the key that reads it again, as the keymap has it.
-        let changed = tq.changed_in.map(|n| {
+        let changed = tq.changed_in.map(|(n, _)| {
             let key = self.key_for(crate::app::action::Action::RunStatement, crate::keymap::Ctx::Grid);
             (
                 self.i18n.msg(&Msg::TableBarChanged { tab: n.to_string() }).to_string(),

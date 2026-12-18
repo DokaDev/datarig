@@ -217,6 +217,9 @@ impl App {
         // What it wrote counts in the open transaction: one entry of its summary (the block an
         // Apply opened for manual commit is reported after its answer: then).
         if let Some((epoch, writes, rows)) = booked {
+            if let Some(t) = self.tabs.get_mut(tab) {
+                t.exec.applied_in_tx = Some(epoch);
+            }
             let sql = self.i18n.msg(&Msg::EditTxEntry { count: writes }).to_string();
             let entry = crate::app::tx::TxEntry { run: qid, sql, rows, elapsed: None };
             if let Some(t) = self.tabs.get_mut(tab) {
@@ -276,6 +279,8 @@ impl App {
                 continue;
             }
             let database = t.context.database.clone();
+            // A run sent from now on reads the table as it is.
+            let after = self.query_seq;
             for o in self.tabs.iter_mut() {
                 let same = o.id != id
                     && o.is_table()
@@ -283,7 +288,7 @@ impl App {
                     && o.context.database == database
                     && o.doc.table.as_ref() == Some(&table);
                 if let Some(q) = o.doc.table_query.as_mut().filter(|_| same) {
-                    q.changed_in = Some(n + 1);
+                    q.changed_in = Some((n + 1, after));
                 }
             }
         }

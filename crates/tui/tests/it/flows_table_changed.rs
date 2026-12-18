@@ -1,8 +1,8 @@
 //! Changes applied in one table tab mark the other open tabs of the same table (same profile,
 //! database, schema and table) once they are in the table: an Apply that committed, or the
 //! commit of the transaction it ran in. The query bar of a marked tab says which tab changed
-//! the table and the key that reads it again; nothing is read by itself. A run of the tab
-//! clears the mark once its rows come. A rollback, a failed Apply, another database's tab of
+//! the table and the key that reads it again; nothing is read by itself. A run of the tab sent
+//! after the mark clears it once its rows come. A rollback, a failed Apply, another database's tab of
 //! the table, and the tab that applied are never marked.
 
 use crate::common;
@@ -169,7 +169,7 @@ fn applied_in(h: &mut Harness, a: TabId) {
 
 /// The tab `id` the mark is on: the number of the tab that changed its table.
 fn mark(h: &Harness, id: TabId) -> Option<usize> {
-    h.app.tabs.get(id).and_then(|t| t.doc.table_query.as_ref()).and_then(|q| q.changed_in)
+    h.app.tabs.get(id).and_then(|t| t.doc.table_query.as_ref()).and_then(|q| q.changed_in).map(|(n, _)| n)
 }
 
 /// The text of the active tab's query bar at `w` columns, the explorer hidden.
@@ -349,4 +349,59 @@ fn the_notice_in_korean() {
     assert!(bar.contains(&format!("{what} \u{00b7} {again}")), "{bar}");
     let bar = bar_line(&mut h, 80);
     assert!(bar.contains(&what) && !bar.contains(&again), "{bar}");
+}
+
+/// Under manual commit the tab that applied runs again before the commit: the rows its Apply
+/// changed are replaced, the changes are still in the transaction. Its commit marks the other
+/// tabs all the same.
+#[test]
+fn a_commit_marks_after_the_tab_that_applied_ran_again() {
+    let mut h = explorer(Lang::En, true);
+    let (a, b) = two_tabs(&mut h);
+    activate(&mut h, a);
+    let (id, steps, _) = edit_and_apply(&mut h, "z@x");
+    let i = index(&h, a);
+    h.tab_db(i, DbEvent::Applied { id, result: Ok(stood(&steps)) });
+    h.tab_db(i, DbEvent::ManualBegun { id, index: 0 });
+    h.tab_db(i, DbEvent::Block(true));
+    h.tab_db(i, DbEvent::TxOpen(true));
+    // Run again in the transaction: its rows replace those the Apply changed.
+    h.app.focus = Focus::Results;
+    h.app.dispatch(Action::RunStatement);
+    assert_eq!(runs(&mut h).len(), 1, "the run sent");
+    answer(&mut h);
+    assert_eq!(mark(&h, b), None, "not committed yet");
+    h.command("commit");
+    let end = h.sent().into_iter().find_map(|c| match c {
+        DbCommand::EndTx { id, commit: true } => Some(id),
+        _ => None,
+    });
+    h.tab_db(i, DbEvent::TxEnded { id: end.expect("the commit sent"), outcome: TxOutcome::Committed });
+    h.tab_db(i, DbEvent::Block(false));
+    h.tab_db(i, DbEvent::TxOpen(false));
+    assert_eq!(mark(&h, b), Some(number(&h, a)));
+    assert_eq!(mark(&h, a), None);
+}
+
+/// A run of the marked tab sent before the changes were in the table may have read the rows
+/// as they were: its rows leave the mark; only a run sent after it clears it.
+#[test]
+fn a_run_sent_before_the_change_keeps_the_mark() {
+    let mut h = explorer(Lang::En, false);
+    let (a, b) = two_tabs(&mut h);
+    activate(&mut h, b);
+    h.app.focus = Focus::Results;
+    h.app.dispatch(Action::RunStatement);
+    assert_eq!(runs(&mut h).len(), 1, "the run sent");
+    applied_in(&mut h, a);
+    let n = number(&h, a);
+    assert_eq!(mark(&h, b), Some(n));
+    activate(&mut h, b);
+    answer(&mut h);
+    assert_eq!(mark(&h, b), Some(n), "its run was sent before the change");
+    h.app.focus = Focus::Results;
+    h.app.dispatch(Action::RunStatement);
+    assert_eq!(runs(&mut h).len(), 1, "the run sent");
+    answer(&mut h);
+    assert_eq!(mark(&h, b), None);
 }
