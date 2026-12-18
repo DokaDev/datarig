@@ -1,11 +1,13 @@
-//! The columns hidden from table tabs' grids ([`datarig_core::table_view`]): kept per table
-//! in `<state>/table-view.toml` (mode 0600 on Unix, never in the workspace file), so they follow
-//! the table into any tab, a reopened one or another workspace. A view only: the query stays
-//! `SELECT *`, every column is still read, and only the grid leaves them out (export, the
-//! chart, the inspector and edits see every column).
+//! The columns hidden from table tabs' grids. Each table tab has its own ([`TabColumns`]): a
+//! change in one tab changes no other open tab. The last change of a table's tabs is also kept
+//! for the table in `<state>/table-view.toml` ([`datarig_core::table_view`], mode 0600 on Unix):
+//! its saved view, which a new tab of the table starts from. A copy of a tab starts from the
+//! tab's, a reopened tab and one the workspace brings back from what they had. A view only:
+//! the query stays `SELECT *`, every column is still read, and only the grid leaves them out
+//! (export, the chart, the inspector and edits see every column).
 //!
-//! The same file keeps whether a table's invisible columns (MySQL's and MariaDB's `INVISIBLE`,
-//! which `SELECT *` leaves out) are read too (`Space r u`, off by default). Chosen, the tab's
+//! The same goes for whether a tab reads its table's invisible columns (MySQL's and MariaDB's
+//! `INVISIBLE`, which `SELECT *` leaves out) too (`Space r u`, off by default). Chosen, the tab's
 //! reads name them after `*`, as its keys read on its session as it is now list them; while
 //! those keys are not known, a run waits for them, and without them it reads `SELECT *`.
 //! Copies and exports read what the tab reads.
@@ -42,6 +44,16 @@ enum Held {
     Loaded,
     /// There but not usable: what is hidden is kept for the session only, never written.
     Unreadable,
+}
+
+/// A table tab's own view of its table's columns. `None`: the table's saved one, taken when
+/// the tab first needs it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TabColumns {
+    /// The names of the columns hidden from its grid, each once.
+    pub hidden: Option<Vec<String>>,
+    /// Its reads name the table's invisible columns too.
+    pub invisible: Option<bool>,
 }
 
 /// The hidden columns' state in the app.
@@ -114,22 +126,53 @@ impl App {
         }
     }
 
-    /// The names of the columns hidden from table tab `id`'s grid (none for any other tab).
+    /// The names of the columns hidden from table tab `id`'s grid (none for any other tab):
+    /// its own, else its table's saved ones as far as the file was read.
     pub fn hidden_columns(&self, id: TabId) -> Vec<String> {
-        self.filter_history_key(id).map(|k| self.table_view.view.hidden(&k).to_vec()).unwrap_or_default()
+        let Some(key) = self.filter_history_key(id) else { return Vec::new() };
+        let own = self.tabs.get(id).and_then(|t| t.doc.columns.hidden.clone());
+        own.unwrap_or_else(|| self.table_view.view.hidden(&key).to_vec())
     }
 
-    /// Whether table tab `id`'s table reads its invisible columns too (chosen; off by default),
-    /// the file read first. Never on an engine that does not name them.
+    /// Table tab `id` takes its table's saved view (the file read first) for what it has none
+    /// of yet.
+    pub(super) fn table_view_seed(&mut self, id: TabId) {
+        let Some(key) = self.filter_history_key(id) else { return };
+        let own = self.tabs.get(id).map(|t| t.doc.columns.clone()).unwrap_or_default();
+        if own.hidden.is_some() && own.invisible.is_some() {
+            return;
+        }
+        let view = self.table_view_held();
+        let (hidden, invisible) = (view.hidden(&key).to_vec(), view.invisible(&key));
+        if let Some(t) = self.tabs.get_mut(id) {
+            let hidden = t.doc.columns.hidden.get_or_insert(hidden).clone();
+            t.doc.columns.invisible.get_or_insert(invisible);
+            if let Some(tq) = t.doc.table_query.as_mut() {
+                tq.hidden = hidden;
+            }
+        }
+    }
+
+    /// Whether table tab `id` reads its table's invisible columns too (chosen; off by default),
+    /// its view taken first. Never on an engine that does not name them.
     pub(super) fn invisible_chosen(&mut self, id: TabId) -> bool {
-        let Some(key) = self.filter_history_key(id) else { return false };
+        if self.filter_history_key(id).is_none() {
+            return false;
+        }
         let named = matches!(self.tab_dialect(id).engine().spec().catalogue.invisible(), Fact::Known(()));
-        named && self.table_view_held().invisible(&key)
+        if !named {
+            return false;
+        }
+        self.table_view_seed(id);
+        self.tabs.get(id).is_some_and(|t| t.doc.columns.invisible == Some(true))
     }
 
-    /// [`App::invisible_chosen`] as far as the file was read (not read yet: not chosen).
+    /// [`App::invisible_chosen`] as far as known now: the tab's own choice, else its table's as
+    /// far as the file was read (not read yet: not chosen).
     fn invisible_chosen_now(&self, id: TabId) -> bool {
-        self.filter_history_key(id).is_some_and(|k| self.table_view.view.invisible(&k))
+        let Some(key) = self.filter_history_key(id) else { return false };
+        let own = self.tabs.get(id).and_then(|t| t.doc.columns.invisible);
+        own.unwrap_or_else(|| self.table_view.view.invisible(&key))
     }
 
     /// The invisible columns of table tab `id`'s table, in the catalogue's order, as its keys
@@ -174,8 +217,9 @@ impl App {
         }
     }
 
-    /// `Space r u`: the active table tab's invisible columns read too, or left out again; kept
-    /// for its table, and its rows read again. Refused with why ([`App::invisible_refusal`]).
+    /// `Space r u`: the active table tab's invisible columns read too, or left out again, and
+    /// its rows read again; no other tab changes. Kept as its table's saved choice too (a new
+    /// tab of the table starts from it). Refused with why ([`App::invisible_refusal`]).
     pub(super) fn table_toggle_invisible(&mut self) {
         let id = self.tab().id;
         if let Some(n) = self.invisible_refusal(id) {
@@ -186,6 +230,9 @@ impl App {
         }
         let Some(key) = self.filter_history_key(id) else { return };
         let on = !self.invisible_chosen(id);
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.doc.columns.invisible = Some(on);
+        }
         let now = unix_secs(self.wall_now());
         if self.table_view.view.set_invisible(key, on, now) {
             self.table_view_changed();
@@ -200,10 +247,10 @@ impl App {
         self.flash(notice);
     }
 
-    /// Table tab `id`'s grid shows what is hidden of its table: its columns of those names are
-    /// left out (the cursor moves off them), its search looks again once that changed. Names
-    /// the table's catalogue, as read, no longer has are dropped. Its columns the catalogue says
-    /// hold JSON documents are shown as JSON.
+    /// Table tab `id`'s grid shows what the tab hides: its columns of those names are left out
+    /// (the cursor moves off them), its search looks again once that changed. Names the table's
+    /// catalogue, as read, no longer has are dropped (from the tab's and the table's saved
+    /// view). Its columns the catalogue says hold JSON documents are shown as JSON.
     pub(super) fn table_view_sync(&mut self, id: TabId) {
         let Some(key) = self.filter_history_key(id) else { return };
         // Only a list of the table's columns read from its catalogue is a word on what it has.
@@ -223,15 +270,18 @@ impl App {
                 let json = c.iter().filter(|c| c.json).map(|c| c.name.clone()).collect();
                 (Some(c.iter().map(|c| c.name.clone()).collect()), json)
             });
-        let view = self.table_view_held();
+        self.table_view_seed(id);
         if let Some(cat) = catalogue {
             let names: Vec<&str> = cat.iter().map(String::as_str).collect();
-            if view.prune(&key, &names) {
+            if self.table_view.view.prune(&key, &names) {
                 self.table_view_changed();
             }
+            if let Some(h) = self.tabs.get_mut(id).and_then(|t| t.doc.columns.hidden.as_mut()) {
+                h.retain(|n| names.contains(&n.as_str()));
+            }
         }
-        let hidden = self.table_view.view.hidden(&key).to_vec();
         let Some(t) = self.tabs.get_mut(id) else { return };
+        let hidden = t.doc.columns.hidden.clone().unwrap_or_default();
         if let Some(tq) = t.doc.table_query.as_mut() {
             tq.hidden = hidden.clone();
         }
@@ -259,28 +309,53 @@ impl App {
         }
     }
 
-    /// Table tab `id`'s table's hidden columns become `names`; every tab of that table shows
-    /// it. `record`: the change before it is kept for the dialog's undo (not when a run sent
-    /// with it kept it already). Whether anything changed.
+    /// Table tab `id`'s hidden columns become `names` (each once); only that tab shows it,
+    /// and it is kept as its table's saved view (a new tab of the table starts from it).
+    /// `record`: the change before it is kept for the dialog's undo (not when a run sent with
+    /// it kept it already). Whether anything of the tab changed.
     pub(crate) fn set_hidden_columns(&mut self, id: TabId, names: &[String], record: bool) -> bool {
         let Some(key) = self.filter_history_key(id) else { return false };
-        let before = self.table_view_held().hidden(&key).to_vec();
-        let now = unix_secs(self.wall_now());
-        if !self.table_view.view.set(key.clone(), names, now) {
+        self.table_view_seed(id);
+        let mut after: Vec<String> = Vec::new();
+        for n in names {
+            if !after.contains(n) {
+                after.push(n.clone());
+            }
+        }
+        let before = self.hidden_columns(id);
+        if before == after {
             return false;
+        }
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.doc.columns.hidden = Some(after.clone());
         }
         if record && let Some(tq) = self.table_query_mut(id) {
             tq.before_last = Some(tq.applied().clone());
             tq.before_hidden = Some(before);
         }
-        self.table_view_changed();
-        let tabs: Vec<TabId> = self.tabs.iter().map(|t| t.id).collect();
-        for t in tabs {
-            if self.filter_history_key(t).as_ref() == Some(&key) {
-                self.table_view_sync(t);
-            }
+        let now = unix_secs(self.wall_now());
+        if self.table_view.view.set(key, &after, now) {
+            self.table_view_changed();
         }
+        self.table_view_sync(id);
         true
+    }
+
+    /// Table tab `id`'s view of its columns as `workspace.toml` keeps it: what it has of its
+    /// own, each left out (the table's saved one then) only when it is the default and the
+    /// table's saved one, as read, is too.
+    pub(super) fn tab_columns_state(&self, id: TabId) -> (Option<Vec<String>>, Option<bool>) {
+        let Some(key) = self.filter_history_key(id) else { return (None, None) };
+        let Some(t) = self.tabs.get(id) else { return (None, None) };
+        let read = self.table_view.held != Held::NotLoaded;
+        let hidden = t
+            .doc
+            .columns
+            .hidden
+            .clone()
+            .filter(|h| !h.is_empty() || !read || !self.table_view.view.hidden(&key).is_empty());
+        let invisible = t.doc.columns.invisible.filter(|on| *on || !read || self.table_view.view.invisible(&key));
+        (hidden, invisible)
     }
 
     /// Column `col` of the active tab's rows, hidden from its grid, shown again (as the dialog

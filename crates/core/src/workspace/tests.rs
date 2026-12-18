@@ -39,6 +39,8 @@ fn sample() -> WorkspaceState {
                 limit: None,
                 file: None,
                 walk: None,
+                hidden: None,
+                invisible: None,
             },
             TabState {
                 id: new_id(),
@@ -58,6 +60,8 @@ fn sample() -> WorkspaceState {
                 limit: None,
                 file: None,
                 walk: None,
+                hidden: None,
+                invisible: None,
             },
             TabState {
                 id: new_id(),
@@ -80,6 +84,8 @@ fn sample() -> WorkspaceState {
                 limit: Some(100),
                 file: None,
                 walk: None,
+                hidden: None,
+                invisible: None,
             },
         ],
         unknown_tabs: Vec::new(),
@@ -204,6 +210,100 @@ fn a_query_that_cannot_be_read_is_left_out_and_kept() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A table tab's own view of its columns round trips: `hidden` (an empty list too) and
+/// `invisible` when written, and none of them when not (the table's saved view then).
+#[test]
+fn a_table_tabs_hidden_columns_and_invisible_choice_round_trip() {
+    let dir = temp_dir("tabview");
+    let p = ProfileId::new();
+    let tab = |hidden: Option<Vec<String>>, invisible: Option<bool>| TabState {
+        id: new_id(),
+        kind: TabKind::Table,
+        script: None,
+        profile: Some(p),
+        cursor: (0, 0),
+        top: 0,
+        console: 0,
+        table: Some(("shop".into(), "users".into())),
+        ddl: None,
+        results: None,
+        database: None,
+        schema: None,
+        filter: None,
+        order: Vec::new(),
+        limit: None,
+        file: None,
+        walk: None,
+        hidden,
+        invisible,
+    };
+    let s = WorkspaceState {
+        tabs: vec![
+            tab(Some(vec!["notes".into(), "Long Name".into()]), Some(true)),
+            tab(Some(Vec::new()), Some(false)),
+            tab(None, None),
+        ],
+        ..WorkspaceState::default()
+    };
+    save(&dir, &s).unwrap();
+    let l = load(&dir);
+    assert_eq!((l.state.clone(), l.unread_queries), (s, 0));
+    let doc: toml::Table = fs::read_to_string(dir.join(FILE)).unwrap().parse().unwrap();
+    let tabs = doc["tabs"].as_array().unwrap();
+    assert_eq!(tabs[0]["hidden"].as_array().map(Vec::len), Some(2));
+    assert_eq!(tabs[0]["invisible"].as_bool(), Some(true));
+    assert_eq!(tabs[1]["hidden"].as_array().map(Vec::len), Some(0));
+    assert_eq!(tabs[1]["invisible"].as_bool(), Some(false));
+    assert!(tabs[2].get("hidden").is_none() && tabs[2].get("invisible").is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A table tab's `hidden` or `invisible` of a type this version cannot read is left out of the
+/// tab, counted as an unread query, and written back as it was until the tab writes it again.
+#[test]
+fn a_tab_view_that_cannot_be_read_is_left_out_and_kept() {
+    let dir = temp_dir("badview");
+    let p = ProfileId::new();
+    let tab = |keys: &str| {
+        format!(
+            "version = 3\nactive = 0\n\n[[tabs]]\nid = \"cccc\"\nkind = \"table\"\nprofile = \"{p}\"\n\
+             schema = \"shop\"\ntable = \"users\"\n{keys}\n"
+        )
+    };
+    // The keys of the tab; its hidden columns and choice as read; how many tabs were not read
+    // whole.
+    type Case = (&'static str, Option<Vec<String>>, Option<bool>, u64);
+    let cases: [Case; 6] = [
+        ("hidden = [\"a\"]\ninvisible = true", Some(vec!["a".into()]), Some(true), 0),
+        ("hidden = []", Some(Vec::new()), None, 0),
+        ("hidden = \"a\"", None, None, 1),
+        ("hidden = [\"a\", 1]", None, None, 1),
+        ("invisible = \"yes\"", None, None, 1),
+        ("hidden = 3\ninvisible = 1", None, None, 1),
+    ];
+    for (keys, hidden, invisible, unread) in cases {
+        fs::write(dir.join(FILE), tab(keys)).unwrap();
+        let l = load(&dir);
+        let t = &l.state.tabs[0];
+        assert_eq!((&t.hidden, t.invisible, l.unread_queries), (&hidden, invisible, unread), "{keys}");
+    }
+    // Kept as they were while the tab writes neither.
+    fs::write(dir.join(FILE), tab("hidden = 3\ninvisible = \"yes\"")).unwrap();
+    let mut s = load(&dir).state;
+    save(&dir, &s).unwrap();
+    let doc: toml::Table = fs::read_to_string(dir.join(FILE)).unwrap().parse().unwrap();
+    assert_eq!(doc["tabs"][0]["hidden"].as_integer(), Some(3));
+    assert_eq!(doc["tabs"][0]["invisible"].as_str(), Some("yes"));
+    assert_eq!(load(&dir).unread_queries, 1, "still said");
+    // The tab's own view replaces them.
+    s.tabs[0].hidden = Some(vec!["b".into()]);
+    s.tabs[0].invisible = Some(false);
+    save(&dir, &s).unwrap();
+    let l = load(&dir);
+    assert_eq!((l.state, l.unread_queries), (s, 0));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn ddl_tabs_round_trip_with_their_objects() {
     use crate::driver::ddl::{DdlObject, RoutineKind};
@@ -233,6 +333,8 @@ fn ddl_tabs_round_trip_with_their_objects() {
         limit: None,
         file: None,
         walk: None,
+        hidden: None,
+        invisible: None,
     };
     let s = WorkspaceState {
         tabs: vec![
@@ -289,6 +391,8 @@ fn relations_tabs_round_trip_with_their_walk() {
             back: vec![pair("shop", "users"), pair("shop", "Order Items")],
             forward: vec![pair("a", "b")],
         }),
+        hidden: None,
+        invisible: None,
     };
     let s = WorkspaceState { tabs: vec![tab], ..WorkspaceState::default() };
     save(&dir, &s).unwrap();
@@ -818,6 +922,8 @@ fn a_file_tab(path: &str, seen: Option<Seen>, unsaved: bool) -> TabState {
         limit: None,
         file: Some(FileTab { path: path.to_string(), seen, unsaved }),
         walk: None,
+        hidden: None,
+        invisible: None,
     }
 }
 

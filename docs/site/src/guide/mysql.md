@@ -96,8 +96,9 @@ A MySQL profile has `driver = "mysql"`, and a URL starts with `mysql://` (or `ma
   MariaDB) says `invisible` in the table's Columns group, and a table tab of a table with such
   columns names them once in the status line; the tab's rows, copies and exports leave them out
   unless you choose to read them: `Space r u` (also in the grid's menu) names them after `*`
-  (``SELECT *, `secret` FROM …``), off by default and kept per table. The choice waits for the
-  table's columns to be read, and without them the tab reads `SELECT *`.
+  (``SELECT *, `secret` FROM …``), off by default and kept per tab (a new tab of the table
+  starts from the last choice). The choice waits for the table's columns to be read, and without
+  them the tab reads `SELECT *`.
 - The row count (`#`), key marks, run hints, [charts](charts.md), [export](export.md),
   [plans](plans.md) (MySQL 8.0.16 and later), and copying rows in every format.
 

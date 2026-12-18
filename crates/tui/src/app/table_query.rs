@@ -208,7 +208,7 @@ pub struct TableQuery {
     pub before_last: Option<Query>,
     /// The columns hidden from the grid before that change (with [`TableQuery::before_last`]).
     pub before_hidden: Option<Vec<String>>,
-    /// The columns hidden from the grid now (the table's, as the app keeps them).
+    /// The columns hidden from the grid now (the tab's own, as the app keeps them).
     pub hidden: Vec<String>,
     /// The query put back in the tab as applied ([`TableQuery::restored`]) while no run of the
     /// tab's query has been sent: what was applied before the first one, though the draft that
@@ -598,7 +598,10 @@ impl App {
     pub(super) fn table_query_mut(&mut self, id: TabId) -> Option<&mut TableQuery> {
         let name = self.table_name(id)?;
         let t = self.tabs.get_mut(id)?;
-        let tq = t.doc.table_query.get_or_insert_with(|| Box::new(TableQuery::new(name.clone())));
+        let hidden = &t.doc.columns.hidden;
+        let tq = t.doc.table_query.get_or_insert_with(|| {
+            Box::new(TableQuery { hidden: hidden.clone().unwrap_or_default(), ..TableQuery::new(name.clone()) })
+        });
         tq.draft.source = query::Source::Table(name);
         Some(tq)
     }

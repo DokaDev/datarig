@@ -120,6 +120,7 @@ pub use detail::{Detail, DetailTab};
 pub use paging::Paging;
 pub use password::{EnvLookup, PasswordPrompt, PromptField, PromptPurpose, Secret};
 pub use persist::fault_reason;
+pub use table_view::TabColumns;
 pub use tabs::{SessionState, Tab, TabId, TabKind, TabManager, ValuesWait};
 
 use crate::app::profiles::{FormOutcome, ProfileForm, copy_name};
