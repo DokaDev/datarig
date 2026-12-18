@@ -329,6 +329,8 @@ pub enum AppEvent {
     TestProbe { seq: u64, probes: Vec<tunnel::Probe> },
     /// An export's writer (its file, how far, its end).
     Export(export::ExportEvent),
+    /// A worker of the explorer's export of tables (a table's writer, its folder, its files).
+    Tables(export::TablesEvent),
     /// A folder read of a file-system picker answered.
     Folder(folder_read::FolderAnswer),
     /// A search job of a result grid answered.
@@ -358,6 +360,8 @@ pub enum EventTarget {
     SessionTest(u64),
     /// The monitor connection of a Monitor tab.
     Monitor(TabId),
+    /// The query session of the explorer's export of tables, by the job's id.
+    Export(u64),
 }
 
 /// Where the app reads the time for its timers and countdowns (tests use a fake one).

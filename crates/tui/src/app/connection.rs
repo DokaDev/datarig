@@ -370,6 +370,7 @@ impl App {
     /// closes their connections; the server rolls back open transactions).
     pub(super) fn close_profile_sessions(&mut self, id: ProfileId) {
         self.close_tab_sessions(|t| t.profile == Some(id));
+        self.tables_session_closed(id);
         // A DDL that was asked for is never answered now (one waiting for the connection
         // still waits: a new attempt may follow).
         self.ddl_stop(id, None, super::tabs::DdlState::NotLoaded, false);
@@ -386,6 +387,9 @@ impl App {
     /// Close every metadata session and every tab's query session.
     pub(super) fn close_sessions(&mut self) {
         self.close_tab_sessions(|_| true);
+        if let Some(p) = self.tables_export_profile() {
+            self.tables_session_closed(p);
+        }
         self.conns.close_aux(None);
         for (_, c) in self.conns.iter_mut() {
             if let Some(s) = c.meta.take() {
@@ -575,7 +579,8 @@ impl App {
     /// or a transaction open in one of its tabs ask first.
     pub(super) fn request_disconnect(&mut self, id: ProfileId, reconnect: bool) {
         let tabs = || self.tabs.iter().filter(|t| t.profile == Some(id));
-        let (running, tx) = (tabs().any(|t| t.exec.running.is_some()), tabs().any(|t| t.exec.tx_at_risk()));
+        let running = tabs().any(|t| t.exec.running.is_some()) || self.tables_exporting_on(id);
+        let tx = tabs().any(|t| t.exec.tx_at_risk());
         let queued = self.conns.get(id).is_some_and(|c| !c.pending.is_empty());
         let texts =
             [Label::DisconnectRunning, Label::DisconnectTx, Label::DisconnectRunningTx, Label::DisconnectQueued];
@@ -603,7 +608,12 @@ impl App {
         let name = self.profile(id).map(|p| p.name.clone()).unwrap_or_default();
         let tabs: Vec<TabId> = self.tabs.iter().filter(|t| t.profile == Some(id)).map(|t| t.id).collect();
         let tx = self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.tx_at_risk());
-        let running = self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.running.is_some());
+        let running =
+            self.tabs.iter().any(|t| t.profile == Some(id) && t.exec.running.is_some()) || self.tables_exporting_on(id);
+        // The explorer's export on it stops as its cancel stops it.
+        if self.tables_exporting_on(id) {
+            self.stop_tables_export();
+        }
         // What waits for this connection is dropped (it never runs).
         let queued = self.conns.get_mut(id).map(|c| std::mem::take(&mut c.pending)).unwrap_or_default();
         for q in &queued {
@@ -674,6 +684,9 @@ impl App {
         if count > 0 {
             details.push(Msg::ExplorerDeleteTabs { count });
         }
+        if self.tables_exporting_on(id) {
+            details.push(Msg::Label(Label::ExplorerDeleteExport));
+        }
         // Its tabs close at once: their results' pending changes go without another question.
         let pending: u64 =
             self.tabs.iter().filter(|t| t.profile == Some(id)).map(|t| self.pending_in(Some(t.id))).sum();
@@ -722,6 +735,9 @@ impl App {
         let queued = self.conns.get_mut(id).map(|c| std::mem::take(&mut c.pending)).unwrap_or_default();
         for t in &tabs {
             self.cancel_in(*t);
+        }
+        if self.tables_exporting_on(id) {
+            self.stop_tables_export();
         }
         self.close_profile_sessions(id);
         for t in &tabs {

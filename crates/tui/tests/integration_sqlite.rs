@@ -979,3 +979,87 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
     }
     assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
 }
+
+/// The explorer's export of `tables` of `schema` as `format` into folder `out`, to its end.
+async fn export_tables(
+    app: &mut App,
+    rx: &mut UnboundedReceiver<AppEvent>,
+    schema: &str,
+    tables: &[(&str, datarig_core::export::tables::Kind)],
+    format: datarig_tui::app::export::ExportFormat,
+    out: &std::path::Path,
+) {
+    use datarig_tui::app::export::{TablesRequest, TablesTarget};
+    let req = TablesRequest {
+        profile: first(app),
+        database: None,
+        schema: schema.into(),
+        tables: tables.iter().map(|(n, k)| (n.to_string(), k.clone())).collect(),
+        format,
+        csv: Default::default(),
+        target: TablesTarget::Folder(out.to_path_buf()),
+        replace: Default::default(),
+        // The views are agreed to (the question the explorer asks).
+        confirmed: true,
+    };
+    app.start_tables_export(req).unwrap();
+    pump(app, rx, 60, |a| a.tables_export().is_some_and(|j| j.ended.is_some())).await;
+}
+
+/// What a table tab of `schema.name` writes when it exports every row as `format` to `path`.
+async fn tab_file(
+    app: &mut App,
+    rx: &mut UnboundedReceiver<AppEvent>,
+    schema: &str,
+    name: &str,
+    format: &str,
+    path: &std::path::Path,
+) -> Vec<u8> {
+    let table = datarig_tui::app::tabs::TableRef { schema: schema.into(), name: name.into() };
+    let sql = table.query(datarig_core::sql::dialect::Dialect::Sqlite);
+    app.tab_mut().doc.table = Some(table);
+    app.run(vec![sql]);
+    pump(app, rx, 20, idle).await;
+    let req = app.export_request(&format!("{format} all {}", path.display())).unwrap();
+    app.start_export(req);
+    let id = app.tab().id;
+    pump(app, rx, 60, |a| !a.exporting(id)).await;
+    std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e} ({:?})", path.display(), app.tab().status))
+}
+
+/// A table with a key, one without, and a view, exported from the explorer as CSV and as
+/// Parquet: each file is byte for byte the file a table tab's export of every row writes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_explorer_exports_tables_as_a_table_tab_does() {
+    use datarig_core::export::tables::Kind;
+    use datarig_tui::app::export::{ExportFormat, TableState};
+    let dir = Scratch::new("tables");
+    let rows = "WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 1200) \
+                SELECT 1201 - i, CASE WHEN i % 7 = 0 THEN NULL ELSE char(54620) || ', \"' || i END, i * 1.25, i % 2 FROM g";
+    let path = dir.db(&format!(
+        "CREATE TABLE zz_k (id INTEGER PRIMARY KEY, v TEXT, n REAL, ok INTEGER); INSERT INTO zz_k {rows}; \
+         CREATE TABLE zz_n (id INTEGER, v TEXT, n REAL, ok INTEGER); INSERT INTO zz_n {rows}; \
+         CREATE VIEW zz_v AS SELECT * FROM zz_k WHERE id % 3 = 0;"
+    ));
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    let tables = [("zz_k", Kind::Table), ("zz_n", Kind::Table), ("zz_v", Kind::View)];
+    for (format, name) in [(ExportFormat::Csv, "csv"), (ExportFormat::Parquet, "parquet")] {
+        let out = dir.0.join(format!("job-{name}"));
+        export_tables(&mut app, &mut rx, "main", &tables, format, &out).await;
+        let job = app.tables_export().unwrap();
+        let states: Vec<&TableState> = job.tables.iter().map(|t| &t.state).collect();
+        assert!(states.iter().all(|t| matches!(t, TableState::Done { .. })), "{states:?}");
+        assert_eq!(job.tables.iter().map(|t| t.keyset).collect::<Vec<_>>(), [Some(true), Some(false), Some(false)]);
+        for (table, _) in &tables {
+            let job_file = std::fs::read(out.join(format!("{table}.{name}"))).unwrap();
+            let tab =
+                tab_file(&mut app, &mut rx, "main", table, name, &dir.0.join(format!("tab-{table}.{name}"))).await;
+            assert!(job_file == tab, "{table} as {name}: the job's file differs from the tab's");
+        }
+    }
+    let csv = std::fs::read_to_string(dir.0.join("job-csv").join("zz_k.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 1_201);
+}

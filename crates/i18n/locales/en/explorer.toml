@@ -56,6 +56,7 @@
 "explorer.delete_password_keychain" = "Its password saved in the OS keychain is removed too."
 "explorer.delete_password_file" = "Its password saved in the secrets file is removed too."
 "explorer.delete_tabs" = { one = "Its open tab will close.", other = "Its {count} open tabs will close." }
+"explorer.delete_export" = "An export of its tables is running. Deleting stops it; the table being written keeps its partial file."
 "explorer.delete_pending" = { one = "{count} pending change of the results is dropped.", other = "{count} pending changes of the results are dropped." }
 "explorer.delete_tab_running" = "A query is still running in tab {tab}. Deleting cancels it; its results are lost."
 "explorer.delete_tab_tx" = "A transaction is open in tab {tab}. Deleting rolls it back; its uncommitted changes are lost."

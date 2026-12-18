@@ -56,6 +56,11 @@ use std::collections::HashMap;
 use std::io::BufWriter;
 use std::sync::mpsc;
 
+mod tables;
+pub use tables::{
+    TableRun, TableState, TablesConfirm, TablesEvent, TablesJob, TablesRefused, TablesRequest, TablesTarget,
+};
+
 /// Rows the driver sends in one batch, and rows read from a result's store at a time.
 pub const BATCH_ROWS: usize = 2_000;
 
@@ -262,6 +267,9 @@ pub enum ExportNews {
     Progress { rows: u64, bytes: u64 },
     /// Every row is written: the workbook of `rows` is being made (a cancel now drops it).
     Finishing { rows: u64 },
+    /// The columns of the statement a writer without its spec reads: it waits for the spec the
+    /// app makes of them ([`Ctl::Spec`]).
+    Columns(Vec<ColumnMeta>),
     /// The job's one terminal event.
     Ended(Outcome),
 }
@@ -346,6 +354,8 @@ pub enum Failure {
     /// The Parquet file could not be finished (the partial file is removed: a Parquet file reads
     /// only once its footer is written).
     NotFinished(Fault),
+    /// The folder of an explorer export could not be made (the folder).
+    Folder(Fault, PathBuf),
     /// The writer stopped without saying why (a bug).
     Internal,
 }
@@ -364,6 +374,8 @@ enum Ctl {
     /// quit): only heard while it is made, so a cancel sent before cannot drop it.
     Drop,
     Fail(Failure),
+    /// How to write the columns it said ([`ExportNews::Columns`]).
+    Spec(Box<Spec>),
 }
 
 /// What a job writes: its columns and format, and how a row of the source becomes a row of the
@@ -508,10 +520,15 @@ pub struct Exports {
     local: Option<(mpsc::Sender<AppEvent>, mpsc::Receiver<AppEvent>)>,
     /// Texts being written whole ([`App::start_text_export`]), by job id.
     texts: HashMap<u64, TextJob>,
-    /// The threads writing them (quitting waits for them as for the exports' writers).
+    /// The threads writing them, and those of the explorer's export's tables that ended
+    /// (quitting waits for them as for the exports' writers).
     text_writers: Vec<std::thread::JoinHandle<()>>,
     /// The text job whose file is in the way asks whether to replace it.
     asking_text: Option<u64>,
+    /// The explorer's export of tables: the one running, else the last one.
+    tables: Option<TablesJob>,
+    /// The last answer of [`App::check_tables_targets`]: its check, and the files there.
+    targets: Option<(u64, Vec<PathBuf>)>,
 }
 
 /// A text written to a file on a writer thread, as an export's rows are: the tab it is said
@@ -1149,11 +1166,19 @@ impl App {
         j.stage = Stage::Preflight;
         let source = match j.snapshot.take() {
             Some(s) => Source::Local(s),
-            None => Source::Db,
+            None => Source::Db(None),
         };
         let fallback = if j.request.default_path { home } else { None };
-        let (ctl, writer) =
-            spawn_writer(j.id, id, j.spec.clone(), j.request.path.clone(), j.request.overwrite, fallback, source, out);
+        let (ctl, writer) = spawn_writer(
+            j.id,
+            To::Tab(id),
+            Some(j.spec.clone()),
+            j.request.path.clone(),
+            j.request.overwrite,
+            fallback,
+            source,
+            out,
+        );
         j.ctl = Some(ctl);
         j.writer = writer;
         let format = self.i18n.label(j.request.format.label()).to_string();
@@ -1202,21 +1227,24 @@ impl App {
         self.exports.texts.insert(job, t);
         let thread_out = out.clone();
         let spawned = std::thread::Builder::new().name("datarig-export".into()).spawn(move || {
-            let mut end = EndGuard { out: thread_out, job, tab, sent: false, partial: Default::default() };
+            let mut end = EndGuard { out: thread_out, job, to: To::Tab(tab), sent: false, partial: Default::default() };
             let outcome = write_text(&end, &text, path, overwrite, fallback);
             end.send(ExportNews::Ended(outcome));
             end.sent = true;
         });
         match spawned {
-            Ok(writer) => {
-                self.exports.text_writers.retain(|w| !w.is_finished());
-                self.exports.text_writers.push(writer);
-            }
+            Ok(writer) => self.keep_writer(Some(writer)),
             Err(_) => {
                 let news = ExportNews::Ended(Outcome::Failed { why: Failure::Internal, rows: 0, partial: None });
                 out.send(AppEvent::Export(ExportEvent { job, tab, news }));
             }
         }
+    }
+
+    /// A writer thread quitting waits for (a text's, an explorer export's table's).
+    fn keep_writer(&mut self, writer: Option<std::thread::JoinHandle<()>>) {
+        self.exports.text_writers.retain(|w| !w.is_finished());
+        self.exports.text_writers.extend(writer);
     }
 
     /// Text job `job` ended: asked when its file is in the way, else its one message.
@@ -1314,6 +1342,8 @@ impl App {
                 }
             }
             ExportNews::Ended(outcome) => self.export_ended(tab, job, ours, outcome),
+            // A tab's writer always has its spec.
+            ExportNews::Columns(_) => {}
         }
     }
 
@@ -1525,6 +1555,7 @@ impl App {
     /// one not started whose result changed ends, with a word.
     pub(super) fn sweep_exports(&mut self) {
         self.sweep_export_dialog();
+        self.sweep_tables_export();
         let mut ended = Vec::new();
         let mut no_key = Vec::new();
         for (id, j) in &self.exports.jobs {
@@ -1635,7 +1666,9 @@ impl App {
     pub(super) fn end_exports_for_quit(&mut self) {
         let jobs: Vec<Job> = self.exports.jobs.drain().map(|(_, j)| j).collect();
         self.exports.texts.clear();
+        let table = self.end_tables_export_for_quit();
         let mut writers = std::mem::take(&mut self.exports.text_writers);
+        writers.extend(table);
         for j in jobs {
             if let Some(ctl) = &j.ctl {
                 // The rows stop; a workbook still being made when the app exits would be part of a
@@ -1792,6 +1825,10 @@ impl App {
                 let error = self.fault_text("export.parquet_not_finished", fault);
                 self.i18n.msg(&Msg::ExportWhyNotFinished { error }).to_string()
             }
+            Failure::Folder(fault, folder) => {
+                let error = self.fault_text("export.folder_failed", fault);
+                self.i18n.msg(&Msg::ExportWhyFolder { path: folder.display().to_string(), error }).to_string()
+            }
             Failure::Internal => self.i18n.label(Label::ExportWhyInternal).to_string(),
         }
     }
@@ -1890,9 +1927,42 @@ impl App {
             (true, Some(f)) => d.engine().spec().values.zoned_literal(f),
             (true, None) => Fact::Unknown(datarig_core::engine::Why::NotChecked),
         };
-        let metas: Vec<&ColumnMeta> = cols.iter().map(|&c| &rs.columns[c].meta).collect();
+        let source: Vec<&ColumnMeta> = rs.columns.iter().map(|c| &c.meta).collect();
+        self.spec_from(SpecFrom {
+            format: req.format,
+            csv: &req.csv,
+            source: &source,
+            pick: cols,
+            dialect: d,
+            judged: if db { d } else { rs.read_as },
+            offsets,
+            keys: self.tab_keys(t).catalog(),
+            sql: t.shown_sql(),
+            read_in,
+            literals: rs.classes.is_some(),
+            held: if db { None } else { rs.classes.clone() },
+        })
+    }
+
+    /// How the columns `f.pick` of a source whose columns are `f.source` are written (a tab's
+    /// result, or a table an explorer export reads); why not, as a notice.
+    fn spec_from(&self, f: SpecFrom<'_>) -> Result<Spec, Notice> {
+        let SpecFrom {
+            format,
+            csv,
+            source,
+            pick: cols,
+            dialect: d,
+            judged,
+            offsets,
+            keys,
+            sql,
+            read_in,
+            literals,
+            held,
+        } = f;
+        let metas: Vec<&ColumnMeta> = cols.iter().map(|&c| source[c]).collect();
         let columns: Vec<(String, Kind)> = metas.iter().map(|m| (m.name.clone(), Kind::of_column(m))).collect();
-        let keys = self.tab_keys(t).catalog();
         let sql_cells = |insert: bool| {
             let cs: Vec<core_export::SqlColumn> = metas
                 .iter()
@@ -1909,14 +1979,13 @@ impl App {
                     }
                 })
                 .collect();
-            let judged = if db { d } else { rs.read_as };
             core_export::sql_cells(judged, &cs, read_in, keys.and_then(|k| k.server_zone()))
         };
         let origins: Vec<_> = metas.iter().map(|m| m.origin.clone()).collect();
         let names: Vec<&str> = metas.iter().map(|m| m.name.as_str()).collect();
-        let (cells, sql) = match req.format {
+        let (cells, sql) = match format {
             ExportFormat::SqlInsert => {
-                let plan = insert_source(d, keys, &origins, &names, t.shown_sql())
+                let plan = insert_source(d, keys, &origins, &names, sql)
                     .map_err(|why| Notice::new(Msg::CopyInsertRefused { reason: self.why(&why) }, Level::Warning))?;
                 let InsertPlan { table, columns: written, overriding, .. } = plan;
                 let cells = sql_cells(true).map_err(|r| self.export_not_whole(&r))?;
@@ -1930,7 +1999,7 @@ impl App {
                 (Some(cells), Some(target))
             }
             ExportFormat::SqlUpdate => {
-                let plan = update_source(d, keys, &origins, &names, t.shown_sql()).map_err(|why| {
+                let plan = update_source(d, keys, &origins, &names, sql).map_err(|why| {
                     Notice::new(Msg::CopyUpdateRefused { reason: self.why_not_update(&why) }, Level::Warning)
                 })?;
                 let cells = sql_cells(false).map_err(|r| self.export_not_whole(&r))?;
@@ -1958,8 +2027,8 @@ impl App {
             }
         }
         Ok(Spec {
-            format: req.format,
-            csv: req.csv.clone(),
+            format,
+            csv: csv.clone(),
             columns,
             types: metas.iter().map(|m| (m.kind, m.type_name.clone())).collect(),
             pick: cols.to_vec(),
@@ -1967,31 +2036,59 @@ impl App {
             sql,
             written,
             offsets,
-            literals: rs.classes.is_some(),
-            held: if db { None } else { rs.classes.clone() },
-            source: rs.columns.iter().map(|c| c.meta.name.clone()).collect(),
-            source_types: rs.columns.iter().map(|c| (c.meta.kind, c.meta.type_name.clone())).collect(),
-            source_code_page: rs.columns.iter().map(|c| (c.meta.ascii_whole_only, c.meta.undecodable)).collect(),
-            source_cut: rs.columns.iter().map(|c| c.meta.may_be_cut).collect(),
+            literals,
+            held,
+            source: source.iter().map(|c| c.name.clone()).collect(),
+            source_types: source.iter().map(|c| (c.kind, c.type_name.clone())).collect(),
+            source_code_page: source.iter().map(|c| (c.ascii_whole_only, c.undecodable)).collect(),
+            source_cut: source.iter().map(|c| c.may_be_cut).collect(),
         })
     }
 }
 
+/// What a writer's [`Spec`] is made from ([`App::spec_from`]).
+struct SpecFrom<'a> {
+    format: ExportFormat,
+    csv: &'a Delimited,
+    /// Every column of the source, in its order.
+    source: &'a [&'a ColumnMeta],
+    /// The columns written: their places in `source`.
+    pick: &'a [usize],
+    /// The dialect the rows are read (and the SQL formats written) in.
+    dialect: Dialect,
+    /// The dialect whose rules judge the SQL formats' values (the one that read rows held).
+    judged: Dialect,
+    /// Whether the server reads a time zone offset after a time ([`Spec::offsets`]).
+    offsets: datarig_core::engine::Support,
+    keys: Option<&'a datarig_core::driver::KeyCatalog>,
+    /// The statement the rows come from (the SQL formats' table is found in it).
+    sql: &'a str,
+    read_in: &'a ReadIn,
+    literals: bool,
+    held: Option<datarig_core::results::Classes>,
+}
+
+/// The first statement of a writer that took its columns ([`spec_of_stream`]): its channel, and
+/// a word of the app that came before the spec.
+type Taken = (tokio::sync::mpsc::Receiver<ExportBatch>, Option<Ctl>);
+
 /// Where a writer's rows come from.
 enum Source {
     Local(RowsSnapshot),
-    /// Statements of the tab's session, a channel each ([`Ctl::Rows`]).
-    Db,
+    /// Statements of a session, a channel each ([`Ctl::Rows`]); the first one's when its columns
+    /// were taken already ([`spec_of_stream`]).
+    Db(Option<Taken>),
 }
 
-/// Start the writer of job `job` (tab `tab`): it opens `path` + `.partial` (in `fallback`, the
-/// home folder, when the default folder is missing), writes the rows `source` gives as `spec`
-/// says, and ends with exactly one [`ExportNews::Ended`].
+/// Start the writer of job `job` (whose events go `to` its owner): it opens `path` + `.partial`
+/// (in `fallback`, the home folder, when the default folder is missing), writes the rows
+/// `source` gives as `spec` says (`None`: as the app says once the first statement's columns
+/// came, [`spec_of_stream`]), and ends with exactly one [`ExportNews::Ended`].
 #[allow(clippy::too_many_arguments)]
 fn spawn_writer(
     job: u64,
-    tab: TabId,
-    spec: Spec,
+    to: To,
+    spec: Option<Spec>,
     path: PathBuf,
     overwrite: bool,
     fallback: Option<PathBuf>,
@@ -2001,21 +2098,35 @@ fn spawn_writer(
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let thread_out = out.clone();
     let spawned = std::thread::Builder::new().name("datarig-export".into()).spawn(move || {
-        let mut end = EndGuard { out: thread_out, job, tab, sent: false, partial: Default::default() };
-        let outcome = write(&end, &spec, path, overwrite, fallback, source, &mut rx);
+        let mut end = EndGuard { out: thread_out, job, to, sent: false, partial: Default::default() };
+        let outcome = write(&end, spec, path, overwrite, fallback, source, &mut rx);
         end.send(ExportNews::Ended(outcome));
         end.sent = true;
     });
     match spawned {
         Ok(handle) => (tx, Some(handle)),
         Err(_) => {
-            out.send(AppEvent::Export(ExportEvent {
-                job,
-                tab,
-                news: ExportNews::Ended(Outcome::Failed { why: Failure::Internal, rows: 0, partial: None }),
-            }));
+            to.send(&out, job, ExportNews::Ended(Outcome::Failed { why: Failure::Internal, rows: 0, partial: None }));
             (tx, None)
         }
+    }
+}
+
+/// Whose a writer's events are.
+#[derive(Clone, Copy, Debug)]
+enum To {
+    /// A tab's export (or text).
+    Tab(TabId),
+    /// A table of the explorer's export ([`tables`]).
+    Tables,
+}
+
+impl To {
+    fn send(self, out: &Out, job: u64, news: ExportNews) {
+        out.send(match self {
+            To::Tab(tab) => AppEvent::Export(ExportEvent { job, tab, news }),
+            To::Tables => AppEvent::Tables(TablesEvent::Writer { writer: job, news }),
+        });
     }
 }
 
@@ -2023,7 +2134,7 @@ fn spawn_writer(
 struct EndGuard {
     out: Out,
     job: u64,
-    tab: TabId,
+    to: To,
     sent: bool,
     /// The partial file, once it was made: a writer that stops without its terminal event says
     /// where it is.
@@ -2032,7 +2143,7 @@ struct EndGuard {
 
 impl EndGuard {
     fn send(&self, news: ExportNews) {
-        self.out.send(AppEvent::Export(ExportEvent { job: self.job, tab: self.tab, news }));
+        self.to.send(&self.out, self.job, news);
     }
 }
 
@@ -2072,7 +2183,7 @@ enum Stopped {
 #[allow(clippy::too_many_arguments)]
 fn write(
     end: &EndGuard,
-    spec: &Spec,
+    spec: Option<Spec>,
     path: PathBuf,
     overwrite: bool,
     fallback: Option<PathBuf>,
@@ -2085,7 +2196,7 @@ fn write(
         Err(None) => {
             let rows = match source {
                 Source::Local(s) => Some(s),
-                Source::Db => None,
+                Source::Db(_) => None,
             };
             return Outcome::Exists { path: exists_path, rows };
         }
@@ -2093,6 +2204,23 @@ fn write(
     };
     *end.partial.borrow_mut() = Some(partial.clone());
     end.send(ExportNews::Ready { path: path.clone() });
+    let (spec, source) = match spec {
+        Some(spec) => (spec, source),
+        None => match spec_of_stream(end, ctl) {
+            Ok((spec, rows, early)) => (spec, Source::Db(Some((rows, early)))),
+            // Nothing was written: no file is kept.
+            Err(stopped) => {
+                drop(file);
+                let _ = std::fs::remove_file(&partial);
+                return match stopped {
+                    Stopped::Cancelled => Outcome::Cancelled { rows: 0, partial: None },
+                    Stopped::Failed(why) => failed(why, 0, None),
+                    Stopped::Done => failed(Failure::Internal, 0, None),
+                };
+            }
+        },
+    };
+    let spec = &spec;
     let columns: Vec<core_export::Column> =
         spec.columns.iter().map(|(name, kind)| core_export::Column { name, kind: *kind }).collect();
     // Each value of an SQL format written as a literal already: its columns taken as they are.
@@ -2390,7 +2518,7 @@ fn fill<S: RowSink>(
         Err(f) => Stopped::Failed(f),
         Ok(()) => match source {
             Source::Local(snap) => local_rows(w, spec, &snap, ctl, progress, io),
-            Source::Db => db_rows(w, spec, ctl, progress, io),
+            Source::Db(first) => db_rows(w, spec, first, ctl, progress, io),
         },
     }
 }
@@ -2420,7 +2548,7 @@ fn local_rows<S: RowSink>(
                 stopped = Stopped::Failed(why);
                 return false;
             }
-            Ok(Ctl::Rows(_) | Ctl::Finish) | Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
+            Ok(Ctl::Rows(_) | Ctl::Finish | Ctl::Spec(_)) | Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {}
             // The app is gone: what was written is kept.
             Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
                 stopped = Stopped::Failed(Failure::SessionEnded);
@@ -2454,6 +2582,7 @@ enum Next {
 fn db_rows<S: RowSink>(
     w: &mut S,
     spec: &Spec,
+    first: Option<Taken>,
     ctl: &mut tokio::sync::mpsc::UnboundedReceiver<Ctl>,
     progress: &mut Progress<'_>,
     io: &dyn Fn(std::io::Error) -> Failure,
@@ -2462,10 +2591,11 @@ fn db_rows<S: RowSink>(
         return Stopped::Failed(Failure::Internal);
     };
     // The rows of the statement being read, then those of the next one the app handed over.
-    let mut rows: Option<tokio::sync::mpsc::Receiver<ExportBatch>> = None;
+    let (first, early) = first.map_or((None, None), |(rows, early)| (Some(rows), early));
+    let mut rows: Option<tokio::sync::mpsc::Receiver<ExportBatch>> = first;
     let mut queued: std::collections::VecDeque<tokio::sync::mpsc::Receiver<ExportBatch>> = Default::default();
-    // The app's word taken between two batches.
-    let mut said: Option<Next> = None;
+    // The app's word taken between two batches (or before the spec came).
+    let mut said: Option<Next> = early.map(|c| Next::Ctl(Some(c)));
     // The storage classes the driver said of the next batch's values (`ExportBatch::Classes`).
     let mut classes: Option<datarig_core::results::Classes> = None;
     loop {
@@ -2539,9 +2669,63 @@ fn db_rows<S: RowSink>(
                 return Stopped::Done;
             }
             Next::Ctl(Some(Ctl::Cancel | Ctl::Drop)) => return Stopped::Cancelled,
+            // Only a writer without its spec is sent one, before its rows.
+            Next::Ctl(Some(Ctl::Spec(_))) => return Stopped::Failed(Failure::Internal),
             Next::Ctl(Some(Ctl::Fail(why))) => return Stopped::Failed(why),
             // The app forgot the job (its tab, its session): what was written is kept.
             Next::Ctl(None) => return Stopped::Failed(Failure::SessionEnded),
+        }
+    }
+}
+
+/// The spec of a writer started without one: the first statement's columns (its first batch)
+/// are said to the app ([`ExportNews::Columns`]), which answers with the spec made of them
+/// ([`Ctl::Spec`]). With it, that statement's channel (its columns taken), and a word of the
+/// app that came before the spec (its `Finish`, when the statement ended first). Without:
+/// how it stopped before any row was written.
+#[allow(clippy::type_complexity)]
+fn spec_of_stream(
+    end: &EndGuard,
+    ctl: &mut tokio::sync::mpsc::UnboundedReceiver<Ctl>,
+) -> Result<(Spec, tokio::sync::mpsc::Receiver<ExportBatch>, Option<Ctl>), Stopped> {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().build() else {
+        return Err(Stopped::Failed(Failure::Internal));
+    };
+    let stopped = |c: Option<Ctl>| match c {
+        Some(Ctl::Cancel | Ctl::Drop) => Stopped::Cancelled,
+        Some(Ctl::Fail(why)) => Stopped::Failed(why),
+        // The app forgot the job.
+        None => Stopped::Failed(Failure::SessionEnded),
+        Some(Ctl::Rows(_) | Ctl::Finish | Ctl::Spec(_)) => Stopped::Failed(Failure::Internal),
+    };
+    let mut rx = match rt.block_on(ctl.recv()) {
+        Some(Ctl::Rows(rx)) => rx,
+        c => return Err(stopped(c)),
+    };
+    let next = rt.block_on(async {
+        tokio::select! {
+            biased;
+            b = rx.recv() => Next::Batch(b),
+            c = ctl.recv() => Next::Ctl(c),
+        }
+    });
+    match next {
+        Next::Batch(Some(ExportBatch::Columns(cols))) => end.send(ExportNews::Columns(cols)),
+        // No columns: the statement failed, and the app says why next.
+        Next::Batch(_) => {
+            return Err(match rt.block_on(ctl.recv()) {
+                Some(Ctl::Finish) => Stopped::Failed(Failure::Internal),
+                c => stopped(c),
+            });
+        }
+        Next::Ctl(c) => return Err(stopped(c)),
+    }
+    let mut early = None;
+    loop {
+        match rt.block_on(ctl.recv()) {
+            Some(Ctl::Spec(spec)) => return Ok((*spec, rx, early)),
+            Some(Ctl::Finish) if early.is_none() => early = Some(Ctl::Finish),
+            c => return Err(stopped(c)),
         }
     }
 }

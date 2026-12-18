@@ -1860,3 +1860,106 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
     app.dispatch(datarig_tui::app::action::Action::Quit);
     assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
 }
+
+/// The explorer's export of `tables` of `schema` as `format` into folder `out` (its views agreed
+/// to), to its end.
+async fn export_tables(
+    app: &mut App,
+    rx: &mut UnboundedReceiver<AppEvent>,
+    schema: &str,
+    tables: &[(&str, datarig_core::export::tables::Kind)],
+    format: datarig_tui::app::export::ExportFormat,
+    out: &std::path::Path,
+) {
+    use datarig_tui::app::export::{TablesRequest, TablesTarget};
+    let req = TablesRequest {
+        profile: first(app),
+        database: None,
+        schema: schema.into(),
+        tables: tables.iter().map(|(n, k)| (n.to_string(), k.clone())).collect(),
+        format,
+        csv: Default::default(),
+        target: TablesTarget::Folder(out.to_path_buf()),
+        replace: Default::default(),
+        confirmed: true,
+    };
+    app.start_tables_export(req).unwrap();
+    pump(app, rx, 60, |a| a.tables_export().is_some_and(|j| j.ended.is_some())).await;
+}
+
+/// What a table tab of `schema.name` (read in dialect `d`) writes when it exports every row as
+/// `format` to `path`.
+async fn tab_file(
+    app: &mut App,
+    rx: &mut UnboundedReceiver<AppEvent>,
+    d: Dialect,
+    (schema, name): (&str, &str),
+    format: &str,
+    path: &std::path::Path,
+) -> Vec<u8> {
+    let table = datarig_tui::app::tabs::TableRef { schema: schema.into(), name: name.into() };
+    app.tab_mut().doc.table = Some(table.clone());
+    run(app, rx, &table.query(d)).await;
+    let req = app.export_request(&format!("{format} all {}", path.display())).unwrap();
+    app.start_export(req);
+    let id = app.tab().id;
+    pump(app, rx, 60, |a| !a.exporting(id)).await;
+    std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e} ({:?})", path.display(), app.tab().status))
+}
+
+/// A table with a key, one without, and a view, exported from the explorer as CSV and as
+/// Parquet: each file is byte for byte the file a table tab's export of every row writes. Makes
+/// database `zz_exptab_<pid>` and the user's grant on it, and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_explorer_exports_tables_as_a_table_tab_does() {
+    use datarig_core::export::tables::Kind;
+    use datarig_tui::app::export::{ExportFormat, TableState};
+    let Some((url, admin)) = urls("the_explorer_exports_tables_as_a_table_tab_does") else { return };
+    let db = format!("zz_exptab_{}", std::process::id());
+    let user = datarig_core::profile::dsn::parse(&url).unwrap().user;
+    let _grant =
+        Made { admin: admin.clone(), undo: vec![format!("REVOKE ALL PRIVILEGES ON {db}.* FROM '{user}'@'%'")] };
+    let rows = "WITH RECURSIVE d (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM d WHERE i < 99) \
+                SELECT g.n, IF(g.n % 7 = 0, NULL, CONCAT(CONVERT(X'ED959C' USING utf8mb4), ', \"', g.n)), g.n * 1.25, \
+                TIMESTAMP '2026-01-01 00:00:00' + INTERVAL g.n MINUTE, g.n % 2 \
+                FROM (SELECT a.i + b.i * 100 + 1 AS n FROM d a, d b) g WHERE g.n <= 1200";
+    let cols = "(id INT{key}, v VARCHAR(40), n DECIMAL(10,2), at DATETIME, ok TINYINT(1))";
+    let _made = Made::make(
+        &admin,
+        &[
+            format!("CREATE DATABASE {db} CHARACTER SET utf8mb4"),
+            format!("CREATE TABLE {db}.zz_k {}", cols.replace("{key}", " PRIMARY KEY")),
+            format!("INSERT INTO {db}.zz_k {rows}"),
+            format!("CREATE TABLE {db}.zz_n {}", cols.replace("{key}", "")),
+            format!("INSERT INTO {db}.zz_n {rows}"),
+            format!("CREATE VIEW {db}.zz_v AS SELECT * FROM {db}.zz_k WHERE id % 3 = 0"),
+            format!("GRANT SELECT, SHOW VIEW ON {db}.* TO '{user}'@'%'"),
+        ],
+        &[format!("DROP DATABASE IF EXISTS {db}")],
+    )
+    .await;
+    let d = if mariadb(&url).await { Dialect::MariaDb(Default::default()) } else { Dialect::MySql(Default::default()) };
+    let dir = std::env::temp_dir().join(format!("datarig-tui-mysql-tables-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut app, mut rx) = app_on(&url, &format!("mt{}", std::process::id()), None).await;
+    let tables = [("zz_k", Kind::Table), ("zz_n", Kind::Table), ("zz_v", Kind::View)];
+    for (format, name) in [(ExportFormat::Csv, "csv"), (ExportFormat::Parquet, "parquet")] {
+        let out = dir.join(format!("job-{name}"));
+        export_tables(&mut app, &mut rx, &db, &tables, format, &out).await;
+        let job = app.tables_export().unwrap();
+        let states: Vec<&TableState> = job.tables.iter().map(|t| &t.state).collect();
+        assert!(states.iter().all(|t| matches!(t, TableState::Done { .. })), "{states:?}");
+        assert_eq!(job.tables.iter().map(|t| t.keyset).collect::<Vec<_>>(), [Some(true), Some(false), Some(false)]);
+        for (table, _) in &tables {
+            let job_file = std::fs::read(out.join(format!("{table}.{name}"))).unwrap();
+            let tab =
+                tab_file(&mut app, &mut rx, d, (&db, table), name, &dir.join(format!("tab-{table}.{name}"))).await;
+            assert!(job_file == tab, "{table} as {name}: the job's file differs from the tab's");
+        }
+    }
+    let csv = std::fs::read_to_string(dir.join("job-csv").join("zz_k.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 1_201);
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    let _ = std::fs::remove_dir_all(&dir);
+}

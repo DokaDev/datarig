@@ -73,6 +73,11 @@ impl App {
                 }
                 // Its own: only while it is shown.
                 EventTarget::SessionTest(_) | EventTarget::Monitor(_) => {}
+                EventTarget::Export(_) => {
+                    if let Some(p) = self.tables_export_profile() {
+                        self.touch_profile(p);
+                    }
+                }
             }
         }
         // What a server is, said by any session of a profile (a tab's, the metadata session, one
@@ -115,6 +120,7 @@ impl App {
                 self.monitor_event(id, ev);
                 self.monitor_sync();
             }
+            EventTarget::Export(_) => self.tables_session_event(ev),
         }
         // A run that started or ended may show or hide a pane (a results zoom waiting for them).
         if !self.tabs.is_empty() {
@@ -141,6 +147,7 @@ impl App {
                 let test = self.session_test.as_ref().filter(|t| t.seq == seq)?;
                 self.profiles.iter().find(|p| p.name == test.profile).map(|p| p.id)
             }
+            EventTarget::Export(_) => self.tables_export_profile(),
         }
     }
 
@@ -155,6 +162,9 @@ impl App {
                 seq == generation && self.session_test.as_ref().is_some_and(|t| t.seq == seq)
             }
             EventTarget::Monitor(id) => self.monitor_of(id).is_some_and(|m| m.generation == generation),
+            EventTarget::Export(job) => {
+                self.tables_export().is_some_and(|j| j.id == job && j.generation() == generation && j.ended.is_none())
+            }
         }
     }
 
