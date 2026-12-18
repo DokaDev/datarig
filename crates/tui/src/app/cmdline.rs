@@ -1036,7 +1036,7 @@ impl App {
                 self.request_reload(name);
             }
             // Run whenever asked: what cannot run now says why (no transaction, one running, no
-            // profile).
+            // profile, not a table tab).
             (
                 command::Command::Commit
                 | command::Command::Rollback
@@ -1044,7 +1044,8 @@ impl App {
                 | command::Command::Session
                 | command::Command::Changes
                 | command::Command::Apply
-                | command::Command::Discard,
+                | command::Command::Discard
+                | command::Command::TabDuplicate,
                 Some(a),
             ) => {
                 if !arg.is_empty() {

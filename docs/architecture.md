@@ -487,7 +487,10 @@ Held by CI budgets (`docs/perf.md`).
   the user's block, or a paging transaction whose statement is not `repeat::repeatable`; the
   quit, close, disconnect, rebind and delete confirmations, their notices and `lost_tx` read
   it. `App::open_table` on a table tab that exists and has not run (`!ran`, nothing running
-  or queued) activates it and runs its query through `run_in`.
+  or queued) activates it and runs its query through `run_in`. `App::open_table_tab` is the one
+  way a table tab opens (`OpenTable`: an open tab of the table, one with exactly a filter, always
+  a new one, or a copy of another tab's applied query and pane layout); of several open tabs of
+  the table it goes to the one used most recently (`TabManager::by_recent`).
 - **The file picker of the profile form** (`app::key_picker`) is the saved queries' tree dialog
   (`ScriptTree`) in `TreeMode::KeyFile`, for the SSH key file, the database file of a file engine
   and the TLS files (`ScriptTree::file`, a `FilePick`: the field, and whether hidden names are

@@ -4,7 +4,8 @@
 //! it is not (the normal idle state: sessions open lazily), and replaced by the status bar's
 //! spinner while a statement runs or waits. The document is a console's `console <n>`, a saved
 //! query's name or a table tab's `schema.table` (in the color of its connection's environment
-//! when that has one, muted on an inactive tab), `*` marks a text that could not be saved, the
+//! when that has one, muted on an inactive tab; ` (2)`, ` (3)` after it on the later tabs of one
+//! table), `*` marks a text that could not be saved, the
 //! environment's badge (`PROD`) follows as a chip of its color, and the lock (`RO` with icons
 //! off) in the read-only mark's blue marks read-only rules. A mark after it warns, by shape
 //! first ([`State`]): `◆` in the warning color while the user's transaction is open, `!` for a
@@ -240,12 +241,30 @@ impl Title {
     }
 }
 
-/// The mark after a table tab's title whose rows are filtered (an order alone does not count):
-/// the filter glyph, or `=` with icons off; never cut.
-fn filter_mark(app: &App, tab: &Tab) -> String {
-    crate::app::table_query::applied_filter(tab)
+/// The marks after a table tab's title, never cut: its number among the tabs of its table
+/// ([`copy_mark`]), then the filter glyph (`=` with icons off) when its rows are filtered (an
+/// order alone does not count).
+fn title_marks(app: &App, tab: &Tab) -> String {
+    let filter = crate::app::table_query::applied_filter(tab)
         .map(|_| format!(" {}", icons::filter(app.icons_on())))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    format!("{}{filter}", copy_mark(app, tab))
+}
+
+/// ` (n)` after the title of the n-th open tab (in the order they opened) of a table on one
+/// profile and database, when it is not the first; the first has none. Only table tabs count.
+fn copy_mark(app: &App, tab: &Tab) -> String {
+    let Some(table) = tab.doc.table.as_ref().filter(|_| tab.is_table()) else { return String::new() };
+    let same = |t: &&Tab| {
+        t.is_table()
+            && t.profile == tab.profile
+            && t.context.database == tab.context.database
+            && t.doc.table.as_ref() == Some(table)
+    };
+    match app.tabs.iter().filter(same).filter(|t| t.id < tab.id).count() {
+        0 => String::new(),
+        n => format!(" ({})", n + 1),
+    }
 }
 
 /// One part of a tab's label: its text, style and what it is.
@@ -350,9 +369,9 @@ enum Mark {
     Glyph,
 }
 
-/// One tab label, its title as `doc` (then its filter mark) and its `no connection` mark drawn as
-/// `form`, numbered as place `place` (where a dragged tab shows it). The active
-/// tab is on the theme's fill for it, its colors made to read there (the name as text, the
+/// One tab label, its title as `doc` (then its marks: its number among its table's tabs, its
+/// filter) and its `no connection` mark drawn as `form`, numbered as place `place` (where a
+/// dragged tab shows it). The active tab is on the theme's fill for it, its colors made to read there (the name as text, the
 /// rest as marks) or replaced by the fill's own text color (a connected number then a chip of
 /// its profile's color); another tab under the pointer (its body or its `×`) is on the theme's
 /// hover background. The environment's badge keeps its own colors on both.
@@ -386,7 +405,7 @@ fn label(app: &App, index: usize, place: usize, tab: &Tab, active: bool, doc: &s
         name = name.add_modifier(Modifier::BOLD);
     }
     let mut parts = vec![Part { text: format!(" {n} "), style: num, kind: PartKind::Number }];
-    let text = format!("{doc}{}", filter_mark(app, tab));
+    let text = format!("{doc}{}", title_marks(app, tab));
     parts.push(Part { text, style: name, kind: PartKind::Document });
     parts.extend(marks(app, tab, bg).into_iter().map(|(text, style)| part(text, style)));
     let unbound = unbound(app, tab).map(|l| match (l, form) {
@@ -711,7 +730,7 @@ pub(crate) fn draw_tab_bar(app: &mut App, area: Rect, buf: &mut Buffer) -> Vec<(
             - labels[active].iter().filter(|p| p.kind == PartKind::Document).map(|p| width(&p.text)).sum::<usize>();
         if rest + 1 < room && label_width(&labels[active]) > room {
             let t = &titles[active];
-            let room = (room - rest).saturating_sub(width(&filter_mark(app_ref, tabs[active]))).max(1);
+            let room = (room - rest).saturating_sub(width(&title_marks(app_ref, tabs[active]))).max(1);
             let doc = clip(&t.text(app_ref, Shorten::None, &t.name), room);
             labels[active] = label(app_ref, active, place[active], tabs[active], true, &doc, Mark::Glyph);
         }

@@ -1053,6 +1053,7 @@ impl App {
             ExplorerAction::Rename => self.open_rename(),
             ExplorerAction::ShowDdl => self.explorer_show_ddl(false),
             ExplorerAction::ShowFunctionDdl => self.explorer_show_ddl(true),
+            ExplorerAction::OpenNewTab => self.explorer_open_new_tab(&row),
             ExplorerAction::Delete => match row.kind {
                 RowKind::Profile(id) => self.request_delete_profile(id),
                 RowKind::Tunnel(id) | RowKind::TunnelError(id) => self.request_delete_tunnel(id),
@@ -1253,6 +1254,30 @@ impl App {
         self.enter_action(row).is_some()
     }
 
+    /// The table or view on `row`: its profile, its database when it is another one than the
+    /// profile's own, its schema and its name.
+    pub(crate) fn explorer_table(&self, row: &Row) -> Option<(ProfileId, Option<String>, String, String)> {
+        match &row.kind {
+            RowKind::Node(id, Node::Object(i, g, j)) => {
+                let (schema, name) = self.conns.get(*id)?.tree.object_name(*i, *g, *j)?;
+                Some((*id, None, schema, name))
+            }
+            RowKind::AuxNode(id, db, Node::Object(i, g, j)) => {
+                let (schema, name) = self.conns.aux(*id, db)?.tree.object_name(*i, *g, *j)?;
+                Some((*id, Some(db.clone()), schema, name))
+            }
+            _ => None,
+        }
+    }
+
+    /// `T` (or a middle click) on `row`: a table or view opens in a new tab, every row, also
+    /// when a tab of it is open. Nothing on another row.
+    fn explorer_open_new_tab(&mut self, row: &Row) {
+        if let Some((id, database, schema, name)) = self.explorer_table(row) {
+            self.open_table_new(id, database, &schema, &name);
+        }
+    }
+
     /// Enter (or a double click) on `row`: what [`App::enter_action`] says.
     fn explorer_activate(&mut self, row: &Row) {
         let Some(enter) = self.enter_action(row) else { return };
@@ -1337,8 +1362,9 @@ impl App {
     }
 
     /// Mouse on the explorer: a click selects (on a row's arrow it also expands or collapses
-    /// the row, as `l`/`h` would), a double click activates, the wheel scrolls. A click on a
-    /// pinned row, its arrow included, selects it and so scrolls to it.
+    /// the row, as `l`/`h` would), a double click activates, a middle click opens a table in a
+    /// new tab, the wheel scrolls. A click on a pinned row, its arrow included, selects it and
+    /// so scrolls to it.
     pub(super) fn explorer_mouse(&mut self, m: MouseEvent) {
         match m.kind {
             // The wheel scrolls the list, not the cursor; the renderer clamps it.
@@ -1387,6 +1413,19 @@ impl App {
                     self.pointer.last_click = None;
                     self.explorer_activate(&rows[i]);
                 }
+            }
+            // A middle click on a table or view opens it in a new tab (as `T`); on any other
+            // row it does nothing.
+            MouseEventKind::Down(MouseButton::Middle) => {
+                let rows = self.explorer_rows();
+                let Some((i, _)) = self.explorer_hit(&rows, m.column, m.row) else { return };
+                if self.explorer_table(&rows[i]).is_none() {
+                    return;
+                }
+                self.focus = Focus::Tree;
+                self.explorer.select(&rows, i);
+                self.pointer.last_click = None;
+                self.explorer_open_new_tab(&rows[i]);
             }
             _ => {}
         }

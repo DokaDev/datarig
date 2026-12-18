@@ -1109,6 +1109,11 @@ impl App {
             MouseEventKind::Down(MouseButton::Middle) if inside(l.tab_bar) && !self.tabs.is_empty() => {
                 self.tab_bar_click(x, true)
             }
+            MouseEventKind::Down(MouseButton::Middle)
+                if inside(l.tree) && !self.overlays.is_open(OverlayKind::CellViewer) =>
+            {
+                self.explorer_mouse(m)
+            }
             // The explorer's right border: a drag resizes it.
             MouseEventKind::Down(MouseButton::Left)
                 if inside(l.explorer_edge) && !self.overlays.is_open(OverlayKind::CellViewer) =>

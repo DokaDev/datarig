@@ -121,6 +121,8 @@ pub enum Action {
     CloseTab,
     /// Bring the most recently closed tab back.
     ReopenTab,
+    /// A copy of the active table tab (its filter, order and limit), in a new tab.
+    DuplicateTab,
     /// The list of the open and recently closed tabs.
     TabList,
     NextTab,
@@ -264,6 +266,8 @@ pub enum ExplorerAction {
     ShowDdl,
     /// The DDL of the function of the trigger under the cursor, in a DDL tab.
     ShowFunctionDdl,
+    /// Open the table under the cursor in a new tab, also when one is open.
+    OpenNewTab,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -878,6 +882,7 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::CloseTab, "tab.close", Label::ActionTabClose, has_tab),
     act(Action::TabMenu, "tab.menu", Label::ActionTabMenu, tab_drawn),
     act(Action::ReopenTab, "tab.reopen_closed", Label::ActionTabReopenClosed, anywhere),
+    act(Action::DuplicateTab, "tab.duplicate", Label::ActionTabDuplicate, table_tab),
     act(Action::TabList, "tab.list", Label::ActionTabList, tab_list),
     mv(Action::NextTab, "tab.next", Label::ActionTabNext, has_tab),
     mv(Action::PrevTab, "tab.prev", Label::ActionTabPrev, has_tab),
@@ -967,6 +972,8 @@ pub const REGISTRY: &[ActionSpec] = &[
         explorer_focused,
     )
     .short(Label::MenuShortExplorerShowFunctionDdl),
+    act(Action::Explorer(E::OpenNewTab), "explorer.open_new_tab", Label::ActionExplorerOpenNewTab, explorer_focused)
+        .short(Label::MenuShortExplorerOpenNewTab),
     act(Action::ReloadDdl, "ddl.reload", Label::ActionDdlReload, ddl_tab).short(Label::MenuShortDdlReload),
     act(Action::DdlToConsole, "ddl.open_console", Label::ActionDdlOpenConsole, ddl_tab)
         .short(Label::MenuShortDdlOpenConsole),

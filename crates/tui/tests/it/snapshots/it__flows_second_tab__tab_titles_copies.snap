@@ -1,0 +1,6 @@
+---
+source: crates/tui/tests/it/flows_second_tab.rs
+expression: out
+---
+ 80 | 1 console 1 ×  2 users ×  3 users (2) ×  4 orders ×  5 shop.users (3) = ×  +   |
+160 | 1 console 1 ×  2 shop.users ×  3 shop.users (2) ×  4 shop.orders ×  5 shop.users (3) = ×  +                                                                    |

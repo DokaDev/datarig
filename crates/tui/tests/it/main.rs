@@ -104,6 +104,7 @@ mod flows_run_feedback;
 mod flows_runs;
 mod flows_safety;
 mod flows_scripts;
+mod flows_second_tab;
 mod flows_sessions;
 mod flows_settings;
 mod flows_spill;

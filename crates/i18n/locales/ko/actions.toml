@@ -22,6 +22,7 @@
 "action.editor.comment_toggle" = "현재 줄이나 선택한 줄을 -- 주석으로 (또는 주석 해제)"
 "action.tab.new_console" = "새 콘솔 탭"
 "action.tab.close" = "탭 닫기"
+"action.tab.duplicate" = "탭 복제"
 "action.tab.reopen_closed" = "닫은 탭 다시 열기"
 "action.tab.list" = "탭 목록"
 "action.tab.next" = "다음 탭"
@@ -164,6 +165,7 @@
 
 # Show DDL
 "action.explorer.show_ddl" = "탐색기: 테이블, 뷰, 인덱스, 트리거의 DDL 보기"
+"action.explorer.open_new_tab" = "탐색기: 테이블을 새 탭에서 열기"
 "action.explorer.show_function_ddl" = "탐색기: 트리거 함수의 DDL 보기"
 "action.ddl.reload" = "DDL 탭: DDL 다시 읽기"
 "action.ddl.open_console" = "DDL 탭: DDL을 새 콘솔에서 열기"
@@ -413,6 +415,7 @@
 "menu.short.explorer.rename" = "이름 바꾸기"
 "menu.short.explorer.new_console_here" = "여기에 새 콘솔"
 "menu.short.explorer.show_ddl" = "DDL 보기"
+"menu.short.explorer.open_new_tab" = "새 탭에서 열기"
 "menu.short.explorer.show_function_ddl" = "함수 DDL 보기"
 "menu.short.conn.open_console" = "새 콘솔"
 "menu.short.conn.edit" = "연결 편집"

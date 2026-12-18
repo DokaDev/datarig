@@ -52,6 +52,8 @@ pub enum Command {
     TabNew,
     /// `:tabclose`: close the active tab.
     TabClose,
+    /// `:tabduplicate`: a copy of the active table tab in a new tab.
+    TabDuplicate,
     /// `:tabs`, `:ls`, `:buffers`: the tab list.
     Tabs,
     /// `:tabmove [N|+N|-N|$]` (`:tabm`): move the active tab, as Vim's `:tabmove`.
@@ -294,6 +296,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         arg: None,
         label: Label::ActionTabClose,
         action: Some(Action::CloseTab),
+    },
+    CommandSpec {
+        command: Command::TabDuplicate,
+        name: "tabduplicate",
+        aliases: &[],
+        arg: None,
+        label: Label::ActionTabDuplicate,
+        action: Some(Action::DuplicateTab),
     },
     CommandSpec {
         command: Command::Tabs,

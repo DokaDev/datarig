@@ -72,6 +72,7 @@ Every pane that is not text input (explorer, results, vim Normal/Visual). Inside
 | `Space t n` | `tab.new_console` | New console tab |  |
 | `Space t c` | `tab.close` | Close tab |  |
 | `Space t u` | `tab.reopen_closed` | Reopen closed tab |  |
+| `Space t d` | `tab.duplicate` | Duplicate tab |  |
 | `Space t t` | `tab.list` | List tabs |  |
 | `Space t <` | `tab.move_left` | Move tab left | ✓ |
 | `Space t >` | `tab.move_right` | Move tab right | ✓ |
@@ -242,6 +243,7 @@ The explorer: folders, connection profiles, their databases and schema trees. In
 | `R` | `explorer.rename` | Explorer: rename folder |  |
 | `O` | `explorer.new_console_here` | Explorer: new console in this database or schema |  |
 | `D` | `explorer.show_ddl` | Explorer: show the DDL of the table, view, index or trigger |  |
+| `T` | `explorer.open_new_tab` | Explorer: open the table in a new tab |  |
 | `F` | `explorer.show_function_ddl` | Explorer: show the DDL of the trigger's function |  |
 | `X` | `tips.dismiss_onboarding` | Hide the first steps of the welcome panel |  |
 | `Esc` | `explorer.back` | Explorer: back (cancel a test or connecting, clear the filter) |  |
@@ -1009,6 +1011,7 @@ An editor command closes the line; what went wrong is said in the status bar.
 | `:e!` | `:edit!` | Reload the file from disk (asks when there are changes not saved to it) |
 | `:tabnew` | `:new` | New console tab |
 | `:tabclose` |  | Close tab |
+| `:tabduplicate` |  | Duplicate tab |
 | `:tabs` | `:ls` `:buffers` | List tabs |
 | `:tabmove [N / +N / -N / $]` | `:tabm` | Move this tab (:tabmove N: after tab N, 0 first; +N / -N: N places; alone: last) |
 | `:recover` |  | Bring back a closed console (also from earlier runs) |

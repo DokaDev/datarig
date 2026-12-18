@@ -60,7 +60,11 @@ const EXPLORER_PANE: &[Action] =
 /// kind a group
 /// with a rule between two (any other action is a kind of its own, after these).
 const EXPLORER_GROUPS: &[&[Action]] = &[
-    &[Action::Explorer(ExplorerAction::Activate), Action::Explorer(ExplorerAction::Refresh)],
+    &[
+        Action::Explorer(ExplorerAction::Activate),
+        Action::Explorer(ExplorerAction::OpenNewTab),
+        Action::Explorer(ExplorerAction::Refresh),
+    ],
     &[
         Action::NewProfile,
         Action::NewTunnel,
@@ -230,7 +234,7 @@ const QUERY_MENU: &[&[Action]] = &[
 
 /// The actions of a tab.
 const TAB_MENU: &[&[Action]] = &[
-    &[Action::CloseTab],
+    &[Action::CloseTab, Action::DuplicateTab],
     &[Action::MoveTab(false), Action::MoveTab(true), Action::GrabTab],
     &[Action::ScriptSave, Action::ScriptSaveAs, Action::ScriptRename, Action::ScriptDelete],
     TAB_CONNECTION,
@@ -578,6 +582,8 @@ impl App {
             Action::Explorer(ExplorerAction::Rename) => matches!(row, R::Folder(_)) || script,
             Action::Explorer(ExplorerAction::Move) => profile.is_some() || script,
             Action::Explorer(ExplorerAction::ConsoleHere) => in_database,
+            // On a table or view.
+            Action::Explorer(ExplorerAction::OpenNewTab) => self.explorer_table(r).is_some(),
             // On a relation or what is under it (an index, a trigger: its own); a trigger's
             // function on a trigger.
             Action::Explorer(ExplorerAction::ShowDdl) => self.ddl_menu(row, false),

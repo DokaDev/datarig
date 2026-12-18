@@ -293,5 +293,38 @@ fn an_open_tab_is_used_again_only_with_exactly_that_filter() {
     assert_eq!(m.find_table_filtered(p, Some("other"), &users, "id = 7"), Some(elsewhere));
     assert_eq!(m.find_table_filtered(p, None, &users, "id =  7"), None, "exactly the text");
     assert_eq!(m.find_table_filtered(ProfileId::new(), None, &users, "id = 7"), None);
-    assert!(m.find_table(p, None, &users).is_some_and(|t| t == unfiltered), "an open without a filter: any");
+    assert_eq!(m.find_table(p, None, &users), Some(same), "an open without a filter: any, the last used");
+    m.activate(m.position(unfiltered).unwrap());
+    assert_eq!(m.find_table(p, None, &users), Some(unfiltered));
+}
+
+/// Of several open tabs of a table that fit, an open goes to the one used most recently, not
+/// the first in the bar.
+#[test]
+fn of_several_tabs_of_a_table_the_one_used_last_goes() {
+    let p = ProfileId::new();
+    let users = TableRef { schema: "shop".into(), name: "users".into() };
+    let mut m = TabManager::new(Some(p), Editor::new(""));
+    let console = m.active().id;
+    let open = |m: &mut TabManager| {
+        let id = m.open(TabKind::Table, Some(p), Editor::new(""));
+        let t = m.get_mut(id).unwrap();
+        t.doc.table = Some(users.clone());
+        let name = TableName { database: None, schema: "shop".into(), name: "users".into() };
+        let q = Query { filter: Some(Filter { text: "id = 7".into(), recognised: None }), ..Query::table(name) };
+        t.doc.table_query = Some(Box::new(TableQuery::restored(q)));
+        id
+    };
+    let first = open(&mut m);
+    let second = open(&mut m);
+    let go = |m: &mut TabManager, id| assert!(m.activate(m.position(id).unwrap()));
+    go(&mut m, console);
+    assert_eq!(m.find_table(p, None, &users), Some(second));
+    assert_eq!(m.find_table_filtered(p, None, &users, "id = 7"), Some(second));
+    go(&mut m, first);
+    go(&mut m, second);
+    go(&mut m, first);
+    go(&mut m, console);
+    assert_eq!(m.find_table(p, None, &users), Some(first));
+    assert_eq!(m.find_table_filtered(p, None, &users, "id = 7"), Some(first));
 }

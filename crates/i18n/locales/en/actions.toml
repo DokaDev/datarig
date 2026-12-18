@@ -24,6 +24,7 @@
 "action.editor.comment_toggle" = "Comment the line or the selected lines out with -- (or back in)"
 "action.tab.new_console" = "New console tab"
 "action.tab.close" = "Close tab"
+"action.tab.duplicate" = "Duplicate tab"
 "action.tab.reopen_closed" = "Reopen closed tab"
 "action.tab.list" = "List tabs"
 "action.tab.next" = "Next tab"
@@ -166,6 +167,7 @@
 
 # Show DDL
 "action.explorer.show_ddl" = "Explorer: show the DDL of the table, view, index or trigger"
+"action.explorer.open_new_tab" = "Explorer: open the table in a new tab"
 "action.explorer.show_function_ddl" = "Explorer: show the DDL of the trigger's function"
 "action.ddl.reload" = "DDL tab: read the DDL again"
 "action.ddl.open_console" = "DDL tab: open the DDL in a new console"
@@ -415,6 +417,7 @@
 "menu.short.explorer.rename" = "Rename"
 "menu.short.explorer.new_console_here" = "New console here"
 "menu.short.explorer.show_ddl" = "Show DDL"
+"menu.short.explorer.open_new_tab" = "Open in new tab"
 "menu.short.explorer.show_function_ddl" = "Show function DDL"
 "menu.short.conn.open_console" = "New console"
 "menu.short.conn.edit" = "Edit connection"

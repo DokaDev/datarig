@@ -302,6 +302,7 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Nav, "space t n", "tab.new_console"),
     (Nav, "space t c", "tab.close"),
     (Nav, "space t u", "tab.reopen_closed"),
+    (Nav, "space t d", "tab.duplicate"),
     (Nav, "space t t", "tab.list"),
     (Nav, "space t <", "tab.move_left"),
     (Nav, "space t >", "tab.move_right"),
@@ -376,6 +377,7 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Explorer, "R", "explorer.rename"),
     (Explorer, "O", "explorer.new_console_here"),
     (Explorer, "D", "explorer.show_ddl"),
+    (Explorer, "T", "explorer.open_new_tab"),
     (Explorer, "F", "explorer.show_function_ddl"),
     // the first steps of the welcome panel (also the empty workspace's tip): hidden for good
     (Explorer, "X", "tips.dismiss_onboarding"),
