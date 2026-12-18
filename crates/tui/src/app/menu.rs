@@ -133,6 +133,7 @@ const EDITOR_MENU: &[&[Action]] = &[
     &[Action::RunStatement],
     &[Action::FormatSql, Action::ToggleComment],
     &[Action::Explain(false), Action::Explain(true)],
+    &[Action::Relations(RelationsAction::AtCursor)],
 ];
 
 /// The Plan tab's actions for the selected node and the plan, then its pane's: the views.
@@ -210,7 +211,8 @@ const MONITOR_PANE_MENU: &[&[Action]] = &[
 ];
 
 /// A DDL tab's actions for its text, and its pane's.
-const DDL_MENU: &[&[Action]] = &[&[Action::ReloadDdl], &[Action::DdlToConsole, Action::CopyDdl]];
+const DDL_MENU: &[&[Action]] =
+    &[&[Action::ReloadDdl], &[Action::DdlToConsole, Action::CopyDdl], &[Action::Relations(RelationsAction::AtCursor)]];
 const DDL_PANE_MENU: &[&[Action]] = &[&[Action::ExternalEdit]];
 
 /// The tab's connection and its transaction: groups of the query pane's and a tab's menus.
@@ -1306,7 +1308,29 @@ impl App {
             false => (self.available(EDITOR_MENU, &mut off), self.available(QUERY_MENU, &mut off)),
         };
         pane.extend(self.available(LAYOUT_MENU, &mut off));
+        // The table under the cursor, found once: named in the entry, or why there is none.
+        let relations = MenuItem::Action(Action::Relations(RelationsAction::AtCursor));
+        let mut names = Vec::new();
+        if own.iter().flatten().any(|i| *i == relations) && !off.iter().any(|(i, _)| *i == relations) {
+            match self.editor_table() {
+                Ok(e) => {
+                    let table = self.editor_table_label(&e);
+                    names.push((relations, self.i18n.msg(&Msg::MenuRelationsOf { table })));
+                }
+                Err(no) => {
+                    let (short, notice) = *no;
+                    off.push((relations, Off::new(short, notice)));
+                }
+            }
+        }
         self.push_menu(ctx, target, (own, pane, off), at);
+        if !names.is_empty()
+            && let Some(m) = self.overlays.menu_mut()
+            && matches!(m.target, MenuTarget::Editor { .. })
+        {
+            m.names = names;
+            self.menu_refilter();
+        }
     }
 
     /// Right click on the tab bar at (x, y): on a tab, that tab becomes active (as a click)

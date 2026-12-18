@@ -338,6 +338,7 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Nav, "space e x", "query.explain"),
     (Nav, "space e a", "query.explain_analyze"),
     (Nav, "space e p", "results.view_as_plan"),
+    (Nav, "space e r", "relations.at_cursor"),
     (Nav, "space space", "menu.open"),
     (Nav, "shift+f10", "menu.open"),
     (Nav, "menu", "menu.open"),

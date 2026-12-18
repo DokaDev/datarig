@@ -108,6 +108,7 @@ Every pane that is not text input (explorer, results, vim Normal/Visual). Inside
 | `Space e x` | `query.explain` | Explain: the statement's plan (nothing runs) |  |
 | `Space e a` | `query.explain_analyze` | Explain analyze: run and measure the statement (writes rolled back) |  |
 | `Space e p` | `results.view_as_plan` | View as plan: the text EXPLAIN again as a plan |  |
+| `Space e r` | `relations.at_cursor` | Relations → links of the table at the editor's cursor |  |
 | `Space Space` | `menu.open` | Action menu |  |
 | `Shift+F10` | `menu.open` | Action menu |  |
 | `Menu` | `menu.open` | Action menu |  |
@@ -1019,7 +1020,7 @@ An editor command closes the line; what went wrong is said in the status bar.
 | `:format` |  | Format the statement under the cursor or the selection (only its layout) |
 | `:ddl [schema.name]` |  | Show the DDL of the explorer's object, the table tab's table, or a name (:ddl [schema.name]) |
 | `:monitor [profile]` |  | Open the server monitor of the explorer's or the active tab's connection, or of one by name (:monitor [connection]) |
-| `:relations [schema.table]` | `:erd` | Show the links of the explorer's table or schema, the table tab's table, or a table by name (:relations [schema.table], :erd) |
+| `:relations [schema.table]` | `:erd` | Show the links of the explorer's table or schema, the table under the editor's cursor, the table tab's table, or a table by name (:relations [schema.table], :erd) |
 | `:explain [analyze]` |  | The plan of the statement under the cursor (:explain analyze runs and measures it; a write is rolled back) |
 | `:theme copy <from> <name> / new <name> / update [<name>]` |  | Write a theme file: a full copy of a theme, a new one to fill in, or the tokens a file does not list |
 | `:export [format] [all / fetched / selection] [delim= quote= header= null=] [path]` |  | Export the result to a file: alone, the export dialog; else every row by default, the format from the file's extension (:export [format] [all\|fetched\|selection] [delim=… quote=… header=… null=…] [path]) |

@@ -5,7 +5,8 @@
 //!
 //! It opens from the explorer (`E` on a table or view; on a schema, a list of its tables, the
 //! most linked first), the grid (`E`: the table tab's table, or the table a result's column
-//! comes from) or with `:relations [schema.table]` (`:erd`). It is bound to its profile and
+//! comes from), the editor (`Space e r`: the table under its cursor; `q` goes back to it) or
+//! with `:relations [schema.table]` (`:erd`). It is bound to its profile and
 //! database: what it shows follows that connection's keys, so an answer of another database
 //! or of an earlier connection never reaches it. It shows the links as cards and lines
 //! ([`boxes`]), or as a list while there are none to draw. `Enter` starts again from the
@@ -63,6 +64,8 @@ pub(super) fn build_graph(k: &KeyCatalog) -> Option<Graph> {
 pub enum RelationsAction {
     /// `E`: a Relations tab of the explorer's table or schema, or of the grid's table.
     Open,
+    /// The Relations tab of the table the editor's cursor is on.
+    AtCursor,
     /// The next or previous card of the focused card's lane (a link, while they are a list).
     Down,
     Up,
@@ -105,7 +108,7 @@ pub enum RelationsAction {
     Export,
     /// Read the keys again.
     Read,
-    /// Back to the explorer.
+    /// Back to the editor the tab was opened from, else to the explorer.
     Leave,
     /// `g d` in the grid: the row the cell's foreign key references, in a table tab.
     Referenced,
@@ -281,7 +284,24 @@ impl App {
             unchecked_rows: links.iter().any(|l| matches!(l.state, LinkState::CheckedOnWrite | LinkState::Declared)),
             ..RelationsView::default()
         };
-        let Some(id) = k.table_id(&r.start.schema, &r.start.name) else {
+        // Where names ignore case (SQL Server's default collations), a start written in another
+        // case (a name typed in a statement) is the one table spelt so, never one of several.
+        let start = k.table_id(&r.start.schema, &r.start.name).or_else(|| {
+            // The profile's engine: a Relations tab has no session of its own.
+            if !self.tab_language(t.id).dialect().names_ignore_case() {
+                return None;
+            }
+            let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+            let mut found = k
+                .tables()
+                .filter(|(_, x)| same(&x.schema, &r.start.schema) && same(&x.name, &r.start.name))
+                .map(|(id, _)| id);
+            match (found.next(), found.next()) {
+                (Some(id), None) => Some(id),
+                _ => None,
+            }
+        });
+        let Some(id) = start else {
             v.missing = true;
             return Some(v);
         };
@@ -424,6 +444,7 @@ impl App {
             RelationsAction::Peek => return self.peek_key(),
             // Only while a peek has the keys (`App::peek_action`).
             RelationsAction::PeekClose | RelationsAction::PeekRead => return,
+            RelationsAction::AtCursor => return self.editor_relations(),
             _ => {}
         }
         if a == RelationsAction::Open {
@@ -442,6 +463,13 @@ impl App {
             return self.open_relations_export();
         }
         if a == RelationsAction::Leave {
+            let from = self.tab().doc.relations.as_ref().and_then(|r| r.from);
+            if let Some(from) = from.filter(|f| self.tabs.position(*f).is_some()) {
+                self.switch_tab(|m| m.position(from).is_some_and(|i| m.activate(i)));
+                self.focus = Focus::Editor;
+                self.fix_focus();
+                return;
+            }
             // A hidden explorer shows again when it takes the focus.
             self.focus = Focus::Tree;
             return;
@@ -579,6 +607,10 @@ impl App {
             }
             self.entered_tab();
         }
+        // Opened from an editor, the caller says so after this.
+        if let Some(r) = self.tab_mut().doc.relations.as_mut() {
+            r.from = None;
+        }
         self.focus = Focus::Results;
         self.fix_focus();
         if !self.conns.is_connected(id) {
@@ -714,11 +746,19 @@ impl App {
 
     /// `:relations [schema.table]` (`:erd`): with a name, that table on the active tab's
     /// profile and database (its schema when the name has none); without one, the explorer's
-    /// table or schema when the explorer has the focus, else the table tab's table, else a list
+    /// table or schema when the explorer has the focus, the table under the editor's cursor
+    /// when the editor has it and its cursor is on one, else the table tab's table, else a list
     /// of the tables of the tab's schema.
     pub(super) fn relations_command(&mut self, name: &str) -> Result<(), Notice> {
         if name.is_empty() && self.focus == Focus::Tree && self.explorer_row().is_some() {
             self.explorer_relations();
+            return Ok(());
+        }
+        if name.is_empty()
+            && self.focus == Focus::Editor
+            && let Ok(e) = self.editor_table()
+        {
+            self.open_editor_table(e);
             return Ok(());
         }
         let t = self.tab();
@@ -785,4 +825,195 @@ fn pick_items(k: &KeyCatalog, g: &Graph, schema: &str) -> Vec<(String, u64)> {
         .collect();
     items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     items
+}
+
+/// The table under the editor's cursor, found for a Relations tab: the tab's profile, the
+/// database to open it in (as [`App::open_relations`] takes it) and the table as the keys spell
+/// it (as written while they are not read).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorTable {
+    pub profile: ProfileId,
+    pub database: Option<String>,
+    pub table: TableRef,
+}
+
+/// Why no Relations tab opens from the editor's cursor: the few words a menu shows next to its
+/// entry, and what choosing it says.
+pub type NoTable = Box<(Label, Notice)>;
+
+impl App {
+    /// The table the active editor's cursor is on ([`datarig_core::sql::complete::name_at`]),
+    /// on the tab's profile and database; or why there is none.
+    pub(super) fn editor_table(&mut self) -> Result<EditorTable, NoTable> {
+        use datarig_core::sql::complete::name_at;
+        let not_connected =
+            || Box::new((Label::MenuOffNotConnected, Notice::new(Label::RelationsNoConnection, Level::Warning)));
+        if self.tabs.is_empty() || !(self.tab().is_query() || self.tab().is_ddl()) {
+            return Err(not_connected());
+        }
+        let Some(profile) = self.tab().profile else { return Err(not_connected()) };
+        let d = self.tab_dialect(self.tab().id);
+        // In Insert mode the cursor sits after the word just typed.
+        let typing = self.tab().editor.mode == crate::widgets::editor::Mode::Insert;
+        let (_, text, state, c) = self.tab_mut().editor.completion_context();
+        let at = name_at(d, &text, state, c, typing);
+        let t = self.tab();
+        let own = t.context.database.clone().unwrap_or_else(|| self.own_database(profile));
+        let path = self.tab_path(t);
+        let (other, table) = find_editor_table(d, at, self.tab_keys(t).catalog(), &path, &own)?;
+        Ok(EditorTable { profile, database: other.or_else(|| t.context.database.clone()), table })
+    }
+
+    /// How the editor's menu names table `e`: alone in the tab's own schema (a DDL tab's: its
+    /// object's), else with its schema, and with its database when that is another than the
+    /// tab's.
+    pub(super) fn editor_table_label(&self, e: &EditorTable) -> String {
+        let t = self.tab();
+        let TableRef { schema, name } = &e.table;
+        if let Some(db) = e.database.as_ref().filter(|_| e.database != t.context.database) {
+            return format!("{db}.{schema}.{name}");
+        }
+        let object = t.doc.ddl.as_ref().and_then(|d| ddl_schema(&d.object));
+        let own = match object.or(self.tab_path(t).first().map(String::as_str)) {
+            Some(s) => s == schema,
+            None => self.tab_dialect(t.id).file_schema() == Some(schema.as_str()),
+        };
+        if own { name.clone() } else { format!("{schema}.{name}") }
+    }
+
+    /// `Space e r` and the editor menu's entry: the Relations tab of the table under the
+    /// cursor, or why there is none.
+    fn editor_relations(&mut self) {
+        match self.editor_table() {
+            Ok(e) => self.open_editor_table(e),
+            Err(no) => self.flash(no.1),
+        }
+    }
+
+    /// The Relations tab of `e`, which goes back to the active tab's editor when it leaves.
+    fn open_editor_table(&mut self, e: EditorTable) {
+        let from = self.tab().id;
+        self.open_relations(e.profile, e.database, e.table);
+        if let Some(r) = self.tab_mut().doc.relations.as_mut() {
+            r.from = Some(from);
+        }
+    }
+}
+
+/// The schema DDL object `o` is in, when it is known.
+fn ddl_schema(o: &datarig_core::driver::ddl::DdlObject) -> Option<&str> {
+    use datarig_core::driver::ddl::DdlObject as O;
+    match o {
+        O::Relation { schema, .. }
+        | O::Index { schema, .. }
+        | O::Trigger { schema, .. }
+        | O::TriggerFunction { schema, .. }
+        | O::Routine { schema, .. } => Some(schema),
+        O::Named { schema, .. } => schema.as_deref(),
+    }
+}
+
+/// Where name `at` of a tab in dialect `d` leads: the table as `keys` spell it (as written
+/// while they are not read), and on SQL Server the database it is in when that is not the tab's
+/// own (`own`). An unqualified name is looked up along `path`; with no path, in the one schema
+/// that has it.
+fn find_editor_table(
+    d: Dialect,
+    at: datarig_core::sql::complete::NameAt,
+    keys: Option<&KeyCatalog>,
+    path: &[String],
+    own: &str,
+) -> Result<(Option<String>, TableRef), NoTable> {
+    use datarig_core::sql::complete::NameAt;
+    let said = |short: Label, m: Msg| -> NoTable { Box::new((short, Notice::new(m, Level::Info))) };
+    let no_table =
+        || -> NoTable { Box::new((Label::MenuOffNoTable, Notice::new(Label::RelationsEditorNoTable, Level::Info))) };
+    let parts = match at {
+        NameAt::Nothing => return Err(no_table()),
+        NameAt::WithQuery(name) => return Err(said(Label::MenuOffWithQuery, Msg::RelationsEditorWithQuery { name })),
+        NameAt::Ambiguous(name) => {
+            return Err(said(Label::MenuOffSeveralTables, Msg::RelationsEditorAmbiguous { name }));
+        }
+        NameAt::Table(parts) => parts,
+    };
+    let name = parts.join(".");
+    let others = d.names_other_databases();
+    let ignore_case = d.names_ignore_case();
+    let (database, schema, table) = match parts.as_slice() {
+        [t] => (None, None, t.clone()),
+        [s, t] => (None, Some(s.clone()), t.clone()),
+        [db, s, t] if d.table_name_parts() >= 3 => (Some(db.clone()), Some(s.clone()), t.clone()),
+        // A linked server's.
+        p if others && p.len() <= d.table_name_parts() => {
+            return Err(said(Label::MenuOffOtherServer, Msg::RelationsEditorOtherServer { name }));
+        }
+        _ => return Err(no_table()),
+    };
+    // SQL Server's `db..t`: the default schema.
+    let schema = schema.filter(|s| !s.is_empty());
+    if d.temp_schema().zip(schema.as_deref()).is_some_and(|(temp, s)| s.eq_ignore_ascii_case(temp)) {
+        return Err(said(Label::MenuOffTemporaryTable, Msg::RelationsEditorTemporaryFile { name }));
+    }
+    if d.temp_name_prefix().is_some_and(|p| table.starts_with(p)) {
+        return Err(said(Label::MenuOffTemporaryTable, Msg::RelationsEditorTemporary { name }));
+    }
+    if let Some(db) = database {
+        let same = if ignore_case { db.eq_ignore_ascii_case(own) } else { db == own };
+        match (same, others) {
+            (true, _) => {}
+            // Another database's keys are read when its Relations tab opens: it says what it finds.
+            (false, true) => {
+                let schema = schema.or_else(|| path.first().cloned()).ok_or_else(|| {
+                    said(Label::MenuOffUnknownTable, Msg::RelationsNoSuchTable { name: name.clone() })
+                })?;
+                return Ok((Some(db), TableRef { schema, name: table }));
+            }
+            (false, false) => {
+                return Err(said(Label::MenuOffOtherDatabase, Msg::RelationsEditorOtherDatabase { name }));
+            }
+        }
+    }
+    let Some(k) = keys else {
+        // Not read: the tab opens and says why it shows nothing.
+        let schema = schema.or_else(|| path.first().cloned()).or_else(|| d.file_schema().map(str::to_string));
+        return match schema {
+            Some(schema) => Ok((None, TableRef { schema, name: table })),
+            None => Err(Box::new((Label::MenuOffKeysNotRead, Notice::new(Label::RelationsNotYet, Level::Info)))),
+        };
+    };
+    let every = schema.is_none() && path.is_empty();
+    let schemas: Vec<String> = match (schema, every) {
+        (Some(s), _) => vec![s],
+        (None, false) => path.to_vec(),
+        (None, true) => {
+            let mut all: Vec<String> = k.tables().map(|(_, t)| t.schema.clone()).collect();
+            all.sort_unstable();
+            all.dedup();
+            all
+        }
+    };
+    let mut found: Vec<u32> = match every {
+        true => schemas.iter().filter_map(|s| k.table_id(s, &table)).collect(),
+        false => schemas.iter().find_map(|s| k.table_id(s, &table)).into_iter().collect(),
+    };
+    // SQL Server's default collations ignore case: one table that matches so is the one.
+    if found.is_empty() && ignore_case {
+        found = k
+            .tables()
+            .filter(|(_, t)| {
+                t.name.eq_ignore_ascii_case(&table)
+                    && (every || schemas.iter().any(|s| t.schema.eq_ignore_ascii_case(s)))
+            })
+            .map(|(id, _)| id)
+            .collect();
+    }
+    let tables: Vec<&datarig_core::driver::keys::TableKeys> = found.iter().filter_map(|id| k.table(*id)).collect();
+    match tables.as_slice() {
+        [t] => Ok((None, TableRef { schema: t.schema.clone(), name: t.name.clone() })),
+        [] => Err(said(Label::MenuOffUnknownTable, Msg::RelationsNoSuchTable { name })),
+        [first, rest @ ..] if rest.iter().all(|t| t.schema == first.schema) => {
+            Err(said(Label::MenuOffSeveralTables, Msg::RelationsEditorCases { name }))
+        }
+        _ => Err(said(Label::MenuOffSeveralTables, Msg::RelationsEditorSchemas { name })),
+    }
 }

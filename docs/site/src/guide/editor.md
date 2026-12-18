@@ -104,6 +104,12 @@ selection, as one undo step. It never runs on its own.
   (an operator split, strings joined across a line break, `U&'...'`, backslash meta-commands) it
   refuses, says on which line, and leaves the text alone.
 
+## The links of a table
+
+`Space e r`, or **Relations of orders** in the editor's action menu (`Space Space`, a right
+click), opens the [Relations](relations.md#opening-it) tab of the table under the cursor, from
+the keys already read: nothing is sent. `q` there comes back to the editor.
+
 ## Running statements
 
 - `Ctrl+E` (or `Ctrl+Enter` where the terminal reports it) runs the statement under the cursor,
