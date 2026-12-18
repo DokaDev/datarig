@@ -425,15 +425,40 @@ fn the_checklist_ticks_with_keys_and_the_mouse() {
     h.mouse(MouseEventKind::Down(MouseButton::Left), rect.x + 2, rect.y);
     h.key(KeyCode::Enter);
     assert!(!ticked(&h).contains(&"zz_Notes".to_string()));
-    // The wheel scrolls it.
-    h.key(KeyCode::Enter);
-    h.draw(80, 24);
-    h.mouse(MouseEventKind::ScrollDown, rect.x + 2, rect.y);
-    assert_eq!(form(&h).tables.as_deref().unwrap().checklist.as_ref().unwrap().top, 3);
     let (mut k, _) = shop(Lang::Ko, "checklist-ko");
     open_on(&mut k, "Tables");
     k.key(KeyCode::Enter);
     check_ko(&mut k, "explorer_export_checklist");
+}
+
+#[test]
+fn the_wheel_moves_the_checklist_selection() {
+    let tables: Vec<String> = (0..30).map(|i| format!("zz_t{i:02}")).collect();
+    let (mut h, _home) = shop_of(Lang::En, "wheel", &tables, &[1_000; 30]);
+    on_row(&mut h, "Tables");
+    h.keys(" re");
+    parts_are(&mut h, datarig_core::driver::Children::new());
+    h.key(KeyCode::Enter);
+    // The selection and the entries drawn (17 fit at 80x24).
+    let list = |h: &Harness| {
+        let c = form(h).tables.as_deref().unwrap().checklist.as_ref().unwrap();
+        (c.at, c.hits.iter().map(|(_, i)| *i).collect::<Vec<_>>())
+    };
+    h.draw(80, 24);
+    assert_eq!(list(&h), (0, (0..17).collect()));
+    let (rect, _) = form(&h).tables.as_deref().unwrap().checklist.as_ref().unwrap().hits[0];
+    for _ in 0..20 {
+        h.mouse(MouseEventKind::ScrollDown, rect.x + 2, rect.y);
+        h.draw(80, 24);
+    }
+    assert_eq!(list(&h), (20, (4..21).collect()), "zz_t20 selected, the rows down to it shown");
+    h.mouse(MouseEventKind::ScrollUp, rect.x + 2, rect.y);
+    h.draw(80, 24);
+    assert_eq!(list(&h), (19, (4..21).collect()));
+    // Space ticks the row the wheel selected.
+    h.keys(" ");
+    h.key(KeyCode::Enter);
+    assert!(!ticked(&h).contains(&"zz_t19".to_string()));
 }
 
 #[test]

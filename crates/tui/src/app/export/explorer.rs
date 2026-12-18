@@ -728,7 +728,7 @@ impl App {
     }
 
     /// The mouse on the tables form's own parts: the checklist (a click ticks the row there, the
-    /// wheel scrolls), the progress view (its buttons, the wheel). `true`: taken.
+    /// wheel moves the selection), the progress view (its buttons, the wheel). `true`: taken.
     pub(in crate::app) fn tables_form_mouse(&mut self, m: MouseEvent) -> bool {
         let now = self.now();
         let Some(f) = self.overlays.export_form_mut() else { return false };
@@ -754,9 +754,11 @@ impl App {
         }
         let entries = &t.entries;
         let Some(c) = t.checklist.as_mut() else { return false };
+        // The wheel moves the selection a row (the list follows it), as in the list pickers.
+        let n = c.shown(entries).len();
         match m.kind {
-            MouseEventKind::ScrollDown => c.top += 3,
-            MouseEventKind::ScrollUp => c.top = c.top.saturating_sub(3),
+            MouseEventKind::ScrollDown => c.step(n, 1),
+            MouseEventKind::ScrollUp => c.step(n, -1),
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some((_, i)) = c.hits.iter().find(|(r, _)| r.contains(Position::new(x, y))).copied() {
                     c.ticks[i] = !c.ticks[i];
