@@ -122,6 +122,12 @@ server: a schema whose tables were never listed, a table whose structure was nev
 the tree of a profile that is not connected are not searched. Matches show with the way to them
 opened; `Esc` gives the tree back as it was.
 
+## Export tables
+
+`Export tables…` in the menu of a table, a view, the Tables or Views group or a schema (or
+`Space r e`, `:export`) exports the tables to files, one per table: see
+[Export, from the explorer](export.md#from-the-explorer).
+
 ## Show DDL
 
 `D` on a table, view, materialised view, index, trigger, procedure or function (or its menu, or
