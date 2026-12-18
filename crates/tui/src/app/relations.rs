@@ -284,7 +284,24 @@ impl App {
             unchecked_rows: links.iter().any(|l| matches!(l.state, LinkState::CheckedOnWrite | LinkState::Declared)),
             ..RelationsView::default()
         };
-        let Some(id) = k.table_id(&r.start.schema, &r.start.name) else {
+        // Where names ignore case (SQL Server's default collations), a start written in another
+        // case (a name typed in a statement) is the one table spelt so, never one of several.
+        let start = k.table_id(&r.start.schema, &r.start.name).or_else(|| {
+            // The profile's engine: a Relations tab has no session of its own.
+            if !self.tab_language(t.id).dialect().names_ignore_case() {
+                return None;
+            }
+            let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+            let mut found = k
+                .tables()
+                .filter(|(_, x)| same(&x.schema, &r.start.schema) && same(&x.name, &r.start.name))
+                .map(|(id, _)| id);
+            match (found.next(), found.next()) {
+                (Some(id), None) => Some(id),
+                _ => None,
+            }
+        });
+        let Some(id) = start else {
             v.missing = true;
             return Some(v);
         };

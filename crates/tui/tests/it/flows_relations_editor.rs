@@ -12,8 +12,8 @@ use datarig_core::driver::keys::{KeyCatalog, Links, NameRule};
 use datarig_core::driver::{DbEvent, SessionContext};
 use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::Lang;
-use datarig_tui::app::Focus;
 use datarig_tui::app::relations::RelationsState;
+use datarig_tui::app::{AppEvent, EventTarget, Focus};
 use datarig_tui::widgets::editor::Editor;
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
 
@@ -292,6 +292,22 @@ fn sql_server_names() {
     h.keys(" er");
     assert_eq!(start(&h), "dbo.orders");
     assert_eq!(h.app.tab().context.database.as_deref(), Some("otherdb"), "opened in that database");
+    // That database's keys spell it `Orders`: its default collation ignores case, so the tab
+    // shows that table rather than saying it is missing.
+    let p = h.app.profiles[0].id;
+    let a = h.app.conns.aux(p, "otherdb").expect("a session of that database").id;
+    let other = keys(NameRule::Exact, &[("dbo", "Orders")]);
+    h.app.on_app_event(AppEvent::Db { target: EventTarget::Aux(a), generation: a, ev: DbEvent::Keys(Ok(other)) });
+    let view = h.app.relations_view(h.app.tab()).expect("the keys are read");
+    assert!(!view.missing, "dbo.orders is dbo.Orders there");
+    // Two tables that differ only in case: none is taken.
+    h.keys("q");
+    assert_eq!(label(&mut h, "select * from twin.dbo.ord|ers"), "Relations of twin.dbo.orders");
+    h.keys(" er");
+    let b = h.app.conns.aux(p, "twin").expect("a session of that database").id;
+    let twins = keys(NameRule::Exact, &[("dbo", "Orders"), ("dbo", "ORDERS")]);
+    h.app.on_app_event(AppEvent::Db { target: EventTarget::Aux(b), generation: b, ev: DbEvent::Keys(Ok(twins)) });
+    assert!(h.app.relations_view(h.app.tab()).expect("the keys are read").missing, "no guess between twins");
 }
 
 /// A DDL tab has the same entry: a name after REFERENCES leads to its table.
