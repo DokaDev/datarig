@@ -177,6 +177,8 @@ pub(crate) async fn meta_loop(
                     let result = ddl::load_ddl(&mut conn, s, &object).await;
                     DbEvent::Ddl { id, result }
                 }
+                // No table of MySQL's reads another's rows: a partition is no table of its own.
+                DbCommand::LoadChildren { id, .. } => DbEvent::Children { id, result: Ok(Default::default()) },
                 // Statements run on a tab's query session, never on the shared metadata one.
                 DbCommand::Execute { id, .. }
                 | DbCommand::Resume { id, .. }

@@ -580,3 +580,54 @@ async fn a_bounded_whole_table_read_gives_up_behind_a_lock() {
     holder.ok("SET lock_timeout = '2s'").await;
     holder.ok(&format!("ALTER TABLE {s}.zz_t ADD COLUMN w int")).await;
 }
+
+/// The children of a schema's tables: partitions at any depth with each table up the tree,
+/// tables inheriting from one (legacy inheritance), never a partitioned index's partitions nor
+/// a table of another schema. In schemas of its own, `zz_children_<pid>` and
+/// `zz_children_o_<pid>`, dropped when the test ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_children_of_partitioned_and_inherited_tables_are_read_from_the_catalog() {
+    let Some(url) = pg_url("the_children_of_partitioned_and_inherited_tables_are_read_from_the_catalog") else {
+        return;
+    };
+    let s = format!("zz_children_{}", std::process::id());
+    let o = format!("zz_children_o_{}", std::process::id());
+    let _g = Guard(url.clone(), format!("DROP SCHEMA IF EXISTS {s}, {o} CASCADE"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE SCHEMA {o}"),
+        format!("CREATE TABLE {s}.zz_events (d int NOT NULL) PARTITION BY RANGE (d)"),
+        format!(
+            "CREATE TABLE {s}.zz_events_a PARTITION OF {s}.zz_events FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (d)"
+        ),
+        format!("CREATE TABLE {s}.zz_events_a1 PARTITION OF {s}.zz_events_a FOR VALUES FROM (0) TO (5)"),
+        format!("CREATE INDEX zz_events_d ON {s}.zz_events (d)"),
+        format!("CREATE TABLE {s}.zz_p (id int)"),
+        format!("CREATE TABLE {s}.zz_c (x int) INHERITS ({s}.zz_p)"),
+        // Across schemas: neither side has the other in its schema.
+        format!("CREATE TABLE {o}.zz_far () INHERITS ({s}.zz_p)"),
+        format!("CREATE TABLE {o}.zz_r (id int)"),
+        format!("CREATE TABLE {s}.zz_q () INHERITS ({o}.zz_r)"),
+    ] {
+        c.ok(&sql).await;
+    }
+    let mut meta = Conn::open(&url, SessionRole::Meta, false).await;
+    meta.session.send(DbCommand::LoadChildren { id: 7, schema: s.clone() });
+    let DbEvent::Children { id: 7, result } = meta.wait(|e| matches!(e, DbEvent::Children { .. }), 20).await else {
+        unreachable!()
+    };
+    let got: Vec<(String, Vec<String>)> = result.unwrap().into_iter().collect();
+    let want = [
+        ("zz_c", vec!["zz_p"]),
+        ("zz_events_a", vec!["zz_events"]),
+        ("zz_events_a1", vec!["zz_events_a", "zz_events"]),
+    ]
+    .map(|(c, p)| (c.to_string(), p.into_iter().map(String::from).collect::<Vec<_>>()));
+    assert_eq!(got, want);
+    meta.session.send(DbCommand::LoadChildren { id: 8, schema: o.clone() });
+    let DbEvent::Children { id: 8, result } = meta.wait(|e| matches!(e, DbEvent::Children { .. }), 20).await else {
+        unreachable!()
+    };
+    assert_eq!(result, Ok(Default::default()), "children whose parents are in another schema");
+}

@@ -789,6 +789,15 @@ pub enum DbCommand {
         id: u64,
         object: DdlObject,
     },
+    /// The tables of schema `schema` whose rows a read of another table of it reads too: the
+    /// partitions of a partitioned table and the children of a table they inherit from
+    /// (PostgreSQL's `pg_inherits`, at any depth), each with those tables ([`Children`]).
+    /// Answered with [`DbEvent::Children`] of the same `id`. Read from the catalog only, never
+    /// opening a table. An engine without such tables answers none.
+    LoadChildren {
+        id: u64,
+        schema: String,
+    },
     /// Run statements in order, stopping at the first that fails; the last one's result is
     /// the run's answer (`Page`, `Done` or `Failed`). With more than one statement the
     /// session reports each one's start ([`DbEvent::Started`]) and, before the last, its end
@@ -1104,6 +1113,12 @@ pub enum ApplyError {
     Db(DbError),
 }
 
+/// The tables of a schema whose rows a read of another table of the schema reads too
+/// ([`DbCommand::LoadChildren`]): each such table by name, with the tables of the schema it
+/// is read with, nearest first (its parent, then the parent's parent, and so on; a table that
+/// inherits from several has each of them). Tables of other schemas are left out.
+pub type Children = BTreeMap<String, Vec<String>>;
+
 /// Why an export's statement may run ([`DbCommand::Export`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportGuard {
@@ -1343,6 +1358,7 @@ impl DbCommand {
             }
             DbCommand::LoadDdl { id, .. } => DbEvent::Ddl { id: *id, result: Err(error) },
             DbCommand::LoadTableKeys { id, .. } => DbEvent::TableKeys { id: *id, result: Err(error) },
+            DbCommand::LoadChildren { id, .. } => DbEvent::Children { id: *id, result: Err(error) },
             DbCommand::Execute { id, .. }
             | DbCommand::Resume { id, .. }
             | DbCommand::FetchMore { id }
@@ -1393,6 +1409,7 @@ impl DbCommand {
                 | DbCommand::LoadStructure { .. }
                 | DbCommand::LoadDdl { .. }
                 | DbCommand::LoadTableKeys { .. }
+                | DbCommand::LoadChildren { .. }
         )
     }
 }
@@ -1839,6 +1856,13 @@ pub enum DbEvent {
     Ddl {
         id: u64,
         result: Result<DdlSource, DbError>,
+    },
+    /// The answer to `DbCommand::LoadChildren` `id`: the tables of the schema read with another
+    /// of its tables, or why they could not be read (then they are not known: never taken for
+    /// none).
+    Children {
+        id: u64,
+        result: Result<Children, DbError>,
     },
     /// Where the session works, as the server says right after `Connected` of a session opened
     /// in a context of its own (`Capabilities::contexts`; none for the profile's

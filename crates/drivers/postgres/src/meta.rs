@@ -131,6 +131,7 @@ macro_rules! stats_bytes {
 
 #[macro_use]
 pub(crate) mod structure;
+pub(crate) mod children;
 pub(crate) mod ddl;
 pub(crate) mod extension_functions;
 pub(crate) mod keys;
@@ -260,6 +261,9 @@ pub(crate) async fn meta_loop(client: Client, mut link: Link, events: UnboundedS
                         Err(e) => Err(e),
                     };
                     DbEvent::Ddl { id, result }
+                }
+                DbCommand::LoadChildren { id, schema } => {
+                    DbEvent::Children { id, result: children::load_children(&client, &schema).await }
                 }
                 // Statements run on a tab's query session, never on the shared metadata one.
                 DbCommand::Execute { id, .. }

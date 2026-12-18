@@ -606,6 +606,7 @@ impl App {
             | DbEvent::Structure { .. }
             | DbEvent::Ddl { .. }
             | DbEvent::TableKeys { .. }
+            | DbEvent::Children { .. }
             | DbEvent::TypeKinds { .. }
             | DbEvent::ExtensionFunctions { .. }
             | DbEvent::Databases(_) => None,

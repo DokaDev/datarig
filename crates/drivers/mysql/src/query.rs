@@ -815,6 +815,7 @@ fn user_text(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::LoadStructure { .. }
         | DbCommand::LoadTableKeys { .. }
         | DbCommand::LoadDdl { .. }
+        | DbCommand::LoadChildren { .. }
         | DbCommand::MonitorTick { .. }
         | DbCommand::MonitorQueryText { .. }
         | DbCommand::MonitorReplication { .. }
@@ -853,6 +854,7 @@ fn user_written(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::LoadStructure { .. }
         | DbCommand::LoadTableKeys { .. }
         | DbCommand::LoadDdl { .. }
+        | DbCommand::LoadChildren { .. }
         | DbCommand::MonitorTick { .. }
         | DbCommand::MonitorQueryText { .. }
         | DbCommand::MonitorReplication { .. }
