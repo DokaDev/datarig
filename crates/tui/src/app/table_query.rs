@@ -225,6 +225,11 @@ pub struct TableQuery {
     /// The tab was opened (or used again) by following a key (`g d`, `g r`) with this filter:
     /// when the rows of its first run with it come and there are none, the status line says so.
     pub followed: Option<(String, super::follow_key::Way)>,
+    /// Another tab of the table applied changes that are in the table now: that tab's number
+    /// in the tab bar then, and the last run id sent by then. The rows held may be older; the
+    /// first page of a run sent later clears it (one sent before may have read the table as it
+    /// was).
+    pub changed_in: Option<(usize, u64)>,
 }
 
 impl TableQuery {
@@ -255,6 +260,7 @@ impl TableQuery {
             sorted: None,
             invisible_said: false,
             followed: None,
+            changed_in: None,
         }
     }
 
@@ -312,6 +318,7 @@ impl TableQuery {
         self.shown_run = self.statement.as_ref().filter(|(id, _)| *id == qid).map(|(_, s)| s.clone());
         self.failed = None;
         self.landed = Some(qid);
+        self.changed_in = self.changed_in.filter(|(_, after)| qid <= *after);
         self.shown.clone()
     }
 

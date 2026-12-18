@@ -33,6 +33,7 @@ struct Spec {
     icons: bool,
     backgrounds: bool,
     rows: Option<u64>,
+    changed: bool,
 }
 
 fn bar(w: &Words, s: &Spec) -> Bar {
@@ -73,6 +74,9 @@ fn bar(w: &Words, s: &Spec) -> Bar {
         },
         cols: Some(ColsM { full, short: format!("{shown}/{total}"), hidden: s.hidden }),
         rows,
+        changed: s.changed.then(|| {
+            (w.msg(&Msg::TableBarChanged { tab: "2".into() }), w.msg(&Msg::TableBarChangedKey { key: "Ctrl+E".into() }))
+        }),
         advanced: w.label(Label::TableBarAdvanced),
         focus: None,
         glyphs: Glyphs { filter: crate::icons::filter_status(s.icons), prev, next },
@@ -125,9 +129,13 @@ fn specs() -> Vec<Spec> {
         },
         Spec { chips: vec![("name = '\u{540d}\u{524d}\u{540d}\u{524d}\u{540d}\u{524d}'", false)], ..applied.clone() },
         Spec { icons: false, backgrounds: false, ..applied.clone() },
-        Spec { rows: None, ..applied },
+        Spec { rows: None, ..applied.clone() },
         // One short condition: counted, it is wider than it is written out.
         Spec { chips: vec![("x", false)], rows: Some(1), ..base.clone() },
+        // Another tab changed the table (a cap of its own: at the narrowest forms the field
+        // typed in is wider than the cap's mark, which the bar's hold covers).
+        Spec { changed: true, limit: Some(1000), ..applied },
+        Spec { changed: true, failed: true, ..base.clone() },
     ]
 }
 
@@ -179,6 +187,9 @@ fn every_width_fits_steps_are_monotone_and_nothing_applied_leaves() {
                     assert!(l.segs().any(|g| g.tone == Tone::Spinner), "spinner left: {what}");
                 }
                 assert!(has(&l, BarHit::Advanced), "no way to the dialog: {what}");
+                if s.changed && LEVELS[l.level].short < 7 {
+                    assert!(text(&l).contains(&m.changed.as_ref().unwrap().0), "changed left: {what}");
+                }
             }
         }
     }
@@ -558,4 +569,33 @@ fn the_glyph_form_stays_within_its_budget() {
             assert!(marks <= 16, "{lang:?} spec {k}: {marks} columns: {}", text(&l));
         }
     }
+}
+
+/// The notice that another tab changed the table: its key's words go before any condition or
+/// order key is shortened; what changed stays in every form but the last two (what is applied
+/// stays longer), in the warning colour.
+#[test]
+fn the_changed_notice_shortens_before_the_conditions() {
+    for lang in [Lang::En, Lang::Ko] {
+        let w = Words::new(lang);
+        let m = bar(&w, &Spec { changed: true, ..specs()[1].clone() });
+        let (what, key) = m.changed.clone().unwrap();
+        let whole = layout(&m, 250);
+        assert!(text(&whole).contains(&format!("{what} \u{00b7} {key}")), "{}", text(&whole));
+        let seg = whole.segs().find(|g| g.text == what).unwrap();
+        assert_eq!((seg.tone, seg.hit), (Tone::Warn, None));
+        for width in 30..=250 {
+            let l = layout(&m, width);
+            let lv = LEVELS[l.level];
+            if l.cut.is_some() || lv.order_more || lv.chips_more || lv.chips_count || lv.short > 0 {
+                assert!(!text(&l).contains(&key), "{lang:?} {width}: {}", text(&l));
+            }
+            if lv.short < 7 {
+                assert!(text(&l).contains(&what), "{lang:?} {width}: {}", text(&l));
+            }
+        }
+    }
+    let w = Words::new(Lang::En);
+    let m = bar(&w, &Spec { changed: true, ..specs()[1].clone() });
+    assert_eq!(text(&at_level(&m, 19, 200).unwrap()), "▼2 ↓2 L500 in tx changed in tab 2 | ⋯");
 }

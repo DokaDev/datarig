@@ -152,6 +152,7 @@
 "hint.next_page" = "다음 페이지"
 "hint.next_match" = "다음 일치"
 "hint.undo" = "되돌리기"
+"hint.read_again" = "다시 읽기"
 "hint.edit_keep" = "확정"
 "hint.edit_null" = "NULL로"
 "hint.edit_default" = "기본값"

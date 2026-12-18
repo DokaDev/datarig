@@ -804,6 +804,15 @@ values shown; a rollback drops them ("The transaction was rolled back; the appli
 gone"), and the Changes tab says so until the query runs again. See
 [Manual commit](manual-commit.md#editing-data).
 
+Once an Apply in a table tab is in the table (it committed, or the transaction it ran in did),
+every other open tab of that table on the same connection and database says so in its query bar:
+`changed in tab 2 · Ctrl+E reads again` (the number of the tab that applied, as the tab bar showed
+it then; the key is the run key). While it shows, the hint line at the bottom starts with that
+key, `Ctrl+E read again`, also where the bar is too narrow for it. Nothing is read again by itself: that tab may hold pending
+changes of its own, or the rows to compare. Running it clears the notice once its rows come. A
+rollback, an Apply that failed, and changes made by a console or another client are not noticed.
+See [Two tabs of one table](results.md#two-tabs-of-one-table).
+
 ## Leaving with changes pending
 
 Running a statement in the tab (its results are replaced), closing the tab and quitting ask

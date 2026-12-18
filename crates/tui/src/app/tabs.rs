@@ -345,6 +345,9 @@ pub struct TabSession {
     pub count_for: Option<usize>,
     /// How many of the user's transactions began in this tab (the open one's number).
     pub tx_epoch: u64,
+    /// An Apply the server confirmed wrote in the user's transaction with this number: its
+    /// commit marks the other tabs of the table, also once the rows the Apply changed are gone.
+    pub applied_in_tx: Option<u64>,
     /// The result's statement may be run again for the next page past its closed portal (the
     /// plain-`SELECT` allowlist), as found when the portal closed.
     pub rerun_ok: bool,
@@ -509,6 +512,7 @@ impl TabSession {
             classes: None,
             count_for: None,
             tx_epoch: 0,
+            applied_in_tx: None,
             rerun_ok: false,
             read_only: false,
             explain_rolled_back: false,
@@ -639,6 +643,9 @@ pub struct Tab {
     /// What became of an Apply's changes as its transaction or session ended: said once the
     /// event is handled (its own outcome would replace it).
     pub edit_said: Option<Notice>,
+    /// An Apply's changes reached the table (it committed, or the transaction it ran in did):
+    /// the other tabs of the table are marked once the event is handled.
+    pub wrote_table: bool,
     /// Where the tab's text is kept.
     pub doc: Doc,
     /// The results pane's place below the editor (a query tab).
@@ -824,6 +831,7 @@ impl Tab {
             cell_edit: None,
             peek: None,
             edit_said: None,
+            wrote_table: false,
             exec: TabSession::new(),
             status: None,
             doc: Doc::new(),
@@ -1141,6 +1149,9 @@ impl Tab {
         }
         self.exec.in_block = false;
         let epoch = self.exec.tx_epoch;
+        // Only a commit the app knows of puts an Apply's changes in the table.
+        let wrote = self.exec.applied_in_tx.take_if(|e| *e <= epoch);
+        self.wrote_table |= end == TxEnd::Committed && wrote == Some(epoch);
         let mut gone = None;
         for rs in self.row_results_mut() {
             gone = rs.tx_ended(epoch, end).or(gone);
@@ -1153,6 +1164,7 @@ impl Tab {
     /// What an Apply did in a transaction that has not ended yet goes from every result of the
     /// tab, said with `label` (the table may no longer hold it).
     fn applied_gone(&mut self, label: datarig_i18n::Label) {
+        self.exec.applied_in_tx = None;
         let mut gone = false;
         for rs in self.row_results_mut() {
             gone |= rs.edit.drop_uncommitted(label);

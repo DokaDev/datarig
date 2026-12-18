@@ -115,6 +115,7 @@ mod flows_structure;
 mod flows_tab_drag;
 mod flows_tab_list;
 mod flows_tab_titles;
+mod flows_table_changed;
 mod flows_table_estimate;
 mod flows_table_filter;
 mod flows_table_filter_keep;

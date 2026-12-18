@@ -1,0 +1,8 @@
+---
+source: crates/tui/tests/it/flows_table_changed.rs
+expression: out
+---
+160 |│ WHERE  email LIKE '%@example.com' ×  + │ ORDER BY + │ LIMIT none │ 3 cols │ 3 rows │ changed in tab 2 · Ctrl+E reads again                        ⋯ Advanced │|
+100 |│ WHERE  email LIKE '%@example.com' ×  + │ ORDER BY + │ LIMIT none │ 3 rows │ changed in tab 2   ⋯ │|
+ 80 |│ WHERE  email LIKE… ×  + │ ORDER + │ LIMIT none │ 3 rows │ changed in tab 2 ⋯ │|
+ 80 explorer |│▾ Connections 1       ││ ▼1 + │ 3 rows │ changed in tab 2                   ⋯ │|

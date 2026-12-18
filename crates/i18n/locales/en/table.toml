@@ -134,6 +134,8 @@
 "table.bar.counted_now" = "counted now"
 "table.bar.count_key" = "{key} count"
 "table.bar.rows_range" = "{from}–{to} of {total} rows"
+"table.bar.changed" = "changed in tab {tab}"
+"table.bar.changed_key" = "{key} reads again"
 "table.limit.refused" = "Limit refused: {why}"
 "table.limit.refused_short" = "limit refused"
 "table.limit.why.not_a_number" = "a limit is a whole number of rows, written in digits"
