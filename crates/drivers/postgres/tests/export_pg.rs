@@ -539,10 +539,11 @@ async fn wide_rows_after_narrow_ones_stay_in_byte_capped_batches() {
     assert!(c.exported(id).await.0.unwrap().complete);
 }
 
-/// A table read in one statement bounded so (`RepeatableBounded`) gives up behind another
-/// session's lock (`lock_timeout` in its own transaction), as a keyset chunk does; unbounded it
-/// waits as the session does (asked only to be still waiting, then let go). In a schema of its
-/// own, `zz_export_lock_<pid>`, dropped when the test ends.
+/// A table read in one statement bounded so (`RepeatableBounded`, and a view's agreed to with
+/// `ConfirmedBounded`) gives up behind another session's lock (`lock_timeout` in its own
+/// transaction), as a keyset chunk does, or sooner when the session's own wait is shorter;
+/// unbounded it waits as the session does (asked only to be still waiting, then let go). In a
+/// schema of its own, `zz_export_lock_<pid>`, dropped when the test ends.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bounded_whole_table_read_gives_up_behind_a_lock() {
     let Some(url) = pg_url("a_bounded_whole_table_read_gives_up_behind_a_lock") else { return };
@@ -552,6 +553,7 @@ async fn a_bounded_whole_table_read_gives_up_behind_a_lock() {
     c.ok(&format!("CREATE SCHEMA {s}")).await;
     c.ok(&format!("CREATE TABLE {s}.zz_t (id int PRIMARY KEY)")).await;
     c.ok(&format!("INSERT INTO {s}.zz_t VALUES (1), (2)")).await;
+    c.ok(&format!("CREATE VIEW {s}.zz_v AS SELECT id FROM {s}.zz_t")).await;
     let mut holder = Conn::open(&url, SessionRole::Query, false).await;
     holder.ok("BEGIN").await;
     holder.ok(&format!("LOCK TABLE {s}.zz_t IN ACCESS EXCLUSIVE MODE")).await;
@@ -564,6 +566,14 @@ async fn a_bounded_whole_table_read_gives_up_behind_a_lock() {
     assert!(matches!(result, Err(DbError::LockTimeout(_))), "{result:?}");
     assert!(!cancelled && rows.is_empty());
     assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(10), "{waited:?}");
+    // A view's read, agreed to (off the allowlist), is bounded the same way.
+    let view = format!("SELECT * FROM {s}.zz_v");
+    let started = Instant::now();
+    let (id, mut rx) = c.export(&view, ExportGuard::ConfirmedBounded, 2, 100);
+    let (_, rows, _) = drain(&mut rx).await;
+    let (result, _) = c.exported(id).await;
+    assert!(matches!(result, Err(DbError::LockTimeout(_))), "{result:?}");
+    assert!(rows.is_empty() && started.elapsed() < Duration::from_secs(10));
     // Unbounded: still waiting past the bound, and reads once the lock is let go.
     let (id, mut rx) = c.export(&sql, ExportGuard::Repeatable, 2, 100);
     tokio::time::sleep(Duration::from_secs(6)).await;
@@ -577,6 +587,20 @@ async fn a_bounded_whole_table_read_gives_up_behind_a_lock() {
     let (_, rows, _) = drain(&mut rx).await;
     assert_eq!(rows.len(), 2);
     assert!(c.exported(id).await.0.is_ok_and(|r| r.complete && r.rows == 2));
+    // A shorter wait of the session's own stays: it gives up after it, not after the bound.
+    holder.ok("BEGIN").await;
+    holder.ok(&format!("LOCK TABLE {s}.zz_t IN ACCESS EXCLUSIVE MODE")).await;
+    c.ok("SET lock_timeout = '1s'").await;
+    let started = Instant::now();
+    let (id, mut rx) = c.export(&sql, ExportGuard::RepeatableBounded, 2, 100);
+    let (_, rows, _) = drain(&mut rx).await;
+    let (result, _) = c.exported(id).await;
+    let waited = started.elapsed();
+    assert!(matches!(result, Err(DbError::LockTimeout(_))), "{result:?}");
+    assert!(rows.is_empty());
+    assert!(waited < Duration::from_secs(3), "the session's 1 s, not the bound: {waited:?}");
+    holder.ok("ROLLBACK").await;
+    c.ok("RESET lock_timeout").await;
     holder.ok("SET lock_timeout = '2s'").await;
     holder.ok(&format!("ALTER TABLE {s}.zz_t ADD COLUMN w int")).await;
 }

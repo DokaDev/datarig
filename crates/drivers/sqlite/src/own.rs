@@ -6,9 +6,9 @@
 //! changed, from one state of the file for the block's whole life); outside it, the statement is
 //! a transaction of its own, which ends with it, so no lock of the file is left once it answered.
 //! A wait for a file another connection locks is the session's (its lock wait limit, else
-//! [`crate::OWN_READS_WAIT`]), at most [`LOCK_WAIT_SECS`] for a whole table read that must not
-//! queue behind a lock ([`ExportGuard::RepeatableBounded`]; a keyset chunk keeps the session's
-//! wait, as before).
+//! [`crate::OWN_READS_WAIT`]), at most [`LOCK_WAIT_SECS`] for a whole read that must not queue
+//! behind a lock (`ExportGuard::RepeatableBounded` and `ConfirmedBounded`; a keyset chunk keeps
+//! the session's wait, as before).
 //!
 //! A count's time limit stops it at its next steps (the progress handler, as a cancel does):
 //! [`DbError::TimedOut`]. An export sends its rows to the export's channel a batch at a time,
@@ -151,12 +151,12 @@ pub(crate) type Exported = (Result<ExportRead, DbError>, bool);
 /// time ([`DbCommand::Export`](datarig_core::driver::DbCommand::Export)). A statement the
 /// classifier does not read as a read, or the library says writes, is refused before it runs; on
 /// a read-only session one the read-only policy refuses too. `guard` [`ExportGuard::repeatable`]:
-/// only one on the allowlist of statements the app runs again; [`ExportGuard::RepeatableBounded`]:
-/// the read waits at most [`LOCK_WAIT_SECS`] for a file another connection locks (the session's
+/// only one on the allowlist of statements the app runs again; `RepeatableBounded` and
+/// `ConfirmedBounded`: the read waits at most [`LOCK_WAIT_SECS`] for a file another connection locks (the session's
 /// busy timeout, when longer, is cut to it for the read and set back after it).
 pub(crate) fn export(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: ExportSink, batch: usize) -> Exported {
     let bound = Duration::from_secs(u64::from(LOCK_WAIT_SECS));
-    let longer = if guard == ExportGuard::RepeatableBounded {
+    let longer = if matches!(guard, ExportGuard::RepeatableBounded | ExportGuard::ConfirmedBounded) {
         match s.conn.pragma_query_value(None, "busy_timeout", |r| r.get::<_, i64>(0)) {
             Ok(ms) => Some(Duration::from_millis(u64::try_from(ms).unwrap_or(0))).filter(|w| *w > bound),
             // How long it would wait is not known: not run.

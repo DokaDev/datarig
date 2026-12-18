@@ -1140,6 +1140,10 @@ pub enum ExportGuard {
     ///
     /// [`LOCK_WAIT_SECS`]: crate::export::keyset::LOCK_WAIT_SECS
     RepeatableBounded,
+    /// As [`ExportGuard::Confirmed`] (the user agreed to its read, which the allowlist does not
+    /// take: a view's, whose query runs on the server), bounded as
+    /// [`ExportGuard::RepeatableBounded`] is.
+    ConfirmedBounded,
 }
 
 impl ExportGuard {
@@ -1151,7 +1155,7 @@ impl ExportGuard {
     /// Whether the read gives up behind a lock after
     /// [`LOCK_WAIT_SECS`](crate::export::keyset::LOCK_WAIT_SECS).
     pub fn bounded(self) -> bool {
-        matches!(self, ExportGuard::Keyset | ExportGuard::RepeatableBounded)
+        matches!(self, ExportGuard::Keyset | ExportGuard::RepeatableBounded | ExportGuard::ConfirmedBounded)
     }
 }
 
