@@ -6,7 +6,9 @@
 //! changed, from one state of the file for the block's whole life); outside it, the statement is
 //! a transaction of its own, which ends with it, so no lock of the file is left once it answered.
 //! A wait for a file another connection locks is the session's (its lock wait limit, else
-//! [`crate::OWN_READS_WAIT`]).
+//! [`crate::OWN_READS_WAIT`]), at most [`LOCK_WAIT_SECS`] for a whole read that must not queue
+//! behind a lock (`ExportGuard::RepeatableBounded` and `ConfirmedBounded`; a keyset chunk keeps
+//! the session's wait, as before).
 //!
 //! A count's time limit stops it at its next steps (the progress handler, as a cancel does):
 //! [`DbError::TimedOut`]. An export sends its rows to the export's channel a batch at a time,
@@ -21,6 +23,7 @@ use datarig_core::driver::{
     Cell, DbError, EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink, GroupCounts, PeekedRows,
     StorageClasses,
 };
+use datarig_core::export::keyset::LOCK_WAIT_SECS;
 use datarig_core::sql::risk::Class;
 use datarig_core::sql::risk::sqlite::{classify, repeatable};
 use rusqlite::types::ValueRef;
@@ -147,9 +150,36 @@ pub(crate) type Exported = (Result<ExportRead, DbError>, bool);
 /// Read every row of `sql` into `sink`, `batch` rows (and about [`EXPORT_BATCH_BYTES`]) at a
 /// time ([`DbCommand::Export`](datarig_core::driver::DbCommand::Export)). A statement the
 /// classifier does not read as a read, or the library says writes, is refused before it runs; on
-/// a read-only session one the read-only policy refuses too. `guard` [`ExportGuard::Repeatable`]:
-/// only one on the allowlist of statements the app runs again.
+/// a read-only session one the read-only policy refuses too. `guard` [`ExportGuard::repeatable`]:
+/// only one on the allowlist of statements the app runs again; `RepeatableBounded` and
+/// `ConfirmedBounded`: the read waits at most [`LOCK_WAIT_SECS`] for a file another connection locks (the session's
+/// busy timeout, when longer, is cut to it for the read and set back after it).
 pub(crate) fn export(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: ExportSink, batch: usize) -> Exported {
+    let bound = Duration::from_secs(u64::from(LOCK_WAIT_SECS));
+    let longer = if matches!(guard, ExportGuard::RepeatableBounded | ExportGuard::ConfirmedBounded) {
+        match s.conn.pragma_query_value(None, "busy_timeout", |r| r.get::<_, i64>(0)) {
+            Ok(ms) => Some(Duration::from_millis(u64::try_from(ms).unwrap_or(0))).filter(|w| *w > bound),
+            // How long it would wait is not known: not run.
+            Err(e) => return failed(db_error(e)),
+        }
+    } else {
+        None
+    };
+    if longer.is_some()
+        && let Err(e) = s.conn.busy_timeout(bound)
+    {
+        return failed(db_error(e));
+    }
+    let out = read_all(s, sql, guard, sink, batch);
+    // Set back failing leaves the shorter wait: the session gives up sooner, never later.
+    if let Some(wait) = longer {
+        let _ = s.conn.busy_timeout(wait);
+    }
+    out
+}
+
+/// [`export`] once its wait for a lock is set.
+fn read_all(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: ExportSink, batch: usize) -> Exported {
     let r = classify(sql);
     if s.read_only && (r.read_write || r.read_only().is_err()) {
         return (Err(DbError::ReadWriteRefused), false);
@@ -157,7 +187,7 @@ pub(crate) fn export(s: &mut Served<'_>, sql: &str, guard: ExportGuard, sink: Ex
     if r.class != Class::Read || r.writes || r.danger.is_some() {
         return (Err(DbError::NotSupported), false);
     }
-    if guard == ExportGuard::Repeatable
+    if guard.repeatable()
         && let Err(why) = repeatable(sql)
     {
         return (Err(DbError::NotRepeatable(why)), false);

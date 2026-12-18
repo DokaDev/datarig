@@ -443,6 +443,7 @@ pub(crate) fn serves(cmd: &DbCommand) -> bool {
             | DbCommand::LoadStructure { .. }
             | DbCommand::LoadTableKeys { .. }
             | DbCommand::LoadDdl { .. }
+            | DbCommand::LoadChildren { .. }
     )
 }
 
@@ -470,6 +471,8 @@ pub(crate) async fn answer(conn: &mut Conn, home: &str, cmd: DbCommand) -> DbEve
             DbEvent::TableKeys { id, result: structure::order_keys(conn, &schema, &table).await }
         }
         DbCommand::LoadDdl { id, object } => DbEvent::Ddl { id, result: ddl::ddl(conn, home, &object).await },
+        // No table of SQL Server's reads another's rows: a partition is no table of its own.
+        DbCommand::LoadChildren { id, .. } => DbEvent::Children { id, result: Ok(Default::default()) },
         cmd => cmd.not_supported(),
     }
 }

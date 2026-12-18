@@ -107,9 +107,9 @@ pub(crate) trait Family: Sync {
     /// schema in the question whether a statement's tables undo (empty: it always does).
     fn not_undone_global(&self) -> &'static str;
 
-    /// Keyset chunk `sql` (a plain `SELECT`) as it is sent: waiting at most
-    /// [`datarig_core::export::keyset::LOCK_WAIT_SECS`] for a metadata lock. `None` for a text
-    /// that does not start with `SELECT `: it is not sent unbounded.
+    /// Keyset chunk `sql` (a plain `SELECT`), or another export read bounded so, as it is sent:
+    /// waiting at most [`datarig_core::export::keyset::LOCK_WAIT_SECS`] for a metadata lock.
+    /// `None` for a text that does not start with `SELECT `: it is not sent unbounded.
     fn keyset_text(&self, sql: &str) -> Option<String>;
 
     /// What a table's structure statement reads on a server of version `v`.

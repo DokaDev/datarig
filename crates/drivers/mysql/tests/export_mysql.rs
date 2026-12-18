@@ -984,3 +984,51 @@ async fn a_mariadb_keyset_export_is_bounded() {
     a.disconnect().await.unwrap();
     assert_eq!(sent.last(), Some(&want), "{sent:?}");
 }
+
+/// A table read in one statement bounded so (`RepeatableBounded`) gives up behind another
+/// session's table lock as a keyset chunk does, with the lock wait error; unbounded it waits as
+/// the session does (asked only to be still waiting, then let go). In a database of its own,
+/// `zz_export_lock_<pid>`, dropped when the test ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bounded_whole_table_read_gives_up_behind_a_lock() {
+    let test = "a_bounded_whole_table_read_gives_up_behind_a_lock";
+    let Some((_, admin)) = urls(test) else { return };
+    let db = format!("zz_export_lock_{}", std::process::id());
+    struct Db(String, String);
+    impl Drop for Db {
+        fn drop(&mut self) {
+            drop_or_warn(&self.0, &format!("DROP DATABASE IF EXISTS {}", self.1));
+        }
+    }
+    let _db = Db(admin.clone(), db.clone());
+    let mut holder = side(&admin).await;
+    holder.query_drop(format!("DROP DATABASE IF EXISTS {db}")).await.unwrap();
+    holder.query_drop(format!("CREATE DATABASE {db}")).await.unwrap();
+    holder.query_drop(format!("CREATE TABLE {db}.zz_t (id INT PRIMARY KEY)")).await.unwrap();
+    holder.query_drop(format!("INSERT INTO {db}.zz_t VALUES (1), (2)")).await.unwrap();
+    let mut c = Conn::open(&admin, SessionRole::Query, "lockwait").await;
+    let sql = format!("SELECT * FROM {db}.zz_t");
+    holder.query_drop(format!("LOCK TABLES {db}.zz_t WRITE")).await.unwrap();
+    let started = Instant::now();
+    let (id, mut rx) = c.export(&sql, ExportGuard::RepeatableBounded, 2, 100);
+    let (_, rows, _) = drain(&mut rx).await;
+    let (result, cancelled) = c.exported(id).await;
+    let waited = started.elapsed();
+    assert!(matches!(result, Err(DbError::LockTimeout(_))), "{result:?}");
+    assert!(!cancelled && rows.is_empty());
+    assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(10), "{waited:?}");
+    // Unbounded: still waiting past the bound, and reads once the lock is let go.
+    let (id, mut rx) = c.export(&sql, ExportGuard::Repeatable, 2, 100);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(!c.answered(id), "the unbounded read waits as the session does");
+    holder.query_drop("UNLOCK TABLES").await.unwrap();
+    let (_, rows, _) = drain(&mut rx).await;
+    assert_eq!(rows.len(), 2);
+    assert!(c.exported(id).await.0.is_ok_and(|r| r.complete && r.rows == 2));
+    // Nothing in the way: the bounded read reads every row.
+    let (id, mut rx) = c.export(&sql, ExportGuard::RepeatableBounded, 2, 100);
+    let (_, rows, _) = drain(&mut rx).await;
+    assert_eq!(rows.len(), 2);
+    assert!(c.exported(id).await.0.is_ok_and(|r| r.complete && r.rows == 2));
+    holder.disconnect().await.unwrap();
+}

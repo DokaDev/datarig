@@ -10,10 +10,11 @@
 //! committed as it runs.
 //!
 //! A count, a value count and a peek wait for a lock another session holds at most
-//! [`COUNT_LOCK_WAIT`], a chunk of a keyset export at most [`LOCK_WAIT_SECS`] (a shorter wait
-//! of the session's own stays): `SET LOCK_TIMEOUT` before the statement, and the session's own
-//! wait (`@@LOCK_TIMEOUT`, read first) set again after it, whatever it came to. A count's time
-//! limit stops it as a cancel does, with TDS's attention signal ([`DbError::TimedOut`]).
+//! [`COUNT_LOCK_WAIT`], a chunk of a keyset export and an export bounded so at most
+//! [`LOCK_WAIT_SECS`] (a shorter wait of the session's own stays): `SET LOCK_TIMEOUT` before the
+//! statement, and the session's own wait (`@@LOCK_TIMEOUT`, read first) set again after it,
+//! whatever it came to. A count's time limit stops it as a cancel does, with TDS's attention
+//! signal ([`DbError::TimedOut`]).
 //!
 //! A value count of a column whose values the session's `TEXTSIZE` may cut is refused
 //! ([`DbError::ValuesMayBeCut`]); an export's columns say so, and the app refuses such values.
@@ -173,8 +174,9 @@ async fn showplan(s: &mut Served, id: u64, sql: &str) -> Result<String, Own> {
 }
 
 /// `DbCommand::Export`: every row of `sql` into `sink`, `batch` rows (and about
-/// [`EXPORT_BATCH_BYTES`]) at a time. A chunk of a keyset export gives up behind a lock after
-/// [`LOCK_WAIT_SECS`]; any other waits as the session does.
+/// [`EXPORT_BATCH_BYTES`]) at a time. A chunk of a keyset export, and a read that must not queue
+/// behind a lock ([`ExportGuard::bounded`]), gives up behind a lock after [`LOCK_WAIT_SECS`]; any
+/// other waits as the session does.
 pub(crate) async fn export(
     s: &mut Served,
     id: u64,
@@ -183,9 +185,9 @@ pub(crate) async fn export(
     sink: ExportSink,
     batch: usize,
 ) -> Next {
-    let read = match checked(s, sql, guard == ExportGuard::Repeatable) {
+    let read = match checked(s, sql, guard.repeatable()) {
         Err(e) => Err(Own::refused(e)),
-        Ok(()) if guard == ExportGuard::Keyset => {
+        Ok(()) if guard.bounded() => {
             let wait = Duration::from_secs(u64::from(LOCK_WAIT_SECS));
             match waits(s, wait).await {
                 Err(own) => Err(own),

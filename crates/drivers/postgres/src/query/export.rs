@@ -4,9 +4,10 @@
 //!
 //! Outside the user's block the statement runs in a read-only transaction of its own at `READ
 //! COMMITTED` ([`BEGIN_OWN_READ`], whatever the session's default: no predicate lock under a
-//! `SERIALIZABLE` one), with the session's search path when it is set per transaction and a
-//! keyset chunk's `lock_timeout`, committed after the last page: one statement, one snapshot
-//! (its portal's), nothing written whatever it calls. Inside the user's block it runs under the
+//! `SERIALIZABLE` one), with the session's search path when it is set per transaction and, for
+//! a keyset chunk or a read that must not queue behind a lock ([`ExportGuard::bounded`]), a
+//! `lock_timeout` of at most 5 s (a shorter one of the session's stays), committed after the
+//! last page: one statement, one snapshot (its portal's), nothing written whatever it calls. Inside the user's block it runs under the
 //! driver's savepoint ([`Env::savepoint`]), released after it and rolled back to when it fails
 //! or is cancelled, so the block is never aborted by it; an aborted block refuses it unasked.
 //! Outside it the allowlist's question goes first in a transaction of its own as well
@@ -67,12 +68,13 @@ pub(super) async fn export(
     if r.class != risk::Class::Read || r.writes {
         return Ok((Err(DbError::NotSupported), false));
     }
-    let check = match guard {
-        ExportGuard::Repeatable => match check_text(sql) {
+    let check = if guard.repeatable() {
+        match check_text(sql) {
             Ok(check) => Some(check),
             Err(why) => return Ok((Err(why), false)),
-        },
-        ExportGuard::Confirmed | ExportGuard::Keyset => None,
+        }
+    } else {
+        None
     };
     let max = i32::try_from(batch.max(1)).unwrap_or(i32::MAX);
     let sp = env.savepoint;
@@ -153,8 +155,8 @@ pub(super) async fn export(
     // Its own read-only transaction, opened in the request that parses the statement.
     let mut begin = vec![BEGIN_OWN_READ.to_string()];
     begin.extend(env.each_tx.iter().cloned());
-    if guard == ExportGuard::Keyset {
-        begin.push(format!("SET LOCAL lock_timeout = '{LOCK_WAIT_SECS}s'"));
+    if guard.bounded() {
+        begin.push(bounded_lock_wait());
     }
     let stmt = match prepared(client, link, env, s, sql, &begin).await? {
         Ok(stmt) => stmt,
@@ -181,6 +183,21 @@ pub(super) async fn export(
             (Err(error), cancelled)
         }
     })
+}
+
+/// The statement that makes the transaction's reads give up behind a lock after
+/// [`LOCK_WAIT_SECS`], or sooner when the session's own `lock_timeout` is shorter (a wait of 0
+/// is none, so it gets the bound). A block, not a `SELECT`: what runs before the statement
+/// returns no rows.
+fn bounded_lock_wait() -> String {
+    format!(
+        "DO $$BEGIN PERFORM pg_catalog.set_config('lock_timeout', CASE WHEN \
+         pg_catalog.current_setting('lock_timeout')::pg_catalog.interval OPERATOR(pg_catalog.>) \
+         '0'::pg_catalog.interval AND \
+         pg_catalog.current_setting('lock_timeout')::pg_catalog.interval OPERATOR(pg_catalog.<) \
+         '{LOCK_WAIT_SECS}s'::pg_catalog.interval THEN pg_catalog.current_setting('lock_timeout') \
+         ELSE '{LOCK_WAIT_SECS}s' END, true); END$$"
+    )
 }
 
 /// `sql` parsed as the unnamed statement after `before` (a transaction's start), refused when it

@@ -550,3 +550,102 @@ async fn a_filters_long_text_with_a_line_break_finds_its_row() {
     assert_eq!(run(&s, &mut rx, 5, &sql).await, Ok(vec![vec![text("1")]]));
     run(&s, &mut rx, 99, "DROP TABLE IF EXISTS dbo.zz_own_long").await.unwrap();
 }
+
+/// `DROP DATABASE` of database `db`, its sessions ended first.
+fn drop_db(db: &str) -> String {
+    format!(
+        "IF DB_ID(N'{db}') IS NOT NULL BEGIN ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; \
+         DROP DATABASE [{db}]; END"
+    )
+}
+
+/// Drops database `.1` through admin URL `.0` when it goes out of scope, on a thread and a
+/// runtime of its own (the test's may be unwinding), warning on stderr when it cannot.
+struct DropDb(String, String);
+
+impl Drop for DropDb {
+    fn drop(&mut self) {
+        let (admin, db) = (self.0.clone(), self.1.clone());
+        let done = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+            rt.block_on(async move {
+                let (a, mut arx) = open(&admin).await;
+                run(&a, &mut arx, 1, &drop_db(&db)).await.ok()
+            })
+        })
+        .join();
+        if !matches!(done, Ok(Some(_))) {
+            let _ = writeln!(std::io::stderr(), "warning: {} was not dropped", self.1);
+        }
+    }
+}
+
+/// A table read in one statement bounded so (`RepeatableBounded`) gives up behind another
+/// session's table lock after the app's wait, the session's own wait (none) set again after it;
+/// unbounded it waits as the session does (asked only to be still waiting, then let go). In a
+/// database of its own, `zz_export_lock_<pid>` (`DATARIG_TEST_MSSQL_ADMIN_URL`), dropped when
+/// the test ends.
+#[tokio::test]
+async fn a_bounded_whole_table_read_gives_up_behind_a_lock() {
+    let test = "a_bounded_whole_table_read_gives_up_behind_a_lock";
+    if url(test).is_none() {
+        return;
+    }
+    let Some(admin) = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED {test}: DATARIG_TEST_MSSQL_ADMIN_URL is unset");
+        return;
+    };
+    let db = format!("zz_export_lock_{}", std::process::id());
+    let in_db = format!("{}/{db}", admin.rsplit_once('/').expect("a URL with a database").0);
+    let _drop = DropDb(admin.clone(), db.clone());
+    {
+        let (a, mut arx) = open(&admin).await;
+        run(&a, &mut arx, 1, &drop_db(&db)).await.unwrap();
+        run(&a, &mut arx, 2, &format!("CREATE DATABASE [{db}]")).await.unwrap();
+    }
+    let (s, mut rx) = open(&in_db).await;
+    let (holder, mut hrx) = open(&in_db).await;
+    run(&s, &mut rx, 1, "CREATE TABLE dbo.zz_t (id int NOT NULL PRIMARY KEY)").await.unwrap();
+    run(&s, &mut rx, 2, "INSERT INTO dbo.zz_t VALUES (1), (2)").await.unwrap();
+    run(&holder, &mut hrx, 1, "BEGIN TRANSACTION; SELECT COUNT(*) FROM dbo.zz_t WITH (TABLOCKX, HOLDLOCK)")
+        .await
+        .unwrap();
+    let sql = "SELECT * FROM dbo.zz_t";
+    let started = Instant::now();
+    let (rows, result, cancelled) = exported(&s, &mut rx, 3, sql, ExportGuard::RepeatableBounded).await;
+    let waited = started.elapsed();
+    assert!(matches!(result, Err(DbError::LockTimeout(_))), "{result:?}");
+    assert!(!cancelled && rows.is_empty());
+    assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(10), "{waited:?}");
+    assert_eq!(run(&s, &mut rx, 4, "SELECT @@LOCK_TIMEOUT").await, Ok(vec![vec![text("-1")]]));
+    // Unbounded: still waiting past the bound, and reads once the lock is let go.
+    let (sink, mut batches) = tokio::sync::mpsc::channel(2);
+    s.send(DbCommand::Export { id: 5, sql: sql.into(), guard: ExportGuard::Repeatable, sink, batch: 2 });
+    let waiting = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            if let DbEvent::Exported { id: 5, .. } = next(&mut rx).await {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(waiting.is_err(), "the unbounded read waits as the session does");
+    run(&holder, &mut hrx, 2, "ROLLBACK").await.unwrap();
+    let mut rows = Vec::new();
+    while let Some(b) = batches.recv().await {
+        if let ExportBatch::Rows(r) = b {
+            rows.extend(r);
+        }
+    }
+    assert_eq!(rows.len(), 2);
+    loop {
+        if let DbEvent::Exported { id: 5, result, .. } = next(&mut rx).await {
+            assert!(result.is_ok_and(|r| r.complete && r.rows == 2));
+            break;
+        }
+    }
+    // Nothing in the way: the bounded read reads every row.
+    let (rows, result, _) = exported(&s, &mut rx, 6, sql, ExportGuard::RepeatableBounded).await;
+    assert_eq!(rows.len(), 2);
+    assert!(result.is_ok_and(|r| r.complete && r.rows == 2));
+}

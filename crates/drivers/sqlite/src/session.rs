@@ -399,6 +399,7 @@ fn meta_read(cmd: &DbCommand) -> bool {
             | DbCommand::LoadStructure { .. }
             | DbCommand::LoadTableKeys { .. }
             | DbCommand::LoadDdl { .. }
+            | DbCommand::LoadChildren { .. }
     )
 }
 
@@ -420,6 +421,8 @@ fn answer_meta(conn: &Connection, cmd: DbCommand) -> DbEvent {
             DbEvent::TableKeys { id, result: meta::order_keys(conn, &schema, &table) }
         }
         DbCommand::LoadDdl { id, object } => DbEvent::Ddl { id, result: meta::ddl(conn, &object) },
+        // No table of SQLite's reads another's rows.
+        DbCommand::LoadChildren { id, .. } => DbEvent::Children { id, result: Ok(Default::default()) },
         cmd => cmd.not_supported(),
     }
 }

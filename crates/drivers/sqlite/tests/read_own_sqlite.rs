@@ -8,7 +8,7 @@ use datarig_core::driver::{DbCommand, DbError, DbEvent, ExportBatch, ExportGuard
 use datarig_core::export::keyset::Keyset;
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::risk::sqlite::count_query;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, channel};
 
 /// A table of `n` rows, `i` from 1, with a composite key (`g`, `i`) and text.
@@ -221,4 +221,49 @@ async fn an_export_reads_only_and_stops_when_the_file_fails() {
     assert!(!read.complete);
     drop(session);
     assert_eq!(bytes(&path), before);
+}
+
+/// An export bounded so (`RepeatableBounded`) waits at most 5 s for a file another connection
+/// locks, whatever longer wait the profile gives the session, which is the session's again after
+/// it; unbounded it waits as the session does (asked only to be still waiting, then let go).
+#[tokio::test]
+async fn a_bounded_export_gives_up_behind_a_lock_after_the_bound() {
+    let dir = Scratch::new("bounded");
+    let path = dir.db("f.db", &table(5));
+    let (session, mut rx) = query(&profile(&path), options(10).lock_wait(Some(Duration::from_secs(30)))).await;
+    // A writer's exclusive lock (the file in its rollback journal mode): no reader gets in.
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let started = Instant::now();
+    let (rows, read) = export(&session, &mut rx, 1, "SELECT * FROM t", ExportGuard::RepeatableBounded).await;
+    let waited = started.elapsed();
+    assert!(matches!(read, Err(DbError::LockTimeout(_))), "{read:?}");
+    assert!(rows.is_empty());
+    // Well under the session's 30 s; a loaded CI machine overshoots SQLite's busy sleeps (10.3 s
+    // seen on macOS), so the upper limit only tells the bound from the session's wait.
+    assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(20), "{waited:?}");
+    execute_in(&session, 2, &["PRAGMA busy_timeout"], None, PagingMode::NoHold);
+    let Some(DbEvent::Page { rows, .. }) = answer(&mut rx, 2).await.pop() else { panic!("the session's wait") };
+    assert_eq!(rows, [[Some("30000".to_string())]]);
+    // Unbounded: still waiting past the bound, and reads once the lock is let go.
+    let (sink, mut batches) = channel(4);
+    session.send(DbCommand::Export {
+        id: 3,
+        sql: "SELECT * FROM t".into(),
+        guard: ExportGuard::Repeatable,
+        sink,
+        batch: 7,
+    });
+    let waiting = tokio::time::timeout(Duration::from_secs(6), rx.recv()).await;
+    assert!(waiting.is_err(), "the unbounded read waits as the session does: {waiting:?}");
+    other.execute_batch("ROLLBACK").unwrap();
+    let mut rows = Vec::new();
+    while let Some(b) = batches.recv().await {
+        if let ExportBatch::Rows(r) = b {
+            rows.extend(r);
+        }
+    }
+    assert_eq!(rows.len(), 5);
+    let DbEvent::Exported { id: 3, result: Ok(read), .. } = next(&mut rx).await else { panic!("the export's answer") };
+    assert!(read.complete && read.rows == 5);
 }

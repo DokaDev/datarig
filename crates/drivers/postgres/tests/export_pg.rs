@@ -538,3 +538,120 @@ async fn wide_rows_after_narrow_ones_stay_in_byte_capped_batches() {
     assert!(largest <= 2 * datarig_core::driver::EXPORT_BATCH_BYTES, "{largest}");
     assert!(c.exported(id).await.0.unwrap().complete);
 }
+
+/// A table read in one statement bounded so (`RepeatableBounded`, and a view's agreed to with
+/// `ConfirmedBounded`) gives up behind another session's lock (`lock_timeout` in its own
+/// transaction), as a keyset chunk does, or sooner when the session's own wait is shorter;
+/// unbounded it waits as the session does (asked only to be still waiting, then let go). In a
+/// schema of its own, `zz_export_lock_<pid>`, dropped when the test ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bounded_whole_table_read_gives_up_behind_a_lock() {
+    let Some(url) = pg_url("a_bounded_whole_table_read_gives_up_behind_a_lock") else { return };
+    let s = format!("zz_export_lock_{}", std::process::id());
+    let _g = Guard(url.clone(), format!("DROP SCHEMA IF EXISTS {s} CASCADE"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    c.ok(&format!("CREATE SCHEMA {s}")).await;
+    c.ok(&format!("CREATE TABLE {s}.zz_t (id int PRIMARY KEY)")).await;
+    c.ok(&format!("INSERT INTO {s}.zz_t VALUES (1), (2)")).await;
+    c.ok(&format!("CREATE VIEW {s}.zz_v AS SELECT id FROM {s}.zz_t")).await;
+    let mut holder = Conn::open(&url, SessionRole::Query, false).await;
+    holder.ok("BEGIN").await;
+    holder.ok(&format!("LOCK TABLE {s}.zz_t IN ACCESS EXCLUSIVE MODE")).await;
+    let sql = format!("SELECT * FROM {s}.zz_t");
+    let started = Instant::now();
+    let (id, mut rx) = c.export(&sql, ExportGuard::RepeatableBounded, 2, 100);
+    let (_, rows, _) = drain(&mut rx).await;
+    let (result, cancelled) = c.exported(id).await;
+    let waited = started.elapsed();
+    assert!(matches!(result, Err(DbError::LockTimeout(_))), "{result:?}");
+    assert!(!cancelled && rows.is_empty());
+    assert!(waited >= Duration::from_secs(4) && waited < Duration::from_secs(10), "{waited:?}");
+    // A view's read, agreed to (off the allowlist), is bounded the same way.
+    let view = format!("SELECT * FROM {s}.zz_v");
+    let started = Instant::now();
+    let (id, mut rx) = c.export(&view, ExportGuard::ConfirmedBounded, 2, 100);
+    let (_, rows, _) = drain(&mut rx).await;
+    let (result, _) = c.exported(id).await;
+    assert!(matches!(result, Err(DbError::LockTimeout(_))), "{result:?}");
+    assert!(rows.is_empty() && started.elapsed() < Duration::from_secs(10));
+    // Unbounded: still waiting past the bound, and reads once the lock is let go.
+    let (id, mut rx) = c.export(&sql, ExportGuard::Repeatable, 2, 100);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(!c.answered(id), "the unbounded read waits as the session does");
+    holder.ok("ROLLBACK").await;
+    let (_, rows, _) = drain(&mut rx).await;
+    assert_eq!(rows.len(), 2);
+    assert!(c.exported(id).await.0.is_ok_and(|r| r.complete && r.rows == 2));
+    // Nothing in the way: the bounded read reads every row, and leaves no transaction open.
+    let (id, mut rx) = c.export(&sql, ExportGuard::RepeatableBounded, 2, 100);
+    let (_, rows, _) = drain(&mut rx).await;
+    assert_eq!(rows.len(), 2);
+    assert!(c.exported(id).await.0.is_ok_and(|r| r.complete && r.rows == 2));
+    // A shorter wait of the session's own stays: it gives up after it, not after the bound.
+    holder.ok("BEGIN").await;
+    holder.ok(&format!("LOCK TABLE {s}.zz_t IN ACCESS EXCLUSIVE MODE")).await;
+    c.ok("SET lock_timeout = '1s'").await;
+    let started = Instant::now();
+    let (id, mut rx) = c.export(&sql, ExportGuard::RepeatableBounded, 2, 100);
+    let (_, rows, _) = drain(&mut rx).await;
+    let (result, _) = c.exported(id).await;
+    let waited = started.elapsed();
+    assert!(matches!(result, Err(DbError::LockTimeout(_))), "{result:?}");
+    assert!(rows.is_empty());
+    assert!(waited < Duration::from_secs(3), "the session's 1 s, not the bound: {waited:?}");
+    holder.ok("ROLLBACK").await;
+    c.ok("RESET lock_timeout").await;
+    holder.ok("SET lock_timeout = '2s'").await;
+    holder.ok(&format!("ALTER TABLE {s}.zz_t ADD COLUMN w int")).await;
+}
+
+/// The children of a schema's tables: partitions at any depth with each table up the tree,
+/// tables inheriting from one (legacy inheritance), never a partitioned index's partitions nor
+/// a table of another schema. In schemas of its own, `zz_children_<pid>` and
+/// `zz_children_o_<pid>`, dropped when the test ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_children_of_partitioned_and_inherited_tables_are_read_from_the_catalog() {
+    let Some(url) = pg_url("the_children_of_partitioned_and_inherited_tables_are_read_from_the_catalog") else {
+        return;
+    };
+    let s = format!("zz_children_{}", std::process::id());
+    let o = format!("zz_children_o_{}", std::process::id());
+    let _g = Guard(url.clone(), format!("DROP SCHEMA IF EXISTS {s}, {o} CASCADE"));
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE SCHEMA {o}"),
+        format!("CREATE TABLE {s}.zz_events (d int NOT NULL) PARTITION BY RANGE (d)"),
+        format!(
+            "CREATE TABLE {s}.zz_events_a PARTITION OF {s}.zz_events FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (d)"
+        ),
+        format!("CREATE TABLE {s}.zz_events_a1 PARTITION OF {s}.zz_events_a FOR VALUES FROM (0) TO (5)"),
+        format!("CREATE INDEX zz_events_d ON {s}.zz_events (d)"),
+        format!("CREATE TABLE {s}.zz_p (id int)"),
+        format!("CREATE TABLE {s}.zz_c (x int) INHERITS ({s}.zz_p)"),
+        // Across schemas: neither side has the other in its schema.
+        format!("CREATE TABLE {o}.zz_far () INHERITS ({s}.zz_p)"),
+        format!("CREATE TABLE {o}.zz_r (id int)"),
+        format!("CREATE TABLE {s}.zz_q () INHERITS ({o}.zz_r)"),
+    ] {
+        c.ok(&sql).await;
+    }
+    let mut meta = Conn::open(&url, SessionRole::Meta, false).await;
+    meta.session.send(DbCommand::LoadChildren { id: 7, schema: s.clone() });
+    let DbEvent::Children { id: 7, result } = meta.wait(|e| matches!(e, DbEvent::Children { .. }), 20).await else {
+        unreachable!()
+    };
+    let got: Vec<(String, Vec<String>)> = result.unwrap().into_iter().collect();
+    let want = [
+        ("zz_c", vec!["zz_p"]),
+        ("zz_events_a", vec!["zz_events"]),
+        ("zz_events_a1", vec!["zz_events_a", "zz_events"]),
+    ]
+    .map(|(c, p)| (c.to_string(), p.into_iter().map(String::from).collect::<Vec<_>>()));
+    assert_eq!(got, want);
+    meta.session.send(DbCommand::LoadChildren { id: 8, schema: o.clone() });
+    let DbEvent::Children { id: 8, result } = meta.wait(|e| matches!(e, DbEvent::Children { .. }), 20).await else {
+        unreachable!()
+    };
+    assert_eq!(result, Ok(Default::default()), "children whose parents are in another schema");
+}
