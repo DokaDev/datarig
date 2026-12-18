@@ -111,9 +111,17 @@ pub const MAX_ITEMS: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TableRef {
+    /// The part before the name (of a name of three or four parts, the one right before it).
     schema: Option<String>,
     name: String,
     alias: Option<String>,
+    /// Every part of the name, outermost first.
+    parts: Vec<String>,
+    /// Byte ranges of the name (all its parts) and of the alias.
+    span: (usize, usize),
+    alias_span: Option<(usize, usize)>,
+    /// The name is called in a FROM list (`generate_series(1, 3)`): a function, not a table.
+    call: bool,
 }
 
 /// The name a token stands for in dialect `d`: a quoted one as written (closed or not), a bare
@@ -138,16 +146,95 @@ const TABLE_INTRO: &[&str] = &["FROM", "JOIN", "UPDATE", "INTO", "TABLE", "STRAI
 const FROM_LIST_OK: &[&str] =
     &["AS", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS", "NATURAL", "LATERAL", "ONLY", "STRAIGHT_JOIN"];
 
-/// FROM/JOIN/UPDATE/INTO references with aliases (`x AS a`, `x a`) in the whole segment.
+/// Words a table name follows: the keywords of [`TABLE_INTRO`], `TABLES` (MySQL's `LOCK
+/// TABLES`), `USING` (`MERGE … USING`, PostgreSQL's `DELETE … USING`), `REFERENCES` and
+/// `MERGE` (SQL Server's `MERGE t`). Matched as words, as some dialects read some of them as
+/// names (SQL Server: `USING`).
+const REF_INTRO: &[&str] =
+    &["FROM", "JOIN", "STRAIGHT_JOIN", "UPDATE", "INTO", "TABLE", "TABLES", "USING", "REFERENCES", "MERGE"];
+/// Words after a table name that are not its alias, though a dialect may read them as names.
+const NOT_ALIAS: &[&str] = &[
+    "ADD",
+    "ALTER",
+    "APPLY",
+    "CROSS",
+    "DEFAULT",
+    "DROP",
+    "EXCEPT",
+    "FETCH",
+    "FOR",
+    "FORCE",
+    "FULL",
+    "GROUP",
+    "HAVING",
+    "IGNORE",
+    "IN",
+    "INNER",
+    "INTERSECT",
+    "JOIN",
+    "LEFT",
+    "LIMIT",
+    "LOCK",
+    "MODIFY",
+    "NATURAL",
+    "NOWAIT",
+    "OFFSET",
+    "ON",
+    "ORDER",
+    "OUTER",
+    "OUTPUT",
+    "OWNER",
+    "PARTITION",
+    "READ",
+    "RENAME",
+    "RETURNING",
+    "RIGHT",
+    "SELECT",
+    "SET",
+    "TABLESAMPLE",
+    "UNION",
+    "USE",
+    "VALUES",
+    "WHERE",
+    "WINDOW",
+    "WITH",
+    "WRITE",
+];
+
+/// Whether `t` is a word (keyword or bare name) among `words`, whatever its case.
+fn word(t: &Token, src: &str, words: &[&str]) -> bool {
+    t.is_word() && words.iter().any(|w| t.text(src).eq_ignore_ascii_case(w))
+}
+
+/// FROM/JOIN/UPDATE/INTO references with aliases (`x AS a`, `x a`) in the whole segment; a
+/// function called in a FROM list is left out.
 fn table_refs(d: Dialect, toks: &[Token], src: &str) -> Vec<TableRef> {
+    let mut refs = read_refs(d, toks, src);
+    refs.retain(|r| !r.call);
+    refs
+}
+
+/// The names written where a table goes ([`REF_INTRO`], or after a comma in a FROM list), with
+/// their aliases and where they are written: a name of up to four parts
+/// (`server.database.schema.name`), after `ONLY`, `LATERAL` or `IF [NOT] EXISTS`. A name called
+/// in a FROM list is marked as a call ([`TableRef::call`]).
+fn read_refs(d: Dialect, toks: &[Token], src: &str) -> Vec<TableRef> {
     let sig: Vec<&Token> = toks.iter().filter(|t| !t.is_trivia()).collect();
+    // A keyword is a part of a name next to a dot (SQLite's `temp.t`).
+    let part = |i: usize| {
+        sig.get(i).is_some_and(|t| {
+            is_name(t) || (t.kind == Tok::Keyword && sig.get(i + 1).is_some_and(|n| n.kind == Tok::Dot))
+        })
+    };
     let mut refs = Vec::new();
     let mut in_from = false;
     let mut i = 0;
     while i < sig.len() {
         let t = sig[i];
-        let starts_ref = if kw(t, src, &["FROM", "JOIN", "STRAIGHT_JOIN", "UPDATE", "INTO"]) {
-            in_from = kw(t, src, &["FROM", "JOIN", "STRAIGHT_JOIN"]);
+        let starts_ref = if word(t, src, REF_INTRO) {
+            // `USING (a, b)` lists columns, not tables.
+            in_from = word(t, src, &["FROM", "JOIN", "STRAIGHT_JOIN"])
+                || (word(t, src, &["USING"]) && sig.get(i + 1).is_some_and(|n| is_name(n)));
             true
         } else if t.kind == Tok::Comma && in_from {
             true
@@ -157,36 +244,55 @@ fn table_refs(d: Dialect, toks: &[Token], src: &str) -> Vec<TableRef> {
             }
             false
         };
+        let from_list = in_from;
         i += 1;
         if !starts_ref {
             continue;
         }
-        if i < sig.len() && kw(sig[i], src, &["ONLY", "LATERAL"]) {
+        if i < sig.len() && word(sig[i], src, &["ONLY", "LATERAL"]) {
             i += 1;
         }
-        if i >= sig.len() || !is_name(sig[i]) {
+        if i < sig.len() && word(sig[i], src, &["IF"]) {
+            i += 1;
+            if i < sig.len() && word(sig[i], src, &["NOT"]) {
+                i += 1;
+            }
+            if i < sig.len() && word(sig[i], src, &["EXISTS"]) {
+                i += 1;
+            }
+        }
+        if !part(i) {
             continue;
         }
-        let first = unquote(d, sig[i], src);
+        let first = i;
+        let mut parts = vec![unquote(d, sig[i], src)];
         i += 1;
-        let (schema, name) = if i + 1 < sig.len() && sig[i].kind == Tok::Dot && is_name(sig[i + 1]) {
-            let n = unquote(d, sig[i + 1], src);
+        while parts.len() < 4
+            && sig.get(i).is_some_and(|t| t.kind == Tok::Dot)
+            && sig.get(i + 1).is_some_and(|t| is_name(t) || t.kind == Tok::Keyword)
+        {
+            parts.push(unquote(d, sig[i + 1], src));
             i += 2;
-            (Some(first), n)
-        } else {
-            (None, first)
-        };
-        if i < sig.len() && kw(sig[i], src, &["AS"]) {
+        }
+        let span = (sig[first].start, sig[i - 1].end);
+        let name = parts[parts.len() - 1].clone();
+        let schema = parts.len().checked_sub(2).map(|k| parts[k].clone());
+        if from_list && sig.get(i).is_some_and(|t| t.kind == Tok::LParen) {
+            refs.push(TableRef { schema, name, alias: None, parts, span, alias_span: None, call: true });
+            continue;
+        }
+        let as_kw = sig.get(i).is_some_and(|t| word(t, src, &["AS"]));
+        if as_kw {
             i += 1;
         }
-        let alias = if i < sig.len() && is_name(sig[i]) {
-            let a = unquote(d, sig[i], src);
-            i += 1;
-            Some(a)
-        } else {
-            None
+        let (alias, alias_span) = match sig.get(i) {
+            Some(a) if is_name(a) && (as_kw || !(word(a, src, NOT_ALIAS) || word(a, src, REF_INTRO))) => {
+                i += 1;
+                (Some(unquote(d, a, src)), Some((a.start, a.end)))
+            }
+            _ => (None, None),
         };
-        refs.push(TableRef { schema, name, alias });
+        refs.push(TableRef { schema, name, alias, parts, span, alias_span, call: false });
     }
     refs
 }
@@ -1046,6 +1152,148 @@ fn in_table_position(before: &[&Token], src: &str) -> bool {
         }
     }
     false
+}
+
+/// What the name at the cursor of one statement stands for, to open the links of its table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NameAt {
+    /// A table (or view) the statement names: its parts as the server reads them (quoted ones
+    /// unquoted as written, bare ones folded by [`Dialect::fold`]), outermost first: `[name]`,
+    /// `[schema, name]`, `[database, schema, name]`, `[server, database, schema, name]`.
+    Table(Vec<String>),
+    /// A WITH query of the statement (its name).
+    WithQuery(String),
+    /// An alias (or table name used as a qualifier) that stands for more than one table in the
+    /// statement (its text).
+    Ambiguous(String),
+    /// Nothing that stands for a table.
+    Nothing,
+}
+
+/// What the name at byte `cursor` of `src` stands for: `src` is one statement (or the
+/// `;`-segment around the cursor), lexed in `d` from `state`.
+///
+/// The name is the one the cursor is on, else the one ending right at it (as after typing it).
+/// It stands for a table where a table is written (after FROM, JOIN, STRAIGHT_JOIN, a comma
+/// of a FROM list, UPDATE, INTO, TABLE, USING, REFERENCES, MERGE; any part of it), as the
+/// alias declared there, as an alias used bare (MySQL's `DELETE o FROM orders o`), or as the
+/// qualifier of a column (`o.id`, `orders.id`, `shop.orders.id`; the cursor on the column
+/// too). A qualifier is an alias first, else the name of a table read without one. An
+/// unqualified name of a WITH query of the statement stands for that query. A bare column, a
+/// function, a keyword, a literal or a comment stands for nothing: no column is matched to a
+/// table.
+pub fn name_at(d: Dialect, src: &str, state: LexState, cursor: usize) -> NameAt {
+    let toks = lex_from(src, d, state);
+    let sig: Vec<&Token> = toks.iter().filter(|t| !t.is_trivia()).collect();
+    let dot = |i: Option<usize>| i.and_then(|i| sig.get(i)).is_some_and(|t| t.kind == Tok::Dot);
+    // A name, or a keyword written as a part of one (SQLite's `temp.t`).
+    let part =
+        |i: usize| is_name(sig[i]) || (sig[i].kind == Tok::Keyword && (dot(Some(i + 1)) || dot(i.checked_sub(1))));
+    let Some(k) = (0..sig.len())
+        .find(|&i| part(i) && sig[i].start <= cursor && cursor < sig[i].end)
+        .or_else(|| (0..sig.len()).find(|&i| part(i) && sig[i].end == cursor))
+    else {
+        return NameAt::Nothing;
+    };
+    let all = read_refs(d, &toks, src);
+    let refs: Vec<&TableRef> = all.iter().filter(|r| !r.call).collect();
+    let ctes = with_queries(d, &toks, src);
+    let cte = |name: &str| ctes.iter().find(|c| c.name.eq_ignore_ascii_case(name)).map(|c| c.name.clone());
+    let target = |r: &TableRef| match cte(&r.name) {
+        Some(c) if r.parts.len() == 1 => NameAt::WithQuery(c),
+        _ => NameAt::Table(r.parts.clone()),
+    };
+    // The tables `found` stand for: one, or several (`text` is then ambiguous), or none.
+    let pick = |found: Vec<&TableRef>, text: &str| {
+        let mut targets: Vec<NameAt> = Vec::new();
+        for t in found.into_iter().map(target) {
+            if !targets.contains(&t) {
+                targets.push(t);
+            }
+        }
+        match targets.len() {
+            0 => NameAt::Nothing,
+            1 => targets.remove(0),
+            _ => NameAt::Ambiguous(text.to_string()),
+        }
+    };
+    let aliased = |q: &str| -> Vec<&TableRef> {
+        refs.iter().copied().filter(|r| r.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(q))).collect()
+    };
+    let at = sig[k].start;
+
+    // Where a table is written. A name of one part that is an alias of another table there
+    // stands for that table (SQL Server's `UPDATE o SET … FROM orders o`).
+    if let Some(r) = all.iter().find(|r| r.span.0 <= at && at < r.span.1) {
+        if r.call {
+            return NameAt::Nothing;
+        }
+        if r.parts.len() == 1 && r.alias.is_none() && cte(&r.name).is_none() {
+            let other = aliased(&r.name);
+            if !other.is_empty() {
+                return pick(other, sig[k].text(src));
+            }
+        }
+        return target(r);
+    }
+    // Where an alias is declared.
+    if let Some(r) = refs.iter().find(|r| r.alias_span.is_some_and(|(a, b)| a <= at && at < b)) {
+        return target(r);
+    }
+
+    // The chain of names (`a.b.c`) the name is in.
+    let (mut first, mut last) = (k, k);
+    while first >= 2 && dot(Some(first - 1)) && part(first - 2) {
+        first -= 2;
+    }
+    while last + 2 < sig.len() && dot(Some(last + 1)) && part(last + 2) {
+        last += 2;
+    }
+    // Qualified by something other than a name (`(…).x`, SQL Server's `a..b`).
+    if dot(first.checked_sub(1)) {
+        return NameAt::Nothing;
+    }
+    let chain: Vec<&Token> = sig[first..=last].iter().step_by(2).copied().collect();
+    // The qualifier: all but the column, or the whole chain when a dot ends it (`o.` typed).
+    let qualifier = if chain.len() > 1 {
+        &chain[..chain.len() - 1]
+    } else if dot(Some(last + 1)) {
+        &chain[..]
+    } else {
+        &chain[..0]
+    };
+    if let [q0, ..] = qualifier {
+        let q: Vec<String> = qualifier.iter().map(|t| unquote(d, t, src)).collect();
+        let text = &src[q0.start..qualifier[qualifier.len() - 1].end];
+        let by_alias = if q.len() == 1 { aliased(&q[0]) } else { Vec::new() };
+        let found = if by_alias.is_empty() {
+            refs.iter()
+                .copied()
+                .filter(|r| {
+                    r.alias.is_none()
+                        && r.parts.len() >= q.len()
+                        && r.parts[r.parts.len() - q.len()..].iter().zip(&q).all(|(p, q)| p.eq_ignore_ascii_case(q))
+                })
+                .collect()
+        } else {
+            by_alias
+        };
+        return pick(found, text);
+    }
+
+    // A bare name: a WITH query where it is declared (`WITH x AS (`, `WITH x(a, b) AS (`), or
+    // an alias of the statement.
+    let here = unquote(d, sig[k], src);
+    if let Some(c) = cte(&here) {
+        let next = match sig.get(k + 1) {
+            Some(t) if t.kind == Tok::LParen => matching_paren(&sig, k + 1) + 1,
+            _ => k + 1,
+        };
+        if sig.get(next).is_some_and(|t| word(t, src, &["AS"])) {
+            return NameAt::WithQuery(c);
+        }
+    }
+    pick(aliased(&here), sig[k].text(src))
 }
 
 #[cfg(test)]
