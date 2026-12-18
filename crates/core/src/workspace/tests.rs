@@ -959,3 +959,58 @@ fn a_tab_kept_as_its_text_is_written_back_as_it_was() {
     assert_eq!(load(&dir).state, s);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Two tabs of one table, and one table read from two databases: each tab's keys this version
+/// cannot read, and its query that could not be read, stay with that tab when it is written.
+#[test]
+fn tabs_of_one_table_keep_their_own_kept_keys() {
+    let dir = temp_dir("same-table");
+    let p = ProfileId::new();
+    let tab = |id: &str, keys: &str| {
+        format!(
+            "[[tabs]]\nid = \"{id}\"\nkind = \"table\"\nprofile = \"{p}\"\nschema = \"shop\"\ntable = \"orders\"\n{keys}\n"
+        )
+    };
+    let text = format!(
+        "version = 3\nactive = 0\n\n{}\n{}\n{}",
+        tab("aaaa", "filter = \"id > 1\"\nfuture = \"a\""),
+        tab("bbbb", "filter = 7\nfuture = \"b\""),
+        tab("cccc", "order = \"id DESC\"\ncontext = { database = \"archive\" }"),
+    );
+    fs::write(dir.join(FILE), &text).unwrap();
+    let l = load(&dir);
+    assert_eq!(l.state.tabs.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["aaaa", "bbbb", "cccc"]);
+    let check = || {
+        let written = fs::read_to_string(dir.join(FILE)).unwrap();
+        let doc: toml::Table = written.parse().unwrap();
+        let tabs = doc["tabs"].as_array().unwrap();
+        assert_eq!(tabs[0]["filter"].as_str(), Some("id > 1"), "{written}");
+        assert_eq!(tabs[0]["future"].as_str(), Some("a"), "{written}");
+        assert_eq!(tabs[1]["filter"].as_integer(), Some(7), "{written}");
+        assert_eq!(tabs[1]["future"].as_str(), Some("b"), "{written}");
+        assert_eq!(tabs[2]["order"].as_str(), Some("id DESC"), "{written}");
+        assert!(tabs[2].get("future").is_none(), "{written}");
+        assert!(tabs[2].get("filter").is_none(), "{written}");
+    };
+    save(&dir, &l.state).unwrap();
+    check();
+    // And again, from what was written.
+    save(&dir, &load(&dir).state).unwrap();
+    check();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Two table tabs with one id (a file edited by hand): the later one reads with an id of its own.
+#[test]
+fn a_table_id_listed_twice_is_given_to_the_first_tab_only() {
+    let dir = temp_dir("table-twin");
+    let p = ProfileId::new();
+    let tab = format!("[[tabs]]\nid = \"aaaa\"\nkind = \"table\"\nprofile = \"{p}\"\nschema = \"s\"\ntable = \"t\"\n");
+    fs::write(dir.join(FILE), format!("version = 3\nactive = 0\n\n{tab}\n{tab}")).unwrap();
+    let l = load(&dir);
+    assert_eq!(l.state.tabs.len(), 2);
+    assert_eq!(l.state.tabs[0].id, "aaaa");
+    assert_ne!(l.state.tabs[1].id, "aaaa");
+    assert!(valid_id(&l.state.tabs[1].id));
+    let _ = fs::remove_dir_all(&dir);
+}

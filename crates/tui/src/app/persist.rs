@@ -256,6 +256,9 @@ impl App {
             let table = super::tabs::TableRef { schema: schema.clone(), name: name.clone() };
             let query = table.query(self.profile_language(profile).dialect());
             let mut tab = Tab::new(TabId(0), TabKind::Table, profile, Editor::new(&query));
+            // Its own id: the next save finds what the file kept for this tab, not for another
+            // tab of the same table.
+            tab.doc.console_id = t.id.clone();
             tab.doc.saved = query;
             tab.doc.written = true;
             tab.doc.table = Some(table);
