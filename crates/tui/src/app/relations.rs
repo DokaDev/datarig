@@ -859,7 +859,7 @@ impl App {
         let object = t.doc.ddl.as_ref().and_then(|d| ddl_schema(&d.object));
         let own = match object.or(self.tab_path(t).first().map(String::as_str)) {
             Some(s) => s == schema,
-            None => self.tab_dialect(t.id) == Dialect::Sqlite && schema == SQLITE_MAIN,
+            None => self.tab_dialect(t.id).file_schema() == Some(schema.as_str()),
         };
         if own { name.clone() } else { format!("{schema}.{name}") }
     }
@@ -896,9 +896,6 @@ fn ddl_schema(o: &datarig_core::driver::ddl::DdlObject) -> Option<&str> {
     }
 }
 
-/// The schema of an SQLite file's own tables.
-const SQLITE_MAIN: &str = "main";
-
 /// Where name `at` of a tab in dialect `d` leads: the table as `keys` spell it (as written
 /// while they are not read), and on SQL Server the database it is in when that is not the tab's
 /// own (`own`). An unqualified name is looked up along `path`; with no path, in the one schema
@@ -923,28 +920,29 @@ fn find_editor_table(
         NameAt::Table(parts) => parts,
     };
     let name = parts.join(".");
-    let server = d == Dialect::Mssql;
-    let (database, schema, table) = match (d, parts.as_slice()) {
-        (_, [t]) => (None, None, t.clone()),
-        (_, [s, t]) => (None, Some(s.clone()), t.clone()),
-        (Dialect::Postgres | Dialect::Mssql, [db, s, t]) => (Some(db.clone()), Some(s.clone()), t.clone()),
-        // A linked server's: PostgreSQL has none.
-        (Dialect::Mssql, _) => {
+    let others = d.names_other_databases();
+    let ignore_case = d.names_ignore_case();
+    let (database, schema, table) = match parts.as_slice() {
+        [t] => (None, None, t.clone()),
+        [s, t] => (None, Some(s.clone()), t.clone()),
+        [db, s, t] if d.table_name_parts() >= 3 => (Some(db.clone()), Some(s.clone()), t.clone()),
+        // A linked server's.
+        p if others && p.len() <= d.table_name_parts() => {
             return Err(said(Label::MenuOffOtherServer, Msg::RelationsEditorOtherServer { name }));
         }
         _ => return Err(no_table()),
     };
     // SQL Server's `db..t`: the default schema.
     let schema = schema.filter(|s| !s.is_empty());
-    if d == Dialect::Sqlite && schema.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("temp")) {
+    if d.temp_schema().zip(schema.as_deref()).is_some_and(|(temp, s)| s.eq_ignore_ascii_case(temp)) {
         return Err(said(Label::MenuOffTemporaryTable, Msg::RelationsEditorTemporaryFile { name }));
     }
-    if server && table.starts_with('#') {
+    if d.temp_name_prefix().is_some_and(|p| table.starts_with(p)) {
         return Err(said(Label::MenuOffTemporaryTable, Msg::RelationsEditorTemporary { name }));
     }
     if let Some(db) = database {
-        let same = if server { db.eq_ignore_ascii_case(own) } else { db == own };
-        match (same, server) {
+        let same = if ignore_case { db.eq_ignore_ascii_case(own) } else { db == own };
+        match (same, others) {
             (true, _) => {}
             // Another database's keys are read when its Relations tab opens: it says what it finds.
             (false, true) => {
@@ -960,9 +958,7 @@ fn find_editor_table(
     }
     let Some(k) = keys else {
         // Not read: the tab opens and says why it shows nothing.
-        let schema = schema
-            .or_else(|| path.first().cloned())
-            .or_else(|| (d == Dialect::Sqlite).then(|| SQLITE_MAIN.to_string()));
+        let schema = schema.or_else(|| path.first().cloned()).or_else(|| d.file_schema().map(str::to_string));
         return match schema {
             Some(schema) => Ok((None, TableRef { schema, name: table })),
             None => Err(Box::new((Label::MenuOffKeysNotRead, Notice::new(Label::RelationsNotYet, Level::Info)))),
@@ -984,7 +980,7 @@ fn find_editor_table(
         false => schemas.iter().find_map(|s| k.table_id(s, &table)).into_iter().collect(),
     };
     // SQL Server's default collations ignore case: one table that matches so is the one.
-    if found.is_empty() && server {
+    if found.is_empty() && ignore_case {
         found = k
             .tables()
             .filter(|(_, t)| {

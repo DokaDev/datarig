@@ -393,6 +393,61 @@ impl Dialect {
         }
     }
 
+    /// The schema of a database file's own tables, where the engine names one (SQLite's `main`).
+    pub fn file_schema(self) -> Option<&'static str> {
+        match self {
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Mssql => None,
+            Self::Sqlite => Some("main"),
+        }
+    }
+
+    /// The schema temporary tables live in, where they have one of their own (SQLite's `temp`).
+    pub fn temp_schema(self) -> Option<&'static str> {
+        match self {
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Mssql => None,
+            Self::Sqlite => Some("temp"),
+        }
+    }
+
+    /// What a temporary table's name starts with, where it says so (SQL Server's `#`).
+    pub fn temp_name_prefix(self) -> Option<char> {
+        match self {
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => None,
+            Self::Mssql => Some('#'),
+        }
+    }
+
+    /// The most parts a table's name may have in a statement: `schema.table`, with
+    /// `database.schema.table` (PostgreSQL: the session's own database only) and SQL Server's
+    /// `server.database.schema.table`. In MySQL and MariaDB the database is the schema.
+    pub fn table_name_parts(self) -> usize {
+        match self {
+            Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => 2,
+            Self::Postgres => 3,
+            Self::Mssql => 4,
+        }
+    }
+
+    /// Whether a statement may name another database's tables (`db.schema.table`) and a linked
+    /// server's: SQL Server.
+    pub fn names_other_databases(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => false,
+            Self::Mssql => true,
+        }
+    }
+
+    /// Whether names that differ only in case are one name unless the catalogue says otherwise:
+    /// SQL Server, whose default collations ignore case (a database or table of a
+    /// case-sensitive collation keeps its case, so a match ignoring case is taken only when it
+    /// is the only one).
+    pub fn names_ignore_case(self) -> bool {
+        match self {
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => false,
+            Self::Mssql => true,
+        }
+    }
+
     /// Whether table hints may follow a table name in parentheses without `WITH`
     /// (`FROM orders (NOLOCK)`), so a name followed by `(` in a FROM list is not always a call:
     /// SQL Server's older form.
