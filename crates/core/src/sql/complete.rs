@@ -122,6 +122,9 @@ struct TableRef {
     alias_span: Option<(usize, usize)>,
     /// The name is called in a FROM list (`generate_series(1, 3)`): a function, not a table.
     call: bool,
+    /// The name is what UPDATE or DELETE (`DELETE FROM`) writes to, where an alias of another
+    /// table may stand (`UPDATE o SET … FROM orders o`).
+    target: bool,
 }
 
 /// The name a token stands for in dialect `d`: a quoted one as written (closed or not), a bare
@@ -201,6 +204,47 @@ const NOT_ALIAS: &[&str] = &[
     "WRITE",
 ];
 
+/// SQL Server's table hints that may be written in parentheses right after a table's name,
+/// without `WITH` (`FROM orders (NOLOCK)`), besides `INDEX(…)` and `INDEX = …`.
+const TABLE_HINTS: &[&str] = &[
+    "HOLDLOCK",
+    "NOEXPAND",
+    "NOLOCK",
+    "NOWAIT",
+    "PAGLOCK",
+    "READCOMMITTED",
+    "READPAST",
+    "READUNCOMMITTED",
+    "REPEATABLEREAD",
+    "ROWLOCK",
+    "SERIALIZABLE",
+    "TABLOCK",
+    "TABLOCKX",
+    "UPDLOCK",
+    "XLOCK",
+];
+
+/// Whether `inner` (what parentheses hold) is a list of SQL Server table hints only.
+fn table_hints(inner: &[&Token], src: &str) -> bool {
+    let mut j = 0;
+    while j < inner.len() {
+        let t = inner[j];
+        if word(t, src, &["INDEX"]) {
+            j += 1;
+            match inner.get(j) {
+                Some(p) if p.kind == Tok::LParen => j = matching_paren(inner, j) + 1,
+                Some(p) if p.text(src) == "=" => j += 2,
+                _ => return false,
+            }
+        } else if t.kind == Tok::Comma || word(t, src, TABLE_HINTS) {
+            j += 1;
+        } else {
+            return false;
+        }
+    }
+    !inner.is_empty()
+}
+
 /// Whether `t` is a word (keyword or bare name) among `words`, whatever its case.
 fn word(t: &Token, src: &str, words: &[&str]) -> bool {
     t.is_word() && words.iter().any(|w| t.text(src).eq_ignore_ascii_case(w))
@@ -231,11 +275,16 @@ fn read_refs(d: Dialect, toks: &[Token], src: &str) -> Vec<TableRef> {
     let mut i = 0;
     while i < sig.len() {
         let t = sig[i];
+        let update = word(t, src, &["UPDATE"]);
+        // MySQL's `ON DUPLICATE KEY UPDATE` sets columns.
+        let duplicate_key =
+            update && i >= 2 && word(sig[i - 1], src, &["KEY"]) && word(sig[i - 2], src, &["DUPLICATE"]);
+        let target = update || (word(t, src, &["FROM"]) && i >= 1 && word(sig[i - 1], src, &["DELETE"]));
         let starts_ref = if word(t, src, REF_INTRO) {
             // `USING (a, b)` lists columns, not tables.
             in_from = word(t, src, &["FROM", "JOIN", "STRAIGHT_JOIN"])
                 || (word(t, src, &["USING"]) && sig.get(i + 1).is_some_and(|n| is_name(n)));
-            true
+            !duplicate_key
         } else if t.kind == Tok::Comma && in_from {
             true
         } else {
@@ -249,7 +298,8 @@ fn read_refs(d: Dialect, toks: &[Token], src: &str) -> Vec<TableRef> {
         if !starts_ref {
             continue;
         }
-        if i < sig.len() && word(sig[i], src, &["ONLY", "LATERAL"]) {
+        // PostgreSQL's `FOR UPDATE OF t`.
+        if i < sig.len() && (word(sig[i], src, &["ONLY", "LATERAL"]) || (update && word(sig[i], src, &["OF"]))) {
             i += 1;
         }
         if i < sig.len() && word(sig[i], src, &["IF"]) {
@@ -278,7 +328,13 @@ fn read_refs(d: Dialect, toks: &[Token], src: &str) -> Vec<TableRef> {
         let name = parts[parts.len() - 1].clone();
         let schema = parts.len().checked_sub(2).map(|k| parts[k].clone());
         if from_list && sig.get(i).is_some_and(|t| t.kind == Tok::LParen) {
-            refs.push(TableRef { schema, name, alias: None, parts, span, alias_span: None, call: true });
+            // SQL Server's hints without `WITH` (`orders (NOLOCK)`) are no call.
+            let close = matching_paren(&sig, i);
+            let hints = matches!(d, Dialect::Mssql) && table_hints(&sig[i + 1..close.min(sig.len())], src);
+            if hints {
+                i = close + 1;
+            }
+            refs.push(TableRef { schema, name, alias: None, parts, span, alias_span: None, call: !hints, target });
             continue;
         }
         let as_kw = sig.get(i).is_some_and(|t| word(t, src, &["AS"]));
@@ -292,7 +348,7 @@ fn read_refs(d: Dialect, toks: &[Token], src: &str) -> Vec<TableRef> {
             }
             _ => (None, None),
         };
-        refs.push(TableRef { schema, name, alias, parts, span, alias_span, call: false });
+        refs.push(TableRef { schema, name, alias, parts, span, alias_span, call: false, target });
     }
     refs
 }
@@ -1170,19 +1226,65 @@ pub enum NameAt {
     Nothing,
 }
 
-/// What the name at byte `cursor` of `src` stands for: `src` is one statement (or the
-/// `;`-segment around the cursor), lexed in `d` from `state`.
+/// What the name at byte `cursor` of `src` stands for, `src` lexed in `d` from `state`. Only the
+/// statement around the cursor is read: `src` is cut at the statement ends around it (`;`, a
+/// client command, and on SQL Server a `GO` line).
 ///
-/// The name is the one the cursor is on, else the one ending right at it (as after typing it).
+/// The name is the one the cursor is on; with `after_word` (Insert mode, the cursor after the
+/// word just typed), else the one ending right at it.
 /// It stands for a table where a table is written (after FROM, JOIN, STRAIGHT_JOIN, a comma
 /// of a FROM list, UPDATE, INTO, TABLE, USING, REFERENCES, MERGE; any part of it), as the
 /// alias declared there, as an alias used bare (MySQL's `DELETE o FROM orders o`), or as the
 /// qualifier of a column (`o.id`, `orders.id`, `shop.orders.id`; the cursor on the column
-/// too). A qualifier is an alias first, else the name of a table read without one. An
+/// too). A qualifier is an alias first, else the name of a table read without one. A name of
+/// one part written as the target of UPDATE or DELETE that is another table's alias stands for
+/// that table (SQL Server's `UPDATE o SET … FROM orders o`). An
 /// unqualified name of a WITH query of the statement stands for that query. A bare column, a
 /// function, a keyword, a literal or a comment stands for nothing: no column is matched to a
 /// table.
-pub fn name_at(d: Dialect, src: &str, state: LexState, cursor: usize) -> NameAt {
+pub fn name_at(d: Dialect, src: &str, state: LexState, cursor: usize, after_word: bool) -> NameAt {
+    match statement_around(d, src, state, cursor) {
+        Some((start, end, state)) => statement_name_at(d, &src[start..end], state, cursor - start, after_word),
+        None => NameAt::Nothing,
+    }
+}
+
+/// The statement of `src` (lexed in `d` from `state`) around byte `cursor`: its range, between
+/// the statement ends around it (on SQL Server `GO` lines too), and the lexer's state where it
+/// starts. `None` inside a statement end.
+fn statement_around(d: Dialect, src: &str, state: LexState, cursor: usize) -> Option<(usize, usize, LexState)> {
+    let (mut start, mut end, mut start_state) = (0, src.len(), state);
+    let mut lexed = state;
+    for t in lex_from(src, d, state) {
+        lexed = lexed.after(&t, src, d);
+        if t.ends_statement() || (matches!(d, Dialect::Mssql) && go_separator(src, &t)) {
+            if cursor <= t.start {
+                end = t.start;
+                break;
+            }
+            if cursor < t.end {
+                return None;
+            }
+            (start, start_state) = (t.end, lexed);
+        }
+    }
+    Some((start, end, start_state))
+}
+
+/// Whether `t` is the `GO` of a line that holds only it (and a count, a `--` comment), which
+/// SQL Server's client tools end a batch at.
+fn go_separator(src: &str, t: &Token) -> bool {
+    if !t.is_word() || !t.text(src).eq_ignore_ascii_case("GO") {
+        return false;
+    }
+    let line_start = src[..t.start].rfind(['\n', '\r']).map_or(0, |i| i + 1);
+    let line_end = src[t.end..].find(['\n', '\r']).map_or(src.len(), |i| t.end + i);
+    let rest = src[t.end..line_end].trim_start().trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
+    src[line_start..t.start].trim().is_empty() && (rest.is_empty() || rest.starts_with("--"))
+}
+
+/// [`name_at`] in one statement `src`.
+fn statement_name_at(d: Dialect, src: &str, state: LexState, cursor: usize, after_word: bool) -> NameAt {
     let toks = lex_from(src, d, state);
     let sig: Vec<&Token> = toks.iter().filter(|t| !t.is_trivia()).collect();
     let dot = |i: Option<usize>| i.and_then(|i| sig.get(i)).is_some_and(|t| t.kind == Tok::Dot);
@@ -1191,7 +1293,7 @@ pub fn name_at(d: Dialect, src: &str, state: LexState, cursor: usize) -> NameAt 
         |i: usize| is_name(sig[i]) || (sig[i].kind == Tok::Keyword && (dot(Some(i + 1)) || dot(i.checked_sub(1))));
     let Some(k) = (0..sig.len())
         .find(|&i| part(i) && sig[i].start <= cursor && cursor < sig[i].end)
-        .or_else(|| (0..sig.len()).find(|&i| part(i) && sig[i].end == cursor))
+        .or_else(|| (0..sig.len()).find(|&i| after_word && part(i) && sig[i].end == cursor))
     else {
         return NameAt::Nothing;
     };
@@ -1222,13 +1324,13 @@ pub fn name_at(d: Dialect, src: &str, state: LexState, cursor: usize) -> NameAt 
     };
     let at = sig[k].start;
 
-    // Where a table is written. A name of one part that is an alias of another table there
-    // stands for that table (SQL Server's `UPDATE o SET … FROM orders o`).
+    // Where a table is written. The target of UPDATE or DELETE of one part that is an alias of
+    // another table stands for that table (SQL Server's `UPDATE o SET … FROM orders o`).
     if let Some(r) = all.iter().find(|r| r.span.0 <= at && at < r.span.1) {
         if r.call {
             return NameAt::Nothing;
         }
-        if r.parts.len() == 1 && r.alias.is_none() && cte(&r.name).is_none() {
+        if r.target && r.parts.len() == 1 && r.alias.is_none() && cte(&r.name).is_none() {
             let other = aliased(&r.name);
             if !other.is_empty() {
                 return pick(other, sig[k].text(src));

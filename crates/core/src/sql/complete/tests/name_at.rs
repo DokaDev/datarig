@@ -4,10 +4,15 @@
 use super::*;
 use crate::sql::dialect::MySqlMode;
 
+/// The name at the cursor, in Normal mode (`after_word` false: the cursor is on a character).
 fn at(d: Dialect, text: &str) -> NameAt {
+    at_mode(d, text, false)
+}
+
+fn at_mode(d: Dialect, text: &str, after_word: bool) -> NameAt {
     let cursor = text.find('|').expect("a cursor marker");
     let src = text.replacen('|', "", 1);
-    name_at(d, &src, LexState::default(), cursor)
+    name_at(d, &src, LexState::default(), cursor, after_word)
 }
 
 fn table(parts: &[&str]) -> NameAt {
@@ -46,7 +51,7 @@ fn postgres_table_names() {
             ("select * from db.public.or|ders", table(&["db", "public", "orders"])),
             ("select * from |db.public.orders", table(&["db", "public", "orders"])),
             ("select * from only ord|ers", table(&["orders"])),
-            ("select * from a join b| on true", table(&["b"])),
+            ("select * from a join |b on true", table(&["b"])),
             ("select * from a, |b", table(&["b"])),
             ("table ord|ers", table(&["orders"])),
             ("update ord|ers set status = 'x'", table(&["orders"])),
@@ -54,8 +59,8 @@ fn postgres_table_names() {
             ("truncate table ord|ers", table(&["orders"])),
             ("alter table only ord|ers add column x int", table(&["orders"])),
             ("drop table if exists ord|ers", table(&["orders"])),
-            ("delete from t using u|", table(&["u"])),
-            ("delete from t| using u", table(&["t"])),
+            ("delete from t using |u", table(&["u"])),
+            ("delete from |t using u", table(&["t"])),
             ("create table o|rd (customer_id int references customers(id))", table(&["ord"])),
             ("create table ord (customer_id int references custo|mers(id))", table(&["customers"])),
             ("merge into ord|ers o using src s on o.id = s.id", table(&["orders"])),
@@ -64,18 +69,26 @@ fn postgres_table_names() {
     );
 }
 
+/// In Insert mode the cursor sits after the word just typed: the name ending at it counts. In
+/// Normal mode the cursor is on a character, and a blank or a dot after a name is nothing.
 #[test]
 fn postgres_insert_mode_reads_the_word_before_the_cursor() {
-    check(
-        Dialect::Postgres,
-        &[
-            ("select * from orders|", table(&["orders"])),
-            ("select * from shop.orders|", table(&["shop", "orders"])),
-            ("select o.id| from shop.orders o", table(&["shop", "orders"])),
-            ("select * from orders |", NOTHING),
-            ("select * from orders|,b", table(&["orders"])),
-        ],
-    );
+    for (text, want) in [
+        ("select * from orders|", table(&["orders"])),
+        ("select * from shop.orders|", table(&["shop", "orders"])),
+        ("select o.id| from shop.orders o", table(&["shop", "orders"])),
+        ("select o|. from shop.orders o", table(&["shop", "orders"])),
+        ("select * from orders|,b", table(&["orders"])),
+        ("delete from t using u|", table(&["u"])),
+        ("select * from orders |", NOTHING),
+    ] {
+        assert_eq!(at_mode(Dialect::Postgres, text, true), want, "insert: {text}");
+    }
+    for text in
+        ["select * from orders| where true", "select * from orders|", "select * from orders|,b", "select o|. from t o"]
+    {
+        assert_eq!(at(Dialect::Postgres, text), NOTHING, "normal: {text}");
+    }
 }
 
 #[test]
@@ -93,13 +106,13 @@ fn postgres_aliases_and_qualified_columns() {
             ("select shop.orders.i|d from shop.orders", table(&["shop", "orders"])),
             ("select s|hop.orders.id from shop.orders", table(&["shop", "orders"])),
             ("select ord|ers.id from shop.orders", table(&["shop", "orders"])),
-            // A qualifier being typed (`o.`): the cursor on its name, not after the dot.
-            ("select o|. from shop.orders o", table(&["shop", "orders"])),
+            ("select |o. from shop.orders o", table(&["shop", "orders"])),
+            ("select o|. from shop.orders o", NOTHING),
             ("select o.| from shop.orders o", NOTHING),
             // An alias hides the table's name as a qualifier.
-            ("select o|.id from orders o join o2 on true", table(&["orders"])),
+            ("select |o.id from orders o join o2 on true", table(&["orders"])),
             // A derived table's alias stands for no table.
-            ("select * from (select 1 x) s where s|.x = 1", NOTHING),
+            ("select * from (select 1 x) s where |s.x = 1", NOTHING),
             ("select * from (select 1 x) |s", NOTHING),
             // A bare column is not guessed, even with one table.
             ("select na|me from orders", NOTHING),
@@ -108,7 +121,7 @@ fn postgres_aliases_and_qualified_columns() {
             // A bare name equal to a table's name is not that table.
             ("select ord|ers from orders", NOTHING),
             // An unknown qualifier.
-            ("select z|.id from orders o", NOTHING),
+            ("select |z.id from orders o", NOTHING),
             ("select * from a join b using (i|d)", NOTHING),
         ],
     );
@@ -116,10 +129,10 @@ fn postgres_aliases_and_qualified_columns() {
 
 #[test]
 fn postgres_an_alias_of_several_tables_is_ambiguous() {
-    let q = "select o.id| from orders o where exists (select 1 from payments o where o.x = 1)";
+    let q = "select o.i|d from orders o where exists (select 1 from payments o where o.x = 1)";
     assert_eq!(at(Dialect::Postgres, q), ambiguous("o"));
     // The same table under one alias twice is one table.
-    let same = "select o.id| from orders o where exists (select 1 from orders o where o.x = 1)";
+    let same = "select o.i|d from orders o where exists (select 1 from orders o where o.x = 1)";
     assert_eq!(at(Dialect::Postgres, same), table(&["orders"]));
     // Where it is declared, an alias is its own table.
     let decl = "select o.id from orders |o where exists (select 1 from payments o)";
@@ -138,7 +151,7 @@ fn postgres_with_queries() {
             ("with recent(a) as (select 1) select * from rec|ent", with("recent")),
             ("with recursive rec|ent(a) as (select 1) select * from recent", with("recent")),
             ("with a as (select 1), |b as (select 2) select * from b", with("b")),
-            ("with Recent as (select 1) select r.x| from recent r", with("recent")),
+            ("with Recent as (select 1) select r.|x from recent r", with("recent")),
             ("with recent as (select 1) select * from recent |r", with("recent")),
             // A WITH query hides a table of the same name ...
             ("with orders as (select 1) select * from ord|ers", with("orders")),
@@ -157,7 +170,7 @@ fn postgres_functions_literals_and_keywords_are_nothing() {
         &[
             ("select * from generate_se|ries(1, 3) g", NOTHING),
             ("select * from generate_series(1, 3) |g", NOTHING),
-            ("select g|.x from generate_series(1, 3) g", NOTHING),
+            ("select |g.x from generate_series(1, 3) g", NOTHING),
             ("select * from shop.f|n(1) f", NOTHING),
             ("select * from a join lateral f|n(a.x) f on true", NOTHING),
             ("select * from a, f|n(1)", NOTHING),
@@ -190,11 +203,11 @@ fn mysql_and_mariadb_names() {
                 ("select * from `sh|op`.`orders`", table(&["shop", "orders"])),
                 ("select * from \"ord|ers\"", NOTHING),
                 ("select * from orders straight_join cust|omers", table(&["customers"])),
-                ("select c.id| from orders straight_join customers c", table(&["customers"])),
+                ("select c.i|d from orders straight_join customers c", table(&["customers"])),
                 ("delete |o from orders o join customers c on c.id = o.customer_id", table(&["orders"])),
                 ("delete o from orders o join customers c on c.id = |o.customer_id", table(&["orders"])),
                 ("lock tables ord|ers write", table(&["orders"])),
-                ("select * from orders o use index (i) where o|.id = 1", table(&["orders"])),
+                ("select * from orders o use index (i) where |o.id = 1", table(&["orders"])),
             ],
         );
     }
@@ -223,7 +236,7 @@ fn sqlite_names() {
             ("select * from Ord|ers", table(&["Orders"])),
             ("select * from main.ord|ers", table(&["main", "orders"])),
             ("select * from temp.|t", table(&["temp", "t"])),
-            ("select o.x| from main.orders o", table(&["main", "orders"])),
+            ("select o.|x from main.orders o", table(&["main", "orders"])),
             ("select * from orders where x = 'ord|ers'", NOTHING),
         ],
     );
@@ -266,4 +279,121 @@ fn completion_reads_the_last_two_parts_of_a_long_name() {
     assert_eq!(labels(&run("SELECT o.| FROM srv.db.shop.orders o")), vec!["id", "user_id", "status", "total_amount"]);
     // A function in the FROM list is no table: its alias qualifies nothing.
     assert!(run("SELECT g.| FROM generate_series(1, 3) g").is_empty());
+}
+
+/// Only the statement around the cursor is read: its aliases and WITH queries, not those of the
+/// statements before or after it in the text.
+#[test]
+fn only_the_statement_around_the_cursor_counts() {
+    check(
+        Dialect::Postgres,
+        &[
+            ("select * from orders o; select |o.id from payments o", table(&["payments"])),
+            ("select * from orders o; select |o.id from payments p", NOTHING),
+            ("select |o.id from payments p; select * from orders o", NOTHING),
+            ("with orders as (select 1) select * from orders; select * from ord|ers", table(&["orders"])),
+            ("select * from orders;| select 1", NOTHING),
+        ],
+    );
+    assert_eq!(at_mode(Dialect::Postgres, "select * from orders|; select 1", true), table(&["orders"]));
+    check(mysql(false), &[("select * from orders o; select |o.id from payments o", table(&["payments"]))]);
+    // SQL Server: a `GO` line ends a batch, with no `;`.
+    check(
+        Dialect::Mssql,
+        &[
+            ("select * from orders o\nGO\nselect |o.id from payments o", table(&["payments"])),
+            ("select * from orders o\ngo\nselect |o.id from payments p", NOTHING),
+            ("select |o.id from orders o\nGO\nselect * from payments o", table(&["orders"])),
+            ("select * from orders o\n|GO\nselect * from payments o", NOTHING),
+        ],
+    );
+}
+
+/// MySQL's `ON DUPLICATE KEY UPDATE` names columns; PostgreSQL's `FOR UPDATE OF` names tables.
+#[test]
+fn update_after_duplicate_key_names_no_table() {
+    for d in [mysql(false), Dialect::MariaDb(MySqlMode::default())] {
+        check(
+            d,
+            &[
+                ("insert into t (a) values (1) on duplicate key update |a = 1", NOTHING),
+                ("insert into t (a) values (1) on duplicate key update a = 1, |b = 2", NOTHING),
+                ("insert into |t (a) values (1) on duplicate key update a = 1", table(&["t"])),
+            ],
+        );
+    }
+    check(
+        Dialect::Postgres,
+        &[
+            ("select * from orders for update of |orders", table(&["orders"])),
+            ("select * from shop.orders o for update of |o", table(&["shop", "orders"])),
+        ],
+    );
+}
+
+/// SQL Server's old table hints written without `WITH` (`orders (NOLOCK)`) are no call.
+#[test]
+fn sql_server_hints_in_parentheses_are_no_call() {
+    check(
+        Dialect::Mssql,
+        &[
+            ("select * from ord|ers (nolock)", table(&["orders"])),
+            ("select * from ord|ers (NOLOCK, READPAST)", table(&["orders"])),
+            ("select * from ord|ers (index(ix_a), updlock)", table(&["orders"])),
+            ("select * from ord|ers (index = ix_a, nolock)", table(&["orders"])),
+            ("select * from orders (nolock) where |orders.id = 1", table(&["orders"])),
+            ("select * from orders (nolock) join |customers c on c.id = 1", table(&["customers"])),
+            ("select * from orders (nol|ock)", NOTHING),
+            ("select * from dbo.f|n(1)", NOTHING),
+            ("select * from f|n(nolock, x)", NOTHING),
+        ],
+    );
+    // Elsewhere a name followed by `(` in a FROM list is a function.
+    check(Dialect::Postgres, &[("select * from ord|ers (nolock)", NOTHING)]);
+}
+
+/// A name of one part where a table goes that is also another table's alias stands for that
+/// table only as the target of UPDATE or DELETE (`UPDATE o SET … FROM orders o`).
+#[test]
+fn a_target_named_by_an_alias() {
+    check(
+        Dialect::Mssql,
+        &[
+            ("update |o set x = 1 from orders o", table(&["orders"])),
+            ("delete from |o from orders o", table(&["orders"])),
+            ("select * from orders o join |o x on 1 = 1", table(&["o"])),
+            ("insert into |o select * from orders o", table(&["o"])),
+        ],
+    );
+    check(
+        Dialect::Postgres,
+        &[
+            ("select * from orders o join |o x on true", table(&["o"])),
+            ("insert into |o select * from orders o", table(&["o"])),
+        ],
+    );
+}
+
+/// Completion reads the tables written after USING, TABLE, REFERENCES and MERGE, and names of
+/// three or four parts by their last two.
+#[test]
+fn completion_reads_the_new_table_positions() {
+    let users = vec!["id", "email", "name", "nickname"];
+    assert_eq!(labels(&run("DELETE FROM shop.orders o USING shop.users u WHERE u.|")), users);
+    assert_eq!(labels(&run("MERGE INTO shop.orders o USING shop.users u ON u.|")), users);
+    assert_eq!(labels(&run("SELECT u.| FROM db.shop.users u")), users);
+    assert_eq!(labels(&run("SELECT u.| FROM srv.db.shop.users u")), users);
+    assert_eq!(run("ALTER TABLE shop.users RENAME COLUMN em|")[0], ("email".to_string(), Kind::Column));
+    assert_eq!(run("CREATE TABLE t (u bigint REFERENCES shop.users (em|")[0], ("email".to_string(), Kind::Column));
+    let mssql = |src: &str| {
+        let cursor = src.find('|').expect("a cursor marker");
+        complete_in_dialect(&src.replace('|', ""), cursor, &cat(), false, &[], Dialect::Mssql)
+            .map(|c| c.items.into_iter().map(|i| i.label).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    // SQL Server writes names in brackets.
+    let bracketed = vec!["[id]", "[email]", "[name]", "[nickname]"];
+    assert_eq!(mssql("MERGE shop.orders o USING shop.users u ON u.|"), bracketed);
+    assert_eq!(mssql("SELECT u.| FROM srv.db.shop.users u WITH (NOLOCK)"), bracketed);
+    assert_eq!(mssql("SELECT u.| FROM shop.users (NOLOCK) JOIN shop.orders u ON 1 = 1").len(), 4);
 }
