@@ -57,16 +57,17 @@ pub(super) async fn export(
     if r.class != Class::Read || r.writes {
         return Ok((Err(DbError::NotSupported), false));
     }
-    // What is sent: a keyset chunk with its lock wait bound, added once it was read as a read,
-    // in the form of the engine the version line names: behind a greeting of the other engine
-    // MariaDB reads MySQL's hint as a comment (no bound at all), and MySQL refuses MariaDB's
-    // `SET STATEMENT`.
-    let text = match guard {
-        ExportGuard::Keyset => match env.names.family().keyset_text(sql) {
+    // What is sent: a keyset chunk, or a read that must not queue behind a lock, with its lock
+    // wait bound, added once it was read as a read, in the form of the engine the version line
+    // names: behind a greeting of the other engine MariaDB reads MySQL's hint as a comment (no
+    // bound at all), and MySQL refuses MariaDB's `SET STATEMENT`.
+    let text = if guard.bounded() {
+        match env.names.family().keyset_text(sql) {
             Some(text) => text,
             None => return Ok((Err(DbError::NotSupported), false)),
-        },
-        _ => sql.to_string(),
+        }
+    } else {
+        sql.to_string()
     };
     // A transaction open before the app's own reads (the user's, or one the server cannot rule
     // out) is read in, never ended.
@@ -79,7 +80,7 @@ pub(super) async fn export(
     if let Err(why) = no_locking_read(s, was_open) {
         return Ok((Err(why), false));
     }
-    if guard == ExportGuard::Repeatable {
+    if guard.repeatable() {
         if let Err(why) = risk::repeatable(sql, s.judge()) {
             return Ok((Err(DbError::NotRepeatable(why)), false));
         }

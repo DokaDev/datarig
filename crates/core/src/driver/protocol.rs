@@ -1117,6 +1117,27 @@ pub enum ExportGuard {
     /// that gives up behind a lock (PostgreSQL: `lock_timeout` in its transaction; MySQL: the
     /// statement's own hint).
     Keyset,
+    /// As [`ExportGuard::Repeatable`], and the read gives up behind a lock as a keyset chunk does
+    /// ([`DbError::LockTimeout`] after [`LOCK_WAIT_SECS`] at most; a shorter wait of the
+    /// session's own stays): a whole table read in one statement, which must not queue behind
+    /// another session's `ALTER TABLE`. Inside the user's block (PostgreSQL) the block's own wait
+    /// applies, as for a keyset chunk.
+    ///
+    /// [`LOCK_WAIT_SECS`]: crate::export::keyset::LOCK_WAIT_SECS
+    RepeatableBounded,
+}
+
+impl ExportGuard {
+    /// Whether the statement must be on the allowlist of `sql::risk::repeat`.
+    pub fn repeatable(self) -> bool {
+        matches!(self, ExportGuard::Repeatable | ExportGuard::RepeatableBounded)
+    }
+
+    /// Whether the read gives up behind a lock after
+    /// [`LOCK_WAIT_SECS`](crate::export::keyset::LOCK_WAIT_SECS).
+    pub fn bounded(self) -> bool {
+        matches!(self, ExportGuard::Keyset | ExportGuard::RepeatableBounded)
+    }
 }
 
 /// What [`DbCommand::Export`] sends to its sink: the result's columns once, then its rows.
