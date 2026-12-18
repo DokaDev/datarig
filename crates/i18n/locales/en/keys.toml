@@ -155,6 +155,7 @@
 "hint.next_page" = "next page"
 "hint.next_match" = "next match"
 "hint.undo" = "undo"
+"hint.read_again" = "read again"
 "hint.edit_keep" = "keep"
 "hint.edit_null" = "NULL"
 "hint.edit_default" = "DEFAULT"

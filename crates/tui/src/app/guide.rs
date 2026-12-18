@@ -547,6 +547,18 @@ impl App {
                 });
             out.extend(shown.filter_map(action));
         }
+        // A table tab whose table another tab changed (its query bar says so): the key that
+        // reads it again leads the line wherever the focus is (after a running query's cancel
+        // key), and is not offered twice.
+        let marked = t.doc.table_query.as_ref().is_some_and(|q| q.changed_in.is_some());
+        if marked {
+            let read = action(("query.execute_current", Label::HintReadAgain)).unwrap_or_else(|| {
+                (self.key_for(Action::RunStatement, Ctx::Grid), self.i18n.label(Label::HintReadAgain))
+            });
+            out.retain(|(k, _)| *k != read.0);
+            let at = usize::from(self.tab_busy(t.id)).min(out.len());
+            out.insert(at, read);
+        }
         let leader = parse_keys(LEADER).unwrap_or_default();
         if !self.keymap.children(ctx, &leader).is_empty() {
             out.push((keys::label(&leader), self.i18n.label(Label::HintLeader)));

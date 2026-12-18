@@ -405,3 +405,34 @@ fn a_run_sent_before_the_change_keeps_the_mark() {
     answer(&mut h);
     assert_eq!(mark(&h, b), None);
 }
+
+/// While a tab is marked, the hint line leads with the key that reads it again, in the grid
+/// and with the focus in the explorer (the query bar may be too narrow for the key); offered
+/// once, and gone once the tab's rows were read again.
+#[test]
+fn the_hint_line_leads_with_the_key_that_reads_again() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut h = explorer(lang, false);
+        let (a, b) = two_tabs(&mut h);
+        applied_in(&mut h, a);
+        activate(&mut h, b);
+        let key = h.app.key_for(Action::RunStatement, Ctx::Grid);
+        let label = h.app.i18n.label(datarig_i18n::Label::HintReadAgain).to_string();
+        for focus in [Focus::Results, Focus::Tree] {
+            h.app.focus = focus;
+            let hints: Vec<(String, String)> = h.app.hints().into_iter().map(|(k, l)| (k, l.to_string())).collect();
+            assert_eq!(hints.first(), Some(&(key.clone(), label.clone())), "{focus:?}: {hints:?}");
+            assert_eq!(hints.iter().filter(|(k, _)| *k == key).count(), 1, "{focus:?}: {hints:?}");
+        }
+        // Not on the tab that applied.
+        activate(&mut h, a);
+        h.app.focus = Focus::Results;
+        assert!(!h.app.hints().iter().any(|(_, l)| l.to_string() == label));
+        // Gone once the marked tab read its rows again.
+        activate(&mut h, b);
+        h.app.focus = Focus::Results;
+        h.app.dispatch(Action::RunStatement);
+        answer(&mut h);
+        assert!(!h.app.hints().iter().any(|(_, l)| l.to_string() == label));
+    }
+}
