@@ -397,3 +397,39 @@ fn completion_reads_the_new_table_positions() {
     assert_eq!(mssql("SELECT u.| FROM srv.db.shop.users u WITH (NOLOCK)"), bracketed);
     assert_eq!(mssql("SELECT u.| FROM shop.users (NOLOCK) JOIN shop.orders u ON 1 = 1").len(), 4);
 }
+
+#[test]
+fn a_table_written_in_a_from_list_is_that_table_whatever_aliases_say() {
+    check(
+        Dialect::Postgres,
+        &[
+            ("SELECT * FROM |orders WHERE EXISTS (SELECT 1 FROM customers orders)", table(&["orders"])),
+            ("SELECT * FROM orders WHERE EXISTS (SELECT 1 FROM |customers orders)", table(&["customers"])),
+        ],
+    );
+}
+
+#[test]
+fn postgres_quoted_names_that_differ_in_case_are_two_names() {
+    check(
+        Dialect::Postgres,
+        &[
+            (r#"SELECT |"a".id FROM orders "a" JOIN customers "A" ON true"#, table(&["orders"])),
+            (r#"SELECT |"A".id FROM orders "a" JOIN customers "A" ON true"#, table(&["customers"])),
+            // A bare name is folded, so it is the lower-case quoted one.
+            (r#"SELECT |A.id FROM orders "a" JOIN customers "A" ON true"#, table(&["orders"])),
+            (r#"WITH "R" AS (SELECT 1) SELECT * FROM |r"#, table(&["r"])),
+            (r#"WITH "R" AS (SELECT 1) SELECT * FROM |"R""#, with("R")),
+        ],
+    );
+    // Elsewhere names that differ only in case still stand for one another.
+    check(Dialect::Sqlite, &[(r#"SELECT |"a".id FROM orders "a" JOIN customers "A" ON 1"#, ambiguous(r#""a""#))]);
+}
+
+#[test]
+fn each_statement_reads_its_own_aliases() {
+    let text = "select o.id from orders o; select o.id from customers o;";
+    let first = text.replacen("o.id", "|o.id", 1);
+    let second = "select o.id from orders o; select |o.id from customers o;";
+    check(Dialect::Postgres, &[(first.as_str(), table(&["orders"])), (second, table(&["customers"]))]);
+}

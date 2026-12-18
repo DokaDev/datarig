@@ -1300,7 +1300,7 @@ fn statement_name_at(d: Dialect, src: &str, state: LexState, cursor: usize, afte
     let all = read_refs(d, &toks, src);
     let refs: Vec<&TableRef> = all.iter().filter(|r| !r.call).collect();
     let ctes = with_queries(d, &toks, src);
-    let cte = |name: &str| ctes.iter().find(|c| c.name.eq_ignore_ascii_case(name)).map(|c| c.name.clone());
+    let cte = |name: &str| ctes.iter().find(|c| d.same_name(&c.name, name)).map(|c| c.name.clone());
     let target = |r: &TableRef| match cte(&r.name) {
         Some(c) if r.parts.len() == 1 => NameAt::WithQuery(c),
         _ => NameAt::Table(r.parts.clone()),
@@ -1320,7 +1320,7 @@ fn statement_name_at(d: Dialect, src: &str, state: LexState, cursor: usize, afte
         }
     };
     let aliased = |q: &str| -> Vec<&TableRef> {
-        refs.iter().copied().filter(|r| r.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(q))).collect()
+        refs.iter().copied().filter(|r| r.alias.as_deref().is_some_and(|a| d.same_name(a, q))).collect()
     };
     let at = sig[k].start;
 
@@ -1374,7 +1374,7 @@ fn statement_name_at(d: Dialect, src: &str, state: LexState, cursor: usize, afte
                 .filter(|r| {
                     r.alias.is_none()
                         && r.parts.len() >= q.len()
-                        && r.parts[r.parts.len() - q.len()..].iter().zip(&q).all(|(p, q)| p.eq_ignore_ascii_case(q))
+                        && r.parts[r.parts.len() - q.len()..].iter().zip(&q).all(|(p, q)| d.same_name(p, q))
                 })
                 .collect()
         } else {
