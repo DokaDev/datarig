@@ -318,6 +318,31 @@ fn the_dialog_preselects_leaves_parts_out_and_reads_the_keys_ahead() {
 }
 
 #[test]
+fn export_waits_until_the_partitions_are_known() {
+    let (mut h, _home) = shop(Lang::En, "parts-wait");
+    on_row(&mut h, "Tables");
+    h.keys(" re");
+    keys(&mut h, &TABLES);
+    assert_eq!(ticked(&h).len(), 12, "the partitions are ticked until the answer comes");
+    set_path(&mut h, "~/out/");
+    export(&mut h);
+    assert!(!h.app.tables_progress_open() && h.app.tables_export().is_none(), "nothing started");
+    let (field, n) = form(&h).error.clone().expect("why not");
+    assert_eq!((field, n.msg), (ExportField::Tables, Label::ExportTablesPartsWait.into()));
+    let s = h.screen(160, 40);
+    assert!(s.contains("Reading which tables are partitions of others: Export waits for it."), "{s}");
+    // The answer comes: the wait is over, and the partitions are not exported with their table.
+    parts(&mut h);
+    assert!(form(&h).error.is_none(), "Export can be pressed again");
+    export(&mut h);
+    let tables: Vec<String> = h.app.tables_export().expect("started").tables.iter().map(|r| r.name.clone()).collect();
+    assert_eq!(tables.len(), 10);
+    assert!(!tables.iter().any(|t| t.starts_with("zz_events_")), "{tables:?}");
+    h.app.stop_tables_export();
+    pump_until(&mut h, "the end", ended);
+}
+
+#[test]
 fn the_checklist_ticks_with_keys_and_the_mouse() {
     let (mut h, home) = shop(Lang::En, "checklist");
     open_on(&mut h, "Tables");

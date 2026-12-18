@@ -10,14 +10,15 @@
 //! time, and the environment's rule. Under the folder: the files' names, and the names that had
 //! to change.
 //!
-//! Export looks on a worker for the files already there (only possible in a folder the user
-//! picked) and asks once before replacing them (`Enter` keeps them), then asks once what the
-//! job asks to agree to (views, a read-only or prod-like environment; `Enter` cancels), then
-//! starts the job ([`App::start_tables_export`]). The dialog becomes its progress view: a line
-//! per table, the counts and the time; `Esc` hides it (the status bar counts on, a click on it,
-//! `:export` or the explorer's `Show export` shows it again), `Ctrl+C` or Stop asks before it
-//! stops the job. At the end it is the job's summary until closed; ended while hidden, the
-//! status bar and the Messages say so and the summary can be shown again until the next export.
+//! Export waits until it is read which tables are partitions of others, then looks on a worker for
+//! the files already there (only possible in a folder the user picked) and asks once before
+//! replacing them (`Enter` keeps them), then asks once what the job asks to agree to (views, a
+//! read-only or prod-like environment; `Enter` cancels), then starts the job
+//! ([`App::start_tables_export`]). The dialog becomes its progress view: a line per table, the
+//! counts and the time; `Esc` hides it (the status bar counts on, a click on it, `:export` or the
+//! explorer's `Show export` shows it again), `Ctrl+C` or Stop asks before it stops the job. At the
+//! end it is the job's summary until closed; ended while hidden, the status bar and the Messages
+//! say so and the summary can be shown again until the next export.
 
 use super::*;
 use crate::app::explorer::{Row as ExplorerRow, RowKind};
@@ -411,9 +412,14 @@ impl App {
             Err(e) => self.db_error_text(e),
             Ok(_) => String::new(),
         };
-        let Some(t) = self.overlays.export_form_mut().and_then(|f| f.tables.as_deref_mut()) else { return };
+        let Some(f) = self.overlays.export_form_mut() else { return };
+        let Some(t) = f.tables.as_deref_mut() else { return };
         if t.parts != Parts::Reading(id) {
             return;
+        }
+        // Export waited for this: it can be pressed again.
+        if f.error.as_ref().is_some_and(|(_, n)| n.msg == Label::ExportTablesPartsWait.into()) {
+            f.error = None;
         }
         match result {
             Ok(children) => {
@@ -767,6 +773,12 @@ impl App {
             Err(Box::new((field, n)))
         };
         let req = (|| {
+            // Until it is read which tables are partitions of others, the ticks may still hold a
+            // partition with its table: Export waits (read or failed, it goes on; a failure says
+            // what that means under Tables).
+            if matches!(t.parts, Parts::Reading(_)) {
+                return fail(ExportField::Tables, Notice::new(Label::ExportTablesPartsWait, Level::Error));
+            }
             let csv = f.delimited()?;
             let tables: Vec<(String, TableKind)> = t.ticked().map(|e| (e.name.clone(), e.kind.clone())).collect();
             if tables.is_empty() {

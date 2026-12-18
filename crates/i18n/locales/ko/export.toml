@@ -34,6 +34,7 @@
 "export.tables.estimate" = "약 {count}행 (서버의 추정치)."
 "export.tables.reading_parts" = "어떤 테이블이 다른 테이블의 파티션인지 읽는 중…"
 "export.tables.parts_failed" = "어떤 테이블이 다른 테이블의 파티션인지 읽지 못했습니다 ({error}): 테이블과 함께 선택한 파티션은 두 번 쓰입니다."
+"export.tables.parts_wait" = "어떤 테이블이 다른 테이블의 파티션인지 읽는 중입니다: 내보내기는 그때까지 기다립니다."
 "export.tables.left_out" = "{parent}의 파티션 {count}개는 빠집니다: 그 행은 부모 테이블의 파일에 들어갑니다 ({names})."
 "export.tables.reading_keys" = "테이블 {count}개의 키를 읽는 중…"
 "export.tables.method_later" = "각 테이블의 키는 내보내기를 시작할 때 읽습니다: 키가 있으면 키로 나눠 읽고, 없으면 한 문장으로 읽습니다."

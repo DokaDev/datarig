@@ -36,6 +36,7 @@
 "export.tables.estimate" = { one = "About {count} row (the server's estimates).", other = "About {count} rows (the server's estimates)." }
 "export.tables.reading_parts" = "Reading which tables are partitions of others…"
 "export.tables.parts_failed" = "Which tables are partitions of others could not be read ({error}): a partition ticked with its table is written twice."
+"export.tables.parts_wait" = "Reading which tables are partitions of others: Export waits for it."
 "export.tables.left_out" = { one = "{names} is left out: it is a partition of {parent}, whose file holds its rows.", other = "{count} partitions of {parent} are left out: its file holds their rows ({names})." }
 "export.tables.reading_keys" = { one = "Reading the key of {count} table…", other = "Reading the keys of {count} tables…" }
 "export.tables.method_later" = "Each table's key is read as its export starts: by its key in chunks where it has one, else in one statement."
