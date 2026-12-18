@@ -252,6 +252,14 @@ impl App {
             _ => (None, None),
         };
         let (prev, next) = crate::icons::page_arrows(icons);
+        // Another tab changed the table: the key that reads it again, as the keymap has it.
+        let changed = tq.changed_in.map(|n| {
+            let key = self.key_for(crate::app::action::Action::RunStatement, crate::keymap::Ctx::Grid);
+            (
+                self.i18n.msg(&Msg::TableBarChanged { tab: n.to_string() }).to_string(),
+                self.i18n.msg(&Msg::TableBarChangedKey { key }).to_string(),
+            )
+        });
         Some(Bar {
             state: self.bar_state(t, tq),
             chips,
@@ -260,6 +268,7 @@ impl App {
             limit,
             cols,
             rows,
+            changed,
             advanced: self.i18n.label(Label::TableBarAdvanced).to_string(),
             focus: self.qbar.focus.filter(|_| self.bar_focused()).map(|f| f.hit),
             glyphs: Glyphs { filter: crate::icons::filter_status(icons), prev, next },

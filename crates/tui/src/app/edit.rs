@@ -1732,6 +1732,7 @@ impl App {
         self.sweep_edit_preview();
         self.sweep_status_ask();
         self.sweep_changes();
+        self.mark_changed_tables();
         // What became of an Apply's changes, said after the event's own outcome.
         let said: Vec<(TabId, Notice)> =
             self.tabs.iter_mut().filter_map(|t| Some((t.id, t.edit_said.take()?))).collect();

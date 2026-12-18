@@ -142,6 +142,10 @@ pub struct Bar {
     pub limit: LimitM,
     pub cols: Option<ColsM>,
     pub rows: Option<RowsM>,
+    /// Another tab changed the table (`changed in tab 2`), and the words of the key that reads
+    /// it again (`Ctrl+E reads again`): the key's words go early, the rest stays in every form
+    /// but the last two.
+    pub changed: Option<(String, String)>,
     /// `Advanced`.
     pub advanced: String,
     /// The part of the `WHERE` segment the bar's focus is on.
@@ -515,6 +519,10 @@ fn short_form(m: &Bar, lv: Lv, out: &mut Vec<Seg>) {
     if !rows.is_empty() {
         parts.push(rows);
     }
+    // What changed goes at the last step, with the state's word: what is applied stays longer.
+    if let Some((what, _)) = m.changed.as_ref().filter(|_| k < 7) {
+        parts.push(vec![seg(what.clone(), Tone::Warn, None)]);
+    }
     let sep = if k < 2 { SEP } else { " " };
     // After the state: the same separator as between the parts.
     if m.state.is_some() && !parts.is_empty() && k < 2 {
@@ -673,6 +681,15 @@ fn line(m: &Bar, lv: Lv, cut: Option<usize>) -> Vec<Seg> {
         } else if first {
             // Nothing of the rows is left: no separator for it.
             out.pop();
+        }
+    }
+    // changed in another tab
+    if let Some((what, key)) = &m.changed {
+        out.push(seg(SEP, Tone::Sep, None));
+        out.push(seg(what.clone(), Tone::Warn, None));
+        // The key's words go with the rows' longer forms, before any condition or order key.
+        if lv.rows < 2 {
+            out.push(seg(format!(" \u{00b7} {key}"), Tone::Muted, None));
         }
     }
     out

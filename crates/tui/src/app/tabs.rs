@@ -639,6 +639,9 @@ pub struct Tab {
     /// What became of an Apply's changes as its transaction or session ended: said once the
     /// event is handled (its own outcome would replace it).
     pub edit_said: Option<Notice>,
+    /// An Apply's changes reached the table (it committed, or the transaction it ran in did):
+    /// the other tabs of the table are marked once the event is handled.
+    pub wrote_table: bool,
     /// Where the tab's text is kept.
     pub doc: Doc,
     /// The results pane's place below the editor (a query tab).
@@ -824,6 +827,7 @@ impl Tab {
             cell_edit: None,
             peek: None,
             edit_said: None,
+            wrote_table: false,
             exec: TabSession::new(),
             status: None,
             doc: Doc::new(),
@@ -1142,9 +1146,12 @@ impl Tab {
         self.exec.in_block = false;
         let epoch = self.exec.tx_epoch;
         let mut gone = None;
+        let mut wrote = false;
         for rs in self.row_results_mut() {
+            wrote |= end == TxEnd::Committed && rs.edit.applied.as_ref().is_some_and(|a| a.tx == Some(epoch));
             gone = rs.tx_ended(epoch, end).or(gone);
         }
+        self.wrote_table |= wrote;
         if let Some(label) = gone {
             self.edit_gone(label);
         }

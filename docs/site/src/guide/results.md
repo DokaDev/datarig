@@ -110,6 +110,14 @@ MariaDB: `Space r u`), also across a restart: a change in one tab never changes 
 tab of a table starts from the last choice made in any tab of it; a copy starts from the tab it
 copies.
 
+When changes [applied](editing.md#after-an-apply) in one tab are in the table (committed), each
+other open tab of that table on the same connection and database says `changed in tab 2 · Ctrl+E
+reads again` at the end of its query bar, in the warning colour; where the bar is narrow the
+key's words go first, before any condition is shortened. Its rows are not read again until you run it (`Ctrl+E`), which clears
+the notice. A later Apply in another tab puts its own number there. The tab that applied, a tab
+of the table in another database, and changes made in a console or by another client are not
+marked, and the notice is not kept across a restart.
+
 ## Go to a table through a foreign key
 
 From a cell, `g d` opens the row the cell's foreign key references, and `g r` the rows that

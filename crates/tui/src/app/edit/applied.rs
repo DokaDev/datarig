@@ -208,6 +208,12 @@ impl App {
             }
             Err(_) => {}
         }
+        // Done and committed: the other tabs of its table are marked.
+        if matches!(done, Some(Msg::EditApplied { .. }))
+            && let Some(t) = self.tabs.get_mut(tab)
+        {
+            t.wrote_table = true;
+        }
         // What it wrote counts in the open transaction: one entry of its summary (the block an
         // Apply opened for manual commit is reported after its answer: then).
         if let Some((epoch, writes, rows)) = booked {
@@ -255,6 +261,32 @@ impl App {
             self.flash(notice.clone());
         }
         self.tab_status(tab, notice);
+    }
+
+    /// Each table tab whose Apply's changes reached its table marks every other open tab of
+    /// that table on the same profile and database with its number in the tab bar (the latest
+    /// wins). Nothing is read again: the mark says so in the bar of each.
+    pub(in crate::app) fn mark_changed_tables(&mut self) {
+        let wrote: Vec<TabId> =
+            self.tabs.iter_mut().filter_map(|t| std::mem::take(&mut t.wrote_table).then_some(t.id)).collect();
+        for id in wrote {
+            let (Some(n), Some(t)) = (self.tabs.position(id), self.tabs.get(id)) else { continue };
+            let (Some(profile), Some(table)) = (t.profile, t.doc.table.clone()) else { continue };
+            if !t.is_table() {
+                continue;
+            }
+            let database = t.context.database.clone();
+            for o in self.tabs.iter_mut() {
+                let same = o.id != id
+                    && o.is_table()
+                    && o.profile == Some(profile)
+                    && o.context.database == database
+                    && o.doc.table.as_ref() == Some(&table);
+                if let Some(q) = o.doc.table_query.as_mut().filter(|_| same) {
+                    q.changed_in = Some(n + 1);
+                }
+            }
+        }
     }
 
     /// Why Apply `a` of tab `tab`'s result `result` applied nothing: the row of the
