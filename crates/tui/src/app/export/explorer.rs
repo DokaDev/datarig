@@ -252,7 +252,7 @@ impl App {
 
     /// The label of the explorer menu's export item on row `r`, `None` where it is not offered.
     pub(in crate::app) fn explorer_export_label(&self, r: &ExplorerRow) -> Option<Label> {
-        if self.tables_exporting() {
+        if self.tables_exporting() || self.exports.tables_unseen {
             return Some(Label::MenuShowExport);
         }
         let t = self.explorer_export_target(r)?;
@@ -270,9 +270,9 @@ impl App {
     }
 
     /// `Space r e`, the menu's item or `:export` with the explorer focused: the progress view
-    /// while a job runs, else the tables form for the row under the cursor (or why not).
+    /// while a job runs (its summary when it ended hidden and was not shown since), else the tables form for the row under the cursor (or why not).
     pub(in crate::app) fn explorer_export(&mut self) {
-        if self.tables_exporting() {
+        if self.tables_exporting() || self.exports.tables_unseen {
             return self.show_tables_export();
         }
         let target = self.explorer_row().and_then(|r| self.explorer_export_target(&r));
@@ -930,6 +930,7 @@ impl App {
     /// The progress view (the summary once it ended) of the explorer's export, while there is
     /// one.
     pub(in crate::app) fn show_tables_export(&mut self) {
+        self.exports.tables_unseen = false;
         let Some(j) = self.tables_export() else { return };
         if self.tables_progress_open() {
             return;
@@ -1079,6 +1080,7 @@ impl App {
     pub(in crate::app) fn tables_ended_hidden(&mut self, m: &Notice) {
         if !self.tables_progress_open() {
             self.notices.push(m.clone());
+            self.exports.tables_unseen = true;
         }
     }
 }

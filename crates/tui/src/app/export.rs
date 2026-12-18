@@ -533,6 +533,9 @@ pub struct Exports {
     targets: Option<(u64, Vec<PathBuf>)>,
     /// The folder (or file) the explorer's last export writes to, as its dialog had it.
     tables_folder: String,
+    /// The explorer's export ended while its view was hidden and its summary was not shown
+    /// since: the explorer's export item shows it first.
+    pub(in crate::app) tables_unseen: bool,
 }
 
 /// A text written to a file on a writer thread, as an export's rows are: the tab it is said

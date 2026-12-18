@@ -553,3 +553,26 @@ fn an_export_that_ends_hidden_says_so() {
     let s = h.screen(160, 40);
     assert!(s.contains("permission denied for table zz_orders"), "{s}");
 }
+
+#[test]
+fn a_summary_not_seen_shows_from_the_keys_before_a_new_export() {
+    let (mut h, _) = shop(Lang::En, "unseen");
+    open_on(&mut h, "zz_orders");
+    set_path(&mut h, "~/o.csv");
+    export(&mut h);
+    h.key(KeyCode::Esc);
+    answer_structure(&mut h, "zz_orders", true);
+    answer_peek(&mut h, Err("permission denied for table zz_orders".into()));
+    pump_until(&mut h, "the end", ended);
+    assert!(!h.app.tables_progress_open());
+    // `:export` from the explorer shows the summary first, not a new dialog.
+    h.command("export");
+    assert!(h.app.tables_progress_open(), "the summary");
+    let s = h.screen(160, 40);
+    assert!(s.contains("permission denied for table zz_orders"), "{s}");
+    // Seen and closed: the next `Space r e` opens the dialog for the row.
+    h.key(KeyCode::Esc);
+    assert!(!h.app.tables_progress_open());
+    h.keys(" re");
+    assert!(form(&h).tables.as_deref().is_some_and(|t| !t.in_progress()), "a new export's dialog");
+}
