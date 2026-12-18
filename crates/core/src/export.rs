@@ -1121,6 +1121,7 @@ impl<'a> Writer<'a> {
 
 pub mod keyset;
 pub mod stream;
+pub mod tables;
 
 #[cfg(test)]
 mod tests;
