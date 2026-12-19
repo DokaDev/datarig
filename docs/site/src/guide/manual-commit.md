@@ -58,7 +58,7 @@ statement runs in the tab, and a transaction that failed can only be rolled back
 
 The summary closes by itself when its transaction ends without it (rolled back for sitting idle,
 its connection lost). For about a second after, the keys that answer questions (`c`, `y`, `n`,
-`1`) do nothing in the results and say so ("The transaction ended; its summary closed · c
+`1`) do nothing in the results or the explorer and say so ("The transaction ended; its summary closed · c
 ignored"): a `c` meant to commit does not open the chart.
 
 While a transaction is open the tab shows `◆`, the explorer shows `◆` after its profile, and the

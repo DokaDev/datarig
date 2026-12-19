@@ -343,19 +343,22 @@ impl App {
         self.ask_gone = Some((self.now() + ANSWER_GUARD, said.into()));
     }
 
-    /// `key` is an answer key pressed in the results within [`ANSWER_GUARD`] of a question that
-    /// ended without its answer: taken, said, doing nothing else.
+    /// `key` is an answer key pressed in the results, the inspector or the explorer within
+    /// [`ANSWER_GUARD`] of a question that ended without its answer: taken, said, doing nothing
+    /// else. Not while text is typed there (a cell, a prompt, the explorer's filter, the editor).
     pub(in crate::app) fn answer_swallowed(&mut self, key: &KeyEvent) -> bool {
         let Some((until, said)) = &self.ask_gone else { return false };
         if self.now() >= *until {
             self.ask_gone = None;
             return false;
         }
-        // The inspector's keys copy too (a plan's text, a chart's data).
+        // The inspector's keys copy too (a plan's text, a chart's data); the explorer's make a
+        // profile (`n`) or copy one (`c`).
         let results = match self.focus {
             Focus::Results => !self.cell_edit_open() && !self.grid_prompt_open(),
             Focus::Inspector => true,
-            Focus::Tree | Focus::Editor => false,
+            Focus::Tree => !self.explorer.filtering,
+            Focus::Editor => false,
         };
         let Some(k) = typed_key(key).filter(|k| results && ANSWER_KEYS.contains(k)) else { return false };
         let said = self.i18n.msg(said).to_string();
