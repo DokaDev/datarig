@@ -160,6 +160,8 @@ Nothing opens, and the status line says why, when:
   SQL Server takes a key only between columns of one type.
   On PostgreSQL, two different deterministic collations agree on equality, so `g r` can follow
   that key. If the collations differ and either is nondeterministic, `g r` still refuses.
+  A `name` column with another collation than its own `"C"` is not filtered at all (the server
+  cannot tell which collation to compare by): the way that would filter it is refused.
 
 On a table tab the row's table is the tab's own. On a query's result it is the table each column
 comes from, as the server says it: PostgreSQL, MySQL, MariaDB and SQLite say it for each column of
