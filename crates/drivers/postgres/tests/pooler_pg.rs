@@ -1509,6 +1509,19 @@ async fn the_facts_say_pooled_when_the_connect_check_ran() {
     assert_eq!(facts.topology, Fact::Known(Topology::Pooled), "{facts:?}");
 }
 
+/// Behind the pooler a read-only profile's query session with no limits says it does not reach
+/// the server directly: its read-only check reads that too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_session_says_pooled_behind_the_pooler() {
+    use datarig_core::engine::{Fact, Topology};
+    let Some(url) = pooler_url("a_read_only_session_says_pooled_behind_the_pooler") else { return };
+    let _pool = POOL.read().await;
+    let tag = format!("poolfacts{}", std::process::id());
+    let opts = ConnectOptions::new(PAGE, SessionRole::Query, &tag).read_only(true);
+    let (facts, _) = said_first(&url, SessionRole::Query, opts).await;
+    assert_eq!(facts.topology, Fact::Known(Topology::Pooled), "{facts:?}");
+}
+
 /// A session whose connect makes no check (no limits, no start-up statements; a metadata or
 /// monitor session never has them) says in its facts that its way to the server was not checked.
 #[tokio::test(flavor = "multi_thread")]

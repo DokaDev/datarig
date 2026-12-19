@@ -1037,6 +1037,9 @@ fn newer_built_ins_run_on_read_only_qualified_with_pg_catalog() {
     let mut h = connected(Some("prod"), Lang::En);
     let sql = "SELECT pg_catalog.uuidv7()";
     assert_eq!(run(&mut h, sql), [sql]);
+    // The tab's session says its server is PostgreSQL 17.
+    h.tab_db(0, DbEvent::Server(pg_facts()));
+    h.tab_db(0, DbEvent::Connected);
     done(&mut h);
     let sql = "SELECT uuidv7()";
     assert!(run(&mut h, sql).is_empty());
@@ -1048,8 +1051,9 @@ fn newer_built_ins_run_on_read_only_qualified_with_pg_catalog() {
 
 /// A built-in PostgreSQL 18 adds runs on read-only without its schema too (`uuidv7()`) only
 /// where the tab's own session reported version 18 or later and reaches the server directly:
-/// that server runs the statement. Behind a pooler, where whether it is direct is not known,
-/// and on PostgreSQL 17 it is refused as before, with the hint.
+/// that server runs the statement. The run waits for the tab's session to say what its server
+/// is, then runs or is refused: behind a pooler, where whether it is direct is not known, and
+/// on PostgreSQL 17 it is refused as before, with the hint.
 #[test]
 fn an_unqualified_newer_built_in_runs_where_the_session_is_on_pg_18_directly() {
     use datarig_core::engine::{Fact, Topology, Version, Why};
@@ -1068,23 +1072,37 @@ fn an_unqualified_newer_built_in_runs_where_the_session_is_on_pg_18_directly() {
         (18, Fact::Unknown(Why::NotChecked), false),
         (17, Fact::Known(Topology::Direct), false),
     ] {
-        let mut h = connected(Some("prod"), Lang::En);
-        // The tab's session opens and says what its server is.
-        assert_eq!(run(&mut h, "SELECT 1"), ["SELECT 1"]);
-        h.tab_db(0, DbEvent::Server(facts(major, topology.clone())));
-        done(&mut h);
         let what = format!("{major} {topology:?}");
+        let mut h = connected(Some("prod"), Lang::En);
+        // The first run in the tab waits for its session, which then says what its server is.
+        assert!(run(&mut h, sql).is_empty(), "{what}: not before the session said");
+        h.tab_db(0, DbEvent::Server(facts(major, topology.clone())));
+        h.tab_db(0, DbEvent::Connected);
+        let sent: Vec<String> = h
+            .sent()
+            .into_iter()
+            .filter_map(
+                |c| if let DbCommand::Execute { statements, .. } = c { Some(statements.join(";")) } else { None },
+            )
+            .collect();
         match runs {
-            true => assert_eq!(run(&mut h, sql), [sql], "{what}"),
+            true => assert_eq!(sent, [sql], "{what}"),
             false => {
-                assert!(run(&mut h, sql).is_empty(), "{what}: nothing is sent");
+                assert!(sent.is_empty(), "{what}: nothing is sent");
                 assert_eq!(status(&h), Some(refused_call_with("prod", "uuidv7", sql, hint)), "{what}");
             }
         }
+        // The session open, the next run is judged at once, the same way.
+        done(&mut h);
+        match runs {
+            true => assert_eq!(run(&mut h, sql), [sql], "{what}"),
+            false => assert!(run(&mut h, sql).is_empty(), "{what}"),
+        }
     }
-    // Before the session said anything: refused.
+    // A call that no session's word lets run is refused at once, before any session.
     let mut h = connected(Some("prod"), Lang::En);
-    assert!(run(&mut h, sql).is_empty());
+    assert!(run(&mut h, "SELECT public.uuidv7()").is_empty());
+    assert!(status(&h).is_some_and(|m| matches!(m, Msg::SafetyReadOnlyBlocked { .. })), "{:?}", status(&h));
 }
 
 /// While the functions of the extensions an environment allows are not read, a call that is

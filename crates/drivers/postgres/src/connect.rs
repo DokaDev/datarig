@@ -436,11 +436,25 @@ async fn start_up(
     Ok(Some((each, refused)))
 }
 
-/// Whether the server made the session read-only (a pooler may drop startup options).
-async fn is_read_only(client: &Client) -> bool {
-    match client.simple_query("SHOW default_transaction_read_only").await {
-        Ok(msgs) => msgs.iter().any(|m| matches!(m, SimpleQueryMessage::Row(r) if r.get(0) == Some("on"))),
-        Err(_) => false,
+/// Whether the server made the session read-only (a pooler may drop startup options), and in
+/// the same round trip whether the connection is direct, as [`apply_limits`] checks it (the
+/// server process is the one whose id came in the startup's `BackendKeyData`; `None` when the
+/// read failed).
+async fn read_only_and_direct(client: &Client) -> (bool, Option<bool>) {
+    let pid = client.backend_key_pid();
+    let ask = format!(
+        "SELECT pg_catalog.current_setting('default_transaction_read_only'), \
+         pg_catalog.pg_backend_pid() OPERATOR(pg_catalog.=) {pid}"
+    );
+    match client.simple_query(&ask).await {
+        Ok(msgs) => msgs
+            .iter()
+            .find_map(|m| match m {
+                SimpleQueryMessage::Row(r) => Some((r.get(0) == Some("on"), Some(r.get(1) == Some("t")))),
+                _ => None,
+            })
+            .unwrap_or_default(),
+        Err(_) => (false, None),
     }
 }
 
@@ -580,14 +594,21 @@ async fn run_session(
     // rules say whether the session opens, and whether the UI is told the option was not
     // applied.
     // A monitor session opens every read `READ ONLY` itself and asks nothing before its probe.
+    // Whether the connection is direct, when the read-only check read it (a read-only profile's
+    // checks of what may run depend on it, also where no limit below asks).
+    let mut direct_read = None;
     let read_only = match opts.read_only {
         true => {
             let proof = match role {
                 SessionRole::Monitor => ReadOnlyProof::NotAsked,
-                SessionRole::Query | SessionRole::Meta => match is_read_only(&client).await {
-                    true => ReadOnlyProof::Confirmed,
-                    false => ReadOnlyProof::PerTransaction,
-                },
+                SessionRole::Query | SessionRole::Meta => {
+                    let (read_only, direct) = read_only_and_direct(&client).await;
+                    direct_read = direct;
+                    match read_only {
+                        true => ReadOnlyProof::Confirmed,
+                        false => ReadOnlyProof::PerTransaction,
+                    }
+                }
             };
             crate::engine::session_rules().read_only_open(role, proof)
         }
@@ -634,7 +655,7 @@ async fn run_session(
         }
     };
     // What the server is, first: every step of opening the session that can fail is behind it.
-    let _ = events.send(DbEvent::Server(crate::engine::facts(&params, verified)));
+    let _ = events.send(DbEvent::Server(crate::engine::facts(&params, verified.or(direct_read))));
     if let Some((_, refused)) = &per_tx {
         let _ = events.send(DbEvent::SessionPerTransaction { refused: refused.clone() });
     }
