@@ -687,7 +687,7 @@ changes changed").
 When a question on the status line (this one, a paste of many rows, CSV or one column) or the
 wait for the counts ends without its answer, cancelled by a key or dropped because something
 moved, the keys that answer questions (`y`, `n`, `c`, `1`, on a Korean layout too) do nothing in
-the results for about a second, and say so: "Apply cancelled: the changes changed ·
+the results or the explorer for about a second, and say so: "Apply cancelled: the changes changed ·
 y ignored", or "Apply cancelled · y ignored". A `y` pressed just as the question went never copies
 a cell over the clipboard. Other keys work as usual.
 
@@ -711,7 +711,7 @@ then the statements as the SQL view shows them; `j` and `k` scroll line by line,
 `Enter`, `Esc` or `q` closes. It closes by itself when its result, its rows' connection or the
 changes change, and once its Apply is done; when `y` finds that it no longer stands for what
 would be applied, it closes saying why. Each time, as after a question on the status line, the
-keys that answer questions do nothing in the results for about a second and say so ("Applied 3
+keys that answer questions do nothing in the results or the explorer for about a second and say so ("Applied 3
 changes · y ignored"): a second `y` never copies a cell over the clipboard. The question before
 an export does the same when it closes because its result or session went. Its footer says how
 the Apply stands to a transaction:

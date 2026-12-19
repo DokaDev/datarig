@@ -353,6 +353,35 @@ fn a_y_as_the_question_closes_by_itself_is_ignored() {
     assert!(clip.last().is_some(), "a moment later y copies the cell");
 }
 
+/// The guard holds with the focus in the explorer too: `n` (a new connection) and `c` (a copy
+/// of the profile) pressed as the question closes by itself do nothing but say so; a moment
+/// later `n` opens the form again.
+#[test]
+fn an_answer_key_as_the_question_closes_does_nothing_in_the_explorer() {
+    let dir = scratch("closes-tree");
+    let mut h = Harness::connected(Lang::En);
+    h.app.tab_mut().editor = Editor::new("SELECT random() AS id, 'x' AS name FROM generate_series(1, 5000)");
+    first_page(&mut h, 100, true);
+    h.sent();
+    h.command(&format!("export {}", dir.join("r.csv").display()));
+    assert_eq!(h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::ExportStart));
+    h.app.focus = datarig_tui::app::Focus::Tree;
+    let profiles = h.app.profiles.len();
+    h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+    assert_eq!(h.overlay_kind(), None, "the question closed");
+    let closed = h.app.i18n.label(datarig_i18n::Label::ExportStale).to_string();
+    for key in ['n', 'c'] {
+        h.key(KeyCode::Char(key));
+        assert_eq!(h.overlay_kind(), None, "{key}: no form opens");
+        assert_eq!(h.app.profiles.len(), profiles, "{key}: no profile is added");
+        let ignored = datarig_i18n::Msg::EditAskIgnored { said: closed.clone(), key: key.to_string() };
+        assert_eq!(h.app.transient.as_ref().map(|(n, _)| n.msg.clone()), Some(ignored), "{key}");
+    }
+    h.advance(datarig_tui::app::edit::ANSWER_GUARD);
+    h.key(KeyCode::Char('n'));
+    assert!(h.overlay_kind().is_some(), "a moment later n opens the new-connection form");
+}
+
 #[test]
 fn a_lost_session_ends_the_export_with_the_rows_so_far() {
     let dir = scratch("lost");
