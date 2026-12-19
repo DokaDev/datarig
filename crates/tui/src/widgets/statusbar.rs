@@ -267,11 +267,9 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         };
         // Cut in the middle: the end of a message says what to do. A message cut says where
         // it is whole (`:message`), where there is room for that and some of it.
-        let more = app.i18n.label(Label::StatusCutMore).to_string();
-        let whole = s.clone();
-        let c = if notice && width(&s) > room && room >= width(&more) + CUT_MIN {
-            cut = Some(whole);
-            format!("{}{more}", clip_middle(&s, room - width(&more)))
+        let c = if notice && width(&s) > room && room >= width(CUT_MORE) + CUT_MIN {
+            cut = Some(s.clone());
+            format!("{}{CUT_MORE}", clip_middle(&s, room - width(CUT_MORE)))
         } else {
             clip_middle(&s, room)
         };
@@ -310,6 +308,9 @@ const NAME_MIN: usize = 8;
 
 /// The columns of a cut message shown before the mark that says where it is whole.
 const CUT_MIN: usize = 12;
+
+/// The mark after a message cut: the command that shows it whole, a name in every language.
+const CUT_MORE: &str = " · :msg";
 
 /// The mode badge at the left end of the status bar and its style (lualine style): NORMAL,
 /// INSERT and VISUAL (V-LINE by line) in their colors, COMMAND while the `:` command line is

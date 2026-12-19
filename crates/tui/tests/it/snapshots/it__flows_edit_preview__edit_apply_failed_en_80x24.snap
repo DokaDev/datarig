@@ -25,4 +25,4 @@ expression: backend
 "│ │                                                                          │ │"
 "│ │                  [ Cancel ]     Copy SQL       Apply                     │ │"
 "╰─╰─────────────────── y apply · c copy SQL · j/k scroll · Enter/Esc cancel ─╯─╯"
-" NORMAL  local-pg │ id=1 · was changed or deleted since it was read. Nothin… EN "
+" NORMAL  local-pg │ id=1 · was changed or deleted since it was read.… · :msg EN "
