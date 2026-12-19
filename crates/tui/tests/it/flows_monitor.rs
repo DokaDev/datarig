@@ -1095,7 +1095,9 @@ fn opening_the_details_of_a_shortened_statement_reads_its_whole_text_once() {
     let asks = text_asks(&mut h);
     let key = SessionKey { id: 4211, started: Some(at(-3600.0)) };
     assert_eq!(asks.len(), 1, "{asks:?}");
-    let ask = TextAsk { session: key, query_started: Some(at(-190.0)), start: START.into(), seen: at(0.0) };
+    let stamp = monitor(&h).selected_row().unwrap().statement.clone();
+    assert!(stamp.is_some());
+    let ask = TextAsk { session: key, query_started: Some(at(-190.0)), start: START.into(), seen: at(0.0), stamp };
     assert_eq!(asks[0].1, ask);
     // Not again: not while it is out, not on the next reads, not when the details open again.
     assert!(ticks(&mut h).is_empty());

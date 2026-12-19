@@ -320,7 +320,13 @@ pub struct TextRead {
 /// `seen`: `None` when the list holds all of it.
 fn text_ask(r: &SessionRow, seen: Timestamp) -> Option<TextAsk> {
     let q = r.query.as_ref().filter(|q| q.shortened)?;
-    Some(TextAsk { session: r.key, query_started: r.query_started, start: q.text.clone(), seen })
+    Some(TextAsk {
+        session: r.key,
+        query_started: r.query_started,
+        start: q.text.clone(),
+        seen,
+        stamp: r.statement.clone(),
+    })
 }
 
 /// The statement `ask` names had run long enough when its list was read to be told apart from

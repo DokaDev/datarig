@@ -217,7 +217,14 @@ impl Conn {
     /// The whole text of the statement `row` shows.
     async fn text(&mut self, row: &SessionRow, seen: Timestamp) -> Result<FullText, DbError> {
         let start = row.query.as_ref().map(|q| q.text.clone()).unwrap_or_default();
-        self.ask(TextAsk { session: row.key, query_started: row.query_started, start, seen }).await
+        self.ask(TextAsk {
+            session: row.key,
+            query_started: row.query_started,
+            start,
+            seen,
+            stamp: row.statement.clone(),
+        })
+        .await
     }
 
     async fn ask(&mut self, ask: TextAsk) -> Result<FullText, DbError> {
@@ -648,6 +655,7 @@ async fn other_sessions_answer_a_tick_not_supported() {
         query_started: None,
         start: String::new(),
         seen: Timestamp(0),
+        stamp: None,
     };
     assert_eq!(query.ask(ask.clone()).await, Err(DbError::NotSupported));
     let mut meta = Conn::open(&url, SessionRole::Meta, &format!("monm{pid}")).await;

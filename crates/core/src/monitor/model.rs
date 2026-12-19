@@ -400,6 +400,9 @@ pub struct TextAsk {
     pub start: String,
     /// The server's clock when the list was read ([`SessionList::time`]).
     pub seen: Timestamp,
+    /// The identity of the statement as the list read it ([`SessionRow::statement`]): on MySQL
+    /// the whole text is given only for the statement event the list showed.
+    pub stamp: Option<StatementStamp>,
 }
 
 /// How long a MySQL statement must have run when the list read it for its whole text to be
@@ -413,13 +416,16 @@ pub const TEXT_SAME_START_US: i64 = 2_000_000;
 impl TextAsk {
     /// Whether `later` (built from a later read of the list) names the statement this one does:
     /// the same session, beginning and start (`whole_seconds`: a start worked out from whole
-    /// seconds, MySQL, within [`TEXT_SAME_START_US`]).
+    /// seconds, MySQL, within [`TEXT_SAME_START_US`]), and where either names its statement
+    /// event (MySQL), the same event.
     pub fn same_statement(&self, later: &TextAsk, whole_seconds: bool) -> bool {
         let start = match (self.query_started, later.query_started) {
             (Some(a), Some(b)) if whole_seconds => (a.0 - b.0).abs() < TEXT_SAME_START_US,
             (a, b) => a == b,
         };
-        self.session == later.session && self.start == later.start && start
+        let event = |s: &Option<StatementStamp>| matches!(s, Some(StatementStamp::MySqlEvent { .. }));
+        let stamp = !(event(&self.stamp) || event(&later.stamp)) || self.stamp == later.stamp;
+        self.session == later.session && self.start == later.start && start && stamp
     }
 }
 
