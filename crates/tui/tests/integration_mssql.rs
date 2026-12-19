@@ -1792,3 +1792,82 @@ async fn a_console_works_in_the_database_picked_and_a_typed_use_is_refused() {
     // The explorer's metadata session still works in the profile's own database.
     assert_eq!(app.own_database(id), "shop");
 }
+
+/// The one value `sql` answers on a setup session (run `id`).
+async fn value_of(
+    session: &datarig_core::driver::Session,
+    rx: &mut UnboundedReceiver<datarig_core::driver::DbEvent>,
+    id: u64,
+    sql: &str,
+) -> Option<String> {
+    use datarig_core::driver::{DbCommand, DbEvent, PagingMode, TxRule};
+    let statements = vec![sql.to_string()];
+    session.send(DbCommand::Execute { id, statements, paging: PagingMode::Hold, tx: TxRule::Auto, max_rows: None });
+    loop {
+        match next_event(rx).await {
+            DbEvent::Page { id: i, rows, .. } if i == id => return rows[0][0].clone(),
+            DbEvent::Failed { id: i, error, .. } if i == id => panic!("{sql}: {error:?}"),
+            _ => {}
+        }
+    }
+}
+
+/// Manual commit through the app on a real server: a plain read opens nothing, a write opens
+/// the transaction and keeps it to itself (another session does not see it), the commit key
+/// commits it, and the rollback key rolls back the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
+    use datarig_core::policy::{CommitRule, Policy};
+    use datarig_i18n::Msg;
+    use datarig_tui::app::action::Action;
+    let Some(url) = url("manual_commit_keeps_a_write_to_itself_until_it_is_committed") else { return };
+    let _schema = SCHEMA.read().await;
+    // A global temporary table: the app's session sees it, and it ends with the setup session.
+    let t = format!("##zz_tuimanual_{}", std::process::id());
+    let (other, mut orx) = query_session(&url).await;
+    execute(
+        &other,
+        &mut orx,
+        1,
+        &format!("CREATE TABLE {t} (id int PRIMARY KEY) INSERT INTO {t} VALUES (1), (2), (3)"),
+    )
+    .await;
+    let committed = format!("SELECT COUNT(*) FROM {t} WITH (READPAST)");
+    let profile = ConnectionConfig {
+        name: "it-mssql-manual".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        policy: Some("it-manual".into()),
+        ..ConnectionConfig::default()
+    };
+    let mut cfg = Config { connections: vec![profile], ..Config::default() };
+    cfg.policies.insert("it-manual", Policy { commit: CommitRule::Manual, ..Policy::default() });
+    let mut app = App::new(&cfg, None, Lang::En);
+    app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+    let (tx, mut rx) = unbounded_channel();
+    app.start(tx, Startup::Normal);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+
+    app.run(vec![format!("SELECT * FROM {t}")]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    assert!(!app.tab().exec.user_tx(), "a plain read opens nothing");
+    app.run(vec![format!("INSERT INTO {t} VALUES (10), (11)")]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.user_tx()).await;
+    let open = app.tab().exec.tx.clone().expect("the open transaction");
+    assert_eq!((open.manual, open.changes, open.rows), (true, 1, 2));
+    assert_eq!(value_of(&other, &mut orx, 2, &committed).await.as_deref(), Some("3"), "not seen by another session");
+    app.dispatch(Action::TxCommit);
+    pump(&mut app, &mut rx, 30, |a| !a.tab_busy(a.tab().id) && !a.tab().exec.user_tx()).await;
+    assert!(matches!(app.status.as_ref().map(|n| &n.msg), Some(Msg::TxCommitted { count: 1, .. })), "{:?}", app.status);
+    assert_eq!(value_of(&other, &mut orx, 3, &committed).await.as_deref(), Some("5"));
+
+    app.run(vec![format!("DELETE FROM {t} WHERE id > 1")]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.user_tx()).await;
+    app.dispatch(Action::TxRollback);
+    pump(&mut app, &mut rx, 30, |a| !a.tab_busy(a.tab().id) && !a.tab().exec.user_tx()).await;
+    assert_eq!(value_of(&other, &mut orx, 4, &committed).await.as_deref(), Some("5"), "rolled back");
+    other.close();
+}
