@@ -642,6 +642,12 @@ impl App {
                 t.exec.tx_aborted = aborted;
                 None
             }
+            DbEvent::TxLevels(levels) => {
+                if let Some(tx) = t.exec.tx.as_mut() {
+                    tx.levels = levels;
+                }
+                None
+            }
             // The coming first page of the running query is not held: past it the statement can
             // only run again.
             DbEvent::Released { id: qid } => {

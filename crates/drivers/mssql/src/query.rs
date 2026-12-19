@@ -312,11 +312,18 @@ async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &st
             s.tx_after_ran(id, sql);
             s.textsize_after(sql);
             s.implicit_after(sql);
+            let levels = s.levels_after(sql).await;
             if let Some(info) = info {
                 s.io.send(DbEvent::Info { id, index, info });
             }
             s.io.send(answer(start.elapsed()));
-            Ran::Went
+            match levels {
+                Ok(()) => Ran::Went,
+                Err(error) => {
+                    s.io.send(DbEvent::Lost { error });
+                    Ran::Stop(Next::End)
+                }
+            }
         }
         Response::Capped { columns, rows } => {
             // A read: the rest of its response is stopped.

@@ -120,6 +120,11 @@ pub(crate) struct Io {
     pub(crate) implicit: Option<bool>,
     /// The run under manual commit going on, if one is.
     pub(crate) manual: Option<Manual>,
+    /// How many levels the open transaction has, as last said (0: none open).
+    levels: u32,
+    /// The levels the transaction the session opened for manual commit has, to be said once it
+    /// is said open.
+    begun_levels: Option<u32>,
 }
 
 /// A run under manual commit: the transaction it opened.
@@ -253,6 +258,8 @@ impl Served {
             // The session was opened with `SESSION_OPTIONS`, which set it off.
             implicit: Some(false),
             manual: None,
+            levels: 0,
+            begun_levels: None,
         };
         Self { conn, io, database, read_only: false }
     }
@@ -342,6 +349,29 @@ impl Served {
         self.io.open = open;
         self.io.send(DbEvent::Block(open));
         self.io.send(DbEvent::TxOpen(open));
+        self.io.levels = u32::from(open);
+        if open && let Some(n) = self.io.begun_levels.take() {
+            self.levels_now(n);
+        }
+    }
+
+    /// The open transaction has `n` levels (`@@TRANCOUNT`): said when it changed.
+    fn levels_now(&mut self, n: u32) {
+        if self.io.open && n > 0 && n != self.io.levels {
+            self.io.levels = n;
+            self.io.send(DbEvent::TxLevels(n));
+        }
+    }
+
+    /// After statement `sql` of the user's ran well: how many levels the open transaction has,
+    /// asked when `sql` may have changed them. Why the session is lost, when it is.
+    pub(crate) async fn levels_after(&mut self, sql: &str) -> Result<(), DbError> {
+        if self.io.open && datarig_core::sql::risk::mssql::may_change_levels(sql) {
+            let n = query::trancount(&mut self.conn).await?;
+            let _ = self.conn.take_transaction_events();
+            self.levels_now(u32::try_from(n).unwrap_or(0));
+        }
+        Ok(())
     }
 
     /// Stops what the connection runs (its result stream is dropped already): the attention
@@ -379,6 +409,7 @@ impl Served {
         let n = query::trancount(&mut self.conn).await?;
         let _ = self.conn.take_transaction_events();
         self.tx_now(id, n > 0, None);
+        self.levels_now(u32::try_from(n).unwrap_or(0));
         Ok(())
     }
 
@@ -398,12 +429,17 @@ impl Served {
         if let Some(m) = &mut self.io.manual {
             (m.opening, m.opened) = (Some(index), Some(index));
         }
+        // With the levels it has (two under `IMPLICIT_TRANSACTIONS ON`), in the same round trip.
         let began = async {
-            let stream = self.conn.simple_query("BEGIN TRANSACTION").await?;
-            stream.into_results().await.map(|_| ())
+            let stream = self.conn.simple_query("BEGIN TRANSACTION SELECT @@TRANCOUNT").await?;
+            stream.into_row().await
         };
         let read = match self.io.watched(began).await {
-            Watched::Done(Ok(())) => None,
+            Watched::Done(Ok(row)) => {
+                let n = row.and_then(|r| r.try_get::<i32, _>(0).ok().flatten());
+                self.io.begun_levels = n.and_then(|n| u32::try_from(n).ok());
+                None
+            }
             Watched::Done(Err(e)) => Some(Err(e)),
             Watched::Stopped => Some(Ok(())),
         };
@@ -437,6 +473,7 @@ impl Served {
     /// run failed ([`DbEvent::ManualRolledBack`] when one was still open), then said closed if it
     /// was said open. `Next::End` when the session is lost meanwhile.
     pub(crate) async fn manual_end(&mut self, id: u64, next: Next) -> Next {
+        self.io.begun_levels = None;
         let Some(m) = self.io.manual.take() else { return next };
         let (Some(index), true, false) = (m.opened, m.failed.load(Ordering::Relaxed), matches!(next, Next::End)) else {
             return next;
@@ -558,6 +595,7 @@ impl Served {
             Ok(n) => {
                 self.io.send(DbEvent::Failed { id, error, cancelled: false });
                 self.tx_now(id, n > 0, Some(ended_as(&events, ServerEnd::RolledBack)));
+                self.levels_now(u32::try_from(n).unwrap_or(0));
                 Some(())
             }
             Err(lost) => self.lost(id, error, lost),

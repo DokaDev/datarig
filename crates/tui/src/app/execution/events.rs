@@ -39,6 +39,7 @@ impl App {
             | DbEvent::Failed { .. }
             | DbEvent::TxOpen(_)
             | DbEvent::TxAborted(_)
+            | DbEvent::TxLevels(_)
             | DbEvent::Block(_)
             | DbEvent::Counted { .. }
             | DbEvent::GroupCounted { .. }
