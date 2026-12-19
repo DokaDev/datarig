@@ -873,6 +873,76 @@ async fn a_statements_whole_text_is_read_only_while_its_event_runs() {
     }
 }
 
+/// Inside a stored program the process list shows the statement the program runs now, while the
+/// running top-level statement event stays the `CALL`: the program's second statement, which
+/// begins as its first, is never given as the first one's whole text (nor is the first's: the
+/// text read is not the event's own).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_programs_statements_are_never_given_as_its_calls_text() {
+    let test = "a_stored_programs_statements_are_never_given_as_its_calls_text";
+    let Some((url, admin_url)) = urls(test) else { return };
+    let maria = mariadb(&url).await;
+    let pid = std::process::id();
+    let db = format!("zz_it_monp_{pid}");
+    let marker = format!("p{pid}");
+    let pad = "x".repeat(QUERY_CHARS);
+    let mut admin = side(&admin_url).await;
+    let _drop = Cleanup { url: admin_url.clone(), sql: format!("DROP DATABASE IF EXISTS {db}") };
+    admin.query_drop(format!("CREATE DATABASE {db}")).await.unwrap();
+    admin
+        .query_drop(format!(
+            "CREATE PROCEDURE {db}.p() BEGIN \
+             SELECT '{marker}' AS m, SLEEP(5) AS s, '{pad}' AS pad, 'the first' AS e; \
+             SELECT '{marker}' AS m, SLEEP(5) AS s, '{pad}' AS pad, 'the second' AS e; END"
+        ))
+        .await
+        .unwrap();
+    let mut runner = side(&admin_url).await;
+    let runner_id: i64 = runner.query_first("SELECT CONNECTION_ID()").await.unwrap().expect("an id");
+    let call = format!("CALL {db}.p()");
+    let running = tokio::spawn(async move { runner.query_drop(call).await.map(|_| runner) });
+    let mut monitor = match maria {
+        true => mariadb_monitor(&admin_url, &format!("monp{pid}"), false).await.0,
+        false => Conn::monitor(&admin_url, &format!("monp{pid}")).await.0,
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (row, seen) = loop {
+        let s = monitor.tick(TICK).await.expect("tick");
+        let list = s.sessions.as_ref().expect("sessions were asked for");
+        let found = list
+            .rows
+            .iter()
+            .find(|r| r.key.id == runner_id && r.query.as_ref().is_some_and(|q| q.text.contains(&marker)));
+        if let Some(row) = found {
+            break (row.clone(), list.time);
+        }
+        assert!(Instant::now() < deadline, "the program's statement is not listed: {:?}", list.rows);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(matches!(row.statement, Some(StatementStamp::MySqlEvent { .. })), "the CALL's event: {row:?}");
+    // The first statement of the program, then the second, under the same event.
+    assert_eq!(monitor.text(&row, seen).await, Ok(FullText::Unknown(None)), "not the event's own text");
+    let mut admin = side(&admin_url).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let info: Option<String> = admin
+            .query_first(format!("SELECT INFO FROM information_schema.PROCESSLIST WHERE ID = {runner_id}"))
+            .await
+            .unwrap()
+            .flatten();
+        if info.is_some_and(|i| i.contains("the second")) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the second statement does not run");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    match monitor.text(&row, seen).await {
+        Ok(FullText::Text { text, .. }) => panic!("another statement's text: {}", text.text),
+        other => assert_eq!(other, Ok(FullText::Unknown(None))),
+    }
+    running.await.unwrap().expect("the program ends");
+}
+
 /// The monitor session runs nothing but its own reads, and the other sessions answer a tick
 /// sent to them, so nothing waits for it.
 #[tokio::test(flavor = "multi_thread")]

@@ -278,12 +278,13 @@ pub(crate) fn query_text(id: i64) -> String {
 }
 
 /// The running top-level statement event of thread `thread_id` (the session of `id`), read
-/// right after its text ([`query_text`]): none or one row, column `EVENT_ID` (NULL when none
+/// right after its text ([`query_text`]): none or one row, columns `EVENT_ID` (NULL when none
 /// runs, or the thread is not instrumented now, as a finished event stays in the table), as the
-/// session list reads it.
+/// session list reads it, and its `SQL_TEXT` (its first `performance_schema_max_sql_text_length`
+/// characters, `...` at the cut).
 pub(crate) fn statement_event(thread_id: u64, id: i64) -> String {
     format!(
-        "SELECT IF(t.INSTRUMENTED = 'YES', e.EVENT_ID, NULL) AS EVENT_ID FROM performance_schema.threads t \
+        "SELECT IF(t.INSTRUMENTED = 'YES', e.EVENT_ID, NULL) AS EVENT_ID, e.SQL_TEXT FROM performance_schema.threads t \
          LEFT JOIN performance_schema.events_statements_current e ON e.THREAD_ID = t.THREAD_ID \
          AND e.NESTING_EVENT_LEVEL = 0 AND e.END_EVENT_ID IS NULL \
          WHERE t.THREAD_ID = {thread_id} AND t.PROCESSLIST_ID = {id}"

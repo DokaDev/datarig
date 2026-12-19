@@ -852,7 +852,9 @@ pub(super) fn tick_with(
 /// the text was read ran in between, and the text is its own ([`Proof::Same`]). Without an
 /// event to go by, nothing tells a later statement apart (its start is worked out from `TIME`,
 /// which a session may shift with `SET timestamp`): no text ([`text_need`] says what would
-/// give it).
+/// give it). Inside a stored program the process list shows the statement the program runs,
+/// while the top-level event stays the `CALL`: the text is given only when it is the event's own
+/// (its `SQL_TEXT`, or where the server cut that, what is left of it), else it is not known.
 pub fn query_text(ask: &TextAsk, rows: &Rows, event: &Rows) -> Result<FullText, DecodeError> {
     let row = match rows.as_slice() {
         [] => return Ok(FullText::Gone),
@@ -863,25 +865,40 @@ pub fn query_text(ask: &TextAsk, rows: &Rows, event: &Rows) -> Result<FullText, 
         return Err(malformed("query text", "another session's row"));
     }
     let Some(StatementStamp::MySqlEvent { event_id, .. }) = ask.stamp else { return Ok(FullText::Unknown(None)) };
-    let now = match event.as_slice() {
-        [] => None,
-        [row] => Row::new(row, "statement event", EVENT_ID)?.uint("EVENT_ID")?,
+    let (now, own) = match event.as_slice() {
+        [] => (None, None),
+        [row] => {
+            let row = Row::new(row, "statement event", EVENT_ID)?;
+            (row.uint("EVENT_ID")?, row.string("SQL_TEXT"))
+        }
         _ => return Err(malformed("statement event", format!("{} rows, expected at most 1", event.len()))),
     };
     let running = matches!(row.required("COMMAND")?, "Query" | "Execute");
     let text = row.string("INFO").filter(|t| t.starts_with(&ask.start));
     match (running, now == Some(event_id), text) {
-        (true, true, Some(text)) => Ok(FullText::Text {
+        (true, true, Some(text)) if own.as_deref().is_some_and(|own| events_own(own, &text)) => Ok(FullText::Text {
             text: QueryText { text, shortened: false, maybe_cut_by_server: row.bool("maybe_cut")?.unwrap_or(false) },
             proof: Proof::Same,
         }),
+        // The event the list showed runs, but the text read is not its own (a statement of a
+        // stored program it calls), or its own text is not kept.
+        (true, true, Some(_)) => Ok(FullText::Unknown(None)),
         _ => Ok(FullText::Moved),
     }
 }
 
+/// Whether `text` (the process list's) is the statement whose event text is `own`: the same,
+/// or where the server cut `own` (`...` at the cut), beginning with what is left of it.
+fn events_own(own: &str, text: &str) -> bool {
+    match own.strip_suffix("...") {
+        Some(start) => text.starts_with(start),
+        None => text == own,
+    }
+}
+
 /// The columns of the read of a thread's running statement event after its text (`EVENT_ID`,
-/// NULL when none runs or the thread is not instrumented now).
-pub const EVENT_ID: &[&str] = &["EVENT_ID"];
+/// NULL when none runs or the thread is not instrumented now; `SQL_TEXT`, the event's text).
+pub const EVENT_ID: &[&str] = &["EVENT_ID", "SQL_TEXT"];
 
 /// What would let a statement's whole text be told apart on a server read as `my`: the
 /// statement events, readable with their consumers on (`None`: they are, yet the list named

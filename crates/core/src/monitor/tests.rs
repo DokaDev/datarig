@@ -1062,10 +1062,19 @@ fn my_ask() -> TextAsk {
     }
 }
 
-/// The thread's running statement event as read after the text (`None`: NULL, none runs).
+/// The thread's running statement event as read after the text (`None`: NULL, none runs), its
+/// own text [`MY_SHOWN`].
 fn my_event(event: Option<&str>) -> Rows {
-    vec![vec![event.map(Into::into)]]
+    my_event_text(event, MY_SHOWN)
 }
+
+/// [`my_event`] with the event's own text `own`.
+fn my_event_text(event: Option<&str>, own: &str) -> Rows {
+    vec![vec![event.map(Into::into), Some(own.into())]]
+}
+
+/// The statement most rows below show.
+const MY_SHOWN: &str = "SELECT SLEEP(60)";
 
 #[test]
 fn a_mysql_text_is_given_only_while_the_event_the_list_showed_runs() {
@@ -1076,10 +1085,17 @@ fn a_mysql_text_is_given_only_while_the_event_the_list_showed_runs() {
         proof: Proof::Same,
     };
     let running = my_event(Some("77"));
-    assert_eq!(
-        read(&my_text(103, "Query", "12", Some("SELECT SLEEP(60), 'x'")), &running),
-        text("SELECT SLEEP(60), 'x'")
-    );
+    let own = |t: &str| my_event_text(Some("77"), t);
+    let x = "SELECT SLEEP(60), 'x'";
+    assert_eq!(read(&my_text(103, "Query", "12", Some(x)), &own(x)), text(x));
+    // The event's text cut by the server: the statement begins with what is left of it.
+    assert_eq!(read(&my_text(103, "Query", "12", Some(x)), &own("SELECT SLEEP(6...")), text(x));
+    // Inside a stored program the process list shows the program's statement while the event is
+    // the `CALL`; or the event's text is another, or not kept: not known to be its own.
+    assert_eq!(read(&my_text(103, "Query", "12", Some(x)), &own("CALL p()")), FullText::Unknown(None));
+    assert_eq!(read(&my_text(103, "Query", "12", Some(x)), &running), FullText::Unknown(None));
+    let no_text = vec![vec![Some("77".into()), None]];
+    assert_eq!(read(&my_text(103, "Query", "12", Some(x)), &no_text), FullText::Unknown(None));
     assert_eq!(read(&my_text(103, "Execute", "13", Some("SELECT SLEEP(60)")), &running), text("SELECT SLEEP(60)"));
     // The start the server tells does not matter: a session may shift it (`SET timestamp`).
     assert_eq!(read(&my_text(103, "Query", "3000", Some("SELECT SLEEP(60)")), &running), text("SELECT SLEEP(60)"));
