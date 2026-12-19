@@ -10,14 +10,15 @@
 //! end) fails it ([`DbError::ApplyTriggers`]).
 //!
 //! The session's lock wait is set to none for the Apply (`SET LOCK_TIMEOUT 0`: a row another
-//! session holds fails the step at once, nothing waits), its counts on (`SET NOCOUNT OFF`) and
-//! its implicit transactions off (`SET IMPLICIT_TRANSACTIONS OFF`: with them on, `BEGIN
-//! TRANSACTION` opens two levels and one `COMMIT` ends one), and all three are set back as they
-//! were (`@@LOCK_TIMEOUT`, `@@OPTIONS`, read first) whatever the Apply came to. The transaction is committed after the last step, and rolled back when a step
-//! fails, gives another count or is cancelled, or the commit is refused: nothing is written
-//! then. A connection lost during the commit leaves it unknown ([`DbError::CommitUnknown`]); an
-//! undo the server refuses ends the session ([`DbError::ApplyNotUndone`]): closing it rolls the
-//! transaction back.
+//! session holds fails the step at once, nothing waits), its counts on (`SET NOCOUNT OFF`) and its
+//! implicit transactions off (`SET IMPLICIT_TRANSACTIONS OFF`: with them on, `BEGIN TRANSACTION`
+//! opens two levels and one `COMMIT` ends one), and all three are set back as they were
+//! (`@@LOCK_TIMEOUT`, `@@OPTIONS`, read first) whatever the Apply came to. The transaction is
+//! committed after the last step (under manual commit, `ApplyTx::Keep`, it is left open for the
+//! user instead, and said open as a run's first write is), and rolled back when a step fails, gives
+//! another count or is cancelled, or the commit is refused: nothing is written then. A connection
+//! lost during the commit leaves it unknown ([`DbError::CommitUnknown`]); an undo the server
+//! refuses ends the session ([`DbError::ApplyNotUndone`]): closing it rolls the transaction back.
 //!
 //! Nothing is sent while the session's `ANSI_WARNINGS` is off, or when it could not be read
 //! ([`DbError::ApplyAnsiWarningsOff`]): the server would then store a value too long for its
@@ -25,9 +26,8 @@
 //!
 //! Nothing is sent while the user's transaction is open ([`DbError::TxWouldRollBack`]): an error
 //! the server ends the batch for (a conversion error, or any error under `XACT_ABORT ON`) would
-//! roll all of it back, which no savepoint stops. Manual commit is not offered on SQL Server, nor
-//! a change of one of several rows the same in every column: both are refused before anything
-//! runs ([`DbError::NotSupported`]).
+//! roll all of it back, which no savepoint stops. A change of one of several rows the same in
+//! every column is refused before anything runs ([`DbError::NotSupported`]).
 
 use crate::connect::{Conn, db_error, not_waited};
 use crate::query::{Item, Read, item};
@@ -132,7 +132,8 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<(u64, Vec<Str
 /// transaction where it changed.
 pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx) -> Next {
     let answer = |s: &Served, result| s.io.send(DbEvent::Applied { id, result });
-    if matches!(rule, ApplyTx::Keep { .. }) || steps.iter().any(|st| st.one) {
+    let keep = matches!(rule, ApplyTx::Keep { .. });
+    if steps.iter().any(|st| st.one) {
         answer(s, Err(fail(None, DbError::NotSupported)));
         return Next::Wait;
     }
@@ -209,7 +210,10 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
     if failure.is_none() && s.io.stopping() {
         failure = Some(fail(None, DbError::Cancelled));
     }
-    if failure.is_none() {
+    if failure.is_none() && keep {
+        // Left open for the user, said open once the session settled (`ManualBegun` first).
+        s.io.manual = Some(crate::session::Manual { opening: Some(0), opened: Some(0), ..Default::default() });
+    } else if failure.is_none() {
         match batch(&mut s.conn, "COMMIT TRANSACTION").await {
             Ok(()) => {}
             Err(e) if ends_session(&e) => return lost_or(s, id, fail(None, DbError::CommitUnknown), &e),
@@ -222,7 +226,11 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
     let restored = batch(&mut s.conn, &before.restore()).await;
     answer(s, failure.map_or(Ok(done), Err));
     match restored {
-        Ok(()) => settled(s, id).await,
+        Ok(()) => {
+            let next = settled(s, id).await;
+            s.io.manual = None;
+            next
+        }
         // A session left without its lock wait: closed.
         Err(e) => {
             s.io.send(DbEvent::Lost { error: db_error(&e) });

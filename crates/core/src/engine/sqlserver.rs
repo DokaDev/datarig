@@ -218,9 +218,10 @@ impl TxRules for MssqlTx {
         true
     }
 
-    /// Not built.
+    /// Yes: the session opens a transaction right before the first statement that may write,
+    /// as a request of its own, and ends every level of it when asked.
     fn manual_commit(&self) -> Support {
-        Fact::No(Why::NotBuilt)
+        Fact::Known(())
     }
 }
 

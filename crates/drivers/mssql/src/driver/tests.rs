@@ -8,7 +8,7 @@ fn it_serves_sql_server_and_runs_statements_whose_held_results_are_read_to_their
     assert_eq!(d.engines(), &[EngineId::SqlServer]);
     let caps = d.capabilities();
     assert!(caps.reads_held_to_end);
-    assert!(!caps.server_paging && !caps.manual_commit);
+    assert!(!caps.server_paging && caps.manual_commit);
     assert!(caps.introspection && caps.key_metadata && caps.structure && caps.ddl);
     // A session opens in a database of the caller's choice.
     assert!(caps.contexts);
@@ -16,7 +16,7 @@ fn it_serves_sql_server_and_runs_statements_whose_held_results_are_read_to_their
     let edit = Some(datarig_core::driver::EditFormat::Mssql);
     assert_eq!((caps.explain, caps.edit), (Some(datarig_core::driver::ExplainFormat::MssqlShowplanXml), edit));
     // Manual commit is the engine's rule, not the driver's.
-    assert!(matches!(EngineId::SqlServer.spec().tx.manual_commit(), Fact::No(_)));
+    assert!(matches!(EngineId::SqlServer.spec().tx.manual_commit(), Fact::Known(())));
 }
 
 /// A profile whose sessions would go through a dialer that counts its dials.

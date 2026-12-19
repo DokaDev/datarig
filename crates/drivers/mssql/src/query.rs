@@ -159,6 +159,10 @@ enum Ran {
 /// A failure while statement `sql`'s response is read (the stream dropped): the run's answer,
 /// and what comes after.
 async fn broke(s: &mut Served, id: u64, sql: &str, read: Read<std::convert::Infallible>) -> Ran {
+    // Failed: a transaction the run opened is not said open, whatever is learnt before the answer.
+    if let Some(m) = &s.io.manual {
+        m.failed.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let answered = match read {
         Read::Stopped => match s.stop(id, &DbError::Cancelled).await {
             Some(()) => {
@@ -188,6 +192,7 @@ pub(crate) async fn execute(
     statements: &[String],
     paging: PagingMode,
     max_rows: Option<u64>,
+    opens: Option<&[bool]>,
 ) -> Next {
     let Some(last) = statements.len().checked_sub(1) else {
         s.io.send(DbEvent::Done { id, outcome: Outcome::Command(String::new()), elapsed: Duration::ZERO });
@@ -212,8 +217,19 @@ pub(crate) async fn execute(
             s.io.send(DbEvent::Started { id, index });
         }
         let cap = if index == last { max_rows } else { None };
+        let request = datarig_core::sql::plan::mssql::request(sql);
+        // Manual commit: a transaction opens right before a statement that may write, while none
+        // is (a plan's measure opens and rolls back one of its own).
+        let opens_here = opens.is_some_and(|o| o.get(index).copied().unwrap_or(false));
+        if opens_here
+            && request.is_none()
+            && !s.tx_open()
+            && let Err(next) = s.begin(id, index).await
+        {
+            return next;
+        }
         // The plan action's text: three batches of the driver's own.
-        let ran = match datarig_core::sql::plan::mssql::request(sql) {
+        let ran = match request {
             Some(req) => plan::run(s, id, index, index == last, req).await,
             None => {
                 let shape = Shape { last: index == last, paging, skip: None };
@@ -287,7 +303,7 @@ async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &st
     let how = How { last, release, skip: shape.skip.unwrap_or(0) };
     match response(&mut s.conn, &mut s.io, at, how, sql, max_rows, described.as_ref()).await {
         Response::Ended { info, answer } => {
-            s.tx_after(id);
+            s.tx_after_ran(id, sql);
             s.textsize_after(sql);
             s.implicit_after(sql);
             if let Some(info) = info {
@@ -553,7 +569,7 @@ async fn held_end(s: &mut Served, id: u64, index: usize, sql: &str, held: Held) 
             return Next::End;
         }
     } else {
-        s.tx_after(id);
+        s.tx_after_ran(id, sql);
     }
     if let Some((last, start)) = held.last {
         if let Some(info) = info(messages, sets) {
@@ -590,6 +606,12 @@ pub(crate) async fn trancount(conn: &mut crate::connect::Conn) -> Result<i32, Db
 pub(crate) async fn trancount_and_wait(conn: &mut crate::connect::Conn) -> Result<(i32, i32), DbError> {
     let row = numbers(conn, "SELECT @@TRANCOUNT, @@LOCK_TIMEOUT").await?;
     Ok((number(&row, 0)?, number(&row, 1)?))
+}
+
+/// The number `sql` (a batch of the driver's own) answers in its first row.
+pub(crate) async fn one_number(conn: &mut crate::connect::Conn, sql: &str) -> Result<i32, DbError> {
+    let row = numbers(conn, sql).await?;
+    number(&row, 0)
 }
 
 /// The row `sql` (a read of the session's numbers) answers.

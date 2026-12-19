@@ -87,7 +87,7 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 | Export | Yes | CSV, JSON and SQL; a table whose key is whole numbers, decimals or Unicode text in chunks ([Export](export.md)). |
 | Copy as SQL | Partly | Text as Unicode strings (`N'…'`), bytes as `0x…`, dates and times with a `T`, a date alone as `CAST(N'…' AS date)`; a `sql_variant` value is refused (see Dates and `sql_variant` in SQL, above). |
 | Edit and apply | Yes | One transaction per apply that never waits for another session's lock; a table with triggers is refused. How rows are found is below ([Editing data](editing.md)). |
-| Manual commit | No | Not built for SQL Server yet ([#677](https://github.com/DokaDev/datarig/issues/677)). A `BEGIN TRAN` you type is followed. |
+| Manual commit | Yes | A transaction opens right before the first write and stays until you commit or roll back; commit ends every level of nested ones ([Manual commit](manual-commit.md)). |
 | Show and open DDL | Yes | A view's, procedure's, function's or trigger's text as the server keeps it; a table written from the catalogue. Procedures and functions are [listed in the explorer](explorer.md#procedures-and-functions). Of a numbered procedure (`p;1`, `p;2`) every number is shown, in order; the server keeps the settings (`ANSI_NULLS`, `QUOTED_IDENTIFIER`) of the first alone. An encrypted module is refused, and so is a table with a foreign key to a table this user cannot see. |
 | Query plans | Yes | The XML showplan; with `ANALYZE` measured with `STATISTICS XML` and rolled back, with the refusals below ([Plans](plans.md#sql-server)). |
 | Row estimates | Yes | The root's estimate of the plan, never run. |
@@ -208,7 +208,6 @@ rules on SQL Server:
 - Read-only profiles ([#671](https://github.com/DokaDev/datarig/issues/671)).
 - Signing in other than with a SQL login
   ([#673](https://github.com/DokaDev/datarig/issues/673)).
-- Manual commit ([#677](https://github.com/DokaDev/datarig/issues/677)).
 - The server monitor ([#672](https://github.com/DokaDev/datarig/issues/672)).
 - Every result set of a batch after the first
   ([#705](https://github.com/DokaDev/datarig/issues/705)).

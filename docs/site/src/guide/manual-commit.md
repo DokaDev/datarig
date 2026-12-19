@@ -5,9 +5,9 @@ datarig opens a transaction right before the first statement that may write, and
 until you commit or roll it back. **datarig never sends a `COMMIT` on its own**; on MySQL,
 statements that commit by themselves are covered [below](#limits). The default,
 `commit = "auto"`, commits each statement that runs outside your own `BEGIN` block by itself.
-Manual commit works on PostgreSQL, MySQL and MariaDB. It is not built for SQLite or SQL Server:
-their profiles commit as `auto` does whatever the environment says, and a transaction you begin
-yourself is followed ([SQLite](sqlite.md), [SQL Server](sqlserver.md)).
+Manual commit works on PostgreSQL, MySQL, MariaDB and SQL Server. It is not built for SQLite:
+its profiles commit as `auto` does whatever the environment says, and a transaction you begin
+yourself is followed ([SQLite](sqlite.md)).
 
 ```toml
 [policy.staging]
@@ -44,6 +44,14 @@ itself and cannot be rolled back. It never opens a transaction. With changes pen
 first, saying what it would commit ("first commits the open transaction: 3 statements (120
 rows)"; `Enter` leaves it unrun, `y` runs it). `START TRANSACTION` costs one more round trip, on
 the first write of each transaction only.
+
+**SQL Server.** DDL is transactional, as on PostgreSQL. `BEGIN TRANSACTION` goes out as a
+request of its own right before the first write (put before the statement it would break one
+that must start its batch, such as `CREATE PROCEDURE`), so it costs one more round trip, on the
+first write of each transaction only. Your own `BEGIN TRANSACTION` inside it nests (`@@TRANCOUNT`
+2): commit (`c`) commits every level, and roll back (`r`) rolls back all of it, as a `ROLLBACK`
+does. With `IMPLICIT_TRANSACTIONS ON` the server opens transactions by itself, as it always
+does with that setting.
 
 ## Commit, roll back, look
 
@@ -91,16 +99,16 @@ Per environment, in its form (Commit, Idle warning, Idle rollback) or in `[polic
   already did. The limit is the one the transaction began with. Time asleep counts once the
   machine wakes. With a shorter `idle_disconnect`, that closes the session first. Your own
   `BEGIN` is not covered.
-  - If the `ROLLBACK` fails or gets no answer in time (10 s; 60 s on MySQL, whose rollback can
-    take about as long as the writes did), datarig closes the tab's session instead and says
+  - If the `ROLLBACK` fails or gets no answer in time (10 s; 60 s on MySQL and SQL Server, whose
+    rollback can take about as long as the writes did), datarig closes the tab's session instead and says
     so; the server rolls back once it sees the session end.
   - PostgreSQL also gets a server-side limit 30 s later than datarig's
     (`SET LOCAL idle_in_transaction_session_timeout` with the `BEGIN`, so `"30m"` sets 1830 s).
     It ends with the transaction, so nothing stays on a pooled connection, and acts only when
     datarig could not: the laptop asleep, datarig killed or stuck, the tunnel gone. `"off"`
     leaves the server's setting.
-  - MySQL has no server-side limit for a transaction, so there the rule holds only while
-    datarig runs and the machine is awake.
+  - MySQL and SQL Server have no server-side limit for a transaction, so there the rule holds
+    only while datarig runs and the machine is awake.
 - The rule is read at each run. Switched to `"auto"` while a transaction is open, that
   transaction stays until you end it, and datarig says so.
 
@@ -113,6 +121,12 @@ Per environment, in its form (Commit, Idle warning, Idle rollback) or in `[polic
 - **MySQL**: the server undoes only the statement that failed. A deadlock (or a lock wait
   timeout with `innodb_rollback_on_timeout`) rolls back the whole transaction, and datarig says
   how many changes are gone.
+- **SQL Server**: no savepoint either (it could not stop what follows). Most errors undo only
+  the statement that failed; with `XACT_ABORT ON`, a deadlock or an error that aborts the batch
+  the server rolls back the whole transaction, and a transaction a `TRY` … `CATCH` left
+  uncommittable is rolled back by the server as the batch ends. datarig asks the server after
+  each failure and says when the transaction is gone. A procedure or dynamic SQL that commits
+  the transaction is said too.
 - A run that opened the transaction and then fails rolls it back at once: nothing of it is
   kept.
 
@@ -184,6 +198,11 @@ closes and the server rolls back. No transaction comes back with a restored work
 - MySQL: `LOCK TABLES` is refused with manual commit. A `CALL` of a procedure that runs DDL
   commits the transaction without asking (datarig says so afterwards). A `SET autocommit = 0`
   of yours shows "autocommit off (session)".
+- SQL Server: statements that cannot run in a transaction (`CREATE DATABASE`, `BACKUP`,
+  `RESTORE`, …) are not known before they run: as the first write they open the transaction,
+  the server refuses them, and datarig rolls back; run them with automatic commit. Row counts
+  (`#`), peeks (`K`), exports and edits are refused while the transaction is open, since a
+  failure of theirs could roll it back.
 - Poolers: see [Poolers](poolers.md#manual-commit-and-pooling).
 - SSH tunnels: when the tunnel is lost, the link from the bastion to the database may stay
   open, and the server may hold the transaction and its locks until it notices. On PostgreSQL
