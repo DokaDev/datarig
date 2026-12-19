@@ -288,11 +288,12 @@ impl App {
         let Some(f) = self.overlays.form().filter(|f| f.kind == FormKind::Profile) else { return };
         let cfg = f.to_test_profile();
         // A value of the plan that differs from the saved profile's (or a new profile): unsaved.
+        // The driver's engine, not only its presets' database: MySQL and MariaDB share those.
         let saved = f.editing.and_then(|i| self.profiles.get(i));
         let profile = saved.map(|p| p.id);
         let unsaved = saved.is_none_or(|p| {
-            (&p.name, p.dbms(), &p.policy, &p.session, &p.session_sql)
-                != (&cfg.name, cfg.dbms(), &cfg.policy, &cfg.session, &cfg.session_sql)
+            (&p.name, p.expected(), &p.policy, &p.session, &p.session_sql)
+                != (&cfg.name, cfg.expected(), &cfg.policy, &cfg.session, &cfg.session_sql)
         });
         // The environment the form makes when it is saved has its rules there only.
         let made = f.made_environment().map(|e| e.policy.clone());
