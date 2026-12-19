@@ -528,11 +528,29 @@ impl App {
             return Vec::new();
         }
         let mut out = self.export_rows_notes(f);
+        out.extend(self.export_edits_note(f));
         let hidden = self.tab().grid.hidden.iter().filter(|h| **h).count();
         if hidden > 0 {
             out.push(Notice::new(Msg::ExportNoteHidden { count: hidden as u64 }, Level::Info));
         }
         out
+    }
+
+    /// What the result's pending or applied changes do to the export, before Export is pressed:
+    /// the rows held are refused (they are written as read), every row read again leaves the
+    /// pending ones out. As [`App::start_export`] says it.
+    fn export_edits_note(&self, f: &ExportForm) -> Option<Notice> {
+        let Results::Rows(rs) = &self.tab().results else { return None };
+        let what = if f.scope == ExportScope::Selection { CopyWhat::Cell } else { CopyWhat::Every };
+        let db = f.scope == ExportScope::All && self.export_block(what)?.partial;
+        let pending = !rs.edit.batch.is_empty();
+        let label = match (db, pending) {
+            (true, true) => Label::ExportPendingLeftOut,
+            (false, true) => Label::ExportEditedPending,
+            (false, false) if rs.edit.applied.is_some() => Label::ExportEdited,
+            _ => return None,
+        };
+        Some(Notice::new(label, Level::Warning))
     }
 
     /// How the dialog's rows will be read.

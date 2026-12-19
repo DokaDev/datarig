@@ -646,6 +646,11 @@ pub trait InputRules: Sync {
 
     /// A span of time.
     fn interval(&self, c: &TableColumn, s: &str) -> Result<(), Invalid>;
+
+    /// Whether `typed`, a value of the column's type, is stored as the same value as `read`,
+    /// the column's value as the result shows it, where the two texts differ (`+5` over `5`):
+    /// only where the server stores both alike for certain.
+    fn same_value(&self, c: &TableColumn, typed: &str, read: &str) -> bool;
 }
 
 /// How an engine orders and pages a table's rows.

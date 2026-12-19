@@ -491,6 +491,17 @@ impl InputRules for MssqlInput {
     }
 
     /// Never a kind of SQL Server's values: it has no type of a span of time.
+    /// Whole numbers and floats by value; a `decimal`, `numeric` or `money` by value (it stores
+    /// every value with its scale).
+    fn same_value(&self, c: &TableColumn, typed: &str, read: &str) -> bool {
+        match c.kind {
+            ValueKind::Integer => input::same_whole(typed, read),
+            ValueKind::Float => input::same_float(typed, read),
+            ValueKind::Decimal => input::same_decimal(typed, read, true),
+            _ => false,
+        }
+    }
+
     fn interval(&self, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Err(Invalid::NotTime)
     }

@@ -222,6 +222,18 @@ impl EditBatch {
     /// row's values as read. A cell set to its value as read is no longer changed. A row to be
     /// deleted is left as it is. Whether anything changed.
     pub fn set(&mut self, cells: &[(usize, usize)], v: &Value, orig: impl Fn(usize) -> Vec<Cell>) -> bool {
+        self.set_by(cells, v, orig, |typed, read| typed == read)
+    }
+
+    /// [`EditBatch::set`], a text `v` taken as a cell's value as read when `same_as(v, read)`
+    /// (`+5` over `5` in a column of whole numbers).
+    pub fn set_by(
+        &mut self,
+        cells: &[(usize, usize)],
+        v: &Value,
+        orig: impl Fn(usize) -> Vec<Cell>,
+        same_as: impl Fn(&str, &str) -> bool,
+    ) -> bool {
         let rows: Vec<usize> = cells.iter().map(|(r, _)| *r).collect();
         self.act(&rows, false, |b| {
             for &(row, col) in cells {
@@ -233,7 +245,7 @@ impl EditBatch {
                     set: BTreeMap::new(),
                     delete: false,
                 });
-                if same(v, e.orig.get(col)) {
+                if same(v, e.orig.get(col), &same_as) {
                     e.set.remove(&col);
                 } else {
                     e.set.insert(col, v.clone());
@@ -340,7 +352,7 @@ impl EditBatch {
             .iter()
             .filter(|((r, c), v)| match self.value(*r, *c) {
                 Some(now) => now != v,
-                None => !same(v, read[r].get(*c)),
+                None => !same(v, read[r].get(*c), |a, b| a == b),
             })
             .map(|((r, _), _)| *r)
             .collect();
@@ -365,7 +377,7 @@ impl EditBatch {
                     set: BTreeMap::new(),
                     delete: false,
                 });
-                if same(&v, e.orig.get(col)) {
+                if same(&v, e.orig.get(col), |a, b| a == b) {
                     e.set.remove(&col);
                 } else {
                     e.set.insert(col, v);
@@ -484,10 +496,10 @@ impl EditBatch {
     }
 }
 
-/// `v` is the value `orig` (as read) already is.
-fn same(v: &Value, orig: Option<&Cell>) -> bool {
+/// `v` is the value `orig` (as read) already is: text by `same_as`.
+fn same(v: &Value, orig: Option<&Cell>, same_as: impl Fn(&str, &str) -> bool) -> bool {
     match (v, orig) {
-        (Value::Text(t), Some(Some(o))) => t == o,
+        (Value::Text(t), Some(Some(o))) => same_as(t, o),
         (Value::Null, Some(None)) => true,
         _ => false,
     }

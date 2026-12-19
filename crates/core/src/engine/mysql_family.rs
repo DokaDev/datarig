@@ -846,6 +846,17 @@ impl InputRules for FamilyInput {
     }
 
     /// A `TIME`, in the forms the server reads exactly.
+    /// Whole numbers but a `YEAR` (typed as text, `00` is 2000 and `0` is 0) and floats by
+    /// value; a `DECIMAL` by value (it stores every value with its scale).
+    fn same_value(&self, c: &TableColumn, typed: &str, read: &str) -> bool {
+        match c.kind {
+            ValueKind::Integer => TypeName::read(&c.column.type_name).name != "year" && input::same_whole(typed, read),
+            ValueKind::Float => input::same_float(typed, read),
+            ValueKind::Decimal => input::same_decimal(typed, read, true),
+            _ => false,
+        }
+    }
+
     fn interval(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         input::mysql_time(&TypeName::read(&c.column.type_name), s)
     }

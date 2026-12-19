@@ -983,6 +983,21 @@ impl InputRules for PgInput {
     }
 
     /// Left to the server.
+    /// Whole numbers and floats by value; a `numeric` by value with a precision, else keeping
+    /// the digits typed after the point (it stores them: `1.50` is not `1.5`).
+    fn same_value(&self, c: &TableColumn, typed: &str, read: &str) -> bool {
+        match c.kind {
+            ValueKind::Integer => input::same_whole(typed, read),
+            ValueKind::Float => input::same_float(typed, read),
+            ValueKind::Decimal => {
+                let ty = TypeName::read(&c.column.type_name);
+                matches!(ty.name.as_str(), "numeric" | "decimal")
+                    && input::same_decimal(typed, read, !ty.args.is_empty())
+            }
+            _ => false,
+        }
+    }
+
     fn interval(&self, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Ok(())
     }

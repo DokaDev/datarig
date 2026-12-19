@@ -335,6 +335,53 @@ fn revert_on_a_row_marked_for_deletion_unmarks_it() {
     assert!(edits(&h).batch.deleted(1));
 }
 
+/// A number typed in another form of the value as read (`+1`, `001`) is no change; another
+/// number is.
+#[test]
+fn a_number_typed_as_the_value_as_read_is_no_change() {
+    let mut h = ready(Lang::En);
+    h.keys("h");
+    assert_eq!(cursor(&h), (0, 0), "on the first id");
+    for same in ["+1", "001", "1"] {
+        type_cell(&mut h, same);
+        assert_eq!(said(&mut h), None, "{same}");
+        assert!(edits(&h).batch.is_empty(), "{same}");
+    }
+    type_cell(&mut h, "+2");
+    assert_eq!(counts(&h), Counts { updates: 1, inserts: 0, deletes: 0 });
+    // Back to the value as read in another form: no change left.
+    type_cell(&mut h, "01");
+    assert!(edits(&h).batch.is_empty());
+}
+
+/// Whole columns are not rows: reverting them drops their cells' changes and keeps every row
+/// marked to be deleted.
+#[test]
+fn reverting_whole_columns_keeps_rows_marked_for_deletion() {
+    let mut h = ready(Lang::En);
+    assert_eq!(cursor(&h), (0, 1), "on the first email");
+    type_cell(&mut h, "x@x");
+    h.keys("jD");
+    assert_eq!(counts(&h), Counts { updates: 1, inserts: 0, deletes: 1 });
+    h.draw(120, 40);
+    let g = h.app.tab().grid.clone();
+    // A drag that stays on the email header selects that column.
+    let (x, y) = (g.hit_cols[1].0 + 1, g.header_y);
+    h.mouse(MouseEventKind::Down(MouseButton::Left), x, y);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), x + 1, y);
+    h.mouse(MouseEventKind::Up(MouseButton::Left), x + 1, y);
+    let g = &h.app.tab().grid;
+    assert_eq!((g.anchor.map(|a| a.1), g.col), (Some(1), 1), "the email column selected");
+    h.keys(" dr");
+    assert_eq!(said(&mut h), None);
+    assert_eq!(counts(&h), Counts { updates: 0, inserts: 0, deletes: 1 }, "the row stays marked");
+    assert!(edits(&h).batch.deleted(1));
+    // A column with no change but a row marked has nothing to revert.
+    h.keys(" dr");
+    assert_eq!(said(&mut h), Some(Label::EditNothingToRevert.into()));
+    assert!(edits(&h).batch.deleted(1));
+}
+
 #[test]
 fn revert_over_rows_read_and_new_rows_is_one_change() {
     let mut h = ready(Lang::En);

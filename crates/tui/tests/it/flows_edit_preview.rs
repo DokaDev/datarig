@@ -2091,6 +2091,37 @@ fn an_export_of_the_rows_held_is_refused_while_they_are_edited() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The export dialog says it before Export is pressed: the rows held are refused while some are
+/// pending or applied.
+#[test]
+fn the_export_dialog_says_the_edited_rows_are_refused_before_export() {
+    // The screen's words in one line, the dialog's frame and line breaks left out.
+    let words = |h: &mut Harness| {
+        let s = h.screen(160, 45).replace(['│', '║', '┃'], " ");
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let mut h = ready(Lang::En);
+    h.keys(" re");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Export), "the dialog opened");
+    assert!(!words(&mut h).contains("Not exported"), "nothing edited: no note");
+    h.key(KeyCode::Esc);
+    type_cell(&mut h, "z@x");
+    h.app.transient = None;
+    h.keys(" re");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Export), "the dialog opened");
+    let s = words(&mut h);
+    assert!(s.contains("Not exported: this result has pending changes; apply or discard them"), "{s}");
+    let (applied, id, steps) = three_applying(ready(Lang::En));
+    let mut h = applied;
+    h.db(DbEvent::Applied { id, result: Ok(three_done(&steps)) });
+    h.app.transient = None;
+    h.app.focus = Focus::Results;
+    h.keys(" re");
+    assert_eq!(h.overlay_kind(), Some(OverlayKind::Export), "the dialog opened");
+    let s = words(&mut h);
+    assert!(s.contains("Not exported: this result has pending or applied changes"), "{s}");
+}
+
 /// Every row read again from the server: allowed, but it says the pending changes are not in
 /// the file.
 #[test]

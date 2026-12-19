@@ -148,7 +148,10 @@ does not take a paste with line breaks.
 ### Value checks
 
 A typed value must be a value of the column's type, in the form the grid shows it; it is
-refused, with the reason, when it would be stored as something else. Some of the reasons:
+refused, with the reason, when it would be stored as something else. A number typed in another
+form of the value as read is no change: `+5` or `007` over `5`, `1.50` over a float's `1.5`,
+`1.5` over a `decimal(5,2)`'s `1.50` (not over a PostgreSQL `numeric` without a precision,
+which keeps the digits typed after the point, nor on SQLite). Some of the reasons:
 
 - "not a whole number", "out of the range of smallint", "not a number", "more digits than
   numeric(6,2) holds"
@@ -522,7 +525,9 @@ never known.
   cells, a delete of several rows, a paste and a discard are one step each.
 - `Space d r` drops the pending changes of the cell, or of the selection: a value goes back to
   the value as read, a row marked to be deleted is no longer marked, and **a new row's cell goes
-  back to its default** (a cloned row's too, not to the copied value).
+  back to its default** (a cloned row's too, not to the copied value). Whole columns selected
+  from their headers are not rows: their cells' changes go, and the rows marked to be deleted
+  stay marked.
 - `Space d x` (`:discard`) asks "Drop the pending changes?": `y` drops them, `n` or `Enter`
   keeps them.
 
@@ -850,10 +855,12 @@ An export to a file and the chart do not take the values the grid shows over the
   to its end) is refused while the result has pending or applied changes ("Not exported: this
   result has pending changes; apply or discard them, or run the query again (see Changes)"; with
   changes applied, "Not exported: this result has pending or applied changes; apply or discard
-  them, or run the query again"), in every format.
+  them, or run the query again"), in every format. The export dialog says it under Rows before
+  Export is pressed.
 - An export of every row of a result the server has more of reads the rows again from the
   server, so it holds what an Apply wrote. With changes pending it goes on, and says "The pending
-  changes are not in the file: every row is read again from the server".
+  changes are not in the file: every row is read again from the server" (the dialog says it
+  before too).
 - The chart draws nothing while the result has pending or applied changes: it says "Not drawn:
   this result has pending changes. Apply or discard them, or run the query again (see Changes)",
   or, once they are applied, "Not drawn: this result has pending or applied changes. Run the

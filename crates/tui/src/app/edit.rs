@@ -708,18 +708,20 @@ impl App {
 
     /// Drop the pending changes of the cursor's cell, or of the selected cells: a row marked to
     /// be deleted among them is no longer marked, a new row's cell goes back to its default.
+    /// Whole columns are not rows: a row marked to be deleted under them stays marked.
     fn edit_revert(&mut self) {
         let t = self.tabs.active_mut();
         let (grid, Some(rs)) = (&t.grid, shown_mut(&mut t.results, t.exec.view)) else { return };
         let (total, ncols) = (rs.rows.len(), rs.columns.len());
         let (rows, cols) = grid.selection(total, ncols).unwrap_or((grid.row..grid.row + 1, grid.col..grid.col + 1));
+        let unmark = !(grid.anchor.is_some() && grid.shape == Shape::Cols);
         let cells: Vec<(usize, usize)> = rs
             .edit
             .batch
             .rows()
             .filter(|(r, _)| rows.contains(r))
             .flat_map(|(r, e)| {
-                let marked = e.delete.then_some((r, cols.start));
+                let marked = (e.delete && unmark).then_some((r, cols.start));
                 // The cells of the shown columns only: a hidden column's change stays.
                 e.set.keys().filter(|c| cols.contains(c) && grid.shown(**c)).map(move |c| (r, *c)).chain(marked)
             })
@@ -1490,6 +1492,12 @@ impl App {
     /// Set `cells` (rows of one column, in order: rows read, or new rows) of the active tab's
     /// shown result to `v`, as one change.
     fn edit_write_cells(&mut self, cells: &[(RowAt, usize)], v: Value) {
+        self.edit_write_cells_as(cells, v, None);
+    }
+
+    /// [`App::edit_write_cells`]; with `typed` (the dialect and the cells' table column), a text
+    /// stored as the same value as a cell's as read (`+5` over `5`) is no change of it.
+    fn edit_write_cells_as(&mut self, cells: &[(RowAt, usize)], v: Value, typed: Option<(Dialect, &TableColumn)>) {
         if matches!(v, Value::Text(_))
             && let Some(why) = self.target_style_refusal(cells.iter().map(|&(_, c)| c))
         {
@@ -1521,7 +1529,11 @@ impl App {
         let Some(read) = read_rows(rs, first..last.0 + 1) else {
             return self.say_refused(Msg::EditWhyNotRead { row: (first + 1).to_string() });
         };
-        rs.edit.batch.set(&cells, &v, |r| read.get(r - first).cloned().unwrap_or_default());
+        let orig = |r: usize| read.get(r - first).cloned().unwrap_or_default();
+        match typed {
+            Some((d, c)) => rs.edit.batch.set_by(&cells, &v, orig, |t, r| edit::same_value(d, c, t, r)),
+            None => rs.edit.batch.set(&cells, &v, orig),
+        };
     }
 
     /// The open cell editor's cells and their table column, while its result is resolved.
@@ -1617,7 +1629,7 @@ impl App {
             return self.flash(Notice::new(Msg::EditRefused { reason }, Level::Info));
         }
         self.tabs.active_mut().cell_edit = None;
-        self.edit_write_cells(&cells, Value::Text(text));
+        self.edit_write_cells_as(&cells, Value::Text(text), Some((d, &c)));
     }
 
     /// `Ctrl+N` or `Ctrl+D` in the cell editor: NULL or the default, when the column takes it.
