@@ -10307,3 +10307,78 @@ async fn a_read_naming_a_charset_word_keeps_found_rows() {
     let (_, rows, _) = page_of(&evs);
     assert_eq!(*rows, [vec![Some("3".to_string())]], "{evs:?}");
 }
+
+/// `FLOAT(M,D)` and `DOUBLE(M,D)` show `D` digits after the point, as many as the binary value
+/// has there (0.1 in a `DOUBLE(30,20)` is `0.10000000000000000555`). The cell editor takes that
+/// text back as a value of the column, and the server stores it, written as an edit writes it,
+/// as the same value: shown the same and equal to a copy never written.
+#[tokio::test(flavor = "multi_thread")]
+async fn float_m_d_values_typed_as_shown_are_stored_unchanged() {
+    use datarig_core::driver::structure::{ColumnFill, StructureColumn};
+    use datarig_core::edit::{Exactness, TableColumn, check_input};
+    use datarig_core::export::{Kind, sql_value};
+    let test = "float_m_d_values_typed_as_shown_are_stored_unchanged";
+    let Some((url, admin)) = urls(test) else { return };
+    let mode = MySqlMode {
+        ansi_quotes: false,
+        no_backslash_escapes: false,
+        dollar_quotes: DollarQuotes::NotRead,
+        ignore_space: false,
+        foreign_charset: false,
+    };
+    let d = if mariadb(&url).await { Dialect::MariaDb(mode) } else { Dialect::MySql(mode) };
+    let types = ["float(20,10)", "float(7,4)", "float(12,9)", "double(30,20)", "double(20,15)", "double(10,3)"];
+    let values = ["0.1", "1/3", "2.5", "-0.7", "123.456", "0", "1e-5"];
+    let cols: Vec<String> = types.iter().enumerate().map(|(i, t)| format!("c{i} {t}, o{i} {t}")).collect();
+    let rows: Vec<String> =
+        values.iter().enumerate().map(|(n, v)| format!("({n}, {})", vec![*v; types.len() * 2].join(", "))).collect();
+    let t = Table::make(
+        &admin,
+        "floatmd",
+        &[
+            &format!("CREATE TABLE {{t}} (id INT PRIMARY KEY, {})", cols.join(", ")),
+            &format!("INSERT INTO {{t}} VALUES {}", rows.join(", ")),
+        ],
+    )
+    .await;
+    let mut c = Conn::open(&url, SessionRole::Query, false, test).await;
+    let mut side = side(&admin).await;
+    let mut id = 0;
+    for (i, ty) in types.iter().enumerate() {
+        let column = TableColumn {
+            column: StructureColumn {
+                name: format!("c{i}"),
+                type_name: ty.to_string(),
+                not_null: false,
+                default: None,
+                fill: ColumnFill::Default,
+                enum_labels: Vec::new(),
+                collation: None,
+                invisible: false,
+                base_type: None,
+            },
+            kind: ValueKind::Float,
+            exact: Exactness::Exact,
+            repeated: false,
+        };
+        id += 1;
+        let read = format!("SELECT id, c{i} FROM {} ORDER BY id", t.q());
+        let evs = c.run(id, &[&read]).await;
+        let shown: Vec<(String, String)> =
+            page_of(&evs).1.iter().map(|r| (r[0].clone().unwrap(), r[1].clone().unwrap())).collect();
+        for (row, text) in &shown {
+            assert_eq!(check_input(d, &column, text), Ok(()), "{ty} {text:?} is taken as typed");
+            let value = sql_value(d, Kind::from(ValueKind::Float), Some(text));
+            side.query_drop(format!("UPDATE {} SET c{i} = {value} WHERE id = {row}", t.q())).await.unwrap();
+        }
+        let changed: Option<u64> =
+            side.query_first(format!("SELECT COUNT(*) FROM {} WHERE NOT (c{i} <=> o{i})", t.q())).await.unwrap();
+        assert_eq!(changed, Some(0), "{ty}: every value stored as it was ({shown:?})");
+        id += 1;
+        let evs = c.run(id, &[&read]).await;
+        let again: Vec<(String, String)> =
+            page_of(&evs).1.iter().map(|r| (r[0].clone().unwrap(), r[1].clone().unwrap())).collect();
+        assert_eq!(again, shown, "{ty}: shown the same");
+    }
+    side.disconnect().await.unwrap();
+}

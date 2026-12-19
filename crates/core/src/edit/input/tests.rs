@@ -790,3 +790,41 @@ fn other_engines_keep_their_own_lengths() {
     assert_eq!(check_input(PG, &column("varchar(2)", ValueKind::Text, &[]), "\u{1f600}a"), OK);
     assert_eq!(check_input(MY, &column("varchar(2)", ValueKind::Text, &[]), "\u{1f600}a"), OK);
 }
+
+/// Whether each `(typed, read)` is stored as the same value in a column of `type_name` and
+/// `kind`.
+fn same_table(d: Dialect, type_name: &str, kind: ValueKind, cases: &[(&str, &str, bool)]) {
+    let c = column(type_name, kind, &[]);
+    for (typed, read, want) in cases {
+        assert_eq!(same_value(d, &c, typed, read), *want, "{d:?} {type_name} {typed:?} over {read:?}");
+    }
+}
+
+#[test]
+fn a_number_typed_over_the_same_value_is_the_value_as_read() {
+    for d in [PG, MY, Dialect::Mssql] {
+        let int = if d == PG { "int4" } else { "int" };
+        let whole = [("+5", "5", true), ("007", "7", true), ("-0", "0", true), ("6", "5", false), ("-5", "5", false)];
+        same_table(d, int, ValueKind::Integer, &whole);
+        let float = if d == PG { "float8" } else { "float" };
+        let approx = [("1.50", "1.5", true), ("+1.5", "1.5", true), ("15e-1", "1.5", true), ("-0", "0", false)];
+        same_table(d, float, ValueKind::Float, &approx);
+        let ty = if d == PG { "numeric(5,2)" } else { "decimal(5,2)" };
+        let fixed = [("1.5", "1.50", true), ("+01.50", "1.50", true), ("1.51", "1.50", false), ("-0", "0.00", false)];
+        same_table(d, ty, ValueKind::Decimal, &fixed);
+    }
+    // A `numeric` without a precision keeps the digits typed after the point.
+    same_table(
+        PG,
+        "numeric",
+        ValueKind::Decimal,
+        &[("1.50", "1.5", false), ("+1.5", "1.5", true), ("01.5", "1.5", true)],
+    );
+    // MySQL reads a `YEAR` typed as text by its digits: `00` is 2000, `0` is 0.
+    same_table(MY, "year", ValueKind::Integer, &[("02024", "2024", false), ("2024", "2024", true)]);
+    // SQLite stores a value by what it looks like, in a column of any type.
+    same_table(Dialect::Sqlite, "integer", ValueKind::Integer, &[("+5", "5", false)]);
+    // Not numbers: text as typed.
+    same_table(PG, "text", ValueKind::Text, &[("5", "5", true), ("+5", "5", false)]);
+    same_table(PG, "money", ValueKind::Decimal, &[("1.5", "$1.50", false)]);
+}

@@ -112,6 +112,47 @@ pub fn check_input(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invali
     }
 }
 
+/// Whether `typed`, a value of table column `c`'s type ([`check_input`] takes it), is stored on
+/// a server of dialect `d` as the same value as `read`, the column's value as the result shows
+/// it: `+5` and `007` over a whole number's `5`, `1.50` over a float's `1.5`, `1.5` over a
+/// `decimal(5,2)`'s `1.50`. Only where the server stores both alike for certain; otherwise
+/// (SQLite's typing by value, a MySQL `YEAR`, a PostgreSQL `numeric` that keeps the digits
+/// typed after the point, a sign on zero) only the same text is.
+pub fn same_value(d: Dialect, c: &TableColumn, typed: &str, read: &str) -> bool {
+    if typed == read {
+        return true;
+    }
+    if d == Dialect::Sqlite || !c.column.enum_labels.is_empty() {
+        return false;
+    }
+    let ty = TypeName::read(&c.column.type_name);
+    match c.kind {
+        ValueKind::Integer if ty.name != "year" => {
+            let whole =
+                |s: &str| whole_digits(s).ok().and_then(|_| s.strip_prefix('+').unwrap_or(s).parse::<i128>().ok());
+            whole(typed).is_some_and(|t| whole(read) == Some(t))
+        }
+        ValueKind::Float => {
+            let bits = |s: &str| {
+                float_form(s).ok()?;
+                Some((s.parse::<f64>().ok()?.to_bits(), s.parse::<f32>().ok()?.to_bits()))
+            };
+            bits(typed).is_some_and(|t| bits(read) == Some(t))
+        }
+        ValueKind::Decimal => {
+            // PostgreSQL's `numeric` without a precision keeps the digits typed after the point.
+            let fixed = !(d == Dialect::Postgres && ty.args.is_empty());
+            let parts = |s: &str| {
+                let (negative, int, frac) = plain_decimal(s)?;
+                let frac = if fixed { frac.trim_end_matches('0') } else { frac };
+                Some((negative, int.trim_start_matches('0').to_string(), frac.to_string()))
+            };
+            parts(typed).is_some_and(|t| parts(read) == Some(t))
+        }
+        _ => false,
+    }
+}
+
 /// MySQL's `TIME` in the forms the server reads exactly: `[-]H:M:S[.f]` (the hours one to three
 /// digits, minutes and seconds one or two: `838:59:59`, `8:3:2`), `[-]H:M` (seconds zero), and
 /// either with days first (`D HH:MM:SS[.f]`, `D HH:MM`). At most as many digits of a second as
