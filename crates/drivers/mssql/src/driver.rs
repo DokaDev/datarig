@@ -13,7 +13,7 @@ use crate::target::Target;
 use datarig_core::driver::{
     Capabilities, ConnectOptions, DbCommand, DbError, DbEvent, Driver, PingError, PingInfo, Session, SessionRole,
 };
-use datarig_core::engine::{EngineId, OpenVerdict};
+use datarig_core::engine::{EngineId, OpenVerdict, ReadOnlyProof};
 use datarig_core::fault::Fault;
 use datarig_core::panics::caught;
 use datarig_core::profile::ConnectionConfig;
@@ -144,9 +144,13 @@ async fn run_session(
             let (facts, _) = connect::facts(&mut conn).await?;
             // A read-only profile's session: proved before anything of its own runs.
             if opts.read_only {
-                let proof = crate::read_only::prove(&mut conn, &facts).await;
+                let proved = crate::read_only::prove(&mut conn, &facts).await;
+                let proof = match &proved {
+                    Ok(()) => ReadOnlyProof::Confirmed,
+                    Err(e) => ReadOnlyProof::Unconfirmed(e.raw().into_owned()),
+                };
                 if let OpenVerdict::Refused(why) = crate::engine::spec().session.read_only_open(role, proof) {
-                    return Err(DbError::Connection(Fault::other(why)));
+                    return Err(proved.err().unwrap_or(DbError::ReadOnlyUnchecked(why)));
                 }
             }
             connect::settle(&mut conn, role, opts.lock_wait, &opts.session_sql).await?;

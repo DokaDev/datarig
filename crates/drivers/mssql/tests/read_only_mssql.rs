@@ -188,12 +188,13 @@ async fn with_login(test: &str, body: impl AsyncFnOnce(&str, &Names, &str)) {
     }
 }
 
-/// Why a read-only session of `url` does not open: the fact that refused it.
+/// Why a read-only session of `url` does not open, the query and the metadata session alike:
+/// the fact that refused it, as the error's log line says it.
 async fn refused(url: &str) -> String {
+    let mut said = Vec::new();
     for role in [SessionRole::Query, SessionRole::Meta] {
         match open(url, role, true).await {
-            Err(DbError::Connection(f)) if role == SessionRole::Meta => return f.detail,
-            Err(DbError::Connection(_)) => {}
+            Err(e @ DbError::ReadOnlyWrites { .. }) => said.push(e.raw().into_owned()),
             Err(other) => panic!("{role:?}: refused with the fact: {other:?}"),
             Ok((s, _)) => {
                 s.close();
@@ -201,7 +202,8 @@ async fn refused(url: &str) -> String {
             }
         }
     }
-    unreachable!()
+    assert_eq!(said[0], said[1], "the same fact for both sessions");
+    said.remove(0)
 }
 
 /// A login with `db_datareader` alone (and what the server gives every login: `public`, `guest`
@@ -278,7 +280,7 @@ async fn each_permission_that_writes_refuses_a_read_only_session() {
                 "an owned schema",
                 vec![format!("ALTER AUTHORIZATION ON SCHEMA::zz_s TO [{login}]")],
                 vec!["ALTER AUTHORIZATION ON SCHEMA::zz_s TO dbo".into()],
-                "owned schema zz_s".into(),
+                "owned zz_s".into(),
             ),
             (
                 "IMPERSONATE on a user",
