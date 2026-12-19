@@ -1901,9 +1901,31 @@ impl App {
         self.export_spec(cols, req, read_in, db).err()
     }
 
+    /// Why an INSERT export was refused ([`App::why`]), in the words of an export.
+    fn export_why(&self, why: &datarig_core::driver::keys::NotInsertable) -> String {
+        let reason = self.why(why);
+        if reason == self.i18n.label(Label::CopyInsertWhyKeysReadingAgain).to_string() {
+            return self.i18n.label(Label::ExportInsertWhyKeysReadingAgain).to_string();
+        }
+        reason
+    }
+
+    /// Why a value is not written whole ([`App::not_whole_reason`]), in the words of an export:
+    /// what it says to do names exporting, not copying.
+    fn export_not_whole_reason(&self, why: &core_export::NotWhole) -> String {
+        use core_export::NotWhole as N;
+        match why {
+            N::Charset(charset) => self.i18n.msg(&Msg::ExportSqlWhyCharset { charset: charset.clone() }).to_string(),
+            N::TimeZone(zone) => self.i18n.msg(&Msg::ExportSqlWhyTimeZone { zone: zone.clone() }).to_string(),
+            N::BinaryResults => self.i18n.label(Label::ExportSqlWhyBinaryResults).to_string(),
+            N::SessionChanged => self.i18n.label(Label::ExportSqlWhySessionChanged).to_string(),
+            other => self.not_whole_reason(other),
+        }
+    }
+
     /// Why an SQL export refuses a column of the result, as a notice: the words of an export.
     fn export_not_whole(&self, r: &Refused) -> Notice {
-        let (column, reason) = (r.column.clone(), self.not_whole_reason(&r.why));
+        let (column, reason) = (r.column.clone(), self.export_not_whole_reason(&r.why));
         let msg = match r.why {
             core_export::NotWhole::NoOffsetLiteral(_) => Msg::ExportSqlNoOffset { column, reason },
             core_export::NotWhole::ReadElsewhere => {
@@ -1916,7 +1938,7 @@ impl App {
 
     /// Why an SQL export stopped at a value, as the reason of its failure.
     fn export_why_not_whole(&self, r: &Refused) -> Msg {
-        let (column, reason) = (r.column.clone(), self.not_whole_reason(&r.why));
+        let (column, reason) = (r.column.clone(), self.export_not_whole_reason(&r.why));
         match r.why {
             core_export::NotWhole::NoOffsetLiteral(_) => Msg::ExportWhyNoOffset { column, reason },
             core_export::NotWhole::ReadElsewhere => Msg::Label(Label::ExportWhyReadElsewhere),
@@ -2002,8 +2024,9 @@ impl App {
         let names: Vec<&str> = metas.iter().map(|m| m.name.as_str()).collect();
         let (cells, sql) = match format {
             ExportFormat::SqlInsert => {
-                let plan = insert_source(d, keys, &origins, &names, sql)
-                    .map_err(|why| Notice::new(Msg::CopyInsertRefused { reason: self.why(&why) }, Level::Warning))?;
+                let plan = insert_source(d, keys, &origins, &names, sql).map_err(|why| {
+                    Notice::new(Msg::ExportInsertRefused { reason: self.export_why(&why) }, Level::Warning)
+                })?;
                 let InsertPlan { table, columns: written, overriding, .. } = plan;
                 let cells = sql_cells(true).map_err(|r| self.export_not_whole(&r))?;
                 let target = SqlTarget::Insert {
@@ -2017,7 +2040,7 @@ impl App {
             }
             ExportFormat::SqlUpdate => {
                 let plan = update_source(d, keys, &origins, &names, sql).map_err(|why| {
-                    Notice::new(Msg::CopyUpdateRefused { reason: self.why_not_update(&why) }, Level::Warning)
+                    Notice::new(Msg::ExportUpdateRefused { reason: self.why_not_update(&why) }, Level::Warning)
                 })?;
                 let cells = sql_cells(false).map_err(|r| self.export_not_whole(&r))?;
                 let own = |v: &[(usize, &str)]| v.iter().map(|(i, n)| (*i, n.to_string())).collect();

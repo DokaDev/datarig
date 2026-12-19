@@ -376,6 +376,23 @@ fn insert_and_update_are_struck_with_the_copys_reason() {
     assert_eq!(h.app.overlays.export_form().unwrap().format, datarig_tui::app::export::ExportFormat::Xml);
 }
 
+/// An export as INSERT or UPDATE refused says so in the words of an export, without the copy's
+/// way out (`:copy insert <schema.table>`).
+#[test]
+fn an_sql_export_refused_says_not_exported() {
+    let (mut h, _home) = with_home("insert-words");
+    first_page(&mut h, 5, false);
+    let dir = scratch("insert-words");
+    for (format, words) in [("insert", "Not exported as INSERT"), ("update", "Not exported as UPDATE")] {
+        let path = dir.join(format!("rows-{format}.sql"));
+        h.command(&format!("export {format} fetched {}", path.display()));
+        let said = flashed(&h);
+        assert_eq!(said, format!("{words}: a column is computed, not a column of the table"), "{format}");
+        assert!(!path.exists(), "{format}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_mouse_opens_a_list_and_presses_the_buttons() {
     let (mut h, _home) = with_home("mouse");
