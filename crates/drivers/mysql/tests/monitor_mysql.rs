@@ -20,8 +20,8 @@ use datarig_core::monitor::rate::{self, Pending, Rate};
 use datarig_core::monitor::replication::Running;
 use datarig_core::monitor::{
     ActionKind, ActionTarget, Confirmation, FollowUp, FullText, Hidden, MariaDbMonitor, MonitorFormat, MySqlMonitor,
-    Need, Part, Proof, QUERY_CHARS, Readable, Replication, SessionKey, SessionRow, SessionState, SessionsWanted,
-    Snapshot, StatementStamp, TEXT_MIN_AGE_US, TextAsk, Timestamp, Tx, Wait, WaitClass, Want,
+    Need, Part, QUERY_CHARS, Readable, Replication, SessionKey, SessionRow, SessionState, SessionsWanted, Snapshot,
+    StatementStamp, TextAsk, Timestamp, Tx, Wait, WaitClass, Want,
 };
 use datarig_core::monitor::{CounterKind, GaugeKind};
 use datarig_core::profile::ConnectionConfig;
@@ -827,7 +827,7 @@ async fn a_statements_whole_text_is_read_only_while_its_event_runs() {
                     && other_than.is_none_or(|o| o.statement != r.statement)
             });
             if let Some(row) = found
-                && row.query_started.is_some_and(|q| list.time.0 - q.0 >= TEXT_MIN_AGE_US + 1_000_000)
+                && row.query_started.is_some_and(|q| list.time.0 - q.0 >= 6_000_000)
             {
                 break (row.clone(), list.time);
             }
@@ -840,8 +840,8 @@ async fn a_statements_whole_text_is_read_only_while_its_event_runs() {
     let shown = row.query.clone().expect("the statement is listed");
     assert!(shown.shortened && shown.text.chars().count() == QUERY_CHARS, "{shown:?}");
     match monitor.text(&row, seen).await.expect("read") {
-        FullText::Text { text, proof } => {
-            assert_eq!((text.text.as_str(), text.shortened, proof), (first.as_str(), false, Proof::Same));
+        FullText::Text { text } => {
+            assert_eq!((text.text.as_str(), text.shortened), (first.as_str(), false));
         }
         other => panic!("{other:?}"),
     }
@@ -945,7 +945,7 @@ async fn a_stored_programs_statements_are_never_given_as_its_calls_text() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     match monitor.text(&row, seen).await {
-        Ok(FullText::Text { text, .. }) => panic!("another statement's text: {}", text.text),
+        Ok(FullText::Text { text }) => panic!("another statement's text: {}", text.text),
         other => assert_eq!(other, Ok(FullText::Unknown(None))),
     }
     running.await.unwrap().expect("the program ends");

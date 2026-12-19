@@ -10,9 +10,9 @@ use common::*;
 use datarig_core::driver::{DbCommand, DbError, DbEvent, SessionRole};
 use datarig_core::monitor::format::{Flavour, PgMonitor, Route};
 use datarig_core::monitor::{
-    Counter, CounterKind, Epoch, FullText, Gauge, GaugeKind, Hidden, MonitorFormat, Need, Own, Part, Proof, QueryText,
-    Sample, ServerInfo, SessionKey, SessionKind, SessionList, SessionRow, SessionState, Snapshot, StatementStamp,
-    TextAsk, Timestamp, Tx, Visibility, Wait, WaitClass,
+    Counter, CounterKind, Epoch, FullText, Gauge, GaugeKind, Hidden, MonitorFormat, Need, Own, Part, QueryText, Sample,
+    ServerInfo, SessionKey, SessionKind, SessionList, SessionRow, SessionState, Snapshot, StatementStamp, TextAsk,
+    Timestamp, Tx, Visibility, Wait, WaitClass,
 };
 use datarig_i18n::Lang;
 use datarig_tui::app::monitor::{MonState, MonitorView};
@@ -1068,8 +1068,8 @@ fn text_answer(h: &mut Harness, request: u64, result: Result<FullText, DbError>)
     h.monitor_db(DbEvent::MonitorQueryText { request, result });
 }
 
-fn whole(proof: Proof) -> FullText {
-    FullText::Text { text: QueryText { text: WHOLE.into(), shortened: false, maybe_cut_by_server: false }, proof }
+fn whole() -> FullText {
+    FullText::Text { text: QueryText { text: WHOLE.into(), shortened: false, maybe_cut_by_server: false } }
 }
 
 fn transient(h: &Harness) -> Option<datarig_i18n::Msg> {
@@ -1108,7 +1108,7 @@ fn opening_the_details_of_a_shortened_statement_reads_its_whole_text_once() {
     h.monitor_db(DbEvent::MonitorSnapshot { request: t[0].0, result: Ok(long_snapshot(2.0, at(-190.0), false)) });
     h.key(KeyCode::Esc);
     h.key(KeyCode::Enter);
-    text_answer(&mut h, asks[0].0, Ok(whole(Proof::Same)));
+    text_answer(&mut h, asks[0].0, Ok(whole()));
     h.advance(Duration::from_secs(2));
     h.key(KeyCode::Esc);
     h.key(KeyCode::Enter);
@@ -1135,7 +1135,7 @@ fn the_whole_statement_is_shown_copied_and_opened() {
     let screen = h.screen(120, 40);
     assert!(screen.contains("Reading the whole statement…"), "{screen}");
     assert!(screen.contains(START) && !screen.contains(REST), "{screen}");
-    text_answer(&mut h, request, Ok(whole(Proof::Same)));
+    text_answer(&mut h, request, Ok(whole()));
     let screen = h.screen(120, 40);
     assert!(screen.contains(REST), "{screen}");
     assert!(!screen.contains("Reading the whole statement"), "{screen}");
@@ -1150,15 +1150,6 @@ fn the_whole_statement_is_shown_copied_and_opened() {
 }
 
 #[test]
-fn a_statement_read_by_its_start_to_the_second_says_so() {
-    let (mut h, request) = long_details();
-    text_answer(&mut h, request, Ok(whole(Proof::Likely)));
-    let screen = h.screen(160, 40);
-    assert!(screen.contains(REST), "{screen}");
-    assert!(screen.contains("Read again by its session and its start (to the second)"), "{screen}");
-}
-
-#[test]
 fn a_statement_not_read_whole_keeps_its_start_and_says_why() {
     let cases = [
         (Ok(FullText::Gone), "The session has ended: only the start of its statement is shown"),
@@ -1168,7 +1159,6 @@ fn a_statement_not_read_whole_keeps_its_start_and_says_why() {
             "Cannot tell it is the same statement: only its start is shown (needs pg_read_all_stats)",
         ),
         (Ok(FullText::Unknown(None)), "Cannot tell it is the same statement: only its start is shown"),
-        (Ok(FullText::NotYet), "The statement had run under 5 seconds when listed: its whole text is read once"),
         (Err(DbError::Server("permission denied".into())), "Could not read the whole statement: "),
     ];
     for (result, note) in cases {
@@ -1193,7 +1183,7 @@ fn a_statement_not_read_whole_keeps_its_start_and_says_why() {
 fn an_answer_of_another_read_or_an_older_connection_is_dropped() {
     let (mut h, request) = long_details();
     // Not the read out.
-    text_answer(&mut h, request + 5, Ok(whole(Proof::Same)));
+    text_answer(&mut h, request + 5, Ok(whole()));
     assert!(!h.screen(120, 40).contains(REST));
     // A tick's number is no text's.
     h.monitor_db(DbEvent::MonitorSnapshot { request, result: Ok(long_snapshot(1.0, at(-190.0), false)) });
@@ -1212,18 +1202,18 @@ fn an_answer_of_another_read_or_an_older_connection_is_dropped() {
         h.app.on_app_event(datarig_tui::app::AppEvent::Db {
             target: datarig_tui::app::EventTarget::Monitor(id),
             generation,
-            ev: DbEvent::MonitorQueryText { request, result: Ok(whole(Proof::Same)) },
+            ev: DbEvent::MonitorQueryText { request, result: Ok(whole()) },
         });
         assert!(!h.screen(120, 40).contains(REST), "generation {generation}, request {request}");
     }
-    text_answer(&mut h, asks[0].0, Ok(whole(Proof::Same)));
+    text_answer(&mut h, asks[0].0, Ok(whole()));
     assert!(h.screen(120, 40).contains(REST));
 }
 
 #[test]
 fn the_whole_text_is_not_shown_once_the_session_runs_another_statement() {
     let (mut h, request) = long_details();
-    text_answer(&mut h, request, Ok(whole(Proof::Same)));
+    text_answer(&mut h, request, Ok(whole()));
     assert!(h.screen(120, 40).contains(REST));
     h.advance(Duration::from_secs(2));
     let t = ticks(&mut h);
@@ -1262,7 +1252,7 @@ fn one_read_of_a_whole_statement_at_a_time() {
 #[test]
 fn screens_of_the_whole_statement_80x24_and_120x40() {
     let (mut h, request) = long_details();
-    text_answer(&mut h, request, Ok(whole(Proof::Likely)));
+    text_answer(&mut h, request, Ok(whole()));
     insta::assert_snapshot!("monitor_details_whole_120x40", h.screen(120, 40));
     insta::assert_snapshot!("monitor_details_whole_80x24", h.screen(80, 24));
 }
@@ -1312,7 +1302,7 @@ fn next_tick(h: &mut Harness, secs: f64, started: Timestamp) {
 #[test]
 fn a_mysql_start_that_moves_within_a_second_keeps_the_whole_text_and_reads_it_once() {
     let (mut h, request) = mysql_details(0.0, at(-190.0));
-    text_answer(&mut h, request, Ok(whole(Proof::Likely)));
+    text_answer(&mut h, request, Ok(whole()));
     assert!(h.screen(160, 40).contains(REST));
     // The start worked out from whole seconds moves a little from one read to the next.
     for (n, started) in [at(-189.2), at(-190.7), at(-189.9)].into_iter().enumerate() {
@@ -1327,34 +1317,9 @@ fn a_mysql_start_that_moves_within_a_second_keeps_the_whole_text_and_reads_it_on
 }
 
 #[test]
-fn a_statement_too_young_to_tell_apart_is_read_again_once_it_has_run_longer() {
-    // Listed after 2 s.
-    let (mut h, request) = mysql_details(0.0, at(-2.0));
-    text_answer(&mut h, request, Ok(FullText::NotYet));
-    let screen = h.screen(160, 40);
-    assert!(screen.contains("The statement had run under 5 seconds when listed"), "{screen}");
-    assert!(screen.contains(START) && !screen.contains(REST), "{screen}");
-    // Listed after 4 s: still too young, not asked again.
-    next_tick(&mut h, 2.0, at(-2.0));
-    assert!(text_asks(&mut h).is_empty());
-    // Listed after 6 s: asked again, once.
-    next_tick(&mut h, 4.0, at(-2.0));
-    let asks = text_asks(&mut h);
-    assert_eq!(asks.len(), 1, "{asks:?}");
-    assert_eq!(asks[0].1.seen, at(4.0));
-    next_tick(&mut h, 6.0, at(-2.0));
-    assert!(text_asks(&mut h).is_empty(), "once");
-    text_answer(&mut h, asks[0].0, Ok(whole(Proof::Likely)));
-    assert!(h.screen(160, 40).contains(REST));
-}
-
-#[test]
 fn a_statement_the_server_may_have_cut_says_so_and_opens_with_the_cut_note() {
     let (mut h, request) = mysql_details(0.0, at(-190.0));
-    let cut = FullText::Text {
-        text: QueryText { text: WHOLE.into(), shortened: false, maybe_cut_by_server: true },
-        proof: Proof::Likely,
-    };
+    let cut = FullText::Text { text: QueryText { text: WHOLE.into(), shortened: false, maybe_cut_by_server: true } };
     text_answer(&mut h, request, Ok(cut));
     let screen = h.screen(160, 40);
     assert!(screen.contains(REST), "{screen}");
@@ -3144,7 +3109,7 @@ fn a_statement_known_only_in_part_is_shown_as_sent_with_its_cut_note() {
     assert_eq!(shown.len(), 1, "{screen}");
     assert!(shown[0].trim().ends_with(START), "{screen}");
     // The whole text read: laid out.
-    text_answer(&mut h, request, Ok(whole(Proof::Same)));
+    text_answer(&mut h, request, Ok(whole()));
     let screen = h.screen(120, 40);
     let shown = statement_on(&screen, "Laid out for reading");
     assert!(shown.len() > 1, "{screen}");

@@ -20,9 +20,9 @@ expression: "h.screen(80, 24)"
 │                      ││ statement started  3m10s ago                         │
 │                      ││ in this state      for 3m10s                         │
 │                      ││                                                      │
-│                      ││ Read again by its session and its start (to the      │
-│                      ││ second): a new run of the same statement cannot be   │
-│                      ││ told apart                                           │
 │                      ││ Laid out for reading (f: as sent)                    │
+│                      ││ UPDATE                                               │
+│                      ││     orders                                           │
+│                      ││ SET                                                  │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯
  local-pg │   │ v view · Enter detail · c cancel · X end · / filter · a idle EN

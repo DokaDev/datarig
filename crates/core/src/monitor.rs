@@ -38,9 +38,8 @@ pub use format::{Flavour, MariaDbMonitor, MonitorFormat, MySqlMonitor, PgMonitor
 pub use locks::{Blame, Edge, Holder, LockHolder, LockList, LockObject, LockWait, Prepared, Tree, Waits};
 pub use model::{
     Blocker, Counter, CounterKind, Epoch, Extra, ExtraKey, FullText, Gauge, GaugeKind, Hidden, MAX_WAITERS, Need, Own,
-    Part, Proof, QUERY_CHARS, QueryText, Sample, ServerInfo, SessionKey, SessionKind, SessionList, SessionRow,
-    SessionState, SessionsWanted, Snapshot, TEXT_MIN_AGE_US, TEXT_SAME_START_US, TextAsk, Timestamp, Tx, Visibility,
-    Wait, WaitClass, Want,
+    Part, QUERY_CHARS, QueryText, Sample, ServerInfo, SessionKey, SessionKind, SessionList, SessionRow, SessionState,
+    SessionsWanted, Snapshot, TEXT_SAME_START_US, TextAsk, Timestamp, Tx, Visibility, Wait, WaitClass, Want,
 };
 pub use replication::{Lag, Lsn, Replication, Role};
 

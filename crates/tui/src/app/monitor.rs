@@ -35,7 +35,7 @@ use datarig_core::monitor::locks::{self, Holder, LockList, Tree};
 use datarig_core::monitor::rate::{self, History, Pending, Rate};
 use datarig_core::monitor::{
     CounterKind, FullText, GaugeKind, MonitorFormat, Part, Replication, Sample, ServerInfo, SessionKey, SessionRow,
-    SessionState, Snapshot, TEXT_MIN_AGE_US, TextAsk, Timestamp, Tx, Want,
+    SessionState, Snapshot, TextAsk, Timestamp, Tx, Want,
 };
 use datarig_i18n::I18n;
 use std::time::Duration;
@@ -327,12 +327,6 @@ fn text_ask(r: &SessionRow, seen: Timestamp) -> Option<TextAsk> {
         seen,
         stamp: r.statement.clone(),
     })
-}
-
-/// The statement `ask` names had run long enough when its list was read to be told apart from
-/// a later run of the same text (MySQL).
-fn old_enough(ask: &TextAsk) -> bool {
-    ask.query_started.is_some_and(|t| ask.seen.0 - t.0 >= TEXT_MIN_AGE_US)
 }
 
 /// A Monitor tab: its connection, its reads, and what it shows.
@@ -643,7 +637,7 @@ impl MonitorTab {
     /// The selected row's whole statement, when it was read for this very row.
     pub fn full_text(&self) -> Option<&datarig_core::monitor::QueryText> {
         match self.text_read()?.answer.as_ref()? {
-            Ok(FullText::Text { text, .. }) => Some(text),
+            Ok(FullText::Text { text }) => Some(text),
             _ => None,
         }
     }
@@ -1192,13 +1186,9 @@ impl App {
         if m.text.as_ref().is_some_and(|t| t.answer.is_none()) {
             return;
         }
-        // Asked again for the same statement only when it had run too briefly to be told apart
-        // when last asked, and has run long enough now (once: the new ask is old enough).
-        if let Some(t) = m.text.as_ref().filter(|t| t.ask.same_statement(&ask, m.whole_seconds())) {
-            let not_yet = matches!(t.answer, Some(Ok(FullText::NotYet)));
-            if !(not_yet && !old_enough(&t.ask) && old_enough(&ask)) {
-                return;
-            }
+        // Asked once per statement.
+        if m.text.as_ref().is_some_and(|t| t.ask.same_statement(&ask, m.whole_seconds())) {
+            return;
         }
         m.seq += 1;
         let request = m.seq;

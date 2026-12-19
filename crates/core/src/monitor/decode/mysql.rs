@@ -7,9 +7,9 @@ use crate::monitor::action::StatementStamp;
 use crate::monitor::format::{self, MYSQL_MARKERS, MYSQL_MIN_VERSION, MySqlMonitor, Probe, Readable};
 use crate::monitor::locks::{self as lk, Blame, Holder, LockHolder, LockList, LockObject, LockWait};
 use crate::monitor::model::{
-    Counter, CounterKind, Epoch, Extra, ExtraKey, FullText, Gauge, GaugeKind, Hidden, Need, Own, Part, Proof,
-    QueryText, Sample, ServerInfo, SessionKey, SessionKind, SessionList, SessionRow, SessionState, Timestamp, Tx,
-    Visibility, Wait, WaitClass,
+    Counter, CounterKind, Epoch, Extra, ExtraKey, FullText, Gauge, GaugeKind, Hidden, Need, Own, Part, QueryText,
+    Sample, ServerInfo, SessionKey, SessionKind, SessionList, SessionRow, SessionState, Timestamp, Tx, Visibility,
+    Wait, WaitClass,
 };
 use crate::monitor::model::{SessionsWanted, Snapshot, TextAsk, Want};
 
@@ -849,7 +849,7 @@ pub(super) fn tick_with(
 /// (`event`: [`EVENT_ID`] rows). The text is given only when the list named the statement by its
 /// event ([`StatementStamp::MySqlEvent`]) and that event still ran after the text was read: a
 /// thread's event ids only grow, so the event running when the list was read and again after
-/// the text was read ran in between, and the text is its own ([`Proof::Same`]). Without an
+/// the text was read ran in between, and the text is its own. Without an
 /// event to go by, nothing tells a later statement apart (its start is worked out from `TIME`,
 /// which a session may shift with `SET timestamp`): no text ([`text_need`] says what would
 /// give it). Inside a stored program the process list shows the statement the program runs,
@@ -878,7 +878,6 @@ pub fn query_text(ask: &TextAsk, rows: &Rows, event: &Rows) -> Result<FullText, 
     match (running, now == Some(event_id), text) {
         (true, true, Some(text)) if own.as_deref().is_some_and(|own| events_own(own, &text)) => Ok(FullText::Text {
             text: QueryText { text, shortened: false, maybe_cut_by_server: row.bool("maybe_cut")?.unwrap_or(false) },
-            proof: Proof::Same,
         }),
         // The event the list showed runs, but the text read is not its own (a statement of a
         // stored program it calls), or its own text is not kept.
