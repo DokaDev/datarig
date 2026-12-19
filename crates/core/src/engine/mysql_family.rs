@@ -259,6 +259,11 @@ pub(super) fn family_keeps_pending(d: Dialect, sql: &str) -> bool {
 pub(super) struct FamilySession;
 
 impl SessionRules for FamilySession {
+    /// A read sent beside a result the session holds waits for its end.
+    fn peek_on_own_session(&self) -> bool {
+        true
+    }
+
     /// None: the engines have no idle limit for one transaction (the app's own timer rolls
     /// back).
     fn server_idle_limit(&self) -> Support {

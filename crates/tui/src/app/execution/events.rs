@@ -78,6 +78,8 @@ impl App {
                         self.touch_profile(p);
                     }
                 }
+                // Its own, for one read.
+                EventTarget::Peek(_) => {}
             }
         }
         // What a server is, said by any session of a profile (a tab's, the metadata session, one
@@ -121,6 +123,7 @@ impl App {
                 self.monitor_sync();
             }
             EventTarget::Export(_) => self.tables_session_event(ev),
+            EventTarget::Peek(id) => self.peek_own_event(id, ev),
         }
         // A run that started or ended may show or hide a pane (a results zoom waiting for them).
         if !self.tabs.is_empty() {
@@ -141,7 +144,9 @@ impl App {
     fn profile_of_target(&self, target: EventTarget) -> Option<ProfileId> {
         match target {
             EventTarget::Meta(id) => Some(id),
-            EventTarget::Tab(id) | EventTarget::Monitor(id) => self.tabs.get(id).and_then(|t| t.profile),
+            EventTarget::Tab(id) | EventTarget::Monitor(id) | EventTarget::Peek(id) => {
+                self.tabs.get(id).and_then(|t| t.profile)
+            }
             EventTarget::Aux(id) => self.conns.aux_by_id_ref(id).map(|a| a.profile),
             EventTarget::SessionTest(seq) => {
                 let test = self.session_test.as_ref().filter(|t| t.seq == seq)?;
@@ -165,6 +170,7 @@ impl App {
             EventTarget::Export(job) => {
                 self.tables_export().is_some_and(|j| j.id == job && j.generation() == generation && j.ended.is_none())
             }
+            EventTarget::Peek(id) => self.peek_own_generation(id) == Some(generation),
         }
     }
 

@@ -223,6 +223,11 @@ impl TxRules for MssqlTx {
 struct MssqlSession;
 
 impl SessionRules for MssqlSession {
+    /// Not built: refused while the result is read to its end.
+    fn peek_on_own_session(&self) -> bool {
+        false
+    }
+
     /// None: the server ends no idle session by a setting of the session's.
     fn server_idle_limit(&self) -> Support {
         Fact::No(Why::NotOnEngine)

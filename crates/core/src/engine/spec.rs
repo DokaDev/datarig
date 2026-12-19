@@ -181,6 +181,10 @@ pub trait SessionRules: Sync {
     /// The settings of a session preset's statements the app reads: which set the server's
     /// idle limit and the lock wait limits, and how their values read.
     fn settings(&self) -> &'static PresetSettings;
+
+    /// Whether a peek beside a result the session still holds reads on a session of its own,
+    /// the session itself not reading beside it.
+    fn peek_on_own_session(&self) -> bool;
 }
 
 /// The settings of an engine's session presets the app reads ([`SessionRules::settings`]).

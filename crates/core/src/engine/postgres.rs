@@ -375,6 +375,11 @@ impl TxRules for PgTx {
 struct PgSession;
 
 impl SessionRules for PgSession {
+    /// It reads inside the held portal itself.
+    fn peek_on_own_session(&self) -> bool {
+        false
+    }
+
     /// Offered on every version (`idle_in_transaction_session_timeout`, set for the
     /// transaction only): a server that has no such setting refuses it, and the write fails,
     /// which is the safe side.

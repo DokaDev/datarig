@@ -179,6 +179,11 @@ impl TxRules for SqliteTx {
 struct SqliteSession;
 
 impl SessionRules for SqliteSession {
+    /// Not built: refused while the result is read to its end.
+    fn peek_on_own_session(&self) -> bool {
+        false
+    }
+
     /// None: the library has no server to end a session.
     fn server_idle_limit(&self) -> Support {
         Fact::No(Why::NotOnEngine)

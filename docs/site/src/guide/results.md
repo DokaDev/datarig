@@ -225,10 +225,19 @@ opens, and the status line says why, for every reason `g d` and `g r` give, whil
 the results pane has too little room for it (`g d` or `g r` still open a tab), and when the session
 cannot read it now:
 
-- MySQL and MariaDB, while the tab's result is still being read: read the rest of it or run it
-  again first;
+- SQL Server and SQLite, while the tab's result is still being read to its end: read the rest of
+  it or run it again first;
 - SQL Server, while a transaction is open (a read of its own could roll it back): commit or roll
   back first, or open the rows in a tab.
+
+On MySQL and MariaDB the tab's session cannot read beside a result it still holds (`paging =
+"hold"`, or pages still being read). The peek then reads on a session of its own, opened as the
+tab's is (the profile's session settings and checks, the tab's database) and closed with the
+answer, and its title says "read on a session of its own". It does not where that session could
+show the rows otherwise, and says why: inside a transaction (it would not see the transaction's
+changes), when the tab's session has not said its time zone and character set, and when the new
+session reads values in another time zone or character set than the tab's (after a `SET` in the
+tab, for example).
 
 ## The inspector
 

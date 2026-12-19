@@ -470,3 +470,151 @@ fn keys_inside_never_move_the_outer_cursor() {
     h.key(KeyCode::Enter);
     assert!(h.viewer().is_some_and(|v| v.column == "email" && v.text == "ada@example.test"), "the peek's cell");
 }
+
+/// A MySQL tab (`values`: what its session said it reads values in) whose result of
+/// `shop.orders` is held (paged, more on the server), the cursor on `user_id`, a key to
+/// `shop.users` read; nothing sent left over.
+fn mysql_held(values: Option<datarig_core::driver::SessionValues>) -> Harness {
+    use datarig_core::driver::keys::{KeyCatalog, KeyKind, Links, NameRule};
+    use datarig_core::driver::{ColumnOrigin, ValueKind};
+    let driver = FakeDriver::default();
+    driver.mysql.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut p = datarig_core::profile::ConnectionConfig::test_db();
+    p.name = "local-my".into();
+    p.driver = "mysql".into();
+    let cfg = datarig_core::config::Config { connections: vec![p], ..Default::default() };
+    let mut h = Harness::with_driver(&cfg, Lang::En, driver);
+    h.db(DbEvent::Connected);
+    let mut k = KeyCatalog::default();
+    k.set_names(NameRule::MySql { tables_ignore_case: false });
+    k.add_table(1, "shop", "users", [(1, "id".to_string()), (2, "email".to_string())]);
+    k.add_table(2, "shop", "orders", [(1, "id".to_string()), (2, "user_id".to_string())]);
+    k.mark(1, &[1], KeyKind::Primary);
+    k.mark(2, &[1], KeyKind::Primary);
+    k.set_links(Links::Read(vec![crate::flows_follow_key::named("orders_user_fk", 2, vec![2], 1, vec![1])]));
+    k.set_every_table();
+    h.db(DbEvent::Keys(Ok(k)));
+    h.app.run(vec!["SELECT id, user_id FROM shop.orders".into()]);
+    let run = h.app.tab().exec.query_id;
+    if let Some(v) = values {
+        h.tab_db(0, DbEvent::SessionValues(v));
+    }
+    let col = |name: &str| {
+        let origin = ColumnOrigin::Named { schema: "shop".into(), table: "orders".into(), column: name.into() };
+        ColumnMeta::new(name.into(), "int".into(), ValueKind::Integer, Some(origin))
+    };
+    let rows = vec![vec![s("1"), s("7")], vec![s("2"), s("8")]];
+    h.tab_db(
+        0,
+        DbEvent::Page {
+            id: run,
+            columns: Some(vec![col("id"), col("user_id")]),
+            rows,
+            more: true,
+            elapsed: Duration::ZERO,
+        },
+    );
+    h.app.tab_mut().exec.paging = datarig_tui::app::Paging::Open { since: std::time::Instant::now(), in_block: false };
+    h.app.focus = Focus::Results;
+    h.keys("0l");
+    h.draw(120, 40);
+    h.sent();
+    h
+}
+
+fn utc() -> datarig_core::driver::SessionValues {
+    datarig_core::driver::SessionValues { time_zone: "+00:00".into(), charset: "utf8mb4".into() }
+}
+
+/// An event of the active tab's peek's session of its own.
+fn own_db(h: &mut Harness, ev: DbEvent) {
+    let id = h.app.tab().id;
+    let generation = h.app.tab().peek.as_ref().and_then(|p| p.own_generation()).expect("a read on its own session");
+    h.app.on_app_event(datarig_tui::app::AppEvent::Db {
+        target: datarig_tui::app::EventTarget::Peek(id),
+        generation,
+        ev,
+    });
+}
+
+/// MySQL holds the tab's result on its session: `K` reads on a session of its own, opened for
+/// it and closed with the answer, and the peek's title says so.
+#[test]
+fn a_mysql_peek_beside_a_held_result_reads_on_a_session_of_its_own() {
+    let mut h = mysql_held(Some(utc()));
+    let before = h.roles().len();
+    h.keys("K");
+    assert_eq!(h.roles().len(), before + 1, "a session of its own");
+    let own = h.sent_to(before);
+    assert!(matches!(own.as_slice(), [DbCommand::Peek { max_rows: 100, .. }]), "{own:?}");
+    assert!(peeks(&mut h).is_empty(), "nothing on the tab's session");
+    // Reading while the session connects and reads, keys pressed meanwhile.
+    h.keys("j");
+    h.key(KeyCode::Esc);
+    h.keys("K");
+    let own = h.sent_to(before + 1);
+    assert!(matches!(own.as_slice(), [DbCommand::Peek { .. }]), "read again on a new session: {own:?}");
+    assert!(h.session_closed(before), "the first one closed");
+    let screen = h.screen(220, 45);
+    assert!(screen.contains("Reading…") && !screen.contains("connection was closed"), "{screen}");
+    let before = before + 1;
+    own_db(&mut h, DbEvent::Connected);
+    let screen = h.screen(220, 45);
+    assert!(screen.contains("Reading…") && !screen.contains("connection was closed"), "{screen}");
+    own_db(&mut h, DbEvent::SessionValues(utc()));
+    let id = h.app.tab().peek.as_ref().and_then(|p| p.own_generation()).unwrap();
+    let cols = vec![ColumnMeta::new("id".into(), "int".into(), datarig_core::driver::ValueKind::Integer, None)];
+    own_db(
+        &mut h,
+        DbEvent::Peeked { id, result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false }) },
+    );
+    assert!(h.session_closed(before), "closed with the answer");
+    let screen = h.screen(220, 45);
+    assert!(screen.contains("shop.users · `id` = 7 · read on a session of its own"), "{screen}");
+    assert!(!screen.contains("Reading"), "{screen}");
+}
+
+/// A session of its own is not used where it could show the rows otherwise: inside a
+/// transaction, while the tab's session has not said its values, and when the own session
+/// says other values. Each says why.
+#[test]
+fn a_mysql_peek_on_a_session_of_its_own_is_refused_where_it_could_differ() {
+    // In a transaction.
+    let mut h = mysql_held(Some(utc()));
+    h.app.tab_mut().exec.in_block = true;
+    let before = h.roles().len();
+    h.keys("K");
+    assert_eq!(h.roles().len(), before, "no session opened");
+    assert!(
+        h.status(220, 40).contains("in a transaction: a session of its own would not see"),
+        "{}",
+        h.status(220, 40)
+    );
+    // The tab's values not said.
+    let mut h = mysql_held(None);
+    let before = h.roles().len();
+    h.keys("K");
+    assert_eq!(h.roles().len(), before, "no session opened");
+    assert!(h.status(220, 40).contains("time zone and character set are not known"), "{}", h.status(220, 40));
+    // Other values on the own session: the rows are not shown.
+    let mut h = mysql_held(Some(utc()));
+    let before = h.roles().len();
+    h.keys("K");
+    own_db(&mut h, DbEvent::Connected);
+    own_db(
+        &mut h,
+        DbEvent::SessionValues(datarig_core::driver::SessionValues {
+            time_zone: "Europe/Berlin".into(),
+            charset: "utf8mb4".into(),
+        }),
+    );
+    let id = h.app.tab().peek.as_ref().and_then(|p| p.own_generation()).unwrap();
+    let cols = vec![ColumnMeta::new("id".into(), "int".into(), datarig_core::driver::ValueKind::Integer, None)];
+    own_db(
+        &mut h,
+        DbEvent::Peeked { id, result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false }) },
+    );
+    assert!(h.session_closed(before));
+    let screen = h.screen(160, 40);
+    assert!(screen.contains("reads values in another time zone"), "{screen}");
+}

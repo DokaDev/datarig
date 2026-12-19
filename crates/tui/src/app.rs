@@ -362,6 +362,8 @@ pub enum EventTarget {
     Monitor(TabId),
     /// The query session of the explorer's export of tables, by the job's id.
     Export(u64),
+    /// The session of its own a tab's peek reads on while the tab's session holds a result.
+    Peek(TabId),
 }
 
 /// Where the app reads the time for its timers and countdowns (tests use a fake one).
