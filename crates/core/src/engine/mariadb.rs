@@ -223,6 +223,16 @@ impl MonitorRules for MariadbMonitorRules {
         }
     }
 
+    /// With its performance schema off (where the connection's marker cannot be read), by the
+    /// statement's query id (`KILL QUERY ID`); the driver still checks the connection's own id
+    /// is the handshake's.
+    fn cancels_by_query(&self, f: &MonitorFormat) -> bool {
+        match f {
+            MonitorFormat::MariaDb(m) => !m.performance_schema,
+            MonitorFormat::Postgres(_) | MonitorFormat::MySql(_) => false,
+        }
+    }
+
     /// Always: the id, with the thread where it is read (the driver refuses a target with
     /// neither its start nor its thread).
     fn identifies(&self, f: &MonitorFormat, _: &SessionRow) -> bool {

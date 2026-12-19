@@ -317,6 +317,7 @@ impl App {
             Refusal::Background => Msg::MonitorActRefuseBackground { id },
             Refusal::PooledIdle => Label::MonitorActRefusePooledIdle.into(),
             Refusal::Untracked => Msg::MonitorActRefuseUntracked { id },
+            Refusal::Unconfirmed if core_act::cancels_by_query(format) => Label::MonitorActRefusePsOffEnd.into(),
             Refusal::Unconfirmed if core_act::performance_schema_off(format) => Label::MonitorActRefusePsOff.into(),
             Refusal::Unconfirmed => Label::MonitorActRefuseUnconfirmed.into(),
             Refusal::Engine(why) => super::super::engine_why::why_text(why),
@@ -591,6 +592,7 @@ impl App {
         };
         let Some(m) = self.monitor_mut(tab) else { return };
         let ps_off = m.format().is_some_and(core_act::performance_schema_off);
+        let by_query = m.format().is_some_and(core_act::cancels_by_query);
         let Some(e) = m.actions.iter_mut().find(|e| e.request == request && e.answer.is_none()) else { return };
         let id = e.row.id.to_string();
         let cancel = e.kind == ActionKind::Cancel;
@@ -604,6 +606,7 @@ impl App {
                     NotSent::ReadOnly => Label::MonitorActNotSentReadOnly.into(),
                     NotSent::OwnConnection => Label::MonitorActNotSentOwn.into(),
                     NotSent::Unidentified => Msg::MonitorActUnidentified { id },
+                    NotSent::Unconfirmed if by_query => Label::MonitorActPsOffQuery.into(),
                     NotSent::Unconfirmed if ps_off => Label::MonitorActPsOff.into(),
                     NotSent::Unconfirmed => Label::MonitorActUnconfirmed.into(),
                     NotSent::Refused(_) => Msg::MonitorActRefused { why: refused },

@@ -14,7 +14,7 @@ use datarig_core::driver::TxRule;
 use datarig_core::driver::{
     ConnectOptions, DbCommand, DbError, DbEvent, Driver, OwnSession, PagingMode, Session, SessionRole,
 };
-use datarig_core::monitor::action::{self, ActionOutcome, Decision, Denied, NotSent, Stale, Via};
+use datarig_core::monitor::action::{self, ActionOutcome, Decision, Denied, NotSent, Refusal, Stale, Via};
 use datarig_core::monitor::locks::{self, Blame, Holder, Tree};
 use datarig_core::monitor::rate::{self, Pending, Rate};
 use datarig_core::monitor::replication::Running;
@@ -1325,4 +1325,79 @@ async fn a_statement_the_server_does_not_stop_is_given_up_at_the_reads_limit() {
             assert!(monitor.tick(want).await.is_ok(), "the connection goes on");
         }
     }
+}
+
+/// A MariaDB server with its performance schema off, as MariaDB ships
+/// (`DATARIG_TEST_MARIADB_NOPS_URL`, see `cancel_nops_mariadb.rs`), once checked to be one.
+async fn nops_url(test: &str) -> Option<String> {
+    let url = match std::env::var("DATARIG_TEST_MARIADB_NOPS_URL") {
+        Ok(u) if !u.is_empty() => u,
+        _ => {
+            if std::env::var("DATARIG_REQUIRE_MARIADB_NOPS").is_ok_and(|v| v == "1") {
+                panic!("DATARIG_TEST_MARIADB_NOPS_URL must be set when DATARIG_REQUIRE_MARIADB_NOPS=1");
+            }
+            let _ = writeln!(
+                std::io::stderr(),
+                "SKIPPED {test}: set DATARIG_TEST_MARIADB_NOPS_URL to a MariaDB with performance_schema off"
+            );
+            return None;
+        }
+    };
+    let mut c = side(&url).await;
+    let (version, ps): (String, u8) =
+        c.query_first("SELECT VERSION(), @@GLOBAL.performance_schema").await.unwrap().expect("a row");
+    let _ = c.disconnect().await;
+    assert!(version.contains("MariaDB") && ps == 0, "not a MariaDB with performance_schema off: {version}");
+    Some(url)
+}
+
+/// The `KILL` statements the server has run.
+async fn kills(c: &mut mysql_async::Conn) -> u64 {
+    let row: Option<(String, u64)> =
+        c.query_first("SHOW GLOBAL STATUS WHERE Variable_name = 'Com_kill'").await.unwrap();
+    row.expect("Com_kill").1
+}
+
+/// On MariaDB with the performance schema off no marker can be read, so the monitor connection
+/// is not confirmed: a running statement of the test's own session is still cancelled, by its
+/// query id (one `KILL`, the session goes on), while ending the session is refused and nothing
+/// is sent; a cancel of a statement that has ended sends nothing either.
+#[tokio::test(flavor = "multi_thread")]
+async fn mariadb_without_performance_schema_cancels_by_query_id_and_never_ends() {
+    let test = "mariadb_without_performance_schema_cancels_by_query_id_and_never_ends";
+    let Some(url) = nops_url(test).await else { return };
+    let pid = std::process::id();
+    let (mut mon, m) = mariadb_monitor(&url, &format!("mdbn{pid}"), false).await;
+    assert!(!m.performance_schema && m.unconfirmed, "{m:?}");
+    let format = MonitorFormat::MariaDb(m.clone());
+    let mut watch = side(&url).await;
+    let before = kills(&mut watch).await;
+    let mut other = side(&url).await;
+    let id: i64 = other.query_first("SELECT CONNECTION_ID()").await.unwrap().expect("an id");
+    let sleeping = tokio::spawn(async move {
+        let r: Result<Option<i64>, _> = other.query_first("SELECT SLEEP(30)").await;
+        (other, r)
+    });
+    let row = mon.sleeping(id).await;
+    assert!(matches!(action::decide(&format, &row, false, ActionKind::Cancel), Decision::Offer(_)));
+    assert_eq!(action::decide(&format, &row, false, ActionKind::Terminate), Decision::Refuse(Refusal::Unconfirmed));
+    let target = action::target(&format, &row).expect("a target");
+    let started = Instant::now();
+    assert_eq!(mon.act(ActionKind::Cancel, &target).await, ActionOutcome::Acknowledged { via: Via::Standard });
+    let (mut other, _) = sleeping.await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(20), "the statement was stopped");
+    let alive: Option<i64> = other.query_first("SELECT 1").await.expect("the session goes on");
+    assert_eq!(alive, Some(1));
+    // The statement has ended: a cancel of it sends nothing.
+    let outcome = mon.act(ActionKind::Cancel, &target).await;
+    assert!(matches!(outcome, ActionOutcome::NotSent(NotSent::Stale(_))), "{outcome:?}");
+    // Ending the session: nothing is sent.
+    let row = mon.row_when(id, |_| true).await;
+    let target = action::target(&format, &row).expect("a target");
+    assert_eq!(mon.act(ActionKind::Terminate, &target).await, ActionOutcome::NotSent(NotSent::Unconfirmed));
+    let alive: Option<i64> = other.query_first("SELECT 1").await.expect("the session goes on");
+    assert_eq!(alive, Some(1));
+    assert_eq!(kills(&mut watch).await - before, 1, "one KILL: the cancel's");
+    let _ = other.disconnect().await;
+    let _ = watch.disconnect().await;
 }
