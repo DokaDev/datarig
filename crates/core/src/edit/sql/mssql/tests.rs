@@ -370,3 +370,33 @@ fn the_count_is_a_plain_read_and_the_check_locks() {
     assert_eq!(check.class, crate::sql::risk::Class::Write);
     assert!(!check.writes);
 }
+
+/// The read of the table's triggers runs once a lock of the Apply's holds the table: right after
+/// the row checks, or with new rows only after the inserts. It is a plain read of the table the
+/// statements name, which also finds a row when that name reaches no table.
+#[test]
+fn the_triggers_are_read_once_a_lock_holds_the_table() {
+    let read = "SELECT 1 FROM sys.triggers WHERE parent_id = OBJECT_ID(N'[dbo].[orders]') \
+                UNION ALL SELECT 1 WHERE OBJECT_ID(N'[dbo].[orders]') IS NULL";
+    let key = target(Identity::Key { primary: true, columns: vec![0] });
+    let mut b = EditBatch::new();
+    b.set(&[(1, 1)], &text("z"), orig);
+    b.delete(&[2], orig);
+    b.add(4, None, vec![Value::Default; 9]);
+    let steps = run(&key, &b, &[]).unwrap();
+    assert_eq!(steps.len(), 6, "{steps:#?}");
+    assert!(steps[..2].iter().all(|s| s.starts_with("SELECT 1 FROM [dbo].[orders] WITH (UPDLOCK, ROWLOCK) WHERE ")));
+    assert_eq!(steps[2], read);
+    assert!(steps[3].starts_with("DELETE ") && steps[4].starts_with("UPDATE ") && steps[5].starts_with("INSERT "));
+    let mut b = EditBatch::new();
+    b.add(4, None, vec![Value::Default; 9]);
+    b.add(4, None, vec![Value::Default; 9]);
+    let steps = run(&key, &b, &[]).unwrap();
+    assert_eq!(steps.len(), 3, "{steps:#?}");
+    assert!(steps[..2].iter().all(|s| s.starts_with("INSERT ")));
+    assert_eq!(steps[2], read);
+    let r = crate::sql::risk::mssql::classify(read);
+    assert_eq!(r.class, crate::sql::risk::Class::Read);
+    assert!(!r.writes);
+    assert_eq!(run(&key, &EditBatch::new(), &[]).unwrap(), Vec::<String>::new());
+}

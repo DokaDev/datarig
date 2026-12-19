@@ -141,6 +141,7 @@ impl App {
             DbError::ApplyKept => Label::DbApplyKept,
             DbError::ApplyNotesOff => Label::DbApplyNotesOff,
             DbError::ApplyAnsiWarningsOff => Label::DbApplyAnsiWarningsOff,
+            DbError::ApplyTriggers => Label::DbApplyTriggers,
             DbError::ValuesMayBeCut => Label::DbValuesMayBeCut,
             DbError::ApplyWarnings(w) if w.is_empty() => Label::DbApplyWarningsUnread,
             DbError::ApplyWarnings(w) => {

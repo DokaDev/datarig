@@ -100,6 +100,7 @@
 "edit.preview.columns" = "Table columns (rows that look the same)"
 "edit.preview.expect_columns" = { one = "expect {count} column", other = "expect {count} columns" }
 "edit.preview.part_columns" = "columns"
+"edit.preview.triggers" = "Table triggers (a trigger made since the table was read undoes it all)"
 "edit.preview.not_text" = { one = "(not UTF-8 text: {count} byte)", other = "(not UTF-8 text: {count} bytes)" }
 "edit.preview.cut" = { one = "…{count} more character…", other = "…{count} more characters…" }
 "edit.preview.part_set" = "set"

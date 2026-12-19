@@ -4,7 +4,10 @@
 //! count the server gave for it (the rows its condition matched). The count is compared with the
 //! one it must give before the next step goes out, and the columns a read of the table's columns
 //! lists with those it must list. A write the server counted otherwise than once (the statements
-//! of a trigger another table's cascade fires) fails with their sum.
+//! of a trigger another table's cascade fires) fails with their sum. A read of the table's
+//! triggers ([`Expect::Triggers`]) that finds one (made after the table's structure was read, and
+//! so before the Apply's first lock on the table: one made later waits for the transaction's
+//! end) fails it ([`DbError::ApplyTriggers`]).
 //!
 //! The session's lock wait is set to none for the Apply (`SET LOCK_TIMEOUT 0`: a row another
 //! session holds fails the step at once, nothing waits), its counts on (`SET NOCOUNT OFF`) and
@@ -119,7 +122,7 @@ async fn run_step(conn: &mut Conn, io: &Io, step: &Step) -> Result<(u64, Vec<Str
         }
     }
     match (&step.expect, stream.take_counts().as_slice()) {
-        (Expect::Rows(_) | Expect::Columns(_), _) => Ok((rows, names)),
+        (Expect::Rows(_) | Expect::Columns(_) | Expect::Triggers, _) => Ok((rows, names)),
         (Expect::Affected(_), [n]) => Ok((*n, Vec::new())),
         (Expect::Affected(_), counts) => Err(Stop::Counts(counts.to_vec())),
     }
@@ -172,6 +175,9 @@ pub(crate) async fn apply(s: &mut Served, id: u64, steps: &[Step], rule: ApplyTx
             break;
         }
         match run_step(&mut s.conn, &s.io, step).await {
+            Ok((count, _)) if step.expect == Expect::Triggers && count > 0 => {
+                failure = Some(fail(None, DbError::ApplyTriggers));
+            }
             Ok((count, _)) if count != step.expect.count() => {
                 failure = Some(ApplyFailure { step: Some(i), why: ApplyError::Count { got: count } });
             }

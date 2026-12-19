@@ -103,6 +103,10 @@ impl EditSql for Postgres {
         false
     }
 
+    fn triggers(&self, _: &TableRef) -> Option<String> {
+        None
+    }
+
     fn table(&self, t: &TableRef) -> String {
         format!("{}.{}", D.force_quote_ident(&t.schema), D.force_quote_ident(&t.name))
     }

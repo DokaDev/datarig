@@ -775,7 +775,9 @@ statement in a message is its first line, cut short when long:
   transaction is open: on SQL Server an error in it could roll the whole transaction back"):
   commit or roll back first. The Apply never waits for another session's lock (its lock wait is
   none while it runs, and the session's own after it), and a row whose change the server counts
-  otherwise than once (a trigger another table's cascade fires) fails it.
+  otherwise than once (a trigger another table's cascade fires) fails it. A trigger made on the
+  table after it was read undoes the Apply ("undone, nothing written: the table has a trigger
+  now, made after its structure was read, and a table with a trigger isn't edited here").
 
 ## After an Apply
 

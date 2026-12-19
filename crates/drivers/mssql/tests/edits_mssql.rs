@@ -314,6 +314,16 @@ fn text(s: &str) -> Value {
     Value::Text(s.into())
 }
 
+/// The count of each step of `steps` as `applied` gives them, but the read of the table's
+/// triggers, which must have found none.
+fn counted(steps: &[Step], applied: &[AppliedStep]) -> Vec<u64> {
+    assert_eq!(steps.len(), applied.len(), "{applied:?}");
+    let (reads, counts): (Vec<_>, Vec<_>) = steps.iter().zip(applied).partition(|(s, _)| s.expect == Expect::Triggers);
+    assert_eq!(reads.len(), 1, "one read of the table's triggers: {steps:#?}");
+    assert!(reads.iter().all(|(_, a)| a.count == 0), "{applied:?}");
+    counts.into_iter().map(|(_, a)| a.count).collect()
+}
+
 /// Runs `body` with the fixture made, and drops the fixture after, whatever `body` came to: on
 /// a session of its own, once the test's sessions closed (the server rolls back what they left).
 async fn with_fixture(test: &str, body: impl AsyncFnOnce(&mut Edits, &str)) {
@@ -376,7 +386,7 @@ async fn columns_the_server_sets_or_shows_in_a_form_of_its_own_are_not_written()
         let mut b = EditBatch::new();
         b.add(0, None, vec![text("2"), text("20")]);
         let steps = e.steps(&t, &b).await.unwrap();
-        assert_eq!(steps.len(), 1);
+        assert_eq!(steps.iter().filter(|s| matches!(s.expect, Expect::Affected(_))).count(), 1);
         e.q.apply(steps).await.unwrap();
         assert_eq!(
             e.q.one("SELECT CAST(v AS nvarchar(10)) FROM zz_edit.zz_hist WHERE id = 2").await.as_deref(),
@@ -418,8 +428,8 @@ async fn an_edit_by_the_primary_key_updates_deletes_and_inserts() {
             ],
         );
         let steps = e.steps(&t, &b).await.unwrap();
-        let applied = e.q.apply(steps).await.unwrap();
-        assert!(applied.iter().all(|a| a.count == 1), "{applied:?}");
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
         let (_, rows) =
             e.q.rows("SELECT id, name, CONVERT(nvarchar(30), at, 126), total FROM zz_edit.zz_keyed ORDER BY id").await;
         let got: Vec<Vec<Cell>> = rows;
@@ -440,14 +450,17 @@ async fn an_edit_by_the_primary_key_updates_deletes_and_inserts() {
         let (_, rows) = e.q.rows("SELECT small, zoned, raw FROM zz_edit.zz_keyed WHERE id = 3").await;
         let want = ["2026-03-04 05:06:00", "2026-03-04 05:06:07.123+09:00", "0x00FF"];
         assert_eq!(rows, vec![want.iter().map(|v| Some(v.to_string())).collect::<Vec<Cell>>()]);
-        // Found again by the values as read: the changed ones are checked too.
+        // Found again by the values as read (id 3 is the second row now): the changed ones are
+        // checked too.
         let (t, rows) = e.target("zz_keyed", sql).await.unwrap();
         let mut b = EditBatch::new();
         for c in [5, 6, 7] {
-            b.set(&[(2, c)], &Value::Null, |r| rows[r].clone());
+            b.set(&[(1, c)], &Value::Null, |r| rows[r].clone());
         }
         let steps = e.steps(&t, &b).await.unwrap();
-        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+        assert_eq!(steps.len(), 3, "a check, the read of the triggers, an update: {steps:#?}");
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
     })
     .await;
 }
@@ -472,8 +485,8 @@ async fn a_date_is_written_as_a_typed_literal_in_every_statement() {
             let typed = format!("CAST(N'{day}' AS date)");
             assert!(sql.iter().any(|s| s.contains(&typed)), "{typed} in {sql:#?}");
         }
-        let applied = e.q.apply(steps).await.unwrap();
-        assert!(applied.iter().all(|a| a.count == 1), "{applied:?}");
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
         e.q.run("SET LANGUAGE us_english").await;
         let (_, rows) = e.q.rows("SELECT CONVERT(varchar(10), d, 23), n FROM zz_edit.zz_dated ORDER BY n").await;
         let got: Vec<String> = rows
@@ -496,8 +509,9 @@ async fn an_identity_given_a_value_writes_nothing() {
         b.add(3, None, vec![text("99"), text("x")]);
         let steps = e.steps(&t, &b).await.unwrap();
         let failed = e.q.apply(steps).await.unwrap_err();
+        // The insert, after the check, the read of the table's triggers and the update.
         assert!(
-            matches!(failed, ApplyFailure { step: Some(2), why: ApplyError::Db(DbError::Server(_)) }),
+            matches!(failed, ApplyFailure { step: Some(3), why: ApplyError::Db(DbError::Server(_)) }),
             "{failed:?}"
         );
         assert_eq!(e.q.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
@@ -523,14 +537,15 @@ async fn a_changed_row_or_a_later_failure_writes_nothing() {
         let failed = e.q.apply(steps).await.unwrap_err();
         assert_eq!(failed, ApplyFailure { step: Some(1), why: ApplyError::Count { got: 0 } });
         assert_eq!(e.q.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
-        // Row 1 written, then row 3 refused by its check constraint: row 1 is not kept.
+        // Row 1 written, then row 3 refused by its check constraint (after the two checks and the
+        // read of the table's triggers): row 1 is not kept.
         let mut b = EditBatch::new();
         b.set(&[(0, 1)], &text("mine"), orig);
         b.set(&[(2, 2)], &text("-1.00"), orig);
         let steps = e.steps(&t, &b).await.unwrap();
         let failed = e.q.apply(steps).await.unwrap_err();
         assert!(
-            matches!(failed, ApplyFailure { step: Some(3), why: ApplyError::Db(DbError::Server(_)) }),
+            matches!(failed, ApplyFailure { step: Some(4), why: ApplyError::Db(DbError::Server(_)) }),
             "{failed:?}"
         );
         assert_eq!(e.q.one("SELECT name FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(), Some("one"));
@@ -755,7 +770,8 @@ async fn text_outside_ascii_is_taken_where_the_columns_code_page_keeps_it() {
             b.set(&[(0, c)], &text(v), |r| rows[r].clone());
         }
         let steps = e.steps(&t, &b).await.unwrap();
-        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
         // The server's own text of each: a code page's column as the server converts it.
         let held = "SELECT id, utf8, latin, korean, CAST(chinese AS nvarchar(20)), alias, uni, \
              CAST(taiwan AS nvarchar(20)), CAST(dos AS nvarchar(20)), CAST(west AS nvarchar(20)) \
@@ -898,8 +914,8 @@ async fn a_row_is_found_by_text_outside_code_page_1252() {
             assert_eq!(e.q.count(&count).await, 1, "row {row}: {count}");
         }
         let steps = e.steps(&t, &b).await.unwrap();
-        let applied = e.q.apply(steps).await.unwrap();
-        assert!(applied.iter().all(|a| a.count == 1), "{applied:?}");
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
         let (_, got) = e.q.rows("SELECT utf8, korean, fixed, cyrillic, n FROM zz_edit.zz_coded ORDER BY n").await;
         let mut changed = rows[wide].clone();
         changed[3] = Some("\u{416}\u{44b}".into());
@@ -919,8 +935,8 @@ async fn a_row_is_found_by_text_outside_code_page_1252() {
         b.set(&[(marks, 1)], &text("20"), orig);
         b.delete(&[one], orig);
         let steps = e.steps(&t, &b).await.unwrap();
-        let applied = e.q.apply(steps).await.unwrap();
-        assert!(applied.iter().all(|a| a.count == 1), "{applied:?}");
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
         let (_, got) = e.q.rows("SELECT code, n FROM zz_edit.zz_coded_key ORDER BY n").await;
         let want: Vec<Vec<Cell>> =
             vec![vec![Some("\u{d55c}\u{ae00}".into()), Some("10".into())], vec![Some("??".into()), Some("20".into())]];
@@ -961,7 +977,8 @@ async fn text_of_the_server_tables_code_pages_is_read_edited_again_and_deleted()
             b.set(&[(0, c)], &text(v), orig);
         }
         let steps = e.steps(&t, &b).await.unwrap();
-        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
         assert_eq!(e.q.rows(held).await.1, vec![row(typed, "1"), empty.clone()]);
         // Read back through the driver as typed, each column read whole.
         let (columns, got) = e.q.rows(sql).await;
@@ -978,7 +995,8 @@ async fn text_of_the_server_tables_code_pages_is_read_edited_again_and_deleted()
             assert_eq!(e.q.count(&count).await, 1, "row {r}: {count}");
         }
         let steps = e.steps(&t, &b).await.unwrap();
-        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
         assert_eq!(e.q.rows(held).await.1, vec![row(again, "1"), empty.clone()]);
         assert_eq!(e.q.rows(sql).await.1, vec![row(again, "1"), empty.clone()]);
         // Deleted, found by the values read; the other row stays.
@@ -990,8 +1008,69 @@ async fn text_of_the_server_tables_code_pages_is_read_edited_again_and_deleted()
             assert_eq!(e.q.count(&count).await, 1, "row {r}: {count}");
         }
         let steps = e.steps(&t, &b).await.unwrap();
-        assert!(e.q.apply(steps).await.unwrap().iter().all(|a| a.count == 1));
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert!(counted(&steps, &applied).iter().all(|&n| n == 1), "{applied:?}");
         assert_eq!(e.q.rows(sql).await.1, vec![empty]);
+    })
+    .await;
+}
+
+/// A trigger made on the table after its structure was read, before the Apply: one that sets
+/// `NOCOUNT ON` or acts `INSTEAD OF` the write leaves the counts as the write must give them, one
+/// that is off fires later. The Apply reads the table's triggers in its transaction and is undone
+/// when it finds one: nothing is written, nor what the trigger wrote. With none, it is applied.
+#[tokio::test]
+async fn a_trigger_made_after_the_structure_was_read_undoes_the_apply() {
+    with_fixture("a_trigger_made_after_the_structure_was_read_undoes_the_apply", async |e, _| {
+        // Each a batch of its own: a trigger's body is the rest of its batch.
+        let made: [&[&str]; 3] = [
+            &["CREATE TRIGGER zz_edit.zz_unique_t ON zz_edit.zz_unique AFTER INSERT, UPDATE, DELETE AS \
+                 SET NOCOUNT ON; INSERT INTO zz_edit.zz_log SELECT n FROM inserted"],
+            &["CREATE TRIGGER zz_edit.zz_unique_t ON zz_edit.zz_unique INSTEAD OF INSERT, UPDATE, DELETE AS \
+                 SET NOCOUNT ON; INSERT INTO zz_edit.zz_log SELECT n FROM inserted"],
+            &[
+                "CREATE TRIGGER zz_edit.zz_unique_t ON zz_edit.zz_unique AFTER INSERT, UPDATE, DELETE AS \
+                     INSERT INTO zz_edit.zz_log SELECT n FROM inserted",
+                "DISABLE TRIGGER zz_edit.zz_unique_t ON zz_edit.zz_unique",
+            ],
+        ];
+        let sql = "SELECT code, n FROM zz_edit.zz_unique ORDER BY code";
+        let before = e.q.rows(sql).await.1;
+        for trigger in made {
+            for change in ["update", "delete", "insert"] {
+                let (t, rows) = e.target("zz_unique", sql).await.unwrap();
+                let mut b = EditBatch::new();
+                match change {
+                    "update" => assert!(b.set(&[(0, 1)], &text("10"), |r| rows[r].clone())),
+                    "delete" => assert!(b.delete(&[1], |r| rows[r].clone())),
+                    _ => {
+                        b.add(1, None, vec![text("z"), text("9")]);
+                    }
+                }
+                let steps = e.steps(&t, &b).await.unwrap();
+                for sql in trigger {
+                    e.q.run(sql).await;
+                }
+                let failed = e.q.apply(steps).await;
+                let want = ApplyFailure { step: None, why: ApplyError::Db(DbError::ApplyTriggers) };
+                assert_eq!(failed.err(), Some(want), "{change}, {trigger:?}");
+                assert_eq!(e.q.rows(sql).await.1, before, "{change}, {trigger:?}");
+                assert_eq!(e.q.one("SELECT COUNT(*) FROM zz_edit.zz_log").await.as_deref(), Some("0"));
+                e.q.run("DROP TRIGGER zz_edit.zz_unique_t").await;
+            }
+        }
+        let (t, rows) = e.target("zz_unique", sql).await.unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("10"), |r| rows[r].clone());
+        b.add(1, None, vec![text("z"), text("9")]);
+        let steps = e.steps(&t, &b).await.unwrap();
+        let applied = e.q.apply(steps.clone()).await.unwrap();
+        assert_eq!(counted(&steps, &applied), vec![1, 1, 1]);
+        let after: Vec<Vec<Cell>> = [("x", "10"), ("y", "2"), ("z", "9")]
+            .iter()
+            .map(|(c, n)| vec![Some(c.to_string()), Some(n.to_string())])
+            .collect();
+        assert_eq!(e.q.rows(sql).await.1, after);
     })
     .await;
 }

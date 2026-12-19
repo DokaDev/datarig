@@ -21,7 +21,10 @@
 //! Each row is checked first, in the Apply's transaction, with a read that takes an update lock
 //! on it held to the transaction's end (`WITH (UPDLOCK, ROWLOCK)`); the driver runs the Apply
 //! with `LOCK_TIMEOUT 0`, so a row another session holds fails it at once. A table with a trigger is refused: the
-//! server's count of a write would hold the counts of the trigger's statements. One of several
+//! server's count of a write would hold the counts of the trigger's statements. One made after the
+//! table's structure was read is found by a read of its triggers in the Apply's transaction, once a
+//! lock of the Apply's holds the table ([`EditSql::triggers`]): making, changing or dropping a
+//! trigger waits for it to end. One of several
 //! rows the same in every column is not written (`UPDATE TOP (1)` does not start as the planner
 //! reads a write).
 
@@ -130,6 +133,15 @@ impl EditSql for Mssql {
     /// Yes: see the module docs.
     fn refuses_triggers(&self) -> bool {
         true
+    }
+
+    /// A row for each trigger of the table (on or off, `INSTEAD OF` or `AFTER`) and one when the
+    /// name reaches no table the session may see (`OBJECT_ID` is NULL then).
+    fn triggers(&self, t: &TableRef) -> Option<String> {
+        let name = D.quote_literal(&self.table(t));
+        Some(format!(
+            "SELECT 1 FROM sys.triggers WHERE parent_id = OBJECT_ID({name}) UNION ALL SELECT 1 WHERE OBJECT_ID({name}) IS NULL"
+        ))
     }
 
     fn table(&self, t: &TableRef) -> String {
