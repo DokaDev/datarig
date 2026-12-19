@@ -24,7 +24,11 @@ pub fn expand_home(path: &str, env: impl Fn(&str) -> Option<String>) -> PathBuf 
 
 /// [`expand_home`] with the process's environment.
 pub fn expand_home_here(path: &str) -> PathBuf {
-    expand_home(path, |k| std::env::var(k).ok())
+    expand_home(path, |k| match k {
+        "HOME" => std::env::var("HOME").ok(),
+        "USERPROFILE" => std::env::var("USERPROFILE").ok(),
+        _ => None,
+    })
 }
 
 /// A command's argument (`:e`, `:w`) names a file on disk rather than a saved query: it starts
