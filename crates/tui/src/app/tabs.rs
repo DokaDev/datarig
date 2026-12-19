@@ -1183,7 +1183,9 @@ impl Tab {
 
     /// Statement `i` of the run succeeded: a savepoint statement (`SAVEPOINT`, `RELEASE`,
     /// `ROLLBACK TO`) in the transaction an Apply's changes are in leaves what the table holds
-    /// unknown from them; they go, said.
+    /// unknown from them; they go, said. Only `ROLLBACK TO` may undo the Apply's write (the app
+    /// does not know which savepoint came first): after `SAVEPOINT` or `RELEASE` its commit still
+    /// marks the other tabs of the table.
     pub fn statement_done(&mut self, i: usize) {
         let Some(s) = self.exec.run.statements.get(i) else { return };
         let words = self.first_words(&s.sql, 4);
@@ -1191,8 +1193,12 @@ impl Tab {
         let to = || {
             words.iter().skip(1).take_while(|w| matches!(w.as_str(), "WORK" | "TRANSACTION" | "TO")).any(|w| w == "TO")
         };
-        if matches!(first, Some("SAVEPOINT" | "RELEASE")) || (first == Some("ROLLBACK") && to()) {
+        if first == Some("ROLLBACK") && to() {
             self.applied_gone(datarig_i18n::Label::EditAppliedSavepoint);
+        } else if matches!(first, Some("SAVEPOINT" | "RELEASE")) {
+            let wrote = self.exec.applied_in_tx;
+            self.applied_gone(datarig_i18n::Label::EditAppliedSavepoint);
+            self.exec.applied_in_tx = wrote;
         }
     }
 

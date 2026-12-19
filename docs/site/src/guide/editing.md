@@ -813,6 +813,8 @@ it then; the key is the run key). While it shows, the hint line at the bottom st
 key, `Ctrl+E read again`, also where the bar is too narrow for it. Nothing is read again by itself: that tab may hold pending
 changes of its own, or the rows to compare. Running it clears the notice once its rows come. A
 rollback, an Apply that failed, and changes made by a console or another client are not noticed.
+Nor is an Apply followed by a `ROLLBACK TO` a savepoint in that tab before the commit (it may
+have undone the changes); a `SAVEPOINT` or `RELEASE` keeps them, and the commit marks the tabs.
 See [Two tabs of one table](results.md#two-tabs-of-one-table).
 
 ## Leaving with changes pending
