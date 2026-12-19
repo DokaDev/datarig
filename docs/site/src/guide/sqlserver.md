@@ -16,7 +16,9 @@ the other engines ([TLS and SSL](tls.md)); the form says what each mode is in SQ
 
 **One database.** A profile works in its own database (the login's default database when the
 profile names none). The explorer lists that database alone, and datarig offers no way to move a
-tab to another ([#675](https://github.com/DokaDev/datarig/issues/675)).
+tab to another ([#675](https://github.com/DokaDev/datarig/issues/675)). A `USE` typed in a
+statement is refused before anything is sent: the session would move to that database without
+datarig following it, and a row edit would then write into a table of the same name there.
 
 **Read-only profiles are refused.** A read-only profile does not connect, and nothing is sent:
 no setting of a SQL Server session keeps it read-only, the way PostgreSQL's and MySQL's settings
