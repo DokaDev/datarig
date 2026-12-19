@@ -358,9 +358,10 @@ impl App {
     /// A folder read answered: to the export dialog's `Tab` or the picker that asked, unless
     /// neither waits for it any more.
     pub(super) fn on_folder_answer(&mut self, a: FolderAnswer) {
-        // The check of a key file picked in the profile form.
-        if self.overlays.form().and_then(|f| f.ssh_key_wait.as_ref()).is_some_and(|(id, _)| *id == a.id) {
-            return self.key_noted(a.got);
+        // The check of a key file picked in the profile form, open or waiting under another
+        // form it opened ("New SSH tunnel…").
+        if self.overlays.form_mut().and_then(|f| f.waiting_key(a.id)).is_some() {
+            return self.key_noted(a.id, a.got);
         }
         // A path argument of the command line (`:e`, `:w`).
         if self.overlays.command_line().and_then(|c| c.paths.as_ref()).is_some_and(|l| l.wait == Some(a.id)) {

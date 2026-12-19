@@ -539,10 +539,12 @@ impl App {
         }
     }
 
-    /// The disk answered about the key file picked: said below the field while it still names
-    /// that file. One the disk did not answer about is said not checked (unknown is not fine).
-    pub(super) fn key_noted(&mut self, got: Result<Got, NoAnswer>) {
-        let Some(f) = self.overlays.form_mut() else { return };
+    /// The disk answered (read `id`) about the key file picked: said below the field of the
+    /// form that waits for it (open, or under another form it opened) while the field still
+    /// names that file. One the disk did not answer about is said not checked (unknown is not
+    /// fine).
+    pub(super) fn key_noted(&mut self, id: u64, got: Result<Got, NoAnswer>) {
+        let Some(f) = self.overlays.form_mut().and_then(|f| f.waiting_key(id)) else { return };
         let Some((_, text)) = f.ssh_key_wait.take() else { return };
         if f.ssh_key.text() != text {
             return;

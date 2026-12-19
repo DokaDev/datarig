@@ -2021,6 +2021,15 @@ impl ProfileForm {
         self.source = all[i as usize];
     }
 
+    /// This form, or one waiting under it ([`ProfileForm::back_to`]), that waits for the check
+    /// of its key file by read `id`.
+    pub(crate) fn waiting_key(&mut self, id: u64) -> Option<&mut ProfileForm> {
+        if self.ssh_key_wait.as_ref().is_some_and(|(w, _)| *w == id) {
+            return Some(self);
+        }
+        self.back_to.as_deref_mut()?.waiting_key(id)
+    }
+
     fn after_edit(&mut self, f: Field) {
         match f {
             Field::Dsn => self.sync_fields(),
