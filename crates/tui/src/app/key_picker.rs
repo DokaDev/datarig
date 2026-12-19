@@ -27,7 +27,7 @@
 //! and name only: a key that others may read (the tunnel refuses it) and a PuTTY key (`.ppk`)
 //! are said so below the field, and the text is kept either way.
 
-use super::folder_read::{self, FileSystem, FolderReader, Got, Kind, NoAnswer};
+use super::folder_read::{self, FileMeta, FileSystem, FolderReader, Got, Kind, NoAnswer};
 use super::profiles::Field;
 use super::script_tree::{ScriptTree, TreeFocus, TreeMode, TreeRow};
 use super::*;
@@ -520,14 +520,37 @@ impl App {
         self.ssh_key_picked(&expand(&typed, home.as_deref()), &typed);
     }
 
+    /// A key file picked: in the field at once; what to say about it (its kind and mode) is
+    /// asked of the disk on the worker, never here, so a path on a mount that does not answer
+    /// cannot freeze the app ([`App::key_noted`]).
     fn ssh_key_picked(&mut self, path: &Path, text: &str) {
         self.overlays.close(OverlayKind::ScriptTree);
-        let note = key_note(path, text);
+        if self.overlays.form().is_none() {
+            return;
+        }
+        let (p, t) = (path.to_path_buf(), text.to_string());
+        let id =
+            self.folder_reader().ask(path.to_path_buf(), move |fs| Got::KeyNote(key_note(fs.file_meta(&p), &p, &t)));
         if let Some(f) = self.overlays.form_mut() {
             f.ssh_key.set(text);
             f.focus_field(profiles::Field::SshKeyFile);
-            f.ssh_key_note = note;
+            f.ssh_key_note = None;
+            f.ssh_key_wait = Some((id, text.to_string()));
         }
+    }
+
+    /// The disk answered about the key file picked: said below the field while it still names
+    /// that file. One the disk did not answer about is said not checked (unknown is not fine).
+    pub(super) fn key_noted(&mut self, got: Result<Got, NoAnswer>) {
+        let Some(f) = self.overlays.form_mut() else { return };
+        let Some((_, text)) = f.ssh_key_wait.take() else { return };
+        if f.ssh_key.text() != text {
+            return;
+        }
+        f.ssh_key_note = match got {
+            Ok(Got::KeyNote(note)) => note,
+            Ok(_) | Err(_) => Some(Msg::FormSshKeyUnchecked { path: text }),
+        };
     }
 
     /// `Enter` in the picker of a file field other than the key file: a typed path is looked at
@@ -849,27 +872,23 @@ fn no_answer(no: NoAnswer, path: String, other: String) -> Msg {
 }
 
 /// What to say below the key file field about the file at `path` (`text`: as the field shows
-/// it): a file others may read (the tunnel refuses it), a PuTTY key, a path that is no file.
-/// Only its kind and mode are asked for; the file is not opened.
-pub fn key_note(path: &Path, text: &str) -> Option<Msg> {
-    let meta = match std::fs::metadata(path) {
-        Ok(m) if m.is_file() => m,
+/// it), from what the disk said of it (`meta`): a file others may read (the tunnel refuses it),
+/// a PuTTY key, a path that is no file. Only its kind and mode are asked for; the file is not
+/// opened.
+pub fn key_note(meta: std::io::Result<FileMeta>, path: &Path, text: &str) -> Option<Msg> {
+    let meta = match meta {
+        Ok(m) if m.file => m,
         _ => return Some(Msg::FormSshKeyNotFile { path: text.to_string() }),
     };
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ppk")) {
         return Some(Msg::FormSshKeyPpk { path: text.to_string() });
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = meta.permissions().mode();
-        if mode & 0o077 != 0 {
-            return Some(Msg::FormSshKeyOpen { path: text.to_string(), mode: format!("{:03o}", mode & 0o777) });
+    match meta.mode {
+        Some(mode) if mode & 0o077 != 0 => {
+            Some(Msg::FormSshKeyOpen { path: text.to_string(), mode: format!("{:03o}", mode & 0o777) })
         }
+        _ => None,
     }
-    #[cfg(not(unix))]
-    let _ = meta;
-    None
 }
 
 #[cfg(test)]

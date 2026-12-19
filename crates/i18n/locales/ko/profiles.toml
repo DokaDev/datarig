@@ -94,6 +94,7 @@
 "form.ssh.key_hint" = "~는 홈 디렉터리"
 "form.ssh.key_open" = "{path} 파일을 다른 사용자가 읽을 수 있습니다(모드 {mode}). 터널은 이 키를 쓰지 않습니다. 실행: chmod 600 {path}"
 "form.ssh.key_ppk" = "{path} 파일은 PuTTY 키입니다. 먼저 puttygen으로 OpenSSH 형식으로 바꾸세요"
+"form.ssh.key_unchecked" = "{path}을(를) 확인하지 못했습니다: 디스크가 제때 응답하지 않았습니다"
 "form.ssh.key_not_file" = "{path}은(는) 파일이 아닙니다"
 "form.ssh.secret_hint" = "비우면 저장된 값을 유지, 필요할 때 물어봄"
 "form.ssh.seconds_hint" = "비우면 기본값"

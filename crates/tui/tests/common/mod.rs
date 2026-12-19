@@ -1532,6 +1532,10 @@ impl FileSystem for FakeFs {
         self.wait(path);
         RealFileSystem.create_dir(path)
     }
+    fn file_meta(&self, path: &Path) -> std::io::Result<datarig_tui::app::folder_read::FileMeta> {
+        self.wait(path);
+        RealFileSystem.file_meta(path)
+    }
     fn create_file(&self, path: &Path) -> std::io::Result<()> {
         self.wait(path);
         let refused = self.refuse.lock().unwrap().get(path).copied();

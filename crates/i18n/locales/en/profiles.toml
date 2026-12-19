@@ -97,6 +97,7 @@
 "form.ssh.key_hint" = "~ is your home"
 "form.ssh.key_open" = "{path} may be read by others (mode {mode}): the tunnel refuses it. Run: chmod 600 {path}"
 "form.ssh.key_ppk" = "{path} is a PuTTY key: convert it to OpenSSH format with puttygen first"
+"form.ssh.key_unchecked" = "{path} was not checked: the disk did not answer in time"
 "form.ssh.key_not_file" = "{path} is not a file"
 "form.ssh.secret_hint" = "empty keeps what is stored; asked for when needed"
 "form.ssh.seconds_hint" = "empty: the default"

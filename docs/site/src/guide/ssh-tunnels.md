@@ -23,7 +23,10 @@ with the new preset picked. In a key file field, `Ctrl+O` picks the file in a tr
 | `keyboard-interactive` | The server's questions, such as one-time codes, asked in a dialog. |
 
 - As with OpenSSH, a key file that others may read is refused on Unix: `chmod 600` it. PuTTY
-  keys (`.ppk`) are named as such; convert them with `puttygen`.
+  keys (`.ppk`) are named as such; convert them with `puttygen`. The form says so under the key
+  file once you pick it; the file is looked at in the background, so a key on a disk that does
+  not answer (a network mount) never freezes the app: it goes in the field at once, and after
+  10 seconds without an answer the form says it was not checked.
 - The key's passphrase or the SSH password comes from the same sources as database passwords
   (`secret_source`, default the keychain; see [Connections](connections.md#passwords)). It is
   stored apart from the database password.

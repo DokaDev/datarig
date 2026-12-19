@@ -450,3 +450,42 @@ fn closed_and_opened_again_while_its_folder_hangs() {
     assert_eq!(t.entries.iter().filter(|e| e.path == "id_ed25519").count(), 1, "{:?}", t.entries);
     assert!(t.disk.waiting.is_empty());
 }
+
+/// The key file picked is looked at on the disk worker, never on the UI thread: one on a disk
+/// that does not answer goes in the field at once and the app keeps answering keys; what to
+/// say about it comes once the disk answers. One that never answers is said not checked.
+#[test]
+fn a_key_file_on_a_disk_that_hangs_is_picked_at_once() {
+    use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
+    let home = home("keyhang");
+    let mut h = form(&home, None);
+    let key = home.0.join(".ssh").join("work.pem");
+    let fake = Arc::new(FakeFs::default());
+    fake.hang.lock().unwrap().push(key.clone());
+    h.app.set_file_system(fake.clone());
+    h.ctrl('o');
+    h.type_text("work");
+    let start = std::time::Instant::now();
+    h.app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "waited for the disk");
+    assert_eq!(key_field(&h), "~/.ssh/work.pem", "in the field at once");
+    assert_eq!(note(&h), None, "not known yet");
+    fake.release();
+    h.app.pump_folder_reads(std::time::Duration::from_secs(10));
+    if cfg!(unix) {
+        assert!(note(&h).is_some_and(|n| n.contains("mode 644")), "{:?}", note(&h));
+    }
+    // A disk that never answers within the limit: said not checked.
+    let fake = Arc::new(FakeFs::default());
+    fake.hang.lock().unwrap().push(key);
+    h.app.set_file_system(fake.clone());
+    h.app.set_folder_timeout(std::time::Duration::from_millis(200));
+    h.key(KeyCode::Backspace);
+    h.ctrl('o');
+    h.type_text("work");
+    h.app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    h.app.pump_folder_reads(std::time::Duration::from_secs(10));
+    let said = note(&h).unwrap_or_default();
+    assert!(said.contains("~/.ssh/work.pem was not checked"), "{said}");
+    fake.release();
+}
