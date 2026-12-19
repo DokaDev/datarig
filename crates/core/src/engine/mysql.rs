@@ -254,6 +254,11 @@ impl MonitorRules for MysqlMonitorRules {
         }
     }
 
+    /// Never: MySQL has no statement id a `KILL` takes.
+    fn cancels_by_query(&self, _: &MonitorFormat) -> bool {
+        false
+    }
+
     /// `@@performance_schema` off, as the probe read it.
     fn performance_schema_off(&self, f: &MonitorFormat) -> bool {
         match f {

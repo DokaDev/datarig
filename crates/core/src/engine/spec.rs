@@ -334,10 +334,7 @@ pub trait MonitorRules: Sync {
     /// stops a statement by its own id, which no other session's statement has (MariaDB `KILL
     /// QUERY ID` with its performance schema off). Ending a session still needs the connection
     /// confirmed.
-    fn cancels_by_query(&self, f: &MonitorFormat) -> bool {
-        let _ = f;
-        false
-    }
+    fn cancels_by_query(&self, f: &MonitorFormat) -> bool;
 
     /// Whether the account can tell the session of `row` apart from a later one given its id.
     fn identifies(&self, f: &MonitorFormat, row: &SessionRow) -> bool;

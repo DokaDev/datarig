@@ -170,6 +170,11 @@ impl MonitorRules for PgMonitorRules {
         }
     }
 
+    /// Never: a cancel needs no marker on PostgreSQL.
+    fn cancels_by_query(&self, _: &MonitorFormat) -> bool {
+        false
+    }
+
     /// Never: PostgreSQL has no performance schema.
     fn performance_schema_off(&self, _: &MonitorFormat) -> bool {
         false
