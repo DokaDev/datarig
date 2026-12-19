@@ -293,3 +293,31 @@ fn types_compare_alike_each_way() {
     f.types.clear();
     assert_eq!(types_alike(&f), TypesAlike::NEITHER);
 }
+
+/// A filter on a `name` column with another collation than `"C"` cannot be written (the
+/// server cannot choose between the literal's and the column's): the key is not followed the
+/// way that filters it. `"C"`, either kind of collation record, keeps it.
+#[test]
+fn a_name_column_of_another_collation_is_not_filtered() {
+    let named = |ty: &str| Some(ty.to_string());
+    let mut f = fk(20, &[1], "k", 10, &[1]);
+    (f.target_types[0], f.types[0]) = (named("name"), named("varchar"));
+    let of = |parent: Collation, child: Collation| {
+        move |t: u32, _: i16| Some(if t == 10 { parent.clone() } else { child.clone() })
+    };
+    let posix = || Collation::Named("\"POSIX\"".into());
+    let c = || Collation::PgDeterministic("\"C\"".into());
+    assert_eq!(link_types(&f, of(c(), posix())), types_alike(&f));
+    assert!(!link_types(&f, of(posix(), Collation::None)).referenced);
+    assert!(!link_types(&f, |_, _| None).referenced, "not read");
+    (f.target_types[0], f.types[0]) = (named("varchar"), named("name"));
+    assert!(!link_types(&f, of(Collation::None, posix())).referencing);
+    assert_eq!(link_types(&f, of(Collation::None, Collation::Named("\"C\"".into()))), types_alike(&f));
+    // Through the catalogue: a parent `name` with `"POSIX"` is followed neither way.
+    let columns = vec![collated(col(10, "p", 1, "v"), "\"POSIX\""), col(20, "c", 1, "v")];
+    let mut f = fk(20, &[1], "k", 10, &[1]);
+    (f.target_types[0], f.types[0]) = (named("name"), named("name"));
+    let keys = catalog(columns, vec![index(10, false, &[1], 1)], vec![f]);
+    let Links::Read(links) = keys.links() else { panic!("links") };
+    assert!(!links[0].types.referenced && !links[0].types.referencing, "{:?}", links[0].types);
+}

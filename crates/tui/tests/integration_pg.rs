@@ -3280,6 +3280,17 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
             "(1, repeat('a', 63), 1), (2, repeat('a', 64), 1)",
             "d",
         ),
+        // A `name` with another collation than its own "C" (#961), against a `varchar` of the
+        // database's: shown exactly, or refused in words, never the server's error.
+        pair(
+            "name_posix_varchar",
+            "name COLLATE \"POSIX\"",
+            "varchar(80)",
+            "(1, repeat('a', 63))",
+            "(1, repeat('a', 63), 1), (2, repeat('a', 64), 1)",
+            "",
+        ),
+        pair("varchar_name_posix", "varchar(80)", "name COLLATE \"POSIX\"", "(1, 'ab')", "(1, 'ab', 1)", ""),
         pair("f4_f8", "float4", "float8", "(1, 0.1)", "(1, 0.1::float4::float8, 1)", "d"),
         pair("f8_f4", "float8", "float4", "(1, 0.1), (2, 0.1::float4::float8)", "(1, 0.1, 2)", ""),
         pair("f4_int", "float4", "int4", "(1, 16777216)", "(1, 16777216, 1), (2, 16777217, 1)", ""),

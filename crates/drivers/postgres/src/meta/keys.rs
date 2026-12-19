@@ -124,6 +124,33 @@ fn types_alike(f: &ForeignRow) -> TypesAlike {
     })
 }
 
+/// Whether a filter on a column of type `ty` with collation `collation` (`None`: not read) can
+/// be written: a `name` column with another collation than its own `"C"` cannot, since the
+/// literal of the value, a `name`, comes with `"C"` and the server cannot choose between the
+/// two ("could not determine which collation to use").
+fn filterable(ty: &str, collation: Option<&Collation>) -> bool {
+    match (ty, collation) {
+        ("name", Some(Collation::Named(c) | Collation::PgDeterministic(c))) => c == "\"C\"",
+        ("name", _) => false,
+        _ => true,
+    }
+}
+
+/// [`types_alike`] of key `f`, and neither way where the filter would be on a column a filter
+/// cannot be written on ([`filterable`]): the parent's for the referenced rows, the child's for
+/// the referencing ones. `collation`: a column's, by table and number.
+fn link_types(f: &ForeignRow, collation: impl Fn(u32, i16) -> Option<Collation>) -> TypesAlike {
+    let mut t = types_alike(f);
+    let can = |table: u32, cols: &[i16], types: &[Option<String>]| {
+        cols.iter()
+            .zip(types)
+            .all(|(&c, ty)| ty.as_deref().is_some_and(|ty| filterable(ty, collation(table, c).as_ref())))
+    };
+    t.referenced &= can(f.target, &f.target_columns, &f.target_types);
+    t.referencing &= can(f.table, &f.columns, &f.types);
+    t
+}
+
 /// The catalogue of the rows of the three statements, each in the order they come.
 pub(crate) fn catalog(columns: Vec<ColumnRow>, indexes: Vec<IndexRow>, foreign: Vec<ForeignRow>) -> KeyCatalog {
     // A table and its columns, in the order they come.
@@ -146,6 +173,8 @@ pub(crate) fn catalog(columns: Vec<ColumnRow>, indexes: Vec<IndexRow>, foreign: 
         t.columns.push(c);
     }
     let mut keys = KeyCatalog::default();
+    // Each column's collation, for the links below.
+    let mut collations: BTreeMap<(u32, i16), Collation> = BTreeMap::new();
     // The key sets of every table (not of a view), filled below.
     let mut sets: BTreeMap<u32, KeySets> = BTreeMap::new();
     for (id, t) in tables {
@@ -163,6 +192,7 @@ pub(crate) fn catalog(columns: Vec<ColumnRow>, indexes: Vec<IndexRow>, foreign: 
                 keys.set_generated(id, c.number, c.generated);
             }
             keys.set_not_null(id, c.number, c.not_null);
+            collations.insert((id, c.number), c.collation.clone());
             keys.set_collation(id, c.number, c.collation);
         }
     }
@@ -187,7 +217,7 @@ pub(crate) fn catalog(columns: Vec<ColumnRow>, indexes: Vec<IndexRow>, foreign: 
         .map(|f| {
             keys.mark(f.table, &f.columns, KeyKind::Foreign);
             Link {
-                types: types_alike(&f),
+                types: link_types(&f, |t, c| collations.get(&(t, c)).cloned()),
                 name: Some(f.name),
                 table: f.table,
                 columns: f.columns,
