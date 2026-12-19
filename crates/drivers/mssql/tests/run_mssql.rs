@@ -603,5 +603,8 @@ async fn the_session_says_whether_its_values_show_as_a_session_opens() {
     assert_eq!(said(&run(&session, &mut rx, 3, &["SET TEXTSIZE -1"]).await), [true]);
     assert_eq!(said(&run(&session, &mut rx, 4, &["EXEC sp_executesql N'SET TEXTSIZE 5'"]).await), [false]);
     assert_eq!(said(&run(&session, &mut rx, 5, &["SET TEXTSIZE 2147483647"]).await), [true]);
+    // Implicit transactions: a read may open one a session of its own would not see.
+    assert_eq!(said(&run(&session, &mut rx, 6, &["SET IMPLICIT_TRANSACTIONS ON"]).await), [false]);
+    assert_eq!(said(&run(&session, &mut rx, 7, &["SET IMPLICIT_TRANSACTIONS OFF"]).await), [true]);
     session.close();
 }
