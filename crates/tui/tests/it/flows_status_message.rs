@@ -22,7 +22,8 @@ fn a_cut_message_says_where_it_is_whole_and_message_shows_it() {
     let mut h = Harness::connected(Lang::En);
     h.app.transient = Some((Notice::new(Label::MonitorCopyCut, Level::Warning), std::time::Instant::now()));
     let line = bar(&mut h, 80, 24);
-    assert!(line.contains("Not copied") && line.contains(" · :msg"), "{line}");
+    // Its start kept, then the mark, whole, right before the language.
+    assert!(line.contains("│ Not copied: only the start of") && line.contains(" · :msg EN"), "{line}");
     assert!(!line.contains("whole statement (o opens"), "cut at 80 columns: {line}");
     insta::assert_snapshot!("status_message_cut_en_80x24", h.draw(80, 24).backend());
     // Wide enough: whole, without the mark.
@@ -55,4 +56,17 @@ fn message_without_one_says_so() {
     assert_eq!(h.overlay_kind(), None);
     let line = bar(&mut h, 120, 40);
     assert!(line.contains("No message yet"), "{line}");
+}
+
+/// With little room left (an open transaction's line, a long connection name), a cut notice
+/// still ends with the whole mark at 80x24.
+#[test]
+fn the_mark_is_never_cut_at_80x24() {
+    use datarig_core::driver::DbEvent;
+    let mut h = Harness::connected(Lang::En);
+    h.db(DbEvent::Block(true));
+    h.db(DbEvent::TxOpen(true));
+    h.app.transient = Some((Notice::new(Label::MonitorCopyCut, Level::Warning), std::time::Instant::now()));
+    let line = bar(&mut h, 80, 24);
+    assert!(line.contains("TX open") && line.contains("│ Not") && line.contains(" · :msg EN"), "{line}");
 }
