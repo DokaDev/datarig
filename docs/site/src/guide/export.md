@@ -58,9 +58,16 @@ status.
 - Typed columns, every one nullable, compressed with Snappy. Integers are INT32 or INT64
   (MySQL's `bigint unsigned` an unsigned INT64), floats FLOAT or DOUBLE, booleans BOOLEAN, dates
   DATE, times without a zone TIME (a time with a zone is text) and timestamps TIMESTAMP in
-  microseconds, binary data its bytes. PostgreSQL's `timestamptz` is converted to UTC; MySQL's
-  `TIMESTAMP` is the session's local time and is not converted. Everything else, decimals
-  included, is the text the database wrote, every digit kept.
+  microseconds, binary data its bytes. PostgreSQL's `timestamptz` and SQL Server's
+  `datetimeoffset` are converted to UTC; MySQL's `TIMESTAMP` is the session's local time and is
+  not converted. Everything else, decimals included, is the text the database wrote, every digit
+  kept.
+- SQL Server's `time`, `datetime2` and `datetimeoffset` hold 100 ns (7 digits of a second, their
+  default). Every digit is kept: with 7 digits a `time` is TIME in nanoseconds and a `datetime2`
+  or `datetimeoffset` is its text (nanoseconds since 1970 do not reach the years 1 to 9999 they
+  hold); with 6 or fewer they are TIME and TIMESTAMP as above. The column's first value among
+  the first rows read decides, so a column that is all NULL there stays TIME or TIMESTAMP and a
+  later value of 7 digits stops the export.
 - A column of a PostgreSQL domain is known by the domain's name only, so a domain over an
   integer is INT64 and one over a float DOUBLE.
 - A value the column's type cannot hold (`infinity`, MySQL's zero date, `24:00:00`) stops the
