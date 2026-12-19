@@ -240,7 +240,8 @@ It does not where that session could show the rows otherwise, and says why:
   the new session reads values in another time zone or character set than the tab's (after a `SET`
   in the tab, for example);
 - SQL Server: when a statement of the tab changed, or may have changed, its `TEXTSIZE`, which cuts
-  long values (its language and date format do not change how values are shown).
+  long values (its language and date format do not change how values are shown), or turned
+  `IMPLICIT_TRANSACTIONS` on, under which a read opens a transaction.
 
 SQLite needs nothing more: no setting of a connection changes how values are shown, and the second
 connection sees what the tab's sees outside its transaction (datarig opens only a database file,

@@ -234,7 +234,9 @@ impl SessionRules for MssqlSession {
 
     /// Values come as the server stores them (its language and date format change only how a
     /// literal is read, and the app writes those so that every setting reads them alike); only
-    /// `TEXTSIZE` changes what is shown, by cutting long values.
+    /// `TEXTSIZE` changes what is shown, by cutting long values. And with
+    /// `IMPLICIT_TRANSACTIONS` on a read opens a transaction the session says only once its
+    /// result ended.
     fn own_session_values(&self) -> super::OwnValues {
         super::OwnValues::AsOpened
     }

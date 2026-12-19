@@ -236,7 +236,7 @@
 "peek.own_session" = "read on a session of its own"
 "peek.own_tx" = "Can't peek while this tab's result is still being read in a transaction: a session of its own would not see the transaction's changes. Read the rest of it, or commit or roll back first"
 "peek.own_unknown" = "Can't peek while this tab's result is still being read: its session's time zone and character set are not known, so a session of its own could show values otherwise. Read the rest of it or run it again first"
-"peek.own_settings" = "Can't peek while this tab's result is still being read: a setting run in this tab (TEXTSIZE) shows values otherwise than a session of its own would, or may. Read the rest of it or run it again first"
+"peek.own_settings" = "Can't peek while this tab's result is still being read: a setting run in this tab (TEXTSIZE, IMPLICIT_TRANSACTIONS) shows values or a transaction a session of its own would not, or may. Read the rest of it or run it again first"
 "peek.own_differs" = "Not read: a session of its own reads values in another time zone or character set than this tab's session. Read the rest of the result or run it again, then peek"
 "peek.result_held" = "Can't peek while this tab's result is still being read: read the rest of it or run it again first"
 "peek.tx_open" = "Can't peek while a transaction is open: on SQL Server a read of its own could roll it back. Commit or roll back first, or {key} opens it in a tab"

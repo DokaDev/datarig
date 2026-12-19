@@ -204,8 +204,8 @@ pub enum OwnValues {
     /// The values both sessions say they read in ([`crate::driver::DbEvent::SessionValues`]):
     /// the same, and known.
     Said,
-    /// Both sessions' settings that change how values are shown are those every session opens
-    /// with ([`crate::driver::DbEvent::ValuesAsOpened`]).
+    /// Both sessions' settings that a session of its own would not share are those every session
+    /// opens with ([`crate::driver::DbEvent::ValuesAsOpened`]).
     AsOpened,
     /// No setting of a session changes how its values are shown.
     Always,

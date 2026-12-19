@@ -727,7 +727,11 @@ fn a_sql_server_or_sqlite_peek_on_a_session_of_its_own_is_refused_where_it_could
         let before = h.roles().len();
         h.keys("K");
         assert_eq!(h.roles().len(), before, "{as_opened:?}: no session opened");
-        assert!(h.status(220, 40).contains("a setting run in this tab (TEXTSIZE)"), "{}", h.status(220, 40));
+        assert!(
+            h.status(220, 40).contains("a setting run in this tab (TEXTSIZE, IMPLICIT_TRANSACTIONS)"),
+            "{}",
+            h.status(220, 40)
+        );
     }
     let mut h = mssql_held(Some(true));
     let before = h.roles().len();
@@ -737,5 +741,5 @@ fn a_sql_server_or_sqlite_peek_on_a_session_of_its_own_is_refused_where_it_could
     own_peeked(&mut h);
     assert!(h.session_closed(before));
     let screen = h.screen(220, 40);
-    assert!(screen.contains("a setting run in this tab (TEXTSIZE)"), "{screen}");
+    assert!(screen.contains("a setting run in this tab (TEXTSIZE, IMPLICIT_TRANSACTIONS)"), "{screen}");
 }

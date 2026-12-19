@@ -118,6 +118,8 @@ pub(crate) struct Io {
     /// transaction by itself), as the statements it ran say; `None`: not known
     /// ([`Served::implicit_before`]).
     pub(crate) implicit: Option<bool>,
+    /// What the session last said of its settings ([`Served::settings_said`]): as it opened.
+    as_opened: bool,
     /// The run under manual commit going on, if one is.
     pub(crate) manual: Option<Manual>,
     /// How many levels the open transaction has, as last said (0: none open).
@@ -257,6 +259,7 @@ impl Served {
             textsize: TextSize::Whole,
             // The session was opened with `SESSION_OPTIONS`, which set it off.
             implicit: Some(false),
+            as_opened: true,
             manual: None,
             levels: 0,
             begun_levels: None,
@@ -275,14 +278,22 @@ impl Served {
         }
     }
 
-    /// The session's `TEXTSIZE` is `t` now: whether its values are shown as a session opened
-    /// is said when that changed ([`DbEvent::ValuesAsOpened`]).
+    /// The session's `TEXTSIZE` is `t` now ([`Served::settings_said`]).
     fn textsize_now(&mut self, t: TextSize) {
-        let whole = |t: TextSize| t == TextSize::Whole;
-        if whole(t) != whole(self.io.textsize) {
-            self.io.send(DbEvent::ValuesAsOpened(whole(t)));
-        }
         self.io.textsize = t;
+        self.settings_said();
+    }
+
+    /// Whether the session's settings that a session of its own would not share are as a session
+    /// opens with: a `TEXTSIZE` that cuts nothing (else values show otherwise) and
+    /// `IMPLICIT_TRANSACTIONS` known off (else a read may have opened a transaction the session
+    /// says only once its result ended). Said when that changed ([`DbEvent::ValuesAsOpened`]).
+    fn settings_said(&mut self) {
+        let now = self.io.textsize == TextSize::Whole && self.io.implicit == Some(false);
+        if now != self.io.as_opened {
+            self.io.as_opened = now;
+            self.io.send(DbEvent::ValuesAsOpened(now));
+        }
     }
 
     /// Before statement `sql` of the user's is sent: whether the session's `IMPLICIT_TRANSACTIONS`
@@ -292,6 +303,7 @@ impl Served {
         let named = |w: &[u8]| sql.as_bytes().windows(w.len()).any(|x| x.eq_ignore_ascii_case(w));
         if named(b"IMPLICIT_TRANSACTIONS") || named(b"ANSI_DEFAULTS") {
             self.io.implicit = None;
+            self.settings_said();
         }
     }
 
@@ -306,6 +318,7 @@ impl Served {
             && (value == "ON" || value == "OFF")
         {
             self.io.implicit = Some(value == "ON");
+            self.settings_said();
         }
     }
 
