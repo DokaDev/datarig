@@ -1787,7 +1787,11 @@ fn draw_peek(app: &mut App, area: Rect, buf: &mut Buffer) {
     };
     let hints = app.i18n.msg(&hints).to_string();
     let count = p.count(lines).map(|m| app.i18n.msg(&m).to_string()).unwrap_or_default();
-    let title = format!("{} · {}", p.open.table.label(), p.open.filter);
+    let mut title = format!("{} · {}", p.open.table.label(), p.open.filter);
+    // Read beside a result the tab's session holds.
+    if p.own_read || p.own.is_some() {
+        title = format!("{title} · {}", app.i18n.label(Label::PeekOwnSession));
+    }
     let text = p.text(&app.i18n);
     let failed = matches!(p.state, PeekState::Failed(_));
     let band = Style::new().bg(th.surface);

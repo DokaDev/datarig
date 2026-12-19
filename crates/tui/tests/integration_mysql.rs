@@ -317,30 +317,51 @@ async fn a_timestamp_filter_pages_again_in_the_zone_its_rows_were_read_in() {
     assert!(matches!(&app.tab().results, Results::Rows(rs) if rs.rows.len() == 1058 && !rs.more));
 }
 
-/// `K` (#895) while a held result is still being read (MySQL and MariaDB read it to its end at
-/// once): refused with why, in the status line, and the result goes on paging to its end.
+/// `K` (#895) while a held result is still being read (MySQL and MariaDB cannot read beside it
+/// on the tab's session): the peek reads on a session of its own, its title says so, and the
+/// result goes on paging to its end.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_peek_while_a_held_result_is_read_is_refused_and_paging_goes_on() {
-    let Some((url, admin)) = urls("a_peek_while_a_held_result_is_read_is_refused_and_paging_goes_on") else { return };
-    let (_t, t) = numbers(&admin, "tuipeekheld", 2500).await;
+async fn a_peek_while_a_held_result_is_read_reads_on_a_session_of_its_own() {
+    let Some((url, admin)) = urls("a_peek_while_a_held_result_is_read_reads_on_a_session_of_its_own") else { return };
+    let (parent, child) =
+        (format!("shop.zz_it_tuipeekp_{}", std::process::id()), format!("shop.zz_it_tuipeekc_{}", std::process::id()));
+    let _made = Made::make(
+        &admin,
+        &[
+            format!("CREATE TABLE {parent} (id INT PRIMARY KEY, name VARCHAR(20))"),
+            format!("INSERT INTO {parent} VALUES (1, 'one')"),
+            format!("CREATE TABLE {child} (id INT PRIMARY KEY, p_id INT, FOREIGN KEY (p_id) REFERENCES {parent} (id))"),
+            format!(
+                "INSERT INTO {child} WITH RECURSIVE d (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM d WHERE i < 99) \
+                 SELECT g.n, 1 FROM (SELECT a.i + b.i * 100 + c.i * 10000 + 1 AS n FROM d a, d b, d c) g WHERE g.n <= 2500"
+            ),
+        ],
+        &[format!("DROP TABLE IF EXISTS {child}"), format!("DROP TABLE IF EXISTS {parent}")],
+    )
+    .await;
     let (mut app, mut rx) = app_on(&url, &format!("mk{}", std::process::id()), Some("it-hold")).await;
-    app.run(vec![format!("SELECT id FROM {t} ORDER BY id")]);
+    let id = first(&app);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    app.run(vec![format!("SELECT id, p_id FROM {child} ORDER BY id")]);
     pump(&mut app, &mut rx, 30, |a| matches!(&a.tab().results, Results::Rows(rs) if !rs.rows.is_empty() && rs.more))
         .await;
     assert!(app.tab().exec.running.is_some_and(|r| r.fetch), "the next page on its way");
     app.focus = Focus::Results;
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    term.draw(|f| datarig_tui::screens::draw(f, &mut app)).unwrap();
+    press(&mut app, 'l');
     press(&mut app, 'K');
-    assert!(app.tab().peek.is_none(), "no peek");
     let said = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
-    assert_eq!(
-        said,
-        "Can't peek while this tab's result is still being read: read the rest of it or run it again first"
-    );
+    assert!(app.tab().peek.as_ref().is_some_and(|p| p.own_generation().is_some()), "on its own session: {said}");
+    pump(&mut app, &mut rx, 30, |a| a.tab().peek.as_ref().is_some_and(|p| p.rows().is_some())).await;
+    let p = app.tab().peek.as_ref().unwrap();
+    assert!(p.own_read && p.own_generation().is_none(), "read on its own session, closed");
+    let rows = p.rows().unwrap();
+    assert_eq!(rows.rows.len(), 1);
     pump(&mut app, &mut rx, 30, |a| {
         idle(a) && matches!(&a.tab().results, Results::Rows(rs) if !rs.more && rs.rows.len() == 2500)
     })
     .await;
-    assert_eq!(shown_page(&app), (Some("1".into()), 2500));
 }
 
 /// `paging = "hold"`: the app reads the result to its end at once (the statement and its

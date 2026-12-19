@@ -7,8 +7,16 @@
 //! The rows are read on the tab's own session (`DbCommand::Peek`, at most [`PEEK_ROWS`]), never
 //! as a run: the tab's result and its paging stay as they are. The read goes through the checks
 //! of a count (the allowlist, the read-only policy, what asks); it is refused while the tab runs.
-//! A session that cannot answer it now says why (MySQL and MariaDB with a result still read,
-//! SQL Server with a transaction open): the peek closes with that reason.
+//! A session that cannot answer it now says why (SQL Server with a transaction open): the peek
+//! closes with that reason.
+//!
+//! MySQL and MariaDB cannot read beside a result their session still holds (paged, or being
+//! read): the peek then reads on a session of its own ([`OwnRead`]), opened as the tab's is (the
+//! profile's session plan and checks, the tab's database) and closed with the answer, and its
+//! title says so. Only outside a transaction (a session of its own would not see its changes),
+//! and only when the tab's session said its time zone and character set and the own session
+//! says the same ones (else the values could be shown otherwise): refused with the reason
+//! otherwise.
 //!
 //! The peek has the keys while it is open ([`Ctx::GridPeek`]): it moves, views and copies its
 //! own cells; `g d` / `g r` open its rows in a table tab and close it; nothing in it changes a
@@ -81,9 +89,37 @@ pub struct Peek {
     pub grid: GridState,
     /// Where it was drawn last, all its lines.
     pub area: Rect,
+    /// The session of its own its read is on, while it is on its way.
+    pub own: Option<OwnRead>,
+    /// Its rows were read on a session of its own (its title says so).
+    pub own_read: bool,
+}
+
+/// A peek's read on a session of its own, while the tab's session holds a result (MySQL,
+/// MariaDB): closed with the answer, or when the peek goes.
+pub struct OwnRead {
+    session: Option<Session>,
+    generation: u64,
+    /// The values the tab's session reads in, when the read was sent; and the own session's,
+    /// once it says them.
+    tab_values: datarig_core::driver::SessionValues,
+    values: Option<datarig_core::driver::SessionValues>,
+}
+
+impl Drop for OwnRead {
+    fn drop(&mut self) {
+        if let Some(s) = self.session.take() {
+            s.close();
+        }
+    }
 }
 
 impl Peek {
+    /// The generation of the session of its own its read is on, while it is on its way.
+    pub fn own_generation(&self) -> Option<u64> {
+        self.own.as_ref().map(|o| o.generation)
+    }
+
     /// The rows it read, once they came.
     pub fn rows(&self) -> Option<&ResultSet> {
         match &self.state {
@@ -274,8 +310,11 @@ impl App {
         if !self.tab_busy(self.tab().id) {
             return false;
         }
-        // A result still being read (MySQL and MariaDB read a held one to its end at once):
-        // said as the session would answer a peek then.
+        // A result still being read: on a session of its own where it can be (MySQL, MariaDB),
+        // else said as the session would answer a peek then.
+        if self.peek_on_own() {
+            return false;
+        }
         if self.tab().exec.running.is_some_and(|r| r.fetch) {
             self.flash(Notice::new(Label::PeekResultHeld, Level::Warning));
         } else {
@@ -392,15 +431,21 @@ impl App {
             asked: None,
             grid: GridState::default(),
             area: Rect::default(),
+            own: None,
+            own_read: false,
         };
         t.grid.detached = false;
         t.peek = Some(Box::new(peek));
         self.peek_send();
     }
 
-    /// Read the active tab's peek (again): on the tab's session, refused while it runs.
+    /// Read the active tab's peek (again): on the tab's session, refused while it runs; on a
+    /// session of its own while the tab's holds a result (MySQL, MariaDB).
     fn peek_send(&mut self) {
         let id = self.tab().id;
+        if self.peek_on_own() {
+            return self.peek_send_own();
+        }
         if self.tab_busy(id) {
             return self.flash_busy();
         }
@@ -432,6 +477,111 @@ impl App {
             peek: true,
         });
         self.send_tab(id, DbCommand::Peek { id: qid, sql, max_rows: PEEK_ROWS });
+    }
+
+    /// Whether the active tab's peek reads on a session of its own: its session (MySQL,
+    /// MariaDB) holds a result, paged or being read.
+    fn peek_on_own(&self) -> bool {
+        let t = self.tab();
+        let held = matches!(t.exec.paging, Paging::Open { .. }) || t.exec.running.is_some_and(|r| r.fetch);
+        held && matches!(self.tab_dialect(t.id), Dialect::MySql(_) | Dialect::MariaDb(_))
+    }
+
+    /// Read the active tab's peek on a session of its own (see the module), or say why not.
+    fn peek_send_own(&mut self) {
+        let t = self.tab();
+        let id = t.id;
+        let in_tx =
+            t.exec.in_block || t.exec.autocommit_off || matches!(t.exec.paging, Paging::Open { in_block: true, .. });
+        let refused = match (in_tx, t.exec.values.clone()) {
+            (true, _) => Err(Notice::new(Label::PeekOwnTx, Level::Warning)),
+            (false, None) => Err(Notice::new(Label::PeekOwnUnknown, Level::Warning)),
+            (false, Some(v)) => Ok(v),
+        };
+        let cfg = t.profile.and_then(|p| self.conns.get(p)).filter(|c| c.connected).and_then(|c| c.resolved.clone());
+        let tab_values = match (refused, cfg.as_ref()) {
+            (Err(n), _) => return self.peek_refused(n),
+            (Ok(_), None) => return self.peek_refused(Notice::new(Label::PeekSessionClosed, Level::Warning)),
+            (Ok(v), Some(cfg)) => match self.session_checks(cfg) {
+                Ok(()) => v,
+                Err(n) => return self.peek_refused(n),
+            },
+        };
+        let Some(cfg) = cfg else { return };
+        let context = self.tab().context.clone();
+        let generation = self.tabs.next_generation();
+        let Some(session) = self.open_session(&cfg, SessionRole::Query, EventTarget::Peek(id), generation, context)
+        else {
+            return self.peek_refused(Notice::new(Label::PeekSessionClosed, Level::Warning));
+        };
+        let Some(p) = self.tab_mut().peek.as_deref_mut() else {
+            session.close();
+            return;
+        };
+        session.send(DbCommand::Peek { id: generation, sql: p.sql.clone(), max_rows: PEEK_ROWS });
+        p.asked = Some(generation);
+        p.state = PeekState::Reading;
+        p.grid = GridState::default();
+        p.own_read = false;
+        // A read before it (read again) is closed with its session.
+        p.own = Some(OwnRead { session: Some(session), generation, tab_values, values: None });
+        self.drop_cell_hover();
+    }
+
+    /// The active tab's peek is not read: it closes, and the status line says why.
+    fn peek_refused(&mut self, n: Notice) {
+        self.peek_close(true);
+        self.flash(n);
+    }
+
+    /// The generation of tab `id`'s peek's session of its own, while its read is on its way.
+    pub(in crate::app) fn peek_own_generation(&self, id: TabId) -> Option<u64> {
+        self.tabs.get(id)?.peek.as_deref()?.own_generation()
+    }
+
+    /// An event of tab `id`'s peek's session of its own: its values, the answer (said as the
+    /// tab's session's answer is, after the values were found the same), or its end.
+    pub(in crate::app) fn peek_own_event(&mut self, id: TabId, ev: DbEvent) {
+        let Some(own) = self.tabs.get_mut(id).and_then(|t| t.peek.as_deref_mut()).and_then(|p| p.own.as_mut()) else {
+            return;
+        };
+        let generation = own.generation;
+        let result = match ev {
+            DbEvent::SessionValues(v) => {
+                own.values = Some(v);
+                return;
+            }
+            DbEvent::Peeked { id: q, result } if q == generation => {
+                let same = own.values.as_ref() == Some(&own.tab_values);
+                match result {
+                    Ok(_) if !same => Err(None),
+                    Ok(rows) => Ok(rows),
+                    Err(e) => Err(Some(e)),
+                }
+            }
+            DbEvent::ConnectFailed { error, .. } | DbEvent::Lost { error } => Err(Some(error)),
+            _ => return,
+        };
+        let null = self.i18n.label(Label::ResultsNull).to_string();
+        let text = match &result {
+            Err(Some(DbError::NotRepeatable(r))) => self.i18n.msg(&super::pages::why(r)).to_string(),
+            Err(Some(e)) => self.db_error_text(e),
+            _ => String::new(),
+        };
+        let Some(p) = self.tabs.get_mut(id).and_then(|t| t.peek.as_deref_mut()) else { return };
+        // Closed with the answer.
+        p.own = None;
+        p.asked = None;
+        match result {
+            Ok(r) => {
+                p.state = PeekState::Rows(Box::new(ResultSet::in_memory(r.columns, r.rows, r.more, &null)));
+                p.grid = GridState::default();
+                p.own_read = true;
+            }
+            Err(None) => p.state = PeekState::Failed(Msg::Label(Label::PeekOwnDiffers)),
+            Err(Some(DbError::LockTimeout(_))) => p.state = PeekState::Failed(Msg::Label(Label::PeekLocked)),
+            Err(Some(_)) => p.state = PeekState::Failed(Msg::PeekFailed { error: text }),
+        }
     }
 
     /// The rows of tab `id`'s peek read `qid` came, or why not. An answer of no peek open (or
