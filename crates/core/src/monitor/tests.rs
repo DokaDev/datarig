@@ -1000,7 +1000,6 @@ fn a_pg_text_is_given_only_for_the_same_session_and_statement() {
         read(&same),
         FullText::Text {
             text: QueryText { text: "SELECT a, b FROM t".into(), shortened: false, maybe_cut_by_server: false },
-            proof: Proof::Same,
         }
     );
     let cut = pg_text("4211", Some("1000"), Some("5000123"), "SELECT a, b", "t");
@@ -1010,7 +1009,7 @@ fn a_pg_text_is_given_only_for_the_same_session_and_statement() {
     assert_eq!(read(&pg_text("4211", Some("2000"), Some("5000123"), "SELECT a", "f")), FullText::Gone);
     // An idle session's last statement is still the one listed while it started then.
     let active = pg_text_in("active", "4211", Some("1000"), Some("5000123"), "SELECT a, b FROM t", "f");
-    assert!(matches!(read(&active), FullText::Text { proof: Proof::Same, .. }));
+    assert!(matches!(read(&active), FullText::Text { .. }));
     // Another statement now: a microsecond later, even with the same text.
     assert_eq!(read(&pg_text("4211", Some("1000"), Some("5000124"), "SELECT a, b FROM t", "f")), FullText::Moved);
     // Its activity not tracked now (`track_activities` off): neither start nor text is told.
@@ -1080,10 +1079,8 @@ const MY_SHOWN: &str = "SELECT SLEEP(60)";
 fn a_mysql_text_is_given_only_while_the_event_the_list_showed_runs() {
     let ask = my_ask();
     let read = |rows: &Rows, event: &Rows| decode::mysql::query_text(&ask, rows, event).unwrap();
-    let text = |t: &str| FullText::Text {
-        text: QueryText { text: t.into(), shortened: false, maybe_cut_by_server: false },
-        proof: Proof::Same,
-    };
+    let text =
+        |t: &str| FullText::Text { text: QueryText { text: t.into(), shortened: false, maybe_cut_by_server: false } };
     let running = my_event(Some("77"));
     let own = |t: &str| my_event_text(Some("77"), t);
     let x = "SELECT SLEEP(60), 'x'";

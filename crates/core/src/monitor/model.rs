@@ -405,10 +405,6 @@ pub struct TextAsk {
     pub stamp: Option<StatementStamp>,
 }
 
-/// How long a MySQL statement must have run when the list read it for its whole text to be
-/// told apart from a later one's: MySQL tells a start in whole seconds only.
-pub const TEXT_MIN_AGE_US: i64 = 5_000_000;
-
 /// How far two starts worked out from MySQL's whole seconds may lie apart and still be one
 /// statement's.
 pub const TEXT_SAME_START_US: i64 = 2_000_000;
@@ -434,7 +430,7 @@ impl TextAsk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FullText {
     /// The statement's whole text (as the server keeps it: it may still be cut by the server).
-    Text { text: QueryText, proof: Proof },
+    Text { text: QueryText },
     /// The session has ended (its id is free, or another session has it now).
     Gone,
     /// The session runs another statement now, or none.
@@ -442,21 +438,6 @@ pub enum FullText {
     /// What tells the statement apart cannot be read: the text is not shown. `Some`: what
     /// would show it.
     Unknown(Option<Need>),
-    /// The statement had run too briefly when the list read it to be told apart from a later
-    /// run of the same text (MySQL, under [`TEXT_MIN_AGE_US`]): asked again once a later list
-    /// shows it older.
-    NotYet,
-}
-
-/// How sure [`FullText::Text`] is to be the statement the list showed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Proof {
-    /// The same session and the same start of the statement, to the microsecond (PostgreSQL).
-    Same,
-    /// The same session, a start within the same second and the same beginning (MySQL, which
-    /// tells the start in whole seconds): a new run of the same text started in that second
-    /// cannot be told apart.
-    Likely,
 }
 
 /// What a waiting session waits for, as the server tells it.

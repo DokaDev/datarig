@@ -18,8 +18,8 @@ use crate::widgets::{panel, put, sparkline};
 use datarig_core::engine::{Charts, MonitorTerms, RoleWords, SessionIdName, VersionLine, WaitsAsked};
 use datarig_core::monitor::locks::{Blame, Holder, LockObject};
 use datarig_core::monitor::{
-    CounterKind, ExtraKey, FullText, GaugeKind, Hidden, MAX_WAITERS, Need, Part, Proof, SessionKind, SessionRow,
-    SessionState, Timestamp, Tx, Visibility, WaitClass,
+    CounterKind, ExtraKey, FullText, GaugeKind, Hidden, MAX_WAITERS, Need, Part, SessionKind, SessionRow, SessionState,
+    Timestamp, Tx, Visibility, WaitClass,
 };
 use datarig_i18n::{I18n, Label, Msg};
 use ratatui::buffer::Buffer;
@@ -1612,10 +1612,10 @@ impl Cx<'_> {
         }
         let read = self.m.text_read();
         let whole = match read.and_then(|t| t.answer.as_ref()) {
-            Some(Ok(FullText::Text { text, proof })) => Some((text, *proof)),
+            Some(Ok(FullText::Text { text })) => Some(text),
             _ => None,
         };
-        if let Some(q) = whole.map(|(text, _)| text).or(r.query.as_ref()) {
+        if let Some(q) = whole.or(r.query.as_ref()) {
             let dim = Style::new().fg(th.fg_dim);
             out.push(Vec::new());
             if q.shortened {
@@ -1624,10 +1624,8 @@ impl Cx<'_> {
             }
             // Why the text shown is what it is, wrapped (a narrow screen keeps all of it).
             let why = match (whole, read.map(|t| &t.answer)) {
-                (Some((_, Proof::Likely)), _) => Some((self.label(Label::MonitorTextLikely), dim)),
-                (Some((_, Proof::Same)), _) | (None, None) => None,
+                (Some(_), _) | (None, None) => None,
                 (None, Some(None)) => Some((self.label(Label::MonitorTextReading), dim)),
-                (None, Some(Some(Ok(FullText::NotYet)))) => Some((self.label(Label::MonitorTextNotYet), dim)),
                 (None, Some(Some(answer))) => {
                     let why = match answer {
                         Ok(FullText::Gone) => self.label(Label::MonitorTextGone),
@@ -1635,9 +1633,7 @@ impl Cx<'_> {
                         Ok(FullText::Unknown(Some(need))) => {
                             format!("{} ({})", self.label(Label::MonitorTextUnknown), self.need(need))
                         }
-                        Ok(FullText::Unknown(None) | FullText::Text { .. } | FullText::NotYet) => {
-                            self.label(Label::MonitorTextUnknown)
-                        }
+                        Ok(FullText::Unknown(None) | FullText::Text { .. }) => self.label(Label::MonitorTextUnknown),
                         Err(e) => self.msg(Msg::MonitorTextFailed { error: e.clone() }),
                     };
                     Some((why, Style::new().fg(th.warning)))

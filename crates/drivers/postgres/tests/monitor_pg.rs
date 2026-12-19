@@ -18,7 +18,7 @@ use datarig_core::monitor::action::{self, ActionOutcome, Denied, NotSent, Stale,
 use datarig_core::monitor::locks::{self, Holder, Tree};
 use datarig_core::monitor::{
     ActionKind, ActionTarget, Blocker, Confirmation, FollowUp, FullText, GaugeKind, Hidden, MonitorFormat, Need, Part,
-    PgMonitor, Proof, QUERY_CHARS, Replication, Route, SessionKey, SessionRow, SessionState, SessionsWanted, Snapshot,
+    PgMonitor, QUERY_CHARS, Replication, Route, SessionKey, SessionRow, SessionState, SessionsWanted, Snapshot,
     StatementStamp, TextAsk, Timestamp, Tx, Visibility, Want,
 };
 use datarig_core::profile::ConnectionConfig;
@@ -445,11 +445,8 @@ async fn a_statements_whole_text_is_read_only_while_it_runs() {
     assert!(shown.shortened && shown.text.chars().count() == QUERY_CHARS, "{shown:?}");
     let before = monitor.tick(Want { sessions: None, server: false, ..TICK }).await.expect("tick").sample.own;
     match monitor.text(&row, seen).await.expect("read") {
-        FullText::Text { text, proof } => {
-            assert_eq!(
-                (text.text.as_str(), text.shortened, text.maybe_cut_by_server, proof),
-                (sql.as_str(), false, false, Proof::Same)
-            );
+        FullText::Text { text } => {
+            assert_eq!((text.text.as_str(), text.shortened, text.maybe_cut_by_server), (sql.as_str(), false, false));
         }
         other => panic!("{other:?}"),
     }

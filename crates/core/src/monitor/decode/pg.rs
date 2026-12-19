@@ -8,7 +8,7 @@ use crate::monitor::format::{self, PG_MARKERS, PG_MIN_VERSION, PgMonitor, Probe,
 use crate::monitor::locks::{Blame, Holder, LockHolder, LockList, LockObject, LockWait, Prepared};
 use crate::monitor::model::SessionsWanted;
 use crate::monitor::model::{
-    Blocker, Counter, CounterKind, Epoch, Extra, ExtraKey, FullText, Gauge, GaugeKind, Hidden, Need, Own, Part, Proof,
+    Blocker, Counter, CounterKind, Epoch, Extra, ExtraKey, FullText, Gauge, GaugeKind, Hidden, Need, Own, Part,
     QueryText, Sample, ServerInfo, SessionKey, SessionKind, SessionList, SessionRow, SessionState, Tx, Visibility,
     Wait, WaitClass,
 };
@@ -459,7 +459,6 @@ pub fn query_text(ask: &TextAsk, rows: &Rows) -> Result<FullText, DecodeError> {
                 shortened: false,
                 maybe_cut_by_server: row.bool("maybe_cut")?.unwrap_or(false),
             },
-            proof: Proof::Same,
         }),
         _ => Ok(FullText::Moved),
     }
