@@ -5,15 +5,17 @@
 //! * The batch's first result set is its result; each result set after it (up to [`MAX_SETS`])
 //!   is a result of its own (`SetRows`), sent page by page before the statement's end (its
 //!   `Finished`, or the last page of its first result set). Those past the cap are read, dropped
-//!   and said ([`StatementInfo::more_results`]), with the server's messages (`PRINT`). Should a
-//!   later one fail, the last statement's first result set, kept until then, comes as its set 0
-//!   before the failure.
+//!   and said ([`StatementInfo::more_results`]), with the server's messages (`PRINT`).
+//! * A failure (or a stop) keeps every row the server sent before it: the page being read is
+//!   sent first (as its set's rows); the last statement's first result set, kept until then,
+//!   comes as its set 0, and a held one's last page as set 0 without columns.
 //! * A batch without a result set answers how many rows it changed (the counts the server
 //!   reported, summed), else its first word.
 //! * A statement before the last runs to its end: its rows come page by page (`StepRows`), then
 //!   its outcome (`Finished`). The last one answers the run: its first page (`Page`) or its
 //!   outcome (`Done`).
-//! * A plain read's result with more rows than a page, paged without holding
+//! * A plain read's result with more rows than a page, its batch one statement (a batch of
+//!   several may have more result sets), paged without holding
 //!   (`PagingMode::NoHold`) while no transaction is open and the session is known not to open
 //!   one for the statement (`IMPLICIT_TRANSACTIONS` off): its request ends right after the first
 //!   page and the row that says more follow (`Released` comes before the page; the rest of the
@@ -27,9 +29,9 @@
 //!   locks its statement took, so the app reads such a result to its end at once
 //!   (`reads_held_to_end`).
 //! * `max_rows`: no row past it is shown; the result ends there. The rest of the response is
-//!   stopped (as when a held result ends early) when the statement is a plain read as the
-//!   classifier judges it; any other is read and dropped, so that it runs to its end: a write
-//!   that returns rows (`OUTPUT`) is never cut short. A cancel stops it.
+//!   stopped (as when a held result ends early, later result sets with it) when the statement
+//!   is a plain read as the classifier judges it; any other is read and dropped, so that it runs
+//!   to its end: a write that returns rows (`OUTPUT`) is never cut short. A cancel stops it.
 //! * A run with a `USE` is refused whole before anything is sent ([`DbError::UseRefused`]):
 //!   the session stays in the database it opened in, which the app's view of it follows.
 //! * The plan action's text (`SET SHOWPLAN_XML ON`, the statement, `OFF`, cut by `GO` lines) is
@@ -99,26 +101,33 @@ struct Page {
     next: Option<Vec<ColumnMeta>>,
     /// The page ends at the result's cap, the response not read past it.
     capped: bool,
+    /// The response failed or was stopped after the page's rows: they are what came before.
+    broke: Option<Read<std::convert::Infallible>>,
+}
+
+impl Page {
+    fn new(rows: Vec<Vec<Cell>>) -> Self {
+        Page { rows, ahead: None, next: None, capped: false, broke: None }
+    }
 }
 
 /// The next page of the current result set: `ahead` first, then up to a page of rows in all, at
 /// most `left` (`None`: no limit). The item after them is read only when the result may show it.
-async fn read_page(io: &Io, stream: &mut QueryStream<'_>, ahead: Option<Vec<Cell>>, left: Option<u64>) -> Read<Page> {
+/// A failure or a stop keeps the rows read before it ([`Page::broke`]).
+async fn read_page(io: &Io, stream: &mut QueryStream<'_>, ahead: Option<Vec<Cell>>, left: Option<u64>) -> Page {
     let take = left.map_or(io.page, |l| io.page.min(usize::try_from(l).unwrap_or(usize::MAX)));
     let mut rows: Vec<Vec<Cell>> = ahead.into_iter().take(take).collect();
     loop {
         if rows.len() >= take && left.is_some_and(|l| l <= rows.len() as u64) {
-            return Read::Got(Page { rows, ahead: None, next: None, capped: true });
+            return Page { capped: true, ..Page::new(rows) };
         }
         match item(io, stream).await {
             Read::Got(Item::Row(row)) if rows.len() < take => rows.push(row),
-            Read::Got(Item::Row(row)) => {
-                return Read::Got(Page { rows, ahead: Some(row), next: None, capped: false });
-            }
-            Read::Got(Item::Set(c)) => return Read::Got(Page { rows, ahead: None, next: Some(c), capped: false }),
-            Read::Got(Item::End) => return Read::Got(Page { rows, ahead: None, next: None, capped: false }),
-            Read::Stopped => return Read::Stopped,
-            Read::Failed(e) => return Read::Failed(e),
+            Read::Got(Item::Row(row)) => return Page { ahead: Some(row), ..Page::new(rows) },
+            Read::Got(Item::Set(c)) => return Page { next: Some(c), ..Page::new(rows) },
+            Read::Got(Item::End) => return Page::new(rows),
+            Read::Stopped => return Page { broke: Some(Read::Stopped), ..Page::new(rows) },
+            Read::Failed(e) => return Page { broke: Some(Read::Failed(e)), ..Page::new(rows) },
         }
     }
 }
@@ -127,7 +136,8 @@ async fn read_page(io: &Io, stream: &mut QueryStream<'_>, ahead: Option<Vec<Cell
 /// `next`: the columns of the next one were read already), then the result sets after it. Each of
 /// those, up to [`MAX_SETS`] in all, is sent page by page as result set `set` (from 1) of
 /// statement `to` (run, index); the rest, all of them without `to`, are read and dropped. How
-/// many were dropped.
+/// many were dropped. Should it fail or be stopped, what was read of the set it was in is sent
+/// first.
 async fn rest(
     io: &Io,
     stream: &mut QueryStream<'_>,
@@ -155,13 +165,15 @@ async fn rest(
         };
         let (mut columns, mut ahead) = (Some(columns), None);
         loop {
-            let page = match read_page(io, stream, ahead, None).await {
-                Read::Got(page) => page,
-                Read::Stopped => return Read::Stopped,
-                Read::Failed(e) => return Read::Failed(e),
-            };
+            let page = read_page(io, stream, ahead, None).await;
             let more = page.ahead.is_some();
             io.send(DbEvent::SetRows { id, index, set, columns: columns.take(), rows: page.rows, more });
+            match page.broke {
+                Some(Read::Stopped) => return Read::Stopped,
+                Some(Read::Failed(e)) => return Read::Failed(e),
+                Some(Read::Got(never)) => match never {},
+                None => {}
+            }
             if !more {
                 next = page.next;
                 break;
@@ -355,7 +367,13 @@ async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &st
     // Paged without holding: only outside a transaction (a result read inside one is held), and
     // only while the session is known not to open one for the statement itself
     // (`IMPLICIT_TRANSACTIONS`).
-    let release = last && shape.paging == PagingMode::NoHold && !s.tx_open() && s.io.implicit == Some(false);
+    // A batch of several statements is held as before: its later result sets come once its
+    // first is read to its end, and stopping its request would lose them.
+    let release = last
+        && shape.paging == PagingMode::NoHold
+        && !s.tx_open()
+        && s.io.implicit == Some(false)
+        && one_statement(sql);
     let how = How { last, release, skip: shape.skip.unwrap_or(0) };
     match response(&mut s.conn, &mut s.io, at, how, sql, max_rows, described.as_ref()).await {
         Response::Ended { info, answer } => {
@@ -487,12 +505,18 @@ async fn response(
     };
     let mut page = match ended {
         // No more rows than were skipped: an empty last page.
-        Some(next) => Page { rows: Vec::new(), ahead: None, next, capped: false },
-        None => match split(read_page(io, &mut stream, None, max_rows).await) {
-            Ok(page) => page,
-            Err(read) => return Response::Broke(read),
-        },
+        Some(next) => Page { next, ..Page::new(Vec::new()) },
+        None => read_page(io, &mut stream, None, max_rows).await,
     };
+    if let Some(read) = page.broke.take() {
+        // What the server sent before the failure stays: the last statement's as its set 0.
+        let rows = page.rows;
+        match last {
+            true => io.send(DbEvent::SetRows { id, index, set: 0, columns: Some(columns), rows, more: false }),
+            false => io.send(DbEvent::StepRows { id, index, columns: Some(columns), rows, more: false }),
+        }
+        return Response::Broke(read);
+    }
     let read = stoppable(sql);
     if last && page.capped && read {
         return Response::Capped { columns, rows: page.rows };
@@ -517,10 +541,11 @@ async fn response(
         // A statement before the last: read to its end, page by page.
         while page.ahead.is_some() {
             io.send(DbEvent::StepRows { id, index, columns: columns.take(), rows: page.rows, more: true });
-            page = match split(read_page(io, &mut stream, page.ahead, None).await) {
-                Ok(page) => page,
-                Err(read) => return Response::Broke(read),
-            };
+            page = read_page(io, &mut stream, page.ahead, None).await;
+            if let Some(read) = page.broke.take() {
+                io.send(DbEvent::StepRows { id, index, columns: None, rows: page.rows, more: false });
+                return Response::Broke(read);
+            }
         }
         io.send(DbEvent::StepRows { id, index, columns: columns.take(), rows: page.rows, more: false });
         page.rows = Vec::new();
@@ -552,7 +577,8 @@ async fn response(
 struct Held {
     /// What the session does next.
     then: Next,
-    /// The result's last page, when the app read it to its end, and when it was asked for.
+    /// The result's last page, when the app read it to its end (or as far as the response went
+    /// before it failed), and when it was asked for.
     last: Option<(Page, Instant)>,
     /// The rest of the response, read (its later result sets sent when the result was read to its
     /// end): how many result sets were dropped, and the server's messages; or why it was not.
@@ -588,10 +614,11 @@ async fn hold(
             DbCommand::FetchMore { id: asked } if asked == id => {
                 let start = Instant::now();
                 let left = max_rows.map(|m| m.saturating_sub(shown));
-                let page = match split(read_page(io, &mut stream, ahead.take(), left).await) {
-                    Ok(page) => page,
-                    Err(failed) => return Held { then: Next::Wait, last: None, rest: Err(failed), stop: false },
-                };
+                let mut page = read_page(io, &mut stream, ahead.take(), left).await;
+                if let Some(failed) = page.broke.take() {
+                    // The rows read before it are the result's last.
+                    return Held { then: Next::Wait, last: Some((page, start)), rest: Err(failed), stop: false };
+                }
                 shown += page.rows.len() as u64;
                 if page.ahead.is_some() {
                     ahead = page.ahead;
@@ -631,6 +658,10 @@ async fn held_end(s: &mut Served, id: u64, index: usize, sql: &str, held: Held) 
     let (sets, messages) = match held.rest {
         Ok(rest) => rest,
         Err(read) => {
+            // Every row of the result the server sent stays: its last page, before the failure.
+            if let Some((last, _)) = held.last {
+                s.io.send(DbEvent::SetRows { id, index, set: 0, columns: None, rows: last.rows, more: false });
+            }
             // The command that ended the result is still served, unless the session ends.
             return match broke(s, id, sql, read).await {
                 Ran::Stop(Next::End) => Next::End,
@@ -648,10 +679,11 @@ async fn held_end(s: &mut Served, id: u64, index: usize, sql: &str, held: Held) 
             s.levels_after(sql).await
         }
     };
+    // Said also when the result ended early (the sets it dropped), before nothing.
+    if let Some(info) = info(messages, sets) {
+        s.io.send(DbEvent::Info { id, index, info });
+    }
     if let Some((last, start)) = held.last {
-        if let Some(info) = info(messages, sets) {
-            s.io.send(DbEvent::Info { id, index, info });
-        }
         s.io.send(DbEvent::Page { id, columns: None, rows: last.rows, more: false, elapsed: start.elapsed() });
     }
     if let Err(error) = levels {
@@ -659,6 +691,12 @@ async fn held_end(s: &mut Served, id: u64, index: usize, sql: &str, held: Held) 
         return Next::End;
     }
     held.then
+}
+
+/// Whether batch `sql` is one statement as the classifier cuts it, so that its response has one
+/// result set at most.
+fn one_statement(sql: &str) -> bool {
+    datarig_core::sql::risk::mssql::heads(sql).is_some_and(|heads| heads.len() == 1)
 }
 
 /// Whether the rest of `sql`'s response may be stopped once its result is not wanted: only a

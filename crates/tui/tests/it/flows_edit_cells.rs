@@ -2710,3 +2710,21 @@ fn a_later_result_set_of_a_batch_is_read_only() {
     h.keys("e");
     assert_eq!(asked(&mut h), [("shop".to_string(), "users".to_string())]);
 }
+
+/// The first set of a batch that failed after it (it came as set 0 of `SetRows`) is only read:
+/// whatever its statement, an edit key on it asks for nothing.
+#[test]
+fn the_first_set_of_a_failed_batch_is_read_only() {
+    let mut h = Harness::connected(Lang::En);
+    h.db(DbEvent::Keys(Ok(shop_keys())));
+    h.app.run(vec!["SELECT id, email, nickname FROM shop.users".into()]);
+    let id = h.app.tab().exec.query_id;
+    h.db(DbEvent::SetRows { id, index: 0, set: 0, columns: Some(users_columns()), rows: users_rows(), more: false });
+    h.db(DbEvent::Failed { id, error: DbError::from("Msg 8134: Divide by zero"), cancelled: false });
+    h.app.tab_mut().show_result(datarig_tui::app::tabs::ResultKey::first(0));
+    h.app.focus = Focus::Results;
+    h.sent();
+    h.keys("le");
+    assert!(asked(&mut h).is_empty(), "nothing is asked for");
+    assert!(matches!(edits(&h).target, Target::ReadOnly { .. }), "{:?}", edits(&h).target);
+}

@@ -1996,7 +1996,7 @@ pub enum DbEvent {
     },
     /// What the server said of statement `index` (from 0) of run `id` beyond its outcome; sent
     /// before the statement's `Finished` or the run's answer (for a result read to its end
-    /// later, once it ended).
+    /// later, once it ended; for a held result closed early, once its response ended).
     Info {
         id: u64,
         index: usize,
@@ -2025,9 +2025,11 @@ pub enum DbEvent {
     /// after the statement's first result set and before the statement's end: its `Finished`,
     /// or the run's answer (the first result set's last `Page`, sent after them). Only SQL Server
     /// sends them; its sets past the first hundred are read and dropped
-    /// ([`StatementInfo::more_results`]). `set` 0, in one page, is the last statement's first
-    /// result set when a later one of its batch failed before it was answered: what it had
-    /// stays, and the run's `Failed` follows.
+    /// ([`StatementInfo::more_results`]). `set` 0 is the last statement's first result set when
+    /// its batch failed (or was stopped) before it was answered, sent so that every row the
+    /// server sent stays: with `columns`, the whole set read so far (never shown before); without,
+    /// the last rows of the answer shown and held (they end it: no more pages). The run's
+    /// `Failed` follows.
     SetRows {
         id: u64,
         index: usize,

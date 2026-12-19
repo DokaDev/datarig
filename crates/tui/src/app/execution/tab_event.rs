@@ -835,8 +835,9 @@ impl App {
                 if columns.is_some() && t.exec.replace_pending {
                     t.drop_rows();
                 }
-                let count = match (columns, t.exec.steps.get_mut(&key)) {
-                    (Some(cols), _) => {
+                let (values, text) = (t.exec.values.clone(), t.exec.text.clone());
+                let count = match columns {
+                    Some(cols) => {
                         if let Some((plan, source, format)) =
                             crate::app::plan::plan_of(&cols, &rows, more, explain).filter(|_| step)
                         {
@@ -851,27 +852,39 @@ impl App {
                         let sql = t.exec.run.statements.get(index).map_or("", |s| s.sql.as_str());
                         ask_style = rs.first_styled(t.exec.text.as_ref(), sql, risk, &mut self.query_seq);
                         rs.edit.bind(bound);
+                        // A set sent apart is only read: a later one's statement is its whole
+                        // batch, and a first one came so because its batch failed.
+                        if !step {
+                            use datarig_core::driver::keys::NotInsertable;
+                            let why = crate::app::edit::Why::Rows(datarig_core::edit::ReadOnly::Source(
+                                NotInsertable::NotSelect,
+                            ));
+                            rs.edit.target = crate::app::edit::Target::ReadOnly { why, retry: false };
+                        }
                         let n = rs.rows.len();
                         let grid = GridState::paged(page_size, t.grid.page_rows);
                         t.exec.steps.insert(key, crate::app::tabs::Parked { rs, grid });
                         n
                     }
-                    (None, Some(p)) => {
-                        let rs = &mut p.rs;
-                        rs.read_in.page(t.exec.values.as_ref());
-                        rs.text_page(t.exec.text.as_ref());
-                        if rs.more {
-                            let read = rs.rows.len();
-                            rs.classes_page(read, classes.as_ref());
-                            rs.more = match rs.rows.append(rows) {
-                                Ok(a) => more && !a.capped,
-                                Err(_) => false,
-                            };
-                            p.grid.rows_came(read, rs.rows.len() - read);
+                    // Its next page, wherever it is now (shown or parked); a held answer's last
+                    // rows before its batch failed too (set 0 without columns).
+                    None => match t.rows_of_mut(key) {
+                        Some((rs, grid)) => {
+                            rs.read_in.page(values.as_ref());
+                            rs.text_page(text.as_ref());
+                            if rs.more {
+                                let read = rs.rows.len();
+                                rs.classes_page(read, classes.as_ref());
+                                rs.more = match rs.rows.append(rows) {
+                                    Ok(a) => more && !a.capped,
+                                    Err(_) => false,
+                                };
+                                grid.rows_came(read, rs.rows.len() - read);
+                            }
+                            rs.rows.len()
                         }
-                        rs.rows.len()
-                    }
-                    (None, None) => 0,
+                        None => 0,
+                    },
                 };
                 if step {
                     t.exec.run.step_rows(index, count as u64, more);
@@ -1241,7 +1254,12 @@ impl App {
                 let elsewhere = cancelled && t.exec.running.is_some_and(|r| r.cancelling.is_none());
                 fetch_failed = was_fetch;
                 t.exec.running = None;
-                if was_fetch {
+                // The answer's last rows came before the failure (SQL Server's set 0): it is
+                // complete, nothing is left to page.
+                let complete = was_fetch && t.answer_rows_mut().is_some_and(|(rs, _)| !rs.more);
+                if complete {
+                    t.exec.paging = Paging::None;
+                } else if was_fetch {
                     // The portal is gone, the rows fetched stay, and whether the server has
                     // more is unknown (not absent): the next page goes the way of a closed
                     // portal (run again when the allowlist lets it, else refused), and the

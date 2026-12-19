@@ -450,3 +450,14 @@ fn an_auto_increment_column_is_written() {
     let update = update_source(MY, Some(&k), &origins, &["k", "n"], sql).unwrap();
     assert_eq!(update.set, [(1, "n")]);
 }
+
+/// A SQL Server batch of two reads, with or without `;` between them, is not one table's rows.
+/// (A read followed by another kind of statement after a `WHERE` may still pass: the first set
+/// of a batch that failed is refused for editing by the app itself.)
+#[test]
+fn a_tsql_batch_of_several_statements_is_no_single_table() {
+    for sql in ["SELECT id, email FROM dbo.users; SELECT 1 / 0", "SELECT id, email FROM dbo.users SELECT 1 / 0"] {
+        assert!(single_table(Dialect::Mssql, sql).is_err(), "{sql}");
+    }
+    assert!(single_table(Dialect::Mssql, "SELECT id, email FROM dbo.users").is_ok());
+}

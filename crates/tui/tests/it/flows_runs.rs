@@ -646,3 +646,97 @@ fn result_sets_before_a_batchs_failure_stay() {
     assert_eq!(h.app.tab().exec.view, ResultView::Messages);
     assert!(matches!(&outcomes(&h)[0], Failed(e) if e.contains("8134")), "{:?}", outcomes(&h));
 }
+
+/// A result shown while its rows still come keeps every page: a later result set (`SetRows`) or
+/// a statement before the last (`StepRows`) the user switched to mid-stream.
+#[test]
+fn a_result_shown_while_its_rows_come_gets_every_page() {
+    let mut h = Harness::connected(Lang::En);
+    h.app.run(vec!["SELECT a FROM t".into(), "SELECT c FROM v".into()]);
+    let id = h.app.tab().exec.query_id;
+    let page = |from: u64, n: u64| (from..from + n).map(|v| vec![Some(v.to_string())]).collect::<Vec<_>>();
+    let later = ResultKey { statement: 0, set: 1 };
+    h.db(DbEvent::Started { id, index: 0 });
+    h.db(DbEvent::StepRows {
+        id,
+        index: 0,
+        columns: Some(vec![meta("a", "int4", true, false)]),
+        rows: page(1, 3),
+        more: true,
+    });
+    h.app.tab_mut().show_result(ResultKey::first(0));
+    h.db(DbEvent::StepRows { id, index: 0, columns: None, rows: page(4, 2), more: false });
+    h.db(DbEvent::SetRows {
+        id,
+        index: 0,
+        set: 1,
+        columns: Some(vec![meta("b", "int4", true, false)]),
+        rows: page(1, 3),
+        more: true,
+    });
+    h.app.tab_mut().show_result(later);
+    h.db(DbEvent::SetRows { id, index: 0, set: 1, columns: None, rows: page(4, 4), more: false });
+    let rows = |h: &mut Harness, k: ResultKey| h.app.tab_mut().rows_of_mut(k).map(|(rs, _)| (rs.rows.len(), rs.more));
+    assert_eq!(rows(&mut h, later), Some((7, false)), "the later set, shown");
+    assert_eq!(rows(&mut h, ResultKey::first(0)), Some((5, false)), "the statement's set, shown while it came");
+    assert_eq!(outcomes(&h)[0], Rows { count: 5, more: false });
+}
+
+/// A held answer whose batch failed after it: its last page comes as set 0 without columns and
+/// is added to the answer, which is then complete (no more pages, no paging left open) before
+/// the run's failure.
+#[test]
+fn a_held_answers_last_page_before_a_failure_completes_it() {
+    let mut h = Harness::connected(Lang::En);
+    h.app.run(vec!["SELECT a FROM t".into()]);
+    let id = h.app.tab().exec.query_id;
+    let page = |from: u64, n: u64| (from..from + n).map(|v| vec![Some(v.to_string())]).collect::<Vec<_>>();
+    h.db(DbEvent::Page {
+        id,
+        columns: Some(vec![meta("a", "int4", true, false)]),
+        rows: page(1, 500),
+        more: true,
+        elapsed: MS,
+    });
+    h.app.focus = datarig_tui::app::Focus::Results;
+    h.sent();
+    h.keys("n");
+    assert!(h.sent().iter().any(|c| matches!(c, DbCommand::FetchMore { .. })), "the next page is asked for");
+    h.db(DbEvent::SetRows {
+        id,
+        index: 0,
+        set: 1,
+        columns: Some(vec![meta("b", "int4", true, false)]),
+        rows: page(1, 1),
+        more: false,
+    });
+    h.db(DbEvent::SetRows { id, index: 0, set: 0, columns: None, rows: page(501, 20), more: false });
+    h.db(DbEvent::Failed { id, error: DbError::from("Msg 8134: Divide by zero"), cancelled: false });
+    let t = h.app.tab_mut();
+    let (n, more) = t.rows_of_mut(ResultKey::first(0)).map(|(rs, _)| (rs.rows.len(), rs.more)).unwrap();
+    assert_eq!((n, more), (520, false), "every row the server sent, complete");
+    assert_eq!(h.app.tab().exec.paging, datarig_tui::app::Paging::None, "nothing left to page");
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0), ResultKey { statement: 0, set: 1 }]);
+}
+
+/// A statement before the last whose result tab is shown while its rows still come (`StepRows`)
+/// gets every page.
+#[test]
+fn a_statement_shown_while_its_rows_come_gets_every_page() {
+    let mut h = Harness::connected(Lang::En);
+    h.app.run(vec!["SELECT a FROM t".into(), "SELECT c FROM v".into()]);
+    let id = h.app.tab().exec.query_id;
+    let page = |from: u64, n: u64| (from..from + n).map(|v| vec![Some(v.to_string())]).collect::<Vec<_>>();
+    h.db(DbEvent::Started { id, index: 0 });
+    h.db(DbEvent::StepRows {
+        id,
+        index: 0,
+        columns: Some(vec![meta("a", "int4", true, false)]),
+        rows: page(1, 3),
+        more: true,
+    });
+    h.app.tab_mut().show_result(ResultKey::first(0));
+    h.db(DbEvent::StepRows { id, index: 0, columns: None, rows: page(4, 2), more: false });
+    let got = h.app.tab_mut().rows_of_mut(ResultKey::first(0)).map(|(rs, _)| (rs.rows.len(), rs.more));
+    assert_eq!(got, Some((5, false)));
+}

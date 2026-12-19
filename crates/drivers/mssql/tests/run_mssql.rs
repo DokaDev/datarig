@@ -317,9 +317,14 @@ async fn result_sets_before_a_failure_stay() {
     let (session, mut rx) = open(&env.url, 100).await;
     let events = run(&session, &mut rx, 1, &["SELECT 1 AS a; SELECT 1 / 0 AS z; SELECT 2 AS b"]).await;
     assert!(matches!(events.last(), Some(DbEvent::Failed { cancelled: false, .. })), "{events:?}");
-    // The failing set's columns came before its error: it is there, empty; the first set
+    // The failing set's columns came before its error: it is there, empty. The batch went on
+    // (a statement's error) and its next set came before the error surfaced; the first set
     // follows, then the failure.
-    let got = [(Some(0), 1, names(&["z"]), Vec::new()), (Some(0), 0, names(&["a"]), vec![vec![text("1")]])];
+    let got = [
+        (Some(0), 1, names(&["z"]), Vec::new()),
+        (Some(0), 2, names(&["b"]), vec![vec![text("2")]]),
+        (Some(0), 0, names(&["a"]), vec![vec![text("1")]]),
+    ];
     assert_eq!(results(&events), got, "{events:?}");
     let events = run(&session, &mut rx, 2, &["SELECT 2"]).await;
     assert_eq!(answered(&events), vec![vec![text("2")]]);
@@ -780,5 +785,96 @@ async fn the_session_says_whether_its_values_show_as_a_session_opens() {
     // Implicit transactions: a read may open one a session of its own would not see.
     assert_eq!(said(&run(&session, &mut rx, 6, &["SET IMPLICIT_TRANSACTIONS ON"]).await), [false]);
     assert_eq!(said(&run(&session, &mut rx, 7, &["SET IMPLICIT_TRANSACTIONS OFF"]).await), [true]);
+    session.close();
+}
+
+/// The rows of a held first set fetched to its end, then whether the run failed: every event
+/// from the last `FetchMore` on, and the number of the first set's rows in all.
+async fn held_to_end(session: &Session, rx: &mut UnboundedReceiver<DbEvent>, id: u64, sql: &str) -> (usize, DbEvent) {
+    let events = run(session, rx, id, &[sql]).await;
+    let Some(DbEvent::Page { rows, more: true, .. }) = events.last() else { panic!("held: {events:?}") };
+    let mut n = rows.len();
+    loop {
+        session.send(DbCommand::FetchMore { id });
+        for e in answer(rx, id).await {
+            match e {
+                DbEvent::Page { rows, more: true, .. } => n += rows.len(),
+                DbEvent::Page { rows, more: false, .. } => {
+                    return (
+                        n + rows.len(),
+                        DbEvent::Done { id, outcome: Outcome::Command(String::new()), elapsed: Duration::ZERO },
+                    );
+                }
+                DbEvent::SetRows { set: 0, columns: None, rows, .. } => n += rows.len(),
+                e @ DbEvent::Failed { .. } => return (n, e),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A held first set whose batch fails after it (in a later set, or with a `THROW` right after
+/// its rows) keeps every row the server sent: its last page comes before the failure, as set 0
+/// with no columns, and the run fails.
+#[tokio::test]
+async fn a_held_result_keeps_its_last_page_when_its_batch_fails_after_it() {
+    let Some(env) = env("a_held_result_keeps_its_last_page_when_its_batch_fails_after_it") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let big = "SELECT TOP 250 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns";
+    for (id, sql) in
+        [(1, format!("{big}; SELECT 1 AS one; SELECT 1 / 0 AS z")), (2, format!("{big}; THROW 50000, 'zz', 1"))]
+    {
+        let (rows, end) = held_to_end(&session, &mut rx, id, &sql).await;
+        assert!(matches!(end, DbEvent::Failed { cancelled: false, .. }), "{sql}: {end:?}");
+        assert_eq!(rows, 250, "every row of the first set: {sql}");
+    }
+    let events = run(&session, &mut rx, 3, &["SELECT 3"]).await;
+    assert_eq!(answered(&events), vec![vec![text("3")]]);
+    session.close();
+}
+
+/// A held write's result closed early: its later result sets are read and dropped, and said
+/// (`more_results`) once the response ended.
+#[tokio::test]
+async fn a_held_write_closed_early_says_the_sets_it_dropped() {
+    let Some(env) = env("a_held_write_closed_early_says_the_sets_it_dropped") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let _ = run(&session, &mut rx, 1, &["CREATE TABLE #zz_ed269_held (id int)"]).await;
+    let write = "INSERT INTO #zz_ed269_held OUTPUT inserted.id \
+         SELECT TOP 250 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) FROM sys.all_columns; SELECT 1 AS a; SELECT 2 AS b";
+    let events = run(&session, &mut rx, 2, &[write]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Page { more: true, .. })), "held: {events:?}");
+    session.send(DbCommand::ClosePortal { id: 2 });
+    let events = run(&session, &mut rx, 3, &["SELECT COUNT(*) FROM #zz_ed269_held"]).await;
+    let said: Vec<u32> = events
+        .iter()
+        .filter_map(|e| match e {
+            DbEvent::Info { id: 2, info, .. } => Some(info.more_results),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [2], "{events:?}");
+    assert_eq!(answered(&events), vec![vec![text("250")]], "the write ran to its end");
+    session.close();
+}
+
+/// A batch that fails right after a later result set (`THROW`) keeps that set's columns and
+/// every row of it, one page or several, and the first set; then the run fails.
+#[tokio::test]
+async fn a_later_set_before_a_throw_keeps_every_row() {
+    let Some(env) = env("a_later_set_before_a_throw_keeps_every_row") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let events = run(&session, &mut rx, 1, &["SELECT 1 AS a; SELECT 2 AS b; THROW 50000, 'oops', 1;"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { cancelled: false, .. })), "{events:?}");
+    let got = [(Some(0), 1, names(&["b"]), vec![vec![text("2")]]), (Some(0), 0, names(&["a"]), vec![vec![text("1")]])];
+    assert_eq!(results(&events), got, "{events:?}");
+    let big = "SELECT TOP 250 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns";
+    let events = run(&session, &mut rx, 2, &[&format!("SELECT 1 AS a; {big}; THROW 50000, 'oops', 1;")]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { cancelled: false, .. })), "{events:?}");
+    let got = results(&events);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!((got[0].1, got[0].3.len()), (1, 250), "every row of the later set");
+    assert_eq!(got[0].3.last(), Some(&vec![text("250")]));
+    assert_eq!(got[1], (Some(0), 0, names(&["a"]), vec![vec![text("1")]]));
     session.close();
 }
