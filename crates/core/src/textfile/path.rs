@@ -12,6 +12,21 @@ pub fn home(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     env("HOME").or_else(|| env("USERPROFILE")).filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
+/// `path` with a leading `~/` read as the home folder ([`home`]: `HOME`, else `USERPROFILE`, so
+/// that every path datarig reads names the same folder by `~`); any other path, and `~/` with no
+/// home folder known, as it is.
+pub fn expand_home(path: &str, env: impl Fn(&str) -> Option<String>) -> PathBuf {
+    match (path.strip_prefix("~/"), home(env)) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// [`expand_home`] with the process's environment.
+pub fn expand_home_here(path: &str) -> PathBuf {
+    expand_home(path, |k| std::env::var(k).ok())
+}
+
 /// A command's argument (`:e`, `:w`) names a file on disk rather than a saved query: it starts
 /// with `/`, `~`, `./` or `../`. On Windows also with a drive (`C:\`, `C:/`), with `\\` (a
 /// share), `.\` or `..\`. A saved query's name never starts so.
