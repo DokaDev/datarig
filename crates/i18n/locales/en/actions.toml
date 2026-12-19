@@ -289,6 +289,7 @@
 "action.edit.paste_rows" = "Paste the cells last copied in the grid as new rows"
 
 # What's new
+"action.status_message" = "The last status bar message, whole"
 "action.whats_new" = "What's new: the release notes of this version and the ones before"
 
 # Update check

@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/flows_tips.rs
+assertion_line: 245
 expression: backend
 ---
 "╭ Explorer ────────────╮ 1 console 1 ! ×  +                                     "
@@ -25,4 +26,4 @@ expression: backend
 "│                      ││                                                      │"
 "│                      ││                                                      │"
 "╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
-" NORMAL  local-pg │ This tab's connection was lost: server closed the conne… EN "
+" NORMAL  local-pg │ This tab's connection was lost: server closed th… · :msg EN "

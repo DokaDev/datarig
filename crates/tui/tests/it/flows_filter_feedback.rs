@@ -594,7 +594,8 @@ fn a_refusal_is_said_whole_under_the_grid() {
     assert!(runs(&mut h).is_empty());
     let screen = h.screen(80, 24);
     let status = screen.lines().last().unwrap_or_default().to_string();
-    assert!(status.contains("Filter refused: lower2"), "{status}");
+    // Cut there (it says `:msg` shows it whole); whole under the grid.
+    assert!(status.contains("Filter refused: lower") && status.ends_with(" · :msg EN "), "{status}");
     let note: String = screen
         .lines()
         .filter(|l| l.contains("side effects") || l.contains("Filter refused") || l.contains("connection)"))

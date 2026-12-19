@@ -477,7 +477,7 @@ pub struct App {
     pub status: Option<Notice>,
     pub transient: Option<(Notice, Instant)>,
     /// Shorter forms of the notice `transient` holds when it is this message.
-    transient_shorter: Option<(Msg, Vec<Msg>)>,
+    pub(crate) transient_shorter: Option<(Msg, Vec<Msg>)>,
     pub quit: bool,
     pub layout: Layout,
     pub keymap: Keymap,
@@ -513,6 +513,9 @@ pub struct App {
     /// A question (or a waiting Apply) ended without its answer: until when its answer keys are
     /// ignored, and what it said.
     pub(crate) ask_gone: Option<(Instant, Msg)>,
+    /// The last notice that fades the status bar showed, or the last message it showed cut:
+    /// whole, also once it went (`:message`).
+    pub last_status: Option<String>,
     /// Text pasted into the grid, waiting for its result's table to be known.
     pub(crate) paste_in: Option<edit::PasteIn>,
     /// The last paste into a grid: `space d V` reads it again while it is the newest change.
@@ -837,6 +840,7 @@ impl App {
             ask: None,
             apply_wait: None,
             ask_gone: None,
+            last_status: None,
             paste_in: None,
             last_paste: None,
             grid_copy: None,

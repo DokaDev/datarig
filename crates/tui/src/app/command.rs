@@ -103,6 +103,8 @@ pub enum Command {
     Session,
     /// `:whatsnew`: the release notes of every version this build carries.
     WhatsNew,
+    /// `:message` (`:msg`): the last status-bar message, whole.
+    Message,
     /// `:update`: what the update check knows.
     Update,
     /// `:changes`, `:apply`: the preview of the shown result's pending changes (`y` applies).
@@ -481,6 +483,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         arg: None,
         label: Label::ActionEditDiscard,
         action: Some(Action::Edit(super::edit::EditAction::Discard)),
+    },
+    CommandSpec {
+        command: Command::Message,
+        name: "message",
+        aliases: &["msg"],
+        arg: None,
+        label: Label::ActionStatusMessage,
+        action: Some(Action::StatusMessage),
     },
     CommandSpec {
         command: Command::WhatsNew,

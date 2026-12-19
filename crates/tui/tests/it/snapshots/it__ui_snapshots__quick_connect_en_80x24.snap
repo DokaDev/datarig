@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/ui_snapshots.rs
+assertion_line: 749
 expression: backend
 ---
 "╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
@@ -25,4 +26,4 @@ expression: backend
 "│                      ││                                                      │"
 "│                      ││                                                      │"
 "╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
-" NORMAL  local-pg │ Connection failed: password authentication failed for u… EN "
+" NORMAL  local-pg │ Connection failed: password authentication faile… · :msg EN "

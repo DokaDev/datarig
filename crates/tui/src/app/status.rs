@@ -3,6 +3,26 @@
 use super::*;
 
 impl App {
+    /// `:message`: the last message the status bar showed ([`App::last_status`]), whole, in a
+    /// view that wraps it by words (`j`/`k` scroll, `Esc` closes); without one, a line says so.
+    pub(super) fn open_status_message(&mut self) {
+        use super::overlay::{SessionLine, SessionView, Tone};
+        let Some(text) = self.last_status.clone() else {
+            return self.flash(Notice::new(Label::StatusNoMessage, Level::Info));
+        };
+        let v = SessionView {
+            title: self.i18n.label(Label::StatusMessageTitle),
+            head: Vec::new(),
+            lines: vec![SessionLine::Text(text, Tone::Strong)],
+            foot: SessionLine::Text(String::new(), Tone::Muted),
+            scroll: 0,
+            max_scroll: 0,
+            buttons: Default::default(),
+        };
+        self.overlays.close(OverlayKind::Commands);
+        self.overlays.push(Overlay::SessionView(v));
+    }
+
     /// Message for the status bar: transient > running > last status.
     /// The shorter forms of the notice the status line shows, longest first (none while it
     /// shows something else, or a notice flashed without them).
@@ -30,7 +50,10 @@ impl App {
             self.transient = None;
         }
         if let Some((m, _)) = &self.transient {
-            return Some((m.render(&self.i18n), m.level, false));
+            let shown = m.render(&self.i18n);
+            // A notice fades: `:message` shows it whole after.
+            self.last_status = Some(shown.to_string());
+            return Some((shown, m.level, false));
         }
         // An Apply waits for the counts of its rows.
         if let Some(text) = self.apply_wait_text() {

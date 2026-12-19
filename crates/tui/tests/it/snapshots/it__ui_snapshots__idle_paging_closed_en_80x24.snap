@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/ui_snapshots.rs
+assertion_line: 1424
 expression: backend
 ---
 "╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
@@ -25,4 +26,4 @@ expression: backend
 "│                      ││  7 │    6                    ││                      │"
 "│                      ││ Showing 500 rows · paging cl…││                      │"
 "╰──────────────────────╯╰──────────────────────────────╯╰──────────────────────╯"
-" NORMAL  local-pg │ Showing 500 rows · paging closed: n runs the SELECT aga… EN "
+" NORMAL  local-pg │ Showing 500 rows · paging closed: n runs the SEL… · :msg EN "

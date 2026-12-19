@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/flows_run_feedback.rs
+assertion_line: 441
 expression: backend
 ---
 "╭ Explorer ────────────╮ 1 console 1 ×  +                                       "
@@ -25,4 +26,4 @@ expression: backend
 "│                      ││                                                      │"
 "│                      ││                                                      │"
 "╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
-" NORMAL  local-pg │ Statement 2 of 3 failed (SELECT 2 FROM t…): ERROR: rela… EN "
+" NORMAL  local-pg │ Statement 2 of 3 failed (SELECT 2 FROM t…): ERRO… · :msg EN "

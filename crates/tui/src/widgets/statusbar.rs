@@ -125,6 +125,9 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         Some(_) => app.selection_summary_forms().into_iter().skip(1).collect(),
         None => app.status_shorter(),
     };
+    // A notice of its own (not a running line, a preview or a summary): cut, it says where it
+    // is whole.
+    let notice = summary.is_none() && preview.is_none() && matches!(status, Some((_, _, false)));
     let status = match summary.or(preview) {
         Some(p) => Some((p, Level::Info, false)),
         None => status,
@@ -253,18 +256,31 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         msg_segs.push((tip, Style::new().fg(th.fg_dim).bg(th.surface)));
     }
     let mut used = 0;
+    let mut cut = None;
     for (s, st) in msg_segs {
         let room = msg_room.saturating_sub(used);
+        // Whole, for `:message`.
+        let whole = s.clone();
         // Too long: its longest shorter form that fits, else the shortest.
         let s = match shorter.iter().find(|f| width(f) <= room) {
             _ if width(&s) <= room || shorter.is_empty() => s,
             Some(f) => f.clone(),
             None => shorter.last().cloned().unwrap_or(s),
         };
-        // Cut in the middle: the end of a message says what to do.
-        let c = clip_middle(&s, room);
+        // Cut in the middle: the end of a message says what to do. A notice cut says where it
+        // is whole (`:message`), where there is room for that and some of it.
+        let c = if notice && width(&s) > room && room >= width(CUT_MORE) + CUT_MIN {
+            cut = Some(whole);
+            format!("{}{CUT_MORE}", clip_middle(&s, room - width(CUT_MORE)))
+        } else {
+            clip_middle(&s, room)
+        };
         used += width(&c);
         segs.push((c, st));
+    }
+    // A notice shown cut (its shortest form too) is the one `:message` shows whole.
+    if cut.is_some() {
+        app.last_status = cut;
     }
     // Where the message is (a click on the explorer's export's line shows its view).
     let before: usize = segs.iter().map(|(s, _)| width(s)).sum::<usize>() - used;
@@ -291,6 +307,12 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
 
 /// The columns of the connection's name a long message leaves it.
 const NAME_MIN: usize = 8;
+
+/// The columns of a cut message shown before the mark that says where it is whole.
+const CUT_MIN: usize = 12;
+
+/// The mark after a message cut: the command that shows it whole, a name in every language.
+const CUT_MORE: &str = " · :msg";
 
 /// The mode badge at the left end of the status bar and its style (lualine style): NORMAL,
 /// INSERT and VISUAL (V-LINE by line) in their colors, COMMAND while the `:` command line is
@@ -338,4 +360,28 @@ pub(crate) fn draw_lang(app: &App, seg: &str, area: Rect, buf: &mut Buffer) -> u
     }
     buf.set_stringn(x + hint_w as u16, area.y, &lang, width(&lang), style);
     x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Notice;
+    use datarig_i18n::{Lang, Msg};
+
+    /// A notice whose shortest form is cut too ends with the mark, and `:message` keeps the
+    /// notice whole, not that form.
+    #[test]
+    fn a_notice_cut_in_its_shortest_form_is_kept_whole() {
+        let mut app = App::new(&datarig_core::config::Config::default(), None, Lang::En);
+        let whole = Msg::EditPasteRefused { reason: "the whole reason, with every detail it has; ".repeat(3) };
+        let short = Msg::EditPasteRefused { reason: "the short reason, still too long for the bar; ".repeat(2) };
+        app.transient = Some((Notice::new(whole.clone(), Level::Info), std::time::Instant::now()));
+        app.transient_shorter = Some((whole.clone(), vec![short]));
+        let area = Rect::new(0, 0, 80, 1);
+        let mut buf = Buffer::empty(area);
+        draw_status(&mut app, area, &mut buf);
+        let line: String = (0..80).map(|x| buf[(x, 0)].symbol().to_string()).collect();
+        assert!(line.contains("Not pasted: the short reason") && line.contains(" · :msg"), "{line}");
+        assert_eq!(app.last_status, Some(app.i18n.msg(&whole).to_string()));
+    }
 }

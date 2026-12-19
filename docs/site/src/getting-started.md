@@ -134,6 +134,12 @@ typed). Questions you open with a key take keys at once.
 **Remapping keys.** `[keymap.<context>]` tables in the config file bind keys to action ids, or
 unbind them with `"none"`; see the [keybindings reference](reference/keybindings.md).
 
+### Long messages
+
+A message too long for the status bar is cut there, and ends with ` · :msg`: `:message` (or
+`:msg`) shows it whole, wrapped, in a small view (`j`/`k` scroll, `Esc` closes). It keeps the
+last message that fades from the bar, or the last one the bar showed cut, also once it went.
+
 ### Tips
 
 By default a dim line about a key shows where the screen is empty anyway: the workspace without

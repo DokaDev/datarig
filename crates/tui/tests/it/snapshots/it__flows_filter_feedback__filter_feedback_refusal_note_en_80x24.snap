@@ -25,4 +25,4 @@ expression: backend
 "│                      ││ Filter refused: lower2: not known to be free of side │"
 "│                      ││ effects (read-only connection)                       │"
 "╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
-" local-pg  READ-ONLY  │ Filter refused: lower2: not … (read-only connection) EN "
+" local-pg  READ-ONLY  │ Filter refused: lower… (read-only connection) · :msg EN "

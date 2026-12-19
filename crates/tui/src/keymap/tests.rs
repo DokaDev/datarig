@@ -150,6 +150,8 @@ fn default_table_is_conflict_free() {
         "app.whats_new",
         // `:update`; the notice comes by itself at launch.
         "app.update",
+        // `:message`; a message cut in the status bar names it.
+        "app.status_message",
     ];
     for s in action::REGISTRY {
         let bound = km.bindings().iter().any(|b| b.target == Target::Action(s.action));

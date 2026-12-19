@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/flows_table_estimate.rs
+assertion_line: 248
 expression: backend
 ---
 "╭ Explorer ────────────╮ 1 console 1 ×  2 shop.users = ×  +                     "
@@ -25,4 +26,4 @@ expression: backend
 "│                      ││ 16 │   15                                            │"
 "│                      ││ Showing the first 500 rows only · this statement is …│"
 "╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
-" local-pg │ Rows are not counted for you: it calls a function that is not a… EN "
+" local-pg │ Rows are not counted for you: it calls a function that i… · :msg EN "
