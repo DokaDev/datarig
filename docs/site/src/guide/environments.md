@@ -217,10 +217,13 @@ has no functions of its own to allow, and read-only SQL Server profiles do not c
 The built-ins PostgreSQL 18 adds (`uuidv7`, `uuidv4`, …) run on read-only profiles when the
 call names `pg_catalog`: `pg_catalog.uuidv7()`. On PostgreSQL 18 that is the built-in; on an
 older server `pg_catalog` has no such function, so the call fails. Without `pg_catalog`
-(`uuidv7()`) the call is refused, since on an older server it may find a function of that name
-in another schema, and the refusal says how to call it; to allow the unqualified call, add the
-name to `read_only_functions`. The server's version plays no part. Those of them that act on the
-server (writing or resetting statistics, listing its files) are refused however they are called.
+(`uuidv7()`) the call runs only where the tab's session reported PostgreSQL 18 or later and
+reaches the server directly (not through a pooler, which may hand the statement to another
+server): there it is trusted as any older built-in called without a schema is. Elsewhere it is
+refused, since on an older server it may find a function of that name in another schema, and
+the refusal says how to call it; to allow the unqualified call everywhere, add the name to
+`read_only_functions`. Those of them that act on the server (writing or resetting statistics,
+listing its files) are refused however they are called.
 
 ## Paging and locks
 

@@ -1046,6 +1046,47 @@ fn newer_built_ins_run_on_read_only_qualified_with_pg_catalog() {
     assert_eq!(run(&mut h, sql), [sql]);
 }
 
+/// A built-in PostgreSQL 18 adds runs on read-only without its schema too (`uuidv7()`) only
+/// where the tab's own session reported version 18 or later and reaches the server directly:
+/// that server runs the statement. Behind a pooler, where whether it is direct is not known,
+/// and on PostgreSQL 17 it is refused as before, with the hint.
+#[test]
+fn an_unqualified_newer_built_in_runs_where_the_session_is_on_pg_18_directly() {
+    use datarig_core::engine::{Fact, Topology, Version, Why};
+    let facts = |major: u16, topology: Fact<Topology>| {
+        let mut f = (*pg_facts()).clone();
+        f.version = Fact::Known(Version::new(major, 1, 0));
+        f.topology = topology;
+        std::sync::Arc::new(f)
+    };
+    let sql = "SELECT uuidv7()";
+    let hint = "It is a built-in of PostgreSQL 18: call it as pg_catalog.uuidv7() or add it to read_only_functions";
+    for (major, topology, runs) in [
+        (18, Fact::Known(Topology::Direct), true),
+        (19, Fact::Known(Topology::Direct), true),
+        (18, Fact::Known(Topology::Pooled), false),
+        (18, Fact::Unknown(Why::NotChecked), false),
+        (17, Fact::Known(Topology::Direct), false),
+    ] {
+        let mut h = connected(Some("prod"), Lang::En);
+        // The tab's session opens and says what its server is.
+        assert_eq!(run(&mut h, "SELECT 1"), ["SELECT 1"]);
+        h.tab_db(0, DbEvent::Server(facts(major, topology.clone())));
+        done(&mut h);
+        let what = format!("{major} {topology:?}");
+        match runs {
+            true => assert_eq!(run(&mut h, sql), [sql], "{what}"),
+            false => {
+                assert!(run(&mut h, sql).is_empty(), "{what}: nothing is sent");
+                assert_eq!(status(&h), Some(refused_call_with("prod", "uuidv7", sql, hint)), "{what}");
+            }
+        }
+    }
+    // Before the session said anything: refused.
+    let mut h = connected(Some("prod"), Lang::En);
+    assert!(run(&mut h, sql).is_empty());
+}
+
 /// While the functions of the extensions an environment allows are not read, a call that is
 /// not a built-in is refused, saying so.
 #[test]

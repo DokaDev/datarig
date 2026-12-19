@@ -161,7 +161,18 @@ impl App {
             cx.extensions = self.extension_lookup(tab, pid, &rules.read_only_extensions);
             cx.wanted_extensions = rules.read_only_extensions;
         }
+        cx.unqualified_18 = self.runs_on_pg18_directly(tab);
         cx
+    }
+
+    /// Whether tab `tab`'s open session reported PostgreSQL 18 or later and reaches the server
+    /// directly (not a pooler, nor not known): the server that runs its statements is the one
+    /// that reported the version, so the built-ins it adds are that server's.
+    fn runs_on_pg18_directly(&self, tab: TabId) -> bool {
+        let Some(facts) = self.tabs.get(tab).and_then(|t| t.exec.current_facts()) else { return false };
+        facts.engine() == datarig_core::engine::EngineId::Postgres
+            && matches!(facts.version, Fact::Known(v) if v.major >= 18)
+            && facts.topology == Fact::Known(datarig_core::engine::Topology::Direct)
     }
 
     /// What a filter of tab `tab` may run on its profile (`datarig_core::query::check_filter_in`): the

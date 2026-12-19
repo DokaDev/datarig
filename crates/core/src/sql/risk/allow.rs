@@ -38,6 +38,11 @@ pub struct ReadOnlyContext {
     pub extensions: ExtensionLookup,
     /// The extensions the environment allows (`read_only_extensions`), as written.
     pub wanted_extensions: Vec<String>,
+    /// PostgreSQL: the built-ins PostgreSQL 18 adds ([`BUILTINS_18`]) run called without a
+    /// schema too (`uuidv7()`): the session that runs the statement reported version 18 or later
+    /// and reaches the server directly, so that server is the one that reported it. Such a call
+    /// is then trusted as every PostgreSQL 17 built-in called without a schema is.
+    pub unqualified_18: bool,
 }
 
 /// What the database's catalog says of the extensions an environment allows on read-only
@@ -102,10 +107,12 @@ pub enum CallHint {
 impl ReadOnlyContext {
     /// Whether a PostgreSQL call by `name` (its names as the parse tree gives them: `["f"]`,
     /// `["s", "f"]`, `["db", "s", "f"]`) may run: a built-in PostgreSQL 18 adds called in
-    /// `pg_catalog` (also with a database), or an allowed function.
+    /// `pg_catalog` (also with a database), or without a schema where the session runs on such a
+    /// server ([`ReadOnlyContext::unqualified_18`]); or an allowed function.
     pub fn lets_run(&self, name: &[String]) -> bool {
         let newer = matches!(name, [s, f] | [_, s, f] if s == "pg_catalog" && builtin_18(f));
-        newer || self.allows(name)
+        let bare = matches!(name, [f] if self.unqualified_18 && builtin_18(f));
+        newer || bare || self.allows(name)
     }
 
     /// Whether the environment allows a PostgreSQL call by `name`: in `read_only_functions`, or
