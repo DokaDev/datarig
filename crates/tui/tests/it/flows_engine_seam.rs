@@ -608,19 +608,20 @@ fn edit_none_is_stored_before_connected() {
     assert!(h.sent().is_empty(), "nothing asked of the server");
 }
 
-/// The Startup SQL of a MySQL-family profile is judged before any server answered, so it is
-/// read as on MySQL and on MariaDB: a call MariaDB does not provide (`BIN_TO_UUID`,
-/// `ANY_VALUE`) and one MySQL does not (`` `POINT`(1, 2) ``, quoted: a stored function's name
-/// there, MariaDB's own constructor) each refuse the connect on a `mysql` and on a `mariadb`
-/// profile alike; a call both provide opens the session with it.
+/// The Startup SQL of a MySQL-family profile is judged before any server answered, and either
+/// engine may answer a `mysql` or a `mariadb` profile: a call only one of them provides
+/// (`BIN_TO_UUID`, `ANY_VALUE`: MySQL's; `` `POINT`(1, 2) ``, quoted: MariaDB's own constructor,
+/// a stored function's name on MySQL) opens the session with it, whose driver judges it again on
+/// the server's own engine before it is sent; a call neither provides refuses the connect.
 #[test]
-fn startup_sql_of_a_mysql_family_profile_is_read_as_mysql_and_mariadb() {
+fn startup_sql_of_a_mysql_family_profile_is_taken_when_either_engine_takes_it() {
     for key in ["mysql", "mariadb"] {
         for (sql, connects) in [
-            ("SET @x = BIN_TO_UUID(UUID_TO_BIN(UUID()))", false),
-            ("SET @x = ANY_VALUE(1)", false),
-            ("SET @p = `POINT`(1, 2)", false),
+            ("SET @x = BIN_TO_UUID(UUID_TO_BIN(UUID()))", true),
+            ("SET @x = ANY_VALUE(1)", true),
+            ("SET @p = `POINT`(1, 2)", true),
             ("SET @x = UUID()", true),
+            ("SET @x = zz_no_such_function(1)", false),
         ] {
             let p = ConnectionConfig {
                 name: "local-my".into(),

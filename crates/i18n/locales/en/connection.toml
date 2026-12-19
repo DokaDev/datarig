@@ -296,6 +296,8 @@
 "tunnel_form.hint" = "profiles that pick it share one SSH connection"
 "tunnel.save_as_with_source_change" = "Save the change of the password storage first, then save this SSH tunnel as a preset"
 "db.session_sql" = "statement {index} the session starts with failed: {error} ({sql})"
+"db.startup_refused" = "this server's engine does not take it as a start-up setting: {why}"
+"db.startup_read_only" = "this server's engine reads it as one a read-only profile may not run: {what}"
 "test.session_ok" = { one = "Startup SQL “{name}” applied on {profile} ({count} statement); the test session was closed", other = "Startup SQL “{name}” applied on {profile} ({count} statements); the test session was closed" }
 "test.session_pooled" = "Startup SQL “{name}” checked on {profile} behind a connection pooler: its settings go in each transaction; the test session was closed"
 "test.session_no_profile" = "No profile uses {dbms}: nothing to test the Startup SQL with"

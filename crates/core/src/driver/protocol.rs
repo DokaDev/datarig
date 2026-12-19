@@ -495,6 +495,15 @@ pub enum DbError {
     /// runs outside a transaction would run as the login role). Comes as
     /// [`DbError::SessionSql`]'s error; nothing was sent.
     PooledIdentity,
+    /// MySQL / MariaDB: a start-up statement the server's own engine does not take as a start-up
+    /// setting (checked before it is sent, once the session has said which server it is; the
+    /// profile's plan took it for the other engine). Comes as [`DbError::SessionSql`]'s error;
+    /// nothing was sent.
+    StartupRefused(crate::sql::risk::SetProblem),
+    /// MySQL / MariaDB: a start-up statement of a read-only profile the server's own engine
+    /// reads as one a read-only session may not run. Comes as [`DbError::SessionSql`]'s error;
+    /// nothing was sent.
+    StartupReadOnly(crate::sql::risk::ReadOnlyBlock),
 }
 
 /// Why a request to stop the running statement did not stop it ([`DbError::CancelNotTaken`]).
@@ -606,6 +615,8 @@ impl DbError {
             | DbError::ValuesMayBeCut
             | DbError::CancelUnconfirmed
             | DbError::PooledIdentity
+            | DbError::StartupRefused(_)
+            | DbError::StartupReadOnly(_)
             | DbError::CancelNotTaken(
                 CancelFailure::Refused
                 | CancelFailure::KeptSending

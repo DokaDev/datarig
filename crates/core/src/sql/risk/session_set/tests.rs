@@ -352,13 +352,29 @@ fn an_allowed_statement_says_what_it_sets() {
 }
 
 /// The server is not known before the session opens: a start-up setting that calls a function
-/// MariaDB does not provide is read as on MariaDB too, where that name is a stored function's.
+/// only one engine provides (`BIN_TO_UUID`, `ANY_VALUE`: MySQL's) is taken for the profile's plan,
+/// and judged again on the engine's own lists once the session has said which server it is: on
+/// MySQL it runs; on MariaDB, where that name is a stored function's, it is refused, as it is on
+/// a server whose reports disagree on which it is.
 #[test]
-fn mysql_start_up_settings_count_calls_as_on_mariadb_too() {
-    for sql in ["SET @x = ANY_VALUE(1)", "SET @x = BIN_TO_UUID(UUID_TO_BIN(UUID()))", "SET @p = POINT()"] {
-        assert_eq!(mysql(sql).err(), Some(SetProblem::Writes), "{sql}");
+fn mysql_start_up_settings_are_judged_on_the_servers_own_engine() {
+    use crate::sql::risk::mysql::{Judged, session_set_on_server};
+    for sql in ["SET @x = ANY_VALUE(1)", "SET @x = BIN_TO_UUID(UUID_TO_BIN(UUID()))"] {
+        assert!(mysql(sql).is_ok(), "{sql}: either engine may run it");
+        assert!(session_set_on_server(sql, false, Judged::Own).is_ok(), "{sql} on MySQL");
+        assert_eq!(session_set_on_server(sql, true, Judged::Own).err(), Some(SetProblem::Writes), "{sql} on MariaDB");
+        assert_eq!(
+            session_set_on_server(sql, false, Judged::WithSibling).err(),
+            Some(SetProblem::Writes),
+            "{sql} where the server's reports disagree"
+        );
     }
+    // A function neither engine provides is refused before the session opens too.
+    assert_eq!(mysql("SET @x = zz_no_such_function(1)").err(), Some(SetProblem::Writes));
     for sql in ["SET @x = ABS(-1)", "SET @x = UUID()", "SET @p = POINT(1, 2)"] {
         assert!(mysql(sql).is_ok(), "{sql}");
+        for (mariadb, judged) in [(false, Judged::Own), (true, Judged::Own), (false, Judged::WithSibling)] {
+            assert!(session_set_on_server(sql, mariadb, judged).is_ok(), "{sql} {mariadb} {judged:?}");
+        }
     }
 }

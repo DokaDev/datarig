@@ -61,6 +61,27 @@ impl Classifier {
         }
     }
 
+    /// The same classifier judging a MySQL-family session's text on the engines `judged` says
+    /// (the server's reports); the others unchanged.
+    pub fn judged_on(self, judged: Judged) -> Self {
+        match self {
+            Self::MySql(mode, _) => Self::MySql(mode, judged),
+            Self::MariaDb(mode, _) => Self::MariaDb(mode, judged),
+            other => other,
+        }
+    }
+
+    /// [`Classifier::session_set`] for a session whose server has said which engine it is: a
+    /// MySQL-family statement judged on that engine's own lists (both where [`Judged`] says so,
+    /// [`mysql::session_set_on_server`]); the other engines' as before.
+    pub fn session_set_here(&self, sql: &str) -> Result<super::SessionSet, super::SetProblem> {
+        match self {
+            Self::MySql(_, judged) => mysql::session_set_on_server(sql, false, *judged),
+            Self::MariaDb(_, judged) => mysql::session_set_on_server(sql, true, *judged),
+            Self::Pg(_) | Self::Sqlite | Self::Mssql => Self::session_set(self.language(), sql),
+        }
+    }
+
     /// The engines it judges a MySQL-family session's text on; PostgreSQL's, SQLite's and SQL
     /// Server's always their own.
     pub fn judged(&self) -> Judged {
