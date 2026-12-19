@@ -35,7 +35,7 @@
 //! pages. The export then fails, keeping its partial file. A local export cannot be cancelled
 //! while the tab runs another statement (the cancel is that statement's).
 
-use super::copy::{CopyWhat, Intent};
+use super::copy::{Block, CopyWhat, Intent};
 use super::tabs::TableRef;
 use super::*;
 use datarig_core::driver::keys::{Generated, InsertPlan, insert_source, update_source};
@@ -715,6 +715,19 @@ pub fn parse_args(arg: &str) -> Result<ExportArgs, ArgsError> {
     Ok(out)
 }
 
+/// Whether `rs`'s pending changes keep an export of `b` in `scope` from writing its rows as
+/// read: any pending change does, but for a selection, only one of its own cells (a cell of it
+/// set, a row of it marked to be deleted).
+pub(super) fn pending_in(rs: &ResultSet, scope: ExportScope, b: &Block) -> bool {
+    let batch = &rs.edit.batch;
+    match scope {
+        ExportScope::Selection => {
+            batch.rows().any(|(r, e)| b.rows.contains(&r) && (e.delete || e.set.keys().any(|c| b.cols.contains(c))))
+        }
+        ExportScope::Fetched | ExportScope::All => !batch.is_empty(),
+    }
+}
+
 impl App {
     /// What `:export [format] [all|fetched|selection] [path]` asks for: the format from the
     /// path's extension when it is not named (CSV without a path), every row by default, the
@@ -840,7 +853,7 @@ impl App {
             let Results::Rows(rs) = &t.results else { return };
             // The rows held are written as read, not as the grid shows them over pending or
             // applied changes: refused. Every row read again holds the applied ones.
-            if !db && !rs.edit.batch.is_empty() {
+            if !db && pending_in(rs, req.scope, &b) {
                 return self.flash(Notice::new(Label::ExportEditedPending, Level::Warning));
             }
             if !db && rs.edit.applied.is_some() {

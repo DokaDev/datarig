@@ -788,6 +788,26 @@ fn the_search_line_keeps_the_paging_state_in_short() {
     }
 }
 
+/// A result with new rows: the line says they are not searched with the paging state, not in
+/// place of it, and alone where both do not fit.
+#[test]
+fn the_search_line_says_new_rows_are_not_searched_with_the_paging_state() {
+    let mut h = numbers(500, true);
+    h.app.tab_mut().exec.paging = Paging::Released;
+    h.app.tab_mut().exec.rerun_ok = true;
+    if let Results::Rows(rs) = &mut h.app.tab_mut().results {
+        rs.edit.batch.add(0, None, vec![datarig_core::edit::Value::Default]);
+    }
+    h.keys("/");
+    h.type_text("^42$");
+    h.key(KeyCode::Enter);
+    let line = strip_at(&mut h, 160, 40);
+    assert!(line.contains(" 1/1 next page re-runs \u{b7} new rows not searched "), "{line:?}");
+    // Where both do not fit, the paging state stays.
+    let line = strip_at(&mut h, 120, 40);
+    assert!(line.contains(" 1/1 next page re-runs ") && !line.contains("new rows"), "{line:?}");
+}
+
 /// The part of the line under the grid that is the grid's (between its pane's borders).
 fn search_part(h: &mut Harness) -> String {
     let line = strip_at(h, 80, 24);

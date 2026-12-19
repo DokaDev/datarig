@@ -1468,3 +1468,38 @@ fn ctrl_a_on_an_empty_result_selects_nothing() {
     assert!(!h.status(160, 45).contains("Selecting"));
     h.draw(160, 45);
 }
+
+/// A large selection of one column, copied after the question, is that column: not whole rows.
+#[test]
+fn a_large_one_column_selection_copies_that_column() {
+    use datarig_core::driver::DbEvent;
+    let mut h = Harness::connected(Lang::En);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.ctrl('e');
+    let rows: Vec<Vec<Option<String>>> =
+        (0..10_001).map(|i| vec![Some(i.to_string()), Some(format!("t{i}"))]).collect();
+    let columns = Some(vec![meta("n", "int4", true, false), meta("t", "text", false, false)]);
+    h.db(DbEvent::Page { id: 1, columns, rows, more: false, elapsed: std::time::Duration::ZERO });
+    h.key(KeyCode::Tab);
+    for answer in ["y", "Enter"] {
+        // The column t, from its header.
+        h.draw(160, 45);
+        let (g, hy) = (h.app.tab().grid.hit_cols.clone(), h.app.tab().grid.header_y);
+        let none = KeyModifiers::NONE;
+        left_at(&mut h, MouseEventKind::Down(MouseButton::Left), g[1].0 + 1, hy, none);
+        left_at(&mut h, MouseEventKind::Drag(MouseButton::Left), g[1].0 + 2, hy, none);
+        left_at(&mut h, MouseEventKind::Up(MouseButton::Left), g[1].0 + 2, hy, none);
+        h.keys(if answer == "y" { "y" } else { " ryT" });
+        assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "{answer}");
+        match answer {
+            "y" => h.keys("y"),
+            _ => h.key(KeyCode::Enter),
+        }
+        let copied = clip.last().unwrap();
+        let want = 10_002;
+        assert_eq!(copied.lines().count(), want, "{answer}: every row (with the header for TSV with headers)");
+        assert_eq!(copied.lines().take(2).collect::<Vec<_>>(), ["t", "t0"], "{answer}: the column t only");
+        assert!(copied.lines().all(|l| !l.contains('\t')), "{answer}: one column");
+        h.key(KeyCode::Esc);
+    }
+}

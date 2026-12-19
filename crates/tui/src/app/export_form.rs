@@ -542,8 +542,9 @@ impl App {
     fn export_edits_note(&self, f: &ExportForm) -> Option<Notice> {
         let Results::Rows(rs) = &self.tab().results else { return None };
         let what = if f.scope == ExportScope::Selection { CopyWhat::Cell } else { CopyWhat::Every };
-        let db = f.scope == ExportScope::All && self.export_block(what)?.partial;
-        let pending = !rs.edit.batch.is_empty();
+        let b = self.export_block(what)?;
+        let db = f.scope == ExportScope::All && b.partial;
+        let pending = super::export::pending_in(rs, f.scope, &b);
         let label = match (db, pending) {
             (true, true) => Label::ExportPendingLeftOut,
             (false, true) => Label::ExportEditedPending,

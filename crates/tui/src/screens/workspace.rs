@@ -1544,7 +1544,8 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
     // note about the paging goes on that line too, first among what is not searched.
     let mut strip = app.grid_search_strip().filter(|_| area.height > 3);
     if let (Some(s), Some((long, short))) = (strip.as_mut(), &paging_note) {
-        s.notes = vec![(long.to_string(), true), (short.to_string(), true)];
+        let notes = vec![(long.to_string(), true), (short.to_string(), true)];
+        s.notes = crate::app::grid_search::with_new_rows(notes, s.new_rows.as_deref());
     }
     app.layout.grid_area = area;
     // Where the grid's cells were before this frame: laid out otherwise (scrolled, another

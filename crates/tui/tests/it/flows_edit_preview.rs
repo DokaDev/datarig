@@ -2091,6 +2091,44 @@ fn an_export_of_the_rows_held_is_refused_while_they_are_edited() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A selection with no pending change of its own (no cell of it set, no row of it marked to be
+/// deleted) is exported as read; one that holds a change is refused.
+#[test]
+fn a_selection_export_is_refused_only_for_its_own_changes() {
+    let dir = std::env::temp_dir().join(format!("datarig-edit-export-sel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = ready(Lang::En);
+    // Row 1's email set, row 2 marked to be deleted.
+    type_cell(&mut h, "z@x");
+    h.keys("jjD");
+    h.app.transient = None;
+    let export = |h: &mut Harness, keys: &str, name: &str| {
+        h.keys(keys);
+        let path = dir.join(name);
+        h.command(&format!("export csv selection {}", path.display()));
+        let id = h.app.tab().id;
+        let start = std::time::Instant::now();
+        while h.app.exporting(id) && start.elapsed() < Duration::from_secs(10) {
+            h.app.pump_exports(Duration::from_millis(20));
+        }
+        h.key(KeyCode::Esc);
+        (said_text(h), std::fs::read_to_string(&path).ok())
+    };
+    // The ids of rows 1 and 2: no change among them.
+    let (_, file) = export(&mut h, "gg0vj", "ids.csv");
+    assert_eq!(file.as_deref(), Some("id\n1\n2\n"));
+    // The emails of rows 1 and 2: row 1's is set.
+    let refused = "Not exported: this result has pending changes; apply or discard them, or run the query again \
+                   (see Changes)";
+    let (said, file) = export(&mut h, "gg0lvj", "emails.csv");
+    assert_eq!((said.as_str(), file), (refused, None));
+    // Row 3's id: its row is marked to be deleted.
+    let (said, file) = export(&mut h, "gg0jjv", "deleted.csv");
+    assert_eq!((said.as_str(), file), (refused, None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The export dialog says it before Export is pressed: the rows held are refused while some are
 /// pending or applied.
 #[test]
