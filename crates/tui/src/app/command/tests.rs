@@ -105,6 +105,13 @@ fn set_accepts_known_settings_and_values_only() {
     // `on`, from before the tips had modes (the config file reads it so too): always.
     assert_eq!(set("ui.tips=on"), Ok(Setting::Tips(datarig_core::config::Tips::Always)));
     assert_eq!(set("ui.tips=On"), Ok(Setting::Tips(datarig_core::config::Tips::Always)));
+    // `true` and `false`, as the config file takes them (`tips = true`): always, off; the same for
+    // the filter history (`filters = false`).
+    assert_eq!(set("ui.tips=true"), Ok(Setting::Tips(datarig_core::config::Tips::Always)));
+    assert_eq!(set("ui.tips=False"), Ok(Setting::Tips(datarig_core::config::Tips::Off)));
+    use datarig_core::config::FilterHistory;
+    assert_eq!(set("history.filters=true"), Ok(Setting::FilterHistory(FilterHistory::On)));
+    assert_eq!(set("history.filters=false"), Ok(Setting::FilterHistory(FilterHistory::Off)));
     assert_eq!(set("editor.run_hints=off"), Ok(Setting::RunHints(datarig_core::config::RunHints::Off)));
     assert_eq!(set("explorer.size_heat=off"), Ok(Setting::SizeHeat(datarig_core::config::SizeHeat::Off)));
     assert_eq!(set("explorer.size_heat=5"), Ok(Setting::SizeHeat(datarig_core::config::SizeHeat::Five)));
