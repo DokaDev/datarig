@@ -128,6 +128,11 @@ impl RiskRules for SqliteRisk {
         FilterCalls { allowed: &[], refused: &[] }
     }
 
+    /// Never: no list of the engine's built-ins depends on the server's version.
+    fn newer_builtins_unqualified(&self, _: &crate::engine::ServerFacts) -> bool {
+        false
+    }
+
     /// Never: no sibling engine runs it.
     fn refuses_m_bang(&self, _: Judged) -> bool {
         false

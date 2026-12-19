@@ -80,6 +80,11 @@ impl RiskRules for MariadbRisk {
         family_filter_calls()
     }
 
+    /// Never: no list of the engine's built-ins depends on the server's version.
+    fn newer_builtins_unqualified(&self, _: &crate::engine::ServerFacts) -> bool {
+        false
+    }
+
     /// Always: MariaDB runs what the comment holds.
     fn refuses_m_bang(&self, _: Judged) -> bool {
         true

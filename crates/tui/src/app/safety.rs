@@ -165,14 +165,12 @@ impl App {
         cx
     }
 
-    /// Whether tab `tab`'s open session reported PostgreSQL 18 or later and reaches the server
-    /// directly (not a pooler, nor not known): the server that runs its statements is the one
-    /// that reported the version, so the built-ins it adds are that server's.
+    /// Whether tab `tab`'s open session found its server to be one whose newer built-ins run
+    /// unqualified on read-only, as its engine's rules say (PostgreSQL 18 or later, reached
+    /// directly: the server that runs its statements is the one that reported the version).
     fn runs_on_pg18_directly(&self, tab: TabId) -> bool {
         let Some(facts) = self.tabs.get(tab).and_then(|t| t.exec.current_facts()) else { return false };
-        facts.engine() == datarig_core::engine::EngineId::Postgres
-            && matches!(facts.version, Fact::Known(v) if v.major >= 18)
-            && facts.topology == Fact::Known(datarig_core::engine::Topology::Direct)
+        facts.engine().spec().risk.newer_builtins_unqualified(facts)
     }
 
     /// What a filter of tab `tab` may run on its profile (`datarig_core::query::check_filter_in`): the

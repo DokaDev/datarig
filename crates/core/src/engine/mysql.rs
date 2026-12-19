@@ -78,6 +78,11 @@ impl RiskRules for MysqlRisk {
         family_filter_calls()
     }
 
+    /// Never: no list of the engine's built-ins depends on the server's version.
+    fn newer_builtins_unqualified(&self, _: &crate::engine::ServerFacts) -> bool {
+        false
+    }
+
     /// On a session whose reports name MariaDB too.
     fn refuses_m_bang(&self, j: Judged) -> bool {
         match j {

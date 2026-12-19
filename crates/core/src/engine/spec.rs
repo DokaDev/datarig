@@ -126,6 +126,12 @@ pub trait RiskRules: Sync {
     /// The calls a table's filter may make without asking, and those it may not make.
     fn filter_calls(&self) -> FilterCalls;
 
+    /// Whether a read-only profile lets the built-ins of a newer server version than the
+    /// classifier's lists run when called without a schema, on a session that found its server
+    /// to be `facts` (PostgreSQL: version 18 or later, reached directly, so the server that runs
+    /// the statement is the one that reported it; [`crate::sql::risk::ReadOnlyContext::unqualified_18`]).
+    fn newer_builtins_unqualified(&self, facts: &crate::engine::ServerFacts) -> bool;
+
     /// Whether a session of the engine judged on `j` refuses text the user wrote that holds
     /// MariaDB's own executable comment, `/*M!` ([`crate::sql::lexer::mysql::has_m_bang`]):
     /// where MariaDB may be the server that runs it, which reads what such a comment holds.
