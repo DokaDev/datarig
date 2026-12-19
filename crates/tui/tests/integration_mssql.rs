@@ -1654,14 +1654,14 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
     let Some(url) = url("the_explorer_exports_tables_as_a_table_tab_does") else { return };
     let _schema = SCHEMA.write().await;
     let rows = "SELECT n, CASE WHEN n % 7 = 0 THEN NULL ELSE NCHAR(54620) + N', \"' + CAST(n AS nvarchar(10)) END, \
-                n * 1.25, DATEADD(minute, n, CAST('2026-01-01' AS datetime2(6))), CAST(n % 2 AS bit) \
+                n * 1.25, DATEADD(minute, n, CAST('2026-01-01 00:00:00.1234567' AS datetime2(7))), CAST(n % 2 AS bit), \
+                CAST('23:59:59.9999999' AS time(7)), CAST('9999-12-31 23:59:59.9999999+14:00' AS datetimeoffset(7)) \
                 FROM (SELECT TOP 1200 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n \
                 FROM sys.all_objects a CROSS JOIN sys.all_objects b) g";
     setup(&url, &[DROP_TABLES_EXPORT]).await;
     let _drop = DropTablesExport(url.clone());
-    // `datetime2(6)`: a value of 100 ns steps does not fit Parquet's timestamp (the tab's export
-    // refuses it the same).
-    let cols = "(id int{key}, v nvarchar(40) NULL, n decimal(10, 2), at datetime2(6), ok bit)";
+    // 100 ns steps (the types' default): every digit is kept, as nanoseconds or as text.
+    let cols = "(id int{key}, v nvarchar(40) NULL, n decimal(10, 2), at datetime2, ok bit, t time, o datetimeoffset)";
     setup(
         &url,
         &[
@@ -1726,6 +1726,14 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
     }
     let csv = std::fs::read_to_string(dir.join("job-csv").join("zz_k.csv")).unwrap();
     assert_eq!(csv.lines().count(), 1_201);
+    let parquet = std::fs::read(dir.join("job-parquet").join("zz_k.parquet")).unwrap();
+    let f = datarig_export_formats::parquet::read::file(&parquet).unwrap();
+    use datarig_export_formats::parquet::read::Field;
+    let first = &f.rows[0];
+    assert_eq!(f.rows.len(), 1_200);
+    assert_eq!(first[3], Field::Str("2026-01-01 00:01:00.1234567".into()));
+    assert_eq!(first[5], Field::Long(86_399_999_999_900));
+    assert_eq!(first[6], Field::Str("9999-12-31 23:59:59.9999999+14:00".into()));
     app.dispatch(datarig_tui::app::action::Action::Quit);
     let _ = std::fs::remove_dir_all(&dir);
 }

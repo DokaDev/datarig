@@ -62,6 +62,9 @@ fn columns_have_their_types() {
         (K::TimestampTz, "timestamptz", Physical::Timestamp { utc: true }),
         // MySQL's: the time shown in the session's zone, no offset.
         (K::TimestampTz, "timestamp", Physical::Timestamp { utc: false }),
+        // SQL Server's: an offset (with 7 digits of a second, the first rows make it text).
+        (K::TimestampTz, "datetimeoffset", Physical::Timestamp { utc: true }),
+        (K::Timestamp, "datetime2", Physical::Timestamp { utc: false }),
         (K::Bytes, "bytea", Physical::Bytes),
         (K::Decimal, "numeric", Physical::Text),
         (K::Json, "jsonb", Physical::Text),
@@ -476,4 +479,77 @@ fn unsigned_64_bit_statistics_order_as_unsigned() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// SQL Server's `time`, `datetime2` and `datetimeoffset` hold 100 ns, every value of a column
+/// with as many digits as its type: the first rows decide the type. With 7 digits a time is in
+/// nanoseconds and a timestamp its text, every digit kept; with fewer, as before.
+#[test]
+fn sql_server_times_of_100_ns_keep_every_digit() {
+    use ValueKind as K;
+    let columns = [
+        col("t7", K::Time, "time"),
+        col("d7", K::Timestamp, "datetime2"),
+        col("o7", K::TimestampTz, "datetimeoffset"),
+        col("t3", K::Time, "time"),
+        col("d6", K::Timestamp, "datetime2"),
+        col("o0", K::TimestampTz, "datetimeoffset"),
+    ];
+    let rows: Vec<Row> = vec![
+        vec![None, None, None, None, None, None],
+        vec![
+            Some("23:59:59.9999999"),
+            Some("9999-12-31 23:59:59.9999999"),
+            Some("0001-01-01 00:00:00.0000001+14:00"),
+            Some("12:00:00.500"),
+            Some("2026-01-02 03:04:05.123456"),
+            Some("2026-01-02 03:04:05+09:00"),
+        ],
+        vec![Some("00:00:00.0000001"), Some("2026-01-02 03:04:05.1234567"), None, None, None, None],
+    ];
+    let (f, _) = file(&columns, &rows, |w| w);
+    let schema: Vec<(PhysicalType, Option<LogicalType>)> =
+        f.columns.iter().map(|c| (c.physical, c.logical.clone())).collect();
+    let time = |unit| Some(LogicalType::Time(TimeType { is_adjusted_to_u_t_c: false, unit }));
+    let stamp = |u| Some(LogicalType::Timestamp(TimestampType { is_adjusted_to_u_t_c: u, unit: TimeUnit::MICROS }));
+    assert_eq!(
+        schema,
+        vec![
+            (PhysicalType::INT64, time(TimeUnit::NANOS)),
+            (PhysicalType::BYTE_ARRAY, Some(LogicalType::String)),
+            (PhysicalType::BYTE_ARRAY, Some(LogicalType::String)),
+            (PhysicalType::INT64, time(TimeUnit::MICROS)),
+            (PhysicalType::INT64, stamp(false)),
+            // An offset: made UTC.
+            (PhysicalType::INT64, stamp(true)),
+        ]
+    );
+    let r = &f.rows[1];
+    assert_eq!(r[0], Field::Long(86_399_999_999_900));
+    assert_eq!(r[1], s("9999-12-31 23:59:59.9999999"));
+    assert_eq!(r[2], s("0001-01-01 00:00:00.0000001+14:00"));
+    assert_eq!(r[3], Field::TimeMicros(43_200_500_000));
+    assert_eq!(r[4], Field::TimestampMicros(micros(20_455, 3, 4, 5, 123_456)));
+    assert_eq!(r[5], Field::TimestampMicros(micros(20_454, 18, 4, 5, 0)));
+    assert_eq!(f.rows[2][0], Field::Long(100));
+    assert_eq!(f.rows[2][1], s("2026-01-02 03:04:05.1234567"));
+    assert!(f.rows[0].iter().all(|v| *v == Field::Null));
+}
+
+/// A column whose first rows are all NULL keeps the type of its kind: a later value of 7 digits
+/// does not fit, the rows before it kept.
+#[test]
+fn a_time_of_100_ns_after_first_rows_of_null_does_not_fit() {
+    let columns = [col("d", ValueKind::Timestamp, "datetime2")];
+    let mut w = ParquetWriter::new(&columns, Vec::new()).unwrap();
+    w.rows(&[vec![None]]).unwrap();
+    assert_eq!(w.physical(), [Physical::Timestamp { utc: false }]);
+    let e = w.rows(&[vec![Some("2026-01-02 03:04:05.1234567")]]).unwrap_err();
+    assert_eq!(BadValue::of(&e).map(|b| (b.row, b.parquet_type)), Some((2, "TIMESTAMP")));
+    w.end().unwrap();
+    assert_eq!(read::file(&w.into_inner().unwrap()).unwrap().rows, [vec![Field::Null]]);
+    // No rows: the file has the schema of the kinds.
+    let mut w = ParquetWriter::new(&columns, Vec::new()).unwrap();
+    w.end().unwrap();
+    assert!(read::file(&w.into_inner().unwrap()).unwrap().rows.is_empty());
 }
