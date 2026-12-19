@@ -9,14 +9,18 @@
 //! * A statement before the last runs to its end: its rows come page by page (`StepRows`), then
 //!   its outcome (`Finished`). The last one answers the run: its first page (`Page`) or its
 //!   outcome (`Done`).
-//! * A result with more rows than a page is held: its response stays where it stopped, and
+//! * A plain read's result with more rows than a page, paged without holding
+//!   (`PagingMode::NoHold`) while no transaction is open: its request ends right after the first
+//!   page and the row that says more follow (`Released` comes before the page; the rest of the
+//!   response is stopped, as at the cap), so no request, and no lock its statement took, is left
+//!   while the user reads. The next pages come from running it again (`Resume`), its rows before
+//!   them read and dropped.
+//! * Any other result with more rows than a page is held: its response stays where it stopped, and
 //!   `FetchMore` reads on from there, until the result is read to its end, `ClosePortal` closes
 //!   it, or another command comes (which ends it first, as the cap does; a peek is refused
 //!   instead, with `ResultHeld`, and the result goes on). A held response keeps its request open on the server, with the
 //!   locks its statement took, so the app reads such a result to its end at once
 //!   (`reads_held_to_end`).
-//! * Paging without holding (`PagingMode::NoHold`) is not built: such a result is held too, and
-//!   read to its end at once as any other.
 //! * `max_rows`: no row past it is shown; the result ends there. The rest of the response is
 //!   stopped (as when a held result ends early) when the statement is a plain read as the
 //!   classifier judges it; any other is read and dropped, so that it runs to its end: a write
@@ -33,7 +37,7 @@
 use crate::origins;
 use crate::session::{Io, Next, Served, TextSize, Watched};
 use crate::values;
-use datarig_core::driver::{Cell, ColumnMeta, DbCommand, DbError, DbEvent, Outcome, StatementInfo};
+use datarig_core::driver::{Cell, ColumnMeta, DbCommand, DbError, DbEvent, Outcome, PagingMode, StatementInfo};
 use datarig_core::sql::lexer::{Tok, lex_in};
 use datarig_core::sql::risk::{Class, Classifier};
 use futures::TryStreamExt;
@@ -175,7 +179,13 @@ fn split<T>(read: Read<T>) -> Result<T, Read<std::convert::Infallible>> {
     }
 }
 
-pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_rows: Option<u64>) -> Next {
+pub(crate) async fn execute(
+    s: &mut Served,
+    id: u64,
+    statements: &[String],
+    paging: PagingMode,
+    max_rows: Option<u64>,
+) -> Next {
     let Some(last) = statements.len().checked_sub(1) else {
         s.io.send(DbEvent::Done { id, outcome: Outcome::Command(String::new()), elapsed: Duration::ZERO });
         return Next::Wait;
@@ -192,7 +202,10 @@ pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_
         // The plan action's text: three batches of the driver's own.
         let ran = match datarig_core::sql::plan::mssql::request(sql) {
             Some(req) => plan::run(s, id, index, index == last, req).await,
-            None => statement(s, id, index, index == last, sql, cap).await,
+            None => {
+                let shape = Shape { last: index == last, paging, skip: None };
+                statement(s, id, index, shape, sql, cap).await
+            }
         };
         if let Ran::Stop(next) = ran {
             return next;
@@ -201,11 +214,50 @@ pub(crate) async fn execute(s: &mut Served, id: u64, statements: &[String], max_
     Next::Wait
 }
 
-/// Runs statement `index` of run `id` (`last`: the run's answer is its), the last one described
-/// first when it reads one table ([`origins`]).
-async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str, max_rows: Option<u64>) -> Ran {
+/// `Resume`: statement `sql` run again (only one the app may run again,
+/// [`datarig_core::sql::risk::mssql::repeatable`]), its first `skip` rows read and dropped, then
+/// answered as the last statement of a run is, its cap counted past the rows skipped. Refused
+/// while a transaction is open: a failure of its own could roll the transaction back.
+pub(crate) async fn resume(
+    s: &mut Served,
+    id: u64,
+    sql: &str,
+    skip: u64,
+    paging: PagingMode,
+    max_rows: Option<u64>,
+) -> Next {
+    let refused = match datarig_core::sql::risk::mssql::repeatable(sql) {
+        Err(why) => Some(DbError::NotRepeatable(why)),
+        Ok(()) if s.tx_open() => Some(DbError::TxWouldRollBack),
+        Ok(()) => None,
+    };
+    if let Some(error) = refused {
+        s.io.send(DbEvent::Failed { id, error, cancelled: false });
+        return Next::Wait;
+    }
+    let shape = Shape { last: true, paging, skip: Some(skip) };
+    match statement(s, id, 0, shape, sql, max_rows).await {
+        Ran::Went => Next::Wait,
+        Ran::Stop(next) => next,
+    }
+}
+
+/// How a statement stands in its run.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// The run's answer is its.
+    last: bool,
+    paging: PagingMode,
+    /// A `Resume`'s: the rows the app has already, read and dropped before its first page.
+    skip: Option<u64>,
+}
+
+/// Runs statement `index` of run `id` (`shape`), the last one described first when it reads one
+/// table ([`origins`]; not again for a `Resume`, whose columns the app has).
+async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &str, max_rows: Option<u64>) -> Ran {
+    let last = shape.last;
     s.textsize_before(sql);
-    let described = match last && origins::wanted(sql) {
+    let described = match last && shape.skip.is_none() && origins::wanted(sql) {
         false => None,
         true => match split(origins::described(&mut s.conn, &s.io, sql).await) {
             Ok(described) => described,
@@ -214,7 +266,10 @@ async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str,
     };
     let start = Instant::now();
     let at = (id, index, start);
-    match response(&mut s.conn, &mut s.io, at, last, sql, max_rows, described.as_ref()).await {
+    // Paged without holding: only outside a transaction (a result read inside one is held).
+    let release = last && shape.paging == PagingMode::NoHold && !s.tx_open();
+    let how = How { last, release, skip: shape.skip.unwrap_or(0) };
+    match response(&mut s.conn, &mut s.io, at, how, sql, max_rows, described.as_ref()).await {
         Response::Ended { info, answer } => {
             s.tx_after(id);
             s.textsize_after(sql);
@@ -232,6 +287,19 @@ async fn statement(s: &mut Served, id: u64, index: usize, last: bool, sql: &str,
             s.io.send(DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed: start.elapsed() });
             Ran::Went
         }
+        Response::Released { columns, rows, info } => {
+            // A read paged without holding: the rest of its response is stopped, and with it the
+            // request, before the page says more follow.
+            if s.stop(id, &DbError::Closed).await.is_none() {
+                return Ran::Stop(Next::End);
+            }
+            if let Some(info) = info {
+                s.io.send(DbEvent::Info { id, index, info });
+            }
+            s.io.send(DbEvent::Released { id });
+            s.io.send(DbEvent::Page { id, columns: Some(columns), rows, more: true, elapsed: start.elapsed() });
+            Ran::Went
+        }
         Response::Held(held) => Ran::Stop(held_end(s, id, index, sql, *held).await),
         Response::Broke(read) => broke(s, id, sql, read).await,
     }
@@ -244,10 +312,39 @@ enum Response {
     Ended { info: Option<StatementInfo>, answer: Box<dyn FnOnce(Duration) -> DbEvent + Send> },
     /// A read whose result reached its cap: the rest of its response is to be stopped.
     Capped { columns: Vec<ColumnMeta>, rows: Vec<Vec<Cell>> },
+    /// A read paged without holding whose result has more rows than its first page: the rest of
+    /// its response is to be stopped.
+    Released { columns: Vec<ColumnMeta>, rows: Vec<Vec<Cell>>, info: Option<StatementInfo> },
     /// Its result was held, and ended.
     Held(Box<Held>),
     /// It failed or was stopped, its stream dropped.
     Broke(Read<std::convert::Infallible>),
+}
+
+/// How a statement's response is read ([`response`]).
+#[derive(Clone, Copy)]
+struct How {
+    /// The run's answer is its.
+    last: bool,
+    /// A plain read's result with more rows than a page is released, not held.
+    release: bool,
+    /// Rows read and dropped before the first page (a `Resume`'s).
+    skip: u64,
+}
+
+/// Rows of the current result set read and dropped, up to `skip`: `Some(next_set)` when the
+/// result set ended first (`next_set`: at the next one, its columns read).
+async fn skipped(io: &Io, stream: &mut QueryStream<'_>, skip: u64) -> Read<Option<bool>> {
+    for _ in 0..skip {
+        match item(io, stream).await {
+            Read::Got(Item::Row(_)) => {}
+            Read::Got(Item::Set(_)) => return Read::Got(Some(true)),
+            Read::Got(Item::End) => return Read::Got(Some(false)),
+            Read::Stopped => return Read::Stopped,
+            Read::Failed(e) => return Read::Failed(e),
+        }
+    }
+    Read::Got(None)
 }
 
 /// Sends statement `index` of run `id` and reads its response (see the module's docs); its
@@ -256,7 +353,7 @@ async fn response(
     conn: &mut crate::connect::Conn,
     io: &mut Io,
     (id, index, start): (u64, usize, Instant),
-    last: bool,
+    How { last, release, skip }: How,
     sql: &str,
     max_rows: Option<u64>,
     described: Option<&origins::Described>,
@@ -288,13 +385,26 @@ async fn response(
         }
         Err(read) => return Response::Broke(read),
     };
-    let mut page = match split(read_page(io, &mut stream, None, max_rows).await) {
-        Ok(page) => page,
+    let ended = match split(skipped(io, &mut stream, skip).await) {
+        Ok(ended) => ended,
         Err(read) => return Response::Broke(read),
+    };
+    let mut page = match ended {
+        // No more rows than were skipped: an empty last page.
+        Some(next_set) => Page { rows: Vec::new(), ahead: None, next_set, capped: false },
+        None => match split(read_page(io, &mut stream, None, max_rows).await) {
+            Ok(page) => page,
+            Err(read) => return Response::Broke(read),
+        },
     };
     let read = stoppable(sql);
     if last && page.capped && read {
         return Response::Capped { columns, rows: page.rows };
+    }
+    if last && page.ahead.is_some() && release && read {
+        // More rows than a page, not held: the rest is stopped.
+        let info = info(stream.take_messages(), 0);
+        return Response::Released { columns, rows: page.rows, info };
     }
     if last && page.ahead.is_some() {
         // More rows than a page: held.

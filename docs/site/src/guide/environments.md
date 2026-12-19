@@ -245,7 +245,8 @@ Why nothing is held by default: an `ACCESS SHARE` lock held by an idle result ma
 transaction also keeps vacuum from cleaning up. Use `"hold"` for a local database, or when you
 walk a large result page by page (without it each page runs the statement again and skips the
 rows before it, which costs more the deeper you go). A row count (`#`) never keeps anything
-open. MySQL pages its own way; see [MySQL](mysql.md#paging-and-locks).
+open. MySQL pages its own way; see [MySQL](mysql.md#paging-and-locks). SQL Server pages a
+plain read without holding the same way; see [SQL Server](sqlserver.md#what-datarig-does-on-sql-server).
 
 Rows already fetched stay in a memory window (`result_window_rows`, 10,000 rows by default) and
 spill to a private temporary file past it, up to `spill_limit` (1 GB by default; an environment
