@@ -76,6 +76,7 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 | Databases | Partly | The profile's database only: no switching to another. |
 | Read-only profiles | No | Refused before anything is sent. |
 | Read tables and run statements | Yes | One `GO` batch at a time, each statement judged by SQL Server's own rules; `GO 2` is refused. |
+| Paging | Yes | With `paging = "no_hold"` (the default) a plain read's request ends after its first page, and the next page runs it again and skips the rows you have ([Paging and locks](environments.md#paging-and-locks)). A write that returns rows (`OUTPUT`), a procedure's result and every result inside a transaction are held: datarig reads them to their end at once, since a held request keeps its statement's locks. |
 | Several result sets | Partly | The first is shown, and the rest are counted in a note. |
 | Filter a table | Yes | `LIKE` takes the case rule of the column's collation, which most often ignores case ([Filtering](filtering.md)). |
 | Export | Yes | CSV, JSON and SQL; a table whose key is whole numbers, decimals or Unicode text in chunks ([Export](export.md)). |

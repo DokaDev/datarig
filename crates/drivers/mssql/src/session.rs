@@ -445,13 +445,16 @@ pub(crate) async fn serve(mut s: Served, role: SessionRole) {
 async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -> Next {
     let (_, cmd) = cmd.unwrap_judged();
     match (role, cmd) {
-        (SessionRole::Query, DbCommand::Execute { id, statements, paging: _, tx, max_rows }) => {
+        (SessionRole::Query, DbCommand::Execute { id, statements, paging, tx, max_rows }) => {
             if matches!(tx, datarig_core::driver::TxRule::Manual { .. }) {
                 // Manual commit is not offered on SQL Server: nothing runs.
                 s.io.send(DbEvent::Failed { id, error: DbError::NotSupported, cancelled: false });
                 return Next::Wait;
             }
-            query::execute(s, id, &statements, max_rows).await
+            query::execute(s, id, &statements, paging, max_rows).await
+        }
+        (SessionRole::Query, DbCommand::Resume { id, sql, skip, paging, max_rows }) => {
+            query::resume(s, id, &sql, skip, paging, max_rows).await
         }
         // No result is held: an empty last page, and nothing to close.
         (SessionRole::Query, DbCommand::FetchMore { id }) => {
