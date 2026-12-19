@@ -449,7 +449,7 @@ impl App {
                 || self.overlays.tx_summary().is_some()
                 || self.overlays.prompt().is_some_and(|p| !matches!(p.purpose, PromptPurpose::Test(_)));
             if asked {
-                return;
+                return self.flash(Notice::new(Label::QuitAnswerFirst, Level::Info));
             }
             // Asked while a test runs, a question the test raises (a host key to trust) would
             // take the place of this one: the test stops first, as the form's `Esc` stops it.

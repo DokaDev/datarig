@@ -38,6 +38,7 @@
 
 "screen.too_small" = "{width}×{height} or larger required"
 
+"quit.answer_first" = "Answer the question first, then quit"
 "quit.title" = "Quit datarig?"
 "quit.running" = "A query is still running. Quitting cancels it; its results are lost."
 "quit.tx" = "A transaction is open. Quitting rolls it back; its uncommitted changes are lost."

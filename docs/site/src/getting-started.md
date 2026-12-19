@@ -172,7 +172,8 @@ newer release is out, the start after datarig learnt it shows a notice; see
 ## Quit
 
 `:q` closes the tab (on the last tab, it quits). `:qa` or `Ctrl+Q` quits. When a tab holds an
-uncommitted transaction, datarig asks first.
+uncommitted transaction, datarig asks first. With a connection form edited and a question
+already open about it, the question is answered first: `Ctrl+Q` says so and waits.
 
 The workspace (tabs, their text, cursors, open folders) is saved and restored at the next
 start. A second datarig started while the first runs restores no tabs and writes none of the
