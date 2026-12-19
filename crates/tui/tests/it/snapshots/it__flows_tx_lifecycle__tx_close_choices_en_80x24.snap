@@ -25,4 +25,4 @@ expression: backend
 "│                      ││                                                      │"
 "│                      ││                                                      │"
 "╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
-" NORMAL  local-pg · stg │ TX open · 1 change · 3 rows · 0:00 │ 3 rows… · 3ms EN "
+" NORMAL  local-pg · stg │ TX open · 1 change · 3 rows · 0:00 │ 3 row… · :msg EN "

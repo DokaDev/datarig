@@ -267,11 +267,12 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
             Some(f) => f.clone(),
             None => shorter.last().cloned().unwrap_or(s),
         };
-        // Cut in the middle: the end of a message says what to do. A notice cut says where it
-        // is whole (`:message`), where there is room for that and some of it.
+        // A notice cut keeps its start (what happened) and says where it is whole
+        // (`:message`), the mark never cut; anything else is cut in the middle, as the end of a
+        // line says what to do.
         let c = if notice && width(&s) > room && room >= width(CUT_MORE) + CUT_MIN {
             cut = Some(whole);
-            format!("{}{CUT_MORE}", clip_middle(&s, room - width(CUT_MORE)))
+            format!("{}{CUT_MORE}", clip(&s, room - width(CUT_MORE)))
         } else {
             clip_middle(&s, room)
         };
@@ -308,8 +309,8 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
 /// The columns of the connection's name a long message leaves it.
 const NAME_MIN: usize = 8;
 
-/// The columns of a cut message shown before the mark that says where it is whole.
-const CUT_MIN: usize = 12;
+/// The columns of a cut notice shown at least before the mark that says where it is whole.
+const CUT_MIN: usize = 4;
 
 /// The mark after a message cut: the command that shows it whole, a name in every language.
 const CUT_MORE: &str = " · :msg";
