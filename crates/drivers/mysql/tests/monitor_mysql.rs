@@ -7,6 +7,9 @@
 //! update waiting for that row and an `ALTER TABLE` waiting for the table, read as sessions and
 //! as lock waits. The actions are sent only to sessions the tests open themselves.
 
+#[allow(dead_code)]
+mod my_proxy;
+
 use datarig_core::driver::TxRule;
 use datarig_core::driver::{
     ConnectOptions, DbCommand, DbError, DbEvent, Driver, OwnSession, PagingMode, Session, SessionRole,
@@ -23,6 +26,7 @@ use datarig_core::monitor::{
 use datarig_core::monitor::{CounterKind, GaugeKind};
 use datarig_core::profile::ConnectionConfig;
 use datarig_driver_mysql::MyDriver;
+use my_proxy::{Fault, Proxy, upstream};
 use mysql_async::prelude::Queryable;
 use std::io::Write;
 use std::sync::OnceLock;
@@ -177,9 +181,13 @@ impl Conn {
     }
 
     async fn replication(&mut self) -> Result<Replication, DbError> {
+        self.replication_within(Duration::from_secs(5)).await
+    }
+
+    async fn replication_within(&mut self, limit: Duration) -> Result<Replication, DbError> {
         self.next += 1;
         let request = self.next;
-        self.session.send(DbCommand::MonitorReplication { request, limit: Duration::from_secs(5) });
+        self.session.send(DbCommand::MonitorReplication { request, limit });
         match self.wait(|e| matches!(e, DbEvent::MonitorReplication { request: r, .. } if *r == request), 30).await {
             DbEvent::MonitorReplication { result, .. } => result,
             _ => unreachable!(),
@@ -1260,4 +1268,61 @@ async fn a_query_session_names_its_server_session() {
     let mut admin = side(&admin_url).await;
     let id = id_of(&mut admin, &format!("datarig-q-{tag}")).await;
     assert_eq!(query.own_session().await, OwnSession::Direct { id });
+}
+
+/// A statement the server does not stop at a read's limit (MySQL: every one but a `SELECT`, so
+/// the replication status and the status counters; MariaDB: the replication status only) gets
+/// that limit from the driver: past it the read fails as unanswered within the limit, and the
+/// connection is given up on (its answer may still come). One the server stops fails as the
+/// server says, and the connection goes on. A statement that sleeps takes each one's place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_the_server_does_not_stop_is_given_up_at_the_reads_limit() {
+    let test = "a_statement_the_server_does_not_stop_is_given_up_at_the_reads_limit";
+    let Some((url, _)) = urls(test) else { return };
+    let maria = mariadb(&url).await;
+    let limit = Duration::from_secs(1);
+    let (replicas, sleeper) = match maria {
+        // Not stopped by the session's own limit, as the replication status is not.
+        true => ("SHOW ALL REPLICAS STATUS", "SET STATEMENT max_statement_time = 0 FOR DO SLEEP(20)"),
+        false => ("SHOW REPLICA STATUS", "DO SLEEP(20)"),
+    };
+    let open = async |proxy: &Proxy, tag: &str| match maria {
+        true => mariadb_monitor(&proxy.url(&url), tag, false).await.0,
+        false => Conn::monitor(&proxy.url(&url), tag).await.0,
+    };
+    let pid = std::process::id();
+    let proxy = Proxy::start(&upstream(&url)).await;
+    proxy.fault_start(replicas, Fault::Instead(sleeper.into()));
+    let mut monitor = open(&proxy, &format!("monb{pid}")).await;
+    let sent = Instant::now();
+    let read = monitor.replication_within(limit).await;
+    assert!(!proxy.fault_pending(), "the replication status was sent");
+    assert_eq!(read.map(|_| ()), Err(DbError::NoAnswer(limit)), "unanswered within the read's own limit");
+    assert!(sent.elapsed() < limit + Duration::from_millis(1500), "{:?}", sent.elapsed());
+    match monitor.wait(|e| matches!(e, DbEvent::Lost { .. }), 5).await {
+        DbEvent::Lost { error } => assert_eq!(error, DbError::NoAnswer(limit)),
+        _ => unreachable!(),
+    }
+
+    // The status counters of a tick: MySQL does not stop `SHOW GLOBAL STATUS`, MariaDB does.
+    let proxy = Proxy::start(&upstream(&url)).await;
+    proxy.fault_start("SHOW GLOBAL STATUS", Fault::Instead("DO SLEEP(20)".into()));
+    let mut monitor = open(&proxy, &format!("mons{pid}")).await;
+    let want = Want { sessions: None, locks: false, server: false, limit };
+    let sent = Instant::now();
+    let tick = monitor.tick(want).await;
+    assert!(!proxy.fault_pending(), "the counters were read");
+    assert!(sent.elapsed() < limit + Duration::from_millis(1500), "{:?}", sent.elapsed());
+    match maria {
+        false => {
+            assert_eq!(tick.map(|_| ()), Err(DbError::NoAnswer(limit)));
+            assert!(matches!(monitor.wait(|e| matches!(e, DbEvent::Lost { .. }), 5).await, DbEvent::Lost { .. }));
+        }
+        true => {
+            // Stopped in time by the server (the stand-in then answers no rows): a failed read,
+            // not an unanswered one.
+            assert!(tick.as_ref().is_err_and(|e| !matches!(e, DbError::NoAnswer(_))), "{tick:?}");
+            assert!(monitor.tick(want).await.is_ok(), "the connection goes on");
+        }
+    }
 }

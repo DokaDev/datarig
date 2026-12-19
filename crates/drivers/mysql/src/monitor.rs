@@ -51,8 +51,7 @@ const PROBE_LIMIT: Duration = Duration::from_secs(10);
 const TEXT_LIMIT: Duration = Duration::from_secs(5);
 
 /// How much longer than its statements' limit a tick may take before the connection is given up
-/// on (`max_execution_time` does not stop a `SHOW`; past this, the server or the network does not
-/// answer).
+/// on (past this, the server or the network does not answer).
 const GRACE: Duration = Duration::from_secs(3);
 
 /// How long an action (its reads and the statement that acts) may take before the connection
@@ -79,6 +78,9 @@ struct Monitor {
     calls: u64,
     /// The `max_execution_time` set on the session, once a tick set one.
     limit: Option<Duration>,
+    /// A statement the server does not stop at the limit got no answer within it: its answer
+    /// may still come, so the connection is given up on ([`Reads::bounded`]).
+    stalled: Option<DbError>,
 }
 
 /// What the monitor reads with, from its probe's answers `my` and what the session found when
@@ -99,6 +101,10 @@ pub(crate) trait Reads: Sync {
 
     /// The statement that bounds each later statement of the monitor session to `limit`.
     fn limit(&self, limit: Duration) -> String;
+
+    /// Whether the server stops `sql` at the limit [`Reads::limit`] set; else the driver gives
+    /// it the same limit, and gives the connection up past it.
+    fn bounded(&self, sql: &str) -> bool;
 
     /// The statements of a tick: the counters (two, the clock first), then the session list and
     /// what the server is as `want` asks.
@@ -127,6 +133,10 @@ impl Reads for MySqlMonitor {
 
     fn limit(&self, limit: Duration) -> String {
         sql::limit(limit)
+    }
+
+    fn bounded(&self, sql: &str) -> bool {
+        sql::bounded(sql)
     }
 
     fn tick(&self, want: &Want) -> Vec<String> {
@@ -165,7 +175,7 @@ pub(crate) async fn monitor_loop(
     marker: Option<Marker>,
     facts: &ServerFacts,
 ) {
-    let mut m = Monitor { conn, sent: 0, selects: 0, calls: 0, limit: None };
+    let mut m = Monitor { conn, sent: 0, selects: 0, calls: 0, limit: None, stalled: None };
     let probed = match link.guard(None, tokio::time::timeout(PROBE_LIMIT, m.probe())).await {
         Ok(Ok(probed)) => probed,
         Ok(Err(_)) => {
@@ -216,7 +226,10 @@ pub(crate) async fn monitor_loop(
             DbCommand::MonitorTick { request, want } => {
                 let deadline = want.limit + GRACE;
                 match link.guard(None, tokio::time::timeout(deadline, m.tick(reads, my, &want))).await {
-                    Ok(Ok(result)) => (DbEvent::MonitorSnapshot { request, result }, None),
+                    Ok(Ok(result)) => {
+                        let (result, lost) = m.settled(result);
+                        (DbEvent::MonitorSnapshot { request, result }, lost)
+                    }
                     Ok(Err(_)) => {
                         let error = DbError::NoAnswer(deadline);
                         (DbEvent::MonitorSnapshot { request, result: Err(error.clone()) }, Some(error))
@@ -238,7 +251,10 @@ pub(crate) async fn monitor_loop(
             DbCommand::MonitorReplication { request, limit } => {
                 let deadline = limit + GRACE;
                 match link.guard(None, tokio::time::timeout(deadline, m.replication(reads, limit))).await {
-                    Ok(Ok(result)) => (DbEvent::MonitorReplication { request, result }, None),
+                    Ok(Ok(result)) => {
+                        let (result, lost) = m.settled(result);
+                        (DbEvent::MonitorReplication { request, result }, lost)
+                    }
                     Ok(Err(_)) => {
                         let error = DbError::NoAnswer(deadline);
                         (DbEvent::MonitorReplication { request, result: Err(error.clone()) }, Some(error))
@@ -302,6 +318,37 @@ impl Monitor {
         Ok(rows.into_iter().map(|row| row.unwrap().into_iter().map(text).collect()).collect())
     }
 
+    /// [`Monitor::named_rows`] of a statement of a tick or a replication read: one the server
+    /// does not stop at `limit` ([`Reads::bounded`]) is given `limit` here, past which it is
+    /// [`Monitor::stalled`].
+    async fn read(
+        &mut self,
+        reads: &dyn Reads,
+        limit: Duration,
+        sql: &str,
+        columns: Option<&[&str]>,
+    ) -> Result<Rows, mysql_async::Error> {
+        if reads.bounded(sql) {
+            return self.named_rows(sql, columns).await;
+        }
+        match tokio::time::timeout(limit, self.named_rows(sql, columns)).await {
+            Ok(rows) => rows,
+            Err(_) => {
+                self.stalled = Some(DbError::NoAnswer(limit));
+                Err(mysql_async::Error::Other("no answer within the limit".into()))
+            }
+        }
+    }
+
+    /// A read's `result`, unless one of its statements stalled: then that, and the connection
+    /// is given up on (the second value).
+    fn settled<T>(&mut self, result: Result<T, DbError>) -> (Result<T, DbError>, Option<DbError>) {
+        match self.stalled.take() {
+            Some(error) => (Err(error.clone()), Some(error)),
+            None => (result, None),
+        }
+    }
+
     /// What the server offers, the account may read and the provider is.
     /// What the server is (MySQL or MariaDB, by its version line), offers, the account may read
     /// and the provider is: the same reads on both, each answered or refused on its own.
@@ -326,7 +373,7 @@ impl Monitor {
         let mut locks = None;
         let sessions_at = want.sessions.map(|_| 2);
         for (i, statement) in reads.tick(want).iter().enumerate() {
-            rows.push(self.rows(statement).await.map_err(|e| my_error(&e))?);
+            rows.push(self.read(reads, want.limit, statement, None).await.map_err(|e| my_error(&e))?);
             // The counters are the second statement: the server counted every statement sent
             // until then, that one with them.
             if i == 1 {
@@ -383,7 +430,7 @@ impl Monitor {
         }
         let mut answers = Vec::new();
         for statement in statements {
-            let answer = match self.named_rows(&statement.sql, statement.columns).await {
+            let answer = match self.read(reads, limit, &statement.sql, statement.columns).await {
                 Ok(rows) => Answer::Rows(rows),
                 Err(e @ mysql_async::Error::Server(_)) => {
                     Answer::Error { code: server_code(&e), message: my_error(&e).raw().into_owned() }

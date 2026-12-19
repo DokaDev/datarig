@@ -663,3 +663,53 @@ fn mariadb_replication_reads_its_own_statements() {
         assert!(!s.sql.contains("performance_schema"), "{}", s.sql);
     }
 }
+
+/// Every statement of a tick and of a replication read is stopped at the read's limit by the
+/// server or by the driver: on MySQL `max_execution_time` stops the `SELECT`s only, so the
+/// status counters and the replication status are the driver's to bound; on MariaDB
+/// `max_statement_time` stops all but `SHOW ALL REPLICAS STATUS`.
+#[test]
+fn the_statements_the_server_does_not_stop_are_the_drivers_to_bound() {
+    use crate::monitor::Reads;
+    let want = Want {
+        sessions: Some(datarig_core::monitor::SessionsWanted { idle: true }),
+        locks: true,
+        server: true,
+        limit: Duration::from_secs(2),
+    };
+    let unbounded = |reads: &dyn Reads| -> Vec<String> {
+        let replication = reads.replication().unwrap_or_default().into_iter().map(|s| s.sql);
+        let all: Vec<String> = reads.tick(&want).into_iter().chain(reads.locks()).chain(replication).collect();
+        assert!(all.len() > 5, "{all:?}");
+        all.into_iter().filter(|s| !reads.bounded(s)).collect()
+    };
+    let starts = |v: Vec<String>| -> Vec<String> {
+        v.iter().map(|s| s.split(" WHERE").next().unwrap_or(s).to_string()).collect()
+    };
+    let my84 = || my(80411, true, Readable::Yes);
+    let maria = datarig_core::monitor::MariaDbMonitor {
+        version: 110413,
+        performance_schema: true,
+        user: "root".into(),
+        process: Readable::Yes,
+        innodb_trx: Readable::Yes,
+        metadata_locks: Readable::Yes,
+        statements: Readable::Yes,
+        threads: Readable::Yes,
+        unconfirmed: false,
+        flavour: Flavour::Standard,
+    };
+    for my in [my84(), MySqlMonitor { version: 80021, ..my84() }] {
+        let channels = if my.version >= 80022 { "SHOW REPLICA STATUS" } else { "SHOW SLAVE STATUS" };
+        let want = ["SHOW GLOBAL STATUS", "SHOW GLOBAL STATUS", channels, "SHOW GLOBAL STATUS"];
+        let got = starts(unbounded(&my));
+        let want: Vec<&str> = if my.ps_processlist() { want.to_vec() } else { want[..3].to_vec() };
+        assert_eq!(got, want, "{}", my.version);
+    }
+    assert_eq!(starts(unbounded(&maria)), ["SHOW ALL REPLICAS STATUS"]);
+    // A statement is told by its first word, whatever its case and the space before it.
+    assert!(super::bounded("  select 1") && super::bounded("WITH m AS (SELECT 1) SELECT * FROM m"));
+    assert!(!super::bounded("SHOW GLOBAL STATUS") && !super::bounded("DO SLEEP(1)"));
+    assert!(!crate::engine::monitor_mariadb::bounded(" show all replicas status"));
+    assert!(crate::engine::monitor_mariadb::bounded("SHOW GLOBAL STATUS WHERE Variable_name = 'Uptime'"));
+}

@@ -20,7 +20,11 @@ not connected and stays so until `r`; Monitor tabs open when you quit are opened
 workspace and read once shown.
 Each read is one read-only transaction (PostgreSQL) or a few read-only statements (MySQL), with
 a short lock wait and a statement limit, so it never waits behind other sessions or holds them
-up.
+up. MySQL's limit (`max_execution_time`) stops only a `SELECT`, and the status counters and the
+replication status are read with `SHOW`, which no table can replace (the `Com_` counters, a
+replica's lag and positions): the monitor gives each such statement the same limit itself. Past
+it the read fails as unanswered, and the monitor opens its connection again, since the server
+cannot be told to stop the statement.
 
 - It reads only while the tab is on screen. A Monitor tab in the background, or under a dialog,
   sends nothing, and when it is shown again it reads at once; its charts show a gap for the
@@ -367,8 +371,8 @@ read as on MySQL; what differs:
 - Replication: each replication connection (`SHOW ALL REPLICAS STATUS`, which needs `SLAVE
   MONITOR`) is a channel named by its connection name; its GTID positions (`Gtid_IO_Pos`,
   `Gtid_Slave_Pos`) are shown as the server writes them, and when it last heard from its source
-  is not reported. This read is not bounded by `max_statement_time`; the monitor's own deadline
-  is. The replicas connected to it are its binary log dump threads.
+  is not reported. `max_statement_time` does not stop this statement, so the monitor gives it
+  the same limit itself, as on MySQL. The replicas connected to it are its binary log dump threads.
 - `c` and `X` work as on MySQL, with the same checks and questions. The monitor's connection is
   confirmed to reach the server directly, and a session told apart from a later one, through the
   performance schema: with it off (as MariaDB ships) both are refused, nothing is sent, and the
