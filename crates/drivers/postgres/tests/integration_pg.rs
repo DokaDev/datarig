@@ -5539,6 +5539,9 @@ enum LaterDials {
     ShutdownHangs,
     /// Connected, after a second (a slow tunnel).
     Slow,
+    /// Connected at once, but what is written reaches the server a second later (a slow
+    /// tunnel's far end).
+    SlowWrite,
 }
 
 /// A dialer that gives the session its connection and treats every later dial (a cancel
@@ -5571,6 +5574,13 @@ impl Dialer for CancelDial {
                 Box::pin(async move {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     dial.await
+                })
+            }
+            (false, LaterDials::SlowWrite) => {
+                let dial = self.tcp.dial(host, port);
+                Box::pin(async move {
+                    let late = Box::pin(tokio::time::sleep(Duration::from_secs(1)));
+                    dial.await.map(|inner| Box::new(LateWrites { inner, late }) as BoxedStream)
                 })
             }
             (false, later @ (LaterDials::ShutdownFails | LaterDials::ShutdownHangs)) => {
@@ -5606,6 +5616,45 @@ impl tokio::io::AsyncWrite for Stalling {
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// A stream whose first write goes out once `late` is over.
+struct LateWrites {
+    inner: datarig_core::transport::BoxedStream,
+    late: std::pin::Pin<Box<tokio::time::Sleep>>,
+}
+
+impl tokio::io::AsyncRead for LateWrites {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for LateWrites {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::ready!(self.late.as_mut().poll(cx));
         std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
     }
     fn poll_flush(
@@ -7512,6 +7561,22 @@ async fn a_cancel_delayed_past_its_run_does_not_stop_the_next_run() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     q.session.cancel();
     assert!(matches!(q.result(1).await, DbEvent::Page { .. }), "the run ended before its cancel left");
+    let ev = q.run(2, "SELECT pg_sleep(2)").await;
+    assert!(matches!(ev, DbEvent::Page { .. }), "the next run is not stopped: {ev:?}");
+}
+
+/// A cancel sent while its run goes on that reaches the server only after the run ended (a slow
+/// tunnel): a cancel request names no statement, so the next run starts once the server took it
+/// in, which stops nothing on an idle session. The next run is not stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_that_reaches_the_server_late_does_not_stop_the_next_run() {
+    let Some(url) = pg_url("a_cancel_that_reaches_the_server_late_does_not_stop_the_next_run") else { return };
+    let tag = format!("latecancel{}", std::process::id());
+    let _backends = Backends::new(&url, &tag);
+    let (mut q, _, mut obs) = open_cancel_dial(&url, &tag, LaterDials::SlowWrite).await;
+    start(&q, &mut obs, &tag, "SELECT pg_sleep(0.3)").await;
+    q.session.cancel();
+    assert!(matches!(q.result(1).await, DbEvent::Page { .. }), "the run ended before its cancel came");
     let ev = q.run(2, "SELECT pg_sleep(2)").await;
     assert!(matches!(ev, DbEvent::Page { .. }), "the next run is not stopped: {ev:?}");
 }

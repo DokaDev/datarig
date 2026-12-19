@@ -776,8 +776,9 @@ pub(crate) async fn query_loop(
     match stop {
         Stop::Lost(error) => {
             let error = link.lost_as(error);
-            // What waited for the session is answered first: no request is left without one.
-            for c in link.take_queued() {
+            // What waited for the session is answered first: no request is left without one,
+            // nor answered twice.
+            for c in asked.unanswered(link.take_queued()) {
                 unanswered(&events, c, &error);
             }
             let _ = events.send(DbEvent::Lost { error });
@@ -1983,6 +1984,7 @@ async fn hold_on(
     let page_size = env.page_size;
     let mut more = true;
     while more {
+        let runs = held.waiting.iter().filter(|c| c.starts_run()).count() as u64;
         // A cancel the server refused, or that was not sent, while the app had not asked for
         // the next page yet: cut as a request would be ([`Link::refusal`]).
         let next = tokio::select! {
@@ -1992,10 +1994,11 @@ async fn hold_on(
                 link.cut();
                 return Err(Stop::Lost(DbError::CancelNotTaken(why)));
             }
-            // What waits for this result is cancelled: answered now, as its turn may never
-            // come while the result stays open. The result goes on.
-            () = env.asked.next_asked(), if !held.waiting.is_empty() => {
-                held.waiting.remove(0).cancelled_before_start(env.asked, env.events);
+            // What waits for this result is cancelled, wherever it is in line: answered now, as
+            // its turn may never come while the result stays open; it ends without another
+            // answer when its turn comes. The result goes on.
+            () = env.asked.next_asked(runs), if runs > 0 => {
+                env.asked.answer_ahead(&held.waiting, env.events);
                 continue;
             }
         };

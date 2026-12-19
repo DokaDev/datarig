@@ -7644,6 +7644,41 @@ async fn a_count_cancelled_behind_a_held_result_is_answered_at_once() {
     c.ok(4, "ROLLBACK").await;
 }
 
+/// A count waiting behind a held result after another count is answered as soon as it is
+/// cancelled too, wherever it is in line, without the result being closed. The count before it
+/// is not touched: it runs once the result ended. The one cancelled is answered once, and the
+/// open transaction stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_count_cancelled_behind_another_behind_a_held_result_is_answered_at_once() {
+    let test = "a_count_cancelled_behind_another_at_once";
+    let Some((url, admin)) = urls(test) else { return };
+    let t = numbers(&admin, "heldsecond", 700).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false, test).await;
+    c.ok(1, "BEGIN").await;
+    c.ok(2, &format!("DELETE FROM {} WHERE id = 1", t.q())).await;
+    let evs = c.run(3, &[&format!("SELECT id FROM {} ORDER BY id", t.q())]).await;
+    assert!(page_of(&evs).2, "a result held for more pages");
+    let count = |id| DbCommand::Count { id, sql: format!("SELECT count(*) FROM {}", t.q()), limit: None };
+    c.session.send(count(4));
+    c.session.send(count(5));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    c.session.cancel();
+    let ev = c.wait(|e| matches!(e, DbEvent::Counted { id: 4 | 5, .. }), 5).await;
+    assert!(matches!(ev, DbEvent::Counted { id: 5, result: Err(DbError::Cancelled), .. }), "{ev:?}");
+    c.session.send(DbCommand::FetchMore { id: 3 });
+    match c.next(30).await {
+        DbEvent::Page { id: 3, columns: None, rows, more: false, .. } => assert_eq!(rows.len(), 199),
+        other => panic!("the result goes on: {other:?}"),
+    }
+    let ev = c.wait(|e| matches!(e, DbEvent::Counted { .. }), 15).await;
+    assert!(matches!(ev, DbEvent::Counted { id: 4, result: Ok(699), .. }), "the count before it: {ev:?}");
+    c.session.send(execute(6, &format!("SELECT count(*) FROM {}", t.q())));
+    let evs = c.answer(6).await;
+    assert!(!evs.iter().any(|e| matches!(e, DbEvent::Counted { .. })), "not answered again: {evs:?}");
+    assert_eq!(page_of(&evs).1, &vec![vec![Some("699".to_string())]], "the transaction stays: {evs:?}");
+    c.ok(7, "ROLLBACK").await;
+}
+
 /// Count with `sql` (run `id`) and time limit `limit`: its answer, and how long it took.
 async fn count_within(c: &mut Conn, id: u64, sql: &str, limit: Option<Duration>) -> (Result<u64, DbError>, Duration) {
     let t0 = Instant::now();

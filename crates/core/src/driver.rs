@@ -396,6 +396,9 @@ struct Marks {
     asked: BTreeSet<u64>,
     /// The run the session is at (0: none yet).
     current: u64,
+    /// The runs not started yet that were answered cancelled while they waited
+    /// ([`CancelMark::answer_ahead`]): when their turn comes, they end without another answer.
+    answered: BTreeSet<u64>,
 }
 
 impl CancelMark {
@@ -423,6 +426,7 @@ impl CancelMark {
         m.current += 1;
         let current = m.current;
         m.asked = m.asked.split_off(&current);
+        m.answered = m.answered.split_off(&current);
         m.asked.contains(&current)
     }
 
@@ -438,18 +442,62 @@ impl CancelMark {
         m.current == run && m.asked.contains(&run)
     }
 
-    /// Resolves once the next run, not started yet, is asked to cancel: for a session that
-    /// holds that run back and would otherwise not look until its turn. One waiter at a time.
-    pub async fn next_asked(&self) {
+    /// Resolves once one of the next `runs` runs, not started yet, is asked to cancel and was not
+    /// answered for it ([`CancelMark::answer_ahead`]): for a session that holds those runs back
+    /// and would otherwise not look until their turn. One waiter at a time.
+    pub async fn next_asked(&self, runs: u64) {
         loop {
             {
                 let m = self.marks();
-                if m.asked.contains(&(m.current + 1)) {
+                let ahead = m.current + 1..=m.current.saturating_add(runs);
+                if m.asked.range(ahead).any(|r| !m.answered.contains(r)) {
                     return;
                 }
             }
             self.asked_now.notified().await;
         }
+    }
+
+    /// Answer the runs of `waiting` that are asked to cancel, each once: they wait, in their
+    /// order, right behind the run the session is at, which may hold them back for long (a
+    /// result left open). Each answered one is noted: when its turn comes it starts, sends
+    /// nothing and is not answered again ([`DbCommand::cancelled_before_start`]), so the runs
+    /// keep their numbers and order.
+    pub fn answer_ahead(&self, waiting: &[DbCommand], events: &UnboundedSender<DbEvent>) {
+        let mut m = self.marks();
+        let mut run = m.current;
+        for c in waiting.iter().filter(|c| c.starts_run()) {
+            run += 1;
+            if m.asked.contains(&run)
+                && m.answered.insert(run)
+                && let Some(answer) = c.cancelled()
+            {
+                let _ = events.send(answer);
+            }
+        }
+    }
+
+    /// Of `waiting` (in order, right behind the run the session is at), those not answered yet
+    /// ([`CancelMark::answer_ahead`]): what a session that stops must still answer.
+    pub fn unanswered(&self, waiting: Vec<DbCommand>) -> Vec<DbCommand> {
+        let m = self.marks();
+        let mut run = m.current;
+        waiting
+            .into_iter()
+            .filter(|c| {
+                if !c.starts_run() {
+                    return true;
+                }
+                run += 1;
+                !m.answered.contains(&run)
+            })
+            .collect()
+    }
+
+    /// Whether the run the session is at was answered cancelled before it started.
+    fn answered(&self) -> bool {
+        let m = self.marks();
+        m.answered.contains(&m.current)
     }
 
     /// The run the session is at was answered cancelled: its cancel is spent, and what the
@@ -515,7 +563,9 @@ impl DbCommand {
         if !self.starts_run() || !mark.begin() {
             return false;
         }
-        if let Some(answer) = self.cancelled() {
+        if !mark.answered()
+            && let Some(answer) = self.cancelled()
+        {
             let _ = events.send(answer);
         }
         mark.spent();
@@ -632,10 +682,44 @@ mod cancel_tests {
     async fn the_next_run_being_cancelled_is_said_at_once() {
         let mark = CancelMark::default();
         assert!(!mark.begin());
-        let no = tokio::time::timeout(std::time::Duration::from_millis(50), mark.next_asked()).await;
+        let no = tokio::time::timeout(std::time::Duration::from_millis(50), mark.next_asked(1)).await;
         assert!(no.is_err(), "nothing asked");
         mark.ask(2);
-        tokio::time::timeout(std::time::Duration::from_secs(5), mark.next_asked()).await.expect("said");
+        tokio::time::timeout(std::time::Duration::from_secs(5), mark.next_asked(1)).await.expect("said");
+    }
+
+    /// A cancel of a run that waits behind others is said at once too, and that run is answered
+    /// once: right away, not again when its turn comes; the runs before and after it are not
+    /// touched, and a session that stops still answers them.
+    #[tokio::test]
+    async fn a_run_waiting_behind_others_is_answered_once_at_once() {
+        let mark = CancelMark::default();
+        assert!(!mark.begin());
+        let count = |id: u64| DbCommand::Count { id, sql: String::new(), limit: None };
+        let waiting = vec![count(1), DbCommand::FetchMore { id: 9 }, count(2), count(3)];
+        let wait = |runs| tokio::time::timeout(std::time::Duration::from_millis(50), mark.next_asked(runs));
+        mark.ask(3);
+        assert!(wait(1).await.is_err(), "not the next run");
+        wait(3).await.expect("one of the next three");
+        let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        mark.answer_ahead(&waiting, &events);
+        mark.answer_ahead(&waiting, &events);
+        let answered = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<DbEvent>| {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .map(|e| match e {
+                    DbEvent::Counted { id, result: Err(DbError::Cancelled), .. } => id,
+                    other => panic!("{other:?}"),
+                })
+                .collect::<Vec<u64>>()
+        };
+        assert_eq!(answered(&mut rx), vec![2], "the second count, once");
+        assert!(wait(3).await.is_err(), "answered: not said again");
+        let left: Vec<String> = mark.unanswered(waiting.clone()).iter().map(|c| format!("{c:?}")).collect();
+        assert_eq!(left.len(), 3, "{left:?}");
+        assert!(left.iter().all(|c| !c.contains("id: 2,")), "{left:?}");
+        let started: Vec<bool> = waiting.iter().map(|c| c.cancelled_before_start(&mark, &events)).collect();
+        assert_eq!(started, vec![false, false, true, false], "only the second count is stopped");
+        assert!(answered(&mut rx).is_empty(), "and not answered again");
     }
 
     #[test]
