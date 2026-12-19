@@ -122,6 +122,10 @@ impl EditSql for Fake {
         self.triggers
     }
 
+    fn triggers(&self, _: &TableRef) -> Option<String> {
+        None
+    }
+
     fn table(&self, t: &TableRef) -> String {
         if self.broken == Broken::OtherTable {
             return "app.other".into();

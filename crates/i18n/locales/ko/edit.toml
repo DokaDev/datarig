@@ -98,6 +98,7 @@
 "edit.preview.columns" = "테이블 열 (같아 보이는 행)"
 "edit.preview.expect_columns" = "열 {count}개 예상"
 "edit.preview.part_columns" = "열"
+"edit.preview.triggers" = "테이블 트리거 (테이블을 읽은 뒤 생긴 트리거가 있으면 모두 되돌림)"
 "edit.preview.not_text" = "(UTF-8 텍스트 아님: {count}바이트)"
 "edit.preview.cut" = "…{count}자 더…"
 "edit.preview.part_set" = "바꿀 값"

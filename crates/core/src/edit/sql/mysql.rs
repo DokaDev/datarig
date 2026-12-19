@@ -165,6 +165,10 @@ impl<F: Family> EditSql for F {
         false
     }
 
+    fn triggers(&self, _: &TableRef) -> Option<String> {
+        None
+    }
+
     fn table(&self, t: &TableRef) -> String {
         let d = self.dialect();
         format!("{}.{}", d.force_quote_ident(&t.schema), d.force_quote_ident(&t.name))

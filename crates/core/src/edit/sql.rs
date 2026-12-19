@@ -112,6 +112,13 @@ pub trait EditSql {
     /// server gives for a write may then hold the trigger's own.
     fn refuses_triggers(&self) -> bool;
 
+    /// For a format that refuses a table with a trigger, a read of table `t`'s triggers as the
+    /// session that applies a change finds them, one row each, and a row when the name reaches
+    /// no table it may see ([`Expect::Triggers`](super::Expect::Triggers)): the Apply runs it in
+    /// its transaction and stands only when it returns none. `None` for a format that does not
+    /// refuse them.
+    fn triggers(&self, t: &TableRef) -> Option<String>;
+
     /// The format it writes ([`format`] gives it back for it).
     fn edit_format(&self) -> crate::driver::EditFormat;
 

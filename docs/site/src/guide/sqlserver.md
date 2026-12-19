@@ -124,7 +124,10 @@ rules on SQL Server:
 - **Locks.** Each row is read again by its key under an update lock before it changes, and the
   Apply never waits for another session's lock: a locked row fails it, and nothing is applied.
 - **Counts.** Each statement must touch exactly one row. A table with triggers is refused, since
-  the rows a change touches could not be counted; a row found by its values that matches several
+  the rows a change touches could not be counted. A trigger made after the table was read is
+  found too: the Apply reads the table's triggers inside its transaction, once its locks keep
+  them as they are (right after the row checks; with new rows only, after the inserts), and is
+  undone when there is one. A row found by its values that matches several
   rows is not written; and a row whose change the server counts otherwise than once fails the
   Apply.
 - **Left to the server.** An identity, `rowversion` or temporal period column is never written.

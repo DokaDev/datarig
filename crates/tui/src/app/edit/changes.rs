@@ -568,8 +568,8 @@ impl App {
     }
 
     /// Statements `steps` (in dialect `dialect`) as the preview shows them: the row checks (and
-    /// the read of the table's columns), then the writes, each with the count (or the columns) it
-    /// must give and the text values it carries read back.
+    /// the reads of the table's columns and triggers), then the writes, each with the count (or
+    /// the columns) it must give and the text values it carries read back.
     fn step_lines(&self, steps: &[edit::Step], dialect: Dialect) -> Vec<PreviewLine> {
         let i18n = &self.i18n;
         let mut sql = Vec::new();
@@ -593,6 +593,11 @@ impl App {
                     let label = i18n.label(Label::EditPreviewPartColumns);
                     sql.push(PreviewLine::Values(format!("{label} {}", names.join(", "))));
                     continue;
+                }
+                // None may be found; it may come after the writes (new rows only).
+                Expect::Triggers => {
+                    sql.push(PreviewLine::Head(i18n.label(Label::EditPreviewTriggers).to_string()));
+                    0
                 }
                 Expect::Affected(n) => {
                     if !writes {

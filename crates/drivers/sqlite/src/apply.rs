@@ -38,7 +38,7 @@ fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
 fn run_step(conn: &Connection, step: &Step) -> rusqlite::Result<(u64, Vec<String>)> {
     let mut stmt = conn.prepare(&step.sql)?;
     match step.expect {
-        Expect::Rows(_) | Expect::Columns(_) => {
+        Expect::Rows(_) | Expect::Columns(_) | Expect::Triggers => {
             // The table's own name of each column (its origin), not the session's label of it
             // (`full_column_names` writes `t.k`); none where the library does not tell it.
             let names = stmt.columns_with_metadata().map(|m| m.origin_name().unwrap_or_default().to_string()).collect();

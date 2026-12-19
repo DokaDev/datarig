@@ -436,6 +436,9 @@ pub enum DbError {
     /// would store a value too long for its column cut, without an error or a warning: the
     /// Apply was not sent.
     ApplyAnsiWarningsOff,
+    /// SQL Server: the table of an Apply has a trigger now, made after its structure was read
+    /// ([`Expect::Triggers`](crate::edit::Expect::Triggers)): the Apply was undone.
+    ApplyTriggers,
     /// MySQL: an `EXPLAIN ANALYZE` of a write names tables whose changes a rollback does not undo
     /// (an engine that is not InnoDB, such as MyISAM or MEMORY, or a view, whose tables are not
     /// known), or tables whose triggers may write elsewhere: it was not sent. The tables,
@@ -590,6 +593,7 @@ impl DbError {
             | DbError::ApplyKept
             | DbError::ApplyNotesOff
             | DbError::ApplyAnsiWarningsOff
+            | DbError::ApplyTriggers
             | DbError::NotUndoable(_)
             | DbError::PlanRefused(_)
             | DbError::StatementLogged(_)

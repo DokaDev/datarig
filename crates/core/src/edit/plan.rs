@@ -5,7 +5,9 @@
 //! rows its condition matches, before anything is written), then, when a change is for one or
 //! all of several rows the same in every column, a read of the table's columns as the session
 //! that applies it has them ([`Expect::Columns`]), then the deletes, the updates and the inserts.
-//! Deleting first frees unique values the new rows may take.
+//! Deleting first frees unique values the new rows may take. For a format that refuses a table
+//! with a trigger, a read of the table's triggers too ([`Expect::Triggers`]), once a lock of the
+//! Apply's holds the table: after the checks, or (new rows only) after the inserts.
 //!
 //! This is the only code that asks a format for an `UPDATE` or a `DELETE`, and the condition it
 //! gives is never empty: every statement is read back as a statement of the format's language
@@ -52,6 +54,9 @@ pub enum Expect {
     /// of the same name, another server behind a proxy): one or all of them stands only when
     /// that session's table has these columns and no other.
     Columns(Vec<String>),
+    /// A read of the table's triggers ([`EditSql::triggers`]): it must return no row. One it
+    /// returns is a trigger made after the table's structure was read: the Apply is undone.
+    Triggers,
 }
 
 impl Expect {
@@ -59,7 +64,7 @@ impl Expect {
     pub fn count(&self) -> u64 {
         match self {
             Expect::Rows(n) | Expect::Affected(n) => *n,
-            Expect::Columns(_) => 0,
+            Expect::Columns(_) | Expect::Triggers => 0,
         }
     }
 
@@ -326,7 +331,24 @@ pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Re
         verify(f, &t.table, &sql, Kind::Insert)?;
         inserts.push(Step { sql, expect: Expect::Affected(1), origin: Origin::New(d.id), one: false });
     }
-    let steps = checks.into_iter().chain(columns).chain(deletes).chain(updates).chain(inserts).collect();
+    let triggers = match f.triggers(&t.table) {
+        Some(sql) => {
+            verify(f, &t.table, &sql, Kind::Triggers)?;
+            Some(sql)
+        }
+        None => None,
+    };
+    let triggers = |origin| triggers.clone().map(|sql| Step { sql, expect: Expect::Triggers, origin, one: false });
+    // Read once a lock of the Apply's holds the table to its end, so that no trigger is made,
+    // changed or dropped until then: a check's row locks, or else an insert's.
+    let mut steps: Vec<Step> = checks.into_iter().chain(columns).collect();
+    let checked = steps.first().map(|s| s.origin);
+    steps.extend(checked.and_then(triggers));
+    steps.extend(deletes.into_iter().chain(updates).chain(inserts));
+    if checked.is_none() {
+        let last = steps.last().map(|s| s.origin);
+        steps.extend(last.and_then(triggers));
+    }
     Ok(Plan { steps, counts: b.counts() })
 }
 
@@ -468,6 +490,8 @@ enum Kind<'a> {
     Check(&'a Where),
     /// A read of the table's columns that returns no row.
     Columns,
+    /// A read of the table's triggers.
+    Triggers,
     Update(&'a Where, Scope),
     Delete(&'a Where, Scope),
     Insert,
@@ -502,6 +526,7 @@ fn verify(f: &dyn EditSql, t: &TableRef, sql: &str, kind: Kind) -> Result<(), Pl
                 || sql == format!("SHOW COLUMNS FROM {}", f.table(t));
             every && r.class == Class::Read && !r.writes
         }
+        Kind::Triggers => first == "SELECT" && r.class == Class::Read && !r.writes,
         Kind::Update(w, scope) => {
             let head = format!("UPDATE {} SET ", f.table(t));
             // What it sets: values only, from no other table.
