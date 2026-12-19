@@ -14,11 +14,14 @@ else: Windows sign-in, Kerberos and Microsoft Entra ID are not offered
 the other engines ([TLS and SSL](tls.md)); the form says what each mode is in SQL Server's words
 (`Encrypt`, `TrustServerCertificate`). SSH tunnels work as for PostgreSQL and MySQL.
 
-**One database.** A profile works in its own database (the login's default database when the
-profile names none). The explorer lists that database alone, and datarig offers no way to move a
-tab to another ([#675](https://github.com/DokaDev/datarig/issues/675)). A `USE` typed in a
-statement is refused before anything is sent: the session would move to that database without
-datarig following it, and a row edit would then write into a table of the same name there.
+**Databases.** A profile opens in its own database (the login's default database when the
+profile names none). The explorer lists every database the login may open (`HAS_DBACCESS`), and a
+tab moves to another with `:use` or "Database and schema…", as on PostgreSQL: its statements, its
+completion and the keys of its results then follow that database, read on a session of its own.
+SQL Server has no search path of a session's: names without a schema resolve in the user's
+default schema, then `dbo`, whichever schema the tab names, and the tab says so when it names
+another. A `USE` typed in a statement is refused before anything is sent, as the session would
+move without datarig following it.
 
 **Read-only profiles are refused.** A read-only profile does not connect, and nothing is sent:
 no setting of a SQL Server session keeps it read-only, the way PostgreSQL's and MySQL's settings
@@ -75,7 +78,7 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 |------|---------------|-------|
 | Connect | Yes | SQL Server 2017 and newer; TLS by the profile's mode, SSH tunnels. Azure SQL Database and Managed Instance untested. |
 | Sign in | Partly | A SQL login only: no Windows sign-in, Kerberos or Entra ID. |
-| Databases | Partly | The profile's database only: no switching to another. |
+| Databases | Yes | Every database the login may open; a tab moves with `:use`. A typed `USE` is refused. |
 | Read-only profiles | No | Refused before anything is sent. |
 | Read tables and run statements | Yes | One `GO` batch at a time, each statement judged by SQL Server's own rules; `GO 2` is refused. |
 | Paging | Yes | With `paging = "no_hold"` (the default) a plain read's request ends after its first page, and the next page runs it again and skips the rows you have ([Paging and locks](environments.md#paging-and-locks)). A write that returns rows (`OUTPUT`), a procedure's result and every result inside a transaction (with `IMPLICIT_TRANSACTIONS ON` too) are held: datarig reads them to their end at once, since a held request keeps its statement's locks. |
@@ -205,7 +208,6 @@ rules on SQL Server:
 - Read-only profiles ([#671](https://github.com/DokaDev/datarig/issues/671)).
 - Signing in other than with a SQL login
   ([#673](https://github.com/DokaDev/datarig/issues/673)).
-- Databases other than the profile's ([#675](https://github.com/DokaDev/datarig/issues/675)).
 - Manual commit ([#677](https://github.com/DokaDev/datarig/issues/677)).
 - The server monitor ([#672](https://github.com/DokaDev/datarig/issues/672)).
 - Every result set of a batch after the first

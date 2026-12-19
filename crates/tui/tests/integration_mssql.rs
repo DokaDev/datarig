@@ -1737,3 +1737,58 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
     app.dispatch(datarig_tui::app::action::Action::Quit);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A console moves to another database of the server: the picker lists the databases the login
+/// may open, the other database's schemas come from a metadata session of its own, the tab's
+/// statements run there, and a `USE` typed in the editor is refused without moving the session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_console_works_in_the_database_picked_and_a_typed_use_is_refused() {
+    use datarig_tui::app::quick::QuickRow;
+    let Some(url) = url("a_console_works_in_the_database_picked_and_a_typed_use_is_refused") else { return };
+    let _schema = SCHEMA.read().await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    let pick = |app: &mut App, row: &QuickRow| {
+        let q = app.overlays.quick_mut().expect("the picker");
+        q.selected = q.items.iter().position(|r| r == row).unwrap_or_else(|| panic!("{row:?} in {:?}", q.items));
+    };
+    let row = |a: &App, r: &QuickRow| a.overlays.quick().is_some_and(|q| q.items.contains(r));
+    for c in [' ', 'c', 'd'] {
+        key(&mut app, KeyCode::Char(c));
+    }
+    let theirs = QuickRow::Database(id, "datarig".into());
+    pump(&mut app, &mut rx, 30, |a| row(a, &theirs)).await;
+    assert!(!row(&app, &QuickRow::Database(id, "model".into())), "a database the login may not open is not listed");
+    // Its schemas, from a session of its own.
+    pick(&mut app, &theirs);
+    key(&mut app, KeyCode::Right);
+    pump(&mut app, &mut rx, 30, |a| row(a, &QuickRow::Schema(id, "datarig".into(), "dbo".into()))).await;
+    pick(&mut app, &theirs);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.tab().context.database.as_deref(), Some("datarig"));
+    app.run(vec!["SELECT DB_NAME()".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("datarig"));
+    let (database, schemas) = app.tab().exec.context.clone().expect("the session said where it works");
+    assert_eq!((database.as_str(), schemas), ("datarig", vec!["dbo".to_string()]));
+
+    // A typed `USE`: refused, nothing sent, the session still in its database.
+    app.run(vec!["USE master".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    let status = tab_status(&app);
+    assert!(status.contains("USE would move this session"), "{status}");
+    app.run(vec!["SELECT DB_NAME()".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && cell(a).is_some()).await;
+    assert_eq!(cell(&app).as_deref(), Some("datarig"));
+    // The explorer's metadata session still works in the profile's own database.
+    assert_eq!(app.own_database(id), "shop");
+}

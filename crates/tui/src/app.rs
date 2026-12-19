@@ -1298,7 +1298,8 @@ impl App {
         context: &'a datarig_core::driver::SessionContext,
     ) -> Option<&'a str> {
         let db = context.database.as_deref()?;
-        let own = profile.and_then(|p| self.profile(p)).map(|c| c.endpoint().1);
+        // A profile that names no database is in the one its login opens, as its session said.
+        let own = profile.filter(|p| self.profile(*p).is_some()).map(|p| self.own_database(p));
         (own.as_deref() != Some(db)).then_some(db)
     }
 

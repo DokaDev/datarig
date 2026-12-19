@@ -1,9 +1,9 @@
 //! The metadata session's reads: the schema tree, the completion catalogue, the key metadata,
 //! a table's structure and keys ([`structure`]), and an object's DDL ([`ddl`]).
 //!
-//! A session works in its profile's database alone (no `USE`): the tree lists that database
-//! only, its schemas but the server's own (`sys`, `INFORMATION_SCHEMA` and the schemas of the
-//! fixed database roles), and in a schema its tables and views but those the server ships
+//! A session works in one database, the one it opened in (a `USE` of the user's is refused
+//! before it is sent): the tree lists that database's schemas but the server's own (`sys`,
+//! `INFORMATION_SCHEMA` and the schemas of the fixed database roles), and in a schema its tables and views but those the server ships
 //! (`is_ms_shipped`). Every read is one statement on the catalogue views (`sys.objects`,
 //! `sys.columns`, `sys.indexes`, …), never on a table's rows. The server shows a user only the
 //! objects it has some permission on. The estimates of a table's rows and size are the
@@ -167,6 +167,17 @@ pub(crate) fn type_text(name: &str, base: &str, max_length: i32, precision: i32,
 pub(crate) async fn schemas(conn: &mut Conn) -> Result<Vec<String>, DbError> {
     let sql = format!("SELECT s.name FROM sys.schemas s WHERE {OWN_SCHEMAS} ORDER BY s.name");
     Ok(rows(conn, &sql, &[]).await?.iter().map(|r| name(r, 0)).collect())
+}
+
+/// The databases a session of the login may open, by name: those online whose access the login
+/// has (`HAS_DBACCESS`: its user there, `guest`, or a server permission that reaches every
+/// database). A database restoring, offline or single-user elsewhere takes no new session.
+pub(crate) const DATABASES: &str =
+    "SELECT d.name FROM sys.databases d WHERE d.state = 0 AND HAS_DBACCESS(d.name) = 1 ORDER BY d.name";
+
+/// The databases of [`DATABASES`].
+pub(crate) async fn databases(conn: &mut Conn) -> Result<Vec<String>, DbError> {
+    Ok(rows(conn, DATABASES, &[]).await?.iter().map(|r| name(r, 0)).collect())
 }
 
 /// The database the session is in, as the profile names it (the server took that name), else
@@ -461,8 +472,7 @@ pub(crate) async fn answer(conn: &mut Conn, home: &str, cmd: DbCommand) -> DbEve
         }
         DbCommand::LoadCatalog => DbEvent::Catalog(catalog(conn).await),
         DbCommand::LoadKeys => DbEvent::Keys(keys(conn).await),
-        // The profile's database alone: a session does not move to another.
-        DbCommand::LoadDatabases => DbEvent::Databases(Ok(vec![home.to_string()])),
+        DbCommand::LoadDatabases => DbEvent::Databases(databases(conn).await),
         DbCommand::LoadStructure { schema, table } => {
             let result = structure::structure(conn, &schema, &table).await.map(Box::new);
             DbEvent::Structure { schema, table, result }

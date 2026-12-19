@@ -13,10 +13,10 @@ expression: "screen(&mut app, 80, 24)"
 │        ▾ Tables      ││                                                      │
 │          ▸ zz_kept   ││                                                      │
 │            ⟳ 1 chang…││                                                      │
-│                      ││                                                      │
-│                      ││                                                      │
-│                      ││                                                      │
-│                      ││                                                      │
+│    ▸ master          ││                                                      │
+│    ▸ msdb            ││                                                      │
+│    ▸ shop            ││                                                      │
+│    ▸ tempdb          ││                                                      │
 │                      ││                                                      │
 │                      ││                                                      │
 │                      ││                                                      │

@@ -134,27 +134,40 @@ async fn run_session(
     if let Some(error) = refused_at_once(role, opts.read_only) {
         return failed(error, false);
     }
-    let target = match Target::of(cfg) {
+    let mut target = match Target::of(cfg) {
         Ok(target) => target,
         Err(error) => return failed(error, false),
     };
+    // Where the session works, said once it connected: a database of the caller's choice, or the
+    // login's default one when the profile names none (the app learns its name so).
+    let say_context = !opts.context.is_default() || target.database.is_empty();
+    // The database the caller chose: the login opens it, so a database the login may not open
+    // fails the connect with the server's words (the schema is no setting of a SQL Server
+    // session: see `connect::context`).
+    if let Some(db) = opts.context.database.clone() {
+        target.database = db;
+    }
     let open = async {
         let LoggedIn { mut conn, encryption } =
             connect::login(&target, opts.dialer.as_ref(), &opts.application_name).await?;
         let settled = async {
             let (facts, _) = connect::facts(&mut conn).await?;
             connect::settle(&mut conn, role, opts.lock_wait, &opts.session_sql).await?;
-            Ok::<_, DbError>(facts)
+            let context = match say_context {
+                true => Some(connect::context(&mut conn).await?),
+                false => None,
+            };
+            Ok::<_, DbError>((facts, context))
         };
         match settled.await {
-            Ok(facts) => Ok((conn, encryption, facts)),
+            Ok((facts, context)) => Ok((conn, encryption, facts, context)),
             Err(error) => {
                 let _ = conn.close().await;
                 Err((error, false))
             }
         }
     };
-    let (conn, encryption, facts) = match tokio::time::timeout(CONNECT_GUARD, open).await {
+    let (conn, encryption, facts, context) = match tokio::time::timeout(CONNECT_GUARD, open).await {
         Ok(Ok(opened)) => opened,
         Ok(Err((error, auth))) => return failed(error, auth),
         Err(_) => return failed(DbError::NoAnswer(CONNECT_GUARD), false),
@@ -169,6 +182,9 @@ async fn run_session(
     let _ = events.send(DbEvent::Server(Arc::new(facts)));
     let _ = events.send(DbEvent::Encryption(encryption));
     let _ = events.send(DbEvent::Connected);
+    if let Some((database, schemas)) = context {
+        let _ = events.send(DbEvent::Context { database, schemas });
+    }
     let served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
     drop(canceller);
     session::serve(served, role).await;

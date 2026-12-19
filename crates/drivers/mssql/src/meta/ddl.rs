@@ -403,7 +403,7 @@ async fn named(conn: &mut Conn, home: &str, typed: &str, schema: Option<&str>) -
         [database, schema, name] if !home.is_empty() && database.eq_ignore_ascii_case(home) => {
             (vec![schema.clone()], name)
         }
-        // Another database's: a session stays in its own.
+        // Another database's: read on a session of that database (the app opens one).
         [_, _, _] => return Err(DbError::NotFound),
         _ => return Err(DbError::NotAName),
     };

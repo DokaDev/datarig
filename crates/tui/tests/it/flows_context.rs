@@ -210,7 +210,7 @@ fn a_missing_schema_is_said() {
     let generation = h.app.tab().exec.generation;
     let ev = DbEvent::Context { database: "sales".into(), schemas: vec![] };
     h.app.on_app_event(AppEvent::Db { target: EventTarget::Tab(t), generation, ev });
-    let want = Msg::ContextSchemaMissing { schema: "nope".into(), database: "sales".into() };
+    let want = Msg::ContextSchemaMissingNoPath { schema: "nope".into(), database: "sales".into() };
     assert_eq!(h.app.tab().status.as_ref().map(|n| n.msg.clone()), Some(want.clone()));
     let text = I18n::new(Lang::En).msg(&want).to_string();
     assert!(text.contains("nope") && text.contains("sales"), "{text}");
@@ -373,12 +373,12 @@ fn a_missing_schema_stays_visible_after_the_run() {
     let id = h.app.tab().exec.query_id;
     let done = DbEvent::Done { id, outcome: datarig_core::driver::Outcome::Affected(0), elapsed: Default::default() };
     h.app.on_app_event(AppEvent::Db { target: EventTarget::Tab(t), generation, ev: done });
-    let want = Msg::ContextSchemaMissing { schema: "nope".into(), database: "sales".into() };
+    let want = Msg::ContextSchemaMissing { schema: "nope".into(), database: "sales".into(), path: "public".into() };
     assert!(h.app.tab().exec.run.notes.iter().any(|n| n.msg == want), "in the run's Messages");
     let screen = h.screen(120, 40);
     let line = screen.lines().nth(2).unwrap();
     assert!(line.contains("local-pg / sales / nope?"), "{line}");
-    assert!(screen.contains("Schema nope is not in database sales"), "Messages shows it:\n{screen}");
+    assert!(screen.contains("resolve in schema nope of database sales"), "Messages shows it:\n{screen}");
     // A schema the server has: no mark.
     h.command("use .shop");
     h.ctrl('e');

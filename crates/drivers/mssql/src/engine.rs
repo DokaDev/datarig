@@ -18,7 +18,7 @@ pub(crate) fn spec() -> &'static EngineSpec {
 /// What the driver offers: statements run on a query session, a held result read to its end at
 /// once (it keeps its request, and the locks its statement took, open on the server); the
 /// schema tree, the key metadata, a table's structure and an object's DDL read on the metadata
-/// session (`meta`), in the profile's database alone; plans in the XML showplan (`query::plan`);
+/// session (`meta`), in the database a session opened in; plans in the XML showplan (`query::plan`);
 /// a result's rows edited in SQL Server's format (`apply`). Manual commit follows the engine's
 /// rules.
 pub(crate) fn capabilities() -> Capabilities {
@@ -30,8 +30,8 @@ pub(crate) fn capabilities() -> Capabilities {
         server_paging: false,
         introspection: true,
         key_metadata: true,
-        // The profile's database alone: a session does not move to another (no `USE`).
-        contexts: false,
+        // A session opens in the database the caller chose (the login's), and says where it is.
+        contexts: true,
         structure: true,
         routines: true,
         ddl: true,

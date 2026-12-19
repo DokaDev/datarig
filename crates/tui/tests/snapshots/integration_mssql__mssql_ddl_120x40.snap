@@ -28,10 +28,10 @@ expression: "screen(&mut app, 120, 40)"
 │          ▸ zz_users        ││                                                                                        │
 │        ▾ Views             ││                                                                                        │
 │          ▸ zz_big          ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
+│    ▸ master                ││                                                                                        │
+│    ▸ msdb                  ││                                                                                        │
+│    ▸ shop                  ││                                                                                        │
+│    ▸ tempdb                ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
