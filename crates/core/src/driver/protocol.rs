@@ -194,9 +194,6 @@ pub enum DbError {
     NotSupported,
     /// The driver of the profile's engine does not open connections yet: nothing was opened.
     NotBuilt,
-    /// A read-only profile does not connect to its engine (SQL Server: no setting of a session
-    /// keeps it read-only): nothing was sent.
-    ReadOnlyNotOffered,
     /// A statement would move the session to another database (SQL Server's `USE`): the app's
     /// view of the session (its catalogue, keys, table tabs and row edits) would no longer be
     /// the server's. Nothing of the run was sent; another database is chosen for the tab
@@ -562,7 +559,6 @@ impl DbError {
             | DbError::TimedOut(_)
             | DbError::NotSupported
             | DbError::NotBuilt
-            | DbError::ReadOnlyNotOffered
             | DbError::UseRefused
             | DbError::ServerTooOld
             | DbError::RowsNotRead(_)

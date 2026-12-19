@@ -2,17 +2,19 @@
 //! Database or Managed Instance) over TDS. What the app does not do on SQL Server yet says so
 //! ([`Why::NotBuilt`]); what the engine has no such thing for says that ([`Why::NotOnEngine`]).
 //!
-//! Read-only profiles are refused on SQL Server: no setting of a session makes it read-only
-//! (`ApplicationIntent=ReadOnly` only routes a login to a readable secondary; a primary or a lone
-//! server still writes), and a database's own read-only state covers that one database, not the
-//! others a statement may name.
+//! Read-only profiles open on SQL Server only when the login's permissions prove it can write
+//! nothing: no setting of a session makes it read-only (`ApplicationIntent=ReadOnly` only routes
+//! a login to a readable secondary; a primary or a lone server still writes), and a database's
+//! own read-only state covers that one database, not the others a statement may name. The
+//! driver reads the proof from the server when each session opens; the statement classifier
+//! stays the second guard.
 
 use super::{
     CancelRules, CatalogueRules, CountInTx, DdlOfIndex, DdlRules, DdlToConsole, EditRules, EngineFacts, EngineId,
     EngineSpec, ExportRules, Fact, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts,
-    InputRules, Like, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, ReadOnlyProof, ResultTables,
-    RiskRules, RoutinesShownTo, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport, TxRules,
-    TxStatement, TxVerdict, TypedName, ValueRules, Why,
+    InputRules, Like, NameMatch, NullSafe, OpenVerdict, PlanRules, PresetSettings, READ_ONLY_NOT_PROVEN, ReadOnlyProof,
+    ResultTables, RiskRules, RoutinesShownTo, ServerFacts, SessionRules, SortRules, Support, TextRules, Transport,
+    TxRules, TxStatement, TxVerdict, TypedName, ValueRules, Why,
 };
 use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
@@ -68,10 +70,6 @@ pub static SPEC: EngineSpec = EngineSpec {
 /// The engine-only fields of the profile form: none (TDS has no statement cache of the client's
 /// and no server key to pin).
 const MSSQL_FORM: FormFields = FormFields { statement_cache: false, server_key: false };
-
-/// Why a session of a read-only profile does not open on SQL Server, whatever its connection
-/// proved (see the module's docs).
-pub const READ_ONLY_REFUSED: &str = "datarig cannot keep a SQL Server session read-only yet";
 
 /// Which plan format SQL Server gives: the XML showplan on every version the driver works with
 /// (2017 on), known or not, and on Azure SQL Database and Managed Instance. Measured with
@@ -238,12 +236,15 @@ impl SessionRules for MssqlSession {
         Fact::No(Why::NotOnEngine)
     }
 
-    /// Never, for any role and whatever the connection proved ([`READ_ONLY_REFUSED`]).
-    fn read_only_open(&self, role: SessionRole, _: ReadOnlyProof) -> OpenVerdict {
-        match role {
-            SessionRole::Query | SessionRole::Meta | SessionRole::Monitor => {
-                OpenVerdict::Refused(READ_ONLY_REFUSED.to_string())
-            }
+    /// A query or metadata session whose login the server's facts proved can write nothing
+    /// ([`ReadOnlyProof::Confirmed`]); refused with what the facts said otherwise, and when
+    /// nothing was proved. A monitor session is not built.
+    fn read_only_open(&self, role: SessionRole, proof: ReadOnlyProof) -> OpenVerdict {
+        match (role, proof) {
+            (SessionRole::Query | SessionRole::Meta, ReadOnlyProof::Confirmed) => OpenVerdict::Open,
+            (SessionRole::Query | SessionRole::Meta, ReadOnlyProof::Unconfirmed(why)) => OpenVerdict::Refused(why),
+            (SessionRole::Query | SessionRole::Meta, ReadOnlyProof::PerTransaction | ReadOnlyProof::NotAsked)
+            | (SessionRole::Monitor, _) => OpenVerdict::Refused(READ_ONLY_NOT_PROVEN.to_string()),
         }
     }
 

@@ -31,7 +31,8 @@
   opening a connection of its own or writing a file: that is why calls of functions that are not
   built-ins are refused before sending. (MySQL, SQLite and SQL Server work differently; see
   [MySQL](mysql.md#read-only-profiles) and [SQLite](sqlite.md). A read-only SQL Server profile
-  does not connect: see [SQL Server](sqlserver.md).)
+  connects only when its login's permissions prove it can write nothing: see
+  [SQL Server](sqlserver.md).)
 - **Editing data.** A read-only environment refuses [editing a result](editing.md) ("Read-only:
   the connection's environment is read-only"), and so does a tab whose session opened while it
   was. With `confirm = "writes"` an Apply shows its statements in the Apply dialog before
@@ -168,7 +169,8 @@ A read-only profile refuses calls of functions that are not built-ins. An enviro
 `[policy.default]`) may allow some in the config file; the environment form has no fields for
 them, and saving the form keeps them as written. `read_only_functions` applies to PostgreSQL,
 MySQL and MariaDB profiles, `read_only_extensions` to PostgreSQL profiles only. A SQLite file
-has no functions of its own to allow, and read-only SQL Server profiles do not connect yet.
+has no functions of its own to allow, and a read-only SQL Server session runs no function that
+is not a built-in.
 
 - `read_only_functions` lists functions as you would write them in a statement, quoted as in
   SQL: `"st_x"`, `"public.crypt"`, `"\"MyFn\""`, and for MySQL and MariaDB also with backticks:

@@ -17,9 +17,14 @@ fn page() -> String {
 
 /// The rows of the page's support table: what, and its first word (`Yes`, `No`, `Partly`).
 fn rows() -> Vec<(String, String)> {
-    page()
+    // The support table alone: the one under its heading (the page has other tables).
+    let page = page();
+    let (_, table) = page.split_once("## What datarig does on SQL Server").expect("the support table's heading");
+    table
         .lines()
-        .filter(|l| l.starts_with('|') && !l.starts_with("|-") && !l.starts_with("| What"))
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .filter(|l| !l.starts_with("|-") && !l.starts_with("| What"))
         .map(|l| {
             let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
             let word = cells[1].split([' ', ',', ':']).next().unwrap_or_default();

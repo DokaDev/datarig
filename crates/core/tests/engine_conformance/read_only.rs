@@ -39,13 +39,7 @@ pub fn cases() -> Vec<Case<Opening>> {
         Case {
             name: "query session, confirmed",
             input: Opening { role: SessionRole::Query, proof: Proof::Confirmed },
-            expect: &[
-                (Pg, "Open"),
-                (MySql, "Open"),
-                (MariaDb, "Open"),
-                (Sqlite, "Open"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
-            ],
+            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open"), (Sqlite, "Open"), (Engine::SqlServer, "Open")],
         },
         Case {
             name: "query session, read-only per transaction",
@@ -55,7 +49,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -66,7 +60,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "Refused(\"what the server answered\")"),
                 (MariaDb, "Refused(\"what the server answered\")"),
                 (Sqlite, "Refused(\"what the server answered\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"what the server answered\")"),
             ],
         },
         Case {
@@ -77,19 +71,13 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
             name: "metadata session, confirmed",
             input: Opening { role: SessionRole::Meta, proof: Proof::Confirmed },
-            expect: &[
-                (Pg, "Open"),
-                (MySql, "Open"),
-                (MariaDb, "Open"),
-                (Sqlite, "Open"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
-            ],
+            expect: &[(Pg, "Open"), (MySql, "Open"), (MariaDb, "Open"), (Sqlite, "Open"), (Engine::SqlServer, "Open")],
         },
         Case {
             name: "metadata session, read-only per transaction",
@@ -99,7 +87,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -110,7 +98,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "OpenUnconfirmed(\"what the server answered\")"),
                 (MariaDb, "OpenUnconfirmed(\"what the server answered\")"),
                 (Sqlite, "Refused(\"what the server answered\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"what the server answered\")"),
             ],
         },
         Case {
@@ -121,7 +109,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -132,7 +120,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "Open"),
                 (MariaDb, "Open"),
                 (Sqlite, "Open"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -143,7 +131,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -154,7 +142,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "OpenUnconfirmed(\"what the server answered\")"),
                 (MariaDb, "OpenUnconfirmed(\"what the server answered\")"),
                 (Sqlite, "Refused(\"what the server answered\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
         Case {
@@ -165,7 +153,7 @@ pub fn cases() -> Vec<Case<Opening>> {
                 (MySql, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (MariaDb, "Refused(\"the session's read-only setting was not confirmed\")"),
                 (Sqlite, "Refused(\"the session's read-only setting was not confirmed\")"),
-                (Engine::SqlServer, "Refused(\"datarig cannot keep a SQL Server session read-only yet\")"),
+                (Engine::SqlServer, "Refused(\"the session's read-only setting was not confirmed\")"),
             ],
         },
     ]

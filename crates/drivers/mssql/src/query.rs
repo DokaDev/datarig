@@ -203,6 +203,12 @@ pub(crate) async fn execute(
         s.io.send(DbEvent::Failed { id, error: DbError::UseRefused, cancelled: false });
         return Next::Wait;
     }
+    // A read-only profile's session runs only what the classifier judges a read (the app refuses
+    // the rest first): the login's permissions were proved when the session opened, not since.
+    if s.read_only && statements.iter().any(|sql| datarig_core::sql::risk::mssql::classify(sql).read_only().is_err()) {
+        s.io.send(DbEvent::Failed { id, error: DbError::ReadWriteRefused, cancelled: false });
+        return Next::Wait;
+    }
     for (index, sql) in statements.iter().enumerate() {
         if last > 0 {
             if index > 0 && s.io.stopping() {

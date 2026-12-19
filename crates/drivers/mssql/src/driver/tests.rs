@@ -38,20 +38,6 @@ fn profile() -> ConnectionConfig {
 }
 
 #[tokio::test]
-async fn a_read_only_profile_is_refused_before_anything_is_sent() {
-    for role in [SessionRole::Query, SessionRole::Meta] {
-        let dialer = Arc::new(TcpDialer::default());
-        let (events, mut rx) = unbounded_channel();
-        let _session = MssqlDriver.connect(&profile(), role, through(&dialer, role, true), events);
-        match rx.recv().await {
-            Some(DbEvent::ConnectFailed { error: DbError::ReadOnlyNotOffered, auth: false }) => {}
-            other => panic!("{role:?}: {other:?}"),
-        }
-        assert_eq!(dialer.dials.load(Ordering::SeqCst), 0, "{role:?}: nothing dialled");
-    }
-}
-
-#[tokio::test]
 async fn a_monitor_session_is_not_offered() {
     let dialer = Arc::new(TcpDialer::default());
     let (events, mut rx) = unbounded_channel();
@@ -84,17 +70,9 @@ async fn the_test_connection_of_a_server_that_is_not_there_fails() {
 }
 
 #[test]
-fn only_a_monitor_session_or_a_read_only_profile_is_refused_at_once() {
+fn only_a_monitor_session_is_refused_at_once() {
     use SessionRole::{Meta, Monitor, Query};
-    let table = [
-        (Query, false, None),
-        (Meta, false, None),
-        (Query, true, Some(DbError::ReadOnlyNotOffered)),
-        (Meta, true, Some(DbError::ReadOnlyNotOffered)),
-        (Monitor, false, Some(DbError::NotSupported)),
-        (Monitor, true, Some(DbError::NotSupported)),
-    ];
-    for (role, read_only, want) in table {
-        assert_eq!(refused_at_once(role, read_only), want, "{role:?} {read_only}");
+    for (role, want) in [(Query, None), (Meta, None), (Monitor, Some(DbError::NotSupported))] {
+        assert_eq!(refused_at_once(role), want, "{role:?}");
     }
 }
