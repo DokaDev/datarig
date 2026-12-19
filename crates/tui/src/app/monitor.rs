@@ -1628,11 +1628,18 @@ impl App {
         self.flash(Notice::new(note, Level::Info));
     }
 
-    /// `y`: the selected session's statement to the clipboard (the copy settings apply).
+    /// `y`: the selected session's statement to the clipboard (the copy settings apply). Only
+    /// a statement known whole: the start of one, pasted and run, may do more than the whole
+    /// would (a `WHERE` cut off), so it is not copied (`o` opens it, not run, and says so).
     fn monitor_copy_query(&mut self) {
-        let Some((text, _, _)) = self.monitor_query() else {
+        let Some((text, _, part)) = self.monitor_query() else {
             return self.flash(Notice::new(Label::MonitorNoQuery, Level::Info));
         };
+        if part {
+            let refused = Notice::new(Label::MonitorCopyCut, Level::Warning);
+            self.show_status(refused.clone());
+            return self.flash(refused);
+        }
         let done = match self.deliver(&text) {
             Ok(m) => Notice::new(Msg::MonitorCopied { method: self.method_text(m) }, Level::Success),
             Err(msg) => Notice::new(msg, Level::Error),

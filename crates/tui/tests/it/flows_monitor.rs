@@ -1179,7 +1179,8 @@ fn a_statement_not_read_whole_keeps_its_start_and_says_why() {
         assert!(!screen.contains("Reading the whole statement"), "{note}: {screen}");
         let clip = FakeClipboard::attach(&mut h, false, &[]);
         h.keys("y");
-        assert_eq!(clip.last().as_deref(), Some(START), "{note}");
+        assert_eq!(clip.last(), None, "{note}: only its start, never copied");
+        assert_eq!(said(&h), COPY_CUT, "{note}");
         h.keys("o");
         assert_eq!(h.app.tab().editor.text(), START, "{note}");
         assert_eq!(transient(&h), Some(datarig_i18n::Msg::MonitorOpenedCut { database: "shop".into() }), "{note}");
@@ -1231,7 +1232,8 @@ fn the_whole_text_is_not_shown_once_the_session_runs_another_statement() {
     assert!(screen.contains(START), "{screen}");
     let clip = FakeClipboard::attach(&mut h, false, &[]);
     h.keys("y");
-    assert_eq!(clip.last().as_deref(), Some(START));
+    assert_eq!(clip.last(), None, "only its start: never copied");
+    assert_eq!(said(&h), COPY_CUT);
     // That statement's own text is read.
     let asks = text_asks(&mut h);
     assert_eq!(asks.len(), 1, "{asks:?}");
@@ -2461,6 +2463,51 @@ fn a_sent_cancel_is_followed_up_at_1_3_and_10_seconds_even_paused_and_hidden() {
 }
 
 #[test]
+fn a_follow_up_read_never_answered_is_given_up_on_and_the_next_one_goes() {
+    let mut h = pg_selected(4211);
+    let row = monitor(&h).selected_row().unwrap().clone();
+    h.keys("c");
+    h.keys("y");
+    let request = actions_sent(&mut h)[0].0;
+    h.monitor_db(DbEvent::MonitorActionDone { request, outcome: ActionOutcome::Acknowledged { via: Via::Standard } });
+    h.advance(Duration::from_secs(1));
+    let first = follow_ups(&mut h);
+    assert_eq!(first.len(), 1, "{first:?}");
+    // No answer ever comes to the first read.
+    h.advance(Duration::from_secs(29));
+    assert!(follow_ups(&mut h).is_empty(), "one read at a time while it may still answer");
+    assert!(h.app.monitor_due().is_some(), "the tab wakes to give the read up");
+    h.advance(Duration::from_secs(1));
+    let second = follow_ups(&mut h);
+    assert_eq!(second.len(), 1, "given up on after 30 s: the next read goes ({second:?})");
+    assert_ne!(second[0].0, first[0].0);
+    let e = monitor(&h).actions.last().unwrap();
+    assert_eq!(
+        e.note.as_ref().map(|n| h.app.i18n.msg(n).to_string()).as_deref(),
+        Some("follow-up read failed: the server did not answer the monitor's read")
+    );
+    // The answer of the read given up on, late, changes nothing.
+    h.monitor_db(DbEvent::MonitorFollowUp {
+        request: first[0].0,
+        result: Ok(FollowUp { row: None, interrupted: Some(true) }),
+    });
+    assert_eq!(monitor(&h).actions.last().unwrap().confirmation, None);
+    // The next read answers as usual, and the last one after it.
+    h.monitor_db(DbEvent::MonitorFollowUp {
+        request: second[0].0,
+        result: Ok(FollowUp { row: Some(row.clone()), interrupted: None }),
+    });
+    assert_eq!(said(&h), "Session 4211 still runs that statement");
+    // The last read never answers either: given up on, nothing is left to wake for.
+    h.advance(Duration::from_secs(1));
+    let third = follow_ups(&mut h);
+    assert_eq!(third.len(), 1, "{third:?}");
+    h.advance(Duration::from_secs(30));
+    assert!(follow_ups(&mut h).is_empty());
+    assert!(!monitor(&h).actions.last().unwrap().open(), "nothing waits any more");
+}
+
+#[test]
 fn the_server_saying_the_statement_was_interrupted_is_the_only_cancelled() {
     let mut h = pg_selected(4211);
     h.keys("c");
@@ -3135,6 +3182,33 @@ fn copying_and_opening_take_the_servers_text_not_the_layout() {
     h.keys("o");
     assert_eq!(h.app.tab().kind, TabKind::Console);
     assert_eq!(h.app.tab().editor.text(), REPORT);
+}
+
+/// What `y` says when only the start of a statement was read.
+const COPY_CUT: &str = "Not copied: only the start of the statement was read, and run alone it could do more than \
+                        the whole statement (o opens it in a console, not run)";
+
+#[test]
+fn y_never_copies_a_statement_only_its_start_was_read() {
+    // The server kept only its start: a cut `WHERE`, pasted and run, could change more rows.
+    let cut = "DELETE FROM orders WHERE region = 'eu' AND created < '2020-01-01' AND status IN ('void'";
+    for (shortened, by_server) in [(false, true), (true, false), (true, true)] {
+        let mut h = statement_details(cut, shortened, by_server);
+        let clip = FakeClipboard::attach(&mut h, false, &[]);
+        h.keys("y");
+        assert_eq!(clip.all(), Vec::<String>::new(), "shortened {shortened}, cut by the server {by_server}");
+        assert_eq!(said(&h), COPY_CUT);
+        assert_eq!(h.app.transient.as_ref().map(|(n, _)| n.level), Some(datarig_tui::app::Level::Warning));
+        // `o` still opens it, not run, and says only its start was read.
+        h.keys("o");
+        assert_eq!(h.app.tab().editor.text(), cut);
+        assert_eq!(transient(&h), Some(datarig_i18n::Msg::MonitorOpenedCut { database: "shop".into() }));
+    }
+    // Known whole: copied.
+    let mut h = statement_details(cut, false, false);
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.keys("y");
+    assert_eq!(clip.last().as_deref(), Some(cut));
 }
 
 #[test]
