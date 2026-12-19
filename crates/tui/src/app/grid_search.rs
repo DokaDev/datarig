@@ -1124,9 +1124,15 @@ impl App {
         } else if let Some(h) = held {
             notes.push((h, false));
         }
-        // New rows are not rows of the result: the search does not look through them.
+        // New rows are not rows of the result: the search does not look through them. The line
+        // shows the first note that fits, so it goes with each of the others first, then alone,
+        // then they come without it.
         if rs.edit.new_shown() > 0 {
-            notes.push((self.i18n.label(Label::GridSearchNewRows).to_string(), false));
+            let new = self.i18n.label(Label::GridSearchNewRows).to_string();
+            let mut with: Vec<(String, bool)> = notes.iter().map(|(n, w)| (format!("{n} \u{b7} {new}"), *w)).collect();
+            with.push((new, false));
+            with.append(&mut notes);
+            notes = with;
         }
         let text = match (&pattern, &t.find.prompt) {
             (Some(p), _) => p.as_str(),

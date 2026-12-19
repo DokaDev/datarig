@@ -357,6 +357,26 @@ fn a_search_says_new_rows_are_not_searched() {
     assert!(notes(&mut h).iter().any(|n| n == "new rows not searched"), "{:?}", notes(&mut h));
 }
 
+/// The line under the grid shows the new-row note with the other notes (more rows on the
+/// server), not in place of them.
+#[test]
+fn a_search_line_shows_the_new_row_note_beside_more_rows() {
+    let mut h = Harness::connected(Lang::En);
+    h.db(DbEvent::Keys(Ok(shop_keys())));
+    answer(&mut h, "SELECT id, email, nickname FROM shop.users", users_columns(), users_rows(), true);
+    h.keys("le");
+    structure(&mut h, Ok(users_structure()));
+    h.key(KeyCode::Esc);
+    h.app.focus = Focus::Results;
+    h.keys("o");
+    h.keys("/@x");
+    h.key(KeyCode::Enter);
+    h.app.pump_grid_search(Duration::from_secs(2));
+    let s = h.screen(160, 45);
+    let line = s.lines().find(|l| l.contains("/@x")).unwrap_or_default();
+    assert!(line.contains("more on server \u{b7} new rows not searched"), "{s}");
+}
+
 /// A number typed in another form of the value as read (`+1`, `001`) is no change; another
 /// number is.
 #[test]
