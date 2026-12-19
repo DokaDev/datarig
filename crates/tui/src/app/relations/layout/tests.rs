@@ -932,7 +932,7 @@ fn the_focused_card_names_its_references_in_its_own_width() {
     }
 }
 
-/// At minimum width, a focused card preserves both ends of referenced table
+/// At minimum width, a focused card preserves both ends of ascii referenced table
 /// names for nullable and non-nullable columns.
 #[test]
 fn the_focused_card_names_its_references_at_minimum_width() {
@@ -980,6 +980,55 @@ fn the_focused_card_names_its_references_at_minimum_width() {
 
     let (_, batch) = card(&plain, "ledger_batch");
     assert_eq!(batch.rows[2].note.as_deref(), Some("→"));
+}
+
+/// For a column name and referenced table name containing wide characters,
+/// when at minimum width, the focused card preserves at least the first character of
+/// the column name for wide characters. If the referenced table is shown, it shows
+/// at least the first and last characters of the reference.
+#[test]
+fn the_focused_card_preserves_wide_character_names_at_minimum_width() {
+    let mut c = Cat::default();
+
+    c.table(1, "s", "start", &["id"]);
+    c.table(2, "s", "参照元", &["id", "参照する列の長い名前", "start_id"]).nullable(2, 2);
+    c.table(3, "s", "参照先の長い表名", &["id"]);
+
+    c.fk(2, 2, 3, 1);
+    c.fk(2, 3, 1, 1);
+
+    let (k, g) = c.graph();
+
+    let (focused, _, _, _) =
+        layout_in(&k, &g, 1, Density::Keys, Fit::Short, None, [MIN_W, START_MIN_W, MIN_W], Some(Node::Table(2)))
+            .expect("a layout");
+
+    check(&focused);
+
+    let (_, card_focused) = card(&focused, "参照元");
+    assert_eq!(card_focused.w, MIN_W);
+
+    let row = &card_focused.rows[1];
+
+    assert!(row.text.starts_with('参'), "{}", row.text);
+    assert!(row.text.ends_with('前'), "{}", row.text);
+
+    let note = row.note.as_deref().expect("foreign key note");
+
+    if note != ARROW {
+        assert!(note.starts_with("→ 参"), "{note}");
+        assert!(note.ends_with('名'), "{note}");
+    }
+
+    for r in &card_focused.rows {
+        let slot = text::width(&r.slot(card_focused.typed));
+        assert!(
+            text::width(&r.text) + 1 + slot <= card_focused.w - ROW_FRAME,
+            "{} {}",
+            r.text,
+            r.slot(card_focused.typed)
+        );
+    }
 }
 
 /// A lane sharing a narrow view keeps the width a card of a table the keys do not hold needs,

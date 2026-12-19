@@ -30,6 +30,7 @@ use datarig_core::relations::{Card as Count, Graph, Multiplicity, Node, Stub};
 use datarig_core::sql::complete::Catalog;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The starting table's card is the first of [`Layout::cards`].
 pub const START: usize = 0;
@@ -1012,13 +1013,13 @@ fn natural_width(c: &TableCard, density: Density, typed: bool, short: bool, note
 
 /// Card `c` at width `w`, its title and rows cut in the middle by display width, so their ends
 /// stay; its height from its rows. A row keeps what follows its name (`?`, the table it
-/// references) and cuts the name first. A reference too long for both says `→` alone on a card
-/// other than the start's, unless `focused`; on those two its table is cut instead, once the
-/// name is down to half the row.
+/// references) and cuts the name first.
+/// References on the start card and focused cards retain table names when
+/// space allows, unfocused side cards may show only `→` if the reference cannot fit.
+/// Focused cards can shorten the name beyond half the row to preserve
+/// both ends of a referenced table name, provided the column's first
+/// character remains visible. Otherwise, the reference falls back to `→`.
 fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
-    // Enough cells for both ends of a truncated table name to be visible
-    const MIN_TABLE_W: usize = 3;
-
     c.w = w;
     let frame = if density == Density::Names { NAME_FRAME } else { TITLE_FRAME };
     c.title = text::cut_middle(&c.title, w.saturating_sub(frame));
@@ -1039,13 +1040,28 @@ fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
 
         let mut name = text::width(&r.text).min(room / 2).max(1);
 
-        if focused && let Some(note) = &r.note {
+        let min_table = if let Some(note) = &r.note {
             let table = note.strip_prefix(ARROW).map_or(note.as_str(), str::trim_start);
-            let table_width = text::width(table).min(MIN_TABLE_W);
 
-            let required = 1 + text::width(ARROW) + 1 + tail + table_width;
+            let first = table.graphemes(true).next().unwrap_or("");
+            let last = table.graphemes(true).last().unwrap_or("");
 
-            name = name.min(room.saturating_sub(required)).max(1);
+            text::width(table).min(text::width(first) + 1 + text::width(last))
+        } else {
+            0
+        };
+
+        if focused && r.note.is_some() {
+            let first_column = r.text.graphemes(true).next().unwrap_or("");
+            // Reserve enough space for the first character before the elipsis
+            let min_column = text::width(first_column) * 2;
+
+            let required = 1 + text::width(ARROW) + 1 + tail + min_table;
+            let available = room.saturating_sub(required);
+
+            if available >= min_column {
+                name = name.min(available);
+            }
         }
 
         if let Some(note) = &r.note
@@ -1053,11 +1069,15 @@ fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
         {
             let table = note.strip_prefix(ARROW).map_or(note.as_str(), str::trim_start);
             let fits = room.saturating_sub(name + 1 + text::width(ARROW) + 1 + tail);
-            r.note = Some(match names_table && fits > 0 {
-                true => format!("{ARROW} {}", text::cut_middle(table, fits)),
-                false => ARROW.to_string(),
-            });
+
+            let readable = text::width(table) <= fits || fits >= min_table;
+
+            let show_table = if focused { names_table && fits > 0 && readable } else { names_table && fits > 0 };
+
+            r.note =
+                Some(if show_table { format!("{ARROW} {}", text::cut_middle(table, fits)) } else { ARROW.to_string() });
         }
+
         let slot = text::width(&r.slot(typed));
         r.text = text::cut_middle(&r.text, room.saturating_sub(1 + slot));
     }
