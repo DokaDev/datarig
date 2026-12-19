@@ -98,6 +98,15 @@ async fn rows_of<T: FromRow>(conn: &mut Conn, sql: String) -> Result<Vec<T>, DbE
         .collect()
 }
 
+/// How the metadata session reads a table's structure: as `catalogue` writes it at `version`,
+/// `unsure` when that version is only the one the server greets with
+/// ([`crate::engine::structure_version_unsure`]).
+pub(crate) struct StructureAt {
+    pub(crate) catalogue: &'static dyn Family,
+    pub(crate) version: Version,
+    pub(crate) unsure: bool,
+}
+
 /// The metadata session's loop on `conn`: its text read in the dialect of its `greeting`, its
 /// catalogue read as the family `catalogue` of the engine the server's version line names has it
 /// (a table's structure at `version`, [`crate::engine::structure_version`]).
@@ -108,10 +117,10 @@ pub(crate) async fn meta_loop(
     events: UnboundedSender<DbEvent>,
     tracked: Tracked,
     greeting: Greeting,
-    catalogue: &'static dyn Family,
-    version: Version,
+    at: StructureAt,
     dollar_quotes: DollarQuotes,
 ) {
+    let StructureAt { catalogue, version, unsure } = at;
     let mode = tracked.mode(dollar_quotes);
     let dialect = crate::engine::dialect(&greeting, mode);
     // The database the session opened in; its current one moves for the DDL reads ([`ddl`]).
@@ -158,8 +167,11 @@ pub(crate) async fn meta_loop(
                 }
                 DbCommand::LoadKeys => DbEvent::Keys(keys::load_keys(&mut conn, catalogue).await),
                 DbCommand::LoadStructure { schema, table } => {
-                    let result =
+                    let mut result =
                         structure::load_structure(&mut conn, catalogue, version, dialect, &schema, &table).await;
+                    if let (true, Ok(s)) = (unsure, result.as_mut()) {
+                        structure::mark_version_unsure(s, &catalogue.structure(version));
+                    }
                     DbEvent::Structure { schema, table, result: result.map(Box::new) }
                 }
                 DbCommand::LoadTableKeys { id, schema, table } => {

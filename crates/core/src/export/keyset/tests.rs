@@ -46,6 +46,7 @@ fn structure(columns: &[(&str, bool)], pk: Option<&[&str]>, unique: &[&[&str]]) 
         estimates: false,
         inherited: false,
         storage_key: false,
+        version_unsure: Vec::new(),
     }
 }
 

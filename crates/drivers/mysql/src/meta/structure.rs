@@ -514,6 +514,20 @@ pub(crate) fn model(
     Ok(s)
 }
 
+/// Mark in `s`, a table's structure read in form `shape` at a version the server's could not be
+/// told to be, what that form may miss ([`TableStructure::version_unsure`]): a form without the
+/// checks' catalogue (MySQL before 8.0.16) lists no CHECK constraint and counts a global grant
+/// a partial revoke may take back, so the columns listed may not all be the user's.
+pub(crate) fn mark_version_unsure(s: &mut TableStructure, shape: &crate::engine::StructureShape) {
+    if s.kind != RelationKind::Table || shape.checks != "NULL" {
+        return;
+    }
+    s.version_unsure.push(StructureGroup::CheckConstraints);
+    if !s.hidden.contains(&StructureGroup::Columns) {
+        s.version_unsure.push(StructureGroup::Columns);
+    }
+}
+
 /// Column `c`: how it is filled (generated, `AUTO_INCREMENT`, its default) and whether `SELECT *`
 /// leaves it out (`INVISIBLE`), from `EXTRA`.
 fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {

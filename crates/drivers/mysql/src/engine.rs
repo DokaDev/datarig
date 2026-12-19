@@ -10,7 +10,7 @@ mod family;
 mod mariadb;
 mod mysql;
 
-pub(crate) use family::{Family, family};
+pub(crate) use family::{Family, StructureShape, family};
 
 use crate::monitor::{Marker, Reads};
 use crate::session::{Tracked, my_error};
@@ -291,6 +291,13 @@ pub(crate) fn structure_version(facts: &ServerFacts) -> Version {
         Fact::No(_) | Fact::Unknown(_) if facts.reports_disagree() => NEWEST_FORM,
         Fact::No(_) | Fact::Unknown(_) => Greeting::of(facts).handshake,
     }
+}
+
+/// Whether the structure is read at [`structure_version`] only because the server's version
+/// could not be told: the version the server greets with, which a proxy may give for an older
+/// server than the one behind it.
+pub(crate) fn structure_version_unsure(facts: &ServerFacts) -> bool {
+    !matches!(SessionNames::of(facts).version, Fact::Known(_)) && !facts.reports_disagree()
 }
 
 /// What a test connection to the server of greeting `g` and version line `report` says of it.

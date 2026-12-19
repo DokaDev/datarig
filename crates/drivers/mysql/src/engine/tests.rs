@@ -601,8 +601,15 @@ fn the_structure_version_is_the_lines_when_the_engines_disagree_and_else_the_gre
         assert_eq!(structure_version(f), want, "{f:?}");
         if let Fact::Known(v) = version {
             assert_eq!(structure_version(f), *v, "{f:?}");
+            assert!(!structure_version_unsure(f), "{f:?}");
+        }
+        // Unsure only where the greeting's number stands in for a version not known.
+        if structure_version_unsure(f) {
+            assert!(!matches!(version, Fact::Known(_)) && !f.reports_disagree(), "{f:?}");
+            assert_eq!(structure_version(f), g.handshake, "{f:?}");
         }
     }
+    assert!(rows.iter().any(|(_, f, _)| structure_version_unsure(f)), "some rows are unsure");
     // Every kind of version on both engines: known (the greeting's number), two numbers, a line
     // with no number and two engines, with a number on the line and without.
     for mariadb in [false, true] {

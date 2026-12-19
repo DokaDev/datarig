@@ -370,6 +370,11 @@ pub struct TableStructure {
     /// (MySQL lists a table's triggers only to a user with the `TRIGGER` privilege on it).
     /// Such a group is empty here, which is not its count.
     pub hidden: Vec<StructureGroup>,
+    /// Groups that may be incomplete because the server's version could not be told and the
+    /// structure was read in the form of the version the server greets with (MySQL behind a
+    /// proxy that greets as one older than 8.0.16: no CHECK constraints listed, and a global
+    /// privilege a partial revoke took back may still be counted for the columns).
+    pub version_unsure: Vec<StructureGroup>,
     /// The estimates were read with the structure. A driver that does not read them with it
     /// (MySQL: the server opens a table to estimate it when it has no cached statistics) leaves
     /// them `None` and this false, and the explorer keeps those of the schema's listing.
@@ -403,6 +408,7 @@ impl TableStructure {
             checks: Vec::new(),
             triggers: Vec::new(),
             hidden: Vec::new(),
+            version_unsure: Vec::new(),
             estimates: true,
             inherited: false,
             storage_key: false,
