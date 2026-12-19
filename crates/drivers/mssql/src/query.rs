@@ -26,6 +26,8 @@
 //!   stopped (as when a held result ends early) when the statement is a plain read as the
 //!   classifier judges it; any other is read and dropped, so that it runs to its end: a write
 //!   that returns rows (`OUTPUT`) is never cut short. A cancel stops it.
+//! * A run with a `USE` is refused whole before anything is sent ([`DbError::UseRefused`]):
+//!   the session stays in the database it opened in, which the app's view of it follows.
 //! * The plan action's text (`SET SHOWPLAN_XML ON`, the statement, `OFF`, cut by `GO` lines) is
 //!   sent as the driver's own three batches ([`plan`]).
 //! * The last statement, when it reads one table, is described first, so that its result's
@@ -191,6 +193,16 @@ pub(crate) async fn execute(
         s.io.send(DbEvent::Done { id, outcome: Outcome::Command(String::new()), elapsed: Duration::ZERO });
         return Next::Wait;
     };
+    // A `USE` would move the session without the app following it (its catalogue, keys, table
+    // tabs and row edits mean the database it opened in): the run is refused before any of it
+    // is sent. The plan action's text refuses one itself ([`plan`]).
+    let moves = |sql: &String| {
+        datarig_core::sql::plan::mssql::request(sql).is_none() && datarig_core::sql::risk::mssql::moves_database(sql)
+    };
+    if statements.iter().any(moves) {
+        s.io.send(DbEvent::Failed { id, error: DbError::UseRefused, cancelled: false });
+        return Next::Wait;
+    }
     for (index, sql) in statements.iter().enumerate() {
         if last > 0 {
             if index > 0 && s.io.stopping() {

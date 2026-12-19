@@ -484,3 +484,36 @@ fn the_lists_are_sorted_and_whole() {
     assert!(BUILTINS.lines().all(|b| !["openquery", "openrowset", "opendatasource", "openxml"].contains(&b)));
     assert!(STARTUP_OPTIONS.iter().all(|o| option(o).is_some()));
 }
+
+#[test]
+fn a_use_anywhere_but_in_text_comments_names_and_hints_moves_the_database() {
+    for sql in [
+        "USE shop",
+        "use [shop];",
+        "SELECT 1; USE shop",
+        "SELECT 1\nUSE shop",
+        "IF 1 = 1 USE shop",
+        "BEGIN USE shop END",
+        "/* c */ USE\n  shop",
+        "SELECT 1\nGO 2\nUSE shop",
+        // Databases named as the hints' words.
+        "USE hint",
+        "use Plan;",
+        "SELECT 1; USE hint",
+    ] {
+        assert!(moves_database(sql), "{sql}");
+    }
+    for sql in [
+        "SELECT 1",
+        "EXEC ('USE shop; SELECT 1')",
+        "SELECT N'USE shop'",
+        "SELECT [use] FROM t",
+        "SELECT \"use\" FROM t",
+        "SELECT 1 -- USE shop",
+        "SELECT 1 /* USE shop */",
+        "SELECT a FROM t OPTION (USE HINT ('DISABLE_OPTIMIZER_ROWGOAL'))",
+        "SELECT a FROM t OPTION (USE PLAN N'<ShowPlanXML/>')",
+    ] {
+        assert!(!moves_database(sql), "{sql}");
+    }
+}
