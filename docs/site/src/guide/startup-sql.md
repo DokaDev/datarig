@@ -158,6 +158,12 @@ an error shows the words its connect would refuse with.
   not in a statement that also sets one of those.
 - **MySQL in every sql mode.** A statement is read with and without `ANSI_QUOTES` and
   `NO_BACKSLASH_ESCAPES`; what any reading refuses is refused.
+- **MySQL or MariaDB, as the server says.** A `mysql` or `mariadb` profile may reach either
+  server, so before it connects a statement is allowed when the rules of either engine allow
+  it (a call of a function only one of them has, such as MySQL's `BIN_TO_UUID`). Once the
+  session's server has said which engine it is, each statement is checked again on that
+  engine's rules (on both, when its reports disagree) before anything is sent; one that engine
+  refuses closes the session with why.
 - **PostgreSQL whatever `standard_conforming_strings` is.** A statement with a backslash
   anywhere (`'a\b'`, even `E'a\\b'`) or a `U&'…'` string may read differently with the setting
   off than on, and is refused.

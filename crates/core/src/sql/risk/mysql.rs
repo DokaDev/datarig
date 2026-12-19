@@ -2411,7 +2411,30 @@ fn owned(name: &str) -> Option<Owner> {
 /// neither: the session's mode is not known yet), as on MySQL and on MariaDB (nor is the
 /// server: [`NOT_ON_MARIADB`]). What any reading refuses is refused, and so is
 /// a text the readings take for different settings (`SET @x = 'a\', @@global.y = 1 -- '`).
+///
+/// Before the session has said which server it is (MySQL or MariaDB), a statement either
+/// engine takes is taken, as both would be judged ([`session_set_on_server`] judges it again,
+/// on the engine's own lists, before it is sent): a call of a function only one of them has
+/// (`BIN_TO_UUID`, MySQL's) is not refused for the other's sake.
 pub fn session_set(sql: &str) -> Result<SessionSet, SetProblem> {
+    let both = session_set_by(sql, |m| vec![Judge::mysql(m), Judge::mariadb(m)]);
+    if both.is_ok() {
+        return both;
+    }
+    session_set_by(sql, |m| vec![Judge::mysql(m)])
+        .or_else(|_| session_set_by(sql, |m| vec![Judge::mariadb(m)]))
+        .or(both)
+}
+
+/// [`session_set`] on the server a session reached: MariaDB's lists (`mariadb`) or MySQL's, and
+/// both where the server's reports disagree on which it is (`judged`).
+pub fn session_set_on_server(sql: &str, mariadb: bool, judged: Judged) -> Result<SessionSet, SetProblem> {
+    let judge = |m: MySqlMode| if mariadb { Judge::mariadb(m) } else { Judge::mysql(m) }.judged(judged);
+    session_set_by(sql, |m| vec![judge(m)])
+}
+
+/// [`session_set`] with each mode read on the lists `judges` gives.
+fn session_set_by(sql: &str, judges: impl Fn(MySqlMode) -> Vec<Judge>) -> Result<SessionSet, SetProblem> {
     let d = MySqlMode::default();
     let modes = [
         d,
@@ -2419,11 +2442,9 @@ pub fn session_set(sql: &str) -> Result<SessionSet, SetProblem> {
         MySqlMode { no_backslash_escapes: true, ..d },
         MySqlMode { ansi_quotes: true, no_backslash_escapes: true, ..d },
     ];
-    // Nor is the server: a call of a function MariaDB does not provide counts as on MariaDB.
-    // This is the family's judge of a session's start-up statements: each mode on MySQL's and
-    // on MariaDB's lists.
+    // Each mode on the lists `judges` gives (one engine's, or both where it is not known).
     let read = |sql: &str| {
-        let engines = modes.iter().flat_map(|m| [Judge::mysql(*m), Judge::mariadb(*m)]);
+        let engines = modes.iter().flat_map(|m| judges(*m));
         engines.map(|j| classify(sql, j)).reduce(worse).unwrap_or_else(unrecognized)
     };
     let risk = read(sql);

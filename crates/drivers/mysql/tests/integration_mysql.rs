@@ -7492,6 +7492,30 @@ async fn the_start_up_state_comes_before_connected() {
     assert!(!evs.iter().any(|e| matches!(e, DbEvent::Autocommit(_))), "{evs:?}");
 }
 
+/// A start-up statement is judged again on the server's own engine once the session has said
+/// which it is: one that calls a function only MySQL provides (`BIN_TO_UUID`) starts a session on
+/// MySQL, and on MariaDB (where the name would be a stored function's) fails the connect before
+/// anything is sent, saying the engine does not take it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_up_statement_is_judged_on_the_servers_own_engine() {
+    use datarig_core::sql::risk::SetProblem;
+    let test = "a_start_up_statement_is_judged_on_the_servers_own_engine";
+    let Some(url) = my_url(test) else { return };
+    let maria = mariadb(&url).await;
+    let sql = ["SET @zz_id = BIN_TO_UUID(UUID_TO_BIN('0e8d4c7a-1c2b-11ee-9d6a-0242ac120002'))"];
+    match (maria, starting(&url, SessionRole::Query, test, false, &sql).await) {
+        (false, Ok((mut c, _))) => {
+            let ev = c.ok(1, "SELECT @zz_id").await;
+            let DbEvent::Page { rows, .. } = ev else { panic!("{ev:?}") };
+            assert_eq!(rows[0][0].as_deref(), Some("0e8d4c7a-1c2b-11ee-9d6a-0242ac120002"));
+        }
+        (true, Err(DbError::SessionSql { index: 0, error, .. })) => {
+            assert_eq!(*error, DbError::StartupRefused(SetProblem::Writes));
+        }
+        (maria, other) => panic!("MariaDB {maria}: {:?}", other.map(|_| "connected")),
+    }
+}
+
 /// A start-up statement the server refuses fails the connect (which one, the server's words);
 /// a read-only session is checked after them, so one that turned read-only off (which the app
 /// never sends) fails it too.

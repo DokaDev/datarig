@@ -832,6 +832,22 @@ pub(crate) async fn open(
     let dollar_quotes = crate::engine::dollar_quotes(&facts);
     // On which engines' rules its statements are judged.
     let judged = facts.judged();
+    // The profile's plan took each start-up statement as one of the family's (the engine was not
+    // known then): now that the server has said which it is, each is judged again on its own
+    // engine's lists (both where its reports disagree), and one it does not take fails the open
+    // before anything is sent.
+    let mariadb = facts.engine() == datarig_core::engine::EngineId::MariaDb;
+    for (index, sql) in session_sql.iter().enumerate() {
+        let refused = match datarig_core::sql::risk::mysql::session_set_on_server(sql, mariadb, judged) {
+            Err(problem) => Some(DbError::StartupRefused(problem)),
+            Ok(set) if settings.read_only => set.read_only().err().map(DbError::StartupReadOnly),
+            Ok(_) => None,
+        };
+        if let Some(error) = refused {
+            quit(conn).await;
+            return Err((DbError::SessionSql { index, statement: sql.clone(), error: Box::new(error) }, false));
+        }
+    }
     // Start-up statements are user text: when whether the server reads dollar quotes is not
     // known, one that could open a dollar quote is sent in no reading, and nothing else of the
     // session's set-up runs.

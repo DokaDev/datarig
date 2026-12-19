@@ -155,6 +155,13 @@ impl App {
             DbError::ResultHeld => Label::DbResultHeld,
             DbError::TextNotRead => Label::DbTextNotReadUnknown,
             DbError::PooledIdentity => Label::SessionPooledIdentity,
+            DbError::StartupRefused(p) => {
+                return self.i18n.msg(&Msg::DbStartupRefused { why: self.set_problem_text(p) }).to_string();
+            }
+            DbError::StartupReadOnly(block) => {
+                let what = self.i18n.msg(&crate::app::safety::blocked_msg(block)).to_string();
+                return self.i18n.msg(&Msg::DbStartupReadOnly { what }).to_string();
+            }
             DbError::SessionSql { index, statement, error } => {
                 let m = Msg::DbSessionSql {
                     index: (index + 1).to_string(),
