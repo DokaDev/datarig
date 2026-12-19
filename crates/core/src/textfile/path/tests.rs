@@ -18,6 +18,21 @@ fn the_home_folder_is_home_else_userprofile() {
     assert_eq!(home(env(&[])), None);
 }
 
+/// `~/` in a path the profile names (a TLS file, MySQL's server key) is the same home folder:
+/// `HOME` before `USERPROFILE` (Windows with a shell that sets `HOME`); other paths as they are.
+#[test]
+fn a_tilde_path_is_read_in_that_home_folder() {
+    let env = |vars: &'static [(&'static str, &'static str)]| {
+        move |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+    };
+    let both = env(&[("HOME", "/h"), ("USERPROFILE", "/u")]);
+    assert_eq!(expand_home("~/certs/ca.pem", both), PathBuf::from("/h/certs/ca.pem"));
+    assert_eq!(expand_home("~/k.pem", env(&[("USERPROFILE", "/u")])), PathBuf::from("/u/k.pem"));
+    assert_eq!(expand_home("~/k.pem", env(&[])), PathBuf::from("~/k.pem"), "no home folder known");
+    assert_eq!(expand_home("/etc/ca.pem", both), PathBuf::from("/etc/ca.pem"));
+    assert_eq!(expand_home("~other/k.pem", both), PathBuf::from("~other/k.pem"));
+}
+
 /// A path starts with `/`, `~`, `./` or `../`, on Windows also with a drive, `\\`, `.\` or
 /// `..\`; anything else is a saved query's name. The rules of both are checked on every
 /// system.

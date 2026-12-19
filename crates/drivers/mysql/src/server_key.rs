@@ -15,10 +15,8 @@ pub(crate) fn read(path: &str) -> Result<Vec<u8>, DbError> {
     if !path.starts_with("~/") && !std::path::Path::new(path).has_root() {
         return Err(DbError::ServerKeyPathRelative(path.to_string()));
     }
-    let file = match (path.strip_prefix("~/"), std::env::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => std::path::PathBuf::from(path),
-    };
+    // `~/` as everywhere in datarig: `HOME`, else `USERPROFILE`.
+    let file = datarig_core::textfile::path::expand_home_here(path);
     let error = |fault| DbError::ServerKeyFile { path: path.to_string(), fault };
     let pem = std::fs::read(&file).map_err(|e| error(Some(Fault::io(&e))))?;
     match mysql_async::server_public_key_ok(&pem) {

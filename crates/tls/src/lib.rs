@@ -223,12 +223,10 @@ fn server_name(host: &str) -> (Option<ServerName<'static>>, bool) {
     }
 }
 
-/// The path of a file the profile names (`~/` is the home directory).
+/// The path of a file the profile names (`~/` is the home folder, as everywhere in datarig:
+/// `HOME`, else `USERPROFILE`).
 fn expand(path: &str) -> std::path::PathBuf {
-    match (path.strip_prefix("~/"), std::env::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => std::path::PathBuf::from(path),
-    }
+    datarig_core::textfile::path::expand_home_here(path)
 }
 
 /// The bytes of a file of the settings.
