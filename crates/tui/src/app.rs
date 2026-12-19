@@ -477,7 +477,7 @@ pub struct App {
     pub status: Option<Notice>,
     pub transient: Option<(Notice, Instant)>,
     /// Shorter forms of the notice `transient` holds when it is this message.
-    transient_shorter: Option<(Msg, Vec<Msg>)>,
+    pub(crate) transient_shorter: Option<(Msg, Vec<Msg>)>,
     pub quit: bool,
     pub layout: Layout,
     pub keymap: Keymap,
