@@ -548,7 +548,19 @@ fn a_mysql_peek_beside_a_held_result_reads_on_a_session_of_its_own() {
     let own = h.sent_to(before);
     assert!(matches!(own.as_slice(), [DbCommand::Peek { max_rows: 100, .. }]), "{own:?}");
     assert!(peeks(&mut h).is_empty(), "nothing on the tab's session");
+    // Reading while the session connects and reads, keys pressed meanwhile.
+    h.keys("j");
+    h.key(KeyCode::Esc);
+    h.keys("K");
+    let own = h.sent_to(before + 1);
+    assert!(matches!(own.as_slice(), [DbCommand::Peek { .. }]), "read again on a new session: {own:?}");
+    assert!(h.session_closed(before), "the first one closed");
+    let screen = h.screen(220, 45);
+    assert!(screen.contains("Reading…") && !screen.contains("connection was closed"), "{screen}");
+    let before = before + 1;
     own_db(&mut h, DbEvent::Connected);
+    let screen = h.screen(220, 45);
+    assert!(screen.contains("Reading…") && !screen.contains("connection was closed"), "{screen}");
     own_db(&mut h, DbEvent::SessionValues(utc()));
     let id = h.app.tab().peek.as_ref().and_then(|p| p.own_generation()).unwrap();
     let cols = vec![ColumnMeta::new("id".into(), "int".into(), datarig_core::driver::ValueKind::Integer, None)];

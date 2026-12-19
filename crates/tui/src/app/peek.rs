@@ -659,7 +659,9 @@ impl App {
         let mut closed = false;
         for t in self.tabs.iter_mut() {
             let Some(p) = t.peek.as_deref_mut() else { continue };
-            if p.asked.is_some() && !t.exec.running.is_some_and(|r| r.peek) {
+            // A read on the tab's session ends with its run; one on a session of its own is on
+            // its way while that session is open.
+            if p.asked.is_some() && p.own.is_none() && !t.exec.running.is_some_and(|r| r.peek) {
                 p.asked = None;
                 p.state = PeekState::Failed(Msg::Label(Label::PeekSessionClosed));
             }
