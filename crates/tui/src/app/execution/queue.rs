@@ -150,14 +150,24 @@ impl App {
 
     /// Whether `statements`, run in tab `id` now, wait for the tab's own session to connect: the
     /// profile's sessions may judge one of them differently
-    /// ([`datarig_core::engine::sessions_may_differ`]) and the tab's has not said what it
-    /// reached and how it reads its text. Any other run is judged as soon as it is asked for.
+    /// ([`datarig_core::engine::sessions_may_differ`]), or a read-only profile's call only its
+    /// session's word may let run ([`App::newer_builtins_decide`]), and the tab's has not said
+    /// what it reached and how it reads its text. Any other run is judged as soon as it is
+    /// asked for.
     pub(in crate::app) fn waits_for_session(&self, id: TabId, statements: &[String]) -> bool {
         let Some(t) = self.tabs.get(id) else { return false };
         let Some(profile) = t.profile.and_then(|p| self.profile(p)) else { return false };
         let said = t.exec.current_facts().is_some() && t.exec.language.is_some();
         if t.exec.state == SessionState::Ready || said {
             return false;
+        }
+        // A read-only profile's call that the session's word may let run (a newer server's
+        // built-in without its schema): judged once the session has said what its server is.
+        if let Some(pid) = t.profile
+            && self.read_only(pid)
+            && self.newer_builtins_decide(id, pid, statements)
+        {
+            return true;
         }
         let (expected, judged) = (profile.expected(), self.rules_classifier(id).judged());
         statements.iter().any(|sql| datarig_core::engine::sessions_may_differ(&expected, judged, sql))

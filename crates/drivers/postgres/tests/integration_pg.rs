@@ -9647,6 +9647,33 @@ async fn the_server_facts_come_first_and_say_postgres() {
     }
 }
 
+/// A read-only profile's query and metadata sessions check whether they reach the server
+/// directly with their read-only check, also with no limits or start-up statements: here they
+/// do (a read-only profile lets a newer server's built-ins run without their schema only on
+/// such a session). A monitor session checks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_session_says_it_reaches_the_server_directly() {
+    use datarig_core::engine::{Fact, Topology, Why};
+    let Some(url) = pg_url("a_read_only_session_says_it_reaches_the_server_directly") else { return };
+    for (role, topology) in [
+        (SessionRole::Query, Fact::Known(Topology::Direct)),
+        (SessionRole::Meta, Fact::Known(Topology::Direct)),
+        (SessionRole::Monitor, Fact::Unknown(Why::NotChecked)),
+    ] {
+        let (tx, mut rx) = unbounded_channel();
+        let _session = PgDriver.connect(&url_profile(&url), role, opts(role).read_only(true), tx);
+        let facts = loop {
+            match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("an answer") {
+                Some(DbEvent::Server(f)) => break f,
+                Some(DbEvent::ConnectFailed { error, .. }) => panic!("{role:?}: connect failed: {error:?}"),
+                Some(_) => {}
+                None => panic!("event channel closed"),
+            }
+        };
+        assert_eq!(facts.topology, topology, "{role:?}: {facts:?}");
+    }
+}
+
 /// A test connection says the server's engine and its version, as `SHOW server_version` answers
 /// it.
 #[tokio::test(flavor = "multi_thread")]

@@ -298,6 +298,12 @@ impl RiskRules for PgRisk {
         FilterCalls { allowed: PG_FILTER_CALLS, refused: PG_REFUSED_CALLS }
     }
 
+    /// Version 18 or later, reached directly (the driver's own check at connect).
+    fn newer_builtins_unqualified(&self, facts: &crate::engine::ServerFacts) -> bool {
+        matches!(facts.version, Fact::Known(v) if v.major >= 18)
+            && facts.topology == Fact::Known(crate::engine::Topology::Direct)
+    }
+
     /// Never: no sibling engine runs it.
     fn refuses_m_bang(&self, _: Judged) -> bool {
         false

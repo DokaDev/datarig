@@ -161,7 +161,33 @@ impl App {
             cx.extensions = self.extension_lookup(tab, pid, &rules.read_only_extensions);
             cx.wanted_extensions = rules.read_only_extensions;
         }
+        cx.unqualified_18 = self.runs_on_pg18_directly(tab);
         cx
+    }
+
+    /// Whether a run of `statements` in tab `tab` of read-only profile `pid` is judged otherwise
+    /// once the tab's session has said what its server is: a call of a built-in a newer server
+    /// adds that runs without its schema only there ([`ReadOnlyContext::unqualified_18`]). Such a
+    /// run waits for the session ([`App::waits_for_session`]) rather than being refused first.
+    pub(super) fn newer_builtins_decide(&self, tab: TabId, pid: ProfileId, statements: &[String]) -> bool {
+        let cx = self.read_only_context(tab, pid);
+        if cx.unqualified_18 {
+            return false;
+        }
+        let on = ReadOnlyContext { unqualified_18: true, ..cx.clone() };
+        let mut classifier = self.classifier(tab);
+        statements.iter().any(|sql| {
+            let risk = classifier.classify(sql);
+            classifier.read_only_in(&risk, &cx).is_err() && classifier.read_only_in(&risk, &on).is_ok()
+        })
+    }
+
+    /// Whether tab `tab`'s open session found its server to be one whose newer built-ins run
+    /// unqualified on read-only, as its engine's rules say (PostgreSQL 18 or later, reached
+    /// directly: the server that runs its statements is the one that reported the version).
+    fn runs_on_pg18_directly(&self, tab: TabId) -> bool {
+        let Some(facts) = self.tabs.get(tab).and_then(|t| t.exec.current_facts()) else { return false };
+        facts.engine().spec().risk.newer_builtins_unqualified(facts)
     }
 
     /// What a filter of tab `tab` may run on its profile (`datarig_core::query::check_filter_in`): the

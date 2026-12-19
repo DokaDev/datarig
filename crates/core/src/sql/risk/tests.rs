@@ -2092,6 +2092,16 @@ fn newer_built_ins_run_qualified_with_pg_catalog() {
     // Unqualified, when the environment allows it.
     let allowed = ReadOnlyContext { allowed: vec![AllowedFunction::parse("uuidv7").unwrap()], ..Default::default() };
     assert_eq!(check("SELECT uuidv7()", &allowed), (Ok(()), None));
+    // Unqualified, where the session runs on PostgreSQL 18 directly; never in another schema,
+    // and never one that acts on the server.
+    let on_18 = ReadOnlyContext { unqualified_18: true, ..Default::default() };
+    assert_eq!(check("SELECT uuidv7(), uuidv4(), crc32('a'::bytea)", &on_18), (Ok(()), None));
+    assert_eq!(
+        check("SELECT public.uuidv7()", &on_18),
+        (Err(ReadOnlyBlock::UnknownFunction("public.uuidv7".into())), Some(CallHint::NotAllowed))
+    );
+    assert!(check("SELECT pg_ls_summariesdir()", &on_18).0.is_err());
+    assert!(check("SELECT pg_stat_reset_backend_stats(1)", &on_18).0.is_err());
 }
 
 /// The rule for PostgreSQL 18's built-ins in `pg_catalog` never lets one run that acts on the
