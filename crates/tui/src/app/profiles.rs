@@ -777,6 +777,9 @@ pub struct ProfileForm {
     /// What the key file picker said about the file it picked: others may read
     /// it, a PuTTY key, no file there. Editing the field clears it.
     pub ssh_key_note: Option<Msg>,
+    /// The check of the key file picked, on the disk worker: its read's number and the field's
+    /// text it is for (its answer is dropped once the field says something else).
+    pub ssh_key_wait: Option<(u64, String)>,
     /// What was drawn where (mouse), kept by the renderer; a later entry lies on an earlier one.
     pub hits: Vec<(ratatui::layout::Rect, FormHit)>,
     /// The button under the pointer (drawn highlighted; the focus does not move to it).
@@ -1064,6 +1067,7 @@ impl ProfileForm {
                 &c.ssh.as_ref().and_then(|s| s.timeout).map(|k| k.to_string()).unwrap_or_default(),
             ),
             ssh_key_note: None,
+            ssh_key_wait: None,
             hits: Vec::new(),
             hover: None,
             press: Default::default(),
@@ -2017,13 +2021,25 @@ impl ProfileForm {
         self.source = all[i as usize];
     }
 
+    /// This form, or one waiting under it ([`ProfileForm::back_to`]), that waits for the check
+    /// of its key file by read `id`.
+    pub(crate) fn waiting_key(&mut self, id: u64) -> Option<&mut ProfileForm> {
+        if self.ssh_key_wait.as_ref().is_some_and(|(w, _)| *w == id) {
+            return Some(self);
+        }
+        self.back_to.as_deref_mut()?.waiting_key(id)
+    }
+
     fn after_edit(&mut self, f: Field) {
         match f {
             Field::Dsn => self.sync_fields(),
             Field::Host | Field::Port | Field::User | Field::Database => self.sync_dsn(),
             Field::TlsCa | Field::TlsCert | Field::TlsKey => self.sync_dsn(),
             Field::ServerKey => self.follow_default_mode(),
-            Field::SshKeyFile => self.ssh_key_note = None,
+            Field::SshKeyFile => {
+                self.ssh_key_note = None;
+                self.ssh_key_wait = None;
+            }
             Field::SessionSql => self.session_sql.edited(),
             _ => {}
         }

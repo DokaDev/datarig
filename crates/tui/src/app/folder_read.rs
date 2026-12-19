@@ -53,6 +53,16 @@ pub trait FileSystem: Send + Sync {
     /// Make an empty file at `path` in a folder that exists, never replacing anything there
     /// (`AlreadyExists` then).
     fn create_file(&self, path: &Path) -> std::io::Result<()>;
+    /// What `path` is (a link as what it leads to): whether it is a file, and its Unix mode
+    /// (none on other systems). The file is not opened.
+    fn file_meta(&self, path: &Path) -> std::io::Result<FileMeta>;
+}
+
+/// What [`FileSystem::file_meta`] tells of a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileMeta {
+    pub file: bool,
+    pub mode: Option<u32>,
 }
 
 /// The real file system.
@@ -103,6 +113,15 @@ impl FileSystem for RealFileSystem {
         std::fs::create_dir(path)
     }
 
+    fn file_meta(&self, path: &Path) -> std::io::Result<FileMeta> {
+        let meta = std::fs::metadata(path)?;
+        #[cfg(unix)]
+        let mode = Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()));
+        #[cfg(not(unix))]
+        let mode = None;
+        Ok(FileMeta { file: meta.is_file(), mode })
+    }
+
     fn create_file(&self, path: &Path) -> std::io::Result<()> {
         // `create_new` would make a folder that is gone: the file goes into one that exists.
         match path.parent() {
@@ -138,6 +157,8 @@ pub enum Got {
     IsDir(bool),
     /// A new folder was made, or why not.
     Made(Result<(), Fault>),
+    /// What to say below the key file field about the file picked (none: nothing to say).
+    KeyNote(Option<Msg>),
 }
 
 /// A read that gave no answer.
@@ -337,6 +358,11 @@ impl App {
     /// A folder read answered: to the export dialog's `Tab` or the picker that asked, unless
     /// neither waits for it any more.
     pub(super) fn on_folder_answer(&mut self, a: FolderAnswer) {
+        // The check of a key file picked in the profile form, open or waiting under another
+        // form it opened ("New SSH tunnel…").
+        if self.overlays.form_mut().and_then(|f| f.waiting_key(a.id)).is_some() {
+            return self.key_noted(a.id, a.got);
+        }
         // A path argument of the command line (`:e`, `:w`).
         if self.overlays.command_line().and_then(|c| c.paths.as_ref()).is_some_and(|l| l.wait == Some(a.id)) {
             return self.path_folder_read(a.got);

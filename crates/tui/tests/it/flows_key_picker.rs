@@ -450,3 +450,97 @@ fn closed_and_opened_again_while_its_folder_hangs() {
     assert_eq!(t.entries.iter().filter(|e| e.path == "id_ed25519").count(), 1, "{:?}", t.entries);
     assert!(t.disk.waiting.is_empty());
 }
+
+/// The key file picked is looked at on the disk worker, never on the UI thread: one on a disk
+/// that does not answer goes in the field at once and the app keeps answering keys; what to
+/// say about it comes once the disk answers. One that never answers is said not checked.
+#[test]
+fn a_key_file_on_a_disk_that_hangs_is_picked_at_once() {
+    use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
+    let home = home("keyhang");
+    let mut h = form(&home, None);
+    let key = home.0.join(".ssh").join("work.pem");
+    let fake = Arc::new(FakeFs::default());
+    fake.hang.lock().unwrap().push(key.clone());
+    h.app.set_file_system(fake.clone());
+    h.ctrl('o');
+    h.type_text("work");
+    let start = std::time::Instant::now();
+    h.app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "waited for the disk");
+    assert_eq!(key_field(&h), "~/.ssh/work.pem", "in the field at once");
+    assert_eq!(note(&h), None, "not known yet");
+    fake.release();
+    h.app.pump_folder_reads(std::time::Duration::from_secs(10));
+    if cfg!(unix) {
+        assert!(note(&h).is_some_and(|n| n.contains("mode 644")), "{:?}", note(&h));
+    }
+    // A disk that never answers within the limit: said not checked.
+    let fake = Arc::new(FakeFs::default());
+    fake.hang.lock().unwrap().push(key);
+    h.app.set_file_system(fake.clone());
+    h.app.set_folder_timeout(std::time::Duration::from_millis(200));
+    h.key(KeyCode::Backspace);
+    h.ctrl('o');
+    h.type_text("work");
+    h.app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    h.app.pump_folder_reads(std::time::Duration::from_secs(10));
+    let said = note(&h).unwrap_or_default();
+    assert!(said.contains("~/.ssh/work.pem was not checked"), "{said}");
+    fake.release();
+}
+
+/// The answer about the key file comes while another form opened from the profile form
+/// ("New SSH tunnel…" of its tunnel list) parks it: it is kept for the profile form, which says it once it is
+/// back.
+#[test]
+fn the_key_note_reaches_the_profile_form_parked_under_another() {
+    use ratatui::crossterm::event::{Event, KeyEvent, KeyModifiers};
+    let home = home("keyparked");
+    // A config file to save to: the tunnel list offers "New SSH tunnel…" then.
+    let mut cfg = sample_config(None);
+    cfg.path = Some(home.0.join("config.toml"));
+    cfg.connections[0].ssh = Some(SshSettings {
+        enabled: true,
+        host: "bastion.example.com".into(),
+        user: "ec2-user".into(),
+        auth: SshAuth::Key,
+        ..SshSettings::default()
+    });
+    let mut h = Harness::launched(&cfg, Lang::En, Arc::new(MemoryStore::new()), Startup::Normal).with_fake_driver();
+    let dir = home.0.to_string_lossy().to_string();
+    h.app.set_env_lookup(Arc::new(move |k| (k == "HOME").then(|| dir.clone())));
+    h.explore("local-pg");
+    h.keys("e");
+    h.app.overlays.form_mut().unwrap().focus_field(Field::SshKeyFile);
+    let key = home.0.join(".ssh").join("work.pem");
+    let fake = Arc::new(FakeFs::default());
+    fake.hang.lock().unwrap().push(key);
+    h.app.set_file_system(fake.clone());
+    h.ctrl('o');
+    h.type_text("work");
+    // Each key once what it goes to is on screen (a key pressed as a dialog comes up is not
+    // taken).
+    let press = |h: &mut Harness, code: KeyCode| {
+        h.screen(120, 40);
+        h.advance(datarig_tui::app::overlay::ARM_DELAY);
+        h.app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    };
+    press(&mut h, KeyCode::Enter);
+    assert_eq!(key_field(&h), "~/.ssh/work.pem");
+    h.app.overlays.form_mut().unwrap().focus_field(Field::SshEnabled);
+    press(&mut h, KeyCode::Enter);
+    press(&mut h, KeyCode::Down);
+    press(&mut h, KeyCode::Enter);
+    assert!(h.app.overlays.form().unwrap().is_tunnel(), "the tunnel form is on top: {:?}", h.overlay_kind());
+    fake.release();
+    h.app.pump_folder_reads(std::time::Duration::from_secs(10));
+    press(&mut h, KeyCode::Esc);
+    assert!(!h.app.overlays.form().unwrap().is_tunnel(), "the profile form is back");
+    assert_eq!(key_field(&h), "~/.ssh/work.pem");
+    if cfg!(unix) {
+        assert!(note(&h).is_some_and(|n| n.contains("mode 644")), "{:?}", note(&h));
+    } else {
+        assert!(h.app.overlays.form().unwrap().ssh_key_wait.is_none(), "answered");
+    }
+}
