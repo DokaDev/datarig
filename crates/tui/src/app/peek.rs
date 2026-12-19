@@ -484,7 +484,7 @@ impl App {
     fn peek_on_own(&self) -> bool {
         let t = self.tab();
         let held = matches!(t.exec.paging, Paging::Open { .. }) || t.exec.running.is_some_and(|r| r.fetch);
-        held && matches!(self.tab_dialect(t.id), Dialect::MySql(_) | Dialect::MariaDb(_))
+        held && self.tab_dialect(t.id).engine().spec().session.peek_on_own_session()
     }
 
     /// Read the active tab's peek on a session of its own (see the module), or say why not.
