@@ -976,6 +976,7 @@ Actions without a default key (the command line finds them by name).
 | `secrets.default.prompt` | New profiles' password → prompt on every connect |
 | `help.all` | Keyboard help: expand all |
 | `app.whats_new` | What's new: the release notes of this version and the ones before |
+| `app.status_message` | The last status bar message, whole |
 | `app.update` | Update: what the update check knows, and how to update |
 | `explorer.context_menu` | Explorer: actions of this node (menu) |
 | `ddl.copy` | DDL tab: copy the whole DDL |
@@ -1034,6 +1035,7 @@ An editor command closes the line; what went wrong is said in the status bar.
 | `:changes` |  | Show changes |
 | `:apply` |  | Apply the pending changes (asked first) |
 | `:discard` |  | Drop every pending change of the result |
+| `:message` | `:msg` | The last status bar message, whole |
 | `:whatsnew` |  | What's new: the release notes of this version and the ones before |
 | `:update` |  | Update: what the update check knows, and how to update |
 | `:where [condition]` |  | Filter the table tab's rows on the server and run it again (:where &lt;condition>; alone: no filter) |

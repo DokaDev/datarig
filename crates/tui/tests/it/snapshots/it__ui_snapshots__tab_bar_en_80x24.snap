@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/ui_snapshots.rs
+assertion_line: 1382
 expression: backend
 ---
 "╭ Explorer ────────────╮ ⠋ console 1 ◆ ×  2 console 2 ×  3 console 3 ! ×  +     "
@@ -25,4 +26,4 @@ expression: backend
 "│                      ││                                                      │"
 "│                      ││                                                      │"
 "╰──────────────────────╯╰──────────────────────────────────────────────────────╯"
-" NORMAL  local-pg │ This tab's connection was lost: server closed the conne… EN "
+" NORMAL  local-pg │ This tab's connection was lost: server closed th… · :msg EN "

@@ -125,6 +125,9 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         Some(_) => app.selection_summary_forms().into_iter().skip(1).collect(),
         None => app.status_shorter(),
     };
+    // A notice of its own (not a running line, a preview or a summary): cut, it says where it
+    // is whole.
+    let notice = summary.is_none() && preview.is_none() && matches!(status, Some((_, _, false)));
     let status = match summary.or(preview) {
         Some(p) => Some((p, Level::Info, false)),
         None => status,
@@ -253,6 +256,7 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
         msg_segs.push((tip, Style::new().fg(th.fg_dim).bg(th.surface)));
     }
     let mut used = 0;
+    let mut cut = None;
     for (s, st) in msg_segs {
         let room = msg_room.saturating_sub(used);
         // Too long: its longest shorter form that fits, else the shortest.
@@ -261,10 +265,22 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
             Some(f) => f.clone(),
             None => shorter.last().cloned().unwrap_or(s),
         };
-        // Cut in the middle: the end of a message says what to do.
-        let c = clip_middle(&s, room);
+        // Cut in the middle: the end of a message says what to do. A message cut says where
+        // it is whole (`:message`), where there is room for that and some of it.
+        let more = app.i18n.label(Label::StatusCutMore).to_string();
+        let whole = s.clone();
+        let c = if notice && width(&s) > room && room >= width(&more) + CUT_MIN {
+            cut = Some(whole);
+            format!("{}{more}", clip_middle(&s, room - width(&more)))
+        } else {
+            clip_middle(&s, room)
+        };
         used += width(&c);
         segs.push((c, st));
+    }
+    // A message shown cut is the one `:message` shows whole.
+    if cut.is_some() {
+        app.last_status = cut;
     }
     // Where the message is (a click on the explorer's export's line shows its view).
     let before: usize = segs.iter().map(|(s, _)| width(s)).sum::<usize>() - used;
@@ -291,6 +307,9 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
 
 /// The columns of the connection's name a long message leaves it.
 const NAME_MIN: usize = 8;
+
+/// The columns of a cut message shown before the mark that says where it is whole.
+const CUT_MIN: usize = 12;
 
 /// The mode badge at the left end of the status bar and its style (lualine style): NORMAL,
 /// INSERT and VISUAL (V-LINE by line) in their colors, COMMAND while the `:` command line is

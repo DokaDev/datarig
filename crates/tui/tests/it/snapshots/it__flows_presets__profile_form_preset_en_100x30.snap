@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/flows_presets.rs
+assertion_line: 669
 expression: backend
 ---
 "╭ Explorer ─────────────╮ 1 console 1 ×  +                                                          "
@@ -31,4 +32,4 @@ expression: backend
 "│                       ││                                                                         │"
 "│                       ││                                                                         │"
 "╰───────────────────────╯╰─────────────────────────────────────────────────────────────────────────╯"
-" NORMAL  local-pg │ SSH: the connection to lab-bastion.internal was lo… (no reply to keepalives) EN "
+" NORMAL  local-pg │ SSH: the connection to lab-bastion.internal… (no reply to keepalives) · :msg EN "

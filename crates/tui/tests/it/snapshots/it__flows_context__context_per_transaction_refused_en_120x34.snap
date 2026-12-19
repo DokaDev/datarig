@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/flows_context.rs
+assertion_line: 330
 expression: backend
 ---
 "╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         "
@@ -35,4 +36,4 @@ expression: backend
 "│                            ││                                                                                        │"
 "│                            ││                                                                                        │"
 "╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯"
-" NORMAL  local-pg │ ERROR: VACUUM cannot run inside a transaction block (behind this pooler the tab's schema needs … EN "
+" NORMAL  local-pg │ ERROR: VACUUM cannot run inside a transaction block (behind this pooler the tab's schema… · :msg EN "

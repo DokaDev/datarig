@@ -8,6 +8,9 @@
 "pane.results.rows" = "결과 · {count}행"
 
 "status.tx_open" = "트랜잭션 열림"
+"status.cut_more" = " · :msg 전체"
+"status.message_title" = "메시지"
+"status.no_message" = "아직 메시지가 없습니다"
 "status.tx_aborted" = "트랜잭션 중단됨: ROLLBACK 필요"
 "status.mode.normal" = "일반"
 "status.mode.insert" = "입력"

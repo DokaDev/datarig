@@ -632,6 +632,7 @@ impl App {
             | Action::Help
             | Action::HelpAll
             | Action::WhatsNew
+            | Action::StatusMessage
             | Action::UpdateStatus
             | Action::PaneBack
             | Action::Zoom

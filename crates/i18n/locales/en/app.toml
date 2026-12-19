@@ -10,6 +10,9 @@
 "pane.results.rows" = { one = "Results · {count} row", other = "Results · {count} rows" }
 
 "status.tx_open" = "TX open"
+"status.cut_more" = " · :msg"
+"status.message_title" = "Message"
+"status.no_message" = "No message yet"
 "status.tx_aborted" = "TX aborted: ROLLBACK required"
 "status.mode.normal" = "NORMAL"
 "status.mode.insert" = "INSERT"

@@ -1,5 +1,6 @@
 ---
 source: crates/tui/tests/it/flows_edit_preview.rs
+assertion_line: 806
 expression: backend
 ---
 "╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         "
@@ -41,4 +42,4 @@ expression: backend
 "│                            ││                                                    ││                                  │"
 "│                            ││                                                    ││                                  │"
 "╰────────────────────────────╯╰────────────────────────────────────────────────────╯╰──────────────────────────────────╯"
-" NORMAL  local-pg │ id=1 · was changed or deleted since it was read. Nothing was applied. Re-run the query to see t… EN "
+" NORMAL  local-pg │ id=1 · was changed or deleted since it was read. Nothing was applied. Re-run the query t… · :msg EN "
