@@ -36,6 +36,8 @@
 "tree.trigger.disabled" = "disabled"
 "tree.check.not_enforced" = "not enforced"
 "tree.group.hidden" = "unknown: listed only to a user with a privilege this one lacks"
+"tree.group.version_unsure" = "may be missing: the server's version could not be told, so it was read as the older version the server greets with (CHECK constraints are listed from MySQL 8.0.16)"
+"tree.group.version_unsure_columns" = "some may not be listed: the server's version could not be told, so a global privilege a partial revoke took back may still be counted"
 "tree.group.hidden_columns" = "some may not be listed: this user's own grants do not cover the whole table (a grant through a role is not seen)"
 "tree.reveal_missing" = "{name} is not in the explorer"
 "tree.referenced_by.not_read" = "not known yet: the keys are not read"

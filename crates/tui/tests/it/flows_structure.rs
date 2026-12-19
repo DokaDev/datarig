@@ -1293,6 +1293,21 @@ fn a_mysql_table_shows_its_structure() {
     h.db(structure("shop", "items", hidden));
     let l = line_of(&mut h, "Triggers");
     assert!(l.ends_with("Triggers · unknown: listed only to a user with a privilege this one lacks"), "{l}");
+    // Read as an older version the server greets with (its version not told): what that form
+    // may miss is said, the rest shown as read.
+    let mut unsure = mysql_items_structure();
+    unsure.checks.clear();
+    unsure.version_unsure = vec![
+        datarig_core::driver::structure::StructureGroup::CheckConstraints,
+        datarig_core::driver::structure::StructureGroup::Columns,
+    ];
+    h.db(structure("shop", "items", unsure));
+    let l = line_of(&mut h, "Check Constraints");
+    assert!(l.contains("· may be missing: the server's version could not be told"), "{l}");
+    let l = line_of(&mut h, "Columns");
+    assert!(l.contains("· some may not be listed: the server's version could not be told"), "{l}");
+    let l = line_of(&mut h, "Indexes");
+    assert!(!l.contains("could not be told"), "{l}");
 }
 
 /// The MySQL table drawn with its columns, indexes, checks and triggers open, English, icons on

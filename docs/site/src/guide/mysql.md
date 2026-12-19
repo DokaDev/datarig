@@ -357,3 +357,8 @@ After a typed password is refused, datarig shows the error instead of asking aga
 - Check constraints need MySQL 8.0.16 or later. A user with grants on some columns only sees
   those columns. Triggers are listed only with the `TRIGGER` privilege (without it the group
   says they are not known). `lower_case_table_names = 2` (macOS, Windows) is not tested.
+- When the server's version cannot be told (a proxy that greets as another version than the
+  server behind it, or a version line that cannot be read), a table's structure is read as the
+  version the server greets with. Below 8.0.16 that lists no check constraints and may count a
+  global privilege a partial revoke took back, so the Check Constraints and Columns groups say
+  what may be missing.

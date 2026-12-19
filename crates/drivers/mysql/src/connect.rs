@@ -263,8 +263,10 @@ async fn run_session(
             // The catalogue reads are the server's, as its version line names it.
             let catalogue = crate::engine::SessionNames::of(&facts).family();
             let version = crate::engine::structure_version(&facts);
+            let unsure = crate::engine::structure_version_unsure(&facts);
             let dollar_quotes = crate::engine::dollar_quotes(&facts);
-            crate::meta::meta_loop(conn, link, events, tracked, greeting, catalogue, version, dollar_quotes).await
+            let at = crate::meta::StructureAt { catalogue, version, unsure };
+            crate::meta::meta_loop(conn, link, events, tracked, greeting, at, dollar_quotes).await
         }
         SessionRole::Monitor => {
             let handshake = conn.id();

@@ -638,3 +638,28 @@ fn a_read_past_the_time_limit_keeps_the_servers_message() {
         )
     );
 }
+
+/// Read at a version the server's could not be told to be: a form without the checks'
+/// catalogue (MySQL before 8.0.16) may miss CHECK constraints and count a global grant a partial
+/// revoke took back, so both groups are marked; a form with it, MariaDB's and a view are not.
+#[test]
+fn a_form_without_checks_marks_what_it_may_miss() {
+    let marked = |mariadb: bool, v: Version, s: &mut TableStructure| {
+        mark_version_unsure(s, &family_of(mariadb).structure(v));
+        s.version_unsure.clone()
+    };
+    let (old, new) = (Version::new(8, 0, 15), Version::new(8, 0, 16));
+    let mut s = parse_my(ITEMS).unwrap();
+    assert_eq!(marked(false, old, &mut s), [StructureGroup::CheckConstraints, StructureGroup::Columns]);
+    let mut s = parse_my(ITEMS).unwrap();
+    assert!(marked(false, new, &mut s).is_empty());
+    let mut s = parse_my(ITEMS).unwrap();
+    assert!(marked(true, old, &mut s).is_empty(), "MariaDB lists its checks at any version");
+    // Columns already unknown for the user's grants: said once, as that.
+    let mut s = parse_my(ITEMS).unwrap();
+    s.hidden.push(StructureGroup::Columns);
+    assert_eq!(marked(false, old, &mut s), [StructureGroup::CheckConstraints]);
+    let mut s = parse_my(ITEMS).unwrap();
+    s.kind = RelationKind::View;
+    assert!(marked(false, old, &mut s).is_empty(), "a view has neither");
+}

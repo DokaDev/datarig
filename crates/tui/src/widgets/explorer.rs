@@ -572,6 +572,15 @@ fn structure_parts(app: &App, (tree, keys): (&Tree, &Keys), n: Node) -> Vec<(Str
                     parts.push((format!(" ({count})"), dim));
                 }
             }
+            // Read in the form of a version the server's could not be told to be: what that
+            // form does not list may be missing.
+            if st.version_unsure.contains(&sg) && !st.hidden.contains(&sg) {
+                let why = match sg {
+                    StructureGroup::Columns => Label::TreeGroupVersionUnsureColumns,
+                    _ => Label::TreeGroupVersionUnsure,
+                };
+                parts.push((format!(" \u{b7} {}", app.i18n.label(why)), Style::new().fg(th.warning)));
+            }
             parts
         }
         Node::StructItem(.., sg, k) => item_parts(app, st, sg, k),
