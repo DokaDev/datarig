@@ -596,6 +596,19 @@ pub struct Strip {
     /// whether it is a warning (the paging's): the first that fits is drawn, none where none
     /// does.
     pub notes: Vec<(String, bool)>,
+    /// That new rows are not searched, while the result has some: it goes with every note
+    /// ([`with_new_rows`]).
+    pub new_rows: Option<String>,
+}
+
+/// `notes` (the line shows the first that fits) with `new_rows`, the note that new rows are not
+/// searched: with each of them first, then they without it, then it alone.
+pub(crate) fn with_new_rows(mut notes: Vec<(String, bool)>, new_rows: Option<&str>) -> Vec<(String, bool)> {
+    let Some(new) = new_rows else { return notes };
+    let mut with: Vec<(String, bool)> = notes.iter().map(|(n, w)| (format!("{n} \u{b7} {new}"), *w)).collect();
+    with.append(&mut notes);
+    with.push((new.to_string(), false));
+    with
 }
 
 impl App {
@@ -1124,23 +1137,16 @@ impl App {
         } else if let Some(h) = held {
             notes.push((h, false));
         }
-        // New rows are not rows of the result: the search does not look through them. The line
-        // shows the first note that fits, so it goes with each of the others first, then alone,
-        // then they come without it.
-        if rs.edit.new_shown() > 0 {
-            let new = self.i18n.label(Label::GridSearchNewRows).to_string();
-            let mut with: Vec<(String, bool)> = notes.iter().map(|(n, w)| (format!("{n} \u{b7} {new}"), *w)).collect();
-            with.push((new, false));
-            with.append(&mut notes);
-            notes = with;
-        }
+        // New rows are not rows of the result: the search does not look through them.
+        let new_rows = (rs.edit.new_shown() > 0).then(|| self.i18n.label(Label::GridSearchNewRows).to_string());
+        let notes = with_new_rows(notes, new_rows.as_deref());
         let text = match (&pattern, &t.find.prompt) {
             (Some(p), _) => p.as_str(),
             (None, Some(p)) => p.input.text(),
             _ => "",
         };
         let text_width = crate::text::width(text);
-        Some(Strip { mark: if mark { '/' } else { '?' }, pattern, text_width, count, notes })
+        Some(Strip { mark: if mark { '/' } else { '?' }, pattern, text_width, count, notes, new_rows })
     }
 
     /// The key of the next page as `ctx` resolves it (`Space r n` while `n` is the search's).
