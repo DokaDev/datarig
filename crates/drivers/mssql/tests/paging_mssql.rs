@@ -189,15 +189,15 @@ async fn a_read_paged_without_holding_ends_its_request_and_runs_again_for_its_ne
 async fn a_result_inside_a_transaction_or_paged_with_holding_is_held() {
     let Some(env) = env("a_result_inside_a_transaction_or_paged_with_holding_is_held") else { return };
     let (session, mut rx) = open(&env.url).await;
-    let (admin, mut arx) = open(&env.admin).await;
     let name = table("held");
     numbers(&session, &mut rx, &name).await;
     let sql = format!("SELECT id, pad FROM {name} ORDER BY id");
 
-    // Paged with holding: the request stays open until the result is read.
+    // Paged with holding: the result stays where it stopped (whether the server is still at
+    // the statement depends on how much its network buffers took), and its next page is read
+    // from there.
     let (rows, more, released) = page(&run(&session, &mut rx, 1, &sql, PagingMode::Hold).await);
     assert_eq!((rows.len(), more, released), (100, true, false));
-    assert!(!altered(&admin, &mut arx, 2, &name).await, "a held result keeps its request");
     session.send(DbCommand::FetchMore { id: 1 });
     let DbEvent::Page { rows, more: true, .. } = next(&mut rx).await else { panic!("the second page") };
     assert_eq!(ends(&rows), (Some("101"), Some("200")));
@@ -220,7 +220,6 @@ async fn a_result_inside_a_transaction_or_paged_with_holding_is_held() {
     );
     let events = run(&session, &mut rx, 6, "ROLLBACK", PagingMode::NoHold).await;
     assert!(matches!(events.last(), Some(DbEvent::Done { .. })), "{events:?}");
-    admin.close();
     session.close();
 }
 
