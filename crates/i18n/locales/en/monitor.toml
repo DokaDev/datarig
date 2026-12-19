@@ -16,6 +16,7 @@
 "monitor.opened" = "The statement is in a new console in database {database}, not run: that session's search path and settings are not known"
 "monitor.opened_cut" = "The statement is in a new console in database {database}, not run: only its start was read, and that session's search path and settings are not known"
 "monitor.copied" = "Copied the statement ({method})"
+"monitor.copy_cut" = "Not copied: only the start of the statement was read, and run alone it could do more than the whole statement (o opens it in a console, not run)"
 "monitor.role.primary" = "primary"
 "monitor.role.standby" = "standby"
 "monitor.role.takes_writes" = "server takes writes"

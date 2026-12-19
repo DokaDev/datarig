@@ -145,8 +145,9 @@ statement is the monitor reading the server, and it cannot be cancelled or ended
 `o` opens the statement in a new console of the connection, in that session's database, without
 running it (the other session's search path and settings are not known, and the status line
 says so). `y` copies it. Both take the server's text (never the layout), the whole of it once
-the details have read it, else the start; `o` then says that only the start was read, `y` does
-not.
+the details have read it, else the start; `o` then says that only the start was read, and `y`
+copies nothing and says why: run alone, the start of a statement (a cut `WHERE`) could change
+more rows than the whole one.
 
 ## Locks
 
@@ -345,8 +346,9 @@ statement, and the dialog warns that it may serve another client by the time it 
 
 `L` shows the action list under the sessions (in the Sessions view, when there is room): the
 newest six actions, each with when it was sent, what it was, the session and the start of its
-statement, the server's answer and what the reads after it showed. It is kept for the tab's life
-and never written to disk.
+statement, the server's answer and what the reads after it showed. A read after an action that
+gets no answer within 30 seconds is given up on, the list says so, and the next one goes when
+due. It is kept for the tab's life and never written to disk.
 
 ## MariaDB
 

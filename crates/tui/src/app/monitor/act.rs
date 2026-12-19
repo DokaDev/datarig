@@ -25,6 +25,11 @@ use datarig_core::monitor::{
 /// When the reads that follow an action up are due, counted from its answer.
 const FOLLOW_UPS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(10)];
 
+/// How long a read that follows an action up may stay unanswered before it is given up on and
+/// the next one may go (the driver answers well before, even behind a read of the list: this
+/// only guards against an answer that never comes).
+const FOLLOW_UP_WAIT: Duration = Duration::from_secs(30);
+
 /// The most characters of a statement's first line the dialog shows.
 const EXCERPT: usize = 80;
 
@@ -102,8 +107,8 @@ pub struct ActionEntry {
     pub note: Option<Msg>,
     /// The reads still due, soonest first.
     follow: Vec<Instant>,
-    /// The read in flight.
-    follow_request: Option<u64>,
+    /// The read in flight, and when it was sent.
+    follow_request: Option<(u64, Instant)>,
 }
 
 impl ActionEntry {
@@ -136,9 +141,13 @@ impl MonitorTab {
         self.asked = None;
     }
 
-    /// When the next read that follows an action up is due.
+    /// When the next read that follows an action up is due, or one in flight is given up on.
     pub(super) fn follow_due(&self) -> Option<Instant> {
-        self.actions.iter().filter(|e| e.follow_request.is_none()).filter_map(|e| e.follow.first().copied()).min()
+        let due = |e: &ActionEntry| match e.follow_request {
+            Some((_, sent)) => Some(sent + FOLLOW_UP_WAIT),
+            None => e.follow.first().copied(),
+        };
+        self.actions.iter().filter_map(due).min()
     }
 }
 
@@ -624,12 +633,22 @@ impl App {
     }
 
     /// Monitor tab `tab`'s reads that follow its actions up and are due at `now`, one per
-    /// action at a time; without a connection to read on they are given up.
+    /// action at a time; without a connection to read on they are given up. A read unanswered
+    /// for [`FOLLOW_UP_WAIT`] is given up on (its answer, if it comes after all, is dropped),
+    /// and the next one goes when due.
     pub(super) fn monitor_follow_ups(&mut self, tab: TabId, now: Instant) {
+        let no_answer = self.i18n.label(Label::MonitorNoAnswer).to_string();
         let Some(m) = self.monitor_mut(tab) else { return };
         let live = m.format().is_some();
         let MonitorTab { session, seq, actions, .. } = m;
         for e in actions.iter_mut() {
+            if e.follow_request.is_some_and(|(_, sent)| now >= sent + FOLLOW_UP_WAIT) {
+                e.follow_request = None;
+                e.note = Some(Msg::MonitorActFollowFailed { error: no_answer.clone() });
+                if e.follow.is_empty() {
+                    e.confirmation = Some(Confirmation::Unknown);
+                }
+            }
             if e.follow_request.is_some() || e.follow.first().is_none_or(|d| *d > now) {
                 continue;
             }
@@ -642,7 +661,7 @@ impl App {
             *seq += 1;
             s.send(DbCommand::MonitorFollowUp { request: *seq, target: e.target.clone() });
             e.follow.remove(0);
-            e.follow_request = Some(*seq);
+            e.follow_request = Some((*seq, now));
         }
     }
 
@@ -651,7 +670,9 @@ impl App {
     pub(super) fn monitor_followed(&mut self, tab: TabId, request: u64, result: Result<FollowUp, DbError>) {
         let error = result.as_ref().err().map(|e| self.db_error_text(e));
         let Some(m) = self.monitor_mut(tab) else { return };
-        let Some(e) = m.actions.iter_mut().find(|e| e.follow_request == Some(request)) else { return };
+        let Some(e) = m.actions.iter_mut().find(|e| e.follow_request.is_some_and(|(r, _)| r == request)) else {
+            return;
+        };
         e.follow_request = None;
         let follow = match result {
             Ok(f) => f,
