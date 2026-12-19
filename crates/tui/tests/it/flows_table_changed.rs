@@ -262,6 +262,41 @@ fn under_manual_commit_only_the_commit_marks() {
     }
 }
 
+/// A savepoint statement run in the tab after its Apply, before the commit: `SAVEPOINT` and
+/// `RELEASE` keep the Apply's write, so the commit marks the other tabs; `ROLLBACK TO` may undo
+/// it (the app cannot tell which savepoint came first), so the commit marks none.
+#[test]
+fn a_commit_after_a_savepoint_marks_unless_rolled_back_to_one() {
+    use datarig_core::driver::Outcome;
+    for (sql, tag, marks) in [
+        ("SAVEPOINT s", "SAVEPOINT", true),
+        ("RELEASE SAVEPOINT s", "RELEASE", true),
+        ("ROLLBACK TO SAVEPOINT s", "ROLLBACK", false),
+    ] {
+        let mut h = explorer(Lang::En, true);
+        let (a, b) = two_tabs(&mut h);
+        activate(&mut h, a);
+        let (id, steps, _) = edit_and_apply(&mut h, "z@x");
+        let i = index(&h, a);
+        h.tab_db(i, DbEvent::Applied { id, result: Ok(stood(&steps)) });
+        h.tab_db(i, DbEvent::ManualBegun { id, index: 0 });
+        h.tab_db(i, DbEvent::Block(true));
+        h.tab_db(i, DbEvent::TxOpen(true));
+        h.app.run(vec![sql.to_string()]);
+        let q = h.app.tab().exec.query_id;
+        h.tab_db(i, DbEvent::Done { id: q, outcome: Outcome::Command(tag.into()), elapsed: std::time::Duration::ZERO });
+        h.command("commit");
+        let end = h.sent().into_iter().find_map(|c| match c {
+            DbCommand::EndTx { id, commit: true } => Some(id),
+            _ => None,
+        });
+        h.tab_db(i, DbEvent::TxEnded { id: end.expect("the commit sent"), outcome: TxOutcome::Committed });
+        h.tab_db(i, DbEvent::Block(false));
+        h.tab_db(i, DbEvent::TxOpen(false));
+        assert_eq!(mark(&h, b), marks.then(|| number(&h, a)), "{sql}");
+    }
+}
+
 /// An Apply that failed, or was cancelled, changed nothing: no tab is marked.
 #[test]
 fn a_failed_apply_marks_nothing() {
