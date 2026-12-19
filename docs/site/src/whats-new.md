@@ -3,6 +3,100 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.55.0 (2026-12-19)
+
+A correctness release, with no new features. Safety first: on SQL Server an Apply checks the table's triggers again inside its transaction; cancelling queued work on MySQL and MariaDB keeps your open transaction; the Monitor never copies or shows a cut statement, or another one's, as whole; MySQL and MariaDB status reads stop at their time limit; and on MariaDB with `performance_schema` off the Monitor can cancel a statement. Then fixes to editing and export, a peek beside a MySQL or MariaDB result still being read, `:msg` to read a notice cut in the status bar, and the PostgreSQL 18 built-ins on read-only profiles.
+
+### Added
+
+- A message too long for the status bar keeps its start and ends with ` · :msg` where it is cut,
+  and `:message` (`:msg`) shows the last such message, or the last one that faded, whole and
+  wrapped.
+
+### Fixed
+
+- An answer key pressed as a question closes by itself is now ignored in the explorer too:
+  `n` no longer opens the new-connection form and `c` no longer copies the profile then.
+- MySQL and MariaDB: cancelling a count (or another read) that waits behind an open result is
+  answered at once wherever it is in line, not only the first one. Before, a later one got no
+  answer and the tab's connection closed after a minute, ending an open transaction.
+- PostgreSQL: a cancel that reaches the server only after its statement ended no longer stops
+  the next run: the next run waits until the server has taken that cancel in.
+- Reverting whole columns selected from their headers no longer unmarks the rows marked to be
+  deleted.
+- A number typed in another form of the value as read (`+5` or `007` over `5`, `1.50` over a
+  float's `1.5`) is no longer a pending change that writes the same value.
+- The export dialog says before Export is pressed when the result's pending or applied changes
+  keep the rows held from being exported, or are left out of every row read again.
+- An SQL export that is refused now says so in the words of an export ("Not exported as
+  INSERT: …", "… to export it") instead of a copy's, and no longer points to `:copy insert`.
+- `~/` in the TLS file paths and in MySQL's server public key path is now the same home folder
+  as everywhere else in datarig (`HOME`, else `USERPROFILE`), so on Windows with `HOME` set the
+  file browser and the connection read the same file.
+- Picking an SSH key file in the profile form no longer looks at the file on the interface
+  thread: a key on a disk that does not answer (a network mount) can no longer freeze the app.
+  What the form says about the key comes once the disk answers, or that it was not checked.
+- The Monitor tab cancels a running statement on MariaDB with `performance_schema` off, as
+  MariaDB ships: by the statement's query id (`KILL QUERY ID`), sent in one statement that first
+  checks, on the server that runs it, that the session still runs the statement shown and that
+  the monitor's connection is its own. Ending a session
+  there stays refused, and the message says turning `performance_schema` on allows it.
+- `y` in the Monitor tab no longer copies a statement only the start of which was read (the
+  list's first characters, or a text the server cut): run alone, a cut statement could change
+  more rows than the whole one. The status line says why; `o` still opens it in a console, not run.
+- A read that follows a cancel or an end up and never gets an answer is given up on after 30
+  seconds (the action list says so), so the later reads of that action still go.
+- The MySQL and MariaDB monitor gives the statements the server does not stop at its statement
+  limit (on MySQL the status counters and the replication status, `SHOW` statements; on MariaDB
+  `SHOW ALL REPLICAS STATUS`) that same limit itself, instead of the whole read's limit and a few
+  seconds more. Past it the read fails as unanswered and the monitor connection opens again.
+- On MySQL and MariaDB the Monitor tab's details show a statement's whole text only when the
+  statement event the list showed still runs after the text was read. Before, a later statement
+  of the session that began alike and seemed to start at the same second (a session can move its
+  start with `SET timestamp`) could have its text shown, and copied, as the listed one's. Without
+  the performance schema's statement events, the details show the start and say what would show
+  the rest.
+- SQL Server: an Apply now reads the table's triggers again inside its transaction, once its
+  locks keep them as they are, and is undone when a trigger was made after the table was read
+  (one with `SET NOCOUNT ON`, an `INSTEAD OF` trigger, or one that is off). Nothing is written.
+- A Parquet export of a SQL Server `datetime2`, `time` or `datetimeoffset` column of 7 digits of
+  a second (the types' default) no longer fails: a `time` is written in nanoseconds and a
+  timestamp as its text, every digit kept. A `datetimeoffset` of fewer digits, which failed
+  before too, is now a timestamp converted to UTC.
+- On MySQL and MariaDB, `K` beside a result the tab's session still holds (paged with
+  `paging = "hold"`, or still being read) now reads the peek on a session of its own instead of
+  refusing; its title says so. Inside a transaction, or when the time zone or character set
+  could differ from the tab's session, it still refuses and says why.
+- PostgreSQL: following a key (`g d`, `g r`) or peeking at its rows (`K`) where the rows would
+  be filtered on a `name` column with another collation than `"C"` is now refused in words,
+  instead of failing with the server's "could not determine which collation to use".
+- On a read-only PostgreSQL profile the built-ins PostgreSQL 18 adds run without their schema
+  (`uuidv7()`) when the tab's session reported PostgreSQL 18 or later and reaches the server
+  directly. Behind a pooler, or on an older server, they still need `pg_catalog.`.
+- `Ctrl+Q` while a question about an edited form is already open now says to answer it first,
+  instead of doing nothing without a word.
+- On a read-only profile a table's filter that calls a function the environment allows on
+  read-only (`read_only_functions`, or a function of `read_only_extensions`) is asked about and
+  runs, as on a read-write profile, instead of being refused.
+- A commit after a `SAVEPOINT` or `RELEASE` run in a table tab that applied changes now marks
+  the other tabs of the table as changed. Only `ROLLBACK TO` a savepoint still leaves them
+  unmarked, since it may have undone the changes.
+- An export of the selection is no longer refused while the result has pending changes that
+  are not in the selection; it is still refused when a selected cell is changed or a selected
+  row is marked to be deleted.
+- A search in the result grid says that new rows (pending inserts) are not searched.
+- The profile form's session view (`Ctrl+E`) now says it shows the form's unsaved values when
+  the driver was changed between MySQL and MariaDB.
+- `:set ui.tips=true` (or `false`) and `:set history.filters=true` (or `false`) are taken, as
+  the config file takes `true` and `false` for them.
+- Startup SQL of a MySQL or MariaDB profile that calls a function only one engine has (such as
+  MySQL's `BIN_TO_UUID` or `ANY_VALUE`) is no longer refused before the profile connects: each
+  statement is checked again on the rules of the engine the server says it is, before it is
+  sent, and refused only there.
+- On MySQL behind a proxy that greets as a version older than 8.0.16 (the server's own version
+  not known), the explorer's Check Constraints and Columns groups now say what may be missing
+  instead of showing the structure as complete.
+
 ## 0.54.0 (2026-12-18)
 
 The Explorer exports several tables at once, each to a file of its own; a table opens in a second tab, and a tab can be duplicated, each tab with its own filter, sort and hidden columns; and the editor opens the Relations view for the table under its cursor. Thanks to @fsmw for showing the right engine in the profile form's session view in #965.
