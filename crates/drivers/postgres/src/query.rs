@@ -868,6 +868,15 @@ async fn command(
     prepared: &mut Prepared,
     next: Next,
 ) -> Option<Stop> {
+    // A cancel request names no statement: one of the run before's still on its way (asked as
+    // that run ended) would stop this one. This run starts once the server took it in, which it
+    // does for an idle session without stopping anything. Until then this run has not begun: a
+    // cancel asked for it waits for its start, below, and is never sent to an idle session.
+    if let Next::Command(cmd) = &next
+        && cmd.starts_run()
+    {
+        env.token.hold.settled().await;
+    }
     // Cancelled while it waited its turn: answered, never run.
     if let Next::Command(cmd) = &next
         && cmd.cancelled_before_start(env.cancel, env.events)

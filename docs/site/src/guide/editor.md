@@ -124,6 +124,11 @@ the keys already read: nothing is sent. `q` there comes back to the editor.
   a network failure), datarig closes the tab's connection and says why. What became of the
   statement is then unknown: it may run to its end and commit if it was not in a transaction
   block; an open block is rolled back when the server notices the closed connection.
+  A PostgreSQL cancel request cannot name the statement it is for, so one pressed as a
+  statement ends may reach the server after it. The next run waits until the server has taken
+  that cancel in (10 seconds at most), so it does not stop the next statement. When the server
+  does not confirm it in time, the tab says so and goes on: that cancel may still stop what
+  runs next, which then fails as the server says.
 - While a run goes on, the statement it executes has a tint of its own and a spinner in the
   gutter, wherever you move or edit.
 - When it ends, a dim hint after each statement's last line says what it did (rows and time,

@@ -118,6 +118,12 @@ impl Hold {
     /// Hold the cancels from now on; returns once no cancel is on its way.
     pub(crate) async fn hold(&self) {
         self.held.store(true, Ordering::SeqCst);
+        self.settled().await;
+    }
+
+    /// Returns once no cancel is on its way: each one sent waits until the server took it in,
+    /// [`CANCEL_SETTLE`] at most.
+    pub(crate) async fn settled(&self) {
         drop(self.sending.write().await);
     }
 
