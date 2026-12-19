@@ -10,7 +10,8 @@
 //!   its outcome (`Finished`). The last one answers the run: its first page (`Page`) or its
 //!   outcome (`Done`).
 //! * A plain read's result with more rows than a page, paged without holding
-//!   (`PagingMode::NoHold`) while no transaction is open: its request ends right after the first
+//!   (`PagingMode::NoHold`) while no transaction is open and the session is known not to open
+//!   one for the statement (`IMPLICIT_TRANSACTIONS` off): its request ends right after the first
 //!   page and the row that says more follow (`Released` comes before the page; the rest of the
 //!   response is stopped, as at the cap), so no request, and no lock its statement took, is left
 //!   while the user reads. The next pages come from running it again (`Resume`), its rows before
@@ -257,6 +258,7 @@ struct Shape {
 async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &str, max_rows: Option<u64>) -> Ran {
     let last = shape.last;
     s.textsize_before(sql);
+    s.implicit_before(sql);
     let described = match last && shape.skip.is_none() && origins::wanted(sql) {
         false => None,
         true => match split(origins::described(&mut s.conn, &s.io, sql).await) {
@@ -266,13 +268,16 @@ async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &st
     };
     let start = Instant::now();
     let at = (id, index, start);
-    // Paged without holding: only outside a transaction (a result read inside one is held).
-    let release = last && shape.paging == PagingMode::NoHold && !s.tx_open();
+    // Paged without holding: only outside a transaction (a result read inside one is held), and
+    // only while the session is known not to open one for the statement itself
+    // (`IMPLICIT_TRANSACTIONS`).
+    let release = last && shape.paging == PagingMode::NoHold && !s.tx_open() && s.io.implicit == Some(false);
     let how = How { last, release, skip: shape.skip.unwrap_or(0) };
     match response(&mut s.conn, &mut s.io, at, how, sql, max_rows, described.as_ref()).await {
         Response::Ended { info, answer } => {
             s.tx_after(id);
             s.textsize_after(sql);
+            s.implicit_after(sql);
             if let Some(info) = info {
                 s.io.send(DbEvent::Info { id, index, info });
             }
