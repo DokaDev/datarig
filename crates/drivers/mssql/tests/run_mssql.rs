@@ -3,8 +3,8 @@
 //! of a run of several statements, a batch of several statements, what the server says beside
 //! (`PRINT`, result sets after the first), the transaction the server reports (nested, ended by
 //! a failure), a cancel while a statement runs (the session stays usable, in a transaction
-//! too), a lock wait past the session's limit, and the values of every type as the server
-//! writes them.
+//! too), a lock wait past the session's limit, the values of every type as the server writes
+//! them, and a typed `USE` refused before anything is sent.
 //!
 //! `DATARIG_TEST_MSSQL_URL` and `DATARIG_TEST_MSSQL_ADMIN_URL` as for `integration_mssql.rs`;
 //! unset, each test prints `SKIPPED` (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only
@@ -524,5 +524,59 @@ async fn columns_the_sessions_textsize_may_cut_are_marked_while_it_limits_them()
     // `@@ROWCOUNT` after a statement is that statement's: nothing of the driver's came between.
     run(&session, &mut rx, 13, &["SET TEXTSIZE -1"]).await;
     assert_eq!(answered(&run(&session, &mut rx, 14, &["SELECT @@ROWCOUNT"]).await), vec![vec![text("0")]]);
+    session.close();
+}
+
+/// The one value a run answered.
+fn value(events: &[DbEvent]) -> Cell {
+    match events.last() {
+        Some(DbEvent::Page { rows, more: false, .. }) if rows.len() == 1 && rows[0].len() == 1 => rows[0][0].clone(),
+        other => panic!("one value: {other:?} ({events:?})"),
+    }
+}
+
+/// A `USE` would move the session without the app following it: a run with one is refused
+/// before any of it is sent, and the session stays in its database. `USE` in text that runs in
+/// a scope of its own, in a name or a comment, and the query hints, run.
+#[tokio::test]
+async fn a_typed_use_is_refused_and_the_session_stays_in_its_database() {
+    let Some(env) = env("a_typed_use_is_refused_and_the_session_stays_in_its_database") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let db = async |session: &Session, rx: &mut UnboundedReceiver<DbEvent>, id: u64| {
+        value(&run(session, rx, id, &["SELECT DB_NAME()"]).await)
+    };
+    assert_eq!(db(&session, &mut rx, 1).await.as_deref(), Some("shop"));
+    let typed =
+        ["USE datarig", "use [datarig];", "SELECT 1; USE datarig", "IF 1 = 1 USE datarig", "/* c */ USE\n  datarig"];
+    for (n, sql) in typed.into_iter().enumerate() {
+        let id = 10 + n as u64;
+        let events = run(&session, &mut rx, id, &[sql]).await;
+        assert!(
+            matches!(events.last(), Some(DbEvent::Failed { error: DbError::UseRefused, .. })),
+            "{sql}: refused: {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| matches!(e, DbEvent::Page { .. } | DbEvent::Started { .. })),
+            "{sql}: {events:?}"
+        );
+        assert_eq!(db(&session, &mut rx, 100 + id).await.as_deref(), Some("shop"), "{sql}");
+    }
+    // A run of several statements: refused whole, before its first one.
+    let events = run(&session, &mut rx, 30, &["SELECT 1", "USE datarig"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { error: DbError::UseRefused, .. })), "{events:?}");
+    assert!(!events.iter().any(|e| matches!(e, DbEvent::Page { .. } | DbEvent::StepRows { .. })), "{events:?}");
+    let fine = [
+        "EXEC ('USE datarig; SELECT 1')",
+        "SELECT [use] FROM (SELECT 1 AS [use]) t",
+        "SELECT 1 -- USE datarig",
+        "SELECT 1 AS n OPTION (USE HINT ('DISABLE_OPTIMIZER_ROWGOAL'))",
+        "SELECT N'USE datarig'",
+    ];
+    for (n, sql) in fine.into_iter().enumerate() {
+        let id = 40 + n as u64;
+        let events = run(&session, &mut rx, id, &[sql]).await;
+        assert!(!matches!(events.last(), Some(DbEvent::Failed { .. })), "{sql}: runs: {events:?}");
+        assert_eq!(db(&session, &mut rx, 100 + id).await.as_deref(), Some("shop"), "{sql}");
+    }
     session.close();
 }

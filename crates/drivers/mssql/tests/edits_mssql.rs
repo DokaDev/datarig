@@ -5,7 +5,8 @@
 //!
 //! `DATARIG_TEST_MSSQL_URL` as for `integration_mssql.rs`; unset, each test prints `SKIPPED`
 //! (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). The objects made are in schema `zz_edit` of
-//! the profile's database, dropped before and after each test. The tests run one at a time
+//! the profile's database (and, for a table of the same name, of database `datarig`), dropped
+//! before and after each test. The tests run one at a time
 //! ([`SERIAL`]).
 
 use datarig_core::driver::keys::KeyCatalog;
@@ -237,6 +238,8 @@ const FIXTURE: &[&str] = &[
          west varchar(20) COLLATE SQL_Latin1_General_CP850_CI_AS NULL, \
          n int NULL)",
     "INSERT INTO zz_edit.zz_server_pages (n) VALUES (1), (2)",
+    "CREATE TABLE zz_edit.zz_twin (id int NOT NULL CONSTRAINT zz_twin_pk PRIMARY KEY, n int NULL)",
+    "INSERT INTO zz_edit.zz_twin VALUES (1, 1)",
 ];
 
 /// Drops what the tests make, when there.
@@ -245,7 +248,7 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages; \
+         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
      IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
@@ -1071,6 +1074,60 @@ async fn a_trigger_made_after_the_structure_was_read_undoes_the_apply() {
             .map(|(c, n)| vec![Some(c.to_string()), Some(n.to_string())])
             .collect();
         assert_eq!(e.q.rows(sql).await.1, after);
+    })
+    .await;
+}
+
+/// `url` (of database `shop`) for database `db` of the same server.
+fn in_database(url: &str, db: &str) -> String {
+    let (server, _) = url.rsplit_once('/').expect("a URL with a database");
+    format!("{server}/{db}")
+}
+
+/// A table of the same name in database `datarig`, made and dropped on a session of its own.
+const TWIN: &[&str] = &[
+    "CREATE SCHEMA zz_edit",
+    "CREATE TABLE zz_edit.zz_twin (id int NOT NULL CONSTRAINT zz_twin_pk PRIMARY KEY, n int NULL)",
+    "INSERT INTO zz_edit.zz_twin VALUES (1, 1)",
+];
+const DROP_TWIN: &str =
+    "DROP TABLE IF EXISTS zz_edit.zz_twin; IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
+
+/// A `USE` typed after a table's rows were read is refused: the session stays in its database,
+/// so the edit of those rows writes there, never into a table of the same name in the database
+/// the `USE` names.
+#[tokio::test]
+async fn an_edit_after_a_typed_use_writes_into_the_tables_own_database() {
+    with_fixture("an_edit_after_a_typed_use_writes_into_the_tables_own_database", async |e, url| {
+        let other = in_database(url, "datarig");
+        let mut twin = Query::open(&other).await;
+        twin.run(DROP_TWIN).await;
+        for sql in TWIN {
+            twin.run(sql).await;
+        }
+        let body = async {
+            let (t, rows) = e.target("zz_twin", "SELECT id, n FROM zz_edit.zz_twin").await.unwrap();
+            let mut b = EditBatch::new();
+            b.set(&[(0, 1)], &text("2"), |r| rows[r].clone());
+            let steps = e.steps(&t, &b).await.unwrap();
+            let used = e.q.try_run("USE datarig").await;
+            assert!(matches!(used, Err(DbError::UseRefused)), "refused: {used:?}");
+            let _ = e.q.apply(steps).await;
+            // Read on sessions of their own: the edit's session may have moved.
+            let here =
+                Query::open(url).await.one("SELECT CAST(n AS nvarchar(10)) FROM zz_edit.zz_twin WHERE id = 1").await;
+            let there = twin.one("SELECT CAST(n AS nvarchar(10)) FROM zz_edit.zz_twin WHERE id = 1").await;
+            assert_eq!(
+                (here.as_deref(), there.as_deref()),
+                (Some("2"), Some("1")),
+                "shop's row changed, datarig's not"
+            );
+        };
+        let result = futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(body)).await;
+        twin.run(DROP_TWIN).await;
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
     })
     .await;
 }

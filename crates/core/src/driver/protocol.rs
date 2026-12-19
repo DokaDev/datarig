@@ -197,6 +197,11 @@ pub enum DbError {
     /// A read-only profile does not connect to its engine (SQL Server: no setting of a session
     /// keeps it read-only): nothing was sent.
     ReadOnlyNotOffered,
+    /// A statement would move the session to another database (SQL Server's `USE`): the app's
+    /// view of the session (its catalogue, keys, table tabs and row edits) would no longer be
+    /// the server's. Nothing of the run was sent; another database is chosen for the tab
+    /// instead.
+    UseRefused,
     /// The server is too old for key metadata (PostgreSQL before 12 has no `attgenerated`).
     ServerTooOld,
     /// A statement expected to return no rows (DML without `RETURNING`: a rule made it return
@@ -558,6 +563,7 @@ impl DbError {
             | DbError::NotSupported
             | DbError::NotBuilt
             | DbError::ReadOnlyNotOffered
+            | DbError::UseRefused
             | DbError::ServerTooOld
             | DbError::RowsNotRead(_)
             | DbError::SchemaChanged

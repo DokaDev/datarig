@@ -440,6 +440,19 @@ pub fn heads(sql: &str) -> Option<Vec<(String, bool)>> {
     Some(stmts.iter().filter(|ws| !ws.is_empty()).map(head).collect())
 }
 
+/// Whether `sql` may move its session to another database: a `USE` word anywhere outside text,
+/// comments and quoted names, but for the query hints `USE HINT` and `USE PLAN` inside an
+/// `OPTION (…)` (a `USE` within parentheses is no statement; `USE hint` alone switches to a
+/// database named so). Read from the tokens alone, not the statements, so that a text cut
+/// otherwise (a `USE` in an `IF`, or after a `GO` line the app does not cut by) is caught too. A `USE` inside text that runs in a scope
+/// of its own (`EXEC ('USE …')`, a procedure's body) ends with that scope, and the server takes
+/// none in a procedure.
+pub fn moves_database(sql: &str) -> bool {
+    let ws = words(sql, &lex(sql));
+    let hint = |i: usize, w: &W| w.depth > 0 && ws.get(i + 1).is_some_and(|n| n.is_any(&["HINT", "PLAN"]));
+    ws.iter().enumerate().any(|(i, w)| w.is("USE") && !hint(i, w))
+}
+
 /// A `WITH` clause, read from its `WITH`.
 struct With {
     /// The word its statement starts at.
