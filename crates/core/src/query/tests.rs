@@ -2697,3 +2697,40 @@ fn a_sequence_call_in_a_filter_keeps_its_reason_and_a_table_named_nextval_is_fil
         }
     }
 }
+
+/// On a read-only profile the filter refuses a call it does not know, unless the environment
+/// lets that function run there (`read_only_functions`, a function of `read_only_extensions`):
+/// then it is asked about, as on a read-write profile. A function the lists do not name is
+/// still refused, and so is the rest of what a read-only profile refuses.
+#[test]
+fn a_read_only_filter_asks_about_the_functions_the_environment_allows() {
+    use crate::sql::risk::{AllowedFunction, ReadOnlyContext};
+    let allowed = |entries: &[&str]| ReadOnlyContext {
+        allowed: entries.iter().map(|e| AllowedFunction::parse(e).unwrap()).collect(),
+        ..ReadOnlyContext::default()
+    };
+    let confirm = |calls: &[&str]| {
+        Ok(FilterVerdict::NeedsConfirm(vec![Confirm::Calls(calls.iter().map(|c| c.to_string()).collect())]))
+    };
+    let in_cx = |d: Dialect, text: &str, cx: &ReadOnlyContext| {
+        check_filter_in(text, &users(), &target(d), &Classifier::new(Language::Sql(d)), Some(cx))
+    };
+    let pg = Dialect::Postgres;
+    for (d, written) in [(pg, "my_fn"), (MY, "MY_FN"), (Dialect::MariaDb(MySqlMode::default()), "MY_FN")] {
+        let text = "my_fn(id) > 0";
+        // Not listed: refused, as before.
+        assert_eq!(in_cx(d, text, &ReadOnlyContext::default()), Err(BarRefusal::UncheckedCalls(vec![written.into()])));
+        assert_eq!(in_cx(d, text, &allowed(&["other_fn"])), Err(BarRefusal::UncheckedCalls(vec![written.into()])));
+        // Listed: asked, as on a read-write profile.
+        assert_eq!(in_cx(d, text, &allowed(&["my_fn"])), confirm(&[written]), "{d:?}");
+        assert_eq!(in_cx(d, text, &allowed(&["my_fn"])), check(d, text, false), "{d:?}");
+        // Another call the list does not name, beside it: refused.
+        let both = "my_fn(id) > 0 AND zz_other(id) > 0";
+        assert!(matches!(in_cx(d, both, &allowed(&["my_fn"])), Err(BarRefusal::UncheckedCalls(_))), "{d:?}");
+        // The default context is `check_filter`'s read-only answer.
+        assert_eq!(in_cx(d, text, &ReadOnlyContext::default()), check(d, text, true), "{d:?}");
+    }
+    // A schema-qualified entry matches only that schema's call (PostgreSQL).
+    assert_eq!(in_cx(pg, "app.my_fn(id) > 0", &allowed(&["app.my_fn"])), confirm(&["app.my_fn"]));
+    assert!(in_cx(pg, "other.my_fn(id) > 0", &allowed(&["app.my_fn"])).is_err());
+}

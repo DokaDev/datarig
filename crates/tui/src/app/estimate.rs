@@ -79,8 +79,8 @@ impl App {
         let (Some(name), Some(target)) = (self.table_name(id), self.table_target(id)) else {
             return off(Label::ResultsEstimateOffCalls, Label::ResultsEstimateCalls);
         };
-        let read_only = t.profile.is_some_and(|p| self.read_only(p));
-        let Ok(verdict) = query::check_filter(text, &name, &target, &self.classifier(id), read_only) else {
+        let read_only = self.filter_read_only(id);
+        let Ok(verdict) = query::check_filter_in(text, &name, &target, &self.classifier(id), read_only.as_ref()) else {
             return off(Label::ResultsEstimateOffCalls, Label::ResultsEstimateCalls);
         };
         match query::estimate_allowed(&verdict, text, self.tab_dialect(id)) {

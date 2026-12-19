@@ -475,6 +475,42 @@ fn a_read_only_profile_refuses_what_the_filter_calls() {
     assert!(screen.contains("Filter refused: lower2"), "{screen}");
 }
 
+/// On a read-only profile whose environment lets a function run (`read_only_functions`), a
+/// filter that calls it is asked about and runs, as on a read-write profile; one that calls a
+/// function the list does not name is still refused, and nothing is sent.
+#[test]
+fn a_read_only_filter_asks_about_a_function_the_environment_allows() {
+    use datarig_core::config::Config;
+    use datarig_core::policy::Policy;
+    use datarig_core::profile::ConnectionConfig;
+    use datarig_core::sql::risk::AllowedFunction;
+    let mut cfg = Config {
+        connections: vec![ConnectionConfig { policy: Some("prod".into()), ..ConnectionConfig::test_db() }],
+        ..Config::default()
+    };
+    let functions = vec![AllowedFunction::parse("lower2").expect("an entry")];
+    cfg.policies.insert("prod", Policy { read_only: true, read_only_functions: functions, ..Policy::default() });
+    let mut h = Harness::with_driver(&cfg, Lang::En, FakeDriver::default());
+    h.db(DbEvent::Connected);
+    h.db(DbEvent::Schemas(Ok(vec!["shop".into()])));
+    open_users(&mut h);
+    keys_came_with(&mut h, "local-pg", collations(Some(true)));
+    page(&mut h);
+    h.sent();
+    h.key(KeyCode::Tab);
+    h.command("where lower2(name) = 'a'");
+    assert!(h.app.overlays.is_open(OverlayKind::Confirm), "the listed call is asked about");
+    h.keys("y");
+    assert_eq!(runs(&mut h), sent("lower2(name) = 'a'"));
+    page(&mut h);
+    h.sent();
+    h.command("where upper2(name) = 'a'");
+    assert!(!h.app.overlays.is_open(OverlayKind::Confirm), "not asked");
+    assert!(runs(&mut h).is_empty(), "nothing sent");
+    let screen = h.screen(120, 34);
+    assert!(screen.contains("Filter refused: upper2"), "{screen}");
+}
+
 /// `X`: no condition, no order, the limit kept; said when there is nothing to clear. `f` `u`
 /// `Enter` brings back what was applied before it.
 #[test]

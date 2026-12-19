@@ -208,8 +208,11 @@ has no functions of its own to allow, and read-only SQL Server profiles do not c
 - On MySQL and MariaDB `CALL` of a procedure and `DO` of a function stay refused, and so does
   an allowed function in a statement that `EXPLAIN ANALYZE` (or MariaDB's `ANALYZE`) measures,
   whose rollback does not undo every write. A call written with more names than a database and
-  its function (a package's function on MariaDB) is never allowed. A table's filter checks its
-  own list of calls, so an allowed function may still be refused there.
+  its function (a package's function on MariaDB) is never allowed.
+- A table's filter (the filter bar, the filter dialog, a count or an estimate under it) asks
+  about a call it does not know before it runs, on any profile. On a read-only profile it
+  refuses such a call, unless the environment allows that function: then it is asked about as
+  on a read-write profile.
 
 The built-ins PostgreSQL 18 adds (`uuidv7`, `uuidv4`, …) run on read-only profiles when the
 call names `pg_catalog`: `pg_catalog.uuidv7()`. On PostgreSQL 18 that is the built-in; on an

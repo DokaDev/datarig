@@ -439,7 +439,7 @@ pub fn cases() -> Vec<Case<&'static str>> {
             expect: &[
                 (
                     Pg,
-                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"pg_catalog.uuidv7\"])]) | read-only filter refused UncheckedCalls([\"pg_catalog.uuidv7\"])",
+                    "run None | read-only ok | read-only allowing my_function ok | hint None | re-run UserFunction | filter NeedsConfirm([Calls([\"pg_catalog.uuidv7\"])]) | read-only filter NeedsConfirm([Calls([\"pg_catalog.uuidv7\"])])",
                 ),
                 (
                     MySql,

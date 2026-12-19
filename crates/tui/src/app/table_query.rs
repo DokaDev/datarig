@@ -748,8 +748,8 @@ impl App {
             q.filter = None;
         }
         if let Some(text) = filter_text(&q).map(str::to_string) {
-            let read_only = self.tabs.get(id).and_then(|t| t.profile).is_some_and(|p| self.read_only(p));
-            let verdict = query::check_filter(&text, &name, &target, &self.classifier(id), read_only);
+            let read_only = self.filter_read_only(id);
+            let verdict = query::check_filter_in(&text, &name, &target, &self.classifier(id), read_only.as_ref());
             match verdict {
                 Err(r) => return self.filter_refused(id, &r, text),
                 Ok(FilterVerdict::NeedsConfirm(asks))
@@ -857,8 +857,8 @@ impl App {
     pub(super) fn table_query_sql_to_open(&mut self, id: TabId, mut q: Query, to: OpenIn) -> Option<String> {
         let (name, target) = (self.table_name(id)?, self.table_target(id)?);
         if let Some(text) = filter_text(&q).map(str::to_string) {
-            let read_only = self.tabs.get(id).and_then(|t| t.profile).is_some_and(|p| self.read_only(p));
-            match query::check_filter(&text, &name, &target, &self.classifier(id), read_only) {
+            let read_only = self.filter_read_only(id);
+            match query::check_filter_in(&text, &name, &target, &self.classifier(id), read_only.as_ref()) {
                 Err(r) => {
                     self.filter_refused(id, &r, text);
                     return None;
@@ -910,8 +910,8 @@ impl App {
         };
         let Some(text) = filter_text(&p.query).map(str::to_string) else { return true };
         let (Some(name), Some(target)) = (self.table_name(id), self.table_target(id)) else { return true };
-        let read_only = self.tabs.get(id).and_then(|t| t.profile).is_some_and(|pid| self.read_only(pid));
-        let refused = match query::check_filter(&text, &name, &target, &self.classifier(id), read_only) {
+        let read_only = self.filter_read_only(id);
+        let refused = match query::check_filter_in(&text, &name, &target, &self.classifier(id), read_only.as_ref()) {
             Err(r) => Some(Err(r)),
             Ok(FilterVerdict::NeedsConfirm(_)) if !tq.confirmed.contains(&text) => Some(Ok(())),
             Ok(_) => None,
@@ -1526,8 +1526,8 @@ impl App {
     pub(super) fn table_recheck(&self, id: TabId) -> Result<(), String> {
         let Some(text) = self.table_query(id).and_then(|tq| tq.shown_filter()) else { return Ok(()) };
         let (Some(name), Some(target)) = (self.table_name(id), self.table_target(id)) else { return Ok(()) };
-        let read_only = self.tabs.get(id).and_then(|t| t.profile).is_some_and(|p| self.read_only(p));
-        match query::check_filter(text, &name, &target, &self.classifier(id), read_only) {
+        let read_only = self.filter_read_only(id);
+        match query::check_filter_in(text, &name, &target, &self.classifier(id), read_only.as_ref()) {
             Err(r) => Err(refusal_why(&self.i18n, &r)),
             Ok(FilterVerdict::NeedsConfirm(_))
                 if !self.table_query(id).is_some_and(|tq| tq.confirmed.contains(text)) =>

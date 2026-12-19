@@ -164,6 +164,13 @@ impl App {
         cx
     }
 
+    /// What a filter of tab `tab` may run on its profile (`datarig_core::query::check_filter_in`): the
+    /// read-only context of its environment, `None` when the profile is not read-only.
+    pub(super) fn filter_read_only(&self, tab: TabId) -> Option<ReadOnlyContext> {
+        let pid = self.tabs.get(tab).and_then(|t| t.profile)?;
+        self.read_only(pid).then(|| self.read_only_context(tab, pid))
+    }
+
     /// What the catalog of tab `tab`'s database says of the extensions `wanted` that profile
     /// `pid`'s environment allows on read-only, as the current connection's metadata session
     /// read them ([`App::ask_extension_functions`]): pending until it answers for this list.
