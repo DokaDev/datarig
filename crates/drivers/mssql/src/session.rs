@@ -93,6 +93,10 @@ pub(crate) struct Io {
     open: bool,
     /// What the session's `TEXTSIZE` lets the server send ([`Served::textsize_before`]).
     pub(crate) textsize: TextSize,
+    /// Whether the session's `IMPLICIT_TRANSACTIONS` is on (a statement then opens a
+    /// transaction by itself), as the statements it ran say; `None`: not known
+    /// ([`Served::implicit_before`]).
+    pub(crate) implicit: Option<bool>,
 }
 
 /// What the session's `TEXTSIZE` lets the server send of a `varchar(max)`, `nvarchar(max)`,
@@ -208,6 +212,8 @@ impl Served {
             open: false,
             // The session was opened with `SESSION_OPTIONS`, which lift the limit.
             textsize: TextSize::Whole,
+            // The session was opened with `SESSION_OPTIONS`, which set it off.
+            implicit: Some(false),
         };
         Self { conn, io, database }
     }
@@ -220,6 +226,30 @@ impl Served {
     pub(crate) fn textsize_before(&mut self, sql: &str) {
         if may_set_textsize(sql) {
             self.io.textsize = TextSize::Unknown;
+        }
+    }
+
+    /// Before statement `sql` of the user's is sent: whether the session's `IMPLICIT_TRANSACTIONS`
+    /// is on is not known from then on when `sql` names it, or `ANSI_DEFAULTS` (which sets it),
+    /// anywhere (a comment, dynamic SQL).
+    pub(crate) fn implicit_before(&mut self, sql: &str) {
+        let named = |w: &[u8]| sql.as_bytes().windows(w.len()).any(|x| x.eq_ignore_ascii_case(w));
+        if named(b"IMPLICIT_TRANSACTIONS") || named(b"ANSI_DEFAULTS") {
+            self.io.implicit = None;
+        }
+    }
+
+    /// Statement `sql` of the user's ran to its end without an error: when it is `SET
+    /// IMPLICIT_TRANSACTIONS ON` or `OFF` alone, that is what the session has.
+    pub(crate) fn implicit_after(&mut self, sql: &str) {
+        let words: Vec<String> =
+            sql.trim().trim_end_matches(';').split_whitespace().map(|w| w.to_ascii_uppercase()).collect();
+        if let [set, name, value] = words.as_slice()
+            && set == "SET"
+            && name == "IMPLICIT_TRANSACTIONS"
+            && (value == "ON" || value == "OFF")
+        {
+            self.io.implicit = Some(value == "ON");
         }
     }
 
@@ -445,13 +475,16 @@ pub(crate) async fn serve(mut s: Served, role: SessionRole) {
 async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -> Next {
     let (_, cmd) = cmd.unwrap_judged();
     match (role, cmd) {
-        (SessionRole::Query, DbCommand::Execute { id, statements, paging: _, tx, max_rows }) => {
+        (SessionRole::Query, DbCommand::Execute { id, statements, paging, tx, max_rows }) => {
             if matches!(tx, datarig_core::driver::TxRule::Manual { .. }) {
                 // Manual commit is not offered on SQL Server: nothing runs.
                 s.io.send(DbEvent::Failed { id, error: DbError::NotSupported, cancelled: false });
                 return Next::Wait;
             }
-            query::execute(s, id, &statements, max_rows).await
+            query::execute(s, id, &statements, paging, max_rows).await
+        }
+        (SessionRole::Query, DbCommand::Resume { id, sql, skip, paging, max_rows }) => {
+            query::resume(s, id, &sql, skip, paging, max_rows).await
         }
         // No result is held: an empty last page, and nothing to close.
         (SessionRole::Query, DbCommand::FetchMore { id }) => {
