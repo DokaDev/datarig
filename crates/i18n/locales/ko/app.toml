@@ -36,6 +36,7 @@
 
 "screen.too_small" = "터미널 크기가 {width}×{height} 이상이어야 합니다"
 
+"quit.answer_first" = "먼저 질문에 답한 뒤 종료하세요"
 "quit.title" = "datarig를 종료할까요?"
 "quit.running" = "쿼리가 아직 실행 중입니다. 종료하면 쿼리를 취소하고 결과는 사라집니다."
 "quit.tx" = "트랜잭션이 열려 있습니다. 종료하면 롤백되어 커밋하지 않은 변경은 사라집니다."

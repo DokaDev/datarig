@@ -289,7 +289,7 @@ fn quitting_from_the_session_view_over_an_edited_form_asks_where_it_is_seen() {
     assert!(!h.app.quit);
 }
 
-/// A question already up is answered first: quitting does not take its place.
+/// A question already up is answered first: quitting does not take its place, and says so.
 #[test]
 fn quitting_over_an_open_question_leaves_it_to_be_answered() {
     let dir = scratch("quit-asked");
@@ -301,6 +301,8 @@ fn quitting_over_an_open_question_leaves_it_to_be_answered() {
     assert!(asking(&mut h));
     h.ctrl('q');
     assert!(asking(&mut h) && !h.app.quit, "{}", h.screen(120, 40));
+    let said = h.app.transient.as_ref().map(|(n, _)| n.render(&h.app.i18n).to_string());
+    assert_eq!(said.as_deref(), Some("Answer the question first, then quit"));
     h.key(KeyCode::Char('n'));
     assert_eq!(h.overlay_kind(), Some(OverlayKind::ProfileForm), "the question that was up answered");
     assert!(!h.app.quit);
