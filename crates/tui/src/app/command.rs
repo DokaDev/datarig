@@ -1103,10 +1103,13 @@ pub fn parse_set(arg: &str) -> Result<SetValue<'_>, SetError> {
     }
     let values = spec.values.fixed();
     // `on`, the size colors' value from before there were levels, is `3`, and the tips' value
-    // from before they had modes is `always`, as the config file reads it (neither is listed).
+    // from before they had modes is `always`; `true` and `false`, which the config file takes
+    // for the tips and the filter history, are `always`/`on` and `off` (none of these is listed).
     let value_lc = match (spec.key, value.to_ascii_lowercase()) {
         ("explorer.size_heat", v) if v == "on" => "3".to_string(),
-        ("ui.tips", v) if v == "on" => "always".to_string(),
+        ("ui.tips", v) if v == "on" || v == "true" => "always".to_string(),
+        ("history.filters", v) if v == "true" => "on".to_string(),
+        ("ui.tips" | "history.filters", v) if v == "false" => "off".to_string(),
         (_, v) => v,
     };
     // A value written in capitals (`edit.paste_null`'s `\N`, `NULL`) is taken as written.
