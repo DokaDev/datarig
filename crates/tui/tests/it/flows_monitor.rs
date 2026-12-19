@@ -3424,9 +3424,9 @@ fn mariadb_format() -> MonitorFormat {
 }
 
 /// On MariaDB the monitor reads and shows its sessions (with MySQL's words: ids, whole-second
-/// starts), and asks a cancel and an end as on MySQL; with the performance schema off its
-/// sessions are not told apart from later ones and the connection not confirmed, so both are
-/// refused with the reason and nothing is sent.
+/// starts), and asks a cancel and an end as on MySQL; with the performance schema off the
+/// connection is not confirmed, so an end is refused with the reason and nothing is sent, while
+/// a cancel is still asked.
 #[test]
 fn a_mariadb_monitor_asks_as_mysql_and_refuses_unconfirmed() {
     use datarig_core::monitor::format::Readable;
@@ -3453,13 +3453,15 @@ fn a_mariadb_monitor_asks_as_mysql_and_refuses_unconfirmed() {
     let off = MonitorFormat::MariaDb(datarig_core::monitor::MariaDbMonitor { unconfirmed: true, ..m });
     let mut h = sessions_on(Harness::connected(Lang::En), off, rows);
     select(&mut h, 4211);
-    for key in ["c", "X"] {
-        h.keys(key);
-        assert!(!said(&h).is_empty(), "{key}");
-        assert!(asked(&h).is_none(), "{key}");
-        assert_eq!(h.overlay_kind(), None, "{key}");
-    }
-    assert!(actions_sent(&mut h).is_empty());
+    // An end is refused with the reason; a cancel is still asked (it goes by the statement's
+    // query id, `a_performance_schema_off_refusal_says_so`).
+    h.keys("X");
+    assert!(!said(&h).is_empty());
+    assert!(asked(&h).is_none());
+    assert_eq!(h.overlay_kind(), None);
+    h.keys("c");
+    assert!(asked(&h).is_some() || h.overlay_kind().is_some(), "the cancel is asked");
+    assert!(actions_sent(&mut h).is_empty(), "nothing before the answer");
 }
 
 /// MySQL: where the probe read `performance_schema` off, `c` and `X` are refused with that
@@ -3505,8 +3507,12 @@ fn a_performance_schema_off_refusal_says_so() {
     h.keys("X");
     assert_eq!((said(&h), asked(&h)), (end.to_string(), None));
     h.keys("c");
-    let q = asked(&h).expect("the cancel is asked");
-    assert!(q.starts_with("Cancel the statement of session 4211"), "{q}");
+    // On a line, or in a dialog where the statement is told apart by its text and time only.
+    let line = asked(&h);
+    assert!(line.is_some() || h.overlay_kind().is_some(), "the cancel is asked");
+    if let Some(q) = line {
+        assert!(q.starts_with("Cancel the statement of session 4211"), "{q}");
+    }
     h.keys("y");
     let sent = actions_sent(&mut h);
     assert_eq!(sent.len(), 1, "{sent:?}");
