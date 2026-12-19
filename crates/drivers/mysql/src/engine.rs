@@ -449,6 +449,10 @@ impl Reads for MariaDbMonitor {
         monitor_mariadb::limit(limit)
     }
 
+    fn bounded(&self, sql: &str) -> bool {
+        monitor_mariadb::bounded(sql)
+    }
+
     fn tick(&self, want: &Want) -> Vec<String> {
         monitor_mariadb::tick(self, want)
     }

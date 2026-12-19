@@ -74,16 +74,27 @@ pub(crate) fn limit(limit: std::time::Duration) -> String {
     format!("SET SESSION max_statement_time = {:.3}", limit.as_secs_f64().max(0.001))
 }
 
+/// Whether the server stops `sql` at the limit [`limit`] sets: every statement but `SHOW ALL
+/// REPLICAS STATUS` (seen on 11.4: it runs past `max_statement_time`), which the driver gives
+/// the same limit itself.
+pub(crate) fn bounded(sql: &str) -> bool {
+    !sql.trim_start().to_ascii_uppercase().starts_with(REPLICAS_STATUS)
+}
+
+/// The server's replication connections.
+const REPLICAS_STATUS: &str = "SHOW ALL REPLICAS STATUS";
+
 /// The statements of a replication read, in this order: the clock (`gtid_mode` NULL: MariaDB
 /// has none); the server's replication connections (`SHOW ALL REPLICAS STATUS`, needs `SLAVE
 /// MONITOR`), kept by MariaDB's names of the decoder's columns; the replicas connected to it
 /// (their dump threads in `information_schema.PROCESSLIST`: every account's need `PROCESS`).
 /// No connection's times (MariaDB keeps none) and no replication group. `SHOW ALL REPLICAS
-/// STATUS` is not bounded by `max_statement_time` (seen on 11.4); the driver's deadline is.
+/// STATUS` is not bounded by `max_statement_time` (seen on 11.4): the driver gives it the limit
+/// itself ([`bounded`]).
 pub(crate) fn replication() -> Vec<Statement> {
     vec![
         Statement { read: Read::Clock, sql: format!("SELECT {NOW} AS now, NULL AS gtid_mode"), columns: None },
-        Statement { read: Read::Channels, sql: "SHOW ALL REPLICAS STATUS".into(), columns: Some(REPLICA_STATUS) },
+        Statement { read: Read::Channels, sql: REPLICAS_STATUS.into(), columns: Some(REPLICA_STATUS) },
         Statement {
             read: Read::Replicas,
             sql: "SELECT p.ID, p.USER, p.HOST, p.STATE FROM information_schema.PROCESSLIST p \

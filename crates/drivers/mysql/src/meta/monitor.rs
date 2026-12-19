@@ -380,10 +380,19 @@ pub(crate) fn tick(my: &MySqlMonitor, want: &Want) -> Vec<String> {
     statements
 }
 
-/// How long a `SELECT` of the monitor session may run (`max_execution_time` does not cover
-/// `SHOW`; the driver's deadline does), in milliseconds, at least one (0 means no limit).
+/// How long a `SELECT` of the monitor session may run, in milliseconds, at least one (0 means
+/// no limit). It does not cover the other statements ([`bounded`]).
 pub(crate) fn limit(limit: std::time::Duration) -> String {
     format!("SET SESSION max_execution_time = {}", limit.as_millis().clamp(1, u128::from(u32::MAX)))
+}
+
+/// Whether the server stops `sql` at the limit [`limit`] sets: `max_execution_time` stops a
+/// `SELECT` only. The others a monitor sends (`SHOW GLOBAL STATUS`, whose `Com_` counters
+/// `performance_schema.global_status` does not hold; `SHOW REPLICA STATUS`, whose lag and
+/// positions no table holds) the driver gives the same limit itself.
+pub(crate) fn bounded(sql: &str) -> bool {
+    let first = sql.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
+    first.eq_ignore_ascii_case("SELECT") || first.eq_ignore_ascii_case("WITH")
 }
 
 pub(crate) mod replication;
