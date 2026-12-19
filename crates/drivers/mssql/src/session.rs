@@ -390,6 +390,11 @@ impl Served {
     /// statement succeeded ([`Manual::opening`]). The run's answer when it failed: `Err`, with
     /// what comes next.
     pub(crate) async fn begin(&mut self, id: u64, index: usize) -> Result<(), Next> {
+        // Said before it is sent: a cancel or failure while it is answered may leave it open,
+        // and what the run opened is rolled back at its end ([`Served::manual_end`]).
+        if let Some(m) = &mut self.io.manual {
+            (m.opening, m.opened) = (Some(index), Some(index));
+        }
         let began = async {
             let stream = self.conn.simple_query("BEGIN TRANSACTION").await?;
             stream.into_results().await.map(|_| ())
@@ -405,9 +410,6 @@ impl Served {
                 if !self.conn.in_transaction() {
                     self.io.send(DbEvent::Failed { id, error: DbError::TxNotOpened, cancelled: false });
                     return Err(Next::Wait);
-                }
-                if let Some(m) = &mut self.io.manual {
-                    (m.opening, m.opened) = (Some(index), Some(index));
                 }
                 return Ok(());
             }
