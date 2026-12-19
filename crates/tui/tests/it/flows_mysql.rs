@@ -621,6 +621,26 @@ fn mysql_rows_copy_as_mysql_sql_or_say_why_not() {
     refused(&mut h, "the tables' columns could not be read (ERROR 1142 (42000): denied)");
 }
 
+/// Values copied as an SQL `IN` list that are refused (a `FLOAT`, sent rounded) say why, as the
+/// other SQL copies do: not that there is no value to list.
+#[test]
+fn an_in_list_of_refused_values_says_why() {
+    let mut h = mysql();
+    let clip = FakeClipboard::attach(&mut h, false, &[]);
+    h.db(DbEvent::Connected);
+    h.db(DbEvent::Keys(Ok(items_keys())));
+    items_result(&mut h, "Items", "9", "x", 7);
+    h.keys("$");
+    assert_eq!(h.app.tab().grid.col, 6, "on ratio");
+    // The cell selected.
+    h.keys("v");
+    h.command("copy in");
+    let status = h.status(240, 45);
+    let want = "Not copied as SQL: column “ratio” is a FLOAT, which MySQL sends rounded to about 6 digits";
+    assert!(status.contains(want), "{status}");
+    assert!(clip.last().is_none(), "nothing copied");
+}
+
 /// A session whose results are binary (`SET NAMES binary`) gets text, and MariaDB's `INET6`,
 /// `UUID` and `INET4`, as the bytes of their text, which the grid shows as `0x…`: an `INSERT` and
 /// an `UPDATE` of such a value, an SQL export of the rows held and `y` refuse it, naming its
@@ -657,7 +677,9 @@ fn bytes_read_with_binary_results_are_not_copied_as_sql() {
         h.app.pump_exports(std::time::Duration::from_millis(50));
     }
     let said = h.app.tab().status.as_ref().map(|n| n.render(&h.app.i18n).to_string()).unwrap_or_default();
-    assert!(said.contains(reason) && !path.exists(), "{said}");
+    // In the words of an export.
+    let exported = reason.replace("to copy it", "to export it");
+    assert!(said.contains(&exported) && !path.exists(), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
     // `y` on the cell: its text copied, no cells kept for `g p`.
     h.app.focus = datarig_tui::app::Focus::Results;

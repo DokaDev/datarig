@@ -624,7 +624,7 @@ impl App {
         };
         let refused = self.export_refused(&b.cols, &req, &read_in, db)?;
         Some(match refused.msg {
-            Msg::CopyInsertRefused { reason } | Msg::CopyUpdateRefused { reason } => reason,
+            Msg::ExportInsertRefused { reason } | Msg::ExportUpdateRefused { reason } => reason,
             Msg::ExportSqlNotWhole { column, reason } => format!("{column}: {reason}"),
             Msg::ExportSqlRefused { reason } => reason,
             m => self.i18n.msg(&m).to_string(),
