@@ -265,7 +265,7 @@ fn refusal(rules: &dyn MonitorRules, format: &MonitorFormat, row: &SessionRow, k
     if row.monitor {
         return Some(Refusal::MonitorConnection);
     }
-    if rules.unconfirmed(format) {
+    if rules.unconfirmed(format) && !(kind == ActionKind::Cancel && rules.cancels_by_query(format)) {
         return Some(Refusal::Unconfirmed);
     }
     let Some(target) = identified(rules, format, row) else {
@@ -467,6 +467,13 @@ pub fn performance_schema_off(format: &MonitorFormat) -> bool {
     rules_for(format).is_ok_and(|rules| rules.performance_schema_off(format))
 }
 
+/// Whether a cancel on a server read as `format` goes by the statement's own id although the
+/// connection is not confirmed ([`MonitorRules::cancels_by_query`]): then only an end is refused
+/// for it, and a cancel not sent for it was refused for another cause. Words only.
+pub fn cancels_by_query(format: &MonitorFormat) -> bool {
+    rules_for(format).is_ok_and(|rules| rules.cancels_by_query(format))
+}
+
 /// Why nothing was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotSent {
@@ -503,6 +510,17 @@ pub fn recheck(kind: ActionKind, target: &ActionTarget, now: Option<&SessionRow>
     if target.key.started.is_none() && target.thread.is_none() {
         return Some(NotSent::Unidentified);
     }
+    recheck_row(kind, target, now)
+}
+
+/// [`recheck`] of a cancel sent by the id of the statement the read right before found
+/// ([`MonitorRules::cancels_by_query`]): the statement, not the session, is what the server
+/// stops, so a target known by its id alone (no start, no thread) is checked too.
+pub fn recheck_by_query(target: &ActionTarget, now: Option<&SessionRow>) -> Option<NotSent> {
+    recheck_row(ActionKind::Cancel, target, now)
+}
+
+fn recheck_row(kind: ActionKind, target: &ActionTarget, now: Option<&SessionRow>) -> Option<NotSent> {
     let Some(row) = now else {
         return Some(NotSent::Stale(Stale::SessionGone));
     };

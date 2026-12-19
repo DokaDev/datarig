@@ -330,6 +330,15 @@ pub trait MonitorRules: Sync {
     /// looked up there: the cause of [`MonitorRules::unconfirmed`] the user is told (words only).
     fn performance_schema_off(&self, f: &MonitorFormat) -> bool;
 
+    /// A cancel may go although the connection is [`MonitorRules::unconfirmed`]: the server
+    /// stops a statement by its own id, which no other session's statement has (MariaDB `KILL
+    /// QUERY ID` with its performance schema off). Ending a session still needs the connection
+    /// confirmed.
+    fn cancels_by_query(&self, f: &MonitorFormat) -> bool {
+        let _ = f;
+        false
+    }
+
     /// Whether the account can tell the session of `row` apart from a later one given its id.
     fn identifies(&self, f: &MonitorFormat, row: &SessionRow) -> bool;
 

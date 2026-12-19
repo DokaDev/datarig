@@ -148,7 +148,7 @@ pub(crate) fn sessions(my: &MySqlMonitor, wanted: SessionsWanted) -> Vec<String>
     } else {
         " WHERE p.COMMAND <> 'Sleep' OR t.trx_id IS NOT NULL OR l.id IS NOT NULL OR p.ID = CONNECTION_ID()".into()
     };
-    vec![session_rows(my, trx, locks, &idle, None)]
+    vec![session_rows(my, trx, locks, &idle, Tail::None)]
 }
 
 /// The rows of [`sessions`] for the one session of `id`, and the reading session's own (so
@@ -156,7 +156,7 @@ pub(crate) fn sessions(my: &MySqlMonitor, wanted: SessionsWanted) -> Vec<String>
 /// read after an action shows of it.
 pub(crate) fn session(my: &MySqlMonitor, id: u64) -> String {
     let only = format!(" WHERE p.ID IN ({id}, CONNECTION_ID())");
-    session_rows(my, my.innodb_trx == Readable::Yes, my.metadata_locks == Readable::Yes, &only, None)
+    session_rows(my, my.innodb_trx == Readable::Yes, my.metadata_locks == Readable::Yes, &only, Tail::None)
 }
 
 /// The read right before an action on the session of `id`: the columns of [`sessions`] for it
@@ -170,13 +170,34 @@ pub(crate) fn session(my: &MySqlMonitor, id: u64) -> String {
 /// marker `token` on (`marker`, NULL: none; [`crate::session::own_verdict`]): the action goes
 /// only where the read went.
 pub(crate) fn guard(my: &MySqlMonitor, id: u64, token: &str) -> String {
-    session_rows(my, false, false, &format!(" WHERE p.ID IN ({id}, CONNECTION_ID())"), Some(token))
+    session_rows(my, false, false, &format!(" WHERE p.ID IN ({id}, CONNECTION_ID())"), Tail::Marker(token))
 }
 
 /// The columns [`guard`] adds after those of [`sessions`].
 pub(crate) const GUARD_MARKER: &[&str] = &["own_id", "marker"];
 
-fn session_rows(my: &MySqlMonitor, trx: bool, locks: bool, filter: &str, marker: Option<&str>) -> String {
+/// The read right before a cancel by query id on MariaDB with its performance schema off (no
+/// marker to read): the columns of [`guard`] for the session of `id` and the reading session's
+/// own, then in every row the reading session's own id (`own_id`) and the row's running query id
+/// (`QUERY_ID`, from `information_schema.PROCESSLIST`, the list MariaDB's monitor reads), which
+/// `KILL QUERY ID` stops ([`kill_query_id`]).
+pub(crate) fn guard_query_id(my: &MySqlMonitor, id: u64) -> String {
+    session_rows(my, false, false, &format!(" WHERE p.ID IN ({id}, CONNECTION_ID())"), Tail::QueryId)
+}
+
+/// The columns [`guard_query_id`] adds after those of [`sessions`].
+pub(crate) const GUARD_QUERY_ID: &[&str] = &["own_id", "QUERY_ID"];
+
+/// What a read of [`session_rows`] adds after the session columns.
+enum Tail<'a> {
+    None,
+    /// [`GUARD_MARKER`] for this marker token.
+    Marker(&'a str),
+    /// [`GUARD_QUERY_ID`].
+    QueryId,
+}
+
+fn session_rows(my: &MySqlMonitor, trx: bool, locks: bool, filter: &str, tail: Tail) -> String {
     let source = process_list(my);
     let mut columns = Vec::new();
     let mut joins = String::new();
@@ -222,7 +243,10 @@ fn session_rows(my: &MySqlMonitor, trx: bool, locks: bool, filter: &str, marker:
     }
     columns.push("MD5(p.INFO) AS info_md5");
     let own;
-    if let Some(token) = marker {
+    if let Tail::QueryId = tail {
+        columns.push("CONNECTION_ID() AS own_id, p.QUERY_ID");
+    }
+    if let Tail::Marker(token) = tail {
         // Only a token as the driver makes them is written into the statement.
         let token = if crate::session::is_token(token) { token } else { "" };
         // The one connection carrying it (NULL for none, or more than one).
@@ -244,6 +268,12 @@ pub(crate) fn kill(kind: ActionKind, id: u64) -> String {
         ActionKind::Cancel => format!("KILL QUERY {id}"),
         ActionKind::Terminate => format!("KILL {id}"),
     }
+}
+
+/// The statement that stops the running statement of query id `query_id` (MariaDB: a query id
+/// names one statement run on the server, never a session).
+pub(crate) fn kill_query_id(query_id: u64) -> String {
+    format!("KILL QUERY ID {query_id}")
 }
 
 /// The call of a provider's procedure (`procedure`, one of the core's route table) on the

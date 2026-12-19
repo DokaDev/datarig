@@ -1054,6 +1054,18 @@ fn mariadb_rules_answer_as_mysqls() {
     for kind in BOTH {
         assert_eq!(decide(&unconfirmed, row, false, kind), Decision::Refuse(Refusal::Unconfirmed));
     }
+    // With its performance schema off no marker can be read: a statement is still cancelled
+    // (by its query id, which the driver reads), a session never ended.
+    let MonitorFormat::MariaDb(m) = &unconfirmed else { unreachable!() };
+    let nops = MonitorFormat::MariaDb(MariaDbMonitor { performance_schema: false, ..m.clone() });
+    assert!(matches!(decide(&nops, row, false, ActionKind::Cancel), Decision::Offer(_)));
+    assert_eq!(decide(&nops, row, false, ActionKind::Terminate), Decision::Refuse(Refusal::Unconfirmed));
+    assert_eq!(decide(&nops, row, true, ActionKind::Cancel), Decision::Refuse(Refusal::ReadOnly));
+    assert!(performance_schema_off(&nops) && !performance_schema_off(&unconfirmed));
+    // MySQL has no statement ids to stop: unconfirmed is refused, off or on.
+    let MonitorFormat::MySql(my_m) = &my else { unreachable!() };
+    let my_off = MonitorFormat::MySql(MySqlMonitor { performance_schema: false, unconfirmed: true, ..my_m.clone() });
+    assert_eq!(decide(&my_off, row, false, ActionKind::Cancel), Decision::Refuse(Refusal::Unconfirmed));
     let standard = route(&mariadb).unwrap();
     assert_eq!((standard.fallback, standard.guidance.grants), (None, &["CONNECTION ADMIN"][..]));
     let rds = route(&mariadb_of(false, Flavour::AmazonRds)).unwrap();

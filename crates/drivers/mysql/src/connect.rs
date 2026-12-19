@@ -267,8 +267,9 @@ async fn run_session(
             crate::meta::meta_loop(conn, link, events, tracked, greeting, catalogue, version, dollar_quotes).await
         }
         SessionRole::Monitor => {
-            let marker = token.map(|token| crate::monitor::Marker { token, handshake: conn.id() });
-            crate::monitor::monitor_loop(conn, link, events, opts.read_only, marker, &facts).await
+            let handshake = conn.id();
+            let marker = token.map(|token| crate::monitor::Marker { token, handshake });
+            crate::monitor::monitor_loop(conn, link, events, opts.read_only, marker, handshake, &facts).await
         }
         SessionRole::Query => {
             let killer = canceller.killer.lock().ok().and_then(|g| g.clone());

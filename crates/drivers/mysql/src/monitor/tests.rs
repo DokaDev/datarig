@@ -134,7 +134,7 @@ impl Exec for Fake {
 async fn acting(my: &MySqlMonitor, kind: ActionKind, answers: Vec<Result<Rows, Fail>>) -> (ActionOutcome, Vec<String>) {
     let mut fake = Fake::new(answers);
     let (outcome, lost) =
-        within(&mut fake, ACTION_DEADLINE, my, &format_of(my), false, Some(&marker()), kind, &target()).await;
+        within(&mut fake, ACTION_DEADLINE, my, &format_of(my), false, Some(&marker()), 77, kind, &target()).await;
     assert_eq!(lost, None);
     (outcome, fake.sent)
 }
@@ -151,6 +151,7 @@ async fn a_read_only_profile_sends_nothing() {
                 &format_of(&my(flavour)),
                 true,
                 Some(&marker()),
+                77,
                 kind,
                 &target(),
             )
@@ -206,7 +207,7 @@ async fn the_monitors_own_connection_is_never_killed() {
     for kind in [ActionKind::Cancel, ActionKind::Terminate] {
         let mut fake = Fake::new(vec![Ok(vec![own()]), ok()]);
         let (outcome, _) =
-            within(&mut fake, ACTION_DEADLINE, &m, &format_of(&m), false, Some(&marker()), kind, &own_target).await;
+            within(&mut fake, ACTION_DEADLINE, &m, &format_of(&m), false, Some(&marker()), 77, kind, &own_target).await;
         assert_eq!(outcome, ActionOutcome::NotSent(NotSent::OwnConnection), "{kind:?}");
         assert_eq!(fake.sent.len(), 1, "the read only: {:?}", fake.sent);
     }
@@ -276,16 +277,34 @@ async fn an_answer_lost_after_the_kill_is_never_taken_for_one() {
     assert_eq!(acting(&m, ActionKind::Cancel, vec![running(), lost]).await.0, ActionOutcome::OutcomeUnknown);
     // No answer to the kill: unknown, and the connection given up.
     let mut fake = Fake::new(vec![running()]);
-    let (outcome, error) =
-        within(&mut fake, ACTION_DEADLINE, &m, &format_of(&m), false, Some(&marker()), ActionKind::Cancel, &target())
-            .await;
+    let (outcome, error) = within(
+        &mut fake,
+        ACTION_DEADLINE,
+        &m,
+        &format_of(&m),
+        false,
+        Some(&marker()),
+        77,
+        ActionKind::Cancel,
+        &target(),
+    )
+    .await;
     assert_eq!((outcome, error), (ActionOutcome::OutcomeUnknown, Some(DbError::NoAnswer(ACTION_DEADLINE))));
     assert_eq!(fake.sent.len(), 2);
     // No answer to the read: nothing was sent.
     let mut fake = Fake::new(Vec::new());
-    let (outcome, _) =
-        within(&mut fake, ACTION_DEADLINE, &m, &format_of(&m), false, Some(&marker()), ActionKind::Cancel, &target())
-            .await;
+    let (outcome, _) = within(
+        &mut fake,
+        ACTION_DEADLINE,
+        &m,
+        &format_of(&m),
+        false,
+        Some(&marker()),
+        77,
+        ActionKind::Cancel,
+        &target(),
+    )
+    .await;
     assert_eq!(outcome, ActionOutcome::Failed(DbError::NoAnswer(ACTION_DEADLINE)));
 }
 
@@ -320,7 +339,7 @@ async fn a_monitor_not_confirmed_at_open_sends_nothing() {
     for kind in [ActionKind::Cancel, ActionKind::Terminate] {
         let mut fake = Fake::new(vec![running(), ok()]);
         let (outcome, lost) =
-            within(&mut fake, ACTION_DEADLINE, &m, &format_of(&m), false, None, kind, &target()).await;
+            within(&mut fake, ACTION_DEADLINE, &m, &format_of(&m), false, None, 77, kind, &target()).await;
         assert_eq!((outcome, lost), (ActionOutcome::NotSent(NotSent::Unconfirmed), None), "{kind:?}");
         assert!(fake.sent.is_empty(), "{:?}", fake.sent);
     }
@@ -342,6 +361,7 @@ async fn an_action_goes_only_where_the_read_confirmed_the_monitor() {
             &format_of(&m),
             false,
             Some(&marker()),
+            77,
             ActionKind::Cancel,
             &target(),
         )
@@ -361,6 +381,7 @@ async fn an_action_goes_only_where_the_read_confirmed_the_monitor() {
         &format_of(&rds),
         false,
         Some(&marker()),
+        77,
         ActionKind::Cancel,
         &target(),
     )
@@ -378,7 +399,7 @@ async fn a_target_without_its_thread_is_never_killed() {
     for kind in [ActionKind::Cancel, ActionKind::Terminate] {
         let mut fake = Fake::new(vec![running(), ok()]);
         let (outcome, _) =
-            within(&mut fake, ACTION_DEADLINE, &m, &format_of(&m), false, Some(&marker()), kind, &bare).await;
+            within(&mut fake, ACTION_DEADLINE, &m, &format_of(&m), false, Some(&marker()), 77, kind, &bare).await;
         assert_eq!(outcome, ActionOutcome::NotSent(NotSent::Unidentified), "{kind:?}");
         assert!(!fake.sent.iter().any(|s| s.starts_with("KILL")), "{:?}", fake.sent);
     }
@@ -437,7 +458,8 @@ async fn acting_with(
     answers: Vec<Result<Rows, Fail>>,
 ) -> (ActionOutcome, Vec<String>) {
     let mut fake = Fake::new(answers);
-    let outcome = act_with(|_| lookup, &mut fake, m, &format_of(m), read_only, marker, kind, target, &mut false).await;
+    let outcome =
+        act_with(|_| lookup, &mut fake, m, &format_of(m), read_only, marker, 77, kind, target, &mut false).await;
     (outcome, fake.sent)
 }
 
@@ -528,6 +550,7 @@ async fn mariadb_rules_send_as_mysqls() {
                     &mariadb,
                     read_only,
                     marker.as_ref(),
+                    77,
                     kind,
                     &target(),
                     &mut false,
@@ -541,5 +564,123 @@ async fn mariadb_rules_send_as_mysqls() {
         assert_eq!(sent, [sql::guard(&m, 63114, TOKEN), kill.to_owned()]);
         assert_eq!(act(true, Some(marker())).await, (ActionOutcome::NotSent(NotSent::ReadOnly), Vec::new()));
         assert_eq!(act(false, None).await, (ActionOutcome::NotSent(NotSent::Unconfirmed), Vec::new()));
+    }
+}
+
+/// MariaDB with its performance schema off, as the driver keeps it: no marker could be read.
+fn nops() -> (MySqlMonitor, MonitorFormat) {
+    use datarig_core::monitor::MariaDbMonitor;
+    let m = MySqlMonitor {
+        performance_schema: false,
+        metadata_locks: Readable::Unknown,
+        statements: Readable::Unknown,
+        threads: Readable::Unknown,
+        unconfirmed: true,
+        ..my(Flavour::Standard)
+    };
+    let format = MonitorFormat::MariaDb(MariaDbMonitor {
+        version: 110413,
+        performance_schema: false,
+        user: m.user.clone(),
+        process: m.process,
+        innodb_trx: m.innodb_trx,
+        metadata_locks: m.metadata_locks,
+        statements: m.statements,
+        threads: m.threads,
+        unconfirmed: true,
+        flavour: Flavour::Standard,
+    });
+    (m, format)
+}
+
+/// The target as a tick reads it there: no thread, its statement known by its command, text and
+/// time only.
+fn nops_target() -> ActionTarget {
+    ActionTarget {
+        key: SessionKey { id: ID, started: None },
+        user: Some("zz_app".into()),
+        thread: None,
+        stamp: Some(StatementStamp::MySqlWeak {
+            command: "Query".into(),
+            info_md5: Some("6c3b5e1e2a7d0e0a8f6f1b8c0d3e2f10".into()),
+            time: 3,
+        }),
+    }
+}
+
+/// A row of the read before a cancel by query id: [`session`] without its thread and event,
+/// then the reading session's id `own` and the row's query id.
+fn nops_row(id: i64, monitor: bool, command: &str, own: &str, query_id: Option<&str>) -> Vec<Cell> {
+    let mut row = session(id, monitor, command, None);
+    row[19] = None;
+    row.push(Some(own.into()));
+    row.push(query_id.map(Into::into));
+    row
+}
+
+/// The target running its statement (query id 5150) and the monitor's own session, read by a
+/// session the server numbers `own`.
+fn nops_running(own: &str) -> Result<Rows, Fail> {
+    Ok(vec![nops_row(ID, false, "Query", own, Some("5150")), nops_row(77, true, "Query", own, Some("5151"))])
+}
+
+async fn nops_acting(kind: ActionKind, answers: Vec<Result<Rows, Fail>>) -> (ActionOutcome, Vec<String>) {
+    use datarig_core::engine::MARIADB_MONITOR;
+    let (m, format) = nops();
+    let mut fake = Fake::new(answers);
+    let outcome =
+        act_with(|_| Ok(MARIADB_MONITOR), &mut fake, &m, &format, false, None, 77, kind, &nops_target(), &mut false)
+            .await;
+    (outcome, fake.sent)
+}
+
+/// On MariaDB with its performance schema off (no marker to read), a cancel reads the target
+/// again with its running query id and the reading session's own id, and sends `KILL QUERY ID`
+/// only when the target still runs the statement the row showed and the server gives the reading
+/// session the handshake's id. An end is never sent there; nor is anything when the session is
+/// numbered otherwise (a proxy in between), the statement changed, or it ended before the cancel.
+#[tokio::test]
+async fn mariadb_without_performance_schema_cancels_by_the_statements_query_id() {
+    let (m, _) = nops();
+    let read = sql::guard_query_id(&m, 63114);
+    assert!(read.ends_with(") ORDER BY p.ID") && read.contains("CONNECTION_ID() AS own_id, p.QUERY_ID"), "{read}");
+    assert!(read.contains("FROM information_schema.PROCESSLIST p WHERE p.ID IN (63114, CONNECTION_ID())"), "{read}");
+    let (outcome, sent) = nops_acting(ActionKind::Cancel, vec![nops_running("77"), ok()]).await;
+    assert_eq!(outcome, ActionOutcome::Acknowledged { via: Via::Standard });
+    assert_eq!(sent, [read.clone(), "KILL QUERY ID 5150".to_owned()]);
+    // Numbered by something in between: the read only.
+    let (outcome, sent) = nops_acting(ActionKind::Cancel, vec![nops_running("78"), ok()]).await;
+    assert_eq!((outcome, sent), (ActionOutcome::NotSent(NotSent::Unconfirmed), vec![read.clone()]));
+    // Another statement, or none, by now.
+    let idle = Ok(vec![nops_row(ID, false, "Sleep", "77", Some("5150")), nops_row(77, true, "Query", "77", None)]);
+    let (outcome, sent) = nops_acting(ActionKind::Cancel, vec![idle, ok()]).await;
+    assert_eq!((outcome, sent), (ActionOutcome::NotSent(NotSent::Stale(Stale::StatementChanged)), vec![read.clone()]));
+    // Gone from the list.
+    let gone = Ok(vec![nops_row(77, true, "Query", "77", None)]);
+    let (outcome, _) = nops_acting(ActionKind::Cancel, vec![gone, ok()]).await;
+    assert_eq!(outcome, ActionOutcome::NotSent(NotSent::Stale(Stale::SessionGone)));
+    // It ended between the read and the cancel: nothing was stopped.
+    let (outcome, sent) = nops_acting(ActionKind::Cancel, vec![nops_running("77"), server(1957)]).await;
+    assert_eq!(outcome, ActionOutcome::NotSent(NotSent::Stale(Stale::StatementChanged)));
+    assert_eq!(sent.len(), 2);
+    // An end needs the connection confirmed: nothing at all.
+    let (outcome, sent) = nops_acting(ActionKind::Terminate, vec![nops_running("77"), ok()]).await;
+    assert_eq!((outcome, sent), (ActionOutcome::NotSent(NotSent::Unconfirmed), Vec::new()));
+}
+
+/// With the performance schema on, a connection whose marker was not confirmed sends nothing,
+/// a cancel neither (today's rule): only a server without the schema cancels by query id.
+#[tokio::test]
+async fn mariadb_with_performance_schema_and_no_marker_sends_nothing() {
+    use datarig_core::engine::MARIADB_MONITOR;
+    let (m, format) = nops();
+    let MonitorFormat::MariaDb(on) = format else { unreachable!() };
+    let on = MonitorFormat::MariaDb(datarig_core::monitor::MariaDbMonitor { performance_schema: true, ..on });
+    for kind in [ActionKind::Cancel, ActionKind::Terminate] {
+        let mut fake = Fake::new(vec![nops_running("77"), ok()]);
+        let outcome =
+            act_with(|_| Ok(MARIADB_MONITOR), &mut fake, &m, &on, false, None, 77, kind, &nops_target(), &mut false)
+                .await;
+        assert_eq!((outcome, fake.sent), (ActionOutcome::NotSent(NotSent::Unconfirmed), Vec::new()), "{kind:?}");
     }
 }

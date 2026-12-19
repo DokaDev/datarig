@@ -3462,8 +3462,9 @@ fn a_mariadb_monitor_asks_as_mysql_and_refuses_unconfirmed() {
     assert!(actions_sent(&mut h).is_empty());
 }
 
-/// MariaDB and MySQL: where the probe read `performance_schema` off, `c` and `X` are refused
-/// with that reason, and a later answer that nothing was sent says it too; where it is on but the
+/// MySQL: where the probe read `performance_schema` off, `c` and `X` are refused with that
+/// reason, and a later answer that nothing was sent says it too; MariaDB there still cancels a
+/// running statement (by its query id) and refuses only `X`, saying so; where it is on but the
 /// connection was not confirmed (a proxy, or the account cannot read it), the words stay the
 /// general ones.
 #[test]
@@ -3479,8 +3480,7 @@ fn a_performance_schema_off_refusal_says_so() {
     let MonitorFormat::MariaDb(m) = mariadb_format() else { unreachable!("a MariaDB format") };
     let MonitorFormat::MySql(my) = mysql_format() else { unreachable!("a MySQL format") };
     let cases = [
-        (MonitorFormat::MariaDb(MariaDbMonitor { performance_schema: false, unconfirmed: true, ..m.clone() }), off),
-        (MonitorFormat::MariaDb(MariaDbMonitor { performance_schema: true, unconfirmed: true, ..m }), general),
+        (MonitorFormat::MariaDb(MariaDbMonitor { performance_schema: true, unconfirmed: true, ..m.clone() }), general),
         (MonitorFormat::MySql(MySqlMonitor { performance_schema: false, unconfirmed: true, ..my.clone() }), off),
         (MonitorFormat::MySql(MySqlMonitor { performance_schema: true, unconfirmed: true, ..my.clone() }), general),
     ];
@@ -3494,6 +3494,33 @@ fn a_performance_schema_off_refusal_says_so() {
         }
         assert!(actions_sent(&mut h).is_empty());
     }
+    // MariaDB with it off: a running statement is still cancelled (by its query id); an end is
+    // refused, saying the cancel still works.
+    let end = "This server has performance_schema off, so the monitor cannot confirm which session an end would \
+               reach (c still cancels a running statement). Turn performance_schema on (a server setting; MariaDB \
+               ships it off) to end sessions";
+    let nops = MonitorFormat::MariaDb(MariaDbMonitor { performance_schema: false, unconfirmed: true, ..m });
+    let mut h = sessions_on(Harness::connected(Lang::En), nops, mysql_rows("SELECT SLEEP(60)"));
+    select(&mut h, 4211);
+    h.keys("X");
+    assert_eq!((said(&h), asked(&h)), (end.to_string(), None));
+    h.keys("c");
+    let q = asked(&h).expect("the cancel is asked");
+    assert!(q.starts_with("Cancel the statement of session 4211"), "{q}");
+    h.keys("y");
+    let sent = actions_sent(&mut h);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].1, ActionKind::Cancel);
+    // Not sent, as the server did not give the monitor its own id.
+    h.monitor_db(DbEvent::MonitorActionDone {
+        request: sent[0].0,
+        outcome: ActionOutcome::NotSent(NotSent::Unconfirmed),
+    });
+    assert_eq!(
+        said(&h),
+        "Nothing sent: performance_schema is off on this server and it did not give the monitor its own connection \
+         id, so the cancel could reach another server (a proxy or load balancer in between)"
+    );
     // The answer that nothing was sent, as the connection was not confirmed.
     let off = "Nothing sent: performance_schema is off on this server, so the monitor cannot confirm which \
                session the action would reach. Turn performance_schema on (a server setting; MariaDB ships it \

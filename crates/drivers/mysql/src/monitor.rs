@@ -165,7 +165,9 @@ impl Reads for MySqlMonitor {
 
 /// `read_only`: the profile's own (the monitor session is read-only whatever the profile says,
 /// so this is the only place that tells an action may not be sent). `marker`: the connection's,
-/// when it was confirmed at open; `None`: no action is ever sent. `facts`: what the session
+/// when it was confirmed at open; `None`: no action is sent, but a cancel where the engine stops
+/// a statement by its own id ([`MonitorRules::cancels_by_query`]). `handshake`: the connection
+/// id its handshake gave. `facts`: what the session
 /// found its server to be when it opened ([`set_up`]).
 pub(crate) async fn monitor_loop(
     conn: Conn,
@@ -173,6 +175,7 @@ pub(crate) async fn monitor_loop(
     events: UnboundedSender<DbEvent>,
     read_only: bool,
     marker: Option<Marker>,
+    handshake: u32,
     facts: &ServerFacts,
 ) {
     let mut m = Monitor { conn, sent: 0, selects: 0, calls: 0, limit: None, stalled: None };
@@ -263,7 +266,8 @@ pub(crate) async fn monitor_loop(
                 }
             }
             DbCommand::MonitorAction { request, kind, target } => {
-                let act = within(&mut m, ACTION_DEADLINE, my, format, read_only, marker.as_ref(), kind, &target);
+                let act =
+                    within(&mut m, ACTION_DEADLINE, my, format, read_only, marker.as_ref(), handshake, kind, &target);
                 let Ok((outcome, lost)) = link.guard(None, act).await else {
                     return;
                 };
@@ -551,11 +555,13 @@ async fn within(
     format: &MonitorFormat,
     read_only: bool,
     marker: Option<&Marker>,
+    handshake: u32,
     kind: ActionKind,
     target: &ActionTarget,
 ) -> (ActionOutcome, Option<DbError>) {
     let mut sending = false;
-    let acting = act_with(MonitorFormat::rules, x, my, format, read_only, marker, kind, target, &mut sending);
+    let acting =
+        act_with(MonitorFormat::rules, x, my, format, read_only, marker, handshake, kind, target, &mut sending);
     match tokio::time::timeout(deadline, acting).await {
         Ok(outcome) => (outcome, None),
         Err(_) => {
@@ -570,7 +576,8 @@ async fn within(
 /// it unchanged and the connection confirmed (`marker`); on a `read_only` profile nothing is
 /// sent at all, nor without the engine's monitor rules for `format` (`lookup` finds them, and
 /// [`action::rules_for_with`] checks they read it, before anything else), nor without a marker
-/// confirmed at open. `sending` is set before the statement that acts goes out.
+/// confirmed at open, but a cancel the engine sends by the statement's own id
+/// ([`cancel_by_query`]). `sending` is set before the statement that acts goes out.
 #[allow(clippy::too_many_arguments)]
 async fn act_with(
     lookup: impl FnOnce(&MonitorFormat) -> Result<&'static dyn MonitorRules, Why>,
@@ -579,6 +586,7 @@ async fn act_with(
     format: &MonitorFormat,
     read_only: bool,
     marker: Option<&Marker>,
+    handshake: u32,
     kind: ActionKind,
     target: &ActionTarget,
     sending: &mut bool,
@@ -590,11 +598,20 @@ async fn act_with(
         Ok(rules) => rules,
         Err(why) => return ActionOutcome::NotSent(NotSent::Engine(why)),
     };
-    let Some(marker) = marker else {
-        return ActionOutcome::NotSent(NotSent::Unconfirmed);
-    };
     // No session has an id that is not a positive integer.
-    let Ok(id) = u64::try_from(target.key.id) else {
+    let id = u64::try_from(target.key.id);
+    let Some(marker) = marker else {
+        return match (kind, id) {
+            (ActionKind::Cancel, Ok(id)) if rules.cancels_by_query(format) => {
+                cancel_by_query(x, my, format, handshake, target, id, sending).await
+            }
+            (ActionKind::Cancel, Err(_)) if rules.cancels_by_query(format) => {
+                ActionOutcome::NotSent(NotSent::Stale(Stale::SessionGone))
+            }
+            _ => ActionOutcome::NotSent(NotSent::Unconfirmed),
+        };
+    };
+    let Ok(id) = id else {
         return ActionOutcome::NotSent(NotSent::Stale(Stale::SessionGone));
     };
     if let Err(outcome) = recheck(x, my, marker, kind, target, id).await {
@@ -658,6 +675,76 @@ async fn recheck(
         Some(why) => Err(ActionOutcome::NotSent(why)),
         None => Ok(()),
     }
+}
+
+/// `ER_NO_SUCH_QUERY`: no statement of that query id runs (it ended between the read and the
+/// statement).
+const NO_SUCH_QUERY: u16 = 1957;
+
+/// A cancel on a server read as `format` without the connection's marker (MariaDB with its
+/// performance schema off): the target is read again with its running query id and the reading
+/// session's own id, and `KILL QUERY ID` goes only when the target still runs the statement the
+/// row showed and the server gives the reading session the id of the connection's handshake
+/// (`handshake`; no proxy numbered it). A query id names one statement run on the server: on
+/// any other server it stops nothing, and it never ends a session. `sending` is set before it
+/// goes out.
+async fn cancel_by_query(
+    x: &mut impl Exec,
+    my: &MySqlMonitor,
+    format: &MonitorFormat,
+    handshake: u32,
+    target: &ActionTarget,
+    id: u64,
+    sending: &mut bool,
+) -> ActionOutcome {
+    let mut rows = match x.run(&sql::guard_query_id(my, id)).await {
+        Ok(rows) => rows,
+        Err(fail) => return ActionOutcome::Failed(fail.into_error()),
+    };
+    // The last cells of every row: the reading session's id and the row's query id.
+    let mut confirmed = !rows.is_empty();
+    let mut query_id = None;
+    for row in &mut rows {
+        let Some(at) = row.len().checked_sub(sql::GUARD_QUERY_ID.len()) else {
+            confirmed = false;
+            continue;
+        };
+        let tail: Vec<Option<u64>> =
+            row.split_off(at).iter().map(|c| c.as_deref().and_then(|v| v.parse().ok())).collect();
+        confirmed &= matches!(tail[0], Some(own) if own_verdict_by_id(handshake, own));
+        if row.get(1).and_then(|c| c.as_deref()) == Some(id.to_string().as_str()) {
+            query_id = tail[1];
+        }
+    }
+    if !confirmed {
+        return ActionOutcome::NotSent(NotSent::Unconfirmed);
+    }
+    let list = match decode::mysql::sessions(&[rows], my, SessionsWanted { idle: true }) {
+        Ok((list, _)) => list,
+        Err(e) => return ActionOutcome::Failed(e.into_db(MYSQL_OLDEST)),
+    };
+    let now = list.rows.iter().find(|r| r.key.id == target.key.id);
+    if let Some(why) = action::recheck_by_query(target, now) {
+        return ActionOutcome::NotSent(why);
+    }
+    let Some(query_id) = query_id else {
+        return ActionOutcome::NotSent(NotSent::Stale(Stale::StatementChanged));
+    };
+    *sending = true;
+    match x.run(&sql::kill_query_id(query_id)).await {
+        Ok(_) => ActionOutcome::Acknowledged { via: Via::Standard },
+        // The statement ended between the read and the cancel: nothing was stopped.
+        Err(Fail::Server { code: NO_SUCH_QUERY, .. }) => {
+            ActionOutcome::NotSent(NotSent::Stale(Stale::StatementChanged))
+        }
+        Err(fail) => refused(format, target, Via::Standard, fail),
+    }
+}
+
+/// Whether the reading session's id `own`, as the server gives it, is the connection's: its
+/// lower 32 bits are the handshake's (`handshake`), so no proxy in between numbered it.
+fn own_verdict_by_id(handshake: u32, own: u64) -> bool {
+    (own & u64::from(u32::MAX)) as u32 == handshake
 }
 
 /// What a failed statement that acts (sent `via`) means.
