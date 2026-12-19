@@ -142,6 +142,7 @@ fn said(events: &[DbEvent]) -> Vec<String> {
             DbEvent::ManualBegun { index, .. } => Some(format!("begun {index}")),
             DbEvent::ManualRolledBack { index, .. } => Some(format!("rolled back {index}")),
             DbEvent::Block(open) => Some(format!("block {open}")),
+            DbEvent::TxLevels(n) => Some(format!("levels {n}")),
             DbEvent::TxClosedBy { how, .. } => Some(format!("closed {how:?}")),
             DbEvent::TxEnded { outcome, .. } => Some(format!("ended {outcome:?}")),
             DbEvent::Done { .. } | DbEvent::Page { .. } => Some("answer".to_string()),
@@ -304,15 +305,19 @@ async fn ending_commits_every_level_and_a_closed_session_commits_nothing() {
 
     // Nested: the user's `BEGIN TRANSACTION` inside, a commit ends both levels.
     let events = manual(&session, &mut rx, 1, &[&format!("INSERT INTO {t} VALUES (1)"), "BEGIN TRANSACTION"]).await;
-    assert_eq!(said(&events), ["begun 0", "block true", "answer"]);
+    assert_eq!(said(&events), ["begun 0", "block true", "levels 2", "answer"]);
     assert_eq!(trancount(&session, &mut rx).await, "2");
+    // The user's `COMMIT` ends the inner level only: said, the transaction stays.
+    assert_eq!(said(&manual(&session, &mut rx, 11, &["COMMIT TRANSACTION"]).await), ["levels 1", "answer"]);
+    let events = manual(&session, &mut rx, 12, &["BEGIN TRANSACTION"]).await;
+    assert_eq!(said(&events), ["levels 2", "answer"]);
     assert_eq!(said(&end(&session, &mut rx, 2, true).await), ["ended Committed", "block false"]);
     assert_eq!(trancount(&session, &mut rx).await, "0");
     assert_eq!(committed(&admin, &mut arx, &t).await, "1");
     // `IMPLICIT_TRANSACTIONS`: the session's `BEGIN` makes two levels; both end.
     assert_eq!(said(&manual(&session, &mut rx, 3, &["SET IMPLICIT_TRANSACTIONS ON"]).await), ["answer"]);
     let events = manual(&session, &mut rx, 4, &[&format!("INSERT INTO {t} VALUES (2)")]).await;
-    assert_eq!(said(&events), ["begun 0", "block true", "answer"]);
+    assert_eq!(said(&events), ["begun 0", "block true", "levels 2", "answer"]);
     assert_eq!(said(&end(&session, &mut rx, 5, true).await), ["ended Committed", "block false"]);
     assert_eq!(committed(&admin, &mut arx, &t).await, "2");
     assert_eq!(said(&auto(&session, &mut rx, 6, &["SET IMPLICIT_TRANSACTIONS OFF"]).await), ["answer"]);
