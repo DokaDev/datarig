@@ -2,8 +2,12 @@
 //! `;` between statements, so one of them may hold several: a `DECLARE` and the statements that
 //! use its variable).
 //!
-//! * The batch's first result set is its result; the result sets after it are read and dropped,
-//!   and said ([`StatementInfo::more_results`]), with the server's messages (`PRINT`).
+//! * The batch's first result set is its result; each result set after it (up to [`MAX_SETS`])
+//!   is a result of its own (`SetRows`), sent page by page before the statement's end (its
+//!   `Finished`, or the last page of its first result set). Those past the cap are read, dropped
+//!   and said ([`StatementInfo::more_results`]), with the server's messages (`PRINT`). Should a
+//!   later one fail, the last statement's first result set, kept until then, comes as its set 0
+//!   before the failure.
 //! * A batch without a result set answers how many rows it changed (the counts the server
 //!   reported, summed), else its first word.
 //! * A statement before the last runs to its end: its rows come page by page (`StepRows`), then
@@ -81,13 +85,18 @@ pub(crate) async fn item(io: &Io, stream: &mut QueryStream<'_>) -> Read<Item> {
     }
 }
 
+/// The most result sets of a batch that are shown: its first and those after it, each a result of
+/// its own. The sets past them are read and dropped, and counted
+/// ([`StatementInfo::more_results`]).
+pub(crate) const MAX_SETS: u32 = 100;
+
 /// A page of the current result set.
 struct Page {
     rows: Vec<Vec<Cell>>,
     /// The row read past the page, when the result set has more and may show them.
     ahead: Option<Vec<Cell>>,
-    /// The result set ended at the next one (its columns read).
-    next_set: bool,
+    /// The result set ended at the next one: that one's columns.
+    next: Option<Vec<ColumnMeta>>,
     /// The page ends at the result's cap, the response not read past it.
     capped: bool,
 }
@@ -99,37 +108,78 @@ async fn read_page(io: &Io, stream: &mut QueryStream<'_>, ahead: Option<Vec<Cell
     let mut rows: Vec<Vec<Cell>> = ahead.into_iter().take(take).collect();
     loop {
         if rows.len() >= take && left.is_some_and(|l| l <= rows.len() as u64) {
-            return Read::Got(Page { rows, ahead: None, next_set: false, capped: true });
+            return Read::Got(Page { rows, ahead: None, next: None, capped: true });
         }
         match item(io, stream).await {
             Read::Got(Item::Row(row)) if rows.len() < take => rows.push(row),
             Read::Got(Item::Row(row)) => {
-                return Read::Got(Page { rows, ahead: Some(row), next_set: false, capped: false });
+                return Read::Got(Page { rows, ahead: Some(row), next: None, capped: false });
             }
-            Read::Got(Item::Set(_)) => return Read::Got(Page { rows, ahead: None, next_set: true, capped: false }),
-            Read::Got(Item::End) => return Read::Got(Page { rows, ahead: None, next_set: false, capped: false }),
+            Read::Got(Item::Set(c)) => return Read::Got(Page { rows, ahead: None, next: Some(c), capped: false }),
+            Read::Got(Item::End) => return Read::Got(Page { rows, ahead: None, next: None, capped: false }),
             Read::Stopped => return Read::Stopped,
             Read::Failed(e) => return Read::Failed(e),
         }
     }
 }
 
-/// The rest of a response, read and dropped: the rows left of its first result set (unless
-/// `next_set`: the columns of the next one were read already), and the result sets after it. How
-/// many of those had rows.
-async fn rest(io: &Io, stream: &mut QueryStream<'_>, mut next_set: bool) -> Read<u32> {
-    let mut sets = 0;
-    let mut counted = false;
+/// The rest of a response: the rows left of its current result set, read and dropped (unless
+/// `next`: the columns of the next one were read already), then the result sets after it. Each of
+/// those, up to [`MAX_SETS`] in all, is sent page by page as result set `set` (from 1) of
+/// statement `to` (run, index); the rest, all of them without `to`, are read and dropped. How
+/// many were dropped.
+async fn rest(
+    io: &Io,
+    stream: &mut QueryStream<'_>,
+    to: Option<(u64, usize)>,
+    mut next: Option<Vec<ColumnMeta>>,
+) -> Read<u32> {
+    if next.is_none() {
+        next = match drop_set(io, stream).await {
+            Read::Got(next) => next,
+            Read::Stopped => return Read::Stopped,
+            Read::Failed(e) => return Read::Failed(e),
+        };
+    }
+    let (mut set, mut dropped) = (0, 0);
+    while let Some(columns) = next.take() {
+        set += 1;
+        let Some((id, index)) = to.filter(|_| set < MAX_SETS) else {
+            dropped += 1;
+            next = match drop_set(io, stream).await {
+                Read::Got(next) => next,
+                Read::Stopped => return Read::Stopped,
+                Read::Failed(e) => return Read::Failed(e),
+            };
+            continue;
+        };
+        let (mut columns, mut ahead) = (Some(columns), None);
+        loop {
+            let page = match read_page(io, stream, ahead, None).await {
+                Read::Got(page) => page,
+                Read::Stopped => return Read::Stopped,
+                Read::Failed(e) => return Read::Failed(e),
+            };
+            let more = page.ahead.is_some();
+            io.send(DbEvent::SetRows { id, index, set, columns: columns.take(), rows: page.rows, more });
+            if !more {
+                next = page.next;
+                break;
+            }
+            ahead = page.ahead;
+        }
+    }
+    Read::Got(dropped)
+}
+
+/// The rows left of the current result set, read and dropped: the columns of the next one, if
+/// one follows.
+async fn drop_set(io: &Io, stream: &mut QueryStream<'_>) -> Read<Option<Vec<ColumnMeta>>> {
     loop {
         match item(io, stream).await {
-            Read::Got(Item::Row(_)) => {
-                if next_set && !counted {
-                    sets += 1;
-                    counted = true;
-                }
-            }
-            Read::Got(Item::Set(_)) => (next_set, counted) = (true, false),
-            Read::Got(Item::End) => return Read::Got(sets),
+            Read::Got(Item::Row(_)) => {}
+            Read::Got(Item::Set(columns)) => return Read::Got(Some(columns)),
+            Read::Got(Item::End) => return Read::Got(None),
             Read::Stopped => return Read::Stopped,
             Read::Failed(e) => return Read::Failed(e),
         }
@@ -378,14 +428,14 @@ struct How {
     skip: u64,
 }
 
-/// Rows of the current result set read and dropped, up to `skip`: `Some(next_set)` when the
-/// result set ended first (`next_set`: at the next one, its columns read).
-async fn skipped(io: &Io, stream: &mut QueryStream<'_>, skip: u64) -> Read<Option<bool>> {
+/// Rows of the current result set read and dropped, up to `skip`: `Some(next)` when the result
+/// set ended first (`next`: the columns of the next one, if one followed).
+async fn skipped(io: &Io, stream: &mut QueryStream<'_>, skip: u64) -> Read<Option<Option<Vec<ColumnMeta>>>> {
     for _ in 0..skip {
         match item(io, stream).await {
             Read::Got(Item::Row(_)) => {}
-            Read::Got(Item::Set(_)) => return Read::Got(Some(true)),
-            Read::Got(Item::End) => return Read::Got(Some(false)),
+            Read::Got(Item::Set(columns)) => return Read::Got(Some(Some(columns))),
+            Read::Got(Item::End) => return Read::Got(Some(None)),
             Read::Stopped => return Read::Stopped,
             Read::Failed(e) => return Read::Failed(e),
         }
@@ -437,7 +487,7 @@ async fn response(
     };
     let mut page = match ended {
         // No more rows than were skipped: an empty last page.
-        Some(next_set) => Page { rows: Vec::new(), ahead: None, next_set, capped: false },
+        Some(next) => Page { rows: Vec::new(), ahead: None, next, capped: false },
         None => match split(read_page(io, &mut stream, None, max_rows).await) {
             Ok(page) => page,
             Err(read) => return Response::Broke(read),
@@ -459,7 +509,7 @@ async fn response(
         }
         let shown = page.rows.len() as u64;
         io.send(DbEvent::Page { id, columns: Some(columns), rows: page.rows, more: true, elapsed: start.elapsed() });
-        let held = hold(io, (id, read), stream, page.ahead, shown, max_rows).await;
+        let held = hold(io, (id, index, read), stream, page.ahead, shown, max_rows).await;
         return Response::Held(Box::new(held));
     }
     let mut columns = Some(columns);
@@ -476,11 +526,17 @@ async fn response(
         page.rows = Vec::new();
     }
     // The first result set is read (or the cap of what may not be stopped reached): the rest of
-    // the response is read and dropped, so that the statement runs to its end (a write with
-    // `OUTPUT` is never cut short).
-    let sets = match split(rest(io, &mut stream, page.next_set).await) {
+    // the response is read, so that the statement runs to its end (a write with `OUTPUT` is
+    // never cut short), its later result sets sent.
+    let sets = match split(rest(io, &mut stream, Some((id, index)), page.next).await) {
         Ok(sets) => sets,
-        Err(read) => return Response::Broke(read),
+        Err(read) => {
+            // The last statement's first result set, kept for its answer: what it had stays.
+            if let Some(columns) = columns.take().filter(|_| last) {
+                io.send(DbEvent::SetRows { id, index, set: 0, columns: Some(columns), rows: page.rows, more: false });
+            }
+            return Response::Broke(read);
+        }
     };
     let info = info(stream.take_messages(), sets);
     let rows = page.rows;
@@ -498,26 +554,27 @@ struct Held {
     then: Next,
     /// The result's last page, when the app read it to its end, and when it was asked for.
     last: Option<(Page, Instant)>,
-    /// The rest of the response, read and dropped: how many result sets after the first had
-    /// rows, and the server's messages; or why it was not.
+    /// The rest of the response, read (its later result sets sent when the result was read to its
+    /// end): how many result sets were dropped, and the server's messages; or why it was not.
     rest: Result<(u32, Vec<String>), Read<std::convert::Infallible>>,
     /// The rest of the response is to be stopped, not read (a read's).
     stop: bool,
 }
 
-/// A held result: its next pages as the app asks for them, until it is read to its end, closed,
-/// or another command than a peek comes (to be served once the response ended). The rest of the response is
-/// read and dropped (see `statement`); a read's (`read`) is stopped when the result ends early,
-/// and every statement's when the app dropped the session.
+/// A held result of statement `index`: its next pages as the app asks for them, until it is read
+/// to its end, closed, or another command than a peek comes (to be served once the response
+/// ended). The rest of the response is read (see `statement`), its later result sets sent once
+/// the result was read to its end (dropped when it ended early); a read's (`read`) is stopped
+/// when the result ends early, and every statement's when the app dropped the session.
 async fn hold(
     io: &mut Io,
-    (id, read): (u64, bool),
+    (id, index, read): (u64, usize, bool),
     mut stream: QueryStream<'_>,
     mut ahead: Option<Vec<Cell>>,
     mut shown: u64,
     max_rows: Option<u64>,
 ) -> Held {
-    let (then, last) = loop {
+    let (then, mut last) = loop {
         let cmd = match io.recv_or_stop().await {
             Some(Watched::Done(cmd)) => cmd,
             // Cancelled while it waits for the app: its statement is stopped.
@@ -557,11 +614,15 @@ async fn hold(
             }
         }
     };
-    let (next_set, capped) = last.as_ref().map_or((false, false), |(p, _)| (p.next_set, p.capped));
+    let capped = last.as_ref().is_some_and(|(p, _)| p.capped);
     if read && (last.is_none() || capped) {
         return Held { then, last, rest: Ok((0, stream.take_messages())), stop: true };
     }
-    let rest = split(rest(io, &mut stream, next_set).await).map(|sets| (sets, stream.take_messages()));
+    let (to, next) = match last.as_mut() {
+        Some((page, _)) => (Some((id, index)), page.next.take()),
+        None => (None, None),
+    };
+    let rest = split(rest(io, &mut stream, to, next).await).map(|sets| (sets, stream.take_messages()));
     Held { then, last, rest, stop: false }
 }
 

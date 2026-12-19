@@ -8,7 +8,7 @@ use common::*;
 use datarig_core::driver::{DbCommand, DbEvent};
 use datarig_i18n::Lang;
 use datarig_tui::app::Focus;
-use datarig_tui::app::tabs::ResultView;
+use datarig_tui::app::tabs::{ResultKey, ResultView};
 use datarig_tui::theme;
 use datarig_tui::widgets::editor::Editor;
 use std::time::Duration;
@@ -72,7 +72,7 @@ fn the_strip_shows_the_keys_that_move_between_its_tabs() {
     h.keys("L");
     assert_eq!(h.app.tab().exec.view, ResultView::Messages);
     h.keys("HH");
-    assert_eq!(h.app.tab().exec.shown, Some(1));
+    assert_eq!(h.app.tab().exec.shown, Some(ResultKey::first(1)));
 }
 
 #[test]

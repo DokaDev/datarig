@@ -148,6 +148,7 @@
 "tab.console" = "console {n}"
 "tab.console_short" = "con {n}"
 "results.tab.result" = "Result {n}"
+"results.tab.result_set" = "Result {n}.{set}"
 "results.tab.rows" = "Result"
 "results.tab.messages" = "Messages"
 "results.tab.earlier" = "earlier run"

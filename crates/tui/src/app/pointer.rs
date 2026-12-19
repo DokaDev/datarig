@@ -16,7 +16,7 @@ pub(crate) struct PointerState {
     pub(super) drag_at: Option<(u16, u16)>,
     /// Where each result tab of the strip was drawn last: its columns and the statement it
     /// shows (`None`: Messages).
-    pub(crate) strip_hits: Vec<(u16, u16, Option<usize>, tabs::ResultView)>,
+    pub(crate) strip_hits: Vec<(u16, u16, Option<tabs::ResultKey>, tabs::ResultView)>,
     /// A press on a tab of the tab bar, and the drag of that tab that may follow.
     pub(crate) tab_drag: Option<tab_drag::TabDrag>,
     /// Where each tab and scroll mark of the document tab bar was drawn last.

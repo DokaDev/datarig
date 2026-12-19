@@ -9,7 +9,7 @@ use common::*;
 use datarig_core::driver::{DbError, DbEvent, Outcome};
 use datarig_i18n::Lang;
 use datarig_tui::app::Results;
-use datarig_tui::app::tabs::ResultView;
+use datarig_tui::app::tabs::{ResultKey, ResultView};
 use datarig_tui::widgets::editor::Editor;
 use datarig_tui::widgets::grid::TxMark;
 use std::time::Duration;
@@ -124,7 +124,7 @@ fn the_app_tells_a_rollback_from_the_statement_that_ended_the_block() {
     begin(&mut h);
     answer(&mut h, "SELECT x FROM t", Some(3));
     answer(&mut h, "ROLLBACK TO SAVEPOINT s", None);
-    assert_eq!(h.app.tab().result_tabs(), [0]);
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0)]);
     h.key(ratatui::crossterm::event::KeyCode::Tab);
     h.keys("L");
     assert_eq!(mark(&h), Some(TxMark::InTx(1)), "still open");

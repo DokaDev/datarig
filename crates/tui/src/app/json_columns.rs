@@ -33,7 +33,7 @@ impl App {
             Results::Rows(rs) => json(rs),
             _ => Vec::new(),
         };
-        let steps: Vec<(usize, Vec<usize>)> =
+        let steps: Vec<(super::tabs::ResultKey, Vec<usize>)> =
             t.exec.steps.iter().map(|(i, s)| (*i, json(&s.rs))).filter(|(_, c)| !c.is_empty()).collect();
         if shown.is_empty() && steps.is_empty() {
             return;

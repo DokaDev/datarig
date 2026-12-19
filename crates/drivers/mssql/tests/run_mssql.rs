@@ -1,10 +1,10 @@
 //! A query session running statements against a real SQL Server (2022 and 2025 in CI's
 //! `integration (SQL Server)` jobs): results and their pages, the outcome of a write, the events
 //! of a run of several statements, a batch of several statements, what the server says beside
-//! (`PRINT`, result sets after the first), the transaction the server reports (nested, ended by
-//! a failure), a cancel while a statement runs (the session stays usable, in a transaction
-//! too), a lock wait past the session's limit, the values of every type as the server writes
-//! them, and a typed `USE` refused before anything is sent.
+//! (`PRINT`), every result set of a batch (held, failed between, past the cap), the transaction
+//! the server reports (nested, ended by a failure), a cancel while a statement runs (the session
+//! stays usable, in a transaction too), a lock wait past the session's limit, the values of every
+//! type as the server writes them, and a typed `USE` refused before anything is sent.
 //!
 //! `DATARIG_TEST_MSSQL_URL` and `DATARIG_TEST_MSSQL_ADMIN_URL` as for `integration_mssql.rs`;
 //! unset, each test prints `SKIPPED` (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only
@@ -195,7 +195,181 @@ async fn a_batch_of_statements_keeps_its_variables_and_says_what_the_server_said
     });
     let info = info.expect("what the server said beside");
     assert_eq!(info.message.as_deref(), Some("zz said"));
-    assert_eq!(info.more_results, 1);
+    assert_eq!(info.more_results, 0, "the later result set is shown, not dropped");
+    assert_eq!(results(&events), [(Some(0), 1, names(&["later"]), vec![vec![text("2")]]), answer_set(&["x"], &["5"])]);
+    session.close();
+}
+
+/// A result of a run as it came: the statement and the result set of it (`None`: the run's
+/// answer, the last statement's first set), its column names and its rows.
+type Got = (Option<usize>, u32, Vec<String>, Vec<Vec<Cell>>);
+
+fn names(n: &[&str]) -> Vec<String> {
+    n.iter().map(|n| n.to_string()).collect()
+}
+
+/// The run's answer as [`results`] gives it: one row of `values`.
+fn answer_set(columns: &[&str], values: &[&str]) -> Got {
+    (None, 0, names(columns), vec![values.iter().map(|v| text(v)).collect()])
+}
+
+/// The results of a run's events in the order they came (their pages joined): a statement's
+/// first result set from its `StepRows`, a later one from its `SetRows`, the answer from its
+/// `Page`s.
+fn results(events: &[DbEvent]) -> Vec<Got> {
+    let mut out: Vec<Got> = Vec::new();
+    let mut add =
+        |at: (Option<usize>, u32), columns: &Option<Vec<datarig_core::driver::ColumnMeta>>, rows: &[Vec<Cell>]| {
+            match columns {
+                Some(c) => out.push((at.0, at.1, c.iter().map(|c| c.name.clone()).collect(), rows.to_vec())),
+                None => {
+                    let last = out.iter_mut().rev().find(|g| (g.0, g.1) == at).expect("the result's first page came");
+                    last.3.extend_from_slice(rows);
+                }
+            }
+        };
+    for e in events {
+        match e {
+            DbEvent::StepRows { index, columns, rows, .. } => add((Some(*index), 0), columns, rows),
+            DbEvent::SetRows { index, set, columns, rows, .. } => add((Some(*index), *set), columns, rows),
+            DbEvent::Page { columns, rows, .. } => add((None, 0), columns, rows),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What the server said beside a run's statements, as `more_results` of each `Info`.
+fn more_results(events: &[DbEvent]) -> Vec<u32> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            DbEvent::Info { info, .. } => Some(info.more_results),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every result set of a batch is a result of its own, in the order the server sent them: the
+/// later ones (an empty one too) come before the run's answer, the batch's first set, which ends
+/// the run as before. Nothing is dropped below the cap.
+#[tokio::test]
+async fn every_result_set_of_a_batch_is_a_result() {
+    let Some(env) = env("every_result_set_of_a_batch_is_a_result") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let _ = run(&session, &mut rx, 1, &["CREATE TABLE #zz_ed269_sets (id int)"]).await;
+    let events =
+        run(&session, &mut rx, 2, &["SELECT 1 AS a; INSERT INTO #zz_ed269_sets VALUES (1); SELECT 2 AS b, 3 AS c"])
+            .await;
+    assert_eq!(
+        results(&events),
+        [(Some(0), 1, names(&["b", "c"]), vec![vec![text("2"), text("3")]]), answer_set(&["a"], &["1"])]
+    );
+    assert!(matches!(events.last(), Some(DbEvent::Page { more: false, .. })), "{events:?}");
+    assert!(more_results(&events).iter().all(|n| *n == 0), "{events:?}");
+    // An empty later set is a result too: its columns, no rows.
+    let events = run(&session, &mut rx, 3, &["SELECT 1 AS a; SELECT name FROM sys.objects WHERE 1 = 0"]).await;
+    assert_eq!(results(&events), [(Some(0), 1, names(&["name"]), Vec::new()), answer_set(&["a"], &["1"])]);
+    // A procedure's result sets.
+    let events = run(&session, &mut rx, 4, &["EXEC tempdb.dbo.sp_help N'#zz_ed269_sets'"]).await;
+    let got = results(&events);
+    assert!(got.len() > 2, "several result sets: {got:?}");
+    assert!(got[..got.len() - 1].iter().enumerate().all(|(i, g)| (g.0, g.1) == (Some(0), i as u32 + 1)), "{got:?}");
+    assert_eq!(got.last().map(|g| g.0), Some(None), "the first set answers the run last: {got:?}");
+    session.close();
+}
+
+/// A first result set longer than a page is held as before; once the app read it to its end,
+/// the later sets come, and then its last page ends the run.
+#[tokio::test]
+async fn later_result_sets_of_a_held_result_come_before_its_last_page() {
+    let Some(env) = env("later_result_sets_of_a_held_result_come_before_its_last_page") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let sql = "SELECT TOP 250 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns; SELECT 9 AS z";
+    let events = run(&session, &mut rx, 1, &[sql]).await;
+    let Some(DbEvent::Page { rows, more: true, .. }) = events.last() else { panic!("a first page: {events:?}") };
+    assert_eq!(rows.len(), 100);
+    assert!(results(&events).len() == 1, "nothing of the later set yet: {events:?}");
+    session.send(DbCommand::FetchMore { id: 1 });
+    let DbEvent::Page { more: true, .. } = next(&mut rx).await else { panic!("a second page") };
+    session.send(DbCommand::FetchMore { id: 1 });
+    let events = answer(&mut rx, 1).await;
+    let order: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            DbEvent::SetRows { set, rows, more, .. } => Some(format!("set {set} {} {more}", rows.len())),
+            DbEvent::Page { rows, more, .. } => Some(format!("page {} {more}", rows.len())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["set 1 1 false", "page 50 false"], "{events:?}");
+    let events = run(&session, &mut rx, 2, &["SELECT 2"]).await;
+    assert_eq!(answered(&events), vec![vec![text("2")]]);
+    session.close();
+}
+
+/// A batch that fails between its result sets: what the server sent before the failure stays
+/// (the failing set's columns, and the first set, its answer that never came, as set 0 of
+/// `SetRows`), and the run fails.
+#[tokio::test]
+async fn result_sets_before_a_failure_stay() {
+    let Some(env) = env("result_sets_before_a_failure_stay") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let events = run(&session, &mut rx, 1, &["SELECT 1 AS a; SELECT 1 / 0 AS z; SELECT 2 AS b"]).await;
+    assert!(matches!(events.last(), Some(DbEvent::Failed { cancelled: false, .. })), "{events:?}");
+    // The failing set's columns came before its error: it is there, empty; the first set
+    // follows, then the failure.
+    let got = [(Some(0), 1, names(&["z"]), Vec::new()), (Some(0), 0, names(&["a"]), vec![vec![text("1")]])];
+    assert_eq!(results(&events), got, "{events:?}");
+    let events = run(&session, &mut rx, 2, &["SELECT 2"]).await;
+    assert_eq!(answered(&events), vec![vec![text("2")]]);
+    session.close();
+}
+
+/// Past the cap (100 result sets of a batch) the sets are read, dropped and counted.
+#[tokio::test]
+async fn result_sets_past_the_cap_are_counted() {
+    let Some(env) = env("result_sets_past_the_cap_are_counted") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let sql = "DECLARE @i int = 0 WHILE @i < 102 BEGIN SELECT @i AS i SET @i += 1 END";
+    let events = run(&session, &mut rx, 1, &[sql]).await;
+    let got = results(&events);
+    assert_eq!(got.len(), 100, "{got:?}");
+    let sets: Vec<u32> = got[..99].iter().map(|g| g.1).collect();
+    assert_eq!(sets, (1..100).collect::<Vec<u32>>());
+    assert_eq!(got[98].3, vec![vec![text("99")]]);
+    assert_eq!(got[99], answer_set(&["i"], &["0"]));
+    assert_eq!(more_results(&events), [2]);
+    session.close();
+}
+
+/// A batch before the last (`GO`) with two result sets: its first as `StepRows`, the second as
+/// `SetRows`, then its end; the last batch answers the run.
+#[tokio::test]
+async fn a_batch_before_the_last_shows_each_of_its_result_sets() {
+    let Some(env) = env("a_batch_before_the_last_shows_each_of_its_result_sets") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    let events = run(&session, &mut rx, 1, &["SELECT 1 AS a SELECT 2 AS b", "SELECT 3 AS c"]).await;
+    let order: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            DbEvent::Started { index, .. } => Some(format!("started {index}")),
+            DbEvent::StepRows { index, .. } => Some(format!("rows {index}")),
+            DbEvent::SetRows { index, set, .. } => Some(format!("set {index}.{set}")),
+            DbEvent::Finished { index, .. } => Some(format!("finished {index}")),
+            DbEvent::Page { .. } => Some("page".to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["started 0", "rows 0", "set 0.1", "finished 0", "started 1", "page"]);
+    assert_eq!(
+        results(&events),
+        [
+            (Some(0), 0, names(&["a"]), vec![vec![text("1")]]),
+            (Some(0), 1, names(&["b"]), vec![vec![text("2")]]),
+            answer_set(&["c"], &["3"])
+        ]
+    );
     session.close();
 }
 

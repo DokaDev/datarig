@@ -850,6 +850,10 @@ impl App {
     /// nothing is pending (`None` then: the keys may have come or changed since it was resolved).
     fn edit_source(&self, t: &Tab, rs: &ResultSet) -> Option<Result<EditSource, ReadOnly>> {
         rs.edit.batch.is_empty().then(|| {
+            // A later result set of a batch: its statement is the whole batch, never one SELECT.
+            if t.exec.shown.is_some_and(|k| k.set > 0) {
+                return Err(ReadOnly::Source(datarig_core::driver::keys::NotInsertable::NotSelect));
+            }
             let cols: Vec<ColumnMeta> = rs.columns.iter().map(|c| c.meta.clone()).collect();
             edit::source(self.tab_dialect(t.id), self.tab_keys(t).catalog(), &cols, t.shown_sql())
         })

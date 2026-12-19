@@ -49,6 +49,7 @@ impl App {
             | DbEvent::RepeatChecked { .. }
             | DbEvent::Started { .. }
             | DbEvent::StepRows { .. }
+            | DbEvent::SetRows { .. }
             | DbEvent::Finished { .. }
             | DbEvent::Exported { .. }
             | DbEvent::Applied { .. } => EventTarget::Tab(self.tab().id),

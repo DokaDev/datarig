@@ -15,7 +15,7 @@ use datarig_core::profile::ConnectionConfig;
 use datarig_i18n::{Label, Lang, Msg};
 use datarig_tui::app::Focus;
 use datarig_tui::app::overlay::{ConfirmAction, OverlayKind};
-use datarig_tui::app::tabs::ResultView;
+use datarig_tui::app::tabs::{ResultKey, ResultView};
 use datarig_tui::theme;
 use datarig_tui::widgets::editor::Editor;
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
@@ -429,7 +429,7 @@ fn a_result_with_statements_run_since_or_beside_it_is_refused() {
         outcome: datarig_core::driver::Outcome::Command("SET".into()),
         elapsed: Duration::from_millis(1),
     });
-    h.app.tab_mut().show_result(0);
+    h.app.tab_mut().show_result(ResultKey::first(0));
     h.app.focus = Focus::Results;
     assert!(!h.screen(W, H).contains("view as plan"), "no offer for rows of an earlier run");
     h.keys("P");

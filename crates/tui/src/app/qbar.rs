@@ -24,7 +24,7 @@ pub(crate) mod rows;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BarOwner {
     tab: TabId,
-    shown: Option<usize>,
+    shown: Option<super::tabs::ResultKey>,
     /// The result itself (a run of the same statement brings another one in the same place).
     result: Option<u64>,
     view: ResultView,

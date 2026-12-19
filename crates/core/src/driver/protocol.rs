@@ -879,7 +879,8 @@ pub enum DbCommand {
     /// the run's answer (`Page`, `Done` or `Failed`). With more than one statement the
     /// session reports each one's start ([`DbEvent::Started`]) and, before the last, its end
     /// ([`DbEvent::Finished`]); a cancel between two statements stops the rest
-    /// ([`DbError::Cancelled`]). `paging`: what happens to the last statement's result when it
+    /// ([`DbError::Cancelled`]). A statement's result sets after its first come before its end
+    /// ([`DbEvent::SetRows`]). `paging`: what happens to the last statement's result when it
     /// has more rows than a page (outside the user's block). `tx`: whether statements open a
     /// transaction that stays open for the user to commit ([`TxRule`]). `max_rows`: the most
     /// rows the last statement's result shows (`None`: all; at least 1): the driver never reads
@@ -1730,7 +1731,8 @@ pub struct StatementInfo {
     /// The server's own words about it (`Rows matched: 1  Changed: 1  Warnings: 0`), shown as
     /// they are.
     pub message: Option<String>,
-    /// Result sets after its first one (a procedure's) that were read and dropped, with rows.
+    /// Result sets after its first one (a procedure's) that were read and dropped: with rows
+    /// (MySQL), or past the most SQL Server shows ([`DbEvent::SetRows`]).
     pub more_results: u32,
     /// MySQL: an `EXPLAIN ANALYZE` of a write ran on these tables, whose changes the rollback did
     /// not undo (`schema.table (engine)`), when the driver lets such a statement run.
@@ -2012,6 +2014,24 @@ pub enum DbEvent {
     StepRows {
         id: u64,
         index: usize,
+        columns: Option<Vec<ColumnMeta>>,
+        rows: Vec<Vec<Cell>>,
+        more: bool,
+    },
+    /// Rows of result set `set` (from 1) of statement `index` of run `id`: a result set after
+    /// the statement's first (a SQL Server batch's, a procedure's), a result of its own that is
+    /// only read (never edited, nor run again alone). Its rows come page by page, `columns` with
+    /// the first page, `more` until the last, every row of it read; the sets come in order,
+    /// after the statement's first result set and before the statement's end: its `Finished`,
+    /// or the run's answer (the first result set's last `Page`, sent after them). Only SQL Server
+    /// sends them; its sets past the first hundred are read and dropped
+    /// ([`StatementInfo::more_results`]). `set` 0, in one page, is the last statement's first
+    /// result set when a later one of its batch failed before it was answered: what it had
+    /// stays, and the run's `Failed` follows.
+    SetRows {
+        id: u64,
+        index: usize,
+        set: u32,
         columns: Option<Vec<ColumnMeta>>,
         rows: Vec<Vec<Cell>>,
         more: bool,

@@ -24,7 +24,7 @@ pub enum PointerOn {
     /// A tab of the document tab bar, its `×` or a scroll mark.
     Tab(TabHit),
     /// A result tab of the strip: its statement (`None`: the Messages or Plan view).
-    Strip(Option<usize>, tabs::ResultView),
+    Strip(Option<tabs::ResultKey>, tabs::ResultView),
     /// The results' previous and next page arrows.
     PagePrev,
     PageNext,

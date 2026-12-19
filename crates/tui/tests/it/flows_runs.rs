@@ -10,7 +10,7 @@ use datarig_core::driver::{PagingMode, TxRule};
 use datarig_i18n::Lang;
 use datarig_tui::app::Results;
 use datarig_tui::app::runlog::StatementOutcome::*;
-use datarig_tui::app::tabs::ResultView;
+use datarig_tui::app::tabs::{ResultKey, ResultView};
 use datarig_tui::widgets::editor::Editor;
 use ratatui::crossterm::event::KeyCode;
 use std::time::Duration;
@@ -154,27 +154,27 @@ fn the_rows_of_a_statement_before_the_last_are_kept_as_its_own_result() {
     h.db(DbEvent::Finished { id, index: 0, outcome: Outcome::Command("SELECT".into()), elapsed: MS });
     assert_eq!(outcomes(&h)[0], Rows { count: 25, more: false }, "the count stays after it finished");
     let steps = &h.app.tab().exec.steps;
-    assert_eq!(steps.keys().copied().collect::<Vec<_>>(), [0]);
-    assert_eq!(steps[&0].rs.rows.len(), 25);
-    assert!(!steps[&0].rs.more);
+    assert_eq!(steps.keys().copied().collect::<Vec<_>>(), [ResultKey::first(0)]);
+    assert_eq!(steps[&ResultKey::first(0)].rs.rows.len(), 25);
+    assert!(!steps[&ResultKey::first(0)].rs.more);
     // Rows of another run are not taken.
     h.db(DbEvent::StepRows { id: id + 7, index: 0, columns: None, rows: page(26, 5), more: false });
-    assert_eq!(h.app.tab().exec.steps[&0].rs.rows.len(), 25);
+    assert_eq!(h.app.tab().exec.steps[&ResultKey::first(0)].rs.rows.len(), 25);
     h.db(DbEvent::Failed { id, error: DbError::from("ERROR: x"), cancelled: false });
     // The run failed: its Messages are shown; the first statement's rows are its result tab.
     assert_eq!(h.app.tab().exec.view, ResultView::Messages);
-    assert_eq!(h.app.tab().result_tabs(), [0]);
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0)]);
     h.key(KeyCode::Esc);
     h.ctrl('e');
     // A new run keeps them until it delivers rows of its own ...
-    assert_eq!(h.app.tab().result_tabs(), [0], "kept while the new run has no rows");
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0)], "kept while the new run has no rows");
     assert!(h.app.tab().exec.kept_log.is_some());
     // ... which replace them.
     let id2 = h.app.tab().exec.query_id;
     let cols = vec![meta("a", "int4", true, false)];
     h.db(DbEvent::Page { id: id2, columns: Some(cols), rows: page(1, 2), more: false, elapsed: MS });
     assert!(h.app.tab().exec.steps.is_empty(), "the earlier run's rows are gone");
-    assert_eq!(h.app.tab().result_tabs(), [0]);
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0)]);
     assert!(h.app.tab().exec.kept_log.is_none());
     assert!(matches!(&h.app.tab().results, Results::Rows(rs) if rs.rows.len() == 2));
 }
@@ -246,11 +246,12 @@ fn shown_first_cell(h: &Harness) -> Option<String> {
 #[test]
 fn every_row_result_of_a_run_has_a_tab_and_messages_list_the_run() {
     let (mut h, _) = run_two_results(Lang::En);
-    assert_eq!(h.app.tab().result_tabs(), [0, 2]);
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0), ResultKey::first(2)]);
     assert_eq!(h.app.tab().exec.view, ResultView::Rows);
     assert_eq!(shown_first_cell(&h).as_deref(), Some("100"), "the last statement's rows are shown");
     let screen = h.screen(160, 45);
     let strip = screen.lines().nth(h.app.layout.strip.y as usize).unwrap().to_string();
+    // Numbered by statement, as Messages lists them: the one between gave no rows.
     assert!(strip.contains(" Result 1 ") && strip.contains("[Result 3]") && strip.contains(" Messages "), "{strip}");
     insta::assert_snapshot!("result_tabs_en_160x45", h.draw(160, 45).backend());
     // H and L switch; each result keeps its own place in the grid.
@@ -285,7 +286,7 @@ fn every_row_result_of_a_run_has_a_tab_and_messages_list_the_run() {
     insta::assert_snapshot!("result_tabs_messages_en_80x24", h.draw(80, 24).backend());
     // A click on a result tab of the strip shows it.
     h.draw(160, 45);
-    let (x0, ..) = h.app.strip_hits().into_iter().find(|(_, _, i, _)| *i == Some(0)).unwrap();
+    let (x0, ..) = h.app.strip_hits().into_iter().find(|(_, _, i, _)| *i == Some(ResultKey::first(0))).unwrap();
     h.mouse(
         ratatui::crossterm::event::MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left),
         x0 + 1,
@@ -341,7 +342,7 @@ fn pages_go_to_the_last_statement_wherever_it_is() {
     assert_eq!(shown_first_cell(&h).as_deref(), Some("1"));
     h.db(DbEvent::Page { id, columns: None, rows: page(510, 500), more: false, elapsed: MS });
     assert!(matches!(&h.app.tab().results, Results::Rows(rs) if rs.rows.len() == 2), "the shown one is untouched");
-    assert_eq!(h.app.tab().exec.steps[&1].rs.rows.len(), 1000, "the last statement got the page");
+    assert_eq!(h.app.tab().exec.steps[&ResultKey::first(1)].rs.rows.len(), 1000, "the last statement got the page");
 }
 
 /// A run without rows (a COMMIT) keeps the rows of the run before on screen, says they are from
@@ -364,7 +365,7 @@ fn a_run_without_rows_keeps_the_rows_of_the_run_before() {
     assert_eq!(shown_first_cell(&h).as_deref(), Some("7"), "kept while it runs");
     h.db(DbEvent::Done { id, outcome: Outcome::Command("COMMIT".into()), elapsed: MS });
     assert_eq!(h.app.tab().exec.view, ResultView::Messages);
-    assert_eq!(h.app.tab().result_tabs(), [0]);
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0)]);
     assert_eq!(h.app.tab().shown_sql(), "SELECT * FROM shop.users WHERE id <= 8", "the rows' statement");
     let screen = h.screen(160, 45);
     assert!(
@@ -448,7 +449,8 @@ fn a_narrow_strip_shortens_the_labels_and_keeps_the_shown_tab() {
         h.draw(80, 24);
         let hits = h.app.strip_hits();
         assert!(
-            hits.iter().any(|(_, _, i, _)| *i == Some(2)) && hits.iter().any(|(_, _, i, _)| i.is_none()),
+            hits.iter().any(|(_, _, i, _)| *i == Some(ResultKey::first(2)))
+                && hits.iter().any(|(_, _, i, _)| i.is_none()),
             "{hits:?}"
         );
         // With the inspector next to the grid (a narrower strip, the transaction first) the
@@ -483,4 +485,164 @@ fn the_pointer_lights_up_a_result_tab() {
     assert!(hover(&mut h, b + 3, y + 4), "off the strip");
     let t = h.draw(160, 45);
     assert_ne!(t.backend().buffer()[(a + 1, y)].bg, datarig_tui::theme::DARK.selection.bg.unwrap());
+}
+
+/// A batch's later result sets (`SetRows`, SQL Server's) are result tabs of their own, named
+/// after their statement and set (`Result 1.2`) in English and Korean: they come before the answer's last page, yet the answer goes
+/// first among its statement's sets, and is shown. An empty one is a tab too. Messages list the
+/// statement once, with the answer's rows; a later set's rows are not counted as its.
+#[test]
+fn later_result_sets_of_a_batch_are_result_tabs_in_run_order() {
+    let mut h = Harness::connected(Lang::En);
+    // SQL Server's batch (the harness's engine reads one statement).
+    h.app.run(vec!["SELECT a FROM t".into()]);
+    let id = h.app.tab().exec.query_id;
+    assert_eq!(h.app.tab().exec.run.len(), 1, "one batch");
+    let page = |from: u64, n: u64| (from..from + n).map(|v| vec![Some(v.to_string())]).collect::<Vec<_>>();
+    let set = |set: u32, statement: usize| ResultKey { statement, set };
+    h.db(DbEvent::SetRows {
+        id,
+        index: 0,
+        set: 1,
+        columns: Some(vec![meta("b", "int4", true, false)]),
+        rows: page(1, 3),
+        more: true,
+    });
+    h.db(DbEvent::SetRows { id, index: 0, set: 1, columns: None, rows: page(4, 2), more: false });
+    h.db(DbEvent::SetRows {
+        id,
+        index: 0,
+        set: 2,
+        columns: Some(vec![meta("c", "int4", true, false)]),
+        rows: Vec::new(),
+        more: false,
+    });
+    assert!(!matches!(outcomes(&h)[0], Rows { .. }), "a later set says nothing of the statement");
+    let cols = Some(vec![meta("a", "int4", true, false)]);
+    h.db(DbEvent::Page { id, columns: cols, rows: page(100, 7), more: false, elapsed: MS });
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0), set(1, 0), set(2, 0)]);
+    assert_eq!(h.app.tab().exec.shown, Some(ResultKey::first(0)), "the answer is shown");
+    assert_eq!(h.app.tab().exec.view, ResultView::Rows);
+    assert_eq!(shown_first_cell(&h).as_deref(), Some("100"));
+    assert_eq!(h.app.tab().exec.steps[&set(1, 0)].rs.rows.len(), 5, "its pages joined");
+    assert!(!h.app.tab().exec.steps[&set(1, 0)].rs.more);
+    assert_eq!(h.app.tab().exec.steps[&set(2, 0)].rs.rows.len(), 0, "an empty set has its tab");
+    assert_eq!(outcomes(&h), [Rows { count: 7, more: false }]);
+    let screen = h.screen(160, 45);
+    let strip = screen.lines().nth(h.app.layout.strip.y as usize).unwrap().to_string();
+    assert!(strip.contains("[Result 1]  Result 1.2  Result 1.3  Chart  Messages"), "{strip}");
+    let mut ko = Harness::connected(Lang::Ko);
+    ko.app.run(vec!["SELECT a FROM t".into()]);
+    let kid = ko.app.tab().exec.query_id;
+    ko.db(DbEvent::SetRows {
+        id: kid,
+        index: 0,
+        set: 1,
+        columns: Some(vec![meta("b", "int4", true, false)]),
+        rows: page(1, 1),
+        more: false,
+    });
+    ko.db(DbEvent::Page {
+        id: kid,
+        columns: Some(vec![meta("a", "int4", true, false)]),
+        rows: page(1, 1),
+        more: false,
+        elapsed: MS,
+    });
+    let i18n = datarig_i18n::I18n::new(Lang::Ko);
+    let first = i18n.msg(&datarig_i18n::Msg::ResultsTabResult { n: "1".into() }).to_string();
+    let later = i18n.msg(&datarig_i18n::Msg::ResultsTabResultSet { n: "1".into(), set: "2".into() }).to_string();
+    assert_ne!(later, "Result 1.2", "a Korean label of its own");
+    let screen = ko.screen(160, 45);
+    let strip = screen.lines().nth(ko.app.layout.strip.y as usize).unwrap().to_string();
+    assert!(strip.contains(&format!("[{first}]  {later}")), "{strip}");
+    // L moves on to the later sets, in their order.
+    h.app.focus = datarig_tui::app::Focus::Results;
+    h.keys("L");
+    assert_eq!(h.app.tab().exec.shown, Some(set(1, 0)));
+    assert_eq!(shown_first_cell(&h).as_deref(), Some("1"));
+    h.keys("L");
+    assert_eq!(h.app.tab().exec.shown, Some(set(2, 0)));
+    // A later run's rows replace every one of them.
+    h.app.run(vec!["SELECT 1".into()]);
+    let id = h.app.tab().exec.query_id;
+    h.db(DbEvent::Page {
+        id,
+        columns: Some(vec![meta("x", "int4", true, false)]),
+        rows: page(1, 1),
+        more: false,
+        elapsed: MS,
+    });
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0)]);
+}
+
+/// A batch before the last with two result sets, then the last statement's: the strip is in
+/// run order, the later set between its statement's first set and the next statement's.
+#[test]
+fn a_later_set_of_a_statement_before_the_last_sits_after_its_first() {
+    let mut h = Harness::connected(Lang::En);
+    h.app.run(vec!["SELECT a FROM t".into(), "SELECT c FROM v".into()]);
+    let id = h.app.tab().exec.query_id;
+    let one = |v: &str| vec![vec![Some(v.to_string())]];
+    h.db(DbEvent::Started { id, index: 0 });
+    h.db(DbEvent::StepRows {
+        id,
+        index: 0,
+        columns: Some(vec![meta("a", "int4", true, false)]),
+        rows: one("1"),
+        more: false,
+    });
+    h.db(DbEvent::SetRows {
+        id,
+        index: 0,
+        set: 1,
+        columns: Some(vec![meta("b", "int4", true, false)]),
+        rows: one("2"),
+        more: false,
+    });
+    h.db(DbEvent::Finished { id, index: 0, outcome: Outcome::Command("SELECT".into()), elapsed: MS });
+    h.db(DbEvent::Started { id, index: 1 });
+    h.db(DbEvent::Page {
+        id,
+        columns: Some(vec![meta("c", "int4", true, false)]),
+        rows: one("3"),
+        more: false,
+        elapsed: MS,
+    });
+    let later = ResultKey { statement: 0, set: 1 };
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0), later, ResultKey::first(1)]);
+    assert_eq!(outcomes(&h), [Rows { count: 1, more: false }, Rows { count: 1, more: false }]);
+    let screen = h.screen(160, 45);
+    let strip = screen.lines().nth(h.app.layout.strip.y as usize).unwrap().to_string();
+    assert!(strip.contains("Result 1  Result 1.2  [Result 2]"), "{strip}");
+}
+
+/// A batch that failed after some of its result sets: they stay as result tabs (its first set
+/// as set 0, its answer that never came), Messages show and say the statement failed.
+#[test]
+fn result_sets_before_a_batchs_failure_stay() {
+    let mut h = Harness::connected(Lang::En);
+    h.app.run(vec!["SELECT a FROM t".into()]);
+    let id = h.app.tab().exec.query_id;
+    let one = |v: &str| vec![vec![Some(v.to_string())]];
+    h.db(DbEvent::SetRows {
+        id,
+        index: 0,
+        set: 1,
+        columns: Some(vec![meta("b", "int4", true, false)]),
+        rows: one("2"),
+        more: false,
+    });
+    h.db(DbEvent::SetRows {
+        id,
+        index: 0,
+        set: 0,
+        columns: Some(vec![meta("a", "int4", true, false)]),
+        rows: one("1"),
+        more: false,
+    });
+    h.db(DbEvent::Failed { id, error: DbError::from("Msg 8134: Divide by zero"), cancelled: false });
+    assert_eq!(h.app.tab().result_tabs(), [ResultKey::first(0), ResultKey { statement: 0, set: 1 }]);
+    assert_eq!(h.app.tab().exec.view, ResultView::Messages);
+    assert!(matches!(&outcomes(&h)[0], Failed(e) if e.contains("8134")), "{:?}", outcomes(&h));
 }

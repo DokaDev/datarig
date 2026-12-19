@@ -267,7 +267,7 @@ impl App {
         use super::tabs::ResultView;
         let t = self.tab_mut();
         let id = t.id;
-        let mut views: Vec<(ResultView, Option<usize>)> =
+        let mut views: Vec<(ResultView, Option<super::tabs::ResultKey>)> =
             t.result_tabs().into_iter().map(|i| (ResultView::Rows, Some(i))).collect();
         if views.is_empty() {
             views.push((ResultView::Rows, None));
