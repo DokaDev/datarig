@@ -220,6 +220,23 @@ async fn a_result_inside_a_transaction_or_paged_with_holding_is_held() {
     );
     let events = run(&session, &mut rx, 6, "ROLLBACK", PagingMode::NoHold).await;
     assert!(matches!(events.last(), Some(DbEvent::Done { .. })), "{events:?}");
+
+    // With implicit transactions on, the read itself opens one: held as inside any other.
+    let events = run(&session, &mut rx, 7, "SET IMPLICIT_TRANSACTIONS ON", PagingMode::NoHold).await;
+    assert!(matches!(events.last(), Some(DbEvent::Done { .. })), "{events:?}");
+    let (rows, more, released) = page(&run(&session, &mut rx, 8, &sql, PagingMode::NoHold).await);
+    assert_eq!((rows.len(), more, released), (100, true, false), "a read that opened a transaction is held");
+    session.send(DbCommand::FetchMore { id: 8 });
+    let DbEvent::Page { rows, .. } = next(&mut rx).await else { panic!("the second page") };
+    assert_eq!(ends(&rows), (Some("101"), Some("200")));
+    session.send(DbCommand::ClosePortal { id: 8 });
+    for (id, sql) in [(9, "COMMIT"), (10, "SET IMPLICIT_TRANSACTIONS OFF")] {
+        let events = run(&session, &mut rx, id, sql, PagingMode::NoHold).await;
+        assert!(matches!(events.last(), Some(DbEvent::Done { .. })), "{sql}: {events:?}");
+    }
+    // Off again: paged without holding again.
+    let (_, more, released) = page(&run(&session, &mut rx, 11, &sql, PagingMode::NoHold).await);
+    assert_eq!((more, released), (true, true));
     session.close();
 }
 
