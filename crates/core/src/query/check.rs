@@ -41,7 +41,7 @@ use super::{Filter, Query, Source, TableName, Target, compile, filter_sql};
 use crate::engine::{FilterCalls, FilterShape, FilterSql, Why};
 use crate::sql::dialect::Dialect;
 use crate::sql::lexer::{Lexing, Tok, Token, lex_backslash_strings, lex_in};
-use crate::sql::risk::{self, Class, Classifier, Danger, ReadOnlyBlock};
+use crate::sql::risk::{self, Class, Classifier, Danger, ReadOnlyBlock, ReadOnlyContext};
 use serde_json::Value;
 use std::ops::Range;
 
@@ -187,13 +187,28 @@ pub enum ShapeProblem {
 
 /// Check filter `text` for table `table` of `target` (see the module docs): what the user must
 /// confirm before it runs, or why it may not. `classifier` is the session's (its dialect should
-/// be the target's); `read_only`: the profile is read-only.
+/// be the target's); `read_only`: the profile is read-only, and lets nothing run beyond the
+/// built-ins ([`check_filter_in`] with the environment's lists).
 pub fn check_filter(
     text: &str,
     table: &TableName,
     target: &Target,
     classifier: &Classifier,
     read_only: bool,
+) -> Result<FilterVerdict, BarRefusal> {
+    check_filter_in(text, table, target, classifier, read_only.then(ReadOnlyContext::default).as_ref())
+}
+
+/// [`check_filter`] on a read-only profile (`read_only`: `Some`) whose environment lets the
+/// functions `cx` names run ([`ReadOnlyContext`]: `read_only_functions`, `read_only_extensions`,
+/// PostgreSQL 18's built-ins in `pg_catalog`): a call the filter does not know that it lets run
+/// is asked about, as on a read-write profile, instead of refused; `None`: not read-only.
+pub fn check_filter_in(
+    text: &str,
+    table: &TableName,
+    target: &Target,
+    classifier: &Classifier,
+    read_only: Option<&ReadOnlyContext>,
 ) -> Result<FilterVerdict, BarRefusal> {
     let rules = filter_sql(target.dialect).map_err(BarRefusal::Engine)?;
     let syntax = rules.syntax();
@@ -294,17 +309,31 @@ pub fn check_filter(
         return Err(BarRefusal::RefusedCalls(refused));
     }
     let unchecked = written(|c| !c.allowed);
-    if read_only {
-        if !unchecked.is_empty() {
-            return Err(BarRefusal::UncheckedCalls(unchecked));
+    if let Some(cx) = read_only {
+        let refused: Vec<String> = unchecked.iter().filter(|w| !lets_run(&risk, cx, w)).cloned().collect();
+        if !refused.is_empty() {
+            return Err(BarRefusal::UncheckedCalls(refused));
         }
-        risk.read_only().map_err(BarRefusal::ReadOnly)?;
+        risk.read_only_in(cx).map_err(BarRefusal::ReadOnly)?;
     }
     Ok(if unchecked.is_empty() {
         FilterVerdict::Clear
     } else {
         FilterVerdict::NeedsConfirm(vec![Confirm::Calls(unchecked)])
     })
+}
+
+/// Whether `cx` lets the filter's call `written` (as [`Call::written`] says it) run on a
+/// read-only profile: a call the classifier kept by that name ([`risk::Risk::unchecked_calls`]
+/// on PostgreSQL, [`risk::Risk::stored_calls`] on MySQL and MariaDB) that the environment lets
+/// run. [`risk::Risk::read_only_in`] then judges the statement as a whole.
+fn lets_run(risk: &risk::Risk, cx: &ReadOnlyContext, written: &str) -> bool {
+    let pg = risk.unchecked_calls.iter().any(|n| n.join(".") == written && cx.lets_run(n));
+    let stored = risk
+        .stored_calls
+        .iter()
+        .any(|c| c.names.last().is_some_and(|f| f.eq_ignore_ascii_case(written)) && cx.lets_run_stored(c));
+    pg || stored
 }
 
 /// A function call of the statement: its name as written (PostgreSQL: with its schema, if

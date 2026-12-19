@@ -3887,18 +3887,48 @@ async fn the_builtin_types_are_the_servers() {
     assert_eq!(rows[0][0].as_deref(), Some(BUILTIN_TYPES.trim_end()));
 }
 
-/// The allowlist's volatile built-ins (`risk::repeat::VOLATILE`, which the app never runs
-/// again or counts on the user's behalf) are exactly the server's: every
-/// function of `pg_catalog` that initdb creates with `provolatile = 'v'`.
+/// The volatile built-ins PostgreSQL 18 adds (`provolatile = 'v'`), in byte order. None is a
+/// built-in to the classifier, which knows PostgreSQL 17's (each is in `allow::BUILTINS_18`),
+/// so none is run again or counted on the user's behalf either.
+const VOLATILE_18: &[&str] = &[
+    "pg_clear_attribute_stats",
+    "pg_clear_relation_stats",
+    "pg_get_aios",
+    "pg_get_loaded_modules",
+    "pg_get_sequence_data",
+    "pg_get_shmem_allocations_numa",
+    "pg_ls_summariesdir",
+    "pg_restore_attribute_stats",
+    "pg_restore_relation_stats",
+    "pg_stat_get_backend_io",
+    "pg_stat_get_backend_wal",
+    "pg_stat_reset_backend_stats",
+    "uuidv4",
+    "uuidv7",
+];
+
+/// The allowlist's volatile built-ins (`risk::repeat::VOLATILE`, PostgreSQL 17's, which the app
+/// never runs again or counts on the user's behalf) are exactly the server's: every function of
+/// `pg_catalog` that initdb creates with `provolatile = 'v'`; on PostgreSQL 18 with the ones it
+/// adds ([`VOLATILE_18`]), which the classifier does not take for built-ins.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_volatile_builtins_are_the_servers() {
+    use datarig_core::sql::risk::allow::builtin_18;
     use datarig_core::sql::risk::repeat::VOLATILE;
     let Some(url) = pg_url("the_volatile_builtins_are_the_servers") else { return };
     let mut c = Conn::open(&url, SessionRole::Query).await;
     let sql = "SELECT string_agg(DISTINCT proname::text COLLATE \"C\", E'\\n' ORDER BY proname::text COLLATE \"C\") \
                FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND oid < 10000 AND provolatile = 'v'";
     let DbEvent::Page { rows, .. } = c.run(1, sql).await else { panic!("{sql}") };
-    assert_eq!(rows[0][0].as_deref(), Some(on_this_server(&mut c, VOLATILE).await.as_str()));
+    let mut want: Vec<String> = on_this_server(&mut c, VOLATILE).await.lines().map(str::to_string).collect();
+    if server_major(&mut c).await >= 18 {
+        want.extend(VOLATILE_18.iter().map(|n| n.to_string()));
+        want.sort();
+    }
+    assert_eq!(rows[0][0].as_deref(), Some(want.join("\n").as_str()));
+    for name in VOLATILE_18 {
+        assert!(builtin_18(name) && !VOLATILE.lines().any(|v| v == *name), "{name}: a PostgreSQL 18 built-in only");
+    }
 }
 
 /// An audit, pinned: every volatile built-in (a function with side effects is

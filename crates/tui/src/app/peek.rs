@@ -337,8 +337,8 @@ impl App {
         let target = query::Target::new(d, Vec::new());
         // The filter as a table tab's is checked (it is written here, never typed): anything
         // but a plain verdict is refused.
-        let read_only = self.read_only(pid);
-        match query::check_filter(&o.filter, &table, &target, &self.classifier(id), read_only) {
+        let read_only = self.read_only(pid).then(|| self.read_only_context(id, pid));
+        match query::check_filter_in(&o.filter, &table, &target, &self.classifier(id), read_only.as_ref()) {
             Ok(query::FilterVerdict::Clear) => {}
             Ok(query::FilterVerdict::NeedsConfirm(_)) => {
                 return Err(refused(self.i18n.label(Label::RepeatWrites).to_string()));
