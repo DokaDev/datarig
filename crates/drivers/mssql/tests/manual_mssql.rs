@@ -366,3 +366,22 @@ async fn a_cancelled_opening_statement_leaves_no_transaction() {
     session.close();
     admin.close();
 }
+
+#[tokio::test]
+async fn levels_a_held_result_changed_are_said_once_it_ends() {
+    let Some(env) = env("levels_a_held_result_changed_are_said_once_it_ends") else { return };
+    let (session, mut rx) = open(&env.url).await;
+    let (admin, mut arx) = open(&env.admin).await;
+    let t = table("held");
+    made(&admin, &mut arx, &t).await;
+    let events = manual(&session, &mut rx, 1, &[&format!("INSERT INTO {t} VALUES (1)")]).await;
+    assert_eq!(said(&events), ["begun 0", "block true", "answer"]);
+    // A batch that adds a level and returns more rows than a page: held (inside the
+    // transaction), and ended by the next run.
+    let nested = "BEGIN TRANSACTION SELECT TOP 250 a.object_id FROM sys.all_columns a";
+    let events = manual(&session, &mut rx, 2, &[nested]).await;
+    assert_eq!(said(&events), ["answer", "levels 2"]);
+    assert_eq!(said(&end(&session, &mut rx, 3, true).await), ["ended Committed", "block false"]);
+    session.close();
+    admin.close();
+}
