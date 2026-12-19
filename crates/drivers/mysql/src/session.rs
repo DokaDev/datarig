@@ -13,7 +13,8 @@ use datarig_core::engine::{
 use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::profile::dsn::{self, Scheme};
-use datarig_core::sql::dialect::{DollarQuotes, MySqlMode};
+use datarig_core::sql::dialect::{DollarQuotes, Language, MySqlMode};
+use datarig_core::sql::risk::Classifier;
 use datarig_core::sql::risk::mysql::reads_as_lexed;
 use datarig_core::tls::{Encryption, TlsProblem, TlsSettings};
 use datarig_core::transport::{BoxedStream, DialerRef};
@@ -833,15 +834,18 @@ pub(crate) async fn open(
     // On which engines' rules its statements are judged.
     let judged = facts.judged();
     // The profile's plan took each start-up statement as one of the family's (the engine was not
-    // known then): now that the server has said which it is, each is judged again on its own
-    // engine's lists (both where its reports disagree), and one it does not take fails the open
-    // before anything is sent.
-    let mariadb = facts.engine() == datarig_core::engine::EngineId::MariaDb;
+    // known then: a statement either engine takes). Now that the server has said which engine
+    // it is, one the plan took that this engine's own lists do not (both where its reports
+    // disagree) fails the open before anything is sent. What the plan refuses is the plan's.
+    let dialect = crate::engine::dialect(&greeting, Tracked::default().mode(dollar_quotes));
+    let here = Classifier::new(Language::Sql(dialect)).judged_on(judged);
     for (index, sql) in session_sql.iter().enumerate() {
-        let refused = match datarig_core::sql::risk::mysql::session_set_on_server(sql, mariadb, judged) {
-            Err(problem) => Some(DbError::StartupRefused(problem)),
-            Ok(set) if settings.read_only => set.read_only().err().map(DbError::StartupReadOnly),
-            Ok(_) => None,
+        let refused = match (Classifier::session_set(here.language(), sql), here.session_set_here(sql)) {
+            (Ok(_), Err(problem)) => Some(DbError::StartupRefused(problem)),
+            (Ok(planned), Ok(set)) if settings.read_only && planned.read_only().is_ok() => {
+                set.read_only().err().map(DbError::StartupReadOnly)
+            }
+            _ => None,
         };
         if let Some(error) = refused {
             quit(conn).await;
