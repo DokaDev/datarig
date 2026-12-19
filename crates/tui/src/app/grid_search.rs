@@ -1124,6 +1124,10 @@ impl App {
         } else if let Some(h) = held {
             notes.push((h, false));
         }
+        // New rows are not rows of the result: the search does not look through them.
+        if rs.edit.new_shown() > 0 {
+            notes.push((self.i18n.label(Label::GridSearchNewRows).to_string(), false));
+        }
         let text = match (&pattern, &t.find.prompt) {
             (Some(p), _) => p.as_str(),
             (None, Some(p)) => p.input.text(),

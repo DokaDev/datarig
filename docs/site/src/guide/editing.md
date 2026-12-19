@@ -855,8 +855,9 @@ An export to a file and the chart do not take the values the grid shows over the
   to its end) is refused while the result has pending or applied changes ("Not exported: this
   result has pending changes; apply or discard them, or run the query again (see Changes)"; with
   changes applied, "Not exported: this result has pending or applied changes; apply or discard
-  them, or run the query again"), in every format. The export dialog says it under Rows before
-  Export is pressed.
+  them, or run the query again"), in every format. A selection with pending changes elsewhere is
+  exported: it is refused only when one of its cells is set or one of its rows is marked to be
+  deleted. The export dialog says it under Rows before Export is pressed.
 - An export of every row of a result the server has more of reads the rows again from the
   server, so it holds what an Apply wrote. With changes pending it goes on, and says "The pending
   changes are not in the file: every row is read again from the server" (the dialog says it

@@ -335,6 +335,28 @@ fn revert_on_a_row_marked_for_deletion_unmarks_it() {
     assert!(edits(&h).batch.deleted(1));
 }
 
+/// New rows are not rows of the result: a search does not look through them, and says so.
+#[test]
+fn a_search_says_new_rows_are_not_searched() {
+    let mut h = ready(Lang::En);
+    let notes = |h: &mut Harness| {
+        h.app.pump_grid_search(Duration::from_secs(2));
+        h.app
+            .grid_search_strip()
+            .map(|s| s.notes.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    h.keys("/@x");
+    h.key(KeyCode::Enter);
+    assert!(!notes(&mut h).iter().any(|n| n == "new rows not searched"));
+    h.key(KeyCode::Esc);
+    h.app.focus = Focus::Results;
+    h.keys("o");
+    h.keys("/@x");
+    h.key(KeyCode::Enter);
+    assert!(notes(&mut h).iter().any(|n| n == "new rows not searched"), "{:?}", notes(&mut h));
+}
+
 /// A number typed in another form of the value as read (`+1`, `001`) is no change; another
 /// number is.
 #[test]

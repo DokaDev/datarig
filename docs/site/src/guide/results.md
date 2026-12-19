@@ -72,7 +72,9 @@ the next page all along). `:noh` ends it too.
 
 The search covers every row already fetched (the spilled ones too), each cell's full value as
 the server sent it, not the cut the grid shows. NULL never matches, and nothing is fetched or
-run again for it: when the server has more rows, the line under the grid says so. Patterns are
+run again for it: when the server has more rows, the line under the grid says so. New rows
+(pending inserts) are not rows of the result yet and are not searched; the line says so while
+the result has some. Patterns are
 the editor's (Rust regular expressions, case sensitive unless they start with `(?i)`); matching
 cells are tinted.
 
