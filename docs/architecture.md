@@ -193,9 +193,10 @@ Held by CI budgets (`docs/perf.md`).
   rows behind such a pooler (`CALL`, `PREPARE`, `EXECUTE`), whose own transaction is committed
   after it. No SQL of a driver is in the TUI. The MySQL driver opens a session in the
   database its context names (a database is the schema there, `Hierarchy::SchemaOnly`) and
-  says it with `DbEvent::Context`; a SQL Server session stays in its profile's database
-  (`LoadDatabases` lists that one alone), and a SQLite profile is one file with one schema,
-  `main`.
+  says it with `DbEvent::Context`; a SQL Server session logs in to the database its context
+  names and says it, with the schemas names without a schema resolve in (the user's default
+  one, then `dbo`: no session has a path of its own), and refuses a run with a `USE`
+  (`DbError::UseRefused`); a SQLite profile is one file with one schema, `main`.
 - A tab's context is part of its binding (`TabManager::bind_in`): a switch is a rebind, so
   every piece of deferred work bound to (tab, profile, generation) is refused afterwards.
 - **Another database's metadata** (its schemas for the picker, its completion catalog and its

@@ -221,7 +221,7 @@ async fn the_metadata_session_reads_the_tree_keys_and_structure() {
     assert!(marks("zz_orders", "user_id").fk && !marks("zz_orders", "total").any());
     assert!(marks("zz_users", "email").unique && marks("zz_users", "id").pk);
 
-    // The profile's database alone.
+    // The databases the login may open (contexts_mssql.rs looks at the list closer).
     m.send(DbCommand::LoadDatabases);
     let databases = meta(&mut rx, |e| match e {
         DbEvent::Databases(r) => Some(r),
@@ -229,7 +229,7 @@ async fn the_metadata_session_reads_the_tree_keys_and_structure() {
     })
     .await
     .expect("the databases");
-    assert_eq!(databases, ["shop"]);
+    assert!(databases.iter().any(|d| d == "shop") && databases.iter().any(|d| d == "datarig"), "{databases:?}");
 
     // The tables and views of a schema, the tables with their estimates.
     m.send(DbCommand::LoadObjects { schema: "zz_meta".into() });

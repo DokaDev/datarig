@@ -185,6 +185,31 @@ pub(crate) async fn facts(conn: &mut Conn) -> Result<(ServerFacts, String), DbEr
     Ok((facts, engine::first_line(&line)))
 }
 
+/// Where the session works, as the server says: the database it is in, and the schemas names
+/// without a schema resolve in, in order. SQL Server has no search path of a session's: such a
+/// name is the user's default schema's (when that schema exists), else `dbo`'s.
+pub(crate) const CONTEXT_SQL: &str =
+    "SELECT DB_NAME(), CASE WHEN SCHEMA_ID(SCHEMA_NAME()) IS NOT NULL THEN SCHEMA_NAME() END";
+
+/// The session's database and the schemas names without a schema resolve in ([`CONTEXT_SQL`]).
+pub(crate) async fn context(conn: &mut Conn) -> Result<(String, Vec<String>), DbError> {
+    let row =
+        conn.simple_query(CONTEXT_SQL).await.map_err(|e| db_error(&e))?.into_row().await.map_err(|e| db_error(&e))?;
+    let text = |i: usize| row.as_ref().and_then(|r| r.try_get::<&str, _>(i).ok().flatten()).map(str::to_string);
+    let database = text(0).ok_or_else(|| DbError::Connection(Fault::other("the server did not say its database")))?;
+    Ok((database, path(text(1))))
+}
+
+/// The schemas names without a schema resolve in for a user whose default schema is `default`
+/// (`None`: it does not exist): that one, then `dbo`.
+pub(crate) fn path(default: Option<String>) -> Vec<String> {
+    let mut out: Vec<String> = default.into_iter().collect();
+    if !out.iter().any(|s| s == "dbo") {
+        out.push("dbo".to_string());
+    }
+    out
+}
+
 /// Sets what a session of `role` runs with: [`SESSION_OPTIONS`], then its lock wait limit (a
 /// metadata session never waits for a lock; a query session waits `lock_wait`, else as the
 /// server says), then for a query session what it starts with, each statement judged again

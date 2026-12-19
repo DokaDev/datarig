@@ -13,10 +13,10 @@ expression: text
 │        ▾ Tables            ││                                                                                        │
 │          ▸ zz_kept         ││                                                                                        │
 │            ⟳ 1 changing    ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
-│                            ││                                                                                        │
+│    ▸ master                ││                                                                                        │
+│    ▸ msdb                  ││                                                                                        │
+│    ▸ shop                  ││                                                                                        │
+│    ▸ tempdb                ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │

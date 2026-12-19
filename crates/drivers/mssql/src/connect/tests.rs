@@ -100,3 +100,10 @@ fn text_not_read_is_said_with_its_code_page_and_keeps_the_session() {
     assert_eq!(db_error(&e), DbError::TextNotRead);
     assert!(!crate::session::ends_session(&e), "{e:?}");
 }
+
+#[test]
+fn names_without_a_schema_resolve_in_the_default_schema_then_dbo() {
+    assert_eq!(path(Some("dbo".to_string())), ["dbo"]);
+    assert_eq!(path(Some("sales".to_string())), ["sales", "dbo"]);
+    assert_eq!(path(None), ["dbo"]);
+}

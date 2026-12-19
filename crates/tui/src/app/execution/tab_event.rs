@@ -610,15 +610,24 @@ impl App {
             | DbEvent::TypeKinds { .. }
             | DbEvent::ExtensionFunctions { .. }
             | DbEvent::Databases(_) => None,
-            // Where the session works, as the server says: a chosen schema it does not list
-            // does not exist there or cannot be used (said, never taken as fine).
+            // Where the session works, as the server says: names without a schema do not
+            // resolve in a chosen schema it does not list (one that does not exist or cannot be
+            // used; on SQL Server any but the user's default one: no session has a path of its
+            // own). Said, never taken as fine.
             // The run's Messages keep it (a status alone is replaced by the run's outcome at
             // once), and the editor's first line marks the schema.
             DbEvent::Context { database, schemas } => {
                 let missing = t.context.schema.clone().filter(|s| !schemas.contains(s));
+                // Where such names resolve instead, as the server said.
+                let path = schemas.join(", ");
                 t.exec.context = Some((database.clone(), schemas));
-                let m =
-                    missing.map(|schema| Notice::new(Msg::ContextSchemaMissing { schema, database }, Level::Warning));
+                let m = missing.map(|schema| {
+                    let msg = match path.is_empty() {
+                        true => Msg::ContextSchemaMissingNoPath { schema, database },
+                        false => Msg::ContextSchemaMissing { schema, database, path },
+                    };
+                    Notice::new(msg, Level::Warning)
+                });
                 if let Some(m) = &m {
                     t.exec.run.notes.push(m.clone());
                 }
