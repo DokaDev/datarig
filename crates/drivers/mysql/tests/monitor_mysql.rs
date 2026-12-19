@@ -199,7 +199,14 @@ impl Conn {
     /// The whole text of the statement `row` shows.
     async fn text(&mut self, row: &SessionRow, seen: Timestamp) -> Result<FullText, DbError> {
         let start = row.query.as_ref().map(|q| q.text.clone()).unwrap_or_default();
-        self.ask(TextAsk { session: row.key, query_started: row.query_started, start, seen }).await
+        self.ask(TextAsk {
+            session: row.key,
+            query_started: row.query_started,
+            start,
+            seen,
+            stamp: row.statement.clone(),
+        })
+        .await
     }
 
     async fn ask(&mut self, ask: TextAsk) -> Result<FullText, DbError> {
@@ -322,9 +329,9 @@ async fn mariadb_monitor_reads_the_server_sessions_and_lock_waits() {
         query_started: None,
         start: String::new(),
         seen: Timestamp(0),
+        stamp: Some(StatementStamp::MySqlEvent { thread_id: 1, event_id: 1 }),
     };
-    let text = mon.ask(ask).await;
-    assert!(text.is_ok(), "{text:?}");
+    assert_eq!(mon.ask(ask).await, Ok(FullText::Gone));
     let all = Want {
         sessions: Some(SessionsWanted { idle: true }),
         locks: true,
@@ -771,56 +778,90 @@ async fn what_an_account_cannot_see_names_the_privilege() {
     assert!(monitor.tick(TICK).await.expect("tick").hidden.is_empty());
 }
 
-/// A statement longer than the list holds is read whole while its session runs it (likely the
-/// same: the server tells its start in seconds); afterwards the read says the session runs
-/// another statement or none, and once the session has ended, that it is gone.
+/// A statement's whole text is read while the statement event the list showed runs (the text
+/// past the list's start too); once it ended the read says the session runs another statement
+/// or none, and once the session has ended, that it is gone. A later statement that begins
+/// alike and seems to have started when the listed one did (the session set its clock back with
+/// `SET timestamp`, which MySQL's `TIME` follows) is never given as the one listed. The same on
+/// MariaDB with the performance schema's statement events.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_statements_whole_text_is_read_only_while_it_runs() {
-    let Some((url, _)) = urls("a_statements_whole_text_is_read_only_while_it_runs") else { return };
-    if refuses_monitor(&url, "a_statements_whole_text_is_read_only_while_it_runs", false).await {
-        return;
-    }
+async fn a_statements_whole_text_is_read_only_while_its_event_runs() {
+    let test = "a_statements_whole_text_is_read_only_while_its_event_runs";
+    let Some((url, admin_url)) = urls(test) else { return };
+    let maria = mariadb(&url).await;
     let pid = std::process::id();
     let tag = format!("mont{pid}");
-    let mut runner = Conn::open(&url, SessionRole::Query, &format!("{tag}r")).await;
+    let mut runner = side(&url).await;
+    let runner_id: i64 = runner.query_first("SELECT CONNECTION_ID()").await.unwrap().expect("an id");
     let marker = format!("t{pid}");
     let pad = "x".repeat(QUERY_CHARS);
-    let sql = format!("SELECT '{marker}' AS m, SLEEP(9) AS s, '{pad}' AS pad, 'the end' AS e");
-    let running = runner.send(&sql);
-    let (mut monitor, _) = Conn::monitor(&url, &tag).await;
-    // Listed young, it cannot be told apart from a later run yet; listed after five seconds, it
-    // can.
-    let mut young = false;
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let (row, seen) = loop {
-        let s = monitor.tick(TICK).await.expect("tick");
-        let list = s.sessions.as_ref().expect("sessions were asked for");
-        let found = list.rows.iter().find(|r| r.query.as_ref().is_some_and(|q| q.text.contains(&marker))).cloned();
-        if let Some(row) = found {
-            let age = row.query_started.map(|q| list.time.0 - q.0).unwrap_or(0);
-            if age >= TEXT_MIN_AGE_US + 1_000_000 {
-                break (row, list.time);
-            }
-            if age < TEXT_MIN_AGE_US - 1_000_000 && !young {
-                assert_eq!(monitor.text(&row, list.time).await, Ok(FullText::NotYet));
-                young = true;
-            }
-        }
-        assert!(Instant::now() < deadline, "the statement is not listed long enough: {:?}", list.rows);
-        tokio::time::sleep(Duration::from_millis(250)).await;
+    let sql = |tail: &str| format!("SELECT '{marker}' AS m, SLEEP(9) AS s, '{pad}' AS pad, '{tail}' AS e");
+    let first = sql("the first");
+    let running = {
+        let first = first.clone();
+        tokio::spawn(async move { runner.query_drop(first).await.map(|_| runner) })
     };
-    assert!(young, "seen young first");
+    // An account that may read the statement events (the test account may not: see below).
+    let open = async |url: &str, tag: &str| match maria {
+        true => mariadb_monitor(url, tag, false).await.0,
+        false => Conn::monitor(url, tag).await.0,
+    };
+    let mut monitor = open(&admin_url, &tag).await;
+    // The runner's statement, listed once it has run long enough to be told apart by its start.
+    let listed = async |monitor: &mut Conn, other_than: Option<&SessionRow>| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let s = monitor.tick(TICK).await.expect("tick");
+            let list = s.sessions.as_ref().expect("sessions were asked for");
+            let found = list.rows.iter().find(|r| {
+                r.key.id == runner_id
+                    && r.query.as_ref().is_some_and(|q| q.text.contains(&marker))
+                    && other_than.is_none_or(|o| o.statement != r.statement)
+            });
+            if let Some(row) = found
+                && row.query_started.is_some_and(|q| list.time.0 - q.0 >= TEXT_MIN_AGE_US + 1_000_000)
+            {
+                break (row.clone(), list.time);
+            }
+            assert!(Instant::now() < deadline, "the statement is not listed long enough: {:?}", list.rows);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    let (row, seen) = listed(&mut monitor, None).await;
+    assert!(matches!(row.statement, Some(StatementStamp::MySqlEvent { .. })), "{row:?}");
     let shown = row.query.clone().expect("the statement is listed");
     assert!(shown.shortened && shown.text.chars().count() == QUERY_CHARS, "{shown:?}");
     match monitor.text(&row, seen).await.expect("read") {
         FullText::Text { text, proof } => {
-            assert_eq!((text.text.as_str(), text.shortened, proof), (sql.as_str(), false, Proof::Likely));
+            assert_eq!((text.text.as_str(), text.shortened, proof), (first.as_str(), false, Proof::Same));
         }
         other => panic!("{other:?}"),
     }
-
-    runner.answer(running).await.expect("the statement ends");
+    // Without `SELECT` on the performance schema the list names no statement event: the whole
+    // text is not read, and the details are told what would show it.
+    let mut blind = open(&url, &format!("monb{pid}")).await;
+    let s = blind.tick(TICK).await.expect("tick");
+    let weak = s.sessions.as_ref().and_then(|l| l.rows.iter().find(|r| r.key.id == runner_id)).cloned();
+    let weak = weak.expect("the account's own session is listed");
+    assert!(weak.statement.as_ref().is_some_and(StatementStamp::weak), "{weak:?}");
+    let need = Some(Need::Grant("SELECT on performance_schema"));
+    assert_eq!(blind.text(&weak, s.sessions.as_ref().unwrap().time).await, Ok(FullText::Unknown(need)));
+    drop(blind);
+    let mut runner = running.await.unwrap().expect("the statement ends");
     assert_eq!(monitor.text(&row, seen).await, Ok(FullText::Moved), "no statement now");
+
+    // A later statement, its start set back to the listed one's: the same session, the same
+    // beginning, a start the server tells as the same.
+    let started = row.query_started.expect("a start").0 / 1_000_000;
+    runner.query_drop(format!("SET timestamp = {started}")).await.unwrap();
+    let second = sql("the second");
+    let running = tokio::spawn(async move { runner.query_drop(second).await.map(|_| runner) });
+    let (later, _) = listed(&mut monitor, Some(&row)).await;
+    // MySQL's `TIME` follows the session's clock; MariaDB's does not.
+    let apart = (later.query_started.unwrap().0 - row.query_started.unwrap().0).abs();
+    assert!(maria || apart < 2_000_000, "the later one seems to have started then: {later:?}");
+    assert_eq!(monitor.text(&row, seen).await, Ok(FullText::Moved), "never the later statement's text");
+    let runner = running.await.unwrap().expect("the statement ends");
     drop(runner);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -853,6 +894,7 @@ async fn only_the_monitor_session_reads_ticks() {
         query_started: None,
         start: String::new(),
         seen: Timestamp(0),
+        stamp: None,
     };
     assert_eq!(query.ask(ask.clone()).await, Err(DbError::NotSupported));
     let mut meta = Conn::open(&url, SessionRole::Meta, &format!("monm{pid}")).await;

@@ -226,7 +226,7 @@ pub(crate) async fn monitor_loop(
             }
             DbCommand::MonitorQueryText { request, ask } => {
                 let deadline = m.limit.unwrap_or(TEXT_LIMIT) + GRACE;
-                match link.guard(None, tokio::time::timeout(deadline, m.query_text(reads, &ask))).await {
+                match link.guard(None, tokio::time::timeout(deadline, m.query_text(reads, my, &ask))).await {
                     Ok(Ok(result)) => (DbEvent::MonitorQueryText { request, result }, None),
                     Ok(Err(_)) => {
                         let error = DbError::NoAnswer(deadline);
@@ -431,15 +431,25 @@ impl Monitor {
             .collect())
     }
 
-    /// The whole text of the statement `ask` names, in a statement of its own (under the
-    /// session's statement limit, set first when no tick has set one).
-    async fn query_text(&mut self, reads: &dyn Reads, ask: &TextAsk) -> Result<FullText, DbError> {
+    /// The whole text of the statement `ask` names, in a statement of its own, then the
+    /// statement event its session's thread runs (under the session's statement limit, set
+    /// first when no tick has set one). Only a statement the list named by its event is read
+    /// (`my` says what would name it otherwise).
+    async fn query_text(&mut self, reads: &dyn Reads, my: &MySqlMonitor, ask: &TextAsk) -> Result<FullText, DbError> {
+        let Some(StatementStamp::MySqlEvent { thread_id, .. }) = ask.stamp else {
+            return Ok(FullText::Unknown(decode::mysql::text_need(my)));
+        };
         if self.limit.is_none() {
             self.rows(&reads.limit(TEXT_LIMIT)).await.map_err(|e| my_error(&e))?;
             self.limit = Some(TEXT_LIMIT);
         }
         let rows = self.rows(&sql::query_text(ask.session.id)).await.map_err(|e| my_error(&e))?;
-        decode::mysql::query_text(ask, &rows).map_err(|e| e.into_db(MYSQL_OLDEST))
+        // After the text: the event the list named, running then and now, ran while it was read.
+        let event = match rows.is_empty() {
+            true => Vec::new(),
+            false => self.rows(&sql::statement_event(thread_id, ask.session.id)).await.map_err(|e| my_error(&e))?,
+        };
+        decode::mysql::query_text(ask, &rows, &event).map_err(|e| e.into_db(MYSQL_OLDEST))
     }
 }
 

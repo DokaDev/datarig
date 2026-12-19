@@ -121,11 +121,13 @@ own. The whole text is shown only while it is still that session's statement:
 
 - PostgreSQL tells it by the session's and the statement's start, to the microsecond. An idle
   session's last statement counts too.
-- MySQL tells a statement's start in whole seconds, so it reads the whole text only of a
-  statement that is running and had run for 5 seconds when it was listed (until then the details
-  say it is read once the statement has run longer), and takes it as the same statement when its
-  start is within 2 seconds of the listed one. A new run of the same statement that soon after
-  cannot be told apart, and the details say so.
+- MySQL and MariaDB tell a statement's start in whole seconds only, and a session can move it
+  (`SET timestamp`), so a start cannot tell one statement from a later one that begins alike.
+  The whole text is read only of a running statement the list named by its statement event
+  (`performance_schema.events_statements_current`), and shown only when that same event still
+  runs after the text was read. Without the statement events (the performance schema off, its
+  `events_statements_current` consumer off, or no `SELECT` on it) the details show the start
+  and say what would show the rest.
 
 When the session has ended, runs another statement, or the account cannot tell, the details say
 which and show only the start. Where the server itself may have cut a statement (PostgreSQL

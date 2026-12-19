@@ -950,6 +950,7 @@ fn a_session_answers_a_text_read_it_does_not_do() {
         query_started: None,
         start: String::new(),
         seen: Timestamp(0),
+        stamp: None,
     };
     match (DbCommand::MonitorQueryText { request: 9, ask }).not_supported() {
         DbEvent::MonitorQueryText { request: 9, result: Err(DbError::NotSupported) } => {}
@@ -986,6 +987,7 @@ fn pg_ask() -> TextAsk {
         query_started: Some(Timestamp(5_000_123)),
         start: "SELECT a".into(),
         seen: Timestamp(6_000_000),
+        stamp: Some(StatementStamp::Pg { query_start: Some(Timestamp(5_000_123)) }),
     }
 }
 
@@ -1049,48 +1051,77 @@ fn my_text(now: i64, command: &str, time: &str, info: Option<&str>) -> Rows {
     ]]
 }
 
-/// The list read the session at 100.4 s with TIME 10: started 90.4 s by its reckoning.
+/// The list read the session at 100.4 s with TIME 10, running statement event 77 of thread 5.
 fn my_ask() -> TextAsk {
     TextAsk {
         session: SessionKey { id: 31, started: None },
         query_started: Some(Timestamp(90_400_000)),
         start: "SELECT SLEEP".into(),
         seen: Timestamp(100_400_000),
+        stamp: Some(StatementStamp::MySqlEvent { thread_id: 5, event_id: 77 }),
     }
 }
 
-#[test]
-fn a_mysql_text_is_given_while_the_session_runs_a_statement_started_then() {
-    let ask = my_ask();
-    let read = |rows: &Rows| decode::mysql::query_text(&ask, rows).unwrap();
-    let text = |t: &str| FullText::Text {
-        text: QueryText { text: t.into(), shortened: false, maybe_cut_by_server: false },
-        proof: Proof::Likely,
-    };
-    // Starts of 91.0, 90.0 and 92.0 s: whole seconds either way of the same start.
-    assert_eq!(read(&my_text(103, "Query", "12", Some("SELECT SLEEP(60), 'x'"))), text("SELECT SLEEP(60), 'x'"));
-    assert_eq!(read(&my_text(103, "Execute", "13", Some("SELECT SLEEP(60)"))), text("SELECT SLEEP(60)"));
-    assert_eq!(read(&my_text(103, "Query", "11", Some("SELECT SLEEP(60)"))), text("SELECT SLEEP(60)"));
-    let mut cut = my_text(103, "Query", "12", Some("SELECT SLEEP(60)"));
-    cut[0][5] = Some("1".into());
-    assert!(matches!(read(&cut), FullText::Text { text: QueryText { maybe_cut_by_server: true, .. }, .. }));
-    // A run started 3.6 s later; the session idle; another text; gone.
-    assert_eq!(read(&my_text(103, "Query", "9", Some("SELECT SLEEP(60)"))), FullText::Moved);
-    assert_eq!(read(&my_text(103, "Sleep", "13", None)), FullText::Moved);
-    assert_eq!(read(&my_text(103, "Query", "13", Some("SELECT 1"))), FullText::Moved);
-    assert_eq!(read(&Vec::new()), FullText::Gone);
-    // 2.6 s apart: the start cannot say which.
-    assert_eq!(read(&my_text(103, "Query", "10", Some("SELECT SLEEP(60)"))), FullText::Unknown(None));
+/// The thread's running statement event as read after the text (`None`: NULL, none runs).
+fn my_event(event: Option<&str>) -> Rows {
+    vec![vec![event.map(Into::into)]]
 }
 
 #[test]
-fn a_mysql_text_of_a_statement_listed_young_or_without_a_start_is_not_given() {
+fn a_mysql_text_is_given_only_while_the_event_the_list_showed_runs() {
+    let ask = my_ask();
+    let read = |rows: &Rows, event: &Rows| decode::mysql::query_text(&ask, rows, event).unwrap();
+    let text = |t: &str| FullText::Text {
+        text: QueryText { text: t.into(), shortened: false, maybe_cut_by_server: false },
+        proof: Proof::Same,
+    };
+    let running = my_event(Some("77"));
+    assert_eq!(
+        read(&my_text(103, "Query", "12", Some("SELECT SLEEP(60), 'x'")), &running),
+        text("SELECT SLEEP(60), 'x'")
+    );
+    assert_eq!(read(&my_text(103, "Execute", "13", Some("SELECT SLEEP(60)")), &running), text("SELECT SLEEP(60)"));
+    // The start the server tells does not matter: a session may shift it (`SET timestamp`).
+    assert_eq!(read(&my_text(103, "Query", "3000", Some("SELECT SLEEP(60)")), &running), text("SELECT SLEEP(60)"));
+    let mut cut = my_text(103, "Query", "12", Some("SELECT SLEEP(60)"));
+    cut[0][5] = Some("1".into());
+    assert!(matches!(read(&cut, &running), FullText::Text { text: QueryText { maybe_cut_by_server: true, .. }, .. }));
+    // A later statement, even one that begins alike and seems to have started then.
+    let later = my_text(103, "Query", "12", Some("SELECT SLEEP(60), 'later'"));
+    assert_eq!(read(&later, &my_event(Some("78"))), FullText::Moved);
+    // No statement event runs now, the thread is gone, or not instrumented now.
+    assert_eq!(read(&later, &my_event(None)), FullText::Moved);
+    assert_eq!(read(&later, &Vec::new()), FullText::Moved);
+    // The session idle, or another text.
+    assert_eq!(read(&my_text(103, "Sleep", "13", None), &running), FullText::Moved);
+    assert_eq!(read(&my_text(103, "Query", "13", Some("SELECT 1")), &running), FullText::Moved);
+    assert_eq!(read(&Vec::new(), &Vec::new()), FullText::Gone);
+    // More than one event row is not what the statement gives.
+    assert!(decode::mysql::query_text(&ask, &later, &[running.clone(), running].concat()).is_err());
+}
+
+#[test]
+fn a_mysql_text_without_a_statement_event_is_never_given() {
     let row = my_text(103, "Query", "13", Some("SELECT SLEEP(60)"));
-    // Listed when it had run 4.9 s: a later run of the same text may start within the second.
-    let young = TextAsk { seen: Timestamp(95_300_000), ..my_ask() };
-    assert_eq!(decode::mysql::query_text(&young, &row).unwrap(), FullText::NotYet);
-    let no_start = TextAsk { query_started: None, ..my_ask() };
-    assert_eq!(decode::mysql::query_text(&no_start, &row).unwrap(), FullText::Unknown(None));
+    let running = my_event(Some("77"));
+    // Told apart by its text and times only: a later run of the same start cannot be told apart.
+    let weak = StatementStamp::MySqlWeak { command: "Query".into(), info_md5: None, time: 10 };
+    for stamp in [None, Some(weak)] {
+        let ask = TextAsk { stamp: stamp.clone(), ..my_ask() };
+        assert_eq!(decode::mysql::query_text(&ask, &row, &running).unwrap(), FullText::Unknown(None), "{stamp:?}");
+    }
+    // What would tell it apart.
+    let my = |performance_schema, statements| MySqlMonitor { performance_schema, statements, ..mysql_root() };
+    assert_eq!(decode::mysql::text_need(&my(false, Readable::Yes)), Some(Need::Setting("performance_schema")));
+    assert_eq!(
+        decode::mysql::text_need(&my(true, Readable::Refused)),
+        Some(Need::Grant("SELECT on performance_schema"))
+    );
+    assert_eq!(
+        decode::mysql::text_need(&my(true, Readable::Unknown)),
+        Some(Need::Setting("events_statements_current"))
+    );
+    assert_eq!(decode::mysql::text_need(&my(true, Readable::Yes)), None);
 }
 
 #[test]
@@ -1105,6 +1136,17 @@ fn an_ask_names_the_same_statement_to_the_precision_its_server_tells() {
     assert!(!a.same_statement(&other, false));
     let session = TextAsk { session: SessionKey { id: 7, started: a.session.started }, ..pg_ask() };
     assert!(!a.same_statement(&session, true));
+    // MySQL: a statement named by its event is that event, whatever its start says.
+    let event = |event_id| TextAsk { stamp: Some(StatementStamp::MySqlEvent { thread_id: 5, event_id }), ..my_ask() };
+    assert!(event(77).same_statement(&event(77), true));
+    assert!(!event(77).same_statement(&event(78), true));
+    let weak = TextAsk {
+        stamp: Some(StatementStamp::MySqlWeak { command: "Query".into(), info_md5: None, time: 10 }),
+        ..my_ask()
+    };
+    assert!(!event(77).same_statement(&weak, true));
+    assert!(!weak.same_statement(&event(77), true));
+    assert!(weak.same_statement(&weak.clone(), true));
 }
 mod action;
 

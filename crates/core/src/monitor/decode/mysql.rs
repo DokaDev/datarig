@@ -11,7 +11,7 @@ use crate::monitor::model::{
     QueryText, Sample, ServerInfo, SessionKey, SessionKind, SessionList, SessionRow, SessionState, Timestamp, Tx,
     Visibility, Wait, WaitClass,
 };
-use crate::monitor::model::{SessionsWanted, Snapshot, TEXT_MIN_AGE_US, TEXT_SAME_START_US, TextAsk, Want};
+use crate::monitor::model::{SessionsWanted, Snapshot, TextAsk, Want};
 
 /// The status variables a tick reads (`SHOW GLOBAL STATUS`), by name: what [`counters`] knows.
 pub const STATUS: &[&str] = &[
@@ -844,15 +844,16 @@ pub(super) fn tick_with(
     Ok(Snapshot { sample, gauges, sessions, locks, server, hidden })
 }
 
-/// The row read for the whole text of the statement `ask` names (none: the session has ended).
-/// The server tells how long a statement has run in whole seconds only, so a start worked out
-/// from it lies within a second either side of the true one. The text is taken as that
-/// statement's only when the list saw it running for at least [`TEXT_MIN_AGE_US`] (a later
-/// statement then starts well after the one listed), the session runs one now whose start lies
-/// within [`TEXT_SAME_START_US`] of the listed one's, and it begins as the list showed it. Even
-/// so a statement inside a stored program may share its program's start, so this is likely,
-/// not proven ([`Proof::Likely`]).
-pub fn query_text(ask: &TextAsk, rows: &Rows) -> Result<FullText, DecodeError> {
+/// The row read for the whole text of the statement `ask` names (none: the session has ended),
+/// and the running top-level statement event of the session's thread as read right after it
+/// (`event`: [`EVENT_ID`] rows). The text is given only when the list named the statement by its
+/// event ([`StatementStamp::MySqlEvent`]) and that event still ran after the text was read: a
+/// thread's event ids only grow, so the event running when the list was read and again after
+/// the text was read ran in between, and the text is its own ([`Proof::Same`]). Without an
+/// event to go by, nothing tells a later statement apart (its start is worked out from `TIME`,
+/// which a session may shift with `SET timestamp`): no text ([`text_need`] says what would
+/// give it).
+pub fn query_text(ask: &TextAsk, rows: &Rows, event: &Rows) -> Result<FullText, DecodeError> {
     let row = match rows.as_slice() {
         [] => return Ok(FullText::Gone),
         [row] => Row::new(row, "query text", QUERY_TEXT)?,
@@ -861,21 +862,35 @@ pub fn query_text(ask: &TextAsk, rows: &Rows) -> Result<FullText, DecodeError> {
     if row.required_int("ID")? != ask.session.id {
         return Err(malformed("query text", "another session's row"));
     }
-    let Some(asked) = ask.query_started else { return Ok(FullText::Unknown(None)) };
-    if ask.seen.0 - asked.0 < TEXT_MIN_AGE_US {
-        return Ok(FullText::NotYet);
-    }
-    let now = row.required_time("now")?;
+    let Some(StatementStamp::MySqlEvent { event_id, .. }) = ask.stamp else { return Ok(FullText::Unknown(None)) };
+    let now = match event.as_slice() {
+        [] => None,
+        [row] => Row::new(row, "statement event", EVENT_ID)?.uint("EVENT_ID")?,
+        _ => return Err(malformed("statement event", format!("{} rows, expected at most 1", event.len()))),
+    };
     let running = matches!(row.required("COMMAND")?, "Query" | "Execute");
-    let apart = row.int("TIME")?.map(|secs| (now.0 - secs.max(0) * 1_000_000 - asked.0).abs());
     let text = row.string("INFO").filter(|t| t.starts_with(&ask.start));
-    match (running, apart, text) {
-        (true, Some(apart), Some(text)) if apart < TEXT_SAME_START_US => Ok(FullText::Text {
+    match (running, now == Some(event_id), text) {
+        (true, true, Some(text)) => Ok(FullText::Text {
             text: QueryText { text, shortened: false, maybe_cut_by_server: row.bool("maybe_cut")?.unwrap_or(false) },
-            proof: Proof::Likely,
+            proof: Proof::Same,
         }),
-        // Between the two bounds a start cannot say which.
-        (true, Some(apart), Some(_)) if apart < TEXT_SAME_START_US + 1_000_000 => Ok(FullText::Unknown(None)),
         _ => Ok(FullText::Moved),
+    }
+}
+
+/// The columns of the read of a thread's running statement event after its text (`EVENT_ID`,
+/// NULL when none runs or the thread is not instrumented now).
+pub const EVENT_ID: &[&str] = &["EVENT_ID"];
+
+/// What would let a statement's whole text be told apart on a server read as `my`: the
+/// statement events, readable with their consumers on (`None`: they are, yet the list named
+/// no event for it: the thread is not instrumented, or no statement event runs).
+pub fn text_need(my: &MySqlMonitor) -> Option<Need> {
+    match (my.performance_schema, my.statements) {
+        (false, _) => Some(Need::Setting("performance_schema")),
+        (true, Readable::Refused) => Some(Need::Grant("SELECT on performance_schema")),
+        (true, Readable::Unknown) => Some(Need::Setting("events_statements_current")),
+        (true, Readable::Yes) => None,
     }
 }
