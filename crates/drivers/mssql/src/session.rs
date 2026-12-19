@@ -271,8 +271,18 @@ impl Served {
     /// would be).
     pub(crate) fn textsize_before(&mut self, sql: &str) {
         if may_set_textsize(sql) {
-            self.io.textsize = TextSize::Unknown;
+            self.textsize_now(TextSize::Unknown);
         }
+    }
+
+    /// The session's `TEXTSIZE` is `t` now: whether its values are shown as a session opened
+    /// is said when that changed ([`DbEvent::ValuesAsOpened`]).
+    fn textsize_now(&mut self, t: TextSize) {
+        let whole = |t: TextSize| t == TextSize::Whole;
+        if whole(t) != whole(self.io.textsize) {
+            self.io.send(DbEvent::ValuesAsOpened(whole(t)));
+        }
+        self.io.textsize = t;
     }
 
     /// Before statement `sql` of the user's is sent: whether the session's `IMPLICIT_TRANSACTIONS`
@@ -303,7 +313,7 @@ impl Served {
     /// n` alone, the session's `TEXTSIZE` is what it set ([`textsize_set`]).
     pub(crate) fn textsize_after(&mut self, sql: &str) {
         if let Some(t) = textsize_set(sql) {
-            self.io.textsize = t;
+            self.textsize_now(t);
         }
     }
 

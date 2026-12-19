@@ -227,9 +227,16 @@ impl TxRules for MssqlTx {
 struct MssqlSession;
 
 impl SessionRules for MssqlSession {
-    /// Not built: refused while the result is read to its end.
+    /// A held response keeps its request open, and the session reads nothing beside it.
     fn peek_on_own_session(&self) -> bool {
-        false
+        true
+    }
+
+    /// Values come as the server stores them (its language and date format change only how a
+    /// literal is read, and the app writes those so that every setting reads them alike); only
+    /// `TEXTSIZE` changes what is shown, by cutting long values.
+    fn own_session_values(&self) -> super::OwnValues {
+        super::OwnValues::AsOpened
     }
 
     /// None: the server ends no idle session by a setting of the session's.

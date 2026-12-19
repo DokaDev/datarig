@@ -264,6 +264,11 @@ impl SessionRules for FamilySession {
         true
     }
 
+    /// The time zone and character set a session reads its values in, which a `SET` changes.
+    fn own_session_values(&self) -> super::OwnValues {
+        super::OwnValues::Said
+    }
+
     /// None: the engines have no idle limit for one transaction (the app's own timer rolls
     /// back).
     fn server_idle_limit(&self) -> Support {

@@ -191,6 +191,24 @@ pub trait SessionRules: Sync {
     /// Whether a peek beside a result the session still holds reads on a session of its own,
     /// the session itself not reading beside it.
     fn peek_on_own_session(&self) -> bool;
+
+    /// What says that a session of its own shows values as the tab's session does, for a peek
+    /// read there ([`SessionRules::peek_on_own_session`]).
+    fn own_session_values(&self) -> OwnValues;
+}
+
+/// What a session of its own must agree with the tab's session on before a peek read there is
+/// shown ([`SessionRules::own_session_values`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnValues {
+    /// The values both sessions say they read in ([`crate::driver::DbEvent::SessionValues`]):
+    /// the same, and known.
+    Said,
+    /// Both sessions' settings that change how values are shown are those every session opens
+    /// with ([`crate::driver::DbEvent::ValuesAsOpened`]).
+    AsOpened,
+    /// No setting of a session changes how its values are shown.
+    Always,
 }
 
 /// The settings of an engine's session presets the app reads ([`SessionRules::settings`]).

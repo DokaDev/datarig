@@ -38,7 +38,7 @@ pub use session::{OpenVerdict, READ_ONLY_NOT_PROVEN, ReadOnlyProof};
 pub use spec::{
     ApplierName, CancelRules, CatalogueRules, ChannelWords, Charts, DdlOfIndex, DdlRules, DdlToConsole, EditRules,
     EngineSpec, ExportRules, FilterCalls, FilterShape, FilterSql, FilterSyntax, FormFields, GroupParts, InputRules,
-    LagBytes, LastMessage, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, PlanRules, PresetSettings,
+    LagBytes, LastMessage, Like, MonitorRules, MonitorTerms, NameMatch, NullSafe, OwnValues, PlanRules, PresetSettings,
     ReceiverName, ReplicaWho, ReplicationTerms, ResultTables, RiskRules, RoleWords, Routes, RoutinesShownTo,
     SessionIdName, SessionRules, SortRules, TextRules, Transport, TxRules, TypedName, ValueRules, VersionLine,
     WaitsAsked,
