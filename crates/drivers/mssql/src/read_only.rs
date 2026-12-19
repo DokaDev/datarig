@@ -7,6 +7,8 @@
 //! * the server: its effective permissions ([`SERVER_SQL`], `fn_my_permissions`) only those that
 //!   read, no server role but `public`, no grant on a login, a role or an endpoint but `CONNECT`
 //!   on an endpoint, and no linked server (what a login may do through one is not shown to it);
+//!   and `VIEW ANY DATABASE` held, as without it `sys.databases` leaves out databases the login
+//!   may open but does not own, which then could not be checked;
 //! * each database the login may open (`HAS_DBACCESS`): its effective permissions there
 //!   ([`DATABASE_SQL`]) only those that read, no fixed role but those that read or deny, no grant
 //!   to its user, one of its roles or `public` on anything (a schema, an object, a column, a
@@ -48,7 +50,9 @@ UNION ALL SELECT N'server_grant', CAST(p.permission_name + N' on ' + p.class_des
 UNION ALL SELECT N'linked_server', CAST(name AS nvarchar(400)) COLLATE DATABASE_DEFAULT FROM sys.servers \
   WHERE is_linked = 1 \
 UNION ALL SELECT N'database_access_unknown', CAST(name AS nvarchar(400)) COLLATE DATABASE_DEFAULT \
-  FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) IS NULL";
+  FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) IS NULL \
+UNION ALL SELECT N'databases_hidden', CAST(N'VIEW ANY DATABASE' AS nvarchar(400)) COLLATE DATABASE_DEFAULT \
+  WHERE ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, N'VIEW ANY DATABASE'), 0) <> 1";
 
 /// The databases to prove the login reads only in: those online it may open.
 pub(crate) const DATABASES_SQL: &str =
@@ -143,6 +147,7 @@ fn first(rows: Vec<Row>) -> Result<Option<(WriteFact, String)>, String> {
         "server_grant" => WriteFact::ServerGrant,
         "linked_server" => WriteFact::LinkedServer,
         "database_access_unknown" => WriteFact::DatabaseAccessUnknown,
+        "databases_hidden" => WriteFact::DatabasesHidden,
         "database_permission" => WriteFact::DatabasePermission,
         "database_role" => WriteFact::DatabaseRole,
         "grant" => WriteFact::Grant,

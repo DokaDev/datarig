@@ -185,6 +185,9 @@ pub enum WriteFact {
     LinkedServer,
     /// A database whose access the server does not say.
     DatabaseAccessUnknown,
+    /// The databases the login may open are not all shown to it (`VIEW ANY DATABASE` is not
+    /// held), so not all could be checked.
+    DatabasesHidden,
     /// A database permission that is not a read's.
     DatabasePermission,
     /// A fixed database role that writes or administers.
@@ -204,6 +207,7 @@ impl WriteFact {
             WriteFact::ServerGrant => "server grant",
             WriteFact::LinkedServer => "linked server",
             WriteFact::DatabaseAccessUnknown => "database whose access is not known",
+            WriteFact::DatabasesHidden => "databases hidden without",
             WriteFact::DatabasePermission => "database permission",
             WriteFact::DatabaseRole => "database role",
             WriteFact::Grant => "grant",

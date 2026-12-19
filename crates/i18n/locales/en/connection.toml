@@ -76,6 +76,7 @@
 "write_fact.server_grant" = "server grant"
 "write_fact.linked_server" = "linked server"
 "write_fact.database_access_unknown" = "database whose access is not known:"
+"write_fact.databases_hidden" = "databases it may open hidden, without"
 "write_fact.database_permission" = "database permission"
 "write_fact.database_role" = "database role"
 "write_fact.grant" = "grant of"

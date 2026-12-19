@@ -326,6 +326,19 @@ async fn each_permission_that_writes_refuses_a_read_only_session() {
                 )],
                 format!("in database {}", n.db2),
             ),
+            (
+                "a database it cannot see",
+                vec![
+                    format!("CREATE DATABASE [{}]", n.db2),
+                    format!("EXEC (N'USE [{0}]; CREATE USER [{1}] FOR LOGIN [{1}]; ALTER ROLE db_owner ADD MEMBER [{1}]')", n.db2, login),
+                    format!("DENY VIEW ANY DATABASE TO [{login}]"),
+                ],
+                vec![
+                    format!("REVOKE VIEW ANY DATABASE FROM [{login}]"),
+                    format!("ALTER DATABASE [{0}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{0}]", n.db2),
+                ],
+                "VIEW ANY DATABASE".into(),
+            ),
         ];
         for (what, give, take, said) in server_cases {
             admin(admin_url, &give).await;

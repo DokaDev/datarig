@@ -419,6 +419,7 @@ fn write_fact(fact: datarig_core::driver::WriteFact) -> Label {
         F::ServerGrant => Label::WriteFactServerGrant,
         F::LinkedServer => Label::WriteFactLinkedServer,
         F::DatabaseAccessUnknown => Label::WriteFactDatabaseAccessUnknown,
+        F::DatabasesHidden => Label::WriteFactDatabasesHidden,
         F::DatabasePermission => Label::WriteFactDatabasePermission,
         F::DatabaseRole => Label::WriteFactDatabaseRole,
         F::Grant => Label::WriteFactGrant,

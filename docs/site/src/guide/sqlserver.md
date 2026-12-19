@@ -33,7 +33,7 @@ login made for reading: a user with `db_datareader` alone in each database it ma
 
 | Check | Passes when |
 |-------|-------------|
-| Server permissions (`fn_my_permissions`) | Only `CONNECT SQL`, `VIEW ANY DATABASE` and the `VIEW …` permissions |
+| Server permissions (`fn_my_permissions`) | Only `CONNECT SQL`, `VIEW ANY DATABASE` and the `VIEW …` permissions, with `VIEW ANY DATABASE` held (without it the server hides databases the login may open) |
 | Server roles | None but `public` |
 | Server grants on a login, a role or an endpoint | Only `CONNECT` on an endpoint |
 | Linked servers | None on the server (what a login may do through one is not shown to it) |
