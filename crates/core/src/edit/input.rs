@@ -115,42 +115,38 @@ pub fn check_input(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invali
 /// Whether `typed`, a value of table column `c`'s type ([`check_input`] takes it), is stored on
 /// a server of dialect `d` as the same value as `read`, the column's value as the result shows
 /// it: `+5` and `007` over a whole number's `5`, `1.50` over a float's `1.5`, `1.5` over a
-/// `decimal(5,2)`'s `1.50`. Only where the server stores both alike for certain; otherwise
-/// (SQLite's typing by value, a MySQL `YEAR`, a PostgreSQL `numeric` that keeps the digits
-/// typed after the point, a sign on zero) only the same text is.
+/// `decimal(5,2)`'s `1.50`, as the engine's input rules judge it
+/// ([`crate::engine::InputRules::same_value`]). Otherwise only the same text is.
 pub fn same_value(d: Dialect, c: &TableColumn, typed: &str, read: &str) -> bool {
-    if typed == read {
-        return true;
-    }
-    if d == Dialect::Sqlite || !c.column.enum_labels.is_empty() {
-        return false;
-    }
-    let ty = TypeName::read(&c.column.type_name);
-    match c.kind {
-        ValueKind::Integer if ty.name != "year" => {
-            let whole =
-                |s: &str| whole_digits(s).ok().and_then(|_| s.strip_prefix('+').unwrap_or(s).parse::<i128>().ok());
-            whole(typed).is_some_and(|t| whole(read) == Some(t))
-        }
-        ValueKind::Float => {
-            let bits = |s: &str| {
-                float_form(s).ok()?;
-                Some((s.parse::<f64>().ok()?.to_bits(), s.parse::<f32>().ok()?.to_bits()))
-            };
-            bits(typed).is_some_and(|t| bits(read) == Some(t))
-        }
-        ValueKind::Decimal => {
-            // PostgreSQL's `numeric` without a precision keeps the digits typed after the point.
-            let fixed = !(d == Dialect::Postgres && ty.args.is_empty());
-            let parts = |s: &str| {
-                let (negative, int, frac) = plain_decimal(s)?;
-                let frac = if fixed { frac.trim_end_matches('0') } else { frac };
-                Some((negative, int.trim_start_matches('0').to_string(), frac.to_string()))
-            };
-            parts(typed).is_some_and(|t| parts(read) == Some(t))
-        }
-        _ => false,
-    }
+    typed == read || (c.column.enum_labels.is_empty() && d.engine().spec().values.input().same_value(c, typed, read))
+}
+
+/// Whole numbers `typed` and `read` (an optional sign and digits) of the same value.
+pub(crate) fn same_whole(typed: &str, read: &str) -> bool {
+    let whole = |s: &str| whole_digits(s).ok().and_then(|_| s.strip_prefix('+').unwrap_or(s).parse::<i128>().ok());
+    whole(typed).is_some_and(|t| whole(read) == Some(t))
+}
+
+/// Numbers `typed` and `read` read as the same double and the same single precision value
+/// (`-0` is not `0`).
+pub(crate) fn same_float(typed: &str, read: &str) -> bool {
+    let bits = |s: &str| {
+        float_form(s).ok()?;
+        Some((s.parse::<f64>().ok()?.to_bits(), s.parse::<f32>().ok()?.to_bits()))
+    };
+    bits(typed).is_some_and(|t| bits(read) == Some(t))
+}
+
+/// Decimal numbers `typed` and `read` of the same value: the same sign, digits before the point
+/// but leading zeros, and digits after it (but trailing zeros when the column's scale is
+/// `fixed`, as a type with a scale stores every value with it).
+pub(crate) fn same_decimal(typed: &str, read: &str, fixed: bool) -> bool {
+    let parts = |s: &str| {
+        let (negative, int, frac) = plain_decimal(s)?;
+        let frac = if fixed { frac.trim_end_matches('0') } else { frac };
+        Some((negative, int.trim_start_matches('0').to_string(), frac.to_string()))
+    };
+    parts(typed).is_some_and(|t| parts(read) == Some(t))
 }
 
 /// MySQL's `TIME` in the forms the server reads exactly: `[-]H:M:S[.f]` (the hours one to three

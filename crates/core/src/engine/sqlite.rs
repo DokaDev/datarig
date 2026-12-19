@@ -399,6 +399,11 @@ impl InputRules for SqliteInput {
     }
 
     /// Never a kind of SQLite's values.
+    /// Only the same text: a column of any type stores a value by what it looks like.
+    fn same_value(&self, _: &TableColumn, _: &str, _: &str) -> bool {
+        false
+    }
+
     fn interval(&self, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Err(Invalid::NotTime)
     }
