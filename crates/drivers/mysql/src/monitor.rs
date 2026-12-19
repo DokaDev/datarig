@@ -74,7 +74,8 @@ struct Monitor {
     sent: u64,
     /// `SELECT` statements sent since the session opened (`WITH` ones too).
     selects: u64,
-    /// `CALL` statements sent since the session opened.
+    /// `CALL` and compound (`BEGIN NOT ATOMIC`) statements sent since the session opened: each
+    /// runs statements of its own the server counts.
     calls: u64,
     /// The `max_execution_time` set on the session, once a tick set one.
     limit: Option<Duration>,
@@ -310,7 +311,8 @@ impl Monitor {
         let first = sql.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
         if first.eq_ignore_ascii_case("SELECT") || first.eq_ignore_ascii_case("WITH") {
             self.selects += 1;
-        } else if first.eq_ignore_ascii_case("CALL") {
+        } else if first.eq_ignore_ascii_case("CALL") || first.eq_ignore_ascii_case("BEGIN") {
+            // A procedure, or a compound statement: statements of its own run inside.
             self.calls += 1;
         }
     }
@@ -677,17 +679,18 @@ async fn recheck(
     }
 }
 
-/// `ER_NO_SUCH_QUERY`: no statement of that query id runs (it ended between the read and the
+/// `ER_NO_SUCH_QUERY`: no statement of that query id runs (it ended between the check and the
 /// statement).
 const NO_SUCH_QUERY: u16 = 1957;
 
 /// A cancel on a server read as `format` without the connection's marker (MariaDB with its
-/// performance schema off): the target is read again with its running query id and the reading
-/// session's own id, and `KILL QUERY ID` goes only when the target still runs the statement the
-/// row showed and the server gives the reading session the id of the connection's handshake
-/// (`handshake`; no proxy numbered it). A query id names one statement run on the server: on
-/// any other server it stops nothing, and it never ends a session. `sending` is set before it
-/// goes out.
+/// performance schema off). The target is read again with its running query id, the MD5 of its
+/// text and the reading session's own id; when the target still runs the statement the row
+/// showed and the server gives the reading session the id of the connection's handshake
+/// (`handshake`: nothing in between numbered it), one compound statement checks it all again on
+/// the server that runs it and only then sends `KILL QUERY ID` ([`sql::kill_query_id_if`]): a
+/// query id is that server's own counter, so the check and the kill never go to two servers. It
+/// never ends a session. `sending` is set before it goes out.
 async fn cancel_by_query(
     x: &mut impl Exec,
     my: &MySqlMonitor,
@@ -702,6 +705,7 @@ async fn cancel_by_query(
         Err(fail) => return ActionOutcome::Failed(fail.into_error()),
     };
     // The last cells of every row: the reading session's id and the row's query id.
+    let mut own = None;
     let mut confirmed = !rows.is_empty();
     let mut query_id = None;
     for row in &mut rows {
@@ -711,14 +715,20 @@ async fn cancel_by_query(
         };
         let tail: Vec<Option<u64>> =
             row.split_off(at).iter().map(|c| c.as_deref().and_then(|v| v.parse().ok())).collect();
-        confirmed &= matches!(tail[0], Some(own) if own_verdict_by_id(handshake, own));
+        confirmed &= matches!(tail[0], Some(o) if own_verdict_by_id(handshake, o) && own.is_none_or(|p| p == o));
+        own = tail[0];
         if row.get(1).and_then(|c| c.as_deref()) == Some(id.to_string().as_str()) {
             query_id = tail[1];
         }
     }
-    if !confirmed {
+    let Some(own) = own.filter(|_| confirmed) else {
         return ActionOutcome::NotSent(NotSent::Unconfirmed);
-    }
+    };
+    // The MD5 of the target's whole text, as the read gave it (the session columns' last).
+    let md5 = rows
+        .iter()
+        .find(|r| r.get(1).and_then(|c| c.as_deref()) == Some(id.to_string().as_str()))
+        .and_then(|r| r.last().cloned().flatten());
     let list = match decode::mysql::sessions(&[rows], my, SessionsWanted { idle: true }) {
         Ok((list, _)) => list,
         Err(e) => return ActionOutcome::Failed(e.into_db(MYSQL_OLDEST)),
@@ -727,16 +737,20 @@ async fn cancel_by_query(
     if let Some(why) = action::recheck_by_query(target, now) {
         return ActionOutcome::NotSent(why);
     }
-    let Some(query_id) = query_id else {
-        return ActionOutcome::NotSent(NotSent::Stale(Stale::StatementChanged));
+    let changed = ActionOutcome::NotSent(NotSent::Stale(Stale::StatementChanged));
+    let Some(kill) = query_id.zip(md5).and_then(|(q, md5)| sql::kill_query_id_if(own, id, q, &md5)) else {
+        return changed;
     };
     *sending = true;
-    match x.run(&sql::kill_query_id(query_id)).await {
-        Ok(_) => ActionOutcome::Acknowledged { via: Via::Standard },
-        // The statement ended between the read and the cancel: nothing was stopped.
-        Err(Fail::Server { code: NO_SUCH_QUERY, .. }) => {
-            ActionOutcome::NotSent(NotSent::Stale(Stale::StatementChanged))
-        }
+    match x.run(&kill).await {
+        Ok(rows) => match rows.first().and_then(|r| r.first()).and_then(|c| c.as_deref()) {
+            Some("1") => ActionOutcome::Acknowledged { via: Via::Standard },
+            // The server no longer runs it (or is not the one read): nothing was stopped.
+            Some("0") => changed,
+            _ => ActionOutcome::OutcomeUnknown,
+        },
+        // The statement ended between the check and the kill: nothing was stopped.
+        Err(Fail::Server { code: NO_SUCH_QUERY, .. }) => changed,
         Err(fail) => refused(format, target, Via::Standard, fail),
     }
 }

@@ -376,10 +376,11 @@ read as on MySQL; what differs:
 - `c` and `X` work as on MySQL, with the same checks and questions. The monitor's connection is
   confirmed to reach the server directly, and a session told apart from a later one, through the
   performance schema. With it off (as MariaDB ships) `c` still cancels a running statement: the
-  read right before finds the statement's query id and the monitor's own connection id, and only
+  read right before finds the statement's query id and the monitor's own connection id. Only
   when the session still runs the statement the row showed and the server gives the monitor the
-  id its connection was greeted with is `KILL QUERY ID` sent. A query id names one statement on
-  one server, so the cancel can stop nothing else, and never ends a session. A statement that
+  id its connection was greeted with does one statement go: it checks all of that again on the
+  server that runs it, and only then sends `KILL QUERY ID` there (a query id is that server's own
+  counter, so the check and the cancel never go to two servers). It never ends a session. A statement that
   ended in the meantime is reported as not sent. `X` stays refused there, nothing is sent, and the
   refusal says turning performance_schema on allows it. On
   Amazon RDS for MariaDB a refused `KILL` goes through `mysql.rds_kill_query` and

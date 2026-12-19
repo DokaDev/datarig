@@ -270,10 +270,21 @@ pub(crate) fn kill(kind: ActionKind, id: u64) -> String {
     }
 }
 
-/// The statement that stops the running statement of query id `query_id` (MariaDB: a query id
-/// names one statement run on the server, never a session).
-pub(crate) fn kill_query_id(query_id: u64) -> String {
-    format!("KILL QUERY ID {query_id}")
+/// One statement that stops the running statement of query id `query_id` only where the server
+/// that runs it (MariaDB, a compound statement runs on one server) gives the reading connection
+/// the id `own` the read before found, and lists session `id` running that query with the text
+/// whose MD5 is `md5`: else nothing is stopped. A query id is the server's own counter, so the
+/// check and `KILL QUERY ID` go together, never to two servers. One row, column `sent` (1: the
+/// `KILL` went). `None` for an MD5 the server would not give (only 32 hex digits go into it).
+pub(crate) fn kill_query_id_if(own: u64, id: u64, query_id: u64, md5: &str) -> Option<String> {
+    if md5.len() != 32 || !md5.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!(
+        "BEGIN NOT ATOMIC IF CONNECTION_ID() = {own} AND EXISTS (SELECT 1 FROM information_schema.PROCESSLIST p \
+         WHERE p.ID = {id} AND p.QUERY_ID = {query_id} AND MD5(p.INFO) = '{md5}') THEN KILL QUERY ID {query_id}; \
+         SELECT 1 AS sent; ELSE SELECT 0 AS sent; END IF; END"
+    ))
 }
 
 /// The call of a provider's procedure (`procedure`, one of the core's route table) on the

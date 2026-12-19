@@ -635,9 +635,10 @@ async fn nops_acting(kind: ActionKind, answers: Vec<Result<Rows, Fail>>) -> (Act
 }
 
 /// On MariaDB with its performance schema off (no marker to read), a cancel reads the target
-/// again with its running query id and the reading session's own id, and sends `KILL QUERY ID`
-/// only when the target still runs the statement the row showed and the server gives the reading
-/// session the handshake's id. An end is never sent there; nor is anything when the session is
+/// again with its running query id and the reading session's own id, and only when the target
+/// still runs the statement the row showed and the server gives the reading session the
+/// handshake's id sends one statement that checks it all again where it runs and only then
+/// stops the query. An end is never sent there; nor is anything when the session is
 /// numbered otherwise (a proxy in between), the statement changed, or it ended before the cancel.
 #[tokio::test]
 async fn mariadb_without_performance_schema_cancels_by_the_statements_query_id() {
@@ -645,11 +646,27 @@ async fn mariadb_without_performance_schema_cancels_by_the_statements_query_id()
     let read = sql::guard_query_id(&m, 63114);
     assert!(read.ends_with(") ORDER BY p.ID") && read.contains("CONNECTION_ID() AS own_id, p.QUERY_ID"), "{read}");
     assert!(read.contains("FROM information_schema.PROCESSLIST p WHERE p.ID IN (63114, CONNECTION_ID())"), "{read}");
-    let (outcome, sent) = nops_acting(ActionKind::Cancel, vec![nops_running("77"), ok()]).await;
+    let sent_1 = || Ok(vec![vec![Some("1".to_owned())]]);
+    let (outcome, sent) = nops_acting(ActionKind::Cancel, vec![nops_running("77"), sent_1()]).await;
     assert_eq!(outcome, ActionOutcome::Acknowledged { via: Via::Standard });
-    assert_eq!(sent, [read.clone(), "KILL QUERY ID 5150".to_owned()]);
+    // The check and the kill in one statement, on the server that runs it.
+    let kill = sql::kill_query_id_if(77, 63114, 5150, "6c3b5e1e2a7d0e0a8f6f1b8c0d3e2f10").unwrap();
+    assert_eq!(
+        kill,
+        "BEGIN NOT ATOMIC IF CONNECTION_ID() = 77 AND EXISTS (SELECT 1 FROM \
+                      information_schema.PROCESSLIST p WHERE p.ID = 63114 AND p.QUERY_ID = 5150 AND MD5(p.INFO) = \
+                      '6c3b5e1e2a7d0e0a8f6f1b8c0d3e2f10') THEN KILL QUERY ID 5150; SELECT 1 AS sent; ELSE SELECT 0 \
+                      AS sent; END IF; END"
+    );
+    assert_eq!(sent, [read.clone(), kill]);
+    // The server found it no longer so (another statement, or another server): nothing stopped.
+    let (outcome, _) =
+        nops_acting(ActionKind::Cancel, vec![nops_running("77"), Ok(vec![vec![Some("0".into())]])]).await;
+    assert_eq!(outcome, ActionOutcome::NotSent(NotSent::Stale(Stale::StatementChanged)));
+    // Only an MD5 as the server gives it goes into the statement.
+    assert_eq!(sql::kill_query_id_if(77, 1, 2, "x' OR 1=1 -- "), None);
     // Numbered by something in between: the read only.
-    let (outcome, sent) = nops_acting(ActionKind::Cancel, vec![nops_running("78"), ok()]).await;
+    let (outcome, sent) = nops_acting(ActionKind::Cancel, vec![nops_running("78"), sent_1()]).await;
     assert_eq!((outcome, sent), (ActionOutcome::NotSent(NotSent::Unconfirmed), vec![read.clone()]));
     // Another statement, or none, by now.
     let idle = Ok(vec![nops_row(ID, false, "Sleep", "77", Some("5150")), nops_row(77, true, "Query", "77", None)]);
