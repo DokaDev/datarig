@@ -1044,7 +1044,7 @@ fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
             let table = note.strip_prefix(ARROW).map_or(note.as_str(), str::trim_start);
 
             let first = table.graphemes(true).next().unwrap_or("");
-            let last = table.graphemes(true).last().unwrap_or("");
+            let last = table.graphemes(true).next_back().unwrap_or("");
 
             text::width(table).min(text::width(first) + 1 + text::width(last))
         } else {
