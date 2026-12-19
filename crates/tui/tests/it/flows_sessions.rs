@@ -1423,6 +1423,41 @@ fn the_profile_forms_key_shows_its_unsaved_values() {
     assert!(h.app.profiles[0].session_sql.is_empty(), "nothing saved");
 }
 
+/// A driver changed in the form between MySQL and MariaDB (whose presets are the same) is an
+/// unsaved value too, either way; back to the saved driver, the view shows the profile.
+#[test]
+fn a_driver_changed_between_mysql_and_mariadb_is_an_unsaved_value() {
+    for (saved, other) in [("mysql", "mariadb"), ("mariadb", "mysql")] {
+        let cfg = config(|p| {
+            p.driver = saved.into();
+            p.policy = None;
+        });
+        let mut h = launched(&cfg);
+        h.explore("local-pg");
+        h.keys("e");
+        for _ in 0..40 {
+            if h.form().focus == Field::Driver {
+                break;
+            }
+            h.key(KeyCode::BackTab);
+        }
+        assert_eq!(h.form().focus, Field::Driver, "{saved}");
+        let step = if saved == "mysql" { KeyCode::Right } else { KeyCode::Left };
+        h.key(step);
+        assert_eq!(h.form().to_test_profile().driver, other, "{saved}");
+        h.ctrl('e');
+        let screen = h.screen(120, 40);
+        assert!(screen.contains("Session settings: local-pg (the form's unsaved values)"), "{saved}: {screen}");
+        h.key(KeyCode::Esc);
+        let back = if saved == "mysql" { KeyCode::Left } else { KeyCode::Right };
+        h.key(back);
+        h.ctrl('e');
+        let screen = h.screen(120, 40);
+        assert!(!screen.contains("the form's unsaved values"), "{saved}: {screen}");
+        assert!(screen.contains("Session settings: local-pg"), "{saved}: {screen}");
+    }
+}
+
 /// Without a profile to show (none selected, no tab), the view opens and says so, with what
 /// it would show; `:startup` too. A status line that fades was easy to miss.
 #[test]
