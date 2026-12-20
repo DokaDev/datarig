@@ -103,7 +103,8 @@ impl App {
     pub(super) fn answer_here(&self) -> bool {
         let t = self.tab();
         t.exec.kept_log.is_none()
-            && t.exec.shown.is_some_and(|i| i + 1 == t.exec.run.len())
+            && t.exec.shown.is_some()
+            && t.exec.shown == t.answer_index()
             && t.exec.session.is_some()
             && t.exec.origin.is_some()
             && t.exec.origin == Self::origin_now(t)
@@ -203,7 +204,9 @@ impl App {
     /// run's last statement, on the session and binding they came from.
     pub(super) fn kept_answer_here(&self) -> bool {
         let t = self.tab();
-        t.exec.kept_log.as_ref().is_some_and(|log| t.exec.shown.is_some_and(|i| i + 1 == log.len()))
+        t.exec.kept_log.is_some()
+            && t.exec.shown.is_some()
+            && t.exec.shown == t.answer_index()
             && t.exec.session.is_some()
             && t.exec.origin.is_some()
             && t.exec.origin == Self::origin_now(t)

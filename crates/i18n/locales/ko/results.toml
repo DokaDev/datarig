@@ -146,6 +146,7 @@
 "tab.console" = "콘솔 {n}"
 "tab.console_short" = "콘솔 {n}"
 "results.tab.result" = "결과 {n}"
+"results.tab.result_set" = "결과 {n}.{set}"
 "results.tab.rows" = "결과"
 "results.tab.messages" = "메시지"
 "results.tab.earlier" = "이전 실행"

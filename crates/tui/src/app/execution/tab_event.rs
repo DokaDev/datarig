@@ -2,7 +2,7 @@
 
 use crate::app::persist;
 use crate::app::runlog::StatementOutcome;
-use crate::app::tabs::TxEnd;
+use crate::app::tabs::{ResultKey, TxEnd};
 use crate::app::*;
 use datarig_core::driver::{DbError, ReadIn, ServerEnd, TxOutcome};
 use datarig_core::fault::ErrorLog;
@@ -122,7 +122,7 @@ impl App {
                     t.exec.reading.moved = true;
                     let (step, answer) = (t.exec.reading.step, t.exec.reading.answer);
                     let read = match step {
-                        Some(i) => t.exec.steps.get_mut(&i).map(|p| &mut p.rs),
+                        Some(i) => t.exec.steps.get_mut(&ResultKey::first(i)).map(|p| &mut p.rs),
                         None if answer => t.answer_rows_mut().map(|(rs, _)| rs),
                         None => None,
                     };
@@ -211,11 +211,15 @@ impl App {
             }
         }
         let tx_ended = matches!(ev, DbEvent::TxOpen(false));
-        // Rows that land for a result of this run: the answer's (`None`) or a statement's
-        // before it. Read inside the user's transaction, the result says so.
-        let rows_for: Option<Option<usize>> = match &ev {
+        // Rows that land for a result of this run: the answer's (`None`) or another's (a
+        // statement's before it, a later result set). Read inside the user's transaction, the
+        // result says so.
+        let rows_for: Option<Option<ResultKey>> = match &ev {
             DbEvent::Page { id: q, .. } if *q == current => Some(None),
-            DbEvent::StepRows { id: q, index, .. } if *q == current => Some(Some(*index)),
+            DbEvent::StepRows { id: q, index, .. } if *q == current => Some(Some(ResultKey::first(*index))),
+            DbEvent::SetRows { id: q, index, set, .. } if *q == current => {
+                Some(Some(ResultKey { statement: *index, set: *set }))
+            }
             _ => None,
         };
         let connecting = profile.is_some_and(|p| self.conns.state(p) == NodeState::Connecting);
@@ -336,8 +340,12 @@ impl App {
         };
         let mut ask_style: Option<(u64, String)> = None;
         // A result's first page: the kinds of its columns' types to look up are asked.
-        let first_page =
-            matches!(ev, DbEvent::Page { columns: Some(_), .. } | DbEvent::StepRows { columns: Some(_), .. });
+        let first_page = matches!(
+            ev,
+            DbEvent::Page { columns: Some(_), .. }
+                | DbEvent::StepRows { columns: Some(_), .. }
+                | DbEvent::SetRows { columns: Some(_), .. }
+        );
         let Some(t) = self.tabs.get_mut(id) else { return };
         if outside.is_some() {
             t.exec.outside_offer = outside;
@@ -774,6 +782,7 @@ impl App {
             | DbEvent::Failed { id: qid, .. }
             | DbEvent::Started { id: qid, .. }
             | DbEvent::StepRows { id: qid, .. }
+            | DbEvent::SetRows { id: qid, .. }
             | DbEvent::Finished { id: qid, .. }
             | DbEvent::Info { id: qid, .. }
             | DbEvent::Classes { id: qid, .. }
@@ -807,16 +816,31 @@ impl App {
                 t.exec.reading = crate::app::tabs::Reading { query, step: Some(index), ..Default::default() };
                 None
             }
-            // The rows of a statement before the last: kept as its own result, up to its limit
-            // (past it the statement still runs to its end; the rest of its rows are dropped).
-            DbEvent::StepRows { index, columns, rows, more, .. } => {
+            // The rows of a statement before the last, or of a result set of a batch sent apart
+            // (`SetRows`): kept as its own result, up to its limit (past it the statement still
+            // runs to its end; the rest of its rows are dropped). The latter is no plan, and
+            // nothing of it is said as the statement's outcome.
+            ev @ (DbEvent::StepRows { .. } | DbEvent::SetRows { .. }) => {
+                let (key, step, columns, rows, more) = match ev {
+                    DbEvent::SetRows { index, set, columns, rows, more, .. } => {
+                        (ResultKey { statement: index, set }, false, columns, rows, more)
+                    }
+                    DbEvent::StepRows { index, columns, rows, more, .. } => {
+                        (ResultKey::first(index), true, columns, rows, more)
+                    }
+                    _ => return,
+                };
+                let index = key.statement;
                 let classes = page_classes(&mut t.exec);
                 if columns.is_some() && t.exec.replace_pending {
                     t.drop_rows();
                 }
-                let count = match (columns, t.exec.steps.get_mut(&index)) {
-                    (Some(cols), _) => {
-                        if let Some((plan, source, format)) = crate::app::plan::plan_of(&cols, &rows, more, explain) {
+                let (values, text) = (t.exec.values.clone(), t.exec.text.clone());
+                let count = match columns {
+                    Some(cols) => {
+                        if let Some((plan, source, format)) =
+                            crate::app::plan::plan_of(&cols, &rows, more, explain).filter(|_| step)
+                        {
                             t.exec.plan =
                                 Some(crate::app::plan::PlanTab::new(plan, t.exec.query_id, index, &source, format));
                         }
@@ -828,29 +852,43 @@ impl App {
                         let sql = t.exec.run.statements.get(index).map_or("", |s| s.sql.as_str());
                         ask_style = rs.first_styled(t.exec.text.as_ref(), sql, risk, &mut self.query_seq);
                         rs.edit.bind(bound);
+                        // A set sent apart is only read: a later one's statement is its whole
+                        // batch, and a first one came so because its batch failed.
+                        if !step {
+                            use datarig_core::driver::keys::NotInsertable;
+                            let why = crate::app::edit::Why::Rows(datarig_core::edit::ReadOnly::Source(
+                                NotInsertable::NotSelect,
+                            ));
+                            rs.edit.target = crate::app::edit::Target::ReadOnly { why, retry: false };
+                        }
                         let n = rs.rows.len();
                         let grid = GridState::paged(page_size, t.grid.page_rows);
-                        t.exec.steps.insert(index, crate::app::tabs::Parked { rs, grid });
+                        t.exec.steps.insert(key, crate::app::tabs::Parked { rs, grid });
                         n
                     }
-                    (None, Some(p)) => {
-                        let rs = &mut p.rs;
-                        rs.read_in.page(t.exec.values.as_ref());
-                        rs.text_page(t.exec.text.as_ref());
-                        if rs.more {
-                            let read = rs.rows.len();
-                            rs.classes_page(read, classes.as_ref());
-                            rs.more = match rs.rows.append(rows) {
-                                Ok(a) => more && !a.capped,
-                                Err(_) => false,
-                            };
-                            p.grid.rows_came(read, rs.rows.len() - read);
+                    // Its next page, wherever it is now (shown or parked); a held answer's last
+                    // rows before its batch failed too (set 0 without columns).
+                    None => match t.rows_of_mut(key) {
+                        Some((rs, grid)) => {
+                            rs.read_in.page(values.as_ref());
+                            rs.text_page(text.as_ref());
+                            if rs.more {
+                                let read = rs.rows.len();
+                                rs.classes_page(read, classes.as_ref());
+                                rs.more = match rs.rows.append(rows) {
+                                    Ok(a) => more && !a.capped,
+                                    Err(_) => false,
+                                };
+                                grid.rows_came(read, rs.rows.len() - read);
+                            }
+                            rs.rows.len()
                         }
-                        rs.rows.len()
-                    }
-                    (None, None) => 0,
+                        None => 0,
+                    },
                 };
-                t.exec.run.step_rows(index, count as u64, more);
+                if step {
+                    t.exec.run.step_rows(index, count as u64, more);
+                }
                 None
             }
             DbEvent::Finished { index, outcome, elapsed, .. } => {
@@ -1026,7 +1064,7 @@ impl App {
                     (t.grid.col, t.grid.x_off) = (col, x_off);
                 }
                 t.exec.origin = origin;
-                t.exec.shown = t.exec.run.len().checked_sub(1);
+                t.exec.shown = t.exec.run.len().checked_sub(1).map(ResultKey::first);
                 // A table tab's rows are of the query its run sent, if it sent one.
                 if let Some(tq) = t.doc.table_query.as_mut() {
                     landed = tq.first_page(query);
@@ -1036,7 +1074,7 @@ impl App {
                 t.exec.view =
                     if charted { crate::app::tabs::ResultView::Chart } else { crate::app::tabs::ResultView::Rows };
                 if let Some((plan, source, format)) = plan {
-                    let (query, index) = (t.exec.query_id, t.exec.shown.unwrap_or(0));
+                    let (query, index) = (t.exec.query_id, t.exec.shown.map_or(0, |k| k.statement));
                     t.exec.plan = Some(crate::app::plan::PlanTab::new(plan, query, index, &source, format));
                     t.exec.view = crate::app::tabs::ResultView::Plan;
                 }
@@ -1135,7 +1173,7 @@ impl App {
                 // A plan whose rows came in more than one page (SQLite's steps, more than a
                 // page holds): read once the last page is here.
                 if stop.is_none() && !t.is_table() && t.exec.plan.is_none() {
-                    let index = t.exec.shown.unwrap_or(0);
+                    let index = t.exec.shown.map_or(0, |k| k.statement);
                     let plan = t.answer_rows_mut().filter(|(rs, _)| !rs.more).and_then(|(rs, _)| {
                         let n = rs.rows.len();
                         let rows: Option<Vec<Vec<datarig_core::driver::Cell>>> = (n
@@ -1216,7 +1254,12 @@ impl App {
                 let elsewhere = cancelled && t.exec.running.is_some_and(|r| r.cancelling.is_none());
                 fetch_failed = was_fetch;
                 t.exec.running = None;
-                if was_fetch {
+                // The answer's last rows came before the failure (SQL Server's set 0): it is
+                // complete, nothing is left to page.
+                let complete = was_fetch && t.answer_rows_mut().is_some_and(|(rs, _)| !rs.more);
+                if complete {
+                    t.exec.paging = Paging::None;
+                } else if was_fetch {
                     // The portal is gone, the rows fetched stay, and whether the server has
                     // more is unknown (not absent): the next page goes the way of a closed
                     // portal (run again when the allowlist lets it, else refused), and the

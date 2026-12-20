@@ -64,9 +64,14 @@ a batch is checked as on any engine, and the batch asks or is refused when one o
 `GO` line with a count (`GO 2`) is refused, as is one with more on it or one inside a string or
 a comment, and nothing of the text is sent ([SQL editor](editor.md#running-statements)).
 
-**Several result sets.** A batch that gives several result sets shows the first, and says how
-many more were read and not shown. Showing them all is
-[#705](https://github.com/DokaDev/datarig/issues/705).
+**Several result sets.** Every result set of a batch (a procedure's too, `sp_help`) gets a result
+tab of its own, in the order the server sent them, an empty one included: `Result 1` for the
+first, `Result 1.2` and `Result 1.3` for the sets after it. The first set is the
+batch's result as on any engine: it pages, and it can be edited when it reads one table. The
+sets after it are read whole and only read: they cannot be edited, and their statement is the
+whole batch. A batch shows its first 100 result sets; the ones past them are read and not
+shown, and a note says how many. When a batch fails partway, the sets it gave before the error
+stay.
 
 **Lookups never wait for a lock.** The explorer's lookups (the schemas, the tables of a schema,
 a table's structure, the keys, a DDL) never wait inside the server for another session's lock.
@@ -112,8 +117,8 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 | Databases | Yes | Every database the login may open; a tab moves with `:use`. A typed `USE` is refused. |
 | Read-only profiles | Yes | When the login's permissions prove it can write nothing, checked as each session opens. |
 | Read tables and run statements | Yes | One `GO` batch at a time, each statement judged by SQL Server's own rules; `GO 2` is refused. |
-| Paging | Yes | With `paging = "no_hold"` (the default) a plain read's request ends after its first page, and the next page runs it again and skips the rows you have ([Paging and locks](environments.md#paging-and-locks)). A write that returns rows (`OUTPUT`), a procedure's result and every result inside a transaction (with `IMPLICIT_TRANSACTIONS ON` too) are held: datarig reads them to their end at once, since a held request keeps its statement's locks. |
-| Several result sets | Partly | The first is shown, and the rest are counted in a note. |
+| Paging | Yes | With `paging = "no_hold"` (the default) a plain read's request ends after its first page, and the next page runs it again and skips the rows you have ([Paging and locks](environments.md#paging-and-locks)). A batch of several statements, a write that returns rows (`OUTPUT`), a procedure's result and every result inside a transaction (with `IMPLICIT_TRANSACTIONS ON` too) are held: datarig reads them to their end at once, since a held request keeps its statement's locks. |
+| Several result sets | Yes | Each gets a result tab; the sets after the first are read-only, and past 100 they are counted in a note. |
 | Filter a table | Yes | `LIKE` takes the case rule of the column's collation, which most often ignores case ([Filtering](filtering.md)). |
 | Export | Yes | CSV, JSON and SQL; a table whose key is whole numbers, decimals or Unicode text in chunks ([Export](export.md)). |
 | Copy as SQL | Partly | Text as Unicode strings (`N'…'`), bytes as `0x…`, dates and times with a `T`, a date alone as `CAST(N'…' AS date)`; a `sql_variant` value is refused (see Dates and `sql_variant` in SQL, above). |
@@ -239,5 +244,3 @@ rules on SQL Server:
 - Signing in other than with a SQL login
   ([#673](https://github.com/DokaDev/datarig/issues/673)).
 - The server monitor ([#672](https://github.com/DokaDev/datarig/issues/672)).
-- Every result set of a batch after the first
-  ([#705](https://github.com/DokaDev/datarig/issues/705)).

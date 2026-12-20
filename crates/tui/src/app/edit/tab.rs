@@ -236,7 +236,7 @@ impl App {
     pub(crate) fn changes_head(&self, m: &ChangesModel) -> (String, String, Option<String>) {
         let t = self.tab();
         let result = match t.exec.shown {
-            Some(i) => self.i18n.msg(&Msg::ResultsTabResult { n: (i + 1).to_string() }).to_string(),
+            Some(i) => t.result_label(&self.i18n, i),
             None => self.i18n.label(Label::ResultsTabRows).to_string(),
         };
         let table = match rows_of(t).map(|rs| &rs.edit.target) {
@@ -277,7 +277,7 @@ impl App {
     pub(crate) fn changes_note(&self) -> Option<String> {
         let t = self.tab();
         let (i, p) = t.exec.steps.iter().find(|(_, p)| !p.rs.edit.batch.is_empty())?;
-        let result = self.i18n.msg(&Msg::ResultsTabResult { n: (i + 1).to_string() }).to_string();
+        let result = t.result_label(&self.i18n, *i);
         let count = p.rs.edit.batch.counts().total() as u64;
         Some(self.i18n.msg(&Msg::ChangesOtherPending { result, count }).to_string())
     }

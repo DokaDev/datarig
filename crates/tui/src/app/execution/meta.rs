@@ -466,6 +466,7 @@ impl App {
             | DbEvent::RepeatChecked { .. }
             | DbEvent::Started { .. }
             | DbEvent::StepRows { .. }
+            | DbEvent::SetRows { .. }
             | DbEvent::Finished { .. }
             | DbEvent::Stopping { .. }
             | DbEvent::CancelRefused { .. }

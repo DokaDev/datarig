@@ -380,7 +380,7 @@ fn a_parked_result_keeps_its_own_changes() {
     h.app.focus = Focus::Results;
     // The first statement's result.
     h.keys("H");
-    assert_eq!(h.app.tab().exec.shown, Some(0));
+    assert_eq!(h.app.tab().exec.shown, Some(datarig_tui::app::tabs::ResultKey::first(0)));
     h.keys("le");
     structure(&mut h, Ok(users_structure()));
     h.type_text("!");
@@ -388,7 +388,7 @@ fn a_parked_result_keeps_its_own_changes() {
     assert_eq!(value(&h, 0, 1), Some(Value::Text("a@x!".into())));
     // The second one has none; back on the first, its change is there.
     h.keys("L");
-    assert_eq!(h.app.tab().exec.shown, Some(1));
+    assert_eq!(h.app.tab().exec.shown, Some(datarig_tui::app::tabs::ResultKey::first(1)));
     assert!(edits(&h).batch.is_empty());
     h.keys("H");
     assert_eq!(value(&h, 0, 1), Some(Value::Text("a@x!".into())));
@@ -2679,4 +2679,52 @@ fn a_pg_null_pasted_into_a_result_read_in_other_settings_is_pasted() {
     let said = said_text(&mut h);
     assert!(said.starts_with("Pasted the copied cells"), "{said}");
     assert_eq!(value(&h, 0, 2), Some(Value::Null));
+}
+
+/// A later result set of a batch (`SetRows`) is only read: an edit key on it asks for nothing
+/// and says why, even when its batch reads one table; the batch's first set stays editable.
+#[test]
+fn a_later_result_set_of_a_batch_is_read_only() {
+    let mut h = Harness::connected(Lang::En);
+    h.db(DbEvent::Keys(Ok(shop_keys())));
+    h.app.run(vec!["SELECT id, email, nickname FROM shop.users".into()]);
+    let id = h.app.tab().exec.query_id;
+    h.db(DbEvent::SetRows { id, index: 0, set: 1, columns: Some(users_columns()), rows: users_rows(), more: false });
+    h.db(DbEvent::Page {
+        id,
+        columns: Some(users_columns()),
+        rows: users_rows(),
+        more: false,
+        elapsed: Duration::ZERO,
+    });
+    h.app.focus = Focus::Results;
+    h.sent();
+    h.keys("L");
+    assert_eq!(h.app.tab().exec.shown, Some(datarig_tui::app::tabs::ResultKey { statement: 0, set: 1 }));
+    h.keys("le");
+    assert!(asked(&mut h).is_empty(), "nothing is asked for a later set");
+    assert!(matches!(edits(&h).target, Target::ReadOnly { .. }), "{:?}", edits(&h).target);
+    assert!(h.app.tab().cell_edit.is_none());
+    // The first set: its table's structure is asked for, as for any result.
+    h.keys("H");
+    h.keys("e");
+    assert_eq!(asked(&mut h), [("shop".to_string(), "users".to_string())]);
+}
+
+/// The first set of a batch that failed after it (it came as set 0 of `SetRows`) is only read:
+/// whatever its statement, an edit key on it asks for nothing.
+#[test]
+fn the_first_set_of_a_failed_batch_is_read_only() {
+    let mut h = Harness::connected(Lang::En);
+    h.db(DbEvent::Keys(Ok(shop_keys())));
+    h.app.run(vec!["SELECT id, email, nickname FROM shop.users".into()]);
+    let id = h.app.tab().exec.query_id;
+    h.db(DbEvent::SetRows { id, index: 0, set: 0, columns: Some(users_columns()), rows: users_rows(), more: false });
+    h.db(DbEvent::Failed { id, error: DbError::from("Msg 8134: Divide by zero"), cancelled: false });
+    h.app.tab_mut().show_result(datarig_tui::app::tabs::ResultKey::first(0));
+    h.app.focus = Focus::Results;
+    h.sent();
+    h.keys("le");
+    assert!(asked(&mut h).is_empty(), "nothing is asked for");
+    assert!(matches!(edits(&h).target, Target::ReadOnly { .. }), "{:?}", edits(&h).target);
 }

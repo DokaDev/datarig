@@ -345,7 +345,7 @@ pub struct AsPlan {
     binding: u64,
     generation: u64,
     query: u64,
-    index: Option<usize>,
+    index: Option<super::tabs::ResultKey>,
     /// The statement of the result, and what runs.
     sql: String,
     json: String,
@@ -380,7 +380,7 @@ impl AsPlan {
 /// would be asked again in, the tab's server's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextPlan {
-    key: (TabId, u64, Option<usize>, bool, usize, Option<ExplainFormat>),
+    key: (TabId, u64, Option<super::tabs::ResultKey>, bool, usize, Option<ExplainFormat>),
     explain: bool,
     rewritable: bool,
 }
@@ -475,8 +475,9 @@ impl App {
         }
         let sql = t.shown_sql();
         let dialect = self.tab_dialect(t.id);
-        let explain = t.exec.shown.is_some()
-            && t.exec.plan.as_ref().is_none_or(|p| Some(p.index) != t.exec.shown)
+        // A later result set of a batch is no plan to ask again.
+        let explain = t.exec.shown.is_some_and(|k| k.set == 0)
+            && t.exec.plan.as_ref().is_none_or(|p| Some(super::tabs::ResultKey::first(p.index)) != t.exec.shown)
             && explains_statement(sql, dialect, format);
         // Rows of an earlier run (statements ran since) or of a run of several are not asked
         // again: no offer.
@@ -545,12 +546,14 @@ impl App {
         use super::tabs::ResultView;
         let t = self.tab();
         let log = t.rows_log();
-        let is_plan = |i: usize| t.exec.plan.as_ref().is_some_and(|p| p.index == i);
+        let is_plan =
+            |i: super::tabs::ResultKey| i.set == 0 && t.exec.plan.as_ref().is_some_and(|p| p.index == i.statement);
         let (dialect, format) = (self.tab_dialect(t.id), self.tab_explain(t.id));
-        let text_plan = t
-            .result_tabs()
-            .into_iter()
-            .any(|i| !is_plan(i) && log.statements.get(i).is_some_and(|s| explains_statement(&s.sql, dialect, format)));
+        let text_plan = t.result_tabs().into_iter().any(|i| {
+            !is_plan(i)
+                && i.set == 0
+                && log.statements.get(i.statement).is_some_and(|s| explains_statement(&s.sql, dialect, format))
+        });
         if text_plan && !self.results_shown() {
             let key = self.key_or_commands(Action::Panel(super::action::PanelAction::Toggle));
             Off::new(Label::MenuOffPlanHidden, Notice::new(Msg::PlanAsPlanShowFirst { key }, Level::Info))

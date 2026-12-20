@@ -1,7 +1,8 @@
 //! Paging without holding (`PagingMode::NoHold`) against a real SQL Server: a plain read's first
 //! page comes after `Released`, its request ended (another session may change the table it read
 //! between two pages), and the next pages come from running it again (`Resume`). A result inside
-//! a transaction, one paged with holding and a write's are held as before.
+//! a transaction, one paged with holding, a write's and a batch of several statements (its later
+//! result sets) are held as before.
 //!
 //! `DATARIG_TEST_MSSQL_URL` and `DATARIG_TEST_MSSQL_ADMIN_URL` as for `integration_mssql.rs`;
 //! unset, each test prints `SKIPPED` (with `DATARIG_REQUIRE_MSSQL=1` it fails instead). Only
@@ -276,5 +277,58 @@ async fn a_write_that_returns_rows_is_held_and_only_a_repeatable_read_runs_again
     }
     let (rows, _, _) = page(&run(&session, &mut rx, 5, &sum, PagingMode::NoHold).await);
     assert_eq!(rows, vec![vec![all]], "the write did not run again");
+    session.close();
+}
+
+/// Every event of run `id` from its first answer on, its first set fetched to its end: the
+/// first set's rows in all, the later sets' (set, rows), whether `Released` came, and the end
+/// (`Page` with no more, or `Failed`).
+async fn to_end(
+    session: &Session,
+    rx: &mut UnboundedReceiver<DbEvent>,
+    id: u64,
+    sql: &str,
+) -> (usize, Vec<(u32, usize)>, bool, DbEvent) {
+    let mut events = run(session, rx, id, sql, PagingMode::NoHold).await;
+    let (mut first, mut later, mut released) = (0, Vec::new(), false);
+    loop {
+        let mut more = false;
+        for e in events {
+            match e {
+                DbEvent::Released { .. } => released = true,
+                DbEvent::Page { rows, more: true, .. } => (first, more) = (first + rows.len(), true),
+                DbEvent::SetRows { set: 0, rows, .. } => first += rows.len(),
+                DbEvent::SetRows { set, rows, .. } => later.push((set, rows.len())),
+                DbEvent::Page { ref rows, more: false, .. } => return (first + rows.len(), later, released, e),
+                e @ DbEvent::Failed { .. } => return (first, later, released, e),
+                _ => {}
+            }
+        }
+        assert!(more, "the run goes on");
+        session.send(DbCommand::FetchMore { id });
+        events = answer(rx, id).await;
+    }
+}
+
+/// Paged without holding, a batch of several statements is held all the same: stopping its
+/// request after the first page would lose its later result sets. Its first set longer than a
+/// page comes whole, the later set before its last page; a failure after them keeps every row
+/// the server sent. A read of one statement is still released.
+#[tokio::test]
+async fn a_batch_of_several_result_sets_is_held_without_holding_paging() {
+    let Some(env) = env("a_batch_of_several_result_sets_is_held_without_holding_paging") else { return };
+    let (session, mut rx) = open(&env.url).await;
+    let big = "SELECT TOP 250 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_columns";
+    let (first, later, released, end) = to_end(&session, &mut rx, 1, &format!("{big}; SELECT 9 AS z")).await;
+    assert_eq!((first, later, released), (250, vec![(1, 1)], false), "{end:?}");
+    assert!(matches!(end, DbEvent::Page { more: false, .. }), "{end:?}");
+    let sql = format!("{big}; SELECT 1 AS one; SELECT 1 / 0 AS z");
+    let (first, later, released, end) = to_end(&session, &mut rx, 2, &sql).await;
+    assert_eq!((first, released), (250, false), "every row of the first set: {end:?}");
+    assert_eq!(later.first(), Some(&(1, 1)), "{later:?}");
+    assert!(matches!(end, DbEvent::Failed { cancelled: false, .. }), "{end:?}");
+    let events = run(&session, &mut rx, 3, big, PagingMode::NoHold).await;
+    let (rows, more, released) = page(&events);
+    assert_eq!((rows.len(), more, released), (100, true, true), "one statement: released");
     session.close();
 }

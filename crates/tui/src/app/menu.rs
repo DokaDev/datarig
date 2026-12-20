@@ -305,7 +305,7 @@ pub enum MenuTarget {
         tab: TabId,
         binding: u64,
         query: u64,
-        shown: Option<usize>,
+        shown: Option<super::tabs::ResultKey>,
         view: ResultView,
         cell: Option<(usize, usize)>,
         range: Option<((usize, usize), crate::widgets::grid::Shape)>,

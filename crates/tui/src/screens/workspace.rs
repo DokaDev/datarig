@@ -3,7 +3,7 @@
 
 use crate::app::action::Action;
 use crate::app::hover::PointerOn;
-use crate::app::tabs::{DdlState, ResultView};
+use crate::app::tabs::{DdlState, ResultKey, ResultView};
 use crate::app::tips::{Place, STEPS};
 use crate::app::{App, Focus, Layout, Paging, Results};
 use crate::keymap::Ctx;
@@ -499,7 +499,7 @@ fn draw_strip(app: &mut App, area: Rect, bg: Color, buf: &mut Buffer) {
     use crate::widgets::grid::TxMark;
     buf.set_style(area, Style::new().bg(bg));
     let t = app.tab();
-    let active = |(i, view): (Option<usize>, ResultView)| match (t.exec.view, i) {
+    let active = |(i, view): (Option<ResultKey>, ResultView)| match (t.exec.view, i) {
         (ResultView::Rows, Some(i)) => t.exec.shown == Some(i) && matches!(t.results, Results::Rows(_)),
         (shown, None) => shown == view,
         _ => false,
@@ -525,16 +525,17 @@ fn draw_strip(app: &mut App, area: Rect, bg: Color, buf: &mut Buffer) {
         Results::Rows(rs) => rs.edit.tab_shows(),
         _ => None,
     };
-    type Item = ((Option<usize>, ResultView), String);
+    type Item = ((Option<ResultKey>, ResultView), String);
     let labels = |short: bool| -> Vec<Item> {
         let mut v: Vec<Item> = tabs
             .iter()
             .map(|&i| {
-                let n = (i + 1).to_string();
-                (
-                    (Some(i), ResultView::Rows),
-                    if short { n } else { app.i18n.msg(&Msg::ResultsTabResult { n }).to_string() },
-                )
+                // Short: the number alone (`3`, `3.2`).
+                let n = match i.set {
+                    0 => (i.statement + 1).to_string(),
+                    set => format!("{}.{}", i.statement + 1, set + 1),
+                };
+                ((Some(i), ResultView::Rows), if short { n } else { t.result_label(&app.i18n, i) })
             })
             .collect();
         if v.is_empty() {

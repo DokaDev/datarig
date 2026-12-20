@@ -240,6 +240,22 @@ pub enum SessionState {
     Lost,
 }
 
+/// Which row result of a run: result set `set` of statement `statement` (0: the statement's
+/// first, its own result; a later one is a SQL Server batch's, only read). Ordered as the run
+/// went: by statement, then set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ResultKey {
+    pub statement: usize,
+    pub set: u32,
+}
+
+impl ResultKey {
+    /// The first result set of statement `statement`.
+    pub fn first(statement: usize) -> Self {
+        Self { statement, set: 0 }
+    }
+}
+
 /// A row result that is not the one shown, with its own place in the grid.
 pub struct Parked {
     pub rs: crate::widgets::grid::ResultSet,
@@ -304,13 +320,13 @@ pub struct TabSession {
     pub paging: Paging,
     /// The statements of the last run and what each one did.
     pub run: super::runlog::RunLog,
-    /// The row results of the run they came from that are not shown now, by the statement's
-    /// index in that run (one result tab each). The shown one is the tab's
+    /// The row results of the run they came from that are not shown now, by statement and
+    /// result set in that run (one result tab each). The shown one is the tab's
     /// `results`. Each has its own store, which spills like the result's; past its limit the
-    /// rest of a statement's rows are read and dropped.
-    pub steps: std::collections::BTreeMap<usize, Parked>,
-    /// The statement whose rows the tab's `results` holds, when it holds rows.
-    pub shown: Option<usize>,
+    /// rest of a result's rows are read and dropped.
+    pub steps: std::collections::BTreeMap<ResultKey, Parked>,
+    /// The result whose rows the tab's `results` holds, when it holds rows.
+    pub shown: Option<ResultKey>,
     /// What the results pane shows: a row result (the tab's `results`) or the Messages of the
     /// last run.
     pub view: ResultView,
@@ -911,14 +927,15 @@ impl Tab {
         self.exec.kept_log.as_ref().unwrap_or(&self.exec.run)
     }
 
-    /// The statement whose rows the tab's `results` holds (empty when it holds none).
+    /// The statement whose rows the tab's `results` holds (empty when it holds none): a whole
+    /// batch for a later result set of it.
     pub fn shown_sql(&self) -> &str {
-        self.exec.shown.and_then(|i| self.rows_log().statements.get(i)).map_or("", |s| s.sql.as_str())
+        self.exec.shown.and_then(|k| self.rows_log().statements.get(k.statement)).map_or("", |s| s.sql.as_str())
     }
 
-    /// The statements that have a row result, in their order (the result tabs).
-    pub fn result_tabs(&self) -> Vec<usize> {
-        let mut v: Vec<usize> = self.exec.steps.keys().copied().collect();
+    /// The row results, in their order (the result tabs).
+    pub fn result_tabs(&self) -> Vec<ResultKey> {
+        let mut v: Vec<ResultKey> = self.exec.steps.keys().copied().collect();
         if let (Some(i), super::Results::Rows(_)) = (self.exec.shown, &self.results) {
             v.push(i);
         }
@@ -932,8 +949,18 @@ impl Tab {
         matches!(&self.results, super::Results::Rows(rs) if rs.edit.tab_shows().is_some())
     }
 
-    /// Show the row result of statement `i` (the shown one is parked with its grid first).
-    pub fn show_result(&mut self, i: usize) {
+    /// The name result `key` goes by: `Result 3` for statement 3's first result set (the number
+    /// Messages gives the statement), `Result 3.2` for its second.
+    pub fn result_label(&self, i18n: &datarig_i18n::I18n, key: ResultKey) -> String {
+        let n = (key.statement + 1).to_string();
+        match key.set {
+            0 => i18n.msg(&datarig_i18n::Msg::ResultsTabResult { n }).to_string(),
+            set => i18n.msg(&datarig_i18n::Msg::ResultsTabResultSet { n, set: (set + 1).to_string() }).to_string(),
+        }
+    }
+
+    /// Show row result `i` (the shown one is parked with its grid first).
+    pub fn show_result(&mut self, i: ResultKey) {
         self.exec.view = ResultView::Rows;
         if self.exec.shown == Some(i) && matches!(self.results, super::Results::Rows(_)) {
             return;
@@ -995,7 +1022,8 @@ impl Tab {
             return;
         }
         let answered = self.exec.kept_log.is_none()
-            && self.exec.shown.is_some_and(|i| i + 1 == self.exec.run.len())
+            && self.exec.shown.is_some()
+            && self.exec.shown == self.answer_index()
             && matches!(self.results, super::Results::Rows(_));
         let last = self.result_tabs().last().copied().filter(|_| self.exec.kept_log.is_none());
         match last {
@@ -1008,7 +1036,7 @@ impl Tab {
         }
         // The rows shown are a plan: the plan instead.
         if self.exec.view == ResultView::Rows
-            && self.exec.plan.as_ref().is_some_and(|p| Some(p.index) == self.exec.shown)
+            && self.exec.plan.as_ref().is_some_and(|p| Some(ResultKey::first(p.index)) == self.exec.shown)
         {
             self.exec.view = ResultView::Plan;
         }
@@ -1253,17 +1281,17 @@ impl Tab {
         }
     }
 
-    /// The row result of statement `i` and its grid, shown or parked.
-    pub fn rows_of_mut(&mut self, i: usize) -> Option<(&mut crate::widgets::grid::ResultSet, &mut GridState)> {
+    /// Row result `i` and its grid, shown or parked.
+    pub fn rows_of_mut(&mut self, i: ResultKey) -> Option<(&mut crate::widgets::grid::ResultSet, &mut GridState)> {
         match (&mut self.results, self.exec.shown) {
             (super::Results::Rows(rs), Some(s)) if s == i => Some((rs, &mut self.grid)),
             _ => self.exec.steps.get_mut(&i).map(|p| (&mut p.rs, &mut p.grid)),
         }
     }
 
-    /// The statement whose rows page (the last one of their run).
-    pub fn answer_index(&self) -> Option<usize> {
-        self.rows_log().len().checked_sub(1)
+    /// The result whose rows page: the first result set of the last statement of their run.
+    pub fn answer_index(&self) -> Option<ResultKey> {
+        self.rows_log().len().checked_sub(1).map(ResultKey::first)
     }
 
     /// The text of that statement.

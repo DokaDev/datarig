@@ -1412,7 +1412,7 @@ impl App {
     }
 
     /// Where each result tab of the strip was drawn last, and what it shows (tests click them).
-    pub fn strip_hits(&self) -> Vec<(u16, u16, Option<usize>, tabs::ResultView)> {
+    pub fn strip_hits(&self) -> Vec<(u16, u16, Option<tabs::ResultKey>, tabs::ResultView)> {
         self.pointer.strip_hits.clone()
     }
 
