@@ -2022,6 +2022,12 @@ pub enum DbEvent {
     /// Whether a transaction is open on the session's connection (an explicit `BEGIN` block,
     /// or the implicit one that holds a result's portal open).
     TxOpen(bool),
+    /// How many levels the open transaction block has, when more than one may be (SQL Server's
+    /// `@@TRANCOUNT`: a `BEGIN TRANSACTION` inside it adds one, and only the outermost `COMMIT`
+    /// ends it): sent after the `Block(true)` that opened it when it opened with more than one,
+    /// and whenever the number changed while it stays open. A block of a driver that never
+    /// sends it has one level.
+    TxLevels(u32),
     /// Whether the user's own transaction block (a `BEGIN` the user ran) is open: `TxOpen`
     /// also counts the transaction that holds a result's portal open, this does not
     /// (a result read inside the user's block is labelled so, and its portal is never

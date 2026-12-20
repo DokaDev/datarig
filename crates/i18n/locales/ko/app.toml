@@ -142,6 +142,7 @@
 "status.autocommit_off" = "autocommit 꺼짐 (세션)"
 "status.tx_idle" = "유휴 {time}"
 "status.tx_holding_locks" = "잠금 유지 중"
+"status.tx_levels" = "{count}단계 (@@TRANCOUNT)"
 "quit.tx_tabs" = "{count}개 탭에 트랜잭션이 열려 있습니다. 종료하면 롤백되어 커밋하지 않은 변경은 사라집니다."
 "dialog.button.keep_editing" = "계속 편집"
 "dialog.button.discard" = "버리기"

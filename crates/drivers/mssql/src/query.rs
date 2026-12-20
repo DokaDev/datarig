@@ -312,11 +312,18 @@ async fn statement(s: &mut Served, id: u64, index: usize, shape: Shape, sql: &st
             s.tx_after_ran(id, sql);
             s.textsize_after(sql);
             s.implicit_after(sql);
+            let levels = s.levels_after(sql).await;
             if let Some(info) = info {
                 s.io.send(DbEvent::Info { id, index, info });
             }
             s.io.send(answer(start.elapsed()));
-            Ran::Went
+            match levels {
+                Ok(()) => Ran::Went,
+                Err(error) => {
+                    s.io.send(DbEvent::Lost { error });
+                    Ran::Stop(Next::End)
+                }
+            }
         }
         Response::Capped { columns, rows } => {
             // A read: the rest of its response is stopped.
@@ -570,18 +577,25 @@ async fn held_end(s: &mut Served, id: u64, index: usize, sql: &str, held: Held) 
             };
         }
     };
-    if held.stop {
-        if s.stop(id, &DbError::Closed).await.is_none() {
-            return Next::End;
-        }
-    } else {
-        s.tx_after_ran(id, sql);
+    if held.stop && s.stop(id, &DbError::Closed).await.is_none() {
+        return Next::End;
     }
+    let levels = match held.stop {
+        true => Ok(()),
+        false => {
+            s.tx_after_ran(id, sql);
+            s.levels_after(sql).await
+        }
+    };
     if let Some((last, start)) = held.last {
         if let Some(info) = info(messages, sets) {
             s.io.send(DbEvent::Info { id, index, info });
         }
         s.io.send(DbEvent::Page { id, columns: None, rows: last.rows, more: false, elapsed: start.elapsed() });
+    }
+    if let Err(error) = levels {
+        s.io.send(DbEvent::Lost { error });
+        return Next::End;
     }
     held.then
 }

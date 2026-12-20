@@ -437,6 +437,21 @@ pub fn controls_tx(sql: &str) -> bool {
     }
 }
 
+/// Whether `sql` may change how many levels the open transaction has (`@@TRANCOUNT`):
+/// transaction control, a call of a procedure or of dynamic SQL (which may leave a level of its
+/// own), several statements, or a text not read as statements.
+pub fn may_change_levels(sql: &str) -> bool {
+    match statements(sql) {
+        Ok(stmts) => {
+            stmts.len() > 1
+                || stmts.iter().any(|ws| {
+                    statement(ws).class == Class::Tx || ws.first().is_some_and(|w| w.is_any(&["EXEC", "EXECUTE"]))
+                })
+        }
+        Err(_) => true,
+    }
+}
+
 /// The first word of each statement of `sql` as [`classify`] cuts them, upper case (`(` for one
 /// that starts with a parenthesis), and whether a variable comes right after it (`SET @x`);
 /// `None` when the text is not read as statements.

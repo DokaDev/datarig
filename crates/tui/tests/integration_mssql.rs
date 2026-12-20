@@ -1859,6 +1859,10 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
     let open = app.tab().exec.tx.clone().expect("the open transaction");
     assert_eq!((open.manual, open.changes, open.rows), (true, 1, 2));
     assert_eq!(value_of(&other, &mut orx, 2, &committed).await.as_deref(), Some("3"), "not seen by another session");
+    // A `BEGIN TRANSACTION` of the user's inside it: the status bar says the levels.
+    app.run(vec!["BEGIN TRANSACTION".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && a.tx_status().is_some_and(|s| s.contains("2 levels (@@TRANCOUNT)")))
+        .await;
     app.dispatch(Action::TxCommit);
     pump(&mut app, &mut rx, 30, |a| !a.tab_busy(a.tab().id) && !a.tab().exec.user_tx()).await;
     assert!(matches!(app.status.as_ref().map(|n| &n.msg), Some(Msg::TxCommitted { count: 1, .. })), "{:?}", app.status);

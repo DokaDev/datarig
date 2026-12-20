@@ -48,8 +48,9 @@ the first write of each transaction only.
 **SQL Server.** DDL is transactional, as on PostgreSQL. `BEGIN TRANSACTION` goes out as a
 request of its own right before the first write (put before the statement it would break one
 that must start its batch, such as `CREATE PROCEDURE`), so it costs one more round trip, on the
-first write of each transaction only. Your own `BEGIN TRANSACTION` inside it nests (`@@TRANCOUNT`
-2): commit (`c`) commits every level, and roll back (`r`) rolls back all of it, as a `ROLLBACK`
+first write of each transaction only. Your own `BEGIN TRANSACTION` inside it nests, and the
+status bar then shows the levels (`2 levels (@@TRANCOUNT)`; your own `COMMIT` ends only the
+innermost one): commit (`c`) commits every level, and roll back (`r`) rolls back all of it, as a `ROLLBACK`
 does. With `IMPLICIT_TRANSACTIONS ON` the server opens transactions by itself, as it always
 does with that setting.
 

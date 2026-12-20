@@ -142,6 +142,7 @@ fn said(events: &[DbEvent]) -> Vec<String> {
             DbEvent::ManualBegun { index, .. } => Some(format!("begun {index}")),
             DbEvent::ManualRolledBack { index, .. } => Some(format!("rolled back {index}")),
             DbEvent::Block(open) => Some(format!("block {open}")),
+            DbEvent::TxLevels(n) => Some(format!("levels {n}")),
             DbEvent::TxClosedBy { how, .. } => Some(format!("closed {how:?}")),
             DbEvent::TxEnded { outcome, .. } => Some(format!("ended {outcome:?}")),
             DbEvent::Done { .. } | DbEvent::Page { .. } => Some("answer".to_string()),
@@ -304,15 +305,19 @@ async fn ending_commits_every_level_and_a_closed_session_commits_nothing() {
 
     // Nested: the user's `BEGIN TRANSACTION` inside, a commit ends both levels.
     let events = manual(&session, &mut rx, 1, &[&format!("INSERT INTO {t} VALUES (1)"), "BEGIN TRANSACTION"]).await;
-    assert_eq!(said(&events), ["begun 0", "block true", "answer"]);
+    assert_eq!(said(&events), ["begun 0", "block true", "levels 2", "answer"]);
     assert_eq!(trancount(&session, &mut rx).await, "2");
+    // The user's `COMMIT` ends the inner level only: said, the transaction stays.
+    assert_eq!(said(&manual(&session, &mut rx, 11, &["COMMIT TRANSACTION"]).await), ["levels 1", "answer"]);
+    let events = manual(&session, &mut rx, 12, &["BEGIN TRANSACTION"]).await;
+    assert_eq!(said(&events), ["levels 2", "answer"]);
     assert_eq!(said(&end(&session, &mut rx, 2, true).await), ["ended Committed", "block false"]);
     assert_eq!(trancount(&session, &mut rx).await, "0");
     assert_eq!(committed(&admin, &mut arx, &t).await, "1");
     // `IMPLICIT_TRANSACTIONS`: the session's `BEGIN` makes two levels; both end.
     assert_eq!(said(&manual(&session, &mut rx, 3, &["SET IMPLICIT_TRANSACTIONS ON"]).await), ["answer"]);
     let events = manual(&session, &mut rx, 4, &[&format!("INSERT INTO {t} VALUES (2)")]).await;
-    assert_eq!(said(&events), ["begun 0", "block true", "answer"]);
+    assert_eq!(said(&events), ["begun 0", "block true", "levels 2", "answer"]);
     assert_eq!(said(&end(&session, &mut rx, 5, true).await), ["ended Committed", "block false"]);
     assert_eq!(committed(&admin, &mut arx, &t).await, "2");
     assert_eq!(said(&auto(&session, &mut rx, 6, &["SET IMPLICIT_TRANSACTIONS OFF"]).await), ["answer"]);
@@ -358,6 +363,25 @@ async fn a_cancelled_opening_statement_leaves_no_transaction() {
     assert!(!said(&events).iter().any(|s| s == "block true"), "never said open: {events:?}");
     assert_eq!(trancount(&session, &mut rx).await, "0");
     assert_eq!(committed(&admin, &mut arx, &t).await, "0");
+    session.close();
+    admin.close();
+}
+
+#[tokio::test]
+async fn levels_a_held_result_changed_are_said_once_it_ends() {
+    let Some(env) = env("levels_a_held_result_changed_are_said_once_it_ends") else { return };
+    let (session, mut rx) = open(&env.url).await;
+    let (admin, mut arx) = open(&env.admin).await;
+    let t = table("held");
+    made(&admin, &mut arx, &t).await;
+    let events = manual(&session, &mut rx, 1, &[&format!("INSERT INTO {t} VALUES (1)")]).await;
+    assert_eq!(said(&events), ["begun 0", "block true", "answer"]);
+    // A batch that adds a level and returns more rows than a page: held (inside the
+    // transaction), and ended by the next run.
+    let nested = "BEGIN TRANSACTION SELECT TOP 250 a.object_id FROM sys.all_columns a";
+    let events = manual(&session, &mut rx, 2, &[nested]).await;
+    assert_eq!(said(&events), ["answer", "levels 2"]);
+    assert_eq!(said(&end(&session, &mut rx, 3, true).await), ["ended Committed", "block false"]);
     session.close();
     admin.close();
 }

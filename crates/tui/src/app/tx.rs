@@ -77,6 +77,9 @@ pub struct OpenTx {
     /// commit. A change of the environment applies from the next transaction, as PostgreSQL's
     /// server limit set with it does.
     pub rollback: Option<Duration>,
+    /// How many levels it has, as the server said (SQL Server's `@@TRANCOUNT`; one for a
+    /// server whose transactions do not nest).
+    pub levels: u32,
 }
 
 impl OpenTx {
@@ -93,6 +96,7 @@ impl OpenTx {
             last_active_wall: began_wall,
             warned: false,
             rollback: None,
+            levels: 1,
         }
     }
 
@@ -531,6 +535,10 @@ impl App {
         }
         if tx.warned {
             parts.push(self.i18n.label(Label::StatusTxHoldingLocks).to_string());
+        }
+        // Nested: a `COMMIT` of the user's ends only the innermost level.
+        if tx.levels > 1 {
+            parts.push(self.i18n.msg(&Msg::StatusTxLevels { count: u64::from(tx.levels) }).to_string());
         }
         Some(parts.join(" · "))
     }
