@@ -10,7 +10,21 @@
 //! all of it). A transaction the server rolled back as a statement failed (`XACT_ABORT`, a
 //! deadlock, a batch-aborting error) is said so ([`DbEvent::TxClosedBy`]). A transaction the
 //! server dooms inside a batch is rolled back by the server when the batch ends, so none is left
-//! between two runs.
+//! between two runs. A transaction a statement ends that is not transaction control of the
+//! user's own (a procedure that commits, a doomed one rolled back as its batch ends) is said so
+//! too, with what the server reported.
+//!
+//! **Manual commit** ([`TxRule::Manual`](datarig_core::driver::TxRule)): right before a statement
+//! the app says may write, while no transaction is open, the session sends `BEGIN TRANSACTION`
+//! as a request of its own (put before the statement in its batch, it would break a statement
+//! that must start one, such as `CREATE PROCEDURE`), then the statement. The transaction is said
+//! open ([`DbEvent::ManualBegun`]) once the statement succeeded; when it fails, or the run fails
+//! later, the transaction is rolled back right after the run's answer
+//! ([`DbEvent::ManualRolledBack`]). No savepoint is set: a failure inside an open transaction is
+//! what the server makes of it (the statement undone, or the whole transaction rolled back by
+//! `XACT_ABORT` or a batch-aborting error, which a savepoint cannot stop), said as above.
+//! `DbCommand::EndTx` commits every level of the transaction (a `COMMIT` ends only the innermost
+//! of nested ones) or rolls it back.
 //!
 //! **Cancel.** A cancel belongs to its run ([`CancelMark`]): asked while the run waits, it stops
 //! it before it starts; asked while it runs, the session stops reading, sends TDS's attention
@@ -27,9 +41,13 @@
 use crate::connect::{Conn, db_error, not_waited};
 use crate::engine::capabilities;
 use crate::{apply, meta, own, query};
-use datarig_core::driver::{CancelMark, Canceller, DbCommand, DbError, DbEvent, ServerEnd, Session, SessionRole};
+use datarig_core::driver::{
+    CancelMark, Canceller, DbCommand, DbError, DbEvent, ServerEnd, Session, SessionRole, TxOutcome,
+};
+use datarig_core::driver::{TxRule, TxStep};
 use datarig_core::sql::risk::{Class, Classifier};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -100,6 +118,20 @@ pub(crate) struct Io {
     /// transaction by itself), as the statements it ran say; `None`: not known
     /// ([`Served::implicit_before`]).
     pub(crate) implicit: Option<bool>,
+    /// The run under manual commit going on, if one is.
+    pub(crate) manual: Option<Manual>,
+}
+
+/// A run under manual commit: the transaction it opened.
+#[derive(Default)]
+pub(crate) struct Manual {
+    /// The statement before which the session opened a transaction, not said yet: it is said
+    /// ([`DbEvent::ManualBegun`]) once the statement succeeded.
+    pub(crate) opening: Option<usize>,
+    /// The statement whose transaction the run opened.
+    pub(crate) opened: Option<usize>,
+    /// The run failed or was cancelled (its answer is a failure).
+    pub(crate) failed: AtomicBool,
 }
 
 /// What the session's `TEXTSIZE` lets the server send of a `varchar(max)`, `nvarchar(max)`,
@@ -137,6 +169,9 @@ pub(crate) enum Next {
 
 impl Io {
     pub(crate) fn send(&self, event: DbEvent) {
+        if let (DbEvent::Failed { .. }, Some(m)) = (&event, &self.manual) {
+            m.failed.store(true, Ordering::Relaxed);
+        }
         // A closed channel: the app dropped the session, and waits for nothing.
         let _ = self.events.send(event);
     }
@@ -217,6 +252,7 @@ impl Served {
             textsize: TextSize::Whole,
             // The session was opened with `SESSION_OPTIONS`, which set it off.
             implicit: Some(false),
+            manual: None,
         };
         Self { conn, io, database, read_only: false }
     }
@@ -268,16 +304,40 @@ impl Served {
     pub(crate) fn tx_after(&mut self, id: u64) {
         let _ = self.conn.take_transaction_events();
         let open = self.conn.in_transaction();
-        self.tx_now(id, open, false);
+        self.tx_now(id, open, None);
     }
 
-    /// The transaction is `open` now; `rolled_back`: the server ended it as a statement failed.
-    fn tx_now(&mut self, id: u64, open: bool, rolled_back: bool) {
+    /// As [`Served::tx_after`], after statement `sql` of the user's: a transaction said open
+    /// that it ended without being transaction control of its own (a procedure that commits, a
+    /// doomed transaction the server rolled back as the batch ended) is said ended by the
+    /// server, as the server reported it.
+    pub(crate) fn tx_after_ran(&mut self, id: u64, sql: &str) {
+        let events = self.conn.take_transaction_events();
+        let open = self.conn.in_transaction();
+        let ended = (!datarig_core::sql::risk::mssql::controls_tx(sql)).then(|| ended_as(&events, ServerEnd::Unknown));
+        self.tx_now(id, open, ended);
+    }
+
+    /// The transaction is `open` now; `ended`: how the server ended it, to be said when it was
+    /// said open ([`DbEvent::TxClosedBy`]; a statement failed, or one that is not transaction
+    /// control ended it). One the run opened for manual commit is said open only once its statement succeeded
+    /// ([`Manual::opening`]): after a failure it is left unsaid, to be rolled back.
+    fn tx_now(&mut self, id: u64, open: bool, ended: Option<ServerEnd>) {
         if open == self.io.open {
             return;
         }
-        if !open && rolled_back {
-            self.io.send(DbEvent::TxClosedBy { id, how: ServerEnd::RolledBack });
+        if open
+            && let Some(m) = &mut self.io.manual
+            && let Some(index) = m.opening
+        {
+            if m.failed.load(Ordering::Relaxed) {
+                return;
+            }
+            m.opening = None;
+            self.io.send(DbEvent::ManualBegun { id, index });
+        }
+        if !open && let Some(how) = ended {
+            self.io.send(DbEvent::TxClosedBy { id, how });
         }
         self.io.open = open;
         self.io.send(DbEvent::Block(open));
@@ -317,13 +377,147 @@ impl Served {
     /// when it changed. Why the session is lost, when it is.
     pub(crate) async fn settle(&mut self, id: u64) -> Result<(), DbError> {
         let n = query::trancount(&mut self.conn).await?;
-        self.tx_now(id, n > 0, false);
+        let _ = self.conn.take_transaction_events();
+        self.tx_now(id, n > 0, None);
         Ok(())
     }
 
     /// Whether a transaction is open, as last said.
     pub(crate) fn tx_open(&self) -> bool {
         self.io.open
+    }
+
+    /// Opens a transaction for manual commit right before statement `index` of run `id`: `BEGIN
+    /// TRANSACTION` as a request of its own, which must leave one open
+    /// ([`DbError::TxNotOpened`] otherwise, and the statement is not sent). Said open once the
+    /// statement succeeded ([`Manual::opening`]). The run's answer when it failed: `Err`, with
+    /// what comes next.
+    pub(crate) async fn begin(&mut self, id: u64, index: usize) -> Result<(), Next> {
+        // Said before it is sent: a cancel or failure while it is answered may leave it open,
+        // and what the run opened is rolled back at its end ([`Served::manual_end`]).
+        if let Some(m) = &mut self.io.manual {
+            (m.opening, m.opened) = (Some(index), Some(index));
+        }
+        let began = async {
+            let stream = self.conn.simple_query("BEGIN TRANSACTION").await?;
+            stream.into_results().await.map(|_| ())
+        };
+        let read = match self.io.watched(began).await {
+            Watched::Done(Ok(())) => None,
+            Watched::Done(Err(e)) => Some(Err(e)),
+            Watched::Stopped => Some(Ok(())),
+        };
+        let answered = match read {
+            None => {
+                let _ = self.conn.take_transaction_events();
+                if !self.conn.in_transaction() {
+                    self.io.send(DbEvent::Failed { id, error: DbError::TxNotOpened, cancelled: false });
+                    return Err(Next::Wait);
+                }
+                return Ok(());
+            }
+            Some(Ok(())) => {
+                if let Some(m) = &self.io.manual {
+                    m.failed.store(true, Ordering::Relaxed);
+                }
+                match self.stop(id, &DbError::Cancelled).await {
+                    Some(()) => {
+                        self.io.send(DbEvent::Failed { id, error: DbError::Cancelled, cancelled: true });
+                        Some(())
+                    }
+                    None => None,
+                }
+            }
+            Some(Err(e)) => self.failed(id, &e, "BEGIN TRANSACTION").await,
+        };
+        Err(if answered.is_some() { Next::Wait } else { Next::End })
+    }
+
+    /// The end of run `id` under manual commit: a transaction it opened is rolled back when the
+    /// run failed ([`DbEvent::ManualRolledBack`] when one was still open), then said closed if it
+    /// was said open. `Next::End` when the session is lost meanwhile.
+    pub(crate) async fn manual_end(&mut self, id: u64, next: Next) -> Next {
+        let Some(m) = self.io.manual.take() else { return next };
+        let (Some(index), true, false) = (m.opened, m.failed.load(Ordering::Relaxed), matches!(next, Next::End)) else {
+            return next;
+        };
+        let sql = "IF @@TRANCOUNT > 0 BEGIN ROLLBACK TRANSACTION SELECT 1 END ELSE SELECT 0";
+        match query::one_number(&mut self.conn, sql).await {
+            Ok(rolled) => {
+                let _ = self.conn.take_transaction_events();
+                if rolled == 1 {
+                    self.io.send(DbEvent::ManualRolledBack { id, index });
+                }
+                self.tx_now(id, false, None);
+                next
+            }
+            Err(error) => {
+                self.io.send(DbEvent::Lost { error });
+                Next::End
+            }
+        }
+    }
+
+    /// `DbCommand::EndTx` (`id`): every level of the open transaction committed (`commit`) or
+    /// rolled back, in one batch that answers `@@TRANCOUNT` after. Answered with
+    /// [`DbEvent::TxEnded`], or a failure: no transaction open ([`DbError::NoTransaction`],
+    /// nothing sent); the server's error, the transaction said rolled back when the server ended
+    /// it; the connection ended ([`DbError::CommitUnknown`] for a commit, then the session is
+    /// lost).
+    pub(crate) async fn end_tx(&mut self, id: u64, commit: bool) -> Next {
+        if !self.io.open {
+            self.io.send(DbEvent::Failed { id, error: DbError::NoTransaction, cancelled: false });
+            return Next::Wait;
+        }
+        let sql = match commit {
+            true => "WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION SELECT @@TRANCOUNT",
+            false => "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION SELECT @@TRANCOUNT",
+        };
+        let ended = async { self.conn.simple_query(sql).await?.into_row().await }.await;
+        let e = match ended {
+            Ok(row) => {
+                let _ = self.conn.take_transaction_events();
+                let left = row.and_then(|r| r.try_get::<i32, _>(0).ok().flatten());
+                if left == Some(0) {
+                    let outcome = if commit { TxOutcome::Committed } else { TxOutcome::RolledBack };
+                    self.io.send(DbEvent::TxEnded { id, outcome });
+                    self.tx_now(id, false, None);
+                    return Next::Wait;
+                }
+                // No answer, or a transaction still open: what is open is asked.
+                return match self.settle(id).await {
+                    Ok(()) => {
+                        self.io.send(DbEvent::Failed { id, error: DbError::NoResult, cancelled: false });
+                        Next::Wait
+                    }
+                    Err(lost) => {
+                        let _ = self.lost(id, DbError::NoResult, lost);
+                        Next::End
+                    }
+                };
+            }
+            Err(e) => e,
+        };
+        if ends_session(&e) {
+            let error = db_error(&e);
+            let answer = if commit { DbError::CommitUnknown } else { error.clone() };
+            let _ = self.lost(id, answer, error);
+            return Next::End;
+        }
+        let error = db_error(&e);
+        match query::trancount(&mut self.conn).await {
+            Ok(n) => {
+                let _ = self.conn.take_transaction_events();
+                self.io.send(DbEvent::Failed { id, error, cancelled: false });
+                self.tx_now(id, n > 0, Some(ServerEnd::RolledBack));
+                Next::Wait
+            }
+            Err(lost) => {
+                let answer = if commit { DbError::CommitUnknown } else { error };
+                let _ = self.lost(id, answer, lost);
+                Next::End
+            }
+        }
     }
 
     /// Run `id` failed with `e` in statement `sql`. The server's error comes once its response
@@ -343,6 +537,7 @@ impl Served {
         if !matches!(e, tiberius::error::Error::Server(_)) {
             self.stop(id, &error).await?;
         }
+        let before = self.conn.take_transaction_events();
         let open = match error {
             DbError::LockTimeout(_) => match query::trancount_and_wait(&mut self.conn).await {
                 Ok((open, wait)) => {
@@ -355,11 +550,14 @@ impl Served {
             },
             _ => query::trancount(&mut self.conn).await,
         };
-        let _ = self.conn.take_transaction_events();
+        // What the failed response said of the transaction, and the next one: a procedure may
+        // have committed before it failed; a rollback the failure caused comes with the next.
+        let mut events = before;
+        events.extend(self.conn.take_transaction_events());
         match open {
             Ok(n) => {
                 self.io.send(DbEvent::Failed { id, error, cancelled: false });
-                self.tx_now(id, n > 0, true);
+                self.tx_now(id, n > 0, Some(ended_as(&events, ServerEnd::RolledBack)));
                 Some(())
             }
             Err(lost) => self.lost(id, error, lost),
@@ -373,6 +571,17 @@ impl Served {
         self.io.send(DbEvent::Failed { id, error: answer, cancelled });
         self.io.send(DbEvent::Lost { error: reason });
         None
+    }
+}
+
+/// How the server ended a transaction, as the last of `events` that is not a start says
+/// (`otherwise` when none says).
+fn ended_as(events: &[tiberius::TransactionEvent], otherwise: ServerEnd) -> ServerEnd {
+    match events.iter().rev().find(|e| !matches!(e, tiberius::TransactionEvent::Begin)) {
+        Some(tiberius::TransactionEvent::Commit) => ServerEnd::Committed,
+        Some(tiberius::TransactionEvent::Rollback) => ServerEnd::RolledBack,
+        Some(_) => ServerEnd::Unknown,
+        None => otherwise,
     }
 }
 
@@ -479,13 +688,16 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
     let (_, cmd) = cmd.unwrap_judged();
     match (role, cmd) {
         (SessionRole::Query, DbCommand::Execute { id, statements, paging, tx, max_rows }) => {
-            if matches!(tx, datarig_core::driver::TxRule::Manual { .. }) {
-                // Manual commit is not offered on SQL Server: nothing runs.
-                s.io.send(DbEvent::Failed { id, error: DbError::NotSupported, cancelled: false });
-                return Next::Wait;
-            }
-            query::execute(s, id, &statements, paging, max_rows).await
+            // Under manual commit: the statements before which a transaction opens when none is.
+            let opens: Option<Vec<bool>> = match tx {
+                TxRule::Auto => None,
+                TxRule::Manual { steps, .. } => Some(steps.iter().map(|s| *s == TxStep::Open).collect()),
+            };
+            s.io.manual = opens.as_ref().map(|_| Manual::default());
+            let next = query::execute(s, id, &statements, paging, max_rows, opens.as_deref()).await;
+            s.manual_end(id, next).await
         }
+        (SessionRole::Query, DbCommand::EndTx { id, commit }) => s.end_tx(id, commit).await,
         (SessionRole::Query, DbCommand::Resume { id, sql, skip, paging, max_rows }) => {
             query::resume(s, id, &sql, skip, paging, max_rows).await
         }

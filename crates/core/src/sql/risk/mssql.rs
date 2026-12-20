@@ -428,6 +428,15 @@ pub fn classify(sql: &str) -> Risk {
     }
 }
 
+/// Whether `sql` holds transaction control of its own (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVE`
+/// `TRANSACTION`), or may: a text not read as statements is taken to.
+pub fn controls_tx(sql: &str) -> bool {
+    match statements(sql) {
+        Ok(stmts) => stmts.iter().any(|ws| statement(ws).class == Class::Tx),
+        Err(_) => true,
+    }
+}
+
 /// The first word of each statement of `sql` as [`classify`] cuts them, upper case (`(` for one
 /// that starts with a parenthesis), and whether a variable comes right after it (`SET @x`);
 /// `None` when the text is not read as statements.

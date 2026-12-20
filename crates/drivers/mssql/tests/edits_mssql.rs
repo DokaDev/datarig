@@ -693,6 +693,55 @@ async fn an_apply_inside_the_users_transaction_is_refused() {
     .await;
 }
 
+/// Under manual commit (`ApplyTx::Keep`) with no transaction open, the Apply's transaction is
+/// left open for the user and said open as a run's first write is; a rollback undoes it. With
+/// one open it is refused, as any Apply is.
+#[tokio::test]
+async fn an_apply_under_manual_commit_leaves_its_transaction_open() {
+    with_fixture("an_apply_under_manual_commit_leaves_its_transaction_open", async |e, _| {
+        let (t, rows) = e.target("zz_keyed", "SELECT id, name FROM zz_edit.zz_keyed ORDER BY id").await.unwrap();
+        let mut b = EditBatch::new();
+        b.set(&[(0, 1)], &text("mine"), |r| rows[r].clone());
+        let steps = e.steps(&t, &b).await.unwrap();
+        let keep = ApplyTx::Keep { idle_timeout: None };
+        let id = e.q.id();
+        e.q.session.send(DbCommand::ApplyEdits { id, steps: steps.clone(), tx: keep });
+        let mut said = Vec::new();
+        loop {
+            match next(&mut e.q.rx).await {
+                DbEvent::Applied { result, .. } => said.push(format!("applied {}", result.is_ok())),
+                DbEvent::ManualBegun { index, .. } => said.push(format!("begun {index}")),
+                DbEvent::Block(open) => {
+                    said.push(format!("block {open}"));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(said, ["applied true", "begun 0", "block true"]);
+        assert_eq!(
+            e.q.one("SELECT CONCAT(@@TRANCOUNT, N' ', name) FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(),
+            Some("1 mine")
+        );
+        // Another Apply inside it: refused.
+        let failed = e.q.apply(steps).await.unwrap_err();
+        assert_eq!(failed, ApplyFailure { step: None, why: ApplyError::Db(DbError::TxWouldRollBack) });
+        let id = e.q.id();
+        e.q.session.send(DbCommand::EndTx { id, commit: false });
+        loop {
+            if let DbEvent::TxEnded { id: got, .. } = next(&mut e.q.rx).await {
+                assert_eq!(got, id);
+                break;
+            }
+        }
+        assert_eq!(
+            e.q.one("SELECT CONCAT(@@TRANCOUNT, N' ', name) FROM zz_edit.zz_keyed WHERE id = 1").await.as_deref(),
+            Some("0 one")
+        );
+    })
+    .await;
+}
+
 /// A session with implicit transactions on: the Apply's own transaction is the only one it
 /// opens, its commit keeps the changes, and the option is on again after it.
 #[tokio::test]
