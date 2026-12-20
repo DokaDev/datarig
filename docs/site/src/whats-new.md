@@ -3,6 +3,38 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.57.0 (2026-12-20)
+
+SQL Server catches up further. Every result set of a batch now gets a result tab of its own (`Result 1`, `Result 1.2`, `Result 1.3`), so a procedure such as `sp_help` shows all it returns. Manual commit (`commit = "manual"`) works on SQL Server, with the open transaction and its `@@TRANCOUNT` levels in the status bar. Read-only profiles open only when the login's own permissions prove it can write nothing, checked in every database it may open as each session connects. `K` peeks beside a result still being read on SQL Server and SQLite. And rows are no longer lost on the way: a long SQL Server result whose batch fails after it keeps its last page, and a result whose tab is picked while its rows still come in gets every page.
+
+### Added
+
+- SQL Server: every result set of a batch gets a result tab of its own, in the order the server
+  sent them, a procedure's (`sp_help`) and an empty one included: `Result 1` for the first,
+  `Result 1.2`, `Result 1.3` for those after it. The sets after the first are read-only. A batch
+  shows its first 100 result sets and counts the rest in a note.
+- SQL Server and SQLite: `K` beside a result the tab is still reading reads on a session of its
+  own (SQLite: a second connection to the file), as on MySQL, instead of being refused. It is
+  still refused inside a transaction, and on SQL Server after a `TEXTSIZE` or
+  `IMPLICIT_TRANSACTIONS` set in the tab.
+- SQL Server: read-only profiles connect when the login's permissions prove it can write
+  nothing (for example `db_datareader` alone in every database it may open), checked as each
+  session opens; anything that writes refuses the session and says which permission did.
+- SQL Server: manual commit (`commit = "manual"`). A transaction opens right before the first
+  statement that may write and stays open until you commit or roll it back, with the same keys
+  and dialogs as on the other databases; a run that opened it and failed rolls it back, and a
+  transaction the server ends by itself (`XACT_ABORT`, a procedure that commits) is said so.
+- SQL Server: while a transaction has more than one level (a `BEGIN TRANSACTION` inside an open
+  one), the status bar shows how many (`@@TRANCOUNT`), since a `COMMIT` then ends only the
+  innermost one.
+
+### Fixed
+
+- A statement's result shown while its rows were still coming in (its tab picked during a run)
+  no longer stops getting rows: it now gets every page.
+- SQL Server: a long result whose batch fails after it keeps its last page, and rows read before
+  an error in the middle of a batch are kept.
+
 ## 0.56.0 (2026-12-20)
 
 SQL Server catches up on databases: a tab can switch to another database with the database picker or `:use`, and the explorer lists every database the login may open. A safety fix comes with it: a `USE` typed in the editor is now refused before anything is sent. It used to move the session to another database without datarig following it, so an edit could land in a table of the same name in that other database. And under the default no-hold paging, large SQL Server results are no longer held open while you read them.
