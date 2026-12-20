@@ -3,6 +3,32 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.56.0 (2026-12-20)
+
+SQL Server catches up on databases: a tab can switch to another database with the database picker or `:use`, and the explorer lists every database the login may open. A safety fix comes with it: a `USE` typed in the editor is now refused before anything is sent. It used to move the session to another database without datarig following it, so an edit could land in a table of the same name in that other database. And under the default no-hold paging, large SQL Server results are no longer held open while you read them.
+
+### Added
+
+- SQL Server: the explorer lists every database the login may open, and a tab moves to another
+  with `:use` or "Database and schema…", its completion and result keys following it. Names
+  without a schema still resolve in the user's default schema, then `dbo`: the tab says so
+  when it names another schema.
+- SQL Server: with `paging = "no_hold"` (the default) a plain read with more rows than a page
+  ends its request after the first page, so no lock is left while you read; the next page runs
+  it again and skips the rows you have, as on the other databases. Results inside a transaction,
+  and writes that return rows, are read to their end as before.
+
+### Changed
+
+- When a tab names a schema that names without a schema do not resolve in, the warning now says
+  where they resolve instead, as the server said, rather than always `public`.
+
+### Fixed
+
+- SQL Server: a `USE` typed in a statement is refused before anything is sent. It moved the
+  session to another database without datarig following it, so a row edit could write into a
+  table of the same name in that database.
+
 ## 0.55.0 (2026-12-19)
 
 A correctness release, with no new features. Safety first: on SQL Server an Apply checks the table's triggers again inside its transaction; cancelling queued work on MySQL and MariaDB keeps your open transaction; the Monitor never copies or shows a cut statement, or another one's, as whole; MySQL and MariaDB status reads stop at their time limit; and on MariaDB with `performance_schema` off the Monitor can cancel a statement. Then fixes to editing and export, a peek beside a MySQL or MariaDB result still being read, `:msg` to read a notice cut in the status bar, and the PostgreSQL 18 built-ins on read-only profiles.
