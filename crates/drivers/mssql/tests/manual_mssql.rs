@@ -385,3 +385,45 @@ async fn levels_a_held_result_changed_are_said_once_it_ends() {
     session.close();
     admin.close();
 }
+
+/// The result sets of a batch, one after the other, in manual commit: a batch that writes opens
+/// the transaction and shows every set; one that fails after its first set keeps the rows the
+/// server sent, rolls back what it opened and is never said open.
+#[tokio::test]
+async fn a_batch_of_several_result_sets_opens_and_rolls_back_as_one_statement() {
+    let Some(env) = env("a_batch_of_several_result_sets_opens_and_rolls_back_as_one_statement") else { return };
+    let (session, mut rx) = open(&env.url).await;
+    let (admin, mut arx) = open(&env.admin).await;
+    let t = table("sets");
+    made(&admin, &mut arx, &t).await;
+    let sets = |events: &[DbEvent]| -> Vec<(u32, Vec<Vec<Option<String>>>)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                DbEvent::SetRows { set, rows, .. } => Some((*set, rows.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let batch = format!("INSERT INTO {t} VALUES (1); SELECT 1 AS a; SELECT 2 AS b");
+    let events = manual(&session, &mut rx, 1, &[&batch]).await;
+    assert_eq!(said(&events), ["begun 0", "block true", "answer"]);
+    assert_eq!(value(&events), "1", "the first set is the answer");
+    assert_eq!(sets(&events), [(1, vec![vec![Some("2".to_string())]])], "the later set: {events:?}");
+    assert_eq!(trancount(&session, &mut rx).await, "1");
+    assert_eq!(committed(&admin, &mut arx, &t).await, "0");
+    assert_eq!(said(&end(&session, &mut rx, 2, false).await), ["ended RolledBack", "block false"]);
+
+    let batch = format!("INSERT INTO {t} VALUES (2); SELECT 1 AS a; SELECT 1/0 AS b");
+    let events = manual(&session, &mut rx, 3, &[&batch]).await;
+    assert_eq!(said(&events), ["failed", "rolled back 0"]);
+    // The first set's page comes last, before the failure; the failing set shows its columns.
+    let mut kept = sets(&events);
+    kept.sort_by_key(|(set, _)| *set);
+    assert_eq!(kept, [(0, vec![vec![Some("1".to_string())]]), (1, vec![])], "the rows sent stay: {events:?}");
+    assert_eq!(trancount(&session, &mut rx).await, "0");
+    assert_eq!(committed(&admin, &mut arx, &t).await, "0");
+    session.close();
+    admin.close();
+}
