@@ -172,6 +172,50 @@ impl From<ServerMessage> for String {
     }
 }
 
+/// A fact of a server that shows a login may write ([`DbError::ReadOnlyWrites`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteFact {
+    /// A server permission that is not a read's.
+    ServerPermission,
+    /// A server role other than `public`.
+    ServerRole,
+    /// A grant on a login, a server role or an endpoint (but `CONNECT` on an endpoint).
+    ServerGrant,
+    /// A linked server: what a login may do through one is not shown to it.
+    LinkedServer,
+    /// A database whose access the server does not say.
+    DatabaseAccessUnknown,
+    /// The databases the login may open are not all shown to it (`VIEW ANY DATABASE` is not
+    /// held), so not all could be checked.
+    DatabasesHidden,
+    /// A database permission that is not a read's.
+    DatabasePermission,
+    /// A fixed database role that writes or administers.
+    DatabaseRole,
+    /// A grant on a schema, an object, a type, a role, … that is not a read's.
+    Grant,
+    /// Something the login owns.
+    Owned,
+}
+
+impl WriteFact {
+    /// The fact as the app words it in a log line.
+    pub fn raw(self) -> &'static str {
+        match self {
+            WriteFact::ServerPermission => "server permission",
+            WriteFact::ServerRole => "server role",
+            WriteFact::ServerGrant => "server grant",
+            WriteFact::LinkedServer => "linked server",
+            WriteFact::DatabaseAccessUnknown => "database whose access is not known",
+            WriteFact::DatabasesHidden => "databases hidden without",
+            WriteFact::DatabasePermission => "database permission",
+            WriteFact::DatabaseRole => "database role",
+            WriteFact::Grant => "grant",
+            WriteFact::Owned => "owned",
+        }
+    }
+}
+
 /// Why a database operation failed. Only the server's own message is text to show as it is
 /// (it is data); everything else is a kind the UI words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,14 +238,21 @@ pub enum DbError {
     NotSupported,
     /// The driver of the profile's engine does not open connections yet: nothing was opened.
     NotBuilt,
-    /// A read-only profile does not connect to its engine (SQL Server: no setting of a session
-    /// keeps it read-only): nothing was sent.
-    ReadOnlyNotOffered,
     /// A statement would move the session to another database (SQL Server's `USE`): the app's
     /// view of the session (its catalogue, keys, table tabs and row edits) would no longer be
     /// the server's. Nothing of the run was sent; another database is chosen for the tab
     /// instead.
     UseRefused,
+    /// A read-only profile's session did not open: the server's facts show its login may write
+    /// (SQL Server: [`WriteFact`], what it names, and the database it is in, if one). Nothing of
+    /// the user's was sent.
+    ReadOnlyWrites { fact: WriteFact, what: String, database: Option<String> },
+    /// A read-only profile's session did not open: the facts that would prove its login can write
+    /// nothing could not be read (the server's message, or what was missing).
+    ReadOnlyUnchecked(String),
+    /// A read-only profile's session did not open: the server is Azure SQL Database or Managed
+    /// Instance, whose permissions the app does not check.
+    ReadOnlyAzure,
     /// The server is too old for key metadata (PostgreSQL before 12 has no `attgenerated`).
     ServerTooOld,
     /// A statement expected to return no rows (DML without `RETURNING`: a rule made it return
@@ -540,6 +591,11 @@ impl DbError {
     pub fn raw(&self) -> Cow<'_, str> {
         match self {
             DbError::Server(m) => Cow::Borrowed(&m.text),
+            DbError::ReadOnlyWrites { fact, what, database } => Cow::Owned(match database {
+                Some(db) => format!("{} {what} in database {db}", fact.raw()),
+                None => format!("{} {what}", fact.raw()),
+            }),
+            DbError::ReadOnlyUnchecked(s) => Cow::Borrowed(s),
             DbError::NeedsNoTransaction(s)
             | DbError::IdleInTransactionTimeout(s)
             | DbError::LockTimeout(s)
@@ -562,8 +618,8 @@ impl DbError {
             | DbError::TimedOut(_)
             | DbError::NotSupported
             | DbError::NotBuilt
-            | DbError::ReadOnlyNotOffered
             | DbError::UseRefused
+            | DbError::ReadOnlyAzure
             | DbError::ServerTooOld
             | DbError::RowsNotRead(_)
             | DbError::SchemaChanged

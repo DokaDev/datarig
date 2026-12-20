@@ -2,8 +2,9 @@
 //! connection, which says what the server is and that it connected, then serves its commands
 //! ([`crate::session`]); the test connection logs in, reads what the server is and closes.
 //!
-//! A read-only profile does not connect ([`DbError::ReadOnlyNotOffered`]): nothing is sent, as
-//! the engine's rules refuse every session of one (`SessionRules::read_only_open`).
+//! A session of a read-only profile opens only when the server's facts prove its login can
+//! write nothing ([`crate::read_only`]), read right after the login and before anything else of
+//! the session's; otherwise it closes and says why (`SessionRules::read_only_open`).
 
 use crate::connect::{self, CONNECT_GUARD, LoggedIn};
 use crate::engine::{ENGINES, capabilities, identity};
@@ -103,20 +104,9 @@ fn internal_error() -> DbError {
 }
 
 /// Why a session of `role` does not open before anything is sent: a monitor session (not
-/// built), or one of a read-only profile (`read_only`), which the engine's rules refuse.
-fn refused_at_once(role: SessionRole, read_only: bool) -> Option<DbError> {
-    if role == SessionRole::Monitor {
-        return Some(DbError::NotSupported);
-    }
-    if !read_only {
-        return None;
-    }
-    match crate::engine::spec().session.read_only_open(role, ReadOnlyProof::NotAsked) {
-        OpenVerdict::Open => None,
-        OpenVerdict::Refused(_) | OpenVerdict::OpenPerTransaction | OpenVerdict::OpenUnconfirmed(_) => {
-            Some(DbError::ReadOnlyNotOffered)
-        }
-    }
+/// built).
+fn refused_at_once(role: SessionRole) -> Option<DbError> {
+    (role == SessionRole::Monitor).then_some(DbError::NotSupported)
 }
 
 async fn run_session(
@@ -131,7 +121,7 @@ async fn run_session(
     let failed = |error: DbError, auth: bool| {
         let _ = events.send(DbEvent::ConnectFailed { error, auth });
     };
-    if let Some(error) = refused_at_once(role, opts.read_only) {
+    if let Some(error) = refused_at_once(role) {
         return failed(error, false);
     }
     let mut target = match Target::of(cfg) {
@@ -152,6 +142,17 @@ async fn run_session(
             connect::login(&target, opts.dialer.as_ref(), &opts.application_name).await?;
         let settled = async {
             let (facts, _) = connect::facts(&mut conn).await?;
+            // A read-only profile's session: proved before anything of its own runs.
+            if opts.read_only {
+                let proved = crate::read_only::prove(&mut conn, &facts).await;
+                let proof = match &proved {
+                    Ok(()) => ReadOnlyProof::Confirmed,
+                    Err(e) => ReadOnlyProof::Unconfirmed(e.raw().into_owned()),
+                };
+                if let OpenVerdict::Refused(why) = crate::engine::spec().session.read_only_open(role, proof) {
+                    return Err(proved.err().unwrap_or(DbError::ReadOnlyUnchecked(why)));
+                }
+            }
             connect::settle(&mut conn, role, opts.lock_wait, &opts.session_sql).await?;
             let context = match say_context {
                 true => Some(connect::context(&mut conn).await?),
@@ -185,7 +186,8 @@ async fn run_session(
     if let Some((database, schemas)) = context {
         let _ = events.send(DbEvent::Context { database, schemas });
     }
-    let served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
+    let mut served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
+    served.read_only = opts.read_only;
     drop(canceller);
     session::serve(served, role).await;
 }

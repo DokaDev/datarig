@@ -23,9 +23,40 @@ default schema, then `dbo`, whichever schema the tab names, and the tab says so 
 another. A `USE` typed in a statement is refused before anything is sent, as the session would
 move without datarig following it.
 
-**Read-only profiles are refused.** A read-only profile does not connect, and nothing is sent:
-no setting of a SQL Server session keeps it read-only, the way PostgreSQL's and MySQL's settings
-do ([#671](https://github.com/DokaDev/datarig/issues/671)).
+**Read-only profiles open when the login can write nothing.** No setting of a SQL Server
+session keeps it read-only, the way PostgreSQL's and MySQL's settings do. So a session of a
+read-only profile opens only when the server's own facts prove that its login can write nothing,
+read right after it logs in and before anything else of the session's runs. This is checked again
+for every session the profile opens: after a reconnect, and for a tab in another database, which
+has a session of its own. Each statement is then also judged a read, as on every engine. Use a
+login made for reading: a user with `db_datareader` alone in each database it may open passes.
+
+| Check | Passes when |
+|-------|-------------|
+| Server permissions (`fn_my_permissions`) | Only `CONNECT SQL`, `VIEW ANY DATABASE` and the `VIEW …` permissions, with `VIEW ANY DATABASE` held (without it the server hides databases the login may open) |
+| Server roles | None but `public` |
+| Server grants on a login, a role or an endpoint | Only `CONNECT` on an endpoint |
+| Linked servers | None on the server (what a login may do through one is not shown to it) |
+| Azure SQL Database and Managed Instance | Never (not checked) |
+| Databases checked | Every database online the login may open (`HAS_DBACCESS`), as a statement may name any of them |
+| Database permissions, in each | Only `CONNECT`, `SELECT`, `SHOWPLAN` and the `VIEW …` permissions |
+| Fixed database roles, in each | None but `db_datareader`, `db_denydatareader` and `db_denydatawriter` |
+| Grants to the user, its roles or `public`, in each | Only `SELECT`, `VIEW DEFINITION` and `VIEW CHANGE TRACKING`, on anything; any `EXECUTE` refuses, but the server's own grants of its shipped procedures to `public` |
+| Ownership, in each | Nothing owned: no schema (but the empty ones every database gives `guest` and the reading roles), object, role, type, XML schema collection, assembly, certificate, key or full-text catalog |
+
+Anything else refuses the session, and so does a check that fails or a value the server does not
+give: the refusal names the first fact that did not pass ("the login may write, so the session
+is not read-only: database permission INSERT in database shop").
+
+What this cannot prove, and the statement check stands in for:
+
+- A grant, a role or an ownership given after the session opened: the facts are read when it
+  opens, not before each statement.
+- What a procedure the server ships does inside: `public` may run some by default, and they check
+  their own permissions. A read-only session runs no `EXEC`.
+- An application role (`sp_setapprole`), which switches a session's permissions: it is an `EXEC`
+  too.
+- A database that comes online, or that the login may open, after the session opened.
 
 **`GO` batches.** Text is sent one `GO` batch at a time: a run takes the batch under the cursor,
 or each batch of the selection, whole, so that a variable lives for its batch. Each statement of
@@ -79,7 +110,7 @@ for `g p`. NULL is written as `NULL`, and the CSV and JSON exports write every v
 | Connect | Yes | SQL Server 2017 and newer; TLS by the profile's mode, SSH tunnels. Azure SQL Database and Managed Instance untested. |
 | Sign in | Partly | A SQL login only: no Windows sign-in, Kerberos or Entra ID. |
 | Databases | Yes | Every database the login may open; a tab moves with `:use`. A typed `USE` is refused. |
-| Read-only profiles | No | Refused before anything is sent. |
+| Read-only profiles | Yes | When the login's permissions prove it can write nothing, checked as each session opens. |
 | Read tables and run statements | Yes | One `GO` batch at a time, each statement judged by SQL Server's own rules; `GO 2` is refused. |
 | Paging | Yes | With `paging = "no_hold"` (the default) a plain read's request ends after its first page, and the next page runs it again and skips the rows you have ([Paging and locks](environments.md#paging-and-locks)). A write that returns rows (`OUTPUT`), a procedure's result and every result inside a transaction (with `IMPLICIT_TRANSACTIONS ON` too) are held: datarig reads them to their end at once, since a held request keeps its statement's locks. |
 | Several result sets | Partly | The first is shown, and the rest are counted in a note. |
@@ -205,7 +236,6 @@ rules on SQL Server:
 
 ## Not supported
 
-- Read-only profiles ([#671](https://github.com/DokaDev/datarig/issues/671)).
 - Signing in other than with a SQL login
   ([#673](https://github.com/DokaDev/datarig/issues/673)).
 - Manual commit ([#677](https://github.com/DokaDev/datarig/issues/677)).

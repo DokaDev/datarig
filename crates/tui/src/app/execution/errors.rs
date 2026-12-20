@@ -112,8 +112,20 @@ impl App {
             DbError::Closed => Label::DbClosed,
             DbError::NotSupported => Label::DbNotSupported,
             DbError::NotBuilt => Label::DbNotBuilt,
-            DbError::ReadOnlyNotOffered => Label::DbReadOnlyNotOffered,
             DbError::UseRefused => Label::DbUseRefused,
+            DbError::ReadOnlyAzure => Label::DbReadOnlyAzure,
+            DbError::ReadOnlyUnchecked(error) => {
+                return self.i18n.msg(&Msg::DbReadOnlyUnchecked { error: error.clone() }).to_string();
+            }
+            DbError::ReadOnlyWrites { fact, what, database } => {
+                let fact = self.i18n.label(write_fact(*fact)).to_string();
+                let what = what.clone();
+                let msg = match database {
+                    Some(database) => Msg::DbReadOnlyWritesIn { fact, what, database: database.clone() },
+                    None => Msg::DbReadOnlyWrites { fact, what },
+                };
+                return self.i18n.msg(&msg).to_string();
+            }
             DbError::ServerTooOld => Label::DbServerTooOld,
             DbError::SchemaChanged => Label::DbSchemaChanged,
             DbError::NoResult => Label::DbNoResult,
@@ -395,5 +407,22 @@ pub(in crate::app) fn network_reason(kind: &FaultKind) -> Label {
             Label::DbUnreachable
         }
         _ => Label::DbConnection,
+    }
+}
+
+/// How a fact that shows a login may write is named.
+fn write_fact(fact: datarig_core::driver::WriteFact) -> Label {
+    use datarig_core::driver::WriteFact as F;
+    match fact {
+        F::ServerPermission => Label::WriteFactServerPermission,
+        F::ServerRole => Label::WriteFactServerRole,
+        F::ServerGrant => Label::WriteFactServerGrant,
+        F::LinkedServer => Label::WriteFactLinkedServer,
+        F::DatabaseAccessUnknown => Label::WriteFactDatabaseAccessUnknown,
+        F::DatabasesHidden => Label::WriteFactDatabasesHidden,
+        F::DatabasePermission => Label::WriteFactDatabasePermission,
+        F::DatabaseRole => Label::WriteFactDatabaseRole,
+        F::Grant => Label::WriteFactGrant,
+        F::Owned => Label::WriteFactOwned,
     }
 }

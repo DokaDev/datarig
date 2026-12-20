@@ -78,6 +78,9 @@ pub(crate) struct Served {
     pub(crate) io: Io,
     /// The database the profile names (empty: the login's default one).
     pub(crate) database: String,
+    /// A read-only profile's session (its login proved to write nothing): it runs only what the
+    /// statement classifier judges a read, and applies no edit.
+    pub(crate) read_only: bool,
 }
 
 /// A session's events, commands and cancel, and what it last said of the transaction.
@@ -215,7 +218,7 @@ impl Served {
             // The session was opened with `SESSION_OPTIONS`, which set it off.
             implicit: Some(false),
         };
-        Self { conn, io, database }
+        Self { conn, io, database, read_only: false }
     }
 
     /// Before statement `sql` of the user's is sent: the session's `TEXTSIZE` is not known from
@@ -496,6 +499,12 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
         (SessionRole::Query, DbCommand::GroupCount { id, sql, limit }) => own::group_count(s, id, &sql, limit).await,
         (SessionRole::Query, DbCommand::Peek { id, sql, max_rows }) => own::peek(s, id, &sql, max_rows).await,
         (SessionRole::Query, DbCommand::Estimate { id, sql }) => own::estimate(s, id, &sql).await,
+        (SessionRole::Query, DbCommand::ApplyEdits { id, .. }) if s.read_only => {
+            let why = datarig_core::driver::ApplyError::Db(DbError::ReadWriteRefused);
+            let result = Err(datarig_core::driver::ApplyFailure { step: None, why });
+            s.io.send(DbEvent::Applied { id, result });
+            Next::Wait
+        }
         (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx).await,
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::mssql::repeatable(&sql).map_err(DbError::NotRepeatable);

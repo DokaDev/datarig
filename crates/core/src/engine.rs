@@ -43,7 +43,6 @@ pub use spec::{
     SessionIdName, SessionRules, SortRules, TextRules, Transport, TxRules, TypedName, ValueRules, VersionLine,
     WaitsAsked,
 };
-pub use sqlserver::READ_ONLY_REFUSED as MSSQL_READ_ONLY_REFUSED;
 pub use sqlserver::{mssql_decode, mssql_text_read_whole};
 pub use tx::{CountInTx, DdlLock, TxAsk, TxNote, TxRefusal, TxStatement, TxVerdict};
 pub use why::{Feature, Why};

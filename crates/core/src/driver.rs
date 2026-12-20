@@ -15,7 +15,7 @@ pub use protocol::{
     EXPORT_BATCH_BYTES, ExportBatch, ExportGuard, ExportRead, ExportSink, GROUP_ROW_OVERHEAD, GroupBudget, GroupCounts,
     GroupValue, Isolation, Outcome, OwnSession, PagingMode, PeekedRows, ReadIn, Routine, SchemaObjects, SchemaRoutines,
     ServerEnd, ServerMessage, SessionValues, Signature, StatementInfo, StorageClass, StorageClasses, TxOutcome, TxRule,
-    TxStep, ValueKind, not_decoded, not_decoded_bytes,
+    TxStep, ValueKind, WriteFact, not_decoded, not_decoded_bytes,
 };
 pub use text_style::{DatePart, Dated, TextStyle};
 
