@@ -580,3 +580,31 @@ async fn a_typed_use_is_refused_and_the_session_stays_in_its_database() {
     }
     session.close();
 }
+
+/// A query session says whether its settings that change how values are shown (`TEXTSIZE`) are
+/// those it opened with: right after it connects, then whenever that changes; a statement that
+/// may have changed it without saying to what leaves it not so.
+#[tokio::test]
+async fn the_session_says_whether_its_values_show_as_a_session_opens() {
+    let Some(env) = env("the_session_says_whether_its_values_show_as_a_session_opens") else { return };
+    let (session, mut rx) = open(&env.url, 100).await;
+    assert!(matches!(next(&mut rx).await, DbEvent::ValuesAsOpened(true)));
+    let said = |events: &[DbEvent]| -> Vec<bool> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                DbEvent::ValuesAsOpened(b) => Some(*b),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(said(&run(&session, &mut rx, 1, &["SET TEXTSIZE 10"]).await), [false]);
+    assert_eq!(said(&run(&session, &mut rx, 2, &["SELECT 1"]).await), Vec::<bool>::new());
+    assert_eq!(said(&run(&session, &mut rx, 3, &["SET TEXTSIZE -1"]).await), [true]);
+    assert_eq!(said(&run(&session, &mut rx, 4, &["EXEC sp_executesql N'SET TEXTSIZE 5'"]).await), [false]);
+    assert_eq!(said(&run(&session, &mut rx, 5, &["SET TEXTSIZE 2147483647"]).await), [true]);
+    // Implicit transactions: a read may open one a session of its own would not see.
+    assert_eq!(said(&run(&session, &mut rx, 6, &["SET IMPLICIT_TRANSACTIONS ON"]).await), [false]);
+    assert_eq!(said(&run(&session, &mut rx, 7, &["SET IMPLICIT_TRANSACTIONS OFF"]).await), [true]);
+    session.close();
+}

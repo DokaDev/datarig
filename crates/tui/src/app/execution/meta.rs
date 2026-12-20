@@ -436,7 +436,10 @@ impl App {
                 }
             }
             // A query session's own (copying its values as SQL needs it).
-            DbEvent::SessionValues(_) | DbEvent::TextStyle(_) | DbEvent::ValuesNotKnown { .. } => {}
+            DbEvent::SessionValues(_)
+            | DbEvent::ValuesAsOpened(_)
+            | DbEvent::TextStyle(_)
+            | DbEvent::ValuesNotKnown { .. } => {}
             // A monitor session's own.
             DbEvent::Monitor(_)
             | DbEvent::MonitorSnapshot { .. }

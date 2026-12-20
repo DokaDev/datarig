@@ -386,6 +386,10 @@ pub struct TabSession {
     /// zone and results character set); `None` until it says, and for a driver whose sessions
     /// do not.
     pub values: Option<datarig_core::driver::SessionValues>,
+    /// Whether `session`'s settings that change how its values are shown are those a session
+    /// opens with (`DbEvent::ValuesAsOpened`: a SQL Server session's `TEXTSIZE`); `None` until
+    /// it says, and for a driver whose sessions do not.
+    pub as_opened: Option<bool>,
     /// How `session` writes dates, times and intervals as text (`DbEvent::TextStyle`: a
     /// PostgreSQL session's `DateStyle`, `IntervalStyle` and `TimeZone`); `None` until it says,
     /// when it says it does not know, and for a driver whose sessions do not.
@@ -524,6 +528,7 @@ impl TabSession {
             facts: None,
             held: None,
             values: None,
+            as_opened: None,
             text: None,
             reading: Reading::default(),
             tx: None,

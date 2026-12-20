@@ -159,6 +159,7 @@ impl App {
                 t.exec.language = None;
                 t.exec.facts = None;
                 t.exec.values = None;
+                t.exec.as_opened = None;
                 t.exec.text = None;
             }
             self.sync_tab_language(id);
@@ -640,6 +641,10 @@ impl App {
             }
             DbEvent::TxAborted(aborted) => {
                 t.exec.tx_aborted = aborted;
+                None
+            }
+            DbEvent::ValuesAsOpened(as_opened) => {
+                t.exec.as_opened = Some(as_opened);
                 None
             }
             DbEvent::TxLevels(levels) => {

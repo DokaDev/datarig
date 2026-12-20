@@ -184,9 +184,16 @@ impl TxRules for SqliteTx {
 struct SqliteSession;
 
 impl SessionRules for SqliteSession {
-    /// Not built: refused while the result is read to its end.
+    /// A held statement keeps the file's shared lock, and the connection reads nothing beside
+    /// it: a second connection to the same file reads (only a file can be opened, and no other
+    /// database attached, so it sees what the tab's connection sees outside its block).
     fn peek_on_own_session(&self) -> bool {
-        false
+        true
+    }
+
+    /// No setting of a connection changes how its values are shown.
+    fn own_session_values(&self) -> super::OwnValues {
+        super::OwnValues::Always
     }
 
     /// None: the library has no server to end a session.

@@ -618,3 +618,128 @@ fn a_mysql_peek_on_a_session_of_its_own_is_refused_where_it_could_differ() {
     let screen = h.screen(160, 40);
     assert!(screen.contains("reads values in another time zone"), "{screen}");
 }
+
+/// A tab of `driver` (SQL Server or SQLite) whose result of `<schema>.orders` is held (paged,
+/// more to read), the cursor on `user_id`, a key to `<schema>.users` read; `as_opened`: what
+/// its session said of its settings that change how values are shown. Nothing sent left over.
+fn held_on(
+    driver: &str,
+    schema: &str,
+    names: datarig_core::driver::keys::NameRule,
+    as_opened: Option<bool>,
+) -> Harness {
+    use datarig_core::driver::keys::{KeyCatalog, KeyKind, Links};
+    use datarig_core::driver::{ColumnOrigin, ValueKind};
+    let mut p = datarig_core::profile::ConnectionConfig::test_db();
+    p.name = format!("local-{driver}");
+    p.driver = driver.into();
+    let cfg = datarig_core::config::Config { connections: vec![p], ..Default::default() };
+    let mut h = Harness::with_driver(&cfg, Lang::En, FakeDriver::default());
+    h.db(DbEvent::Connected);
+    let mut k = KeyCatalog::default();
+    k.set_names(names);
+    k.add_table(1, schema, "users", [(1, "id".to_string()), (2, "email".to_string())]);
+    k.add_table(2, schema, "orders", [(1, "id".to_string()), (2, "user_id".to_string())]);
+    k.mark(1, &[1], KeyKind::Primary);
+    k.mark(2, &[1], KeyKind::Primary);
+    k.set_links(Links::Read(vec![crate::flows_follow_key::named("orders_user_fk", 2, vec![2], 1, vec![1])]));
+    k.set_every_table();
+    h.db(DbEvent::Keys(Ok(k)));
+    h.app.run(vec![format!("SELECT id, user_id FROM {schema}.orders")]);
+    let run = h.app.tab().exec.query_id;
+    if let Some(as_opened) = as_opened {
+        h.tab_db(0, DbEvent::ValuesAsOpened(as_opened));
+    }
+    let col = |name: &str| {
+        let origin = ColumnOrigin::Named { schema: schema.into(), table: "orders".into(), column: name.into() };
+        ColumnMeta::new(name.into(), "int".into(), ValueKind::Integer, Some(origin))
+    };
+    let rows = vec![vec![s("1"), s("7")], vec![s("2"), s("8")]];
+    h.tab_db(
+        0,
+        DbEvent::Page {
+            id: run,
+            columns: Some(vec![col("id"), col("user_id")]),
+            rows,
+            more: true,
+            elapsed: Duration::ZERO,
+        },
+    );
+    h.app.tab_mut().exec.paging = datarig_tui::app::Paging::Open { since: std::time::Instant::now(), in_block: false };
+    h.app.focus = Focus::Results;
+    h.keys("0l");
+    h.draw(120, 40);
+    h.sent();
+    h
+}
+
+fn mssql_held(as_opened: Option<bool>) -> Harness {
+    held_on("sqlserver", "dbo", datarig_core::driver::keys::NameRule::Exact, as_opened)
+}
+
+fn sqlite_held() -> Harness {
+    held_on("sqlite", "main", datarig_core::driver::keys::NameRule::Sqlite, None)
+}
+
+/// The answer of the peek's own session: one row.
+fn own_peeked(h: &mut Harness) {
+    let id = h.app.tab().peek.as_ref().and_then(|p| p.own_generation()).unwrap();
+    let cols = vec![ColumnMeta::new("id".into(), "int".into(), datarig_core::driver::ValueKind::Integer, None)];
+    own_db(h, DbEvent::Peeked { id, result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false }) });
+}
+
+/// SQL Server and SQLite hold the tab's result too: `K` reads on a session of its own (SQLite:
+/// a second connection to the file), opened for it and closed with the answer.
+#[test]
+fn a_sql_server_or_sqlite_peek_beside_a_held_result_reads_on_a_session_of_its_own() {
+    for (name, mut h) in [("sqlserver", mssql_held(Some(true))), ("sqlite", sqlite_held())] {
+        let before = h.roles().len();
+        h.keys("K");
+        assert_eq!(h.roles().len(), before + 1, "{name}: a session of its own");
+        let own = h.sent_to(before);
+        assert!(matches!(own.as_slice(), [DbCommand::Peek { max_rows: 100, .. }]), "{name}: {own:?}");
+        assert!(peeks(&mut h).is_empty(), "{name}: nothing on the tab's session");
+        own_db(&mut h, DbEvent::Connected);
+        if name == "sqlserver" {
+            own_db(&mut h, DbEvent::ValuesAsOpened(true));
+        }
+        own_peeked(&mut h);
+        assert!(h.session_closed(before), "{name}: closed with the answer");
+        let screen = h.screen(220, 45);
+        assert!(screen.contains("users") && screen.contains("read on a session of its own"), "{name}: {screen}");
+    }
+}
+
+/// A session of its own is not used where it could show the rows otherwise: inside a
+/// transaction (both engines), and on SQL Server while the tab's session has a setting that
+/// changes how values are shown (`TEXTSIZE`), has not said, or the own session says it has.
+#[test]
+fn a_sql_server_or_sqlite_peek_on_a_session_of_its_own_is_refused_where_it_could_differ() {
+    for (name, mut h) in [("sqlserver", mssql_held(Some(true))), ("sqlite", sqlite_held())] {
+        h.app.tab_mut().exec.in_block = true;
+        let before = h.roles().len();
+        h.keys("K");
+        assert_eq!(h.roles().len(), before, "{name}: no session opened");
+        assert!(h.status(220, 40).contains("in a transaction: a session of its own would not see"), "{name}");
+    }
+    for as_opened in [Some(false), None] {
+        let mut h = mssql_held(as_opened);
+        let before = h.roles().len();
+        h.keys("K");
+        assert_eq!(h.roles().len(), before, "{as_opened:?}: no session opened");
+        assert!(
+            h.status(220, 40).contains("a setting run in this tab (TEXTSIZE, IMPLICIT_TRANSACTIONS)"),
+            "{}",
+            h.status(220, 40)
+        );
+    }
+    let mut h = mssql_held(Some(true));
+    let before = h.roles().len();
+    h.keys("K");
+    own_db(&mut h, DbEvent::Connected);
+    own_db(&mut h, DbEvent::ValuesAsOpened(false));
+    own_peeked(&mut h);
+    assert!(h.session_closed(before));
+    let screen = h.screen(220, 40);
+    assert!(screen.contains("a setting run in this tab (TEXTSIZE, IMPLICIT_TRANSACTIONS)"), "{screen}");
+}

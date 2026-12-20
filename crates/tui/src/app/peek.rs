@@ -10,13 +10,14 @@
 //! A session that cannot answer it now says why (SQL Server with a transaction open): the peek
 //! closes with that reason.
 //!
-//! MySQL and MariaDB cannot read beside a result their session still holds (paged, or being
-//! read): the peek then reads on a session of its own ([`OwnRead`]), opened as the tab's is (the
-//! profile's session plan and checks, the tab's database) and closed with the answer, and its
-//! title says so. Only outside a transaction (a session of its own would not see its changes),
-//! and only when the tab's session said its time zone and character set and the own session
-//! says the same ones (else the values could be shown otherwise): refused with the reason
-//! otherwise.
+//! MySQL, MariaDB, SQL Server and SQLite cannot read beside a result their session still holds
+//! (paged, or being read): the peek then reads on a session of its own ([`OwnRead`]; SQLite: a
+//! second connection to the file), opened as the tab's is (the profile's session plan and
+//! checks, the tab's database) and closed with the answer, and its title says so. Only outside
+//! a transaction (a session of its own would not see its changes), and only when both sessions
+//! show values alike, as the engine says ([`OwnValues`]): MySQL's time zone and character set
+//! said and the same, SQL Server's settings as a session opens with (its `TEXTSIZE`); refused
+//! with the reason otherwise.
 //!
 //! The peek has the keys while it is open ([`Ctx::GridPeek`]): it moves, views and copies its
 //! own cells; `g d` / `g r` open its rows in a table tab and close it; nothing in it changes a
@@ -32,6 +33,7 @@ use super::*;
 use crate::keymap::Target;
 use crate::widgets::grid::{CellRef, GapBody, GridState, PEEK_MIN_LINES, ResultSet, peek_rows};
 use datarig_core::driver::{DbError, PeekedRows};
+use datarig_core::engine::OwnValues;
 use datarig_core::export::{self, Kind};
 use datarig_core::query::{self, Query, TableName};
 
@@ -100,10 +102,22 @@ pub struct Peek {
 pub struct OwnRead {
     session: Option<Session>,
     generation: u64,
-    /// The values the tab's session reads in, when the read was sent; and the own session's,
-    /// once it says them.
-    tab_values: datarig_core::driver::SessionValues,
+    /// What the own session must agree with the tab's session on, as the tab's was when the
+    /// read was sent; and what the own session says, once it does.
+    expect: Expect,
     values: Option<datarig_core::driver::SessionValues>,
+    as_opened: Option<bool>,
+}
+
+/// What a session of its own must say before its peek is shown (the engine's
+/// [`OwnValues`](datarig_core::engine::OwnValues)).
+enum Expect {
+    /// The values the tab's session reads in.
+    Values(datarig_core::driver::SessionValues),
+    /// Settings as every session opens with.
+    AsOpened,
+    /// Nothing.
+    Nothing,
 }
 
 impl Drop for OwnRead {
@@ -480,7 +494,7 @@ impl App {
     }
 
     /// Whether the active tab's peek reads on a session of its own: its session (MySQL,
-    /// MariaDB) holds a result, paged or being read.
+    /// MariaDB, SQL Server, SQLite) holds a result, paged or being read.
     fn peek_on_own(&self) -> bool {
         let t = self.tab();
         let held = matches!(t.exec.paging, Paging::Open { .. }) || t.exec.running.is_some_and(|r| r.fetch);
@@ -493,13 +507,23 @@ impl App {
         let id = t.id;
         let in_tx =
             t.exec.in_block || t.exec.autocommit_off || matches!(t.exec.paging, Paging::Open { in_block: true, .. });
-        let refused = match (in_tx, t.exec.values.clone()) {
+        let rule = self.tab_dialect(id).engine().spec().session.own_session_values();
+        let refused = match (in_tx, rule) {
             (true, _) => Err(Notice::new(Label::PeekOwnTx, Level::Warning)),
-            (false, None) => Err(Notice::new(Label::PeekOwnUnknown, Level::Warning)),
-            (false, Some(v)) => Ok(v),
+            (false, OwnValues::Said) => match t.exec.values.clone() {
+                None => Err(Notice::new(Label::PeekOwnUnknown, Level::Warning)),
+                Some(v) => Ok(Expect::Values(v)),
+            },
+            // Not known, or a setting of the tab's own: a session of its own could show its
+            // values otherwise.
+            (false, OwnValues::AsOpened) => match t.exec.as_opened {
+                Some(true) => Ok(Expect::AsOpened),
+                Some(false) | None => Err(Notice::new(Label::PeekOwnSettings, Level::Warning)),
+            },
+            (false, OwnValues::Always) => Ok(Expect::Nothing),
         };
         let cfg = t.profile.and_then(|p| self.conns.get(p)).filter(|c| c.connected).and_then(|c| c.resolved.clone());
-        let tab_values = match (refused, cfg.as_ref()) {
+        let expect = match (refused, cfg.as_ref()) {
             (Err(n), _) => return self.peek_refused(n),
             (Ok(_), None) => return self.peek_refused(Notice::new(Label::PeekSessionClosed, Level::Warning)),
             (Ok(v), Some(cfg)) => match self.session_checks(cfg) {
@@ -524,7 +548,7 @@ impl App {
         p.grid = GridState::default();
         p.own_read = false;
         // A read before it (read again) is closed with its session.
-        p.own = Some(OwnRead { session: Some(session), generation, tab_values, values: None });
+        p.own = Some(OwnRead { session: Some(session), generation, expect, values: None, as_opened: None });
         self.drop_cell_hover();
     }
 
@@ -546,13 +570,22 @@ impl App {
             return;
         };
         let generation = own.generation;
+        let said = matches!(own.expect, Expect::Values(_));
         let result = match ev {
             DbEvent::SessionValues(v) => {
                 own.values = Some(v);
                 return;
             }
+            DbEvent::ValuesAsOpened(as_opened) => {
+                own.as_opened = Some(as_opened);
+                return;
+            }
             DbEvent::Peeked { id: q, result } if q == generation => {
-                let same = own.values.as_ref() == Some(&own.tab_values);
+                let same = match &own.expect {
+                    Expect::Values(v) => own.values.as_ref() == Some(v),
+                    Expect::AsOpened => own.as_opened == Some(true),
+                    Expect::Nothing => true,
+                };
                 match result {
                     Ok(_) if !same => Err(None),
                     Ok(rows) => Ok(rows),
@@ -578,7 +611,8 @@ impl App {
                 p.grid = GridState::default();
                 p.own_read = true;
             }
-            Err(None) => p.state = PeekState::Failed(Msg::Label(Label::PeekOwnDiffers)),
+            Err(None) if said => p.state = PeekState::Failed(Msg::Label(Label::PeekOwnDiffers)),
+            Err(None) => p.state = PeekState::Failed(Msg::Label(Label::PeekOwnSettings)),
             Err(Some(DbError::LockTimeout(_))) => p.state = PeekState::Failed(Msg::Label(Label::PeekLocked)),
             Err(Some(_)) => p.state = PeekState::Failed(Msg::PeekFailed { error: text }),
         }

@@ -186,6 +186,10 @@ async fn run_session(
     if let Some((database, schemas)) = context {
         let _ = events.send(DbEvent::Context { database, schemas });
     }
+    if role == SessionRole::Query {
+        // Opened with `SESSION_OPTIONS`, whose `TEXTSIZE` cuts nothing.
+        let _ = events.send(DbEvent::ValuesAsOpened(true));
+    }
     let mut served = Served::new(conn, events, rx, opts.page_size, &canceller, target.database.clone());
     served.read_only = opts.read_only;
     drop(canceller);

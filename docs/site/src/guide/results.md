@@ -225,19 +225,27 @@ opens, and the status line says why, for every reason `g d` and `g r` give, whil
 the results pane has too little room for it (`g d` or `g r` still open a tab), and when the session
 cannot read it now:
 
-- SQL Server and SQLite, while the tab's result is still being read to its end: read the rest of
-  it or run it again first;
 - SQL Server, while a transaction is open (a read of its own could roll it back): commit or roll
   back first, or open the rows in a tab.
 
-On MySQL and MariaDB the tab's session cannot read beside a result it still holds (`paging =
-"hold"`, or pages still being read). The peek then reads on a session of its own, opened as the
-tab's is (the profile's session settings and checks, the tab's database) and closed with the
-answer, and its title says "read on a session of its own". It does not where that session could
-show the rows otherwise, and says why: inside a transaction (it would not see the transaction's
-changes), when the tab's session has not said its time zone and character set, and when the new
-session reads values in another time zone or character set than the tab's (after a `SET` in the
-tab, for example).
+On MySQL, MariaDB, SQL Server and SQLite the tab's session cannot read beside a result it still
+holds (`paging = "hold"`, pages still being read, and on SQL Server and SQLite any result they hold
+and datarig reads to its end). The peek then reads on a session of its own (on SQLite a second
+connection to the same file), opened as the tab's is (the profile's session settings and checks,
+the tab's database) and closed with the answer, and its title says "read on a session of its own".
+It does not where that session could show the rows otherwise, and says why:
+
+- inside a transaction: it would not see the transaction's changes;
+- MySQL and MariaDB: when the tab's session has not said its time zone and character set, and when
+  the new session reads values in another time zone or character set than the tab's (after a `SET`
+  in the tab, for example);
+- SQL Server: when a statement of the tab changed, or may have changed, its `TEXTSIZE`, which cuts
+  long values (its language and date format do not change how values are shown), or turned
+  `IMPLICIT_TRANSACTIONS` on, under which a read opens a transaction.
+
+SQLite needs nothing more: no setting of a connection changes how values are shown, and the second
+connection sees what the tab's sees outside its transaction (datarig opens only a database file,
+never one in memory, and attaches none).
 
 ## The inspector
 

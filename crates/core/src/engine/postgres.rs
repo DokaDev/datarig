@@ -386,6 +386,11 @@ impl SessionRules for PgSession {
         false
     }
 
+    /// Never asked: a peek reads on the tab's own session.
+    fn own_session_values(&self) -> super::OwnValues {
+        super::OwnValues::Always
+    }
+
     /// Offered on every version (`idle_in_transaction_session_timeout`, set for the
     /// transaction only): a server that has no such setting refuses it, and the write fails,
     /// which is the safe side.

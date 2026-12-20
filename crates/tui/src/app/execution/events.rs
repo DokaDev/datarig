@@ -28,6 +28,7 @@ impl App {
             | DbEvent::Language(_)
             | DbEvent::Server(_)
             | DbEvent::SessionValues(_)
+            | DbEvent::ValuesAsOpened(_)
             | DbEvent::TextStyle(_)
             | DbEvent::ValuesNotKnown { .. }
             | DbEvent::Info { .. }

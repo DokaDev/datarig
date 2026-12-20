@@ -1834,6 +1834,12 @@ pub enum DbEvent {
     /// after `Connected` by a driver whose results depend on it (MySQL), and again when it
     /// changes (a `SET time_zone`, `SET NAMES` the user ran).
     SessionValues(SessionValues),
+    /// Whether the query session's settings that a session of its own would not share are those
+    /// every session of the profile opens with (SQL Server: a `TEXTSIZE` that cuts nothing, so
+    /// values show alike, and `IMPLICIT_TRANSACTIONS` off, so a read opens no transaction the
+    /// session would say only once its result ended): sent right after `Connected` by a driver
+    /// with such settings, and again when that changes. `false` also when it is not known.
+    ValuesAsOpened(bool),
     /// How a PostgreSQL query session writes dates, times and intervals as text from now on
     /// ([`super::TextStyle`]; `None`: not known), as the server reported it: sent right before
     /// `Encryption` and `Connected`, and again when it changes. A page read while it changed (rows that may be
