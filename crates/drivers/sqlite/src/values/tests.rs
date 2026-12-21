@@ -44,3 +44,22 @@ fn a_real_reads_back_as_the_same_double() {
     assert_eq!(cell(ValueRef::Real(f64::INFINITY)).as_deref(), Some("Inf"));
     assert_eq!(cell(ValueRef::Real(f64::NEG_INFINITY)).as_deref(), Some("-Inf"));
 }
+
+/// What a column is declared to hold is read from how its declaration starts: a word within a
+/// longer one says nothing.
+#[test]
+fn the_declaration_says_what_text_stands_for_by_how_it_starts() {
+    let by = |text, flag| CellRule::ByClass { text, flag };
+    for declared in ["DATE", "date", "DATETIME", "TIME", "TIMESTAMP", "timestamp with time zone", "TIME(6)"] {
+        assert_eq!(cells_of(declared), by(CellKind::Date, false), "{declared}");
+    }
+    for declared in ["JSON", "jsonb", "UUID"] {
+        assert_eq!(cells_of(declared), by(CellKind::Structured, false), "{declared}");
+    }
+    for declared in ["BOOL", "boolean"] {
+        assert_eq!(cells_of(declared), by(CellKind::Plain, true), "{declared}");
+    }
+    for declared in ["", "TEXT", "VARCHAR(20)", "UPDATED_BY", "RUNTIME", "CANDIDATE", "LIFETIME", "NOTBOOL", "MYJSON"] {
+        assert_eq!(cells_of(declared), by(CellKind::Plain, false), "{declared}");
+    }
+}

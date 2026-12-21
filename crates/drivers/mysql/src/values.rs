@@ -29,12 +29,15 @@ pub(crate) fn column_meta(c: &Column) -> ColumnMeta {
     });
     let meta = ColumnMeta::new(c.name_str().into_owned(), type_name(c), value_kind(c), origin);
     // `BOOL` is a `TINYINT(1)`: a number that stands for a boolean while it is 0 or 1.
-    if flag(c) { ColumnMeta { cells: CellRule::ZeroOne, ..meta } } else { meta }
+    if is_bool(c) { ColumnMeta { cells: CellRule::ZeroOne, ..meta } } else { meta }
 }
 
-/// A `TINYINT(1)`, which is what the server makes of `BOOL` and `BOOLEAN`.
-fn flag(c: &Column) -> bool {
-    c.column_type() == ColumnType::MYSQL_TYPE_TINY && c.column_length() == 1
+/// What the server makes of `BOOL` and `BOOLEAN`: a signed `TINYINT(1)`. An unsigned one (a
+/// `ZEROFILL` is always unsigned) was declared as a number.
+fn is_bool(c: &Column) -> bool {
+    c.column_type() == ColumnType::MYSQL_TYPE_TINY
+        && c.column_length() == 1
+        && !c.flags().contains(ColumnFlags::UNSIGNED_FLAG)
 }
 
 fn binary(c: &Column) -> bool {
@@ -48,7 +51,7 @@ pub(crate) fn type_name(c: &Column) -> String {
     let unsigned = flags.contains(ColumnFlags::UNSIGNED_FLAG);
     let int = |name: &str| if unsigned { format!("{name} unsigned") } else { name.to_string() };
     match c.column_type() {
-        MYSQL_TYPE_TINY if flag(c) => int("tinyint(1)"),
+        MYSQL_TYPE_TINY if c.column_length() == 1 => int("tinyint(1)"),
         MYSQL_TYPE_TINY => int("tinyint"),
         MYSQL_TYPE_SHORT => int("smallint"),
         MYSQL_TYPE_INT24 => int("mediumint"),

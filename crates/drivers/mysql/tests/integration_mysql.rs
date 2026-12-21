@@ -3738,7 +3738,8 @@ async fn values_of_every_type_read_as_the_server_writes_them() {
 }
 
 /// `BOOL` is a `TINYINT(1)`: its 0 and 1 are shown as booleans and any other value it holds as
-/// the number it is. A wider `TINYINT`, and the 0 or 1 of an expression, are numbers.
+/// the number it is. An unsigned or zero-filled `TINYINT(1)`, a wider `TINYINT`, and the 0 or 1
+/// of an expression, are numbers.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bool_column_shows_0_and_1_as_booleans_and_other_numbers_as_numbers() {
     use datarig_core::driver::CellKind::{Boolean, Number};
@@ -3747,13 +3748,13 @@ async fn a_bool_column_shows_0_and_1_as_booleans_and_other_numbers_as_numbers() 
         &admin,
         "flags",
         &[
-            "CREATE TABLE {t} (id INT PRIMARY KEY, b BOOL, n TINYINT)",
-            "INSERT INTO {t} VALUES (1, FALSE, 0), (2, TRUE, 1), (3, 2, 2), (4, -1, 1)",
+            "CREATE TABLE {t} (id INT PRIMARY KEY, b BOOL, n TINYINT, u TINYINT(1) UNSIGNED, z TINYINT(1) ZEROFILL)",
+            "INSERT INTO {t} VALUES (1, FALSE, 0, 0, 0), (2, TRUE, 1, 1, 1), (3, 2, 2, 2, 2), (4, -1, 1, 1, 1)",
         ],
     )
     .await;
     let mut c = Conn::open(&url, SessionRole::Query, false, "flags").await;
-    let evs = c.run(1, &[&format!("SELECT b, n, b = 1 AS e, 1 = 1 AS t FROM {} ORDER BY id", t.q())]).await;
+    let evs = c.run(1, &[&format!("SELECT b, n, u, z, b = 1 AS e, 1 = 1 AS t FROM {} ORDER BY id", t.q())]).await;
     let (cols, rows, _) = page_of(&evs);
     let class = || panic!("the server types columns, not values");
     let shown: Vec<Vec<_>> = rows
@@ -3762,7 +3763,7 @@ async fn a_bool_column_shows_0_and_1_as_booleans_and_other_numbers_as_numbers() 
         .collect();
     assert_eq!(cols[0].type_name, "tinyint(1)");
     assert!(cols[0].numeric, "it stays a number for everything else");
-    let of = |b| vec![b, Number, Number, Number];
+    let of = |b| vec![b, Number, Number, Number, Number, Number];
     assert_eq!(shown, [of(Boolean), of(Boolean), of(Number), of(Number)]);
 }
 

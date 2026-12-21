@@ -32,15 +32,17 @@ pub(crate) fn columns(stmt: &Statement<'_>) -> Vec<ColumnMeta> {
 
 /// How the values of a column declared `declared` are told apart in the grid: each by its own
 /// storage class, since a column holds values of any class whatever it is declared. The
-/// declaration says only what its text and its integers stand for: text of a column declared a
-/// date or a time (`DATE`, `DATETIME`, `TIMESTAMP`, ...) is one (SQLite has no type for them),
+/// declaration says only what its text and its integers stand for, by how it starts (never by
+/// a word within it, which `RUNTIME` and `UPDATED` have too): text of a column declared a date
+/// or a time (`DATE`, `DATETIME`, `TIME`, `TIMESTAMP`) is one (SQLite has no type for them),
 /// text of one declared `JSON` or `UUID` is structured, and `0` and `1` in one declared `BOOL`
 /// or `BOOLEAN` are booleans.
 pub(crate) fn cells_of(declared: &str) -> CellRule {
     let t = declared.to_ascii_uppercase();
-    let text = if t.contains("DATE") || t.contains("TIME") {
+    let t = t.trim_start();
+    let text = if t.starts_with("DATE") || t.starts_with("TIME") {
         CellKind::Date
-    } else if t.contains("JSON") || t.contains("UUID") {
+    } else if t.starts_with("JSON") || t.starts_with("UUID") {
         CellKind::Structured
     } else {
         CellKind::Plain
