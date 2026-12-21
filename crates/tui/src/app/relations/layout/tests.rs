@@ -991,11 +991,12 @@ fn the_focused_card_preserves_wide_character_names_at_minimum_width() {
     let mut c = Cat::default();
 
     c.table(1, "s", "start", &["id"]);
-    c.table(2, "s", "参照元", &["id", "参照する列の長い名前", "start_id"]).nullable(2, 2);
+    c.table(2, "s", "参照元", &["id", "参照する列の長い名前", "start_id", "warehouse_id"]).nullable(2, 2);
     c.table(3, "s", "参照先の長い表名", &["id"]);
 
     c.fk(2, 2, 3, 1);
     c.fk(2, 3, 1, 1);
+    c.fk(2, 4, 3, 1);
 
     let (k, g) = c.graph();
 
@@ -1020,6 +1021,9 @@ fn the_focused_card_preserves_wide_character_names_at_minimum_width() {
         assert!(note.ends_with('名'), "{note}");
     }
 
+    // A narrow column name leaves room for both ends of the wide table name.
+    assert_eq!(texts(card_focused)[3], "w… → 参…名");
+
     for r in &card_focused.rows {
         let slot = text::width(&r.slot(card_focused.typed));
         assert!(
@@ -1029,6 +1033,72 @@ fn the_focused_card_preserves_wide_character_names_at_minimum_width() {
             r.slot(card_focused.typed)
         );
     }
+}
+
+/// The rows of the card of `refs`, `w` columns wide and focused or not, as they read: a table of
+/// nullable foreign keys, each a column and the table it references.
+fn reference_rows(refs: &[(&str, &str)], w: usize, focused: bool) -> Vec<String> {
+    let mut c = Cat::default();
+    c.table(1, "s", "start", &["id"]);
+    let columns: Vec<&str> = ["id", "start_id"].into_iter().chain(refs.iter().map(|r| r.0)).collect();
+    c.table(2, "s", "refs", &columns).fk(2, 2, 1, 1);
+    let mut tables: Vec<&str> = Vec::new();
+    for (i, &(_, table)) in refs.iter().enumerate() {
+        let at = tables.iter().position(|t| *t == table).unwrap_or_else(|| {
+            tables.push(table);
+            c.table(2 + tables.len() as u32, "s", table, &["id"]);
+            tables.len() - 1
+        });
+        let column = i as i16 + 3;
+        c.nullable(2, column).fk(2, column, at as u32 + 3, 1);
+    }
+    let (k, g) = c.graph();
+    let focus = focused.then_some(Node::Table(2));
+    let (l, _, _, _) =
+        layout_in(&k, &g, 1, Density::Keys, Fit::Short, None, [w, START_MIN_W, w], focus).expect("a layout");
+    check(&l);
+    let (_, card) = card(&l, "refs");
+    assert_eq!(card.w, w);
+    let rows: Vec<String> = card.rows[2..].iter().map(|r| format!("{} {}", r.text, r.slot(card.typed))).collect();
+    for r in &rows {
+        assert!(text::width(r) <= w - ROW_FRAME, "{r}");
+    }
+    rows
+}
+
+/// Two foreign keys of a narrow focused card that would read the same give up the table's name
+/// for more of their own; the rows beside them keep theirs.
+#[test]
+fn references_of_a_narrow_focused_card_read_apart() {
+    let refs = [("created_by_id", "users"), ("closed_by_id", "users"), ("batch_id", "batches")];
+    let at = |w| reference_rows(&refs, w, true);
+    assert_eq!(at(20), ["cre…id → ?", "clo…id → ?", "b… → b…s ?"]);
+    assert_eq!(at(21), ["cre…_id → ?", "clo…_id → ?", "b…d → b…s ?"]);
+    assert_eq!(at(22), ["cr…d → u…s ?", "cl…d → u…s ?", "ba…d → b…s ?"], "apart already: as they are");
+    // Names alike in all the row has room for keep the table.
+    let alike = [("created_by_id", "users"), ("cre_other_id", "users")];
+    assert_eq!(reference_rows(&alike, 20, true), ["c… → u…s ?"; 2]);
+    // One that reads apart without its table leaves the others theirs.
+    let three = [("created_by_id", "users"), ("cre_other_id", "users"), ("closed_by_id", "users")];
+    assert_eq!(reference_rows(&three, 20, true), ["c… → u…s ?", "c… → u…s ?", "clo…id → ?"]);
+    // Wider cards whose names are cut alike too, up to the width where the table keeps its place.
+    let alike = [("created_by_id", "users"), ("created_at_id", "users")];
+    for w in 24..=NARROW_W {
+        let rows = reference_rows(&alike, w, true);
+        assert_ne!(rows[0], rows[1], "{w}");
+    }
+}
+
+/// A table name that starts with narrow characters and ends with a wide one shows both its ends
+/// on a focused card, in the four columns they take.
+#[test]
+fn a_table_name_of_mixed_widths_shows_both_ends() {
+    let refs = [("batch_id", "ab参照先名")];
+    assert_eq!(reference_rows(&refs, 21, true), ["b… → a…名 ?"]);
+    assert_eq!(reference_rows(&refs, 22, true), ["b…d → a…名 ?"]);
+    // Its last character takes a column from the column's name: not when that makes two rows alike.
+    let two = [("created_by_id", "ab参照先名"), ("closed_by_id", "ab参照先名")];
+    assert_eq!(reference_rows(&two, 22, true), ["cr…d → ab… ?", "cl…d → ab… ?"]);
 }
 
 /// A lane sharing a narrow view keeps the width a card of a table the keys do not hold needs,
