@@ -216,6 +216,35 @@ fn an_earlier_load_widens_the_condition_to_a_list_in_its_place() {
     assert_eq!(runs(&mut h), vec![vec![format!("{ALL} WHERE (status IN ('paid', 'shipped') AND id > 0)")]]);
 }
 
+/// A condition that names another column through the table leaves a column of the table's own
+/// name free: its values in that load are remembered, and come back as an earlier load once it is
+/// filtered itself.
+#[test]
+fn a_column_named_like_its_table_is_remembered_under_a_qualified_condition() {
+    for mysql in [false, true] {
+        let columns = || vec![col("id", "int8", ValueKind::Integer), col("users", "text", ValueKind::Text)];
+        let page = |names: &[&str]| -> Vec<Vec<Option<String>>> {
+            names.iter().enumerate().map(|(i, n)| vec![Some(i.to_string()), Some(n.to_string())]).collect()
+        };
+        let load = |h: &mut Harness, filter: &str, names: &[&str]| {
+            h.command(&format!("where {filter}"));
+            assert_eq!(runs(h).len(), 1, "{filter} runs: {}", h.screen(120, 34));
+            let (id, index) = (h.app.tab().exec.query_id, h.app.tabs.active_index());
+            let elapsed = Duration::from_millis(2);
+            let page = DbEvent::Page { id, columns: Some(columns()), rows: page(names), more: false, elapsed };
+            h.tab_db(index, page);
+        };
+        let mut h = table_of(mysql, columns(), page(&["first", "second"]));
+        load(&mut h, "shop.users.id > 1 OR 1 = 0", &["third", "fourth"]);
+        load(&mut h, "users = 'third'", &["third"]);
+        dialog_on(&mut h, 1);
+        let screen = h.screen(120, 34);
+        let lists = |v: &str| screen.lines().any(|l| l.contains("[ ] ") && l.contains(v));
+        assert!(lists("fourth"), "mysql {mysql}: the load before is remembered: {screen}");
+        assert!(!lists("first") && !lists("second"), "mysql {mysql}: not the one before it: {screen}");
+    }
+}
+
 #[test]
 fn typing_narrows_the_list_and_a_tick_takes_the_place_of_what_was_typed() {
     let mut h = users();

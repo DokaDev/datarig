@@ -637,6 +637,7 @@ static SQLITE_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     unknown_calls_asked: false,
     bool_words: true,
     iso_dates: false,
+    value_members: false,
 };
 
 impl FilterSql for SqliteFilter {

@@ -839,6 +839,10 @@ pub struct FilterSyntax {
     /// time, a date alone without dashes. SQL Server reads `2026-01-02 03:04:05` for a
     /// `datetime` by the session's `DATEFORMAT`, which the login's language sets.
     pub iso_dates: bool,
+    /// A `.` after a column may read a member of its value (SQL Server: `doc.value('…', 'int')` of
+    /// an `xml` column, `place.Lat` of a `geography` one), so a name before a `.` may be a column
+    /// as well as what a column is named through.
+    pub value_members: bool,
 }
 
 /// How a NULL-safe equality is written ([`FilterSyntax::null_safe`]).

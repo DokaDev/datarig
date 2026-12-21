@@ -1090,6 +1090,8 @@ static PG_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     unknown_calls_asked: false,
     bool_words: true,
     iso_dates: false,
+    // A field of a composite column is read as `(col).field` only.
+    value_members: false,
 };
 
 impl FilterSql for PgFilter {
