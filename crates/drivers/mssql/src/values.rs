@@ -23,7 +23,7 @@
 //!   (or may limit) how much of each such value the server sends is marked: its values may have
 //!   come cut ([`cut_type`], [`ColumnMeta::may_be_cut`]).
 
-use datarig_core::driver::{Cell, ColumnMeta, ValueKind, not_decoded};
+use datarig_core::driver::{Cell, CellKind, CellRule, ColumnMeta, ValueKind, not_decoded};
 use datarig_core::engine::{mssql_decode, mssql_text_read_whole};
 use tiberius::numeric::Numeric;
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
@@ -42,6 +42,7 @@ pub(crate) fn columns(columns: &[Column], limited: bool) -> Vec<ColumnMeta> {
                 ascii_whole_only: ascii_whole_only(c.column_type(), c.collation()),
                 undecodable: code_page_type(c.column_type()) || c.column_type() == ColumnType::SSVariant,
                 may_be_cut: limited && cut_type(c),
+                cells: CellRule::Is(cell_kind(c.column_type())),
                 ..ColumnMeta::new(c.name().to_string(), type_name.to_string(), kind, None)
             }
         })
@@ -127,6 +128,16 @@ pub(crate) fn type_of(t: ColumnType) -> (&'static str, ValueKind) {
         T::NText => ("ntext", K::Text),
         T::Xml => ("xml", K::Text),
         T::SSVariant => ("sql_variant", K::Other),
+    }
+}
+
+/// The kind a value of a column of type `t` is shown as in the grid: what the type's kind says,
+/// and a `uniqueidentifier` and `xml` structured. A `sql_variant` is plain: each of its values
+/// is of a type of its own, which a cell does not say.
+pub(crate) fn cell_kind(t: ColumnType) -> CellKind {
+    match t {
+        ColumnType::Guid | ColumnType::Xml => CellKind::Structured,
+        _ => CellKind::of_kind(type_of(t).1),
     }
 }
 

@@ -14,20 +14,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 fn column(name: &str, type_name: &str, numeric: bool, kind: ValueKind) -> ColumnMeta {
-    ColumnMeta {
-        name: name.into(),
-        type_name: type_name.into(),
-        numeric,
-        json: false,
-        kind,
-        origin: None,
-        styled: false,
-        zoned: false,
-        dated: Default::default(),
-        ascii_whole_only: false,
-        undecodable: false,
-        may_be_cut: false,
-    }
+    ColumnMeta { numeric, json: false, ..ColumnMeta::new(name.into(), type_name.into(), kind, None) }
 }
 
 /// `n` rows: a minute each from 2026-01-01, orders and revenue.

@@ -9689,3 +9689,86 @@ async fn a_test_connection_says_the_engine_and_version() {
     assert_eq!(info.identity.version, version, "{info:?}");
     assert!(matches!(info.identity.version, Fact::Known(_)), "the dev and CI servers report a number: {info:?}");
 }
+
+/// How each value of a result is shown in the grid (`ColumnMeta::cell_kind`), as the live server
+/// types it: domains by their base type, expressions and generated columns by their own, and a
+/// type of the database's own named like a built-in one as plain text.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_shown_kind_of_a_value_follows_the_servers_type() {
+    use datarig_core::driver::CellKind::{self, *};
+    let Some(url) = pg_url("the_shown_kind_of_a_value_follows_the_servers_type") else { return };
+    let schema = format!("zz_cellkind_{}", std::process::id());
+    let _guard = SchemaGuard::new(&url, &schema);
+    let s = &schema;
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE DOMAIN {s}.at AS timestamptz"),
+        format!("CREATE DOMAIN {s}.at2 AS {s}.at"),
+        format!("CREATE DOMAIN {s}.yes AS boolean"),
+        format!("CREATE DOMAIN {s}.doc AS jsonb"),
+        format!("CREATE DOMAIN {s}.label AS text"),
+        format!("CREATE DOMAIN {s}.amount AS numeric(10, 2)"),
+        format!("CREATE TYPE {s}.uuid AS ENUM ('a')"),
+        format!("CREATE TYPE {s}.pair AS (a int, b date)"),
+        format!("CREATE TABLE {s}.t (qty int, twice int GENERATED ALWAYS AS (qty * 2) STORED)"),
+        format!("INSERT INTO {s}.t VALUES (1)"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{e}: {sql}"));
+    }
+    let mut c = Conn::open(&url, SessionRole::Query).await;
+    let cases: Vec<(String, CellKind)> = [
+        ("1::int2", Number),
+        ("1::int8", Number),
+        ("1.5::numeric", Number),
+        ("1.5::float8", Number),
+        ("1::oid", Number),
+        ("'1.50'::money", Number),
+        ("count(*)", Number),
+        ("true", Boolean),
+        ("1 = 1", Boolean),
+        ("current_date", Date),
+        ("now()", Date),
+        ("localtimestamp", Date),
+        ("localtime", Date),
+        ("current_time", Date),
+        ("interval '1 day'", Date),
+        ("'{}'::json", Structured),
+        ("'{}'::jsonb", Structured),
+        ("'<a/>'::xml", Structured),
+        ("ARRAY[1, 2]", Structured),
+        ("ARRAY[current_date]", Structured),
+        ("'\\x01'::bytea", Structured),
+        ("B'01'", Structured),
+        ("'123e4567-e89b-12d3-a456-426655440000'::uuid", Structured),
+        ("'x'::text", Plain),
+        ("'x'::varchar", Plain),
+        ("'::1'::inet", Plain),
+        ("int4range(1, 2)", Plain),
+        ("daterange('2026-01-01', '2026-01-02')", Plain),
+        ("point(1, 2)", Plain),
+    ]
+    .map(|(e, k)| (e.to_string(), k))
+    .into_iter()
+    .chain([
+        (format!("now()::{s}.at"), Date),
+        (format!("now()::{s}.at2"), Date),
+        (format!("true::{s}.yes"), Boolean),
+        (format!("'{{}}'::{s}.doc"), Structured),
+        (format!("'x'::{s}.label"), Plain),
+        (format!("1.5::{s}.amount"), Number),
+        (format!("ARRAY[now()::{s}.at]"), Structured),
+        (format!("'a'::{s}.uuid"), Plain),
+        (format!("ROW(1, current_date)::{s}.pair"), Plain),
+        (format!("(SELECT twice FROM {s}.t)"), Number),
+    ])
+    .collect();
+    let list: Vec<&str> = cases.iter().map(|(e, _)| e.as_str()).collect();
+    let ev = c.run(1, &format!("SELECT {}", list.join(", "))).await;
+    let DbEvent::Page { columns: Some(columns), rows, .. } = ev else { panic!("a page: {ev:?}") };
+    assert_eq!(columns.len(), cases.len());
+    for ((column, value), (expr, want)) in columns.iter().zip(&rows[0]).zip(&cases) {
+        let v = value.as_deref().unwrap_or_else(|| panic!("{expr} is NULL"));
+        let class = || panic!("PostgreSQL types columns, not values");
+        assert_eq!(column.cell_kind(v, class), *want, "{expr} ({})", column.type_name);
+    }
+}

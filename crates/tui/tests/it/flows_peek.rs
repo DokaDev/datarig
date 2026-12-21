@@ -43,7 +43,7 @@ pub(crate) fn user_columns() -> Vec<ColumnMeta> {
 /// User 7 as the peek reads it.
 pub(crate) fn ada(h: &mut Harness) {
     let rows = vec![vec![s("7"), s("ada@example.test"), s("Ada Byrne")]];
-    peeked(h, Ok(PeekedRows { columns: user_columns(), rows, more: false }));
+    peeked(h, Ok(PeekedRows { columns: user_columns(), rows, more: false, classes: None }));
 }
 
 fn item_columns() -> Vec<ColumnMeta> {
@@ -57,7 +57,7 @@ fn item_columns() -> Vec<ColumnMeta> {
 /// `n` lines of order 5, as the peek reads them.
 pub(crate) fn items(h: &mut Harness, n: usize, more: bool) {
     let rows = (1..=n).map(|i| vec![s("5"), Some(i.to_string()), Some((300 + i).to_string())]).collect();
-    peeked(h, Ok(PeekedRows { columns: item_columns(), rows, more }));
+    peeked(h, Ok(PeekedRows { columns: item_columns(), rows, more, classes: None }));
 }
 
 /// `n` orders (ids from 1, each of user 7, 8, 9 in turn), the grid on row `row`, column `col`.
@@ -394,7 +394,10 @@ fn a_stale_answer_is_ignored() {
     let index = h.app.tabs.active_index();
     let id = h.app.tab().exec.query_id + 7;
     let rows = vec![vec![s("7"), s("ada@example.test"), s("Ada Byrne")]];
-    h.tab_db(index, DbEvent::Peeked { id, result: Ok(PeekedRows { columns: user_columns(), rows, more: false }) });
+    h.tab_db(
+        index,
+        DbEvent::Peeked { id, result: Ok(PeekedRows { columns: user_columns(), rows, more: false, classes: None }) },
+    );
     let screen = h.screen(120, 40);
     assert!(screen.contains("Reading…") && !screen.contains("Ada Byrne"), "{screen}");
 }
@@ -566,7 +569,10 @@ fn a_mysql_peek_beside_a_held_result_reads_on_a_session_of_its_own() {
     let cols = vec![ColumnMeta::new("id".into(), "int".into(), datarig_core::driver::ValueKind::Integer, None)];
     own_db(
         &mut h,
-        DbEvent::Peeked { id, result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false }) },
+        DbEvent::Peeked {
+            id,
+            result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false, classes: None }),
+        },
     );
     assert!(h.session_closed(before), "closed with the answer");
     let screen = h.screen(220, 45);
@@ -612,7 +618,10 @@ fn a_mysql_peek_on_a_session_of_its_own_is_refused_where_it_could_differ() {
     let cols = vec![ColumnMeta::new("id".into(), "int".into(), datarig_core::driver::ValueKind::Integer, None)];
     own_db(
         &mut h,
-        DbEvent::Peeked { id, result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false }) },
+        DbEvent::Peeked {
+            id,
+            result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false, classes: None }),
+        },
     );
     assert!(h.session_closed(before));
     let screen = h.screen(160, 40);
@@ -685,7 +694,13 @@ fn sqlite_held() -> Harness {
 fn own_peeked(h: &mut Harness) {
     let id = h.app.tab().peek.as_ref().and_then(|p| p.own_generation()).unwrap();
     let cols = vec![ColumnMeta::new("id".into(), "int".into(), datarig_core::driver::ValueKind::Integer, None)];
-    own_db(h, DbEvent::Peeked { id, result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false }) });
+    own_db(
+        h,
+        DbEvent::Peeked {
+            id,
+            result: Ok(PeekedRows { columns: cols, rows: vec![vec![s("7")]], more: false, classes: None }),
+        },
+    );
 }
 
 /// SQL Server and SQLite hold the tab's result too: `K` reads on a session of its own (SQLite:

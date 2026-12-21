@@ -6,7 +6,7 @@
 //! types and any type this code does not know). So a value is always shown, copied and
 //! written back as the text PostgreSQL reads, never as raw binary.
 
-use datarig_core::driver::{ArrayElement, ValueKind};
+use datarig_core::driver::{ArrayElement, CellKind, ValueKind};
 use fallible_iterator::FallibleIterator;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -65,6 +65,22 @@ pub fn value_kind(ty: &Type) -> ValueKind {
         Type::TIMESTAMPTZ => ValueKind::TimestampTz,
         Type::INTERVAL => ValueKind::Interval,
         _ => ValueKind::Other,
+    }
+}
+
+/// The kind a value of type `ty` is shown as in the grid: what [`value_kind`] says of it, with
+/// what that leaves out as [`ValueKind::Other`]: a domain is its base type's, an array of
+/// anything, a `uuid` and `xml` are structured. Told by the type itself (its `oid`): a type of
+/// the database's own that is only named like one of these is plain.
+pub fn cell_kind(ty: &Type) -> CellKind {
+    match ty.kind() {
+        Kind::Array(_) => return CellKind::Structured,
+        Kind::Domain(inner) => return cell_kind(inner),
+        _ => {}
+    }
+    match *ty {
+        Type::UUID | Type::XML => CellKind::Structured,
+        _ => CellKind::of_kind(value_kind(ty)),
     }
 }
 

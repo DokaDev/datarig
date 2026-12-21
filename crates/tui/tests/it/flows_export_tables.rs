@@ -121,7 +121,7 @@ pub(crate) fn peek_sent(h: &mut Harness) -> (u64, String) {
 
 pub(crate) fn answer_peek(h: &mut Harness, result: Result<(), DbError>) {
     let (id, _) = peek_sent(h);
-    let result = result.map(|()| PeekedRows { columns: columns(), rows: Vec::new(), more: false });
+    let result = result.map(|()| PeekedRows { columns: columns(), rows: Vec::new(), more: false, classes: None });
     job_db(h, DbEvent::Peeked { id, result });
 }
 
@@ -198,7 +198,10 @@ fn a_failed_table_is_skipped_and_the_job_goes_on() {
     assert!(matches!(states(&h)[1], TableState::Running { .. }), "{:?}", states(&h));
     job_db(
         &mut h,
-        DbEvent::Peeked { id: peek, result: Ok(PeekedRows { columns: columns(), rows: vec![], more: false }) },
+        DbEvent::Peeked {
+            id: peek,
+            result: Ok(PeekedRows { columns: columns(), rows: vec![], more: false, classes: None }),
+        },
     );
     let (id, sql, guard, sink) = export_sent(&mut h);
     assert_eq!(guard, ExportGuard::Keyset);

@@ -101,10 +101,11 @@ use crate::connect::{db_error, is_cancel};
 use crate::link::{Closed, Link, Next};
 use crate::route::{Cancel, Held};
 use crate::values::{
-    Raw, dated, format_code, format_value, is_json, is_numeric, styled_in, type_display, value_kind, zoned_in,
+    Raw, cell_kind, dated, format_code, format_value, is_json, is_numeric, styled_in, type_display, value_kind,
+    zoned_in,
 };
 use datarig_core::driver::{
-    COUNT_LOCK_WAIT, CancelFailure, CancelMark, Cell, ColumnMeta, ColumnOrigin, DbCommand, DbError, DbEvent,
+    COUNT_LOCK_WAIT, CancelFailure, CancelMark, Cell, CellRule, ColumnMeta, ColumnOrigin, DbCommand, DbError, DbEvent,
     ESTIMATE_LIMIT, Outcome, OwnSession, PagingMode, TxOutcome, TxRule, TxStep,
 };
 use datarig_core::sql::lexer::{Tok, Token, lex, lex_backslash_strings};
@@ -1197,6 +1198,7 @@ fn columns_of(columns: &[Column], formats: &[i16]) -> Vec<ColumnMeta> {
                 styled: styled_in(c.type_(), formats.get(i).copied().unwrap_or(1)),
                 zoned: zoned_in(c.type_(), formats.get(i).copied().unwrap_or(1)),
                 dated: dated(c.type_()),
+                cells: CellRule::Is(cell_kind(c.type_())),
                 ..ColumnMeta::new(c.name().to_string(), type_display(c.type_()), value_kind(c.type_()), origin)
             };
             debug_assert_eq!(

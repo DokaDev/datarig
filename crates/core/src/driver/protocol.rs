@@ -1276,6 +1276,9 @@ pub struct PeekedRows {
     pub rows: Vec<Vec<Cell>>,
     /// More rows followed the ones read.
     pub more: bool,
+    /// The storage classes the values' shown forms do not say, as [`DbEvent::Classes`] says them
+    /// of a page (SQLite); `None` where every value is of its column's type.
+    pub classes: Option<StorageClasses>,
 }
 
 /// The values of one column and the rows that hold each ([`DbEvent::GroupCounted`]), most rows
@@ -1549,12 +1552,16 @@ pub struct ColumnMeta {
     /// is still shown, but never used where it must be the value itself (a copy or an export,
     /// a condition, an edit's row).
     pub may_be_cut: bool,
+    /// How the grid tells the kind of each of its values ([`ColumnMeta::cell_kind`]): the
+    /// driver says it by the type itself, never by the type's name. Only the look of a value
+    /// follows it; the tools that treat values by kind read `kind`.
+    pub cells: CellRule,
 }
 
 impl ColumnMeta {
-    /// A result column whose `numeric` and `json` follow from `kind`, so they cannot disagree
-    /// with it (what a driver builds; a literal must keep them in step itself), not `styled`,
-    /// holding no dates, its text read whole and decoded, its values not cut.
+    /// A result column whose `numeric`, `json` and `cells` follow from `kind`, so they cannot
+    /// disagree with it (what a driver builds; a literal must keep them in step itself), not
+    /// `styled`, holding no dates, its text read whole and decoded, its values not cut.
     pub fn new(name: String, type_name: String, kind: ValueKind, origin: Option<ColumnOrigin>) -> Self {
         Self {
             name,
@@ -1569,6 +1576,78 @@ impl ColumnMeta {
             ascii_whole_only: false,
             undecodable: false,
             may_be_cut: false,
+            cells: CellRule::Is(CellKind::of_kind(kind)),
+        }
+    }
+
+    /// The kind value `v` of this column is shown as; `class` gives its storage class when the
+    /// driver says one ([`StorageClasses`]), asked only of a column whose values are told by it.
+    /// A column marked as JSON documents (`json`) is structured whatever its type.
+    pub fn cell_kind(&self, v: &str, class: impl FnOnce() -> Option<StorageClass>) -> CellKind {
+        if self.json { CellKind::Structured } else { self.cells.of(v, class) }
+    }
+}
+
+/// The kind a value is shown as in the result grid: coarser than [`ValueKind`], and only for its
+/// look. What is not certain is [`CellKind::Plain`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum CellKind {
+    /// Text, and any value the driver does not tell the kind of.
+    #[default]
+    Plain,
+    Number,
+    /// A date, a time, both, or a span of time.
+    Date,
+    Boolean,
+    /// A value with a structure or no text of its own: JSON, XML, an array, binary data, a bit
+    /// string, a UUID.
+    Structured,
+}
+
+impl CellKind {
+    /// The kind the values of a column of kind `kind` are shown as, as far as `kind` tells.
+    pub fn of_kind(kind: ValueKind) -> Self {
+        match kind {
+            ValueKind::Integer | ValueKind::Decimal | ValueKind::Float => Self::Number,
+            ValueKind::Date | ValueKind::Time | ValueKind::Timestamp | ValueKind::TimestampTz | ValueKind::Interval => {
+                Self::Date
+            }
+            ValueKind::Bool => Self::Boolean,
+            ValueKind::Json | ValueKind::Bytes | ValueKind::Bit | ValueKind::Array(_) => Self::Structured,
+            ValueKind::Text | ValueKind::Other => Self::Plain,
+        }
+    }
+}
+
+/// How the kind of a column's values is told ([`ColumnMeta::cells`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CellRule {
+    /// Every value is of this kind.
+    Is(CellKind),
+    /// A number type that stands for a boolean (MySQL's `BOOL`, a `TINYINT(1)`): `0` and `1` are
+    /// booleans, any other value it holds is the number it is.
+    ZeroOne,
+    /// Each value is of its own storage class (SQLite): numbers and binary data by it, text as
+    /// `text` says (what the column is declared to hold), and an integer `0` or `1` a boolean
+    /// where the column is declared one (`flag`). A value whose class is not known is plain.
+    ByClass { text: CellKind, flag: bool },
+}
+
+impl CellRule {
+    /// The kind of value `v`; `class` gives its storage class, asked only where it matters.
+    pub fn of(self, v: &str, class: impl FnOnce() -> Option<StorageClass>) -> CellKind {
+        let zero_one = matches!(v, "0" | "1");
+        match self {
+            Self::Is(kind) => kind,
+            Self::ZeroOne if zero_one => CellKind::Boolean,
+            Self::ZeroOne => CellKind::Number,
+            Self::ByClass { text, flag } => match class() {
+                Some(StorageClass::Integer) if flag && zero_one => CellKind::Boolean,
+                Some(StorageClass::Integer | StorageClass::Real) => CellKind::Number,
+                Some(StorageClass::Blob | StorageClass::TextNotUtf8) => CellKind::Structured,
+                Some(StorageClass::Text) => text,
+                None => CellKind::Plain,
+            },
         }
     }
 }

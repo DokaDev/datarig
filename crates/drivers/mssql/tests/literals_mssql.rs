@@ -524,3 +524,55 @@ async fn clr_values_are_read_as_their_bytes_and_restore_unchanged() {
         s.lines("SELECT COUNT(*) FROM #zz_clr_back WHERE id = 4 AND g IS NULL AND gg IS NULL AND h IS NULL").await;
     assert_eq!(nulls, ["1"]);
 }
+
+/// How each value of a result is shown in the grid (`ColumnMeta::cell_kind`), as the live server
+/// types it: a computed column by its own type, and a `sql_variant` plain whatever it holds.
+#[tokio::test]
+async fn the_shown_kind_of_a_value_follows_the_servers_type() {
+    use datarig_core::driver::CellKind::*;
+    let Some(url) = url("the_shown_kind_of_a_value_follows_the_servers_type") else { return };
+    let mut s = Server::open(&url).await;
+    s.run(
+        "CREATE TABLE #zz_kinds (qty int NOT NULL, twice AS qty * 2, late AS DATEADD(day, qty, CAST('2026-01-01' AS date)), \
+         rv rowversion); INSERT INTO #zz_kinds (qty) VALUES (1)",
+    )
+    .await;
+    let cases = [
+        ("CAST(1 AS tinyint)", Number),
+        ("CAST(1 AS bigint)", Number),
+        ("CAST(1.5 AS decimal(5, 2))", Number),
+        ("CAST(1.5 AS money)", Number),
+        ("CAST(1.5 AS smallmoney)", Number),
+        ("CAST(1.5 AS float)", Number),
+        ("CAST(1.5 AS real)", Number),
+        ("CAST(1 AS bit)", Boolean),
+        ("CAST('2026-01-01' AS date)", Date),
+        ("CAST('10:00' AS time)", Date),
+        ("CAST('2026-01-01' AS datetime)", Date),
+        ("CAST('2026-01-01' AS smalldatetime)", Date),
+        ("CAST('2026-01-01' AS datetime2)", Date),
+        ("CAST('2026-01-01' AS datetimeoffset)", Date),
+        ("CAST('<a/>' AS xml)", Structured),
+        ("NEWID()", Structured),
+        ("CAST(1 AS binary(4))", Structured),
+        ("CAST(1 AS varbinary(max))", Structured),
+        ("geometry::Point(1, 2, 0)", Structured),
+        ("CAST('/1/' AS hierarchyid)", Structured),
+        ("CAST('x' AS varchar(9))", Plain),
+        ("CAST(N'x' AS nvarchar(max))", Plain),
+        ("CAST(1 AS sql_variant)", Plain),
+        ("CAST(CAST('2026-01-01' AS date) AS sql_variant)", Plain),
+        ("qty", Number),
+        ("twice", Number),
+        ("late", Date),
+        ("rv", Structured),
+    ];
+    let list: Vec<String> = cases.iter().enumerate().map(|(i, (e, _))| format!("{e} AS c{i}")).collect();
+    let (columns, rows) = s.run(&format!("SELECT {} FROM #zz_kinds", list.join(", "))).await;
+    assert_eq!((columns.len(), rows.len()), (cases.len(), 1));
+    for ((column, value), (expr, want)) in columns.iter().zip(&rows[0]).zip(cases) {
+        let v = value.as_deref().unwrap_or_else(|| panic!("{expr} is NULL"));
+        let class = || panic!("the server types columns, not values");
+        assert_eq!(column.cell_kind(v, class), want, "{expr} ({})", column.type_name);
+    }
+}

@@ -85,7 +85,7 @@ fn the_peek_draws_its_key_values_in_the_link_colour() {
     ];
     let rows = vec![vec![s("5"), s("1"), s("301")], vec![s("5"), s("2"), s("302")]];
     let (id, index) = (h.app.tab().exec.query_id, h.app.tabs.active_index());
-    h.tab_db(index, DbEvent::Peeked { id, result: Ok(PeekedRows { columns, rows, more: false }) });
+    h.tab_db(index, DbEvent::Peeked { id, result: Ok(PeekedRows { columns, rows, more: false, classes: None }) });
     let t = h.draw(120, 40);
     let buf = t.backend().buffer();
     let screen = buffer_text(buf);

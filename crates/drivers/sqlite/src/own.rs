@@ -17,6 +17,7 @@
 //! the statement ends there and the answer says it was not read to its end.
 
 use crate::errors::{db_error, interrupted};
+use crate::query::split;
 use crate::session::Served;
 use crate::values;
 use datarig_core::driver::{
@@ -75,8 +76,8 @@ pub(crate) fn group_count(
 }
 
 /// At most `max_rows` rows of `sql` (a plain read on the allowlist, checked again here), each
-/// value as a result's cell is shown, and whether another row followed (read to tell, then the
-/// statement ends there), read as [`count`] reads: inside the user's block it sees what the block
+/// value as a result's cell is shown (its storage class said where its form does not say it), and
+/// whether another row followed (read to tell, then the statement ends there), read as [`count`] reads: inside the user's block it sees what the block
 /// changed.
 pub(crate) fn peek(s: &mut Served<'_>, sql: &str, max_rows: usize) -> Result<PeekedRows, DbError> {
     repeatable(sql).map_err(DbError::NotRepeatable)?;
@@ -87,14 +88,17 @@ pub(crate) fn peek(s: &mut Served<'_>, sql: &str, max_rows: usize) -> Result<Pee
     let columns = values::columns(&stmt);
     let width = columns.len();
     let mut read = stmt.query([]).map_err(db_error)?;
-    let mut rows = Vec::new();
+    let mut kept = Vec::new();
+    let mut more = false;
     while let Some(row) = read.next().map_err(db_error)? {
-        if rows.len() == max_rows {
-            return Ok(PeekedRows { columns, rows, more: true });
+        if kept.len() == max_rows {
+            more = true;
+            break;
         }
-        rows.push(values::cells(row, width));
+        kept.push(values::classed(row, width));
     }
-    Ok(PeekedRows { columns, rows, more: false })
+    let (rows, classes) = split(kept);
+    Ok(PeekedRows { columns, rows, more, classes: Some(classes) })
 }
 
 /// Whether `v` is shown as a value of another kind is shown too: bytes (`0x…`, also text that

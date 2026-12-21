@@ -607,7 +607,9 @@ impl App {
         p.asked = None;
         match result {
             Ok(r) => {
-                p.state = PeekState::Rows(Box::new(ResultSet::in_memory(r.columns, r.rows, r.more, &null)));
+                let mut rs = ResultSet::in_memory(r.columns, r.rows, r.more, &null);
+                rs.classes = r.classes.as_ref().map(datarig_core::results::Classes::new);
+                p.state = PeekState::Rows(Box::new(rs));
                 p.grid = GridState::default();
                 p.own_read = true;
             }

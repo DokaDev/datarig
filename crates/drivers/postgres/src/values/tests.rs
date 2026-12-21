@@ -484,6 +484,7 @@ fn meta_of(ty: &Type) -> datarig_core::driver::ColumnMeta {
         ascii_whole_only: false,
         undecodable: false,
         may_be_cut: false,
+        cells: datarig_core::driver::CellRule::Is(cell_kind(ty)),
     }
 }
 
@@ -593,4 +594,35 @@ fn text_output_is_shown_as_a_result_shows_it_or_not_at_all() {
     for (ty, v) in unlike {
         assert_eq!(text_as_shown(&ty, v), None, "{ty}");
     }
+}
+
+/// What a cell is shown as says no more than the type does: it agrees with the column's kind
+/// wherever that tells one, a domain is its base type's, and a type of the database's own named
+/// like a built-in one is not taken for it.
+#[test]
+fn the_shown_kind_of_every_type_follows_its_kind_and_reads_through_domains() {
+    use datarig_core::driver::CellKind;
+    for ty in every_type() {
+        let (shown, kind) = (cell_kind(&ty), CellKind::of_kind(value_kind(&ty)));
+        if kind != CellKind::Plain {
+            assert_eq!(shown, kind, "{ty}");
+        }
+        match ty.kind() {
+            Kind::Array(_) => assert_eq!(shown, CellKind::Structured, "{ty}"),
+            Kind::Domain(base) => assert_eq!(shown, cell_kind(base), "{ty}"),
+            Kind::Enum(_) | Kind::Composite(_) => assert_eq!(shown, CellKind::Plain, "{ty}"),
+            _ => {}
+        }
+    }
+    for (ty, want) in [
+        (Type::UUID, CellKind::Structured),
+        (Type::XML, CellKind::Structured),
+        (Type::INET, CellKind::Plain),
+        (Type::INT4_RANGE, CellKind::Plain),
+        (Type::POINT, CellKind::Plain),
+    ] {
+        assert_eq!(cell_kind(&ty), want, "{ty}");
+    }
+    let own = Type::new("uuid".into(), 3_000_000, Kind::Enum(vec!["a".into()]), "public".into());
+    assert_eq!(cell_kind(&own), CellKind::Plain, "the database's own type named uuid");
 }

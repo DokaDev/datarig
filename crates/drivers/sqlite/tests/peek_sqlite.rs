@@ -112,3 +112,44 @@ async fn a_peek_while_a_result_is_held_is_refused_and_the_result_goes_on() {
     let p = peek(&session, &mut rx, 3, "SELECT * FROM t WHERE i = 25", 100).await.expect("rows");
     assert_eq!(firsts(&p), ["25"]);
 }
+
+/// How each value is shown in the grid (`ColumnMeta::cell_kind`): by its own storage class
+/// first, whatever its column is declared; the declaration tells only what text and a 0 or 1
+/// stand for. A peek says the classes as a result's page does, so both show a value the same.
+#[tokio::test]
+async fn a_value_is_shown_by_its_own_class_in_a_result_and_in_a_peek() {
+    use datarig_core::driver::CellKind::{self, *};
+    use datarig_core::driver::{Cell, ColumnMeta, StorageClasses};
+    use datarig_core::results::Classes;
+    let dir = Scratch::new("peek-kinds");
+    let path = dir.db(
+        "f.db",
+        "CREATE TABLE k(id INTEGER PRIMARY KEY, n INTEGER, d DATETIME, b BOOLEAN, j JSON, u UUID, t TEXT, x);
+         INSERT INTO k VALUES
+           (1, 7, '2026-12-22 07:00', 1, '{\"a\":1}', '123e4567-e89b-12d3-a456-426655440000', 'x', 1.5),
+           (2, 'seven', 1782000000, 2, 5, X'01', '7', '0xAB'),
+           (3, X'AB', 2461000.5, 'yes', X'01', 'x', CAST(X'61FF' AS TEXT), X'AB');",
+    );
+    let shown = |columns: &[ColumnMeta], rows: &[Vec<Cell>], classes: &StorageClasses| -> Vec<Vec<CellKind>> {
+        let classes = Classes::new(classes);
+        let one = |r: usize, c: usize, v: &str| columns[c].cell_kind(v, || Some(classes.of(r, c, v)));
+        (rows.iter().enumerate())
+            .map(|(r, row)| row.iter().enumerate().map(|(c, v)| one(r, c, v.as_deref().unwrap())).collect())
+            .collect()
+    };
+    let want = [
+        vec![Number, Number, Date, Boolean, Structured, Structured, Plain, Number],
+        vec![Number, Plain, Number, Number, Number, Structured, Plain, Plain],
+        vec![Number, Structured, Number, Plain, Structured, Structured, Structured, Structured],
+    ];
+    let (session, mut rx) = query(&profile(&path), options(10)).await;
+    let sql = "SELECT * FROM k ORDER BY id";
+    execute(&session, 1, &[sql]);
+    let DbEvent::Classes { classes, .. } = next_any(&mut rx).await else { panic!("the classes come first") };
+    let DbEvent::Page { columns: Some(columns), rows, .. } = next_any(&mut rx).await else { panic!("then the page") };
+    assert_eq!(shown(&columns, &rows, &classes), want);
+    let p = peek(&session, &mut rx, 2, sql, 2).await.expect("rows");
+    assert!(p.more);
+    let classes = p.classes.as_ref().expect("said with the rows");
+    assert_eq!(shown(&p.columns, &p.rows, classes), want[..2], "the same in a peek");
+}

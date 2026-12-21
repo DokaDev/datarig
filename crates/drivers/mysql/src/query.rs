@@ -3001,7 +3001,7 @@ async fn peek_rows(conn: &mut Conn, text: &str, max: usize) -> Result<PeekedRows
             false => more = true,
         }
     }
-    Ok(PeekedRows { columns: columns.iter().map(column_meta).collect(), rows, more })
+    Ok(PeekedRows { columns: columns.iter().map(column_meta).collect(), rows, more, classes: None })
 }
 
 /// The one value `text` (a read of the app's own, checked) answers, read as a count is
