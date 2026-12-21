@@ -45,6 +45,9 @@ const MIN_W: usize = 20;
 /// lanes' floor is [`MIN_W`]).
 const START_MIN_W: usize = 24;
 const NAMES_MIN_W: usize = 8;
+/// The widest focused card on which foreign keys that read the same give up the table's name
+/// ([`cut`]): past it, no name is cut below half its row to show a table.
+const NARROW_W: usize = 28;
 /// The narrowest card of a table the keys do not hold: its bottom border says why in words.
 const STUB_MIN_W: usize = 26;
 /// What a row of a foreign key the view draws no line for says before the table it references.
@@ -1019,6 +1022,9 @@ fn natural_width(c: &TableCard, density: Density, typed: bool, short: bool, note
 /// Focused cards can shorten the name beyond half the row to preserve
 /// both ends of a referenced table name, provided the column's first
 /// character remains visible. Otherwise, the reference falls back to `→`.
+/// On a focused card no wider than [`NARROW_W`], references that would read the same show `→` alone
+/// and more of their names, where that tells them apart. A table name whose last character the cut
+/// lost shows it when both its ends fit and no two rows come to read the same.
 fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
     c.w = w;
     let frame = if density == Density::Names { NAME_FRAME } else { TITLE_FRAME };
@@ -1026,7 +1032,10 @@ fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
     let room = w.saturating_sub(ROW_FRAME);
     let typed = c.typed;
     let names_table = focused || c.lane == Lane::Centre;
-    for r in &mut c.rows {
+    // Other forms rows may take, by row: `→` alone, and a table name with both its ends.
+    let mut alone: Vec<(usize, Row)> = Vec::new();
+    let mut ends: Vec<(usize, Row)> = Vec::new();
+    for (i, r) in c.rows.iter_mut().enumerate() {
         let slot = text::width(&r.slot(typed));
         if slot == 0 {
             r.text = text::cut_middle(&r.text, room);
@@ -1037,6 +1046,11 @@ fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
         }
 
         let tail = if r.nullable() { 2 } else { 0 };
+
+        if focused && w <= NARROW_W && r.note.is_some() {
+            let text = text::cut_middle(&r.text, room.saturating_sub(1 + text::width(ARROW) + tail));
+            alone.push((i, Row { text, note: Some(ARROW.to_string()), ..r.clone() }));
+        }
 
         let mut name = text::width(&r.text).min(room / 2).max(1);
 
@@ -1053,7 +1067,7 @@ fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
 
         if focused && r.note.is_some() {
             let first_column = r.text.graphemes(true).next().unwrap_or("");
-            // Reserve enough space for the first character before the elipsis
+            // Reserve enough space for the first character before the ellipsis
             let min_column = text::width(first_column) * 2;
 
             let required = 1 + text::width(ARROW) + 1 + tail + min_table;
@@ -1074,14 +1088,47 @@ fn cut(c: &mut TableCard, w: usize, density: Density, focused: bool) {
 
             let show_table = if focused { names_table && fits > 0 && readable } else { names_table && fits > 0 };
 
-            r.note =
-                Some(if show_table { format!("{ARROW} {}", text::cut_middle(table, fits)) } else { ARROW.to_string() });
+            let cut = text::cut_middle(table, fits);
+            let mut chars = table.graphemes(true);
+            if focused
+                && fits >= min_table
+                && let (Some(first), Some(last)) = (chars.next(), chars.next_back())
+                && !cut.ends_with(last)
+            {
+                // The start of the name took the columns its wide last character needs.
+                let note = format!("{ARROW} {first}…{last}");
+                let text = text::cut_middle(&r.text, room.saturating_sub(1 + text::width(&note) + tail));
+                ends.push((i, Row { text, note: Some(note), ..r.clone() }));
+            }
+            r.note = Some(if show_table { format!("{ARROW} {cut}") } else { ARROW.to_string() });
         }
 
         let slot = text::width(&r.slot(typed));
         r.text = text::cut_middle(&r.text, room.saturating_sub(1 + slot));
     }
+    let shown = readings(c);
+    alone.retain(|(i, _)| shown.iter().filter(|s| **s == shown[*i]).count() > 1);
+    adopt(c, alone);
+    ends.retain(|(i, _)| c.rows[*i].note.as_deref() != Some(ARROW));
+    adopt(c, ends);
     c.h = 2 + c.rows.len().max(1);
+}
+
+/// The rows of `c` as they read: each name and what follows it.
+fn readings(c: &TableCard) -> Vec<(String, String)> {
+    c.rows.iter().map(|r| (r.text.clone(), r.slot(c.typed))).collect()
+}
+
+/// Gives rows of `c` the other `forms` they may take (each a row's number and its form), but only
+/// a form that no other row or form reads like: so no two rows come to read the same.
+fn adopt(c: &mut TableCard, forms: Vec<(usize, Row)>) {
+    let shown = readings(c);
+    let read: Vec<_> = forms.iter().map(|(_, r)| (r.text.clone(), r.slot(c.typed))).collect();
+    for ((i, row), form) in forms.into_iter().zip(&read) {
+        if !shown.contains(form) && read.iter().filter(|f| *f == form).count() == 1 {
+            c.rows[i] = row;
+        }
+    }
 }
 
 /// A node as a row or a title names it: the table's name, with its schema when that is not

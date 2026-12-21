@@ -141,11 +141,13 @@ are lit again.
 **Small terminals.** When the view is narrower than the cards, the cards drop their types first,
 then shorten `… 8 more columns` to `+8`. Then the lanes share the width: the cards around the
 start shorten their `→ table` notes to `→` (the focused card keeps the table's name, cut in the
-middle when both ends fit, otherwise just shows `→`), then the widest lanes give way, down to a minimum (20 columns for a side lane, 24 for
-the starting table). Only when even that does not fit does the view pan with the focus, and `‹`
-and `›` on the side borders show that there is more to that side. Long names are cut in the
-middle, so their ends stay visible (`ledger_en…_comment`, `ledger_en…decision`). `▲ 4 lines`
-and `▼ 4 lines` on the top and bottom borders count the lines above and below the view.
+middle when both ends fit, otherwise just shows `→`; on a narrow one, so do foreign keys that
+would read the same, to show more of their own names), then the widest lanes give way, down to a
+minimum (20 columns for a side lane, 24 for the starting table). Only when even that does not fit
+does the view pan with the focus, and `‹` and `›` on the side borders show that there is more to
+that side. Long names are cut in the middle, so their ends stay visible (`ledger_en…_comment`,
+`ledger_en…decision`). `▲ 4 lines` and `▼ 4 lines` on the top and bottom borders count the lines
+above and below the view.
 
 ## Notes per engine
 
