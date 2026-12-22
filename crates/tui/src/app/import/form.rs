@@ -168,7 +168,12 @@ impl App {
             Step::Check => {
                 [Label::DialogButtonBack, Label::DialogButtonCheckAgain, Label::DialogButtonCancel].map(label).into()
             }
-            Step::Run if i.run.as_ref().is_some_and(|r| r.committing) => vec![label(Label::DialogButtonHide)],
+            Step::Run if i.run.as_ref().is_some_and(|r| r.committing) && !self.import_unanswered() => {
+                vec![label(Label::DialogButtonHide)]
+            }
+            Step::Run if self.import_unanswered() => {
+                vec![label(Label::DialogButtonHide), label(Label::DialogButtonStopWaiting)]
+            }
             Step::Run => vec![label(Label::DialogButtonHide), label(Label::DialogButtonStop)],
             Step::Ended => {
                 let mut v = vec![label(Label::DialogButtonClose)];
@@ -178,7 +183,7 @@ impl App {
                             v.push(label(Label::DialogButtonOpenConsole));
                         }
                     }
-                    Some(Report::Failed { .. } | Report::Stopped { closed: false }) => {
+                    Some(Report::Failed { .. } | Report::Stopped { closed: false } | Report::NoAnswer) => {
                         v.push(label(Label::DialogButtonBackToImport));
                     }
                     _ => {}

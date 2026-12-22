@@ -3,7 +3,7 @@
 //! Nothing of the file but what is shown on screen leaves these.
 
 use super::*;
-use datarig_core::driver::{Beside, ImportBatch, ImportPlan};
+use datarig_core::driver::{Beside, ImportBatch, ImportGate, ImportPlan};
 use datarig_core::edit::format;
 use datarig_core::fault::Fault;
 use datarig_core::import::{Checker, Format, Found, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Whole};
@@ -11,7 +11,6 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 /// The rows of the file the dialog shows and looks at to find its delimiter.
 pub(super) const HEAD_ROWS: usize = 100;
@@ -48,8 +47,6 @@ pub(super) enum News {
     Other(Result<Head, FileError>),
     /// The rows up to this one are on their way.
     Sent(u64),
-    /// Every row was handed over: the server is told to commit now.
-    Committing,
     /// The second reading stopped, and why.
     Stopped(FileError),
 }
@@ -63,7 +60,6 @@ impl std::fmt::Debug for News {
             News::Checked(_) => "Checked",
             News::Other(_) => "Other",
             News::Sent(_) => "Sent",
-            News::Committing => "Committing",
             News::Stopped(_) => "Stopped",
         })
     }
@@ -110,34 +106,6 @@ pub struct Checked {
     pub batch: u64,
     /// The first row's values.
     pub(super) first: Vec<Option<String>>,
-}
-
-/// Whether the rows may still be taken back.
-#[derive(Clone, Default)]
-pub(super) struct Gate(Arc<AtomicU8>);
-
-const OPEN: u8 = 0;
-const STOPPED: u8 = 1;
-const ENDED: u8 = 2;
-
-impl Gate {
-    /// Stop: `false` when the server was told to commit already.
-    pub(super) fn stop(&self) -> bool {
-        self.0.compare_exchange(OPEN, STOPPED, Ordering::SeqCst, Ordering::SeqCst) != Err(ENDED)
-    }
-
-    /// From now on nothing stops it: `false` when it was stopped before.
-    fn end(&self) -> bool {
-        self.0.compare_exchange(OPEN, ENDED, Ordering::SeqCst, Ordering::SeqCst).is_ok()
-    }
-
-    pub(super) fn stopped(&self) -> bool {
-        self.0.load(Ordering::SeqCst) == STOPPED
-    }
-
-    pub(super) fn ended(&self) -> bool {
-        self.0.load(Ordering::SeqCst) == ENDED
-    }
 }
 
 /// The rows of a statement on its way, and the lines they are on: `(first, rows, lines)`.
@@ -320,7 +288,7 @@ impl Seen {
 
 /// Read the whole file at `path` and check every value, until `stop`. A file whose start is
 /// not the one that was `seen` is not checked: its values could go into the wrong columns.
-pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Gate) {
+pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &ImportGate) {
     let read = || {
         let (file, _) = open(path)?;
         let sql = format(job.place.format);
@@ -376,13 +344,13 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Gate)
 }
 
 /// Read the checked file again and send its rows to the session, then its end: only when it is the
-/// same file still, and `gate` lets it.
+/// same file still, and nobody stopped it.
 pub(super) fn send(
     t: Teller,
     checked: &Checked,
     job: &Job,
     tx: tokio::sync::mpsc::Sender<ImportBatch>,
-    gate: &Gate,
+    gate: &ImportGate,
     ways: &OnTheWay,
 ) {
     // `Ok`: all sent, stopped, or the session ended, which says why itself.
@@ -435,11 +403,12 @@ pub(super) fn send(
         if reader.whole() != Some(checked.whole) {
             return Err(FileError::Changed);
         }
-        if !gate.end() {
+        if gate.stopped() {
             return Ok(());
         }
-        t.say(News::Committing);
+        // The session passes the gate itself, once the server put the last row in.
         let _ = tx.blocking_send(ImportBatch::End { rows: checked.whole.rows });
+        t.say(News::Sent(checked.whole.rows));
         Ok(())
     };
     // Said before the statements end, so that it is known when the session's answer comes.

@@ -200,6 +200,8 @@ impl App {
         if self.quitting.is_some_and(|t| now.saturating_duration_since(t) >= QUIT_GRACE) {
             self.finish_quit();
         }
+        // An import whose stop the server does not answer.
+        self.follow_import_stop();
         if self.hangul_hint.is_some_and(|t| now.saturating_duration_since(t) >= TRANSIENT) {
             self.hangul_hint = None;
         }

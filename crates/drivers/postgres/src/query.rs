@@ -986,7 +986,7 @@ async fn command(
         }
         // The session ends with its answer; one the UI closed meanwhile answers nothing.
         Next::Command(DbCommand::Import { id, plan, rows }) => {
-            match import::import(&*client, link, env, tx, &plan, &rows).await {
+            match import::import(&*client, link, env, tx, id, &plan, &rows).await {
                 Ok(result) => {
                     let _ = env.events.send(DbEvent::Imported { id, result: result.map_err(Box::new) });
                     Stop::Closed

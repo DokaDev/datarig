@@ -35,12 +35,3 @@ fn a_first_row_longer_than_the_first_piece_is_read() {
     assert_eq!((head.rows.len(), head.width, head.error), (2, 2, None));
     assert_eq!(head.rows[0].values[1].as_ref().unwrap().len(), long.len() + 1);
 }
-
-#[test]
-fn a_gate_stops_or_ends_never_both() {
-    let gate = Gate::default();
-    assert!(gate.stop() && !gate.end() && gate.stopped());
-    assert!(gate.stop(), "asked twice");
-    let gate = Gate::default();
-    assert!(gate.end() && !gate.stop() && gate.ended());
-}

@@ -138,6 +138,8 @@
 "dialog.button.hide" = "숨기기"
 "dialog.button.stop" = "멈춤"
 "dialog.button.keep_going" = "계속"
+"dialog.button.keep_waiting" = "계속 기다림"
+"dialog.button.stop_waiting" = "그만 기다림"
 "dialog.button.export" = "내보내기"
 "status.autocommit_off" = "autocommit 꺼짐 (세션)"
 "status.tx_idle" = "유휴 {time}"

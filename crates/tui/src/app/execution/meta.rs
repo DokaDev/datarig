@@ -482,6 +482,7 @@ impl App {
             | DbEvent::Autocommit(_)
             | DbEvent::Isolation(_)
             | DbEvent::ImportPrepared { .. }
+            | DbEvent::ImportCommitting { .. }
             | DbEvent::Imported { .. }
             | DbEvent::Applied { .. } => {}
             DbEvent::Children { id: request, result } => self.tables_children_came(request, result),

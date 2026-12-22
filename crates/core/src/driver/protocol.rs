@@ -1068,8 +1068,9 @@ pub enum DbCommand {
         tx: ApplyTx,
     },
     /// What the check of a file against `table` needs ([`ImportFacts`]), read by a query session
-    /// that has no transaction open and leaves none. Answered with exactly one
-    /// [`DbEvent::ImportPrepared`] of the same `id`.
+    /// that has no transaction open and leaves none. It waits as long for a lock as the import does
+    /// ([`IMPORT_LOCK_WAIT`](super::IMPORT_LOCK_WAIT)), and so may the session after it. Answered with
+    /// exactly one [`DbEvent::ImportPrepared`] of the same `id`.
     PrepareImport {
         id: u64,
         table: crate::edit::TableRef,
@@ -2313,6 +2314,11 @@ pub enum DbEvent {
     ImportPrepared {
         id: u64,
         result: Result<Box<ImportFacts>, DbError>,
+    },
+    /// The statements of [`DbCommand::Import`] `id` all went well, and the commit goes to the server
+    /// now: it cannot be stopped any more ([`ImportGate`](super::ImportGate)).
+    ImportCommitting {
+        id: u64,
     },
     /// The answer to [`DbCommand::Import`] `id`: how many rows are in the table, or why none is
     /// ([`ImportFailure::left`] says where that is not certain).

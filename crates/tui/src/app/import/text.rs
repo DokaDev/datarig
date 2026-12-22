@@ -361,6 +361,11 @@ impl App {
                 l.say(if *closed { Label::ImportClosed } else { Label::ImportWasStopped }, Look::Plain);
                 self.import_not_given_back(&mut l, sent);
             }
+            Report::NoAnswer => {
+                l.say(Msg::ImportNothingKept { table }, Look::Plain);
+                l.blank();
+                l.say(Label::ImportNoAnswer, Look::Plain);
+            }
             Report::Failed { failure, source, lines } => match &failure.left {
                 Left::Unknown => {
                     l.say(Label::ImportUnknownWhy, Look::Error);
@@ -428,6 +433,7 @@ impl App {
         match &f.why {
             ImportError::Db(e) => {
                 match (f.at, lines) {
+                    _ if f.lost => l.say(Label::ImportLost, Look::Error),
                     (Some((first, rows)), Some((a, b))) => l.say(
                         Msg::ImportRefusedRows { first: n(first), last: n(first + rows - 1), from: n(a), to: n(b) },
                         Look::Error,
@@ -439,7 +445,7 @@ impl App {
                 let error = self.db_error_text(e);
                 error.lines().for_each(|w| l.text(escape_controls(w), Look::Code));
                 l.blank();
-                l.say(Label::ImportCorrect, Look::Plain);
+                l.say(if f.lost { Label::ImportLostAgain } else { Label::ImportCorrect }, Look::Plain);
             }
             ImportError::Source => {
                 l.text(self.import_file_error(source.unwrap_or(&FileError::Changed)), Look::Error);

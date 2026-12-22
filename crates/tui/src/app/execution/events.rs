@@ -53,6 +53,7 @@ impl App {
             | DbEvent::Finished { .. }
             | DbEvent::Exported { .. }
             | DbEvent::ImportPrepared { .. }
+            | DbEvent::ImportCommitting { .. }
             | DbEvent::Imported { .. }
             | DbEvent::Applied { .. } => EventTarget::Tab(self.tab().id),
             // The attempt in progress, else the active tab's profile.

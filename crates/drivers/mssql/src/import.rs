@@ -32,6 +32,8 @@ pub(crate) async fn prepare(s: &mut Served, id: u64, table: &TableRef) -> Next {
 }
 
 async fn facts(conn: &mut Conn, table: &TableRef) -> Result<ImportFacts, DbError> {
+    let wait = format!("SET LOCK_TIMEOUT {}", IMPORT_LOCK_WAIT.as_millis());
+    batch(conn, &wait).await.map_err(|e| db_error(&e))?;
     let structure = structure(conn, &table.schema, &table.name).await?;
     let read = Target::read(table, &structure, &*format(EDIT));
     let columns = columns(conn, &read).await.map_err(|e| db_error(&e))?;
@@ -120,7 +122,7 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
     }
     let numbered = plan.numbers().then(|| format(EDIT).table(&plan.target.table));
     let mut count = ImportCount::default();
-    let stopped = match run(s, plan, rows, numbered.as_deref(), &mut count).await {
+    let stopped = match run(s, id, plan, rows, numbered.as_deref(), &mut count).await {
         Ok(()) => return answer(s, Ok(count.rows())),
         Err(stopped) => stopped,
     };
@@ -130,11 +132,12 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
         let _ = batch(&mut s.conn, &format!("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION{off}")).await;
     }
     let left = if stopped.unknown { Left::Unknown } else { Left::Nothing };
-    answer(s, Err(count.failed(stopped.why, left)))
+    answer(s, Err(ImportFailure { lost: stopped.lost, ..count.failed(stopped.why, left) }))
 }
 
 async fn run(
     s: &mut Served,
+    id: u64,
     plan: &ImportPlan,
     rows: &ImportRows,
     numbered: Option<&str>,
@@ -151,6 +154,7 @@ async fn run(
     if let Some(t) = numbered {
         batch(&mut s.conn, &format!("SET IDENTITY_INSERT {t} ON")).await?;
     }
+    let commit = || rows.commit();
     let mut looked = false;
     loop {
         match rows.next(|| s.io.stopping()).await {
@@ -171,6 +175,8 @@ async fn run(
             }
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;
+                commit()?;
+                s.io.send(DbEvent::ImportCommitting { id });
                 return batch(&mut s.conn, "COMMIT TRANSACTION").await.map_err(|e| {
                     let unknown = ends_session(&e);
                     let mut stopped = Stopped::from(e);

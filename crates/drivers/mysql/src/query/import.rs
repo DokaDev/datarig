@@ -116,6 +116,9 @@ async fn facts(
     format: EditFormat,
 ) -> Result<ImportFacts, DbError> {
     let error = |e: mysql_async::Error| failure(&e).0;
+    let wait = IMPORT_LOCK_WAIT.as_secs();
+    let wait = format!("SET SESSION lock_wait_timeout = {wait}, SESSION innodb_lock_wait_timeout = {wait}");
+    conn.query_drop(wait).await.map_err(error)?;
     let structure = structure(conn, env, s, table).await?;
     let read = Target::read(table, &structure, &*writer(format));
     let result = conn.query_iter(read).await.map_err(error)?;
@@ -218,7 +221,8 @@ pub(super) async fn import(
             };
             answer(Err(count.failed(why, left)))
         }
-        Err(Stopped::Before(why) | Stopped::Lost(why)) => answer(Err(count.failed(why, Left::Nothing))),
+        Err(Stopped::Before(why)) => answer(Err(count.failed(why, Left::Nothing))),
+        Err(Stopped::Lost(why)) => answer(Err(ImportFailure { lost: true, ..count.failed(why, Left::Nothing) })),
         Err(Stopped::Unknown) => answer(Err(count.failed(DbError::CommitUnknown.into(), Left::Unknown))),
         // A cancel that could not be sent cut the connection: the server rolls back.
         Err(Stopped::Closed(Closed::CancelNotTaken(_))) => {
@@ -283,6 +287,8 @@ async fn run(
     if stopped() || link.tainted() {
         return Err(DbError::Cancelled.into());
     }
+    rows.commit()?;
+    let _ = env.events.send(DbEvent::ImportCommitting { id: s.request });
     match own(conn, link, COMMIT).await? {
         Err(e) if e.is_fatal() => Err(Stopped::Unknown),
         done => Ok(done?),

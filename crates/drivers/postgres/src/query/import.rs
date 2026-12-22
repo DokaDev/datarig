@@ -14,8 +14,8 @@ use crate::meta::{READ_NAMES_AS_CATALOGUE, read, structure};
 use crate::route::Held;
 use datarig_core::driver::structure::RelationKind;
 use datarig_core::driver::{
-    Beside, DbError, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportPlace,
-    ImportPlan, ImportRows, Left, PartitionTrigger,
+    Beside, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
+    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -130,6 +130,7 @@ pub(super) async fn prepare(
     };
     let empty = Target::read(table, &structure, &*format(EDIT));
     let mut begin = vec![BEGIN_OWN_READ.to_string()];
+    begin.push(format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis()));
     begin.extend(env.each_tx.iter().cloned());
     let described = link.guard(Some(env.token), client.prepare_unnamed_wrapped(&empty, &begin, None)).await?;
     end_own(client, link).await?;
@@ -158,6 +159,8 @@ fn place(named: Vec<SimpleQueryMessage>) -> ImportPlace {
 enum Stopped {
     /// Before the commit: rolled back.
     Before(ImportError),
+    /// As before, and the connection ended.
+    Lost(ImportError),
     /// The commit was sent, and not answered.
     Unknown,
     Closed(Closed),
@@ -177,7 +180,9 @@ impl From<DbError> for Stopped {
 
 impl From<Error> for Stopped {
     fn from(e: Error) -> Self {
-        error(&e).into()
+        let fatal = e.as_db_error().is_some_and(|d| matches!(d.severity(), "FATAL" | "PANIC"));
+        let why = error(&e).into();
+        if fatal || e.is_closed() { Self::Lost(why) } else { Self::Before(why) }
     }
 }
 
@@ -193,6 +198,7 @@ pub(super) async fn import(
     link: &mut Link,
     env: &Env<'_>,
     tx: &Tx,
+    id: u64,
     plan: &ImportPlan,
     rows: &ImportRows,
 ) -> Result<Result<u64, ImportFailure>, Closed> {
@@ -201,7 +207,7 @@ pub(super) async fn import(
         return Ok(Err(ImportFailure::before(error.into())));
     }
     let mut count = ImportCount::default();
-    match run(client, link, env, plan, rows, &mut count).await {
+    match run(client, link, env, id, plan, rows, &mut count).await {
         Ok(()) => Ok(Ok(count.rows())),
         Err(Stopped::Closed(closed)) => Err(closed),
         Err(Stopped::Unknown) => Ok(Err(count.failed(DbError::CommitUnknown.into(), Left::Unknown))),
@@ -210,6 +216,7 @@ pub(super) async fn import(
             let _ = link.guard(None, client.batch_execute("ROLLBACK")).await?;
             Ok(Err(count.failed(why, Left::Nothing)))
         }
+        Err(Stopped::Lost(why)) => Ok(Err(ImportFailure { lost: true, ..count.failed(why, Left::Nothing) })),
     }
 }
 
@@ -217,6 +224,7 @@ async fn run(
     client: &Client,
     link: &mut Link,
     env: &Env<'_>,
+    id: u64,
     plan: &ImportPlan,
     rows: &ImportRows,
     count: &mut ImportCount,
@@ -277,6 +285,8 @@ async fn run(
     if env.cancel.asked() {
         return Err(DbError::Cancelled.into());
     }
+    rows.commit()?;
+    let _ = env.events.send(DbEvent::ImportCommitting { id });
     match link.guard(None, client.command_tag("COMMIT")).await? {
         Ok(tag) if tag == "COMMIT" => Ok(()),
         // The transaction was aborted after all: the server rolled it back.

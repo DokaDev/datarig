@@ -1330,6 +1330,8 @@ async fn an_import_puts_in_every_row_or_none() {
     let words = import_live::run::Words {
         begin: "BEGIN IMMEDIATE",
         wait_briefly: "",
+        hold: &|_| vec!["BEGIN EXCLUSIVE".into()],
+        let_go: "ROLLBACK",
         trigger: &|t, g, word| {
             format!(
                 "CREATE TRIGGER {g} AFTER INSERT ON {0} BEGIN UPDATE {0} SET v = '{word}' WHERE n = NEW.n; END",

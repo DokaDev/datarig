@@ -28,6 +28,7 @@ pub(crate) fn prepare(s: &mut Served<'_>, id: u64, table: &TableRef) -> Next {
 }
 
 fn facts(s: &Served<'_>, table: &TableRef) -> Result<ImportFacts, DbError> {
+    s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
     let structure = meta::structure(s.conn, &table.schema, &table.name)?;
     let read = Target::read(table, &structure, &*format(EDIT));
     let columns = values::columns(&s.conn.prepare(&read).map_err(db_error)?);
@@ -64,7 +65,7 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
         Err(ImportFailure::before(DbError::NotSupported.into()))
     } else {
         let mut count = ImportCount::default();
-        run(s, plan, rows, &mut count).map(|()| count.rows()).map_err(|why| {
+        run(s, id, plan, rows, &mut count).map(|()| count.rows()).map_err(|why| {
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
             count.failed(why, Left::Nothing)
@@ -74,13 +75,20 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
     Next::End
 }
 
-fn run(s: &Served<'_>, plan: &ImportPlan, rows: &ImportRows, count: &mut ImportCount) -> Result<(), ImportError> {
+fn run(
+    s: &Served<'_>,
+    id: u64,
+    plan: &ImportPlan,
+    rows: &ImportRows,
+    count: &mut ImportCount,
+) -> Result<(), ImportError> {
     plan.same_place(&place(s)?)?;
     s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
     s.conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
     let table = &plan.target.table;
     plan.still(&meta::structure(s.conn, &table.schema, &table.name)?, &beside(s, table)?)?;
     let stopped = || s.mark.asked() || s.dropped();
+    let commit = || rows.commit();
     loop {
         match rows.next_blocking(stopped) {
             Some(ImportBatch::Rows(statement)) => {
@@ -93,6 +101,8 @@ fn run(s: &Served<'_>, plan: &ImportPlan, rows: &ImportRows, count: &mut ImportC
             }
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;
+                commit()?;
+                s.send(DbEvent::ImportCommitting { id });
                 return s.conn.execute_batch("COMMIT").map_err(|e| db_error(e).into());
             }
             None if stopped() => return Err(DbError::Cancelled.into()),

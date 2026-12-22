@@ -26,12 +26,14 @@ pub use worker::{Checked, DELIMITERS, FileError, Head, ImportEvent, PREVIEW_ROWS
 
 use super::*;
 use datarig_core::driver::structure::TriggerEvent;
-use datarig_core::driver::{DbError, ImportError, ImportFacts, ImportFailure, ImportPlace, Left, import_channel};
+use datarig_core::driver::{
+    DbError, ImportError, ImportFacts, ImportFailure, ImportGate, ImportPlace, Left, import_channel,
+};
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Mapping, NotATarget, NotReady, Target};
 use datarig_core::profile::ConnectionConfig;
 use std::sync::Arc;
-use worker::{Gate, Job, News, OnTheWay, Options, Out, Seen, Teller};
+use worker::{Job, News, OnTheWay, Options, Out, Seen, Teller};
 
 /// Over so many rows the review warns of what one transaction of them holds on the server. A
 /// number chosen, not measured.
@@ -79,9 +81,12 @@ pub struct Run {
     pub total: u64,
     /// The server is committing: it is too late to stop.
     pub committing: bool,
+    /// Since when.
+    commit_at: Option<Instant>,
     /// The user asked it to stop.
     pub stopping: bool,
-    gate: Gate,
+    stop_at: Option<Instant>,
+    gate: ImportGate,
     ways: OnTheWay,
     /// Why the second reading of the file stopped.
     source: Option<FileError>,
@@ -93,6 +98,9 @@ pub enum Report {
     Done { rows: u64 },
     /// Stopped by the user, or because its connection was closed: no row is kept.
     Stopped { closed: bool },
+    /// The user stopped it, and the server did not answer: its connection was closed. No commit was sent,
+    /// so no row is kept.
+    NoAnswer,
     /// Not every row could go in, so none did; or it is not known ([`Left::Unknown`]).
     Failed {
         failure: Box<ImportFailure>,
@@ -135,7 +143,7 @@ pub struct Import {
     /// The table's columns that several columns of the file are named like.
     pub twice: Vec<datarig_core::import::SameName>,
     pub check: Option<Check>,
-    checking: Gate,
+    checking: ImportGate,
     pub run: Option<Run>,
     pub ended: Option<Ended>,
     session: Option<Session>,
@@ -222,6 +230,15 @@ impl Import {
         self.work += 1;
         self.work
     }
+}
+
+/// How long the server may take to answer a stop, or a commit before the user may leave it.
+const NO_ANSWER: Duration = Duration::from_secs(10);
+
+/// The commit was sent, and nobody waits for its answer any more.
+fn unknown() -> Report {
+    let failure = ImportFailure { why: ImportError::Db(DbError::Closed), at: None, left: Left::Unknown, lost: true };
+    Report::Failed { failure: Box::new(failure), source: None, lines: None }
 }
 
 /// Where the import's workers send their events, headless.
@@ -350,7 +367,7 @@ impl App {
             mapped: None,
             twice: Vec::new(),
             check: None,
-            checking: Gate::default(),
+            checking: ImportGate::default(),
             run: None,
             ended: None,
             session: None,
@@ -666,7 +683,7 @@ impl App {
         }
         let job = Job::new(facts, target, mapping);
         let (path, seen) = (path.clone(), Seen::new(options.clone(), head));
-        let gate = Gate::default();
+        let gate = ImportGate::default();
         i.checking.stop();
         i.checking = gate.clone();
         let work = i.work();
@@ -702,7 +719,8 @@ impl App {
             return;
         };
         let job = Job::new(facts, target, mapping);
-        let (tx, rows) = import_channel();
+        let gate = ImportGate::default();
+        let (tx, rows) = import_channel(gate.clone());
         if let Some(s) = &i.session {
             s.send(DbCommand::Import { id: i.id, plan: Box::new(job.plan()), rows });
         }
@@ -711,8 +729,10 @@ impl App {
             sent: 0,
             total: checked.whole.rows,
             committing: false,
+            commit_at: None,
             stopping: false,
-            gate: Gate::default(),
+            stop_at: None,
+            gate,
             ways: OnTheWay::default(),
             source: None,
         };
@@ -729,14 +749,25 @@ impl App {
 
     /// An event of the import's session (its generation checked).
     pub(super) fn import_session_event(&mut self, ev: DbEvent) {
+        let now = self.now();
         let id = self.import().map(|i| i.id);
         match ev {
             DbEvent::ImportPrepared { id: of, result } if Some(of) == id => self.import_prepared(result),
+            // Every statement went well: from here on nothing stops it.
+            DbEvent::ImportCommitting { id: of } if Some(of) == id => {
+                if let Some(i) = self.import.as_deref_mut()
+                    && let Some(r) = i.run.as_mut().filter(|_| i.ended.is_none())
+                {
+                    (r.committing, r.sent, r.commit_at) = (true, r.total, Some(now));
+                    i.focus = Focus::Button(0);
+                }
+            }
             DbEvent::Imported { id: of, result } if Some(of) == id => self.import_answered(result),
             DbEvent::Lost { error, .. } | DbEvent::ConnectFailed { error, .. } => {
                 if self.importing() {
                     // An import says itself what a connection lost under it left: this one never began.
-                    self.import_answered(Err(Box::new(ImportFailure::before(ImportError::Db(error)))));
+                    let failure = ImportFailure { lost: true, ..ImportFailure::before(ImportError::Db(error)) };
+                    self.import_answered(Err(Box::new(failure)));
                 } else if self.import().is_some_and(|i| matches!(i.about, Table::Reading)) {
                     self.import_prepared(Err(error));
                 }
@@ -785,12 +816,6 @@ impl App {
                     r.sent = rows;
                 }
             }
-            News::Committing => {
-                if let Some(r) = &mut i.run {
-                    (r.committing, r.sent) = (true, r.total);
-                    i.focus = Focus::Button(0);
-                }
-            }
             News::Stopped(why) => {
                 if let Some(r) = &mut i.run {
                     r.source = Some(why);
@@ -827,7 +852,9 @@ impl App {
             Report::Done { rows } => {
                 Notice::new(Msg::ImportDone { count: *rows, table, file, elapsed }, Level::Success)
             }
-            Report::Stopped { .. } => Notice::new(Msg::ImportStopped { table, file, elapsed }, Level::Warning),
+            Report::Stopped { .. } | Report::NoAnswer => {
+                Notice::new(Msg::ImportStopped { table, file, elapsed }, Level::Warning)
+            }
             Report::Failed { failure, .. } if failure.left == Left::Unknown => {
                 Notice::new(Msg::ImportUnknown { table, file, elapsed }, Level::Error)
             }
@@ -856,7 +883,12 @@ impl App {
     /// Ask before the import is stopped; too late once the server commits.
     pub(super) fn ask_import_stop(&mut self) {
         let Some(r) = self.import().filter(|i| i.busy()).and_then(|i| i.run.as_ref()) else { return };
-        if r.committing || r.gate.ended() {
+        if self.import_unanswered() {
+            self.make_way_for_question();
+            let text = Label::ImportLeaveText;
+            return self.confirm(Label::ImportLeaveTitle, text, Label::ImportLeaveKeys, ConfirmAction::ImportLeave);
+        }
+        if r.committing || r.gate.committing() {
             return self.flash(Notice::new(Label::ImportTooLate, Level::Warning));
         }
         if r.stopping {
@@ -879,15 +911,36 @@ impl App {
         true
     }
 
+    /// The commit was sent so long ago that the server, or the line to it, may never answer.
+    pub fn import_unanswered(&self) -> bool {
+        let at = self.import().filter(|i| i.busy()).and_then(|i| i.run.as_ref()).and_then(|r| r.commit_at);
+        at.is_some_and(|at| self.now().saturating_duration_since(at) >= NO_ANSWER)
+    }
+
+    /// `y` on the question: stop the import, unless its commit went out while the question was open.
+    pub(super) fn import_stop_confirmed(&mut self) {
+        if !self.stop_import() && self.importing() {
+            self.flash(Notice::new(Label::ImportTooLate, Level::Warning));
+        }
+    }
+
+    /// `y` on the question: wait no longer for the answer to the commit.
+    pub(super) fn import_leave_confirmed(&mut self) {
+        if self.import_unanswered() {
+            self.import_ended(unknown());
+        }
+    }
+
     /// Stop the rows going in, unless the server commits already (`false`): none is kept.
     pub(super) fn stop_import(&mut self) -> bool {
+        let now = self.now();
         let Some(i) = self.import.as_deref_mut().filter(|i| i.busy()) else { return false };
         let Some(r) = i.run.as_mut() else { return false };
         if !r.gate.stop() {
             r.committing = true;
             return false;
         }
-        r.stopping = true;
+        (r.stopping, r.stop_at) = (true, r.stop_at.or(Some(now)));
         if let Some(s) = &i.session {
             s.cancel();
         }
@@ -905,18 +958,21 @@ impl App {
             return self.drop_import();
         }
         let stopped = self.stop_import() || self.import().and_then(|i| i.run.as_ref()).is_some_and(|r| r.stopping);
-        let report = if stopped {
-            Report::Stopped { closed: true }
-        } else {
-            let failure = ImportFailure { why: ImportError::Db(DbError::Closed), at: None, left: Left::Unknown };
-            Report::Failed { failure: Box::new(failure), source: None, lines: None }
-        };
+        let report = if stopped { Report::Stopped { closed: true } } else { unknown() };
         self.import_ended(report);
     }
 
-    /// The stop question goes once there is nothing to stop.
+    /// The stop question goes once there is nothing to stop, and a stop the server does not answer ends
+    /// the import: the gate keeps the session from a commit, so closing it leaves no row.
     pub(super) fn follow_import_stop(&mut self) {
-        let asked = self.overlays.confirm().is_some_and(|c| c.action == ConfirmAction::ImportStop);
+        let stopped = self.import().filter(|i| i.busy()).and_then(|i| i.run.as_ref()).and_then(|r| r.stop_at);
+        if stopped.is_some_and(|at| self.now().saturating_duration_since(at) >= NO_ANSWER) {
+            self.import_ended(Report::NoAnswer);
+        }
+        let asked = self
+            .overlays
+            .confirm()
+            .is_some_and(|c| matches!(c.action, ConfirmAction::ImportStop | ConfirmAction::ImportLeave));
         if asked && !self.importing() {
             self.overlays.close(OverlayKind::Confirm);
         }

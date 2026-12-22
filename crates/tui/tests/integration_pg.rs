@@ -3575,6 +3575,9 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
             Some(r#"{"a": 123456789012345678901234567890.10}"#),
         ),
         case("jsonb", r#"[{"a": 1}, {"a": 1}]"#, Some(r#"[{"a": 1}, {"a": 1}]"#)),
+        case("char(5)", "ab ", None),
+        case("char(5)", "ab   ", Some("ab   ")),
+        case("char(5)", "ab", Some("ab   ")),
         case("json", r#"{"a": 1, "a": 2}"#, Some(r#"{"a": 1, "a": 2}"#)),
         case("money", "1.239", None),
         case("money", "$1.239", None),
@@ -3864,6 +3867,8 @@ async fn an_import_puts_in_every_row_or_none() {
     let words = import_live::run::Words {
         begin: "BEGIN",
         wait_briefly: "SET lock_timeout = '300ms'",
+        hold: &|t| vec!["BEGIN".into(), format!("LOCK TABLE {t} IN ACCESS EXCLUSIVE MODE")],
+        let_go: "ROLLBACK",
         trigger: &|t, g, word| {
             format!("CREATE TRIGGER {g} BEFORE INSERT ON {t} FOR EACH ROW EXECUTE FUNCTION {s}.f_{word}()")
         },

@@ -213,7 +213,7 @@ fn a_file_goes_through_the_steps_into_the_table() {
         )]
     );
     assert_eq!(end, Some(3));
-    s.until("the commit", |h| h.app.import().unwrap().run.as_ref().unwrap().committing);
+    commits(&mut s, id, &rows);
     s.db(DbEvent::Imported { id, result: Ok(3) });
     assert!(matches!(s.h.app.import().unwrap().ended.as_ref().unwrap().report, Report::Done { rows: 3 }));
     s.says("3 rows of users.csv imported into shop.users");
@@ -267,7 +267,8 @@ fn a_stop_is_asked_about_and_leaves_no_row() {
     assert!(s.h.session_cancelled(session));
     // The reader of the file never says that every row was sent.
     assert_eq!(taken(&rows).1, None);
-    let failure = ImportFailure { why: DbError::Cancelled.into(), at: Some((1_001, 1_000)), left: Left::Nothing };
+    let failure =
+        ImportFailure { why: DbError::Cancelled.into(), at: Some((1_001, 1_000)), left: Left::Nothing, lost: false };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     assert!(matches!(s.h.app.import().unwrap().ended.as_ref().unwrap().report, Report::Stopped { closed: false }));
     s.says("No row was kept: shop.users is as it was.");
@@ -281,14 +282,128 @@ fn a_stop_is_asked_about_and_leaves_no_row() {
     s.until("the check", |h| h.app.import().unwrap().ready());
 }
 
+/// Every row was handed over, and the server still puts them in: it can be stopped until the session says
+/// that the commit is next.
+#[test]
+fn an_import_can_be_stopped_until_the_server_commits() {
+    let mut s = shop(Lang::En, "last");
+    s.columns(table(), "users.csv", USERS);
+    s.check();
+    let (id, _, rows) = s.start();
+    assert!(taken(&rows).1.is_some(), "the end of the file");
+    s.until("the last row", |h| h.app.import().unwrap().run.as_ref().unwrap().sent == 3);
+    let screen = s.screen();
+    assert!(!screen.contains("committing"), "{screen}");
+    s.h.ctrl('c');
+    s.h.keys("y");
+    assert!(rows.commit().is_err(), "the session may not commit any more");
+    let failure = ImportFailure { why: DbError::Cancelled.into(), at: None, left: Left::Nothing, lost: false };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    assert!(matches!(s.h.app.import().unwrap().ended.as_ref().unwrap().report, Report::Stopped { closed: false }));
+}
+
+/// A connection that ended is not said to be the file's or the table's fault.
+#[test]
+fn a_connection_lost_under_the_rows_is_said_as_that() {
+    let mut s = shop(Lang::En, "lost");
+    s.columns(table(), "users.csv", USERS);
+    s.check();
+    let (id, _, _rows) = s.start();
+    let failure = ImportFailure { why: DbError::Closed.into(), at: Some((1, 3)), left: Left::Nothing, lost: true };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    s.says("The connection was lost before every row was in:");
+    s.says("Nothing was wrong with the file or the table.");
+    let screen = s.screen();
+    assert!(!screen.contains("refused rows") && !screen.contains("Correct the file"), "{screen}");
+}
+
+/// A server, or a line, that answers nothing: a stop ends by itself with no row kept, as no commit was
+/// sent, and the wait for a commit can be left, with nobody knowing whether the rows are in.
+#[test]
+fn a_server_that_does_not_answer_keeps_nobody_waiting() {
+    let mut s = shop(Lang::En, "silent-stop");
+    s.columns(table(), "users.csv", USERS);
+    s.check();
+    let (id, _, rows) = s.start();
+    s.h.ctrl('c');
+    s.h.keys("y");
+    s.h.advance(Duration::from_secs(9));
+    assert!(s.h.app.importing(), "the server may still answer");
+    s.h.advance(Duration::from_secs(1));
+    assert!(!s.h.app.importing());
+    assert!(rows.commit().is_err(), "the session may not commit any more");
+    s.says("No row was kept: shop.users is as it was.");
+    s.says("The server did not answer the stop for 10 seconds, so its connection was closed.");
+    // Its late answer changes nothing.
+    s.db(DbEvent::Imported { id, result: Ok(3) });
+    s.says("No row was kept");
+
+    let mut s = shop(Lang::En, "silent-commit");
+    committing(&mut s, table(), USERS);
+    s.h.ctrl('c');
+    assert!(s.h.app.overlays.confirm().is_none(), "too late, and the answer may come");
+    s.h.advance(Duration::from_secs(10));
+    s.says("The server has not answered the commit yet.");
+    s.h.ctrl('c');
+    assert_eq!(s.h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::ImportLeave));
+    s.says("Every row may be in the table,");
+    s.says("[ Keep waiting ]     Stop waiting");
+    s.h.key(KeyCode::Enter);
+    assert!(s.h.app.importing(), "Enter waits on");
+    s.h.ctrl('c');
+    s.h.keys("y");
+    assert!(!s.h.app.importing());
+    s.says("Either all 3 rows are in the table, or none is.");
+
+    // A stop that was asked about before the commit went out is not taken for leaving it.
+    let mut s = shop(Lang::En, "silent-asked");
+    s.columns(table(), "users.csv", USERS);
+    s.check();
+    let (id, _, rows) = s.start();
+    assert!(taken(&rows).1.is_some());
+    s.h.ctrl('c');
+    commits(&mut s, id, &rows);
+    s.h.advance(Duration::from_secs(10));
+    s.h.keys("y");
+    assert!(s.h.app.importing());
+    s.db(DbEvent::Imported { id, result: Ok(3) });
+    s.says("3 rows of users.csv imported into shop.users");
+}
+
+/// The name of the file is in sight, however deep its folder is, also while the keys are elsewhere.
+#[test]
+fn a_long_path_shows_its_end() {
+    let mut s = shop(Lang::En, "deep");
+    let folder = "a-folder-with-a-long-name/".repeat(6);
+    std::fs::create_dir_all(s.home.join(&folder)).unwrap();
+    s.file(&format!("{folder}orders.csv"), USERS);
+    s.open(table());
+    s.h.type_text(&format!("~/{folder}orders.csv"));
+    for key in [None, Some(KeyCode::Down), Some(KeyCode::Down)] {
+        if let Some(key) = key {
+            s.h.key(key);
+        }
+        let screen = s.h.screen(80, 24);
+        assert!(screen.contains("orders.csv"), "{key:?}\n{screen}");
+    }
+}
+
 /// An import at its commit: its id.
 fn committing(s: &mut Shop, structure: TableStructure, text: &str) -> u64 {
     s.columns(structure, "users.csv", text);
     s.check();
     let (id, _, rows) = s.start();
     assert!(taken(&rows).1.is_some());
-    s.until("the commit", |h| h.app.import().unwrap().run.as_ref().unwrap().committing);
+    commits(s, id, &rows);
     id
+}
+
+/// The session passes the gate and says so, as a driver does right before its commit.
+fn commits(s: &mut Shop, id: u64, rows: &ImportRows) {
+    s.until("the last row", |h| h.app.import().unwrap().run.as_ref().unwrap().sent > 0);
+    assert!(rows.commit().is_ok());
+    s.db(DbEvent::ImportCommitting { id });
+    assert!(s.h.app.import().unwrap().run.as_ref().unwrap().committing);
 }
 
 #[test]
@@ -300,7 +415,7 @@ fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
     s.says("It is too late to stop");
     let session = s.h.roles().len() - 1;
     assert!(!s.h.session_cancelled(session));
-    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown };
+    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown, lost: true };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     s.says("Either all 3 rows are in the table, or none is.");
     s.says(r#"SELECT COUNT(*) FROM "shop"."users" WHERE "id" = '1';"#);
@@ -313,7 +428,7 @@ fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
     plain.primary_key = None;
     plain.indexes.clear();
     let id = committing(&mut s, plain, USERS);
-    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown };
+    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown, lost: true };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     s.says("so no query tells which");
 }
@@ -355,7 +470,7 @@ fn what_the_server_refused_is_on_screen_only() {
     for (k, (why, says)) in whys.into_iter().enumerate() {
         let mut s = shop(Lang::En, &format!("why{k}"));
         let id = committing(&mut s, table(), USERS);
-        let failure = ImportFailure { why, at: Some((1, 3)), left: Left::Nothing };
+        let failure = ImportFailure { why, at: Some((1, 3)), left: Left::Nothing, lost: false };
         s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
         s.says("No row was kept: shop.users is as it was.");
         s.says(says);
@@ -369,7 +484,7 @@ fn what_the_server_refused_is_on_screen_only() {
     let mut s = shop(Lang::En, "elsewhere");
     let id = committing(&mut s, table(), USERS);
     let left = Left::Elsewhere(vec!["Some non-transactional changed tables couldn't be rolled back".into()]);
-    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left };
+    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left, lost: true };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     s.says("But another table kept what a trigger wrote there.");
     s.says("couldn't be rolled back");
@@ -465,7 +580,7 @@ fn a_file_changed_after_its_check_is_not_committed() {
     s.file("users.csv", &USERS.replace("Ann", "Amy"));
     let (id, _, rows) = s.start();
     assert_eq!(taken(&rows).1, None, "no end: the session rolls back");
-    let failure = ImportFailure { why: ImportError::Source, at: None, left: Left::Nothing };
+    let failure = ImportFailure { why: ImportError::Source, at: None, left: Left::Nothing, lost: false };
     s.until("the reader's word", |h| h.app.import().is_some());
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     s.says("The file is not the one that was checked any more: check it again");
@@ -585,6 +700,11 @@ fn a_hidden_import_counts_on_and_says_how_it_ended() {
     assert!(s.h.overlay_kind().is_none());
     let status = s.h.status(120, 40);
     assert!(status.contains("Importing into shop.users 100%"), "{status}");
+    // In a small window too, with the explorer's line of the table under its cursor.
+    assert_eq!(s.h.app.focus, Focus::Tree);
+    let status = s.h.status(80, 24);
+    assert!(status.contains("Import"), "{status}");
+    assert!(status.contains("100%"), "{status}");
     // One at a time: the key shows the one that runs.
     s.h.keys("I");
     assert_eq!((s.h.overlay_kind(), s.step()), (Some(OverlayKind::Import), Some(Step::Run)));
@@ -608,7 +728,7 @@ fn quitting_asks_and_an_import_that_goes_on_is_stopped() {
     assert!(screen.contains("import into shop.users"), "{screen}");
     s.h.keys("y");
     assert!(!s.h.app.quit, "waits for the server's answer");
-    let failure = ImportFailure { why: DbError::Cancelled.into(), at: None, left: Left::Nothing };
+    let failure = ImportFailure { why: DbError::Cancelled.into(), at: None, left: Left::Nothing, lost: false };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     assert!(s.h.app.quit);
 }
@@ -712,7 +832,7 @@ fn the_review_names_the_triggers_of_the_partitions() {
 fn a_table_that_cannot_be_read_again_says_so() {
     let mut s = shop(Lang::En, "again");
     let id = committing(&mut s, table(), USERS);
-    let failure = ImportFailure { why: ImportError::TableChanged, at: None, left: Left::Nothing };
+    let failure = ImportFailure { why: ImportError::TableChanged, at: None, left: Left::Nothing, lost: false };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     s.h.key(KeyCode::Tab);
     s.h.key(KeyCode::Enter);
@@ -753,9 +873,9 @@ fn screens(lang: Lang) {
     shot(&mut s, "review");
     let (id, _, rows) = s.start();
     assert!(taken(&rows).1.is_some());
-    s.until("the commit", |h| h.app.import().unwrap().run.as_ref().unwrap().committing);
+    commits(&mut s, id, &rows);
     shot(&mut s, "commit");
-    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown };
+    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown, lost: true };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     s.h.advance(Duration::from_secs(10));
     s.h.app.transient = None;

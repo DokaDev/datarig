@@ -295,7 +295,7 @@ pub fn input_cases() -> Vec<Case<Typed>> {
             name: "char with trailing spaces short of its length",
             input: typed("char(4)", V::Text, "ab "),
             expect: &[
-                (Pg, "ok"),
+                (Pg, "TrailingSpaces"),
                 (MySql, "TrailingSpaces"),
                 (MariaDb, "TrailingSpaces"),
                 (Sqlite, "ok"),

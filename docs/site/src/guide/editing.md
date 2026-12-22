@@ -161,8 +161,9 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
   labels may be typed in any order)
 - "not a date (YYYY-MM-DD)", "not a date and time (YYYY-MM-DD HH:MM:SS)", "more than 3 digits of
   a second" (a PostgreSQL value with a time zone needs its offset, such as `+09`)
-- "longer than 20 characters", "ends in spaces, which a CHAR column drops" (MySQL; on SQL Server
-  too, unless the spaces fill the column's length, as the server shows such a value)
+- "longer than 20 characters", "ends in spaces, which a CHAR column drops" (MySQL; on
+  PostgreSQL and SQL Server too, `nchar(n)` as well, unless the spaces fill the column's length, as the server
+  shows such a value)
 - "“晡” (U+6661) would be stored as “晙” in the character set cp932" (MySQL, MariaDB: the only such character)
 - "“ā” (U+0101) is not in code page 1252, which would store it as ? or as another character"
   (SQL Server: a `char`, `varchar` or `text` column whose code page lacks the character; the

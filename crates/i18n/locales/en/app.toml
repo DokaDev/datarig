@@ -140,6 +140,8 @@
 "dialog.button.hide" = "Hide"
 "dialog.button.stop" = "Stop"
 "dialog.button.keep_going" = "Keep going"
+"dialog.button.keep_waiting" = "Keep waiting"
+"dialog.button.stop_waiting" = "Stop waiting"
 "dialog.button.export" = "Export"
 "status.autocommit_off" = "autocommit off (session)"
 "status.tx_idle" = "idle {time}"

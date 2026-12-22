@@ -44,8 +44,10 @@ The rows go in on a connection of their own, in one transaction. That connection
 **commits by itself** at the end, also on a connection where you [commit by hand](manual-commit.md).
 
 `Esc` hides the dialog, the status bar counts on, and `:import` or a click there shows it again.
-`Ctrl+C` asks before it stops the import: no row is kept. Once every row was sent and the server commits, it
-cannot be stopped. One import runs at a time.
+`Ctrl+C` asks before it stops the import: no row is kept. Once every row is in and the server commits, it
+cannot be stopped. A server that does not answer keeps you waiting for ten seconds at most: a stop then closes the
+connection, with no row kept, and the wait for a commit can be left, when it is not known whether the rows are in.
+One import runs at a time.
 
 Before it commits, datarig makes sure that the file is still the one that was checked, and that the server counted
 every row. Behind the lock that keeps other sessions from changing the table, it also makes sure that it is still
@@ -63,7 +65,8 @@ Until the import ends, other sessions do not see its rows. What they wait for de
 | SQLite | cannot write to the file. |
 
 Over a million rows the review warns that the server keeps its locks and its log for all of them until the end.
-The import itself waits at most 5 seconds for a lock of another session, then it gives up.
+The import itself, and the read of the table before it, wait at most 5 seconds for a lock of another session, then
+they give up.
 
 ## When it fails
 

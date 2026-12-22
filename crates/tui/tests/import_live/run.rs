@@ -4,8 +4,8 @@
 
 use super::{Conn, Rows, Server};
 use datarig_core::driver::{
-    ConnectOptions, DbCommand, DbError, DbEvent, ImportBatch, ImportError, ImportFacts, ImportFailure, ImportPlace,
-    ImportPlan, Left, SessionRole, SessionStatement, import_channel,
+    ConnectOptions, DbCommand, DbError, DbEvent, ImportBatch, ImportError, ImportFacts, ImportFailure, ImportGate,
+    ImportPlace, ImportPlan, Left, SessionRole, SessionStatement, import_channel,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Checker, Mapping, Row, Statement, Statements, Target};
@@ -24,6 +24,10 @@ pub struct Words<'a> {
     /// A transaction's start, and what a session is told to give up behind a lock with.
     pub begin: &'a str,
     pub wait_briefly: &'a str,
+    /// Holds this table against every reader, in the transaction or the session of the one that runs it, and
+    /// lets it go.
+    pub hold: &'a (dyn Fn(&str) -> Vec<String> + Sync),
+    pub let_go: &'a str,
     /// A trigger of this name on this table that writes this word to `v` of a new row, and its end.
     pub trigger: &'a (dyn Fn(&str, &str, &str) -> String + Sync),
     pub no_trigger: &'a (dyn Fn(&str, &str) -> String + Sync),
@@ -38,6 +42,9 @@ pub struct Going {
     pub conn: Conn,
     rows: Option<mpsc::Sender<ImportBatch>>,
     id: u64,
+    pub gate: ImportGate,
+    /// The session said that the commit is next.
+    pub committing: bool,
 }
 
 /// The longest a test waits for the session: an import that never ends fails it.
@@ -100,6 +107,10 @@ impl Going {
                     answer = Some(result.map_err(|f| *f));
                 }
                 Some(DbEvent::Imported { .. } | DbEvent::Lost { .. }) => panic!("a second end: {ev:?}"),
+                Some(DbEvent::ImportCommitting { id }) => {
+                    assert_eq!(id, self.id);
+                    self.committing = true;
+                }
                 Some(_) => {}
                 None => return answer.expect("an answer before the session ends"),
             }
@@ -181,10 +192,11 @@ impl Imports<'_> {
     }
 
     pub fn start_on(&self, mut conn: Conn, plan: ImportPlan) -> Going {
-        let (tx, rows) = import_channel();
+        let gate = ImportGate::default();
+        let (tx, rows) = import_channel(gate.clone());
         conn.id += 1;
         conn.session.send(DbCommand::Import { id: conn.id, plan: Box::new(plan), rows });
-        Going { id: conn.id, conn, rows: Some(tx) }
+        Going { id: conn.id, conn, rows: Some(tx), gate, committing: false }
     }
 
     /// Imports `rows` into table `name`, from its check to the answer.
@@ -522,6 +534,50 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     let failure = im.nothing_in(&t, got).await;
     assert!(matches!(failure.why, ImportError::Db(DbError::LockTimeout(_))), "{failure:?}");
     assert!((4..30).contains(&waited.as_secs()), "waited {waited:?}");
+
+    println!("last row");
+    // The file's end is with the session, and the server still waits for a lock to put the rows in: it is
+    // no commit, and a stop works.
+    let (plan, statements) = im.ready(&t, &rows(10)).await;
+    let mut other = im.session().await;
+    other.must(w.begin).await;
+    other.must(&format!("INSERT INTO {} (n, v) VALUES (5, 'other')", im.named(&t))).await;
+    let mut going = im.start(plan).await;
+    going.send(&statements[0]).await;
+    going.end(10).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(going.gate.stop(), "the server was not told to commit");
+    going.conn.session.cancel();
+    let got = going.answer().await;
+    assert!(!going.committing, "the session said that it commits");
+    other.must("ROLLBACK").await;
+    let why = im.nothing_in(&t, got).await.why;
+    let stopped = why == ImportError::Db(DbError::Cancelled);
+    // A wait for SQLite's file is not cut short.
+    assert!(stopped || (!w.server && matches!(why, ImportError::Db(DbError::LockTimeout(_)))), "{why:?}");
+    // A session that was stopped at its last moment does not commit.
+    let (plan, statements) = im.ready(&t, &rows(10)).await;
+    let mut going = im.start(plan).await;
+    going.send(&statements[0]).await;
+    going.settled().await;
+    assert!(going.gate.stop());
+    going.end(10).await;
+    assert_eq!(im.nothing_in(&t, going.answer().await).await.why, ImportError::Db(DbError::Cancelled));
+
+    println!("held");
+    // Another session keeps every reader away: the table's read gives up, and says why.
+    // SQLite's cannot even open the file then, which the dialog says the same way: opened before.
+    let (mut other, mut reader) = (im.session().await, im.session().await);
+    for sql in (w.hold)(&im.named(&t)) {
+        other.must(&sql).await;
+    }
+    let start = Instant::now();
+    let read = facts(&mut reader, im.table(&t)).await;
+    let waited = start.elapsed();
+    other.must(w.let_go).await;
+    assert!(matches!(read, Err(DbError::LockTimeout(_) | DbError::Locked)), "{:?}", read.map(|f| f.structure));
+    assert!(waited.as_secs() < 15, "waited {waited:?}");
+    assert!(im.facts(&t).await.is_ok(), "once it is let go");
 
     // A read-only session refuses it, and one that reaches another place.
     let (plan, statements) = im.ready(&t, &file).await;

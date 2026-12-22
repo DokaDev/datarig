@@ -89,7 +89,7 @@ pub async fn a_file_comes_back(im: &Imports<'_>, name: &str, text: &str, number:
     let report = &d.app.import().unwrap().ended.as_ref().unwrap().report;
     match report {
         Report::Done { rows } => assert_eq!(*rows, ROWS as u64),
-        Report::Stopped { .. } => panic!("stopped"),
+        Report::Stopped { .. } | Report::NoAnswer => panic!("stopped"),
         Report::Failed { failure, .. } => panic!("{failure:?}"),
     }
     assert_eq!(im.rows_in(name).await, ROWS as u64, "rows another session counts");

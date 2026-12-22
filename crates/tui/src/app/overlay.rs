@@ -205,6 +205,9 @@ pub enum ConfirmAction {
     TablesStop,
     /// Stop the import: no row of it is kept.
     ImportStop,
+    /// Wait no longer for the answer to the import's commit: whether its rows are in stays unknown. Waiting
+    /// on is the default.
+    ImportLeave,
     /// Send `kind` on the session Monitor tab `tab` asked about (it keeps what was asked).
     /// Keeping the session as it is is the default.
     MonitorAction { tab: super::TabId, kind: datarig_core::monitor::ActionKind },
@@ -384,6 +387,7 @@ impl Confirm {
             }
             ConfirmAction::TablesStart => (Label::DialogButtonCancel, Label::DialogButtonExport),
             ConfirmAction::ImportStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
+            ConfirmAction::ImportLeave => (Label::DialogButtonKeepWaiting, Label::DialogButtonStopWaiting),
             ConfirmAction::TablesStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
             ConfirmAction::MonitorAction { kind, .. } => match kind {
                 datarig_core::monitor::ActionKind::Cancel => {
