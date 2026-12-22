@@ -107,20 +107,7 @@ pub fn run(joins: usize, partitions: usize, n: usize) -> Result<Value, String> {
     let text = json(joins, partitions);
     let nodes = datarig_core::sql::plan::pg::parse(&text).map_err(|e| format!("{e:?}"))?.nodes.len();
     let mut app = apps::offline("EXPLAIN (ANALYZE, FORMAT JSON) SELECT 1;", None);
-    let columns = vec![ColumnMeta {
-        name: "QUERY PLAN".into(),
-        type_name: "json".into(),
-        numeric: false,
-        json: true,
-        kind: ValueKind::Json,
-        origin: None,
-        styled: false,
-        zoned: false,
-        dated: Default::default(),
-        ascii_whole_only: false,
-        undecodable: false,
-        may_be_cut: false,
-    }];
+    let columns = vec![ColumnMeta::new("QUERY PLAN".into(), "json".into(), ValueKind::Json, None)];
     app.on_db_event(DbEvent::Page {
         id: 0,
         columns: Some(columns),

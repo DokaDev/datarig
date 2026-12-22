@@ -5,7 +5,7 @@
 //! as `0x` and its bytes in hex, a `BIT` value as `b'0101'` (as many digits as the column has
 //! bits).
 
-use datarig_core::driver::{ColumnMeta, ColumnOrigin, ValueKind};
+use datarig_core::driver::{CellRule, ColumnMeta, ColumnOrigin, ValueKind};
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::{Column, Value};
 
@@ -27,7 +27,17 @@ pub(crate) fn column_meta(c: &Column) -> ColumnMeta {
         table: table.into_owned(),
         column: column.into_owned(),
     });
-    ColumnMeta::new(c.name_str().into_owned(), type_name(c), value_kind(c), origin)
+    let meta = ColumnMeta::new(c.name_str().into_owned(), type_name(c), value_kind(c), origin);
+    // `BOOL` is a `TINYINT(1)`: a number that stands for a boolean while it is 0 or 1.
+    if is_bool(c) { ColumnMeta { cells: CellRule::ZeroOne, ..meta } } else { meta }
+}
+
+/// What the server makes of `BOOL` and `BOOLEAN`: a signed `TINYINT(1)`. An unsigned one (a
+/// `ZEROFILL` is always unsigned) was declared as a number.
+fn is_bool(c: &Column) -> bool {
+    c.column_type() == ColumnType::MYSQL_TYPE_TINY
+        && c.column_length() == 1
+        && !c.flags().contains(ColumnFlags::UNSIGNED_FLAG)
 }
 
 fn binary(c: &Column) -> bool {

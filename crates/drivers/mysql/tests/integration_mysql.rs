@@ -3704,9 +3704,67 @@ async fn values_of_every_type_read_as_the_server_writes_them() {
     let g = got.iter().find(|g| g.0 == "g").unwrap();
     assert_eq!((g.1.as_str(), g.2), ("geometry", ValueKind::Bytes));
     assert!(g.3.as_deref().is_some_and(|v| v.starts_with("0x00000000")), "SRID 0, then WKB: {:?}", g.3);
+    // How each is shown in the grid: a `TINYINT(1)` that holds 2 is the number it is, and
+    // MariaDB's JSON is text until its table's catalogue says it holds documents.
+    use datarig_core::driver::CellKind::{Date, Number, Plain, Structured};
+    let doc = if my { Plain } else { Structured };
+    for (name, want) in [
+        ("i", Number),
+        ("d", Number),
+        ("f", Number),
+        ("b", Structured),
+        ("t1", Number),
+        ("y", Number),
+        ("dt", Date),
+        ("ts", Date),
+        ("da", Date),
+        ("tm", Date),
+        ("j", doc),
+        ("e", Plain),
+        ("s", Plain),
+        ("bl", Structured),
+        ("vb", Structured),
+        ("g", Structured),
+        ("c", Plain),
+        ("tx", Plain),
+    ] {
+        let (c, v) = cols.iter().zip(&rows[0]).find(|(c, _)| c.name == name).unwrap();
+        let class = || panic!("the server types columns, not values");
+        assert_eq!(c.cell_kind(v.as_deref().unwrap(), class), want, "{name}");
+    }
     // Every column names the table column it comes from.
     assert!(cols.iter().all(|c| matches!(&c.origin,
         Some(datarig_core::driver::ColumnOrigin::Named { schema, table, column }) if schema == "shop" && *table == t.name && *column == c.name)));
+}
+
+/// `BOOL` is a `TINYINT(1)`: its 0 and 1 are shown as booleans and any other value it holds as
+/// the number it is. An unsigned or zero-filled `TINYINT(1)`, a wider `TINYINT`, and the 0 or 1
+/// of an expression, are numbers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bool_column_shows_0_and_1_as_booleans_and_other_numbers_as_numbers() {
+    use datarig_core::driver::CellKind::{Boolean, Number};
+    let Some((url, admin)) = urls("a_bool_column_shows_0_and_1_as_booleans") else { return };
+    let t = Table::make(
+        &admin,
+        "flags",
+        &[
+            "CREATE TABLE {t} (id INT PRIMARY KEY, b BOOL, n TINYINT, u TINYINT(1) UNSIGNED, z TINYINT(1) ZEROFILL)",
+            "INSERT INTO {t} VALUES (1, FALSE, 0, 0, 0), (2, TRUE, 1, 1, 1), (3, 2, 2, 2, 2), (4, -1, 1, 1, 1)",
+        ],
+    )
+    .await;
+    let mut c = Conn::open(&url, SessionRole::Query, false, "flags").await;
+    let evs = c.run(1, &[&format!("SELECT b, n, u, z, b = 1 AS e, 1 = 1 AS t FROM {} ORDER BY id", t.q())]).await;
+    let (cols, rows, _) = page_of(&evs);
+    let class = || panic!("the server types columns, not values");
+    let shown: Vec<Vec<_>> = rows
+        .iter()
+        .map(|r| cols.iter().zip(r).map(|(c, v)| c.cell_kind(v.as_deref().unwrap(), class)).collect())
+        .collect();
+    assert_eq!(cols[0].type_name, "tinyint(1)");
+    assert!(cols[0].numeric, "it stays a number for everything else");
+    let of = |b| vec![b, Number, Number, Number, Number, Number];
+    assert_eq!(shown, [of(Boolean), of(Boolean), of(Number), of(Number)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

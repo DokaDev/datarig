@@ -607,7 +607,7 @@ impl App {
         p.asked = None;
         match result {
             Ok(r) => {
-                p.state = PeekState::Rows(Box::new(ResultSet::in_memory(r.columns, r.rows, r.more, &null)));
+                p.state = peeked_rows(r, &null);
                 p.grid = GridState::default();
                 p.own_read = true;
             }
@@ -637,7 +637,7 @@ impl App {
         let way = p.open.way;
         let refused = match result {
             Ok(r) => {
-                p.state = PeekState::Rows(Box::new(ResultSet::in_memory(r.columns, r.rows, r.more, &null)));
+                p.state = peeked_rows(r, &null);
                 p.grid = GridState::default();
                 None
             }
@@ -1060,6 +1060,14 @@ impl App {
         }
         true
     }
+}
+
+/// The rows a peek read as a result of their own, with the storage classes the driver said of
+/// their values (as a result's page has them): one place for every way a peek is answered.
+fn peeked_rows(r: PeekedRows, null_label: &str) -> PeekState {
+    let mut rs = ResultSet::in_memory(r.columns, r.rows, r.more, null_label);
+    rs.classes = r.classes.as_ref().map(datarig_core::results::Classes::new);
+    PeekState::Rows(Box::new(rs))
 }
 
 /// The columns a peek of `table` is ordered by, so the rows read (and the first ones of more)

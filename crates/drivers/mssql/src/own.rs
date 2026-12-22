@@ -314,11 +314,11 @@ async fn read_capped(s: &mut Served, sql: &str, max: usize) -> Result<(PeekedRow
                 }
             }
             Read::Got(Item::Row(_)) if sets == 1 && rows.len() == max => {
-                return Ok((PeekedRows { columns, rows, more: true }, false));
+                return Ok((PeekedRows { columns, rows, more: true, classes: None }, false));
             }
             Read::Got(Item::Row(row)) if sets == 1 => rows.push(row),
             Read::Got(Item::Row(_)) => {}
-            Read::Got(Item::End) => return Ok((PeekedRows { columns, rows, more: false }, true)),
+            Read::Got(Item::End) => return Ok((PeekedRows { columns, rows, more: false, classes: None }, true)),
             Read::Stopped => return Err(Stop::Cancel),
             Read::Failed(e) => return Err(Stop::Failed(e)),
         }

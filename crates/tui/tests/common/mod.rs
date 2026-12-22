@@ -1207,20 +1207,7 @@ pub fn meta(name: &str, ty: &str, numeric: bool, json: bool) -> ColumnMeta {
         "text" => ValueKind::Text,
         _ => ValueKind::Other,
     };
-    ColumnMeta {
-        name: name.into(),
-        type_name: ty.into(),
-        numeric,
-        json,
-        kind,
-        origin: None,
-        styled: false,
-        zoned: false,
-        dated: Default::default(),
-        ascii_whole_only: false,
-        undecodable: false,
-        may_be_cut: false,
-    }
+    ColumnMeta { numeric, json, ..ColumnMeta::new(name.into(), ty.into(), kind, None) }
 }
 
 /// A result column that comes from column `column` of table `table` (see [`shop_keys`]).

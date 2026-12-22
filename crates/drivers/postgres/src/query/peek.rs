@@ -37,7 +37,7 @@ fn asked_rows(max_rows: usize) -> i32 {
 fn peeked(stmt: &Statement, rows: &[Row], formats: &[i16], max_rows: usize) -> PeekedRows {
     let more = rows.len() > max_rows;
     let rows = decode(&rows[..rows.len().min(max_rows)], formats);
-    PeekedRows { columns: columns_of(stmt.columns(), formats), rows, more }
+    PeekedRows { columns: columns_of(stmt.columns(), formats), rows, more, classes: None }
 }
 
 /// Read up to `max_rows` rows of `sql` (a plain read on the allowlist, checked again here, the

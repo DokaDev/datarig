@@ -29,23 +29,13 @@ pub const EMOJI: char = '\u{1F600}';
 /// `n` rows of `cols` columns: Hangul, CJK ideographs, emoji, long text, JSON and numbers.
 pub fn rows(n: usize, cols: usize) -> (Vec<ColumnMeta>, Vec<Vec<Option<String>>>) {
     let columns = (0..cols)
-        .map(|c| ColumnMeta {
-            name: format!("{}_{c}", wide(c, 3, false)),
-            type_name: if c % 4 == 3 { "bigint".into() } else { "text".into() },
-            numeric: c % 4 == 3,
-            json: c % 4 == 2,
-            kind: match c % 4 {
-                3 => ValueKind::Integer,
-                2 => ValueKind::Json,
-                _ => ValueKind::Text,
-            },
-            origin: None,
-            styled: false,
-            zoned: false,
-            dated: Default::default(),
-            ascii_whole_only: false,
-            undecodable: false,
-            may_be_cut: false,
+        .map(|c| {
+            let (type_name, kind) = match c % 4 {
+                3 => ("bigint", ValueKind::Integer),
+                2 => ("text", ValueKind::Json),
+                _ => ("text", ValueKind::Text),
+            };
+            ColumnMeta::new(format!("{}_{c}", wide(c, 3, false)), type_name.into(), kind, None)
         })
         .collect();
     let rows = (0..n)

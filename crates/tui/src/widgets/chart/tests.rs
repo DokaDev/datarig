@@ -11,20 +11,7 @@ fn meta(name: &str, ty: &str, numeric: bool) -> ColumnMeta {
         "text" => ValueKind::Text,
         _ => ValueKind::Other,
     };
-    ColumnMeta {
-        name: name.into(),
-        type_name: ty.into(),
-        numeric,
-        json: false,
-        kind,
-        origin: None,
-        styled: false,
-        zoned: false,
-        dated: Default::default(),
-        ascii_whole_only: false,
-        undecodable: false,
-        may_be_cut: false,
-    }
+    ColumnMeta { numeric, json: false, ..ColumnMeta::new(name.into(), ty.into(), kind, None) }
 }
 
 /// A line chart's model of `values` over the row number.

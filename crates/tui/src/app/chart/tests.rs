@@ -4,25 +4,15 @@ use datarig_core::driver::{ColumnMeta, ValueKind};
 fn result(cols: &[(&str, &str, bool)], rows: &[&[&str]]) -> ResultSet {
     let cols = cols
         .iter()
-        .map(|(n, t, num)| ColumnMeta {
-            name: (*n).into(),
-            type_name: (*t).into(),
-            numeric: *num,
-            json: false,
+        .map(|(n, t, num)| {
             // The kind the PostgreSQL driver gives a column of that type.
-            kind: match *t {
+            let kind = match *t {
                 "int4" => ValueKind::Integer,
                 "date" => ValueKind::Date,
                 "text" => ValueKind::Text,
                 _ => ValueKind::Other,
-            },
-            origin: None,
-            styled: false,
-            zoned: false,
-            dated: Default::default(),
-            ascii_whole_only: false,
-            undecodable: false,
-            may_be_cut: false,
+            };
+            ColumnMeta { numeric: *num, json: false, ..ColumnMeta::new((*n).into(), (*t).into(), kind, None) }
         })
         .collect();
     let rows = rows.iter().map(|r| r.iter().map(|c| Some(c.to_string())).collect()).collect();

@@ -14,20 +14,7 @@ fn meta(name: &str, ty: &str, numeric: bool) -> ColumnMeta {
         "text" | "varchar" => ValueKind::Text,
         _ => ValueKind::Other,
     };
-    ColumnMeta {
-        name: name.into(),
-        type_name: ty.into(),
-        numeric,
-        json: ty.starts_with("json"),
-        kind,
-        origin: None,
-        styled: false,
-        zoned: false,
-        dated: Default::default(),
-        ascii_whole_only: false,
-        undecodable: false,
-        may_be_cut: false,
-    }
+    ColumnMeta { numeric, json: ty.starts_with("json"), ..ColumnMeta::new(name.into(), ty.into(), kind, None) }
 }
 
 fn rows(v: &[&[Option<&str>]]) -> Vec<Vec<Cell>> {

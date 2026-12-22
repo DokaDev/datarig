@@ -299,7 +299,7 @@ type Page = (Vec<values::Classed>, Option<values::Classed>);
 
 /// Rows `read` as a page carries them, and the storage classes of their values that their
 /// shown forms do not say, by row in the page ([`DbEvent::Classes`], sent right before it).
-fn split(read: Vec<values::Classed>) -> (Vec<Vec<Cell>>, StorageClasses) {
+pub(crate) fn split(read: Vec<values::Classed>) -> (Vec<Vec<Cell>>, StorageClasses) {
     let mut classes = Vec::new();
     let rows = read
         .into_iter()
