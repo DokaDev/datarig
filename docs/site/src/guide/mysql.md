@@ -87,6 +87,9 @@ A MySQL profile has `driver = "mysql"`, and a URL starts with `mysql://` (or `ma
   `UPDATE` (and `INSERT … ON DUPLICATE KEY UPDATE`, and `ROW_COUNT()`) are the rows it matched,
   as in PostgreSQL: a row set to the values it already had counts too (the server's info line
   still says how many changed).
+- **Procedures**: `CALL` shows the procedure's first result set, and a note says how many more
+  were read and not shown. A procedure that fails after its first result set has failed, and the
+  server's error is said as for any statement.
 - **Transactions** as the server reports them after each statement. A statement that commits
   your open transaction by itself (DDL and others) is noted in Messages, and with manual commit
   asks first ([Manual commit](manual-commit.md)).

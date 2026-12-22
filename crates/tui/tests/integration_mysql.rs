@@ -2164,3 +2164,72 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     wrong.extend(stored_live::wrong(&mut app, &mut rx, &format!("{prefix}z"), &[case(auto, "0", Some("0"))]).await);
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// A procedure that shows rows and then fails is said to have failed, with the server's words, run
+/// alone and with a statement after it, which does not run. Makes `shop.zz_it_failed_<pid>` and
+/// drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_procedure_that_fails_after_its_rows_is_said_to_have_failed() {
+    use datarig_tui::app::runlog::StatementOutcome;
+    let Some((url, admin)) = urls("a_procedure_that_fails_after_its_rows_is_said_to_have_failed") else { return };
+    let name = format!("shop.zz_it_failed_{}", std::process::id());
+    let body = "BEGIN SELECT 1 AS a; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'zz stopped'; END";
+    let _made = Made::make(
+        &admin,
+        &[format!("CREATE PROCEDURE {name}() {body}")],
+        &[format!("DROP PROCEDURE IF EXISTS {name}")],
+    )
+    .await;
+    let (mut app, mut rx) = app_on(&url, "failed", None).await;
+    for statements in [vec![format!("CALL {name}()")], vec![format!("CALL {name}()"), "SELECT 2".to_string()]] {
+        app.run(statements.clone());
+        if app.overlays.run_confirm().is_some() {
+            press(&mut app, 'y');
+        }
+        pump(&mut app, &mut rx, 30, idle).await;
+        let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
+        let said = app.tab().status.as_ref().map(|n| n.render(&app.i18n).to_string()).unwrap_or_default();
+        assert!(
+            matches!(&run[0], StatementOutcome::Failed(why) if why.contains("zz stopped")),
+            "{statements:?}: {run:?} / {said}"
+        );
+        assert!(said.contains("zz stopped"), "{statements:?}: {said}");
+        assert!(run[1..].iter().all(|o| *o == StatementOutcome::NotRun), "{statements:?}: {run:?}");
+    }
+    run_ok(&mut app, &mut rx).await;
+}
+
+/// The same with its rows held open (`paging = "hold"`), more than a page of them: the failure
+/// comes after the last page, the rows stay, and the next run is not told of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_procedure_that_fails_after_its_rows_is_said_to_have_failed() {
+    use datarig_tui::app::runlog::StatementOutcome;
+    let Some((url, admin)) = urls("a_held_procedure_that_fails_after_its_rows_is_said_to_have_failed") else { return };
+    let (_t, t) = numbers(&admin, "tuiheldfail", 1234).await;
+    let name = format!("shop.zz_it_heldfail_{}", std::process::id());
+    let body =
+        format!("BEGIN SELECT id FROM {t} ORDER BY id; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'zz stopped'; END");
+    let _made = Made::make(
+        &admin,
+        &[format!("CREATE PROCEDURE {name}() {body}")],
+        &[format!("DROP PROCEDURE IF EXISTS {name}")],
+    )
+    .await;
+    let (mut app, mut rx) = app_on(&url, &format!("mf{}", std::process::id()), Some("it-hold")).await;
+    app.run(vec![format!("CALL {name}()")]);
+    if app.overlays.run_confirm().is_some() {
+        press(&mut app, 'y');
+    }
+    let said = |a: &App| a.tab().status.as_ref().map(|n| n.render(&a.i18n).to_string()).unwrap_or_default();
+    pump(&mut app, &mut rx, 30, |a| idle(a) && said(a).contains("zz stopped")).await;
+    assert_eq!(shown_page(&app).1, 1234, "its rows stay");
+    let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
+    assert!(matches!(&run[0], StatementOutcome::Failed(why) if why.contains("zz stopped")), "{run:?}");
+    run_ok(&mut app, &mut rx).await;
+}
+
+/// The session answers the next run as usual.
+async fn run_ok(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>) {
+    run(app, rx, "SELECT 7").await;
+    assert_eq!(shown_page(app), (Some("7".into()), 1), "{:?}", app.tab().status);
+}

@@ -3464,3 +3464,34 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     app.dispatch(datarig_tui::app::action::Action::Quit);
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// A statement of a run of several that fails after it showed rows is the one said to have failed,
+/// not the one after it, which does not run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_that_fails_after_its_first_rows_is_the_one_named() {
+    use datarig_tui::app::runlog::StatementOutcome;
+    let Some(url) = pg_url("a_statement_that_fails_after_its_first_rows_is_the_one_named") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let (mut app, mut rx) = app_with(&url, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.is_connected(id)).await;
+    app.run(vec!["SELECT 1 / (5000 - g) AS q FROM generate_series(1, 9000) g".into(), "SELECT 2".into()]);
+    pump(&mut app, &mut rx, 30, |a| idle(a, 0) && a.tab().exec.running.is_none()).await;
+    let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
+    let said = app.tab().status.as_ref().map(|n| n.render(&app.i18n).to_string()).unwrap_or_default();
+    assert!(matches!(&run[0], StatementOutcome::Failed(_)), "{run:?} / {said}");
+    assert_eq!(run[1], StatementOutcome::NotRun, "{said}");
+    assert!(said.contains("SELECT 1 / (5000 - g)"), "{said}");
+    assert_eq!(app.tab().result_tabs(), [datarig_tui::app::tabs::ResultKey::first(0)], "its rows stay");
+    // Cancelled while its rows come: that statement too.
+    app.run(vec!["SELECT g, pg_sleep(0.001) FROM generate_series(1, 60000) g".into(), "SELECT 2".into()]);
+    let some =
+        |a: &datarig_tui::app::App| matches!(a.tab().exec.run.statements[0].outcome, StatementOutcome::Rows { .. });
+    pump(&mut app, &mut rx, 30, some).await;
+    app.cancel();
+    pump(&mut app, &mut rx, 30, |a| idle(a, 0) && a.tab().exec.running.is_none()).await;
+    let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
+    assert_eq!(run, [StatementOutcome::Cancelled, StatementOutcome::NotRun]);
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+}

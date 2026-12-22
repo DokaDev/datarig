@@ -5,7 +5,7 @@
 use crate::common;
 
 use common::*;
-use datarig_core::driver::{DbCommand, DbEvent};
+use datarig_core::driver::{DbCommand, DbEvent, Outcome};
 use datarig_i18n::Lang;
 use datarig_tui::app::Focus;
 use datarig_tui::app::tabs::{ResultKey, ResultView};
@@ -31,6 +31,8 @@ fn two_results(mut h: Harness) -> Harness {
         rows: rows("1"),
         more: false,
     });
+    let outcome = Outcome::Command("SELECT 1".into());
+    h.db(DbEvent::Finished { id, index: 0, outcome, elapsed: Duration::ZERO });
     h.db(DbEvent::Page {
         id,
         columns: Some(vec![meta("a", "int4", true, false)]),
