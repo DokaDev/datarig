@@ -139,6 +139,7 @@ impl App {
                 let (profile, database) = (a.profile, a.database.clone());
                 self.tables_structure_came(profile, Some(&database), &schema, &table, result.as_deref());
                 self.edit_structure_came(profile, Some(&database), &schema, &table, result.as_deref(), &text);
+                self.table_text_came(profile, Some(&database), &schema, &table, result.as_deref().map_err(|_| &*text));
                 let came = self.checks_came(profile, Some(&database), &schema, &table, result.as_deref());
                 // A failure the explorer does not wait for (completion's) is not its.
                 if let Some(a) = self.conns.aux_by_id(id)
@@ -330,6 +331,7 @@ impl App {
                 self.export_structure_came(id, &schema, &table, result.as_deref());
                 self.tables_structure_came(id, None, &schema, &table, result.as_deref());
                 self.edit_structure_came(id, None, &schema, &table, result.as_deref(), &text);
+                self.table_text_came(id, None, &schema, &table, result.as_deref().map_err(|_| &*text));
                 let came = self.checks_came(id, None, &schema, &table, result.as_deref());
                 // A failure the explorer does not wait for (completion's) is not its.
                 let tree = &mut self.conns.entry(id).tree;

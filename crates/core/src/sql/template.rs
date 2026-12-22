@@ -3,12 +3,13 @@
 //! the table's engine reads them.
 //!
 //! A place to fill in is written `<type>`. No engine reads an expression that starts
-//! with `<`, so a server refuses a statement with a place left in it while it parses it, before
-//! anything of it runs: **a template that is not filled in, or only in part, changes no row**.
-//! That is why the places are neither parameters (`?`: SQLite runs a statement with one that has
+//! with `<`, so **a server refuses a statement with a place left in it** while it parses it, before
+//! anything of it runs. That is why the places are neither parameters (`?`: SQLite runs a statement with one that has
 //! no value, and takes it for NULL) nor values such as `''`, `0`, `NULL` or `DEFAULT` (the
 //! columns not filled in would be written with them). A value written beside a place that stays
-//! (`= 5 <integer>`) is refused too: what follows a place is never an operand of its `>`.
+//! (`= 5 <integer>`) is refused too: what follows a place in a template is never an operand of its
+//! `>`. With a value on both sides (`5 <date> 3`) it is a comparison, which MySQL, MariaDB and
+//! SQLite read when the table has a column of that name.
 //!
 //! * `SELECT` lists every column and has nothing to fill in: it reads.
 //! * `INSERT` leaves out what the server fills in itself: computed columns, numbered ones

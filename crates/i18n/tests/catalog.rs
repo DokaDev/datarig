@@ -507,6 +507,11 @@ const SAME_IN_KO: &[&str] = &[
     // The filter dialog's SQL fields, labelled with SQL's own clauses.
     "table.dialog.sql_where",
     "table.dialog.sql_order",
+    // The statements the explorer writes, by SQL's own words.
+    "menu.short.explorer.template_select",
+    "menu.short.explorer.template_insert",
+    "menu.short.explorer.template_update",
+    "menu.short.explorer.template_delete",
     // A link of the Relations tab: names, SQL's NOT NULL and the words of other keys joined by
     // punctuation only.
     "relations.focus_line",

@@ -29,11 +29,13 @@ use super::edit::{EditAction, NotOffered};
 use super::explorer::view::Line;
 use super::monitor::MonitorView;
 use super::table_filter::TableAction;
+use super::table_text::TableText;
 use super::tabs::ResultView;
 use super::*;
 use crate::keymap::{Target, keys};
 use crate::widgets::text_input::InputResult;
 use datarig_core::chart::Kind as ChartKind;
+use datarig_core::sql::template::Statement;
 
 /// Explorer actions that are not about a node (moving the cursor, quitting): never in the menu.
 const NOT_IN_MENU: &[Action] = &[
@@ -278,7 +280,27 @@ pub enum MenuScope {
     FetchFirst,
     /// The format `y` and `Y` copy in (`copy_format`): a format is chosen, nothing copied.
     Default,
+    /// The names of the explorer's table or view, to copy.
+    Names,
+    /// The statements to fill in for the explorer's table or view.
+    Templates,
 }
+
+/// What the explorer copies of a table, in the submenu of [`MenuScope::Names`].
+const TABLE_NAMES: &[Action] = &[
+    Action::Explorer(ExplorerAction::Text(TableText::Name)),
+    Action::Explorer(ExplorerAction::Text(TableText::Qualified)),
+    Action::Explorer(ExplorerAction::Text(TableText::Columns)),
+];
+
+/// The statements the explorer writes for a table, in the submenu of [`MenuScope::Templates`]. A
+/// view has the first only.
+const TABLE_TEMPLATES: &[Action] = &[
+    Action::Explorer(ExplorerAction::Text(TableText::Template(Statement::Select))),
+    Action::Explorer(ExplorerAction::Text(TableText::Template(Statement::Insert))),
+    Action::Explorer(ExplorerAction::Text(TableText::Template(Statement::Update))),
+    Action::Explorer(ExplorerAction::Text(TableText::Template(Statement::Delete))),
+];
 
 /// An item of a menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -647,6 +669,7 @@ impl App {
             if own.contains(&a)
                 || pane.contains(&a)
                 || NOT_IN_MENU.contains(&a)
+                || matches!(a, Action::Explorer(ExplorerAction::Text(_)))
                 || !(action::spec(a).when)(self)
                 || !self.applies(a, row)
             {
@@ -1035,6 +1058,11 @@ impl App {
             }
             last = kind(a);
             groups.last_mut().expect("pushed above").push(MenuItem::Action(*a));
+        }
+        // A table's or a view's names and statements, each in a submenu, after what opens it.
+        if self.explorer_table(&row).is_some() {
+            let texts = [MenuScope::Names, MenuScope::Templates].map(MenuItem::Scope).to_vec();
+            groups.insert(groups.len().min(1), texts);
         }
         let own = groups;
         let pane = vec![pane.into_iter().map(MenuItem::Action).collect()];
@@ -1480,6 +1508,11 @@ impl App {
                 out.push(s.id.to_string());
             }
             MenuItem::Scope(MenuScope::Copy(sc)) => out.push(sc.name().to_string()),
+            // Found by what they hold.
+            MenuItem::Scope(scope @ (MenuScope::Names | MenuScope::Templates)) => {
+                let list = if scope == MenuScope::Names { TABLE_NAMES } else { TABLE_TEMPLATES };
+                out.extend(list.iter().map(|a| self.i18n.label(action::spec(*a).menu_label()).to_string()));
+            }
             _ => {}
         }
         out
@@ -1546,9 +1579,20 @@ impl App {
 
     /// Open the formats of the scope on line `i` of the menu.
     fn open_sub(&mut self, i: usize) {
+        let view = self.explorer_row().is_some_and(|r| self.explorer_view_row(&r));
         let Some(m) = self.overlays.menu_mut() else { return };
         let Some(MenuItem::Scope(scope)) = m.item_at(i) else { return };
         m.selected = i;
+        let actions = match scope {
+            MenuScope::Names => Some(TABLE_NAMES),
+            MenuScope::Templates => Some(&TABLE_TEMPLATES[..if view { 1 } else { TABLE_TEMPLATES.len() }]),
+            MenuScope::Copy(_) | MenuScope::FetchFirst | MenuScope::Default => None,
+        };
+        if let Some(actions) = actions {
+            let items = actions.iter().map(|a| MenuItem::Action(*a)).collect();
+            m.sub = Some(SubMenu { scope, items, selected: 0, list: Rect::default() });
+            return;
+        }
         let (formats, selected) = match scope {
             // The choices of `copy_format`, the one it names selected.
             MenuScope::Default => {
@@ -1611,6 +1655,8 @@ impl App {
                 self.overlays.close(OverlayKind::ContextMenu);
                 self.ask_fetch_then_copy(f);
             }
+            // Their submenus hold actions.
+            MenuItem::Copy(MenuScope::Names | MenuScope::Templates, _) => {}
             MenuItem::Copy(MenuScope::Default, f) => {
                 self.menu_dismiss();
                 if let Some(s) = f.setting() {
@@ -1655,9 +1701,12 @@ impl App {
                         Some([k]) => *k,
                         _ => c,
                     };
-                    if let Some(item) =
-                        sub.items.iter().copied().find(|i| matches!(i, MenuItem::Copy(_, f) if f.key() == key))
-                    {
+                    let its = |i: &MenuItem| match i {
+                        MenuItem::Copy(_, f) => f.key() == key,
+                        MenuItem::Action(Action::Explorer(ExplorerAction::Text(t))) => t.key() == key,
+                        _ => false,
+                    };
+                    if let Some(item) = sub.items.iter().copied().find(its) {
                         self.menu_run(item);
                     }
                 }
@@ -1814,6 +1863,8 @@ impl App {
                     },
                     MenuScope::FetchFirst => self.i18n.label(Label::CopyScopeFetchFirst),
                     MenuScope::Default => self.i18n.label(Label::CopyScopeDefault),
+                    MenuScope::Names => self.i18n.label(Label::MenuScopeNames),
+                    MenuScope::Templates => self.i18n.label(Label::MenuScopeTemplates),
                 };
                 // The mark of an item that opens more items.
                 (Localized::verbatim(format!("{label} ▸")), String::new())

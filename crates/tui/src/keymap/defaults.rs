@@ -379,6 +379,13 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Explorer, "D", "explorer.show_ddl"),
     (Explorer, "T", "explorer.open_new_tab"),
     (Explorer, "F", "explorer.show_function_ddl"),
+    (Explorer, "y y", "explorer.copy_name"),
+    (Explorer, "y q", "explorer.copy_qualified_name"),
+    (Explorer, "y c", "explorer.copy_columns"),
+    (Explorer, "s s", "explorer.template_select"),
+    (Explorer, "s i", "explorer.template_insert"),
+    (Explorer, "s u", "explorer.template_update"),
+    (Explorer, "s d", "explorer.template_delete"),
     // the first steps of the welcome panel (also the empty workspace's tip): hidden for good
     (Explorer, "X", "tips.dismiss_onboarding"),
     (Explorer, "esc", "explorer.back"),

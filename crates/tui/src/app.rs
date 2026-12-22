@@ -96,6 +96,7 @@ pub mod tab_list;
 mod tab_ops;
 pub mod table_filter;
 pub mod table_query;
+pub mod table_text;
 mod table_view;
 pub mod tabs;
 pub mod themes;
@@ -556,6 +557,8 @@ pub struct App {
     /// An `EXPLAIN ANALYZE` to run again in the plan format once confirmed, with the result it was
     /// asked from.
     pending_as_plan: Option<plan::AsPlan>,
+    /// A text of a table asked for in the explorer, waiting for the table's structure.
+    table_text_asked: Option<table_text::Asked>,
     /// Whether the shown rows are a text plan, for the result it was worked out for.
     text_plan_cache: std::cell::Cell<Option<plan::TextPlan>>,
     /// A copy waiting for the rest of a tab's rows.
@@ -861,6 +864,7 @@ impl App {
             pending_leave: None,
             pending_fetch_copy: None,
             pending_as_plan: None,
+            table_text_asked: None,
             text_plan_cache: Default::default(),
             fetch_copy: None,
             exports: export::Exports::default(),
