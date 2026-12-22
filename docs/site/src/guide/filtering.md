@@ -539,6 +539,7 @@ and their undo takes a hide back. Hiding is a view only: the statement still rea
 - An [export](export.md), the chart, the inspector and edits see every column; the export dialog
   says that hidden columns are included. Going to a change in a hidden column from the Changes tab
   (`Enter`, or an edit key) shows the column again and says so; the dialog's undo hides it again.
+- [Moving a column](results.md#moving-columns) steps over a hidden one, which keeps its place.
 - The query bar says how many columns are shown (`6/7 cols`), and in the dialog the column
   is struck through (`hidden from the grid, still read`, followed by `(row key)` for a key column).
 - With every column hidden, the grid says how to show one again, and no key reads or changes a

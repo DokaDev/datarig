@@ -81,6 +81,8 @@ status.
 - **Fetched rows** and **the selection** are read from what is already loaded; nothing is sent
   to the server. A result with pending or applied changes is not exported this way: see
   [Editing data](editing.md#export-and-the-chart).
+- After you [moved a column](results.md#moving-columns), the rows of the whole result are written in
+  the query's order and the dialog says so; a selection is written in the order shown.
 - **All rows** of a result with more on the server need the statement to run again.
   - A table tab showing its whole table, with a primary key or a unique key on NOT NULL
     columns and no open transaction, is read in chunks by that key, each a read of its own that

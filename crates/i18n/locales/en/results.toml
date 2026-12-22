@@ -155,6 +155,7 @@
 "results.page.last" = "Last page: the result has no more rows"
 "results.page.limit_reached" = { one = "Last page: the limit of {count} row is reached", other = "Last page: the limit of {count} rows is reached" }
 "results.page.first" = "First page"
+"results.query_order" = "The columns are in the query's order"
 "results.page.hint" = "End of the page: {key} shows the next one"
 "results.page.stale" = "This result's session is gone (reconnected, or another connection): run the statement again to see more"
 "results.page.refused" = "Paging closed and this statement is not run again for you ({why}): run it again to see more"

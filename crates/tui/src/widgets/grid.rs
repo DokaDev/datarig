@@ -377,8 +377,10 @@ pub struct GridState {
     /// How many characters of the row of all columns (each `"│ " + value + " "`) the view
     /// starts after, right of the row-number gutter.
     pub x_off: usize,
-    /// Where each column starts in that row, and where the last one ends (set on render).
-    pub col_x: Vec<usize>,
+    /// By result column, where it starts and ends in that row (a hidden one: no room), and how
+    /// wide the whole row is (set on render).
+    pub col_at: Vec<(usize, usize)>,
+    pub row_w: usize,
     /// How many characters of it the view shows (set on render).
     pub view_w: u16,
     /// The column whose separator is hidden left of the view, as drawn last (it shows a part).
@@ -423,7 +425,11 @@ pub struct GridState {
     /// end is shown). Hidden columns are not drawn and the cursor never rests on one; every
     /// selection, copy, paste and search takes the shown columns only.
     pub hidden: Vec<bool>,
-    /// Changes whenever [`GridState::hidden`] does: what was worked out over the shown columns
+    /// The order the columns are shown in ([`ColOrder`]): only [`GridState::set_order`] and
+    /// [`GridState::move_cols`] change it.
+    order: ColOrder,
+    /// Changes whenever [`GridState::hidden`] or the order does: what was worked out over the
+    /// shown columns
     /// (a paste waiting for its yes, a search's matches) holds only while it is the same.
     pub vis_rev: u64,
     /// A column picked in the inspector (which lists every column) that the grid does not
@@ -496,22 +502,121 @@ pub enum Shape {
     Cols,
 }
 
+/// The order a grid shows its result's columns in. A column is known by its place in the result
+/// everywhere (the cursor, an edit, a value's class); its place on screen is only asked here. The
+/// query's order until the user moves a column. Hidden columns have their places too.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColOrder {
+    /// By place on screen, the result column there; empty for the query's order. Always each of
+    /// `0..len` once, so a column past its end is shown in its place in the result.
+    at: Vec<usize>,
+    /// By result column, its place on screen (`at` the other way round).
+    place: Vec<usize>,
+}
+
+impl ColOrder {
+    /// The order that shows result column `at[i]` in place `i`; `None` unless `at` holds each of
+    /// `0..at.len()` once.
+    pub fn new(at: Vec<usize>) -> Option<Self> {
+        let mut place = vec![usize::MAX; at.len()];
+        for (i, &c) in at.iter().enumerate() {
+            let p = place.get_mut(c).filter(|p| **p == usize::MAX)?;
+            *p = i;
+        }
+        if at.iter().enumerate().all(|(i, &c)| i == c) {
+            return Some(Self::default());
+        }
+        Some(Self { at, place })
+    }
+
+    /// Whether the columns are shown in the query's order.
+    pub fn is_query(&self) -> bool {
+        self.at.is_empty()
+    }
+
+    /// The place on screen of result column `col`.
+    pub fn place(&self, col: usize) -> usize {
+        self.place.get(col).copied().unwrap_or(col)
+    }
+
+    /// The result column in place `place` on screen.
+    pub fn at(&self, place: usize) -> usize {
+        self.at.get(place).copied().unwrap_or(place)
+    }
+
+    /// The columns of a result of `total`, in the order shown (hidden ones too).
+    pub fn cols(&self, total: usize) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        (0..total.max(self.at.len())).map(|p| self.at(p)).filter(move |&c| c < total)
+    }
+}
+
+/// The columns a selection takes, as result columns in the order the grid shows them; hidden ones
+/// between its ends are among them, in their places. No range of numbers: the columns side by
+/// side on screen need not be so in the result.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColSpan(Vec<usize>);
+
+impl ColSpan {
+    /// Column `col` alone.
+    pub fn one(col: usize) -> Self {
+        Self(vec![col])
+    }
+
+    pub fn contains(&self, col: usize) -> bool {
+        self.0.contains(&col)
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        self.0.iter().copied()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Its first column on screen (hidden or not).
+    pub fn first(&self) -> Option<usize> {
+        self.0.first().copied()
+    }
+}
+
+/// Where [`GridState::move_cols`] takes columns on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColMove {
+    /// Past the next shown column on that side.
+    Left,
+    Right,
+    /// Before or after every other column.
+    First,
+    Last,
+}
+
 impl Shape {
     /// The rows and columns between `anchor` and `cursor` in this shape, of a result of
-    /// `total` rows and `ncols` columns.
+    /// `total` rows and `ncols` columns shown in `order`.
     pub fn span(
         self,
         anchor: (usize, usize),
         cursor: (usize, usize),
         total: usize,
         ncols: usize,
-    ) -> (Range<usize>, Range<usize>) {
-        let (rows, cols) = crate::app::copy::range(anchor, cursor);
-        match self {
-            Shape::Cells => (rows, cols),
-            Shape::Rows => (rows, 0..ncols),
-            Shape::Cols => (0..total, cols),
-        }
+        order: &ColOrder,
+    ) -> (Range<usize>, ColSpan) {
+        let rows = match self {
+            Shape::Cells | Shape::Rows => crate::app::copy::rows_between(anchor.0, cursor.0),
+            Shape::Cols => 0..total,
+        };
+        (rows, ColSpan(order.cols(ncols).filter(|&c| self.takes_col(c, anchor.1, cursor.1, order)).collect()))
+    }
+
+    /// Whether column `c` is between the columns `anchor` and `cursor` on screen in this shape.
+    fn takes_col(self, c: usize, anchor: usize, cursor: usize, order: &ColOrder) -> bool {
+        let (a, b) = (order.place(anchor), order.place(cursor));
+        self == Shape::Rows || (a.min(b)..=a.max(b)).contains(&order.place(c))
     }
 }
 
@@ -583,7 +688,7 @@ impl GridState {
     /// The farthest the view can be scrolled right: the last column's end at the view's right
     /// edge (as laid out last).
     pub fn x_max(&self) -> usize {
-        self.col_x.last().map_or(0, |end| end.saturating_sub(self.view_w as usize))
+        self.row_w.saturating_sub(self.view_w as usize)
     }
 
     /// Bring the selected column into view, moving the view as little as it takes: a column
@@ -591,7 +696,7 @@ impl GridState {
     /// than the view from its start unless it fills the view already. A column already whole
     /// on screen moves nothing.
     fn follow(&mut self) {
-        let (Some(&start), Some(&end)) = (self.col_x.get(self.col), self.col_x.get(self.col + 1)) else { return };
+        let Some(&(start, end)) = self.col_at.get(self.col) else { return };
         let view = self.view_w as usize;
         if end - start > view {
             if !(start <= self.x_off && self.x_off + view <= end) {
@@ -613,21 +718,22 @@ impl GridState {
     /// moves [`SIDE_STEP`] characters that way and the cursor goes to the column at that edge
     /// that shows whole (the one cut there when none does). `None` within the view.
     pub fn drag_edge(&mut self, x: u16) -> Option<usize> {
-        let ncols = self.col_x.len().checked_sub(1).filter(|n| *n > 0)?;
+        // The shown columns in the order shown, each with where it starts and ends.
+        let cols: Vec<(usize, usize, usize)> =
+            self.shown_cols(self.col_at.len()).into_iter().map(|c| (c, self.col_at[c].0, self.col_at[c].1)).collect();
+        let last = cols.last()?.0;
         let (from, view) = (self.gutter_x.1, self.view_w as usize);
-        let (col_x, hidden) = (self.col_x.clone(), self.hidden.clone());
-        let shown = |c: usize| !hidden.get(c).copied().unwrap_or(false);
-        let at = |vx: usize| (0..ncols).find(|&c| shown(c) && col_x[c + 1] > vx).unwrap_or(ncols - 1);
+        let at = |vx: usize| cols.iter().find(|&&(_, _, end)| end > vx).map_or(last, |&(c, ..)| c);
         if x < from {
             self.x_off = self.x_off.saturating_sub(SIDE_STEP);
             let x_off = self.x_off;
-            let whole = (0..ncols).find(|&c| shown(c) && col_x[c] >= x_off && col_x[c + 1] <= x_off + view);
-            Some(whole.unwrap_or_else(|| at(self.x_off)))
+            let whole = cols.iter().find(|&&(_, start, end)| start >= x_off && end <= x_off + view);
+            Some(whole.map_or_else(|| at(x_off), |&(c, ..)| c))
         } else if x >= from + self.view_w {
             self.x_off = (self.x_off + SIDE_STEP).min(self.x_max());
             let x_off = self.x_off;
-            let whole = (0..ncols).rev().find(|&c| shown(c) && col_x[c] >= x_off && col_x[c + 1] <= x_off + view);
-            Some(whole.unwrap_or_else(|| at((self.x_off + view).saturating_sub(1))))
+            let whole = cols.iter().rev().find(|&&(_, start, end)| start >= x_off && end <= x_off + view);
+            Some(whole.map_or_else(|| at((x_off + view).saturating_sub(1)), |&(c, ..)| c))
         } else {
             None
         }
@@ -642,8 +748,8 @@ impl GridState {
         self.row = (self.row as isize + delta).clamp(w.start as isize, w.end as isize - 1) as usize;
     }
 
-    /// Move the cursor `delta` shown columns (of `total`), hidden ones stepped over; it stops
-    /// at the first and the last shown one.
+    /// Move the cursor `delta` shown columns (of `total`) on screen, hidden ones stepped over; it
+    /// stops at the first and the last shown one.
     pub fn move_col(&mut self, delta: isize, total: usize) {
         self.detached = false;
         self.inspect = None;
@@ -652,8 +758,7 @@ impl GridState {
         }
         let mut c = self.col.min(total - 1);
         for _ in 0..delta.unsigned_abs() {
-            let next =
-                if delta < 0 { (0..c).rev().find(|&x| self.shown(x)) } else { (c + 1..total).find(|&x| self.shown(x)) };
+            let next = if delta < 0 { self.shown_before(c, total) } else { self.shown_after(c, total) };
             match next {
                 Some(x) => c = x,
                 None => break,
@@ -695,30 +800,104 @@ impl GridState {
         !self.hidden.get(c).copied().unwrap_or(false)
     }
 
-    /// The shown columns of `total`, in order: where the grid's own positions (a paste's
-    /// columns, a copy's, a search's) go in the result.
+    /// The order the columns are shown in.
+    pub fn order(&self) -> &ColOrder {
+        &self.order
+    }
+
+    /// The shown columns of `total`, in the order shown: where the grid's own positions (a
+    /// copy's columns, a search's) go in the result.
     pub fn shown_cols(&self, total: usize) -> Vec<usize> {
-        (0..total).filter(|&c| self.shown(c)).collect()
+        self.order.cols(total).filter(|&c| self.shown(c)).collect()
     }
 
-    /// The shown columns among `cols` (a selection's span of result columns).
-    pub fn shown_in(&self, cols: std::ops::Range<usize>) -> Vec<usize> {
-        cols.filter(|&c| self.shown(c)).collect()
+    /// The shown columns of `total` from column `col` to the last one on screen: where the values
+    /// of a paste at `col` go.
+    pub fn shown_from(&self, col: usize, total: usize) -> Vec<usize> {
+        let from = self.order.place(col);
+        self.order.cols(total).filter(|&c| self.order.place(c) >= from && self.shown(c)).collect()
     }
 
-    /// The first shown column of `total` (`None`: every one is hidden).
+    /// The shown columns among `cols` (a selection's), in the order shown.
+    pub fn shown_in(&self, cols: &ColSpan) -> Vec<usize> {
+        cols.iter().filter(|&c| self.shown(c)).collect()
+    }
+
+    /// The first shown column of `total` on screen (`None`: every one is hidden).
     pub fn first_shown(&self, total: usize) -> Option<usize> {
-        (0..total).find(|&c| self.shown(c))
+        self.order.cols(total).find(|&c| self.shown(c))
     }
 
-    /// The last shown column of `total`.
+    /// The last shown column of `total` on screen.
     pub fn last_shown(&self, total: usize) -> Option<usize> {
-        (0..total).rev().find(|&c| self.shown(c))
+        self.order.cols(total).rev().find(|&c| self.shown(c))
     }
 
-    /// The shown column nearest `c`: the next one right of it, else the one left of it.
+    /// The next shown column of `total` right of column `col` on screen.
+    pub fn shown_after(&self, col: usize, total: usize) -> Option<usize> {
+        let at = self.order.place(col);
+        self.order.cols(total).find(|&c| self.order.place(c) > at && self.shown(c))
+    }
+
+    /// The next shown column of `total` left of column `col` on screen.
+    pub fn shown_before(&self, col: usize, total: usize) -> Option<usize> {
+        let at = self.order.place(col);
+        self.order.cols(total).rev().find(|&c| self.order.place(c) < at && self.shown(c))
+    }
+
+    /// The shown column nearest column `c` on screen: itself, else the next one right of it, else
+    /// the one left of it.
     pub fn nearest_shown(&self, c: usize, total: usize) -> Option<usize> {
-        (c..total).find(|&x| self.shown(x)).or_else(|| (0..c.min(total)).rev().find(|&x| self.shown(x)))
+        let own = (c < total && self.shown(c)).then_some(c);
+        own.or_else(|| self.shown_after(c, total)).or_else(|| self.shown_before(c, total))
+    }
+
+    /// Show the columns in `order` from now on (never a change of the result). A selection goes:
+    /// what lies between its ends is another set of columns now. The revision changes when the
+    /// order did.
+    pub fn set_order(&mut self, order: ColOrder) -> bool {
+        if order == self.order {
+            return false;
+        }
+        self.order = order;
+        self.vis_rev += 1;
+        self.anchor = None;
+        self.detached = false;
+        true
+    }
+
+    /// Move the columns selected as whole columns, else the cursor's, on screen (`to`): the
+    /// cursor stays on its column, and so does a selection of whole columns; any other goes. A
+    /// hidden column within the ones moved goes with them, one stepped over stays where it is.
+    /// Whether anything moved.
+    pub fn move_cols(&mut self, to: ColMove, total: usize) -> bool {
+        if self.col >= total {
+            return false;
+        }
+        let whole = self.anchor.filter(|_| self.shape == Shape::Cols);
+        let from = whole.map_or(self.col, |(_, c)| c);
+        let (_, block) = Shape::Cols.span((0, from), (0, self.col), 0, total, &self.order);
+        let (Some(first), Some(last)) = (block.iter().next(), block.iter().next_back()) else { return false };
+        // The others, and how many of them come before the block then.
+        let rest: Vec<usize> = self.order.cols(total).filter(|&c| !block.contains(c)).collect();
+        let before = match to {
+            ColMove::First => 0,
+            ColMove::Last => rest.len(),
+            ColMove::Left => match self.shown_before(first, total) {
+                Some(past) => rest.iter().take_while(|&&c| c != past).count(),
+                None => return false,
+            },
+            ColMove::Right => match self.shown_after(last, total) {
+                Some(past) => rest.iter().take_while(|&&c| c != past).count() + 1,
+                None => return false,
+            },
+        };
+        let (left, right) = rest.split_at(before);
+        let at: Vec<usize> = left.iter().copied().chain(block.iter()).chain(right.iter().copied()).collect();
+        let Some(order) = ColOrder::new(at) else { return false };
+        let moved = self.set_order(order);
+        self.anchor = whole.filter(|_| moved).or(self.anchor);
+        moved
     }
 
     /// The columns of `total` hidden become `hidden` (by result column): the cursor and the
@@ -815,9 +994,9 @@ impl GridState {
             _ => return (row, self.col),
         };
         let col = if x < first.0 {
-            first.2.saturating_sub(1)
+            self.shown_before(first.2, cols).unwrap_or(first.2)
         } else if x >= last.1 {
-            (last.2 + 1).min(cols.saturating_sub(1))
+            self.shown_after(last.2, cols).unwrap_or(last.2)
         } else {
             self.hit_cols.iter().find(|(a, b, _)| x >= *a && x < *b).map_or(self.col, |&(_, _, c)| c)
         };
@@ -825,14 +1004,21 @@ impl GridState {
     }
 
     /// The selected rows and columns of a result of `total` rows and `ncols` columns, if
-    /// something is selected: whole rows span every column, whole columns every fetched row.
-    pub fn selection(&self, total: usize, ncols: usize) -> Option<(Range<usize>, Range<usize>)> {
-        self.anchor.map(|a| self.shape.span(a, (self.row, self.col), total, ncols))
+    /// something is selected: whole rows span every column, whole columns every fetched row. The
+    /// columns are those between its ends on screen, hidden ones too ([`ColSpan`]).
+    pub fn selection(&self, total: usize, ncols: usize) -> Option<(Range<usize>, ColSpan)> {
+        self.anchor.map(|a| self.shape.span(a, (self.row, self.col), total, ncols, &self.order))
     }
 
     /// Whether (row, col) is in the selected range.
     pub fn in_range(&self, (row, col): (usize, usize), total: usize, ncols: usize) -> bool {
-        self.selection(total, ncols).is_some_and(|(rows, cols)| rows.contains(&row) && cols.contains(&col))
+        self.anchor.is_some_and(|a| {
+            let rows = match self.shape {
+                Shape::Cols => 0..total,
+                _ => crate::app::copy::rows_between(a.0, self.row),
+            };
+            rows.contains(&row) && col < ncols && self.shape.takes_col(col, a.1, self.col, &self.order)
+        })
     }
 
     /// The row whose number is at (x, y) in the gutter, as drawn last.
@@ -1110,15 +1296,15 @@ pub fn render(
     // the wheel moved the view, never past the last column's end (also when the widths or the
     // view's width changed).
     // A hidden column takes no room.
-    st.col_x.clear();
-    let mut end = 0;
-    for (c, w) in widths.iter().enumerate() {
-        st.col_x.push(end);
-        if st.shown(c) {
-            end += w + 3;
-        }
+    let on_screen = st.shown_cols(widths.len());
+    st.col_at.clear();
+    st.col_at.resize(widths.len(), (0, 0));
+    st.row_w = 0;
+    for &c in &on_screen {
+        let start = st.row_w;
+        st.row_w += widths[c] + 3;
+        st.col_at[c] = (start, st.row_w);
     }
-    st.col_x.push(end);
     st.view_w = avail as u16;
     if !st.detached {
         st.follow();
@@ -1139,9 +1325,10 @@ pub fn render(
         } else {
             at
         };
-        let p = st.col_x[c] + 2 + k;
+        let start = st.col_at[c].0;
+        let p = start + 2 + k;
         if p < st.x_off || p >= st.x_off + avail {
-            st.x_off = p.saturating_sub((avail / 4).min(8)).max(st.col_x[c]);
+            st.x_off = p.saturating_sub((avail / 4).min(8)).max(start);
         }
     }
     st.x_off = st.x_off.min(st.x_max());
@@ -1160,9 +1347,9 @@ pub fn render(
     // the columns at the edges show their part on screen.
     let from = area.x + gutter as u16;
     let mut layout: Vec<(i32, usize, usize)> = Vec::new(); // (x of its separator, col index, width)
-    for (ci, &w) in widths.iter().enumerate() {
-        let (start, end) = (st.col_x[ci], st.col_x[ci + 1]);
-        if !st.shown(ci) || end <= st.x_off {
+    for &ci in &on_screen {
+        let ((start, end), w) = (st.col_at[ci], widths[ci]);
+        if end <= st.x_off {
             continue;
         }
         if start >= st.x_off + avail {
@@ -1209,13 +1396,18 @@ pub fn render(
 
     // A selected range (`v`, `V`, the gutter, a header), from its anchor to the cursor.
     let range = st.selection(total, rs.columns.len());
-    let range_cols = range.as_ref().map(|(_, cr)| cr.clone());
-    let selected_col = |c: usize| range_cols.as_ref().is_some_and(|cr| cr.contains(&c));
+    let mut in_cols = vec![false; rs.columns.len()];
+    for c in range.iter().flat_map(|(_, cols)| cols.iter()) {
+        in_cols[c] = true;
+    }
+    let selected_col = |c: usize| in_cols[c];
     // Between two selected columns the separator is the range's too: the block reads as one
     // (hidden columns between them are no gap).
-    let hidden = st.hidden.clone();
-    let shown = |c: usize| !hidden.get(c).copied().unwrap_or(false);
-    let inner_sep = |c: usize| selected_col(c) && (0..c).rev().find(|&p| shown(p)).is_some_and(selected_col);
+    let mut inner = vec![false; rs.columns.len()];
+    for side in on_screen.windows(2) {
+        inner[side[1]] = in_cols[side[0]] && in_cols[side[1]];
+    }
+    let inner_sep = |c: usize| inner[c];
     for &(cx, ci, w) in &layout {
         st.drawn_cells += 1;
         let col = &rs.columns[ci];
@@ -1348,7 +1540,7 @@ pub fn render(
             st.drawn_cells += 1;
             let col = &rs.columns[ci];
             let selected = r == st.row && ci == st.col;
-            let in_range = range.as_ref().is_some_and(|(rr, cr)| rr.contains(&r) && cr.contains(&ci));
+            let in_range = in_block_rows && selected_col(ci);
             let bg = if selected {
                 if focused { th.selection } else { th.selection_unfocused() }
             } else if in_range {

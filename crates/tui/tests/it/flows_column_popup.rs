@@ -180,7 +180,7 @@ fn a_drag_from_a_header_selects_whole_columns() {
     h.mouse(MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
     up(&mut h, to);
     assert_eq!(popup(&h), None);
-    assert_eq!(h.app.tab().grid.selection(3, 3), Some((0..3, 0..2)));
+    assert_eq!(selected(&h.app.tab().grid, 3, 3), Some((0..3, vec![0, 1])));
     assert_eq!(h.app.tab().grid.shape, Shape::Cols);
     // On the same header.
     let mut h = users();
@@ -189,7 +189,7 @@ fn a_drag_from_a_header_selects_whole_columns() {
     h.mouse(MouseEventKind::Drag(MouseButton::Left), at.0 + 1, at.1);
     up(&mut h, (at.0 + 1, at.1));
     assert_eq!(popup(&h), None);
-    assert_eq!(h.app.tab().grid.selection(3, 3), Some((0..3, 2..3)));
+    assert_eq!(selected(&h.app.tab().grid, 3, 3), Some((0..3, vec![2])));
     assert!(runs(&mut h).is_empty());
 }
 
@@ -205,7 +205,7 @@ fn shift_click_on_a_header_extends_the_selection() {
     h.mouse_mod(MouseEventKind::Down(MouseButton::Left), b.0, b.1, KeyModifiers::SHIFT);
     h.mouse_mod(MouseEventKind::Up(MouseButton::Left), b.0, b.1, KeyModifiers::SHIFT);
     assert_eq!(popup(&h), None);
-    assert_eq!(h.app.tab().grid.selection(3, 3), Some((0..3, 0..3)));
+    assert_eq!(selected(&h.app.tab().grid, 3, 3), Some((0..3, vec![0, 1, 2])));
 }
 
 /// The sort zone of the cursor's header sorts as it did; no popup.

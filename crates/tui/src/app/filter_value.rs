@@ -18,7 +18,7 @@ use super::filter_dialog::draft::{NotCompared, Op, Row, Where, compared};
 use super::menu::Off;
 use super::table_query::{FIELD_CAP, filter_text};
 use super::*;
-use crate::widgets::grid::Shape;
+use crate::widgets::grid::{ColSpan, Shape};
 use crate::widgets::text_input::TextInput;
 use datarig_core::driver::{ColumnMeta, ReadIn, StorageClass, ValueKind};
 use datarig_core::export;
@@ -257,11 +257,11 @@ impl App {
         }
         let cursor = (g.row, g.col.min(rs.columns.len() - 1));
         let (rows, cols) = match g.anchor {
-            Some(a) => g.shape.span(a, cursor, len, rs.columns.len()),
-            None => (cursor.0..cursor.0 + 1, cursor.1..cursor.1 + 1),
+            Some(a) => g.shape.span(a, cursor, len, rs.columns.len(), g.order()),
+            None => (cursor.0..cursor.0 + 1, ColSpan::one(cursor.1)),
         };
         // The columns the grid shows of the span: whole rows over one shown column are its.
-        match g.shown_in(cols)[..] {
+        match g.shown_in(&cols)[..] {
             [col] => Ok((col, rows)),
             _ => Err(off(Label::TableFilterByValueOffOneColumn, Label::TableFilterByValueOneColumn)),
         }

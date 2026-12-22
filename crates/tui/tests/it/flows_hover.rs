@@ -553,7 +553,7 @@ fn a_hovered_cell_and_entry_are_on_the_hover_background_never_underlined() {
     // A cell inside a selected range (rows 0 to 2, columns 0 and 1; the cursor at row 2).
     let mut h = grid_and_inspector();
     h.keys("vjjl");
-    assert!(h.app.tab().grid.selection(8, 5).is_some_and(|(r, c)| r.contains(&1) && c.contains(&0)));
+    assert!(h.app.tab().grid.selection(8, 5).is_some_and(|(r, c)| r.contains(&1) && c.contains(0)));
     let (plain, _) = cell_and_entry(&mut h, 1, 0);
     assert_eq!(Some(plain.bg), datarig_tui::theme::DARK.range.bg, "in the range");
     let (x, y) = cell_xy(&h, 1, 0);

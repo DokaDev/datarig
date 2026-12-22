@@ -14,6 +14,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 #[path = "follow_live/mod.rs"]
 mod follow_live;
+#[path = "order_live/mod.rs"]
+mod order_live;
 
 /// A scratch folder, removed when dropped.
 struct Scratch(PathBuf);
@@ -734,6 +736,20 @@ async fn a_cloned_or_pasted_row_holds_the_blob_it_came_from() {
     let refused = edit(&mut app, &mut rx, select, (1, 0, 0), "O", "").await;
     assert!(refused.as_ref().is_err_and(|s| s.contains("Can't edit: b ")), "{refused:?}");
     assert_eq!(held(&path, "SELECT count(*) FROM c"), ["Integer(4)"], "nothing more written");
+}
+
+/// Values typed, pasted, set to NULL and filled in a grid whose columns were moved (#365), one of
+/// them hidden, a new row and a row deleted, applied: each value is in the column it was put in on
+/// screen.
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_in_moved_columns_go_where_they_show() {
+    let dir = Scratch::new("order");
+    let path = dir.db(&format!("CREATE TABLE t ({}); {};", order_live::columns("text"), order_live::insert("t")));
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    order_live::changes_go_where_they_show(&mut app, &mut rx, "t").await;
 }
 
 /// A table tab of `table` on the SQLite file at `path`, opened as a saved workspace has it (its

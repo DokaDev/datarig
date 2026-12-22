@@ -19,7 +19,7 @@
 
 use super::*;
 use crate::text::{sanitize_cell, width};
-use crate::widgets::grid::Shown;
+use crate::widgets::grid::{ColOrder, Shown};
 use crate::widgets::search::{SearchNotice, compile};
 use crate::widgets::text_input::InputResult;
 use datarig_core::fault::Fault;
@@ -108,9 +108,10 @@ pub struct Matches {
     result: u64,
     rows: usize,
     ncols: usize,
-    /// The columns shown when they were found ([`GridState::vis_rev`]): hidden ones are not
-    /// searched.
+    /// The columns shown when they were found, and their order ([`GridState::vis_rev`]): hidden
+    /// ones are not searched.
     vis: u64,
+    order: ColOrder,
     cells: Vec<CellIdx>,
     /// There were more than [`MAX_MATCHES`]: `cells` has the first ones.
     capped: bool,
@@ -131,7 +132,9 @@ impl Matches {
 
     /// Whether cell (row, col) is a match.
     pub fn has(&self, row: usize, col: usize) -> bool {
-        row < self.rows && col < self.ncols && self.cells.binary_search(&cell(row, col, self.ncols)).is_ok()
+        row < self.rows && col < self.ncols && {
+            self.cells.binary_search(&cell(row, col, self.ncols, &self.order)).is_ok()
+        }
     }
 }
 
@@ -182,6 +185,7 @@ struct Running {
     ncols: usize,
     /// The columns shown when it started.
     vis: u64,
+    order: ColOrder,
     forward: bool,
     pattern: String,
     re: Regex,
@@ -328,23 +332,30 @@ pub struct GridJobs {
     cap: Option<usize>,
 }
 
-/// The index of cell (row, col) of a result of `ncols` columns.
-fn cell(row: usize, col: usize, ncols: usize) -> CellIdx {
-    row as CellIdx * ncols as CellIdx + col as CellIdx
+/// The index of cell (row, col) of a result of `ncols` columns shown in `order`: by row, then by
+/// the column's place on screen, so the matches sort as they are read.
+fn cell(row: usize, col: usize, ncols: usize, order: &ColOrder) -> CellIdx {
+    row as CellIdx * ncols as CellIdx + order.place(col) as CellIdx
 }
 
-/// Search `snap` (rows of `ncols` columns) for the cells `re` matches, in row-major order.
+/// The columns of a result of `ncols` that `g` shows, in the order shown: each with its place on
+/// screen (what a search looks through).
+pub fn looked_through(g: &GridState, ncols: usize) -> Vec<(CellIdx, usize)> {
+    g.shown_cols(ncols).into_iter().map(|c| (g.order().place(c) as CellIdx, c)).collect()
+}
+
+/// Search the columns `cols` ([`looked_through`]) of `snap` (rows of `ncols` columns) for the
+/// cells `re` matches, row by row, each in the order shown.
 /// `first` is told the first match from cell `origin` in the search's direction (after it when
 /// `forward`, before it otherwise; around the ends when there is none that way, `wrapped`) as
 /// soon as it is known. Returns the first [`MAX_MATCHES`] matches (`cap` in tests) and whether
-/// there were more, or `None` when `stop` was set. NULL never matches, nor does a column
-/// `hidden` says is hidden from the grid.
+/// there were more, or `None` when `stop` was set. NULL never matches.
 #[allow(clippy::too_many_arguments)]
 pub fn scan(
     snap: &RowsSnapshot,
     over: &Overlay,
     ncols: usize,
-    hidden: &[bool],
+    cols: &[(CellIdx, usize)],
     re: &Regex,
     origin: CellIdx,
     forward: bool,
@@ -364,17 +375,14 @@ pub fn scan(
             return false;
         }
         for r in chunk {
-            for (c, v) in r.iter().take(ncols).enumerate() {
-                // A column hidden from the grid is not searched.
-                if hidden.get(c).copied().unwrap_or(false) {
-                    continue;
-                }
+            for &(place, c) in cols {
+                let Some(v) = r.get(c) else { continue };
                 let v = over.get(&(row, c)).map_or(v.as_deref(), |o| o.as_deref());
                 let Some(v) = v else { continue };
                 if !re.is_match(v) {
                     continue;
                 }
-                let at = cell(row, c, ncols);
+                let at = row as CellIdx * ncols as CellIdx + place;
                 if cells.len() < cap {
                     cells.push(at);
                 } else {
@@ -393,7 +401,7 @@ pub fn scan(
             // Backward: past the origin's cell the match before it is known.
             if !told
                 && !forward
-                && cell(row, 0, ncols) > origin
+                && row as CellIdx * ncols as CellIdx > origin
                 && let Some(at) = last_before
             {
                 first(at, false);
@@ -430,7 +438,7 @@ pub fn seek(
     snap: &RowsSnapshot,
     over: &Overlay,
     ncols: usize,
-    hidden: &[bool],
+    cols: &[(CellIdx, usize)],
     re: &Regex,
     origin: CellIdx,
     forward: bool,
@@ -442,7 +450,7 @@ pub fn seek(
     }
     let orow = ((origin / ncols as CellIdx) as usize).min(len - 1);
     let find = |range: Range<usize>, last: bool, keep: &dyn Fn(CellIdx) -> bool| {
-        find_in(snap, over, ncols, hidden, re, stop, range, last, keep)
+        find_in(snap, over, ncols, cols, re, stop, range, last, keep)
     };
     let first =
         if forward { find(orow..len, false, &|c| c > origin)? } else { find(0..orow + 1, true, &|c| c < origin)? };
@@ -468,7 +476,7 @@ fn find_in(
     snap: &RowsSnapshot,
     over: &Overlay,
     ncols: usize,
-    hidden: &[bool],
+    cols: &[(CellIdx, usize)],
     re: &Regex,
     stop: &AtomicBool,
     range: Range<usize>,
@@ -484,12 +492,10 @@ fn find_in(
                 return false;
             }
             for (i, r) in rows.iter().enumerate() {
-                for (c, v) in r.iter().take(ncols).enumerate() {
-                    if hidden.get(c).copied().unwrap_or(false) {
-                        continue;
-                    }
+                for &(place, c) in cols {
+                    let Some(v) = r.get(c) else { continue };
                     let v = over.get(&(at + i, c)).map_or(v.as_deref(), |o| o.as_deref());
-                    let at = cell(at + i, c, ncols);
+                    let at = (at + i) as CellIdx * ncols as CellIdx + place;
                     if v.is_some_and(|v| re.is_match(v)) && keep(at) {
                         found = Some(at);
                         if !last {
@@ -541,10 +547,11 @@ pub fn step(cells: &[CellIdx], capped: bool, at: CellIdx, forward: bool) -> Opti
     }
 }
 
-/// The grid's cursor on cell `at` of a result of `ncols` columns: on its page, the view
-/// following it; a selected range goes when the page changes.
+/// The grid's cursor on cell `at` ([`cell`], in the grid's order) of a result of `ncols` columns:
+/// on its page, the view following it; a selected range goes when the page changes.
 fn goto(g: &mut GridState, at: CellIdx, ncols: usize) {
-    let (row, col) = ((at / ncols as CellIdx) as usize, (at % ncols as CellIdx) as usize);
+    let (row, place) = ((at / ncols as CellIdx) as usize, (at % ncols as CellIdx) as usize);
+    let col = g.order().at(place);
     if g.page_size > 0 && row / g.page_size != g.page {
         g.page = row / g.page_size;
         g.anchor = None;
@@ -688,7 +695,7 @@ impl App {
             }
             return;
         }
-        let at = cell(t.grid.row, t.grid.col, ncols);
+        let at = cell(t.grid.row, t.grid.col, ncols, t.grid.order());
         let current = a.found.as_ref().filter(|m| m.current(rs, t.grid.vis_rev));
         let known = current.and_then(|m| step(&m.cells, m.capped, at, forward));
         let finding = t
@@ -770,7 +777,8 @@ impl App {
         let (forward, origin) = (p.forward, p.origin);
         let Some(re) = Some(p.input.text()).filter(|s| !s.is_empty()).and_then(|s| compile(s).ok()) else { return };
         let ncols = shown_rows(t).map_or(0, |rs| rs.columns.len());
-        self.start_grid_job(Purpose::Preview, re, forward, cell(origin.row, origin.col, ncols));
+        let at = cell(origin.row, origin.col, ncols, t.grid.order());
+        self.start_grid_job(Purpose::Preview, re, forward, at);
     }
 
     /// `Enter` in the prompt: the pattern (an empty one: the last search's) becomes the search
@@ -795,8 +803,9 @@ impl App {
         let t = self.tabs.active_mut();
         let Some(rs) = shown_rows(t) else { return };
         let ncols = rs.columns.len();
+        let at = cell(p.origin.row, p.origin.col, ncols, t.grid.order());
         t.find.active = Some(Active { re: re.clone(), forward: p.forward, result: p.result, found: None });
-        self.start_grid_job(Purpose::Search, re, p.forward, cell(p.origin.row, p.origin.col, ncols));
+        self.start_grid_job(Purpose::Search, re, p.forward, at);
     }
 
     /// Where a job of the selection's summary answers; headless, one more answer is waited for.
@@ -857,7 +866,7 @@ impl App {
         let pattern = re.as_str().to_string();
         let t = self.tabs.active_mut();
         let from = (t.grid.row, t.grid.col);
-        let (vis, hidden) = (t.grid.vis_rev, t.grid.hidden.clone());
+        let (vis, order, cols) = (t.grid.vis_rev, t.grid.order().clone(), looked_through(&t.grid, ncols));
         let job = Running {
             id,
             purpose,
@@ -865,6 +874,7 @@ impl App {
             rows,
             ncols,
             vis,
+            order,
             forward,
             pattern,
             re: re.clone(),
@@ -884,7 +894,7 @@ impl App {
         std::thread::spawn(move || {
             let first = |cell, wrapped| reply.send(News::First { cell, wrapped });
             let r = match purpose {
-                Purpose::Seek => seek(&snap, &over, ncols, &hidden, &re, origin, forward, &stop).map(|found| {
+                Purpose::Seek => seek(&snap, &over, ncols, &cols, &re, origin, forward, &stop).map(|found| {
                     found.map(|f| {
                         if let Some((cell, wrapped)) = f {
                             first(cell, wrapped);
@@ -892,7 +902,7 @@ impl App {
                         (Vec::new(), false)
                     })
                 }),
-                _ => scan(&snap, &over, ncols, &hidden, &re, origin, forward, cap, &stop, first),
+                _ => scan(&snap, &over, ncols, &cols, &re, origin, forward, cap, &stop, first),
             };
             reply.done(r);
         });
@@ -1008,6 +1018,7 @@ impl App {
                             rows: job.rows,
                             ncols: job.ncols,
                             vis: job.vis,
+                            order: job.order.clone(),
                             cells,
                             capped,
                             over: job.over.clone(),
@@ -1042,8 +1053,8 @@ impl App {
         }
     }
 
-    /// The columns tab `id`'s grid shows changed (hidden or shown again): what its search found
-    /// is of other columns. Its jobs stop, its matches and the match to reveal go; on the active
+    /// The columns tab `id`'s grid shows changed (hidden, shown again or moved): what its search
+    /// found is of other columns, or in another order. Its jobs stop, its matches and the match to reveal go; on the active
     /// tab the pattern being typed and the search that is on are looked for again over the
     /// columns shown (the cursor stays where it is), on another they are found again on its
     /// next `n`.
@@ -1066,7 +1077,7 @@ impl App {
         if let Some((re, forward)) = on {
             let t = self.tab();
             let ncols = shown_rows(t).map_or(0, |rs| rs.columns.len());
-            let at = cell(t.grid.row, t.grid.col, ncols);
+            let at = cell(t.grid.row, t.grid.col, ncols, t.grid.order());
             self.start_grid_job(Purpose::Recount, re, forward, at);
         }
     }
@@ -1103,7 +1114,7 @@ impl App {
         };
         let typed = t.find.prompt.as_ref().is_some_and(|p| !p.input.text().is_empty());
         let counting = t.find.job.is_some();
-        let at = (!rs.columns.is_empty()).then(|| cell(t.grid.row, t.grid.col, rs.columns.len()));
+        let at = (!rs.columns.is_empty()).then(|| cell(t.grid.row, t.grid.col, rs.columns.len(), t.grid.order()));
         let count = match matches.filter(|m| m.result == rs.id) {
             _ if counting => "\u{2026}".to_string(),
             Some(m) => {

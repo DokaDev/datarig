@@ -325,7 +325,8 @@ impl Intent {
     }
 }
 
-/// The rows and columns a copy takes, and whether it is one cell without a selection.
+/// The rows and columns a copy takes (the columns in the order they are written), and whether it
+/// is one cell without a selection.
 #[derive(Clone)]
 pub(super) struct Block {
     pub(super) rows: Range<usize>,
@@ -335,11 +336,10 @@ pub(super) struct Block {
     pub(super) partial: bool,
 }
 
-/// The rectangle between the selection's anchor and the cursor.
-pub fn range(anchor: (usize, usize), cursor: (usize, usize)) -> (Range<usize>, Range<usize>) {
-    let rows = anchor.0.min(cursor.0)..anchor.0.max(cursor.0) + 1;
-    let cols = anchor.1.min(cursor.1)..anchor.1.max(cursor.1) + 1;
-    (rows, cols)
+/// The rows between the selection's anchor and the cursor. (Its columns are those between them
+/// on screen: [`crate::widgets::grid::Shape::span`].)
+pub fn rows_between(anchor: usize, cursor: usize) -> Range<usize> {
+    anchor.min(cursor)..anchor.max(cursor) + 1
 }
 
 impl App {
@@ -412,20 +412,21 @@ impl App {
         g.row >= len || anchor
     }
 
-    /// What a copy of `what` takes: the shown columns only (a table's hidden columns are not
-    /// copied; see [`App::with_key_columns`] for the SQL formats).
+    /// What a copy of `what` takes: the shown columns only, in the order shown (a table's hidden
+    /// columns are not copied; see [`App::with_key_columns`] for the SQL formats).
     pub(super) fn block(&self, what: CopyWhat) -> Option<Block> {
         self.block_with(what, true)
     }
 
     /// What an export of `what` takes: every column of its rows, hidden ones too (an export is
-    /// of the result, not of the grid's view).
+    /// of the result, not of the grid's view). The whole result has them in the query's order, a
+    /// selection in the order shown, as it was selected.
     pub(super) fn export_block(&self, what: CopyWhat) -> Option<Block> {
         self.block_with(what, false)
     }
 
-    /// The rows and columns of `what`; `shown_only`: the columns the grid shows, else every one
-    /// of the span.
+    /// The rows and columns of `what`; `shown_only`: the columns the grid shows, in its order,
+    /// else every one of the span.
     fn block_with(&self, what: CopyWhat, shown_only: bool) -> Option<Block> {
         let t = self.tab();
         let Results::Rows(rs) = &t.results else { return None };
@@ -444,18 +445,19 @@ impl App {
             return None;
         }
         let cursor = (g.row.min(rs.rows.len() - 1), g.col.min(rs.columns.len() - 1));
-        let keep = |c: &usize| !shown_only || g.shown(*c);
-        let all_cols: Vec<usize> = (0..rs.columns.len()).filter(keep).collect();
+        let ncols = rs.columns.len();
+        let all_cols: Vec<usize> = if shown_only { g.shown_cols(ncols) } else { (0..ncols).collect() };
         if all_cols.is_empty() {
             return None;
         }
         let more = rs.more || t.exec.paging.closed() || t.exec.paging == Paging::Stopped;
-        let sel = g.anchor.map(|a| g.shape.span(a, cursor, rs.rows.len(), rs.columns.len()));
+        let sel = g.anchor.map(|a| g.shape.span(a, cursor, rs.rows.len(), ncols, g.order()));
         // Whole columns are every fetched row: the notice says when the server has more.
         let whole_cols = g.shape == Shape::Cols && more;
         Some(match (what, sel) {
             (CopyWhat::Cell | CopyWhat::All, Some((rows, cols))) => {
-                Block { rows, cols: cols.filter(keep).collect(), cell: false, partial: whole_cols }
+                let cols = if shown_only { g.shown_in(&cols) } else { cols.iter().collect() };
+                Block { rows, cols, cell: false, partial: whole_cols }
             }
             (CopyWhat::Row, Some((rows, _))) => Block { rows, cols: all_cols, cell: false, partial: false },
             (CopyWhat::Cell, None) => {
@@ -489,7 +491,7 @@ impl App {
                 b.cols.push(c);
             }
         }
-        b.cols.sort_unstable();
+        b.cols.sort_unstable_by_key(|&c| t.grid.order().place(c));
     }
 
     /// Copy `what` of the active tab's result as `format`. A copy of more than

@@ -1116,11 +1116,21 @@ pub fn row_text(buf: &Buffer, y: u16) -> String {
     s
 }
 
+/// The rows and the result columns selected in `g` (of `total` rows, `ncols` columns), the columns
+/// in the order shown.
+pub fn selected(
+    g: &datarig_tui::widgets::grid::GridState,
+    total: usize,
+    ncols: usize,
+) -> Option<(std::ops::Range<usize>, Vec<usize>)> {
+    g.selection(total, ncols).map(|(rows, cols)| (rows, cols.iter().collect()))
+}
+
 /// Whether column `c` of the grid shows whole (from its separator to its last blank), as laid
 /// out last.
 pub fn whole_on_screen(g: &datarig_tui::widgets::grid::GridState, c: usize) -> bool {
     let end = g.x_off + g.view_w as usize;
-    g.col_x.get(c + 1).is_some_and(|&to| g.col_x[c] >= g.x_off && to <= end)
+    g.col_at.get(c).is_some_and(|&(from, to)| from >= g.x_off && to <= end)
 }
 
 /// Three profiles: the test DB, a CJK-named replica and an IPv6 host.

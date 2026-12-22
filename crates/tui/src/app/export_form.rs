@@ -522,7 +522,9 @@ impl App {
     }
 
     /// The dialog's scope notes: how its rows will be read, and that the columns hidden from
-    /// a table's grid are exported too (an export is of the rows, not of the grid's view).
+    /// a table's grid are exported too (an export is of the rows, not of the grid's view). Every
+    /// row is written in the query's order of columns: said when the grid shows another (a
+    /// selection is written as it was selected).
     pub(crate) fn export_scope_notes(&self, f: &ExportForm) -> Vec<Notice> {
         if self.tabs.is_empty() || self.tab().id != f.tab {
             return Vec::new();
@@ -532,6 +534,9 @@ impl App {
         let hidden = self.tab().grid.hidden.iter().filter(|h| **h).count();
         if hidden > 0 {
             out.push(Notice::new(Msg::ExportNoteHidden { count: hidden as u64 }, Level::Info));
+        }
+        if f.scope != ExportScope::Selection && !self.tab().grid.order().is_query() {
+            out.push(Notice::new(Label::ExportNoteQueryOrder, Level::Info));
         }
         out
     }

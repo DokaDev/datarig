@@ -183,7 +183,7 @@ fn a_click_on_an_entry_moves_the_grids_cell_and_scrolls_the_grid() {
     let g = &h.app.tab().grid;
     assert!(g.x_off > 0 && whole_on_screen(g, k), "scrolled to column {k}, shown whole");
     // Just far enough: the column ends at the view's right edge.
-    assert_eq!(g.col_x[k + 1], g.x_off + g.view_w as usize);
+    assert_eq!(g.col_at[k].1, g.x_off + g.view_w as usize);
     assert_eq!(entry(&mut h, k).1, selected());
     // Again on the same entry: the cell viewer, as a second click on a grid cell.
     click(&mut h, l.x + 3, l.y + k as u16);

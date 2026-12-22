@@ -350,8 +350,8 @@ impl App {
         }
     }
 
-    /// `j` / `k` in the inspector: the next or previous column of the row, a hidden one too
-    /// (then the grid's cell stays where it is).
+    /// `j` / `k` in the inspector: the next or previous column of the row in the order shown, a
+    /// hidden one too (then the grid's cell stays where it is).
     fn detail_step(&mut self, next: bool) {
         let t = self.tabs.active_mut();
         let Results::Rows(rs) = &t.results else { return };
@@ -359,9 +359,9 @@ impl App {
         if n == 0 {
             return;
         }
-        let c = t.grid.inspected();
-        let to = if next { (c + 1).min(n - 1) } else { c.saturating_sub(1) };
-        t.grid.inspect_col(to, n);
+        let at = t.grid.order().place(t.grid.inspected());
+        let to = if next { (at + 1).min(n - 1) } else { at.saturating_sub(1) };
+        t.grid.inspect_col(t.grid.order().at(to), n);
     }
 
     pub(super) fn grid_action(&mut self, g: GridAction) {
@@ -384,8 +384,14 @@ impl App {
         // copy say so as any copy does).
         // The inspector's column is any of the row's, a hidden one too.
         let inspector = g == GridAction::ViewCell && self.focus == Focus::Inspector;
-        let cells =
-            matches!(g, GridAction::ViewCell | GridAction::Select | GridAction::SelectRows | GridAction::SelectAll);
+        let cells = matches!(
+            g,
+            GridAction::ViewCell
+                | GridAction::Select
+                | GridAction::SelectRows
+                | GridAction::SelectAll
+                | GridAction::MoveCol(_)
+        );
         if cells && !inspector && self.refused_without_cell() {
             return;
         }
@@ -426,6 +432,8 @@ impl App {
             GridAction::Select => return self.toggle_selection(false),
             GridAction::SelectRows => return self.toggle_selection(true),
             GridAction::SelectAll => return self.select_all(),
+            GridAction::MoveCol(to) => return self.move_columns(to),
+            GridAction::ResetCols => return self.reset_columns(),
         }
         // Pages are explicit: at the end of one, say which key shows the next.
         if matches!(g, GridAction::Down | GridAction::PageDown | GridAction::HalfDown | GridAction::Bottom) {

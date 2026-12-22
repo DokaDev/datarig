@@ -15,6 +15,8 @@ mod pg_clean;
 
 #[path = "follow_live/mod.rs"]
 mod follow_live;
+#[path = "order_live/mod.rs"]
+mod order_live;
 
 use datarig_core::config::Config;
 use datarig_core::driver::{PagingMode, TxRule};
@@ -3077,6 +3079,30 @@ impl Drop for Undo {
             }
         }
     }
+}
+
+/// Values typed, pasted, set to NULL and filled in a grid whose columns were moved (#365), one of
+/// them hidden, a new row and a row deleted, applied: each value is in the column it was put in on
+/// screen. Makes schema `zz_order_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_in_moved_columns_go_where_they_show() {
+    let Some(url) = pg_url("changes_in_moved_columns_go_where_they_show") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let s = format!("zz_order_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let t = format!("{s}.t");
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE TABLE {t} ({})", order_live::columns("text")),
+        order_live::insert(&t),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let (mut app, mut rx) = app_with(&url, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    order_live::changes_go_where_they_show(&mut app, &mut rx, &t).await;
 }
 
 /// `g d` and `g r` (#324) on PostgreSQL: a key of two columns (numeric and text with a quote),

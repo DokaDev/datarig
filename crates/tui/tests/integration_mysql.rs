@@ -36,6 +36,8 @@ fn env_url(var: &str, test: &str, example: &str) -> Option<String> {
 
 #[path = "follow_live/mod.rs"]
 mod follow_live;
+#[path = "order_live/mod.rs"]
+mod order_live;
 
 /// The server's URL and an administrator's (root) URL.
 fn urls(test: &str) -> Option<(String, String)> {
@@ -1772,6 +1774,25 @@ async fn the_setting_an_apply_refusal_advises_keeps_the_pending_change() {
     let v: Option<Option<String>> = c.query_first(format!("SELECT v FROM {t} WHERE id = 1")).await.unwrap();
     let _ = c.disconnect().await;
     assert_eq!(v, Some(None), "set to NULL");
+}
+
+/// Values typed, pasted, set to NULL and filled in a grid whose columns were moved (#365), one of
+/// them hidden, a new row and a row deleted, applied: each value is in the column it was put in on
+/// screen. Makes `shop.zz_it_order_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_in_moved_columns_go_where_they_show() {
+    let Some((url, admin)) = urls("changes_in_moved_columns_go_where_they_show") else { return };
+    let t = format!("shop.zz_it_order_{}", std::process::id());
+    let _made = Made::make(
+        &admin,
+        &[format!("CREATE TABLE {t} ({})", order_live::columns("varchar(20)")), order_live::insert(&t)],
+        &[format!("DROP TABLE IF EXISTS {t}")],
+    )
+    .await;
+    let (mut app, mut rx) = app_on(&url, "order", None).await;
+    let id = first(&app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    order_live::changes_go_where_they_show(&mut app, &mut rx, &t).await;
 }
 
 /// `g d` and `g r` (#324) on MySQL and MariaDB: a key of two columns (decimal and text with a

@@ -953,7 +953,13 @@ impl App {
             GridAction::CopyCell => self.peek_copy(false),
             GridAction::CopyRow => self.peek_copy(true),
             // No selection in a peek; its copy format is TSV ([`App::peek_copy_only`]).
-            GridAction::CopyDefault | GridAction::Select | GridAction::SelectRows | GridAction::SelectAll => {}
+            // Its columns stay in their order: it is looked at for a moment.
+            GridAction::CopyDefault
+            | GridAction::Select
+            | GridAction::SelectRows
+            | GridAction::SelectAll
+            | GridAction::MoveCol(_)
+            | GridAction::ResetCols => {}
         }
     }
 

@@ -640,9 +640,10 @@ impl App {
     fn names_columns(&self, line: &[Value]) -> bool {
         let t = self.tab();
         let Some(rs) = rows_of(t) else { return false };
-        let c0 = t.grid.selection(rs.rows.len(), rs.columns.len()).map_or(t.grid.col, |(_, c)| c.start);
+        let sel = t.grid.selection(rs.rows.len(), rs.columns.len());
+        let c0 = sel.and_then(|(_, c)| c.first()).unwrap_or(t.grid.col);
         // The shown columns from there: a hidden one is no column a paste lands in.
-        let cols: Vec<usize> = t.grid.shown_cols(rs.columns.len()).into_iter().filter(|&c| c >= c0).collect();
+        let cols = t.grid.shown_from(c0, rs.columns.len());
         line.iter().enumerate().all(|(k, v)| match v {
             Value::Text(s) => cols.get(k).and_then(|&c| rs.columns.get(c)).is_some_and(|c| c.meta.name == *s),
             _ => false,
@@ -916,7 +917,8 @@ impl App {
         if generated > 0 {
             more.push(i18n.msg(&Msg::EditPasteRowsGenerated { count: generated as u64 }).to_string());
         }
-        let (named, count) = match bad.iter().min() {
+        let first = bad.iter().min_by_key(|&&&(at, c)| (at, t.grid.order().place(c)));
+        let (named, count) = match first {
             Some(&&(at, c)) => {
                 let rs = rows_of(t);
                 let row = rs.map_or_else(|| "?".into(), |rs| self.row_name(rs, at));
@@ -1169,13 +1171,14 @@ impl App {
         let (h, w) = (pasted.len(), pasted.first().map_or(0, Vec::len));
         let many = sel.as_ref().is_some_and(|(r, c)| r.len() * c.len() > 1);
         let one = h == 1 && w == 1;
-        let (r0, c0) = sel.as_ref().map_or((t.grid.row, t.grid.col), |(r, c)| (r.start, c.start));
+        let r0 = sel.as_ref().map_or(t.grid.row, |(r, _)| r.start);
+        let c0 = sel.as_ref().and_then(|(_, c)| c.first()).unwrap_or(t.grid.col);
         // The columns a paste lands in are the shown ones: a hidden column is never written.
         // One value fills the selection's shown cells; a block goes at its corner, its columns
-        // on the shown columns from there.
-        let room: Vec<usize> = t.grid.shown_cols(ncols).into_iter().filter(|&c| c >= c0).collect();
+        // on the shown columns from there on, as they are on screen.
+        let room = t.grid.shown_from(c0, ncols);
         let (rows, cols): (Range<usize>, Vec<usize>) = match &sel {
-            Some((r, c)) if one && many => (r.clone(), t.grid.shown_in(c.clone())),
+            Some((r, c)) if one && many => (r.clone(), t.grid.shown_in(c)),
             _ => (r0..r0 + h, room.iter().copied().take(w).collect()),
         };
         // The pasted value of row `r`, column `k` of `cols`.
@@ -1417,7 +1420,9 @@ impl App {
             })
             .collect();
         let pairs: Vec<(usize, usize)> = map.iter().enumerate().filter_map(|(j, c)| c.map(|c| (j, c))).collect();
-        let first_col = pairs.iter().map(|&(_, c)| c).min().unwrap_or(0);
+        // The leftmost of them on screen.
+        let on_screen = |c: &usize| (!t.grid.shown(*c), t.grid.order().place(*c));
+        let first_col = pairs.iter().map(|&(_, c)| c).min_by_key(on_screen).unwrap_or(0);
         Ok(PastePlan {
             ops: PasteOps { width: ncols, add, ..PasteOps::default() },
             styled: Vec::new(),

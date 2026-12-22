@@ -137,7 +137,7 @@ fn h_and_l_bring_the_column_into_view_moving_as_little_as_it_takes() {
         h.draw(W, H);
         let g = grid(&h);
         assert!(whole_on_screen(g, g.col), "column {} whole", g.col);
-        let end = g.col_x[g.col + 1];
+        let end = g.col_at[g.col].1;
         let want = end.saturating_sub(view);
         assert_eq!(g.x_off, want.max(was), "column {}: just far enough", g.col);
         assert!(g.x_off - was <= 12, "never more than one column's width at a time");
@@ -156,7 +156,7 @@ fn h_and_l_bring_the_column_into_view_moving_as_little_as_it_takes() {
     h.draw(W, H);
     let g = grid(&h);
     assert_eq!(g.col, first_whole - 1);
-    assert_eq!(g.x_off, g.col_x[g.col], "the column cut on the left shows from its start");
+    assert_eq!(g.x_off, g.col_at[g.col].0, "the column cut on the left shows from its start");
     // `0` and `$` follow the same rule.
     h.keys("$");
     h.draw(W, H);
@@ -181,7 +181,7 @@ fn a_click_on_a_partly_shown_cell_selects_it_and_shows_it_whole() {
     let g = grid(&h);
     assert_eq!((g.row, g.col), (2, c));
     assert!(whole_on_screen(g, c));
-    assert_eq!(g.x_off, g.col_x[c + 1] - g.view_w as usize, "just far enough");
+    assert_eq!(g.x_off, g.col_at[c].1 - g.view_w as usize, "just far enough");
     // Now the first column shown is cut on the left: a click on its part selects it.
     let first = g.hit_cols[0];
     assert!(!whole_on_screen(g, first.2));
@@ -191,7 +191,7 @@ fn a_click_on_a_partly_shown_cell_selects_it_and_shows_it_whole() {
     h.draw(W, H);
     let g = grid(&h);
     assert_eq!((g.row, g.col), (3, first.2));
-    assert_eq!(g.x_off, g.col_x[first.2], "shown from its start");
+    assert_eq!(g.x_off, g.col_at[first.2].0, "shown from its start");
     // A header cut on the right: the whole column, shown whole.
     let g = grid(&h);
     let &(a, _, c) = g.hit_cols.iter().rev().find(|h| !whole_on_screen(g, h.2)).unwrap();
@@ -410,9 +410,9 @@ fn a_cell_whose_text_is_under_the_right_edge_shows_a_mark() {
             let edge = (right - 1) as u16;
             // The column whose separator is last on screen, its text from `tx`, `width` wide.
             let c =
-                (0..g.col_x.len() - 1).rev().find(|&c| from + g.col_x[c] as i32 - (g.x_off as i32) < right).unwrap();
-            let width = (g.col_x[c + 1] - g.col_x[c] - 3) as i32;
-            let tx = from + g.col_x[c] as i32 - g.x_off as i32 + 2;
+                (0..g.col_at.len()).rev().find(|&c| from + g.col_at[c].0 as i32 - (g.x_off as i32) < right).unwrap();
+            let width = (g.col_at[c].1 - g.col_at[c].0 - 3) as i32;
+            let tx = from + g.col_at[c].0 as i32 - g.x_off as i32 + 2;
             // Cut by the edge with a text column on screen.
             let cut = tx + width > right && tx < right;
             slivers += usize::from(tx >= right);
@@ -450,8 +450,8 @@ fn a_drag_to_the_right_crosses_columns_wider_than_the_view() {
     h.key(KeyCode::Tab);
     h.draw(W, H);
     let g = grid(&h);
-    let ncols = g.col_x.len() - 1;
-    assert!((0..ncols).any(|c| g.col_x[c + 1] - g.col_x[c] > g.view_w as usize), "a column wider than the view");
+    let ncols = g.col_at.len();
+    assert!((0..ncols).any(|c| g.col_at[c].1 - g.col_at[c].0 > g.view_w as usize), "a column wider than the view");
     let (a, _, _) = g.hit_cols[0];
     let (y, right) = (g.data_y, g.gutter_x.1 + g.view_w);
     h.mouse(MouseEventKind::Down(MouseButton::Left), a + 2, y);
@@ -502,8 +502,8 @@ fn a_column_showing_only_its_separator_is_not_a_cell() {
             h.draw(w, H);
             let g = grid(&h);
             let (from, right) = (g.gutter_x.1 as usize, (g.gutter_x.1 + g.view_w) as usize);
-            for c in 0..g.col_x.len() - 1 {
-                if (from + g.col_x[c]).checked_sub(g.x_off) == Some(right - 1) {
+            for c in 0..g.col_at.len() {
+                if (from + g.col_at[c].0).checked_sub(g.x_off) == Some(right - 1) {
                     slivers += 1;
                     assert!(!g.hit_cols.iter().any(|h| h.2 == c), "column {c}: only its separator shows");
                     assert_ne!(g.cell_at((right - 1) as u16, g.data_y, 5).map(|x| x.1), Some(c));
@@ -542,7 +542,7 @@ fn a_search_jump_shows_the_match_in_a_column_wider_than_the_view() {
     h.app.focus = Focus::Results;
     h.draw(W, H);
     let g = grid(&h);
-    assert!(g.col_x[2] - g.col_x[1] > g.view_w as usize, "the note column is wider than the view");
+    assert!(g.col_at[2].0 - g.col_at[1].0 > g.view_w as usize, "the note column is wider than the view");
     // The part of row `r` on screen.
     let shown_row = |h: &mut Harness, r: u16| {
         let y = grid(h).data_y + r;
@@ -572,5 +572,5 @@ fn a_search_jump_shows_the_match_in_a_column_wider_than_the_view() {
     h.keys("hl");
     h.draw(W, H);
     let g = grid(&h);
-    assert_eq!(g.x_off, g.col_x[1]);
+    assert_eq!(g.x_off, g.col_at[1].0);
 }

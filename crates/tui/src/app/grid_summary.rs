@@ -463,7 +463,7 @@ impl App {
         }
         let (len, ncols) = (rs.rows.len(), rs.columns.len());
         let (sel_rows, cols) = t.grid.selection(len, ncols)?;
-        let cols = t.grid.shown_in(cols);
+        let cols = t.grid.shown_in(&cols);
         let rows = sel_rows.start.min(len)..sel_rows.end.min(len);
         if rows.is_empty() || cols.is_empty() {
             return None;

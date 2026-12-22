@@ -65,6 +65,29 @@ not known, never 0. On a filtered table tab `#` also offers the planner's estima
 - `z` (or `Space z`) zooms the results pane to the whole workspace and back; `+` and `-` make it
   taller or shorter. `Esc` or `q` goes back to the editor.
 
+## Moving columns
+
+| Key | Moves |
+|---|---|
+| `<` / `>` (`Space r <` / `Space r >`) | the cursor's column one place left or right |
+| `g <` / `g >` | it to the front or to the end |
+| `Space r R` | every column back to the query's order |
+
+With whole columns selected they move together and stay selected; any other selection is dropped.
+A [hidden column](filtering.md#hidden-columns) is stepped over. The cursor stays on the column it
+moves.
+
+Moving is a view only: nothing runs, and the statement, its rows and what an edit writes stay as
+they are. A pending change stays with its column, and a paste waiting while the columns move is
+cancelled.
+
+- What follows the cells on screen takes the order shown: the movement keys, a selection, copies
+  and pastes, `/`, the first cell of a new row, the inspector's Row tab, an export of the selection.
+- What is about the whole result or table keeps the query's order: an [export](export.md) of the
+  result (the dialog says so once a column was moved), the columns popup, Advanced, the chart.
+- A table tab keeps the order when its rows are read again with the same columns (a sort, a
+  filter, a refresh). A console's result has the query's order again when its statement runs again.
+
 ## Colours of values
 
 Values are coloured by the type of their column, so that the kinds of a wide result are told
