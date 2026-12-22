@@ -2061,8 +2061,7 @@ async fn cancel_request_stops_slow_function() {
         paging: PagingMode::Hold,
         tx: TxRule::Auto,
     });
-    // Cancel once the server works on it: it shows the session as active while it parses the
-    // statement too, and a cancel that lands right after that is kept.
+    // Cancel once the server runs it.
     started(&mut obs, &tag).await;
     let t0 = Instant::now();
     c.session.cancel();
@@ -2235,12 +2234,19 @@ async fn tagged(url: &str, tag: &str) -> (Conn, Conn) {
     (q, Conn::open(url, SessionRole::Query).await)
 }
 
-/// Wait (at most 10s) until the session tagged `tag` runs a statement on the server.
+/// Wait (at most 10s) until the session tagged `tag` runs a statement on the server that sleeps
+/// (`pg_sleep`) or waits for a lock. An active session alone is not enough: it is active while it
+/// parses the statement too, and a cancel that comes between the parse and the run keeps the
+/// statement from running.
 async fn started(observer: &mut Conn, tag: &str) {
+    let sql = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'datarig-q-{tag}' \
+         AND state = 'active' AND (wait_event = 'PgSleep' OR wait_event_type = 'Lock')"
+    );
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut n = 1_000;
-    while active_queries(observer, n, tag).await.is_empty() {
-        assert!(Instant::now() < deadline, "the statement never started");
+    while observer.value(n, &sql).await == "0" {
+        assert!(Instant::now() < deadline, "the statement never slept nor waited for a lock");
         n += 1;
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -5769,25 +5775,6 @@ async fn start(q: &Conn, obs: &mut Conn, tag: &str, sql: &str) {
     started(obs, tag).await;
 }
 
-/// Wait until the statement of the session tagged `tag` sleeps in `pg_sleep`.
-async fn sleeping(obs: &mut Conn, tag: &str) {
-    let sql = format!(
-        "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'datarig-q-{tag}' \
-         AND state = 'active' AND wait_event = 'PgSleep'"
-    );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut n = 2_000;
-    loop {
-        let DbEvent::Page { rows, .. } = obs.run(n, &sql).await else { panic!("pg_stat_activity") };
-        if rows[0][0].as_deref() == Some("1") {
-            return;
-        }
-        assert!(Instant::now() < deadline, "the statement never slept");
-        n += 1;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
 /// Every event until the session ends (its channel closes), within `secs`.
 async fn until_ended(q: &mut Conn, secs: u64) -> Vec<DbEvent> {
     let mut seen = Vec::new();
@@ -5883,9 +5870,8 @@ async fn a_cancel_written_is_sent_even_when_its_stream_cannot_be_shut_down() {
         let _backends = Backends::new(&url, &tag);
         let (mut q, _, mut obs) = open_cancel_dial(&url, &tag, later).await;
         start(&q, &mut obs, &tag, CATCHES_A_CANCEL).await;
-        // Active is not enough: a cancel that lands before the blocks (and their handlers) are
-        // entered is not caught, and the run would fail instead of ending.
-        sleeping(&mut obs, &tag).await;
+        // It sleeps, so the blocks (and their handlers) are entered: a cancel before that is not
+        // caught, and the run would fail instead of ending.
         q.session.cancel();
         let ev = q
             .wait(
@@ -5932,7 +5918,8 @@ async fn a_write_whose_cancel_was_not_sent_may_still_commit() {
     }
 }
 
-/// A run of several statements ends so too when the cancel of a later statement is not sent.
+/// A run of several statements ends so too when the cancel of a later statement, which runs, is
+/// not sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_not_sent_ends_a_run_of_several_statements_once() {
     let Some(url) = pg_url("a_cancel_not_sent_ends_a_run_of_several_statements_once") else { return };
@@ -5947,15 +5934,76 @@ async fn a_cancel_not_sent_ends_a_run_of_several_statements_once() {
         paging: PagingMode::Hold,
         tx: TxRule::Auto,
     });
-    let mut n = 70_000;
-    while !active_queries(&mut obs, n, &tag).await.iter().any(|t| t.contains("pg_sleep(30)")) {
-        n += 1;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    started(&mut obs, &tag).await;
     q.session.cancel();
     let seen = until_ended(&mut q, 10).await;
     assert!(seen.iter().any(|e| matches!(e, DbEvent::Failed { id: 1, cancelled: true, .. })), "{seen:?}");
     ended_unsent(&seen, run_failed_cancelled, |w| *w == DbError::Transport(DialError::NotOpen));
+}
+
+/// A dialer that gives the session its connection and refuses every later dial (a cancel
+/// request) once it is told to.
+struct RefusesWhenTold {
+    tcp: TcpDialer,
+    dials: Arc<std::sync::atomic::AtomicUsize>,
+    told: Arc<tokio::sync::Notify>,
+}
+
+impl Dialer for RefusesWhenTold {
+    fn dial(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> futures::future::BoxFuture<'static, Result<datarig_core::transport::BoxedStream, DialError>> {
+        if self.dials.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return self.tcp.dial(host, port);
+        }
+        let told = self.told.clone();
+        Box::pin(async move {
+            told.notified().await;
+            Err(DialError::NotOpen)
+        })
+    }
+}
+
+/// A cancel asked between a statement's parse and its run, whose dial fails after that: nothing
+/// ran at the server that it could not stop. The run ends cancelled, once, no later statement of
+/// it is sent, and the session goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_not_sent_between_a_parse_and_its_run_ends_the_run_alone() {
+    let Some(url) = pg_url("a_cancel_not_sent_between_a_parse_and_its_run_ends_the_run_alone") else { return };
+    let tag = format!("unsentgap{}", std::process::id());
+    let _backends = Backends::new(&url, &tag);
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let (dials, told) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::new(tokio::sync::Notify::new()));
+    let dialer = RefusesWhenTold { tcp: TcpDialer::default(), dials: dials.clone(), told: told.clone() };
+    let (tx, rx) = unbounded_channel();
+    let o = ConnectOptions::new(PAGE, SessionRole::Query, &tag).dialer(Some(DialerRef(Arc::new(dialer))));
+    let mut q = Conn { session: PgDriver.connect(&url_profile(&proxy.url(&url)), SessionRole::Query, o, tx), rx };
+    q.wait(|e| matches!(e, DbEvent::Connected), 10).await;
+
+    let before = proxy.pages_asked();
+    let several = ["SELECT 1 AS zz_first", "SELECT 3 AS zz_gap, pg_sleep(30)", "SELECT 1 AS zz_last"];
+    cancel_after_parse(&proxy, &q, run_of(1, &several, TxRule::Auto)).await;
+    let mut events = Vec::new();
+    while !events.iter().any(|e| matches!(e, DbEvent::Failed { .. })) {
+        match tokio::time::timeout(Duration::from_secs(10), q.rx.recv()).await {
+            Ok(Some(ev)) => events.push(ev),
+            other => panic!("{other:?} after {events:?}"),
+        }
+    }
+    // The run is over; only now the cancel fails.
+    told.notify_one();
+    events.extend(q.marked().await);
+    assert!(
+        matches!(answer(&events), DbEvent::Failed { id: 1, error: DbError::Cancelled, cancelled: true }),
+        "{events:?}"
+    );
+    assert_eq!(dials.load(std::sync::atomic::Ordering::SeqCst), 2, "the cancel was tried");
+    assert_eq!(proxy.pages_asked() - before, 1, "only the first statement ran");
+    for id in [2, 3] {
+        assert_eq!(q.value(id, "SELECT 42").await, "42", "the session goes on");
+    }
 }
 
 /// Every other request a cancel stops gets its one answer before the session reports the
@@ -7588,9 +7636,8 @@ async fn a_cancel_delayed_past_its_run_does_not_stop_the_next_run() {
     let Some(url) = pg_url("a_cancel_delayed_past_its_run_does_not_stop_the_next_run") else { return };
     let tag = format!("slowcancel{}", std::process::id());
     let _backends = Backends::new(&url, &tag);
-    let (mut q, _, _obs) = open_cancel_dial(&url, &tag, LaterDials::Slow).await;
-    q.session.send(execute(1, "SELECT pg_sleep(0.2)"));
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (mut q, _, mut obs) = open_cancel_dial(&url, &tag, LaterDials::Slow).await;
+    start(&q, &mut obs, &tag, "SELECT pg_sleep(0.5)").await;
     q.session.cancel();
     assert!(matches!(q.result(1).await, DbEvent::Page { .. }), "the run ended before its cancel left");
     let ev = q.run(2, "SELECT pg_sleep(2)").await;
@@ -7606,7 +7653,7 @@ async fn a_cancel_that_reaches_the_server_late_does_not_stop_the_next_run() {
     let tag = format!("latecancel{}", std::process::id());
     let _backends = Backends::new(&url, &tag);
     let (mut q, _, mut obs) = open_cancel_dial(&url, &tag, LaterDials::SlowWrite).await;
-    start(&q, &mut obs, &tag, "SELECT pg_sleep(0.3)").await;
+    start(&q, &mut obs, &tag, "SELECT pg_sleep(0.5)").await;
     q.session.cancel();
     assert!(matches!(q.result(1).await, DbEvent::Page { .. }), "the run ended before its cancel came");
     let ev = q.run(2, "SELECT pg_sleep(2)").await;
