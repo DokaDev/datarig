@@ -381,10 +381,6 @@ fn a_paste_fills_the_columns_on_screen() {
     h.event(Event::Paste("name\temail\nN3\tE3".into()));
     assert_eq!((pending(&h, 0, NAME), pending(&h, 0, EMAIL)), (Some(text("N3")), Some(text("E3"))));
     h.keys("u");
-    // The same names in the query's order are not these columns.
-    h.event(Event::Paste("email\tname\nE4\tN4".into()));
-    assert_eq!(pending(&h, 0, NAME), Some(text("email")), "a row like any other");
-    h.keys("u");
     assert_eq!(changes(&h), 0);
     // One value fills the range as it is on screen.
     at(&mut h, 0, NAME);
@@ -404,6 +400,82 @@ fn a_paste_fills_the_columns_on_screen() {
     h.keys("vh");
     h.event(Event::Paste("N5\tE5".into()));
     assert_eq!((pending(&h, 0, NAME), pending(&h, 0, EMAIL)), (Some(text("N5")), Some(text("E5"))));
+}
+
+/// Rows under a header of the result's columns go in only where that header stands: a file in the
+/// query's order (an export of the result) pasted on moved columns is refused with the way out,
+/// and goes in once the order is back. So is one that names a hidden column, or starts elsewhere.
+#[test]
+fn a_header_of_other_columns_is_refused_with_why() {
+    let file = "id\temail\tname\tnickname\n7\tz@x\tZoe\tzz";
+    let mut h = editable();
+    let refused = |h: &mut Harness, clip: &str| {
+        h.app.transient = None;
+        h.event(Event::Paste(clip.into()));
+        assert_eq!((changes(h), drafts(h).len()), (0, 0), "nothing pasted of {clip:?}");
+        flashed(h)
+    };
+    name_first(&mut h);
+    at(&mut h, 0, ID);
+    let why = refused(&mut h, file);
+    assert!(why.starts_with("Not pasted: the first line has the columns in the query's order"), "{why}");
+    assert!(why.contains("Space r R"), "{why}");
+    h.keys(" rR");
+    h.event(Event::Paste(file.into()));
+    assert_eq!(pending(&h, 0, EMAIL), Some(text("z@x")), "back in the query's order: {}", flashed(&h));
+    assert_eq!((pending(&h, 0, NAME), pending(&h, 0, NICK)), (Some(text("Zoe")), Some(text("zz"))));
+    h.keys("u");
+    // Pasted from another column than its first.
+    at(&mut h, 0, EMAIL);
+    let why = refused(&mut h, "id\temail\n7\tz@x");
+    assert!(why.contains("starts with id"), "{why}");
+    // A column of it hidden: the columns after it would shift by one.
+    at(&mut h, 0, EMAIL);
+    h.keys("C");
+    at(&mut h, 0, ID);
+    let why = refused(&mut h, file);
+    assert!(why.contains("names email, which is hidden here") && why.contains("Space r c"), "{why}");
+    // In no order the grid ever had, moved or not.
+    h.app.tab_mut().grid.set_hidden(Vec::new(), 4);
+    at(&mut h, 0, EMAIL);
+    let why = refused(&mut h, "email\tid\nz@x\t7");
+    assert_eq!(why, "Not pasted: the first line names the columns in another order than the grid");
+    // As CSV after its question, the same.
+    name_first(&mut h);
+    at(&mut h, 0, ID);
+    h.app.transient = None;
+    h.event(Event::Paste("id,email\n7,z@x".into()));
+    h.advance(ARM_DELAY);
+    h.draw(160, 40);
+    h.keys("c");
+    assert_eq!(changes(&h), 0);
+    assert!(flashed(&h).contains("Space r R"), "{}", flashed(&h));
+}
+
+/// What is no such header is pasted as before: one value or one line that spells a column's name,
+/// a line with anything else in it. A refused line that is data goes in with `space d V`.
+#[test]
+fn values_that_spell_column_names_are_still_pasted() {
+    let mut h = editable();
+    name_first(&mut h);
+    at(&mut h, 0, NAME);
+    for (clip, name, email) in [
+        ("email", Some("email"), None),
+        ("email\nname", Some("email"), None),
+        ("email\tname", Some("email"), Some("name")),
+        ("email\tother\nx\ty", Some("email"), Some("other")),
+    ] {
+        h.app.transient = None;
+        h.event(Event::Paste(clip.into()));
+        assert_eq!((pending(&h, 0, NAME), pending(&h, 0, EMAIL)), (name.map(text), email.map(text)), "{clip:?}");
+        h.keys("u");
+        assert_eq!(changes(&h), 0);
+    }
+    h.event(Event::Paste("email\tname\nx\ty".into()));
+    assert_eq!(changes(&h), 0, "refused: {}", flashed(&h));
+    h.keys(" dV");
+    assert_eq!((pending(&h, 0, NAME), pending(&h, 0, EMAIL)), (Some(text("email")), Some(text("name"))));
+    assert_eq!((pending(&h, 1, NAME), pending(&h, 1, EMAIL)), (Some(text("x")), Some(text("y"))));
 }
 
 /// The grid's own copy pasted over cells (`g p`) as it was on screen, and as new rows (`p`) by

@@ -237,11 +237,23 @@ Where the status bar is too narrow for all of it, the counts of cells and new ro
 then the invalid cell's name: the format, the size, how many values are invalid and the undo key
 stay (`Pasted as TSV · 3 rows × 4 columns · 1 invalid · u undo`); at its narrowest the format goes too (`Pasted · 3×4 · 1 invalid · u undo`).
 
-A first line whose fields are exactly the names of the columns the paste lands in, in order
-from the cursor's column (a copy with its header line, from the app or a spreadsheet), is a
+A first line whose fields are exactly the names of the columns the paste lands in, in the order
+shown from the cursor's column (a copy with its header line, from the app or a spreadsheet), is a
 header, not values: it is skipped, and the status line says so first
 (`Pasted as TSV · Header row skipped · Space d V keeps it · …`). `Space d V` reads the text again
 keeping that line, in the paste's place. A single line is never skipped.
+
+When the first line is two or more names of the result's columns, but not of the ones the paste
+lands in, nothing is pasted: the rows below it would go into other columns. The status line says
+what differs:
+
+- a column it names is [hidden](filtering.md#hidden-columns) (show it first),
+- it starts with another column (put the cursor there),
+- [columns were moved](results.md#moving-columns) since the query (`Space r R` puts them back; an
+  export of the result is in that order),
+- or its order is simply not the grid's.
+
+If such a line really is data, `Space d V` right after pastes every line as values, by place.
 
 ### Formats
 
@@ -285,7 +297,7 @@ return) names `Space d V` and the format it tries next.
 
 ### Where it goes
 
-Columns go by the grid's column order from the cursor's column; rows go down the grid's rows:
+Columns go by the order shown, from the cursor's column to the right; rows go down the grid's rows:
 the rows read, then the new rows.
 
 | Clipboard | Selection | Result |
