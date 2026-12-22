@@ -322,13 +322,14 @@ impl ValueRules for MssqlValues {
     /// type converts it from the date (as text, `N'2026-01-02'`, a `datetime` or `smalldatetime`
     /// reads it by the session's `DATEFORMAT`: 1 February under `SET LANGUAGE British`, and the
     /// 13th is no date); any other value as a Unicode string (`N'…'`, `'` doubled; a backslash is
-    /// an ordinary character), so that no character is lost to a code page.
+    /// an ordinary character), so that no character is lost to a code page. A large
+    /// number goes without its exponent ([`export::without_exponent`]).
     fn literal(&self, kind: Kind, v: Option<&str>) -> String {
         match v {
             None => "NULL".to_string(),
             Some("true") if kind == Kind::Bool => "1".to_string(),
             Some("false") if kind == Kind::Bool => "0".to_string(),
-            Some(v) if export::bare(kind, v) => v.to_string(),
+            Some(v) if export::bare(kind, v) => export::without_exponent(v).into_owned(),
             Some(v) if kind == Kind::Bytes && export::mysql_hex(v) => v.to_string(),
             Some(v) if kind == Kind::Date => format!("CAST({} AS date)", ident::mssql::quote_literal(v)),
             Some(v) => ident::mssql::quote_literal(v),
@@ -453,10 +454,10 @@ impl InputRules for MssqlInput {
         if !matches!(ty.name.as_str(), "decimal" | "numeric") {
             return Ok(());
         }
-        if ty.args.is_empty() {
-            ty.args = vec![18, 0];
+        if !ty.unread {
+            ty.decimal = ty.decimal.or(Some((18, 0)));
         }
-        input::decimal_digits(&ty, int, frac)
+        input::decimal_digits(&ty, c.column.checked_type(), s)
     }
 
     /// `real` and `float(n)` up to 24 are single precision, any other `float` double; the
@@ -539,11 +540,14 @@ impl InputRules for MssqlInput {
     /// `0x` and upper-case hexadecimal digits in pairs, no more bytes than `binary(n)` and
     /// `varbinary(n)` hold (a type of the user's over one too): the server would cut the others
     /// away under `ANSI_WARNINGS OFF`, and refuse the statement otherwise. As many as a `binary(n)`
-    /// has, which it fills up with zeros.
+    /// has, which it fills up with zeros; in a column that is not filled up, none of zero at the end.
     fn bytes(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("0x").filter(|h| h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')));
         let hex = hex.filter(|h| h.len() % 2 == 0).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })?;
-        input::byte_length(&TypeName::read(c.column.checked_type()), hex)
+        match input::byte_length(&TypeName::read(c.column.checked_type()), hex) {
+            Ok(()) | Err(Invalid::Filled { .. }) if c.column.unpadded => unpadded_bytes(c, hex),
+            checked => checked,
+        }
     }
 
     /// Never a kind of SQL Server's values (`bit` is a boolean).
@@ -557,7 +561,8 @@ impl InputRules for MssqlInput {
     /// server stores one it lacks as `?` or as a character like it, and says nothing. Where the
     /// code page is not known, ASCII alone. There `char(n)` and `varchar(n)` hold `n` bytes of
     /// the code page; `nchar(n)` and `nvarchar(n)` hold `n` UTF-16 code units ([`units`]). A type
-    /// of the user's is checked as the type it is over.
+    /// of the user's is checked as the type it is over. A column that drops the spaces at the end of its
+    /// values takes none there.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(c.column.checked_type());
         let Some(page) = code_page(c, &ty) else {
@@ -570,8 +575,11 @@ impl InputRules for MssqlInput {
             Some(code_page) => Invalid::NotInCodePage { character, code_page },
             None => Invalid::CodePage,
         })?;
+        if c.column.unpadded {
+            unpadded_text(&ty, s)?;
+        }
         let filled = matches!(ty.args[..], [max] if bytes == max as usize);
-        if input::fixed_text(&ty) && s.ends_with(' ') && !filled {
+        if input::fixed_text(&ty) && s.ends_with(' ') && !filled && !c.column.unpadded {
             return Err(Invalid::TrailingSpaces);
         }
         match ty.args[..] {
@@ -607,7 +615,7 @@ impl InputRules for MssqlInput {
     /// `xml` and says nothing.
     fn checked_by(&self, c: &TableColumn) -> CheckedBy {
         let ty = TypeName::read(c.column.checked_type());
-        if MSSQL_CHECKED.contains(&ty.name.as_str()) { CheckedBy::App } else { CheckedBy::Nobody }
+        ty.judged(MSSQL_CHECKED, CheckedBy::Nobody)
     }
 
     fn day_ends_at_24(&self) -> bool {
@@ -677,6 +685,27 @@ fn units(ty: &TypeName, s: &str) -> Result<(), Invalid> {
         return Ok(());
     }
     Err(if units == s.chars().count() { Invalid::TooLong { max } } else { Invalid::TooManyUnits { max } })
+}
+
+/// Text a column that is [`unpadded`](crate::driver::structure::StructureColumn::unpadded) keeps: no
+/// space at its end, but one alone, which a `char(n)` stores for an empty text too.
+fn unpadded_text(ty: &TypeName, s: &str) -> Result<(), Invalid> {
+    let kept = s.trim_end_matches(' ');
+    let kept = if kept.is_empty() && (!s.is_empty() || input::fixed_text(ty)) { " " } else { kept };
+    if kept == s { Ok(()) } else { Err(Invalid::Unpadded { stored: format!("'{kept}'") }) }
+}
+
+/// Bytes such a column keeps, as the digits `hex`: no zero byte at their end, but one alone, which a
+/// `binary(n)` stores for no bytes too.
+fn unpadded_bytes(c: &TableColumn, hex: &str) -> Result<(), Invalid> {
+    let mut kept = hex;
+    while let Some(less) = kept.strip_suffix("00").filter(|h| !h.is_empty() && h.len() % 2 == 0) {
+        kept = less;
+    }
+    if hex.is_empty() && TypeName::read(c.column.checked_type()).name == "binary" {
+        kept = "00";
+    }
+    if kept == hex { Ok(()) } else { Err(Invalid::Unpadded { stored: format!("0x{kept}") }) }
 }
 
 /// The code page column `c` keeps its text in: the one its structure names (for a type of the
@@ -891,6 +920,7 @@ static MSSQL_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     unknown_calls_asked: true,
     bool_words: false,
     iso_dates: true,
+    no_exponent: true,
     value_members: true,
     row_by_name: false,
 };

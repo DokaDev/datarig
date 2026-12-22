@@ -953,11 +953,10 @@ impl InputRules for PgInput {
         if !matches!(ty.name.as_str(), "numeric" | "decimal") {
             return Ok(());
         }
-        if s == "NaN" || (ty.args.is_empty() && matches!(s, "Infinity" | "-Infinity")) {
+        if s == "NaN" || (ty.decimal.is_none() && matches!(s, "Infinity" | "-Infinity")) {
             return Ok(());
         }
-        let (_, int, frac) = input::plain_decimal(s).ok_or(Invalid::NotNumber)?;
-        input::decimal_digits(&ty, int, frac)
+        input::decimal_digits(&ty, c.column.checked_type(), s)
     }
 
     /// Also `NaN`, `Infinity` and `-Infinity`. A `float(p)` is `real` up to 24 bits; a type
@@ -1071,7 +1070,7 @@ impl InputRules for PgInput {
         let built_in = c.kind != ValueKind::Other || ty.name == "uuid";
         // Its bytes are not known in another encoding.
         let counted = ty.name != "name" || in_utf8(c);
-        if built_in && counted && PG_CHECKED.contains(&ty.name.as_str()) { CheckedBy::App } else { CheckedBy::Server }
+        if built_in && counted { ty.judged(PG_CHECKED, CheckedBy::Server) } else { CheckedBy::Server }
     }
 
     fn day_ends_at_24(&self) -> bool {
@@ -1100,7 +1099,7 @@ impl InputRules for PgInput {
             ValueKind::Decimal => {
                 let ty = TypeName::read(c.column.checked_type());
                 matches!(ty.name.as_str(), "numeric" | "decimal")
-                    && input::same_decimal(typed, read, !ty.args.is_empty())
+                    && input::same_decimal(typed, read, ty.decimal.is_some())
             }
             _ => false,
         }
@@ -1177,6 +1176,7 @@ static PG_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     unknown_calls_asked: false,
     bool_words: true,
     iso_dates: false,
+    no_exponent: false,
     // A field of a composite column is read as `(col).field` only.
     value_members: false,
     row_by_name: true,

@@ -39,6 +39,7 @@ fn scol(name: &str, not_null: bool) -> StructureColumn {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     }
 }
 

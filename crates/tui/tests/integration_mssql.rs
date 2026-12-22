@@ -1992,6 +1992,69 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
     other.close();
 }
 
+/// A column made under `ANSI_PADDING OFF` drops the spaces and the zero bytes at the end of a value: what
+/// it would store is said at the cell. One that is `NOT NULL`, or of a type the setting does nothing to,
+/// takes the value (#1097). Makes tables `dbo.zz_unpadded_<n>` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_a_column_without_padding_would_cut_is_said_at_the_cell() {
+    use stored_live::case;
+    let Some(url) = url("a_value_a_column_without_padding_would_cut_is_said_at_the_cell") else { return };
+    let _schema = SCHEMA.write().await;
+    let cases = [
+        case("varchar(5)", "ab  ", None),
+        case("varchar(5)", "  ", None),
+        case("varchar(5)", " ab", Some(" ab")),
+        case("varchar(5)", " ", Some(" ")),
+        case("char(5)", "ab   ", None),
+        case("char(5)", "ab", Some("ab")),
+        case("char(5) NOT NULL", "ab   ", Some("ab   ")),
+        case("char(5) NOT NULL", "ab", Some("ab   ")),
+        case("varchar(max)", "ab  ", Some("ab  ")),
+        case("text", "ab  ", Some("ab  ")),
+        case("nvarchar(5)", "ab  ", Some("ab  ")),
+        case("nchar(5)", "ab   ", Some("ab   ")),
+        case("varbinary(4)", "0x41000000", None),
+        case("varbinary(4)", "0x0000", None),
+        case("varbinary(4)", "0x0041", Some("0x0041")),
+        case("varbinary(4)", "0x00", Some("0x00")),
+        case("binary(4)", "0x42000000", None),
+        case("binary(4)", "0x42", Some("0x42")),
+        case("binary(4) NOT NULL", "0x42000000", Some("0x42000000")),
+        case("binary(4) NOT NULL", "0x42", None),
+        case("varbinary(max)", "0x4100", Some("0x4100")),
+        case("image", "0x4100", Some("0x4100")),
+    ];
+    let prefix = "dbo.zz_unpadded_";
+    let drops: Vec<String> =
+        (0..cases.len()).map(|n| format!("DROP TABLE IF EXISTS {}", stored_live::table(prefix, n))).collect();
+    let start = |c: &stored_live::Case| match c.ty.as_str() {
+        "char(5) NOT NULL" => "'x'",
+        "binary(4) NOT NULL" => "0x01",
+        _ => "NULL",
+    };
+    let create =
+        stored_live::create(prefix, &cases, start).into_iter().map(|sql| format!("SET ANSI_PADDING OFF; {sql}"));
+    let create: Vec<String> = create.collect();
+    let all: Vec<&str> = drops.iter().chain(&create).map(String::as_str).collect();
+    setup(&url, &all).await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let wrong = stored_live::wrong(&mut app, &mut rx, prefix, &cases).await;
+    drop(app);
+    setup(&url, &drops.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A value SQL Server would store as another one is said at the cell, and one it stores as typed is
 /// taken, in a row and in a new one: `money` keeps four digits after the point, `datetime` steps
 /// of 1/300 s, `smalldatetime` minutes, a `char(n)` text padded to its length, a `binary(n)` bytes
@@ -2033,6 +2096,9 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("float", "-2.2250738585072e-308", None),
         case("float", "2.2250738585072014e-308", Some("2.2250738585072014e-308")),
         case("float", "0", Some("0")),
+        // Read with its exponent it was the double next to it.
+        case("float", "6.811786198285142e16", Some("6.811786198285142e16")),
+        case("float", "-6.811786198285142e+16", Some("-6.811786198285142e16")),
         // What the grid shows of a `real` goes back in.
         case("real", "1e-7", Some("1.0000000116860974e-7")),
         case("real", "1.0000000116860974e-7", Some("1.0000000116860974e-7")),
@@ -2303,16 +2369,16 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         &["CREATE TYPE dbo.zz_import_code FROM nvarchar(3)", "CREATE TYPE dbo.zz_import_price FROM decimal(6,2)"],
     )
     .await;
-    let mut live = import_live::Live::open(import_live::Server {
+    let server = || import_live::Server {
         driver: &datarig_driver_mssql::MssqlDriver,
-        cfg,
+        cfg: cfg.clone(),
         format: datarig_core::driver::EditFormat::Mssql,
         d: datarig_core::sql::dialect::Dialect::Mssql,
         schema: "dbo",
         single_is_shown_short: false,
         start: &[],
-    })
-    .await;
+    };
+    let mut live = import_live::Live::open(server()).await;
     let types = [
         "tinyint",
         "smallint",
@@ -2370,8 +2436,56 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
     ];
     wrong.extend(live.exported_values_come_back("zz_import_", &cases, None).await);
     drop(live);
+    // Columns that are not padded: made in a session with the setting off.
+    let mut live = import_live::Live::open(import_live::Server { start: &["SET ANSI_PADDING OFF"], ..server() }).await;
+    let types = [
+        "varchar(3)",
+        "char(3)",
+        "char(3) NOT NULL",
+        "varchar(max)",
+        "text",
+        "nchar(3)",
+        "varbinary(3)",
+        "binary(3)",
+        "image",
+    ];
+    wrong.extend(live.taken_values_are_kept("zz_import_u", &types, &|_, _| false).await);
+    drop(live);
     setup(&url, &drops).await;
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Every double an edit, a copy, a filter or an import writes is the one the server reads: random ones of
+/// the whole range, and of the part where the server misreads one with an exponent. Nothing is stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_number_is_read_as_the_double_it_is() {
+    let Some(url) = url("a_number_is_read_as_the_double_it_is") else { return };
+    let im = imports(&url);
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut wrong = Vec::new();
+    for round in 0..12 {
+        let mut rows = Vec::new();
+        while rows.len() < 1000 {
+            // Its exponent, from 2^52 to 2^90 in every other round.
+            let exponent = if round % 2 == 0 { 1 + next() % 2046 } else { 1023 + 52 + next() % 38 };
+            let n = f64::from_bits((next() & 0x800f_ffff_ffff_ffff) | (exponent << 52));
+            let value = datarig_core::export::sql_value(
+                datarig_core::sql::dialect::Dialect::Mssql,
+                datarig_core::export::Kind::Number,
+                Some(&format!("{n:e}")),
+            );
+            rows.push(format!("('{n:e}', CAST({value} AS float), 0x{:016X})", n.to_bits()));
+        }
+        let sql = format!("SELECT v FROM (VALUES {}) t (v, n, b) WHERE CONVERT(binary(8), n) <> b", rows.join(", "));
+        wrong.extend(im.sql(&sql).await);
+    }
+    assert!(wrong.is_empty(), "{} wrong: {:?}", wrong.len(), &wrong[..wrong.len().min(5)]);
 }
 
 /// The imports of the tests, in schema `dbo` of `shop`.

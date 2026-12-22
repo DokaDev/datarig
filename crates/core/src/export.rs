@@ -420,6 +420,19 @@ pub(crate) fn sql_number(s: &str) -> bool {
     mantissa_ok && exp.is_none_or(digits)
 }
 
+/// Number `v` as SQL Server reads it exactly: one from 2^53 up to 1e38 written with an exponent, without
+/// it (`6.811786198285142e16` is `68117861982851420`). The server reads some of those as the double next
+/// to it, also as text it converts. Measured on SQL Server 2022 with random doubles: about one in
+/// seventy from 2^54 to 2^70 and a few up to 2^86, none of 100,000 written without the exponent, and
+/// none of 150,000 with one below 2^53 and above 2^86.
+pub(crate) fn without_exponent(v: &str) -> std::borrow::Cow<'_, str> {
+    let double = v.contains(['e', 'E']).then(|| v.parse::<f64>().ok()).flatten();
+    match double.filter(|n| (9_007_199_254_740_992.0..1e38).contains(&n.abs())) {
+        Some(n) => n.to_string().into(),
+        None => v.into(),
+    }
+}
+
 /// Whether the number `s` is a negative zero (`-0`, `-0.0e5`).
 pub(crate) fn negative_zero(s: &str) -> bool {
     s.strip_prefix('-')

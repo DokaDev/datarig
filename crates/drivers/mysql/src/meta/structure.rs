@@ -561,6 +561,7 @@ fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
         invisible: has("INVISIBLE"),
         base_type: None,
         money: None,
+        unpadded: false,
     }
 }
 

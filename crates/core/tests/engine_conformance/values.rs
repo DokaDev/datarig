@@ -36,6 +36,7 @@ pub fn input_in(d: Dialect, t: &Typed) -> String {
             invisible: false,
             base_type: None,
             money: None,
+            unpadded: false,
         },
         kind: t.kind,
         exact: Exactness::Exact,

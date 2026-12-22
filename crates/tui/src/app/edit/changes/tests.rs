@@ -14,6 +14,7 @@ fn tcol(name: &str) -> Option<TableColumn> {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     };
     Some(TableColumn { column, kind: ValueKind::Text, exact: Exactness::Exact, repeated: false })
 }

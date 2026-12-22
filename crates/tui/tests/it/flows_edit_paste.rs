@@ -1625,6 +1625,7 @@ mod grid_copy {
             invisible: false,
             base_type: None,
             money: None,
+            unpadded: false,
         };
         let mut t = TableStructure::new(RelationKind::Table);
         t.columns = vec![

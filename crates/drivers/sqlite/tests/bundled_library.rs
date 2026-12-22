@@ -32,6 +32,22 @@ fn the_bundled_version() {
     assert_eq!(rusqlite::version(), "3.54.1");
 }
 
+/// The library reads a number an edit or an import writes as the double it is.
+#[test]
+fn a_number_is_read_as_the_double_it_is() {
+    let conn = Connection::open_in_memory().unwrap();
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for round in 0..20_000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let exponent = if round % 2 == 0 { 1 + (seed >> 52) % 2046 } else { 1023 + 40 + (seed >> 52) % 50 };
+        let n = f64::from_bits((seed & 0x800f_ffff_ffff_ffff) | (exponent << 52));
+        let read: f64 = conn.query_row(&format!("SELECT {n:e}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(read.to_bits(), n.to_bits(), "{n:e} was read as {read:e}");
+    }
+}
+
 #[test]
 fn the_compile_options() {
     let conn = Connection::open_in_memory().unwrap();

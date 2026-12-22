@@ -194,7 +194,7 @@ fn sql_insert_names_the_table_or_a_placeholder() {
 }
 
 #[test]
-fn json_numbers_keep_every_digit_and_special_values_are_strings() {
+fn json_numbers_keep_without_exponent_and_special_values_are_strings() {
     let n = [col("n", Kind::Number)];
     let one = |v: &str| json(&n, &[vec![Some(v)]]);
     for exact in [
@@ -774,6 +774,29 @@ fn mysql_bytes_read_with_binary_results_are_not_copied() {
 /// `datetime` is 1 February under `SET LANGUAGE British`; into text it is still `2026-01-02`). In
 /// an `INSERT`, an `UPDATE` and an `IN` list alike; JSON and the other engines write a date as
 /// text, as before.
+/// SQL Server reads some large numbers with an exponent as the double next to them.
+#[test]
+fn mssql_writes_a_large_number_without_its_exponent() {
+    let d = Dialect::Mssql;
+    for (v, want) in [
+        ("6.811786198285142e16", "68117861982851420"),
+        ("-6.811786198285142E+16", "-68117861982851420"),
+        ("1e16", "10000000000000000"),
+        ("9.007199254740992e15", "9007199254740992"),
+        ("9.9e37", "99000000000000000000000000000000000000"),
+        ("1e38", "1e38"),
+        ("1.7976931348623157e308", "1.7976931348623157e308"),
+        ("1e-7", "1e-7"),
+        ("1e3", "1e3"),
+        ("68117861982851420", "68117861982851420"),
+        ("0.1", "0.1"),
+    ] {
+        assert_eq!(sql_value(d, Kind::Number, Some(v)), want);
+        assert_eq!(sql_value(PG, Kind::Number, Some(v)), v);
+    }
+    assert_eq!(sql_value(d, Kind::Text, Some("1e16")), "N'1e16'");
+}
+
 #[test]
 fn mssql_writes_a_date_as_a_typed_literal() {
     use crate::driver::{ColumnMeta, ValueKind as V};

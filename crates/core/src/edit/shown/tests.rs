@@ -13,6 +13,7 @@ fn col(not_null: bool, default: Option<&str>, fill: ColumnFill) -> StructureColu
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     }
 }
 

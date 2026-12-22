@@ -490,7 +490,7 @@ fn unsigned_64_bit_statistics_order_as_unsigned() {
 /// their type declares decide the type. With 7 a time is in nanoseconds and a timestamp its text,
 /// every digit kept; with fewer, as before. NULLs before the first value change nothing.
 #[test]
-fn sql_server_times_of_100_ns_keep_every_digit() {
+fn sql_server_times_of_100_ns_keep_without_exponent() {
     use ValueKind as K;
     let columns = [
         timed("t7", K::Time, "time", 7),

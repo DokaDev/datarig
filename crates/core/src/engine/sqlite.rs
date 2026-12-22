@@ -691,6 +691,7 @@ static SQLITE_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     unknown_calls_asked: false,
     bool_words: true,
     iso_dates: false,
+    no_exponent: false,
     value_members: false,
     row_by_name: false,
 };

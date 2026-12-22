@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn decimals_keep_every_digit_of_their_scale() {
+fn decimals_keep_without_exponent_of_their_scale() {
     assert_eq!(numeric(Numeric::new_with_scale(12345, 0)), "12345");
     assert_eq!(numeric(Numeric::new_with_scale(-150, 2)), "-1.50");
     assert_eq!(numeric(Numeric::new_with_scale(5, 4)), "0.0005");

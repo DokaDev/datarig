@@ -106,6 +106,7 @@ fn tree() -> Tree {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     };
     st.columns = vec![col("id"), col("email")];
     st.primary_key = Some(KeyConstraint {

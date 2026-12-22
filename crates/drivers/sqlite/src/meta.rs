@@ -421,6 +421,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
                 invisible: c.hidden == 1,
                 base_type: (strict && c.type_name.eq_ignore_ascii_case("ANY")).then(String::new),
                 money: None,
+                unpadded: false,
             }
         })
         .collect();

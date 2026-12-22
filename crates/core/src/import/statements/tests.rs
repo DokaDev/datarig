@@ -29,6 +29,7 @@ fn target(f: &dyn EditSql, fill: ColumnFill) -> Target {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     };
     let columns = vec![column("id", "bigint", fill), column("v", "text", ColumnFill::Default)];
     let s = TableStructure { columns, ..TableStructure::new(RelationKind::Table) };
