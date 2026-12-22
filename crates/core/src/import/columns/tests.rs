@@ -157,7 +157,7 @@ fn only_a_table_as_it_was_read_is_a_target() {
         let s = TableStructure { kind, ..s.clone() };
         assert_eq!(new(&s, &read_of(&s)), Err(NotATarget::Kind(kind)));
     }
-    // Renamed, dropped, added or moved in between.
+    // A result with other columns than the read named.
     for other in
         [vec![col("a"), col("c")], vec![col("a")], vec![col("a"), col("b"), col("c")], vec![col("b"), col("a")]]
     {
@@ -168,8 +168,7 @@ fn only_a_table_as_it_was_read_is_a_target() {
     assert_eq!(new(&structure(vec![]), &[]), Err(NotATarget::NoColumn));
 }
 
-#[test]
-fn triggers_are_refused_where_an_edit_refuses_them() {
+fn triggered(columns: Vec<StructureColumn>) -> TableStructure {
     let trigger = Trigger {
         name: "tr".into(),
         timing: TriggerTiming::After,
@@ -181,12 +180,46 @@ fn triggers_are_refused_where_an_edit_refuses_them() {
         condition: None,
         definition: String::new(),
     };
-    let s = TableStructure { triggers: vec![trigger], ..structure(vec![col("a")]) };
+    TableStructure { triggers: vec![trigger], ..structure(columns) }
+}
+
+#[test]
+fn triggers_are_refused_where_an_edit_refuses_them() {
+    let s = triggered(vec![col("a")]);
     for f in formats() {
         let sql = format(f);
         let got = Target::new(table(), &s, &read_of(&s), &*sql).map(|_| ());
         let want = if sql.refuses_triggers() { Err(NotATarget::Triggers) } else { Ok(()) };
         assert_eq!(got, want, "{f:?}");
+    }
+}
+
+#[test]
+fn a_table_changed_since_is_told_from_the_same_one() {
+    let columns = || vec![needed("a"), col("b")];
+    let t = target(columns());
+    let pg = format(EditFormat::Postgres);
+    assert!(t.still(&structure(columns()), &*pg));
+    let b = |b: StructureColumn| vec![needed("a"), b];
+    for changed in [
+        vec![needed("a"), col("b"), col("c")],
+        vec![needed("a"), col("b"), needed("c")],
+        vec![needed("a")],
+        vec![col("b"), needed("a")],
+        b(col("c")),
+        b(needed("b")),
+        b(StructureColumn { type_name: "smallint".into(), ..col("b") }),
+        b(StructureColumn { default: Some("1".into()), ..col("b") }),
+        b(StructureColumn { fill: ColumnFill::Stored("1".into()), ..col("b") }),
+    ] {
+        assert!(!t.still(&structure(changed.clone()), &*pg), "{changed:?}");
+    }
+    // Another relation of that name, and a trigger where one refuses the import.
+    let view = TableStructure { kind: RelationKind::View, ..structure(columns()) };
+    assert!(!t.still(&view, &*pg));
+    for f in formats() {
+        let sql = format(f);
+        assert_eq!(t.still(&triggered(columns()), &*sql), !sql.refuses_triggers(), "{f:?}");
     }
 }
 

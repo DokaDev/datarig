@@ -12,8 +12,8 @@ pub enum NotATarget {
     Kind(RelationKind),
     /// It has a trigger, which edits of this engine refuse too ([`EditSql::refuses_triggers`]).
     Triggers,
-    /// The read of its columns ([`Target::read`]) and its structure do not list the same ones: it
-    /// was changed in between.
+    /// The result of [`Target::read`] does not have the columns of the structure it was made from.
+    /// A column added since that structure was read does not show here: [`Target::still`] tells.
     Changed,
     /// It has no column a file can fill.
     NoColumn,
@@ -61,7 +61,7 @@ impl TargetColumn {
 
 impl Target {
     /// The read whose result describes the values of every column of `table` ([`Target::new`]).
-    /// It returns no row.
+    /// It returns no row. It names the columns, because `*` leaves out an invisible one.
     pub fn read(table: &TableRef, s: &TableStructure, f: &dyn EditSql) -> String {
         let columns = s.columns.iter().map(|c| f.column(&c.name)).collect::<Vec<_>>().join(", ");
         format!("SELECT {columns} FROM {} WHERE 1 = 0", f.table(table))
@@ -70,12 +70,7 @@ impl Target {
     /// `table` with its structure `s` and the columns `read` of the result of [`Target::read`],
     /// for statements of format `f`.
     pub fn new(table: TableRef, s: &TableStructure, read: &[ColumnMeta], f: &dyn EditSql) -> Result<Self, NotATarget> {
-        if !matches!(s.kind, RelationKind::Table | RelationKind::PartitionedTable) {
-            return Err(NotATarget::Kind(s.kind));
-        }
-        if f.refuses_triggers() && !s.triggers.is_empty() {
-            return Err(NotATarget::Triggers);
-        }
+        takes_rows(s, f)?;
         if !s.columns.iter().map(|c| &c.name).eq(read.iter().map(|m| &m.name)) {
             return Err(NotATarget::Changed);
         }
@@ -91,6 +86,24 @@ impl Target {
         }
         Ok(Self { table, columns })
     }
+
+    /// Whether the structure `s` of the table, read again, is still the one the rows were checked
+    /// against: the same columns, none added, and nothing that refuses the import. To be asked
+    /// inside the import's transaction, before it commits.
+    pub fn still(&self, s: &TableStructure, f: &dyn EditSql) -> bool {
+        takes_rows(s, f).is_ok() && s.columns.iter().eq(self.columns.iter().map(|c| &c.column.column))
+    }
+}
+
+/// Whether rows can be imported into a relation of structure `s`, whatever its columns.
+fn takes_rows(s: &TableStructure, f: &dyn EditSql) -> Result<(), NotATarget> {
+    if !matches!(s.kind, RelationKind::Table | RelationKind::PartitionedTable) {
+        return Err(NotATarget::Kind(s.kind));
+    }
+    if f.refuses_triggers() && !s.triggers.is_empty() {
+        return Err(NotATarget::Triggers);
+    }
+    Ok(())
 }
 
 /// A column of the table that several columns of the file could go into by their names, so none is
