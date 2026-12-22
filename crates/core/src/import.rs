@@ -1,5 +1,6 @@
-//! The rows of a delimited text file (CSV, TSV), read a piece at a time so that a file of any
-//! size can be read ([`Reader`]).
+//! Importing a file into a table: the rows of a delimited text file (CSV, TSV), read a piece at a
+//! time so that a file of any size can be read ([`Reader`]), and which of its columns goes where
+//! ([`Mapping`]).
 //!
 //! It reads what [`crate::export`] writes. Nothing is guessed or repaired: a row of another
 //! width than the first, a line end that is a lone carriage return, a quote left open and text
@@ -13,6 +14,10 @@
 //!   how an export writes NULL; `""` is an empty text. A paste has empty text for both.
 //! * An empty line is a row of one empty value, so a file of more columns refuses it. A paste
 //!   takes it for a row of empty values.
+
+mod columns;
+
+pub use columns::{Mapping, NotATarget, SameName, Target, TargetColumn};
 
 use std::hash::Hasher as _;
 use std::io::{self, Read};

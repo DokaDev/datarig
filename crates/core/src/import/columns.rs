@@ -1,0 +1,206 @@
+//! Which columns of a table a file can fill ([`Target`]), and which column of the file goes into
+//! which of them ([`Mapping`]).
+
+use crate::driver::ColumnMeta;
+use crate::driver::structure::{ColumnFill, RelationKind, TableStructure};
+use crate::edit::{ColumnInfo, ColumnReason, EditSql, TableColumn, TableRef, Write, needs_value};
+
+/// Why rows cannot be imported into a relation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotATarget {
+    /// A view, or a table of another server.
+    Kind(RelationKind),
+    /// It has a trigger, which edits of this engine refuse too ([`EditSql::refuses_triggers`]).
+    Triggers,
+    /// The read of its columns ([`Target::read`]) and its structure do not list the same ones: it
+    /// was changed in between.
+    Changed,
+    /// It has no column a file can fill.
+    NoColumn,
+}
+
+/// A table rows are imported into.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub table: TableRef,
+    /// Every column of the table, in its order, those left out of `SELECT *` too.
+    pub columns: Vec<TargetColumn>,
+}
+
+/// A column of the table.
+#[derive(Clone, Debug)]
+pub struct TargetColumn {
+    pub column: TableColumn,
+    /// As the server describes its values in a result.
+    pub meta: ColumnMeta,
+}
+
+impl TargetColumn {
+    pub fn name(&self) -> &str {
+        &self.column.column.name
+    }
+
+    /// Whether a file may fill it, and why not: the table sets it itself, or its values are not
+    /// written back.
+    pub fn takes(&self) -> Result<(), ColumnReason> {
+        self.column.allows(Write::Insert)
+    }
+
+    /// A row must give it a value: it is `NOT NULL`, and the table neither numbers nor computes
+    /// it and has no default for it.
+    pub fn required(&self) -> bool {
+        needs_value(&self.column.column)
+    }
+
+    /// The table numbers it when a row does not.
+    pub fn numbered(&self) -> bool {
+        use ColumnFill::{AutoIncrement, IdentityAlways, IdentityByDefault};
+        matches!(self.column.column.fill, IdentityAlways | IdentityByDefault | AutoIncrement)
+    }
+}
+
+impl Target {
+    /// The read whose result describes the values of every column of `table` ([`Target::new`]).
+    /// It returns no row.
+    pub fn read(table: &TableRef, s: &TableStructure, f: &dyn EditSql) -> String {
+        let columns = s.columns.iter().map(|c| f.column(&c.name)).collect::<Vec<_>>().join(", ");
+        format!("SELECT {columns} FROM {} WHERE 1 = 0", f.table(table))
+    }
+
+    /// `table` with its structure `s` and the columns `read` of the result of [`Target::read`],
+    /// for statements of format `f`.
+    pub fn new(table: TableRef, s: &TableStructure, read: &[ColumnMeta], f: &dyn EditSql) -> Result<Self, NotATarget> {
+        if !matches!(s.kind, RelationKind::Table | RelationKind::PartitionedTable) {
+            return Err(NotATarget::Kind(s.kind));
+        }
+        if f.refuses_triggers() && !s.triggers.is_empty() {
+            return Err(NotATarget::Triggers);
+        }
+        if !s.columns.iter().map(|c| &c.name).eq(read.iter().map(|m| &m.name)) {
+            return Err(NotATarget::Changed);
+        }
+        let column = |(column, meta): (&_, &ColumnMeta)| {
+            let info = ColumnInfo { kind: meta.kind, result_type: &meta.type_name, column };
+            let exact = f.exactness(&info);
+            let column = TableColumn { column: column.clone(), kind: meta.kind, exact, repeated: false };
+            TargetColumn { column, meta: meta.clone() }
+        };
+        let columns: Vec<_> = s.columns.iter().zip(read).map(column).collect();
+        if columns.iter().all(|c| c.takes().is_err()) {
+            return Err(NotATarget::NoColumn);
+        }
+        Ok(Self { table, columns })
+    }
+}
+
+/// A column of the table that several columns of the file could go into by their names, so none is
+/// chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SameName {
+    /// The table's column, from 0.
+    pub column: usize,
+    /// The file's columns, from 0.
+    pub from: Vec<usize>,
+}
+
+/// Which column of the file each column of the table takes its values from. A column of the file
+/// goes into one column at most.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mapping {
+    from: Vec<Option<usize>>,
+    /// The columns of the file.
+    width: usize,
+}
+
+impl Mapping {
+    /// By the names in the file's header line: the very name, or else the one name that differs
+    /// in case only. No name is taken for a similar one.
+    pub fn by_name(names: &[String], t: &Target) -> Result<Self, SameName> {
+        let mut m = Self { from: vec![None; t.columns.len()], width: names.len() };
+        let takes = |i: &usize| t.columns[*i].takes().is_ok();
+        for i in (0..t.columns.len()).filter(takes) {
+            m.from[i] = one(i, names, |n| n == t.columns[i].name())?;
+        }
+        let exact = m.clone();
+        let fold = |i: usize| t.columns[i].name().to_lowercase();
+        for i in (0..t.columns.len()).filter(takes).filter(|&i| exact.from[i].is_none()) {
+            // A file's column that is another table column's by its very name is that one's.
+            let free = |k: usize, n: &String| !exact.from.contains(&Some(k)) && n.to_lowercase() == fold(i);
+            let from: Vec<usize> = names.iter().enumerate().filter(|(k, n)| free(*k, n)).map(|(k, _)| k).collect();
+            // Two of the table's columns that differ in case only could both take it: neither does.
+            let rival = |j: usize| j != i && takes(&j) && exact.from[j].is_none() && fold(j) == fold(i);
+            if (0..t.columns.len()).any(rival) {
+                continue;
+            }
+            m.from[i] = at_most_one(i, from)?;
+        }
+        Ok(m)
+    }
+
+    /// By place, for a file of `width` columns without a header line: when it has as many as the
+    /// table, or as many as the table has columns a file can fill. Otherwise which is left out is
+    /// not known, and none is chosen.
+    pub fn by_place(width: usize, t: &Target) -> Self {
+        let takes: Vec<usize> = (0..t.columns.len()).filter(|&i| t.columns[i].takes().is_ok()).collect();
+        let mut from = vec![None; t.columns.len()];
+        if width == t.columns.len() {
+            takes.iter().for_each(|&i| from[i] = Some(i));
+        } else if width == takes.len() {
+            takes.iter().enumerate().for_each(|(k, &i)| from[i] = Some(k));
+        }
+        Self { from, width }
+    }
+
+    /// The column of the file that goes into column `column` of the table.
+    pub fn from(&self, column: usize) -> Option<usize> {
+        self.from.get(column).copied().flatten()
+    }
+
+    /// Take the values of column `column` of the table from column `from` of the file, which goes
+    /// there and nowhere else from now on, or from none. `false`, and nothing changes, when the
+    /// table has no such column or it takes no value, or the file has no such column.
+    pub fn set(&mut self, column: usize, from: Option<usize>, t: &Target) -> bool {
+        let takes = t.columns.get(column).is_some_and(|c| c.takes().is_ok());
+        if !takes || from.is_some_and(|k| k >= self.width) {
+            return false;
+        }
+        if from.is_some() {
+            self.from.iter_mut().filter(|f| **f == from).for_each(|f| *f = None);
+        }
+        self.from[column] = from;
+        true
+    }
+
+    /// The columns of the table that take values from the file, with the file's column of each, in
+    /// the table's order.
+    pub fn pairs(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.from.iter().enumerate().filter_map(|(i, from)| from.map(|k| (i, k)))
+    }
+
+    /// The columns of the file that go nowhere: their values are not imported.
+    pub fn unused(&self) -> Vec<usize> {
+        (0..self.width).filter(|k| !self.from.contains(&Some(*k))).collect()
+    }
+
+    /// The columns of the table that need a value ([`TargetColumn::required`]) and get none: the
+    /// import cannot start while there is one.
+    pub fn missing(&self, t: &Target) -> Vec<usize> {
+        (0..t.columns.len()).filter(|&i| t.columns[i].required() && self.from(i).is_none()).collect()
+    }
+}
+
+/// The one name of `names` that is `same`, for the table's column `column`.
+fn one(column: usize, names: &[String], same: impl Fn(&str) -> bool) -> Result<Option<usize>, SameName> {
+    at_most_one(column, names.iter().enumerate().filter(|(_, n)| same(n)).map(|(k, _)| k).collect())
+}
+
+fn at_most_one(column: usize, from: Vec<usize>) -> Result<Option<usize>, SameName> {
+    match from[..] {
+        [] => Ok(None),
+        [k] => Ok(Some(k)),
+        _ => Err(SameName { column, from }),
+    }
+}
+
+#[cfg(test)]
+mod tests;
