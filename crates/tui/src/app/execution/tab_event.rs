@@ -838,6 +838,8 @@ impl App {
                     t.drop_rows();
                 }
                 let (values, text) = (t.exec.values.clone(), t.exec.text.clone());
+                // Its rows from here on are not kept (`Some`: the file could not be written).
+                let mut cut: Option<Option<datarig_core::fault::Fault>> = None;
                 let count = match columns {
                     Some(cols) => {
                         if let Some((plan, source, format)) =
@@ -877,9 +879,14 @@ impl App {
                             if rs.more {
                                 let read = rs.rows.len();
                                 rs.classes_page(read, classes.as_ref());
-                                rs.more = match rs.rows.append(rows) {
-                                    Ok(a) => more && !a.capped,
-                                    Err(_) => false,
+                                let appended = rs.rows.append(rows);
+                                rs.cut = !matches!(&appended, Ok(a) if !a.capped);
+                                rs.more = more && !rs.cut;
+                                // The rest of its rows are dropped as they come: said once.
+                                cut = match appended {
+                                    Ok(a) if a.capped => Some(None),
+                                    Ok(_) => None,
+                                    Err(fault) => Some(Some(fault)),
                                 };
                                 grid.rows_came(read, rs.rows.len() - read);
                             }
@@ -890,6 +897,25 @@ impl App {
                 };
                 if step {
                     t.exec.run.step_rows(index, count as u64, more);
+                }
+                if let Some(fault) = cut {
+                    let (result, count) = (t.result_label(&self.i18n, key), count as u64);
+                    let m = match fault {
+                        None => {
+                            let limit = fmt_bytes(limits.cap.unwrap_or(0));
+                            Notice::new(Msg::ResultsCut { result, count, limit }, Level::Warning)
+                        }
+                        Some(fault) => {
+                            let log = ErrorLog::new(self.paths.errors_log());
+                            log.record("results.spill_failed", &fault);
+                            let error = self.i18n.msg(&persist::fault_reason(&fault)).to_string();
+                            Notice::new(Msg::ResultsCutFailed { result, count, error }, Level::Error)
+                        }
+                    };
+                    t.exec.run.notes.push(m);
+                    if step {
+                        t.exec.run.cut(index);
+                    }
                 }
                 None
             }
@@ -957,6 +983,7 @@ impl App {
                         }
                         if stop.is_some() {
                             rs.more = false;
+                            rs.cut = true;
                         }
                         if (r.page * page_size) < rs.rows.len() {
                             grid.set_page(r.page);
@@ -1168,8 +1195,9 @@ impl App {
                         }
                         if stop.is_some() {
                             rs.more = false;
+                            rs.cut = true;
                         }
-                        let (n, more) = (rs.rows.len(), rs.more);
+                        let (n, more) = (rs.rows.len(), rs.more || rs.cut);
                         // The page asked for, once its rows are there.
                         if let Some(p) = want.filter(|p| p * page_size < n) {
                             grid.set_page(p);

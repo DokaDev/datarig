@@ -1268,7 +1268,9 @@ impl App {
     /// How many rows the active tab's result fetched, when the server has more.
     fn fetched_partial(&self) -> Option<usize> {
         match &self.tab().results {
-            Results::Rows(rs) if rs.more || !matches!(self.tab().exec.paging, Paging::None) => Some(rs.rows.len()),
+            Results::Rows(rs) if rs.more || rs.cut || !matches!(self.tab().exec.paging, Paging::None) => {
+                Some(rs.rows.len())
+            }
             _ => None,
         }
     }

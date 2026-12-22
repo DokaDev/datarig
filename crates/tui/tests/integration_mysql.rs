@@ -2337,7 +2337,8 @@ async fn a_call_past_the_store_limit_runs_to_its_end() {
     let (done, name) =
         (format!("shop.zz_it_pastdone_{}", std::process::id()), format!("shop.zz_it_past_{}", std::process::id()));
     let body = format!(
-        "SELECT id, REPEAT('x', 2000) AS pad FROM {t} ORDER BY id; INSERT INTO {done} VALUES (1); SELECT 2 AS b;"
+        "SELECT id, REPEAT('x', 2000) AS pad FROM {t} ORDER BY id; INSERT INTO {done} VALUES (1); \
+         SELECT id, REPEAT('y', 2000) AS pad FROM {t} ORDER BY id LIMIT 12000;"
     );
     let _made = Made::make(
         &admin,
@@ -2359,6 +2360,11 @@ async fn a_call_past_the_store_limit_runs_to_its_end() {
         }
         run(&mut app, &mut rx, &format!("CALL {name}()")).await;
         let (tabs, kept, paging) = (app.tab().result_tabs().len(), shown_page(&app).1, app.tab().exec.paging);
+        // Its second result set is cut too, and Messages says so.
+        let said: Vec<String> = app.tab().exec.run.notes.iter().map(|n| n.render(&app.i18n).to_string()).collect();
+        if said.iter().filter(|s| s.starts_with("Result 1.2: only its first")).count() != 1 {
+            wrong.push(format!("{policy}, transaction {tx}: Messages says {said:?}"));
+        }
         if tx {
             run(&mut app, &mut rx, "COMMIT").await;
         }

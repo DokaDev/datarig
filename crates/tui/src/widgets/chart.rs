@@ -71,7 +71,7 @@ pub(crate) fn draw_chart(app: &mut App, area: Rect, buf: &mut Buffer) {
     let keys = chart_keys(app);
     let t = app.tabs.active_mut();
     let info = match &t.results {
-        Results::Rows(rs) => Info { rows: rs.rows.len(), more: rs.more },
+        Results::Rows(rs) => Info { rows: rs.rows.len(), more: rs.more || rs.cut },
         _ => Info { rows: 0, more: false },
     };
     let cx = Look { i18n: &app.i18n, th: &th, focused, hover, keys };
@@ -115,7 +115,7 @@ pub(crate) fn as_text(app: &mut App) -> String {
     let keys = chart_keys(app);
     let t = app.tabs.active_mut();
     let info = match &t.results {
-        Results::Rows(rs) => Info { rows: rs.rows.len(), more: rs.more },
+        Results::Rows(rs) => Info { rows: rs.rows.len(), more: rs.more || rs.cut },
         _ => Info { rows: 0, more: false },
     };
     let Some(mut c) = t.exec.chart.take() else { return String::new() };

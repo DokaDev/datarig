@@ -46,14 +46,12 @@ impl App {
         // A result whose portal was closed for being idle (or never held), or whose fetching
         // stopped at its spill limit, keeps its rows and says so below them.
         match &t.results {
-            Results::Rows(rs)
-                if answer && ((rs.more && t.exec.paging.closed()) || t.exec.paging == Paging::Stopped) =>
-            {
+            Results::Rows(rs) if rs.cut || (answer && rs.more && t.exec.paging.closed()) => {
                 let count = rs.rows.len() as u64;
                 let key = next_key;
                 // With the results title's word for the state, where the whole note does not fit.
                 let (long, short) = match t.exec.paging {
-                    Paging::Stopped => (Msg::ResultsPagingStopped { count }, Label::ResultsTitlePagingStopped),
+                    _ if rs.cut => (Msg::ResultsPagingStopped { count }, Label::ResultsTitlePagingStopped),
                     Paging::Released if run_again => {
                         (Msg::ResultsPagingNoHold { count, key }, Label::ResultsTitlePagingNoHold)
                     }
@@ -75,6 +73,9 @@ impl App {
     fn rows_not_ready(&self, rs: &crate::widgets::grid::ResultSet) -> Option<String> {
         let t = self.tab();
         let label = |l: Label| Some(self.i18n.label(l).to_string());
+        if rs.cut {
+            return label(Label::ResultsTitlePagingStopped);
+        }
         if !rs.more {
             return label(Label::TableRowsComplete);
         }

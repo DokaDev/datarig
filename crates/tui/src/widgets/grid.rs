@@ -56,6 +56,9 @@ pub struct ResultSet {
     pub columns: Vec<Column>,
     pub rows: RowStore,
     pub more: bool,
+    /// Rows of it came that are not kept: its temporary file reached its limit, or could not be
+    /// written. What it holds is never told as all of its rows.
+    pub cut: bool,
     /// How many rows the result has, when the user had them counted.
     pub counted: Option<u64>,
     /// The count was of the rows committed when it ran, which may differ from the rows paged
@@ -232,6 +235,7 @@ impl ResultSet {
             columns,
             rows,
             more,
+            cut: false,
             counted: None,
             counted_now: false,
             planner: None,

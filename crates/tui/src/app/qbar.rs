@@ -376,7 +376,7 @@ impl App {
             (Paging::ClosedIdle | Paging::Replaced | Paging::Interrupted, _) if rs.more => {
                 Some((label(Label::ResultsTitlePagingClosed), true))
             }
-            (Paging::Stopped, _) => Some((label(Label::ResultsTitlePagingStopped), true)),
+            _ if rs.cut => Some((label(Label::ResultsTitlePagingStopped), true)),
             _ => None,
         };
         // Then where the number comes from: the planner's estimate, a count taken apart from the

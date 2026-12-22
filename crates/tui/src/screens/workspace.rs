@@ -1083,7 +1083,7 @@ fn results_title(app: &App, width: u16) -> (datarig_i18n::Localized, Option<(Vec
             states.push(app.i18n.label(Label::ResultsTitlePagingClosed).to_string());
             style = warn;
         }
-        (Paging::Stopped, _) => {
+        _ if rs.cut => {
             states.push(app.i18n.label(Label::ResultsTitlePagingStopped).to_string());
             style = warn;
         }

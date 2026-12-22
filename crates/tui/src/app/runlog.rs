@@ -49,6 +49,10 @@ pub struct StatementRun {
     pub elapsed: Option<Duration>,
     /// It ended the user's transaction, and that rolled back.
     pub rolled_back: bool,
+    /// Its result does not keep every row it sent ([`ResultSet::cut`]).
+    ///
+    /// [`ResultSet::cut`]: crate::widgets::grid::ResultSet::cut
+    pub cut: bool,
 }
 
 impl StatementRun {
@@ -83,6 +87,7 @@ impl RunLog {
                 outcome: StatementOutcome::Waiting,
                 elapsed: None,
                 rolled_back: false,
+                cut: false,
             })
             .collect();
         Self { statements, notes: Vec::new(), binding: 0, generation: 0 }
@@ -130,7 +135,7 @@ impl RunLog {
     pub fn finished(&mut self, index: usize, outcome: &Outcome, elapsed: Duration) {
         if let Some(s) = self.statements.get_mut(index) {
             s.outcome = match (&s.outcome, outcome) {
-                (StatementOutcome::Rows { count, .. }, _) => StatementOutcome::Rows { count: *count, more: false },
+                (StatementOutcome::Rows { count, .. }, _) => StatementOutcome::Rows { count: *count, more: s.cut },
                 (_, Outcome::Affected(n)) => StatementOutcome::Affected(*n),
                 (_, Outcome::Command(tag)) => StatementOutcome::Command(tag.clone()),
             };
@@ -142,6 +147,14 @@ impl RunLog {
     pub fn step_rows(&mut self, index: usize, count: u64, more: bool) {
         if let Some(s) = self.statements.get_mut(index) {
             s.outcome = StatementOutcome::Rows { count, more };
+        }
+    }
+
+    /// Statement `index` (before the last) sent more rows than its result keeps: its count is not
+    /// told as all of them.
+    pub fn cut(&mut self, index: usize) {
+        if let Some(s) = self.statements.get_mut(index) {
+            s.cut = true;
         }
     }
 

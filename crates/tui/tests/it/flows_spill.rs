@@ -304,3 +304,69 @@ fn a_drag_past_the_bottom_scrolls_over_spilled_rows() {
     assert_eq!(got.lines().nth(1), Some("r00000"), "the first row, from the spill file");
     assert_eq!(got.lines().last().map(str::to_string), Some(format!("r{last:05}")));
 }
+
+/// A result before the run's last one, and a result set after a statement's first, that is more
+/// than a result keeps says so: on its tab, in Messages (one line for each, however many pages come
+/// after), and wherever its rows are taken. The last statement's own rows, whole, say nothing of it.
+#[test]
+fn a_cut_result_of_a_run_is_never_told_as_whole() {
+    use datarig_core::driver::Outcome;
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::copy::{CopyFormat, CopyScope};
+    use datarig_tui::app::tabs::{ResultKey, ResultView};
+    let state = temp_state("cutstep");
+    let mut h = harness(&state, SpillLimit(Some(60_000)));
+    h.app.tab_mut().editor = datarig_tui::widgets::editor::Editor::new("SELECT 1;\nSELECT 2;");
+    h.keys("ggVG");
+    h.ctrl('e');
+    let id = h.app.tab().exec.query_id;
+    let columns = || {
+        Some(vec![meta("id", "text", false, false), meta("w", "text", false, false), meta("x", "text", false, false)])
+    };
+    let ms = Duration::from_millis(1);
+    for p in 0..20 {
+        let columns = (p == 0).then(columns).flatten();
+        h.tab_db(0, DbEvent::StepRows { id, index: 0, columns, rows: page(p * 500, 500), more: p < 19 });
+    }
+    for p in 0..20 {
+        let columns = (p == 0).then(columns).flatten();
+        h.tab_db(0, DbEvent::SetRows { id, index: 0, set: 1, columns, rows: page(p * 500, 500), more: p < 19 });
+    }
+    h.tab_db(0, DbEvent::Finished { id, index: 0, outcome: Outcome::Command("SELECT".into()), elapsed: ms });
+    h.tab_db(0, DbEvent::Page { id, columns: columns(), rows: page(0, 3), more: false, elapsed: ms });
+    h.app.focus = datarig_tui::app::Focus::Results;
+    for set in [0, 1] {
+        h.app.tab_mut().show_result(ResultKey { statement: 0, set });
+        let kept = rows_of(&h).rows.len();
+        assert!((1_000..10_000).contains(&kept), "{kept}");
+        // The rows kept are the first ones, with none left out between them.
+        let mut next = 0;
+        rows_of(&h)
+            .rows
+            .for_each_chunk(0..kept, 256, |rows| {
+                for r in rows {
+                    assert_eq!(r[0].as_deref(), Some(format!("r{next:05}").as_str()));
+                    next += 1;
+                }
+            })
+            .unwrap();
+        let shown = h.screen(200, 45);
+        assert!(shown.contains("fetching stopped"), "set {set}: {shown}");
+        h.app.dispatch(Action::Copy(CopyScope::Fetched, CopyFormat::Csv));
+        let said = h.app.status.as_ref().or(h.app.transient.as_ref().map(|(n, _)| n));
+        let said = said.map(|n| n.render(&h.app.i18n).to_string()).unwrap_or_default();
+        assert!(said.contains("fetched"), "set {set}: the copy: {said}");
+        h.app.dispatch(Action::Export);
+        let dialog = h.screen(200, 45);
+        assert!(!dialog.contains("rows of the result are fetched"), "set {set}: {dialog}");
+        assert!(dialog.contains("Not every row of this result was kept"), "set {set}: {dialog}");
+        h.key(KeyCode::Esc);
+    }
+    h.app.tab_mut().show_result(ResultKey { statement: 1, set: 0 });
+    assert!(!h.screen(200, 45).contains("fetching stopped"));
+    h.app.tab_mut().exec.view = ResultView::Messages;
+    let messages = h.screen(200, 45);
+    for result in ["Result 1:", "Result 1.2:"] {
+        assert_eq!(messages.matches(&format!("{result} only its first")).count(), 1, "{result} {messages}");
+    }
+}
