@@ -12,7 +12,7 @@
 
 use crate::text::{Align, fit, sanitize_cell, slice_cols, width};
 use crate::theme;
-use datarig_core::driver::{Cell, ColumnMeta, KeyMarks};
+use datarig_core::driver::{Cell, CellKind, ColumnMeta, KeyMarks};
 use datarig_core::edit::{DefaultShown, Value};
 use datarig_core::fault::Fault;
 use datarig_core::results::{Row, RowStore};
@@ -254,6 +254,23 @@ impl ResultSet {
     pub fn class(&self, row: usize, col: usize, v: &str) -> Option<datarig_core::driver::StorageClass> {
         let classes = self.classes.as_ref()?;
         self.over(row, col).is_none().then(|| classes.of(row, col, v))
+    }
+
+    /// The kind value `v` at `row` of column `col` is shown as ([`ColumnMeta::cell_kind`]): told
+    /// by its own storage class where its column's values are.
+    pub fn cell_kind(&self, row: usize, col: usize, v: &str) -> CellKind {
+        self.columns.get(col).map_or(CellKind::Plain, |c| c.meta.cell_kind(v, || self.class(row, col, v)))
+    }
+
+    /// `style` as drawn over the cell at `row` of column `col` after its value (a match of the
+    /// search, the pointer's): where it sets the text's colour it stands in for the kind's look,
+    /// whose dimness (the `terminal` theme's structured values) goes with it. A cell dim for
+    /// another reason (its row is to be deleted) stays as it is.
+    pub fn over_kind(&self, row: usize, col: usize, style: Style) -> Style {
+        let deleted =
+            || self.edit.batch.deleted(row) || self.edit.applied.as_ref().is_some_and(|a| a.deleted.contains(&row));
+        let as_read = row < self.rows.len() && self.over(row, col).is_none() && !deleted();
+        if style.fg.is_some() && as_read { style.remove_modifier(Modifier::DIM) } else { style }
     }
 
     /// Another page of rows read, whose first row is row `first`, and the classes the driver
@@ -899,6 +916,8 @@ pub struct Look<'a> {
     /// The cursor's value is a key `K` peeks through (a foreign key's value, or a column of the
     /// key other rows reference): underlined, in the link colour.
     pub peek_here: bool,
+    /// The values as read are coloured by their kind (`[grid] cell_colors = "type"`).
+    pub kinds: bool,
 }
 
 /// What a column's header says of the table tab's query, after the column's name.
@@ -1386,6 +1405,10 @@ pub fn render(
                 }
             };
             let align = if col.meta.numeric && !is_null { Align::Right } else { Align::Left };
+            // The text colour of the blanks around a value in the colour of its kind: the same, so
+            // that a row changes colour no more often than without them (it is sent to the
+            // terminal at each change).
+            let mut blank = bg;
             let style = if needed {
                 Style::new().fg(th.fg)
             } else if drafted.is_some() {
@@ -1399,7 +1422,19 @@ pub fn render(
                 // A foreign key's value: `K` peeks at the row it references.
                 Style::new().fg(th.link)
             } else {
-                Style::new().fg(th.fg)
+                // A value as read in the colour of its kind; never one of a new row, changed, to be
+                // deleted or just written: those say so by their own look, which must not be
+                // lost among colours.
+                let edited = added.is_some() || pending.is_some() || deleted || written;
+                let value = match (done, rs.cell(r, ci)) {
+                    (Some(Value::Text(v)), _) => Some(v.as_str()),
+                    (None, CellRef::Here(Some(v))) => Some(v.as_str()),
+                    _ => None,
+                };
+                let kind = value.filter(|_| look.kinds && !edited).map(|v| rs.cell_kind(r, ci, v));
+                let kind = kind.map_or(Style::new(), |k| th.cell(k, bg));
+                blank.fg = kind.fg.or(bg.fg);
+                Style::new().fg(th.fg).patch(kind)
             };
             let style = match (new, pending) {
                 _ if needed || bad(ci) => style.patch(th.edit_invalid),
@@ -1420,7 +1455,7 @@ pub fn render(
                 Some(fg) if problem => style.fg(fg),
                 _ => style,
             };
-            put(buf, cx + 1, y, &" ".repeat(w + 2), bg);
+            put(buf, cx + 1, y, &" ".repeat(w + 2), blank);
             let text = fit(&text, w, align);
             put(buf, cx + 2, y, &text, style);
             // Where the cursor's value is a key `K` peeks through: the value (not the blanks

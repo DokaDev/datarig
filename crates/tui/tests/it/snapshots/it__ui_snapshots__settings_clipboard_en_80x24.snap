@@ -20,7 +20,7 @@ expression: backend
 "│ │   Auto-pairs                ‹ off           ›  Off, every key types its… │ │"
 "│ │   Backspace to tab stop     ‹ on            ›  On, spaces back to the t… │ │"
 "│ │   Run hints                 ‹ on            ›  On, the outcome after ea… │t│"
-"│ │   Completion delay (ms)     ‹ 60            ›  Opens on ↓ 22 more lines  │ │"
+"│ │   Completion delay (ms)     ‹ 60            ›  Opens on ↓ 23 more lines  │ │"
 "│ │ How the formatter (Space e f, :format) writes the words the editor       │ │"
 "│ │ highlights as keywords. Names, strings and comments are never changed.   │ │"
 "│ ╰────────────────────────────────────── j/k move · h/l change · Esc close ─╯ │"

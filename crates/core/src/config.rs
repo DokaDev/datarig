@@ -37,6 +37,7 @@
 //! view the Changes tab of a result opens in (its list of changed cells, or its SQL), `[ui]
 //! background` whether the theme paints its background or leaves the terminal's showing.
 //! `[history] filters` says whether a table tab keeps the filters it ran, to pick one again.
+//! `[grid] cell_colors` says whether the result grid colors its values by their type.
 //! `[results] count_timeout` is how long the server may count a result's rows for the user
 //! (`#`) before it stops (default 30 s, `"off"` for no time limit).
 //! `[updates] check` says whether datarig asks GitHub once a day for a newer release, and
@@ -142,6 +143,8 @@ struct FileConfig {
     history: Option<HistorySection>,
     #[serde(default)]
     results: Option<ResultsSection>,
+    #[serde(default)]
+    grid: Option<GridSection>,
     #[serde(default)]
     monitor: Option<MonitorSection>,
     #[serde(default)]
@@ -440,6 +443,13 @@ struct HistorySection {
 struct ResultsSection {
     #[serde(default)]
     count_timeout: Option<toml::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GridSection {
+    #[serde(default)]
+    cell_colors: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -837,6 +847,25 @@ impl Choice for YankFlash {
     }
 }
 
+/// `[grid] cell_colors`: whether the result grid colors its values by the kind of their type
+/// (`type`, the default) or draws them all as text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CellColors {
+    #[default]
+    Type,
+    Off,
+}
+
+impl Choice for CellColors {
+    const ALL: &'static [Self] = &[CellColors::Type, CellColors::Off];
+    fn as_str(self) -> &'static str {
+        match self {
+            CellColors::Type => "type",
+            CellColors::Off => "off",
+        }
+    }
+}
+
 /// `[ui] animations`: whether parts of the screen move (the light along the Relations view's
 /// lit lines and across its lit names). `auto` (the default) is on, except in a remote session, where each frame crosses
 /// the network.
@@ -1191,6 +1220,8 @@ pub struct Prefs {
     pub keychain_access: KeychainAccess,
     /// `[explorer] size_heat`.
     pub size_heat: SizeHeat,
+    /// `[grid] cell_colors`.
+    pub cell_colors: CellColors,
     /// `[ui] yank_flash`.
     pub yank_flash: YankFlash,
     /// `[ui] animations`.
@@ -1241,6 +1272,7 @@ impl Default for Prefs {
             run_hints: RunHints::default(),
             keychain_access: KeychainAccess::default(),
             size_heat: SizeHeat::default(),
+            cell_colors: CellColors::default(),
             yank_flash: YankFlash::default(),
             animations: Animations::default(),
             tips: Tips::default(),
@@ -1575,6 +1607,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
             }),
             "3, 5, off",
         )?,
+        cell_colors: choice("grid.cell_colors", f.grid.and_then(|g| g.cell_colors), "type, off")?,
         yank_flash: choice("ui.yank_flash", ui_flash, "on, off")?,
         animations: choice("ui.animations", ui_animations, "auto, on, off")?,
         tips: choice(
@@ -2079,6 +2112,8 @@ pub fn save(path: &Path, settings: Settings, profiles: Option<Profiles>) -> Resu
     orphans += &nested_setting(&mut doc, "editor", "run_hints", hints)?;
     let heat = (prefs.size_heat.as_str().into(), prefs.size_heat == SizeHeat::default());
     orphans += &nested_setting(&mut doc, "explorer", "size_heat", heat)?;
+    let colors = (prefs.cell_colors.as_str().into(), prefs.cell_colors == CellColors::default());
+    orphans += &nested_setting(&mut doc, "grid", "cell_colors", colors)?;
     let flash = (prefs.yank_flash.as_str().into(), prefs.yank_flash == YankFlash::default());
     orphans += &nested_setting(&mut doc, "ui", "yank_flash", flash)?;
     let animations = (prefs.animations.as_str().into(), prefs.animations == Animations::default());

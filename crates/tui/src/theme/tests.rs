@@ -332,6 +332,146 @@ fn on_ansi_themes_the_link_colour_is_of_another_family_than_every_cell_text_colo
     assert!(clashes.is_empty(), "{}", clashes.join("\n"));
 }
 
+/// The kinds of the grid's values, by token.
+fn cell_kinds(th: &Theme) -> [(&'static str, Style); 4] {
+    [
+        ("cell_number", th.cell_number),
+        ("cell_date", th.cell_date),
+        ("cell_bool", th.cell_bool),
+        ("cell_structured", th.cell_structured),
+    ]
+}
+
+/// A value coloured by its kind reads wherever a value as read can be: on the background, the
+/// alternate rows and the cursor's row as text does, on the cursor's cell, a selected range and
+/// under the pointer as the link colour does.
+#[test]
+fn the_kinds_of_values_read_on_every_cell_background() {
+    for (name, th) in rgb_themes() {
+        for (token, s) in cell_kinds(th) {
+            for back in [th.bg, th.surface_alt, bg(th.grid_cursor_row)] {
+                let k = contrast(fg(s), back);
+                assert!(k >= 4.5, "{name}: {token} on {back:?}: {k:.2}");
+            }
+            for back in [bg(th.selection), bg(th.selection_unfocused()), bg(th.range), bg(th.hover)] {
+                let k = contrast(fg(s), back);
+                assert!(k >= 3.0, "{name}: {token} on {back:?}: {k:.2}");
+            }
+        }
+    }
+}
+
+/// A pending change must be seen among coloured values at a glance, so every kind is far (40 or
+/// more in CIE76) from a changed, a new and a refused value and from errors. Less far, but
+/// apart: a foreign key's values and what an Apply wrote (20), body text (14), NULL and muted
+/// text (12), and the kinds from one another (20, the calm structured one 16). Each is another
+/// xterm-256 colour than all of these.
+#[test]
+fn the_kinds_of_values_stand_far_from_the_edits_and_apart_from_the_rest() {
+    let mut near = Vec::new();
+    for (name, th) in rgb_themes() {
+        let others = [
+            ("edit_changed", fg(th.edit_changed), 40.0),
+            ("edit_inserted", fg(th.edit_inserted), 40.0),
+            ("edit_invalid", fg(th.edit_invalid), 40.0),
+            ("error", th.error, 40.0),
+            ("link", th.link, 20.0),
+            ("edit_applied", fg(th.edit_applied), 20.0),
+            ("fg", th.fg, 14.0),
+            ("null_fg", th.null_fg, 12.0),
+            ("fg_muted", th.fg_muted, 12.0),
+        ];
+        let kinds = cell_kinds(th);
+        for (i, (token, s)) in kinds.iter().enumerate() {
+            let c = fg(*s);
+            let least = if *token == "cell_structured" { 16.0 } else { 20.0 };
+            let before = kinds[..i].iter().map(|(t, s)| (*t, fg(*s), least));
+            for (other, o, least) in others.into_iter().chain(before) {
+                let d = delta_e(c, o);
+                if d < least || xterm256(c) == xterm256(o) {
+                    near.push(format!("{name}: {token} {c:?} and {other} {o:?}: {d:.0}, not {least}"));
+                }
+            }
+        }
+    }
+    assert!(near.is_empty(), "{}", near.join("\n"));
+}
+
+/// On the terminal's 16 colours no kind is of a colour family that says something a user must
+/// not miss: a changed value, a new row, an error, a foreign key, nor the cyan, which is all a
+/// selected range shows by there. That leaves one: numbers, dates and booleans share it. What is
+/// structured is dim text: the bright black is some palettes' background.
+#[test]
+fn on_the_terminal_theme_one_colour_marks_the_values_that_are_not_text() {
+    let th = &TERMINAL;
+    assert!(th.cell_number == th.cell_date && th.cell_date == th.cell_bool);
+    let kind = ansi_family(fg(th.cell_number));
+    assert!(kind.is_some(), "an ANSI colour");
+    for (token, c) in [
+        ("edit_changed", fg(th.edit_changed)),
+        ("edit_inserted", fg(th.edit_inserted)),
+        ("edit_invalid", fg(th.edit_invalid)),
+        ("error", th.error),
+        ("link", th.link),
+        ("range", fg(th.range)),
+        ("null_fg", th.null_fg),
+    ] {
+        assert_ne!(ansi_family(c), kind, "{token}");
+    }
+    assert_eq!(th.cell_structured, Style::new().add_modifier(Modifier::DIM));
+}
+
+/// A kind's look goes over body text, except where the cell's own style decides its text: a
+/// reversed cursor (its block keeps one colour from cell to cell) and a range with a colour.
+#[test]
+fn a_kinds_look_gives_way_to_a_cell_that_decides_its_text() {
+    use datarig_core::driver::CellKind as K;
+    let plain = Style::new();
+    for (kind, look) in [
+        (K::Plain, plain),
+        (K::Number, DARK.cell_number),
+        (K::Date, DARK.cell_date),
+        (K::Boolean, DARK.cell_bool),
+        (K::Structured, DARK.cell_structured),
+    ] {
+        assert_eq!(DARK.cell(kind, DARK.selection), look, "{kind:?}: a background only");
+        assert_eq!(DARK.cell(kind, DARK.range), look, "{kind:?}");
+        assert_eq!(TERMINAL.cell(kind, TERMINAL.selection), plain, "{kind:?}: reversed");
+        assert_eq!(TERMINAL.cell(kind, TERMINAL.selection_unfocused()), plain, "{kind:?}");
+        assert_eq!(TERMINAL.cell(kind, TERMINAL.range), plain, "{kind:?}: its own colour");
+    }
+}
+
+/// A theme file written before the kinds had colours, with backgrounds of its own, gets the
+/// ones of the theme it extends moved until they read on those; one with that theme's
+/// backgrounds gets them as they are, and a kind the file sets is what it says.
+#[test]
+fn a_theme_file_without_the_kinds_gets_ones_that_read_on_its_backgrounds() {
+    let d = ThemesDir::new("cell-kinds");
+    let dir = Some(d.0.as_path());
+    let read = |name: &str| resolve(name, Background::Dark, dir).unwrap();
+    d.file("same", "extends = \"nord\"\n[colors]\nwarning = \"#ffcc00\"\n");
+    assert_eq!(cell_kinds(&read("same")), cell_kinds(&NORD));
+    // A light background over the dark theme's colours.
+    let paper = "extends = \"dark\"\n[colors]\nbg = \"#ffffff\"\nsurface_alt = \"#f0f0f0\"\nfg = \"#000000\"\n\
+                 [styles]\nselection = { bg = \"#cfe0ff\" }\n";
+    d.file("paper", paper);
+    let th = read("paper");
+    for (token, s) in cell_kinds(&th) {
+        for back in [th.bg, th.surface_alt, bg(th.grid_cursor_row)] {
+            assert!(contrast(fg(s), back) >= 4.5, "{token} on {back:?}: {:.2}", contrast(fg(s), back));
+        }
+        assert!(contrast(fg(s), bg(th.selection)) >= 3.0, "{token} on the cursor's cell");
+    }
+    d.file("set", &format!("{paper}cell_number = {{ fg = \"#cccccc\" }}\n"));
+    let set = read("set");
+    assert_eq!(set.cell_number, Style::new().fg(Color::Rgb(0xCC, 0xCC, 0xCC)), "as the file says");
+    assert_eq!(set.cell_date, th.cell_date);
+    // Terminal colours cannot be checked: they stay.
+    d.file("ansi", "[colors]\nbg = \"#000000\"\n");
+    assert_eq!(cell_kinds(&read("ansi")), cell_kinds(&TERMINAL));
+}
+
 /// Profile colors are the same in every theme (a profile's color is the user's choice): they
 /// read as text on `dark`'s background and at least as marks (3:1) on every other dark one.
 #[test]
@@ -510,6 +650,10 @@ fn every_token_of_a_theme_can_be_set_by_name() {
         key_fk: _,
         key_uq: _,
         link: _,
+        cell_number: _,
+        cell_date: _,
+        cell_bool: _,
+        cell_structured: _,
         mode_normal: _,
         mode_insert: _,
         mode_visual: _,
@@ -545,7 +689,7 @@ fn every_token_of_a_theme_can_be_set_by_name() {
         dim: _,
     } = DARK;
     // Every field above but `dim`.
-    assert_eq!(COLOR_TOKENS.len() + STYLE_TOKENS.len(), 70);
+    assert_eq!(COLOR_TOKENS.len() + STYLE_TOKENS.len(), 74);
     let mut th = DARK;
     for (i, name) in COLOR_TOKENS.iter().enumerate() {
         *color_token(&mut th, name).unwrap() = Color::Indexed(i as u8);

@@ -59,8 +59,8 @@ fn foreign_key_values_are_drawn_in_the_link_colour() {
     // `user_id` (a key to users): rows 0 and 1.
     assert!(all_fg(&h, buf, 0, 1, link(&h)), "user 7");
     assert!(all_fg(&h, buf, 1, 1, link(&h)), "user 8");
-    // `id` and `status`: no key of their own.
-    assert!(all_fg(&h, buf, 1, 0, Some(th.fg)), "an id");
+    // `id` and `status`: no key of their own (a number in the colour of numbers, text).
+    assert!(all_fg(&h, buf, 1, 0, th.cell_number.fg), "an id");
     assert!(all_fg(&h, buf, 0, 2, Some(th.fg)), "a status");
     // NULL keeps its own look.
     let mut h = orders(None, 0);
@@ -107,7 +107,7 @@ fn the_peek_draws_its_key_values_in_the_link_colour() {
     let sep = before.rfind('│').expect("its separator");
     let two = before[..sep].rfind('2').map(|i| datarig_tui::text::width(&before[..i]) as u16).expect("line 2");
     assert_eq!(buf[(two, y)].symbol(), "2");
-    assert_ne!(Some(buf[(two, y)].fg), link(&h), "a line number: {line}");
+    assert_eq!(Some(buf[(two, y)].fg), h.app.theme.cell_number.fg, "a line number, as in the grid: {line}");
 }
 
 /// The cursor's value is underlined, in the link colour, where it is a key `K` peeks through:
@@ -227,4 +227,35 @@ fn every_referenced_key_of_a_row_is_underlined() {
         assert!(plain(&h, buf, 0, col) != key, "column {col}");
         assert!(hint_peek(&h), "column {col}: {:?}", h.app.hints());
     }
+}
+
+/// A peek of an engine that types each value (SQLite) says their storage classes with its rows:
+/// each value is coloured by its own, as in the grid, and text that spells a number is text.
+#[test]
+fn the_peek_colours_values_by_the_classes_said_with_its_rows() {
+    use datarig_core::driver::{CellKind, CellRule, ColumnMeta, StorageClass, StorageClasses, ValueKind};
+    let mut h = orders(Some("7"), 0);
+    h.draw(120, 40);
+    h.keys("K");
+    h.key(ratatui::crossterm::event::KeyCode::Enter);
+    h.sent();
+    let any = |name: &str| ColumnMeta {
+        cells: CellRule::ByClass { text: CellKind::Plain, flag: false },
+        ..ColumnMeta::new(name.into(), String::new(), ValueKind::Other, None)
+    };
+    let rows = vec![vec![s("first"), s("90210")], vec![s("second"), s("90211")]];
+    // The second one is text.
+    let classes = Some(StorageClasses(vec![(1, 1, StorageClass::Text)]));
+    let (id, index) = (h.app.tab().exec.query_id, h.app.tabs.active_index());
+    let result = Ok(PeekedRows { columns: vec![any("a"), any("b")], rows, more: false, classes });
+    h.tab_db(index, DbEvent::Peeked { id, result });
+    let t = h.draw(120, 40);
+    let buf = t.backend().buffer();
+    let colour = |text: &str| {
+        let at = |x: u16, y: u16| (x..(x + 5).min(120)).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        let cells = (0..40).flat_map(|y| (0..120).map(move |x| (x, y)));
+        cells.into_iter().find(|&(x, y)| at(x, y) == text).map(|at| buf[at].fg).expect("on screen")
+    };
+    assert_eq!(Some(colour("90210")), h.app.theme.cell_number.fg);
+    assert_eq!(colour("90211"), h.app.theme.fg);
 }

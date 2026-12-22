@@ -65,6 +65,37 @@ not known, never 0. On a filtered table tab `#` also offers the planner's estima
 - `z` (or `Space z`) zooms the results pane to the whole workspace and back; `+` and `-` make it
   taller or shorter. `Esc` or `q` goes back to the editor.
 
+## Colours of values
+
+Values are coloured by the type of their column, so that the kinds of a wide result are told
+apart at a glance:
+
+| Kind | Types |
+|---|---|
+| Numbers | integers, decimals, floating-point numbers, money |
+| Dates and times | dates, times, timestamps, intervals |
+| Booleans | booleans, SQL Server's `bit`, and the 0 and 1 of a MySQL or MariaDB `BOOL` column (a signed `TINYINT(1)`; any other number in it is a number) |
+| Structured | JSON, XML, arrays, binary data, bit strings, UUIDs |
+
+- Text keeps the normal colour, and so does a value whose type does not say its kind: a
+  `sql_variant` of SQL Server, a range, an enum, and a `UUID` or `INET6` of MariaDB, which the
+  server sends as text. A PostgreSQL domain is coloured as the type it is based on.
+- SQLite types each value rather than the column, so each one is coloured by what it is: text
+  in an `INTEGER` column stays text. Text in a column declared `DATE…` or `TIME…` is a date, 0 and
+  1 in one declared `BOOL…` are booleans, and text in one declared `JSON…` or `UUID…` is
+  structured.
+- NULL, the values of a foreign key column and cells you changed keep their own look: a pending
+  change is never drawn in the colour of its type.
+- The colour is an addition: numbers are still aligned right, and the type is under each
+  column's name. A [peek](#peek-at-the-rows-k) and the Row tab of [the inspector](#the-inspector)
+  use the same colours.
+- On the `terminal` theme numbers, dates and booleans share one colour of your terminal's
+  palette, and structured values are dim. The other colours mean something else in a cell there.
+
+`:set grid.cell_colors=off` (or the settings screen, `Space ,`) draws every value in the normal
+colour. A [theme file](../reference/theme-files.md) sets the colours with `cell_number`,
+`cell_date`, `cell_bool` and `cell_structured`.
+
 ## Search
 
 `/` searches forward and `?` backward: a prompt under the grid, the cursor on the first matching

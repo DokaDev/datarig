@@ -17,6 +17,10 @@ keeps one, `Esc` goes back).
 | `nord`, `dracula` | Those palettes (dark) |
 | any other name | Your theme file `themes/<name>.toml`, next to the config file |
 
+Every theme [colours the grid's values by their type](results.md#colours-of-values). `terminal`
+shows numbers, dates and booleans in one colour: of the 16, the others already mean something
+else in a cell (a change, an error, a foreign key, a selected range).
+
 ## Background detection
 
 The terminal's background is asked once at startup (OSC 11). A terminal that does not answer

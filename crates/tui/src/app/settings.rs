@@ -67,6 +67,11 @@ impl App {
         self.overlays.push(Overlay::Settings(SettingsScreen { selected: 0, themes, rows: Vec::new(), hover: None }));
     }
 
+    /// Whether the values of a result are coloured by their kind (`[grid] cell_colors`).
+    pub fn cell_kinds_on(&self) -> bool {
+        self.prefs.cell_colors == datarig_core::config::CellColors::Type
+    }
+
     /// The value setting `k` of [`SETTINGS`] has now (an index into its values).
     pub fn setting_value(&self, k: usize) -> Option<usize> {
         let now = |s: &Setting| match s {
@@ -88,6 +93,7 @@ impl App {
             Setting::CompletionDelay(d) => *d == self.prefs.completion_delay,
             Setting::KeychainAccess(a) => *a == self.prefs.keychain_access,
             Setting::SizeHeat(h) => *h == self.prefs.size_heat,
+            Setting::CellColors(c) => *c == self.prefs.cell_colors,
             Setting::YankFlash(f) => *f == self.prefs.yank_flash,
             Setting::Animations(a) => *a == self.prefs.animations,
             Setting::Tips(t) => *t == self.prefs.tips,

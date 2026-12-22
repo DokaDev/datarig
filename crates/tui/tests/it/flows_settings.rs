@@ -58,7 +58,8 @@ fn space_comma_and_the_command_open_it_and_changes_are_live_and_saved() {
     h.key(KeyCode::Esc); // Normal mode
     h.keys(" ,");
     assert_eq!(h.overlay_kind(), Some(OverlayKind::Settings));
-    let screen = h.screen(160, 45);
+    // Tall enough for every setting at once.
+    let screen = h.screen(160, 48);
     for want in ["Display", "Editor", "Results", "Clipboard", "Language", "Secrets", "Command line position"] {
         assert!(screen.contains(want), "{want}:\n{screen}");
     }

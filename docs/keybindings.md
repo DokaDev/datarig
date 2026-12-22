@@ -1063,6 +1063,7 @@ Settings of `:set` (saved to `config.toml` like the matching actions):
 | `editor.run_hints` | `on` `off` | Run hints |
 | `secrets.macos_keychain_access` | `direct` `security_tool` | macOS keychain access |
 | `explorer.size_heat` | `3` `5` `off` | Explorer: size colours |
+| `grid.cell_colors` | `type` `off` | Grid: value colours |
 | `ui.yank_flash` | `on` `off` | Flash copied cells |
 | `history.filters` | `on` `off` | Filter history |
 | `ui.changes_view` | `list` `sql` | Changes tab view |

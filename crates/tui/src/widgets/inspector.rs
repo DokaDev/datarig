@@ -293,7 +293,11 @@ fn draw_row(
                 put(buf, cx, y, &clip(&words, left), left, style)
             }
             Shown::Text(Some(v)) => {
-                put(buf, cx, y, &clip(&sanitize_cell(v), left), left, Style::new().fg(th.fg).patch(bg))
+                // In the colour of its kind as in the grid, a value as read only.
+                let read = app.cell_kinds_on() && rs.over(row, ci).is_none();
+                let kind = if read { th.cell(rs.cell_kind(row, ci, v), bg) } else { Style::new() };
+                let style = Style::new().fg(th.fg).patch(kind).patch(bg);
+                put(buf, cx, y, &clip(&sanitize_cell(v), left), left, style)
             }
             Shown::Text(None) | Shown::Missing => {
                 put(buf, cx, y, &null, left, Style::new().fg(th.null_fg).patch(bg).add_modifier(Modifier::ITALIC))
