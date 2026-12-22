@@ -54,7 +54,17 @@ fn generated_or_include(text: &str) -> bool {
         || text.lines().filter(|l| !l.trim().is_empty()).all(|l| l.starts_with('#') || l.starts_with("{{#include"))
 }
 
-/// The Markdown pages to check: the site's hand-written pages, the README and CONTRIBUTING.
+/// The changelog fragments, `changes/<kind>/<slug>.md`.
+fn fragments() -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    walk(&root().join("changes"), &mut files);
+    files.retain(|f| f.extension().is_some_and(|e| e == "md") && f.parent() != Some(&root().join("changes")));
+    files.sort();
+    files
+}
+
+/// The Markdown pages to check: the site's hand-written pages, the README and CONTRIBUTING, and the
+/// changelog fragments, which become a section of What's new at a release.
 fn pages() -> Vec<(String, String)> {
     let mut files = Vec::new();
     walk(&root().join("docs/site/src"), &mut files);
@@ -62,6 +72,7 @@ fn pages() -> Vec<(String, String)> {
     files.sort();
     files.push(root().join("README.md"));
     files.push(root().join("CONTRIBUTING.md"));
+    files.extend(fragments());
     files
         .iter()
         .map(|f| (rel(f), std::fs::read_to_string(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()))))
@@ -422,6 +433,43 @@ fn spans_and_problems_are_found() {
     }
     for bad in ["[keymap.nope]", "editr.cursor_shape", "gridd.copy", "idle_disconect", "password_sorce"] {
         assert!(problem(bad).is_some(), "{bad}");
+    }
+}
+
+/// What the app's reader of What's new says of changelog fragment `text`, put in a version's section
+/// as a release puts it: the line of the fragment (of an item's text, its first one) and why it is
+/// not read; `None` when it is.
+fn not_read(text: &str) -> Option<(usize, &'static str)> {
+    let above = "# What's new\n\n## 0.0.1 (2026-01-01)\n\n### Fixed\n\n";
+    let e = datarig_core::update::notes::parse(&format!("{above}{text}")).err()?;
+    Some((e.line.saturating_sub(above.lines().count()), e.what))
+}
+
+/// A changelog fragment is read by the app as What's new is, so that one it cannot read fails in its
+/// own pull request and not in the release's, where it has become part of the page.
+#[test]
+fn every_changelog_fragment_is_one_the_app_reads() {
+    let wrong: Vec<String> = fragments()
+        .iter()
+        .filter_map(|f| {
+            let (line, what) = not_read(&std::fs::read_to_string(f).unwrap())?;
+            Some(format!("{}:{line}: {what}", rel(f)))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "the app's What's new cannot show:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn what_the_app_does_not_read_in_a_fragment_is_found() {
+    let fine = "- One with `code`, **bold** and\n  a second line; `<table>` in code too.\n- Another.\n";
+    assert_eq!(not_read(fine), None);
+    for (text, line) in [
+        ("- One.\n- Code marked ``a `b` c`` twice.\n", 2),
+        ("- One.\n- Two,\n  with a <table> outside code.\n", 2),
+        ("- One.\n  - One within it.\n", 2),
+    ] {
+        let (at, what) = not_read(text).unwrap_or_else(|| panic!("read: {text}"));
+        assert_eq!(at, line, "{text}: {what}");
     }
 }
 
