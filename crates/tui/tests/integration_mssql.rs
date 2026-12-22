@@ -1738,6 +1738,76 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A Parquet column's type comes from the precision its column declares, not from its first
+/// values: `time`, `datetime2` and `datetimeoffset` columns that hold only NULL in their first
+/// 3,000 rows export the 7-digit values after them whole, and those of fewer digits are the
+/// types they always were. In a schema `zz_expnull` of `shop`, dropped when the test ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_time_after_leading_nulls_exports_to_parquet_by_its_declared_precision() {
+    use datarig_export_formats::parquet::read::{self, Field};
+    let Some(url) = url("a_time_after_leading_nulls_exports_to_parquet_by_its_declared_precision") else { return };
+    let _schema = SCHEMA.write().await;
+    let drop_all = "DROP TABLE IF EXISTS zz_expnull.t; \
+                    IF SCHEMA_ID(N'zz_expnull') IS NOT NULL EXEC (N'DROP SCHEMA zz_expnull')";
+    let _undo = Undo(url.clone(), vec![drop_all.to_string()]);
+    setup(
+        &url,
+        &[
+            drop_all,
+            "CREATE SCHEMA zz_expnull",
+            "CREATE TABLE zz_expnull.t (id int PRIMARY KEY, t7 time, d7 datetime2, o7 datetimeoffset, \
+             t3 time(3), d6 datetime2(6), o0 datetimeoffset(0), never datetime2)",
+            "INSERT INTO zz_expnull.t (id) SELECT TOP 3000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) \
+             FROM sys.all_objects a CROSS JOIN sys.all_objects b",
+            "INSERT INTO zz_expnull.t VALUES (3001, '23:59:59.9999999', '9999-12-31 23:59:59.9999999', \
+             '2026-01-02 03:04:05.1234567+09:00', '12:00:00.500', '2026-01-02 03:04:05.123456', \
+             '2026-01-02 03:04:05+09:00', NULL)",
+        ],
+    )
+    .await;
+    let (mut app, mut rx) = app_with(ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    });
+    let id = first(&app);
+    app.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    app.run(vec!["SELECT * FROM zz_expnull.t ORDER BY id".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    let path = std::env::temp_dir().join(format!("datarig-tui-mssql-nulls-{}.parquet", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let req = app.export_request(&format!("parquet all {}", path.display())).unwrap();
+    app.start_export(req);
+    let tab = app.tab().id;
+    pump(&mut app, &mut rx, 60, |a| !a.exporting(tab)).await;
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{e}: {}", tab_status(&app)));
+    let _ = std::fs::remove_file(&path);
+    let f = read::file(&bytes).unwrap();
+    assert_eq!(f.rows.len(), 3_001, "{}", tab_status(&app));
+    assert!(f.rows[2_999][1..].iter().all(|v| *v == Field::Null));
+    // Microseconds since 1970 of 2026-01-02 03:04:05.
+    let at = 1_767_323_045_000_000;
+    let hours = 3_600_000_000;
+    assert_eq!(
+        f.rows[3_000][1..],
+        [
+            Field::Long(86_399_999_999_900),
+            Field::Str("9999-12-31 23:59:59.9999999".into()),
+            Field::Str("2026-01-02 03:04:05.1234567+09:00".into()),
+            Field::TimeMicros(43_200_500_000),
+            Field::TimestampMicros(at + 123_456),
+            Field::TimestampMicros(at - 9 * hours),
+            Field::Null,
+        ]
+    );
+    let types: Vec<String> = f.columns.iter().map(|c| format!("{:?} {:?}", c.physical, c.logical)).collect();
+    assert_eq!(types[7], types[2], "a column that is all NULL has the type its precision gives");
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+}
+
 /// A console moves to another database of the server: the picker lists the databases the login
 /// may open, the other database's schemas come from a metadata session of its own, the tab's
 /// statements run there, and a `USE` typed in the editor is refused without moving the session.

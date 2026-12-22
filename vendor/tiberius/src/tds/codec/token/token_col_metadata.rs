@@ -475,6 +475,19 @@ impl<'a> TokenColMetaData<'a> {
                 TypeInfo::VarLenSized(cx) if cx.len() == 0xffff
                     && matches!(cx.r#type(), VarLenType::BigVarChar | VarLenType::NVarchar | VarLenType::BigVarBin)
             ),
+            // datarig: the scale byte of a time type, which its context keeps as its length.
+            time_scale: match &x.base.ty {
+                #[cfg(feature = "tds73")]
+                TypeInfo::VarLenSized(cx)
+                    if matches!(
+                        cx.r#type(),
+                        VarLenType::Timen | VarLenType::Datetime2 | VarLenType::DatetimeOffsetn
+                    ) =>
+                {
+                    u8::try_from(cx.len()).ok()
+                }
+                _ => None,
+            },
         })
     }
 }

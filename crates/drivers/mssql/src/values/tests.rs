@@ -226,6 +226,21 @@ fn only_types_textsize_cuts_are_marked_and_only_while_it_limits() {
     }
 }
 
+/// A column of a time type says the digits of a second it declares; no other column does.
+#[test]
+fn a_time_column_says_its_declared_precision() {
+    use tiberius::Column;
+    for t in [ColumnType::Timen, ColumnType::Datetime2, ColumnType::DatetimeOffsetn] {
+        for scale in 0..=7 {
+            let column = Column::with_time_scale("c".into(), t, scale);
+            assert_eq!(columns(&[column], false)[0].second_digits, Some(scale), "{t:?}");
+        }
+    }
+    for t in [ColumnType::Datetime, ColumnType::Datetime4, ColumnType::Daten, ColumnType::SSVariant] {
+        assert_eq!(columns(&[Column::new("c".into(), t)], false)[0].second_digits, None, "{t:?}");
+    }
+}
+
 /// Text held in a `sql_variant` that is not all ASCII comes as its bytes with the value's own
 /// collation, and is decoded as a column of that collation is: 936, 950, 437 and 850 with the
 /// tables read from the server (936's 0xA2E3 the private-use U+E76C, not the euro sign), the
