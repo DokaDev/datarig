@@ -845,9 +845,15 @@ impl InputRules for FamilyInput {
         }
     }
 
-    /// For `CHAR`, which drops trailing spaces when it reads a value back, without them.
+    /// For `CHAR`, which drops trailing spaces when it reads a value back, without them. For a `SET`,
+    /// its labels ([`input::set_labels`]); one that does not read as a list is left to the server.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(&c.column.type_name);
+        // Both servers write the type alike, whatever the session's mode.
+        let printed = Dialect::MySql(MySqlMode::default());
+        if let Some(labels) = input::listed_labels(&c.column.type_name, "set", printed) {
+            return input::set_labels(&labels, s);
+        }
         if input::fixed_text(&ty) && s.ends_with(' ') {
             return Err(Invalid::TrailingSpaces);
         }

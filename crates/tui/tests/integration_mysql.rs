@@ -2145,6 +2145,11 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("varbinary(4)", "0x01", Some("0x01")),
         // The same members: no other value.
         case("set('a','b')", "b,a", Some("a,b")),
+        case("set('a','b')", "a,a", Some("a")),
+        case("set('a','b')", "", Some("")),
+        // Another spelling of a label, stored as the label is written.
+        case("set('a','b')", "B", None),
+        case("set('a','b')", "a,B", None),
         json(r#"{"a": 123456789012345678901234567890}"#, None),
         json(r#"{"a": 0.1000000000000000055}"#, None),
         json(r#"{"a": 1, "a": 2}"#, None),

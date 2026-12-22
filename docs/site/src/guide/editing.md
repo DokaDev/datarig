@@ -156,7 +156,8 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
 - "not a whole number", "out of the range of smallint", "not a number", "more digits than
   numeric(6,2) holds"
 - "not true or false", "not a UUID" (SQL Server would drop what comes after one), "not one of the
-  column's values"
+  column's values", "the label is written 'b'" (`B` for `b` in a `SET` of MySQL or MariaDB, whose
+  labels may be typed in any order)
 - "not a date (YYYY-MM-DD)", "not a date and time (YYYY-MM-DD HH:MM:SS)", "more than 3 digits of
   a second" (a PostgreSQL value with a time zone needs its offset, such as `+09`)
 - "longer than 20 characters", "ends in spaces, which a CHAR column drops" (MySQL; on SQL Server

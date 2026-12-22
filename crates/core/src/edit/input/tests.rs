@@ -57,8 +57,6 @@ fn an_enum_takes_its_labels_exactly() {
         assert_eq!(check_input(d, &c, "ok "), Err(Invalid::NotLabel));
         assert_eq!(check_input(d, &c, ""), Err(Invalid::NotLabel));
     }
-    // A MySQL SET has no labels in the structure: the server checks it.
-    table(MY, "set('a','b')", ValueKind::Text, &[("a,b", OK), ("x", OK)]);
 }
 
 #[test]
@@ -435,6 +433,30 @@ fn uuids_are_hexadecimal_groups() {
         table(Dialect::Mssql, "uniqueidentifier", ValueKind::Other, &[(&text, want)]);
     }
     table(Dialect::Mssql, "xml", ValueKind::Other, &[("x", OK)]);
+}
+
+#[test]
+fn a_mysql_set_takes_its_labels_as_they_are_written() {
+    let ty = r"set('a','B','it''s','c\\d','\u{c9}t\u{e9}')".replace(r"\u{c9}", "\u{c9}").replace(r"\u{e9}", "\u{e9}");
+    let written = |l: &str| Err(Invalid::LabelWritten { label: l.into() });
+    let no = || Err(Invalid::NotLabel);
+    for d in [MY, Dialect::MariaDb(Default::default())] {
+        // The server keeps each once, in its own order: the same value.
+        for text in ["", "a", "a,it's", "B,a", "a,a", r"c\d", "\u{c9}t\u{e9}"] {
+            table(d, &ty, ValueKind::Text, &[(text, OK)]);
+        }
+        table(
+            d,
+            &ty,
+            ValueKind::Text,
+            &[("b", written("B")), ("a,b", written("B")), ("\u{e9}t\u{e9}", written("\u{c9}t\u{e9}"))],
+        );
+        table(d, &ty, ValueKind::Text, &[("x", no()), ("a,x", no()), ("a, B", no()), ("a,", no())]);
+        // Two labels that differ in case, as a binary collation has them.
+        table(d, "set('a','A')", ValueKind::Text, &[("a", OK), ("A", OK)]);
+        // Not read as a list: the server's to check.
+        table(d, "set", ValueKind::Text, &[("x", OK)]);
+    }
 }
 
 #[test]

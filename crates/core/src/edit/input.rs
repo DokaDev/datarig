@@ -9,6 +9,7 @@
 use super::target::TableColumn;
 use crate::driver::ValueKind;
 use crate::sql::dialect::Dialect;
+use crate::sql::lexer::{Tok, lex_in};
 use std::ops::RangeInclusive;
 
 /// Why a typed value is not a value of its column's type.
@@ -16,6 +17,9 @@ use std::ops::RangeInclusive;
 pub enum Invalid {
     /// Not one of the column's enum labels (exactly, case included).
     NotLabel,
+    /// A label of a MySQL `SET` in another spelling than the type's, which the server would store:
+    /// `label`.
+    LabelWritten { label: String },
     /// Not a whole number (an optional sign and digits).
     NotWholeNumber,
     /// A number outside the range of the column's type (as the server names it).
@@ -461,6 +465,44 @@ pub(crate) fn text_length(ty: &TypeName, s: &str) -> Result<(), Invalid> {
         [max] if limited && s.chars().count() > max as usize => Err(Invalid::TooLong { max }),
         _ => Ok(()),
     }
+}
+
+/// The labels of MySQL's `ENUM` or `SET` (`word`) from its `COLUMN_TYPE` (`enum('a','it''s','b\\c')`:
+/// each a string literal as the server of a session in dialect `d` writes it, in its default mode),
+/// in their order; `None` for another type, or one that does not read so.
+pub fn listed_labels(column_type: &str, word: &str, d: Dialect) -> Option<Vec<String>> {
+    let named = column_type.get(..word.len()).is_some_and(|w| w.eq_ignore_ascii_case(word));
+    let list = named.then(|| &column_type[word.len()..])?;
+    let body = list.strip_prefix('(')?.strip_suffix(')')?;
+    let d = d.printed();
+    let mut labels = Vec::new();
+    let mut comma = true;
+    for t in lex_in(body, d).iter().filter(|t| !t.is_trivia()) {
+        match (comma, t.kind) {
+            (true, Tok::Str) => labels.push(d.unquote_literal(t.text(body))?),
+            (false, Tok::Comma) => {}
+            _ => return None,
+        }
+        comma = !comma;
+    }
+    (!labels.is_empty() && !comma).then_some(labels)
+}
+
+/// Labels of a MySQL `SET` with the labels `all`, separated by commas, each spelled as the type has
+/// it: the server takes `B` for `b`, and stores `b`. In any order, and one of them twice: it keeps
+/// each once in its own order, which is the same value.
+pub(crate) fn set_labels(all: &[String], s: &str) -> Result<(), Invalid> {
+    let one = |typed: &str| {
+        if all.iter().any(|l| l == typed) {
+            return Ok(());
+        }
+        let folded = typed.to_lowercase();
+        match all.iter().find(|l| l.to_lowercase() == folded) {
+            Some(label) => Err(Invalid::LabelWritten { label: label.clone() }),
+            None => Err(Invalid::NotLabel),
+        }
+    };
+    if s.is_empty() { Ok(()) } else { s.split(',').try_for_each(one) }
 }
 
 /// Bytes, as the digits `hex`, as many as a `binary(n)` has.
