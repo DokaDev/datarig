@@ -3,6 +3,52 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.58.1 (2026-12-22)
+
+This version fixes values and failures that datarig did not tell you about. If you used 0.58.0 or earlier, some of your data is worth checking.
+
+What to check:
+
+- SQL Server: values you typed or pasted into the grid in `money`, `smallmoney`, `datetime` and `smalldatetime` columns (rounded), and in columns of a type made over another one, as by `CREATE TYPE … FROM decimal(6,2)` (numbers and times rounded).
+- PostgreSQL: values you typed or pasted into the grid in `money` columns (rounded), in `jsonb` columns (one of the two kept where a key was given twice), and in columns of a domain (numbers and times rounded; over `varchar(n)`, spaces at the end cut).
+- MySQL and MariaDB: new rows you gave `0` in an `AUTO_INCREMENT` column (stored as the next number), and any procedure you ran with `CALL` that returns rows: one that failed after its first result set was shown as having succeeded. On MySQL also values you typed or pasted into `json` columns (long numbers, and a key given twice).
+- SQLite: values you typed or pasted into the grid in `NUMERIC` and `DECIMAL` columns, and in those of a type SQLite does not know, such as `STRING` (long numbers, and zeros before a number).
+- Any engine: CSV and TSV files of one column whose last value was NULL, which lack that row. So do those whose last value was an empty text, in TSV and in CSV with `quote=never`.
+
+Values you did not edit in the grid were not changed.
+
+### Fixed
+
+- A value typed or pasted into the grid that the server would store as another one, saying nothing,
+  is now refused at the cell, with the value it would store. This had been so since the grid could
+  be edited; the items below name what is checked now.
+- SQL Server: a `money` with more than four digits after the point, a `datetime` between its steps
+  of 1/300 s, and a `smalldatetime` with seconds. Text padded with spaces to exactly the length of
+  a `char(n)` column, which is stored as typed, is no longer refused.
+- MySQL and MariaDB: `0` in an `AUTO_INCREMENT` column of a new row, which became the next number.
+  MySQL's `json`: a number with more digits than a double holds, and the same key twice in an object.
+- PostgreSQL: the same key twice in an object of a `jsonb`, and a `money` with more digits after the
+  point than the server keeps.
+- SQLite: a number in a `NUMERIC` or `DECIMAL` column with more digits than SQLite keeps, and text
+  such as `00123` in a column of a type it does not know (`STRING`), which became a number.
+- A value typed or pasted into a column of a type made over another one, a SQL Server
+  `CREATE TYPE … FROM decimal(6,2)` or a PostgreSQL domain over `varchar(20)`, is checked at the cell as
+  one of the type it is over. The server refused such a value only at the Apply, or rounded it and
+  said nothing.
+- A CSV or TSV file of a result with one column keeps its last row when that row is NULL. The row
+  was counted in the message and missing from the file. An empty text in a TSV file, or in a CSV
+  file with `quote=never`, was lost the same way.
+- Copying cells of one column whose last is NULL or empty, and pasting them with the terminal's
+  paste, gives as many values as were copied. Two cells came back as one value, which filled
+  every selected cell.
+- On MySQL and MariaDB, a `CALL` of a procedure that fails after its first result set is said to
+  have failed, with the server's error. Run alone, it was shown as having succeeded.
+- When a statement of a run of several fails, or is cancelled, after it has shown rows, that
+  statement is the one named, on every engine. The next one was named, though it never ran.
+- On MariaDB, asking for the plan of a statement that starts with `ANALYZE`
+  (`ANALYZE SELECT …`) says that it is a request for a plan already and names the key that runs
+  it, instead of sending a statement the server refuses as a syntax error.
+
 ## 0.58.0 (2026-12-22)
 
 This version is about the screens you use every day, on every database. The result grid now colours values by their type: numbers, dates and times, booleans, and structured values such as JSON and UUIDs; `:set grid.cell_colors=off` turns that off. Columns can be moved with `<` and `>`, `g <` and `g >`, or by dragging the header of a selected column, and a table tab remembers their order across a restart. That is a view only: the query and what an edit writes stay as they are. The explorer copies a table's name, its name with its schema, or its columns as a list, and writes a `SELECT`, `INSERT`, `UPDATE` or `DELETE` into the editor for you to fill in, never run. Two fixes to know about: a paste whose first line names other columns than the ones it lands in is now refused, where its values could go into the wrong columns, and a PostgreSQL cancel that arrived just before a statement ran is no longer lost. Thanks to @Isaac-Atkinson for showing the referenced table's name on a narrow focused card in the Relations view in #991 (#902).
