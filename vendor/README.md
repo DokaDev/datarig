@@ -467,6 +467,10 @@ Every change in the source is marked with a `datarig:` comment.
   `varbinary(max)` (its metadata gives the length `0xFFFF`). Upstream dropped the length with the
   metadata, so a caller could not tell such a column, whose values the session's `TEXTSIZE` cuts,
   from a sized one, whose values it never does.
+- `src/row.rs`, `src/tds/codec/token/token_col_metadata.rs`: `Column::time_scale` (and
+  `Column::with_time_scale`), the digits of a second a `time`, `datetime2` or `datetimeoffset`
+  column declares, as its metadata gives them. Upstream dropped them with the metadata, so a
+  caller knew the precision of such a column only from a value of it.
 - `src/tds/codec/column_data/string.rs`, `src/tds/codec/column_data/var_len.rs`,
   `src/tds/codec/column_data/text.rs`: a `char`, `varchar` or `text` value its collation's code
   page does not decode (the code page has no table here, as 437 and 850, or the table does not

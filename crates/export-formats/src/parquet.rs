@@ -20,11 +20,9 @@
 //!   Server's `datetimeoffset` (the offset applied) and not otherwise (a MySQL `TIMESTAMP` is the
 //!   time shown in the session's zone);
 //! * SQL Server's `time`, `datetime2` and `datetimeoffset` keep up to 7 digits of a second (100
-//!   ns), every value of a column as many: the column's first value among the first rows given
-//!   decides its type (the file is begun with them). With 7 digits a `time` is INT64 TIME
-//!   (nanoseconds) and a timestamp BYTE_ARRAY UTF8 (the text, since nanoseconds since 1970 do not
-//!   reach the type's years 1 to 9999); with 6 or fewer, as above. A column whose first rows
-//!   are all NULL keeps the type above, so a later value of 7 digits does not fit it;
+//!   ns), as many as their type declares ([`ParquetColumn::second_digits`]). With 7 a `time` is
+//!   INT64 TIME (nanoseconds) and a timestamp BYTE_ARRAY UTF8 (the text, since nanoseconds since
+//!   1970 do not reach the type's years 1 to 9999); with 6 or fewer, as above;
 //! * binary data is BYTE_ARRAY of its bytes (the text `\x0102` or `0x0102` decoded);
 //! * everything else is BYTE_ARRAY UTF8 (String), the text the driver gives: text, JSON, UUIDs,
 //!   arrays, intervals, bits, a time with a zone, and decimals, every digit kept (a result does
@@ -68,6 +66,9 @@ pub struct ParquetColumn<'a> {
     pub name: &'a str,
     pub kind: ValueKind,
     pub type_name: &'a str,
+    /// The digits of a second its type declares, where the result says them
+    /// (`ColumnMeta::second_digits`).
+    pub second_digits: Option<u8>,
 }
 
 /// How a column is written.
@@ -92,10 +93,12 @@ pub enum Physical {
 }
 
 impl Physical {
-    /// How a column of `kind` and type `type_name` is written (the module says why).
-    pub fn of(kind: ValueKind, type_name: &str) -> Physical {
-        let name = type_name.to_ascii_lowercase();
-        match kind {
+    /// How column `c` is written (the module says why).
+    pub fn of(c: &ParquetColumn<'_>) -> Physical {
+        let name = c.type_name.to_ascii_lowercase();
+        // Finer than the microseconds of TIME and TIMESTAMP.
+        let finer = c.second_digits.is_some_and(|n| n > 6);
+        match c.kind {
             ValueKind::Integer => match name.as_str() {
                 "bigint unsigned" => Physical::UInt64,
                 "int unsigned" | "integer unsigned" => Physical::Int64,
@@ -115,7 +118,9 @@ impl Physical {
             ValueKind::Bool => Physical::Bool,
             ValueKind::Date => Physical::Date,
             ValueKind::Time if name == "timetz" || name.contains("with time zone") => Physical::Text,
+            ValueKind::Time if finer => Physical::TimeNanos,
             ValueKind::Time => Physical::Time,
+            ValueKind::Timestamp | ValueKind::TimestampTz if finer => Physical::Text,
             ValueKind::Timestamp => Physical::Timestamp { utc: false },
             ValueKind::TimestampTz => Physical::Timestamp {
                 utc: name == "timestamptz" || name == "datetimeoffset" || name.contains("with time zone"),
@@ -128,29 +133,6 @@ impl Physical {
             | ValueKind::Interval
             | ValueKind::Array(_)
             | ValueKind::Other => Physical::Text,
-        }
-    }
-
-    /// Whether a column of type `type_name` written as `self` takes its type from its first
-    /// value: SQL Server's `time`, `datetime2` and `datetimeoffset`, whose values have as many
-    /// digits of a second as the column's type (`time` is also PostgreSQL's and MySQL's, whose
-    /// values never have 7).
-    fn late(self, type_name: &str) -> bool {
-        let name = type_name.to_ascii_lowercase();
-        matches!(
-            (self, name.as_str()),
-            (Physical::Time, "time") | (Physical::Timestamp { .. }, "datetime2" | "datetimeoffset")
-        )
-    }
-
-    /// The type of a [`Physical::late`] column whose first value is `v`: finer than a
-    /// microsecond is TIME in nanoseconds, or the text of a timestamp.
-    fn decided(self, v: &str) -> Physical {
-        let digits = v.rsplit_once('.').map_or(0, |(_, f)| f.bytes().take_while(u8::is_ascii_digit).count());
-        match self {
-            _ if digits <= 6 => self,
-            Physical::Time => Physical::TimeNanos,
-            _ => Physical::Text,
         }
     }
 
@@ -370,7 +352,6 @@ fn parse_date(v: &str) -> Option<i32> {
     i32::try_from(days).ok()
 }
 
-/// A time of day as microseconds since midnight.
 /// A time of day `HH:MM:SS[.fffffffff]` as nanoseconds since midnight.
 fn parse_time_nanos(v: &str) -> Option<i64> {
     let (whole, frac) = v.split_once('.').unwrap_or((v, ""));
@@ -382,6 +363,7 @@ fn parse_time_nanos(v: &str) -> Option<i64> {
     micros.checked_mul(1_000)?.checked_add(nanos)
 }
 
+/// A time of day as microseconds since midnight.
 fn parse_time(v: &str) -> Option<i64> {
     match time_micros(v)? {
         (t, "") => Some(t),
@@ -520,11 +502,6 @@ pub struct ParquetWriter<'a, W: Write + Send> {
     physical: Vec<Physical>,
     file: Option<SerializedFileWriter<W>>,
     out: Option<W>,
-    /// The output before the file is begun: while a column's type waits for the first rows
-    /// ([`Physical::late`]).
-    waiting: Option<W>,
-    /// The columns whose type the first rows decide.
-    late: Vec<bool>,
     buffers: Vec<Buffer>,
     group_rows: usize,
     group_bytes: usize,
@@ -541,19 +518,22 @@ pub struct ParquetWriter<'a, W: Write + Send> {
 }
 
 impl<'a, W: Write + Send> ParquetWriter<'a, W> {
-    /// A writer of `columns` into `out`: the schema and the file's first bytes are written, or,
-    /// when the first rows decide a column's type, with them ([`Physical::late`]).
+    /// A writer of `columns` into `out`: the schema and the file's first bytes are written.
     pub fn new(columns: &'a [ParquetColumn<'a>], out: W) -> io::Result<Self> {
-        let physical: Vec<Physical> = columns.iter().map(|c| Physical::of(c.kind, c.type_name)).collect();
-        let late: Vec<bool> = columns.iter().zip(&physical).map(|(c, p)| p.late(c.type_name)).collect();
-        let mut w = Self {
+        let physical: Vec<Physical> = columns.iter().map(Physical::of).collect();
+        let fields = (columns.iter().zip(&physical))
+            .map(|(c, p)| p.field(c.name).map(Arc::new))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io_error)?;
+        let schema = Type::group_type_builder("schema").with_fields(fields).build().map_err(io_error)?;
+        let props = WriterProperties::builder().set_compression(Compression::SNAPPY).build();
+        let file = SerializedFileWriter::new(out, Arc::new(schema), Arc::new(props)).map_err(io_error)?;
+        Ok(Self {
             columns,
-            buffers: Vec::new(),
+            buffers: physical.iter().map(|&p| Buffer::new(p)).collect(),
             physical,
-            file: None,
+            file: Some(file),
             out: None,
-            waiting: Some(out),
-            late,
             group_rows: GROUP_ROWS,
             group_bytes: GROUP_BYTES,
             kept_rows: 0,
@@ -563,39 +543,7 @@ impl<'a, W: Write + Send> ParquetWriter<'a, W> {
             bytes: 0,
             broken: None,
             ended: false,
-        };
-        if !w.late.contains(&true) {
-            w.begin_file()?;
-        }
-        Ok(w)
-    }
-
-    /// Write the schema and the file's first bytes, each column's type as decided now (once).
-    fn begin_file(&mut self) -> io::Result<()> {
-        let Some(out) = self.waiting.take() else { return Ok(()) };
-        let fields = (self.columns.iter().zip(&self.physical))
-            .map(|(c, p)| p.field(c.name).map(Arc::new))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(io_error)?;
-        let schema = Type::group_type_builder("schema").with_fields(fields).build().map_err(io_error)?;
-        let props = WriterProperties::builder().set_compression(Compression::SNAPPY).build();
-        let file = SerializedFileWriter::new(out, Arc::new(schema), Arc::new(props)).map_err(io_error)?;
-        self.buffers = self.physical.iter().map(|&p| Buffer::new(p)).collect();
-        self.file = Some(file);
-        Ok(())
-    }
-
-    /// Begin the file, the type of each column the first rows decide taken from its first
-    /// value among `rows` (one without keeps the type its kind gives).
-    fn begin_with(&mut self, rows: &[Row]) -> io::Result<()> {
-        for (c, late) in self.late.iter().enumerate() {
-            let first = rows.iter().find_map(|r| r.get(c).copied().flatten());
-            if let (true, Some(v)) = (*late, first) {
-                self.physical[c] = self.physical[c].decided(v);
-            }
-        }
-        self.late.iter_mut().for_each(|l| *l = false);
-        self.begin_file().map_err(|e| self.fail(e))
+        })
     }
 
     /// A row of as many values as the file has columns.
@@ -761,8 +709,7 @@ impl<'a, W: Write + Send> ParquetWriter<'a, W> {
 }
 
 impl<W: Write + Send> RowSink for ParquetWriter<'_, W> {
-    /// Nothing: the file's first bytes are written by [`ParquetWriter::new`], or once every
-    /// column's type is decided.
+    /// Nothing: the file's first bytes are written by [`ParquetWriter::new`].
     fn begin(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -773,9 +720,6 @@ impl<W: Write + Send> RowSink for ParquetWriter<'_, W> {
         }
         if self.ended {
             return Err(io::Error::other("the Parquet file is ended"));
-        }
-        if self.waiting.is_some() {
-            self.begin_with(rows)?;
         }
         self.write_rows(rows)
     }
@@ -791,9 +735,6 @@ impl<W: Write + Send> RowSink for ParquetWriter<'_, W> {
             return Ok(());
         }
         self.ended = true;
-        if self.waiting.is_some() {
-            self.begin_with(&[])?;
-        }
         if self.kept_rows > 0 {
             self.flush()?;
         }

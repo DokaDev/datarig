@@ -18,18 +18,27 @@ pub struct Column {
     // datarig: a `(max)` type, as its metadata gives it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) max: bool,
+    // datarig: the digits of a second of a time type, as its metadata gives them.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) time_scale: Option<u8>,
 }
 
 impl Column {
     /// Construct a new Column.
     pub fn new(name: String, column_type: ColumnType) -> Self {
-        Self { name, column_type, collation: None, max: false }
+        Self { name, column_type, collation: None, max: false, time_scale: None }
     }
 
     /// datarig: a column as [`Column::new`] makes it, `max` saying whether its type is a `(max)`
     /// one ([`Column::max`]).
     pub fn with_max(name: String, column_type: ColumnType, max: bool) -> Self {
-        Self { name, column_type, collation: None, max }
+        Self { max, ..Self::new(name, column_type) }
+    }
+
+    /// datarig: a column as [`Column::new`] makes it, of a time type whose values have `scale`
+    /// digits of a second ([`Column::time_scale`]).
+    pub fn with_time_scale(name: String, column_type: ColumnType, scale: u8) -> Self {
+        Self { time_scale: Some(scale), ..Self::new(name, column_type) }
     }
 
     /// datarig: whether the column's type is `varchar(max)`, `nvarchar(max)` or
@@ -37,6 +46,13 @@ impl Column {
     /// for every other type and for a `Column::new`.
     pub fn max(&self) -> bool {
         self.max
+    }
+
+    /// datarig: the digits of a second (0 to 7) the column's metadata declares, of a `time`,
+    /// `datetime2` or `datetimeoffset` column. `None` for every other type and for a
+    /// `Column::new`.
+    pub fn time_scale(&self) -> Option<u8> {
+        self.time_scale
     }
 
     /// datarig: the collation the column's metadata gives (a `char`, `varchar`, `text` or

@@ -42,6 +42,7 @@ pub(crate) fn columns(columns: &[Column], limited: bool) -> Vec<ColumnMeta> {
                 ascii_whole_only: ascii_whole_only(c.column_type(), c.collation()),
                 undecodable: code_page_type(c.column_type()) || c.column_type() == ColumnType::SSVariant,
                 may_be_cut: limited && cut_type(c),
+                second_digits: c.time_scale(),
                 cells: CellRule::Is(cell_kind(c.column_type())),
                 ..ColumnMeta::new(c.name().to_string(), type_name.to_string(), kind, None)
             }

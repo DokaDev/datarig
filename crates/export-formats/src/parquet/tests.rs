@@ -3,7 +3,12 @@ use super::*;
 use datarig_core::driver::ArrayElement;
 
 fn col<'a>(name: &'a str, kind: ValueKind, type_name: &'a str) -> ParquetColumn<'a> {
-    ParquetColumn { name, kind, type_name }
+    ParquetColumn { name, kind, type_name, second_digits: None }
+}
+
+/// A column whose type declares `digits` digits of a second.
+fn timed<'a>(name: &'a str, kind: ValueKind, type_name: &'a str, digits: u8) -> ParquetColumn<'a> {
+    ParquetColumn { second_digits: Some(digits), ..col(name, kind, type_name) }
 }
 
 /// The file of `rows` (written in chunks of two) of `columns`, as `setup` makes the writer, and
@@ -75,7 +80,7 @@ fn columns_have_their_types() {
         (K::Other, "uuid", Physical::Text),
     ];
     for &(kind, name, want) in cases {
-        assert_eq!(Physical::of(kind, name), want, "{name}");
+        assert_eq!(Physical::of(&col("c", kind, name)), want, "{name}");
     }
 }
 
@@ -481,22 +486,26 @@ fn unsigned_64_bit_statistics_order_as_unsigned() {
     }
 }
 
-/// SQL Server's `time`, `datetime2` and `datetimeoffset` hold 100 ns, every value of a column
-/// with as many digits as its type: the first rows decide the type. With 7 digits a time is in
-/// nanoseconds and a timestamp its text, every digit kept; with fewer, as before.
+/// SQL Server's `time`, `datetime2` and `datetimeoffset` hold 100 ns: the digits of a second
+/// their type declares decide the type. With 7 a time is in nanoseconds and a timestamp its text,
+/// every digit kept; with fewer, as before. NULLs before the first value change nothing.
 #[test]
 fn sql_server_times_of_100_ns_keep_every_digit() {
     use ValueKind as K;
     let columns = [
-        col("t7", K::Time, "time"),
-        col("d7", K::Timestamp, "datetime2"),
-        col("o7", K::TimestampTz, "datetimeoffset"),
-        col("t3", K::Time, "time"),
-        col("d6", K::Timestamp, "datetime2"),
-        col("o0", K::TimestampTz, "datetimeoffset"),
+        timed("t7", K::Time, "time", 7),
+        timed("d7", K::Timestamp, "datetime2", 7),
+        timed("o7", K::TimestampTz, "datetimeoffset", 7),
+        timed("t3", K::Time, "time", 3),
+        timed("d6", K::Timestamp, "datetime2", 6),
+        timed("o0", K::TimestampTz, "datetimeoffset", 0),
+        timed("all_null", K::Timestamp, "datetime2", 7),
     ];
+    let nulls = || -> Row { vec![None; 7] };
     let rows: Vec<Row> = vec![
-        vec![None, None, None, None, None, None],
+        nulls(),
+        nulls(),
+        nulls(),
         vec![
             Some("23:59:59.9999999"),
             Some("9999-12-31 23:59:59.9999999"),
@@ -504,52 +513,73 @@ fn sql_server_times_of_100_ns_keep_every_digit() {
             Some("12:00:00.500"),
             Some("2026-01-02 03:04:05.123456"),
             Some("2026-01-02 03:04:05+09:00"),
+            None,
         ],
-        vec![Some("00:00:00.0000001"), Some("2026-01-02 03:04:05.1234567"), None, None, None, None],
+        vec![Some("00:00:00.0000001"), Some("2026-01-02 03:04:05.1234567"), None, None, None, None, None],
     ];
-    let (f, _) = file(&columns, &rows, |w| w);
+    // Written in chunks of two rows, a row group each: the first two groups hold NULL only.
+    let (f, _) = file(&columns, &rows, |w| w.row_groups(2, GROUP_BYTES));
     let schema: Vec<(PhysicalType, Option<LogicalType>)> =
         f.columns.iter().map(|c| (c.physical, c.logical.clone())).collect();
     let time = |unit| Some(LogicalType::Time(TimeType { is_adjusted_to_u_t_c: false, unit }));
     let stamp = |u| Some(LogicalType::Timestamp(TimestampType { is_adjusted_to_u_t_c: u, unit: TimeUnit::MICROS }));
+    let text = (PhysicalType::BYTE_ARRAY, Some(LogicalType::String));
     assert_eq!(
         schema,
         vec![
             (PhysicalType::INT64, time(TimeUnit::NANOS)),
-            (PhysicalType::BYTE_ARRAY, Some(LogicalType::String)),
-            (PhysicalType::BYTE_ARRAY, Some(LogicalType::String)),
+            text.clone(),
+            text.clone(),
             (PhysicalType::INT64, time(TimeUnit::MICROS)),
             (PhysicalType::INT64, stamp(false)),
             // An offset: made UTC.
             (PhysicalType::INT64, stamp(true)),
+            text,
         ]
     );
-    let r = &f.rows[1];
+    assert!(f.rows[..3].iter().flatten().all(|v| *v == Field::Null));
+    let r = &f.rows[3];
     assert_eq!(r[0], Field::Long(86_399_999_999_900));
     assert_eq!(r[1], s("9999-12-31 23:59:59.9999999"));
     assert_eq!(r[2], s("0001-01-01 00:00:00.0000001+14:00"));
     assert_eq!(r[3], Field::TimeMicros(43_200_500_000));
     assert_eq!(r[4], Field::TimestampMicros(micros(20_455, 3, 4, 5, 123_456)));
     assert_eq!(r[5], Field::TimestampMicros(micros(20_454, 18, 4, 5, 0)));
-    assert_eq!(f.rows[2][0], Field::Long(100));
-    assert_eq!(f.rows[2][1], s("2026-01-02 03:04:05.1234567"));
-    assert!(f.rows[0].iter().all(|v| *v == Field::Null));
+    assert_eq!(f.rows[4][0], Field::Long(100));
+    assert_eq!(f.rows[4][1], s("2026-01-02 03:04:05.1234567"));
 }
 
-/// A column whose first rows are all NULL keeps the type of its kind: a later value of 7 digits
-/// does not fit, the rows before it kept.
+/// Every precision such a type may declare, and none said: only 7 digits are finer than TIME and
+/// TIMESTAMP.
 #[test]
-fn a_time_of_100_ns_after_first_rows_of_null_does_not_fit() {
-    let columns = [col("d", ValueKind::Timestamp, "datetime2")];
-    let mut w = ParquetWriter::new(&columns, Vec::new()).unwrap();
-    w.rows(&[vec![None]]).unwrap();
-    assert_eq!(w.physical(), [Physical::Timestamp { utc: false }]);
-    let e = w.rows(&[vec![Some("2026-01-02 03:04:05.1234567")]]).unwrap_err();
-    assert_eq!(BadValue::of(&e).map(|b| (b.row, b.parquet_type)), Some((2, "TIMESTAMP")));
-    w.end().unwrap();
-    assert_eq!(read::file(&w.into_inner().unwrap()).unwrap().rows, [vec![Field::Null]]);
-    // No rows: the file has the schema of the kinds.
-    let mut w = ParquetWriter::new(&columns, Vec::new()).unwrap();
-    w.end().unwrap();
-    assert!(read::file(&w.into_inner().unwrap()).unwrap().rows.is_empty());
+fn a_declared_precision_decides_the_type_of_a_time() {
+    use ValueKind as K;
+    for digits in 0..=7u8 {
+        let fine = digits == 7;
+        let of = |kind, name| Physical::of(&timed("c", kind, name, digits));
+        assert_eq!(of(K::Time, "time"), if fine { Physical::TimeNanos } else { Physical::Time }, "{digits}");
+        let stamp = |utc| if fine { Physical::Text } else { Physical::Timestamp { utc } };
+        assert_eq!(of(K::Timestamp, "datetime2"), stamp(false), "{digits}");
+        assert_eq!(of(K::TimestampTz, "datetimeoffset"), stamp(true), "{digits}");
+    }
+    assert_eq!(Physical::of(&col("c", K::Timestamp, "datetime2")), Physical::Timestamp { utc: false });
+}
+
+/// A value finer than its column's type says stops the export there, naming it: it is never
+/// rounded or cut to fit, and the rows before it are kept.
+#[test]
+fn a_time_finer_than_its_type_is_never_cut() {
+    for (c, v) in [
+        (col("c", ValueKind::Timestamp, "datetime2"), "2026-01-02 03:04:05.1234567"),
+        (timed("c", ValueKind::Timestamp, "datetime2", 6), "2026-01-02 03:04:05.1234567"),
+        (timed("c", ValueKind::Time, "time", 6), "03:04:05.1234567"),
+    ] {
+        let columns = [c];
+        let mut w = ParquetWriter::new(&columns, Vec::new()).unwrap();
+        w.rows(&[vec![None]]).unwrap();
+        let e = w.rows(&[vec![Some(v)]]).unwrap_err();
+        assert_eq!(BadValue::of(&e).map(|b| (b.row, b.value.as_str())), Some((2, v)));
+        w.end().unwrap();
+        assert_eq!(read::file(&w.into_inner().unwrap()).unwrap().rows, [vec![Field::Null]]);
+    }
 }

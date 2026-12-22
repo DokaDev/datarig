@@ -65,9 +65,8 @@ status.
 - SQL Server's `time`, `datetime2` and `datetimeoffset` hold 100 ns (7 digits of a second, their
   default). Every digit is kept: with 7 digits a `time` is TIME in nanoseconds and a `datetime2`
   or `datetimeoffset` is its text (nanoseconds since 1970 do not reach the years 1 to 9999 they
-  hold); with 6 or fewer they are TIME and TIMESTAMP as above. The column's first value among
-  the first rows read decides, so a column that is all NULL there stays TIME or TIMESTAMP and a
-  later value of 7 digits stops the export.
+  hold); with 6 or fewer they are TIME and TIMESTAMP as above. The precision the column declares
+  decides, whatever its values, so a column that is all NULL has the same type too.
 - A column of a PostgreSQL domain is known by the domain's name only, so a domain over an
   integer is INT64 and one over a float DOUBLE.
 - A value the column's type cannot hold (`infinity`, MySQL's zero date, `24:00:00`) stops the

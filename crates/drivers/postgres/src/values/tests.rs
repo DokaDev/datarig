@@ -484,6 +484,7 @@ fn meta_of(ty: &Type) -> datarig_core::driver::ColumnMeta {
         ascii_whole_only: false,
         undecodable: false,
         may_be_cut: false,
+        second_digits: None,
         cells: datarig_core::driver::CellRule::Is(cell_kind(ty)),
     }
 }

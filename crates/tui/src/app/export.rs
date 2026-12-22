@@ -388,8 +388,9 @@ struct Spec {
     csv: Delimited,
     /// The written columns: name and kind.
     columns: Vec<(String, Kind)>,
-    /// Each written column's kind of value and type name, as the result says (Parquet's types).
-    types: Vec<(ValueKind, String)>,
+    /// Each written column's kind of value, type name and digits of a second
+    /// ([`ColumnMeta::second_digits`]), as the result says (Parquet's types).
+    types: Vec<(ValueKind, String, Option<u8>)>,
     /// For each column, its place in a row of the source.
     pick: Vec<usize>,
     /// How SQL formats write each picked value (MySQL's rules).
@@ -2083,7 +2084,7 @@ impl App {
             format,
             csv: csv.clone(),
             columns,
-            types: metas.iter().map(|m| (m.kind, m.type_name.clone())).collect(),
+            types: metas.iter().map(|m| (m.kind, m.type_name.clone(), m.second_digits)).collect(),
             pick: cols.to_vec(),
             cells,
             sql,
@@ -2342,7 +2343,12 @@ fn write(
         }
         None if spec.format == ExportFormat::Parquet => {
             let columns: Vec<ParquetColumn> = (spec.columns.iter().zip(&spec.types))
-                .map(|((name, _), (kind, type_name))| ParquetColumn { name, kind: *kind, type_name })
+                .map(|((name, _), (kind, type_name, digits))| ParquetColumn {
+                    name,
+                    kind: *kind,
+                    type_name,
+                    second_digits: *digits,
+                })
                 .collect();
             let mut w = match ParquetWriter::new(&columns, out) {
                 Ok(w) => w,

@@ -1552,6 +1552,10 @@ pub struct ColumnMeta {
     /// is still shown, but never used where it must be the value itself (a copy or an export,
     /// a condition, an edit's row).
     pub may_be_cut: bool,
+    /// The digits of a second its type declares and each of its values has, where the result says
+    /// them (SQL Server's `time`, `datetime2` and `datetimeoffset`: 0 to 7); `None` for any other
+    /// type and on every other engine.
+    pub second_digits: Option<u8>,
     /// How the grid tells the kind of each of its values ([`ColumnMeta::cell_kind`]): the
     /// driver says it by the type itself, never by the type's name. Only the look of a value
     /// follows it; the tools that treat values by kind read `kind`.
@@ -1561,7 +1565,8 @@ pub struct ColumnMeta {
 impl ColumnMeta {
     /// A result column whose `numeric`, `json` and `cells` follow from `kind`, so they cannot
     /// disagree with it (what a driver builds; a literal must keep them in step itself), not
-    /// `styled`, holding no dates, its text read whole and decoded, its values not cut.
+    /// `styled`, holding no dates, its text read whole and decoded, its values not cut, the digits
+    /// of a second not said.
     pub fn new(name: String, type_name: String, kind: ValueKind, origin: Option<ColumnOrigin>) -> Self {
         Self {
             name,
@@ -1576,6 +1581,7 @@ impl ColumnMeta {
             ascii_whole_only: false,
             undecodable: false,
             may_be_cut: false,
+            second_digits: None,
             cells: CellRule::Is(CellKind::of_kind(kind)),
         }
     }

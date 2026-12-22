@@ -215,7 +215,7 @@ fn a_parquet_file_whose_disk_filled_up_keeps_nothing_and_says_the_disk_is_full()
     let _ = std::fs::create_dir_all(&dir);
     let partial = dir.join("x.parquet.partial");
     std::fs::write(&partial, "PAR1").unwrap();
-    let columns = [ParquetColumn { name: "t", kind: ValueKind::Text, type_name: "text" }];
+    let columns = [ParquetColumn { name: "t", kind: ValueKind::Text, type_name: "text", second_digits: None }];
     let out = BufWriter::new(Full { room: 1024, written: 0 });
     let mut w = ParquetWriter::new(&columns, out).unwrap().row_groups(1, parquet::GROUP_BYTES);
     // The row group of the first row does not fit: the rows stop for that.
