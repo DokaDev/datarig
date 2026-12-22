@@ -890,6 +890,9 @@ const PG_YEAR_DIGITS: RangeInclusive<usize> = 4..=7;
 /// The digits of a second PostgreSQL keeps when the type says none.
 const PG_FRACTION_DIGITS: u32 = 6;
 
+/// The bytes a `name` keeps: `NAMEDATALEN` (64) less the one that ends it.
+const PG_NAME_BYTES: u32 = 63;
+
 impl InputRules for PgInput {
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(c.column.checked_type());
@@ -996,8 +999,13 @@ impl InputRules for PgInput {
         }
     }
 
+    /// A `name` no longer than [`PG_NAME_BYTES`], as UTF-8.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        input::text_length(&TypeName::read(c.column.checked_type()), s)
+        let ty = TypeName::read(c.column.checked_type());
+        if ty.name == "name" && s.len() > PG_NAME_BYTES as usize {
+            return Err(Invalid::BytesTooLong { max: PG_NAME_BYTES });
+        }
+        input::text_length(&ty, s)
     }
 
     /// A `uuid`: `8-4-4-4-12` hexadecimal digits. Other types are left to the server.

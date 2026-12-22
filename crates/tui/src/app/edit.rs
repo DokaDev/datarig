@@ -1728,6 +1728,7 @@ impl App {
             I::TooManyBytes { max } => Msg::EditInvalidTooManyBytes { max: max.to_string() },
             I::TooManyUnits { max } => Msg::EditInvalidTooManyUnits { max: max.to_string() },
             I::BytesTooLong { max } => Msg::EditInvalidBytesTooLong { max: max.to_string() },
+            I::Filled { stored } => Msg::EditInvalidFilled { stored: crate::text::clip(&stored, preview::VALUE_W) },
         };
         Err(self.i18n.msg(&msg).to_string())
     }

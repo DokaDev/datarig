@@ -477,7 +477,8 @@ impl InputRules for MssqlInput {
 
     /// `0x` and upper-case hexadecimal digits in pairs, no more bytes than `binary(n)` and
     /// `varbinary(n)` hold (a type of the user's over one too): the server would cut the others
-    /// away under `ANSI_WARNINGS OFF`, and refuse the statement otherwise.
+    /// away under `ANSI_WARNINGS OFF`, and refuse the statement otherwise. As many as a `binary(n)`
+    /// has, which it fills up with zeros.
     fn bytes(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("0x").filter(|h| h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')));
         let hex = hex.filter(|h| h.len() % 2 == 0).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })?;
@@ -486,7 +487,7 @@ impl InputRules for MssqlInput {
             [max] if matches!(ty.name.as_str(), "binary" | "varbinary") && hex.len() / 2 > max as usize => {
                 Err(Invalid::BytesTooLong { max })
             }
-            _ => Ok(()),
+            _ => input::not_filled(&ty, hex),
         }
     }
 
@@ -527,9 +528,14 @@ impl InputRules for MssqlInput {
         }
     }
 
-    /// Left to the server.
-    fn other(&self, _: &TableColumn, _: &str) -> Result<(), Invalid> {
-        Ok(())
+    /// A `uniqueidentifier`: `8-4-4-4-12` hexadecimal digits, also in braces, and nothing after
+    /// them, which the server would drop. Other types are left to the server.
+    fn other(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
+        if TypeName::read(c.column.checked_type()).name != "uniqueidentifier" {
+            return Ok(());
+        }
+        let digits = s.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(s);
+        input::uuid(digits).then_some(()).ok_or(Invalid::NotUuid)
     }
 
     /// Left to the server.

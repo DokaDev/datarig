@@ -334,6 +334,17 @@ pub fn input_cases() -> Vec<Case<Typed>> {
             ],
         },
         Case {
+            name: "bytes short of a fixed length",
+            input: typed("binary(4)", V::Bytes, "0x0A"),
+            expect: &[
+                (Pg, "NotBytes { form: BackslashX }"),
+                (MySql, "Filled { stored: \"0x0A000000\" }"),
+                (MariaDb, "Filled { stored: \"0x0A000000\" }"),
+                (Sqlite, "ok"),
+                (Engine::SqlServer, "Filled { stored: \"0x0A000000\" }"),
+            ],
+        },
+        Case {
             name: "ASCII text in a type of a code page",
             input: typed("char(3)", V::Text, "a~b"),
             expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok"), (Engine::SqlServer, "ok")],
@@ -342,6 +353,11 @@ pub fn input_cases() -> Vec<Case<Typed>> {
             name: "uuid",
             input: typed("uuid", V::Other, "not-a-uuid"),
             expect: &[(Pg, "NotUuid"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok"), (Engine::SqlServer, "ok")],
+        },
+        Case {
+            name: "uuid with more after it",
+            input: typed("uniqueidentifier", V::Other, "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11x"),
+            expect: &[(Pg, "ok"), (MySql, "ok"), (MariaDb, "ok"), (Sqlite, "ok"), (Engine::SqlServer, "NotUuid")],
         },
         Case {
             name: "enum label",

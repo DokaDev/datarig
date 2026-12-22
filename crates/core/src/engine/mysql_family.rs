@@ -823,10 +823,12 @@ impl InputRules for FamilyInput {
     }
 
     /// `0x` and upper-case hexadecimal digits in pairs (other text would be written as a
-    /// string of that text).
-    fn bytes(&self, _: &TableColumn, s: &str) -> Result<(), Invalid> {
+    /// string of that text), as many bytes as a `binary(n)` has, which the server fills up with
+    /// zeros.
+    fn bytes(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("0x").filter(|h| h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')));
-        hex.is_some_and(|h| h.len() % 2 == 0).then_some(()).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })
+        let hex = hex.filter(|h| h.len() % 2 == 0).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })?;
+        input::not_filled(&TypeName::read(&c.column.type_name), hex)
     }
 
     /// `b'…'`, no more significant digits than `bit(n)` has.

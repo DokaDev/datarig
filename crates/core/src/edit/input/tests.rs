@@ -425,6 +425,16 @@ fn uuids_are_hexadecimal_groups() {
     // Other types are the server's to check.
     table(PG, "inet", ValueKind::Other, &[("not an address", OK)]);
     table(MY, "uuid", ValueKind::Other, &[("x", OK)]);
+    // SQL Server takes braces, and drops what comes after the digits or the braces.
+    let digits = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+    let braces = format!("{{{digits}}}");
+    let mut cases = vec![(digits.to_string(), OK), (braces.clone(), OK)];
+    let no = [format!("{digits}x"), format!("{braces}x"), format!("{digits}}}"), format!("{{{digits}"), String::new()];
+    cases.extend(no.map(|t| (t, Err(Invalid::NotUuid))));
+    for (text, want) in cases {
+        table(Dialect::Mssql, "uniqueidentifier", ValueKind::Other, &[(&text, want)]);
+    }
+    table(Dialect::Mssql, "xml", ValueKind::Other, &[("x", OK)]);
 }
 
 #[test]
@@ -442,6 +452,9 @@ fn text_is_no_longer_than_its_column_s_characters() {
     table(PG, "text", ValueKind::Text, &[("any length at all", OK)]);
     table(PG, "character varying", ValueKind::Text, &[("any length at all", OK)]);
     table(MY, "tinytext", ValueKind::Text, &[("any", OK)]);
+    // PostgreSQL cuts a `name` at 63 bytes.
+    let (fits, over) = ("\u{e9}".repeat(31) + "x", "\u{e9}".repeat(32));
+    table(PG, "name", ValueKind::Text, &[(&fits, OK), (&over, Err(Invalid::BytesTooLong { max: 63 }))]);
 }
 
 #[test]
@@ -741,7 +754,10 @@ fn sql_server_sized_types_take_no_more_than_their_length() {
     }
     for ty in ["binary(2)", "varbinary(2)"] {
         let c = column(ty, ValueKind::Bytes, &[]);
-        assert_eq!(check_input(MS, &c, "0x"), OK, "{ty}");
+        for (text, stored) in [("0x", "0x0000"), ("0x01", "0x0100")] {
+            let want = if ty == "binary(2)" { Err(Invalid::Filled { stored: stored.into() }) } else { OK };
+            assert_eq!(check_input(MS, &c, text), want, "{ty} {text}");
+        }
         assert_eq!(check_input(MS, &c, "0x0102"), OK, "{ty}");
         assert_eq!(check_input(MS, &c, "0x010203"), bytes(2), "{ty}");
         let form = Err(Invalid::NotBytes { form: BytesForm::ZeroX });
@@ -810,6 +826,9 @@ fn sql_server_sized_types_take_no_more_than_their_length() {
 fn other_engines_keep_their_own_lengths() {
     let c = column("varbinary(2)", ValueKind::Bytes, &[]);
     assert_eq!(check_input(MY, &c, "0x010203"), OK);
+    let fixed = column("binary(2)", ValueKind::Bytes, &[]);
+    assert_eq!(check_input(MY, &fixed, "0x01"), Err(Invalid::Filled { stored: "0x0100".into() }));
+    assert_eq!(check_input(MY, &fixed, "0x0100"), OK);
     assert_eq!(check_input(Dialect::Sqlite, &c, "0x010203"), OK);
     assert_eq!(check_input(PG, &column("bytea", ValueKind::Bytes, &[]), "\\x010203"), OK);
     assert_eq!(check_input(PG, &column("varchar(2)", ValueKind::Text, &[]), "\u{1f600}a"), OK);

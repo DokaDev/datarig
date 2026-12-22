@@ -63,8 +63,12 @@ pub enum Invalid {
     /// More than the `max` UTF-16 code units a SQL Server `nchar(n)` or `nvarchar(n)` holds (a
     /// character outside the Basic Multilingual Plane, such as an emoji, takes two).
     TooManyUnits { max: u32 },
-    /// More than the `max` bytes a SQL Server `binary(n)` or `varbinary(n)` holds.
+    /// More than the `max` bytes a SQL Server `binary(n)` or `varbinary(n)` holds, or a PostgreSQL
+    /// `name`, which cuts the rest off.
     BytesTooLong { max: u32 },
+    /// Fewer bytes than a `binary(n)` has, which the server fills up with zeros: it would store
+    /// `stored`.
+    Filled { stored: String },
     /// JSON with two members of one name (`key`) in an object: a binary JSON column of type
     /// `type_name` (PostgreSQL's `jsonb`, MySQL's `json`) keeps only one of them.
     KeyTwice { type_name: String, key: String },
@@ -455,6 +459,16 @@ pub(crate) fn text_length(ty: &TypeName, s: &str) -> Result<(), Invalid> {
     let limited = fixed_text(ty) || matches!(ty.name.as_str(), "character varying" | "varchar");
     match ty.args[..] {
         [max] if limited && s.chars().count() > max as usize => Err(Invalid::TooLong { max }),
+        _ => Ok(()),
+    }
+}
+
+/// Bytes, as the digits `hex`, as many as a `binary(n)` has.
+pub(crate) fn not_filled(ty: &TypeName, hex: &str) -> Result<(), Invalid> {
+    match ty.args[..] {
+        [n] if ty.name == "binary" && hex.len() < 2 * n as usize => {
+            Err(Invalid::Filled { stored: format!("0x{hex:0<width$}", width = 2 * n as usize) })
+        }
         _ => Ok(()),
     }
 }

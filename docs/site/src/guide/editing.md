@@ -155,7 +155,8 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
 
 - "not a whole number", "out of the range of smallint", "not a number", "more digits than
   numeric(6,2) holds"
-- "not true or false", "not a UUID", "not one of the column's values"
+- "not true or false", "not a UUID" (SQL Server would drop what comes after one), "not one of the
+  column's values"
 - "not a date (YYYY-MM-DD)", "not a date and time (YYYY-MM-DD HH:MM:SS)", "more than 3 digits of
   a second" (a PostgreSQL value with a time zone needs its offset, such as `+09`)
 - "longer than 20 characters", "ends in spaces, which a CHAR column drops" (MySQL; on SQL Server
@@ -168,7 +169,9 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
   [SQL Server](sqlserver.md))
 - "takes more than 20 UTF-16 code units (an emoji or another character outside the BMP takes
   two)" (SQL Server: an `nchar` or `nvarchar` column) and "longer than 16 bytes" (SQL Server: a
-  `binary` or `varbinary` column)
+  `binary` or `varbinary` column; PostgreSQL: a `name`, which would be cut at 63)
+- "the column would fill it up with zeros, as 0x01000000" (`0x01` in a `binary(4)` of MySQL,
+  MariaDB or SQL Server)
 - "not bytes as shown: \x and hexadecimal digits in pairs" (MySQL: `0x` and upper-case digits)
 - "real would store it rounded, as …" (a floating-point value must read back as typed); the same
   is said of a SQL Server `money` with more than four digits after the point, a `datetime` between

@@ -92,6 +92,7 @@
 "edit.invalid.too_many_bytes" = "takes more than {max} bytes in the column's code page"
 "edit.invalid.too_many_units" = "takes more than {max} UTF-16 code units (an emoji or another character outside the BMP takes two)"
 "edit.invalid.bytes_too_long" = "longer than {max} bytes"
+"edit.invalid.filled" = "the column would fill it up with zeros, as {stored}"
 "edit.nothing_pending" = "No pending changes"
 "edit.preview.title" = "Apply changes: {table}"
 "edit.preview.updates" = { one = "{count} update", other = "{count} updates" }

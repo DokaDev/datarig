@@ -3477,6 +3477,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let s = format!("zz_it_kept_{}", std::process::id());
     let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
     let d = |name: &str| format!("{s}.{name}");
+    let (full, letters): (&str, &str) = ("n".repeat(63).leak(), ("\u{e9}".repeat(31) + "x").leak());
     let cases = [
         case("jsonb", r#"{"a": 1, "a": 2}"#, None),
         case("jsonb", r#"{"b": {"a": 1, "a": 1}}"#, None),
@@ -3492,6 +3493,13 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("money", "1.23", Some("$1.23")),
         case("money", "$1.23", Some("$1.23")),
         case("money", "$1,234.50", Some("$1,234.50")),
+        // Cut to 63 bytes, never inside a character.
+        case("name", "n".repeat(64).leak(), None),
+        case("name", "\u{e9}".repeat(32).leak(), None),
+        case("name", full, Some(full)),
+        case("name", letters, Some(letters)),
+        case(&d("label"), "n".repeat(64).leak(), None),
+        case(&d("label"), full, Some(full)),
         // A domain is checked as the type it is over, through one between too.
         case(&d("code"), "abcd", None),
         case(&d("code"), "abc", Some("abc")),
@@ -3512,6 +3520,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         ("moment", "timestamp(3)".into()),
         ("doc", "jsonb".into()),
         ("cash", "money".into()),
+        ("label", "name".into()),
     ];
     let prefix = format!("{s}.t");
     let made = domains.iter().map(|(name, over)| format!("CREATE DOMAIN {} AS {over}", d(name)));
