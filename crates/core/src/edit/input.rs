@@ -111,7 +111,7 @@ pub fn check_input(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invali
         ValueKind::Float => rules.float(c, text),
         ValueKind::Bool => matches!(text, "true" | "false").then_some(()).ok_or(Invalid::NotBool),
         ValueKind::Date => rules.date(text),
-        ValueKind::Time => time_of_day(&TypeName::read(&col.type_name), text),
+        ValueKind::Time => time_of_day(&TypeName::read(col.checked_type()), text),
         ValueKind::Timestamp => rules.timestamp(c, false, text),
         ValueKind::TimestampTz => rules.timestamp(c, true, text),
         ValueKind::Bytes => rules.bytes(c, text),

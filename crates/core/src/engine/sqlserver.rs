@@ -391,7 +391,7 @@ struct MssqlInput;
 impl InputRules for MssqlInput {
     /// `tinyint` 0 to 255, `smallint`, `int` and `bigint` by their widths.
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let ty = TypeName::read(&c.column.type_name);
+        let ty = TypeName::read(c.column.checked_type());
         let digits = input::whole_digits(s)?;
         let range: Option<(i128, i128)> = match ty.name.as_str() {
             "tinyint" => Some((0, 255)),
@@ -400,13 +400,13 @@ impl InputRules for MssqlInput {
             "bigint" => Some((i64::MIN.into(), i64::MAX.into())),
             _ => None,
         };
-        input::whole_in(s, digits, range, &c.column.type_name)
+        input::whole_in(s, digits, range, c.column.checked_type())
     }
 
     /// `decimal` and `numeric` by their precision and scale (18 and 0 when the type says none);
     /// `money` and `smallmoney` by the four digits after the point they keep.
     fn decimal(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let mut ty = TypeName::read(&c.column.type_name);
+        let mut ty = TypeName::read(c.column.checked_type());
         let (_, int, frac) = input::plain_decimal(s).ok_or(Invalid::NotNumber)?;
         if matches!(ty.name.as_str(), "money" | "smallmoney") {
             let rounded = |stored| Err(Invalid::Rounded { type_name: ty.name.clone(), stored });
@@ -424,8 +424,8 @@ impl InputRules for MssqlInput {
     /// `real` and `float(n)` up to 24 are single precision, any other `float` double; the
     /// number must be held as typed.
     fn float(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let ty = TypeName::read(&c.column.type_name);
-        let type_name = &c.column.type_name;
+        let ty = TypeName::read(c.column.checked_type());
+        let type_name = c.column.checked_type();
         input::float_form(s)?;
         let single = match (ty.name.as_str(), &ty.args[..]) {
             ("real", _) => true,
@@ -448,7 +448,7 @@ impl InputRules for MssqlInput {
     /// a type with a time zone (`datetimeoffset`) its offset after it. A `datetime` keeps steps of
     /// 1/300 s and a `smalldatetime` minutes: only what they show themselves is taken.
     fn timestamp(&self, c: &TableColumn, zoned: bool, s: &str) -> Result<(), Invalid> {
-        let ty = TypeName::read(&c.column.type_name);
+        let ty = TypeName::read(c.column.checked_type());
         let (date, rest) = s.split_once(' ').ok_or(Invalid::NotTimestamp)?;
         let (time, offset) = input::split_offset(rest);
         let offset_ok = match offset {
@@ -481,7 +481,7 @@ impl InputRules for MssqlInput {
     fn bytes(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("0x").filter(|h| h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')));
         let hex = hex.filter(|h| h.len() % 2 == 0).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })?;
-        let ty = checked_type(c);
+        let ty = TypeName::read(c.column.checked_type());
         match ty.args[..] {
             [max] if matches!(ty.name.as_str(), "binary" | "varbinary") && hex.len() / 2 > max as usize => {
                 Err(Invalid::BytesTooLong { max })
@@ -503,7 +503,7 @@ impl InputRules for MssqlInput {
     /// the code page; `nchar(n)` and `nvarchar(n)` hold `n` UTF-16 code units ([`units`]). A type
     /// of the user's is checked as the type it is over.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let ty = checked_type(c);
+        let ty = TypeName::read(c.column.checked_type());
         let Some(page) = code_page(c, &ty) else {
             if input::fixed_text(&ty) && s.ends_with(' ') {
                 return Err(Invalid::TrailingSpaces);
@@ -576,12 +576,6 @@ pub fn mssql_text_read_whole(table: Option<&'static encoding_rs::Encoding>, code
 /// code page has no such table.
 pub fn mssql_decode(code_page: u32, bytes: &[u8]) -> Option<String> {
     code_page::server_table(code_page)?.decode(bytes)
-}
-
-/// Column `c`'s type as a typed value is checked against it: for a type of the user's, the type
-/// it is over ([`crate::driver::structure::StructureColumn::base_type`]), which holds its length.
-fn checked_type(c: &TableColumn) -> TypeName {
-    TypeName::read(c.column.base_type.as_deref().unwrap_or(&c.column.type_name))
 }
 
 /// Text no longer than `nchar(n)` and `nvarchar(n)` (`sysname` too, an `nvarchar(128)`) hold:

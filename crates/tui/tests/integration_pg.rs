@@ -3427,7 +3427,8 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
 
 /// A value PostgreSQL would store as another one is said at the cell, and one it stores as typed is
 /// taken, in a row and in a new one: `jsonb` keeps the last of two equal keys (and every digit of
-/// a number), `money` two digits after the point, `json` the text. Makes schema
+/// a number), `money` two digits after the point, `json` the text, and a domain what the type it
+/// is over does (#791). Makes schema
 /// `zz_it_kept_<pid>` and drops it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_value_the_server_would_change_is_said_at_the_cell() {
@@ -3436,6 +3437,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
     let s = format!("zz_it_kept_{}", std::process::id());
     let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let d = |name: &str| format!("{s}.{name}");
     let cases = [
         case("jsonb", r#"{"a": 1, "a": 2}"#, None),
         case("jsonb", r#"{"b": {"a": 1, "a": 1}}"#, None),
@@ -3451,9 +3453,31 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("money", "1.23", Some("$1.23")),
         case("money", "$1.23", Some("$1.23")),
         case("money", "$1,234.50", Some("$1,234.50")),
+        // A domain is checked as the type it is over, through one between too.
+        case(&d("code"), "abcd", None),
+        case(&d("code"), "abc", Some("abc")),
+        case(&d("inner_code"), "abc ", None),
+        case(&d("whole"), "32768", None),
+        case(&d("price"), "1.239", None),
+        case(&d("price"), "1.23", Some("1.23")),
+        case(&d("moment"), "2026-01-02 03:04:05.1234", None),
+        case(&d("moment"), "2026-01-02 03:04:05.123", Some("2026-01-02 03:04:05.123")),
+        case(&d("doc"), r#"{"a": 1, "a": 2}"#, None),
+        case(&d("cash"), "1.239", None),
+    ];
+    let domains = [
+        ("code", "varchar(3)".to_string()),
+        ("inner_code", d("code")),
+        ("whole", "smallint".into()),
+        ("price", "numeric(6,2)".into()),
+        ("moment", "timestamp(3)".into()),
+        ("doc", "jsonb".into()),
+        ("cash", "money".into()),
     ];
     let prefix = format!("{s}.t");
-    for sql in std::iter::once(format!("CREATE SCHEMA {s}")).chain(stored_live::create(&prefix, &cases, |_| "NULL")) {
+    let made = domains.iter().map(|(name, over)| format!("CREATE DOMAIN {} AS {over}", d(name)));
+    let tables = stored_live::create(&prefix, &cases, |_| "NULL");
+    for sql in std::iter::once(format!("CREATE SCHEMA {s}")).chain(made).chain(tables) {
         pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
     let (mut app, mut rx) = app_with(&url, &pw);

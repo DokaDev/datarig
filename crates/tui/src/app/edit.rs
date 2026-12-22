@@ -1695,7 +1695,7 @@ impl App {
             I::OutOfRange { type_name } => Msg::EditInvalidOutOfRange { type_name },
             I::NotNumber => Label::EditInvalidNotNumber.into(),
             // Named as the table's structure names the type (MySQL's `decimal(14,2)`).
-            I::TooManyDigits { .. } => Msg::EditInvalidTooManyDigits { type_name: c.column.type_name.clone() },
+            I::TooManyDigits { .. } => Msg::EditInvalidTooManyDigits { type_name: c.column.checked_type().to_string() },
             I::NotBool => Label::EditInvalidNotBool.into(),
             I::NotDate => Label::EditInvalidNotDate.into(),
             I::NotTime => Label::EditInvalidNotTime.into(),

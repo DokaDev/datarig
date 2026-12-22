@@ -43,7 +43,8 @@ use tokio_postgres::types::Type;
 /// locked. The DDL's statement has them too ([`super::ddl`]).
 macro_rules! structure_parts {
     () => {
-        "  'columns', (
+        "  'money', 1234::pg_catalog.numeric::pg_catalog.money::pg_catalog.text,
+  'columns', (
     SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
       'name', a.attname, 'type', pg_catalog.format_type(a.atttypid, a.atttypmod),
       'not_null', a.attnotnull, 'default', pg_catalog.pg_get_expr(d.adbin, d.adrelid, true),
@@ -56,8 +57,14 @@ macro_rules! structure_parts {
         FROM base JOIN pg_catalog.pg_enum e ON e.enumtypid OPERATOR(pg_catalog.=) base.typ),
       'collation', (SELECT pg_catalog.json_build_object('name', co.collname, 'deterministic', co.collisdeterministic)
         FROM pg_catalog.pg_collation co WHERE co.oid OPERATOR(pg_catalog.=) a.attcollation),
-      'money', CASE WHEN a.atttypid OPERATOR(pg_catalog.=) 790::pg_catalog.oid
-        THEN 1234::pg_catalog.numeric::pg_catalog.money::pg_catalog.text END) ORDER BY a.attnum)
+      -- A domain's type, through any domains between: its modifier is the last one's.
+      'base_type', (WITH RECURSIVE d(typ, mod, n) AS (
+          SELECT t.typbasetype, t.typtypmod, 1 FROM pg_catalog.pg_type t
+          WHERE t.oid OPERATOR(pg_catalog.=) a.atttypid AND t.typtype OPERATOR(pg_catalog.=) 'd'
+          UNION ALL
+          SELECT t.typbasetype, t.typtypmod, d.n OPERATOR(pg_catalog.+) 1
+          FROM d JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) d.typ WHERE t.typtype OPERATOR(pg_catalog.=) 'd')
+        SELECT pg_catalog.format_type(d.typ, d.mod) FROM d ORDER BY d.n DESC LIMIT 1)) ORDER BY a.attnum)
     FROM pg_catalog.pg_attribute a
     LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid OPERATOR(pg_catalog.=) a.attrelid AND d.adnum OPERATOR(pg_catalog.=) a.attnum
     WHERE a.attrelid OPERATOR(pg_catalog.=) rel.oid AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped),
@@ -188,6 +195,9 @@ pub(crate) struct Raw {
     inherited: bool,
     rows: Option<f64>,
     bytes: Option<i64>,
+    /// The amount 1234 as the server writes it for a `money`.
+    #[serde(default)]
+    money: Option<String>,
     columns: Option<Vec<RawColumn>>,
     constraints: Option<Vec<RawConstraint>>,
     indexes: Option<Vec<RawIndex>>,
@@ -205,9 +215,9 @@ struct RawColumn {
     identity: String,
     enum_labels: Option<Vec<String>>,
     collation: Option<RawCollation>,
-    /// A `money` column's 1234 as the server writes it.
+    /// The type a domain is over.
     #[serde(default)]
-    money: Option<String>,
+    base_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +297,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
     s.inherited = raw.inherited;
     let stats = super::relation_stats(raw.rows, raw.bytes);
     (s.estimated_rows, s.total_bytes) = (stats.rows, stats.bytes);
+    let money = raw.money;
     s.columns = raw
         .columns
         .unwrap_or_default()
@@ -305,15 +316,15 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 c.collation.map(|k| Collation { name: k.name, charset: None, deterministic: k.deterministic });
             StructureColumn {
                 name: c.name,
-                type_name: c.type_name,
                 not_null: c.not_null,
                 default,
                 fill,
                 enum_labels: c.enum_labels.unwrap_or_default(),
                 collation,
                 invisible: false,
-                base_type: None,
-                money: c.money,
+                money: money.clone().filter(|_| c.base_type.as_deref().unwrap_or(&c.type_name) == "money"),
+                base_type: c.base_type,
+                type_name: c.type_name,
             }
         })
         .collect();

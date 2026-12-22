@@ -778,6 +778,27 @@ fn sql_server_sized_types_take_no_more_than_their_length() {
     assert_eq!(check_input(MS, &padded, "a   "), Err(Invalid::TrailingSpaces));
     let long = over(mssql_text("zz_note", None), "nvarchar(max)");
     assert_eq!(check_input(MS, &long, &"\u{1f600}".repeat(5000)), OK);
+    for (base, kind, text, want) in [
+        ("smallint", ValueKind::Integer, "32768", range("smallint")),
+        ("decimal(6,2)", ValueKind::Decimal, "1.239", Err(Invalid::TooManyDigits { precision: 6, scale: 2 })),
+        ("decimal(6,2)", ValueKind::Decimal, "1234.50", OK),
+        ("datetime2(3)", ValueKind::Timestamp, "2026-01-02 03:04:05.1234", Err(Invalid::TooPrecise { digits: 3 })),
+        ("time(0)", ValueKind::Time, "03:04:05.1", Err(Invalid::TooPrecise { digits: 0 })),
+        ("real", ValueKind::Float, "0.1", OK),
+    ] {
+        assert_eq!(check_input(MS, &over(column("zz_own", kind, &[]), base), text), want, "{base} {text}");
+        // A PostgreSQL domain the same way.
+        if base != "datetime2(3)" && base != "time(0)" {
+            assert_eq!(
+                check_input(PG, &over(column("zz_own", kind, &[]), base), text),
+                want,
+                "domain over {base}: {text}"
+            );
+        }
+    }
+    let code = over(column("zz_code", ValueKind::Text, &[]), "character varying(3)");
+    assert_eq!(check_input(PG, &code, "abcd"), Err(Invalid::TooLong { max: 3 }));
+    assert_eq!(check_input(PG, &code, "abc"), OK);
     // Without the type it is over (not read): its length is not known, and left to the server.
     assert_eq!(check_input(MS, &mssql_text("zz_short", None), "\u{1f600}a"), OK);
     assert_eq!(check_input(MS, &column("zz_hash", ValueKind::Bytes, &[]), "0x010203"), OK);
