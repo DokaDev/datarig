@@ -109,12 +109,13 @@ impl App {
         {
             self.pointer.drag = None;
         }
+        self.columns_drag_settle();
     }
 
     /// A press on a header that has not moved is over: its release was lost (the pointer moved
-    /// with no button held), or a dialog came over it.
+    /// with no button held), or a dialog came over it. So are columns held by one.
     pub(super) fn header_press_drop(&mut self) {
-        if matches!(self.pointer.drag, Some(Drag::Header(_))) {
+        if matches!(self.pointer.drag, Some(Drag::Header(_) | Drag::Columns(_))) {
             self.pointer.drag = None;
         }
     }
@@ -185,11 +186,12 @@ impl App {
         }
         let Some(cells) = lines else { return };
         let values = if cells { self.value_lines() } else { None };
+        let moved = !self.tab().grid.order().is_query();
         let Some(d) = self.filter_dialog_mut().filter(|d| d.tab == id && d.is_popup()) else { return };
         if !matches!(d.popup_kind(), Some(PopupKind::Condition { col }) if *col == column) {
             return;
         }
-        d.column_lines = Some(ColumnLines { col: column, values });
+        d.column_lines = Some(ColumnLines { col: column, values, moved });
     }
 
     /// The filters by the value of the grid's cursor cell (or the cells selected), for the grid
@@ -220,6 +222,7 @@ impl App {
                 _ => label(Label::TableColumnExcludeCell),
             },
             ColumnLine::Hide => label(Label::TableColumnHide),
+            ColumnLine::QueryOrder => label(Label::TableColumnQueryOrder),
         }
     }
 
@@ -234,6 +237,9 @@ impl App {
                 match c.off(l) {
                     Some(o) => (l, label, o.short.map(|s| self.i18n.label(s).to_string()).unwrap_or_default(), true),
                     None if l == ColumnLine::Hide => (l, label, "C".to_string(), false),
+                    None if l == ColumnLine::QueryOrder => {
+                        (l, label, self.key_for(Action::Grid(GridAction::ResetCols), Ctx::Grid), false)
+                    }
                     None => (l, label, String::new(), false),
                 }
             })
@@ -261,7 +267,8 @@ impl App {
     /// Line `l` of the open popup's lines pressed (`Enter`, `Space`, a click; `C` for hiding):
     /// one that cannot apply says why; a value line runs the text it showed while what it was
     /// written from is the same (else the lines are written again, nothing sent); hiding hides
-    /// the popup's column while the rows shown still have it. Either closes the popup first,
+    /// the popup's column while the rows shown still have it; the last one puts every column back
+    /// in the query's order. Each closes the popup first,
     /// its draft dropped as `Esc` drops it.
     pub(super) fn column_line_run(&mut self, l: ColumnLine) {
         let Some(d) = self.filter_dialog() else { return };
@@ -320,6 +327,10 @@ impl App {
                 }
                 self.filter_dialog_dismiss();
                 self.table_hide(&lines.col);
+            }
+            ColumnLine::QueryOrder => {
+                self.filter_dialog_dismiss();
+                self.reset_columns();
             }
         }
     }

@@ -440,7 +440,7 @@ fn copy_as_every_format_through_keys_commands_and_the_menu() {
         assert!(screen.contains(want), "{want}:\n{screen}");
     }
     assert!(!screen.contains("Fetch every row"), "every row is fetched");
-    (0..5).for_each(|_| h.key(KeyCode::Down));
+    (0..6).for_each(|_| h.key(KeyCode::Down));
     h.key(KeyCode::Enter);
     let screen = h.screen(160, 45);
     for want in ["Without headers (TSV)", "JSON (pretty)", "SQL IN clause", "SQL UPDATE"] {
@@ -730,7 +730,7 @@ fn fetch_every_row_then_copy() {
     assert!(screen.contains("Copy 600 fetched rows ▸"), "{screen}");
     assert!(screen.contains("Fetch all, then copy ▸"), "{screen}");
     // The last scope: its formats, then CSV.
-    (0..6).for_each(|_| h.key(KeyCode::Down));
+    (0..7).for_each(|_| h.key(KeyCode::Down));
     h.key(KeyCode::Enter);
     h.keys("c");
     assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm));
@@ -766,7 +766,7 @@ fn fetch_every_row_then_copy() {
     h.draw(160, 45);
     let copies = clip.texts.lock().unwrap().len();
     open_menu(&mut h);
-    (0..6).for_each(|_| h.key(KeyCode::Down));
+    (0..7).for_each(|_| h.key(KeyCode::Down));
     h.key(KeyCode::Enter);
     h.keys("t");
     h.keys("y");
@@ -805,7 +805,7 @@ fn a_fetch_then_copy_stops_on_cancel_and_never_outlives_its_result() {
         h.draw(160, 45);
         let (x, y) = (h.app.tab().grid.hit_cols[0].0 + 2, h.app.tab().grid.data_y);
         click(h, x, y, MouseButton::Right);
-        (0..6).for_each(|_| h.key(KeyCode::Down));
+        (0..7).for_each(|_| h.key(KeyCode::Down));
         h.key(KeyCode::Enter);
         h.keys("c");
         h.sent();

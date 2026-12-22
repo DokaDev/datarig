@@ -160,11 +160,13 @@ A click on a column's header (its name or its type) opens the column's
 [condition popup](#the-condition-popup) under the header. A click on the last two columns of the
 header's first row (the cursor's column shows `^v` there, a glyph with icons on) sorts by it
 instead, as [`s`](#sort-from-the-grid) does. A drag from a header selects whole columns, and
-Shift+click extends the selection.
+Shift+click extends the selection; a drag from a header already selected
+[moves the columns](results.md#moving-columns).
 
 `F` (or `Space r F`, or a right click on a header) opens the same popup with lines above it:
 "Hide column" (`C`), and on a cell "Only 'value'" and "Exclude 'value'", which keep only or
-exclude the cursor's value as `=` and `!` do. `↑` from the popup's first line reaches them,
+exclude the cursor's value as `=` and `!` do; once a column was
+[moved](results.md#moving-columns), a last one brings the query's order back. `↑` from the popup's first line reaches them,
 `Enter` or a click runs one; a line that cannot apply is dimmed, with the reason in place of its
 key, and says it in full when pressed. A value line runs the condition it showed: if the rows or
 the selection changed since the popup opened, it sends nothing and shows what it would do now. A

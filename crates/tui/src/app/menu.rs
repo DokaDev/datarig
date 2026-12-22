@@ -33,6 +33,7 @@ use super::table_text::TableText;
 use super::tabs::ResultView;
 use super::*;
 use crate::keymap::{Target, keys};
+use crate::widgets::grid::{ColMove, Shape};
 use crate::widgets::text_input::InputResult;
 use datarig_core::chart::Kind as ChartKind;
 use datarig_core::sql::template::Statement;
@@ -98,6 +99,15 @@ const GRID_COPY: &[Action] = &[Action::Grid(GridAction::CopyCell), Action::Grid(
 
 /// The grid's column entry (a table tab's): its popup, after the copies.
 const FILTER_MENU: &[Action] = &[Action::Table(TableAction::ColumnMenu), Action::Table(TableAction::Invisible)];
+
+/// The grid's columns moved on screen, in the submenu of [`MenuScope::Columns`].
+const COLUMN_MOVES: &[Action] = &[
+    Action::Grid(GridAction::MoveCol(ColMove::Left)),
+    Action::Grid(GridAction::MoveCol(ColMove::Right)),
+    Action::Grid(GridAction::MoveCol(ColMove::First)),
+    Action::Grid(GridAction::MoveCol(ColMove::Last)),
+    Action::Grid(GridAction::ResetCols),
+];
 
 /// The peek below the grid's row (`K`), first in its menu: where its key acts
 /// ([`App::peek_acts`]).
@@ -284,6 +294,8 @@ pub enum MenuScope {
     Names,
     /// The statements to fill in for the explorer's table or view.
     Templates,
+    /// Where the grid's column (or those selected whole) moves on screen.
+    Columns,
 }
 
 /// What the explorer copies of a table, in the submenu of [`MenuScope::Names`].
@@ -1114,6 +1126,16 @@ impl App {
             if !on_range && t.grid.click(x, y, rs.rows.len()) {
                 t.grid.anchor = None;
             }
+            // A console's header: the menu is about its column, or about the columns selected whole
+            // when it is one of them.
+            if let Some(c) = t.grid.header_col(x, y) {
+                let held = t.grid.shape == Shape::Cols && t.grid.in_range((t.grid.row, c), total, ncols);
+                if !held {
+                    t.grid.go_to(t.grid.row, c);
+                    t.grid.anchor = None;
+                    t.grid.detached = false;
+                }
+            }
         }
         self.open_results_menu((x, y));
     }
@@ -1144,7 +1166,11 @@ impl App {
             if let Some(copy) = own.last_mut() {
                 copy.push(MenuItem::Scope(MenuScope::Copy(CopyScope::Selection)));
             }
-            own.extend(self.available(&[FILTER_MENU], &mut off));
+            let mut column: Vec<MenuItem> = self.available(&[FILTER_MENU], &mut off).into_iter().flatten().collect();
+            if !self.grid_no_cell() {
+                column.push(MenuItem::Scope(MenuScope::Columns));
+            }
+            own.push(column);
             own.push(self.follow_items(&mut off));
         }
         if cell.is_some() {
@@ -1509,8 +1535,12 @@ impl App {
             }
             MenuItem::Scope(MenuScope::Copy(sc)) => out.push(sc.name().to_string()),
             // Found by what they hold.
-            MenuItem::Scope(scope @ (MenuScope::Names | MenuScope::Templates)) => {
-                let list = if scope == MenuScope::Names { TABLE_NAMES } else { TABLE_TEMPLATES };
+            MenuItem::Scope(scope @ (MenuScope::Names | MenuScope::Templates | MenuScope::Columns)) => {
+                let list = match scope {
+                    MenuScope::Names => TABLE_NAMES,
+                    MenuScope::Templates => TABLE_TEMPLATES,
+                    _ => COLUMN_MOVES,
+                };
                 out.extend(list.iter().map(|a| self.i18n.label(action::spec(*a).menu_label()).to_string()));
             }
             _ => {}
@@ -1586,6 +1616,7 @@ impl App {
         let actions = match scope {
             MenuScope::Names => Some(TABLE_NAMES),
             MenuScope::Templates => Some(&TABLE_TEMPLATES[..if view { 1 } else { TABLE_TEMPLATES.len() }]),
+            MenuScope::Columns => Some(COLUMN_MOVES),
             MenuScope::Copy(_) | MenuScope::FetchFirst | MenuScope::Default => None,
         };
         if let Some(actions) = actions {
@@ -1656,7 +1687,7 @@ impl App {
                 self.ask_fetch_then_copy(f);
             }
             // Their submenus hold actions.
-            MenuItem::Copy(MenuScope::Names | MenuScope::Templates, _) => {}
+            MenuItem::Copy(MenuScope::Names | MenuScope::Templates | MenuScope::Columns, _) => {}
             MenuItem::Copy(MenuScope::Default, f) => {
                 self.menu_dismiss();
                 if let Some(s) = f.setting() {
@@ -1865,6 +1896,7 @@ impl App {
                     MenuScope::Default => self.i18n.label(Label::CopyScopeDefault),
                     MenuScope::Names => self.i18n.label(Label::MenuScopeNames),
                     MenuScope::Templates => self.i18n.label(Label::MenuScopeTemplates),
+                    MenuScope::Columns => self.i18n.label(Label::MenuScopeColumns),
                 };
                 // The mark of an item that opens more items.
                 (Localized::verbatim(format!("{label} ▸")), String::new())

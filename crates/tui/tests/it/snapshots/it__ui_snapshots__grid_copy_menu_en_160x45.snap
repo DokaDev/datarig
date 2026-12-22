@@ -18,18 +18,18 @@ expression: backend
 "│                                      ││ 11 SELECT * FROM analytics.events ORDER BY created_at DESC;                                                          │"
 "│                                      ││ 12                                                                                                                   │"
 "│                                      ││ 13 SELECT analytics.slow(30);                                                                                        │"
-"│                                      ││ 14                                                                                                                   │"
-"│                                      │╰────────────╭───────────────────────────────────────────────────╮─────────────────────────────────────────────────────╯"
-"│                                      │╭ Results · 8│ › type to filter                                  │─────╮╭ Cell [Row] · I ──────────────────────────────╮"
-"│                                      ││ [Result 1] │ Cell name, row 2                                  │ H/L ││ id: 2                                        │"
-"│                                      ││   │ id   │ │  View value                                 Enter │     ││ name: 林美玲                                 │" Hidden by multi-width symbols: [(121, " "), (123, " "), (125, " ")]
-"│                                      ││   │ int8 │ │  Detail panel                                   i │     ││ nickname: NULL                               │"
-"│                                      ││ 1 │    1 │ │───────────────────────────────────────────────────│路五 ││ address: 高雄市前鎮區成功二路 55號           │" Hidden by multi-width symbols: [(107, " "), (109, " "), (124, " "), (126, " "), (128, " "), (130, " "), (132, " "), (134, " "), (136, " "), (138, " "), (140, " "), (142, " "), (147, " ")]
-"│                                      ││ 2 │    2 │ │  Copy cell                                      y │二路 ││ profile: {}                                  │" Hidden by multi-width symbols: [(107, " "), (109, " ")]
-"│                                      ││ 3 │    3 │ │  Copy row                                       Y │     ││                                              │"
-"│                                      ││ 4 │    4 │ │  Copy selection ▸                                 │ろま ││                                              │" Hidden by multi-width symbols: [(107, " "), (109, " ")]
-"│                                      ││ 5 │    5 │ │───────────────────────────────────────────────────│坂1-2││                                              │" Hidden by multi-width symbols: [(107, " ")]
-"│                                      ││ 6 │    6 │ │  Column…                       only on table tabs │村大 ││                                              │" Hidden by multi-width symbols: [(107, " "), (109, " ")]
+"│                                      ││ 14         ╭───────────────────────────────────────────────────╮                                                     │"
+"│                                      │╰────────────│ › type to filter                                  │─────────────────────────────────────────────────────╯"
+"│                                      │╭ Results · 8│ Cell name, row 2                                  │─────╮╭ Cell [Row] · I ──────────────────────────────╮"
+"│                                      ││ [Result 1] │  View value                                 Enter │ H/L ││ id: 2                                        │"
+"│                                      ││   │ id   │ │  Detail panel                                   i │     ││ name: 林美玲                                 │" Hidden by multi-width symbols: [(121, " "), (123, " "), (125, " ")]
+"│                                      ││   │ int8 │ │───────────────────────────────────────────────────│     ││ nickname: NULL                               │"
+"│                                      ││ 1 │    1 │ │  Copy cell                                      y │路五 ││ address: 高雄市前鎮區成功二路 55號           │" Hidden by multi-width symbols: [(107, " "), (109, " "), (124, " "), (126, " "), (128, " "), (130, " "), (132, " "), (134, " "), (136, " "), (138, " "), (140, " "), (142, " "), (147, " ")]
+"│                                      ││ 2 │    2 │ │  Copy row                                       Y │二路 ││ profile: {}                                  │" Hidden by multi-width symbols: [(107, " "), (109, " ")]
+"│                                      ││ 3 │    3 │ │  Copy selection ▸                                 │     ││                                              │"
+"│                                      ││ 4 │    4 │ │───────────────────────────────────────────────────│ろま ││                                              │" Hidden by multi-width symbols: [(107, " "), (109, " ")]
+"│                                      ││ 5 │    5 │ │  Column…                       only on table tabs │坂1-2││                                              │" Hidden by multi-width symbols: [(107, " ")]
+"│                                      ││ 6 │    6 │ │  Move column ▸                                    │村大 ││                                              │" Hidden by multi-width symbols: [(107, " "), (109, " ")]
 "│                                      ││ 7 │    7 │ │───────────────────────────────────────────────────│e Pkw││                                              │"
 "│                                      ││ 8 │    8 │ │  Edit                                not editable │ab in││                                              │"
 "│                                      ││            │ Results                                           │     ││                                              │"

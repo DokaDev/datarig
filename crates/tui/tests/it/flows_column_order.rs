@@ -9,11 +9,11 @@ use datarig_core::driver::keys::OrderKeys;
 use datarig_core::driver::{ColumnMeta, DbCommand, DbEvent, ValueKind};
 use datarig_core::edit::Value;
 use datarig_i18n::{Label, Lang};
-use datarig_tui::app::overlay::ARM_DELAY;
+use datarig_tui::app::overlay::{ARM_DELAY, OverlayKind};
 use datarig_tui::app::{Focus, Results};
 use datarig_tui::keymap::Ctx;
 use datarig_tui::widgets::grid::{ColMove, ColOrder, GridState, Shape};
-use ratatui::crossterm::event::{Event, KeyCode};
+use ratatui::crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
 use std::time::Duration;
 
 const ID: usize = 0;
@@ -617,7 +617,6 @@ fn a_search_goes_as_the_columns_are_on_screen() {
 /// `j` pick the column of the line.
 #[test]
 fn the_inspector_lists_the_row_in_the_order_shown() {
-    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
     let mut h = table();
     name_first(&mut h);
     at(&mut h, 0, EMAIL);
@@ -804,4 +803,258 @@ fn the_moved_columns_screens() {
     at(&mut h, 0, NICK);
     h.keys("vjl");
     assert_screen!("column_order_range_en_120x34", Lang::En, h.draw(120, 34));
+}
+
+// ── the mouse and the menus ─────────────────────────────────────
+
+/// The middle of column `col`'s header name, as drawn last.
+fn head(h: &Harness, col: usize) -> (u16, u16) {
+    let g = grid(h);
+    let hit = g.hit_cols.iter().find(|hit| hit.2 == col).unwrap_or_else(|| panic!("column {col} is not on screen"));
+    (hit.0 + 2, g.header_y)
+}
+
+/// A place in the left (`false`) or right half of column `col`, on a row of values.
+fn half(h: &Harness, col: usize, right: bool) -> (u16, u16) {
+    let g = grid(h);
+    let hit = g.hit_cols.iter().find(|hit| hit.2 == col).unwrap_or_else(|| panic!("column {col} is not on screen"));
+    (if right { hit.1 - 2 } else { hit.0 + 1 }, g.data_y + 1)
+}
+
+fn down(h: &mut Harness, at: (u16, u16)) {
+    h.mouse(MouseEventKind::Down(MouseButton::Left), at.0, at.1);
+}
+
+fn held(h: &mut Harness, at: (u16, u16)) {
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), at.0, at.1);
+    h.draw(160, 40);
+}
+
+fn up(h: &mut Harness, at: (u16, u16)) {
+    h.mouse(MouseEventKind::Up(MouseButton::Left), at.0, at.1);
+    h.draw(160, 40);
+}
+
+/// Columns `from` to `to` selected by a drag over their headers.
+fn select(h: &mut Harness, from: usize, to: usize) {
+    h.draw(160, 40);
+    let (a, b) = (head(h, from), head(h, to));
+    down(h, a);
+    held(h, (a.0 + 1, a.1));
+    held(h, b);
+    up(h, b);
+    assert_eq!(grid(h).shape, Shape::Cols);
+}
+
+/// Where the line that shows where the columns would go in is drawn, if it is.
+fn line(h: &mut Harness) -> Option<u16> {
+    let (y, buf) = (grid(h).data_y, h.draw(160, 40).backend().buffer().clone());
+    (0..buf.area.width).find(|&x| buf[(x, y)].symbol() == "┃")
+}
+
+/// Whole columns selected, one of their headers dragged: they go in where the line shows, still
+/// selected, and nothing runs. A drag from a header not selected selects, as before.
+#[test]
+fn a_selected_header_dragged_moves_the_columns() {
+    let mut h = table();
+    select(&mut h, EMAIL, NAME);
+    assert_eq!(selected(grid(&h), 3, 4), Some((0..3, vec![EMAIL, NAME])), "a plain drag selects");
+    assert_eq!(order(&h), [ID, EMAIL, NAME, NICK]);
+    // Over themselves they would stay: no line.
+    let (at, to) = (head(&h, NAME), half(&h, EMAIL, false));
+    down(&mut h, at);
+    assert_eq!(line(&mut h), None, "not moving yet");
+    held(&mut h, to);
+    assert_eq!(line(&mut h), None);
+    // Over the left half of the next one they would stay too; over its right half they go past it.
+    let to = half(&h, NICK, false);
+    held(&mut h, to);
+    assert_eq!(line(&mut h), None);
+    let to = half(&h, NICK, true);
+    held(&mut h, to);
+    let end = grid(&h).hit_cols.iter().find(|hit| hit.2 == NICK).unwrap().1;
+    assert_eq!(line(&mut h), Some(end));
+    let to = half(&h, ID, false);
+    held(&mut h, to);
+    let start = grid(&h).hit_cols.iter().find(|hit| hit.2 == ID).unwrap().0;
+    assert_eq!(line(&mut h), Some(start));
+    assert_eq!(order(&h), [ID, EMAIL, NAME, NICK], "nothing moves before the button is let go");
+    up(&mut h, to);
+    assert_eq!(order(&h), [EMAIL, NAME, ID, NICK]);
+    assert_eq!(selected(grid(&h), 3, 4), Some((0..3, vec![EMAIL, NAME])), "still selected");
+    assert_eq!(line(&mut h), None);
+    assert!(h.sent().is_empty(), "nothing runs");
+}
+
+/// `Esc`, a release off the results, or a grid that changed meanwhile: the columns stay.
+#[test]
+fn a_header_drag_is_cancelled() {
+    let mut h = table();
+    select(&mut h, NAME, NAME);
+    let (at, to) = (head(&h, NAME), half(&h, ID, false));
+    down(&mut h, at);
+    held(&mut h, to);
+    assert!(line(&mut h).is_some());
+    h.key(KeyCode::Esc);
+    assert_eq!(line(&mut h), None);
+    assert_eq!(h.app.focus, Focus::Results, "the Esc only lets go");
+    held(&mut h, to);
+    up(&mut h, to);
+    assert_eq!(order(&h), [ID, EMAIL, NAME, NICK]);
+    assert!(grid(&h).anchor.is_some(), "still selected");
+    // Off the results.
+    down(&mut h, at);
+    held(&mut h, to);
+    held(&mut h, (2, 10));
+    assert_eq!(line(&mut h), None);
+    up(&mut h, (2, 10));
+    assert_eq!(order(&h), [ID, EMAIL, NAME, NICK]);
+    // A column hidden under it.
+    down(&mut h, at);
+    held(&mut h, to);
+    h.app.tab_mut().grid.set_hidden(vec![false, true, false, false], 4);
+    h.draw(160, 40);
+    up(&mut h, to);
+    assert_eq!(order(&h), [ID, NAME, NICK]);
+}
+
+/// A selected header let go where it was pressed is a click on it: the column's popup on a table
+/// tab, that column alone on a console.
+#[test]
+fn a_click_on_a_selected_header_is_a_click() {
+    let mut h = table();
+    select(&mut h, EMAIL, NAME);
+    let at = head(&h, EMAIL);
+    down(&mut h, at);
+    held(&mut h, (at.0 + 1, at.1));
+    up(&mut h, (at.0 + 1, at.1));
+    assert!(h.app.overlays.is_open(OverlayKind::FilterDialog), "the popup, as without a selection");
+    let mut h = console(columns(), rows());
+    select(&mut h, EMAIL, NAME);
+    let at = head(&h, NAME);
+    down(&mut h, at);
+    up(&mut h, at);
+    assert_eq!(selected(grid(&h), 3, 4), Some((0..3, vec![NAME])));
+    // Pressed again and dragged: a console's columns move too.
+    down(&mut h, at);
+    let to = half(&h, NICK, true);
+    held(&mut h, to);
+    up(&mut h, to);
+    assert_eq!(order(&h), [ID, EMAIL, NICK, NAME]);
+}
+
+/// Past the view's edge the view scrolls that way, so a column can go to one off screen.
+#[test]
+fn a_header_drag_scrolls_past_the_edge() {
+    let many: Vec<ColumnMeta> =
+        (0..20).map(|i| ColumnMeta::new(format!("column_{i:02}"), "text".into(), ValueKind::Text, None)).collect();
+    let mut h = console(many, vec![(0..20).map(|i| s(&format!("value {i}"))).collect()]);
+    h.draw(160, 40);
+    let at = head(&h, 1);
+    down(&mut h, at);
+    up(&mut h, at);
+    down(&mut h, at);
+    // On the pane's right border, and further right, over the inspector.
+    let edge = (grid(&h).gutter_x.1 + grid(&h).view_w, grid(&h).data_y);
+    let off = (edge.0 + 5, edge.1);
+    held(&mut h, edge);
+    assert_eq!(grid(&h).x_off, 4);
+    held(&mut h, off);
+    assert_eq!((grid(&h).x_off, line(&mut h)), (8, None), "it scrolls on, and nothing would move from there");
+    for _ in 0..80 {
+        held(&mut h, off);
+    }
+    assert_eq!(grid(&h).x_off, grid(&h).x_max(), "at the right end");
+    held(&mut h, edge);
+    assert!(line(&mut h).is_some());
+    up(&mut h, edge);
+    let order = grid(&h).shown_cols(20);
+    assert_eq!((order[0], order[1], order[19]), (0, 2, 1), "{order:?}");
+    assert_eq!(grid(&h).col, 1);
+}
+
+/// While the view scrolls under the pointer, the line shows where the columns go in as the grid is
+/// laid out then: let go without moving on, they go in there.
+#[test]
+fn a_header_drag_goes_in_where_the_line_shows_after_a_scroll() {
+    let many: Vec<ColumnMeta> =
+        (0..20).map(|i| ColumnMeta::new(format!("column_{i:02}"), "text".into(), ValueKind::Text, None)).collect();
+    let mut h = console(many, vec![(0..20).map(|i| s(&format!("value {i}"))).collect()]);
+    h.draw(160, 40);
+    let at = head(&h, 1);
+    down(&mut h, at);
+    up(&mut h, at);
+    down(&mut h, at);
+    let edge = (grid(&h).gutter_x.1 + grid(&h).view_w, grid(&h).data_y);
+    let last = |h: &Harness| *grid(h).hit_cols.last().unwrap();
+    let before = last(&h).2;
+    // Until a scroll brings in a column that was not on screen.
+    for _ in 0..80 {
+        held(&mut h, edge);
+        if last(&h).2 != before {
+            break;
+        }
+    }
+    let (_, end, col) = last(&h);
+    assert_eq!(col, before + 1, "a column came into view");
+    assert_eq!(line(&mut h), Some(end.min(edge.0 - 1)), "after the one that came into view");
+    up(&mut h, edge);
+    let order = grid(&h).shown_cols(20);
+    let place = order.iter().position(|&c| c == 1).unwrap();
+    assert_eq!(order[place - 1], col, "{order:?}");
+}
+
+/// The grid's menu moves the column too, also from a console's header, and a table tab's header
+/// popup brings the query's order back once a column was moved.
+#[test]
+fn the_menus_move_the_column_and_bring_the_order_back() {
+    let mut h = console(columns(), rows());
+    h.draw(160, 40);
+    let at = head(&h, NAME);
+    h.mouse(MouseEventKind::Down(MouseButton::Right), at.0, at.1);
+    assert!(h.app.overlays.is_open(OverlayKind::ContextMenu));
+    assert_eq!(grid(&h).col, NAME, "the menu is about the header's column");
+    let screen = h.screen(160, 40);
+    assert!(screen.contains("Move column ▸"), "{screen}");
+    h.type_text("move column");
+    h.key(KeyCode::Enter);
+    assert_screen!("column_order_menu_en_120x34", Lang::En, h.draw(120, 34));
+    h.key(KeyCode::Down);
+    h.key(KeyCode::Down);
+    h.key(KeyCode::Enter);
+    assert_eq!(order(&h), [NAME, ID, EMAIL, NICK], "to the front");
+    // A table tab's header: no line for it until a column was moved.
+    let mut h = table();
+    h.draw(160, 40);
+    let line = "Columns back in the query's order";
+    let popup = |h: &mut Harness| {
+        let at = head(h, ID);
+        h.mouse(MouseEventKind::Down(MouseButton::Right), at.0, at.1);
+        h.app.column_popup_lines()
+    };
+    assert!(!popup(&mut h).iter().any(|l| l.0 == line));
+    h.key(KeyCode::Esc);
+    h.app.focus = Focus::Results;
+    name_first(&mut h);
+    h.draw(160, 40);
+    let lines = popup(&mut h);
+    assert!(lines.iter().any(|l| l.0 == line && l.1 == "Space r R"), "{lines:?}");
+    // The last line above the popup's fields.
+    h.key(KeyCode::Up);
+    assert_eq!(h.app.column_popup_focus().as_deref(), Some(line));
+    h.key(KeyCode::Enter);
+    assert!(grid(&h).order().is_query() && !h.app.overlays.is_open(OverlayKind::FilterDialog));
+}
+
+/// The line that shows where the columns go in.
+#[test]
+fn a_header_drag_screen() {
+    let mut h = table();
+    select(&mut h, NICK, NICK);
+    h.draw(120, 34);
+    let at = head(&h, NICK);
+    down(&mut h, at);
+    let to = half(&h, ID, true);
+    h.mouse(MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
+    assert_screen!("column_order_drag_en_120x34", Lang::En, h.draw(120, 34));
 }

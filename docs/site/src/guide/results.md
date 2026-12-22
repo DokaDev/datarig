@@ -73,6 +73,13 @@ not known, never 0. On a filtered table tab `#` also offers the planner's estima
 | `g <` / `g >` | it to the front or to the end |
 | `Space r R` | every column back to the query's order |
 
+With the mouse, drag over the headers of the columns to select them (on a console's result a click
+selects one), then drag one of the selected headers: a line shows where the columns go in when you
+let go. Past the edge of the grid the view scrolls. `Esc`, or letting go outside the results, leaves
+them where they are. A drag from a header that is not selected selects, as before. The grid's menu
+(right click) has the same moves under "Move column", and the popup of a table tab's header has a
+line that brings the query's order back once a column was moved.
+
 With whole columns selected they move together and stay selected; any other selection is dropped.
 A [hidden column](filtering.md#hidden-columns) is stepped over. The cursor stays on the column it
 moves.

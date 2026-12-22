@@ -80,6 +80,7 @@
 "table.column.only_cell" = "Only this value"
 "table.column.exclude_cell" = "Exclude this value"
 "table.column.hide" = "Hide column"
+"table.column.query_order" = "Columns back in the query's order"
 "table.column.off.stale" = "grid changed"
 "table.column.line_stale" = "Not run: the cells changed since it was shown"
 "table.column.hide_gone" = "Not hidden: this column is not shown now"

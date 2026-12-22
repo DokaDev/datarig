@@ -78,6 +78,7 @@
 "table.column.only_cell" = "이 값만"
 "table.column.exclude_cell" = "이 값 제외"
 "table.column.hide" = "열 숨기기"
+"table.column.query_order" = "열을 쿼리 순서로 되돌리기"
 "table.column.off.stale" = "그리드 바뀜"
 "table.column.line_stale" = "실행 안 함: 보인 뒤 셀이 바뀜"
 "table.column.hide_gone" = "숨기지 않음: 이 열은 지금 보이지 않음"

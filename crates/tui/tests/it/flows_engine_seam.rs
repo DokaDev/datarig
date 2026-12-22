@@ -2435,7 +2435,7 @@ fn a_cancel_on_a_server_without_performance_schema_says_up_front_when_it_closes_
     }));
     let menu = h.screen(160, 45);
     assert!(menu.contains("Fetch all, then copy ▸"), "{menu}");
-    (0..6).for_each(|_| h.key(KeyCode::Down));
+    (0..7).for_each(|_| h.key(KeyCode::Down));
     h.key(KeyCode::Enter);
     h.keys("c");
     h.sent();

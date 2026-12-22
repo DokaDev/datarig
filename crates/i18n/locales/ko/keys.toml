@@ -170,6 +170,7 @@
 "menu.show_ddl" = "DDL 보기"
 "menu.scope_names" = "복사"
 "menu.scope_templates" = "SQL 템플릿"
+"menu.scope_columns" = "열 옮기기"
 "menu.show_function_ddl" = "함수의 DDL 보기"
 "keyctx.editor.ddl" = "DDL 탭 (읽기 전용 편집기)"
 "hint.reload" = "다시 읽기"

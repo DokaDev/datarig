@@ -1063,10 +1063,14 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::Grid(G::SelectRows), "grid.select_rows", Label::ActionGridSelectRows, grid_focused),
     act(Action::Grid(G::SelectAll), "grid.select_all", Label::ActionGridSelectAll, grid_focused)
         .short(Label::MenuShortGridSelectAll),
-    mv(Action::Grid(G::MoveCol(ColMove::Left)), "grid.move_col_left", Label::ActionGridMoveColLeft, rows_shown),
-    mv(Action::Grid(G::MoveCol(ColMove::Right)), "grid.move_col_right", Label::ActionGridMoveColRight, rows_shown),
-    act(Action::Grid(G::MoveCol(ColMove::First)), "grid.move_col_first", Label::ActionGridMoveColFirst, rows_shown),
-    act(Action::Grid(G::MoveCol(ColMove::Last)), "grid.move_col_last", Label::ActionGridMoveColLast, rows_shown),
+    mv(Action::Grid(G::MoveCol(ColMove::Left)), "grid.move_col_left", Label::ActionGridMoveColLeft, rows_shown)
+        .short(Label::MenuShortGridMoveColLeft),
+    mv(Action::Grid(G::MoveCol(ColMove::Right)), "grid.move_col_right", Label::ActionGridMoveColRight, rows_shown)
+        .short(Label::MenuShortGridMoveColRight),
+    act(Action::Grid(G::MoveCol(ColMove::First)), "grid.move_col_first", Label::ActionGridMoveColFirst, rows_shown)
+        .short(Label::MenuShortGridMoveColFirst),
+    act(Action::Grid(G::MoveCol(ColMove::Last)), "grid.move_col_last", Label::ActionGridMoveColLast, rows_shown)
+        .short(Label::MenuShortGridMoveColLast),
     act(Action::Grid(G::ResetCols), "grid.reset_cols", Label::ActionGridResetCols, rows_shown),
     act(Action::GridSearch(S::Open { forward: true }), "grid.search", Label::ActionGridSearch, grid_rows_focused),
     act(

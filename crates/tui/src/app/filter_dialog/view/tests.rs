@@ -87,7 +87,7 @@ pub(crate) fn dialog() -> FilterDialog {
         tally: None,
         counting: None,
         exact: HashMap::new(),
-        column_lines: Some(ColumnLines { col: "email".into(), values: None }),
+        column_lines: Some(ColumnLines { col: "email".into(), values: None, moved: false }),
         popup_w: 50,
     }
 }

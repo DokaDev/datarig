@@ -133,6 +133,8 @@ impl App {
                     KeyUse::Ignore => {}
                     // `Esc` while a tab is dragged only puts it back.
                     KeyUse::Press if k.code == KeyCode::Esc && !self.modal_open() && self.cancel_tab_drag() => {}
+                    // Columns held by the mouse are let go where they are.
+                    KeyUse::Press if k.code == KeyCode::Esc && !self.modal_open() && self.cancel_columns_drag() => {}
                     // A tab moved by keys takes its keys.
                     KeyUse::Press | KeyUse::Repeat if !self.modal_open() && self.tab_grab_key(&k) => {}
                     u => self.handle_key(k, u == KeyUse::Repeat),
@@ -1134,6 +1136,9 @@ impl App {
                 self.left_click(m, inside(l.divider) && l.divider.height > 0);
             }
             MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(Drag::Columns(d)) = self.pointer.drag {
+                    return self.columns_drag_to(d, x, y);
+                }
                 if let Some(Drag::Header(p)) = self.pointer.drag
                     && !self.header_drag(p)
                 {
@@ -1146,6 +1151,9 @@ impl App {
             MouseEventKind::Up(MouseButton::Left) => {
                 let pressed = self.pointer.drag;
                 self.tab_drag_release(x, y);
+                if let Some(Drag::Columns(d)) = pressed {
+                    return self.columns_release(d, x, y);
+                }
                 self.pointer.drag = None;
                 self.pointer.drag_at = None;
                 self.detail_release(x, y);
@@ -1348,6 +1356,11 @@ impl App {
             }
             // No cell shown (every column hidden): nothing to select or drag.
             if self.grid_no_cell() {
+                return;
+            }
+            // The header of a column selected whole: the columns selected are held by it, and move
+            // with the pointer ([`App::columns_press`]).
+            if !m.modifiers.contains(KeyModifiers::SHIFT) && self.columns_press(x, y) {
                 return;
             }
             // A table tab's header name or type: armed, the column's popup on the release over
