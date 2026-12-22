@@ -3,6 +3,8 @@
 //! column it comes from), the statements written by `edit`, and the Apply in one transaction.
 
 mod common;
+#[path = "../../../core/tests/template_live/mod.rs"]
+mod template_live;
 
 use common::*;
 use datarig_core::driver::keys::KeyCatalog;
@@ -429,4 +431,28 @@ async fn text_with_a_nul_is_written_whole_in_a_utf16_file() {
     let insert = sql_insert(D, &target, &cols, &[row]);
     r.run(&insert).await;
     assert_eq!(hex("copy"), "630000006400", "{insert}");
+}
+
+/// The explorer's statements to fill in: a place left in one, alone or beside a value, is refused and
+/// changes no row, on a table with a primary key and on one without.
+#[tokio::test]
+async fn templates_change_no_row_until_they_are_filled_in() {
+    let dir = Scratch::new("edit-templates");
+    let sql = "CREATE TABLE keyed(id INT PRIMARY KEY, name TEXT, n NUMERIC(10, 2));
+         CREATE TABLE loose(id INT, name TEXT, n NUMERIC(10, 2));";
+    let path = dir.db("f.db", sql);
+    let mut r = Read::open(&profile(&path), false).await;
+    for name in ["keyed", "loose"] {
+        let structure = r.structure(name).await;
+        let run = async |sql: String| {
+            let id = r.id();
+            execute_in(&r.session, id, &[&sql], None, PagingMode::Hold);
+            match answer(&mut r.rx, id).await.pop() {
+                Some(DbEvent::Failed { error, .. }) => Err(error),
+                Some(DbEvent::Page { rows, .. }) => Ok(rows),
+                _ => Ok(Vec::new()),
+            }
+        };
+        template_live::change_no_row_until_filled_in(D, "main", name, &structure, run).await;
+    }
 }
