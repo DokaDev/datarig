@@ -58,6 +58,7 @@
 //! limit = 100             # a cap on the rows it reads; none: no cap
 //! hidden = ["notes"]      # the columns hidden from its grid; none: the table's saved ones
 //! invisible = true        # its invisible columns are read too; none: the table's saved choice
+//! columns = ["b", "a"]    # its columns as its grid shows them; none: the table's saved order
 //!
 //! [[tabs]]
 //! id = "e5f6…"
@@ -89,16 +90,16 @@
 //! profile = "3f0b8f5e-…"
 //! ```
 //!
-//! The `ddl`, `relations` and `file` kinds, the explorer's `hidden` and `width`, and a table tab's `filter`,
-//! `order`, `limit`, `hidden` and `invisible` came within version 3: an earlier build keeps such a tab as one of a kind it does
-//! not know, and those keys as keys it does not know (below). A table tab's query is the
-//! filter, order and limit it applied; it is read back into the tab, never run by itself, and
-//! checked again as any filter is when the tab runs (the file may have been edited by hand).
-//! A table tab's `hidden` and `invisible` are its own view of the table's columns; a tab
-//! without them (an earlier build's) takes the table's saved view. A `filter`, `order`,
-//! `limit`, `hidden` or `invisible` that cannot be read is left out of the tab, said
-//! ([`Loaded::unread_queries`]) and kept in the file as it was until the tab writes that key
-//! over it: unknown is not absent.
+//! The `ddl`, `relations` and `file` kinds, the explorer's `hidden` and `width`, and a table tab's
+//! `filter`, `order`, `limit`, `hidden`, `invisible` and `columns` came within version 3: an
+//! earlier build keeps such a tab as one of a kind it does not know, and those keys as keys it does
+//! not know (below). A table tab's query is the filter, order and limit it applied; it is read back
+//! into the tab, never run by itself, and checked again as any filter is when the tab runs (the
+//! file may have been edited by hand). A table tab's `hidden`, `invisible` and `columns` are its
+//! own view of the table's columns; a tab without them (an earlier build's) takes the table's saved
+//! view. A `filter`, `order`, `limit`, `hidden`, `invisible` or `columns` that cannot be read is
+//! left out of the tab, said ([`Loaded::unread_queries`]) and kept in the file as it was until the
+//! tab writes that key over it: unknown is not absent.
 //!
 //! Version 2 added `console`, the `table` kind and `results`; version 3
 //! a query tab's `context` (its database and schema). A file of an earlier
@@ -227,6 +228,9 @@ pub struct TabState {
     /// Whether a table tab reads its table's invisible columns too (`None`: not written, the
     /// table's saved choice).
     pub invisible: Option<bool>,
+    /// The names of a table tab's columns in the order its grid shows them, empty for the
+    /// query's order (`None`: not written, the table's saved order).
+    pub columns: Option<Vec<String>>,
     /// A file tab's file.
     pub file: Option<FileTab>,
     /// A Relations tab's earlier starts (its starting table is [`TabState::table`]).
@@ -283,9 +287,9 @@ pub struct Loaded {
     /// The file's version when it is later than this build's ([`VERSION`]): what this version
     /// knows of it was read, and it must not be written ([`save`] refuses).
     pub newer: Option<i64>,
-    /// Table tabs with a `filter`, `order`, `limit`, `hidden` or `invisible` that could not be
-    /// read: those keys are left out of the tab (the rest comes back) and kept in the file as
-    /// they are until the tab writes them again ([`merge`]).
+    /// Table tabs with a `filter`, `order`, `limit`, `hidden`, `invisible` or `columns` that could
+    /// not be read: those keys are left out of the tab (the rest comes back) and kept in the file
+    /// as they are until the tab writes them again ([`merge`]).
     pub unread_queries: u64,
 }
 
@@ -424,7 +428,7 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
         let at = |i: usize| int(cursor.and_then(|c| c.get(i)));
         // A table tab's query: each key read when it can be, else left out (and counted).
         let (mut filter, mut order, mut limit) = (None, Vec::new(), None);
-        let (mut hidden, mut invisible) = (None, None);
+        let (mut hidden, mut invisible, mut columns) = (None, None, None);
         if kind == TabKind::Table {
             let mut unread = false;
             if let Some(v) = t.get("filter") {
@@ -446,8 +450,14 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
                 }
             }
             if let Some(v) = t.get("hidden") {
-                match read_hidden(v) {
+                match read_names(v) {
                     Some(h) => hidden = Some(h),
+                    None => unread = true,
+                }
+            }
+            if let Some(v) = t.get("columns") {
+                match read_names(v) {
+                    Some(c) => columns = Some(c),
                     None => unread = true,
                 }
             }
@@ -482,6 +492,7 @@ fn parse(text: &str) -> Result<(WorkspaceState, u64, u64), Fault> {
             limit,
             hidden,
             invisible,
+            columns,
             file,
             walk: (kind == TabKind::Relations)
                 .then(|| Walk { back: starts(t.get("back")), forward: starts(t.get("forward")) }),
@@ -548,8 +559,9 @@ fn read_limit(v: &toml::Value) -> Option<u64> {
     v.as_integer().filter(|n| *n > 0).map(|n| n as u64)
 }
 
-/// A table tab's `hidden`: a list of column names; `None` when it is not a list of texts.
-fn read_hidden(v: &toml::Value) -> Option<Vec<String>> {
+/// A table tab's `hidden` or `columns`: a list of column names; `None` when it is not a list of
+/// texts.
+fn read_names(v: &toml::Value) -> Option<Vec<String>> {
     v.as_array()?.iter().map(|n| n.as_str().map(str::to_string)).collect()
 }
 
@@ -582,7 +594,7 @@ fn unread_query_key(key: &str, v: &toml::Value) -> bool {
         "filter" => read_filter(v).is_none(),
         "order" => read_order(v).is_none(),
         "limit" => read_limit(v).is_none(),
-        "hidden" => read_hidden(v).is_none(),
+        "hidden" | "columns" => read_names(v).is_none(),
         "invisible" => !v.is_bool(),
         _ => false,
     }
@@ -622,7 +634,7 @@ pub fn save(state: &Path, s: &WorkspaceState) -> io::Result<()> {
 const TOP_KEYS: [&str; 4] = ["version", "active", "explorer", "tabs"];
 const EXPLORER_KEYS: [&str; 6] =
     ["expanded_folders", "connections_collapsed", "scripts_expanded", "script_folders", "hidden", "width"];
-const TAB_KEYS: [&str; 26] = [
+const TAB_KEYS: [&str; 27] = [
     "id",
     "kind",
     "script",
@@ -649,10 +661,11 @@ const TAB_KEYS: [&str; 26] = [
     "forward",
     "hidden",
     "invisible",
+    "columns",
 ];
 /// The keys of a table tab's query and view: one this version cannot read is written back as
 /// it was while the tab does not write it ([`merge`]).
-const QUERY_KEYS: [&str; 5] = ["filter", "order", "limit", "hidden", "invisible"];
+const QUERY_KEYS: [&str; 6] = ["filter", "order", "limit", "hidden", "invisible", "columns"];
 const RESULTS_KEYS: [&str; 3] = ["share", "hidden", "maximized"];
 const CONTEXT_KEYS: [&str; 2] = ["database", "schema"];
 
@@ -923,6 +936,9 @@ fn tab_table(t: &TabState) -> toml_edit::Table {
     }
     if let Some(i) = t.invisible {
         tt["invisible"] = toml_edit::value(i);
+    }
+    if let Some(c) = &t.columns {
+        tt["columns"] = toml_edit::value(c.iter().map(String::as_str).collect::<toml_edit::Array>());
     }
     tt
 }

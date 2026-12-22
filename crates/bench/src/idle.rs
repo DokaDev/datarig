@@ -127,6 +127,7 @@ impl Home {
                             walk: None,
                             hidden: None,
                             invisible: None,
+                            columns: None,
                         })
                         .map_err(|e| e.to_string())
                 })
@@ -155,6 +156,7 @@ impl Home {
                     walk: None,
                     hidden: None,
                     invisible: None,
+                    columns: None,
                 });
             }
             let ws = WorkspaceState { active: 0, explorer: ExplorerState::default(), tabs, unknown_tabs: Vec::new() };

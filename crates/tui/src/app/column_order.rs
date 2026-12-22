@@ -1,5 +1,7 @@
 //! The order a grid shows its columns in, changed by the user: a view of the result only. The
 //! query, its rows and what an edit writes stay as they are ([`crate::widgets::grid::ColOrder`]).
+//! A table tab's is kept with its hidden columns ([`super::table_view`]), a console's as long as
+//! its result.
 
 use super::*;
 use crate::widgets::grid::{ColMove, ColOrder};
@@ -32,6 +34,7 @@ impl App {
             self.selecting_done();
         }
         self.grid_search_columns_changed(id);
+        self.keep_order(id);
         true
     }
 }

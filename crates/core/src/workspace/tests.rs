@@ -41,6 +41,7 @@ fn sample() -> WorkspaceState {
                 walk: None,
                 hidden: None,
                 invisible: None,
+                columns: None,
             },
             TabState {
                 id: new_id(),
@@ -62,6 +63,7 @@ fn sample() -> WorkspaceState {
                 walk: None,
                 hidden: None,
                 invisible: None,
+                columns: None,
             },
             TabState {
                 id: new_id(),
@@ -86,6 +88,7 @@ fn sample() -> WorkspaceState {
                 walk: None,
                 hidden: None,
                 invisible: None,
+                columns: None,
             },
         ],
         unknown_tabs: Vec::new(),
@@ -236,6 +239,7 @@ fn a_table_tabs_hidden_columns_and_invisible_choice_round_trip() {
         walk: None,
         hidden,
         invisible,
+        columns: None,
     };
     let s = WorkspaceState {
         tabs: vec![
@@ -304,6 +308,48 @@ fn a_tab_view_that_cannot_be_read_is_left_out_and_kept() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A table tab's `columns` (the order its grid shows them in): written when the tab has one, the
+/// query's order as an empty list, nothing when it says nothing; one that cannot be read is left
+/// out of the tab, counted, and kept in the file until the tab writes it.
+#[test]
+fn a_tabs_column_order_round_trips_and_an_unreadable_one_is_kept() {
+    let dir = temp_dir("columns");
+    let p = ProfileId::new();
+    let entry = |keys: &str| {
+        format!(
+            "version = 3\nactive = 0\n\n[[tabs]]\nid = \"cccc\"\nkind = \"table\"\nprofile = \"{p}\"\n\
+             schema = \"shop\"\ntable = \"users\"\n{keys}\n"
+        )
+    };
+    let cases: [(&str, Option<Vec<String>>, u64); 5] = [
+        ("columns = [\"b\", \"a\"]", Some(vec!["b".into(), "a".into()]), 0),
+        ("columns = []", Some(Vec::new()), 0),
+        ("", None, 0),
+        ("columns = \"b\"", None, 1),
+        ("columns = [\"b\", 1]", None, 1),
+    ];
+    for (keys, want, unread) in cases {
+        fs::write(dir.join(FILE), entry(keys)).unwrap();
+        let l = load(&dir);
+        assert_eq!((l.state.tabs.len(), l.unread_queries), (1, unread), "{keys}");
+        assert_eq!(l.state.tabs[0].columns, want, "{keys}");
+        save(&dir, &l.state).unwrap();
+        let text = fs::read_to_string(dir.join(FILE)).unwrap();
+        assert_eq!(text.contains("columns ="), !keys.is_empty(), "{keys}: {text}");
+        if unread == 0 {
+            assert_eq!(load(&dir).state, l.state, "{keys}");
+        } else {
+            assert_eq!(load(&dir).unread_queries, 1, "kept as it was: {text}");
+        }
+    }
+    // The tab's own order written over the one that could not be read.
+    let mut s = load(&dir).state;
+    s.tabs[0].columns = Some(vec!["c".into()]);
+    save(&dir, &s).unwrap();
+    assert_eq!(load(&dir).state.tabs[0].columns, Some(vec!["c".into()]));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn ddl_tabs_round_trip_with_their_objects() {
     use crate::driver::ddl::{DdlObject, RoutineKind};
@@ -335,6 +381,7 @@ fn ddl_tabs_round_trip_with_their_objects() {
         walk: None,
         hidden: None,
         invisible: None,
+        columns: None,
     };
     let s = WorkspaceState {
         tabs: vec![
@@ -393,6 +440,7 @@ fn relations_tabs_round_trip_with_their_walk() {
         }),
         hidden: None,
         invisible: None,
+        columns: None,
     };
     let s = WorkspaceState { tabs: vec![tab], ..WorkspaceState::default() };
     save(&dir, &s).unwrap();
@@ -924,6 +972,7 @@ fn a_file_tab(path: &str, seen: Option<Seen>, unsaved: bool) -> TabState {
         walk: None,
         hidden: None,
         invisible: None,
+        columns: None,
     }
 }
 

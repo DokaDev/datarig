@@ -85,8 +85,13 @@ cancelled.
   and pastes, `/`, the first cell of a new row, the inspector's Row tab, an export of the selection.
 - What is about the whole result or table keeps the query's order: an [export](export.md) of the
   result (the dialog says so once a column was moved), the columns popup, Advanced, the chart.
-- A table tab keeps the order when its rows are read again with the same columns (a sort, a
-  filter, a refresh). A console's result has the query's order again when its statement runs again.
+- A table tab keeps its order: over a sort, a filter or a refresh, and across a restart. Each tab
+  of a table has its own; the last change in any of them is what a new tab of the table starts
+  from, and a copy of a tab starts from the tab it copies. The order is kept by name: a column
+  added to the table goes right after the one before it, and one that was renamed counts as added.
+  A table of more than 1000 columns keeps its order for the session only.
+- A console's result keeps its order as long as the result is there; its statement run again shows
+  the query's order.
 
 ## Colours of values
 

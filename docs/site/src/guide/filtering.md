@@ -550,15 +550,18 @@ other open tab of it as it is, and the undo of a tab only takes back that tab's 
 same goes for reading a MySQL or MariaDB table's invisible columns (`Space r u`). The last change
 in any tab of a table is also kept as the table's saved choice (its connection, database, schema
 and name): a new tab of the table starts from it, a copy of a tab (`Space t d`) starts from the
-tab it copies, and a closed tab you bring back (`Space t u`) from what it had.
+tab it copies, and a closed tab you bring back (`Space t u`) from what it had. The
+[order of the columns](results.md#moving-columns) goes the same way.
 
-Each table tab's hidden columns and invisible-columns choice come back with it after a restart
+Each table tab's hidden columns, column order and invisible-columns choice come back with it after a restart
 (the workspace file keeps them with the tab; a tab saved by an earlier version takes the table's
 saved choice). The saved choices are kept in the file `table-view.toml` of the state directory,
 readable by you only (mode 0600 on Unix). A name the table no longer has is left out once the
 table's catalogue has been read. When that file cannot be read, the saved choices are kept for
 the session only and it says so once; datarig never writes over that file. The file keeps the
-last 500 tables and up to 1000 names per table.
+last 500 tables and up to 1000 names per table. While it holds a column order, datarig 0.57 and
+earlier say that the file is from a newer version and leave it alone; with every order taken back
+(`Space r R`) they read it again.
 
 ## What runs is what you see
 

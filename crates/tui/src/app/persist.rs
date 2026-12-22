@@ -266,9 +266,13 @@ impl App {
             tab.pane = pane;
             // Its database (another database's table); its schema is the default.
             tab.context = datarig_core::driver::SessionContext { database: t.database.clone(), schema: None };
-            // The columns it hid and whether it read the invisible ones; what the file does not
-            // say is its table's saved view, taken when first needed.
-            tab.doc.columns = super::table_view::TabColumns { hidden: t.hidden.clone(), invisible: t.invisible };
+            // The columns it hid, their order and whether it read the invisible ones; what the file
+            // does not say is its table's saved view, taken when first needed.
+            tab.doc.columns = super::table_view::TabColumns {
+                hidden: t.hidden.clone(),
+                invisible: t.invisible,
+                order: t.columns.clone(),
+            };
             // Its filter and order back in the tab, as applied and not run.
             if t.filter.is_some() || !t.order.is_empty() || t.limit.is_some() {
                 let name = TableName { database: t.database.clone(), schema: schema.clone(), name: name.clone() };
@@ -378,7 +382,7 @@ impl App {
             .tabs
             .iter()
             .map(|t| (t, t.doc.table_query.as_ref().map(|q| q.applied()), self.tab_columns_state(t.id)))
-            .map(|(t, q, (hidden, invisible))| TabState {
+            .map(|(t, q, columns)| TabState {
                 id: t.doc.console_id.clone(),
                 kind: match (&t.doc.table, &t.doc.script) {
                     _ if t.doc.file.is_some() => workspace::TabKind::File,
@@ -414,8 +418,9 @@ impl App {
                     .map(|q| q.order.iter().filter(|k| k.origin == KeyOrigin::User).cloned().collect())
                     .unwrap_or_default(),
                 limit: q.and_then(|q| q.limit),
-                hidden,
-                invisible,
+                hidden: columns.hidden,
+                invisible: columns.invisible,
+                columns: columns.order,
                 file: App::file_state(t),
                 walk: t.doc.relations.as_ref().map(|r| {
                     let pairs =
