@@ -59,6 +59,12 @@ impl RelationKind {
         }
     }
 
+    /// Rows are written to it by its name: a table of any kind. Whether a view's can be is not known
+    /// here, and a materialised view's never are.
+    pub fn takes_rows(self) -> bool {
+        matches!(self, RelationKind::Table | RelationKind::PartitionedTable | RelationKind::ForeignTable)
+    }
+
     /// It has storage of its own whose size and rows the server estimates.
     pub fn has_storage(self) -> bool {
         matches!(self, RelationKind::Table | RelationKind::PartitionedTable | RelationKind::MaterializedView)

@@ -9,6 +9,9 @@
 //! before and after each test. The tests run one at a time
 //! ([`SERIAL`]).
 
+#[path = "../../../core/tests/template_live/mod.rs"]
+mod template_live;
+
 use datarig_core::driver::keys::KeyCatalog;
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
@@ -238,6 +241,9 @@ const FIXTURE: &[&str] = &[
          west varchar(20) COLLATE SQL_Latin1_General_CP850_CI_AS NULL, \
          n int NULL)",
     "INSERT INTO zz_edit.zz_server_pages (n) VALUES (1), (2)",
+    "CREATE TABLE zz_edit.zz_tpl_keyed (\
+         id int NOT NULL CONSTRAINT zz_tpl_keyed_pk PRIMARY KEY, name nvarchar(20) NULL, n decimal(10, 2) NULL)",
+    "CREATE TABLE zz_edit.zz_tpl_loose (id int NULL, name nvarchar(20) NULL, n decimal(10, 2) NULL)",
     "CREATE TABLE zz_edit.zz_twin (id int NOT NULL CONSTRAINT zz_twin_pk PRIMARY KEY, n int NULL)",
     "INSERT INTO zz_edit.zz_twin VALUES (1, 1)",
 ];
@@ -248,7 +254,8 @@ const DROP: &str = "IF OBJECT_ID(N'zz_edit.zz_hist', N'U') IS NOT NULL \
      DROP VIEW IF EXISTS zz_edit.zz_view; \
      DROP TABLE IF EXISTS zz_edit.zz_keyed, zz_edit.zz_unique, zz_edit.zz_nullable, zz_edit.zz_loose, zz_edit.zz_twins, \
          zz_edit.zz_audited, zz_edit.zz_log, zz_edit.zz_hist, zz_edit.zz_hist_history, zz_edit.zz_pages, \
-         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin; \
+         zz_edit.zz_sized, zz_edit.zz_dated, zz_edit.zz_coded, zz_edit.zz_coded_key, zz_edit.zz_server_pages, zz_edit.zz_twin, \
+         zz_edit.zz_tpl_keyed, zz_edit.zz_tpl_loose; \
      DROP TYPE IF EXISTS zz_edit.zz_code; \
      DROP TYPE IF EXISTS zz_edit.zz_short; \
      IF SCHEMA_ID(N'zz_edit') IS NOT NULL EXEC (N'DROP SCHEMA zz_edit')";
@@ -1176,6 +1183,20 @@ async fn an_edit_after_a_typed_use_writes_into_the_tables_own_database() {
         twin.run(DROP_TWIN).await;
         if let Err(panic) = result {
             std::panic::resume_unwind(panic);
+        }
+    })
+    .await;
+}
+
+/// The explorer's statements to fill in: a place left in one, alone or beside a value, is refused by
+/// the server and changes no row, on a table with a primary key and on one without.
+#[tokio::test]
+async fn templates_change_no_row_until_they_are_filled_in() {
+    with_fixture("templates_change_no_row_until_they_are_filled_in", async |e, _| {
+        for name in ["zz_tpl_keyed", "zz_tpl_loose"] {
+            let structure = e.structure(name).await;
+            let run = async |sql: String| e.q.try_run(&sql).await.map(|(_, rows)| rows);
+            template_live::change_no_row_until_filled_in(D, "zz_edit", name, &structure, run).await;
         }
     })
     .await;

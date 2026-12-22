@@ -13,6 +13,9 @@
 //! through a dialer (`transport::TcpDialer`), as they do through an SSH tunnel; CI runs the
 //! suite both ways.
 
+#[path = "../../../core/tests/template_live/mod.rs"]
+mod template_live;
+
 use datarig_core::driver::{
     CancelFailure, Cell, ConnectOptions, DbCommand, DbError, DbEvent, Driver, EditFormat, ExplainFormat, MySqlEdit,
     PagingMode, PingError, Session, SessionRole, StatementInfo, TxRule, ValueKind,
@@ -10498,4 +10501,30 @@ async fn float_m_d_values_typed_as_shown_are_stored_unchanged() {
         assert_eq!(again, shown, "{ty}: shown the same");
     }
     side.disconnect().await.unwrap();
+}
+
+/// The explorer's statements to fill in: a place left in one, alone or beside a value, is refused by
+/// the server and changes no row, on a table with a primary key and on one without.
+#[tokio::test(flavor = "multi_thread")]
+async fn templates_change_no_row_until_they_are_filled_in() {
+    let Some((url, admin)) = urls("templates_change_no_row_until_they_are_filled_in") else { return };
+    let mode = MySqlMode::default();
+    let d = if mariadb(&url).await { Dialect::MariaDb(mode) } else { Dialect::MySql(mode) };
+    let mut c = Conn::open(&url, SessionRole::Query, false, "tpl").await;
+    let mut m = Conn::open(&url, SessionRole::Meta, false, "tplm").await;
+    let mut id = 0;
+    for (what, key) in [("tpl_keyed", " PRIMARY KEY"), ("tpl_loose", "")] {
+        let ddl = format!("CREATE TABLE {{t}} (id INT{key}, name VARCHAR(20), n DECIMAL(10, 2))");
+        let t = Table::make(&admin, what, &[&ddl]).await;
+        let structure = structure_of(&mut m, &t.name).await.unwrap();
+        let run = async |sql: String| {
+            id += 1;
+            match c.run(id, &[&sql]).await.pop() {
+                Some(DbEvent::Failed { error, .. }) => Err(error),
+                Some(DbEvent::Page { rows, .. }) => Ok(rows),
+                _ => Ok(Vec::new()),
+            }
+        };
+        template_live::change_no_row_until_filled_in(d, "shop", &t.name, &structure, run).await;
+    }
 }

@@ -10,6 +10,8 @@
 mod pg_clean;
 #[allow(dead_code)]
 mod pg_proxy;
+#[path = "../../../core/tests/template_live/mod.rs"]
+mod template_live;
 
 use datarig_core::driver::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, Cell, ColumnMeta, ConnectOptions, DbCommand, DbError, DbEvent,
@@ -759,4 +761,24 @@ async fn an_apply_whose_commit_a_cancel_stops_applies_nothing_and_leaves_no_bloc
     // No block left behind: the next statement runs, and the row is as it was.
     let rows = c.rows(&select).await;
     assert_eq!(rows, [[Some("1".to_string()), Some("old".to_string())]]);
+}
+
+/// The explorer's statements to fill in: a place left in one, alone or beside a value, is refused by
+/// the server and changes no row, on a table with a primary key and on one without.
+#[tokio::test(flavor = "multi_thread")]
+async fn templates_change_no_row_until_they_are_filled_in() {
+    let Some(url) = pg_url("templates_change_no_row_until_they_are_filled_in") else { return };
+    let mut c = Conn::open(&url, SessionRole::Query, false).await;
+    for (tag, key) in [("tpl_keyed", " PRIMARY KEY"), ("tpl_loose", "")] {
+        let name = table(tag);
+        let _drop = Guard(url.clone(), format!("DROP TABLE IF EXISTS public.{name}"));
+        c.ok(&format!("CREATE TABLE public.{name} (id int{key}, name text, n numeric(10, 2))")).await;
+        let (_, structure) = meta(&url, &name).await;
+        let run = async |sql: String| match c.run_with(&sql, TxRule::Auto).await {
+            DbEvent::Failed { error, .. } => Err(error),
+            DbEvent::Page { rows, .. } => Ok(rows),
+            _ => Ok(Vec::new()),
+        };
+        template_live::change_no_row_until_filled_in(Dialect::Postgres, "public", &name, &structure, run).await;
+    }
 }
