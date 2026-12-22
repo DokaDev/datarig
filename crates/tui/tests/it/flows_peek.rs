@@ -758,3 +758,36 @@ fn a_sql_server_or_sqlite_peek_on_a_session_of_its_own_is_refused_where_it_could
     let screen = h.screen(220, 40);
     assert!(screen.contains("a setting run in this tab (TEXTSIZE, IMPLICIT_TRANSACTIONS)"), "{screen}");
 }
+
+/// What an engine that types each value (SQLite) says of the storage classes of a peek's values
+/// is kept with its rows, whichever session read them: the tab's, or one of the peek's own.
+#[test]
+fn a_peek_keeps_the_storage_classes_said_with_its_rows() {
+    use datarig_core::driver::{CellKind, CellRule, StorageClass, StorageClasses, ValueKind};
+    let answer = || {
+        let cells = CellRule::ByClass { text: CellKind::Plain, flag: false };
+        let column = ColumnMeta { cells, ..ColumnMeta::new("v".into(), String::new(), ValueKind::Other, None) };
+        // The second value is text that spells a number.
+        let classes = Some(StorageClasses(vec![(1, 0, StorageClass::Text)]));
+        PeekedRows { columns: vec![column], rows: vec![vec![s("7")], vec![s("8")]], more: false, classes }
+    };
+    let kinds = |h: &Harness| {
+        let peek = h.app.tab().peek.as_deref().expect("a peek is open");
+        let datarig_tui::app::peek::PeekState::Rows(rs) = &peek.state else { panic!("the rows came") };
+        let kind = |r: usize, v: &str| rs.columns[0].meta.cell_kind(v, || rs.class(r, 0, v));
+        [kind(0, "7"), kind(1, "8")]
+    };
+    let mut h = orders(Some("7"), 0);
+    h.draw(120, 40);
+    h.keys("K");
+    h.key(KeyCode::Enter);
+    h.sent();
+    peeked(&mut h, Ok(answer()));
+    assert_eq!(kinds(&h), [CellKind::Number, CellKind::Plain], "read on the tab's session");
+    let mut h = sqlite_held();
+    h.keys("K");
+    own_db(&mut h, DbEvent::Connected);
+    let id = h.app.tab().peek.as_ref().and_then(|p| p.own_generation()).unwrap();
+    own_db(&mut h, DbEvent::Peeked { id, result: Ok(answer()) });
+    assert_eq!(kinds(&h), [CellKind::Number, CellKind::Plain], "read on a session of its own");
+}
