@@ -599,3 +599,56 @@ fn a_mariadb_server_gives_its_json_plan_and_its_measured_plan() {
     h.db(tree_page(id, measured));
     assert_eq!(h.app.tab().exec.view, ResultView::Rows, "a measured plan stays text");
 }
+
+/// An `ANALYZE <statement>` typed on MariaDB is a request for a plan already: both plan keys say
+/// so, name the key that runs it and send nothing. `ANALYZE TABLE` is no such request, and MySQL
+/// has no statement of that name: a plan of either is asked as it was.
+#[test]
+fn a_typed_analyze_on_mariadb_is_a_plan_request_already() {
+    let mariadb = || {
+        let mut h = mysql();
+        for ev in server_said(true, Some((11, 4, 13))) {
+            h.meta_db("local-my", ev);
+        }
+        for ev in server_said(true, Some((11, 4, 13))) {
+            h.db(ev);
+        }
+        h
+    };
+    let press = |h: &mut Harness, sql: &str, keys: &str| {
+        edit(h, sql);
+        h.app.focus = Focus::Editor;
+        h.sent();
+        h.keys(keys);
+    };
+    for sql in [
+        "ANALYZE SELECT * FROM c",
+        "analyze format=json select * from c",
+        "ANALYZE /* why */ FORMAT = 'JSON' SELECT * FROM c",
+        "ANALYZE (SELECT 1)",
+        "ANALYZE WITH a AS (SELECT 1) SELECT * FROM a",
+        "ANALYZE UPDATE c SET city = 'x' WHERE id = 1",
+        "ANALYZE DELETE FROM c",
+        "/*!100100 ANALYZE */ SELECT * FROM c",
+    ] {
+        for keys in [" ex", " ea"] {
+            let mut h = mariadb();
+            press(&mut h, sql, keys);
+            assert!(runs(&mut h).is_empty(), "{keys} {sql}: nothing sent");
+            assert_ne!(h.overlay_kind(), Some(OverlayKind::Confirm), "{keys} {sql}: no question");
+            let line = h.status(220, 30);
+            assert!(line.contains("is an ANALYZE already: Ctrl+E runs it"), "{keys} {sql}: {line}");
+        }
+    }
+    let mut h = mariadb();
+    press(&mut h, "EXPLAIN SELECT 1", " ex");
+    assert!(h.status(220, 30).contains("is an EXPLAIN already: Ctrl+E runs it"), "{}", h.status(220, 30));
+    for sql in ["ANALYZE TABLE c", "ANALYZE LOCAL TABLE c", "ANALYZE NO_WRITE_TO_BINLOG TABLE c"] {
+        let mut h = mariadb();
+        press(&mut h, sql, " ex");
+        assert!(!h.status(220, 30).contains("already"), "{sql}: {}", h.status(220, 30));
+    }
+    let mut h = mysql();
+    let (_, sent) = keyed(&mut h, "ANALYZE SELECT 1", " ex");
+    assert_eq!(sent, "EXPLAIN FORMAT=TREE ANALYZE SELECT 1", "MySQL's own error says what is wrong");
+}

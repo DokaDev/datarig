@@ -4,7 +4,7 @@
 
 "plan.command_usage" = ":explain shows the plan of the statement under the cursor; :explain analyze runs and measures it"
 "plan.one_statement" = { one = "Explain takes one statement; the selection has {count}", other = "Explain takes one statement; the selection has {count}" }
-"plan.already_explain" = "This statement is an EXPLAIN already: {key} runs it (a plan the Plan tab reads shows there)"
+"plan.already_explain" = "This statement is an {word} already: {key} runs it (a plan the Plan tab reads shows there)"
 "plan.as_plan.hint" = "text plan · {key} view as plan"
 "plan.as_plan.hint_commands" = "text plan · {key} “view as plan”"
 "plan.as_plan.not_explain" = "View as plan works on the result of a text EXPLAIN of a statement"

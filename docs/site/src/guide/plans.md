@@ -12,8 +12,10 @@ PostgreSQL, on MySQL 8.0.16 and later, on MariaDB, on SQLite (its steps only, wi
 | `Space e a` | `:explain analyze` | `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` | `EXPLAIN ANALYZE FORMAT=TREE` (8.0.18 and later) | `ANALYZE FORMAT=JSON` | refused | `SET STATISTICS XML ON` around it |
 
 Both work on the statement under the cursor, through the same checks as any run. An
-`EXPLAIN (FORMAT JSON …)` on PostgreSQL, or an `EXPLAIN ANALYZE` or `EXPLAIN FORMAT=TREE` on
-MySQL, that you type yourself shows as a plan the same way.
+`EXPLAIN (FORMAT JSON …)` on PostgreSQL, an `EXPLAIN ANALYZE` or `EXPLAIN FORMAT=TREE` on
+MySQL, or an `ANALYZE FORMAT=JSON` on MariaDB, that you type yourself shows as a plan the same
+way. Asking for the plan of a statement that is a plan request already (an `EXPLAIN`, or MariaDB's
+`ANALYZE <statement>`) sends nothing, and says which key runs it.
 
 A MySQL connection may reach a MariaDB server, and the reverse, and the two are asked for a plan
 in different ways. So on these connections a plan asked for before the tab's own session is open

@@ -460,9 +460,8 @@ impl App {
                 return self.flash(Notice::new(Msg::PlanOneStatement { count }, Level::Warning));
             }
         };
-        if plan::is_explain_in(&stmt, self.tab_dialect(self.tab().id)) {
-            let key = self.key_for(Action::RunStatement, Ctx::VimNormal);
-            return self.flash(Notice::new(Msg::PlanAlreadyExplain { key }, Level::Warning));
+        if let Some(n) = self.plan_already(self.tab().id, &stmt) {
+            return self.flash(n);
         }
         if self.tab_busy(self.tab().id) {
             return self.flash_busy();
@@ -483,6 +482,14 @@ impl App {
         self.run(vec![sql]);
     }
 
+    /// What says that `statement` of tab `id` is a request for a plan already
+    /// ([`plan::asks_in`]), with the key that runs it: no other request goes around it.
+    fn plan_already(&self, id: TabId, statement: &str) -> Option<Notice> {
+        let word = plan::asks_in(statement, self.tab_dialect(id))?.to_string();
+        let key = self.key_for(Action::RunStatement, Ctx::VimNormal);
+        Some(Notice::new(Msg::PlanAlreadyExplain { key, word }, Level::Warning))
+    }
+
     /// Tab `id` is on a profile whose sessions may give plans in different formats.
     fn plans_differ(&self, id: TabId) -> bool {
         let profile = self.tabs.get(id).and_then(|t| t.profile).and_then(|p| self.profile(p));
@@ -498,7 +505,8 @@ impl App {
 
     /// `statements`, about to run in tab `id` whose session said what its server is: when they
     /// are a plan asked for before it did ([`App::plan_asked`]), the plan written as that server
-    /// gives it; anything else as it is. `Err`: why that server gives no such plan.
+    /// gives it; anything else as it is. `Err`: why that server gives no such plan, or that the
+    /// statement is a request for one already on that server (MariaDB's `ANALYZE`).
     pub(super) fn plan_for_session(&mut self, id: TabId, statements: Vec<String>) -> Result<Vec<String>, Notice> {
         if !self.plan_asked(id, &statements) {
             return Ok(statements);
@@ -516,6 +524,9 @@ impl App {
             && let Some(why) = format.analyse_refused()
         {
             return refused(why);
+        }
+        if let Some(already) = self.plan_already(id, &asked.statement) {
+            return Err(already);
         }
         let Some(t) = self.tabs.get_mut(id) else { return Ok(statements) };
         let written = vec![t.as_sent(format.explain_sql(&asked.statement, asked.analyze))];

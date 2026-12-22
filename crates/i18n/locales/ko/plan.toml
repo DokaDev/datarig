@@ -2,7 +2,7 @@
 
 "plan.command_usage" = ":explain은 커서 아래 문장의 실행 계획을, :explain analyze는 실행해서 측정한 계획을 보여 줍니다"
 "plan.one_statement" = "EXPLAIN은 문장 하나만 됩니다. 선택 영역에 {count}개가 있습니다"
-"plan.already_explain" = "이미 EXPLAIN 문장입니다: {key}로 실행하세요 (계획 탭이 읽는 계획은 계획 탭에 나옵니다)"
+"plan.already_explain" = "이미 {word} 문장입니다: {key}로 실행하세요 (계획 탭이 읽는 계획은 계획 탭에 나옵니다)"
 "plan.as_plan.hint" = "텍스트 계획 · {key} 계획으로 보기"
 "plan.as_plan.hint_commands" = "텍스트 계획 · {key} “계획으로 보기”"
 "plan.as_plan.not_explain" = "계획으로 보기는 문장에 대한 텍스트 EXPLAIN의 결과에서만 됩니다"

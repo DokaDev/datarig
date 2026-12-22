@@ -690,6 +690,30 @@ pub fn is_explain_in(sql: &str, d: Dialect) -> bool {
         .is_some_and(|t| words.iter().any(|w| t.text(sql).eq_ignore_ascii_case(w)))
 }
 
+/// The word `sql`, text in dialect `d`, asks for a plan with when it is a request for one already,
+/// so that no other goes around it: `EXPLAIN` (also for its synonyms, [`is_explain_in`]), or
+/// `ANALYZE` for MariaDB's `ANALYZE [FORMAT=…] <statement>`, which runs the statement and measures
+/// it. `ANALYZE TABLE` is none, and MySQL has no `ANALYZE` of a statement.
+pub fn asks_in(sql: &str, d: Dialect) -> Option<&'static str> {
+    if is_explain_in(sql, d) {
+        return Some("EXPLAIN");
+    }
+    match d {
+        Dialect::MariaDb(_) => {}
+        Dialect::Postgres | Dialect::MySql(_) | Dialect::Sqlite | Dialect::Mssql => return None,
+    }
+    // Read with what an executable comment holds, as `is_explain_in` reads it.
+    let mut toks =
+        crate::sql::lexer::lex_in(sql, d).into_iter().filter(|t| !t.is_trivia() && t.kind != Tok::ExecComment);
+    let analyze = toks.next().is_some_and(|t| t.text(sql).eq_ignore_ascii_case("ANALYZE"));
+    let statement = toks.next().is_some_and(|t| {
+        ["FORMAT", "SELECT", "VALUES", "WITH", "INSERT", "REPLACE", "UPDATE", "DELETE", "("]
+            .iter()
+            .any(|w| t.text(sql).eq_ignore_ascii_case(w))
+    });
+    (analyze && statement).then_some("ANALYZE")
+}
+
 /// Whether statement `sql` (in dialect `d`) caps its rows itself: a `LIMIT` or a `FETCH` outside
 /// every parenthesis (a subquery's own does not count).
 pub fn limits_rows(sql: &str, d: Dialect) -> bool {
