@@ -344,7 +344,7 @@ fn what_the_server_refused_is_on_screen_only() {
             ImportError::StoredElse(StoredElse { row: 2, column: 1, sent: Some("a@x".into()), stored: None }),
             "Row 2: the server stored another value in email than the file has.",
         ),
-        (ImportError::TableChanged, "The table was changed after the file was checked"),
+        (ImportError::TableChanged, "The table, or a function it calls, was changed after the file was checked"),
         (ImportError::Database { got: "other".into() }, "another database: other"),
         (ImportError::SessionChanged, "another user, time zone or limit"),
         (ImportError::NoRollback("MyISAM".into()), "MyISAM"),
