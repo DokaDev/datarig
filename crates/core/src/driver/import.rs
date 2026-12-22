@@ -1,0 +1,235 @@
+//! What a session puts the rows of a file into a table with ([`DbCommand::Import`]), and what came
+//! of it: every row is in the table, or none is.
+//!
+//! [`DbCommand::Import`]: super::DbCommand::Import
+
+use super::structure::TableStructure;
+use super::{ColumnMeta, DbError, EditFormat};
+use crate::edit::format;
+use crate::import::{Statement, StoredElse, Target};
+use crate::sql::dialect::Dialect;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
+use tokio::sync::mpsc::{Receiver, Sender, channel, error::TryRecvError};
+
+/// How long an import waits for a lock another session holds.
+pub const IMPORT_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// How often an import that waits for the next statement looks whether it was cancelled.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// The statements on their way to the session: a file read faster than the server takes it waits.
+const ON_THE_WAY: usize = 2;
+
+/// What a session says of a table before a file is checked against it
+/// ([`DbCommand::PrepareImport`](super::DbCommand::PrepareImport)).
+#[derive(Clone, Debug)]
+pub struct ImportFacts {
+    pub structure: TableStructure,
+    /// The columns of the empty read of the table ([`Target::read`]).
+    pub columns: Vec<ColumnMeta>,
+    /// The format an import's session takes statements in, and the dialect it reads them in.
+    pub format: EditFormat,
+    pub dialect: Dialect,
+    /// The database the table is in, as the server names it; empty where a file is the database.
+    pub database: String,
+    /// The most bytes of a statement the server takes, when it has a limit.
+    pub most_bytes: Option<usize>,
+    /// The table's storage engine, when it keeps what a rollback should undo: nothing can be
+    /// imported into it.
+    pub no_rollback: Option<String>,
+    /// Who the rows are written as, and the session's time zone, where the server has them.
+    pub user: Option<String>,
+    pub time_zone: Option<String>,
+}
+
+/// What an import is held to.
+#[derive(Clone, Debug)]
+pub struct ImportPlan {
+    /// The table as the rows were checked against it.
+    pub target: Arc<Target>,
+    /// The table's columns the file fills, from 0.
+    pub filled: Vec<usize>,
+    /// What the rows were checked and the statements are written for ([`ImportFacts`]).
+    pub format: EditFormat,
+    pub dialect: Dialect,
+    pub database: String,
+}
+
+impl ImportPlan {
+    /// Whether the file gives values to a column the table numbers itself.
+    pub fn numbers(&self) -> bool {
+        self.filled.iter().any(|&i| self.target.columns.get(i).is_some_and(|c| c.numbered()))
+    }
+
+    /// Whether the table, read again as `s` inside the import's transaction, is the one the rows
+    /// were checked against.
+    pub fn still(&self, s: &TableStructure) -> Result<(), ImportError> {
+        if self.target.still(s, &*format(self.format)) { Ok(()) } else { Err(ImportError::TableChanged) }
+    }
+
+    /// Whether the session is in the database of the plan and reads its statements as they are meant.
+    pub fn same_place(&self, database: &str, format: EditFormat, dialect: Dialect) -> Result<(), ImportError> {
+        if database != self.database {
+            return Err(ImportError::Database { got: database.to_string() });
+        }
+        if (format, dialect) == (self.format, self.dialect) { Ok(()) } else { Err(ImportError::SessionChanged) }
+    }
+}
+
+/// What the reader of the file sends the session.
+#[derive(Debug)]
+pub enum ImportBatch {
+    Rows(Statement),
+    /// The file was read to its end and is the one that was checked: these many rows in all. Only
+    /// after it does the session commit.
+    End {
+        rows: u64,
+    },
+}
+
+/// The session's end of the statements ([`import_channel`]). A clone reads from the same end.
+#[derive(Clone, Debug)]
+pub struct ImportRows(Arc<Mutex<Receiver<ImportBatch>>>);
+
+/// The way from the reader of the file to the session. A sender dropped before
+/// [`ImportBatch::End`] makes the session roll back.
+pub fn import_channel() -> (Sender<ImportBatch>, ImportRows) {
+    let (tx, rx) = channel(ON_THE_WAY);
+    (tx, ImportRows(Arc::new(Mutex::new(rx))))
+}
+
+impl ImportRows {
+    /// The next batch; `None` when there is none, or `stop` says so meanwhile.
+    pub async fn next(&self, stop: impl Fn() -> bool) -> Option<ImportBatch> {
+        let mut rows = self.0.lock().await;
+        while !stop() {
+            if let Ok(batch) = tokio::time::timeout(LOOK, rows.recv()).await {
+                return batch.filter(|_| !stop());
+            }
+        }
+        None
+    }
+
+    /// [`ImportRows::next`] for a session on a thread of its own.
+    pub fn next_blocking(&self, stop: impl Fn() -> bool) -> Option<ImportBatch> {
+        while !stop() {
+            match self.0.try_lock().map(|mut rows| rows.try_recv()) {
+                Ok(Ok(batch)) => return Some(batch),
+                Ok(Err(TryRecvError::Disconnected)) => return None,
+                Ok(Err(TryRecvError::Empty)) | Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        None
+    }
+}
+
+/// How far an import is, and what it is held to: the same steps on every engine, around the
+/// statements each driver sends its own way.
+#[derive(Debug, Default)]
+pub struct ImportCount {
+    /// Rows in the statements that went well.
+    rows: u64,
+    /// The rows of the statement at the server: its first, and how many.
+    at: Option<(u64, u64)>,
+}
+
+impl ImportCount {
+    /// `s` goes to the server now.
+    pub fn sending(&mut self, s: &Statement) {
+        self.at = Some((s.first, s.rows));
+    }
+
+    /// The server answered `s` with a count of `answered` rows, and with `stored`, the values it
+    /// is asked for ([`Statement::back`]).
+    pub fn answered(
+        &mut self,
+        s: &Statement,
+        answered: u64,
+        stored: &[Vec<Option<String>>],
+    ) -> Result<(), ImportError> {
+        if answered != s.rows {
+            return Err(ImportError::Rows { sent: s.rows, answered });
+        }
+        s.stored_as_sent(stored).map_err(ImportError::StoredElse)?;
+        self.rows += answered;
+        self.at = None;
+        Ok(())
+    }
+
+    /// The file ended after `rows` rows: they are the ones that were sent.
+    pub fn end(&self, rows: u64) -> Result<(), ImportError> {
+        if self.rows == rows { Ok(()) } else { Err(ImportError::Source) }
+    }
+
+    pub fn rows(&self) -> u64 {
+        self.rows
+    }
+
+    /// The answer of an import that stopped for `why` and left `left`.
+    pub fn failed(&self, why: ImportError, left: Left) -> ImportFailure {
+        ImportFailure { why, at: self.at, left }
+    }
+}
+
+/// Why an import did not put its rows into the table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportFailure {
+    pub why: ImportError,
+    /// The rows of the statement it stopped at, when it did at one: the first, and how many.
+    pub at: Option<(u64, u64)>,
+    pub left: Left,
+}
+
+impl ImportFailure {
+    /// It stopped for `why` before a row was sent.
+    pub fn before(why: ImportError) -> Self {
+        Self { why, at: None, left: Left::Nothing }
+    }
+}
+
+/// What a failed import left behind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Left {
+    /// No row of it is in the table.
+    Nothing,
+    /// The server did not answer the commit: every row is in the table, or none is.
+    Unknown,
+    /// No row of it is in the table, but the server said while it rolled back that another table
+    /// kept what a trigger wrote there (MySQL and MariaDB: one of an engine without transactions).
+    /// The server's words.
+    Elsewhere(Vec<String>),
+}
+
+/// Why an import stopped ([`ImportFailure`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportError {
+    /// The server refused something, the connection was lost, or it was cancelled.
+    Db(DbError),
+    /// The statements ended before the file did: its reader found it changed, or gave up.
+    Source,
+    /// The server counted other rows than it was sent: a trigger or a rule may have left some out.
+    Rows { sent: u64, answered: u64 },
+    /// The server stored a value as another one.
+    StoredElse(StoredElse),
+    /// The table is not the one the rows were checked against.
+    TableChanged,
+    /// The session is in database `got`, not in the one of the table.
+    Database { got: String },
+    /// The session reads statements otherwise than the one the rows were checked for.
+    SessionChanged,
+    /// The table's storage engine keeps what a rollback should undo.
+    NoRollback(String),
+    /// The transaction was gone before the rows were in the table.
+    TransactionGone,
+}
+
+impl From<DbError> for ImportError {
+    fn from(e: DbError) -> Self {
+        Self::Db(e)
+    }
+}
+
+#[cfg(test)]
+mod tests;

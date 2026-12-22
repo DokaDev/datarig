@@ -2373,3 +2373,124 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
     setup(&url, &drops).await;
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// The imports of the tests, in schema `dbo` of `shop`.
+fn imports(url: &str) -> import_live::run::Imports<'static> {
+    let server = import_live::Server {
+        driver: &datarig_driver_mssql::MssqlDriver,
+        cfg: ConnectionConfig {
+            name: "it-mssql".into(),
+            driver: "sqlserver".into(),
+            dsn: Some(url.into()),
+            sslmode: "require".into(),
+            ..ConnectionConfig::default()
+        },
+        format: datarig_core::driver::EditFormat::Mssql,
+        d: datarig_core::sql::dialect::Dialect::Mssql,
+        schema: "dbo",
+        single_is_shown_short: false,
+        start: &[],
+    };
+    import_live::run::Imports { server, startup: Vec::new() }
+}
+
+/// Runs `test`, and drops the tables `dbo.<p>…` it made and what their partitions need, also when it
+/// fails.
+async fn dropped_after(url: &str, p: &str, test: impl Future<Output = ()>) {
+    use futures::FutureExt;
+    let ended = std::panic::AssertUnwindSafe(test).catch_unwind().await;
+    let like = p.replace('_', "[_]");
+    let tables = format!(
+        "DECLARE @sql nvarchar(max) = N''; SELECT @sql += N'DROP TABLE dbo.' + QUOTENAME(name) + N';' \
+         FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo') AND name LIKE N'{like}%'; EXEC (@sql)"
+    );
+    let part = |view: &str, what: &str, name: &str| {
+        format!("IF EXISTS (SELECT 1 FROM sys.{view} WHERE name = N'{p}{name}') DROP PARTITION {what} {p}{name}")
+    };
+    let (scheme, function) = (part("partition_schemes", "SCHEME", "ps"), part("partition_functions", "FUNCTION", "pf"));
+    setup(url, &[&tables, &scheme, &function]).await;
+    if let Err(why) = ended {
+        std::panic::resume_unwind(why);
+    }
+}
+
+/// An import puts every row into the table or none (#362), whatever stops it. Makes tables
+/// `dbo.zz_all_<pid>_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_puts_in_every_row_or_none() {
+    let Some(url) = url("an_import_puts_in_every_row_or_none") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_all_{}_", std::process::id());
+    let im = imports(&url);
+    let test = async {
+        let words = import_live::run::Words {
+            begin: "BEGIN TRANSACTION",
+            wait_briefly: "SET LOCK_TIMEOUT 300",
+            read_only: false,
+            server: true,
+        };
+        import_live::run::all_or_none(&im, &words, &p).await;
+    };
+    dropped_after(&url, &p, test).await;
+}
+
+/// What a table of SQL Server's may do to the rows of an import: a key that leaves some out, a
+/// trigger made after the check, identity numbers, partitions. Makes tables `dbo.zz_all_<pid>_…`, a
+/// partition function and a scheme, and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none() {
+    use datarig_core::driver::{DbError, ImportError};
+    use import_live::run::{ROWS, rows, text};
+    let Some(url) = url("an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_all_{}_", std::process::id());
+    let im = imports(&url);
+    let test = async {
+        let file = rows(ROWS);
+
+        im.new_table(&format!("{p}skips")).await;
+        im.sql(&format!("CREATE UNIQUE INDEX u ON dbo.{p}skips (v) WITH (IGNORE_DUP_KEY = ON)")).await;
+        let mut twice = rows(9);
+        twice.push(vec![text(10), text("row 9")]);
+        let failure = im.nothing_in(&format!("{p}skips"), im.import(&format!("{p}skips"), &twice).await).await;
+        assert_eq!(failure.why, ImportError::Rows { sent: 10, answered: 9 });
+
+        im.new_table(&format!("{p}fires")).await;
+        let (plan, statements) = im.ready(&format!("{p}fires"), &file).await;
+        im.sql(&format!("CREATE TRIGGER dbo.{p}g ON dbo.{p}fires AFTER INSERT AS ROLLBACK")).await;
+        let failure = im.nothing_in(&format!("{p}fires"), im.run(plan, &statements).await).await;
+        assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+        im.sql(&format!("DROP TRIGGER dbo.{p}g")).await;
+        let (plan, statements) = im.ready(&format!("{p}fires"), &file).await;
+        im.sql(&format!("CREATE TRIGGER dbo.{p}g ON dbo.{p}fires AFTER DELETE AS SET NOCOUNT ON")).await;
+        let failure = im.nothing_in(&format!("{p}fires"), im.run(plan, &statements).await).await;
+        assert_eq!(failure.why, ImportError::TableChanged);
+
+        // A statement goes in only while the transaction is there: alone, it does nothing.
+        im.new_table(&format!("{p}guard")).await;
+        im.sql(&format!("IF @@TRANCOUNT = 1 INSERT INTO dbo.{p}guard (n, v) VALUES (1, 'alone')")).await;
+        assert_eq!(im.rows_in(&format!("{p}guard")).await, 1);
+
+        // The numbers of the file go into an identity column. After an import that failed, and after
+        // one that went well, the table numbers its rows itself again: after the highest number either
+        // had sent, which a rollback does not take back.
+        im.sql(&format!("CREATE TABLE dbo.{p}ids (n int IDENTITY PRIMARY KEY, v varchar(40))")).await;
+        im.sql(&format!("INSERT INTO dbo.{p}ids (v) VALUES ('before')")).await;
+        let failure = im.nothing_in(&format!("{p}ids"), im.import(&format!("{p}ids"), &file).await).await;
+        assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "the key 1 is there: {failure:?}");
+        assert_eq!(im.import(&format!("{p}ids"), &[vec![text(70), text("a")]]).await, Ok(1));
+        im.sql(&format!("INSERT INTO dbo.{p}ids (v) VALUES ('after')")).await;
+        let ids = im.sql(&format!("SELECT n FROM dbo.{p}ids ORDER BY n")).await;
+        assert_eq!(ids, [[text(1)], [text(70)], [text(101)]]);
+
+        im.sql(&format!("CREATE PARTITION FUNCTION {p}pf (int) AS RANGE RIGHT FOR VALUES (2000)")).await;
+        im.sql(&format!("CREATE PARTITION SCHEME {p}ps AS PARTITION {p}pf ALL TO ([PRIMARY])")).await;
+        im.sql(&format!("CREATE TABLE dbo.{p}parts (n int PRIMARY KEY, v varchar(40)) ON {p}ps (n)")).await;
+        im.sql(&format!("INSERT INTO dbo.{p}parts VALUES (2400, 'before')")).await;
+        let failure = im.nothing_in(&format!("{p}parts"), im.import(&format!("{p}parts"), &file).await).await;
+        assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "the key 2,400 is there: {failure:?}");
+        assert_eq!(im.import(&format!("{p}parts"), &rows(2_399)).await, Ok(2_399));
+        assert_eq!(im.rows_in(&format!("{p}parts")).await, 2_400);
+    };
+    dropped_after(&url, &p, test).await;
+}

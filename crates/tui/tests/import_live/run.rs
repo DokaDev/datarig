@@ -1,0 +1,504 @@
+//! An import into a real table (#362), start to end: every row is in the table, or none is,
+//! whatever stops it. Each test's table has one row before the import, and the rows are always
+//! counted by a session opened for that count, never by the import's own.
+
+use super::{Conn, Rows, Server};
+use datarig_core::driver::{
+    ConnectOptions, DbCommand, DbError, DbEvent, ImportBatch, ImportError, ImportFacts, ImportFailure, ImportPlan,
+    Left, SessionRole, SessionStatement, import_channel,
+};
+use datarig_core::edit::{TableRef, format};
+use datarig_core::import::{Checker, Mapping, Row, Statement, Statements, Target};
+use datarig_core::profile::ConnectionConfig;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{mpsc, watch};
+
+/// The rows of a file: enough for three statements at least on every engine.
+pub const ROWS: u64 = 2_500;
+
+/// What [`all_or_none`] needs an engine's own words for.
+pub struct Words<'a> {
+    /// A transaction's start, and what a session is told to give up behind a lock with.
+    pub begin: &'a str,
+    pub wait_briefly: &'a str,
+    /// A profile may be read-only.
+    pub read_only: bool,
+    /// The server can be reached through [`Proxy`].
+    pub server: bool,
+}
+
+/// An import that was started.
+pub struct Going {
+    pub conn: Conn,
+    rows: Option<mpsc::Sender<ImportBatch>>,
+    id: u64,
+}
+
+/// The longest a test waits for the session: an import that never ends fails it.
+const MOST: Duration = Duration::from_secs(60);
+
+impl Going {
+    pub async fn send(&self, s: &Statement) {
+        self.give(ImportBatch::Rows(s.clone())).await;
+    }
+
+    pub async fn end(&self, rows: u64) {
+        self.give(ImportBatch::End { rows }).await;
+    }
+
+    async fn give(&self, batch: ImportBatch) {
+        let given = tokio::time::timeout(MOST, self.rows.as_ref().unwrap().send(batch)).await;
+        // Refused when the import ended: its answer says why.
+        let _ = given.expect("the session takes no more statements, and does not end");
+    }
+
+    /// Returns once the session took every statement sent and had the time to run them.
+    pub async fn settled(&self) {
+        let rows = self.rows.as_ref().unwrap();
+        let start = Instant::now();
+        while rows.capacity() < rows.max_capacity() {
+            assert!(start.elapsed() < MOST, "the statements are not taken");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    /// The reader of the file gives up.
+    pub fn gives_up(&mut self) {
+        self.rows = None;
+    }
+
+    /// The answer of an import that was cancelled before it started: the session stays as it was.
+    pub async fn never_started(&mut self) -> ImportFailure {
+        loop {
+            if let DbEvent::Imported { result, .. } = self.conn.next().await {
+                return *result.expect_err("it was cancelled");
+            }
+        }
+    }
+
+    /// The import's one answer. The session ends with it, and says nothing more; only one that was
+    /// cancelled before it started may stay.
+    pub async fn answer(&mut self) -> Result<u64, ImportFailure> {
+        let mut answer = None;
+        loop {
+            let cancelled = answer == Some(Err(ImportFailure::before(DbError::Cancelled.into())));
+            let most = if cancelled { Duration::from_secs(1) } else { MOST };
+            let ev = match tokio::time::timeout(most, self.conn.rx.recv()).await {
+                Ok(ev) => ev,
+                Err(_) if cancelled => return answer.unwrap(),
+                Err(_) => panic!("no end in time; the answer so far: {answer:?}"),
+            };
+            match ev {
+                Some(DbEvent::Imported { id, result }) if id == self.id && answer.is_none() => {
+                    answer = Some(result.map_err(|f| *f));
+                }
+                Some(DbEvent::Imported { .. } | DbEvent::Lost { .. }) => panic!("a second end: {ev:?}"),
+                Some(_) => {}
+                None => return answer.expect("an answer before the session ends"),
+            }
+        }
+    }
+}
+
+/// The imports of the tests, on one server.
+pub struct Imports<'a> {
+    pub server: Server<'a>,
+    /// What every session starts with (a profile's Startup SQL).
+    pub startup: Vec<SessionStatement>,
+}
+
+impl Imports<'_> {
+    pub fn table(&self, name: &str) -> TableRef {
+        TableRef { schema: self.server.schema.into(), name: name.into() }
+    }
+
+    pub fn named(&self, name: &str) -> String {
+        format(self.server.format).table(&self.table(name))
+    }
+
+    async fn open(&self, cfg: &ConnectionConfig, read_only: bool) -> Conn {
+        let opts = ConnectOptions::new(5_000, SessionRole::Query, "it-import");
+        let opts = opts.read_only(read_only).session_sql(self.startup.clone());
+        Conn::open_with(self.server.driver, cfg, SessionRole::Query, opts).await
+    }
+
+    pub async fn session(&self) -> Conn {
+        self.open(&self.server.cfg, false).await
+    }
+
+    /// Runs `sql` in a session of its own.
+    pub async fn sql(&self, sql: &str) -> Rows {
+        self.session().await.must(sql).await
+    }
+
+    /// The rows table `name` has, counted in a session opened for it.
+    pub async fn rows_in(&self, name: &str) -> u64 {
+        let rows = self.sql(&format!("SELECT COUNT(*) FROM {}", self.named(name))).await;
+        rows[0][0].as_deref().unwrap().parse().unwrap()
+    }
+
+    /// A new table `name` of a key `n` and a text `v`, with the row 0.
+    pub async fn new_table(&self, name: &str) {
+        let t = self.named(name);
+        self.sql(&format!("CREATE TABLE {t} (n int NOT NULL PRIMARY KEY, v varchar(40))")).await;
+        self.sql(&format!("INSERT INTO {t} (n, v) VALUES (0, 'before')")).await;
+    }
+
+    pub async fn facts(&self, name: &str) -> Result<ImportFacts, DbError> {
+        facts(&mut self.session().await, self.table(name)).await
+    }
+
+    /// What an import into table `name` is held to, its columns in the file's order, and the
+    /// statements for `rows`.
+    pub async fn ready(&self, name: &str, rows: &[Vec<Option<String>>]) -> (ImportPlan, Vec<Statement>) {
+        let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let sql = format(f.format);
+        let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap();
+        let mapping = Mapping::by_place(rows[0].len(), &target);
+        let mut checker = Checker::new(f.dialect, &*sql, &target, &mapping, f.most_bytes).unwrap();
+        let mut statements = Statements::new(&checker, &target);
+        let mut all = Vec::new();
+        for (n, values) in (1u64..).zip(rows) {
+            let row = Row { number: n, line: n, values: values.clone() };
+            let line = checker.line(&row).unwrap_or_else(|| panic!("{name}: {:?}", checker.found.problems));
+            all.extend(statements.push(line));
+        }
+        all.extend(statements.end());
+        let filled = mapping.pairs().map(|(i, _)| i).collect();
+        let plan =
+            ImportPlan { filled, format: f.format, dialect: f.dialect, database: f.database, target: Arc::new(target) };
+        (plan, all)
+    }
+
+    pub async fn start(&self, plan: ImportPlan) -> Going {
+        self.start_on(self.session().await, plan)
+    }
+
+    pub fn start_on(&self, mut conn: Conn, plan: ImportPlan) -> Going {
+        let (tx, rows) = import_channel();
+        conn.id += 1;
+        conn.session.send(DbCommand::Import { id: conn.id, plan: Box::new(plan), rows });
+        Going { id: conn.id, conn, rows: Some(tx) }
+    }
+
+    /// Imports `rows` into table `name`, from its check to the answer.
+    pub async fn import(&self, name: &str, rows: &[Vec<Option<String>>]) -> Result<u64, ImportFailure> {
+        let (plan, statements) = self.ready(name, rows).await;
+        self.run(plan, &statements).await
+    }
+
+    pub async fn run(&self, plan: ImportPlan, statements: &[Statement]) -> Result<u64, ImportFailure> {
+        let mut going = self.start(plan).await;
+        for s in statements {
+            going.send(s).await;
+        }
+        going.end(statements.iter().map(|s| s.rows).sum()).await;
+        going.answer().await
+    }
+
+    /// The import failed, said that nothing is left of it, and table `name` has its one row.
+    pub async fn nothing_in(&self, name: &str, got: Result<u64, ImportFailure>) -> ImportFailure {
+        let failure = got.expect_err("the import fails");
+        assert_eq!(failure.left, Left::Nothing, "{failure:?}");
+        assert_eq!(self.rows_in(name).await, 1, "rows in the table after {failure:?}");
+        failure
+    }
+}
+
+pub async fn facts(conn: &mut Conn, table: TableRef) -> Result<ImportFacts, DbError> {
+    conn.id += 1;
+    conn.session.send(DbCommand::PrepareImport { id: conn.id, table });
+    loop {
+        if let DbEvent::ImportPrepared { id, result } = conn.next().await {
+            assert_eq!(id, conn.id);
+            return result.map(|f| *f);
+        }
+    }
+}
+
+pub fn text(v: impl ToString) -> Option<String> {
+    Some(v.to_string())
+}
+
+/// `n` rows from the key 1.
+pub fn rows(n: u64) -> Vec<Vec<Option<String>>> {
+    (1..=n).map(|i| vec![text(i), text(format!("row {i}"))]).collect()
+}
+
+/// Forwards TCP connections to a server, until it is told to drop what goes one way, or to cut.
+pub struct Proxy {
+    pub port: u16,
+    pub to_server: Arc<AtomicBool>,
+    pub to_client: Arc<AtomicBool>,
+    cut: watch::Sender<bool>,
+}
+
+impl Proxy {
+    pub async fn to(server: String) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (to_server, to_client) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
+        let (cut, cutting) = watch::channel(false);
+        let ways = (to_server.clone(), to_client.clone());
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let there = tokio::net::TcpStream::connect(&server).await.unwrap();
+                let ((cr, cw), (sr, sw)) = (client.into_split(), there.into_split());
+                tokio::spawn(forward(cr, sw, ways.0.clone(), cutting.clone()));
+                tokio::spawn(forward(sr, cw, ways.1.clone(), cutting.clone()));
+            }
+        });
+        Self { port, to_server, to_client, cut }
+    }
+
+    pub fn cut(&self) {
+        let _ = self.cut.send(true);
+    }
+}
+
+async fn forward(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    pass: Arc<AtomicBool>,
+    mut cut: watch::Receiver<bool>,
+) {
+    let mut buf = vec![0; 64 << 10];
+    loop {
+        tokio::select! {
+            _ = cut.changed() => return,
+            n = from.read(&mut buf) => match n {
+                Ok(n) if n > 0 => {
+                    if pass.load(Ordering::SeqCst) && to.write_all(&buf[..n]).await.is_err() {
+                        return;
+                    }
+                }
+                _ => return,
+            },
+        }
+    }
+}
+
+/// `cfg` with its server's address (as its DSN has it) in place of a proxy's, and that address.
+fn through(cfg: &ConnectionConfig) -> (String, impl Fn(u16) -> ConnectionConfig + use<>) {
+    let dsn = cfg.dsn.clone().expect("a DSN");
+    let start = dsn.rfind('@').expect("an address") + 1;
+    let end = dsn[start..].find('/').map_or(dsn.len(), |i| start + i);
+    let (address, cfg) = (dsn[start..end].to_string(), cfg.clone());
+    (address, move |port| {
+        let dsn = format!("{}127.0.0.1:{port}{}", &dsn[..start], &dsn[end..]);
+        ConnectionConfig { dsn: Some(dsn), ..cfg.clone() }
+    })
+}
+
+/// What every engine does the same, in tables whose names start with `prefix`: the caller drops
+/// them.
+pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
+    let name = |what: &str| format!("{prefix}{what}");
+    let file = rows(ROWS);
+
+    // It goes well: every row is there, the first and the last with their values.
+    let t = name("ok");
+    im.new_table(&t).await;
+    let (plan, statements) = im.ready(&t, &file).await;
+    assert!(statements.len() >= 3, "{} statements", statements.len());
+    assert_eq!(im.run(plan, &statements).await, Ok(ROWS));
+    assert_eq!(im.rows_in(&t).await, ROWS + 1);
+    let ends = im.sql(&format!("SELECT n, v FROM {} WHERE n IN (0, 1, {ROWS}) ORDER BY n", im.named(&t))).await;
+    let row = |n: u64, v: &str| vec![text(n), text(v)];
+    assert_eq!(ends, [row(0, "before"), row(1, "row 1"), row(ROWS, &format!("row {ROWS}"))]);
+
+    // A key that is there already, in the last statement: the rows of the others go too.
+    let t = name("key");
+    im.new_table(&t).await;
+    let mut twice = rows(ROWS - 1);
+    twice.push(vec![text(0), text("after")]);
+    let (plan, statements) = im.ready(&t, &twice).await;
+    let last = statements.last().unwrap();
+    let got = im.run(plan.clone(), &statements).await;
+    let failure = im.nothing_in(&t, got).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+    assert_eq!(failure.at, Some((last.first, last.rows)));
+    let kept = im.sql(&format!("SELECT v FROM {}", im.named(&t))).await;
+    assert_eq!(kept, [[text("before")]], "the row that was there");
+
+    // The reader of the file gives up after the first statement; or ends with other rows.
+    let (plan, statements) = im.ready(&t, &file).await;
+    let mut going = im.start(plan.clone()).await;
+    going.send(&statements[0]).await;
+    going.settled().await;
+    going.gives_up();
+    let failure = im.nothing_in(&t, going.answer().await).await;
+    assert_eq!(failure.why, ImportError::Source);
+    let mut going = im.start(plan.clone()).await;
+    going.send(&statements[0]).await;
+    going.end(statements[0].rows + 1).await;
+    let failure = im.nothing_in(&t, going.answer().await).await;
+    assert_eq!(failure.why, ImportError::Source);
+
+    println!("cancel");
+    // Cancelled while it waits for the next statement, and at some moment on the way there: as it
+    // begins, reads the table or puts rows in, or before that.
+    for wait in [None, Some(0), Some(5), Some(20), Some(60)] {
+        let mut going = im.start(plan.clone()).await;
+        going.send(&statements[0]).await;
+        match wait {
+            None => going.settled().await,
+            Some(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+        }
+        going.conn.session.cancel();
+        let failure = im.nothing_in(&t, going.answer().await).await;
+        assert_eq!(failure.why, ImportError::Db(DbError::Cancelled), "waited: {wait:?}");
+    }
+
+    // Cancelled while it waits behind other commands: it never starts, and the session stays.
+    let mut conn = im.session().await;
+    for _ in 0..20 {
+        conn.id += 1;
+        conn.session.send(DbCommand::PrepareImport { id: conn.id, table: im.table(&t) });
+    }
+    let mut going = im.start_on(conn, plan.clone());
+    going.conn.session.cancel();
+    assert_eq!(im.nothing_in(&t, Err(going.never_started().await)).await.why, ImportError::Db(DbError::Cancelled));
+    going.conn.must("SELECT 1").await;
+
+    println!("close");
+    // The app closes the session: nothing is left, and no lock either.
+    let going = im.start(plan.clone()).await;
+    going.send(&statements[0]).await;
+    going.settled().await;
+    drop(going);
+    im.sql(&format!("INSERT INTO {} (n, v) VALUES (1, 'after')", im.named(&t))).await;
+    assert_eq!(im.rows_in(&t).await, 2, "the row before, and the one put in after");
+    im.sql(&format!("DELETE FROM {} WHERE n = 1", im.named(&t))).await;
+
+    println!("alter");
+    // The table gets a column between the check and the start.
+    let t = name("changed");
+    im.new_table(&t).await;
+    let (plan, statements) = im.ready(&t, &file).await;
+    im.sql(&format!("ALTER TABLE {} ADD w int", im.named(&t))).await;
+    let got = im.run(plan, &statements).await;
+    assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+
+    // While it runs, no other session changes the table; its rows come through.
+    let t = name("alter");
+    im.new_table(&t).await;
+    let (plan, statements) = im.ready(&t, &file).await;
+    let mut going = im.start(plan).await;
+    going.send(&statements[0]).await;
+    going.settled().await;
+    let mut other = im.session().await;
+    if !w.wait_briefly.is_empty() {
+        other.must(w.wait_briefly).await;
+    }
+    let altered = other.run(&format!("ALTER TABLE {} ADD w int", im.named(&t))).await;
+    assert!(altered.is_err(), "the table changed under the import");
+    for s in &statements[1..] {
+        going.send(s).await;
+    }
+    going.end(ROWS).await;
+    assert_eq!(going.answer().await, Ok(ROWS));
+    assert_eq!(im.rows_in(&t).await, ROWS + 1);
+
+    println!("lock");
+    // Nor does one that comes before the first row: either it has to wait, or the import sees it.
+    let t = name("early");
+    im.new_table(&t).await;
+    let (plan, statements) = im.ready(&t, &file).await;
+    let mut going = im.start(plan).await;
+    going.settled().await;
+    let altered = other.run(&format!("ALTER TABLE {} ADD w int", im.named(&t))).await.is_ok();
+    for s in &statements {
+        going.send(s).await;
+    }
+    going.end(ROWS).await;
+    match altered {
+        true => assert_eq!(im.nothing_in(&t, going.answer().await).await.why, ImportError::TableChanged),
+        false => assert_eq!(going.answer().await, Ok(ROWS)),
+    }
+
+    // Another session holds a key of the file: the import gives up after its wait.
+    let t = name("lock");
+    im.new_table(&t).await;
+    let (plan, statements) = im.ready(&t, &file).await;
+    let mut other = im.session().await;
+    other.must(w.begin).await;
+    other.must(&format!("INSERT INTO {} (n, v) VALUES (5, 'other')", im.named(&t))).await;
+    let start = Instant::now();
+    let got = im.run(plan, &statements).await;
+    let waited = start.elapsed();
+    other.must("ROLLBACK").await;
+    let failure = im.nothing_in(&t, got).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::LockTimeout(_))), "{failure:?}");
+    assert!((4..30).contains(&waited.as_secs()), "waited {waited:?}");
+
+    // A read-only session refuses it, and one that reaches another place.
+    let (plan, statements) = im.ready(&t, &file).await;
+    if w.read_only {
+        let mut read_only = im.open(&im.server.cfg, true).await;
+        assert_eq!(facts(&mut read_only, im.table(&t)).await.err(), Some(DbError::ReadWriteRefused));
+        let mut going = im.start_on(read_only, plan.clone());
+        going.send(&statements[0]).await;
+        going.end(statements[0].rows).await;
+        let failure = im.nothing_in(&t, going.answer().await).await;
+        assert_eq!(failure.why, ImportError::Db(DbError::ReadWriteRefused));
+    }
+    let elsewhere = ImportPlan { database: "another".into(), ..plan };
+    let got = im.run(elsewhere, &statements).await;
+    assert!(matches!(im.nothing_in(&t, got).await.why, ImportError::Database { .. }));
+
+    if w.server {
+        connection_lost(im, prefix).await;
+    }
+}
+
+/// The connection ends before the commit, while its answer is on the way, and before the commit
+/// reached the server. The last two look the same from here: every row is there, or none is.
+async fn connection_lost(im: &Imports<'_>, prefix: &str) {
+    let (address, at) = through(&im.server.cfg);
+    let file = rows(ROWS);
+    for (what, unknown, there) in [("lost", false, 1), ("answer", true, ROWS + 1), ("commit", true, 1)] {
+        let t = format!("{prefix}{what}");
+        println!("the connection: {what}");
+        im.new_table(&t).await;
+        let (plan, statements) = im.ready(&t, &file).await;
+        let proxy = Proxy::to(address.clone()).await;
+        let mut going = im.start_on(im.open(&at(proxy.port), false).await, plan);
+        for s in &statements {
+            going.send(s).await;
+        }
+        going.settled().await;
+        match what {
+            "answer" => proxy.to_client.store(false, Ordering::SeqCst),
+            "commit" => proxy.to_server.store(false, Ordering::SeqCst),
+            _ => {}
+        }
+        if unknown {
+            going.end(ROWS).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        proxy.cut();
+        if !unknown {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            going.end(ROWS).await;
+        }
+        let failure = going.answer().await.expect_err("the connection was cut");
+        // Cut before the commit, the session may see it only as it sends it.
+        if unknown {
+            assert_eq!(failure.left, Left::Unknown, "{what}: {failure:?}");
+        }
+        if failure.left == Left::Unknown {
+            assert_eq!(failure.why, ImportError::Db(DbError::CommitUnknown), "{what}");
+        }
+        // The server takes a moment to see that the connection is gone.
+        let start = Instant::now();
+        while im.rows_in(&t).await != there && start.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(im.rows_in(&t).await, there, "{what}: rows in the table");
+    }
+}

@@ -78,7 +78,7 @@ fn rows_go_together_in_one_insert() {
             r#"INSERT INTO "app"."t" ("id", "v") VALUES ('1', 'a'), ('2', 'it''s')"#,
             "INSERT INTO `app`.`t` (`id`, `v`) VALUES (1, 'a'), (2, 'it''s')",
             "INSERT INTO `app`.`t` (`id`, `v`) VALUES (1, 'a'), (2, 'it''s')",
-            r#"INSERT INTO "app"."t" ("id", "v") VALUES (1, 'a'), (2, 'it''s')"#,
+            r#"INSERT OR ABORT INTO "app"."t" ("id", "v") VALUES (1, 'a'), (2, 'it''s')"#,
             "INSERT INTO [app].[t] ([id], [v]) VALUES (1, N'a'), (2, N'it''s')",
         ]
     );

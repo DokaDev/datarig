@@ -1,0 +1,222 @@
+//! `DbCommand::PrepareImport` and `DbCommand::Import`: the rows of a file into a table, in one
+//! transaction. It locks the table first (`ACCESS SHARE`: what a read takes, and enough to keep
+//! `ALTER TABLE` away up to the commit) and reads its structure after that, before any row is
+//! sent. The statements go as simple queries, whose answer is the server's own text of the values
+//! it is asked for: a value it alone can judge is compared with the text that was sent. Dates are
+//! written in ISO for that. Everything set is `SET LOCAL`, so a pooler's server connection keeps
+//! nothing of it. Whatever the end, the session ends too.
+
+use super::{BEGIN_OWN_READ, Closed, Env, Link, Tx, columns_of, end_own, formats_of};
+use crate::connect::{db_error, is_cancel};
+use crate::meta::{READ_NAMES_AS_CATALOGUE, structure};
+use crate::route::Held;
+use datarig_core::driver::{
+    DbError, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
+    ImportPlan, ImportRows, Left,
+};
+use datarig_core::edit::{TableRef, format};
+use datarig_core::import::Target;
+use datarig_core::sql::dialect::Dialect;
+use tokio_postgres::{Client, Error, SimpleQueryMessage};
+
+/// How the server writes dates and intervals while the rows go in.
+const STYLES: &str = "SET LOCAL DateStyle = 'ISO'; SET LOCAL IntervalStyle = 'postgres'";
+
+/// Whether it still does: code of a trigger may have changed it.
+const STYLES_KEPT: &str = "SELECT pg_catalog.split_part(pg_catalog.current_setting('DateStyle'), ',', 1), \
+     pg_catalog.current_setting('IntervalStyle')";
+
+/// The session's database, user and time zone.
+const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_catalog.current_setting('TimeZone')";
+
+/// A statement's failure as the answer says it.
+fn error(e: &Error) -> DbError {
+    if is_cancel(e) { DbError::Cancelled } else { db_error(e) }
+}
+
+/// The rows of a simple query's answer, and the count of its last statement.
+fn answer(messages: Vec<SimpleQueryMessage>) -> (Vec<Vec<Option<String>>>, u64) {
+    let (mut rows, mut count) = (Vec::new(), 0);
+    for m in messages {
+        match m {
+            SimpleQueryMessage::Row(r) => rows.push((0..r.len()).map(|i| r.get(i).map(str::to_string)).collect()),
+            SimpleQueryMessage::CommandComplete(n) => count = n,
+            _ => {}
+        }
+    }
+    (rows, count)
+}
+
+/// The one row of `rows`, a value each; empty text for what is not there.
+fn one<const N: usize>(rows: &[Vec<Option<String>>]) -> [String; N] {
+    std::array::from_fn(|i| rows.last().and_then(|r| r.get(i).cloned().flatten()).unwrap_or_default())
+}
+
+/// The answer to `PrepareImport` for `table`.
+pub(super) async fn prepare(
+    client: &Client,
+    link: &mut Link,
+    env: &Env<'_>,
+    tx: &Tx,
+    table: &TableRef,
+) -> Result<Result<ImportFacts, DbError>, Closed> {
+    if env.read_only || tx.block || tx.unsure {
+        return Ok(Err(if env.read_only { DbError::ReadWriteRefused } else { DbError::NotSupported }));
+    }
+    let structure = match link.guard(None, structure::load_structure(client, &table.schema, &table.name)).await? {
+        Ok(s) => s,
+        Err(e) => return Ok(Err(e)),
+    };
+    let read = Target::read(table, &structure, &*format(EditFormat::Postgres));
+    let mut begin = vec![BEGIN_OWN_READ.to_string()];
+    begin.extend(env.each_tx.iter().cloned());
+    let described = link.guard(Some(env.token), client.prepare_unnamed_wrapped(&read, &begin, None)).await?;
+    end_own(client, link).await?;
+    let columns = match described {
+        Ok(stmt) => columns_of(stmt.columns(), &formats_of(&stmt)),
+        Err(e) => return Ok(Err(error(&e))),
+    };
+    let named = link.guard(Some(env.token), client.simple_query(&format!("{}{NAMES}", env.path_text()))).await?;
+    let [database, user, zone] = match named {
+        Ok(m) => one(&answer(m).0),
+        Err(e) => return Ok(Err(error(&e))),
+    };
+    Ok(Ok(ImportFacts {
+        structure,
+        columns,
+        format: EditFormat::Postgres,
+        dialect: Dialect::Postgres,
+        database,
+        most_bytes: None,
+        no_rollback: None,
+        user: Some(user),
+        time_zone: Some(zone),
+    }))
+}
+
+/// Why an import stopped.
+enum Stopped {
+    /// Before the commit: rolled back.
+    Before(ImportError),
+    /// The commit was sent, and not answered.
+    Unknown,
+    Closed(Closed),
+}
+
+impl From<ImportError> for Stopped {
+    fn from(why: ImportError) -> Self {
+        Self::Before(why)
+    }
+}
+
+impl From<DbError> for Stopped {
+    fn from(e: DbError) -> Self {
+        Self::Before(e.into())
+    }
+}
+
+impl From<Error> for Stopped {
+    fn from(e: Error) -> Self {
+        error(&e).into()
+    }
+}
+
+impl From<Closed> for Stopped {
+    fn from(c: Closed) -> Self {
+        Self::Closed(c)
+    }
+}
+
+/// The answer to `Import`; the session ends after it.
+pub(super) async fn import(
+    client: &Client,
+    link: &mut Link,
+    env: &Env<'_>,
+    tx: &Tx,
+    plan: &ImportPlan,
+    rows: &ImportRows,
+) -> Result<Result<u64, ImportFailure>, Closed> {
+    if env.read_only || tx.block || tx.unsure {
+        let error = if env.read_only { DbError::ReadWriteRefused } else { DbError::NotSupported };
+        return Ok(Err(ImportFailure::before(error.into())));
+    }
+    let mut count = ImportCount::default();
+    match run(client, link, env, plan, rows, &mut count).await {
+        Ok(()) => Ok(Ok(count.rows())),
+        Err(Stopped::Closed(closed)) => Err(closed),
+        Err(Stopped::Unknown) => Ok(Err(count.failed(DbError::CommitUnknown.into(), Left::Unknown))),
+        Err(Stopped::Before(why)) => {
+            // Refused or not sent, the server rolls back as the connection ends.
+            let _ = link.guard(None, client.batch_execute("ROLLBACK")).await?;
+            Ok(Err(count.failed(why, Left::Nothing)))
+        }
+    }
+}
+
+async fn run(
+    client: &Client,
+    link: &mut Link,
+    env: &Env<'_>,
+    plan: &ImportPlan,
+    rows: &ImportRows,
+    count: &mut ImportCount,
+) -> Result<(), Stopped> {
+    let table = &plan.target.table;
+    let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
+    // The lock comes before any statement that takes a snapshot: at `REPEATABLE READ` the
+    // structure read after it is then the one it guards.
+    let lock = format!("LOCK TABLE ONLY {} IN ACCESS SHARE MODE", format(plan.format).table(table));
+    let mut begin = vec!["BEGIN".to_string(), wait.clone(), lock];
+    begin.extend(env.each_tx.iter().cloned());
+    begin.extend([wait, NAMES.to_string()]);
+    let begun = link.guard(Some(env.token), client.simple_query(&begin.join("; "))).await??;
+    let [database, ..] = one::<3>(&answer(begun).0);
+    plan.same_place(&database, EditFormat::Postgres, Dialect::Postgres)?;
+    // Read as it was for the check, in the same names; what is set for that ends with the
+    // savepoint.
+    let first = format!("SAVEPOINT datarig_import; {READ_NAMES_AS_CATALOGUE}");
+    link.guard(Some(env.token), client.batch_execute(&first)).await??;
+    let read = structure::load_structure_here(client, &table.schema, &table.name);
+    plan.still(&link.guard(Some(env.token), read).await???)?;
+    let back = format!("ROLLBACK TO SAVEPOINT datarig_import; RELEASE SAVEPOINT datarig_import; {STYLES}");
+    link.guard(Some(env.token), client.batch_execute(&back)).await??;
+    let mut read_back = false;
+    loop {
+        let stopped = || env.cancel.asked();
+        match link.guard(None, rows.next(stopped)).await? {
+            Some(ImportBatch::Rows(statement)) => {
+                count.sending(&statement);
+                let ran = link.guard(Some(env.token), client.simple_query(&statement.sql)).await??;
+                let (stored, n) = answer(ran);
+                count.answered(&statement, n, &stored)?;
+                read_back |= !statement.back.is_empty();
+            }
+            Some(ImportBatch::End { rows }) => {
+                count.end(rows)?;
+                break;
+            }
+            None if stopped() => return Err(DbError::Cancelled.into()),
+            None => return Err(ImportError::Source.into()),
+        }
+    }
+    if read_back {
+        let styles = link.guard(Some(env.token), client.simple_query(STYLES_KEPT)).await??;
+        if one(&answer(styles).0) != ["ISO".to_string(), "postgres".to_string()] {
+            return Err(ImportError::SessionChanged.into());
+        }
+    }
+    // A cancel asked before the commit stops it; one asked later waits, and changes nothing.
+    let _held = Held::new(&env.token.hold).await;
+    if env.cancel.asked() {
+        return Err(DbError::Cancelled.into());
+    }
+    match link.guard(None, client.command_tag("COMMIT")).await? {
+        Ok(tag) if tag == "COMMIT" => Ok(()),
+        // The transaction was aborted after all: the server rolled it back.
+        Ok(_) => Err(ImportError::TransactionGone.into()),
+        // The connection ended (a server error that ends the session is a `FATAL` one).
+        Err(e) if e.as_db_error().is_none_or(|d| matches!(d.severity(), "FATAL" | "PANIC")) => Err(Stopped::Unknown),
+        // Refused (a deferred constraint, a serialization failure): the server rolled back.
+        Err(e) => Err(e.into()),
+    }
+}

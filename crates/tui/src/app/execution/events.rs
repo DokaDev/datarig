@@ -52,6 +52,8 @@ impl App {
             | DbEvent::SetRows { .. }
             | DbEvent::Finished { .. }
             | DbEvent::Exported { .. }
+            | DbEvent::ImportPrepared { .. }
+            | DbEvent::Imported { .. }
             | DbEvent::Applied { .. } => EventTarget::Tab(self.tab().id),
             // The attempt in progress, else the active tab's profile.
             _ => match self.latest_attempt().or(self.tab().profile) {

@@ -1303,3 +1303,129 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
     wrong.extend(live.exported_values_come_back("x", &cases, None).await);
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// The imports of the database file at `path`.
+fn imports(path: &std::path::Path) -> import_live::run::Imports<'static> {
+    let server = import_live::Server {
+        driver: &datarig_driver_sqlite::SqliteDriver,
+        cfg: profile(path),
+        format: datarig_core::driver::EditFormat::Sqlite,
+        d: datarig_core::sql::dialect::Dialect::Sqlite,
+        schema: "main",
+        single_is_shown_short: false,
+        start: &[],
+    };
+    import_live::run::Imports { server, startup: Vec::new() }
+}
+
+/// An import puts every row into the table or none (#362), whatever stops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_puts_in_every_row_or_none() {
+    let dir = Scratch::new("import-all");
+    let im = imports(&dir.db("CREATE TABLE start (id int)"));
+    let words = import_live::run::Words { begin: "BEGIN IMMEDIATE", wait_briefly: "", read_only: true, server: false };
+    import_live::run::all_or_none(&im, &words, "t_").await;
+}
+
+/// What a table of SQLite's may do to the rows of an import: a trigger that leaves one out or rolls
+/// back, a key that would replace the row that has it, a foreign key looked at by the commit.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none() {
+    use datarig_core::driver::{DbError, ImportError};
+    use import_live::run::{ROWS, rows, text};
+    let dir = Scratch::new("import-rules");
+    let im = imports(&dir.db("CREATE TABLE start (id int)"));
+    let file = rows(ROWS);
+
+    im.new_table("skips").await;
+    im.sql(
+        "CREATE TRIGGER skip BEFORE INSERT ON skips WHEN NEW.n = 7 \
+         BEGIN SELECT RAISE(IGNORE); END",
+    )
+    .await;
+    let failure = im.nothing_in("skips", im.import("skips", &file).await).await;
+    assert_eq!(failure.why, ImportError::Rows { sent: 1000, answered: 999 });
+
+    im.new_table("rolls").await;
+    im.sql(
+        "CREATE TRIGGER roll BEFORE INSERT ON rolls WHEN NEW.n = 1500 \
+         BEGIN SELECT RAISE(ROLLBACK, 'no'); END",
+    )
+    .await;
+    let failure = im.nothing_in("rolls", im.import("rolls", &file).await).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+    assert_eq!(failure.at, Some((1001, 1000)));
+
+    im.sql("CREATE TABLE replaces (n int NOT NULL UNIQUE ON CONFLICT REPLACE, v text)").await;
+    im.sql("INSERT INTO replaces VALUES (5, 'before')").await;
+    let failure = im.nothing_in("replaces", im.import("replaces", &file).await).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+    assert_eq!(im.sql("SELECT v FROM replaces").await, [[text("before")]]);
+
+    im.sql("CREATE TABLE parent (id int PRIMARY KEY)").await;
+    im.sql("INSERT INTO parent VALUES (0)").await;
+    im.sql("CREATE TABLE child (n int PRIMARY KEY, p int REFERENCES parent DEFERRABLE INITIALLY DEFERRED)").await;
+    im.sql("INSERT INTO child VALUES (0, 0)").await;
+    let failure = im.nothing_in("child", im.import("child", &[vec![text(1), text(9)]]).await).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+    assert_eq!(failure.at, None, "the commit was refused, not a statement");
+}
+
+/// A `STRICT` table's `ANY` column keeps the text of the file, which another table's makes a number
+/// of (the checks refuse it there).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_keeps_text_that_reads_as_a_number_in_a_strict_table() {
+    use import_live::run::text;
+    let dir = Scratch::new("import-any");
+    let im = imports(&dir.db("CREATE TABLE s (n int PRIMARY KEY, v ANY) STRICT"));
+    assert_eq!(im.import("s", &[vec![text(1), text("001")]]).await, Ok(1));
+    assert_eq!(im.sql("SELECT v, typeof(v) FROM s").await, [[text("001"), text("text")]]);
+}
+
+/// Not a test of its own: the process [`an_import_waits_for_a_file_another_process_holds`] starts,
+/// which holds the write lock of the file it is given until its input ends.
+#[test]
+fn a_process_that_holds_a_file() {
+    let Ok(path) = std::env::var("DATARIG_TEST_HOLD_FILE") else { return };
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO held VALUES (1, 'other')").unwrap();
+    std::fs::write(std::env::var("DATARIG_TEST_HELD_FILE").unwrap(), "").unwrap();
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_waits_for_a_file_another_process_holds() {
+    use datarig_core::driver::{DbError, ImportError};
+    use import_live::run::rows;
+    let dir = Scratch::new("import-held");
+    let path = dir.db("CREATE TABLE start (id int)");
+    let im = imports(&path);
+    im.new_table("held").await;
+    let (plan, statements) = im.ready("held", &rows(10)).await;
+    let held = dir.0.join("held");
+    let mut other = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_process_that_holds_a_file"])
+        .env("DATARIG_TEST_HOLD_FILE", &path)
+        .env("DATARIG_TEST_HELD_FILE", &held)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while !held.exists() {
+        assert!(start.elapsed().as_secs() < 30, "the other process holds the file");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let got = im.run(plan.clone(), &statements).await;
+    let failure = im.nothing_in("held", got).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::LockTimeout(_))), "{failure:?}");
+    // The other process ends without a commit while the import waits: its rows go in.
+    let mut going = im.start(plan).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(other.stdin.take());
+    other.wait().unwrap();
+    going.send(&statements[0]).await;
+    going.end(10).await;
+    assert_eq!(going.answer().await, Ok(10));
+    assert_eq!(im.rows_in("held").await, 11);
+}

@@ -3811,3 +3811,208 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
     wrong.extend(live.exported_values_come_back("x", &cases, Some(text)).await);
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// The imports of schema `s`, whose sessions start with `startup`.
+fn imports<'a>(url: &str, s: &'a str, startup: &[&str]) -> import_live::run::Imports<'a> {
+    let server = import_live::Server {
+        driver: &datarig_driver_postgres::PgDriver,
+        cfg: ConnectionConfig { name: "it".into(), dsn: Some(url.into()), ..ConnectionConfig::test_db() },
+        format: datarig_core::driver::EditFormat::Postgres,
+        d: datarig_core::sql::dialect::Dialect::Postgres,
+        schema: s,
+        single_is_shown_short: false,
+        start: &[],
+    };
+    let statement = |sql: &&str| datarig_core::driver::SessionStatement {
+        sql: sql.to_string(),
+        per_transaction: None,
+        identity: false,
+    };
+    import_live::run::Imports { server, startup: startup.iter().map(statement).collect() }
+}
+
+/// An import puts every row into the table or none (#362), whatever stops it. Makes schema
+/// `zz_it_all_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_puts_in_every_row_or_none() {
+    let Some(url) = pg_url("an_import_puts_in_every_row_or_none") else { return };
+    let s = format!("zz_it_all_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    let words = import_live::run::Words {
+        begin: "BEGIN",
+        wait_briefly: "SET lock_timeout = '300ms'",
+        read_only: true,
+        server: true,
+    };
+    import_live::run::all_or_none(&im, &words, "t_").await;
+}
+
+/// What a table of PostgreSQL's may do to the rows of an import: a trigger or a rule that leaves some
+/// out, a commit that is refused, partitions, a value stored as another one. Makes schema
+/// `zz_it_rules_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none() {
+    use datarig_core::driver::{DbError, ImportError};
+    use import_live::run::{ROWS, rows, text};
+    let Some(url) = pg_url("an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none") else { return };
+    let s = format!("zz_it_rules_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    let file = rows(ROWS);
+    let trigger = |t: &str, body: &str| {
+        [
+            format!("CREATE FUNCTION {s}.f_{t}() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN {body} RETURN NEW; END$$"),
+            format!("CREATE TRIGGER g BEFORE INSERT ON {s}.{t} FOR EACH ROW EXECUTE FUNCTION {s}.f_{t}()"),
+        ]
+    };
+
+    im.new_table("skips").await;
+    for sql in trigger("skips", "IF NEW.n = 7 THEN RETURN NULL; END IF;") {
+        im.sql(&sql).await;
+    }
+    let failure = im.nothing_in("skips", im.import("skips", &file).await).await;
+    assert_eq!(failure.why, ImportError::Rows { sent: 1000, answered: 999 });
+
+    im.new_table("ruled").await;
+    im.sql(&format!("CREATE RULE r AS ON INSERT TO {s}.ruled DO INSTEAD NOTHING")).await;
+    let failure = im.nothing_in("ruled", im.import("ruled", &file).await).await;
+    assert_eq!(failure.why, ImportError::Rows { sent: 1000, answered: 0 });
+
+    // The server refuses the commit: no row is there, which is not "unknown".
+    im.new_table("deferred").await;
+    im.sql(&format!("ALTER TABLE {s}.deferred ADD UNIQUE (v) DEFERRABLE INITIALLY DEFERRED")).await;
+    let same = vec![vec![text(1), text("same")], vec![text(2), text("same")]];
+    let failure = im.nothing_in("deferred", im.import("deferred", &same).await).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+    assert_eq!(failure.at, None, "the commit was refused, not a statement");
+
+    // So does one that lost against another transaction at SERIALIZABLE: each reads what the other
+    // writes.
+    im.new_table("skewed").await;
+    im.sql(&format!("CREATE TABLE {s}.other (n int)")).await;
+    for sql in trigger("skewed", &format!("PERFORM count(*) FROM {s}.other;")) {
+        im.sql(&sql).await;
+    }
+    let strict = imports(&url, &s, &["SET default_transaction_isolation TO 'serializable'"]);
+    let (plan, statements) = strict.ready("skewed", &rows(10)).await;
+    let mut other = strict.session().await;
+    other.must("BEGIN").await;
+    other.must(&format!("SELECT count(*) FROM {s}.skewed")).await;
+    let mut going = strict.start(plan).await;
+    going.send(&statements[0]).await;
+    going.settled().await;
+    other.must(&format!("INSERT INTO {s}.other VALUES (1)")).await;
+    other.must("COMMIT").await;
+    going.end(10).await;
+    let failure = im.nothing_in("skewed", going.answer().await).await;
+    assert!(matches!(&failure.why, ImportError::Db(DbError::Server(e)) if format!("{e:?}").contains("serialize")));
+    assert_eq!(failure.at, None, "the commit was refused, not a statement");
+
+    // A partitioned table: a row no partition takes, then one for each.
+    im.sql(&format!("CREATE TABLE {s}.parts (n int PRIMARY KEY, v text) PARTITION BY RANGE (n)")).await;
+    im.sql(&format!("CREATE TABLE {s}.p1 PARTITION OF {s}.parts FOR VALUES FROM (0) TO (2000)")).await;
+    im.sql(&format!("INSERT INTO {s}.parts VALUES (0, 'before')")).await;
+    let failure = im.nothing_in("parts", im.import("parts", &file).await).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+    im.sql(&format!("CREATE TABLE {s}.p2 PARTITION OF {s}.parts FOR VALUES FROM (2000) TO (5000)")).await;
+    assert_eq!(im.import("parts", &file).await, Ok(ROWS));
+    assert_eq!(im.rows_in("parts").await, ROWS + 1);
+    assert_eq!(im.rows_in("p2").await, ROWS - 1999, "rows in the second partition");
+
+    // An identity column takes the numbers of the file.
+    im.sql(&format!("CREATE TABLE {s}.numbered (n int GENERATED ALWAYS AS IDENTITY, v text)")).await;
+    assert_eq!(im.import("numbered", &[vec![text(70), text("a")]]).await, Ok(1));
+    assert_eq!(im.sql(&format!("SELECT n FROM {s}.numbered")).await, [[text(70)]]);
+}
+
+/// A value the server alone can judge is compared with what it stored, whatever the session writes
+/// dates as, and the session starts as the profile says (#362). Makes schema `zz_it_back_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_keeps_only_the_values_the_server_stored_as_they_were() {
+    use datarig_core::driver::ImportError;
+    use import_live::run::text;
+    let Some(url) = pg_url("an_import_keeps_only_the_values_the_server_stored_as_they_were") else { return };
+    let s = format!("zz_it_back_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &["SET DateStyle TO 'SQL, DMY'", "SET TimeZone TO 'Asia/Seoul'"]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    im.sql(&format!("CREATE TABLE {s}.days (n int PRIMARY KEY, v date[], w date DEFAULT '2026-02-01')")).await;
+    im.sql(&format!("INSERT INTO {s}.days VALUES (0, '{{}}')")).await;
+    let facts = im.facts("days").await.unwrap();
+    assert_eq!(facts.time_zone.as_deref(), Some("Asia/Seoul"));
+    let day = |n: u64, v: &str| vec![text(n), text(v), text("2026-02-01")];
+    assert_eq!(im.import("days", &[day(1, "{2026-02-01}")]).await, Ok(1));
+    let month = im.sql(&format!("SELECT extract(month FROM v[1])::int FROM {s}.days WHERE n = 1")).await;
+    assert_eq!(month, [[text(2)]]);
+    im.sql(&format!("DELETE FROM {s}.days WHERE n = 1")).await;
+    // Another way to write it: the server keeps its own.
+    let failure = im.nothing_in("days", im.import("days", &[day(1, "{2026-02-01}"), day(2, "{ 2026-02-01 }")]).await);
+    let ImportError::StoredElse(e) = failure.await.why else { panic!("stored as another text") };
+    assert_eq!((e.row, e.column, e.stored), (2, 1, text("{2026-02-01}")));
+    // Code of a trigger that has the session write values otherwise: what was compared is not known.
+    let set = "PERFORM set_config('intervalstyle', 'iso_8601', true); RETURN NEW;";
+    im.sql(&format!("CREATE FUNCTION {s}.f() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN {set} END$$")).await;
+    im.sql(&format!("CREATE TRIGGER g AFTER INSERT ON {s}.days FOR EACH ROW EXECUTE FUNCTION {s}.f()")).await;
+    let failure = im.nothing_in("days", im.import("days", &[day(1, "{2026-02-01}")]).await).await;
+    assert_eq!(failure.why, ImportError::SessionChanged);
+}
+
+/// Behind a pooler in transaction mode an import is one transaction all the same, starts as the
+/// profile says, and leaves nothing on the server connection the next client gets (#362). Makes
+/// schema `zz_it_pool_<pid>` on the server directly.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_behind_a_pooler_leaves_nothing_there() {
+    use datarig_core::driver::{DbError, ImportError};
+    use import_live::run::{ROWS, rows, text};
+    let Some(url) = pg_url("an_import_behind_a_pooler_leaves_nothing_there") else { return };
+    let Some(pooler) = std::env::var("DATARIG_TEST_POOLER_URL").ok().filter(|u| !u.is_empty()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED an_import_behind_a_pooler_leaves_nothing_there: no pooler");
+        return;
+    };
+    let s = format!("zz_it_pool_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let direct = imports(&url, &s, &[]);
+    direct.sql(&format!("CREATE SCHEMA {s}")).await;
+    let mut pooled = imports(&pooler, &s, &["SET TimeZone TO 'Asia/Seoul'"]);
+    pooled.startup[0].per_transaction = Some("SET LOCAL TimeZone TO 'Asia/Seoul'".into());
+
+    direct.new_table("t").await;
+    direct.sql(&format!("CREATE TABLE {s}.said (zone text)")).await;
+    let say = format!("INSERT INTO {s}.said VALUES (current_setting('TimeZone')); RETURN NULL;");
+    direct.sql(&format!("CREATE FUNCTION {s}.f() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN {say} END$$")).await;
+    direct.sql(&format!("CREATE TRIGGER g AFTER INSERT ON {s}.t EXECUTE FUNCTION {s}.f()")).await;
+    assert_eq!(pooled.facts("t").await.unwrap().time_zone.as_deref(), Some("Asia/Seoul"));
+
+    let mut twice = rows(ROWS - 1);
+    twice.push(vec![text(0), text("after")]);
+    let failure = direct.nothing_in("t", pooled.import("t", &twice).await).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+    let (plan, statements) = pooled.ready("t", &rows(ROWS)).await;
+    let mut going = pooled.start(plan.clone()).await;
+    going.send(&statements[0]).await;
+    going.settled().await;
+    going.conn.session.cancel();
+    let failure = direct.nothing_in("t", going.answer().await).await;
+    assert_eq!(failure.why, ImportError::Db(DbError::Cancelled));
+
+    assert_eq!(pooled.run(plan, &statements).await, Ok(ROWS));
+    assert_eq!(direct.rows_in("t").await, ROWS + 1);
+    let zones = direct.sql(&format!("SELECT DISTINCT zone FROM {s}.said")).await;
+    assert_eq!(zones, [[text("Asia/Seoul")]], "where the statements of the import ran");
+
+    // Each of the pool's connections, held at once, as a new one of the server is.
+    let settings = "SELECT current_setting('DateStyle'), current_setting('IntervalStyle'), \
+                    current_setting('lock_timeout'), current_setting('TimeZone'), current_setting('search_path')";
+    let new = direct.sql(settings).await;
+    let plain = imports(&pooler, &s, &[]);
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        let mut c = plain.session().await;
+        c.must("BEGIN").await;
+        assert_eq!(c.must(settings).await, new);
+        held.push(c);
+    }
+}

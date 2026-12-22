@@ -1,0 +1,297 @@
+//! `DbCommand::PrepareImport` and `DbCommand::Import`: the rows of a file into a table, in one
+//! transaction. The session is set for it ([`settings`]): strict, so that a value that does not fit
+//! is refused, and without autocommit, so that a statement sent after the server rolled the
+//! transaction back (a deadlock) does not stay on its own. The table is read once in the
+//! transaction, which keeps `ALTER TABLE` away up to its end, and its structure after that, before
+//! any row is sent. A statement answered with a warning ends the import, as it ends an Apply. A
+//! table whose engine has no transactions is refused: a rollback would leave rows in it. Whatever
+//! the end, the session ends too.
+
+use super::apply::{Ran, own, run_step, warnings};
+use super::{COMMIT, Closed, Env, Link, ROLLBACK, START, State, Stop, failure, idle};
+use crate::engine::{SessionNames, structure_version};
+use crate::meta::structure::load_structure;
+use crate::session::{MAX_PACKET, my_error};
+use crate::values::column_meta;
+use datarig_core::driver::structure::TableStructure;
+use datarig_core::driver::{
+    ColumnMeta, DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts,
+    ImportFailure, ImportPlan, ImportRows, Left,
+};
+use datarig_core::edit::{TableRef, format as writer};
+use datarig_core::import::Target;
+use datarig_core::sql::dialect::{Dialect, DollarQuotes, MySqlMode};
+use datarig_core::sql::lexer::mysql::has_dollar_opener;
+use mysql_async::Conn;
+use mysql_async::prelude::Queryable;
+use std::sync::atomic::Ordering;
+
+/// What a statement needs besides its own text, of the most the server takes in one packet.
+const PACKET_ROOM: u64 = 64;
+
+/// The session's `sql_mode` `now` as an import has it: strict, with 0 a value of a numbered column,
+/// and without MariaDB's `EMPTY_STRING_IS_NULL`, which stores an empty text as NULL. Worked out here:
+/// with that mode on, an empty text in a statement of the driver's own is NULL too.
+fn mode_of_import(now: &str) -> String {
+    let own = ["STRICT_ALL_TABLES", "NO_AUTO_VALUE_ON_ZERO"];
+    let kept = now.split(',').filter(|m| !m.is_empty() && *m != "EMPTY_STRING_IS_NULL" && !own.contains(m));
+    kept.chain(own).collect::<Vec<_>>().join(",")
+}
+
+/// The settings of the import's session, whose `sql_mode` is `now`.
+fn settings(now: &str) -> String {
+    let (mode, wait) = (mode_of_import(now), IMPORT_LOCK_WAIT.as_secs());
+    format!(
+        "SET SESSION sql_mode = '{mode}', SESSION autocommit = 0, SESSION sql_notes = 1, \
+         SESSION sql_select_limit = DEFAULT, SESSION lock_wait_timeout = {wait}, \
+         SESSION innodb_lock_wait_timeout = {wait}"
+    )
+}
+
+/// The dialect of the session once it has [`settings`]: 0 is then a value of a numbered column.
+fn dialect_of_import(d: Dialect) -> Dialect {
+    match d {
+        Dialect::MySql(m) => Dialect::MySql(MySqlMode { no_auto_value_on_zero: true, ..m }),
+        Dialect::MariaDb(m) => Dialect::MariaDb(MySqlMode { no_auto_value_on_zero: true, ..m }),
+        d => d,
+    }
+}
+
+/// Why no import runs on this session, if none does; else the format of its statements.
+fn ready(env: &Env<'_>, s: &State) -> Result<EditFormat, DbError> {
+    if env.read_only {
+        return Err(DbError::ReadWriteRefused);
+    }
+    if s.dialect.foreign_charset() {
+        return Err(DbError::ForeignCharsetText { reconnect: false });
+    }
+    let format = crate::engine::derive(env.facts, &s.tracked).edit;
+    format.filter(|_| !s.tx.open).ok_or(DbError::NotSupported)
+}
+
+/// The structure of `t`, as the metadata session reads it.
+async fn structure(conn: &mut Conn, env: &Env<'_>, s: &State, t: &TableRef) -> Result<TableStructure, DbError> {
+    let family = SessionNames::of(env.facts).family();
+    load_structure(conn, family, structure_version(env.facts), s.dialect, &t.schema, &t.name).await
+}
+
+/// The storage engine of `t`, when a rollback does not undo what is written to it.
+async fn no_rollback(conn: &mut Conn, d: Dialect, t: &TableRef) -> Result<Option<String>, mysql_async::Error> {
+    let sql = format!(
+        "SELECT COALESCE(t.ENGINE, t.TABLE_TYPE) FROM information_schema.TABLES t LEFT JOIN \
+         information_schema.ENGINES e ON e.ENGINE = t.ENGINE WHERE t.TABLE_SCHEMA = {} AND t.TABLE_NAME = {} \
+         AND COALESCE(e.TRANSACTIONS, 'NO') <> 'YES' LIMIT 1",
+        d.quote_literal(&t.schema),
+        d.quote_literal(&t.name)
+    );
+    conn.query_first(sql).await
+}
+
+/// The answer to `PrepareImport` for `table`.
+pub(super) async fn prepare(
+    conn: &mut Conn,
+    link: &mut Link,
+    env: &Env<'_>,
+    s: &State,
+    table: &TableRef,
+) -> Result<Result<ImportFacts, DbError>, Stop> {
+    let format = match ready(env, s) {
+        Ok(f) => f,
+        Err(e) => return Ok(Err(e)),
+    };
+    env.busy.store(true, Ordering::SeqCst);
+    let read = link.guard(Some(env.killer), facts(conn, env, s, table, format)).await;
+    idle(env, link).await;
+    Ok(read?)
+}
+
+async fn facts(
+    conn: &mut Conn,
+    env: &Env<'_>,
+    s: &State,
+    table: &TableRef,
+    format: EditFormat,
+) -> Result<ImportFacts, DbError> {
+    let error = |e: mysql_async::Error| failure(&e).0;
+    let structure = structure(conn, env, s, table).await?;
+    let read = Target::read(table, &structure, &*writer(format));
+    let result = conn.query_iter(read).await.map_err(error)?;
+    let columns: Vec<ColumnMeta> = result.columns_ref().iter().map(column_meta).collect();
+    result.drop_result().await.map_err(error)?;
+    let no_rollback = no_rollback(conn, s.dialect, table).await.map_err(error)?;
+    let names = "SELECT CURRENT_USER(), IF(@@SESSION.time_zone = 'SYSTEM', CONCAT('SYSTEM (', @@system_time_zone, ')'), \
+                 @@SESSION.time_zone), @@SESSION.max_allowed_packet LIMIT 1";
+    let named: Option<(String, String, u64)> = conn.query_first(names).await.map_err(error)?;
+    let (user, zone, packet) = named.ok_or(DbError::NoResult)?;
+    let most = packet.min(MAX_PACKET as u64).saturating_sub(PACKET_ROOM);
+    Ok(ImportFacts {
+        structure,
+        columns,
+        format,
+        dialect: dialect_of_import(s.dialect),
+        database: String::new(),
+        most_bytes: usize::try_from(most).ok(),
+        no_rollback,
+        user: Some(user),
+        time_zone: Some(zone),
+    })
+}
+
+/// Why an import stopped.
+enum Stopped {
+    /// Before the commit.
+    Before(ImportError),
+    /// As before, and the connection is of no more use: the server rolls back as it ends.
+    Lost(ImportError),
+    /// The commit was sent, and not answered.
+    Unknown,
+    /// The UI closed the session, or a cancel could not be sent.
+    Closed(Closed),
+}
+
+impl From<ImportError> for Stopped {
+    fn from(why: ImportError) -> Self {
+        Self::Before(why)
+    }
+}
+
+impl From<DbError> for Stopped {
+    fn from(e: DbError) -> Self {
+        Self::Before(e.into())
+    }
+}
+
+impl From<mysql_async::Error> for Stopped {
+    fn from(e: mysql_async::Error) -> Self {
+        let why = failure(&e).0.into();
+        if e.is_fatal() { Self::Lost(why) } else { Self::Before(why) }
+    }
+}
+
+impl From<Closed> for Stopped {
+    fn from(c: Closed) -> Self {
+        Self::Closed(c)
+    }
+}
+
+/// Answers `Import` `id`; the session ends after it.
+pub(super) async fn import(
+    conn: &mut Conn,
+    link: &mut Link,
+    env: &Env<'_>,
+    s: &mut State,
+    id: u64,
+    plan: &ImportPlan,
+    rows: &ImportRows,
+) -> Stop {
+    link.serving(env.events, id);
+    s.request = id;
+    env.killer.clear();
+    let answer = |result: Result<u64, ImportFailure>| {
+        let _ = env.events.send(DbEvent::Imported { id, result: result.map_err(Box::new) });
+        Stop::Closed
+    };
+    let mut count = ImportCount::default();
+    let ran = match ready(env, s) {
+        Ok(format) => run(conn, link, env, s, format, plan, rows, &mut count).await,
+        Err(e) => return answer(Err(ImportFailure::before(e.into()))),
+    };
+    match ran {
+        Ok(()) => answer(Ok(count.rows())),
+        Err(Stopped::Before(why)) if !link.tainted() => {
+            let undone = own(conn, link, ROLLBACK).await;
+            // It warns of a table that kept what was written to it: not the import's own, whose
+            // engine was looked at, but one a trigger of it writes to.
+            let left = match undone {
+                Ok(Ok(())) if conn.get_warnings() > 0 => match warnings(conn, link).await {
+                    Ok(Ok(shown)) => Left::Elsewhere(shown),
+                    _ => Left::Elsewhere(Vec::new()),
+                },
+                Err(closed) => return closed.into(),
+                _ => Left::Nothing,
+            };
+            answer(Err(count.failed(why, left)))
+        }
+        Err(Stopped::Before(why) | Stopped::Lost(why)) => answer(Err(count.failed(why, Left::Nothing))),
+        Err(Stopped::Unknown) => answer(Err(count.failed(DbError::CommitUnknown.into(), Left::Unknown))),
+        // A cancel that could not be sent cut the connection: the server rolls back.
+        Err(Stopped::Closed(Closed::CancelNotTaken(_))) => {
+            answer(Err(count.failed(DbError::Cancelled.into(), Left::Nothing)))
+        }
+        Err(Stopped::Closed(closed)) => closed.into(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run(
+    conn: &mut Conn,
+    link: &mut Link,
+    env: &Env<'_>,
+    s: &State,
+    format: EditFormat,
+    plan: &ImportPlan,
+    rows: &ImportRows,
+    count: &mut ImportCount,
+) -> Result<(), Stopped> {
+    plan.same_place("", format, dialect_of_import(s.dialect))?;
+    let table = &plan.target.table;
+    let mode = link.guard(None, conn.query_first::<String, _>("SELECT @@SESSION.sql_mode LIMIT 1")).await??;
+    own(conn, link, &settings(&mode.unwrap_or_default())).await??;
+    own(conn, link, START).await??;
+    // Whatever it reads, the transaction holds the table's definition from here on.
+    own(conn, link, &format!("SELECT 1 FROM {} LIMIT 0", writer(format).table(table))).await??;
+    if let Some(engine) = link.guard(None, no_rollback(conn, s.dialect, table)).await?? {
+        return Err(ImportError::NoRollback(engine).into());
+    }
+    plan.still(&link.guard(None, structure(conn, env, s, table)).await??)?;
+    let stopped = || env.asked.asked();
+    loop {
+        match link.guard(None, rows.next(stopped)).await? {
+            Some(ImportBatch::Rows(statement)) => {
+                if crate::engine::dollar_quotes(env.facts) == DollarQuotes::NotKnown
+                    && has_dollar_opener(&statement.sql)
+                {
+                    return Err(DbError::DollarQuotesUnknown.into());
+                }
+                count.sending(&statement);
+                env.busy.store(true, Ordering::SeqCst);
+                let ran = link.guard(Some(env.killer), run_step(conn, &statement.sql, false)).await;
+                idle(env, link).await;
+                let Ran { count: changed, warnings: warned, .. } = ran??;
+                if warned > 0 {
+                    let shown = warnings(conn, link).await?.map_err(|e| my_error(&e)).unwrap_or_default();
+                    return Err(DbError::ApplyWarnings(shown).into());
+                }
+                count.answered(&statement, changed, &[])?;
+            }
+            Some(ImportBatch::End { rows }) => {
+                count.end(rows)?;
+                break;
+            }
+            None if stopped() => return Err(DbError::Cancelled.into()),
+            None => return Err(ImportError::Source.into()),
+        }
+    }
+    if stopped() || link.tainted() {
+        return Err(DbError::Cancelled.into());
+    }
+    match own(conn, link, COMMIT).await? {
+        Err(e) if e.is_fatal() => Err(Stopped::Unknown),
+        done => Ok(done?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_import_keeps_the_modes_of_the_session_but_the_one_that_changes_values() {
+        let own = "STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO";
+        assert_eq!(mode_of_import(""), own);
+        assert_eq!(mode_of_import("STRICT_ALL_TABLES"), own);
+        assert_eq!(mode_of_import("EMPTY_STRING_IS_NULL"), own);
+        let now = "ANSI_QUOTES,EMPTY_STRING_IS_NULL,NO_ZERO_DATE";
+        assert_eq!(mode_of_import(now), format!("ANSI_QUOTES,NO_ZERO_DATE,{own}"));
+    }
+}

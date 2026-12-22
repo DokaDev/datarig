@@ -3,11 +3,16 @@
 //! (`datarig-driver-postgres`); the front end maps a profile's `driver` name to one of them.
 
 pub mod ddl;
+mod import;
 pub mod keys;
 mod protocol;
 pub mod structure;
 pub mod text_style;
 
+pub use import::{
+    IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportPlan, ImportRows, Left,
+    import_channel,
+};
 pub use keys::{KeyCatalog, KeyMarks};
 pub use protocol::{
     AppliedStep, ApplyError, ApplyFailure, ApplyTx, ArrayElement, COUNT_LOCK_WAIT, CancelFailure, Cell, CellKind,
@@ -527,6 +532,8 @@ impl DbCommand {
                 | DbCommand::CheckRepeat { .. }
                 | DbCommand::Export { .. }
                 | DbCommand::ApplyEdits { .. }
+                | DbCommand::PrepareImport { .. }
+                | DbCommand::Import { .. }
         )
     }
 
@@ -551,6 +558,10 @@ impl DbCommand {
             DbCommand::Export { id, .. } => DbEvent::Exported { id: *id, result: Err(error), cancelled },
             DbCommand::ApplyEdits { id, .. } => {
                 DbEvent::Applied { id: *id, result: Err(ApplyFailure { step: None, why: ApplyError::Db(error) }) }
+            }
+            DbCommand::PrepareImport { id, .. } => DbEvent::ImportPrepared { id: *id, result: Err(error) },
+            DbCommand::Import { id, .. } => {
+                DbEvent::Imported { id: *id, result: Err(Box::new(ImportFailure::before(error.into()))) }
             }
             DbCommand::Judged { command, .. } => return command.unsent(error, cancelled),
             _ => return None,

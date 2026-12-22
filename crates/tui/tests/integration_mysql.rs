@@ -2549,3 +2549,115 @@ async fn mysql_changes_no_json_number_it_was_not_said_of() {
     assert!(missed.is_empty(), "{} changed without a word: {:?}", missed.len(), &missed[..missed.len().min(10)]);
     assert!(changed > 1000, "the server changes some: {changed}");
 }
+
+/// The imports of schema `s`, whose sessions start with `startup`.
+fn imports<'a>(admin: &str, s: &'a str, maria: bool, startup: &[&str]) -> import_live::run::Imports<'a> {
+    let statement = |sql: &&str| datarig_core::driver::SessionStatement {
+        sql: sql.to_string(),
+        per_transaction: None,
+        identity: false,
+    };
+    let startup = startup.iter().map(statement).collect();
+    import_live::run::Imports { server: import_server(admin, s, maria), startup }
+}
+
+/// An import puts every row into the table or none (#362), whatever stops it. Makes schema
+/// `zz_it_all_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_puts_in_every_row_or_none() {
+    let Some((url, admin)) = urls("an_import_puts_in_every_row_or_none") else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_all_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let _made = Made::make(&admin, &[format!("CREATE DATABASE {s} CHARACTER SET utf8mb4")], &undo).await;
+    let im = imports(&admin, &s, maria, &[]);
+    let words = import_live::run::Words {
+        begin: "START TRANSACTION",
+        wait_briefly: "SET SESSION lock_wait_timeout = 1",
+        read_only: true,
+        server: true,
+    };
+    import_live::run::all_or_none(&im, &words, "t_").await;
+}
+
+/// What a table of MySQL's or MariaDB's may do to the rows of an import: an engine without
+/// transactions, a trigger that writes to such a table, partitions, a deadlock, a session that is
+/// not strict. Makes schema `zz_it_rules_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none() {
+    use datarig_core::driver::{DbError, ImportError, Left};
+    use import_live::run::{ROWS, rows, text};
+    let name = "an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none";
+    let Some((url, admin)) = urls(name) else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_rules_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let _made = Made::make(&admin, &[format!("CREATE DATABASE {s} CHARACTER SET utf8mb4")], &undo).await;
+    let im = imports(&admin, &s, maria, &[]);
+    let file = rows(ROWS);
+
+    // An engine that keeps what a rollback should undo: said before, and refused by the import.
+    for engine in ["MyISAM", "MEMORY", "Aria"].iter().filter(|e| maria || **e != "Aria") {
+        let t = format!("no_{}", engine.to_lowercase());
+        im.new_table(&t).await;
+        let (mut plan, statements) = im.ready(&t, &file).await;
+        im.sql(&format!("ALTER TABLE {s}.{t} ENGINE = {engine}")).await;
+        assert_eq!(im.facts(&t).await.unwrap().no_rollback.as_deref(), Some(*engine));
+        plan.target = im.ready(&t, &file).await.0.target;
+        let failure = im.nothing_in(&t, im.run(plan, &statements).await).await;
+        assert_eq!(failure.why, ImportError::NoRollback(engine.to_string()));
+    }
+
+    // A trigger writes to a table that keeps it: the import's own table has none of its rows, and
+    // the answer says that another one has.
+    im.new_table("logs").await;
+    im.sql(&format!("CREATE TABLE {s}.log (n int) ENGINE = MyISAM")).await;
+    im.sql(&format!("CREATE TRIGGER {s}.g AFTER INSERT ON {s}.logs FOR EACH ROW INSERT INTO {s}.log VALUES (NEW.n)"))
+        .await;
+    let mut twice = rows(9);
+    twice.push(vec![text(0), text("after")]);
+    let failure = im.import("logs", &twice).await.expect_err("the key 0 is there");
+    let Left::Elsewhere(said) = &failure.left else { panic!("{failure:?}") };
+    assert!(said.iter().any(|w| w.contains("1196")), "{said:?}");
+    assert_eq!(im.rows_in("logs").await, 1, "rows in the import's table");
+    assert_eq!(im.rows_in("log").await, 9, "rows the trigger wrote elsewhere");
+
+    // A partitioned table: a row no partition takes, then one for each.
+    let parts = "PARTITION BY RANGE (n) (PARTITION p1 VALUES LESS THAN (2000))";
+    im.sql(&format!("CREATE TABLE {s}.parts (n int PRIMARY KEY, v varchar(40)) {parts}")).await;
+    im.sql(&format!("INSERT INTO {s}.parts VALUES (0, 'before')")).await;
+    let failure = im.nothing_in("parts", im.import("parts", &file).await).await;
+    assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "{failure:?}");
+    im.sql(&format!("ALTER TABLE {s}.parts ADD PARTITION (PARTITION p2 VALUES LESS THAN (5000))")).await;
+    assert_eq!(im.import("parts", &file).await, Ok(ROWS));
+    assert_eq!(im.rows_in("parts").await, ROWS + 1);
+
+    // A deadlock, which the server ends by rolling the import back: it has fewer rows than the
+    // other transaction.
+    im.new_table("dead").await;
+    let mut other = im.session().await;
+    other.must("START TRANSACTION").await;
+    let many: Vec<String> = (2_000..8_000).map(|n| format!("({n}, 'other')")).collect();
+    other.must(&format!("INSERT INTO {s}.dead (n, v) VALUES {}", many.join(", "))).await;
+    let (plan, statements) = im.ready("dead", &file).await;
+    let mut going = im.start(plan).await;
+    going.send(&statements[0]).await;
+    going.settled().await;
+    // It waits for the key 2,000, and the other one then for the key 1.
+    going.send(&statements[1]).await;
+    going.settled().await;
+    other.must(&format!("INSERT INTO {s}.dead (n, v) VALUES (1, 'other')")).await;
+    going.send(&statements[2]).await;
+    let got = going.answer().await;
+    other.must("ROLLBACK").await;
+    let failure = im.nothing_in("dead", got).await;
+    assert!(format!("{:?}", failure.why).contains("eadlock"), "{failure:?}");
+
+    // A session that is not strict: the import's is. 0 is a value, and an empty text is no NULL.
+    let mode = if maria { "EMPTY_STRING_IS_NULL" } else { "" };
+    let loose = imports(&admin, &s, maria, &[&format!("SET SESSION sql_mode = '{mode}'")]);
+    im.sql(&format!("CREATE TABLE {s}.loose (n int AUTO_INCREMENT PRIMARY KEY, v varchar(9))")).await;
+    assert_eq!(loose.import("loose", &[vec![text(0), text("")], vec![text(5), None]]).await, Ok(2));
+    let kept = im.sql(&format!("SELECT n, v FROM {s}.loose ORDER BY n")).await;
+    assert_eq!(kept, [vec![text(0), text("")], vec![text(5), None]]);
+}

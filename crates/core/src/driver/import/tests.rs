@@ -1,0 +1,114 @@
+use super::*;
+use crate::driver::structure::{ColumnFill, RelationKind, StructureColumn};
+use crate::driver::{DbCommand, DbEvent, ValueKind};
+use crate::edit::TableRef;
+use crate::import::{Checker, Mapping, Row, Statements};
+
+fn structure(fill: ColumnFill) -> TableStructure {
+    let column = |name: &str, fill| StructureColumn {
+        name: name.into(),
+        type_name: "integer".into(),
+        not_null: false,
+        default: None,
+        fill,
+        enum_labels: Vec::new(),
+        collation: None,
+        invisible: false,
+        base_type: None,
+        money: None,
+    };
+    let mut s = TableStructure::new(RelationKind::Table);
+    s.columns = vec![column("id", fill), column("v", ColumnFill::Default)];
+    s
+}
+
+fn plan(fill: ColumnFill) -> ImportPlan {
+    let sql = format(EditFormat::Sqlite);
+    let columns: Vec<_> =
+        ["id", "v"].map(|n| ColumnMeta::new(n.into(), "integer".into(), ValueKind::Integer, None)).into();
+    let table = TableRef { schema: "main".into(), name: "t".into() };
+    let target = Target::new(table, &structure(fill), &columns, &*sql).unwrap();
+    ImportPlan {
+        target: Arc::new(target),
+        filled: vec![0, 1],
+        format: EditFormat::Sqlite,
+        dialect: Dialect::Sqlite,
+        database: "shop".into(),
+    }
+}
+
+/// One statement of `n` rows.
+fn statement(p: &ImportPlan, n: u64) -> Statement {
+    let sql = format(p.format);
+    let mut checker = Checker::new(p.dialect, &*sql, &p.target, &Mapping::by_place(2, &p.target), None).unwrap();
+    let mut all = Statements::new(&checker, &p.target);
+    for i in 1..=n {
+        let row = Row { number: i, line: i, values: vec![Some(i.to_string()), None] };
+        assert!(all.push(checker.line(&row).unwrap()).is_none());
+    }
+    all.end().unwrap()
+}
+
+#[test]
+fn a_plan_holds_for_its_table_its_database_and_its_dialect_only() {
+    let p = plan(ColumnFill::Default);
+    assert_eq!(p.still(&structure(ColumnFill::Default)), Ok(()));
+    assert_eq!(p.still(&structure(ColumnFill::AutoIncrement)), Err(ImportError::TableChanged));
+    assert_eq!(p.same_place("shop", EditFormat::Sqlite, Dialect::Sqlite), Ok(()));
+    let other = ImportError::Database { got: "test".into() };
+    assert_eq!(p.same_place("test", EditFormat::Sqlite, Dialect::Sqlite), Err(other));
+    let changed = Err(ImportError::SessionChanged);
+    assert_eq!(p.same_place("shop", EditFormat::Mssql, Dialect::Sqlite), changed);
+    assert_eq!(p.same_place("shop", EditFormat::Sqlite, Dialect::Mssql), changed);
+}
+
+#[test]
+fn a_plan_numbers_only_when_the_file_fills_the_numbered_column() {
+    let mut p = plan(ColumnFill::AutoIncrement);
+    assert!(p.numbers());
+    p.filled = vec![1];
+    assert!(!p.numbers());
+}
+
+/// The rows of a statement count once the server counted every one of them; a failure names the
+/// rows of the statement it was at.
+#[test]
+fn rows_count_once_the_server_counted_them() {
+    let s = statement(&plan(ColumnFill::Default), 3);
+    let mut c = ImportCount::default();
+    c.sending(&s);
+    let short = ImportError::Rows { sent: 3, answered: 2 };
+    assert_eq!(c.answered(&s, 2, &[]), Err(short.clone()));
+    assert_eq!(c.rows(), 0);
+    let failure = c.failed(short.clone(), Left::Nothing);
+    assert_eq!(failure, ImportFailure { why: short, at: Some((1, 3)), left: Left::Nothing });
+    c.answered(&s, 3, &[]).unwrap();
+    assert_eq!((c.rows(), c.end(3), c.end(4)), (3, Ok(()), Err(ImportError::Source)));
+    assert_eq!(c.failed(ImportError::Source, Left::Nothing).at, None);
+}
+
+/// The session gets what was sent in order, waits for more, and stops when told to or when the
+/// sender is gone.
+#[tokio::test]
+async fn statements_reach_the_session_until_it_stops_or_the_sender_is_gone() {
+    let (tx, rows) = import_channel();
+    tx.send(ImportBatch::End { rows: 1 }).await.unwrap();
+    assert!(matches!(rows.next(|| false).await, Some(ImportBatch::End { rows: 1 })));
+    assert!(tokio::time::timeout(LOOK * 3, rows.next(|| false)).await.is_err(), "it waits for more");
+    tx.send(ImportBatch::End { rows: 2 }).await.unwrap();
+    assert!(rows.next(|| true).await.is_none(), "stopped");
+    assert!(rows.next_blocking(|| true).is_none(), "stopped");
+    assert!(matches!(rows.next_blocking(|| false), Some(ImportBatch::End { rows: 2 })));
+    drop(tx);
+    assert!(rows.next(|| false).await.is_none() && rows.next_blocking(|| false).is_none());
+}
+
+/// Cancelled before it starts, an import is answered, and says that nothing is left of it.
+#[test]
+fn an_import_that_never_ran_left_nothing() {
+    let (_tx, rows) = import_channel();
+    let cmd = DbCommand::Import { id: 4, plan: Box::new(plan(ColumnFill::Default)), rows };
+    assert!(cmd.starts_run());
+    let Some(DbEvent::Imported { id: 4, result: Err(f) }) = cmd.cancelled() else { panic!("no answer") };
+    assert_eq!(*f, ImportFailure::before(DbError::Cancelled.into()));
+}
