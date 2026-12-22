@@ -12,7 +12,7 @@ use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{
     DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlan, ImportRows, Left,
+    ImportPlace, ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -30,15 +30,16 @@ fn facts(s: &Served<'_>, table: &TableRef) -> Result<ImportFacts, DbError> {
     let structure = meta::structure(s.conn, &table.schema, &table.name)?;
     let read = Target::read(table, &structure, &*format(EditFormat::Sqlite));
     let columns = values::columns(&s.conn.prepare(&read).map_err(db_error)?);
+    Ok(ImportFacts { structure, columns, place: place(s)?, no_rollback: None })
+}
+
+fn place(s: &Served<'_>) -> Result<ImportPlace, DbError> {
     let most = s.conn.limit(Limit::SQLITE_LIMIT_SQL_LENGTH).map_err(db_error)?;
-    Ok(ImportFacts {
-        structure,
-        columns,
+    Ok(ImportPlace {
         format: EditFormat::Sqlite,
         dialect: Dialect::Sqlite,
         database: String::new(),
         most_bytes: usize::try_from(most).ok(),
-        no_rollback: None,
         user: None,
         time_zone: None,
     })
@@ -63,7 +64,7 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
 }
 
 fn run(s: &Served<'_>, plan: &ImportPlan, rows: &ImportRows, count: &mut ImportCount) -> Result<(), ImportError> {
-    plan.same_place("", EditFormat::Sqlite, Dialect::Sqlite)?;
+    plan.same_place(&place(s)?)?;
     s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
     s.conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
     let table = &plan.target.table;

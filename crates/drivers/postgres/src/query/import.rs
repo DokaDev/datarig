@@ -12,7 +12,7 @@ use crate::meta::{READ_NAMES_AS_CATALOGUE, structure};
 use crate::route::Held;
 use datarig_core::driver::{
     DbError, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlan, ImportRows, Left,
+    ImportPlace, ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -77,21 +77,23 @@ pub(super) async fn prepare(
         Err(e) => return Ok(Err(error(&e))),
     };
     let named = link.guard(Some(env.token), client.simple_query(&format!("{}{NAMES}", env.path_text()))).await?;
-    let [database, user, zone] = match named {
-        Ok(m) => one(&answer(m).0),
-        Err(e) => return Ok(Err(error(&e))),
-    };
-    Ok(Ok(ImportFacts {
-        structure,
-        columns,
+    Ok(match named {
+        Ok(m) => Ok(ImportFacts { structure, columns, place: place(m), no_rollback: None }),
+        Err(e) => Err(error(&e)),
+    })
+}
+
+/// The answer to [`NAMES`].
+fn place(named: Vec<SimpleQueryMessage>) -> ImportPlace {
+    let [database, user, zone] = one(&answer(named).0);
+    ImportPlace {
         format: EditFormat::Postgres,
         dialect: Dialect::Postgres,
         database,
         most_bytes: None,
-        no_rollback: None,
         user: Some(user),
         time_zone: Some(zone),
-    }))
+    }
 }
 
 /// Why an import stopped.
@@ -165,13 +167,12 @@ async fn run(
     let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
     // The lock comes before any statement that takes a snapshot: at `REPEATABLE READ` the
     // structure read after it is then the one it guards.
-    let lock = format!("LOCK TABLE ONLY {} IN ACCESS SHARE MODE", format(plan.format).table(table));
+    let lock = format!("LOCK TABLE ONLY {} IN ACCESS SHARE MODE", format(plan.place.format).table(table));
     let mut begin = vec!["BEGIN".to_string(), wait.clone(), lock];
     begin.extend(env.each_tx.iter().cloned());
     begin.extend([wait, NAMES.to_string()]);
     let begun = link.guard(Some(env.token), client.simple_query(&begin.join("; "))).await??;
-    let [database, ..] = one::<3>(&answer(begun).0);
-    plan.same_place(&database, EditFormat::Postgres, Dialect::Postgres)?;
+    plan.same_place(&place(begun))?;
     // Read as it was for the check, in the same names; what is set for that ends with the
     // savepoint.
     let first = format!("SAVEPOINT datarig_import; {READ_NAMES_AS_CATALOGUE}");

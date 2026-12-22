@@ -16,7 +16,7 @@ use crate::values::column_meta;
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
     ColumnMeta, DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts,
-    ImportFailure, ImportPlan, ImportRows, Left,
+    ImportFailure, ImportPlace, ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format as writer};
 use datarig_core::import::Target;
@@ -119,22 +119,24 @@ async fn facts(
     let columns: Vec<ColumnMeta> = result.columns_ref().iter().map(column_meta).collect();
     result.drop_result().await.map_err(error)?;
     let no_rollback = no_rollback(conn, s.dialect, table).await.map_err(error)?;
+    let place = place(conn, s.dialect, format).await.map_err(error)?.ok_or(DbError::NoResult)?;
+    Ok(ImportFacts { structure, columns, place, no_rollback })
+}
+
+/// Who the session is, its time zone and the longest statement it takes. The database is the schema
+/// each statement names.
+async fn place(conn: &mut Conn, d: Dialect, format: EditFormat) -> Result<Option<ImportPlace>, mysql_async::Error> {
     let names = "SELECT CURRENT_USER(), IF(@@SESSION.time_zone = 'SYSTEM', CONCAT('SYSTEM (', @@system_time_zone, ')'), \
                  @@SESSION.time_zone), @@SESSION.max_allowed_packet LIMIT 1";
-    let named: Option<(String, String, u64)> = conn.query_first(names).await.map_err(error)?;
-    let (user, zone, packet) = named.ok_or(DbError::NoResult)?;
-    let most = packet.min(MAX_PACKET as u64).saturating_sub(PACKET_ROOM);
-    Ok(ImportFacts {
-        structure,
-        columns,
+    let named: Option<(String, String, u64)> = conn.query_first(names).await?;
+    Ok(named.map(|(user, zone, packet)| ImportPlace {
         format,
-        dialect: dialect_of_import(s.dialect),
+        dialect: dialect_of_import(d),
         database: String::new(),
-        most_bytes: usize::try_from(most).ok(),
-        no_rollback,
+        most_bytes: usize::try_from(packet.min(MAX_PACKET as u64).saturating_sub(PACKET_ROOM)).ok(),
         user: Some(user),
         time_zone: Some(zone),
-    })
+    }))
 }
 
 /// Why an import stopped.
@@ -233,7 +235,8 @@ async fn run(
     rows: &ImportRows,
     count: &mut ImportCount,
 ) -> Result<(), Stopped> {
-    plan.same_place("", format, dialect_of_import(s.dialect))?;
+    let place = link.guard(None, place(conn, s.dialect, format)).await??;
+    plan.same_place(&place.ok_or(DbError::NoResult)?)?;
     let table = &plan.target.table;
     let mode = link.guard(None, conn.query_first::<String, _>("SELECT @@SESSION.sql_mode LIMIT 1")).await??;
     own(conn, link, &settings(&mode.unwrap_or_default())).await??;

@@ -31,16 +31,21 @@ fn plan(fill: ColumnFill) -> ImportPlan {
     ImportPlan {
         target: Arc::new(target),
         filled: vec![0, 1],
-        format: EditFormat::Sqlite,
-        dialect: Dialect::Sqlite,
-        database: "shop".into(),
+        place: ImportPlace {
+            format: EditFormat::Sqlite,
+            dialect: Dialect::Sqlite,
+            database: "shop".into(),
+            most_bytes: Some(1_000),
+            user: Some("app".into()),
+            time_zone: Some("UTC".into()),
+        },
     }
 }
 
 /// One statement of `n` rows.
 fn statement(p: &ImportPlan, n: u64) -> Statement {
-    let sql = format(p.format);
-    let mut checker = Checker::new(p.dialect, &*sql, &p.target, &Mapping::by_place(2, &p.target), None).unwrap();
+    let sql = format(p.place.format);
+    let mut checker = Checker::new(p.place.dialect, &*sql, &p.target, &Mapping::by_place(2, &p.target), None).unwrap();
     let mut all = Statements::new(&checker, &p.target);
     for i in 1..=n {
         let row = Row { number: i, line: i, values: vec![Some(i.to_string()), None] };
@@ -50,16 +55,28 @@ fn statement(p: &ImportPlan, n: u64) -> Statement {
 }
 
 #[test]
-fn a_plan_holds_for_its_table_its_database_and_its_dialect_only() {
+fn a_plan_holds_for_its_table_and_a_session_like_the_one_of_the_check_only() {
     let p = plan(ColumnFill::Default);
     assert_eq!(p.still(&structure(ColumnFill::Default)), Ok(()));
     assert_eq!(p.still(&structure(ColumnFill::AutoIncrement)), Err(ImportError::TableChanged));
-    assert_eq!(p.same_place("shop", EditFormat::Sqlite, Dialect::Sqlite), Ok(()));
-    let other = ImportError::Database { got: "test".into() };
-    assert_eq!(p.same_place("test", EditFormat::Sqlite, Dialect::Sqlite), Err(other));
-    let changed = Err(ImportError::SessionChanged);
-    assert_eq!(p.same_place("shop", EditFormat::Mssql, Dialect::Sqlite), changed);
-    assert_eq!(p.same_place("shop", EditFormat::Sqlite, Dialect::Mssql), changed);
+    assert_eq!(p.same_place(&p.place), Ok(()));
+    let now = |change: fn(&mut ImportPlace)| {
+        let mut now = p.place.clone();
+        change(&mut now);
+        p.same_place(&now)
+    };
+    assert_eq!(now(|n| n.database = "test".into()), Err(ImportError::Database { got: "test".into() }));
+    let others: [fn(&mut ImportPlace); 6] = [
+        |n| n.format = EditFormat::Mssql,
+        |n| n.dialect = Dialect::Mssql,
+        |n| n.user = Some("other".into()),
+        |n| n.time_zone = Some("Asia/Seoul".into()),
+        |n| n.most_bytes = Some(999),
+        |n| n.most_bytes = None,
+    ];
+    for other in others {
+        assert_eq!(now(other), Err(ImportError::SessionChanged));
+    }
 }
 
 #[test]

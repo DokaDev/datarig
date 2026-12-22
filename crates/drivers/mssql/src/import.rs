@@ -12,7 +12,7 @@ use crate::session::{Io, Next, Served, Watched, ends_session};
 use crate::values;
 use datarig_core::driver::{
     ColumnMeta, DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts,
-    ImportFailure, ImportPlan, ImportRows, Left,
+    ImportFailure, ImportPlace, ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -35,18 +35,8 @@ async fn facts(conn: &mut Conn, table: &TableRef) -> Result<ImportFacts, DbError
     let structure = structure(conn, &table.schema, &table.name).await?;
     let read = Target::read(table, &structure, &*format(EditFormat::Mssql));
     let columns = columns(conn, &read).await.map_err(|e| db_error(&e))?;
-    let [database, user] = names(conn).await.map_err(|e| db_error(&e))?;
-    Ok(ImportFacts {
-        structure,
-        columns,
-        format: EditFormat::Mssql,
-        dialect: Dialect::Mssql,
-        database,
-        most_bytes: None,
-        no_rollback: None,
-        user: Some(user),
-        time_zone: None,
-    })
+    let place = place(conn).await.map_err(|e| db_error(&e))?;
+    Ok(ImportFacts { structure, columns, place, no_rollback: None })
 }
 
 /// The columns of the read `sql`, whose rows are dropped.
@@ -57,11 +47,18 @@ async fn columns(conn: &mut Conn, sql: &str) -> Result<Vec<ColumnMeta>, Error> {
     Ok(columns)
 }
 
-/// The session's database, and who it is there.
-async fn names(conn: &mut Conn) -> Result<[String; 2], Error> {
+/// The session's database, and who it is there. The server has one time zone, its own.
+async fn place(conn: &mut Conn) -> Result<ImportPlace, Error> {
     let row = conn.simple_query("SELECT DB_NAME(), USER_NAME()").await?.into_row().await?;
     let get = |i: usize| row.as_ref().and_then(|r| r.try_get::<&str, _>(i).ok().flatten()).unwrap_or_default();
-    Ok([get(0).to_string(), get(1).to_string()])
+    Ok(ImportPlace {
+        format: EditFormat::Mssql,
+        dialect: Dialect::Mssql,
+        database: get(0).to_string(),
+        most_bytes: None,
+        user: Some(get(1).to_string()),
+        time_zone: None,
+    })
 }
 
 /// Why an import stopped, and how the session is.
@@ -139,8 +136,7 @@ async fn run(
         IMPORT_LOCK_WAIT.as_millis()
     );
     batch(&mut s.conn, &start).await?;
-    let [database, _] = names(&mut s.conn).await?;
-    plan.same_place(&database, EditFormat::Mssql, Dialect::Mssql)?;
+    plan.same_place(&place(&mut s.conn).await?)?;
     if let Some(t) = numbered {
         batch(&mut s.conn, &format!("SET IDENTITY_INSERT {t} ON")).await?;
     }

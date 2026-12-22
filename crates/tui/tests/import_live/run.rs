@@ -4,8 +4,8 @@
 
 use super::{Conn, Rows, Server};
 use datarig_core::driver::{
-    ConnectOptions, DbCommand, DbError, DbEvent, ImportBatch, ImportError, ImportFacts, ImportFailure, ImportPlan,
-    Left, SessionRole, SessionStatement, import_channel,
+    ConnectOptions, DbCommand, DbError, DbEvent, ImportBatch, ImportError, ImportFacts, ImportFailure, ImportPlace,
+    ImportPlan, Left, SessionRole, SessionStatement, import_channel,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Checker, Mapping, Row, Statement, Statements, Target};
@@ -156,10 +156,10 @@ impl Imports<'_> {
     /// statements for `rows`.
     pub async fn ready(&self, name: &str, rows: &[Vec<Option<String>>]) -> (ImportPlan, Vec<Statement>) {
         let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let sql = format(f.format);
+        let sql = format(f.place.format);
         let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap();
         let mapping = Mapping::by_place(rows[0].len(), &target);
-        let mut checker = Checker::new(f.dialect, &*sql, &target, &mapping, f.most_bytes).unwrap();
+        let mut checker = Checker::new(f.place.dialect, &*sql, &target, &mapping, f.place.most_bytes).unwrap();
         let mut statements = Statements::new(&checker, &target);
         let mut all = Vec::new();
         for (n, values) in (1u64..).zip(rows) {
@@ -169,8 +169,7 @@ impl Imports<'_> {
         }
         all.extend(statements.end());
         let filled = mapping.pairs().map(|(i, _)| i).collect();
-        let plan =
-            ImportPlan { filled, format: f.format, dialect: f.dialect, database: f.database, target: Arc::new(target) };
+        let plan = ImportPlan { filled, place: f.place, target: Arc::new(target) };
         (plan, all)
     }
 
@@ -447,9 +446,22 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
         let failure = im.nothing_in(&t, going.answer().await).await;
         assert_eq!(failure.why, ImportError::Db(DbError::ReadWriteRefused));
     }
-    let elsewhere = ImportPlan { database: "another".into(), ..plan };
+    let mut elsewhere = plan.clone();
+    elsewhere.place.database = "another".into();
     let got = im.run(elsewhere, &statements).await;
     assert!(matches!(im.nothing_in(&t, got).await.why, ImportError::Database { .. }));
+    // So does one whose user, time zone or limit is not that of the check.
+    let others: [fn(&mut ImportPlace); 3] = [
+        |p| p.user = Some("another".into()),
+        |p| p.time_zone = Some("another".into()),
+        |p| p.most_bytes = Some(p.most_bytes.map_or(1, |n| n + 1)),
+    ];
+    for other in others {
+        let mut plan = plan.clone();
+        other(&mut plan.place);
+        let got = im.run(plan, &statements).await;
+        assert_eq!(im.nothing_in(&t, got).await.why, ImportError::SessionChanged);
+    }
 
     if w.server {
         connection_lost(im, prefix).await;

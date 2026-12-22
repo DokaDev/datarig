@@ -29,6 +29,16 @@ pub struct ImportFacts {
     pub structure: TableStructure,
     /// The columns of the empty read of the table ([`Target::read`]).
     pub columns: Vec<ColumnMeta>,
+    pub place: ImportPlace,
+    /// The table's storage engine, when it keeps what a rollback should undo: nothing can be
+    /// imported into it.
+    pub no_rollback: Option<String>,
+}
+
+/// What of a session decides what becomes of the rows. The rows are checked in one session and put in
+/// by a later one, which a pooler or another Startup SQL may have made another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportPlace {
     /// The format an import's session takes statements in, and the dialect it reads them in.
     pub format: EditFormat,
     pub dialect: Dialect,
@@ -36,9 +46,6 @@ pub struct ImportFacts {
     pub database: String,
     /// The most bytes of a statement the server takes, when it has a limit.
     pub most_bytes: Option<usize>,
-    /// The table's storage engine, when it keeps what a rollback should undo: nothing can be
-    /// imported into it.
-    pub no_rollback: Option<String>,
     /// Who the rows are written as, and the session's time zone, where the server has them.
     pub user: Option<String>,
     pub time_zone: Option<String>,
@@ -51,10 +58,8 @@ pub struct ImportPlan {
     pub target: Arc<Target>,
     /// The table's columns the file fills, from 0.
     pub filled: Vec<usize>,
-    /// What the rows were checked and the statements are written for ([`ImportFacts`]).
-    pub format: EditFormat,
-    pub dialect: Dialect,
-    pub database: String,
+    /// What the rows were checked and the statements are written for ([`ImportFacts::place`]).
+    pub place: ImportPlace,
 }
 
 impl ImportPlan {
@@ -66,15 +71,15 @@ impl ImportPlan {
     /// Whether the table, read again as `s` inside the import's transaction, is the one the rows
     /// were checked against.
     pub fn still(&self, s: &TableStructure) -> Result<(), ImportError> {
-        if self.target.still(s, &*format(self.format)) { Ok(()) } else { Err(ImportError::TableChanged) }
+        if self.target.still(s, &*format(self.place.format)) { Ok(()) } else { Err(ImportError::TableChanged) }
     }
 
-    /// Whether the session is in the database of the plan and reads its statements as they are meant.
-    pub fn same_place(&self, database: &str, format: EditFormat, dialect: Dialect) -> Result<(), ImportError> {
-        if database != self.database {
-            return Err(ImportError::Database { got: database.to_string() });
+    /// Whether the session, which has `now`, is as the one the rows were checked for.
+    pub fn same_place(&self, now: &ImportPlace) -> Result<(), ImportError> {
+        if now.database != self.place.database {
+            return Err(ImportError::Database { got: now.database.clone() });
         }
-        if (format, dialect) == (self.format, self.dialect) { Ok(()) } else { Err(ImportError::SessionChanged) }
+        if *now == self.place { Ok(()) } else { Err(ImportError::SessionChanged) }
     }
 }
 
@@ -217,7 +222,8 @@ pub enum ImportError {
     TableChanged,
     /// The session is in database `got`, not in the one of the table.
     Database { got: String },
-    /// The session reads statements otherwise than the one the rows were checked for.
+    /// The session is not as the one the rows were checked for ([`ImportPlace`]): another user, time
+    /// zone or limit, or it reads statements otherwise.
     SessionChanged,
     /// The table's storage engine keeps what a rollback should undo.
     NoRollback(String),

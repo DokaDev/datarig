@@ -3942,8 +3942,13 @@ async fn an_import_keeps_only_the_values_the_server_stored_as_they_were() {
     im.sql(&format!("CREATE TABLE {s}.days (n int PRIMARY KEY, v date[], w date DEFAULT '2026-02-01')")).await;
     im.sql(&format!("INSERT INTO {s}.days VALUES (0, '{{}}')")).await;
     let facts = im.facts("days").await.unwrap();
-    assert_eq!(facts.time_zone.as_deref(), Some("Asia/Seoul"));
+    assert_eq!(facts.place.time_zone.as_deref(), Some("Asia/Seoul"));
     let day = |n: u64, v: &str| vec![text(n), text(v), text("2026-02-01")];
+    // The profile's Startup SQL sets another time zone by the time the rows go in.
+    let (plan, statements) = im.ready("days", &[day(1, "{2026-02-01}")]).await;
+    let other = imports(&url, &s, &["SET TimeZone TO 'UTC'"]);
+    let failure = im.nothing_in("days", other.run(plan, &statements).await).await;
+    assert_eq!(failure.why, ImportError::SessionChanged);
     assert_eq!(im.import("days", &[day(1, "{2026-02-01}")]).await, Ok(1));
     let month = im.sql(&format!("SELECT extract(month FROM v[1])::int FROM {s}.days WHERE n = 1")).await;
     assert_eq!(month, [[text(2)]]);
@@ -3984,7 +3989,7 @@ async fn an_import_behind_a_pooler_leaves_nothing_there() {
     let say = format!("INSERT INTO {s}.said VALUES (current_setting('TimeZone')); RETURN NULL;");
     direct.sql(&format!("CREATE FUNCTION {s}.f() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN {say} END$$")).await;
     direct.sql(&format!("CREATE TRIGGER g AFTER INSERT ON {s}.t EXECUTE FUNCTION {s}.f()")).await;
-    assert_eq!(pooled.facts("t").await.unwrap().time_zone.as_deref(), Some("Asia/Seoul"));
+    assert_eq!(pooled.facts("t").await.unwrap().place.time_zone.as_deref(), Some("Asia/Seoul"));
 
     let mut twice = rows(ROWS - 1);
     twice.push(vec![text(0), text("after")]);

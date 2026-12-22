@@ -2653,6 +2653,16 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     let failure = im.nothing_in("dead", got).await;
     assert!(format!("{:?}", failure.why).contains("eadlock"), "{failure:?}");
 
+    // Another Startup SQL sets another time zone, or turns `\` into a plain character, by the time the
+    // rows go in.
+    im.new_table("zoned").await;
+    let (plan, statements) = im.ready("zoned", &rows(10)).await;
+    for set in ["SET SESSION time_zone = '+05:00'", "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'"] {
+        let other = imports(&admin, &s, maria, &[set]);
+        let failure = im.nothing_in("zoned", other.run(plan.clone(), &statements).await).await;
+        assert_eq!(failure.why, ImportError::SessionChanged, "{set}");
+    }
+
     // A session that is not strict: the import's is. 0 is a value, and an empty text is no NULL.
     let mode = if maria { "EMPTY_STRING_IS_NULL" } else { "" };
     let loose = imports(&admin, &s, maria, &[&format!("SET SESSION sql_mode = '{mode}'")]);
