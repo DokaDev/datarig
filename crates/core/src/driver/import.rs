@@ -50,6 +50,9 @@ pub struct Beside {
     /// The row triggers for `INSERT` of its partitions (PostgreSQL). They fire for the rows that go
     /// there.
     pub partitions: Vec<PartitionTrigger>,
+    /// The triggers of the table itself that fire for replicated rows only (PostgreSQL's `ENABLE REPLICA`),
+    /// by name: they are not off in the structure, but do nothing to an import's rows.
+    pub replica_only: Vec<String>,
 }
 
 /// A trigger of a partition ([`Beside::partitions`]).
@@ -59,6 +62,7 @@ pub struct PartitionTrigger {
     pub name: String,
     /// It is the partition's own, not the copy of one of the whole table.
     pub own: bool,
+    /// It fires for the rows of an import: it is neither off nor for replicated rows only.
     pub enabled: bool,
     pub definition: String,
 }

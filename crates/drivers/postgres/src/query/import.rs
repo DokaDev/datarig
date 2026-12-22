@@ -33,7 +33,7 @@ const STYLES_KEPT: &str = "SELECT pg_catalog.split_part(pg_catalog.current_setti
 const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_catalog.current_setting('TimeZone')";
 
 /// What [`Beside`] has of the table, a row each: `t`, the table and its id; `r`, a rule for `INSERT`
-/// it has; `p`, a row trigger for `INSERT` of a partition below it. A rule of a partition, and a rule
+/// it has; `m`, a trigger of it for replicated rows only; `p`, a row trigger for `INSERT` of a partition below it. A rule of a partition, and a rule
 /// or a trigger of a table that inherits from it, does nothing to a row given to this one. The copy
 /// of a trigger names the one it is of in `tgparentid`, which the server has from 13 on; before, a
 /// copy is an internal one.
@@ -46,6 +46,9 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      UNION ALL SELECT 'r', w.rulename::pg_catalog.text, '', '', '', '' FROM rel \
      JOIN pg_catalog.pg_rewrite w ON w.ev_class OPERATOR(pg_catalog.=) rel.oid \
      AND w.ev_type::pg_catalog.text OPERATOR(pg_catalog.=) '3' \
+     UNION ALL SELECT 'm', t.tgname::pg_catalog.text, '', '', '', '' FROM rel \
+     JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal \
+     AND t.tgenabled::pg_catalog.text OPERATOR(pg_catalog.=) 'R' \
      UNION ALL SELECT 'p', c.relname::pg_catalog.text, t.tgname::pg_catalog.text, t.tgenabled::pg_catalog.text, \
      CASE WHEN t.tgisinternal OR COALESCE(pg_catalog.to_jsonb(t) OPERATOR(pg_catalog.->>) 'tgparentid', '0') \
      OPERATOR(pg_catalog.<>) '0' THEN '' ELSE 'own' END, pg_catalog.pg_get_triggerdef(t.oid, true) \
@@ -68,10 +71,11 @@ fn beside(rows: &[Row]) -> Beside {
         match text(0).as_str() {
             "t" => out.which = Some(text(1)),
             "r" => out.rules.push(text(1)),
+            "m" => out.replica_only.push(text(1)),
             _ => out.partitions.push(PartitionTrigger {
                 partition: text(1),
                 name: text(2),
-                enabled: text(3) != "D",
+                enabled: matches!(text(3).as_str(), "O" | "A"),
                 own: text(4) == "own",
                 definition: text(5),
             }),

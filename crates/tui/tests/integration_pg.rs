@@ -4014,6 +4014,20 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     assert_eq!(im.import("parts", &file).await, Ok(ROWS));
     let set = im.sql(&format!("SELECT count(*) FROM {s}.parts WHERE v = 'part'")).await;
     assert_eq!(set, [[text(ROWS - 1999)]]);
+    // One for replicated rows only does nothing here, until it is turned on: its definition is the same.
+    im.new_table("replica").await;
+    for (table, trigger, of) in [("replica", "g", "replica"), ("parts", "whole", "p1"), ("parts", "mine", "p2")] {
+        if table == "replica" {
+            im.sql(&on(trigger, of)).await;
+        } else {
+            im.sql(&format!("DELETE FROM {s}.parts WHERE n > 0")).await;
+        }
+        im.sql(&format!("ALTER TABLE {s}.{of} ENABLE REPLICA TRIGGER {trigger}")).await;
+        let (plan, statements) = im.ready(table, &file).await;
+        im.sql(&format!("ALTER TABLE {s}.{of} ENABLE TRIGGER {trigger}")).await;
+        let failure = im.nothing_in(table, im.run(plan, &statements).await).await;
+        assert_eq!(failure.why, ImportError::TableChanged, "{of}");
+    }
 
     // An identity column takes the numbers of the file.
     im.sql(&format!("CREATE TABLE {s}.numbered (n int GENERATED ALWAYS AS IDENTITY, v text)")).await;
