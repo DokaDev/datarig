@@ -201,6 +201,30 @@ fn one_value_fills_every_selected_cell() {
     assert_eq!(said(&mut h), "Pasted as one value · 3 rows × 1 column · 3 cells changed · u undo");
 }
 
+/// A cell and a NULL under it, copied, are two values when they are pasted: the last empty line
+/// is not taken for the end of the text, which left one value that filled every selected cell.
+/// (An empty field is an empty text in a paste.)
+#[test]
+fn two_cells_copied_with_a_last_null_are_two_values() {
+    // `y`, with the column's name first, and TSV and CSV without and with it.
+    for copy in ["y", " ryt", " ryT", " ryc"] {
+        let mut h = ready(Lang::En);
+        let clip = clipboard(&mut h);
+        h.keys("lvj");
+        h.keys(copy);
+        let copied = clip.last().expect("copied");
+        assert!(copied.ends_with("ann\n\n"), "{copy}: {copied:?}");
+        // Onto the nicknames of rows 2 and 3: both selected, and from the first of them.
+        for keys in ["ljvj", "lj"] {
+            let mut h = ready(Lang::En);
+            h.keys(keys);
+            paste(&mut h, &copied);
+            let got = (pending(&h, 1, 2), pending(&h, 2, 2));
+            assert_eq!(got, (Some(t("ann")), Some(t(""))), "{copy}, pasted at {keys}: {copied:?}");
+        }
+    }
+}
+
 #[test]
 fn rows_past_the_last_are_new_rows_with_defaults() {
     let mut h = ready(Lang::En);

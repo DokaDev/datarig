@@ -36,6 +36,15 @@ status.
 | Markdown, HTML, XML | `markdown` (also `md`), `html`, `xml` | none |
 | SQL `INSERT`, `UPDATE` | `insert` (also `sql`), `update` | none; only where the result's keys allow them, as with copy |
 
+### CSV and TSV
+
+- NULL is an empty field, or the `null=` text. In CSV an empty text is `""`, so the two can be
+  told apart. TSV, and CSV with `quote=never`, write both as an empty field: such a file does
+  not say which it was.
+- Every row is a line. In a result of one column an empty field is an empty line, also when it
+  is the last. Some programs leave empty lines out when they read a file; with `null=NULL`, or
+  another text, a NULL is not one.
+
 ### Excel (.xlsx)
 
 - The header row is bold and stays in view. A sheet holds 1,048,575 rows under its header; the

@@ -621,6 +621,81 @@ fn tsv_files_are_the_copy_text_and_a_line_break() {
     assert_eq!(text, format!("{}\n", tsv_text(&cols, &rows, true)));
 }
 
+/// Of one column, a value written as nothing is an empty line, and the last one is ended like
+/// any other, in a file and (after an earlier line) in a copy. Every other file is the text of
+/// the rows and a line break, unless it is empty or ends with one, and every other copy is that
+/// text: no byte of them has changed.
+#[test]
+fn a_last_empty_line_of_one_column_is_ended() {
+    let mut rng = Rng(53);
+    let styles = [Quote::Necessary, Quote::Always, Quote::NonNumeric, Quote::Never];
+    let mut formats = copy_formats();
+    for (quote, header, null) in
+        styles.into_iter().flat_map(|q| [(q, true, ""), (q, false, ""), (q, true, "NULL"), (q, false, "\\N")])
+    {
+        formats.push(Format::Delimited(Delimited { quote, header, null: null.into(), ..Delimited::default() }));
+    }
+    let mut ended = 0;
+    for width in [1, 2] {
+        let cols = &columns()[..width];
+        for format in &formats {
+            // An `UPDATE` names key columns, which these tables do not have.
+            if matches!(format, Format::Update(..) | Format::Sql(..)) {
+                continue;
+            }
+            for n in 0..40 {
+                let t = table(&mut rng, n % 5, width);
+                let rows = as_rows(&t);
+                let lines = |header, rows: &[Row]| match format {
+                    Format::Tsv { .. } => tsv_text(cols, rows, header),
+                    Format::Csv { .. } => csv_text(cols, rows, header),
+                    Format::Delimited(d) => {
+                        let head = header.then(|| d.header_line(cols, &mut 0));
+                        let lines = (!rows.is_empty()).then(|| d.lines(cols, rows, &mut 0));
+                        head.into_iter().chain(lines).collect::<Vec<_>>().join("\n")
+                    }
+                    _ => {
+                        let mut old = OldWriter::new(format.clone(), cols);
+                        old.rows(rows);
+                        old.finish()
+                    }
+                };
+                let header = match format {
+                    Format::Tsv { header } | Format::Csv { header } => *header,
+                    Format::Delimited(d) => d.header,
+                    _ => false,
+                };
+                let mut copied = lines(header, &rows);
+                let mut want = copied.clone();
+                if !want.is_empty() && !want.ends_with('\n') {
+                    want.push('\n');
+                }
+                let empty = |v: &Option<&str>| match (format, v) {
+                    (Format::Tsv { .. }, v) => v.unwrap_or_default().is_empty(),
+                    (Format::Csv { .. }, v) => v.is_none(),
+                    (Format::Delimited(d), None) => d.null.is_empty(),
+                    (Format::Delimited(d), Some(v)) => d.quote == Quote::Never && v.is_empty(),
+                    _ => false,
+                };
+                if width == 1 && rows.last().is_some_and(|r| empty(&r[0])) {
+                    if !copied.is_empty() {
+                        copied.push('\n');
+                    }
+                    want.push('\n');
+                    ended += 1;
+                }
+                let mut copy = crate::export::Writer::new(format.clone(), cols);
+                copy.rows(&rows);
+                assert_eq!(copy.finish(), copied, "{format:?}: {rows:?}");
+                for chunk in [1, 2, rows.len()] {
+                    assert_eq!(file(format.clone(), cols, &rows, chunk).0, want, "{format:?} by {chunk}: {rows:?}");
+                }
+            }
+        }
+    }
+    assert!(ended > 50, "{ended} files with a last empty line");
+}
+
 #[test]
 fn a_stopped_export_still_ends_its_format() {
     let cols = columns();
