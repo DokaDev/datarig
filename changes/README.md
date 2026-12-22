@@ -17,6 +17,9 @@ no changelog: <why>
 - `<slug>` is lowercase letters, digits and dashes: `grid-copy-tsv.md`.
 - The content is one or more bullets in English, written for users. A bullet may continue on
   the next lines, indented by two spaces. No headings, no blank lines.
+- The app shows the notes itself, and reads only `` `code` ``, `**bold**` and links in a bullet: no
+  code marked with two backticks, no HTML outside code, no list within a list. A command, action,
+  key or config key named as code must be one the app has, as in the docs site.
 
 For example `changes/added/grid-copy-tsv.md`:
 
@@ -30,7 +33,8 @@ changed, and that datarig migrates the old files (keeping a backup), so that Wha
 the release notes tell users before they upgrade.
 
 Check fragments with `scripts/changes.sh check changes/*/*.md`; the docs rule of pull requests
-checks them too. Files whose names start with a dot are ignored.
+checks them too. `cargo test -p datarig-tui --test book_refs` reads them as the app does, in the
+tests of each pull request. Files whose names start with a dot are ignored.
 
 ## Releasing
 

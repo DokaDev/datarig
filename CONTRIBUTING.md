@@ -170,7 +170,8 @@ mdbook serve docs/site
   (the table under "Test" says what each comes from). Regenerate them all with
   `DATARIG_BLESS=1 cargo test -p datarig-tui --test <test>` for each of `keybindings_doc`,
   `themes_doc`, `config_doc`, `cli_doc` and `book_screens`, and commit the result.
-- `tests/book_refs.rs` checks the hand-written pages, the README and this file: every inline
+- `tests/book_refs.rs` checks the hand-written pages, the README, this file and the changelog
+  fragments (which it also reads as the app's What's new does): every inline
   code span that looks like a name of the app (a `:` command, an action id, a context, a config
   key or table, a key chord, a theme name) must exist, and key chords must be bound by
   default. A span meant as something else goes in its allow-list, with the reason. The same test
