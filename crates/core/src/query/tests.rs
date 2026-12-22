@@ -10,6 +10,7 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 fn users() -> TableName {
@@ -794,6 +795,7 @@ fn render_like_patterns_read_the_same_in_every_mysql_mode() {
             dollar_quotes: DollarQuotes::NotRead,
             ignore_space: false,
             foreign_charset: false,
+            no_auto_value_on_zero: false,
         }),
     ];
     let starts = |value: &str| Cond::Like {
@@ -2353,6 +2355,7 @@ fn every_group_count_statement_has_three_columns() {
                         dollar_quotes,
                         ignore_space,
                         foreign_charset: false,
+                        no_auto_value_on_zero: false,
                     };
                     dialects.extend([Dialect::MySql(m), Dialect::MariaDb(m)]);
                 }

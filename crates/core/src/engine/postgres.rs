@@ -17,7 +17,7 @@ use crate::driver::{
     ArrayElement, ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues,
     StorageClass, ValueKind,
 };
-use crate::edit::input::{self, TypeName};
+use crate::edit::input::{self, TypeName, stored};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
@@ -904,10 +904,15 @@ impl InputRules for PgInput {
         input::whole_in(s, digits, range, &c.column.type_name)
     }
 
-    /// `numeric` and `decimal`; `money` and types this code does not know are left to the
-    /// server. A `numeric` shows `NaN` and, without a precision, `Infinity` and `-Infinity`.
+    /// `numeric` and `decimal`; `money` by the digits after the point the server keeps, where it
+    /// said how it writes one ([`StructureColumn::money`]); types this code does not know are left
+    /// to the server. A `numeric` shows `NaN` and, without a precision, `Infinity` and `-Infinity`.
     fn decimal(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(&c.column.type_name);
+        if ty.name == "money" {
+            let stored = c.column.money.as_deref().and_then(|sample| stored::pg_money(sample, s));
+            return stored.map_or(Ok(()), |stored| Err(Invalid::Rounded { type_name: ty.name, stored }));
+        }
         if !matches!(ty.name.as_str(), "numeric" | "decimal") {
             return Ok(());
         }
@@ -1003,7 +1008,20 @@ impl InputRules for PgInput {
         input::uuid(s).then_some(()).ok_or(Invalid::NotUuid)
     }
 
-    /// Left to the server.
+    /// `jsonb` keeps the last of two members of one name (and every digit of a number); `json` the
+    /// text.
+    fn json(&self, _: Dialect, c: &TableColumn, s: &str) -> Result<(), Invalid> {
+        match TypeName::read(&c.column.type_name).name.as_str() {
+            "jsonb" => stored::json(s, "jsonb", false),
+            _ => Ok(()),
+        }
+    }
+
+    /// Stored as in a row the table has.
+    fn new_row(&self, _: Dialect, _: &TableColumn, _: &str) -> Result<(), Invalid> {
+        Ok(())
+    }
+
     /// Whole numbers and floats by value; a `numeric` by value with a precision, else keeping
     /// the digits typed after the point (it stores them: `1.50` is not `1.5`).
     fn same_value(&self, c: &TableColumn, typed: &str, read: &str) -> bool {

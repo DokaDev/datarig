@@ -672,6 +672,8 @@ impl Tracked {
             ignore_space: flags.contains(&"IGNORE_SPACE"),
             // Only a reported set the lexer reads as the server does counts: unknown is foreign.
             foreign_charset: !self.client_charset.as_deref().is_some_and(reads_as_lexed),
+            // Only a reported one counts: unknown is taken to store the next number.
+            no_auto_value_on_zero: flags.contains(&"NO_AUTO_VALUE_ON_ZERO"),
         }
     }
 }

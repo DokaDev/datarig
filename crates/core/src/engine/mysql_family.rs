@@ -8,10 +8,11 @@ use super::{
     ServerFacts, SessionRules, SortRules, Support, TextRules, TxAsk, TxNote, TxRefusal, TxRules, TxStatement,
     TxVerdict, TypedName, ValueRules, Version, Why,
 };
+use crate::driver::structure::ColumnFill;
 use crate::driver::{
     ColumnMeta, EditFormat, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass, ValueKind,
 };
-use crate::edit::input::{self, TypeName};
+use crate::edit::input::{self, TypeName, stored};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::{NotKeyset, expanded};
 use crate::export::{self, Kind, NotWhole, Refused, Rule, SqlCells, SqlColumn, fixed_offset};
@@ -40,6 +41,7 @@ pub(super) const DEFAULT_MODE: MySqlMode = MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 };
 
 /// The ways a session may read text in dialect `d` as far as the family's rules tell them apart
@@ -864,6 +866,29 @@ impl InputRules for FamilyInput {
             ValueKind::Float => input::same_float(typed, read),
             ValueKind::Decimal => input::same_decimal(typed, read, true),
             _ => false,
+        }
+    }
+
+    /// MySQL keeps JSON in a form of its own: one of two members of one name, and numbers that are
+    /// not 64-bit whole ones as doubles. MariaDB keeps the text.
+    fn json(&self, d: Dialect, _: &TableColumn, s: &str) -> Result<(), Invalid> {
+        match d {
+            Dialect::MySql(_) => stored::json(s, "json", true),
+            Dialect::MariaDb(_) | Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => Ok(()),
+        }
+    }
+
+    /// Zero in an `AUTO_INCREMENT` column is stored as the next number, unless the session's mode
+    /// has `NO_AUTO_VALUE_ON_ZERO`.
+    fn new_row(&self, d: Dialect, c: &TableColumn, s: &str) -> Result<(), Invalid> {
+        let kept = match d {
+            Dialect::MySql(mode) | Dialect::MariaDb(mode) => mode.no_auto_value_on_zero,
+            Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => true,
+        };
+        let zero = s.parse::<f64>().is_ok_and(|n| n == 0.0);
+        match !kept && zero && c.column.fill == ColumnFill::AutoIncrement {
+            true => Err(Invalid::NextNumber),
+            false => Ok(()),
         }
     }
 

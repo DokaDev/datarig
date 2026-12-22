@@ -25,6 +25,7 @@ fn col(name: &str, type_name: &str, fill: ColumnFill) -> StructureColumn {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     }
 }
 

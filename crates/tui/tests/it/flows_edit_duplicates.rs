@@ -160,6 +160,7 @@ fn items(text: bool) -> TableStructure {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     };
     let mut t = TableStructure::new(datarig_core::driver::structure::RelationKind::Table);
     t.columns = vec![col("a", "int"), col("b", "int")];

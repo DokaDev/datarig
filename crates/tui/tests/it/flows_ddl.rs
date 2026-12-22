@@ -618,6 +618,7 @@ const ESCAPES: Dialect = Dialect::MySql(MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 /// And without them (`NO_BACKSLASH_ESCAPES`).
 const NO_ESCAPES: Dialect = Dialect::MySql(MySqlMode {
@@ -626,6 +627,7 @@ const NO_ESCAPES: Dialect = Dialect::MySql(MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 /// The server's own text of `name` in `database`, written with backslash escapes.
@@ -693,6 +695,7 @@ fn mysql_items_structure() -> datarig_core::driver::structure::TableStructure {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     }];
     t.indexes = vec![index("PRIMARY"), index("ix_id")];
     t

@@ -67,6 +67,10 @@ pub struct MySqlMode {
     /// (`split::split_in`: all of it is one statement, which the server refuses when it holds
     /// several, as the app never asks for several statements in one).
     pub foreign_charset: bool,
+    /// `NO_AUTO_VALUE_ON_ZERO`: a 0 given to an `AUTO_INCREMENT` column of a new row is stored as
+    /// 0. Without it, and where the mode is not known, the server stores the next number. Nothing
+    /// is read otherwise under it: it is here as the session's mode is what says it.
+    pub no_auto_value_on_zero: bool,
 }
 
 /// Whether a MySQL session's server reads dollar quotes ([`MySqlMode::dollar_quotes`]).

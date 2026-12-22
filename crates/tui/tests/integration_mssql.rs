@@ -23,6 +23,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 mod follow_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
+#[path = "stored_live/mod.rs"]
+mod stored_live;
 
 /// The tests of this file run side by side (in CI). A read of the database's catalogue (the
 /// keys an app reads as it connects, the tree, a table's structure) gives up, after pauses of
@@ -1976,4 +1978,59 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
     pump(&mut app, &mut rx, 30, |a| !a.tab_busy(a.tab().id) && !a.tab().exec.user_tx()).await;
     assert_eq!(value_of(&other, &mut orx, 4, &committed).await.as_deref(), Some("5"), "rolled back");
     other.close();
+}
+
+/// A value SQL Server would store as another one is said at the cell, and one it stores as typed is
+/// taken, in a row and in a new one: `money` keeps four digits after the point, `datetime` steps
+/// of 1/300 s, `smalldatetime` minutes, and a `char(n)` text padded to its length. Makes tables
+/// `dbo.zz_kept_<n>` and drops them (in `dbo`, which the tree test keeps folded).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_the_server_would_change_is_said_at_the_cell() {
+    use stored_live::case;
+    let Some(url) = url("a_value_the_server_would_change_is_said_at_the_cell") else { return };
+    let _schema = SCHEMA.write().await;
+    let cases = [
+        case("money", "1.23456", None),
+        case("money", "-1.23456", None),
+        case("money", "1.2345", Some("1.2345")),
+        case("money", "1.23450", Some("1.2345")),
+        case("money", "922337203685477.5807", Some("922337203685477.5807")),
+        case("smallmoney", "1.23456", None),
+        case("smallmoney", "214748.3647", Some("214748.3647")),
+        case("datetime", "2026-01-02 03:04:05.001", None),
+        case("datetime", "2026-01-02 03:04:05.1234567", None),
+        case("datetime", "2026-01-02 03:04:05.999", None),
+        case("datetime", "2026-01-02 03:04:05.003", Some("2026-01-02 03:04:05.003")),
+        case("datetime", "2026-01-02 03:04:05.997", Some("2026-01-02 03:04:05.997")),
+        case("datetime", "2026-01-02 03:04:05.12", Some("2026-01-02 03:04:05.120")),
+        case("datetime", "2026-01-02 03:04:05", Some("2026-01-02 03:04:05.000")),
+        case("smalldatetime", "2026-01-02 03:04:05", None),
+        case("smalldatetime", "2026-01-02 03:04:45", None),
+        case("smalldatetime", "2026-01-02 03:04:00", Some("2026-01-02 03:04:00")),
+        case("char(5)", "ab   ", Some("ab   ")),
+        case("char(5)", "ab", Some("ab   ")),
+        case("nchar(5)", "ab   ", Some("ab   ")),
+    ];
+    let prefix = "dbo.zz_kept_";
+    let drops: Vec<String> =
+        (0..cases.len()).map(|n| format!("DROP TABLE IF EXISTS {}", stored_live::table(prefix, n))).collect();
+    let create = stored_live::create(prefix, &cases, |_| "NULL");
+    let all: Vec<&str> = drops.iter().chain(&create).map(String::as_str).collect();
+    setup(&url, &all).await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let wrong = stored_live::wrong(&mut app, &mut rx, prefix, &cases).await;
+    drop(app);
+    setup(&url, &drops.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }

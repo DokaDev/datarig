@@ -34,6 +34,7 @@ fn structure(columns: &[(&str, bool)], pk: Option<&[&str]>, unique: &[&[&str]]) 
                 collation: None,
                 invisible: false,
                 base_type: None,
+                money: None,
             })
             .collect(),
         primary_key: pk.map(key),

@@ -22,6 +22,7 @@ fn scol(name: &str, ty: &str, collation: Option<&str>) -> StructureColumn {
         }),
         invisible: false,
         base_type: None,
+        money: None,
     }
 }
 

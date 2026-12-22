@@ -17,6 +17,7 @@ fn scol(name: &str, ty: &str) -> StructureColumn {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     }
 }
 

@@ -472,6 +472,7 @@ fn column(type_name: &str, page: u32, collation: &str) -> TableColumn {
             collation: Some(Collation { name: collation.into(), charset: Some(page.to_string()), deterministic: true }),
             invisible: false,
             base_type: None,
+            money: None,
         },
         kind: ValueKind::Text,
         exact: Exactness::Exact,

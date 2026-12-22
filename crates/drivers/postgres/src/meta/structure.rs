@@ -55,7 +55,9 @@ macro_rules! structure_parts {
         SELECT pg_catalog.json_agg(e.enumlabel ORDER BY e.enumsortorder)
         FROM base JOIN pg_catalog.pg_enum e ON e.enumtypid OPERATOR(pg_catalog.=) base.typ),
       'collation', (SELECT pg_catalog.json_build_object('name', co.collname, 'deterministic', co.collisdeterministic)
-        FROM pg_catalog.pg_collation co WHERE co.oid OPERATOR(pg_catalog.=) a.attcollation)) ORDER BY a.attnum)
+        FROM pg_catalog.pg_collation co WHERE co.oid OPERATOR(pg_catalog.=) a.attcollation),
+      'money', CASE WHEN a.atttypid OPERATOR(pg_catalog.=) 790::pg_catalog.oid
+        THEN 1234::pg_catalog.numeric::pg_catalog.money::pg_catalog.text END) ORDER BY a.attnum)
     FROM pg_catalog.pg_attribute a
     LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid OPERATOR(pg_catalog.=) a.attrelid AND d.adnum OPERATOR(pg_catalog.=) a.attnum
     WHERE a.attrelid OPERATOR(pg_catalog.=) rel.oid AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped),
@@ -203,6 +205,9 @@ struct RawColumn {
     identity: String,
     enum_labels: Option<Vec<String>>,
     collation: Option<RawCollation>,
+    /// A `money` column's 1234 as the server writes it.
+    #[serde(default)]
+    money: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -308,6 +313,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 collation,
                 invisible: false,
                 base_type: None,
+                money: c.money,
             }
         })
         .collect();

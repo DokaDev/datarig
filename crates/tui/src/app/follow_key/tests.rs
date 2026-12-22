@@ -257,6 +257,7 @@ fn the_condition_is_each_column_equal_and_null_refused() {
         dollar_quotes: DollarQuotes::NotRead,
         ignore_space: false,
         foreign_charset: false,
+        no_auto_value_on_zero: false,
     });
     let mut t = Target::new(my, kinds);
     t.utf8mb4 = true;

@@ -11,6 +11,7 @@ fn col(name: &str) -> StructureColumn {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     }
 }
 

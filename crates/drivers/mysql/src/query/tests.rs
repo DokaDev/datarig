@@ -9,6 +9,7 @@ const MODE: MySqlMode = MySqlMode {
     dollar_quotes: DollarQuotes::Read,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 };
 const MYSQL: Greeting = Greeting { mariadb: false, handshake: Version::new(8, 4, 0) };
 

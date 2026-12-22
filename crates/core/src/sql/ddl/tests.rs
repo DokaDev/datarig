@@ -16,6 +16,7 @@ fn col(name: &str, type_name: &str, not_null: bool, default: Option<&str>) -> St
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     }
 }
 

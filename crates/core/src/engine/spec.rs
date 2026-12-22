@@ -678,6 +678,14 @@ pub trait InputRules: Sync {
     /// A value of a kind not otherwise checked.
     fn other(&self, c: &TableColumn, s: &str) -> Result<(), Invalid>;
 
+    /// JSON the column's type keeps as typed, but for blanks and the order of members; `d`: the
+    /// session's dialect.
+    fn json(&self, d: Dialect, c: &TableColumn, s: &str) -> Result<(), Invalid>;
+
+    /// A value the other checks take, given to a new row by a session of dialect `d`: whether it is
+    /// stored there as typed too.
+    fn new_row(&self, d: Dialect, c: &TableColumn, s: &str) -> Result<(), Invalid>;
+
     /// A span of time.
     fn interval(&self, c: &TableColumn, s: &str) -> Result<(), Invalid>;
 

@@ -38,6 +38,8 @@ fn env_url(var: &str, test: &str, example: &str) -> Option<String> {
 mod follow_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
+#[path = "stored_live/mod.rs"]
+mod stored_live;
 
 /// The server's URL and an administrator's (root) URL.
 fn urls(test: &str) -> Option<(String, String)> {
@@ -2122,4 +2124,43 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
     assert_eq!(csv.lines().count(), 1_201);
     app.dispatch(datarig_tui::app::action::Action::Quit);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A value MySQL or MariaDB would store as another one is said at the cell, and one it stores as typed
+/// is taken, in a row and in a new one: `0` in an `AUTO_INCREMENT` column (the next number, in a
+/// new row only), and MySQL's `json`, which keeps numbers as doubles and one of two equal keys
+/// (MariaDB's keeps the text). Makes tables `shop.zz_it_kept_<pid>_<n>` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_the_server_would_change_is_said_at_the_cell() {
+    use stored_live::{Case, case};
+    let Some((url, admin)) = urls("a_value_the_server_would_change_is_said_at_the_cell") else { return };
+    let maria = mariadb(&url).await;
+    let auto = "int NOT NULL AUTO_INCREMENT, KEY (v)";
+    let json = |typed, mysql: Option<&'static str>| case("json", typed, if maria { Some(typed) } else { mysql });
+    let cases = [
+        Case { ty: auto, typed: "0", row: Some("0"), new: None },
+        case(auto, "7", Some("7")),
+        json(r#"{"a": 123456789012345678901234567890}"#, None),
+        json(r#"{"a": 0.1000000000000000055}"#, None),
+        json(r#"{"a": 1, "a": 2}"#, None),
+        json(r#"{"b": {"a": 1, "a": 1}}"#, None),
+        json(r#"{"a": 18446744073709551615}"#, Some(r#"{"a": 18446744073709551615}"#)),
+        json(r#"{"a": -9223372036854775808}"#, Some(r#"{"a": -9223372036854775808}"#)),
+        json(r#"{"a": 0.1}"#, Some(r#"{"a": 0.1}"#)),
+        json(r#"[1, {"a": "1, 1"}, {"a": null}]"#, Some(r#"[1, {"a": "1, 1"}, {"a": null}]"#)),
+    ];
+    let prefix = format!("shop.zz_it_kept_{}_", std::process::id());
+    let made = (0..cases.len()).map(|n| stored_live::table(&prefix, n)).chain([format!("{prefix}z0")]);
+    let undo: Vec<String> = made.map(|t| format!("DROP TABLE IF EXISTS {t}")).collect();
+    let mut create = stored_live::create(&prefix, &cases, |c| if c.ty == "json" { "'[]'" } else { "1" });
+    create.extend(stored_live::create(&format!("{prefix}z"), &[case(auto, "0", Some("0"))], |_| "1"));
+    let _made = Made::make(&admin, &create, &undo).await;
+    let (mut app, mut rx) = app_on(&url, "kept", None).await;
+    let id = first(&app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let mut wrong = stored_live::wrong(&mut app, &mut rx, &prefix, &cases).await;
+    // The mode that stores a 0 as one, set in the session.
+    run(&mut app, &mut rx, "SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_AUTO_VALUE_ON_ZERO')").await;
+    wrong.extend(stored_live::wrong(&mut app, &mut rx, &format!("{prefix}z"), &[case(auto, "0", Some("0"))]).await);
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }

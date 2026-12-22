@@ -20,7 +20,7 @@ use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
     ValueKind,
 };
-use crate::edit::input::{self, TypeName};
+use crate::edit::input::{self, TypeName, stored};
 use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
 use crate::export::keyset::{self, NotKeyset};
 use crate::export::{self, Kind, NotWhole, Refused, Rule, SqlCells, SqlColumn};
@@ -403,10 +403,15 @@ impl InputRules for MssqlInput {
         input::whole_in(s, digits, range, &c.column.type_name)
     }
 
-    /// `decimal` and `numeric` by their precision and scale (18 and 0 when the type says none).
+    /// `decimal` and `numeric` by their precision and scale (18 and 0 when the type says none);
+    /// `money` and `smallmoney` by the four digits after the point they keep.
     fn decimal(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let mut ty = TypeName::read(&c.column.type_name);
         let (_, int, frac) = input::plain_decimal(s).ok_or(Invalid::NotNumber)?;
+        if matches!(ty.name.as_str(), "money" | "smallmoney") {
+            let rounded = |stored| Err(Invalid::Rounded { type_name: ty.name.clone(), stored });
+            return stored::rounded(s, 4).map_or(Ok(()), rounded);
+        }
         if !matches!(ty.name.as_str(), "decimal" | "numeric") {
             return Ok(());
         }
@@ -440,7 +445,8 @@ impl InputRules for MssqlInput {
     }
 
     /// `YYYY-MM-DD HH:MM:SS[.f]`, at most as many digits of a second as the type keeps, and for
-    /// a type with a time zone (`datetimeoffset`) its offset after it.
+    /// a type with a time zone (`datetimeoffset`) its offset after it. A `datetime` keeps steps of
+    /// 1/300 s and a `smalldatetime` minutes: only what they show themselves is taken.
     fn timestamp(&self, c: &TableColumn, zoned: bool, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(&c.column.type_name);
         let (date, rest) = s.split_once(' ').ok_or(Invalid::NotTimestamp)?;
@@ -452,7 +458,21 @@ impl InputRules for MssqlInput {
         if !offset_ok || !input::ymd(date, false, MSSQL_YEAR_DIGITS, false) {
             return Err(Invalid::NotTimestamp);
         }
-        input::hms(time, input::fraction_digits(&ty, MSSQL_FRACTION_DIGITS), false).ok_or(Invalid::NotTimestamp)?
+        let keep = match ty.name.as_str() {
+            "datetime" | "smalldatetime" => 3,
+            _ => input::fraction_digits(&ty, MSSQL_FRACTION_DIGITS),
+        };
+        input::hms(time, keep, false).ok_or(Invalid::NotTimestamp)??;
+        let kept = match ty.name.as_str() {
+            "datetime" => stored::mssql_datetime(date, time),
+            "smalldatetime" => stored::mssql_smalldatetime(date, time),
+            _ => None,
+        };
+        match kept {
+            None => Ok(()),
+            Some(Ok(stored)) => Err(Invalid::Rounded { type_name: ty.name, stored }),
+            Some(Err(())) => Err(input::out_of_range(&ty.name)),
+        }
     }
 
     /// `0x` and upper-case hexadecimal digits in pairs, no more bytes than `binary(n)` and
@@ -475,8 +495,8 @@ impl InputRules for MssqlInput {
         Err(Invalid::NotBits { form: BitsForm::Digits })
     }
 
-    /// No trailing blanks in a fixed-length type (they are padding there) and no longer than the
-    /// type. In a type of a code page (`char`, `varchar`, `text`, or a type of the user's over
+    /// No trailing blanks in a fixed-length type (they are padding there), unless they fill it, as
+    /// the server shows such a value, and no longer than the type. In a type of a code page (`char`, `varchar`, `text`, or a type of the user's over
     /// one) only the characters the column's code page gives back unchanged ([`CodePage`]): the
     /// server stores one it lacks as `?` or as a character like it, and says nothing. Where the
     /// code page is not known, ASCII alone. There `char(n)` and `varchar(n)` hold `n` bytes of
@@ -494,7 +514,8 @@ impl InputRules for MssqlInput {
             Some(code_page) => Invalid::NotInCodePage { character, code_page },
             None => Invalid::CodePage,
         })?;
-        if input::fixed_text(&ty) && s.ends_with(' ') {
+        let filled = matches!(ty.args[..], [max] if bytes == max as usize);
+        if input::fixed_text(&ty) && s.ends_with(' ') && !filled {
             return Err(Invalid::TrailingSpaces);
         }
         match ty.args[..] {
@@ -508,6 +529,16 @@ impl InputRules for MssqlInput {
 
     /// Left to the server.
     fn other(&self, _: &TableColumn, _: &str) -> Result<(), Invalid> {
+        Ok(())
+    }
+
+    /// Left to the server.
+    fn json(&self, _: Dialect, _: &TableColumn, _: &str) -> Result<(), Invalid> {
+        Ok(())
+    }
+
+    /// Stored as in a row the table has.
+    fn new_row(&self, _: Dialect, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Ok(())
     }
 

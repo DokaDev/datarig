@@ -10445,6 +10445,7 @@ async fn float_m_d_values_typed_as_shown_are_stored_unchanged() {
         dollar_quotes: DollarQuotes::NotRead,
         ignore_space: false,
         foreign_charset: false,
+        no_auto_value_on_zero: false,
     };
     let d = if mariadb(&url).await { Dialect::MariaDb(mode) } else { Dialect::MySql(mode) };
     let types = ["float(20,10)", "float(7,4)", "float(12,9)", "double(30,20)", "double(20,15)", "double(10,3)"];
@@ -10476,6 +10477,7 @@ async fn float_m_d_values_typed_as_shown_are_stored_unchanged() {
                 collation: None,
                 invisible: false,
                 base_type: None,
+                money: None,
             },
             kind: ValueKind::Float,
             exact: Exactness::Exact,
