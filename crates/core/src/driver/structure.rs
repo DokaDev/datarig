@@ -112,13 +112,22 @@ pub struct StructureColumn {
     /// has no such columns, or when the server did not say.
     pub invisible: bool,
     /// For a type of the user's over one of the server's (a SQL Server alias type, made with
-    /// `CREATE TYPE … FROM nvarchar(20)`), that type as the server writes it, with its length
-    /// (`nvarchar(20)`); `None` for any other type, and where the driver does not read it.
+    /// `CREATE TYPE … FROM nvarchar(20)`; a PostgreSQL domain, through any domains between), that
+    /// type as the server writes it, with its length (`nvarchar(20)`); `None` for any other type,
+    /// and where the driver does not read it.
     pub base_type: Option<String>,
     /// For PostgreSQL's `money`, the amount 1234 as the server writes one (`$1,234.00`), by the
     /// `lc_monetary` of the session that read the structure: how many digits it keeps after the
     /// point, and how it writes the point. `None` for any other type.
     pub money: Option<String>,
+}
+
+impl StructureColumn {
+    /// The type its values are checked as: the one a type of the user's is over
+    /// ([`StructureColumn::base_type`]), else its own.
+    pub fn checked_type(&self) -> &str {
+        self.base_type.as_deref().unwrap_or(&self.type_name)
+    }
 }
 
 /// A text column's collation ([`StructureColumn::collation`]).

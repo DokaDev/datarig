@@ -27,15 +27,15 @@ pub enum Put {
 /// A column of type `ty` of a table of its own (`id`, then `v`), and what `typed` in it comes to in
 /// a row the table has and in a new one: `Some`: stored and shown as this; `None`: said at the cell.
 pub struct Case {
-    pub ty: &'static str,
+    pub ty: String,
     pub typed: &'static str,
     pub row: Option<&'static str>,
     pub new: Option<&'static str>,
 }
 
 /// A value that comes to the same in a row and in a new one.
-pub const fn case(ty: &'static str, typed: &'static str, stored: Option<&'static str>) -> Case {
-    Case { ty, typed, row: stored, new: stored }
+pub fn case(ty: &str, typed: &'static str, stored: Option<&'static str>) -> Case {
+    Case { ty: ty.into(), typed, row: stored, new: stored }
 }
 
 /// The table of case `n`, its name starting with `prefix`.

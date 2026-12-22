@@ -892,7 +892,7 @@ const PG_FRACTION_DIGITS: u32 = 6;
 
 impl InputRules for PgInput {
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let ty = TypeName::read(&c.column.type_name);
+        let ty = TypeName::read(c.column.checked_type());
         let digits = input::whole_digits(s)?;
         let range: Option<(i128, i128)> = match ty.name.as_str() {
             "smallint" | "int2" => Some((i16::MIN.into(), i16::MAX.into())),
@@ -901,14 +901,14 @@ impl InputRules for PgInput {
             "oid" => Some((0, u32::MAX.into())),
             _ => None,
         };
-        input::whole_in(s, digits, range, &c.column.type_name)
+        input::whole_in(s, digits, range, c.column.checked_type())
     }
 
     /// `numeric` and `decimal`; `money` by the digits after the point the server keeps, where it
     /// said how it writes one ([`StructureColumn::money`]); types this code does not know are left
     /// to the server. A `numeric` shows `NaN` and, without a precision, `Infinity` and `-Infinity`.
     fn decimal(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let ty = TypeName::read(&c.column.type_name);
+        let ty = TypeName::read(c.column.checked_type());
         if ty.name == "money" {
             let stored = c.column.money.as_deref().and_then(|sample| stored::pg_money(sample, s));
             return stored.map_or(Ok(()), |stored| Err(Invalid::Rounded { type_name: ty.name, stored }));
@@ -929,8 +929,8 @@ impl InputRules for PgInput {
         if matches!(s, "NaN" | "Infinity" | "-Infinity") {
             return Ok(());
         }
-        let ty = TypeName::read(&c.column.type_name);
-        let type_name = &c.column.type_name;
+        let ty = TypeName::read(c.column.checked_type());
+        let type_name = c.column.checked_type();
         input::float_form(s)?;
         let single = match (ty.name.as_str(), &ty.args[..]) {
             ("float", [p]) => *p <= 24,
@@ -961,7 +961,7 @@ impl InputRules for PgInput {
         if matches!(s, "infinity" | "-infinity") {
             return Ok(());
         }
-        let ty = TypeName::read(&c.column.type_name);
+        let ty = TypeName::read(c.column.checked_type());
         let (s, bc) = s.strip_suffix(" BC").map_or((s, false), |t| (t, true));
         let (date, rest) = s.split_once(' ').ok_or(Invalid::NotTimestamp)?;
         let (time, offset) = input::split_offset(rest);
@@ -983,7 +983,7 @@ impl InputRules for PgInput {
 
     /// Binary digits, exactly `n` for `bit(n)` and at most `n` for `bit varying(n)`.
     fn bits(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let ty = TypeName::read(&c.column.type_name);
+        let ty = TypeName::read(c.column.checked_type());
         if !input::binary(s) {
             return Err(Invalid::NotBits { form: BitsForm::Digits });
         }
@@ -997,12 +997,12 @@ impl InputRules for PgInput {
     }
 
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        input::text_length(&TypeName::read(&c.column.type_name), s)
+        input::text_length(&TypeName::read(c.column.checked_type()), s)
     }
 
     /// A `uuid`: `8-4-4-4-12` hexadecimal digits. Other types are left to the server.
     fn other(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        if TypeName::read(&c.column.type_name).name != "uuid" {
+        if TypeName::read(c.column.checked_type()).name != "uuid" {
             return Ok(());
         }
         input::uuid(s).then_some(()).ok_or(Invalid::NotUuid)
@@ -1011,7 +1011,7 @@ impl InputRules for PgInput {
     /// `jsonb` keeps the last of two members of one name (and every digit of a number); `json` the
     /// text.
     fn json(&self, _: Dialect, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        match TypeName::read(&c.column.type_name).name.as_str() {
+        match TypeName::read(c.column.checked_type()).name.as_str() {
             "jsonb" => stored::json(s, "jsonb", false),
             _ => Ok(()),
         }
@@ -1029,7 +1029,7 @@ impl InputRules for PgInput {
             ValueKind::Integer => input::same_whole(typed, read),
             ValueKind::Float => input::same_float(typed, read),
             ValueKind::Decimal => {
-                let ty = TypeName::read(&c.column.type_name);
+                let ty = TypeName::read(c.column.checked_type());
                 matches!(ty.name.as_str(), "numeric" | "decimal")
                     && input::same_decimal(typed, read, !ty.args.is_empty())
             }

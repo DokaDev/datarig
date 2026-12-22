@@ -191,6 +191,10 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
 - a MySQL `TIME` is typed `H:MM` or `H:MM:SS` (`838:59:59`, `-01:30:00`, `8:3:2`), or with days
   first (`1 10:00:00`), with no more digits of a second than the column keeps
 
+A type over another one, a SQL Server type made with `CREATE TYPE … FROM decimal(6,2)` or a
+PostgreSQL domain (through any domains between), is checked as the type it is over, which the reason
+names.
+
 Another way to write the same value is taken: `1.50` for `1.5`, `$1,234.50` for a `money`, blanks and
 the order of keys in JSON. What the app cannot judge, such as a check constraint, is left to the
 server.

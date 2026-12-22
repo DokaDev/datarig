@@ -1982,8 +1982,9 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
 
 /// A value SQL Server would store as another one is said at the cell, and one it stores as typed is
 /// taken, in a row and in a new one: `money` keeps four digits after the point, `datetime` steps
-/// of 1/300 s, `smalldatetime` minutes, and a `char(n)` text padded to its length. Makes tables
-/// `dbo.zz_kept_<n>` and drops them (in `dbo`, which the tree test keeps folded).
+/// of 1/300 s, `smalldatetime` minutes, a `char(n)` text padded to its length, and a type of the
+/// user's what the type it is over does (#791). Makes tables `dbo.zz_kept_<n>` and types
+/// `dbo.zz_kept_…` and drops them (in `dbo`, which the tree test keeps folded).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_value_the_server_would_change_is_said_at_the_cell() {
     use stored_live::case;
@@ -2010,11 +2011,31 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("char(5)", "ab   ", Some("ab   ")),
         case("char(5)", "ab", Some("ab   ")),
         case("nchar(5)", "ab   ", Some("ab   ")),
+        // A type of the user's is checked as the type it is over.
+        case("dbo.zz_kept_whole", "32768", None),
+        case("dbo.zz_kept_whole", "32767", Some("32767")),
+        case("dbo.zz_kept_price", "1.239", None),
+        case("dbo.zz_kept_price", "123456.12", None),
+        case("dbo.zz_kept_price", "1234.50", Some("1234.50")),
+        case("dbo.zz_kept_moment", "2026-01-02 03:04:05.1234", None),
+        case("dbo.zz_kept_moment", "2026-01-02 03:04:05.123", Some("2026-01-02 03:04:05.123")),
+        case("dbo.zz_kept_money", "1.23456", None),
+        case("dbo.zz_kept_money", "1.2345", Some("1.2345")),
+        case("dbo.zz_kept_single", "0.123456789", None),
+    ];
+    let types = [
+        ("zz_kept_whole", "smallint"),
+        ("zz_kept_price", "decimal(6,2)"),
+        ("zz_kept_moment", "datetime2(3)"),
+        ("zz_kept_money", "money"),
+        ("zz_kept_single", "real"),
     ];
     let prefix = "dbo.zz_kept_";
-    let drops: Vec<String> =
+    let mut drops: Vec<String> =
         (0..cases.len()).map(|n| format!("DROP TABLE IF EXISTS {}", stored_live::table(prefix, n))).collect();
-    let create = stored_live::create(prefix, &cases, |_| "NULL");
+    drops.extend(types.map(|(name, _)| format!("DROP TYPE IF EXISTS dbo.{name}")));
+    let mut create: Vec<String> = types.map(|(name, over)| format!("CREATE TYPE dbo.{name} FROM {over}")).into();
+    create.extend(stored_live::create(prefix, &cases, |_| "NULL"));
     let all: Vec<&str> = drops.iter().chain(&create).map(String::as_str).collect();
     setup(&url, &all).await;
     let profile = ConnectionConfig {

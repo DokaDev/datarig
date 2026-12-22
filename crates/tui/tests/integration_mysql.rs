@@ -2138,7 +2138,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let auto = "int NOT NULL AUTO_INCREMENT, KEY (v)";
     let json = |typed, mysql: Option<&'static str>| case("json", typed, if maria { Some(typed) } else { mysql });
     let cases = [
-        Case { ty: auto, typed: "0", row: Some("0"), new: None },
+        Case { ty: auto.into(), typed: "0", row: Some("0"), new: None },
         case(auto, "7", Some("7")),
         json(r#"{"a": 123456789012345678901234567890}"#, None),
         json(r#"{"a": 0.1000000000000000055}"#, None),
