@@ -1105,6 +1105,22 @@ async fn a_value_the_library_would_change_is_said_at_the_cell() {
         case("STRING", "123", Some("123")),
         case("STRING", "a0123", Some("a0123")),
         case("VARCHAR(9)", "00123", Some("00123")),
+        // The text counts in a column that is not one of numbers by its name: a phone number, a
+        // version, a space.
+        case("STRING", "+821012345678", None),
+        case("STRING", "1.50", None),
+        case("STRING", " 5", None),
+        case("DATETIME", "5 ", None),
+        case("STRING", "1e5", None),
+        case("TEXT", "+821012345678", Some("+821012345678")),
+        case("NUMERIC", "1.50", Some("1.5")),
+        // What the grid shows of a number goes back in.
+        case("STRING", "1.5", Some("1.5")),
+        case("STRING", "-7", Some("-7")),
+        case("STRING", "1e300", Some("1e300")),
+        case("STRING", "1.5e-7", Some("1.5e-7")),
+        case("STRING", "1.2345678901234567e19", Some("1.2345678901234567e19")),
+        case("NUMERIC", "1.2345678901234567e19", Some("1.2345678901234567e19")),
     ];
     let path = dir.db(&format!("{};", stored_live::create("zz_kept_", &cases, |_| "NULL").join("; ")));
     let (mut app, mut rx) = app_with(profile(&path));
@@ -1113,4 +1129,104 @@ async fn a_value_the_library_would_change_is_said_at_the_cell() {
     pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
     let wrong = stored_live::wrong(&mut app, &mut rx, "zz_kept_", &cases).await;
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Which texts the check takes for a column of an unknown type is what the library itself keeps:
+/// 40,000 texts that are numbers, or nearly, are put into a `STRING` column by the library, and a text
+/// is taken when the driver then shows it as it was.
+#[test]
+fn a_text_column_by_another_name_is_judged_as_the_library_stores_it() {
+    use datarig_core::driver::ValueKind;
+    use datarig_core::driver::structure::{ColumnFill, StructureColumn};
+    use datarig_core::edit::{Exactness, TableColumn, check_input};
+    let column = StructureColumn {
+        name: "v".into(),
+        type_name: "STRING".into(),
+        not_null: false,
+        default: None,
+        fill: ColumnFill::Default,
+        enum_labels: Vec::new(),
+        collation: None,
+        invisible: false,
+        base_type: None,
+        money: None,
+    };
+    let column = TableColumn { column, kind: ValueKind::Other, exact: Exactness::Exact, repeated: false };
+    let mut state = 1080u64;
+    let mut dice = move |below: u64| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % below
+    };
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE t (v STRING)").unwrap();
+    let (mut taken, mut wrong) = (0, Vec::new());
+    for _ in 0..40_000 {
+        let mut text = String::new();
+        text.push_str(["", "", "", "", " ", "\t", "\n"][dice(7) as usize]);
+        text.push_str(["", "", "-", "+"][dice(4) as usize]);
+        (0..dice(21)).for_each(|_| text.push(char::from(b'0' + dice(10) as u8)));
+        if dice(2) == 0 {
+            text.push('.');
+            (0..dice(5)).for_each(|_| text.push(char::from(b'0' + dice(10) as u8)));
+        }
+        if dice(4) == 0 {
+            text.push_str(["e", "E", "e-", "e+"][dice(4) as usize]);
+            text.push_str(&dice(25).to_string());
+        }
+        text.push_str(["", "", "", "", "", " ", "x"][dice(7) as usize]);
+        conn.execute("DELETE FROM t", []).unwrap();
+        conn.execute("INSERT INTO t VALUES (?1)", [&text]).unwrap();
+        let shown = conn
+            .query_row("SELECT v FROM t", [], |r| {
+                Ok(match r.get_ref(0)? {
+                    rusqlite::types::ValueRef::Integer(n) => n.to_string(),
+                    rusqlite::types::ValueRef::Real(f) => format!("{f:?}"),
+                    other => other.as_str().unwrap().to_string(),
+                })
+            })
+            .unwrap();
+        let takes = |s: &str| check_input(datarig_core::sql::dialect::Dialect::Sqlite, &column, s).is_ok();
+        if takes(&text) != (shown == text) {
+            wrong.push(format!("{text:?} is kept as {shown:?}, taken: {}", takes(&text)));
+        }
+        // What is shown always goes back in.
+        if !takes(&shown) {
+            wrong.push(format!("{shown:?}, as shown, is not taken"));
+        }
+        taken += usize::from(takes(&text));
+    }
+    assert!(wrong.is_empty(), "{} wrong: {:#?}", wrong.len(), &wrong[..wrong.len().min(20)]);
+    assert!((5_000..35_000).contains(&taken), "both ways: {taken}");
+}
+
+/// A row cloned from one the grid shows is taken as it is: numbers the library made of text in a
+/// column of an unknown type, with an exponent too, are the same in the new row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cloned_row_holds_what_the_grid_shows() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    use datarig_tui::app::{Focus, Results};
+    let dir = Scratch::new("clone-shown");
+    let path = dir.db(
+        "CREATE TABLE t (id int NOT NULL PRIMARY KEY, a STRING, b DATETIME, c NUMERIC);
+         INSERT INTO t VALUES (1, 1e300, 1.5e-7, 12345678901234567890), (2, '+82', ' 1.50 ', '007'), (3, 'x', -0.0, NULL);",
+    );
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    follow_live::rows_of(&mut app, &mut rx, "SELECT * FROM t ORDER BY id").await;
+    app.focus = Focus::Results;
+    for row in 0..3 {
+        let g = &mut app.tab_mut().grid;
+        (g.row, g.col, g.anchor) = (row, 1, None);
+        app.dispatch(Action::Edit(EditAction::CloneRow));
+        pump(&mut app, &mut rx, 10, |a| match &a.tab().results {
+            Results::Rows(rs) => rs.edit.batch.counts().total() > row,
+            _ => false,
+        })
+        .await;
+    }
+    let invalid = app.shown_invalid().map(|i| i.cells.clone()).unwrap_or_default();
+    assert!(invalid.is_empty(), "{invalid:?}");
 }

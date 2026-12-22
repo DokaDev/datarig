@@ -743,7 +743,9 @@ impl InputRules for FamilyInput {
             "bigint" => 64,
             "year" => {
                 let year = (digits.len() <= 10).then(|| s.parse::<i64>().ok()).flatten();
-                let fits = year.is_some_and(|y| y == 0 || (1901..=2155).contains(&y));
+                // A zero with a sign goes as text, which the server reads as 2000.
+                let zero = digits == s;
+                let fits = year.is_some_and(|y| (y == 0 && zero) || (1901..=2155).contains(&y));
                 return fits.then_some(()).ok_or_else(|| input::out_of_range(type_name));
             }
             _ => 0,

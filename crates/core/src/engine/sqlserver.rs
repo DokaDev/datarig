@@ -432,9 +432,17 @@ impl InputRules for MssqlInput {
             ("float", [n]) => *n <= 24,
             _ => false,
         };
-        let (_, stored) = input::float_read(s, single, type_name)?;
-        if input::digits_of(s).is_none() || input::digits_of(s) != input::digits_of(&stored) {
-            return Err(Invalid::Rounded { type_name: type_name.to_string(), stored: input::plain_float(&stored) });
+        let (value, stored) = input::float_read(s, single, type_name)?;
+        let rounded = |stored| Err(Invalid::Rounded { type_name: type_name.to_string(), stored });
+        // The server keeps no `float` nearer to zero than this, and says nothing.
+        if !single && value != 0.0 && value.abs() < f64::MIN_POSITIVE {
+            return rounded("0".to_string());
+        }
+        let typed = input::digits_of(s);
+        // A `real` is also taken as the grid shows one with an exponent: every digit of the double.
+        let shown = single && typed == input::digits_of(&format!("{value:e}"));
+        if typed.is_none() || !(shown || typed == input::digits_of(&stored)) {
+            return rounded(input::plain_float(&stored));
         }
         Ok(())
     }

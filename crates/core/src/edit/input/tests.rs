@@ -947,7 +947,36 @@ fn a_value_the_server_would_change_is_told_with_what_it_would_store() {
         table(lite, ty, ValueKind::Other, &cases);
     }
     let number = Err(Invalid::AsNumber { type_name: "STRING".into(), stored: "123".into() });
-    table(lite, "STRING", ValueKind::Other, &[("00123", number), ("123", OK), ("1.50", OK), ("a0123", OK)]);
+    table(lite, "STRING", ValueKind::Other, &[("00123", number), ("123", OK), ("1.5", OK), ("a0123", OK)]);
+    let shown = |s: &str| Err(Invalid::AsNumber { type_name: "DATETIME".into(), stored: s.into() });
+    for (text, stored) in
+        [("1.50", "1.5"), ("+821012345678", "821012345678"), (" 5", "5"), ("12345678901234567.89", "12345678901234568")]
+    {
+        table(lite, "DATETIME", ValueKind::Other, &[(text, shown(stored))]);
+    }
+    for text in ["1e300", "1.5e-7", "-7", "2026-01-02 03:04:05"] {
+        table(lite, "DATETIME", ValueKind::Other, &[(text, OK)]);
+    }
+    let year = |text: &str| check_input(MY, &column("year", ValueKind::Integer, &[]), text);
+    assert_eq!([year("0"), year("0000"), year("-0"), year("+0")], [OK, OK, range("year"), range("year")]);
+    let ms = Dialect::Mssql;
+    let small = |stored: &str| Err(Invalid::Rounded { type_name: "float".into(), stored: stored.into() });
+    table(
+        ms,
+        "float",
+        ValueKind::Float,
+        &[("5e-324", small("0")), ("2.2250738585072014e-308", OK), ("0", OK), ("-0", OK)],
+    );
+    table(
+        ms,
+        "real",
+        ValueKind::Float,
+        &[
+            ("1e-7", OK),
+            ("1.0000000116860974e-7", OK),
+            ("1.00000001e-7", { Err(Invalid::Rounded { type_name: "real".into(), stored: "1e-7".into() }) }),
+        ],
+    );
     for ty in ["", "ANY"] {
         table(lite, ty, ValueKind::Other, &[("00123", OK), ("12345678901234567.89", OK)]);
     }
