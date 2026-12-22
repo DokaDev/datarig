@@ -1038,9 +1038,9 @@ fn a_y_right_after_a_question_was_cancelled_by_another_key_is_ignored_for_a_seco
     }
 }
 
-/// The owner's case: a range copied with its header line (`copy_header`), pasted with the
-/// terminal's paste below the last row. The header named the result's columns and became a new
-/// row of invalid values; it is skipped, and said, and `space d V` keeps it.
+/// A range copied with its header line (`copy_header`), pasted with the terminal's paste onto the
+/// last row and past it. The header names the result's columns: it is no row of values, but
+/// skipped, and said, and `space d V` keeps it.
 #[test]
 fn a_header_line_naming_the_columns_is_skipped_and_space_d_capital_v_keeps_it() {
     let mut h = ready(Lang::En);
@@ -1891,16 +1891,15 @@ fn a_header_line_is_skipped_after_the_csv_question_too() {
     assert!(said(&mut h).starts_with("Pasted as CSV \u{b7} Header row skipped \u{b7} Space d V keeps it"));
 }
 
-/// The owner's literal case: a copy with its header line of `simple_application_id` and
-/// `content`, pasted with the terminal's paste: no row of the header.
+/// A copy with its header line of a number column and a text column, pasted with the terminal's
+/// paste over the only row: no row of the header, nor an invalid value of it.
 #[test]
-fn the_header_of_a_copy_of_simple_application_id_and_content_is_skipped() {
+fn the_header_of_a_copy_of_two_columns_is_skipped() {
     let mut h = Harness::connected(Lang::En);
     h.db(DbEvent::Keys(Ok(shop_keys())));
-    h.app.run(vec!["SELECT simple_application_id, content FROM shop.users".to_string()]);
+    h.app.run(vec!["SELECT order_id, note FROM shop.users".to_string()]);
     let id = h.app.tab().exec.query_id;
-    let columns =
-        vec![meta_from("simple_application_id", "int8", true, USERS, 1), meta_from("content", "text", false, USERS, 2)];
+    let columns = vec![meta_from("order_id", "int8", true, USERS, 1), meta_from("note", "text", false, USERS, 2)];
     h.db(DbEvent::Page {
         id,
         columns: Some(columns),
@@ -1913,7 +1912,7 @@ fn the_header_of_a_copy_of_simple_application_id_and_content_is_skipped() {
     structure(&mut h, named());
     h.key(KeyCode::Esc);
     h.app.transient = None;
-    paste(&mut h, "simple_application_id\tcontent\n2\tb@x\n3\tc@x\n");
+    paste(&mut h, "order_id\tnote\n2\tb@x\n3\tc@x\n");
     assert_eq!(pending(&h, 0, 0), Some(t("2")));
     assert_eq!(drafts(&h), vec![vec![t("3"), t("c@x")]]);
     assert!(h.app.shown_invalid().unwrap().cells.is_empty(), "no invalid row of the header");

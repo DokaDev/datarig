@@ -4,6 +4,8 @@
 //! starts from it, a duplicate from the tab it copies. Each tab's set comes back after a
 //! restart; a tab the file says nothing of (an earlier build's) takes the table's saved set, and
 //! a set the file holds that cannot be read is said and kept in the file.
+//!
+//! The order the columns were moved into goes the same way.
 
 use crate::common;
 
@@ -305,4 +307,194 @@ fn a_restored_tabs_change_is_the_tables_saved_set() {
     assert_eq!(h.app.hidden_columns(restored), ["email", "nickname"]);
     let fresh = new_tab(&mut h);
     assert_eq!(mask(&h, fresh), [false, true, true], "the last change");
+}
+
+/// The columns tab `id`'s grid shows, in its order.
+fn order(h: &Harness, id: TabId) -> Vec<usize> {
+    h.app.tabs.iter().find(|t| t.id == id).expect("the tab is open").grid.shown_cols(3)
+}
+
+/// `keys` on column `col` of the active tab's grid.
+fn press_on(h: &mut Harness, col: usize, keys: &str) {
+    let g = &mut h.app.tab_mut().grid;
+    (g.row, g.col, g.anchor) = (0, col, None);
+    h.keys(keys);
+}
+
+/// Table tab `id`'s rows answered with `columns` (each cell its column's name).
+fn answer_with(h: &mut Harness, columns: &[&str]) {
+    let id = h.app.tab().exec.query_id;
+    let index = h.app.tabs.active_index();
+    let metas = columns.iter().enumerate().map(|(i, c)| meta_from(c, "text", false, USERS, i as i16 + 1)).collect();
+    let rows = vec![columns.iter().map(|c| Some(c.to_string())).collect()];
+    h.tab_db(index, DbEvent::Page { id, columns: Some(metas), rows, more: false, elapsed: Duration::ZERO });
+}
+
+/// Each tab has its own order; a new tab starts from the last change in any of them, a copy from
+/// the tab it copies.
+#[test]
+fn a_column_moved_in_one_tab_stays_in_the_others() {
+    let state = State::new("order-tabs");
+    let mut h = launch(&test_db_config(), &state);
+    let first = users(&mut h);
+    go(&mut h, first);
+    press_on(&mut h, 2, "g<");
+    assert_eq!(order(&h, first), [2, 0, 1]);
+    let second = new_tab(&mut h);
+    assert_eq!(order(&h, second), [2, 0, 1], "the last change");
+    go(&mut h, second);
+    press_on(&mut h, 0, "g>");
+    assert_eq!((order(&h, second), order(&h, first)), (vec![2, 1, 0], vec![2, 0, 1]));
+    go(&mut h, first);
+    let copy = duplicate(&mut h);
+    assert_eq!(order(&h, copy), [2, 0, 1], "the tab it copies");
+    // Back in the query's order: a choice too.
+    go(&mut h, copy);
+    h.keys(" rR");
+    assert_eq!((order(&h, copy), order(&h, first)), (vec![0, 1, 2], vec![2, 0, 1]));
+    let last = new_tab(&mut h);
+    assert_eq!(order(&h, last), [0, 1, 2]);
+    // A tab closed and brought back has what it had.
+    go(&mut h, first);
+    h.app.dispatch(Action::CloseTab);
+    h.app.dispatch(Action::ReopenTab);
+    let again = h.app.tab().id;
+    h.app.dispatch(Action::RunStatement);
+    answer(&mut h);
+    assert_eq!(order(&h, again), [2, 0, 1]);
+}
+
+/// After a restart each tab has its order again, and a table opened anew its last one. The file is
+/// of version 3 only while an order is in it.
+#[test]
+fn the_order_is_kept_across_a_restart() {
+    let state = State::new("order-restart");
+    let cfg = test_db_config();
+    let file = state.0.join(datarig_core::table_view::FILE);
+    let mut h = launch(&cfg, &state);
+    let first = users(&mut h);
+    go(&mut h, first);
+    press_on(&mut h, 1, ">");
+    hide(&mut h, 0);
+    let second = new_tab(&mut h);
+    go(&mut h, second);
+    press_on(&mut h, 2, "g<");
+    assert_eq!((order(&h, first), order(&h, second)), (vec![2, 1], vec![2, 1]), "id is hidden");
+    h.app.dispatch(Action::Quit);
+    assert!(h.app.quit);
+    drop(h);
+    let text = std::fs::read_to_string(state.workspace()).unwrap();
+    assert!(text.contains(r#"columns = ["id", "nickname", "email"]"#), "{text}");
+    assert!(text.contains(r#"columns = ["nickname", "id", "email"]"#), "{text}");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.starts_with("version = 3\n") && kept.contains(r#"order = ["nickname", "id", "email"]"#), "{kept}");
+
+    let mut h = relaunch(&state.0, || launch(&cfg, &state));
+    let restored = users(&mut h);
+    let own = &h.app.tab().doc.columns;
+    assert!(own.order.as_ref().is_some_and(|o| o.len() == 3), "{own:?}");
+    let expected = own.order.clone().unwrap();
+    let names = ["id", "email", "nickname"];
+    let shown: Vec<&str> = h.app.tab().grid.order().cols(3).map(|c| names[c]).collect();
+    assert_eq!(shown, expected, "as the tab was");
+    go(&mut h, restored);
+    h.keys(" rR");
+    h.app.dispatch(Action::Quit);
+    drop(h);
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.starts_with("version = 1\n") && !kept.contains("order"), "an earlier build reads it: {kept}");
+}
+
+/// The order is by name: a column added goes right after the one before it in the table, one
+/// dropped leaves the others, and one that comes back is where it was.
+#[test]
+fn the_order_follows_the_tables_columns() {
+    let state = State::new("order-columns");
+    let mut h = launch(&test_db_config(), &state);
+    let tab = users(&mut h);
+    go(&mut h, tab);
+    press_on(&mut h, 2, "g<");
+    let names = |h: &Harness| -> Vec<String> {
+        let datarig_tui::app::Results::Rows(rs) = &h.app.tab().results else { panic!("no rows") };
+        h.app.tab().grid.order().cols(rs.columns.len()).map(|c| rs.columns[c].meta.name.clone()).collect()
+    };
+    for (now, want) in [
+        (vec!["id", "added", "email", "nickname"], vec!["nickname", "id", "added", "email"]),
+        (vec!["email", "nickname"], vec!["nickname", "email"]),
+        (vec!["id", "email", "nickname"], vec!["nickname", "id", "email"]),
+    ] {
+        h.app.dispatch(Action::RunStatement);
+        assert_eq!(runs(&mut h).len(), 1);
+        answer_with(&mut h, &now);
+        assert_eq!(names(&h), want, "{now:?}");
+    }
+    // A move while a column is away keeps its place for it.
+    h.app.dispatch(Action::RunStatement);
+    answer_with(&mut h, &["email", "nickname"]);
+    h.app.focus = Focus::Results;
+    press_on(&mut h, 0, "g<");
+    h.app.dispatch(Action::RunStatement);
+    answer_with(&mut h, &["id", "email", "nickname"]);
+    assert_eq!(names(&h).len(), 3);
+    assert!(names(&h).iter().position(|n| n == "email") < names(&h).iter().position(|n| n == "nickname"));
+}
+
+/// `Space r R` also takes back an order that shows nothing now, one that only places a column not
+/// read at the moment: that column does not come back to its old place. A tab with no order of its
+/// own has none to take back, so the table's last one stays.
+#[test]
+fn an_order_of_a_column_not_read_now_is_taken_back_too() {
+    let state = State::new("order-unread");
+    let mut h = launch(&test_db_config(), &state);
+    let tab = users(&mut h);
+    let read = |h: &mut Harness, columns: &[&str]| {
+        h.app.dispatch(Action::RunStatement);
+        assert_eq!(runs(h).len(), 1);
+        answer_with(h, columns);
+        h.app.focus = Focus::Results;
+    };
+    go(&mut h, tab);
+    press_on(&mut h, 2, "g<");
+    assert_eq!(order(&h, tab), [2, 0, 1]);
+    read(&mut h, &["id", "email"]);
+    assert!(h.app.tab().grid.order().is_query(), "nothing moved among those read");
+    h.keys(" rR");
+    read(&mut h, &["id", "email", "nickname"]);
+    assert_eq!(order(&h, tab), [0, 1, 2], "it does not come back");
+    let other = new_tab(&mut h);
+    assert_eq!(order(&h, other), [0, 1, 2], "nor in a new tab");
+    // `other` moves a column; `tab`, in the query's order, has nothing to take back.
+    go(&mut h, other);
+    press_on(&mut h, 2, "g<");
+    go(&mut h, tab);
+    h.keys(" rR");
+    let last = new_tab(&mut h);
+    assert_eq!(order(&h, last), [2, 0, 1], "the last change");
+}
+
+/// More columns than an order is kept of: moved all the same, for the session, which is said once.
+#[test]
+fn an_order_of_too_many_columns_is_for_the_session() {
+    let state = State::new("order-many");
+    let mut h = launch(&test_db_config(), &state);
+    let tab = users(&mut h);
+    let many: Vec<String> = (0..=datarig_core::table_view::NAMES).map(|i| format!("c{i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    h.app.dispatch(Action::RunStatement);
+    answer_with(&mut h, &many);
+    go(&mut h, tab);
+    h.app.transient = None;
+    press_on(&mut h, 3, "g<");
+    let said = h.app.transient.take().map(|(n, _)| n.render(&h.app.i18n).to_string()).unwrap_or_default();
+    assert!(said.contains("session only") && said.contains("1,000"), "{said}");
+    assert_eq!(h.app.tab().grid.shown_cols(5)[..3], [3, 0, 1]);
+    press_on(&mut h, 3, ">");
+    assert!(h.app.transient.is_none(), "said once");
+    h.app.dispatch(Action::RunStatement);
+    answer_with(&mut h, &many);
+    assert_eq!(h.app.tab().grid.shown_cols(5)[..3], [0, 3, 1], "kept while the tab is open");
+    h.app.dispatch(Action::Quit);
+    drop(h);
+    let text = std::fs::read_to_string(state.workspace()).unwrap();
+    assert!(!text.contains("columns ="), "not written");
 }

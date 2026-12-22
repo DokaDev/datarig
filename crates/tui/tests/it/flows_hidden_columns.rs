@@ -333,7 +333,7 @@ fn an_unreadable_file_is_never_written_over() {
     std::fs::write(state.file(), junk).unwrap();
     let mut h = users(Some(&state));
     let said = h.app.status_line().map(|(m, _, _)| m.to_string()).unwrap_or_default() + &flashed(&h);
-    assert!(said.contains("Hidden columns kept for this session only"), "{said}");
+    assert!(said.contains("kept for this session only"), "{said}");
     at(&mut h, 0, 1);
     h.keys("C");
     assert_eq!(hidden(&h), [false, true, false, false], "hidden for the session");

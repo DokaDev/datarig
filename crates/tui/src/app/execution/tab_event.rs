@@ -1020,15 +1020,15 @@ impl App {
                 let count = rows.len();
                 // A table tab's rows read again with the same columns (a new filter or order):
                 // the cursor stays on its column, the view where it was sideways, so that the
-                // sort key pressed again turns the same column; the columns stay where the user
-                // moved them.
+                // sort key pressed again turns the same column. (The columns stay where the user
+                // moved them by the tab's own order: `table_view_sync`, below.)
                 let kept_col = match &t.results {
                     Results::Rows(old)
                         if t.is_table()
                             && old.columns.len() == cols.len()
                             && old.columns.iter().zip(&cols).all(|(o, c)| o.meta.name == c.name) =>
                     {
-                        Some((t.grid.col, t.grid.x_off, t.grid.order().clone()))
+                        Some((t.grid.col, t.grid.x_off))
                     }
                     _ => None,
                 };
@@ -1061,8 +1061,7 @@ impl App {
                 t.exec.reading.answer = true;
                 t.results = Results::Rows(Box::new(rs));
                 t.grid = GridState::paged(page_size, page_rows);
-                if let Some((col, x_off, order)) = kept_col {
-                    t.grid.set_order(order);
+                if let Some((col, x_off)) = kept_col {
                     (t.grid.col, t.grid.x_off) = (col, x_off);
                 }
                 t.exec.origin = origin;

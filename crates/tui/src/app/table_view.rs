@@ -6,6 +6,9 @@
 //! the query stays `SELECT *`, every column is still read, and only the grid leaves them out
 //! (export, the chart, the inspector and edits see every column).
 //!
+//! The order its grid shows them in ([`super::column_order`]) is kept the same way, by name: a
+//! column the order does not name goes right after the one before it in the query.
+//!
 //! The same goes for whether a tab reads its table's invisible columns (MySQL's and MariaDB's
 //! `INVISIBLE`, which `SELECT *` leaves out) too (`Space r u`, off by default). Chosen, the tab's
 //! reads name them after `*`, as its keys read on its session as it is now list them; while
@@ -27,6 +30,7 @@
 use super::filter_history::{DEBOUNCE, LogLine, Out, QUIT_FLUSH, Saved, Write, Writer, unix_secs};
 use super::table_query::OrderKeysState;
 use super::*;
+use crate::widgets::grid::ColOrder;
 use datarig_core::engine::Fact;
 use datarig_core::fault::{Fault, FaultKind};
 use datarig_core::table_view::{self as tv, TableView, Unreadable};
@@ -54,6 +58,8 @@ pub struct TabColumns {
     pub hidden: Option<Vec<String>>,
     /// Its reads name the table's invisible columns too.
     pub invisible: Option<bool>,
+    /// The names of its columns in the order its grid shows them; empty: the query's order.
+    pub order: Option<Vec<String>>,
 }
 
 /// The hidden columns' state in the app.
@@ -69,6 +75,8 @@ pub struct TableViewState {
     writer: Option<Writer>,
     /// The number of the last write sent.
     seq: u64,
+    /// It was said that an order of too many columns is kept for the session only.
+    said_long: bool,
     /// Headless: the writer's answers, and how many are still to come.
     local: Option<(mpsc::Sender<AppEvent>, mpsc::Receiver<AppEvent>)>,
     pending: Arc<AtomicUsize>,
@@ -140,14 +148,11 @@ impl App {
     pub(super) fn table_view_seed(&mut self, id: TabId) {
         let Some(key) = self.filter_history_key(id) else { return };
         let view = self.table_view_held();
-        let (hidden, invisible) = (view.hidden(&key).to_vec(), view.invisible(&key));
-        let own = self.tabs.get(id).map(|t| t.doc.columns.clone()).unwrap_or_default();
-        if own.hidden.is_some() && own.invisible.is_some() {
-            return;
-        }
+        let (hidden, invisible, order) = (view.hidden(&key).to_vec(), view.invisible(&key), view.order(&key).to_vec());
         if let Some(t) = self.tabs.get_mut(id) {
             let hidden = t.doc.columns.hidden.get_or_insert(hidden).clone();
             t.doc.columns.invisible.get_or_insert(invisible);
+            t.doc.columns.order.get_or_insert(order);
             if let Some(tq) = t.doc.table_query.as_mut() {
                 tq.hidden = hidden;
             }
@@ -248,10 +253,10 @@ impl App {
         self.flash(notice);
     }
 
-    /// Table tab `id`'s grid shows what the tab hides: its columns of those names are left out
-    /// (the cursor moves off them), its search looks again once that changed. Names the table's
-    /// catalogue, as read, no longer has are dropped (from the tab's and the table's saved
-    /// view). Its columns the catalogue says hold JSON documents are shown as JSON.
+    /// Table tab `id`'s grid shows what the tab hides and in its order: its columns of those names
+    /// are left out (the cursor moves off them), its search looks again once that changed. Names
+    /// the table's catalogue, as read, no longer has are dropped (from the tab's and the table's
+    /// saved view). Its columns the catalogue says hold JSON documents are shown as JSON.
     pub(super) fn table_view_sync(&mut self, id: TabId) {
         let Some(key) = self.filter_history_key(id) else { return };
         // Only a list of the table's columns read from its catalogue is a word on what it has.
@@ -277,8 +282,11 @@ impl App {
             if self.table_view.view.prune(&key, &names) {
                 self.table_view_changed();
             }
-            if let Some(h) = self.tabs.get_mut(id).and_then(|t| t.doc.columns.hidden.as_mut()) {
-                h.retain(|n| names.contains(&n.as_str()));
+            if let Some(t) = self.tabs.get_mut(id) {
+                let own = &mut t.doc.columns;
+                for of in [own.hidden.as_mut(), own.order.as_mut()].into_iter().flatten() {
+                    of.retain(|n| names.contains(&n.as_str()));
+                }
             }
         }
         let Some(t) = self.tabs.get_mut(id) else { return };
@@ -304,6 +312,11 @@ impl App {
         let mask: Vec<bool> = rs.columns.iter().map(|c| hidden.contains(&c.meta.name)).collect();
         let total = rs.columns.len();
         let before = t.grid.vis_rev;
+        // The order first: a cursor on a hidden column goes to the next one on screen.
+        if let Some(order) = &t.doc.columns.order {
+            let names: Vec<&str> = rs.columns.iter().map(|c| c.meta.name.as_str()).collect();
+            t.grid.set_order(ColOrder::new(tv::placed(order, &names)).unwrap_or_default());
+        }
         t.grid.set_hidden(mask, total);
         if t.grid.vis_rev != before {
             self.grid_search_columns_changed(id);
@@ -342,12 +355,43 @@ impl App {
         true
     }
 
+    /// The order table tab `id`'s grid shows its columns in is kept, as its own and as its table's
+    /// saved one (a new tab of the table starts from it). Nothing for any other tab: a console's
+    /// order lasts as long as its result.
+    pub(super) fn keep_order(&mut self, id: TabId) {
+        let Some(key) = self.filter_history_key(id) else { return };
+        self.table_view_seed(id);
+        let Some(t) = self.tabs.get_mut(id) else { return };
+        let Results::Rows(rs) = &t.results else { return };
+        let names: Vec<&str> = rs.columns.iter().map(|c| c.meta.name.as_str()).collect();
+        let at: Vec<usize> = t.grid.order().cols(names.len()).collect();
+        let order = tv::order_of(&at, &names, t.doc.columns.order.as_deref().unwrap_or_default());
+        t.doc.columns.order = Some(order.clone());
+        if !tv::keeps_order(&order) && !std::mem::replace(&mut self.table_view.said_long, true) {
+            self.flash(Notice::new(Msg::TableOrderTooLong { count: tv::NAMES as u64 }, Level::Info));
+        }
+        let now = unix_secs(self.wall_now());
+        if self.table_view.view.set_order(key, &order, now) {
+            self.table_view_changed();
+        }
+    }
+
+    /// The order kept of table tab `id`'s columns is taken back though its grid shows them in the
+    /// query's: what it still places are columns not read now, which would come back where it has
+    /// them. A tab without one of its own leaves its table's saved one.
+    pub(super) fn forget_unseen_order(&mut self, id: TabId) {
+        let own = self.tabs.get(id).and_then(|t| t.doc.columns.order.as_ref());
+        if own.is_some_and(|o| !o.is_empty()) {
+            self.keep_order(id);
+        }
+    }
+
     /// Table tab `id`'s view of its columns as `workspace.toml` keeps it: what it has of its
     /// own, each left out (the table's saved one then) only when it is the default and the
-    /// table's saved one, as read, is too.
-    pub(super) fn tab_columns_state(&self, id: TabId) -> (Option<Vec<String>>, Option<bool>) {
-        let Some(key) = self.filter_history_key(id) else { return (None, None) };
-        let Some(t) = self.tabs.get(id) else { return (None, None) };
+    /// table's saved one, as read, is too. An order of too many columns is left out.
+    pub(super) fn tab_columns_state(&self, id: TabId) -> TabColumns {
+        let Some(key) = self.filter_history_key(id) else { return TabColumns::default() };
+        let Some(t) = self.tabs.get(id) else { return TabColumns::default() };
         let read = self.table_view.held != Held::NotLoaded;
         let hidden = t
             .doc
@@ -356,7 +400,11 @@ impl App {
             .clone()
             .filter(|h| !h.is_empty() || !read || !self.table_view.view.hidden(&key).is_empty());
         let invisible = t.doc.columns.invisible.filter(|on| *on || !read || self.table_view.view.invisible(&key));
-        (hidden, invisible)
+        let order =
+            t.doc.columns.order.clone().filter(|o| {
+                tv::keeps_order(o) && (!o.is_empty() || !read || !self.table_view.view.order(&key).is_empty())
+            });
+        TabColumns { hidden, invisible, order }
     }
 
     /// Column `col` of the active tab's rows, hidden from its grid, shown again (as the dialog
