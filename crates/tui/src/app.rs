@@ -437,6 +437,9 @@ enum Drag {
     /// A press on a table tab's header, not moved yet: a move turns it into a drag selecting
     /// whole columns from it, a release over the same header opens the column's popup.
     Header(column_popup::HeaderPress),
+    /// A press on the header of a column selected whole: the columns selected move with it once
+    /// it leaves the header, a release over the header is a click on it.
+    Columns(column_order::ColsDrag),
     /// The divider between the editor and the results pane.
     Divider,
     /// The explorer's right border.

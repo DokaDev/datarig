@@ -99,10 +99,12 @@ pub(crate) enum ColumnLine {
     Exclude,
     /// The column hidden from the grid, as `C`.
     Hide,
+    /// Every column back in the query's order, as `Space r R`.
+    QueryOrder,
 }
 
-/// The lines above a column's condition popup, written when it opened: hiding the column,
-/// and, opened on a cell, the filters by the cell's value with the text each sends (or why it
+/// The lines above a column's condition popup, written when it opened: hiding the column, the
+/// query's order once columns were moved, and, opened on a cell, the filters by the cell's value with the text each sends (or why it
 /// cannot), for the grid as it was then ([`ValueLines::target`]). What runs is what the lines
 /// showed: a line pressed once anything they were written from changed runs nothing.
 #[derive(Clone, Debug)]
@@ -111,6 +113,8 @@ pub(crate) struct ColumnLines {
     pub(crate) col: String,
     /// The filters by value, when the popup was opened on a cell.
     pub(crate) values: Option<ValueLines>,
+    /// The grid's columns are not in the query's order.
+    pub(crate) moved: bool,
 }
 
 /// The filters by the value of the grid's cells shown above a condition popup.
@@ -128,7 +132,8 @@ impl ColumnLines {
     /// The lines, top to bottom.
     pub(crate) fn lines(&self) -> Vec<ColumnLine> {
         let values = self.values.is_some().then_some([ColumnLine::Only, ColumnLine::Exclude]);
-        values.into_iter().flatten().chain([ColumnLine::Hide]).collect()
+        let order = self.moved.then_some(ColumnLine::QueryOrder);
+        values.into_iter().flatten().chain([ColumnLine::Hide]).chain(order).collect()
     }
 
     /// Why line `l` cannot run, when it cannot.
@@ -137,7 +142,7 @@ impl ColumnLines {
         match l {
             ColumnLine::Only => v.only.as_ref().err().map(|o| &**o),
             ColumnLine::Exclude => v.exclude.as_ref().err().map(|o| &**o),
-            ColumnLine::Hide => None,
+            ColumnLine::Hide | ColumnLine::QueryOrder => None,
         }
     }
 }

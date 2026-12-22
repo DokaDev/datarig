@@ -593,6 +593,9 @@ pub enum ColMove {
     /// Before or after every other column.
     First,
     Last,
+    /// Right before or after this column (one of those moved: nowhere).
+    Before(usize),
+    After(usize),
 }
 
 impl Shape {
@@ -871,33 +874,72 @@ impl GridState {
     /// hidden column within the ones moved goes with them, one stepped over stays where it is.
     /// Whether anything moved.
     pub fn move_cols(&mut self, to: ColMove, total: usize) -> bool {
+        let Some(order) = self.moved(to, total) else { return false };
+        let whole = self.anchor.filter(|_| self.shape == Shape::Cols);
+        self.set_order(order);
+        self.anchor = whole;
+        true
+    }
+
+    /// The order [`GridState::move_cols`] makes; `None` when nothing moves.
+    fn moved(&self, to: ColMove, total: usize) -> Option<ColOrder> {
         if self.col >= total {
-            return false;
+            return None;
         }
         let whole = self.anchor.filter(|_| self.shape == Shape::Cols);
         let from = whole.map_or(self.col, |(_, c)| c);
         let (_, block) = Shape::Cols.span((0, from), (0, self.col), 0, total, &self.order);
-        let (Some(first), Some(last)) = (block.iter().next(), block.iter().next_back()) else { return false };
+        let (first, last) = (block.iter().next()?, block.iter().next_back()?);
         // The others, and how many of them come before the block then.
         let rest: Vec<usize> = self.order.cols(total).filter(|&c| !block.contains(c)).collect();
+        let at = |col: usize| rest.iter().position(|&c| c == col);
         let before = match to {
             ColMove::First => 0,
             ColMove::Last => rest.len(),
-            ColMove::Left => match self.shown_before(first, total) {
-                Some(past) => rest.iter().take_while(|&&c| c != past).count(),
-                None => return false,
-            },
-            ColMove::Right => match self.shown_after(last, total) {
-                Some(past) => rest.iter().take_while(|&&c| c != past).count() + 1,
-                None => return false,
-            },
+            ColMove::Left => at(self.shown_before(first, total)?)?,
+            ColMove::Right => at(self.shown_after(last, total)?)? + 1,
+            ColMove::Before(col) => at(col)?,
+            ColMove::After(col) => at(col)? + 1,
         };
         let (left, right) = rest.split_at(before);
         let at: Vec<usize> = left.iter().copied().chain(block.iter()).chain(right.iter().copied()).collect();
-        let Some(order) = ColOrder::new(at) else { return false };
-        let moved = self.set_order(order);
-        self.anchor = whole.filter(|_| moved).or(self.anchor);
-        moved
+        ColOrder::new(at).filter(|order| *order != self.order)
+    }
+
+    /// Where columns let go at column `x` of the screen go: before the column there or after it,
+    /// whichever side is nearer; past the columns drawn last, the end on that side.
+    pub fn drop_at(&self, x: u16) -> Option<ColMove> {
+        let (first, last) = (self.hit_cols.first()?, self.hit_cols.last()?);
+        if x < first.0 {
+            return Some(ColMove::Before(first.2));
+        }
+        let Some(&(a, b, c)) = self.hit_cols.iter().find(|(_, b, _)| x < *b) else {
+            return Some(ColMove::After(last.2));
+        };
+        Some(if x < a + (b - a) / 2 { ColMove::Before(c) } else { ColMove::After(c) })
+    }
+
+    /// Where on screen the columns moved `to` would go in (the separator there, as drawn last);
+    /// `None` when they would stay where they are.
+    pub fn drop_x(&self, to: ColMove, total: usize) -> Option<u16> {
+        self.moved(to, total)?;
+        let edge = |col: usize| self.hit_cols.iter().find(|h| h.2 == col);
+        match to {
+            ColMove::Before(col) => edge(col).map(|h| h.0),
+            ColMove::After(col) => edge(col).map(|h| h.1.min((self.gutter_x.1 + self.view_w).saturating_sub(1))),
+            _ => None,
+        }
+    }
+
+    /// The view one step ([`SIDE_STEP`]) towards column `x` of the screen when that is past its
+    /// left or right edge, the cursor left where it is.
+    pub fn scroll_towards(&mut self, x: u16) {
+        if self.beside(x) {
+            let left = x < self.gutter_x.1;
+            let to = if left { self.x_off.saturating_sub(SIDE_STEP) } else { self.x_off + SIDE_STEP };
+            self.x_off = to.min(self.x_max());
+            self.detached = true;
+        }
     }
 
     /// The columns of `total` hidden become `hidden` (by result column): the cursor and the

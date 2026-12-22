@@ -1693,6 +1693,19 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
         }
         app.count_grid_lookups(lookups);
     }
+    // Columns held by the mouse: a line where they would go in, from the headers down to the last
+    // row on screen.
+    if let Some(x) = app.columns_drop_x() {
+        let t = app.tab();
+        let g = &t.grid;
+        let rows = match &t.results {
+            Results::Rows(rs) => g.window(rs.rows.len()).end.saturating_sub(g.top).min(g.page_rows),
+            _ => 0,
+        };
+        for y in g.header_y..(g.data_y + rows as u16).min(area.y + area.height) {
+            buf.set_stringn(x, y, "┃", 1, Style::new().fg(th.accent).add_modifier(Modifier::BOLD));
+        }
+    }
     // The cell editor over its cell, its text where the cell's is (after the cell's pad), in the
     // look of the grid's search prompt (the terminal's cursor in it).
     let t = app.tabs.active_mut();

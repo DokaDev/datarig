@@ -173,6 +173,7 @@
 "menu.show_ddl" = "Show DDL"
 "menu.scope_names" = "Copy"
 "menu.scope_templates" = "SQL template"
+"menu.scope_columns" = "Move column"
 "menu.show_function_ddl" = "Show the function's DDL"
 "keyctx.editor.ddl" = "DDL tab (read-only editor)"
 "hint.reload" = "read again"
