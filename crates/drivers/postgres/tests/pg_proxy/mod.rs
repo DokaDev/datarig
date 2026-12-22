@@ -183,6 +183,12 @@ impl Proxy {
         self.executes.lock().unwrap().clone()
     }
 
+    /// How many of the [`Proxy::executes`] asked for a page of rows (0 rows is no limit: a
+    /// transaction's start, a type lookup, a statement without rows).
+    pub fn pages_asked(&self) -> usize {
+        self.executes().into_iter().filter(|rows| *rows > 0).count()
+    }
+
     /// `url` with the server's `host:port` replaced by the proxy's.
     pub fn url(&self, url: &str) -> String {
         let at = url.rfind('@').map_or(url.find("//").unwrap() + 2, |i| i + 1);
@@ -292,9 +298,11 @@ async fn relay(
     let mut server = TcpStream::connect(upstream).await?;
     let code = i32::from_be_bytes(body[..4].try_into().unwrap());
     if code == 80877102 {
-        // A cancel request: passed on as it is.
+        // A cancel request: passed on as it is, and closed once the server closed it (it took the
+        // cancel in by then), as without the proxy.
         server.write_i32(body.len() as i32 + 4).await?;
         server.write_all(&body).await?;
+        let _ = server.read_to_end(&mut Vec::new()).await;
         return Ok(());
     }
     // The startup parameters: `key\0value\0…\0`, without `options`.

@@ -1722,6 +1722,10 @@ async fn settle(
         tx.run_savepoint = None;
     }
     let failed = env.failed.load(Ordering::SeqCst);
+    // A run cancelled before its statement was sent ([`unsent`]) ends while the cancel may still
+    // be on its way: what undoes the run waits until the server took it in.
+    let undoes = failed && !matches!(guard, Guard::None);
+    let _held = Held::when(&env.token.hold, undoes && env.cancel.asked()).await;
     match guard {
         Guard::Savepoint(n) if !failed => tx.run_savepoint = Some(n),
         _ if !failed => {}
@@ -1879,6 +1883,10 @@ async fn statement<'a>(
         reply.fail(DbError::ReservedSavepoint, false);
         return Ok(None);
     }
+    // Cancelled while the session sent something of its own before it.
+    if env.cancel.asked() {
+        return unsent(client, link, env, s.tx, reply, step, false).await;
+    }
     if forgets_prepared(sql) {
         s.prepared.clear();
         // The client's own statements for type lookups go with them.
@@ -1949,11 +1957,19 @@ async fn statement<'a>(
                 }
             }
         };
+        // A cancel that reached the server after it answered the parse found the session idle
+        // and stopped nothing: the statement must not start after it.
+        if env.cancel.asked() {
+            return unsent(client, link, env, s.tx, reply, step, opened).await;
+        }
         if opened && stmt.columns().is_empty() {
             // Its transaction was opened only to parse it: it runs as statements without rows
             // do (some cannot run in a transaction block), one round trip more.
             drop(stmt);
-            let _ = halt!(link.guard(None, client.batch_execute("ROLLBACK")).await, Some(reply));
+            let _ = halt!(roll_back_own(client, link, env).await, Some(reply));
+            if env.cancel.asked() {
+                return unsent(client, link, env, s.tx, reply, step, false).await;
+            }
             return no_rows(client, link, env, s.tx, reply, sql, step).await;
         }
         if stmt.columns().is_empty() && (s.tx.first_due() || !s.tx.block && env.wrapped(sql)) {
@@ -2024,6 +2040,40 @@ async fn statement<'a>(
             }
         }
     }
+}
+
+/// The run was cancelled before its statement was sent: the cancel found nothing of it running at
+/// the server, so it is not sent, and the run ends cancelled. What the session set up for it is
+/// undone: the transaction it was parsed in (`opened`, [`prepare_opened`]), or a `Resume`'s
+/// savepoint in the user's block, which goes on as it was.
+async fn unsent<'a>(
+    client: &Client,
+    link: &mut Link,
+    env: &Env<'_>,
+    tx: &Tx,
+    reply: Reply<'a>,
+    step: Step,
+    opened: bool,
+) -> Result<Option<(Reply<'a>, Outcome)>, Halted<'a>> {
+    if opened {
+        let _ = halt!(roll_back_own(client, link, env).await, Some(reply));
+    } else if step.resume && tx.block {
+        let undo = resume_undo(link, env, |q| async move { client.batch_execute(&q).await }).await;
+        let _ = halt!(undo, Some(reply));
+    }
+    reply.fail(DbError::Cancelled, true);
+    Ok(None)
+}
+
+/// End the transaction a statement was parsed in ([`prepare_opened`]) before anything ran in it,
+/// the user's cancels held meanwhile ([`undone`]): one still on its way never leaves it open.
+async fn roll_back_own(
+    client: &Client,
+    link: &mut Link,
+    env: &Env<'_>,
+) -> Result<Result<(), tokio_postgres::Error>, Closed> {
+    let _held = Held::new(&env.token.hold).await;
+    undone(link, env, "ROLLBACK", |q| async move { client.batch_execute(&q).await }).await
 }
 
 /// Run a statement without rows (one [`returns_no_rows`] knows, or one whose description has
