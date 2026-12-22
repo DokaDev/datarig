@@ -1,5 +1,5 @@
 use super::*;
-use crate::driver::structure::{ColumnFill, RelationKind, StructureColumn};
+use crate::driver::structure::{ColumnFill, RelationKind, Rule, StructureColumn, TriggerEvent};
 use crate::driver::{DbCommand, DbEvent, ValueKind};
 use crate::edit::TableRef;
 use crate::import::{Checker, Mapping, Row, Statements};
@@ -73,15 +73,15 @@ fn a_plan_holds_for_its_table_and_a_session_like_the_one_of_the_check_only() {
         Beside { replica_only: vec!["g".into()], ..p.beside.clone() },
         Beside::default(),
         Beside { which: Some("2".into()), ..Beside::default() },
-        Beside { rules: vec!["r".into()], ..p.beside.clone() },
         Beside { partitions: vec![trigger], ..p.beside.clone() },
     ] {
         assert_eq!(p.still(&same, &other), Err(ImportError::TableChanged), "{other:?}");
     }
     // A rule is no less one for having been there at the check.
-    let ruled = Beside { rules: vec!["r".into()], ..p.beside.clone() };
-    let of_ruled = ImportPlan { beside: ruled.clone(), ..p.clone() };
-    assert_eq!(of_ruled.still(&same, &ruled), Err(ImportError::TableChanged));
+    let rule = |event| Rule { name: "r".into(), event, instead: false, enabled: false };
+    let ruled = |event| TableStructure { rules: Some(vec![rule(event)]), ..same.clone() };
+    assert_eq!(p.still(&ruled(TriggerEvent::Insert), &p.beside), Err(ImportError::TableChanged));
+    assert_eq!(p.still(&ruled(TriggerEvent::Update), &p.beside), Ok(()));
     assert_eq!(p.same_place(&p.place), Ok(()));
     let now = |change: fn(&mut ImportPlace)| {
         let mut now = p.place.clone();

@@ -7,7 +7,7 @@
 use crate::common;
 
 use common::*;
-use datarig_core::driver::structure::{ColumnFill, TableStructure};
+use datarig_core::driver::structure::{ColumnFill, Rule, TableStructure, TriggerEvent};
 use datarig_core::driver::{
     Beside, ColumnMeta, DbCommand, DbError, DbEvent, EditFormat, ImportBatch, ImportError, ImportFacts, ImportFailure,
     ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger,
@@ -487,8 +487,10 @@ fn tables_that_take_no_import_say_why() {
         s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
     };
     refused("engine", Ok(ImportFacts { no_rollback: Some("MyISAM".into()), ..facts(table()) }), "MyISAM");
-    let beside = Beside { rules: vec!["to_archive".into()], ..Beside::default() };
-    refused("ruled", Ok(ImportFacts { beside, ..facts(table()) }), "its rule for INSERT (to_archive)");
+    let rule = |name: &str, event| Rule { name: name.into(), event, instead: true, enabled: true };
+    let rules = Some(vec![rule("no_change", TriggerEvent::Update), rule("to_archive", TriggerEvent::Insert)]);
+    let ruled = TableStructure { rules, ..table() };
+    refused("ruled", Ok(facts(ruled)), "its rule for INSERT (to_archive)");
     let mut computed = table();
     computed.columns.iter_mut().for_each(|c| c.fill = ColumnFill::Stored("1".into()));
     refused("computed", Ok(facts(computed)), "no column of it takes values from a file");

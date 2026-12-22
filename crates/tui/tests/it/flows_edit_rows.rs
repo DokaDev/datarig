@@ -7,7 +7,7 @@ use crate::common;
 
 use common::*;
 use datarig_core::config::Config;
-use datarig_core::driver::structure::{ColumnFill, TableStructure};
+use datarig_core::driver::structure::{ColumnFill, Rule, TableStructure, TriggerEvent};
 use datarig_core::driver::{ColumnMeta, DbCommand, DbError, DbEvent, ValueKind};
 use datarig_core::edit::{Counts, Value};
 use datarig_core::profile::ConnectionConfig;
@@ -198,6 +198,49 @@ fn a_result_whose_columns_take_no_value_in_a_new_row_adds_none() {
     assert_eq!(add.1, "no column to fill");
     let n = h.app.menu_dimmed_notice(&add.0).expect("dimmed");
     assert_eq!(n.msg, refused("no column of the result takes a value in a new row").unwrap());
+}
+
+/// A rule may make a change in another table, which the server answers as if it were made here: none is
+/// taken, by a key or a paste. `UPDATE` and `DELETE` run beside a rule that is no `DO INSTEAD`, and a rule
+/// that is off does nothing.
+#[test]
+fn a_rule_that_may_change_another_table_keeps_a_change_from_being_made() {
+    let rule = |event, instead, enabled| Rule { name: "to_archive".into(), event, instead, enabled };
+    let with = |r: Rule| TableStructure { rules: Some(vec![r]), ..all_shown() };
+    let why = || refused("the table's rule to_archive may make the change in another table instead");
+    use TriggerEvent::{Delete, Insert, Update};
+
+    for instead in [true, false] {
+        let mut h = ready_with(Lang::En, with(rule(Insert, instead, true)));
+        for keys in ["o", "O"] {
+            h.keys(keys);
+            assert_eq!(said(&mut h), why(), "{keys}, instead: {instead}");
+        }
+        assert!(edits(&h).batch.is_empty());
+        type_cell(&mut h, "z@x");
+        h.keys("jD");
+        assert_eq!(counts(&h).total(), 2, "a change and a deletion go on");
+    }
+    let mut h = ready_with(Lang::En, with(rule(Delete, true, true)));
+    h.keys("D");
+    assert_eq!(said(&mut h), why());
+    h.keys("o");
+    assert_eq!(counts(&h).total(), 1, "a new row goes on");
+    let mut h = users_more(Lang::En, false);
+    for keys in ["le", " dn"] {
+        h.keys(keys);
+        if keys == "le" {
+            structure(&mut h, Ok(with(rule(Update, true, true))));
+        }
+        assert_eq!(said(&mut h), why(), "{keys}");
+    }
+    assert!(edits(&h).batch.is_empty());
+    for free in [rule(Update, false, true), rule(Update, true, false), rule(Insert, true, false)] {
+        let mut h = ready_with(Lang::En, with(free.clone()));
+        type_cell(&mut h, "z@x");
+        h.keys("o");
+        assert_eq!(counts(&h).total(), 2, "{free:?}");
+    }
 }
 
 #[test]

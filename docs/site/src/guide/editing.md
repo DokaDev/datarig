@@ -28,7 +28,8 @@ open and may write, and its rows can be found again. A pressed key that cannot d
   again); no column of the result is a column of the table; the rows are not of a plain table
   (a view, a materialised view or a foreign table); the table changed since the query ran; its
   details could not be read; (SQL Server) it has triggers, so the rows a change touches can't be
-  counted.
+  counted; (PostgreSQL) "the table's rule … may make the change in another table instead": a rule for
+  `INSERT` keeps new rows away, and a `DO INSTEAD` rule for `UPDATE` or `DELETE` changed or deleted rows.
 - **Finding the rows.** No column of the result compares exactly, so its rows can't be found
   again (see [How a row is found](#how-a-row-is-found)).
 - **A selection.** Its cells are of more than one column ("Select cells of one column to edit

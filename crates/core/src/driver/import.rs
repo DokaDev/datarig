@@ -3,7 +3,7 @@
 //!
 //! [`DbCommand::Import`]: super::DbCommand::Import
 
-use super::structure::TableStructure;
+use super::structure::{TableStructure, TriggerEvent};
 use super::{ColumnMeta, DbError, EditFormat};
 use crate::edit::format;
 use crate::import::{Statement, StoredElse, Target};
@@ -44,9 +44,6 @@ pub struct Beside {
     /// Which table it is, where the server can tell it from another one that took its name (an id,
     /// the time it was made, the text that made it).
     pub which: Option<String>,
-    /// Its rules for `INSERT` (PostgreSQL), by name. They may put the rows elsewhere, as many as
-    /// were sent: nothing can be imported into it.
-    pub rules: Vec<String>,
     /// The row triggers for `INSERT` of its partitions (PostgreSQL). They fire for the rows that go
     /// there.
     pub partitions: Vec<PartitionTrigger>,
@@ -103,10 +100,11 @@ impl ImportPlan {
     }
 
     /// Whether the table, read again as `s` and `beside` inside the import's transaction, is the one
-    /// the rows were checked against.
+    /// the rows were checked against. A rule for `INSERT`, on or off, may put the rows elsewhere, as
+    /// many as were sent: none may be there.
     pub fn still(&self, s: &TableStructure, beside: &Beside) -> Result<(), ImportError> {
         let same = self.target.still(s, &*format(self.place.format)) && *beside == self.beside;
-        if same && beside.rules.is_empty() { Ok(()) } else { Err(ImportError::TableChanged) }
+        if same && s.rules_for(TriggerEvent::Insert).next().is_none() { Ok(()) } else { Err(ImportError::TableChanged) }
     }
 
     /// Whether the session, which has `now`, is as the one the rows were checked for.

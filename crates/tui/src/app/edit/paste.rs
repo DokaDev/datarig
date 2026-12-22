@@ -1267,6 +1267,11 @@ impl App {
         }
         let reads = at.iter().any(|(_, a)| matches!(a, RowAt::Read(_)));
         let inserts = new > 0 || at.iter().any(|(_, a)| matches!(a, RowAt::New(_)));
+        for (on, event) in [(reads, TriggerEvent::Update), (inserts, TriggerEvent::Insert)] {
+            if let Some(r) = target.ruled(event).filter(|_| on) {
+                return Err((text(rule_reason(r)), None));
+            }
+        }
         for &c in &cols {
             for (on, w) in [(reads, Write::Update), (inserts, Write::Insert)] {
                 match target.allows(c, w) {
@@ -1444,6 +1449,9 @@ impl App {
             }
             let short = i18n.label(Label::EditPasteRowsMorePagedShort).to_string();
             return Err((i18n.label(Label::EditPasteRowsMorePaged).to_string(), Some(short)));
+        }
+        if let Some(r) = target.ruled(TriggerEvent::Insert) {
+            return Err((text(rule_reason(r)), None));
         }
         for &c in map.iter().flatten() {
             if let Err(r) = target.allows(c, Write::Insert) {

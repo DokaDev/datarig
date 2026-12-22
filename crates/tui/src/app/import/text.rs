@@ -263,7 +263,8 @@ impl App {
         }
         let fires =
             |t: &&datarig_core::driver::structure::Trigger| t.enabled && t.events.contains(&TriggerEvent::Insert);
-        let own = facts.structure.triggers.iter().filter(fires).filter(|t| !facts.beside.replica_only.contains(&t.name));
+        let own =
+            facts.structure.triggers.iter().filter(fires).filter(|t| !facts.beside.replica_only.contains(&t.name));
         let own = own.map(|t| escape_controls(&t.name));
         // Those of the partitions alone: the rows that go there meet them too.
         let below = facts.beside.partitions.iter().filter(|t| t.own && t.enabled);

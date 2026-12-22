@@ -360,6 +360,18 @@ pub struct Trigger {
     pub definition: String,
 }
 
+/// A rule of a table (PostgreSQL's `CREATE RULE`): the server runs what it says beside a statement on the
+/// table, or in place of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub name: String,
+    pub event: TriggerEvent,
+    /// `DO INSTEAD`: the statement itself may not run, and what runs may answer with its count and rows.
+    pub instead: bool,
+    /// Not `DISABLE`d, nor for replicated rows only.
+    pub enabled: bool,
+}
+
 /// The server's estimates of a relation's rows and size (a table, a partitioned table's
 /// partitions, a materialized view), from its statistics: `None` for one it has none of yet
 /// (never vacuumed or analyzed), which is not 0. The explorer shows them on the relation's line
@@ -391,6 +403,10 @@ pub struct TableStructure {
     pub unique_constraints: Vec<KeyConstraint>,
     pub checks: Vec<CheckConstraint>,
     pub triggers: Vec<Trigger>,
+    /// Its rules for `INSERT`, `UPDATE` and `DELETE`, by name. `None`: not read, as the engine has none or
+    /// the server gave no answer; what is written then goes to the table as far as anyone here knows, as
+    /// before rules were read, for refusing every such table would leave none to edit.
+    pub rules: Option<Vec<Rule>>,
     /// Groups the server would not list for this user, so whether they are empty is unknown
     /// (MySQL lists a table's triggers only to a user with the `TRIGGER` privilege on it).
     /// Such a group is empty here, which is not its count.
@@ -419,6 +435,11 @@ impl TableStructure {
             .then_some(RelationStats { rows: self.estimated_rows, bytes: self.total_bytes })
     }
 
+    /// The rules for `event` that were read.
+    pub fn rules_for(&self, event: TriggerEvent) -> impl Iterator<Item = &Rule> {
+        self.rules.iter().flatten().filter(move |r| r.event == event)
+    }
+
     /// An empty structure of a relation of kind `kind`.
     pub fn new(kind: RelationKind) -> Self {
         Self {
@@ -432,6 +453,7 @@ impl TableStructure {
             unique_constraints: Vec::new(),
             checks: Vec::new(),
             triggers: Vec::new(),
+            rules: None,
             hidden: Vec::new(),
             version_unsure: Vec::new(),
             estimates: true,

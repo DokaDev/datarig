@@ -3908,20 +3908,40 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     // One that puts the rows elsewhere answers with their count: it is seen before a row is sent. So is
     // one that adds to them, that is off, or that comes after the check.
     im.sql(&format!("CREATE TABLE {s}.archive (n int, v text)")).await;
+    let is_ruled = |s: &datarig_core::driver::structure::TableStructure, on: bool| {
+        let rules: Vec<_> = s.rules.iter().flatten().map(|r| (r.name.as_str(), r.enabled)).collect();
+        rules == [("to_archive", on)]
+    };
     for how in ["INSTEAD", "ALSO"] {
         let t = format!("ruled_{}", how.to_lowercase());
         im.new_table(&t).await;
         let (plan, statements) = im.ready(&t, &file).await;
-        assert!(plan.beside.rules.is_empty());
         let to = format!("INSERT INTO {s}.archive VALUES (NEW.n, NEW.v)");
         im.sql(&format!("CREATE RULE to_archive AS ON INSERT TO {s}.{t} DO {how} {to}")).await;
         let failure = im.nothing_in(&t, im.run(plan, &statements).await).await;
         assert_eq!(failure.why, ImportError::TableChanged, "{how}");
-        assert_eq!(im.facts(&t).await.unwrap().beside.rules, ["to_archive"]);
+        assert!(is_ruled(&im.facts(&t).await.unwrap().structure, true));
         im.sql(&format!("ALTER TABLE {s}.{t} DISABLE RULE to_archive")).await;
-        assert_eq!(im.facts(&t).await.unwrap().beside.rules, ["to_archive"]);
+        assert!(is_ruled(&im.facts(&t).await.unwrap().structure, false));
     }
     assert_eq!(im.rows_in("archive").await, 0);
+    im.new_table("ruled_all").await;
+    let ruled = format!("{s}.ruled_all");
+    for sql in [
+        format!("CREATE RULE a AS ON UPDATE TO {ruled} DO INSTEAD NOTHING"),
+        format!("CREATE RULE b AS ON DELETE TO {ruled} DO ALSO SELECT 1"),
+        format!("CREATE RULE c AS ON INSERT TO {ruled} WHERE NEW.n > 5 DO INSTEAD NOTHING"),
+    ] {
+        im.sql(&sql).await;
+    }
+    use datarig_core::driver::structure::{Rule, TriggerEvent};
+    let rule = |name: &str, event, instead| Rule { name: name.into(), event, instead, enabled: true };
+    let want = [
+        rule("a", TriggerEvent::Update, true),
+        rule("b", TriggerEvent::Delete, false),
+        rule("c", TriggerEvent::Insert, true),
+    ];
+    assert_eq!(im.facts("ruled_all").await.unwrap().structure.rules.as_deref(), Some(&want[..]));
 
     // The server refuses the commit: no row is there, which is not "unknown".
     im.new_table("deferred").await;

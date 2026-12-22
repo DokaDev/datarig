@@ -32,8 +32,8 @@ const STYLES_KEPT: &str = "SELECT pg_catalog.split_part(pg_catalog.current_setti
 /// The session's database, user and time zone.
 const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_catalog.current_setting('TimeZone')";
 
-/// What [`Beside`] has of the table, a row each: `t`, the table and its id; `r`, a rule for `INSERT`
-/// it has; `m`, a trigger of it for replicated rows only; `p`, a row trigger for `INSERT` of a partition below it. A rule of a partition, and a rule
+/// What [`Beside`] has of the table, a row each: `t`, the table and its id; `m`, a trigger of it for
+/// replicated rows only; `p`, a row trigger for `INSERT` of a partition below it. A rule of a partition, and a rule
 /// or a trigger of a table that inherits from it, does nothing to a row given to this one. The copy
 /// of a trigger names the one it is of in `tgparentid`, which the server has from 13 on; before, a
 /// copy is an internal one.
@@ -43,9 +43,6 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      SELECT i.inhrelid FROM parts JOIN pg_catalog.pg_inherits i ON i.inhparent OPERATOR(pg_catalog.=) parts.oid \
      JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.inhrelid AND c.relispartition) \
      SELECT 't', rel.oid::pg_catalog.text, '', '', '', '' FROM rel \
-     UNION ALL SELECT 'r', w.rulename::pg_catalog.text, '', '', '', '' FROM rel \
-     JOIN pg_catalog.pg_rewrite w ON w.ev_class OPERATOR(pg_catalog.=) rel.oid \
-     AND w.ev_type::pg_catalog.text OPERATOR(pg_catalog.=) '3' \
      UNION ALL SELECT 'm', t.tgname::pg_catalog.text, '', '', '', '' FROM rel \
      JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal \
      AND t.tgenabled::pg_catalog.text OPERATOR(pg_catalog.=) 'R' \
@@ -70,7 +67,6 @@ fn beside(rows: &[Row]) -> Beside {
         let text = |i: usize| row.get::<_, &str>(i).to_string();
         match text(0).as_str() {
             "t" => out.which = Some(text(1)),
-            "r" => out.rules.push(text(1)),
             "m" => out.replica_only.push(text(1)),
             _ => out.partitions.push(PartitionTrigger {
                 partition: text(1),

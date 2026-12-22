@@ -2,7 +2,9 @@
 
 use super::sql::{ColumnInfo, EditSql, Exactness, Inexact, Offer};
 use crate::driver::keys::{NotInsertable, single_table};
-use crate::driver::structure::{ColumnFill, Index, RelationKind, StructureColumn, StructureGroup, TableStructure};
+use crate::driver::structure::{
+    ColumnFill, Index, RelationKind, Rule, StructureColumn, StructureGroup, TableStructure, TriggerEvent,
+};
 use crate::driver::{ColumnMeta, EditFormat, KeyCatalog, ValueKind};
 use crate::engine::{Fact, Support, Why};
 use crate::sql::dialect::Dialect;
@@ -226,6 +228,9 @@ pub struct EditTarget {
     /// The table's columns the result does not show that a new row must be given a value:
     /// `NOT NULL`, no default expression, neither numbered nor computed by the table.
     pub unshown_required: Vec<String>,
+    /// The table's rules that are on and may send a change elsewhere, though the server answers as if it
+    /// had made it ([`EditTarget::ruled`]).
+    pub rules: Vec<Rule>,
     /// Why rows the same in every column are [`Duplicates::Withheld`].
     pub withheld: Option<Why>,
     /// The format the choice among rows the same in every column was checked for
@@ -241,6 +246,12 @@ impl EditTarget {
         }
         let first = |i: usize, n: &str| self.columns[..i].iter().all(|o| exact(o) != Some(n));
         (0..self.columns.len()).filter(|&i| exact(&self.columns[i]).is_some_and(|n| first(i, n))).collect()
+    }
+
+    /// The rule for which no row is added (`event` an `INSERT`), changed or deleted: what it does is not
+    /// looked at. `UPDATE` and `DELETE` run themselves beside a rule that is no `DO INSTEAD`.
+    pub fn ruled(&self, event: TriggerEvent) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.event == event && (r.instead || event == TriggerEvent::Insert))
     }
 
     /// Whether `w` may set result column `i`, and why not.
@@ -411,6 +422,7 @@ impl EditSource {
             identity,
             all_columns_shown,
             unshown_required,
+            rules: s.rules.iter().flatten().filter(|r| r.enabled).cloned().collect(),
             withheld: None,
             choice_format: None,
         })

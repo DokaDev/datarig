@@ -25,6 +25,7 @@ pub use text::{Look, Say};
 pub use worker::{Checked, DELIMITERS, FileError, Head, ImportEvent, PREVIEW_ROWS};
 
 use super::*;
+use datarig_core::driver::structure::TriggerEvent;
 use datarig_core::driver::{DbError, ImportError, ImportFacts, ImportFailure, ImportPlace, Left, import_channel};
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Mapping, NotATarget, NotReady, Target};
@@ -448,8 +449,9 @@ impl App {
                         let engine = engine.clone();
                         Table::Refused(Notice::new(Msg::ImportNoRollback { engine }, Level::Error))
                     }
-                    (None, Ok(_)) if !facts.beside.rules.is_empty() => {
-                        let names = crate::text::escape_controls(&facts.beside.rules.join(", "));
+                    (None, Ok(_)) if facts.structure.rules_for(TriggerEvent::Insert).next().is_some() => {
+                        let names = facts.structure.rules_for(TriggerEvent::Insert).map(|r| r.name.as_str());
+                        let names = crate::text::escape_controls(&names.collect::<Vec<_>>().join(", "));
                         Table::Refused(Notice::new(Msg::ImportRules { names }, Level::Error))
                     }
                     (None, Ok(t)) => Table::Ready(facts, Arc::new(t)),
