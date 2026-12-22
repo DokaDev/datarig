@@ -135,6 +135,12 @@ impl Dialect {
         token.chars().next().filter(|c| self.ident_quotes().contains(c))
     }
 
+    /// The character that closes a name opened with `quote` ([`Dialect::ident_quotes`]): `]`
+    /// for `[`, else the same one.
+    pub fn closing_quote(quote: char) -> char {
+        if quote == '[' { ']' } else { quote }
+    }
+
     /// Whether `name` must be quoted to be read back as that same name: it is not what the
     /// server folds a bare name to, or it is a keyword that cannot stand bare
     /// (PostgreSQL: [`ident::needs_quotes`]; MySQL: [`ident::mysql::needs_quotes`]). SQLite:
@@ -511,7 +517,7 @@ impl Dialect {
             let q = self.opening_quote(rest);
             let (part, after) = match q {
                 Some(q) => {
-                    let close = if q == '[' { ']' } else { q };
+                    let close = Self::closing_quote(q);
                     // The closing quote: one that is not doubled.
                     let mut end = None;
                     let mut chars = rest.char_indices().skip(1).peekable();
@@ -570,6 +576,28 @@ impl Dialect {
     /// character is one.
     pub fn unescape_ident(self, quote: char, inner: &str) -> String {
         inner.replace(&format!("{quote}{quote}"), &quote.to_string())
+    }
+
+    /// The start of a quoted name that is being typed, as the name it starts: `typed` is the
+    /// text after its opening quote `quote`, and each doubled closing quote in it is one
+    /// (`` a``b `` → `` a`b ``; SQL Server: `a]]b` → `a]b`). `None` when a closing quote in it is
+    /// not doubled: the name ended there, or `typed` stops in the middle of a doubled one.
+    pub fn open_name(self, quote: char, typed: &str) -> Option<String> {
+        let close = Self::closing_quote(quote);
+        let doubles = match self {
+            // `[x]` holds no `]`.
+            Self::Sqlite => quote != '[',
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Mssql => true,
+        };
+        let mut name = String::with_capacity(typed.len());
+        let mut chars = typed.chars();
+        while let Some(c) = chars.next() {
+            if c == close && !(doubles && chars.next() == Some(close)) {
+                return None;
+            }
+            name.push(c);
+        }
+        Some(name)
     }
 
     /// The words the lexer reads as keywords (the highlighter shows them, completion offers

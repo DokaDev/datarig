@@ -486,6 +486,41 @@ fn the_order_field_completes_columns_then_directions() {
     assert_eq!(draft(&h).1, "name DESC");
 }
 
+/// A name typed in the order and not completed runs as typed, though a list that opened by itself
+/// offers it in another case too: of two columns that differ only in case, the one typed is
+/// sorted by, and the field keeps its text.
+#[test]
+fn a_name_typed_in_the_order_is_not_changed_by_what_is_offered() {
+    for (typed, column) in [("\"off\"", "\"off\""), ("\"Off\"", "\"Off\""), ("off", "\"off\""), ("OFF", "\"off\"")] {
+        let mut h = Harness::connected_with(&test_db_config(), Lang::En);
+        open_table(&mut h, "users");
+        let (id, index) = (h.app.tab().exec.query_id, h.app.tabs.active_index());
+        let columns = ["id", "Off", "off"].map(|c| meta(c, "text", false, false)).to_vec();
+        let rows = vec![vec![Some("1".into()), Some("a".into()), Some("b".into())]];
+        let elapsed = Duration::from_millis(2);
+        h.tab_db(index, DbEvent::Page { id, columns: Some(columns), rows, more: false, elapsed });
+        h.sent();
+        h.key(KeyCode::Tab);
+        h.keys("f");
+        to_fields(&mut h);
+        h.key(KeyCode::Down);
+        let mut offered = Vec::new();
+        for c in typed.chars() {
+            h.type_text(&c.to_string());
+            // Past the delay after which the list opens by itself.
+            h.advance(Duration::from_millis(500));
+            offered.extend(labels(&h));
+        }
+        assert!(offered.iter().any(|l| l == "\"Off\""), "{typed}: both are offered on the way: {offered:?}");
+        assert!(offered.iter().any(|l| l.trim_matches('"') == "off"), "{typed}: {offered:?}");
+        assert_eq!(fields(&h).1, typed, "the field keeps what is typed");
+        h.key(KeyCode::Enter);
+        let runs = runs(&mut h);
+        assert_eq!(runs.len(), 1, "{typed}: it runs: {}", h.screen(120, 34));
+        assert!(runs[0][0].contains(&format!("ORDER BY {column} ASC")), "{typed}: {runs:?}");
+    }
+}
+
 #[test]
 fn a_late_values_answer_for_a_literal_the_cursor_left_is_dropped() {
     let mut h = Harness::connected(Lang::En);

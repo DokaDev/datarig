@@ -250,6 +250,78 @@ fn an_opening_quote_completes_quoted_names() {
     assert!(labels_in(&c, "SELECT \"Id\"| FROM \"Accounts\"").is_empty());
 }
 
+/// The closing quote doubled inside a quoted name being typed is one character of the name, on
+/// every engine and in every quote it reads: the name stays open (at the end of the text, right
+/// after the doubled quote, and with the closing quote already there), and its columns are
+/// offered, written as the engine quotes them.
+#[test]
+fn a_doubled_quote_keeps_a_name_being_typed_open() {
+    use crate::sql::dialect::MySqlMode;
+    let ansi = MySqlMode { ansi_quotes: true, ..MySqlMode::default() };
+    let col = |n: &str| ColumnInfo::new(n, "text");
+    let c = Catalog {
+        schemas: vec!["shop".into()],
+        relations: vec![Relation {
+            schema: "shop".into(),
+            name: "t".into(),
+            is_view: false,
+            columns: vec![col("a\"bc"), col("a`bc"), col("a]bc"), col("a[bc"), col("plain")],
+        }],
+    };
+    // The dialect, the opening and closing quote, the doubled one, the column and its label.
+    let my = Dialect::MySql(MySqlMode::default());
+    let maria = Dialect::MariaDb(MySqlMode::default());
+    let cases = [
+        (Dialect::Postgres, "\"", "\"", "\"\"", "\"a\"\"bc\""),
+        (my, "`", "`", "``", "`a``bc`"),
+        (maria, "`", "`", "``", "`a``bc`"),
+        (Dialect::MySql(ansi), "\"", "\"", "\"\"", "`a\"bc`"),
+        (Dialect::MariaDb(ansi), "\"", "\"", "\"\"", "`a\"bc`"),
+        (Dialect::Sqlite, "\"", "\"", "\"\"", "\"a\"\"bc\""),
+        (Dialect::Sqlite, "`", "`", "``", "\"a`bc\""),
+        (Dialect::Sqlite, "[", "]", "[", "\"a[bc\""),
+        (Dialect::Mssql, "[", "]", "]]", "[a]]bc]"),
+        (Dialect::Mssql, "[", "]", "[", "[a[bc]"),
+        (Dialect::Mssql, "\"", "\"", "\"\"", "[a\"bc]"),
+    ];
+    // Every case that fails, so that a failure shows which engines it is on.
+    let mut wrong = Vec::new();
+    for (d, open, close, doubled, label) in cases {
+        let head = "SELECT * FROM shop.t WHERE ";
+        for (typed, after, trail) in [
+            (format!("{open}a{doubled}"), "", 0),
+            (format!("{open}a{doubled}b"), "", 0),
+            (format!("{open}a{doubled}b"), close, close.len()),
+            (format!("{open}a{doubled}b"), " = 1", 0),
+        ] {
+            let src = format!("{head}{typed}{after}");
+            let done = complete_in_dialect(&src, head.len() + typed.len(), &c, false, &[], d);
+            let got = done.map(|c| {
+                (c.items.into_iter().map(|i| i.label).collect::<Vec<_>>(), c.replace_start - head.len(), c.trail)
+            });
+            if got != Some((vec![label.to_string()], 0, trail)) {
+                wrong.push(format!("{:?} {typed}|{after}: {got:?}", d.engine()));
+            }
+        }
+        // A finished name (its closing quote before the cursor) and the middle of a doubled
+        // quote complete nothing.
+        let ended = format!("{head}{open}a{close}");
+        let mut nothing = vec![(ended.clone(), ended.len())];
+        if doubled.len() == 2 {
+            nothing.push((format!("{head}{open}a{doubled}b"), head.len() + 3));
+        }
+        for (src, at) in nothing {
+            if let Some(got) = complete_in_dialect(&src, at, &c, false, &[], d) {
+                wrong.push(format!("{:?} {src} at {at}: {:?}", d.engine(), got.items));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // A column typed before other quoted names, one with a doubled quote among them.
+    let src = "SELECT \"a\"\"b| FROM \"shop\".\"t\" WHERE \"a\"\"bc\" = 1";
+    assert_eq!(labels_in(&c, src), ["\"a\"\"bc\""]);
+}
+
 /// `WITH` queries are tables of the statement: offered first in a table position (hiding a
 /// catalog table of the same name), with the columns of their written list or of their select
 /// list.

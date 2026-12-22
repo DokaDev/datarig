@@ -21,6 +21,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("[name]:port", "a host pattern of OpenSSH's known_hosts file, not a config table"),
     ("[colors]", "a table of a theme file, not of the config file"),
     ("[styles]", "a table of a theme file, not of the config file"),
+    ("[a]]b", "a name being typed in SQL Server's brackets, not a config table"),
 ];
 
 fn root() -> PathBuf {

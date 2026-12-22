@@ -1237,6 +1237,72 @@ async fn filter_by_a_value_with_line_breaks_reads_the_same_rows_from_the_line() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Names typed after an opening quote in the dialog's `WHERE` and `ORDER BY` fields complete as
+/// the server compares column names, without case (`` `off `` for `Offset`), and with a doubled
+/// quote in them (`` `a``b ``): the server reads both spellings as the column, and the filter
+/// and the order the fields then hold run. Makes `shop.zz_it_quotednames_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn quoted_names_complete_as_the_server_compares_them() {
+    use datarig_tui::app::action::Action;
+    let Some((url, admin)) = urls("quoted_names_complete_as_the_server_compares_them") else { return };
+    let table = format!("zz_it_quotednames_{}", std::process::id());
+    let t = format!("shop.{table}");
+    let _t = Made::make(
+        &admin,
+        &[
+            format!("CREATE TABLE {t} (id INT PRIMARY KEY, `Offset` INT NOT NULL, `a``B` INT NOT NULL, `\u{c9}t` INT)"),
+            format!("INSERT INTO {t} VALUES (1, 10, 1, 1), (2, 20, 1, 1), (3, 20, 2, 1), (4, 30, 0, 1)"),
+        ],
+        &[format!("DROP TABLE IF EXISTS {t}")],
+    )
+    .await;
+    // The server's own reading: other letters without case too.
+    let mut c = side(&admin).await;
+    let read: Vec<i64> = c
+        .query(format!("SELECT id FROM {t} WHERE `offset` > 10 AND `A``b` > 0 AND `\u{e9}T` = 1 ORDER BY `oFFSET`, id"))
+        .await
+        .expect("the names in another case");
+    assert_eq!(read, [2, 3]);
+    c.disconnect().await.unwrap();
+    let dir = std::env::temp_dir().join(format!("datarig-it-myquotednames-{}", std::process::id()));
+    let (mut app, mut rx) = by_value_app(&url, &table, &dir);
+    app.dispatch(Action::RunStatement);
+    // The columns completion offers come on the profile's metadata session, after the rows or
+    // before them.
+    let id = first(&app);
+    let listed = |a: &App| a.conns.catalog(Some(id)).relations.iter().any(|r| r.name == table);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && held_rows(a).0 == 4 && listed(a)).await;
+    let key = |app: &mut App, code, mods| app.handle_event(Event::Key(KeyEvent::new(code, mods)));
+    let typed = |app: &mut App, text: &str| text.chars().for_each(|c| press(app, c));
+    // `text` typed, then what `Ctrl+Space` offers for it taken with `Tab`.
+    let pick = |app: &mut App, text: &str| {
+        typed(app, text);
+        key(app, KeyCode::Char(' '), KeyModifiers::CONTROL);
+        assert!(app.tab().popup.is_some(), "{text} offers a list");
+        key(app, KeyCode::Tab, KeyModifiers::NONE);
+    };
+    app.focus = Focus::Results;
+    typed(&mut app, "fQQ");
+    pick(&mut app, "`a``b");
+    typed(&mut app, " > 0 AND ");
+    pick(&mut app, "`off");
+    typed(&mut app, " > 10");
+    key(&mut app, KeyCode::Down, KeyModifiers::NONE);
+    pick(&mut app, "`off");
+    typed(&mut app, " DESC, ");
+    pick(&mut app, "`a``b");
+    typed(&mut app, " DESC, ");
+    pick(&mut app, "`\u{e9}");
+    let fields = app.filter_dialog_sql_fields().expect("the SQL view's fields");
+    assert_eq!(fields.0, "`a``B` > 0 AND `Offset` > 10");
+    assert_eq!(fields.1, "`Offset` DESC, `a``B` DESC, `\u{c9}t`");
+    key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    pump(&mut app, &mut rx, 30, |a| idle(a) && held_rows(a).0 == 2).await;
+    assert_eq!(held_column(&app, 0), [Some("3".into()), Some("2".into())]);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Columns named like a call MariaDB makes without parentheses (`current_role`) and like a
 /// reserved word (`offset`): a filter by value on each, a sort by both, a count of a column's
 /// values under the filter and an export of the filtered rows all read the columns. Makes

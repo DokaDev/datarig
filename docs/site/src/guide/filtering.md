@@ -480,10 +480,11 @@ columns is refused with the part underlined, the field keeping the keys. A field
 changes nothing. `Ctrl+Space` completes as `:where` and `:orderby` do: the table's columns, the
 keywords of a condition, functions, and inside a literal the values of an enumerated type or of a
 check, never values read from the table; in the order the columns, then `ASC` and `DESC` (and
-`NULLS FIRST`, `NULLS LAST` on PostgreSQL). A list that opens by itself takes `Enter` and `Tab` only
-once you move through it or ask for it with `Ctrl+Space`. A field is one line: text with a line
-break inside a string, a quoted name or a comment is not read back once you type in it (undo the
-typing, or open it in the editor).
+`NULLS FIRST`, `NULLS LAST` on PostgreSQL). A column is offered whatever the case you type it in,
+in quotes too: after an opening quote in the order, those in the case you typed come first. A list that opens by itself takes `Enter` and `Tab` only once you move through
+it or ask for it with `Ctrl+Space`. A field is one line: text with a line break inside a string, a
+quoted name or a comment is not read back once you type in it (undo the typing, or open it in the
+editor).
 
 `Open in editor` puts the dialog's statement, with its `LIMIT`, in a new console without running
 it, after the checks of the condition and the limit a run has (a function datarig cannot check is

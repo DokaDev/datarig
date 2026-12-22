@@ -224,9 +224,11 @@ fn condition_keywords(
 /// Completion of an `ORDER BY` text (the cursor at byte `cursor`) from `target`'s columns: a
 /// column at the start or after a comma, then its direction (`ASC`, `DESC`, and on PostgreSQL
 /// `NULLS FIRST`, `NULLS LAST`), after a direction `NULLS FIRST`/`NULLS LAST`, after `NULLS` its
-/// two words. Names are written as the engine's sort writes them (`SortRules::name`); a name
-/// being typed in quotes is completed in quotes. `None` when nothing is typed and `force`
-/// is not set, or nothing fits.
+/// two words. The columns are those that start with what is typed whatever its case, on every
+/// engine: accepting one writes its name as the catalogue has it. Names are written as the
+/// engine's sort writes them (`SortRules::name`); a name being typed in quotes is completed in
+/// quotes, a doubled quote in it read as one, the columns in the case typed first. `None` when
+/// nothing is typed and `force` is not set, or nothing fits.
 pub fn order_completion(text: &str, cursor: usize, target: &Target, force: bool) -> Option<Completion> {
     let d = target.dialect;
     let toks = lex_in(text, d);
@@ -234,7 +236,7 @@ pub fn order_completion(text: &str, cursor: usize, target: &Target, force: bool)
     let (start, typed, quoted) = match at {
         Some(t) if t.kind == Tok::QuotedIdent => {
             let quote = d.opening_quote(t.text(text)).unwrap_or(d.ident_quote());
-            (t.start, text[t.start + quote.len_utf8()..cursor].to_string(), true)
+            (t.start, d.open_name(quote, &text[t.start + quote.len_utf8()..cursor])?, true)
         }
         Some(t) => (t.start, text[t.start..cursor].to_string(), false),
         None => (cursor, String::new(), false),
@@ -264,9 +266,13 @@ pub fn order_completion(text: &str, cursor: usize, target: &Target, force: bool)
     let mut items: Vec<Candidate> = Vec::new();
     if column_place {
         let lower = typed.to_lowercase();
-        let fits = |n: &str| if quoted { n.starts_with(&typed) } else { n.to_lowercase().starts_with(&lower) };
-        for c in target.columns.iter().filter(|c| fits(&c.name)) {
-            let label = if quoted { d.force_quote_ident(&c.name) } else { d.engine().spec().sort.name(d, &c.name) };
+        let mut names: Vec<&str> =
+            target.columns.iter().map(|c| c.name.as_str()).filter(|n| n.to_lowercase().starts_with(&lower)).collect();
+        if quoted {
+            names.sort_by_key(|n| !n.starts_with(&typed));
+        }
+        for n in names {
+            let label = if quoted { d.force_quote_ident(n) } else { d.engine().spec().sort.name(d, n) };
             items.push(Candidate {
                 label,
                 kind: datarig_core::sql::complete::Kind::Column,

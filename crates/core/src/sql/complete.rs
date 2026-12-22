@@ -557,18 +557,17 @@ pub fn complete_with<'c>(
     let toks = lex_from(seg, d, seg_state);
 
     // A quoted name being typed: its opening `"` is before the cursor, with no other `"`
-    // between, and after the cursor comes the end, a space or the closing `"`. (A `"` typed
-    // before other quoted names pairs with the next `"`: `SELECT "Mi| FROM "t"`.)
-    let open_quote = toks.iter().find(|t| {
-        t.kind == Tok::QuotedIdent
-            && d.opening_quote(t.text(seg)).is_some_and(|quote| {
-                t.start < cur
-                    && cur <= t.end
-                    && !(closed(d, t, seg) && cur == t.end)
-                    && !seg[t.start + quote.len_utf8()..cur].contains(quote)
-                    && seg[cur..t.end].chars().next().is_none_or(|c| c == quote || is_space(c))
-            })
-    });
+    // between but doubled ones, and after the cursor comes the end, a space or the closing `"`.
+    // (A `"` typed before other quoted names pairs with the next `"`: `SELECT "Mi| FROM "t"`.)
+    // With it, the character that closes it and the name typed so far.
+    let open_quote =
+        toks.iter().filter(|t| t.kind == Tok::QuotedIdent && t.start < cur && cur <= t.end).find_map(|t| {
+            let quote = d.opening_quote(t.text(seg))?;
+            let close = Dialect::closing_quote(quote);
+            let name = d.open_name(quote, &seg[t.start + quote.len_utf8()..cur])?;
+            let open = seg[cur..t.end].chars().next().is_none_or(|c| c == close || is_space(c));
+            open.then_some((t, close, name))
+        });
 
     // In a string: the values of the column it is compared with.
     // Only a token that runs to the segment's end can be unclosed.
@@ -594,7 +593,11 @@ pub fn complete_with<'c>(
             Tok::LineComment | Tok::Variable => t.start < cur && cur <= t.end,
             Tok::BlockComment | Tok::Dollar => t.start < cur && (cur < t.end || !closed(d, t, seg)),
             Tok::Str => t.start < cur && (cur < t.end || open_at(t)),
-            Tok::QuotedIdent => open_quote != Some(t) && t.start < cur && (cur < t.end || !closed(d, t, seg)),
+            Tok::QuotedIdent => {
+                open_quote.as_ref().is_none_or(|(open, ..)| *open != t)
+                    && t.start < cur
+                    && (cur < t.end || !closed(d, t, seg))
+            }
             _ => false,
         };
         if inside {
@@ -603,13 +606,11 @@ pub fn complete_with<'c>(
     }
 
     // Prefix being typed.
-    let (prefix_start, typed, trail) = match open_quote {
-        Some(t) => {
-            let quote = d.opening_quote(t.text(seg)).unwrap_or(d.ident_quote());
-            let ends_here = seg[cur..].starts_with(quote) && closed(d, t, seg) && cur + quote.len_utf8() == t.end;
-            let trail = if ends_here { quote.len_utf8() } else { 0 };
-            let text = d.unescape_ident(quote, &seg[t.start + quote.len_utf8()..cur]);
-            (t.start, Typed { text, quoted: true, always: quote_always, dialect: d }, trail)
+    let (prefix_start, typed, trail) = match &open_quote {
+        Some((t, close, name)) => {
+            let ends_here = seg[cur..].starts_with(*close) && closed(d, t, seg) && cur + close.len_utf8() == t.end;
+            let trail = if ends_here { close.len_utf8() } else { 0 };
+            (t.start, Typed { text: name.clone(), quoted: true, always: quote_always, dialect: d }, trail)
         }
         None => match toks.iter().find(|t| t.is_word() && t.start < cur && cur <= t.end) {
             Some(t) => (
@@ -644,7 +645,7 @@ pub fn complete_with<'c>(
     // they are read with the name being typed left out.
     let rest;
     let (ctx_src, ctx_toks) = match open_quote {
-        Some(t) => {
+        Some((t, ..)) => {
             rest = format!("{}{}", &seg[..t.start], &seg[cur + trail..]);
             (rest.as_str(), lex_from(&rest, d, seg_state))
         }
