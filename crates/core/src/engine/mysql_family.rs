@@ -920,7 +920,7 @@ impl SortRules for FamilySort {
     }
 
     /// Column names compare without regard to case.
-    fn names(&self) -> NameMatch {
+    fn names(&self, _: Option<&ServerFacts>) -> NameMatch {
         NameMatch::AnyCase
     }
 

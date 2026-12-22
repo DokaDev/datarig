@@ -180,9 +180,17 @@ pub(crate) async fn facts(conn: &mut Conn) -> Result<(ServerFacts, String), DbEr
     let edition_number = row.try_get::<i32, _>(1).ok().flatten();
     let edition = text(2);
     let line = text(3).unwrap_or_default();
-    let facts = engine::facts_of(product.as_deref(), edition_number, edition);
+    let names = names_ignore_case(conn).await;
+    let facts = engine::facts_of(product.as_deref(), edition_number, edition, names);
     engine::supported(&facts)?;
     Ok((facts, engine::first_line(&line)))
+}
+
+/// The server's answer to [`engine::NAMES_SQL`]; `None` when it gives none, which fails nothing:
+/// names are then matched exactly.
+async fn names_ignore_case(conn: &mut Conn) -> Option<bool> {
+    let row = conn.simple_query(engine::NAMES_SQL).await.ok()?.into_row().await.ok()??;
+    row.try_get::<i32, _>(0).ok().flatten().map(|same| same == 1)
 }
 
 /// Where the session works, as the server says: the database it is in, and the schemas names

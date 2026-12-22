@@ -8,9 +8,10 @@
 //! typed.
 //!
 //! A bare name is the column it names exactly, else the column the server folds it to
-//! ([`Dialect::fold`]); MySQL compares column names without regard to case, so there a bare or
-//! quoted name that matches one column so is that column. A quoted name is the column of exactly
-//! that name. Names are read and written through the dialect only.
+//! ([`Dialect::fold`]); where the server compares column names without regard to case
+//! ([`Target::names`]: MySQL, SQLite, most of SQL Server's databases), a bare or quoted name that
+//! matches one column so is that column. Elsewhere a quoted name is the column of exactly that
+//! name. Names are read and written through the dialect only.
 
 use super::{Dir, KeyOrigin, Nulls, OrderKey, Target};
 use crate::engine::NameMatch;
@@ -143,7 +144,7 @@ fn column(text: &str, tok: &Token, t: &Target) -> Result<String, OrderError> {
             return Ok(folded);
         }
     }
-    match d.engine().spec().sort.names() {
+    match t.names {
         NameMatch::AnyCase => {
             let same: Vec<&str> =
                 t.columns.iter().map(|c| c.name.as_str()).filter(|c| c.eq_ignore_ascii_case(&name)).collect();

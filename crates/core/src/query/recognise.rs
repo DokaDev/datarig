@@ -61,7 +61,7 @@ struct Reader<'a> {
     d: Dialect,
     /// What the engine's filter text means.
     syntax: &'static FilterSyntax,
-    /// How the engine matches an unquoted name with a column, and which bare names it may call.
+    /// Which bare names the engine may read as a call.
     sort: &'static dyn SortRules,
     cols: &'a [ColName],
     target: &'a Target,
@@ -216,7 +216,7 @@ impl Reader<'_> {
             Tok::Ident | Tok::Keyword => self.d.fold(text),
             _ => return None,
         };
-        match self.sort.names() {
+        match self.target.names {
             NameMatch::Exact => self.cols.iter().find(|c| **c == name).cloned(),
             NameMatch::AnyCase => self.cols.iter().find(|c| c.eq_ignore_ascii_case(&name)).cloned(),
         }

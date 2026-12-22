@@ -718,7 +718,18 @@ impl App {
             target.unique_keys = k.unique_not_null.clone();
         }
         target.utf8mb4 = query::filter_sql(d).is_ok_and(|f| f.plain_text(t.exec.values.as_ref()));
+        target.names = d.engine().spec().sort.names(self.database_facts(t));
         Some(target)
+    }
+
+    /// What the server said of the database tab `t` works in: its own session's word, or the
+    /// profile's metadata session's while the tab works in the profile's own database.
+    fn database_facts<'a>(&'a self, t: &'a Tab) -> Option<&'a datarig_core::engine::ServerFacts> {
+        let meta = || {
+            let c = t.profile.and_then(|p| self.conns.get(p))?;
+            c.facts.as_deref().filter(|_| c.meta.is_some() && self.other_database(t).is_none())
+        };
+        t.exec.current_facts().map(|f| &**f).or_else(meta)
     }
 
     /// Run table tab `id`'s draft (open, the run key, a reload).

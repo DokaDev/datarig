@@ -536,7 +536,7 @@ impl SortRules for SqliteSort {
     }
 
     /// Any column whose name differs from it only in ASCII case.
-    fn names(&self) -> NameMatch {
+    fn names(&self, _: Option<&ServerFacts>) -> NameMatch {
         NameMatch::AnyCase
     }
 

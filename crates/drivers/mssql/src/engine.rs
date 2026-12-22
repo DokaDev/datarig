@@ -49,6 +49,14 @@ pub(crate) fn capabilities() -> Capabilities {
 pub(crate) const FACTS_SQL: &str = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)), \
      CAST(SERVERPROPERTY('EngineEdition') AS int), CAST(SERVERPROPERTY('Edition') AS nvarchar(128)), @@VERSION";
 
+/// Whether the catalogue of the session's database compares names without the case of ASCII
+/// letters: the server's own answer, every letter compared (a Turkish collation, where `i` and
+/// `I` are two letters, says no). `CATALOG_DEFAULT` is the collation of the database's names: the
+/// database's own, or the fixed one of a contained database. No object is read, so it takes no
+/// permission and waits for no lock.
+pub(crate) const NAMES_SQL: &str = "SELECT CASE WHEN N'abcdefghijklmnopqrstuvwxyz' COLLATE CATALOG_DEFAULT \
+     = N'ABCDEFGHIJKLMNOPQRSTUVWXYZ' THEN 1 ELSE 0 END";
+
 /// The oldest version the driver works with: SQL Server 2017.
 pub(crate) const OLDEST: Version = Version::new(14, 0, 0);
 
@@ -77,9 +85,15 @@ pub(crate) fn product_version(text: &str) -> Option<Version> {
 }
 
 /// The facts of a server that answered [`FACTS_SQL`] with `product` (its version number),
-/// `engine_edition` and `edition`: reached directly (TDS has no pooler between that keeps no
-/// session), Azure SQL Database and Managed Instance as Azure's.
-pub(crate) fn facts_of(product: Option<&str>, engine_edition: Option<i32>, edition: Option<String>) -> ServerFacts {
+/// `engine_edition` and `edition`, and [`NAMES_SQL`] with `names_ignore_case`: reached directly
+/// (TDS has no pooler between that keeps no session), Azure SQL Database and Managed Instance as
+/// Azure's.
+pub(crate) fn facts_of(
+    product: Option<&str>,
+    engine_edition: Option<i32>,
+    edition: Option<String>,
+    names_ignore_case: Option<bool>,
+) -> ServerFacts {
     let version = product.and_then(product_version).map_or(Fact::Unknown(Why::VersionUnknown), Fact::Known);
     let provider = match engine_edition {
         Some(AZURE_SQL_DATABASE | AZURE_SQL_MANAGED_INSTANCE) => Fact::Known(Provider::AzureDatabase),
@@ -91,7 +105,7 @@ pub(crate) fn facts_of(product: Option<&str>, engine_edition: Option<i32>, editi
         version_text: product.map(str::to_string),
         provider,
         topology: Fact::Known(Topology::Direct),
-        detail: EngineFacts::SqlServer(MssqlFacts { edition, engine_edition }),
+        detail: EngineFacts::SqlServer(MssqlFacts { edition, engine_edition, names_ignore_case }),
     }
 }
 

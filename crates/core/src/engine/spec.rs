@@ -708,8 +708,10 @@ pub trait SortRules: Sync {
     /// Whether an order may say where its NULLs go (`NULLS FIRST`, `NULLS LAST`).
     fn typed_nulls(&self) -> bool;
 
-    /// How the server matches an unquoted name with a column.
-    fn names(&self) -> NameMatch;
+    /// How the server of `f` matches a name with a column in the database its session works in
+    /// (`None`: no session said; SQL Server's databases differ, and are then taken to match
+    /// exactly).
+    fn names(&self, f: Option<&ServerFacts>) -> NameMatch;
 
     /// Statement `sql` (one read, sorted or not) capped: at most `limit` rows (`None`: every
     /// one) after its first `offset` rows (`None`: none skipped). `sql` itself when neither is

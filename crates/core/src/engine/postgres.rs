@@ -1063,7 +1063,7 @@ impl SortRules for PgSort {
     }
 
     /// A bare name is the column of the name it folds to.
-    fn names(&self) -> NameMatch {
+    fn names(&self, _: Option<&ServerFacts>) -> NameMatch {
         NameMatch::Exact
     }
 
