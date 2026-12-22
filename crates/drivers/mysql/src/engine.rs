@@ -394,6 +394,14 @@ pub(crate) fn judged_dialects(d: Dialect, judged: Judged) -> Vec<Dialect> {
     }
 }
 
+/// Dialect `d` in the mode an import's session has: 0 is then a value of a numbered column.
+pub(crate) fn numbers_as_written(d: Dialect) -> Dialect {
+    match d {
+        Dialect::MySql(mode) | Dialect::MariaDb(mode) => d.with_mode(MySqlMode { no_auto_value_on_zero: true, ..mode }),
+        Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => d,
+    }
+}
+
 /// The ways a session of dialect `d` may read its text: its own, or, when whether its server
 /// reads dollar quotes is not known, without them and with them.
 pub(crate) fn dollar_readings(d: Dialect) -> Vec<Dialect> {

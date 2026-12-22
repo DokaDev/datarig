@@ -14,6 +14,9 @@ pub(crate) const ENGINES: &[EngineId] = &[EngineId::Sqlite];
 /// The dialect SQLite's text is read and written in (names quoted, the lexer's rules).
 pub(crate) const DIALECT: Dialect = Dialect::Sqlite;
 
+/// The format its rows are edited and imported in.
+pub(crate) const EDIT: EditFormat = EditFormat::Sqlite;
+
 /// What the driver offers: statements run on a query session, their results read page by page
 /// and held until read to their end, which the app does at once; the schema tree, the key
 /// metadata, a table's structure and DDL read on the metadata session (`meta`); a table's rows
@@ -41,7 +44,7 @@ pub(crate) fn capabilities() -> Capabilities {
         reads_held_to_end: true,
         export: true,
         manual_commit,
-        edit: Some(EditFormat::Sqlite),
+        edit: Some(EDIT),
         monitor: false,
     }
 }

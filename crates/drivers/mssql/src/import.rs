@@ -6,17 +6,17 @@
 //! is set off again and the session ends.
 
 use crate::connect::{Conn, db_error};
+use crate::engine::{DIALECT, EDIT};
 use crate::meta::structure::structure;
 use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, Watched, ends_session};
 use crate::values;
 use datarig_core::driver::{
-    ColumnMeta, DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts,
-    ImportFailure, ImportPlace, ImportPlan, ImportRows, Left,
+    ColumnMeta, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
+    ImportPlace, ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
-use datarig_core::sql::dialect::Dialect;
 use tiberius::error::Error;
 
 /// Answers `PrepareImport` `id` for `table`.
@@ -33,7 +33,7 @@ pub(crate) async fn prepare(s: &mut Served, id: u64, table: &TableRef) -> Next {
 
 async fn facts(conn: &mut Conn, table: &TableRef) -> Result<ImportFacts, DbError> {
     let structure = structure(conn, &table.schema, &table.name).await?;
-    let read = Target::read(table, &structure, &*format(EditFormat::Mssql));
+    let read = Target::read(table, &structure, &*format(EDIT));
     let columns = columns(conn, &read).await.map_err(|e| db_error(&e))?;
     let place = place(conn).await.map_err(|e| db_error(&e))?;
     Ok(ImportFacts { structure, columns, place, no_rollback: None })
@@ -52,8 +52,8 @@ async fn place(conn: &mut Conn) -> Result<ImportPlace, Error> {
     let row = conn.simple_query("SELECT DB_NAME(), USER_NAME()").await?.into_row().await?;
     let get = |i: usize| row.as_ref().and_then(|r| r.try_get::<&str, _>(i).ok().flatten()).unwrap_or_default();
     Ok(ImportPlace {
-        format: EditFormat::Mssql,
-        dialect: Dialect::Mssql,
+        format: EDIT,
+        dialect: DIALECT,
         database: get(0).to_string(),
         most_bytes: None,
         user: Some(get(1).to_string()),
@@ -107,7 +107,7 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
         let error = if s.read_only { DbError::ReadWriteRefused } else { DbError::NotSupported };
         return answer(s, Err(ImportFailure::before(error.into())));
     }
-    let numbered = plan.numbers().then(|| format(EditFormat::Mssql).table(&plan.target.table));
+    let numbered = plan.numbers().then(|| format(EDIT).table(&plan.target.table));
     let mut count = ImportCount::default();
     let stopped = match run(s, plan, rows, numbered.as_deref(), &mut count).await {
         Ok(()) => return answer(s, Ok(count.rows())),

@@ -9,7 +9,7 @@
 
 use super::apply::{Ran, own, run_step, warnings};
 use super::{COMMIT, Closed, Env, Link, ROLLBACK, START, State, Stop, failure, idle};
-use crate::engine::{SessionNames, structure_version};
+use crate::engine::{SessionNames, numbers_as_written, structure_version};
 use crate::meta::structure::load_structure;
 use crate::session::{MAX_PACKET, my_error};
 use crate::values::column_meta;
@@ -20,7 +20,7 @@ use datarig_core::driver::{
 };
 use datarig_core::edit::{TableRef, format as writer};
 use datarig_core::import::Target;
-use datarig_core::sql::dialect::{Dialect, DollarQuotes, MySqlMode};
+use datarig_core::sql::dialect::{Dialect, DollarQuotes};
 use datarig_core::sql::lexer::mysql::has_dollar_opener;
 use mysql_async::Conn;
 use mysql_async::prelude::Queryable;
@@ -46,15 +46,6 @@ fn settings(now: &str) -> String {
          SESSION sql_select_limit = DEFAULT, SESSION lock_wait_timeout = {wait}, \
          SESSION innodb_lock_wait_timeout = {wait}"
     )
-}
-
-/// The dialect of the session once it has [`settings`]: 0 is then a value of a numbered column.
-fn dialect_of_import(d: Dialect) -> Dialect {
-    match d {
-        Dialect::MySql(m) => Dialect::MySql(MySqlMode { no_auto_value_on_zero: true, ..m }),
-        Dialect::MariaDb(m) => Dialect::MariaDb(MySqlMode { no_auto_value_on_zero: true, ..m }),
-        d => d,
-    }
 }
 
 /// Why no import runs on this session, if none does; else the format of its statements.
@@ -131,7 +122,7 @@ async fn place(conn: &mut Conn, d: Dialect, format: EditFormat) -> Result<Option
     let named: Option<(String, String, u64)> = conn.query_first(names).await?;
     Ok(named.map(|(user, zone, packet)| ImportPlace {
         format,
-        dialect: dialect_of_import(d),
+        dialect: numbers_as_written(d),
         database: String::new(),
         most_bytes: usize::try_from(packet.min(MAX_PACKET as u64).saturating_sub(PACKET_ROOM)).ok(),
         user: Some(user),

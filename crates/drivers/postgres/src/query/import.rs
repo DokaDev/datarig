@@ -8,15 +8,15 @@
 
 use super::{BEGIN_OWN_READ, Closed, Env, Link, Tx, columns_of, end_own, formats_of};
 use crate::connect::{db_error, is_cancel};
+use crate::engine::{DIALECT, EDIT};
 use crate::meta::{READ_NAMES_AS_CATALOGUE, structure};
 use crate::route::Held;
 use datarig_core::driver::{
-    DbError, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left,
+    DbError, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportPlace,
+    ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
-use datarig_core::sql::dialect::Dialect;
 use tokio_postgres::{Client, Error, SimpleQueryMessage};
 
 /// How the server writes dates and intervals while the rows go in.
@@ -67,7 +67,7 @@ pub(super) async fn prepare(
         Ok(s) => s,
         Err(e) => return Ok(Err(e)),
     };
-    let read = Target::read(table, &structure, &*format(EditFormat::Postgres));
+    let read = Target::read(table, &structure, &*format(EDIT));
     let mut begin = vec![BEGIN_OWN_READ.to_string()];
     begin.extend(env.each_tx.iter().cloned());
     let described = link.guard(Some(env.token), client.prepare_unnamed_wrapped(&read, &begin, None)).await?;
@@ -86,14 +86,7 @@ pub(super) async fn prepare(
 /// The answer to [`NAMES`].
 fn place(named: Vec<SimpleQueryMessage>) -> ImportPlace {
     let [database, user, zone] = one(&answer(named).0);
-    ImportPlace {
-        format: EditFormat::Postgres,
-        dialect: Dialect::Postgres,
-        database,
-        most_bytes: None,
-        user: Some(user),
-        time_zone: Some(zone),
-    }
+    ImportPlace { format: EDIT, dialect: DIALECT, database, most_bytes: None, user: Some(user), time_zone: Some(zone) }
 }
 
 /// Why an import stopped.
