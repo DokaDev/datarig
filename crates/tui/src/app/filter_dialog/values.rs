@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use crate::app::tabs::TabId;
 use datarig_core::driver::{ColumnMeta, ReadIn};
 use datarig_core::profile::ProfileId;
-use datarig_core::query::{self, GROUP_PREVIEW, GROUP_VALUES};
+use datarig_core::query::{self, GROUP_PREVIEW, GROUP_VALUES, Target};
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::lexer::{Tok, lex_in};
 
@@ -242,6 +242,38 @@ pub(crate) fn tally<'a>(cells: impl IntoIterator<Item = Option<&'a str>>, number
 /// Most rows first, then NULL, then by text.
 pub(crate) fn sort(values: &mut [Counted]) {
     values.sort_by(|a, b| b.rows.cmp(&a.rows).then_with(|| a.value.cmp(&b.value)));
+}
+
+/// Term `text` of a filter on `table` may restrict the values of its column `col`: it names the
+/// column ([`mentions`]), or the table's whole row ([`names_row`]). `target`: the table's dialect
+/// and columns.
+pub(crate) fn restricts(text: &str, col: &str, table: &str, target: &Target) -> bool {
+    mentions(text, col, target.dialect) || names_row(text, table, target)
+}
+
+/// Term `text` holds the name of `table` alone, where the engine reads it as the table's whole row
+/// ([`FilterSyntax::row_by_name`]): no part of a dotted name, no call, and no column of `target`'s
+/// (a column of that name comes first).
+///
+/// [`FilterSyntax::row_by_name`]: datarig_core::engine::FilterSyntax::row_by_name
+fn names_row(text: &str, table: &str, target: &Target) -> bool {
+    let d = target.dialect;
+    if !query::filter_sql(d).is_ok_and(|f| f.syntax().row_by_name)
+        || target.columns.iter().any(|c| d.same_name(&c.name, table))
+    {
+        return false;
+    }
+    let toks: Vec<_> = lex_in(text, d).into_iter().filter(|t| !t.is_trivia()).collect();
+    let is = |i: usize, kind: Tok| toks.get(i).is_some_and(|t| t.kind == kind);
+    toks.iter().enumerate().any(|(i, t)| {
+        let name = match t.kind {
+            Tok::Ident | Tok::Keyword => d.fold(t.text(text)),
+            Tok::QuotedIdent => d.unquote(t.text(text)).unwrap_or_else(|| d.unquote_lenient(t.text(text))),
+            _ => return false,
+        };
+        let alone = (i == 0 || !is(i - 1, Tok::Dot)) && !is(i + 1, Tok::Dot) && !is(i + 1, Tok::LParen);
+        alone && d.same_name(&name, table)
+    })
 }
 
 /// Term `text` of dialect `d` names column `col` (an identifier, quoted or not, of that name,

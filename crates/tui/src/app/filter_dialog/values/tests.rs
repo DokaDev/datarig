@@ -134,6 +134,53 @@ fn a_whole_row_mentions_every_column() {
     assert!(!mentions("2.*id > 1 OR 1 = 0", "users", pg));
 }
 
+/// On PostgreSQL the table's name alone is its whole row (`to_jsonb(users)`): a condition on it may
+/// restrict any column, unless the table has a column of that name, which it names then. No
+/// other engine has the form.
+#[test]
+fn a_tables_own_name_is_its_whole_row_on_postgresql() {
+    use datarig_core::query::{ColumnFacts, ColumnKind};
+    let table = |d, columns: &[&str]| {
+        Target::new(d, columns.iter().map(|c| ColumnFacts::new(c.to_string(), ColumnKind::Other)).collect())
+    };
+    let pg = table(Dialect::Postgres, &["id", "status"]);
+    for text in [
+        "to_jsonb(users)->>'status' = 'paid' OR 1 = 0",
+        "to_jsonb(USERS)->>'status' = 'paid' OR 1 = 0",
+        "to_jsonb(\"users\")->>'status' = 'paid' OR 1 = 0",
+        "(users).status = 'paid' OR 1 = 0",
+        "status(users) = 'paid' OR 1 = 0",
+        "users::text LIKE '%paid%' OR 1 = 0",
+        "users IS NOT NULL OR 1 = 0",
+    ] {
+        assert!(restricts(text, "status", "users", &pg) && restricts(text, "id", "users", &pg), "{text}");
+    }
+    for text in [
+        "users.id = 1 OR 1 = 0",
+        "shop.users.id = 1 OR 1 = 0",
+        "users(id) = 1 OR 1 = 0",
+        "id::text = 'users' OR 1 = 0",
+        "id = 1 /* users */ OR 1 = 0",
+        "\"Users\" = 1 OR id = 0",
+    ] {
+        assert!(!restricts(text, "status", "users", &pg), "{text}");
+    }
+    // A quoted name keeps its case, a bare one does not.
+    assert!(restricts("to_jsonb(\"Users\") IS NULL OR 1 = 0", "id", "Users", &pg));
+    assert!(!restricts("to_jsonb(Users) IS NULL OR 1 = 0", "id", "Users", &pg));
+    // A column of the table's name comes first; one that differs in case is another.
+    let own = table(Dialect::Postgres, &["id", "users"]);
+    assert!(!restricts("users = 'third' OR 1 = 0", "id", "users", &own));
+    assert!(restricts("users = 'third' OR 1 = 0", "users", "users", &own));
+    let cased = table(Dialect::Postgres, &["id", "Users"]);
+    assert!(restricts("to_jsonb(users) IS NULL OR 1 = 0", "id", "users", &cased));
+    let family = [Dialect::MySql(Default::default()), Dialect::MariaDb(Default::default())];
+    for d in [Dialect::Sqlite, Dialect::Mssql].into_iter().chain(family) {
+        let t = table(d, &["id", "status"]);
+        assert!(!restricts("users IS NOT NULL OR 1 = 0", "status", "users", &t), "{:?}", d.engine());
+    }
+}
+
 /// SQL Server reads a member of a column's value after a dot (`doc.value('…', 'int')`,
 /// `place.Lat`), so there a name before a dot counts as the column too: the values of a filtered
 /// column are never taken for those of an unfiltered one.

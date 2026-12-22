@@ -2821,6 +2821,45 @@ async fn filter_by_a_value_with_line_breaks_reads_the_same_rows_from_the_line() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A table's own name alone is its whole row on PostgreSQL (`users::text`): the values a filter
+/// on it loads are not taken for a column's values without a condition, so the load before it is
+/// what the dialog offers once the column is filtered itself. Makes `public.zz_it_row_<pid>` and
+/// drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_condition_on_the_whole_row_by_the_tables_name_is_one_on_every_column() {
+    use datarig_tui::app::action::Action;
+    let Some(url) = pg_url("a_condition_on_the_whole_row_by_the_tables_name_is_one_on_every_column") else { return };
+    let table = format!("zz_it_row_{}", std::process::id());
+    let t = format!("public.{table}");
+    let _guard = pg_clean::TableGuard::new(&url, &[&t]);
+    pg_clean::run_fresh(&url, &format!("CREATE TABLE {t} (id int PRIMARY KEY, status text)")).unwrap();
+    pg_clean::run_fresh(&url, &format!("INSERT INTO {t} VALUES (1, 'paid'), (2, 'fresh'), (3, 'stale')")).unwrap();
+    let dir = std::env::temp_dir().join(format!("datarig-it-row-{}", std::process::id()));
+    for row in [format!("{table}::text LIKE '%paid%'"), format!("(\"{table}\").status = 'paid'")] {
+        let (mut app, mut rx) = table_tab_app(&url, "public", &table, &dir);
+        app.dispatch(Action::RunStatement);
+        pump(&mut app, &mut rx, 30, |a| idle(a, 0) && held_rows(a).0 == 3).await;
+        for filter in [format!("{row} OR 1 = 0"), "status = 'paid'".to_string()] {
+            let qid = app.tab().exec.query_id;
+            app.focus = Focus::Results;
+            command(&mut app, &format!("where {filter}"));
+            pump(&mut app, &mut rx, 30, |a| idle(a, 0) && a.tab().exec.query_id != qid && held_rows(a).0 == 1).await;
+        }
+        let g = &mut app.tab_mut().grid;
+        (g.row, g.col, g.anchor) = (0, 1, None);
+        app.focus = Focus::Results;
+        press(&mut app, 'f');
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
+        term.draw(|f| datarig_tui::screens::draw(f, &mut app)).unwrap();
+        let screen = term.backend().to_string();
+        for other in ["fresh", "stale"] {
+            assert!(screen.lines().any(|l| l.contains("[ ] ") && l.contains(other)), "{row}: {other}: {screen}");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// A column whose name holds a line break, next to one whose name has a space there: a filter
 /// shown on one line cannot hold the first name as it is, so `=` and `!` on it are refused, and
 /// `s` / `S` too; nothing is sent. The second filters and sorts as usual, and

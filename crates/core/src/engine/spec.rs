@@ -851,6 +851,10 @@ pub struct FilterSyntax {
     /// an `xml` column, `place.Lat` of a `geography` one), so a name before a `.` may be a column
     /// as well as what a column is named through.
     pub value_members: bool,
+    /// A table's own name, alone, is its whole row in an expression (PostgreSQL:
+    /// `to_jsonb(users)`), unless the table has a column of that name. Elsewhere it is no name a
+    /// condition may use.
+    pub row_by_name: bool,
 }
 
 /// How a NULL-safe equality is written ([`FilterSyntax::null_safe`]).
