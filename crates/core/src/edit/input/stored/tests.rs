@@ -220,3 +220,12 @@ fn the_json_numbers_mysql_reads_exactly_are_not_said_to_change() {
     );
     assert_eq!(json_unsure("not json 1e99"), Vec::<String>::new());
 }
+
+#[test]
+fn sqlite_says_the_whole_number_it_keeps_when_it_has_other_digits() {
+    assert_eq!(sqlite_number("6.811786198285142e16").as_deref(), Some("68117861982851424"));
+    assert_eq!(sqlite_number("-68117861982851420.0").as_deref(), Some("-68117861982851424"));
+    for same in ["68117861982851420", "1e18", "1.50", "0", "-0.0", "1e300", "0.1", "1e-7", "9.2e18"] {
+        assert_eq!(sqlite_number(same), None, "{same}");
+    }
+}

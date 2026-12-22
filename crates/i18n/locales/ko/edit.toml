@@ -93,6 +93,8 @@
 "edit.invalid.too_many_units" = "UTF-16 코드 단위로 {max}개를 넘습니다 (이모지처럼 BMP 밖의 문자는 2개를 차지합니다)"
 "edit.invalid.bytes_too_long" = "{max}바이트보다 깁니다"
 "edit.invalid.filled" = "모자란 바이트가 0으로 채워져 {stored}(으)로 저장됩니다"
+"edit.invalid.other_character" = "문자셋 {charset}에서는 “{character}”({code_point}) 대신 “{stored}” 문자가 저장됩니다"
+"edit.invalid.unpadded" = "끝의 공백과 0x00 바이트를 저장하지 않는 열입니다(ANSI_PADDING OFF). 저장될 값: {stored}"
 "edit.nothing_pending" = "대기 중인 변경이 없습니다"
 "edit.preview.title" = "변경 적용: {table}"
 "edit.preview.updates" = "수정 {count}건"

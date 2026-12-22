@@ -16,6 +16,7 @@ fn structure(fill: ColumnFill) -> TableStructure {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     };
     let mut s = TableStructure::new(RelationKind::Table);
     s.columns = vec![column("id", fill), column("v", ColumnFill::Default)];

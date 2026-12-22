@@ -107,6 +107,8 @@ pub(crate) struct Column {
     pub(crate) period: Option<bool>,
     /// Left out of `SELECT *` (a period column declared `HIDDEN`).
     pub(crate) hidden: bool,
+    /// [`StructureColumn::unpadded`].
+    pub(crate) unpadded: bool,
 }
 
 /// The columns of object `id`, in order.
@@ -118,7 +120,9 @@ pub(crate) async fn columns(conn: &mut Conn, id: i32) -> Result<Vec<Column>, DbE
              c.collation_name, CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)), \
              CAST(c.is_sparse AS int), CAST(c.is_rowguidcol AS int), CAST(c.generated_always_type AS int), \
              CAST(c.is_hidden AS int), {TYPE_COLUMNS}, \
-             CAST(COLLATIONPROPERTY(c.collation_name, 'CodePage') AS int) \
+             CAST(COLLATIONPROPERTY(c.collation_name, 'CodePage') AS int), \
+             CASE WHEN c.is_ansi_padded = 0 AND c.max_length > 0 AND (TYPE_NAME(c.system_type_id) IN ('varchar', 'varbinary') \
+                 OR TYPE_NAME(c.system_type_id) IN ('char', 'binary') AND c.is_nullable = 1) THEN 1 ELSE 0 END \
          FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
              LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
              LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
@@ -152,6 +156,7 @@ fn column_of(r: &Row) -> Column {
             _ => None,
         },
         hidden: flag(r, 15),
+        unpadded: flag(r, ty + 8),
     }
 }
 
@@ -491,6 +496,7 @@ fn structure_column(c: &Column) -> StructureColumn {
         invisible: c.hidden,
         base_type: c.base_type.clone(),
         money: None,
+        unpadded: c.unpadded,
     }
 }
 

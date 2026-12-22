@@ -41,7 +41,7 @@
 
 use super::{BarRefusal, CmpOp, ColumnFacts, ColumnKind, Cond, Target, Value};
 use crate::engine::{Fact, FilterSql, Like, Why};
-use crate::export::{negative_zero, sql_number};
+use crate::export::{negative_zero, sql_number, without_exponent};
 use crate::sql::dialect::Dialect;
 
 /// Why a condition is not written.
@@ -239,7 +239,14 @@ fn bare_literal(t: &Target, f: &dyn FilterSql, c: Option<&ColumnFacts>, v: &Valu
                 && sql_number(n)
                 && !negative_zero(n) =>
         {
-            n.clone()
+            if syntax.no_exponent {
+                without_exponent(n).into_owned()
+            } else {
+                n.clone()
+            }
+        }
+        Value::Text(n) if syntax.no_exponent && c.is_some_and(|c| c.kind == ColumnKind::Number) && sql_number(n) => {
+            f.text_literal(t, &without_exponent(n))
         }
         Value::Number(n) => f.text_literal(t, n),
         // A MySQL `FLOAT`: compared as a double whatever is written, the number as typed.

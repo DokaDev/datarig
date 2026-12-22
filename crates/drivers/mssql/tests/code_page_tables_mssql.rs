@@ -473,6 +473,7 @@ fn column(type_name: &str, page: u32, collation: &str) -> TableColumn {
             invisible: false,
             base_type: None,
             money: None,
+            unpadded: false,
         },
         kind: ValueKind::Text,
         exact: Exactness::Exact,

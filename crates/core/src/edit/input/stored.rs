@@ -17,6 +17,15 @@ pub(crate) fn rounded(s: &str, scale: usize) -> Option<String> {
     })
 }
 
+/// A decimal number of digits `int` and `frac` rounded half away from zero to a whole count of
+/// `10^zeros`, when it is none.
+pub(crate) fn rounded_to_tens(negative: bool, int: &str, frac: &str, zeros: usize) -> Option<String> {
+    let int = format!("{int:0>zeros$}");
+    let (kept, cut) = int.split_at(int.len() - zeros);
+    let (sign, int, _) = round_digits(negative, kept, &format!("{cut}{frac}"), 0)?;
+    Some(if int == "0" { int } else { format!("{sign}{int}{}", "0".repeat(zeros)) })
+}
+
 /// The sign, the digits before the point and the `scale` after it of a number of digits `int` and
 /// `frac` rounded half away from zero; `None` when nothing but zeros is cut off.
 fn round_digits(negative: bool, int: &str, frac: &str, scale: usize) -> Option<(&'static str, String, String)> {
@@ -100,12 +109,13 @@ fn at(date: &str, seconds: u32) -> Option<String> {
 }
 
 /// SQLite's numeric affinity on text `s`: text that reads as a number is kept as a 64-bit whole
-/// number, or as a double when it is not one.
+/// number, or as a double when it is not one. A double that is a whole number is kept as that one, whose
+/// last digits may be others than those written (`6.811786198285142e16` is `68117861982851424`).
 pub(crate) fn sqlite_number(s: &str) -> Option<String> {
     if plain_decimal(s).is_some() && s.parse::<i64>().is_ok() {
         return None;
     }
-    double(s)
+    double(s).or_else(|| sqlite_shown(s).filter(|shown| shown != "0" && digits_of(shown) != digits_of(s)))
 }
 
 /// What a result shows of text `s` once SQLite's numeric affinity made a number of it: a 64-bit whole

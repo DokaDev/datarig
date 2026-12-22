@@ -1098,6 +1098,9 @@ async fn a_value_the_library_would_change_is_said_at_the_cell() {
         case("NUMERIC", "12345678901234567890", None),
         case("NUMERIC", "0.1000000000000000055", None),
         case("NUMERIC", "9223372036854775807", Some("9223372036854775807")),
+        // A whole number that a double holds is kept as one, with the digits of the double.
+        case("NUMERIC", "6.811786198285142e16", None),
+        case("NUMERIC", "1e18", Some("1000000000000000000")),
         case("NUMERIC", "1.5", Some("1.5")),
         case("DECIMAL(20,2)", "1234567890.12", Some("1234567890.12")),
         case("TEXT", "12345678901234567.89", Some("12345678901234567.89")),
@@ -1152,6 +1155,7 @@ fn a_text_column_by_another_name_is_judged_as_the_library_stores_it() {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     };
     let column = TableColumn { column, kind: ValueKind::Other, exact: Exactness::Exact, repeated: false };
     let mut state = 1080u64;

@@ -866,6 +866,9 @@ pub struct FilterSyntax {
     /// time, a date alone without dashes. SQL Server reads `2026-01-02 03:04:05` for a
     /// `datetime` by the session's `DATEFORMAT`, which the login's language sets.
     pub iso_dates: bool,
+    /// A large number is written without its exponent, with which the server may read it as the double
+    /// next to it (SQL Server).
+    pub no_exponent: bool,
     /// A `.` after a column may read a member of its value (SQL Server: `doc.value('…', 'int')` of
     /// an `xml` column, `place.Lat` of a `geography` one), so a name before a `.` may be a column
     /// as well as what a column is named through.

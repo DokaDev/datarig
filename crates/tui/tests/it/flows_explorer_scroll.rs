@@ -192,6 +192,7 @@ fn an_open_table_is_pinned_instead_of_its_group() {
             invisible: false,
             base_type: None,
             money: None,
+            unpadded: false,
         })
         .collect();
     h.db(DbEvent::Structure { schema: "shop".into(), table: "item_03".into(), result: Ok(Box::new(s)) });

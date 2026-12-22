@@ -162,6 +162,7 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
   a second" (a PostgreSQL value with a time zone needs its offset, such as `+09`)
 - "longer than 20 characters", "ends in spaces, which a CHAR column drops" (MySQL; on SQL Server
   too, unless the spaces fill the column's length, as the server shows such a value)
+- "“晡” (U+6661) would be stored as “晙” in the character set cp932" (MySQL, MariaDB: the only such character)
 - "“ā” (U+0101) is not in code page 1252, which would store it as ? or as another character"
   (SQL Server: a `char`, `varchar` or `text` column whose code page lacks the character; the
   server would store `?` or a character like it and say nothing), "takes more than 20 bytes in
@@ -173,6 +174,9 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
   `binary` or `varbinary` column; PostgreSQL: a `name`, which would be cut at 63, in a database of UTF-8)
 - "the column would fill it up with zeros, as 0x01000000" (`0x01` in a `binary(4)` of MySQL,
   MariaDB or SQL Server)
+- "the column drops spaces and zero bytes at the end (ANSI_PADDING OFF): it would store 'ab'" (SQL Server: a
+  `varchar(n)` or `varbinary(n)` column, or a `char(n)` or `binary(n)` one that takes NULL, made while
+  `SET ANSI_PADDING OFF` was on)
 - "not bytes as shown: \x and hexadecimal digits in pairs" (MySQL: `0x` and upper-case digits)
 - "real would store it rounded, as …" (a floating-point value must read back as typed); the same
   is said of a SQL Server `money` with more than four digits after the point, a `datetime` between

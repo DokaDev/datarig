@@ -32,6 +32,7 @@ fn col(name: &str, type_name: &str) -> StructureColumn {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     }
 }
 

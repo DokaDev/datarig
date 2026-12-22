@@ -749,7 +749,6 @@ const FAMILY_CHECKED: &[&str] = &[
     "text",
     "mediumtext",
     "longtext",
-    "set",
     "binary",
     "varbinary",
     "tinyblob",
@@ -760,6 +759,11 @@ const FAMILY_CHECKED: &[&str] = &[
     "json",
     "uuid",
 ];
+
+/// The one character a server of the family stores as another, which it gives back, and says nothing:
+/// `cp932` has the same bytes for both. Every character of the Basic Multilingual Plane was tried in
+/// every character set of MySQL 8.4 and MariaDB 11.4.
+const CP932_OTHER: (char, char) = ('\u{6661}', '\u{6659}');
 
 /// No more than the `bytes` a `BLOB` or a `TEXT` of each size holds.
 fn family_bytes(ty: &TypeName, bytes: usize) -> Result<(), Invalid> {
@@ -809,7 +813,7 @@ impl InputRules for FamilyInput {
         if ty.unsigned && negative && !(int.bytes().chain(frac.bytes()).all(|b| b == b'0')) {
             return Err(input::out_of_range(&c.column.type_name));
         }
-        input::decimal_digits(&ty, int, frac)
+        input::decimal_digits(&ty, &c.column.type_name, s)
     }
 
     /// `FLOAT(p)` is single precision up to 24 bits; a type this code does not know is taken as
@@ -910,9 +914,13 @@ impl InputRules for FamilyInput {
         if ty.name == "uuid" {
             return input::uuid(s).then_some(()).ok_or(Invalid::NotUuid);
         }
+        let charset = c.column.collation.as_ref().and_then(|k| k.charset.as_deref());
+        let (character, stored) = CP932_OTHER;
+        if charset == Some("cp932") && s.contains(character) {
+            return Err(Invalid::OtherCharacter { character, stored, charset: "cp932".into() });
+        }
         // A character takes a byte at least, in UTF-8 as many as here.
-        let utf8 =
-            c.column.collation.as_ref().and_then(|k| k.charset.as_deref()).is_some_and(|s| s.starts_with("utf8"));
+        let utf8 = charset.is_some_and(|s| s.starts_with("utf8"));
         family_bytes(&ty, if utf8 { s.len() } else { s.chars().count() })?;
         if input::fixed_text(&ty) && s.ends_with(' ') {
             return Err(Invalid::TrailingSpaces);
@@ -928,7 +936,12 @@ impl InputRules for FamilyInput {
     /// The types of [`FAMILY_CHECKED`]; not geometry, a vector and addresses.
     fn checked_by(&self, c: &TableColumn) -> CheckedBy {
         let ty = TypeName::read(&c.column.type_name);
-        if FAMILY_CHECKED.contains(&ty.name.as_str()) { CheckedBy::App } else { CheckedBy::Nobody }
+        // The labels of a `SET` are read where they are checked.
+        let printed = Dialect::MySql(MySqlMode::default());
+        if input::listed_labels(&c.column.type_name, "set", printed).is_some() {
+            return CheckedBy::App;
+        }
+        ty.judged(FAMILY_CHECKED, CheckedBy::Nobody)
     }
 
     fn day_ends_at_24(&self) -> bool {
@@ -1083,6 +1096,7 @@ static FAMILY_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     unknown_calls_asked: false,
     bool_words: true,
     iso_dates: false,
+    no_exponent: false,
     value_members: false,
     row_by_name: false,
 };

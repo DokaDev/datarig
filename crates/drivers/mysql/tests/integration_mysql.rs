@@ -10690,6 +10690,7 @@ async fn float_m_d_values_typed_as_shown_are_stored_unchanged() {
                 invisible: false,
                 base_type: None,
                 money: None,
+                unpadded: false,
             },
             kind: ValueKind::Float,
             exact: Exactness::Exact,

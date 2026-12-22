@@ -1736,6 +1736,13 @@ impl App {
             I::TooManyBytes { max } => Msg::EditInvalidTooManyBytes { max: max.to_string() },
             I::TooManyUnits { max } => Msg::EditInvalidTooManyUnits { max: max.to_string() },
             I::BytesTooLong { max } => Msg::EditInvalidBytesTooLong { max: max.to_string() },
+            I::OtherCharacter { character, stored, charset } => Msg::EditInvalidOtherCharacter {
+                character: character.to_string(),
+                code_point: format!("U+{:04X}", u32::from(character)),
+                stored: stored.to_string(),
+                charset,
+            },
+            I::Unpadded { stored } => Msg::EditInvalidUnpadded { stored: crate::text::clip(&stored, preview::VALUE_W) },
             I::Filled { stored } => Msg::EditInvalidFilled { stored: crate::text::clip(&stored, preview::VALUE_W) },
         }
     }

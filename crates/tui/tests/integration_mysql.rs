@@ -2156,6 +2156,10 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let cases = [
         Case { ty: auto.into(), typed: "0", row: Some("0"), new: None },
         case(auto, "7", Some("7")),
+        // The bytes of U+6659, which it gives back.
+        case("varchar(9) CHARACTER SET cp932", "\u{6661}", None),
+        case("varchar(9) CHARACTER SET cp932", "\u{6659}", Some("\u{6659}")),
+        case("varchar(9) CHARACTER SET ujis", "\u{6661}", Some("\u{6661}")),
         case("binary(4)", "0x01", None),
         case("binary(4)", "0x01000000", Some("0x01000000")),
         case("varbinary(4)", "0x01", Some("0x01")),

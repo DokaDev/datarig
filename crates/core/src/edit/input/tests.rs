@@ -26,6 +26,7 @@ fn column(type_name: &str, kind: ValueKind, labels: &[&str]) -> TableColumn {
             invisible: false,
             base_type: None,
             money: None,
+            unpadded: false,
         },
         kind,
         exact: Exactness::Exact,
@@ -757,6 +758,158 @@ fn sql_server_text_of_the_chinese_and_dos_code_pages_is_taken_as_the_server_keep
     alias.column.base_type = Some("varchar(2)".into());
     assert_eq!(check_input(MS, &alias, "\u{e76c}"), OK);
     assert_eq!(check_input(MS, &alias, "\u{e76c}a"), Err(Invalid::TooManyBytes { max: 2 }));
+}
+
+/// A scale below zero keeps tens or hundreds, and one above the precision only small numbers: what
+/// PostgreSQL would round is said with what it would store, and what it refuses is out of range.
+#[test]
+fn a_scale_below_zero_or_above_the_precision_is_checked() {
+    const PG: Dialect = Dialect::Postgres;
+    let of = |ty: &str| column(ty, ValueKind::Decimal, &[]);
+    let mut domain = of("shop.hundreds");
+    domain.column.base_type = Some("numeric(5,-2)".into());
+    for (c, name) in [(of("numeric(5,-2)"), "numeric(5,-2)"), (domain, "numeric(5,-2)")] {
+        let stores = |stored: &str| Err(Invalid::Rounded { type_name: name.into(), stored: stored.into() });
+        for text in ["1200", "-1200", "0", "-0", "1200.00", "00100", "9999900", "NaN"] {
+            assert_eq!(check_input(PG, &c, text), OK, "{text}");
+        }
+        for (text, stored) in [
+            ("1234.50", "1200"),
+            ("49", "0"),
+            ("-49", "0"),
+            ("50", "100"),
+            ("-50", "-100"),
+            ("5", "0"),
+            ("0.1", "0"),
+            ("950", "1000"),
+            ("1200.01", "1200"),
+            ("9999949", "9999900"),
+        ] {
+            assert_eq!(check_input(PG, &c, text), stores(stored), "{text}");
+        }
+        for text in ["9999950", "10000000", "-10000000"] {
+            assert_eq!(check_input(PG, &c, text), Err(out_of_range(name)), "{text}");
+        }
+        assert_eq!(check_input(PG, &c, "Infinity"), Err(Invalid::NotNumber));
+        assert!(same_value(PG, &c, "1200.00", "1200"));
+    }
+    let c = of("numeric(3,5)");
+    let stores = |stored: &str| Err(Invalid::Rounded { type_name: "numeric(3,5)".into(), stored: stored.into() });
+    for text in ["0", "0.00999", "-0.00999", "0.00001", "0.001", "0.0099900"] {
+        assert_eq!(check_input(PG, &c, text), OK, "{text}");
+    }
+    assert_eq!(check_input(PG, &c, "0.009994"), stores("0.00999"));
+    assert_eq!(check_input(PG, &c, "0.000001"), stores("0.00000"));
+    for text in ["0.01", "0.009995", "1", "-0.1", "100"] {
+        assert_eq!(check_input(PG, &c, text), Err(out_of_range("numeric(3,5)")), "{text}");
+    }
+}
+
+/// The one character MySQL and MariaDB store as another one.
+#[test]
+fn a_character_cp932_stores_as_another_is_refused() {
+    let mut c = column("varchar(5)", ValueKind::Text, &[]);
+    for d in [Dialect::MySql(MySqlMode::default()), Dialect::MariaDb(MySqlMode::default())] {
+        for (charset, taken) in [("cp932", false), ("sjis", true), ("utf8mb4", true)] {
+            let name = format!("{charset}_bin");
+            c.column.collation = Some(Collation { name, charset: Some(charset.into()), deterministic: true });
+            let other = Invalid::OtherCharacter { character: '\u{6661}', stored: '\u{6659}', charset: "cp932".into() };
+            assert_eq!(check_input(d, &c, "a\u{6661}"), if taken { OK } else { Err(other) }, "{d:?} {charset}");
+            assert_eq!(check_input(d, &c, "a\u{6659}"), OK, "{d:?} {charset}");
+        }
+    }
+}
+
+/// Arguments that are not read are not taken for none: such a type is one the app does not judge, so
+/// an import asks the server what it stored, or leaves the column out. A cell is left to the server.
+#[test]
+fn a_type_whose_arguments_are_not_read_is_not_judged_here() {
+    use CheckedBy::{App, Nobody, Server};
+    let of = |ty: &str, kind| column(ty, kind, &[]);
+    let (text, number, moment) = (ValueKind::Text, ValueKind::Decimal, ValueKind::Timestamp);
+    for (d, other) in [
+        (Dialect::Postgres, Server),
+        (Dialect::MySql(MySqlMode::default()), Nobody),
+        (Dialect::MariaDb(MySqlMode::default()), Nobody),
+        (Dialect::Mssql, Nobody),
+    ] {
+        let (chars, stamp, dec) = match d {
+            Dialect::Postgres => ("character varying", "timestamp{} without time zone", "numeric"),
+            Dialect::Mssql => ("varchar", "datetime2{}", "decimal"),
+            Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Sqlite => ("varchar", "datetime{}", "decimal"),
+        };
+        let stamp = |args: &str| stamp.replace("{}", args);
+        for (ty, kind) in [
+            (format!("{chars}(5)"), text),
+            (format!("{dec}(5,2)"), number),
+            (format!("{dec}(5)"), number),
+            (stamp("(3)"), moment),
+            (stamp(""), moment),
+        ] {
+            assert_eq!(checked_by(d, &of(&ty, kind)), App, "{d:?} {ty}");
+        }
+        for (ty, kind, value) in [
+            (format!("{chars}(n)"), text, "abcdefgh"),
+            (format!("{chars}(-5)"), text, "abcdefgh"),
+            (format!("{chars}(5,6)"), text, "abcdefgh"),
+            (format!("{dec}(5,x)"), number, "123456789.123"),
+            (format!("{dec}(5,2,1)"), number, "123456789.123"),
+            (format!("{dec}(-5)"), number, "123456789.123"),
+            (format!("{dec}()"), number, "123456789.123"),
+            (stamp("(x)"), moment, "2026-01-02 03:04:05.123456789"),
+        ] {
+            let c = of(&ty, kind);
+            assert_eq!(checked_by(d, &c), other, "{d:?} {ty}");
+            assert_eq!(check_input(d, &c, value), OK, "{d:?} {ty}: left to the server");
+        }
+    }
+    assert_eq!(checked_by(Dialect::Mssql, &of("varchar(max)", text)), App);
+    let my = Dialect::MySql(MySqlMode::default());
+    assert_eq!(checked_by(my, &of("set('a','b')", text)), App);
+    assert_eq!(checked_by(my, &of("set(a)", text)), Nobody);
+}
+
+/// A column made under `ANSI_PADDING OFF` keeps no space and no zero byte at the end of a value but one
+/// alone, and is not filled up: what it would store is said. The same types made with the setting on,
+/// and those it does nothing to, take the value.
+#[test]
+fn sql_server_columns_that_are_not_padded_say_what_they_would_store() {
+    const MS: Dialect = Dialect::Mssql;
+    let stores = |stored: &str| Err(Invalid::Unpadded { stored: stored.into() });
+    let off = |mut c: TableColumn| {
+        c.column.unpadded = true;
+        c
+    };
+    let bytes = |ty: &str| off(column(ty, ValueKind::Bytes, &[]));
+    for ty in ["varchar(5)", "char(5)"] {
+        let c = off(mssql_text(ty, Some("1252")));
+        for text in ["ab", " ab", " ", "abcde", "ab\t"] {
+            assert_eq!(check_input(MS, &c, text), OK, "{ty} {text:?}");
+        }
+        assert_eq!(check_input(MS, &c, "ab  "), stores("'ab'"), "{ty}");
+        assert_eq!(check_input(MS, &c, "ab   "), stores("'ab'"), "{ty}: as long as the type");
+        assert_eq!(check_input(MS, &c, "  "), stores("' '"), "{ty}");
+        let empty = if ty == "char(5)" { stores("' '") } else { OK };
+        assert_eq!(check_input(MS, &c, ""), empty, "{ty}");
+        assert_eq!(check_input(MS, &c, "abcdef"), Err(Invalid::TooLong { max: 5 }), "{ty}");
+    }
+    assert_eq!(check_input(MS, &mssql_text("varchar(5)", Some("1252")), "ab  "), OK, "padded");
+    for ty in ["varbinary(4)", "binary(4)"] {
+        let c = bytes(ty);
+        for text in ["0x41", "0x00", "0x0041", "0x41004142", "0x10"] {
+            assert_eq!(check_input(MS, &c, text), OK, "{ty} {text}");
+        }
+        assert_eq!(check_input(MS, &c, "0x41000000"), stores("0x41"), "{ty}");
+        assert_eq!(check_input(MS, &c, "0x1000"), stores("0x10"), "{ty}");
+        assert_eq!(check_input(MS, &c, "0x0000"), stores("0x00"), "{ty}");
+        let none = if ty == "binary(4)" { stores("0x00") } else { OK };
+        assert_eq!(check_input(MS, &c, "0x"), none, "{ty}");
+        assert_eq!(check_input(MS, &c, "0x4142434400"), Err(Invalid::BytesTooLong { max: 4 }), "{ty}");
+    }
+    // A type of the user's over one of them.
+    let mut alias = bytes("zz_code");
+    alias.column.base_type = Some("binary(2)".into());
+    assert_eq!(check_input(MS, &alias, "0x4100"), stores("0x41"));
 }
 
 /// SQL Server's sized types hold `n` of their unit, and the server cuts the rest away under

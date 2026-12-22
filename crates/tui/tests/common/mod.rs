@@ -1287,6 +1287,7 @@ pub fn users_structure() -> TableStructure {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     };
     let index =
         |name: &str, cols: &[&str], unique: bool, predicate: Option<&str>, primary: bool, constraint: bool| Index {
@@ -1366,6 +1367,7 @@ pub fn orders_structure() -> TableStructure {
         invisible: false,
         base_type: None,
         money: None,
+        unpadded: false,
     };
     let mut t = TableStructure::new(RelationKind::Table);
     t.total_bytes = Some(8192);

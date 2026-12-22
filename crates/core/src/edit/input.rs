@@ -63,6 +63,9 @@ pub enum Invalid {
     /// A character the SQL Server column's code page `code_page` does not give back unchanged:
     /// the server would store it as `?` or as a character like it, and say nothing.
     NotInCodePage { character: char, code_page: u32 },
+    /// A character MySQL's and MariaDB's character set `charset` stores as another one, `stored`, and
+    /// says nothing.
+    OtherCharacter { character: char, stored: char, charset: String },
     /// More than the `max` bytes a SQL Server `char(n)` or `varchar(n)` holds of its code page
     /// (a character may take more than one).
     TooManyBytes { max: u32 },
@@ -75,6 +78,9 @@ pub enum Invalid {
     /// Fewer bytes than a `binary(n)` has, which the server fills up with zeros: it would store
     /// `stored`.
     Filled { stored: String },
+    /// A value a SQL Server column made under `ANSI_PADDING OFF` would store as `stored`, without the
+    /// spaces or zero bytes at its end ([`StructureColumn::unpadded`](crate::driver::structure::StructureColumn::unpadded)).
+    Unpadded { stored: String },
     /// JSON with two members of one name (`key`) in an object: a binary JSON column of type
     /// `type_name` (PostgreSQL's `jsonb`, MySQL's `json`) keeps only one of them.
     KeyTwice { type_name: String, key: String },
@@ -252,8 +258,16 @@ pub(crate) fn mysql_time(ty: &TypeName, s: &str) -> Result<(), Invalid> {
 pub(crate) struct TypeName {
     /// Lower case, without the arguments, `unsigned` and `zerofill`.
     pub(crate) name: String,
-    /// The numbers in parentheses; empty when there are none (or they are not numbers).
+    /// The numbers in parentheses, none of them negative; empty when there are none, also for `(max)`.
     pub(crate) args: Vec<u32>,
+    /// The precision and the scale of a `decimal` or `numeric` that has them. PostgreSQL (from 15 on)
+    /// takes a scale below zero, which keeps tens or hundreds, and one above the precision.
+    pub(crate) decimal: Option<(u32, i32)>,
+    /// There is something in parentheses that is not read here, so what the type holds is not known:
+    /// not the same as a type without a limit. The checks then judge a value by its form alone and leave
+    /// the rest to the server; [`TypeName::judged`] says so to an import, which asks the server what it
+    /// stored, or does not fill the column.
+    pub(crate) unread: bool,
     pub(crate) unsigned: bool,
 }
 
@@ -262,22 +276,45 @@ impl TypeName {
         let lower = type_name.to_ascii_lowercase();
         let (rest, args) = match (lower.find('('), lower.rfind(')')) {
             (Some(open), Some(close)) if open < close => {
-                let args = lower[open + 1..close].split(',').map(|a| a.trim().parse().ok()).collect();
-                (format!("{} {}", &lower[..open], &lower[close + 1..]), args)
+                (format!("{} {}", &lower[..open], &lower[close + 1..]), Some(lower[open + 1..close].trim()))
             }
             _ => (lower.clone(), None),
         };
         let words: Vec<&str> = rest.split_whitespace().collect();
-        TypeName {
-            name: words
-                .iter()
-                .filter(|w| !matches!(**w, "unsigned" | "zerofill"))
-                .copied()
-                .collect::<Vec<_>>()
-                .join(" "),
-            args: args.unwrap_or_default(),
-            unsigned: words.contains(&"unsigned"),
+        let name =
+            words.iter().filter(|w| !matches!(**w, "unsigned" | "zerofill")).copied().collect::<Vec<_>>().join(" ");
+        let mut ty =
+            TypeName { name, args: Vec::new(), decimal: None, unread: false, unsigned: words.contains(&"unsigned") };
+        // `varchar(max)` has no limit of its own.
+        if let Some(text) = args.filter(|a| *a != "max") {
+            ty.unread = ty.take(text).is_none();
         }
+        ty
+    }
+
+    /// Reads the arguments `text`; `None`: they are not what a type of this name has.
+    fn take(&mut self, text: &str) -> Option<()> {
+        let numbers: Vec<i32> = text.split(',').map(|a| a.trim().parse().ok()).collect::<Option<_>>()?;
+        let decimal = matches!(self.name.as_str(), "numeric" | "decimal" | "dec" | "fixed");
+        if decimal {
+            let (precision, scale) = match numbers[..] {
+                [p] => (p, 0),
+                [p, s] => (p, s),
+                _ => return None,
+            };
+            self.decimal = Some((u32::try_from(precision).ok()?, scale));
+            return Some(());
+        }
+        let most = if matches!(self.name.as_str(), "float" | "double" | "double precision" | "real") { 2 } else { 1 };
+        let args = numbers.iter().map(|n| u32::try_from(*n).ok()).collect::<Option<Vec<_>>>()?;
+        self.args = Some(args).filter(|a| a.len() <= most)?;
+        Some(())
+    }
+
+    /// Whether the checks here judge every value of the type, which is one of `types`; else `other`
+    /// does.
+    pub(crate) fn judged(&self, types: &[&str], other: CheckedBy) -> CheckedBy {
+        if types.contains(&self.name.as_str()) && !self.unread { CheckedBy::App } else { other }
     }
 }
 
@@ -302,20 +339,34 @@ pub(crate) fn out_of_range(type_name: &str) -> Invalid {
     Invalid::OutOfRange { type_name: type_name.to_string() }
 }
 
-/// Whether a decimal number's digits before the point (`int`) and after it (`frac`) fit the
-/// type's `(precision, scale)`; any when the type has no precision.
-pub(crate) fn decimal_digits(ty: &TypeName, int: &str, frac: &str) -> Result<(), Invalid> {
-    let (precision, scale) = match ty.args[..] {
-        [p] => (p, 0),
-        [p, s] => (p, s),
-        _ => return Ok(()),
-    };
-    let int_digits = int.trim_start_matches('0').len();
-    let frac_digits = frac.trim_end_matches('0').len();
-    if int_digits > precision.saturating_sub(scale) as usize || frac_digits > scale as usize {
-        return Err(Invalid::TooManyDigits { precision, scale });
+/// Whether decimal number `s` fits the type's precision and scale; any when the type has none (or
+/// they are [unread](TypeName::unread)). `type_name`: the type as the server writes it.
+pub(crate) fn decimal_digits(ty: &TypeName, type_name: &str, s: &str) -> Result<(), Invalid> {
+    let (negative, int, frac) = plain_decimal(s).ok_or(Invalid::NotNumber)?;
+    let Some((precision, scale)) = ty.decimal else { return Ok(()) };
+    if let Some(scale) = u32::try_from(scale).ok().filter(|s| *s <= precision) {
+        let int_digits = int.trim_start_matches('0').len();
+        let frac_digits = frac.trim_end_matches('0').len();
+        if int_digits > (precision - scale) as usize || frac_digits > scale as usize {
+            return Err(Invalid::TooManyDigits { precision, scale });
+        }
+        return Ok(());
     }
-    Ok(())
+    // PostgreSQL rounds to the scale first, and refuses what is then `10^(precision - scale)` or more.
+    let stored = match usize::try_from(scale) {
+        Ok(scale) => stored::rounded(s, scale),
+        Err(_) => stored::rounded_to_tens(negative, int, frac, scale.unsigned_abs() as usize),
+    };
+    let Some((_, int, frac)) = plain_decimal(stored.as_deref().unwrap_or(s)) else { return Err(Invalid::NotNumber) };
+    // Where its first digit that counts is: 1 the ones, 2 the tens, 0 the tenths, -1 the hundredths.
+    let int = int.trim_start_matches('0');
+    let first =
+        if int.is_empty() { -(frac.bytes().take_while(|b| *b == b'0').count() as i64) } else { int.len() as i64 };
+    let zero = int.is_empty() && frac.bytes().all(|b| b == b'0');
+    if !zero && first > i64::from(precision) - i64::from(scale) {
+        return Err(out_of_range(type_name));
+    }
+    stored.map_or(Ok(()), |stored| Err(Invalid::Rounded { type_name: type_name.to_string(), stored }))
 }
 
 /// `-12.50` as its sign, its digits before the point and after it; digits on at least one side.
@@ -422,9 +473,9 @@ fn days_in(year: i64, month: u32) -> u32 {
 }
 
 /// How many digits of a second the type keeps: its argument, else the server's `default`
-/// (PostgreSQL 6, MySQL 0).
+/// (PostgreSQL 6, MySQL 0). Any count when it is [unread](TypeName::unread).
 pub(crate) fn fraction_digits(ty: &TypeName, default: u32) -> u32 {
-    ty.args.first().copied().unwrap_or(default)
+    if ty.unread { u32::MAX } else { ty.args.first().copied().unwrap_or(default) }
 }
 
 /// A time of day (`time`, `time with time zone`, PostgreSQL's: MySQL's `TIME` is an interval).

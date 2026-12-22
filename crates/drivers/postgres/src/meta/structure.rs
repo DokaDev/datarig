@@ -340,6 +340,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 money: money.clone().filter(|_| checked_as == "money"),
                 base_type: c.base_type,
                 type_name: c.type_name,
+                unpadded: false,
             }
         })
         .collect();

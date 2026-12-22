@@ -121,6 +121,10 @@ pub struct StructureColumn {
     /// `lc_monetary` of the session that read the structure: how many digits it keeps after the
     /// point, and how it writes the point. `None` for any other type.
     pub money: Option<String>,
+    /// A SQL Server column that drops the spaces, or the zero bytes, at the end of its values: a
+    /// `varchar(n)` or `varbinary(n)`, or a `char(n)` or `binary(n)` that takes NULL, made under
+    /// `ANSI_PADDING OFF`. No setting of a session changes that.
+    pub unpadded: bool,
 }
 
 impl StructureColumn {

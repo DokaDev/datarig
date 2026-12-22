@@ -3558,6 +3558,15 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let d = |name: &str| format!("{s}.{name}");
     let (full, letters): (&str, &str) = ("n".repeat(63).leak(), ("\u{e9}".repeat(31) + "x").leak());
     let cases = [
+        // A scale below zero, and one above the precision.
+        case("numeric(5,-2)", "1234.50", None),
+        case("numeric(5,-2)", "49", None),
+        case("numeric(5,-2)", "1200", Some("1200")),
+        case("numeric(5,-2)", "-1200.0", Some("-1200")),
+        case(&d("hundreds"), "1234.50", None),
+        case(&d("hundreds"), "1200", Some("1200")),
+        case("numeric(3,5)", "0.001234", None),
+        case("numeric(3,5)", "0.00123", Some("0.00123")),
         case("jsonb", r#"{"a": 1, "a": 2}"#, None),
         case("jsonb", r#"{"b": {"a": 1, "a": 1}}"#, None),
         case(
@@ -3596,6 +3605,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         ("inner_code", d("code")),
         ("whole", "smallint".into()),
         ("price", "numeric(6,2)".into()),
+        ("hundreds", "numeric(5,-2)".into()),
         ("moment", "timestamp(3)".into()),
         ("doc", "jsonb".into()),
         ("cash", "money".into()),
@@ -3725,6 +3735,7 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         format!("CREATE DOMAIN {s}.code AS varchar(3)"),
         format!("CREATE DOMAIN {s}.price AS numeric(6,2) CHECK (VALUE <> 5)"),
         format!("CREATE TYPE {s}.pair AS (d date, t text)"),
+        format!("CREATE DOMAIN {s}.hundreds AS numeric(5,-2)"),
     ] {
         pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
@@ -3739,6 +3750,7 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         start: &[],
     })
     .await;
+    let hundreds = format!("{s}.hundreds");
     let (mood, code, price, pair) =
         (format!("{s}.mood"), format!("{s}.code"), format!("{s}.price"), format!("{s}.pair"));
     let types = [
@@ -3749,6 +3761,9 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "numeric",
         "numeric(5,2)",
         "numeric(38,0)",
+        "numeric(5,-2)",
+        "numeric(3,5)",
+        &hundreds,
         "real",
         "double precision",
         "boolean",
