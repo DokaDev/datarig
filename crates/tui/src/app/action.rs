@@ -270,6 +270,9 @@ pub enum ExplorerAction {
     ShowFunctionDdl,
     /// Open the table under the cursor in a new tab, also when one is open.
     OpenNewTab,
+    /// A text of the table or view under the cursor: copied (its name, its columns), or a
+    /// statement to fill in put into the editor. Nothing runs.
+    Text(super::table_text::TableText),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -785,12 +788,14 @@ use super::filter_dialog::DialogAction as FD;
 use super::grid_search::SearchAction as S;
 use super::qbar::BarKey as B;
 use super::table_filter::TableAction as T;
+use super::table_text::TableText as Txt;
 use ChartAction as C;
 use ExplorerAction as E;
 use GridAction as G;
 use MonitorAction as M;
 use PlanAction as P;
 use RelationsAction as RA;
+use datarig_core::sql::template::Statement;
 
 /// Every action, in command-line order.
 pub const REGISTRY: &[ActionSpec] = &[
@@ -983,6 +988,50 @@ pub const REGISTRY: &[ActionSpec] = &[
     .short(Label::MenuShortExplorerShowFunctionDdl),
     act(Action::Explorer(E::OpenNewTab), "explorer.open_new_tab", Label::ActionExplorerOpenNewTab, explorer_focused)
         .short(Label::MenuShortExplorerOpenNewTab),
+    act(Action::Explorer(E::Text(Txt::Name)), "explorer.copy_name", Label::ActionExplorerCopyName, explorer_focused)
+        .short(Label::MenuShortExplorerCopyName),
+    act(
+        Action::Explorer(E::Text(Txt::Qualified)),
+        "explorer.copy_qualified_name",
+        Label::ActionExplorerCopyQualifiedName,
+        explorer_focused,
+    )
+    .short(Label::MenuShortExplorerCopyQualifiedName),
+    act(
+        Action::Explorer(E::Text(Txt::Columns)),
+        "explorer.copy_columns",
+        Label::ActionExplorerCopyColumns,
+        explorer_focused,
+    )
+    .short(Label::MenuShortExplorerCopyColumns),
+    act(
+        Action::Explorer(E::Text(Txt::Template(Statement::Select))),
+        "explorer.template_select",
+        Label::ActionExplorerTemplateSelect,
+        explorer_focused,
+    )
+    .short(Label::MenuShortExplorerTemplateSelect),
+    act(
+        Action::Explorer(E::Text(Txt::Template(Statement::Insert))),
+        "explorer.template_insert",
+        Label::ActionExplorerTemplateInsert,
+        explorer_focused,
+    )
+    .short(Label::MenuShortExplorerTemplateInsert),
+    act(
+        Action::Explorer(E::Text(Txt::Template(Statement::Update))),
+        "explorer.template_update",
+        Label::ActionExplorerTemplateUpdate,
+        explorer_focused,
+    )
+    .short(Label::MenuShortExplorerTemplateUpdate),
+    act(
+        Action::Explorer(E::Text(Txt::Template(Statement::Delete))),
+        "explorer.template_delete",
+        Label::ActionExplorerTemplateDelete,
+        explorer_focused,
+    )
+    .short(Label::MenuShortExplorerTemplateDelete),
     act(Action::ReloadDdl, "ddl.reload", Label::ActionDdlReload, ddl_tab).short(Label::MenuShortDdlReload),
     act(Action::DdlToConsole, "ddl.open_console", Label::ActionDdlOpenConsole, ddl_tab)
         .short(Label::MenuShortDdlOpenConsole),

@@ -50,6 +50,7 @@ mod lexing;
 mod marks;
 mod motion;
 mod pairs;
+mod put;
 mod registers;
 mod render;
 mod repeat;

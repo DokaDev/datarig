@@ -245,6 +245,13 @@ The explorer: folders, connection profiles, their databases and schema trees. In
 | `D` | `explorer.show_ddl` | Explorer: show the DDL of the table, view, index or trigger |  |
 | `T` | `explorer.open_new_tab` | Explorer: open the table in a new tab |  |
 | `F` | `explorer.show_function_ddl` | Explorer: show the DDL of the trigger's function |  |
+| `y y` | `explorer.copy_name` | Explorer: copy the table's name |  |
+| `y q` | `explorer.copy_qualified_name` | Explorer: copy the table's qualified name |  |
+| `y c` | `explorer.copy_columns` | Explorer: copy the table's columns |  |
+| `s s` | `explorer.template_select` | Explorer: write a SELECT for the table into the editor |  |
+| `s i` | `explorer.template_insert` | Explorer: write an INSERT for the table into the editor |  |
+| `s u` | `explorer.template_update` | Explorer: write an UPDATE for the table into the editor |  |
+| `s d` | `explorer.template_delete` | Explorer: write a DELETE for the table into the editor |  |
 | `X` | `tips.dismiss_onboarding` | Hide the first steps of the welcome panel |  |
 | `Esc` | `explorer.back` | Explorer: back (cancel a test or connecting, clear the filter) |  |
 | `q` | `app.quit` | Quit |  |

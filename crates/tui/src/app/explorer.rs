@@ -1054,6 +1054,7 @@ impl App {
             ExplorerAction::ShowDdl => self.explorer_show_ddl(false),
             ExplorerAction::ShowFunctionDdl => self.explorer_show_ddl(true),
             ExplorerAction::OpenNewTab => self.explorer_open_new_tab(&row),
+            ExplorerAction::Text(what) => self.table_text(&row, what),
             ExplorerAction::Delete => match row.kind {
                 RowKind::Profile(id) => self.request_delete_profile(id),
                 RowKind::Tunnel(id) | RowKind::TunnelError(id) => self.request_delete_tunnel(id),

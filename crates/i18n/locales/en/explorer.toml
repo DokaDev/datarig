@@ -71,6 +71,17 @@
 "explorer.folder_created" = "Created folder {name}"
 "explorer.folder_renamed" = "Renamed folder {from} to {to}"
 "explorer.paste_not_dsn" = "Paste a postgres:// or mysql:// URL here to add a connection"
+"explorer.text_no_table" = "This works on a table or a view only"
+"explorer.text_copied" = "Copied {text} ({method})"
+"explorer.columns_copied" = { one = "Copied {count} column of {table} ({method})", other = "Copied {count} columns of {table} ({method})" }
+"explorer.columns_reading" = "Reading the columns of {table}…"
+"explorer.columns_failed" = "The columns of {table} could not be read: {error}"
+"explorer.columns_ready" = "Columns of {table} read: press {key} on it again"
+"explorer.select_put" = "SELECT for {table} is in the editor, not run"
+"explorer.template_put" = "{statement} for {table}: fill in each <…>, then run it"
+"explorer.no_template_view" = "Only a SELECT is written for a view"
+"explorer.no_template_columns" = "The server lists no column of {table} to this user"
+"explorer.no_template_nothing" = "Nothing to fill in: the server sets every column of {table}"
 
 # saved queries, autosave, tab restore, second instance
 "explorer.scripts" = "Saved queries"

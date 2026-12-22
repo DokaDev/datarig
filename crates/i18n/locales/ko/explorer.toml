@@ -69,6 +69,17 @@
 "explorer.folder_created" = "{name} 폴더를 만들었습니다"
 "explorer.folder_renamed" = "{from} 폴더 이름을 {to}(으)로 바꿨습니다"
 "explorer.paste_not_dsn" = "연결을 추가하려면 postgres:// 또는 mysql:// URL을 붙여 넣으세요"
+"explorer.text_no_table" = "테이블이나 뷰에서만 쓸 수 있습니다"
+"explorer.text_copied" = "{text}을(를) 복사함 ({method})"
+"explorer.columns_copied" = "{table}의 컬럼 {count}개를 복사함 ({method})"
+"explorer.columns_reading" = "{table}의 컬럼을 읽는 중…"
+"explorer.columns_failed" = "{table}의 컬럼을 읽지 못했습니다: {error}"
+"explorer.columns_ready" = "{table}의 컬럼을 읽었습니다: {key}를 다시 누르세요"
+"explorer.select_put" = "{table}의 SELECT 문을 편집기에 넣었습니다"
+"explorer.template_put" = "{table}의 {statement}: <…>를 모두 채운 뒤 실행하세요"
+"explorer.no_template_view" = "뷰에는 SELECT만 만듭니다"
+"explorer.no_template_columns" = "서버가 이 사용자에게 {table}의 컬럼을 보여 주지 않습니다"
+"explorer.no_template_nothing" = "채울 것이 없습니다: {table}의 컬럼은 모두 서버가 채웁니다"
 
 # saved queries, autosave, tab restore, second instance
 "explorer.scripts" = "저장된 쿼리"

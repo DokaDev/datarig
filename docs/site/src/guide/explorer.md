@@ -151,6 +151,47 @@ opened; `Esc` gives the tree back as it was.
 
 Not supported: DDL of sequences and types.
 
+## Names and SQL templates
+
+On a table or a view, `Copy` and `SQL template` in the menu open these (each has keys too):
+
+| Keys | What |
+|---|---|
+| `y y` | Copies the name as it is, without quotes |
+| `y q` | Copies the name with its schema, quoted where SQL needs it (`shop."Order Items"`) |
+| `y c` | Copies the columns as a list for SQL (on PostgreSQL `id, name, "Order Date"`) |
+| `s s` | Writes a `SELECT` of every column into the editor |
+| `s i` | Writes an `INSERT` into the editor, to fill in |
+| `s u` | Writes an `UPDATE` into the editor, to fill in |
+| `s d` | Writes a `DELETE` into the editor, to fill in |
+
+Nothing is run. What you fill in is written `<…>` with the column's type, and the cursor goes to the
+first one:
+
+```sql
+UPDATE shop.users
+SET name = <text>,
+    paid = <numeric(10,2)>
+WHERE id = <integer>;
+```
+
+**The server refuses a statement that still has a `<…>` to fill in**, before anything of it runs: no
+server reads a value that starts with `<`.
+
+- An `UPDATE` and a `DELETE` always have a `WHERE`: the primary key's columns, or `<condition>` for
+  a table without one.
+- An `INSERT` leaves out the columns the server fills in itself: computed ones, identity,
+  `AUTO_INCREMENT`, PostgreSQL's serials, SQL Server's `rowversion`. An `UPDATE` leaves out those
+  that cannot be set.
+- A view gets a `SELECT` only.
+- On a read-only connection the templates are there too; running one that writes is refused as ever.
+
+The statement goes below the one under the cursor when the open tab is a console, or a file from
+disk, on the same connection and database. A statement there without its `;` gets one (on SQL Server
+a `GO` line, as a run sends a whole batch), and one `u` takes everything out again. Otherwise it goes
+into a new console: with another tab open, with none, and with a saved query, which is saved by
+itself.
+
 ## Mouse
 
 - A click on a row selects it. A click on its arrow (`▸`/`▾`) also opens or closes it, as `l`
