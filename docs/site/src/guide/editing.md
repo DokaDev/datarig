@@ -170,7 +170,7 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
   [SQL Server](sqlserver.md))
 - "takes more than 20 UTF-16 code units (an emoji or another character outside the BMP takes
   two)" (SQL Server: an `nchar` or `nvarchar` column) and "longer than 16 bytes" (SQL Server: a
-  `binary` or `varbinary` column; PostgreSQL: a `name`, which would be cut at 63)
+  `binary` or `varbinary` column; PostgreSQL: a `name`, which would be cut at 63, in a database of UTF-8)
 - "the column would fill it up with zeros, as 0x01000000" (`0x01` in a `binary(4)` of MySQL,
   MariaDB or SQL Server)
 - "not bytes as shown: \x and hexadecimal digits in pairs" (MySQL: `0x` and upper-case digits)

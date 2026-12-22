@@ -139,7 +139,8 @@ pub struct Collation {
     /// The character set of the column's values (MySQL's `utf8mb4`, `latin1`, `binary`; SQL
     /// Server's code page of a `char`, `varchar` or `text` column, by its number: `1252`, `65001`
     /// for a `_UTF8` collation, `0` when the server did not say); `None` where it is the
-    /// database's, not the column's (PostgreSQL), and for SQL Server's Unicode types.
+    /// database's, not the column's (PostgreSQL, but for a `name`, whose length is in the bytes of
+    /// the database's encoding: `UTF8`), and for SQL Server's Unicode types.
     pub charset: Option<String>,
     /// Equal strings are equal byte for byte. A PostgreSQL ICU collation made
     /// `deterministic = false` takes `'a'` and `'A'` (or other byte sequences) for equal.

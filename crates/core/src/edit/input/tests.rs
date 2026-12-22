@@ -476,7 +476,13 @@ fn text_is_no_longer_than_its_column_s_characters() {
     table(MY, "tinytext", ValueKind::Text, &[("any", OK)]);
     // PostgreSQL cuts a `name` at 63 bytes.
     let (fits, over) = ("\u{e9}".repeat(31) + "x", "\u{e9}".repeat(32));
-    table(PG, "name", ValueKind::Text, &[(&fits, OK), (&over, Err(Invalid::BytesTooLong { max: 63 }))]);
+    let mut c = column("name", ValueKind::Text, &[]);
+    assert_eq!(check_input(PG, &c, &over), OK, "an encoding not known: the server's to check");
+    for (encoding, want) in [("UTF8", Err(Invalid::BytesTooLong { max: 63 })), ("LATIN1", OK)] {
+        c.column.collation = Some(Collation { name: "C".into(), charset: Some(encoding.into()), deterministic: true });
+        assert_eq!(check_input(PG, &c, &fits), OK, "{encoding}");
+        assert_eq!(check_input(PG, &c, &over), want, "{encoding}");
+    }
 }
 
 #[test]

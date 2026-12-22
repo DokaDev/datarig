@@ -43,7 +43,7 @@ use tokio_postgres::types::Type;
 /// locked. The DDL's statement has them too ([`super::ddl`]).
 macro_rules! structure_parts {
     () => {
-        "  'money', 1234::pg_catalog.numeric::pg_catalog.money::pg_catalog.text,
+        "  'encoding', pg_catalog.getdatabaseencoding(), 'money', 1234::pg_catalog.numeric::pg_catalog.money::pg_catalog.text,
   'columns', (
     SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
       'name', a.attname, 'type', pg_catalog.format_type(a.atttypid, a.atttypmod),
@@ -195,6 +195,9 @@ pub(crate) struct Raw {
     inherited: bool,
     rows: Option<f64>,
     bytes: Option<i64>,
+    /// The database's encoding (`UTF8`).
+    #[serde(default)]
+    encoding: Option<String>,
     /// The amount 1234 as the server writes it for a `money`.
     #[serde(default)]
     money: Option<String>,
@@ -297,7 +300,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
     s.inherited = raw.inherited;
     let stats = super::relation_stats(raw.rows, raw.bytes);
     (s.estimated_rows, s.total_bytes) = (stats.rows, stats.bytes);
-    let money = raw.money;
+    let (money, encoding) = (raw.money, raw.encoding);
     s.columns = raw
         .columns
         .unwrap_or_default()
@@ -312,8 +315,10 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
             };
             // A generated column's expression is its fill, not a default.
             let default = if matches!(fill, ColumnFill::Default) { c.default } else { None };
-            let collation =
-                c.collation.map(|k| Collation { name: k.name, charset: None, deterministic: k.deterministic });
+            let checked_as = c.base_type.as_deref().unwrap_or(&c.type_name);
+            // Said where it counts: how many bytes a value of the type takes.
+            let charset = encoding.clone().filter(|_| checked_as == "name");
+            let collation = c.collation.map(|k| Collation { name: k.name, charset, deterministic: k.deterministic });
             StructureColumn {
                 name: c.name,
                 not_null: c.not_null,
@@ -322,7 +327,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 enum_labels: c.enum_labels.unwrap_or_default(),
                 collation,
                 invisible: false,
-                money: money.clone().filter(|_| c.base_type.as_deref().unwrap_or(&c.type_name) == "money"),
+                money: money.clone().filter(|_| checked_as == "money"),
                 base_type: c.base_type,
                 type_name: c.type_name,
             }

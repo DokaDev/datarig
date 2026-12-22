@@ -999,10 +999,12 @@ impl InputRules for PgInput {
         }
     }
 
-    /// A `name` no longer than [`PG_NAME_BYTES`], as UTF-8.
+    /// A `name` no longer than [`PG_NAME_BYTES`] in a database of UTF-8. In another encoding, or
+    /// one not known, how many bytes it takes is not either, and it is left to the server.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(c.column.checked_type());
-        if ty.name == "name" && s.len() > PG_NAME_BYTES as usize {
+        let utf8 = c.column.collation.as_ref().is_some_and(|k| k.charset.as_deref() == Some("UTF8"));
+        if ty.name == "name" && utf8 && s.len() > PG_NAME_BYTES as usize {
             return Err(Invalid::BytesTooLong { max: PG_NAME_BYTES });
         }
         input::text_length(&ty, s)
