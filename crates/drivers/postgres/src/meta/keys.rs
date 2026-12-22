@@ -124,21 +124,29 @@ fn types_alike(f: &ForeignRow) -> TypesAlike {
     })
 }
 
-/// Whether a filter on a column of type `ty` with collation `collation` (`None`: not read) can
-/// be written: a `name` column with another collation than its own `"C"` cannot, since the
-/// literal of the value, a `name`, comes with `"C"` and the server cannot choose between the
-/// two ("could not determine which collation to use").
-fn filterable(ty: &str, collation: Option<&Collation>) -> bool {
+/// Whether a column of type `ty` with collation `collation` (`None`: not read) is a `name` whose
+/// collation is not that type's own `"C"`: a value compared with it is written as a `text`
+/// ([`datarig_core::driver::keys::ColumnKeys::name_collated`]).
+fn name_collated(ty: &str, collation: Option<&Collation>) -> bool {
     match (ty, collation) {
-        ("name", Some(Collation::Named(c) | Collation::PgDeterministic(c))) => c == "\"C\"",
-        ("name", _) => false,
-        _ => true,
+        ("name", Some(Collation::Named(c) | Collation::PgDeterministic(c))) => c != "\"C\"",
+        ("name", _) => true,
+        _ => false,
     }
 }
 
+/// Whether a filter on a column of type `ty` with collation `collation` (`None`: not read) finds
+/// what the key joins: on a `name` of another collation than its own ([`name_collated`]) only
+/// where equality is known to be bytewise.
+fn filterable(ty: &str, collation: Option<&Collation>) -> bool {
+    !name_collated(ty, collation) || matches!(collation, Some(Collation::PgDeterministic(_)))
+}
+
 /// [`types_alike`] of key `f`, and neither way where the filter would be on a column a filter
-/// cannot be written on ([`filterable`]): the parent's for the referenced rows, the child's for
-/// the referencing ones. `collation`: a column's, by table and number.
+/// does not find the key's rows on ([`filterable`]): the parent's for the referenced rows, the
+/// child's for the referencing ones. Nor to a parent whose values are compared as `text`
+/// ([`name_collated`]) from a `varchar`: the key's own check cuts a longer value to a `name`, which
+/// a `text` is not. `collation`: a column's, by table and number.
 fn link_types(f: &ForeignRow, collation: impl Fn(u32, i16) -> Option<Collation>) -> TypesAlike {
     let mut t = types_alike(f);
     let can = |table: u32, cols: &[i16], types: &[Option<String>]| {
@@ -146,7 +154,11 @@ fn link_types(f: &ForeignRow, collation: impl Fn(u32, i16) -> Option<Collation>)
             .zip(types)
             .all(|(&c, ty)| ty.as_deref().is_some_and(|ty| filterable(ty, collation(table, c).as_ref())))
     };
-    t.referenced &= can(f.target, &f.target_columns, &f.target_types);
+    let whole = f.target_columns.iter().zip(&f.target_types).zip(&f.types).all(|((&c, parent), child)| {
+        let as_text = parent.as_deref().is_some_and(|ty| name_collated(ty, collation(f.target, c).as_ref()));
+        !as_text || matches!(child.as_deref(), Some("name" | "text"))
+    });
+    t.referenced &= whole && can(f.target, &f.target_columns, &f.target_types);
     t.referencing &= can(f.table, &f.columns, &f.types);
     t
 }
@@ -216,6 +228,15 @@ pub(crate) fn catalog(columns: Vec<ColumnRow>, indexes: Vec<IndexRow>, foreign: 
         .into_iter()
         .map(|f| {
             keys.mark(f.table, &f.columns, KeyKind::Foreign);
+            for (table, cols, types) in
+                [(f.table, &f.columns, &f.types), (f.target, &f.target_columns, &f.target_types)]
+            {
+                for (&c, ty) in cols.iter().zip(types) {
+                    if ty.as_deref().is_some_and(|ty| name_collated(ty, collations.get(&(table, c)))) {
+                        keys.set_name_collated(table, c);
+                    }
+                }
+            }
             Link {
                 types: link_types(&f, |t, c| collations.get(&(t, c)).cloned()),
                 name: Some(f.name),

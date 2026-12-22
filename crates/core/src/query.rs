@@ -343,12 +343,16 @@ pub struct ColumnFacts {
     /// Equal strings are equal byte for byte under its collation (PostgreSQL: a
     /// nondeterministic ICU collation is not; it refuses `ILIKE`). `None`: not known.
     pub deterministic: Option<bool>,
+    /// PostgreSQL: a column of type `name` whose collation is not that type's own `"C"`: a value
+    /// compared with it is written as a `text` ([`render`]), and only when the collation is known to
+    /// be deterministic.
+    pub name_collated: bool,
 }
 
 impl ColumnFacts {
     /// A column of kind `kind`, its collation not known.
     pub fn new(name: impl Into<ColName>, kind: ColumnKind) -> Self {
-        Self { name: name.into(), kind, zoned: false, collation: None, deterministic: None }
+        Self { name: name.into(), kind, zoned: false, collation: None, deterministic: None, name_collated: false }
     }
 }
 

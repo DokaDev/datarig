@@ -129,7 +129,11 @@ impl EditSql for Postgres {
     fn eq_exact(&self, c: &TableColumn, v: Option<&str>) -> String {
         let col = self.column(&c.column.name);
         let Some(v) = v else { return format!("{col} IS NULL") };
-        let lit = D.quote_literal(v);
+        // A `name` of another collation than its own `"C"`: the literal as a `text`, whose collation
+        // gives way to the column's (a `name`'s does not, and the server chooses neither).
+        let named = c.column.type_name == "name" && c.column.collation.as_ref().is_some_and(|k| k.name != "C");
+        let cast = if named { "::pg_catalog.text" } else { "" };
+        let lit = format!("{}{cast}", D.quote_literal(v));
         if c.column.collation.as_ref().is_some_and(|k| !k.deterministic) {
             format!("{col} {EQ} {lit} AND {col} COLLATE pg_catalog.\"C\" {EQ} {lit}")
         } else {

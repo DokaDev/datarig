@@ -294,30 +294,37 @@ fn types_compare_alike_each_way() {
     assert_eq!(types_alike(&f), TypesAlike::NEITHER);
 }
 
-/// A filter on a `name` column with another collation than `"C"` cannot be written (the
-/// server cannot choose between the literal's and the column's): the key is not followed the
-/// way that filters it. `"C"`, either kind of collation record, keeps it.
+/// A filter on a `name` column with another collation than `"C"` writes its value as a `text`,
+/// which finds what the key joins only where the collation is deterministic, and from a `name` or
+/// a `text`: a longer `varchar` is cut by the key's check and not by the filter. The columns such a
+/// filter is on are marked; `"C"`, either kind of collation record, is not.
 #[test]
-fn a_name_column_of_another_collation_is_not_filtered() {
+fn a_name_column_of_another_collation_is_filtered_as_text_where_equality_is_bytewise() {
     let named = |ty: &str| Some(ty.to_string());
     let mut f = fk(20, &[1], "k", 10, &[1]);
-    (f.target_types[0], f.types[0]) = (named("name"), named("varchar"));
     let of = |parent: Collation, child: Collation| {
         move |t: u32, _: i16| Some(if t == 10 { parent.clone() } else { child.clone() })
     };
-    let posix = || Collation::Named("\"POSIX\"".into());
+    let bytewise = || Collation::PgDeterministic("\"POSIX\"".into());
+    let blind = || Collation::Named("s.ci".into());
     let c = || Collation::PgDeterministic("\"C\"".into());
-    assert_eq!(link_types(&f, of(c(), posix())), types_alike(&f));
-    assert!(!link_types(&f, of(posix(), Collation::None)).referenced);
+    (f.target_types[0], f.types[0]) = (named("name"), named("name"));
+    assert_eq!(link_types(&f, of(bytewise(), bytewise())), TypesAlike::BOTH);
+    assert_eq!(link_types(&f, of(bytewise(), c())), TypesAlike::BOTH);
+    let to_blind = link_types(&f, of(blind(), c()));
+    assert!(!to_blind.referenced && to_blind.referencing, "the parent's is not filtered, the child's is");
     assert!(!link_types(&f, |_, _| None).referenced, "not read");
-    (f.target_types[0], f.types[0]) = (named("varchar"), named("name"));
-    assert!(!link_types(&f, of(Collation::None, posix())).referencing);
-    assert_eq!(link_types(&f, of(Collation::None, Collation::Named("\"C\"".into()))), types_alike(&f));
-    // Through the catalogue: a parent `name` with `"POSIX"` is followed neither way.
-    let columns = vec![collated(col(10, "p", 1, "v"), "\"POSIX\""), col(20, "c", 1, "v")];
+    (f.target_types[0], f.types[0]) = (named("name"), named("text"));
+    assert!(link_types(&f, of(bytewise(), Collation::None)).referenced);
+    (f.target_types[0], f.types[0]) = (named("name"), named("varchar"));
+    assert!(!link_types(&f, of(bytewise(), Collation::None)).referenced, "cut by the check, not by the filter");
+    assert_eq!(link_types(&f, of(c(), bytewise())), types_alike(&f));
+    assert_eq!(link_types(&f, of(Collation::Named("\"C\"".into()), bytewise())), types_alike(&f));
+    // Through the catalogue: the `name` columns of another collation, and only they, are marked.
+    let columns = vec![collated(col(10, "p", 1, "v"), "\"POSIX\""), collated(col(20, "c", 1, "v"), "\"C\"")];
     let mut f = fk(20, &[1], "k", 10, &[1]);
     (f.target_types[0], f.types[0]) = (named("name"), named("name"));
     let keys = catalog(columns, vec![index(10, false, &[1], 1)], vec![f]);
-    let Links::Read(links) = keys.links() else { panic!("links") };
-    assert!(!links[0].types.referenced && !links[0].types.referencing, "{:?}", links[0].types);
+    let marked = |id: u32| keys.table(id).unwrap().columns[&1].name_collated;
+    assert_eq!((marked(10), marked(20)), (true, false));
 }

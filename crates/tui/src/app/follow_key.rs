@@ -38,7 +38,7 @@ use super::*;
 use crate::widgets::grid::CellRef;
 use crate::widgets::text_input::TextInput;
 use datarig_core::driver::ColumnOrigin;
-use datarig_core::driver::keys::{KeyCatalog, LinkTarget, Links};
+use datarig_core::driver::keys::{Collation, KeyCatalog, LinkTarget, Links};
 use datarig_core::query::{self, CmpOp, ColumnFacts, Cond, Target};
 use datarig_core::relations::{self, Graph, Node, Stub};
 
@@ -557,6 +557,16 @@ impl App {
             values.push((column.clone(), value));
             facts.push(ColumnFacts { zoned: zoned(d, m), ..ColumnFacts::new(column.clone(), column_kind(m)) });
         }
+        // How the columns filtered compare is their own table's, not the row's.
+        let keys = self.tab_keys(t).catalog();
+        if let Some((k, id)) = keys.and_then(|k| Some((k, k.table_id(&table.schema, &table.name)?))) {
+            for f in &mut facts {
+                let own = k.column_number(id, &f.name).and_then(|n| k.table(id)?.columns.get(&n));
+                f.name_collated = own.is_some_and(|c| c.name_collated);
+                f.deterministic =
+                    own.is_some_and(|c| matches!(c.collation, Some(Collation::PgDeterministic(_)))).then_some(true);
+            }
+        }
         let cond = key_cond(values).map_err(|column| {
             // The row's own column, as the result names it.
             let shown = pairs
@@ -598,6 +608,7 @@ fn render_column(e: &query::RenderError) -> Option<String> {
         | R::EmptyList(c)
         | R::CaseInsensitiveRefused(c)
         | R::CollationUnknown(c)
+        | R::NameCollation(c)
         | R::LikeRefused(c)
         | R::LikeUnknown(c)
         | R::CaseNotAscii(c) => Some(c.clone()),

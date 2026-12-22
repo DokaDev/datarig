@@ -2709,6 +2709,72 @@ async fn filter_by_value_reads_back_the_rows_it_names() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Filter by a cell's value on a PostgreSQL `name` column of another collation than its own `"C"`
+/// (#1007): each condition runs and reads back the rows it names, one of a domain over such a type
+/// too, and one of the type's own collation is written as before. A nondeterministic one is
+/// refused in words, nothing sent. Makes schema
+/// `zz_it_name_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_column_of_another_collation_is_filtered_by_value() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::table_filter::TableAction;
+    let Some(url) = pg_url("a_name_column_of_another_collation_is_filtered_by_value") else { return };
+    let s = format!("zz_it_name_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE COLLATION {s}.ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"),
+        format!("CREATE DOMAIN {s}.d AS name COLLATE \"POSIX\""),
+        format!(
+            "CREATE TABLE {s}.t (id int PRIMARY KEY, n name COLLATE \"POSIX\", d {s}.d, plain name, blind name COLLATE {s}.ci)"
+        ),
+        format!(
+            "INSERT INTO {s}.t VALUES (1, 'ab', 'ab', 'ab', 'ab'), (2, 'AB', 'AB', 'AB', 'AB'), \
+             (3, E'a\\\\''b', 'c', 'c', 'c'), (4, NULL, NULL, NULL, NULL)"
+        ),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let dir = std::env::temp_dir().join(format!("datarig-it-name-{}", std::process::id()));
+    let (mut app, mut rx) = table_tab_app(&url, &s, "t", &dir);
+    app.dispatch(Action::RunStatement);
+    pump(&mut app, &mut rx, 30, |a| idle(a, 0) && held_rows(a).0 == 4).await;
+    // The first run went before the profile's metadata session was open: the next one reads the
+    // table's keys with it.
+    app.dispatch(Action::RunStatement);
+    pump(&mut app, &mut rx, 30, |a| idle(a, 0) && held_rows(a).0 == 4 && keys_known(a)).await;
+    type Case<'a> = (&'a str, &'a [&'a str], char, &'a [&'a str], &'a str);
+    let cases: &[Case] = &[
+        ("n", &["1"], '=', &["1"], "n = 'ab'::pg_catalog.text"),
+        ("n", &["3"], '=', &["3"], r"n = E'a\\''b'::pg_catalog.text"),
+        ("n", &["1"], '!', &["2", "3", "4"], "n IS DISTINCT FROM 'ab'::pg_catalog.text"),
+        ("n", &["1", "2"], '=', &["1", "2"], "n IN ('ab'::pg_catalog.text, 'AB'::pg_catalog.text)"),
+        ("n", &["4"], '=', &["4"], "n IS NULL"),
+        ("d", &["2"], '=', &["2"], "d = 'AB'::pg_catalog.text"),
+        ("plain", &["1"], '=', &["1"], "plain = 'ab'"),
+    ];
+    for (column, cells, key, want, text) in cases {
+        let (got, ran) = by_value(&mut app, &mut rx, cells, column, *key).await;
+        assert_eq!(ran, *text, "{key} {column}");
+        assert_eq!(got, want.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "{text}");
+        // Read back as the column's condition: applied again from the dialog, it is the same.
+        let (again, ran_again, _) = apply_line_again(&mut app, &mut rx).await;
+        assert_eq!((again, ran_again), (got, ran), "applied again: {text}");
+        app.dispatch(Action::Table(TableAction::Clear));
+        pump(&mut app, &mut rx, 30, |a| idle(a, 0) && held_rows(a).0 == 4).await;
+    }
+    let ran = app.tab().exec.query_id;
+    let g = &mut app.tab_mut().grid;
+    (g.row, g.col, g.anchor) = (0, 4, None);
+    app.focus = Focus::Results;
+    press(&mut app, '=');
+    assert_eq!(app.tab().exec.query_id, ran, "nothing sent");
+    let said = app.transient.as_ref().map(|(n, _)| n.render(&app.i18n).to_string()).unwrap_or_default();
+    assert_eq!(said, "Not filtered: “blind” is a name of a nondeterministic collation");
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An app with one table tab on `schema.table` of the profile of `url`, put back from a
 /// workspace in `dir` (nothing run yet).
 fn table_tab_app(url: &str, schema: &str, table: &str, dir: &std::path::Path) -> (App, UnboundedReceiver<AppEvent>) {
@@ -3364,6 +3430,17 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
             "",
         ),
         pair("varchar_name_posix", "varchar(80)", "name COLLATE \"POSIX\"", "(1, 'ab')", "(1, 'ab', 1)", ""),
+        // Its values written as `text` (#1007): the key is followed where no value is cut. (A key
+        // between two `name`s, one of them of another collation, takes no row: the server's own check
+        // of it fails.)
+        pair(
+            "name_posix_text",
+            "name COLLATE \"POSIX\"",
+            "text",
+            "(1, repeat('a', 63)), (2, 'a')",
+            "(1, repeat('a', 63), 1)",
+            "d",
+        ),
         pair("f4_f8", "float4", "float8", "(1, 0.1)", "(1, 0.1::float4::float8, 1)", "d"),
         pair("f8_f4", "float8", "float4", "(1, 0.1), (2, 0.1::float4::float8)", "(1, 0.1, 2)", ""),
         pair("f4_int", "float4", "int4", "(1, 16777216)", "(1, 16777216, 1), (2, 16777217, 1)", ""),
@@ -3600,4 +3677,33 @@ async fn a_name_that_fits_the_databases_encoding_is_taken() {
     let wrong = stored_live::wrong(&mut app, &mut rx, "public.t", &cases).await;
     app.dispatch(datarig_tui::app::action::Action::Quit);
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// An edit of a row whose key is a PostgreSQL `name` of another collation than its own `"C"`
+/// (#1007), and of a value of such a type: the row is found by its key and by its value as read,
+/// and the edit is stored. Makes schema `zz_it_namekey_<pid>` and drops
+/// it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_with_a_name_key_of_another_collation_is_edited() {
+    use stored_live::{case, wrong};
+    let Some(url) = pg_url("a_row_with_a_name_key_of_another_collation_is_edited") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let s = format!("zz_it_namekey_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let ty = "name COLLATE \"POSIX\"";
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE TABLE {s}.k0 (id {ty} PRIMARY KEY, v {ty})"),
+        format!("INSERT INTO {s}.k0 VALUES ('1', 'old')"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let (mut app, mut rx) = app_with(&url, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let cases = [case(ty, "it's", Some("it's"))];
+    let all = wrong(&mut app, &mut rx, &format!("{s}.k"), &cases).await;
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
 }

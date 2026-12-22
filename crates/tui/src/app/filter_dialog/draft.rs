@@ -178,6 +178,8 @@ pub(crate) enum OpOff {
     LikeRefused,
     /// Neither the column's collation nor the server is known to take `LIKE` here.
     LikeUnknown,
+    /// A PostgreSQL `name` column whose collation is neither its own `"C"` nor deterministic.
+    NameCollation,
     /// SQLite ignores the case of ASCII letters only, and the pattern holds another letter.
     CaseNotAscii,
     /// The engine has no rules a filter is written by: why, as a label names it.
@@ -370,7 +372,9 @@ fn op_allowed(
         return Err(OpOff::InexactEquality);
     }
     if !op.pattern() {
-        return Ok(());
+        // As the renderer writes no value for it.
+        let refused = target.column(&c.name).is_some_and(|f| f.name_collated && f.deterministic != Some(true));
+        return if refused { Err(OpOff::NameCollation) } else { Ok(()) };
     }
     match c.kind {
         ColumnKind::Text => {}
@@ -389,6 +393,7 @@ pub(crate) fn render_off(e: RenderError) -> OpOff {
         RenderError::CaseInsensitiveRefused(_) => OpOff::CaseInsensitiveRefused,
         RenderError::CollationUnknown(_) => OpOff::CollationUnknown,
         RenderError::LikeRefused(_) => OpOff::LikeRefused,
+        RenderError::NameCollation(_) => OpOff::NameCollation,
         RenderError::CaseNotAscii(_) => OpOff::CaseNotAscii,
         RenderError::LikeUnknown(_)
         | RenderError::NullCompare(_)

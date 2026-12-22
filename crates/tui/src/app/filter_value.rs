@@ -433,6 +433,9 @@ impl App {
                 Label::TableFilterByValueOffCollationUnknown,
                 warn(Msg::TableFilterByValueLikeUnknown { column }),
             ),
+            RenderError::NameCollation(_) => {
+                Off::new(Label::TableFilterByValueOffCollation, warn(Msg::TableFilterByValueNameCollation { column }))
+            }
             RenderError::CaseNotAscii(_) => {
                 Off::new(Label::TableFilterByValueOffCaseNotAscii, warn(Msg::TableFilterByValueCaseNotAscii { column }))
             }
