@@ -4049,6 +4049,54 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
         assert_eq!(failure.why, ImportError::TableChanged, "{of}");
     }
 
+    // A function a trigger or a default calls: another text of it after the check, or while the rows go in,
+    // also in a session that sees the catalogue as it was.
+    let function = |name: &str, body: &str| {
+        format!(
+            "CREATE OR REPLACE FUNCTION {s}.{name}() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN {body} RETURN NEW; END$$"
+        )
+    };
+    let default = |n: u8| {
+        format!("CREATE OR REPLACE FUNCTION {s}.f_default() RETURNS int LANGUAGE plpgsql AS $$BEGIN RETURN {n}; END$$")
+    };
+    im.new_table("calls").await;
+    for sql in [
+        function("f_calls", "NEW.v := 'one';"),
+        format!("CREATE TRIGGER g BEFORE INSERT ON {s}.calls FOR EACH ROW EXECUTE FUNCTION {s}.f_calls()"),
+        default(1),
+        format!("ALTER TABLE {s}.calls ADD w int DEFAULT {s}.f_default() + 1"),
+    ] {
+        im.sql(&sql).await;
+    }
+    let wide: Vec<_> = file.iter().map(|r| [&r[..], &[text(5)]].concat()).collect();
+    for session in [&im, &strict] {
+        for (first, second) in
+            [(function("f_calls", "NEW.v := 'one';"), function("f_calls", "NEW.v := 'two';")), (default(1), default(2))]
+        {
+            for sent in [0, 1] {
+                im.sql(&first).await;
+                let (plan, statements) = session.ready("calls", &wide).await;
+                let mut going = session.start(plan).await;
+                for s in &statements[..sent] {
+                    going.send(s).await;
+                }
+                going.settled().await;
+                im.sql(&second).await;
+                for s in &statements[sent..] {
+                    going.send(s).await;
+                }
+                going.end(ROWS).await;
+                let failure = im.nothing_in("calls", going.answer().await).await;
+                assert_eq!(failure.why, ImportError::TableChanged, "{second}, after {sent}");
+            }
+        }
+        // Made anew with the same text, it is the same.
+        let (plan, statements) = session.ready("calls", &wide).await;
+        im.sql(&default(2)).await;
+        assert_eq!(session.run(plan, &statements).await, Ok(ROWS));
+        im.sql(&format!("DELETE FROM {s}.calls WHERE n > 0")).await;
+    }
+
     // An identity column takes the numbers of the file.
     im.sql(&format!("CREATE TABLE {s}.numbered (n int GENERATED ALWAYS AS IDENTITY, v text)")).await;
     assert_eq!(im.import("numbered", &[vec![text(70), text("a")]]).await, Ok(1));

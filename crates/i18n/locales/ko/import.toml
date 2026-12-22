@@ -162,7 +162,7 @@
 "import.other_count" = "{sent}행을 보냈는데 서버는 {answered}행을 저장했다고 답했습니다."
 "import.other_count_why" = "테이블의 트리거나 규칙이 행을 빼거나 더했을 수 있습니다."
 "import.stored_else" = "{row}행의 {column} 값이 파일과 다르게 저장되어 되돌렸습니다."
-"import.table_changed" = "검사한 뒤 테이블이 바뀌었습니다: 다시 검사하세요."
+"import.table_changed" = "검사한 뒤 테이블이나 테이블이 부르는 함수가 바뀌었습니다: 다시 검사하세요."
 "import.other_database" = "세션이 다른 데이터베이스에 연결되었습니다: {got}"
 "import.session_changed" = "검사할 때와 세션이 다릅니다(사용자, 시간대, 문장 길이 한도 중 하나). 다시 검사하세요."
 "import.transaction_gone" = "다 넣기 전에 서버가 트랜잭션을 끝냈습니다."

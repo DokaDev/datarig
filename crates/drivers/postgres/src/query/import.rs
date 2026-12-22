@@ -34,7 +34,9 @@ const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_cata
 
 /// What [`Beside`] has of the table, a row each: `t`, the table and its id; `m`, a trigger of it for
 /// replicated rows only; `p`, a row trigger for `INSERT` of a partition below it. A rule of a partition, and a rule
-/// or a trigger of a table that inherits from it, does nothing to a row given to this one. The copy
+/// or a trigger of a table that inherits from it, does nothing to a row given to this one. `f`, a function
+/// a trigger or a default calls: `pg_get_functiondef` reads the text the server would run now, also in a
+/// transaction at `SERIALIZABLE`, whose own reads of the catalogue see it as it was. The copy
 /// of a trigger names the one it is of in `tgparentid`, which the server has from 13 on; before, a
 /// copy is an internal one.
 const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
@@ -53,6 +55,13 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) t.tgrelid \
      WHERE parts.oid OPERATOR(pg_catalog.<>) (SELECT oid FROM rel) \
      AND t.tgconstraint OPERATOR(pg_catalog.=) 0 AND (t.tgtype OPERATOR(pg_catalog.&) 5::pg_catalog.int2) OPERATOR(pg_catalog.=) 5 \
+     UNION ALL SELECT 'f', f.oid::pg_catalog.regprocedure::pg_catalog.text, \
+     pg_catalog.md5(pg_catalog.pg_get_functiondef(f.oid)), '', '', '' FROM (\
+     SELECT t.tgfoid AS oid FROM parts JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) parts.oid \
+     UNION SELECT d.refobjid FROM rel JOIN pg_catalog.pg_attrdef a ON a.adrelid OPERATOR(pg_catalog.=) rel.oid \
+     JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_attrdef'::pg_catalog.regclass \
+     AND d.objid OPERATOR(pg_catalog.=) a.oid \
+     AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass) f \
      ORDER BY 1, 2, 3";
 
 /// The parameters of [`BESIDE`].
@@ -68,6 +77,7 @@ fn beside(rows: &[Row]) -> Beside {
         match text(0).as_str() {
             "t" => out.which = Some(text(1)),
             "m" => out.replica_only.push(text(1)),
+            "f" => out.calls.push((text(1), text(2))),
             _ => out.partitions.push(PartitionTrigger {
                 partition: text(1),
                 name: text(2),
@@ -224,14 +234,14 @@ async fn run(
     plan.same_place(&place(begun))?;
     // Read as it was for the check, in the same names; what is set for that ends with the
     // savepoint.
-    let first = format!("SAVEPOINT datarig_import; {READ_NAMES_AS_CATALOGUE}");
-    link.guard(Some(env.token), client.batch_execute(&first)).await??;
+    let look = format!("SAVEPOINT datarig_import; {READ_NAMES_AS_CATALOGUE}");
+    let back = "ROLLBACK TO SAVEPOINT datarig_import; RELEASE SAVEPOINT datarig_import";
+    link.guard(Some(env.token), client.batch_execute(&look)).await??;
     let read = structure::load_structure_here(client, &table.schema, &table.name);
     let read = link.guard(Some(env.token), read).await???;
     let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
     plan.still(&read, &beside(&now))?;
-    let back = format!("ROLLBACK TO SAVEPOINT datarig_import; RELEASE SAVEPOINT datarig_import; {STYLES}");
-    link.guard(Some(env.token), client.batch_execute(&back)).await??;
+    link.guard(Some(env.token), client.batch_execute(&format!("{back}; {STYLES}"))).await??;
     let mut read_back = false;
     loop {
         let stopped = || env.cancel.asked();
@@ -257,6 +267,11 @@ async fn run(
             return Err(ImportError::SessionChanged.into());
         }
     }
+    // Nothing locks a function: one replaced while the rows went in wrote some of them.
+    link.guard(Some(env.token), client.batch_execute(&look)).await??;
+    let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
+    plan.still(&read, &beside(&now))?;
+    link.guard(Some(env.token), client.batch_execute(back)).await??;
     // A cancel asked before the commit stops it; one asked later waits, and changes nothing.
     let _held = Held::new(&env.token.hold).await;
     if env.cancel.asked() {

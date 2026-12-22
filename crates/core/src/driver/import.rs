@@ -50,6 +50,10 @@ pub struct Beside {
     /// The triggers of the table itself that fire for replicated rows only (PostgreSQL's `ENABLE REPLICA`),
     /// by name: they are not off in the structure, but do nothing to an import's rows.
     pub replica_only: Vec<String>,
+    /// The functions its triggers, those of its partitions and its defaults call (PostgreSQL), each with a
+    /// hash of its text. No lock keeps one from being replaced, so they are compared once more right
+    /// before the commit. What such a function calls in turn is not followed.
+    pub calls: Vec<(String, String)>,
 }
 
 /// A trigger of a partition ([`Beside::partitions`]).

@@ -71,6 +71,7 @@ fn a_plan_holds_for_its_table_and_a_session_like_the_one_of_the_check_only() {
     };
     for other in [
         Beside { replica_only: vec!["g".into()], ..p.beside.clone() },
+        Beside { calls: vec![("f()".into(), "1".into())], ..p.beside.clone() },
         Beside::default(),
         Beside { which: Some("2".into()), ..Beside::default() },
         Beside { partitions: vec![trigger], ..p.beside.clone() },

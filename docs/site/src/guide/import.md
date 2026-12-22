@@ -49,8 +49,9 @@ cannot be stopped. One import runs at a time.
 
 Before it commits, datarig makes sure that the file is still the one that was checked, and that the server counted
 every row. Behind the lock that keeps other sessions from changing the table, it also makes sure that it is still
-the same table, with the same columns, defaults and triggers. If one of these is not so, it rolls back. What a trigger
-calls (a PostgreSQL function) is not compared.
+the same table, with the same columns, defaults and triggers. If one of these is not so, it rolls back. On PostgreSQL
+the functions that the table's triggers and defaults call are compared too, before the first row and again before the
+commit, as nothing keeps another session from replacing one. A function that those call in turn is not.
 
 Until the import ends, other sessions do not see its rows. What they wait for depends on the server:
 

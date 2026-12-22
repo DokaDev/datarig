@@ -236,6 +236,8 @@ pub struct Proxy {
     pub port: u16,
     pub to_server: Arc<AtomicBool>,
     pub to_client: Arc<AtomicBool>,
+    /// Set: `COMMIT` on its way to the server ends this way itself, before (`to_server`) or after it.
+    at_commit: Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>,
     cut: watch::Sender<bool>,
 }
 
@@ -246,15 +248,17 @@ impl Proxy {
         let (to_server, to_client) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
         let (cut, cutting) = watch::channel(false);
         let ways = (to_server.clone(), to_client.clone());
+        let at_commit = Arc::new(std::sync::Mutex::new(None));
+        let commit = at_commit.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let there = tokio::net::TcpStream::connect(&server).await.unwrap();
                 let ((cr, cw), (sr, sw)) = (client.into_split(), there.into_split());
-                tokio::spawn(forward(cr, sw, ways.0.clone(), cutting.clone()));
-                tokio::spawn(forward(sr, cw, ways.1.clone(), cutting.clone()));
+                tokio::spawn(forward(cr, sw, ways.0.clone(), Some(commit.clone()), cutting.clone()));
+                tokio::spawn(forward(sr, cw, ways.1.clone(), None, cutting.clone()));
             }
         });
-        Self { port, to_server, to_client, cut }
+        Self { port, to_server, to_client, at_commit, cut }
     }
 
     pub fn cut(&self) {
@@ -266,6 +270,7 @@ async fn forward(
     mut from: tokio::net::tcp::OwnedReadHalf,
     mut to: tokio::net::tcp::OwnedWriteHalf,
     pass: Arc<AtomicBool>,
+    at_commit: Option<Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>>,
     mut cut: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0; 64 << 10];
@@ -274,6 +279,11 @@ async fn forward(
             _ = cut.changed() => return,
             n = from.read(&mut buf) => match n {
                 Ok(n) if n > 0 => {
+                    if let Some(way) = at_commit.as_ref().and_then(|c| c.lock().unwrap().clone())
+                        && buf[..n].windows(7).any(|b| b == b"COMMIT\0")
+                    {
+                        way.store(false, Ordering::SeqCst);
+                    }
                     if pass.load(Ordering::SeqCst) && to.write_all(&buf[..n]).await.is_err() {
                         return;
                     }
@@ -562,10 +572,18 @@ async fn connection_lost(im: &Imports<'_>, prefix: &str) {
             going.send(s).await;
         }
         going.settled().await;
-        match what {
-            "answer" => proxy.to_client.store(false, Ordering::SeqCst),
-            "commit" => proxy.to_server.store(false, Ordering::SeqCst),
-            _ => {}
+        let way = match what {
+            "answer" => Some(proxy.to_client.clone()),
+            "commit" => Some(proxy.to_server.clone()),
+            _ => None,
+        };
+        match way {
+            // It looks at the table once more between the file's end and the commit, which goes as text.
+            Some(way) if im.server.format == datarig_core::driver::EditFormat::Postgres => {
+                *proxy.at_commit.lock().unwrap() = Some(way)
+            }
+            Some(way) => way.store(false, Ordering::SeqCst),
+            None => {}
         }
         if unknown {
             going.end(ROWS).await;
