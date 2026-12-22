@@ -80,6 +80,84 @@ fn mentions_finds_the_column_quoted_or_not() {
     assert!(mentions("`status` = 'x' OR 1", "status", my));
 }
 
+/// The schema, the table or the alias a column is named through is not a column of that name:
+/// only the last name of `shop.current_date.id` is one. The column itself still counts, bare,
+/// quoted or qualified, and wherever else in the condition it stands.
+#[test]
+fn a_qualifier_mentions_no_column_of_its_name() {
+    let mut wrong = Vec::new();
+    let family = [Dialect::MySql(Default::default()), Dialect::MariaDb(Default::default())];
+    for d in [Dialect::Postgres, Dialect::Sqlite].into_iter().chain(family) {
+        let q = |name: &str| d.force_quote_ident(name);
+        let (schema, table, id) = (q("shop"), q("status"), q("id"));
+        for (text, col, want) in [
+            ("shop.status.id = 1 OR 1 = 0".to_string(), "shop", false),
+            ("shop.status.id = 1 OR 1 = 0".to_string(), "status", false),
+            ("shop.status.id = 1 OR 1 = 0".to_string(), "id", true),
+            ("status.id = 1 OR 1 = 0".to_string(), "status", false),
+            ("status . id = 1 OR 1 = 0".to_string(), "status", false),
+            ("STATUS.id = 1 OR 1 = 0".to_string(), "status", false),
+            (format!("{schema}.{table}.{id} = 1 OR 1 = 0"), "shop", false),
+            (format!("{schema}.{table}.{id} = 1 OR 1 = 0"), "status", false),
+            (format!("{schema}.{table}.{id} = 1 OR 1 = 0"), "id", true),
+            (format!("{table}.{id} = 1 OR 1 = 0"), "status", false),
+            // A column of the table's own name, through the table and beside it.
+            ("status.status = 'x' OR 1 = 0".to_string(), "status", true),
+            (format!("{table}.{table} = 'x' OR 1 = 0"), "status", true),
+            ("status.id = 1 OR status = 'x'".to_string(), "status", true),
+            ("status.id = 1 OR shop.status.status IS NULL".to_string(), "status", true),
+        ] {
+            if mentions(&text, col, d) != want {
+                wrong.push(format!("{:?} {text}: {col} should be {want}", d.engine()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The whole row (`users.*`, an argument of a call on PostgreSQL) names every column: a condition on
+/// it may restrict any of them, one named like the table too.
+#[test]
+fn a_whole_row_mentions_every_column() {
+    let pg = Dialect::Postgres;
+    for text in [
+        "to_jsonb(users.*)->>'users' = 'third' OR 1 = 0",
+        "to_jsonb(\"users\".*)->>'users' = 'third' OR 1 = 0",
+        "to_jsonb(shop.users . *)->>'users' = 'third' OR 1 = 0",
+    ] {
+        for col in ["users", "status", "shop"] {
+            assert!(mentions(text, col, pg), "{text}: {col}");
+        }
+    }
+    // A product is no row.
+    assert!(!mentions("users.id * 2 > 1 OR 1 = 0", "users", pg));
+    assert!(!mentions("2.*id > 1 OR 1 = 0", "users", pg));
+}
+
+/// SQL Server reads a member of a column's value after a dot (`doc.value('…', 'int')`,
+/// `place.Lat`), so there a name before a dot counts as the column too: the values of a filtered
+/// column are never taken for those of an unfiltered one.
+#[test]
+fn a_member_read_from_a_columns_value_mentions_the_column() {
+    let d = Dialect::Mssql;
+    assert!(mentions("doc.value('(/a)[1]', 'int') = 1 OR 1 = 0", "doc", d));
+    assert!(mentions("[t].[doc].exist('/a') = 1 OR 1 = 0", "doc", d));
+    assert!(mentions("place.Lat > 40 OR 1 = 0", "place", d));
+    assert!(mentions("[t].[id] = 1 OR 1 = 0", "id", d));
+}
+
+/// A name in brackets is read without them (SQL Server, SQLite), `]]` in it as `]` on SQL Server.
+#[test]
+fn mentions_reads_a_name_in_brackets() {
+    for d in [Dialect::Mssql, Dialect::Sqlite] {
+        assert!(mentions("[status] = 'x' OR 1 = 0", "status", d), "{d:?}");
+        assert!(mentions("[Status] = 'x' OR 1 = 0", "status", d), "{d:?}");
+        assert!(!mentions("[statuses] = 'x' OR 1 = 0", "status", d), "{d:?}");
+        assert!(mentions("\"a\"\"b\" = 'x' OR 1 = 0", "a\"b", d), "{d:?}");
+    }
+    assert!(mentions("[a]]b] = 'x' OR 1 = 0", "a]b", Dialect::Mssql));
+}
+
 #[test]
 fn a_load_is_remembered_for_its_unfiltered_columns() {
     let (status, amount) = (meta("status"), meta("amount"));

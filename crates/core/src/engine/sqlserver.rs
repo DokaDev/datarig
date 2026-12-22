@@ -769,6 +769,7 @@ static MSSQL_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     unknown_calls_asked: true,
     bool_words: false,
     iso_dates: true,
+    value_members: true,
 };
 
 impl FilterSql for MssqlFilter {

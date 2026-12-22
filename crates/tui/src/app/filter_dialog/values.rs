@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use crate::app::tabs::TabId;
 use datarig_core::driver::{ColumnMeta, ReadIn};
 use datarig_core::profile::ProfileId;
-use datarig_core::query::{GROUP_PREVIEW, GROUP_VALUES};
+use datarig_core::query::{self, GROUP_PREVIEW, GROUP_VALUES};
 use datarig_core::sql::dialect::Dialect;
 use datarig_core::sql::lexer::{Tok, lex_in};
 
@@ -247,23 +247,37 @@ pub(crate) fn sort(values: &mut [Counted]) {
 /// Term `text` of dialect `d` names column `col` (an identifier, quoted or not, of that name,
 /// whatever its case): a condition that may restrict the column's values. A bare name the
 /// engine may read as a call (`SortRules::bare_call`) names no column; after a `.`
-/// (`users.current_date`) it is a column reference all the same.
+/// (`users.current_date`) it is a column reference all the same. A name before a `.` is the
+/// schema, the table or the alias the column is named through, not a column (`users.*`, the whole
+/// row in a call of PostgreSQL's, names every column); but where a `.` may
+/// also read a member of a column's value ([`FilterSyntax::value_members`]) it counts as one, so
+/// that a condition on the column is never missed.
+///
+/// [`FilterSyntax::value_members`]: datarig_core::engine::FilterSyntax::value_members
 pub(crate) fn mentions(text: &str, col: &str, d: Dialect) -> bool {
     let sort = d.engine().spec().sort;
+    let members = query::filter_sql(d).is_ok_and(|f| f.syntax().value_members);
     let toks: Vec<_> = lex_in(text, d).into_iter().filter(|t| !t.is_trivia()).collect();
-    toks.iter().enumerate().any(|(i, t)| match t.kind {
-        Tok::Ident | Tok::Keyword => {
-            let word = t.text(text);
-            let qualified = i > 0 && toks[i - 1].kind == Tok::Dot;
-            word.eq_ignore_ascii_case(col) && (qualified || !sort.bare_call(word))
+    let dot = |i: usize| toks.get(i).is_some_and(|t| t.kind == Tok::Dot);
+    if toks.iter().enumerate().any(|(i, t)| i > 0 && dot(i - 1) && t.kind == Tok::Op && t.text(text) == "*") {
+        return true;
+    }
+    toks.iter().enumerate().any(|(i, t)| {
+        if dot(i + 1) && !members {
+            return false;
         }
-        Tok::QuotedIdent => {
-            let q = t.text(text);
-            let (open, inner) = q.split_at(q.chars().next().map_or(0, char::len_utf8));
-            let inner = inner.strip_suffix(open).unwrap_or(inner);
-            inner.replace(&format!("{open}{open}"), open).eq_ignore_ascii_case(col)
+        let word = t.text(text);
+        match t.kind {
+            Tok::Ident | Tok::Keyword => {
+                let qualified = i > 0 && dot(i - 1);
+                word.eq_ignore_ascii_case(col) && (qualified || !sort.bare_call(word))
+            }
+            Tok::QuotedIdent => {
+                let name = d.unquote(word).unwrap_or_else(|| d.unquote_lenient(word));
+                name.eq_ignore_ascii_case(col)
+            }
+            _ => false,
         }
-        _ => false,
     })
 }
 
