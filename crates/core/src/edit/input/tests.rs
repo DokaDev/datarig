@@ -57,8 +57,6 @@ fn an_enum_takes_its_labels_exactly() {
         assert_eq!(check_input(d, &c, "ok "), Err(Invalid::NotLabel));
         assert_eq!(check_input(d, &c, ""), Err(Invalid::NotLabel));
     }
-    // A MySQL SET has no labels in the structure: the server checks it.
-    table(MY, "set('a','b')", ValueKind::Text, &[("a,b", OK), ("x", OK)]);
 }
 
 #[test]
@@ -425,6 +423,40 @@ fn uuids_are_hexadecimal_groups() {
     // Other types are the server's to check.
     table(PG, "inet", ValueKind::Other, &[("not an address", OK)]);
     table(MY, "uuid", ValueKind::Other, &[("x", OK)]);
+    // SQL Server takes braces, and drops what comes after the digits or the braces.
+    let digits = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+    let braces = format!("{{{digits}}}");
+    let mut cases = vec![(digits.to_string(), OK), (braces.clone(), OK)];
+    let no = [format!("{digits}x"), format!("{braces}x"), format!("{digits}}}"), format!("{{{digits}"), String::new()];
+    cases.extend(no.map(|t| (t, Err(Invalid::NotUuid))));
+    for (text, want) in cases {
+        table(Dialect::Mssql, "uniqueidentifier", ValueKind::Other, &[(&text, want)]);
+    }
+    table(Dialect::Mssql, "xml", ValueKind::Other, &[("x", OK)]);
+}
+
+#[test]
+fn a_mysql_set_takes_its_labels_as_they_are_written() {
+    let ty = r"set('a','B','it''s','c\\d','\u{c9}t\u{e9}')".replace(r"\u{c9}", "\u{c9}").replace(r"\u{e9}", "\u{e9}");
+    let written = |l: &str| Err(Invalid::LabelWritten { label: l.into() });
+    let no = || Err(Invalid::NotLabel);
+    for d in [MY, Dialect::MariaDb(Default::default())] {
+        // The server keeps each once, in its own order: the same value.
+        for text in ["", "a", "a,it's", "B,a", "a,a", r"c\d", "\u{c9}t\u{e9}"] {
+            table(d, &ty, ValueKind::Text, &[(text, OK)]);
+        }
+        table(
+            d,
+            &ty,
+            ValueKind::Text,
+            &[("b", written("B")), ("a,b", written("B")), ("\u{e9}t\u{e9}", written("\u{c9}t\u{e9}"))],
+        );
+        table(d, &ty, ValueKind::Text, &[("x", no()), ("a,x", no()), ("a, B", no()), ("a,", no())]);
+        // Two labels that differ in case, as a binary collation has them.
+        table(d, "set('a','A')", ValueKind::Text, &[("a", OK), ("A", OK)]);
+        // Not read as a list: the server's to check.
+        table(d, "set", ValueKind::Text, &[("x", OK)]);
+    }
 }
 
 #[test]
@@ -442,6 +474,15 @@ fn text_is_no_longer_than_its_column_s_characters() {
     table(PG, "text", ValueKind::Text, &[("any length at all", OK)]);
     table(PG, "character varying", ValueKind::Text, &[("any length at all", OK)]);
     table(MY, "tinytext", ValueKind::Text, &[("any", OK)]);
+    // PostgreSQL cuts a `name` at 63 bytes.
+    let (fits, over) = ("\u{e9}".repeat(31) + "x", "\u{e9}".repeat(32));
+    let mut c = column("name", ValueKind::Text, &[]);
+    assert_eq!(check_input(PG, &c, &over), OK, "an encoding not known: the server's to check");
+    for (encoding, want) in [("UTF8", Err(Invalid::BytesTooLong { max: 63 })), ("LATIN1", OK)] {
+        c.column.collation = Some(Collation { name: "C".into(), charset: Some(encoding.into()), deterministic: true });
+        assert_eq!(check_input(PG, &c, &fits), OK, "{encoding}");
+        assert_eq!(check_input(PG, &c, &over), want, "{encoding}");
+    }
 }
 
 #[test]
@@ -741,7 +782,10 @@ fn sql_server_sized_types_take_no_more_than_their_length() {
     }
     for ty in ["binary(2)", "varbinary(2)"] {
         let c = column(ty, ValueKind::Bytes, &[]);
-        assert_eq!(check_input(MS, &c, "0x"), OK, "{ty}");
+        for (text, stored) in [("0x", "0x0000"), ("0x01", "0x0100")] {
+            let want = if ty == "binary(2)" { Err(Invalid::Filled { stored: stored.into() }) } else { OK };
+            assert_eq!(check_input(MS, &c, text), want, "{ty} {text}");
+        }
         assert_eq!(check_input(MS, &c, "0x0102"), OK, "{ty}");
         assert_eq!(check_input(MS, &c, "0x010203"), bytes(2), "{ty}");
         let form = Err(Invalid::NotBytes { form: BytesForm::ZeroX });
@@ -810,6 +854,9 @@ fn sql_server_sized_types_take_no_more_than_their_length() {
 fn other_engines_keep_their_own_lengths() {
     let c = column("varbinary(2)", ValueKind::Bytes, &[]);
     assert_eq!(check_input(MY, &c, "0x010203"), OK);
+    let fixed = column("binary(2)", ValueKind::Bytes, &[]);
+    assert_eq!(check_input(MY, &fixed, "0x01"), Err(Invalid::Filled { stored: "0x0100".into() }));
+    assert_eq!(check_input(MY, &fixed, "0x0100"), OK);
     assert_eq!(check_input(Dialect::Sqlite, &c, "0x010203"), OK);
     assert_eq!(check_input(PG, &column("bytea", ValueKind::Bytes, &[]), "\\x010203"), OK);
     assert_eq!(check_input(PG, &column("varchar(2)", ValueKind::Text, &[]), "\u{1f600}a"), OK);

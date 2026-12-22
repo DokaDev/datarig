@@ -27,7 +27,6 @@ use datarig_core::engine::Version;
 use datarig_core::fault::Fault;
 use datarig_core::sql::complete::{Catalog, ColumnInfo, Relation};
 use datarig_core::sql::dialect::{Dialect, DollarQuotes};
-use datarig_core::sql::lexer::{Tok, lex_in};
 use mysql_async::prelude::{FromRow, Queryable};
 use mysql_async::{Conn, Row};
 use tokio::sync::mpsc::UnboundedSender;
@@ -312,24 +311,12 @@ async fn load_catalog(conn: &mut Conn, d: Dialect) -> Result<Catalog, DbError> {
     Ok(Catalog { schemas, relations })
 }
 
-/// The values of an `ENUM` column from its `COLUMN_TYPE` (`enum('a','it''s','b\\c')`: each
-/// value a string literal as the server of a session in dialect `d` writes it, in its default
-/// mode), in their order; `None` for another type, or one that does not read so.
+/// The values of an `ENUM` column from its `COLUMN_TYPE` ([`listed_labels`]); `None` for another
+/// type, or one that does not read so.
+///
+/// [`listed_labels`]: datarig_core::edit::listed_labels
 fn enum_values(column_type: &str, d: Dialect) -> Option<Vec<String>> {
-    let list = column_type.get(..5).filter(|p| p.eq_ignore_ascii_case("enum("))?;
-    let d = d.printed();
-    let body = column_type[list.len()..].strip_suffix(')')?;
-    let mut values = Vec::new();
-    let mut comma = true;
-    for t in lex_in(body, d).iter().filter(|t| !t.is_trivia()) {
-        match (comma, t.kind) {
-            (true, Tok::Str) => values.push(d.unquote_literal(t.text(body))?),
-            (false, Tok::Comma) => {}
-            _ => return None,
-        }
-        comma = !comma;
-    }
-    (!values.is_empty() && !comma).then_some(values)
+    datarig_core::edit::listed_labels(column_type, "enum", d)
 }
 
 #[cfg(test)]

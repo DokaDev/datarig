@@ -64,6 +64,7 @@
 "edit.pick.null" = "no value"
 "edit.pick.default" = "the column's default: {default}"
 "edit.invalid.not_label" = "not one of the column's values"
+"edit.invalid.label_written" = "the label is written {label}"
 "edit.invalid.not_whole_number" = "not a whole number"
 "edit.invalid.out_of_range" = "out of the range of {type_name}"
 "edit.invalid.not_number" = "not a number"
@@ -92,6 +93,7 @@
 "edit.invalid.too_many_bytes" = "takes more than {max} bytes in the column's code page"
 "edit.invalid.too_many_units" = "takes more than {max} UTF-16 code units (an emoji or another character outside the BMP takes two)"
 "edit.invalid.bytes_too_long" = "longer than {max} bytes"
+"edit.invalid.filled" = "the column would fill it up with zeros, as {stored}"
 "edit.nothing_pending" = "No pending changes"
 "edit.preview.title" = "Apply changes: {table}"
 "edit.preview.updates" = { one = "{count} update", other = "{count} updates" }

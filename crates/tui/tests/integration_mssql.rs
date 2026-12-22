@@ -1992,7 +1992,8 @@ async fn manual_commit_keeps_a_write_to_itself_until_it_is_committed() {
 
 /// A value SQL Server would store as another one is said at the cell, and one it stores as typed is
 /// taken, in a row and in a new one: `money` keeps four digits after the point, `datetime` steps
-/// of 1/300 s, `smalldatetime` minutes, a `char(n)` text padded to its length, and a type of the
+/// of 1/300 s, `smalldatetime` minutes, a `char(n)` text padded to its length, a `binary(n)` bytes
+/// filled up to it, a `uniqueidentifier` nothing after its digits, and a type of the
 /// user's what the type it is over does (#791). Makes tables `dbo.zz_kept_<n>` and types
 /// `dbo.zz_kept_…` and drops them (in `dbo`, which the tree test keeps folded).
 #[tokio::test(flavor = "multi_thread")]
@@ -2021,6 +2022,22 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("char(5)", "ab   ", Some("ab   ")),
         case("char(5)", "ab", Some("ab   ")),
         case("nchar(5)", "ab   ", Some("ab   ")),
+        // Filled up with zeros, and cut after the last digit.
+        case("binary(4)", "0x01", None),
+        case("binary(4)", "0x01000000", Some("0x01000000")),
+        case("varbinary(4)", "0x01", Some("0x01")),
+        case("uniqueidentifier", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11x", None),
+        case("uniqueidentifier", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", Some("A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11")),
+        // Braces around it are another spelling of the same value.
+        case(
+            "uniqueidentifier",
+            "{A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11}",
+            Some("A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"),
+        ),
+        case("uniqueidentifier", "{A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11}x", None),
+        case("dbo.zz_kept_fixed", "0x01", None),
+        case("dbo.zz_kept_fixed", "0x01000000", Some("0x01000000")),
+        case("dbo.zz_kept_guid", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11x", None),
         // A type of the user's is checked as the type it is over.
         case("dbo.zz_kept_whole", "32768", None),
         case("dbo.zz_kept_whole", "32767", Some("32767")),
@@ -2039,6 +2056,8 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         ("zz_kept_moment", "datetime2(3)"),
         ("zz_kept_money", "money"),
         ("zz_kept_single", "real"),
+        ("zz_kept_fixed", "binary(4)"),
+        ("zz_kept_guid", "uniqueidentifier"),
     ];
     let prefix = "dbo.zz_kept_";
     let mut drops: Vec<String> =

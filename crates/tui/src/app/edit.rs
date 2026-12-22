@@ -1691,6 +1691,9 @@ impl App {
         let Err(e) = checked else { return Ok(()) };
         let msg = match e {
             I::NotLabel => Label::EditInvalidNotLabel.into(),
+            I::LabelWritten { label } => {
+                Msg::EditInvalidLabelWritten { label: preview::literals::quoted_escaped(&label, preview::VALUE_W) }
+            }
             I::NotWholeNumber => Label::EditInvalidNotWholeNumber.into(),
             I::OutOfRange { type_name } => Msg::EditInvalidOutOfRange { type_name },
             I::NotNumber => Label::EditInvalidNotNumber.into(),
@@ -1728,6 +1731,7 @@ impl App {
             I::TooManyBytes { max } => Msg::EditInvalidTooManyBytes { max: max.to_string() },
             I::TooManyUnits { max } => Msg::EditInvalidTooManyUnits { max: max.to_string() },
             I::BytesTooLong { max } => Msg::EditInvalidBytesTooLong { max: max.to_string() },
+            I::Filled { stored } => Msg::EditInvalidFilled { stored: crate::text::clip(&stored, preview::VALUE_W) },
         };
         Err(self.i18n.msg(&msg).to_string())
     }

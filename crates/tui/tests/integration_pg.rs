@@ -3477,6 +3477,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let s = format!("zz_it_kept_{}", std::process::id());
     let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
     let d = |name: &str| format!("{s}.{name}");
+    let (full, letters): (&str, &str) = ("n".repeat(63).leak(), ("\u{e9}".repeat(31) + "x").leak());
     let cases = [
         case("jsonb", r#"{"a": 1, "a": 2}"#, None),
         case("jsonb", r#"{"b": {"a": 1, "a": 1}}"#, None),
@@ -3492,6 +3493,13 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("money", "1.23", Some("$1.23")),
         case("money", "$1.23", Some("$1.23")),
         case("money", "$1,234.50", Some("$1,234.50")),
+        // Cut to 63 bytes, never inside a character.
+        case("name", "n".repeat(64).leak(), None),
+        case("name", "\u{e9}".repeat(32).leak(), None),
+        case("name", full, Some(full)),
+        case("name", letters, Some(letters)),
+        case(&d("label"), "n".repeat(64).leak(), None),
+        case(&d("label"), full, Some(full)),
         // A domain is checked as the type it is over, through one between too.
         case(&d("code"), "abcd", None),
         case(&d("code"), "abc", Some("abc")),
@@ -3512,6 +3520,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         ("moment", "timestamp(3)".into()),
         ("doc", "jsonb".into()),
         ("cash", "money".into()),
+        ("label", "name".into()),
     ];
     let prefix = format!("{s}.t");
     let made = domains.iter().map(|(name, over)| format!("CREATE DOMAIN {} AS {over}", d(name)));
@@ -3557,4 +3566,38 @@ async fn a_statement_that_fails_after_its_first_rows_is_the_one_named() {
     let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
     assert_eq!(run, [StatementOutcome::Cancelled, StatementOutcome::NotRun]);
     app.dispatch(datarig_tui::app::action::Action::Quit);
+}
+
+/// In a database whose encoding is not UTF-8, a `name` keeps 63 bytes of that encoding, which the
+/// cell cannot count: it is left to the server, so one that fits is never refused. Makes database
+/// `zz_it_latin_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_fits_the_databases_encoding_is_taken() {
+    use stored_live::case;
+    let Some(url) = pg_url("a_name_that_fits_the_databases_encoding_is_taken") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let db = format!("zz_it_latin_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)")]);
+    pg_clean::run_fresh(&url, &format!("CREATE DATABASE {db} TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C'"))
+        .unwrap();
+    let (server, _) = url.rsplit_once('/').expect("a URL with a database");
+    let latin = format!("{server}/{db}");
+    let fits: &str = "\u{e9}".repeat(40).leak();
+    let cut: &str = "\u{e9}".repeat(63).leak();
+    let cases = [
+        case("name", fits, Some(fits)),
+        case("name", cut, Some(cut)),
+        // As before: the server cuts it, and the app does not know.
+        case("name", "\u{e9}".repeat(64).leak(), Some(cut)),
+    ];
+    for sql in stored_live::create("public.t", &cases, |_| "NULL") {
+        pg_clean::run_fresh(&latin, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let (mut app, mut rx) = app_with(&latin, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let wrong = stored_live::wrong(&mut app, &mut rx, "public.t", &cases).await;
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }

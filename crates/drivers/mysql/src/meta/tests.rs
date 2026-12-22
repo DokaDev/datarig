@@ -1,5 +1,6 @@
 use super::*;
 use datarig_core::sql::dialect::MySqlMode;
+use datarig_core::sql::lexer::{Tok, lex_in};
 
 /// `COLUMN_TYPE` of an `ENUM` as MySQL 8.4 writes it: a quote doubled, a backslash doubled.
 #[test]

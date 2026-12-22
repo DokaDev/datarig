@@ -122,6 +122,10 @@ input Pg "bytes too long": NotBytes { form: BackslashX }
 input MySql "bytes too long": ok
 input MariaDb "bytes too long": ok
 input Sqlite "bytes too long": ok
+input Pg "bytes short of a fixed length": NotBytes { form: BackslashX }
+input MySql "bytes short of a fixed length": Filled { stored: "0x0A000000" }
+input MariaDb "bytes short of a fixed length": Filled { stored: "0x0A000000" }
+input Sqlite "bytes short of a fixed length": ok
 input Pg "ASCII text in a type of a code page": ok
 input MySql "ASCII text in a type of a code page": ok
 input MariaDb "ASCII text in a type of a code page": ok
@@ -130,6 +134,10 @@ input Pg "uuid": NotUuid
 input MySql "uuid": ok
 input MariaDb "uuid": ok
 input Sqlite "uuid": ok
+input Pg "uuid with more after it": ok
+input MySql "uuid with more after it": ok
+input MariaDb "uuid with more after it": ok
+input Sqlite "uuid with more after it": ok
 input Pg "enum label": NotLabel
 input MySql "enum label": NotLabel
 input MariaDb "enum label": NotLabel
@@ -965,8 +973,10 @@ input SqlServer "text outside ASCII in a type of a code page": CodePage
 input SqlServer "text outside ASCII in a Unicode type": ok
 input SqlServer "unicode text too long in UTF-16 code units": TooManyUnits { max: 2 }
 input SqlServer "bytes too long": BytesTooLong { max: 1 }
+input SqlServer "bytes short of a fixed length": Filled { stored: "0x0A000000" }
 input SqlServer "ASCII text in a type of a code page": ok
 input SqlServer "uuid": ok
+input SqlServer "uuid with more after it": NotUuid
 input SqlServer "enum label": NotLabel
 input SqlServer "json": ok
 cells SqlServer "float": 0.1

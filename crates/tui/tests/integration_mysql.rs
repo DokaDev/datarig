@@ -2128,8 +2128,8 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
 
 /// A value MySQL or MariaDB would store as another one is said at the cell, and one it stores as typed
 /// is taken, in a row and in a new one: `0` in an `AUTO_INCREMENT` column (the next number, in a
-/// new row only), and MySQL's `json`, which keeps numbers as doubles and one of two equal keys
-/// (MariaDB's keeps the text). Makes tables `shop.zz_it_kept_<pid>_<n>` and drops them.
+/// new row only), a `binary(n)` (filled up with zeros), and MySQL's `json`, which keeps numbers as
+/// doubles and one of two equal keys (MariaDB's keeps the text). Makes tables `shop.zz_it_kept_<pid>_<n>` and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_value_the_server_would_change_is_said_at_the_cell() {
     use stored_live::{Case, case};
@@ -2140,6 +2140,16 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     let cases = [
         Case { ty: auto.into(), typed: "0", row: Some("0"), new: None },
         case(auto, "7", Some("7")),
+        case("binary(4)", "0x01", None),
+        case("binary(4)", "0x01000000", Some("0x01000000")),
+        case("varbinary(4)", "0x01", Some("0x01")),
+        // The same members: no other value.
+        case("set('a','b')", "b,a", Some("a,b")),
+        case("set('a','b')", "a,a", Some("a")),
+        case("set('a','b')", "", Some("")),
+        // Another spelling of a label, stored as the label is written.
+        case("set('a','b')", "B", None),
+        case("set('a','b')", "a,B", None),
         json(r#"{"a": 123456789012345678901234567890}"#, None),
         json(r#"{"a": 0.1000000000000000055}"#, None),
         json(r#"{"a": 1, "a": 2}"#, None),
