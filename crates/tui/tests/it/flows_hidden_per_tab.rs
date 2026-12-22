@@ -439,6 +439,39 @@ fn the_order_follows_the_tables_columns() {
     assert!(names(&h).iter().position(|n| n == "email") < names(&h).iter().position(|n| n == "nickname"));
 }
 
+/// `Space r R` also takes back an order that shows nothing now, one that only places a column not
+/// read at the moment: that column does not come back to its old place. A tab with no order of its
+/// own has none to take back, so the table's last one stays.
+#[test]
+fn an_order_of_a_column_not_read_now_is_taken_back_too() {
+    let state = State::new("order-unread");
+    let mut h = launch(&test_db_config(), &state);
+    let tab = users(&mut h);
+    let read = |h: &mut Harness, columns: &[&str]| {
+        h.app.dispatch(Action::RunStatement);
+        assert_eq!(runs(h).len(), 1);
+        answer_with(h, columns);
+        h.app.focus = Focus::Results;
+    };
+    go(&mut h, tab);
+    press_on(&mut h, 2, "g<");
+    assert_eq!(order(&h, tab), [2, 0, 1]);
+    read(&mut h, &["id", "email"]);
+    assert!(h.app.tab().grid.order().is_query(), "nothing moved among those read");
+    h.keys(" rR");
+    read(&mut h, &["id", "email", "nickname"]);
+    assert_eq!(order(&h, tab), [0, 1, 2], "it does not come back");
+    let other = new_tab(&mut h);
+    assert_eq!(order(&h, other), [0, 1, 2], "nor in a new tab");
+    // `other` moves a column; `tab`, in the query's order, has nothing to take back.
+    go(&mut h, other);
+    press_on(&mut h, 2, "g<");
+    go(&mut h, tab);
+    h.keys(" rR");
+    let last = new_tab(&mut h);
+    assert_eq!(order(&h, last), [2, 0, 1], "the last change");
+}
+
 /// More columns than an order is kept of: moved all the same, for the session, which is said once.
 #[test]
 fn an_order_of_too_many_columns_is_for_the_session() {

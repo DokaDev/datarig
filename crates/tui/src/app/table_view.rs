@@ -376,6 +376,16 @@ impl App {
         }
     }
 
+    /// The order kept of table tab `id`'s columns is taken back though its grid shows them in the
+    /// query's: what it still places are columns not read now, which would come back where it has
+    /// them. A tab without one of its own leaves its table's saved one.
+    pub(super) fn forget_unseen_order(&mut self, id: TabId) {
+        let own = self.tabs.get(id).and_then(|t| t.doc.columns.order.as_ref());
+        if own.is_some_and(|o| !o.is_empty()) {
+            self.keep_order(id);
+        }
+    }
+
     /// Table tab `id`'s view of its columns as `workspace.toml` keeps it: what it has of its
     /// own, each left out (the table's saved one then) only when it is the default and the
     /// table's saved one, as read, is too. An order of too many columns is left out.

@@ -16,6 +16,7 @@ impl App {
     /// `Space r R`: the columns in the query's order again.
     pub(super) fn reset_columns(&mut self) {
         if !self.reorder_columns(|g, _| g.set_order(ColOrder::default())) {
+            self.forget_unseen_order(self.tab().id);
             self.flash(Notice::new(Label::ResultsQueryOrder, Level::Info));
         }
     }
