@@ -40,7 +40,7 @@ This version is about the screens you use every day, on every database. The resu
   (`shop.status.id`) for a column of that name, so that column's values are remembered for the
   `earlier load` list as they should be.
 - On SQL Server and SQLite, the filter dialog sees that a condition with an `OR` or a function names
-  a column written in brackets (`[status]`): the few values such a filter loads are no longer
+  a column written in brackets (`[Status]`): the few values such a filter loads are no longer
   remembered as the column's values without a condition.
 - MySQL and MariaDB: a plan asked for as the first thing a tab does (`EXPLAIN` or its measured
   form) comes back as a plan also when the server is not the one the connection is set to. It
