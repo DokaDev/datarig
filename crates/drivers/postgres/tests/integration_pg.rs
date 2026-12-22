@@ -2060,7 +2060,8 @@ async fn cancel_request_stops_slow_function() {
         paging: PagingMode::Hold,
         tx: TxRule::Auto,
     });
-    // Cancel once the server runs it (a cancel that arrives before the statement is lost).
+    // Cancel once the server works on it: it shows the session as active while it parses the
+    // statement too, and a cancel that lands right after that is kept.
     started(&mut obs, &tag).await;
     let t0 = Instant::now();
     c.session.cancel();
@@ -9607,6 +9608,174 @@ async fn a_cancel_between_a_group_counts_preparation_and_its_run_is_kept() {
     assert_eq!(rows[0][0].as_deref(), Some("501"));
     q.session.send(DbCommand::ClosePortal { id: 9 });
     q.wait(|e| matches!(e, DbEvent::TxOpen(false)), 10).await;
+}
+
+/// Sends `cmd`, whose `Parse` holding `zz_gap` the server answers while `proxy` keeps the answer
+/// back, cancels then, and lets the answer through once the server took the cancel in: it found
+/// the session idle and stopped nothing there.
+async fn cancel_after_parse(proxy: &pg_proxy::Proxy, q: &Conn, cmd: DbCommand) {
+    proxy.fault_parse("zz_gap", pg_proxy::Fault::Hold);
+    q.session.send(cmd);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !proxy.answer_held() {
+        assert!(Instant::now() < deadline, "the server never answered the parse");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    q.session.cancel();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    proxy.hold_answers(false);
+}
+
+/// A run of `statements` under `tx`.
+fn run_of(id: u64, statements: &[&str], tx: TxRule) -> DbCommand {
+    let statements = statements.iter().map(|s| s.to_string()).collect();
+    DbCommand::Execute { max_rows: None, id, statements, paging: PagingMode::Hold, tx }
+}
+
+/// The user's cancel that reaches the server between a statement's parse and its run stops
+/// nothing there (the session is idle): the statement is not sent after it, and its run ends
+/// cancelled. Outside a transaction and in the user's block, which goes on; a write without rows
+/// writes nothing; a run of several statements goes no further; an `EXPLAIN ANALYZE` and a result
+/// read again in the user's block leave no savepoint of theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_between_a_statements_parse_and_its_run_is_kept() {
+    let Some(url) = pg_url("a_cancel_between_a_statements_parse_and_its_run_is_kept") else { return };
+    let (_schema, _end, s, _) = scratch(&url, "gap");
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let mut q = Conn::open(&proxy.url(&url), SessionRole::Query).await;
+    let read = "SELECT 1 AS zz_gap, pg_sleep(20)";
+    let write = format!("WITH zz_gap AS (SELECT 7 AS x) INSERT INTO {s}.t SELECT x FROM zz_gap");
+    let explain = "EXPLAIN ANALYZE SELECT 2 AS zz_gap, pg_sleep(20)";
+    let resume = |id| DbCommand::Resume {
+        max_rows: None,
+        id,
+        sql: "SELECT g AS zz_gap FROM generate_series(1, 100) g".into(),
+        skip: 10,
+        paging: PagingMode::Hold,
+    };
+    let mut id = 0;
+    for block in [false, true] {
+        if block {
+            assert!(matches!(q.run(1_000, "BEGIN").await, DbEvent::Done { .. }));
+            assert!(matches!(q.run(1_001, &format!("INSERT INTO {s}.t VALUES (1)")).await, DbEvent::Done { .. }));
+        }
+        let several = ["SELECT 1 AS zz_first", "SELECT 3 AS zz_gap, pg_sleep(20)", "SELECT 1 AS zz_last"];
+        type Make<'a> = Box<dyn Fn(u64) -> DbCommand + 'a>;
+        let runs: [(&str, Make<'_>); 5] = [
+            ("a read", Box::new(|id| run_of(id, &[read], TxRule::Auto))),
+            ("a write", Box::new(|id| run_of(id, &[&write], TxRule::Auto))),
+            ("a measure", Box::new(|id| run_of(id, &[explain], TxRule::Auto))),
+            ("a result read again", Box::new(resume)),
+            ("several", Box::new(|id| run_of(id, &several, TxRule::Auto))),
+        ];
+        for (what, cmd) in runs {
+            id += 1;
+            let before = proxy.pages_asked();
+            let t0 = Instant::now();
+            cancel_after_parse(&proxy, &q, cmd(id)).await;
+            let events = q.marked().await;
+            let ev = answer(&events);
+            assert!(
+                matches!(ev, DbEvent::Failed { error: DbError::Cancelled, cancelled: true, .. }),
+                "{what}, block {block}: {ev:?}"
+            );
+            assert!(t0.elapsed() < Duration::from_secs(10), "{what}, block {block}: {:?}", t0.elapsed());
+            // The first of several ran before the cancel.
+            let ran = proxy.pages_asked() - before;
+            assert_eq!(ran, usize::from(what == "several"), "{what}, block {block}: not sent after the cancel");
+            assert_eq!(q.value(2_000 + id, "SELECT 42").await, "42", "{what}, block {block}: the session goes on");
+        }
+        if block {
+            // No savepoint of the session's own is left in it, and what the user did stays.
+            for own in ["datarig_explain", "datarig_resume"] {
+                assert!(matches!(q.run(3_000, "SAVEPOINT zz_mine").await, DbEvent::Done { .. }));
+                let ev = q.run(3_001, &format!("RELEASE SAVEPOINT {own}")).await;
+                assert!(
+                    matches!(&ev, DbEvent::Failed { error: DbError::Server(m), .. } if m.text.contains(own)),
+                    "{ev:?}"
+                );
+                assert!(matches!(q.run(3_002, "ROLLBACK TO zz_mine").await, DbEvent::Done { .. }));
+            }
+            assert!(matches!(q.run(3_003, "COMMIT").await, DbEvent::Done { .. }));
+        }
+        let kept = q.value(3_004, &format!("SELECT coalesce(string_agg(x::text, ','), '') FROM {s}.t")).await;
+        assert_eq!(kept, if block { "1" } else { "" }, "the cancelled write wrote nothing");
+    }
+}
+
+/// The same with the statement cache off, where outside the user's block a transaction is open
+/// from the parse on: it is ended, also for a statement without rows, which is sent again as one
+/// that has none once that transaction ended: a cancel by then keeps it from being sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_after_a_parse_with_the_statement_cache_off_leaves_no_transaction() {
+    let Some(url) = pg_url("a_cancel_after_a_parse_with_the_statement_cache_off_leaves_no_transaction") else { return };
+    let (_schema, _end, s, tag) = scratch(&url, "gapoff");
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let (tx, rx) = unbounded_channel();
+    let o = ConnectOptions::new(PAGE, SessionRole::Query, &tag).dialer(dialer()).statement_cache(false);
+    let mut q = Conn { session: PgDriver.connect(&url_profile(&proxy.url(&url)), SessionRole::Query, o, tx), rx };
+    q.wait(|e| matches!(e, DbEvent::Connected), 10).await;
+    let mut obs = Conn::open(&url, SessionRole::Query).await;
+    let write = format!("WITH zz_gap AS (SELECT 7 AS x) INSERT INTO {s}.t SELECT x FROM zz_gap");
+    let cancelled = |events: &[DbEvent]| {
+        matches!(answer(events), DbEvent::Failed { error: DbError::Cancelled, cancelled: true, .. })
+    };
+    for (id, sql) in [(1, "SELECT 1 AS zz_gap, pg_sleep(20)"), (2, &*write)] {
+        cancel_after_parse(&proxy, &q, run_of(id, &[sql], TxRule::Auto)).await;
+        let events = q.marked().await;
+        assert!(cancelled(&events), "{sql}: {events:?}");
+        assert_eq!(session_state(&mut obs, id, &tag).await, ("idle".into(), "0".into()), "{sql}");
+    }
+    // Asked while that transaction is ended.
+    proxy.fault("ROLLBACK", pg_proxy::Fault::Hold);
+    q.session.send(run_of(3, &[&write], TxRule::Auto));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !proxy.answer_held() {
+        assert!(Instant::now() < deadline, "the transaction of the parse was never ended");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    q.session.cancel();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    proxy.hold_answers(false);
+    let events = q.marked().await;
+    assert!(cancelled(&events), "{events:?}");
+    assert_eq!(q.value(4, &format!("SELECT count(*) FROM {s}.t")).await, "0", "nothing was written");
+}
+
+/// The same under manual commit: a transaction opened for the run is rolled back, and one opened
+/// before it goes back to where the run began, what earlier runs did kept. The cancel may still
+/// be on its way then (a slow tunnel): that undo waits until the server took it in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_after_a_parse_undoes_only_its_run_under_manual_commit() {
+    let Some(url) = pg_url("a_cancel_after_a_parse_undoes_only_its_run_under_manual_commit") else { return };
+    let (_schema, _end, s, tag) = scratch(&url, "gapman");
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let (mut q, _, _obs) = open_cancel_dial(&proxy.url(&url), &tag, LaterDials::SlowWrite).await;
+    let insert = |x: u32| format!("INSERT INTO {s}.t VALUES ({x}) RETURNING x AS zz_gap");
+    let cancelled = |events: &[DbEvent]| {
+        matches!(answer(events), DbEvent::Failed { error: DbError::Cancelled, cancelled: true, .. })
+    };
+    // Each undo takes longer than the cancel is on its way, so one sent at once would meet it.
+    let slowly = |undo: &str| proxy.fault_start(undo, pg_proxy::Fault::Head(format!("SELECT pg_sleep(2); {undo}")));
+    slowly("ROLLBACK");
+    cancel_after_parse(&proxy, &q, run_of(1, &[&insert(1)], manual(&[true]))).await;
+    let events = q.marked().await;
+    assert!(cancelled(&events), "{events:?}");
+    let said = facts(&events);
+    assert!(said.contains(&"not kept 0".to_string()) && !said.contains(&"aborted true".to_string()), "{said:?}");
+    assert!(!proxy.fault_pending(), "rolled back");
+    // One opened before.
+    let events = q.manual(2, &[&insert(2)], &[true]).await;
+    assert_eq!(facts(&events), OPENED);
+    slowly("ROLLBACK TO SAVEPOINT");
+    cancel_after_parse(&proxy, &q, run_of(3, &[&insert(3)], manual(&[false]))).await;
+    let events = q.marked().await;
+    assert!(cancelled(&events), "{events:?}");
+    assert_eq!(facts(&events), ["run undone"]);
+    assert!(!proxy.fault_pending(), "undone");
+    assert_eq!(facts(&q.end_tx(4, true).await), ["Committed", "block false", "open false"]);
+    let kept = q.value(5, &format!("SELECT string_agg(x::text, ',') FROM {s}.t")).await;
+    assert_eq!(kept, "2", "only the cancelled runs are undone");
 }
 
 /// Every role's session says what the server is first and once, before anything else it says

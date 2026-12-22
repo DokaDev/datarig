@@ -444,6 +444,38 @@ async fn a_failed_export_ends_its_transaction() {
     }
 }
 
+/// The user's cancel that reaches the server between the export's parse and its first page stops
+/// nothing there (the session is idle): the statement is not run after it. In a transaction of its
+/// own, which is ended, and in the user's block, which goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_between_an_exports_parse_and_its_run_is_kept() {
+    let Some(url) = pg_url("a_cancel_between_an_exports_parse_and_its_run_is_kept") else { return };
+    let proxy = pg_proxy::Proxy::start(&pg_proxy::upstream(&url)).await;
+    let mut c = Conn::open(&proxy.url(&url), SessionRole::Query, false).await;
+    for block in [false, true] {
+        if block {
+            c.ok("BEGIN").await;
+        }
+        let before = proxy.pages_asked();
+        proxy.fault_parse("zz_gap", pg_proxy::Fault::Hold);
+        let (id, mut rx) = c.export("SELECT 1 AS zz_gap, pg_sleep(20)", ExportGuard::Confirmed, 2, 10);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !proxy.answer_held() {
+            assert!(Instant::now() < deadline, "the server never answered the parse");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        c.session.cancel();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        proxy.hold_answers(false);
+        drain(&mut rx).await;
+        let (result, cancelled) = c.exported(id).await;
+        assert!(matches!(result, Err(DbError::Cancelled)) && cancelled, "block {block}: {result:?}");
+        assert_eq!(proxy.pages_asked(), before, "block {block}: not run after the cancel");
+        assert_eq!(c.rows("SELECT 1").await, [[Some("1".into())]], "block {block}: the session goes on");
+    }
+    c.ok("COMMIT").await;
+}
+
 /// Behind a pooler in transaction mode (`DATARIG_TEST_POOLER_URL`): the export's statement, its
 /// pages and its COMMIT stay in one transaction, so on one server connection.
 #[tokio::test(flavor = "multi_thread")]

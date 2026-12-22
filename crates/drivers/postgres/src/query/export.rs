@@ -201,7 +201,9 @@ fn bounded_lock_wait() -> String {
 }
 
 /// `sql` parsed as the unnamed statement after `before` (a transaction's start), refused when it
-/// returns no rows (an export reads; nothing else runs).
+/// returns no rows (an export reads; nothing else runs). `Cancelled` when a cancel came by the
+/// time it was parsed: it found the session idle and stopped nothing, so the statement must not
+/// start after it.
 async fn prepared(
     client: &Client,
     link: &mut Link,
@@ -216,6 +218,7 @@ async fn prepared(
         client.forget_typeinfo_statements();
     }
     Ok(match stmt {
+        Ok(_) if env.cancel.asked() => Err(DbError::Cancelled),
         Ok(stmt) if stmt.columns().is_empty() => Err(DbError::NotSupported),
         Ok(stmt) => Ok(stmt),
         Err(e) => Err(count_error(&e)),
