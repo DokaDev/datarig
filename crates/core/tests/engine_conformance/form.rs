@@ -23,11 +23,11 @@ pub fn language_cases() -> Vec<Case<()>> {
             (Pg, "Sql(Postgres)"),
             (
                 MySql,
-                "Sql(MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false }))",
+                "Sql(MySql(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false, no_auto_value_on_zero: false }))",
             ),
             (
                 MariaDb,
-                "Sql(MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false }))",
+                "Sql(MariaDb(MySqlMode { ansi_quotes: false, no_backslash_escapes: false, dollar_quotes: NotRead, ignore_space: false, foreign_charset: false, no_auto_value_on_zero: false }))",
             ),
             (Sqlite, "Sql(Sqlite)"),
             (Engine::SqlServer, "Sql(Mssql)"),

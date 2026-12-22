@@ -10,6 +10,7 @@ const MODE: MySqlMode = MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 };
 /// MySQL's judge in the default mode.
 const MYSQL: Judge = Judge::mysql(MODE);
@@ -399,6 +400,7 @@ fn no_text_makes_the_classifier_panic() {
             dollar_quotes: DollarQuotes::Read,
             ignore_space: false,
             foreign_charset: false,
+            no_auto_value_on_zero: false,
         },
     ];
     let mut texts: Vec<&str> = CORPUS.iter().map(|(sql, _)| *sql).collect();

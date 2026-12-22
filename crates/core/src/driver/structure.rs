@@ -115,6 +115,10 @@ pub struct StructureColumn {
     /// `CREATE TYPE … FROM nvarchar(20)`), that type as the server writes it, with its length
     /// (`nvarchar(20)`); `None` for any other type, and where the driver does not read it.
     pub base_type: Option<String>,
+    /// For PostgreSQL's `money`, the amount 1234 as the server writes one (`$1,234.00`), by the
+    /// `lc_monetary` of the session that read the structure: how many digits it keeps after the
+    /// point, and how it writes the point. `None` for any other type.
+    pub money: Option<String>,
 }
 
 /// A text column's collation ([`StructureColumn::collation`]).

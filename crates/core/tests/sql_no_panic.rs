@@ -113,6 +113,7 @@ fn mysql_modes() -> Vec<MySqlMode> {
                 dollar_quotes,
                 ignore_space: bits & 4 != 0,
                 foreign_charset: false,
+                no_auto_value_on_zero: false,
             });
         }
     }
@@ -585,6 +586,7 @@ fn table_column(name: &str, kind: ValueKind) -> Option<TableColumn> {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     };
     Some(TableColumn { column, kind, exact: Exactness::Exact, repeated: false })
 }

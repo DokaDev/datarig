@@ -22,6 +22,7 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 /// Statements that all run (in this order; what they create they drop).
@@ -241,6 +242,7 @@ fn mysql_literals_and_names_read_back_as_written() {
         dollar_quotes: DollarQuotes::NotRead,
         ignore_space: false,
         foreign_charset: false,
+        no_auto_value_on_zero: false,
     });
     let texts = ["it's", "C:\\new", "\\", "\\'", "\\%_", "\u{1F418}"];
     let mut script = String::from("SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_BACKSLASH_ESCAPES');\n");

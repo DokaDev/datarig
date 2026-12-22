@@ -208,6 +208,7 @@ const MYSQL: Dialect = Dialect::MySql(MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 /// MySQL-ish text: `DELIMITER` lines (also ones that are not commands: in a statement, or not at
@@ -270,6 +271,7 @@ const MODES: [Dialect; 2] = [
         dollar_quotes: DollarQuotes::Read,
         ignore_space: false,
         foreign_charset: false,
+        no_auto_value_on_zero: false,
     }),
 ];
 

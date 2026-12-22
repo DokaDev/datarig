@@ -17,6 +17,8 @@ mod pg_clean;
 mod follow_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
+#[path = "stored_live/mod.rs"]
+mod stored_live;
 
 use datarig_core::config::Config;
 use datarig_core::driver::{PagingMode, TxRule};
@@ -3421,4 +3423,44 @@ async fn following_a_key_between_types_shows_the_rows_it_joins() {
     }
     app.dispatch(datarig_tui::app::action::Action::Quit);
     assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
+}
+
+/// A value PostgreSQL would store as another one is said at the cell, and one it stores as typed is
+/// taken, in a row and in a new one: `jsonb` keeps the last of two equal keys (and every digit of
+/// a number), `money` two digits after the point, `json` the text. Makes schema
+/// `zz_it_kept_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_the_server_would_change_is_said_at_the_cell() {
+    use stored_live::case;
+    let Some(url) = pg_url("a_value_the_server_would_change_is_said_at_the_cell") else { return };
+    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
+    let s = format!("zz_it_kept_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let cases = [
+        case("jsonb", r#"{"a": 1, "a": 2}"#, None),
+        case("jsonb", r#"{"b": {"a": 1, "a": 1}}"#, None),
+        case(
+            "jsonb",
+            r#"{"a": 123456789012345678901234567890.10}"#,
+            Some(r#"{"a": 123456789012345678901234567890.10}"#),
+        ),
+        case("jsonb", r#"[{"a": 1}, {"a": 1}]"#, Some(r#"[{"a": 1}, {"a": 1}]"#)),
+        case("json", r#"{"a": 1, "a": 2}"#, Some(r#"{"a": 1, "a": 2}"#)),
+        case("money", "1.239", None),
+        case("money", "$1.239", None),
+        case("money", "1.23", Some("$1.23")),
+        case("money", "$1.23", Some("$1.23")),
+        case("money", "$1,234.50", Some("$1,234.50")),
+    ];
+    let prefix = format!("{s}.t");
+    for sql in std::iter::once(format!("CREATE SCHEMA {s}")).chain(stored_live::create(&prefix, &cases, |_| "NULL")) {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let (mut app, mut rx) = app_with(&url, &pw);
+    let id = first(&app);
+    enter(&mut app);
+    pump(&mut app, &mut rx, 15, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let wrong = stored_live::wrong(&mut app, &mut rx, &prefix, &cases).await;
+    app.dispatch(datarig_tui::app::action::Action::Quit);
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }

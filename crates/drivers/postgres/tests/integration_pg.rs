@@ -491,6 +491,7 @@ async fn table_structure_reads_the_catalog_in_one_statement() {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     };
     assert_eq!(
         child.columns,

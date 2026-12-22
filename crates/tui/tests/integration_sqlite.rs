@@ -16,6 +16,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 mod follow_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
+#[path = "stored_live/mod.rs"]
+mod stored_live;
 
 /// A scratch folder, removed when dropped.
 struct Scratch(PathBuf);
@@ -1079,4 +1081,36 @@ async fn the_explorer_exports_tables_as_a_table_tab_does() {
     }
     let csv = std::fs::read_to_string(dir.0.join("job-csv").join("zz_k.csv")).unwrap();
     assert_eq!(csv.lines().count(), 1_201);
+}
+
+/// A value SQLite would store as another one is said at the cell, and one it stores as typed is taken,
+/// in a row and in a new one: a `NUMERIC` or `DECIMAL` column keeps a number as a 64-bit whole
+/// number or a double, a text column as typed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_the_library_would_change_is_said_at_the_cell() {
+    use stored_live::case;
+    let dir = Scratch::new("kept");
+    let cases = [
+        case("NUMERIC", "12345678901234567.89", None),
+        case("DECIMAL(20,2)", "12345678901234567.89", None),
+        case("NUMERIC", "12345678901234567890", None),
+        case("NUMERIC", "0.1000000000000000055", None),
+        case("NUMERIC", "9223372036854775807", Some("9223372036854775807")),
+        case("NUMERIC", "1.5", Some("1.5")),
+        case("DECIMAL(20,2)", "1234567890.12", Some("1234567890.12")),
+        case("TEXT", "12345678901234567.89", Some("12345678901234567.89")),
+        // A type SQLite does not know keeps text that reads as a number as one, `STRING` too.
+        case("STRING", "00123", None),
+        case("DATETIME", "0830", None),
+        case("STRING", "123", Some("123")),
+        case("STRING", "a0123", Some("a0123")),
+        case("VARCHAR(9)", "00123", Some("00123")),
+    ];
+    let path = dir.db(&format!("{};", stored_live::create("zz_kept_", &cases, |_| "NULL").join("; ")));
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let wrong = stored_live::wrong(&mut app, &mut rx, "zz_kept_", &cases).await;
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }

@@ -490,6 +490,7 @@ fn structure_column(c: &Column) -> StructureColumn {
         }),
         invisible: c.hidden,
         base_type: c.base_type.clone(),
+        money: None,
     }
 }
 

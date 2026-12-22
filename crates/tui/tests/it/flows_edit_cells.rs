@@ -2728,3 +2728,94 @@ fn the_first_set_of_a_failed_batch_is_read_only() {
     assert!(asked(&mut h).is_empty(), "nothing is asked for");
     assert!(matches!(edits(&h).target, Target::ReadOnly { .. }), "{:?}", edits(&h).target);
 }
+
+/// `shop.users` on MySQL, the nickname a `json` column, its structure read: two rows, the second's
+/// value one MySQL shows for a number it keeps as a double.
+fn mysql_json() -> Harness {
+    let rows =
+        vec![vec![s("1"), s("a@x"), s("{\"a\": 1}")], vec![s("2"), s("b@x"), s("{\"a\": 1.2345678901234566e29}")]];
+    let mut h = mysql_users_rows("UTC", "utf8mb4", ("json", ValueKind::Json), rows);
+    h.keys("le");
+    let mut st = mysql_users_structure();
+    st.columns[3].type_name = "json".into();
+    structure(&mut h, Ok(st));
+    h.key(KeyCode::Esc);
+    h.app.transient = None;
+    h.sent();
+    h
+}
+
+/// A value MySQL would keep as another one is told by every way one gets into the grid, with what
+/// would be stored: the cell editor, a paste over a cell, one value over a selection, and a new row.
+/// A row cloned with the values as read is taken as it is.
+#[test]
+fn a_value_the_server_would_change_is_told_whichever_way_it_comes_in() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::{EditAction, RowAt};
+    const LONG: &str = "{\"a\":123456789012345678901234567890}";
+    let why = "MySQL keeps the JSON number 123456789012345678901234567890 as a double, about \
+               1.23456789012346e29; in quotes it keeps every digit";
+    let told = |h: &Harness| -> Vec<(RowAt, usize)> {
+        let invalid = h.app.shown_invalid().expect("the changes are judged");
+        assert!(invalid.cells.values().all(|w| w.contains(why)), "{:?}", invalid.cells);
+        let mut cells: Vec<_> = invalid.cells.keys().copied().collect();
+        cells.sort();
+        cells
+    };
+    // The cell editor stays open, and says why.
+    let mut h = mysql_json();
+    h.keys("leddi");
+    h.app.handle_event(ratatui::crossterm::event::Event::Paste(LONG.into()));
+    h.key(KeyCode::Esc);
+    h.key(KeyCode::Enter);
+    assert_eq!(h.app.tab().cell_edit.as_ref().and_then(|e| e.error.clone()).as_deref(), Some(why));
+    assert!(edits(&h).batch.is_empty(), "not taken");
+    // Pasted over a cell, and one value over two rows.
+    for (keys, cells) in [("l", vec![RowAt::Read(0)]), ("lvj", vec![RowAt::Read(0), RowAt::Read(1)])] {
+        let mut h = mysql_json();
+        h.keys(keys);
+        h.app.handle_event(ratatui::crossterm::event::Event::Paste(LONG.into()));
+        assert_eq!(told(&h), cells.into_iter().map(|r| (r, 2)).collect::<Vec<_>>(), "{keys}");
+        // Not applied while it is there.
+        h.app.dispatch(Action::Edit(EditAction::Apply));
+        assert!(h.sent().is_empty() && h.app.ask.is_none(), "{keys}: nothing sent or asked");
+    }
+    // In a new row.
+    let mut h = mysql_json();
+    h.keys("o");
+    h.app.handle_event(ratatui::crossterm::event::Event::Paste(format!("9\tn@x\t{LONG}")));
+    assert!(matches!(told(&h)[..], [(RowAt::New(_), 2)]), "{:?}", told(&h));
+    // Cloned: the value as MySQL shows it, which it keeps.
+    let mut h = mysql_json();
+    h.keys("j");
+    h.app.dispatch(Action::Edit(EditAction::CloneRow));
+    assert_eq!(edits(&h).batch.drafts().len(), 1, "{:?}", said(&mut h));
+    assert_eq!(told(&h), [], "as read");
+}
+
+/// `0` in MySQL's `AUTO_INCREMENT` column: told in a new row, where the server stores the next number,
+/// unless the session's mode keeps it; taken in a row the table has.
+#[test]
+fn zero_in_an_auto_increment_column_is_told_in_a_new_row() {
+    use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
+    let new_row = |kept: bool| {
+        let mut h = mysql_json();
+        let mode = MySqlMode { no_auto_value_on_zero: kept, ..MySqlMode::default() };
+        h.db(DbEvent::Language(Language::Sql(Dialect::MySql(mode))));
+        h.keys("o");
+        h.app.handle_event(ratatui::crossterm::event::Event::Paste("0\tn@x\t[]".into()));
+        let cells = h.app.shown_invalid().expect("the changes are judged").cells.clone();
+        assert_eq!(edits(&h).batch.drafts().len(), 1);
+        cells.into_values().collect::<Vec<_>>()
+    };
+    let told = new_row(false);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("an AUTO_INCREMENT column stores the next number for 0 in a new row"), "{told:?}");
+    assert_eq!(new_row(true), Vec::<String>::new(), "NO_AUTO_VALUE_ON_ZERO");
+    let mut h = mysql_json();
+    h.keys("he");
+    clear(&mut h);
+    h.keys("0");
+    h.key(KeyCode::Enter);
+    assert_eq!(value(&h, 0, 0), Some(Value::Text("0".into())), "{:?}", said(&mut h));
+}

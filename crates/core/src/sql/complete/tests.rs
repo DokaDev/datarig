@@ -622,6 +622,7 @@ fn values_are_escaped_for_their_literal() {
             dollar_quotes: DollarQuotes::NotRead,
             ignore_space: false,
             foreign_charset: false,
+            no_auto_value_on_zero: false,
         })
     };
     let inserts = |d: Dialect, src: &str| -> Vec<String> {

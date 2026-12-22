@@ -28,6 +28,7 @@ fn users_structure() -> TableStructure {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     };
     let mut st = TableStructure::new(RelationKind::Table);
     st.columns = vec![col("id"), col("email")];

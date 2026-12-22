@@ -10,6 +10,7 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 fn column(type_name: &str, kind: ValueKind, labels: &[&str]) -> TableColumn {
@@ -24,6 +25,7 @@ fn column(type_name: &str, kind: ValueKind, labels: &[&str]) -> TableColumn {
             collation: None,
             invisible: false,
             base_type: None,
+            money: None,
         },
         kind,
         exact: Exactness::Exact,
@@ -770,8 +772,10 @@ fn sql_server_sized_types_take_no_more_than_their_length() {
     );
     let utf8 = over(mssql_text("zz_code", Some("65001")), "varchar(2)");
     assert_eq!(check_input(MS, &utf8, "\u{e9}\u{e9}"), Err(Invalid::TooManyBytes { max: 2 }));
-    let padded = over(mssql_text("zz_flag", Some("1252")), "char(2)");
+    let padded = over(mssql_text("zz_flag", Some("1252")), "char(3)");
     assert_eq!(check_input(MS, &padded, "a "), Err(Invalid::TrailingSpaces));
+    assert_eq!(check_input(MS, &padded, "a  "), OK, "filled, as the server shows it");
+    assert_eq!(check_input(MS, &padded, "a   "), Err(Invalid::TrailingSpaces));
     let long = over(mssql_text("zz_note", None), "nvarchar(max)");
     assert_eq!(check_input(MS, &long, &"\u{1f600}".repeat(5000)), OK);
     // Without the type it is over (not read): its length is not known, and left to the server.
@@ -827,4 +831,97 @@ fn a_number_typed_over_the_same_value_is_the_value_as_read() {
     // Not numbers: text as typed.
     same_table(PG, "text", ValueKind::Text, &[("5", "5", true), ("+5", "5", false)]);
     same_table(PG, "money", ValueKind::Decimal, &[("1.5", "$1.50", false)]);
+}
+
+/// What a server would store as another value is said with the value it would store, by the
+/// column's type; what the server shows for a value is taken as it is.
+#[test]
+fn a_value_the_server_would_change_is_told_with_what_it_would_store() {
+    const MS: Dialect = Dialect::Mssql;
+    let rounded = |ty: &str, stored: &str| Err(Invalid::Rounded { type_name: ty.into(), stored: stored.into() });
+    for ty in ["money", "smallmoney"] {
+        let cases =
+            [("1.23456", rounded(ty, "1.2346")), ("1.2345", OK), ("1.23450", OK), ("x", Err(Invalid::NotNumber))];
+        table(MS, ty, ValueKind::Decimal, &cases);
+    }
+    table(
+        MS,
+        "datetime",
+        ValueKind::Timestamp,
+        &[
+            ("2026-01-02 03:04:05.001", rounded("datetime", "2026-01-02 03:04:05.000")),
+            ("2026-01-02 03:04:05.000", OK),
+            ("2026-01-02 03:04:05.003", OK),
+            ("2026-01-02 03:04:05.007", OK),
+            ("2026-01-02 03:04:05.997", OK),
+            ("2026-01-02 03:04:05", OK),
+            ("2026-01-02 03:04:05.1234567", Err(Invalid::TooPrecise { digits: 3 })),
+            ("9999-12-31 23:59:59.999", range("datetime")),
+        ],
+    );
+    table(
+        MS,
+        "smalldatetime",
+        ValueKind::Timestamp,
+        &[("2026-01-02 03:04:45", rounded("smalldatetime", "2026-01-02 03:05:00")), ("2026-01-02 03:04:00", OK)],
+    );
+    table(MS, "datetime2(7)", ValueKind::Timestamp, &[("2026-01-02 03:04:05.0010001", OK)]);
+    let lite = Dialect::Sqlite;
+    for ty in ["NUMERIC", "DECIMAL(20,2)"] {
+        let cases = [
+            ("12345678901234567.89", rounded(ty, "12345678901234568")),
+            ("1234567890.12", OK),
+            ("1.50", OK),
+            ("007", OK),
+            ("1e400", range(ty)),
+            ("abc", OK),
+        ];
+        table(lite, ty, ValueKind::Other, &cases);
+    }
+    let number = Err(Invalid::AsNumber { type_name: "STRING".into(), stored: "123".into() });
+    table(lite, "STRING", ValueKind::Other, &[("00123", number), ("123", OK), ("1.50", OK), ("a0123", OK)]);
+    for ty in ["", "ANY"] {
+        table(lite, ty, ValueKind::Other, &[("00123", OK), ("12345678901234567.89", OK)]);
+    }
+    let twice = |ty: &str| Err(Invalid::KeyTwice { type_name: ty.into(), key: "a".into() });
+    let (two, long) = (r#"{"a": 1, "a": 2}"#, "[123456789012345678901234567890]");
+    table(PG, "jsonb", ValueKind::Json, &[(two, twice("jsonb")), (long, OK), (r#"{"b":1,  "a":2}"#, OK)]);
+    table(PG, "json", ValueKind::Json, &[(two, OK), (long, OK)]);
+    let about = Err(Invalid::JsonNumber {
+        number: "123456789012345678901234567890".into(),
+        stored: "1.23456789012346e29".into(),
+    });
+    table(MY, "json", ValueKind::Json, &[(two, twice("json")), (long, about), ("[1.50, 1e3]", OK)]);
+    let maria = Dialect::MariaDb(MySqlMode::default());
+    table(maria, "json", ValueKind::Json, &[(two, OK), (long, OK)]);
+    // `money` only where the server said how it writes one.
+    let mut money = column("money", ValueKind::Decimal, &[]);
+    assert_eq!(check_input(PG, &money, "1.239"), OK, "not known: left to the server");
+    money.column.money = Some("$1,234.00".into());
+    assert_eq!(check_input(PG, &money, "1.239"), rounded("money", "1.24"));
+    for kept in ["1.23", "$1.23", "$1,234.50", "1.230"] {
+        assert_eq!(check_input(PG, &money, kept), OK, "{kept}");
+    }
+}
+
+/// `0` in an `AUTO_INCREMENT` column of a new row is the next number, unless the session's mode
+/// keeps it; in a row the table has it is stored, and so is any other number.
+#[test]
+fn zero_in_an_auto_increment_column_is_told_in_a_new_row_only() {
+    const MS: Dialect = Dialect::Mssql;
+    let mut c = column("int", ValueKind::Integer, &[]);
+    c.column.fill = ColumnFill::AutoIncrement;
+    let kept = MySqlMode { no_auto_value_on_zero: true, ..MySqlMode::default() };
+    for d in [MY, Dialect::MariaDb(MySqlMode::default())] {
+        for zero in ["0", "-0", "+0", "000"] {
+            assert_eq!(check_new(d, &c, zero), Err(Invalid::NextNumber), "{zero}");
+            assert_eq!(check_input(d, &c, zero), OK, "{zero}: a row the table has");
+        }
+        assert_eq!(check_new(d, &c, "1"), OK);
+        assert_eq!(check_new(d, &c, "x"), Err(Invalid::NotWholeNumber));
+        assert_eq!(check_new(d, &column("int", ValueKind::Integer, &[]), "0"), OK, "another column");
+    }
+    for d in [Dialect::MySql(kept), Dialect::MariaDb(kept), PG, MS, Dialect::Sqlite] {
+        assert_eq!(check_new(d, &c, "0"), OK, "{d:?}");
+    }
 }

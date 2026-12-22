@@ -21,6 +21,7 @@ const MYSQL: Dialect = Dialect::MySql(MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 fn my(expression: &str, column: &str) -> Option<Vec<String>> {
@@ -102,6 +103,7 @@ fn mysql_clauses() {
         dollar_quotes: DollarQuotes::Read,
         ignore_space: false,
         foreign_charset: false,
+        no_auto_value_on_zero: false,
     });
     let found = check_values(ansi, &[check("`s` in (_utf8mb4'it\\'s')", &["s"])]);
     assert_eq!(found, vec![CheckValues { column: "s".into(), values: vec!["it's".into()] }]);

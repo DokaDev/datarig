@@ -158,7 +158,8 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
 - "not true or false", "not a UUID", "not one of the column's values"
 - "not a date (YYYY-MM-DD)", "not a date and time (YYYY-MM-DD HH:MM:SS)", "more than 3 digits of
   a second" (a PostgreSQL value with a time zone needs its offset, such as `+09`)
-- "longer than 20 characters", "ends in spaces, which a CHAR column drops" (MySQL)
+- "longer than 20 characters", "ends in spaces, which a CHAR column drops" (MySQL; on SQL Server
+  too, unless the spaces fill the column's length, as the server shows such a value)
 - "“ā” (U+0101) is not in code page 1252, which would store it as ? or as another character"
   (SQL Server: a `char`, `varchar` or `text` column whose code page lacks the character; the
   server would store `?` or a character like it and say nothing), "takes more than 20 bytes in
@@ -169,11 +170,30 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
   two)" (SQL Server: an `nchar` or `nvarchar` column) and "longer than 16 bytes" (SQL Server: a
   `binary` or `varbinary` column)
 - "not bytes as shown: \x and hexadecimal digits in pairs" (MySQL: `0x` and upper-case digits)
-- "real would store it rounded, as …" (a floating-point value must read back as typed)
+- "real would store it rounded, as …" (a floating-point value must read back as typed); the same
+  is said of a SQL Server `money` with more than four digits after the point, a `datetime` between
+  its steps of 1/300 s (it keeps thousandths that end in 0, 3 or 7) and a `smalldatetime` with
+  seconds, of a PostgreSQL `money` with more digits after the point than the server's
+  `lc_monetary` keeps (as it is when the table's structure is read: one set in the tab alone is
+  not seen), and of a number
+  in an SQLite `NUMERIC` or `DECIMAL` column that neither a 64-bit whole number nor a double holds
+- "STRING would store it as the number 123" (SQLite: a column of a type it does not know, such as
+  `STRING` or `DATETIME`, keeps text that reads as a number as one: `00123` would lose its zeros)
+- "the key 'a' is there twice, and jsonb keeps only one of them" (PostgreSQL's `jsonb` and MySQL's
+  `json`; PostgreSQL's and MariaDB's `json` keep the text)
+- "MySQL keeps the JSON number … as a double, about …; in quotes it keeps every digit" (a number
+  with more digits than a double holds). MySQL may also change a number that a double does hold, in
+  its last digit (about the sixteenth): one of 16 or 17 digits (`-969221.3102831673` is stored as
+  `-969221.3102831672`), or one with a large exponent. That is not refused, as a document with such
+  numbers could not be saved otherwise
+- "an AUTO_INCREMENT column stores the next number for 0 in a new row" (MySQL, MariaDB; not where
+  the session's `sql_mode` has `NO_AUTO_VALUE_ON_ZERO`, nor in a row the table has)
 - a MySQL `TIME` is typed `H:MM` or `H:MM:SS` (`838:59:59`, `-01:30:00`, `8:3:2`), or with days
   first (`1 10:00:00`), with no more digits of a second than the column keeps
 
-What the app cannot judge, such as a check constraint, is left to the server.
+Another way to write the same value is taken: `1.50` for `1.5`, `$1,234.50` for a `money`, blanks and
+the order of keys in JSON. What the app cannot judge, such as a check constraint, is left to the
+server.
 
 ## New rows
 

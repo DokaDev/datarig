@@ -333,6 +333,7 @@ fn structure(columns: &[&str], invisible: &[&str]) -> TableStructure {
             collation: None,
             invisible: invisible.contains(name),
             base_type: None,
+            money: None,
         })
         .collect();
     s.primary_key =

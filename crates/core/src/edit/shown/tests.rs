@@ -12,6 +12,7 @@ fn col(not_null: bool, default: Option<&str>, fill: ColumnFill) -> StructureColu
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     }
 }
 
@@ -22,6 +23,7 @@ const MY: Dialect = Dialect::MySql(MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 fn shown(d: Dialect, not_null: bool, default: Option<&str>) -> DefaultShown {

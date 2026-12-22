@@ -347,6 +347,7 @@ const MY: Dialect = Dialect::MySql(crate::sql::dialect::MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 /// The default rule compares names exactly (PostgreSQL); MySQL's never minds a column's case,

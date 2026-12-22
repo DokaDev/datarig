@@ -1609,7 +1609,7 @@ impl App {
                             let column = crate::text::escape_controls(&r.column);
                             Some(self.i18n.msg(&Msg::EditWhyColumnNotWhole { column, reason }).to_string())
                         }
-                        None => match self.typed_ok(d, tc, s) {
+                        None => match self.typed_ok(d, tc, s, matches!(at, RowAt::New(_))) {
                             Ok(()) => None,
                             Err(_) if s.is_empty() && !null.is_empty() => {
                                 Some(self.i18n.msg(&Msg::EditPasteEmptyValue { null: null.to_string() }).to_string())

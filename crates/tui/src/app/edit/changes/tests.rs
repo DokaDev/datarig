@@ -13,6 +13,7 @@ fn tcol(name: &str) -> Option<TableColumn> {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     };
     Some(TableColumn { column, kind: ValueKind::Text, exact: Exactness::Exact, repeated: false })
 }

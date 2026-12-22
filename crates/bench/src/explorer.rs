@@ -50,6 +50,7 @@ fn structure(s: usize, j: usize) -> Box<TableStructure> {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     };
     let mut st = TableStructure::new(RelationKind::Table);
     st.columns = ["id".to_string(), "event_at".into(), format!("events_{s:02}_{j:03}_ref"), "user_id".into()]

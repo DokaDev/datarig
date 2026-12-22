@@ -26,6 +26,7 @@ pub(super) const MODE: MySqlMode = MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 };
 
 /// MySQL's writer.

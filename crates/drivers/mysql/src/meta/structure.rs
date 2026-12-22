@@ -560,6 +560,7 @@ fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
         collation,
         invisible: has("INVISIBLE"),
         base_type: None,
+        money: None,
     }
 }
 

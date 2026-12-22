@@ -89,6 +89,7 @@ fn literals_open_by_dialect() {
             dollar_quotes: DollarQuotes::Read,
             ignore_space: false,
             foreign_charset: false,
+            no_auto_value_on_zero: false,
         })
     };
     assert_eq!(my(false, false).literal_open("", "'a'"), open(0, '\'', true));
@@ -135,6 +136,7 @@ fn literal_bodies_round_trip() {
             dollar_quotes: if bits & 4 != 0 { DollarQuotes::Read } else { DollarQuotes::NotRead },
             ignore_space: false,
             foreign_charset: false,
+            no_auto_value_on_zero: false,
         };
         dialects.push(Dialect::MySql(m));
     }
@@ -201,6 +203,7 @@ fn every_mode() -> Vec<MySqlMode> {
             dollar_quotes: if b & 4 != 0 { DollarQuotes::Read } else { DollarQuotes::NotRead },
             ignore_space: b & 8 != 0,
             foreign_charset: false,
+            no_auto_value_on_zero: false,
         })
         .collect()
 }

@@ -21,6 +21,7 @@ fn tcol(name: &str, kind: ValueKind) -> Option<TableColumn> {
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     };
     Some(TableColumn { column, kind, exact, repeated: false })
 }

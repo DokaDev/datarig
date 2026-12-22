@@ -379,6 +379,7 @@ const MYSQL: datarig_core::sql::dialect::Dialect =
         dollar_quotes: datarig_core::sql::dialect::DollarQuotes::NotRead,
         ignore_space: false,
         foreign_charset: false,
+        no_auto_value_on_zero: false,
     });
 
 fn mysql_editor(text: &str) -> Editor {
@@ -516,6 +517,7 @@ fn a_hint_on_a_statement_starting_with_a_dollar_is_checked_in_full() {
         dollar_quotes: DollarQuotes::Read,
         ignore_space: false,
         foreign_charset: false,
+        no_auto_value_on_zero: false,
     });
     let text = " \\G$$ $$\n;\n\nSELECT 2;\nSELECT 3;";
     let mut e = Editor::new(text);

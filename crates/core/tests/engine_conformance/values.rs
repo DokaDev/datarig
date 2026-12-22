@@ -35,6 +35,7 @@ pub fn input_in(d: Dialect, t: &Typed) -> String {
             collation: None,
             invisible: false,
             base_type: None,
+            money: None,
         },
         kind: t.kind,
         exact: Exactness::Exact,
@@ -280,6 +281,18 @@ pub fn input_cases() -> Vec<Case<Typed>> {
         Case {
             name: "char with trailing spaces",
             input: typed("char(3)", V::Text, "ab "),
+            expect: &[
+                (Pg, "ok"),
+                (MySql, "TrailingSpaces"),
+                (MariaDb, "TrailingSpaces"),
+                (Sqlite, "ok"),
+                // They fill the length, as the server shows such a value.
+                (Engine::SqlServer, "ok"),
+            ],
+        },
+        Case {
+            name: "char with trailing spaces short of its length",
+            input: typed("char(4)", V::Text, "ab "),
             expect: &[
                 (Pg, "ok"),
                 (MySql, "TrailingSpaces"),

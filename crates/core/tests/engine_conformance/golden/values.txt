@@ -102,6 +102,10 @@ input Pg "char with trailing spaces": ok
 input MySql "char with trailing spaces": TrailingSpaces
 input MariaDb "char with trailing spaces": TrailingSpaces
 input Sqlite "char with trailing spaces": ok
+input Pg "char with trailing spaces short of its length": ok
+input MySql "char with trailing spaces short of its length": TrailingSpaces
+input MariaDb "char with trailing spaces short of its length": TrailingSpaces
+input Sqlite "char with trailing spaces short of its length": ok
 input Pg "text outside ASCII in a type of a code page": ok
 input MySql "text outside ASCII in a type of a code page": ok
 input MariaDb "text outside ASCII in a type of a code page": ok
@@ -955,7 +959,8 @@ input SqlServer "mysql bytes": ok
 input SqlServer "bits": NotBits { form: Digits }
 input SqlServer "mysql bits": NotBits { form: Digits }
 input SqlServer "text too long": TooLong { max: 3 }
-input SqlServer "char with trailing spaces": TrailingSpaces
+input SqlServer "char with trailing spaces": ok
+input SqlServer "char with trailing spaces short of its length": TrailingSpaces
 input SqlServer "text outside ASCII in a type of a code page": CodePage
 input SqlServer "text outside ASCII in a Unicode type": ok
 input SqlServer "unicode text too long in UTF-16 code units": TooManyUnits { max: 2 }

@@ -65,6 +65,17 @@ pub enum Invalid {
     TooManyUnits { max: u32 },
     /// More than the `max` bytes a SQL Server `binary(n)` or `varbinary(n)` holds.
     BytesTooLong { max: u32 },
+    /// JSON with two members of one name (`key`) in an object: a binary JSON column of type
+    /// `type_name` (PostgreSQL's `jsonb`, MySQL's `json`) keeps only one of them.
+    KeyTwice { type_name: String, key: String },
+    /// JSON with a number MySQL keeps as a double that does not hold it: `stored`, to fifteen digits.
+    JsonNumber { number: String, stored: String },
+    /// Text SQLite keeps as the number `stored`, in a column whose type `type_name` does not say it
+    /// holds numbers (`00123` in a `STRING` one).
+    AsNumber { type_name: String, stored: String },
+    /// Zero in an `AUTO_INCREMENT` column of a new row, for which MySQL and MariaDB store the next
+    /// number ([`check_new`]).
+    NextNumber,
 }
 
 /// The form a result shows bytes in.
@@ -108,8 +119,16 @@ pub fn check_input(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invali
         ValueKind::Text => rules.text(c, text),
         ValueKind::Other => rules.other(c, text),
         ValueKind::Interval => rules.interval(c, text),
-        ValueKind::Json | ValueKind::Array(_) => Ok(()),
+        ValueKind::Json => rules.json(d, c, text),
+        ValueKind::Array(_) => Ok(()),
     }
+}
+
+/// [`check_input`] for a value of a new row (an `INSERT`), which a server may take otherwise than the
+/// same value of a row it has: MySQL's and MariaDB's `0` in an `AUTO_INCREMENT` column.
+pub fn check_new(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invalid> {
+    check_input(d, c, text)?;
+    d.engine().spec().values.input().new_row(d, c, text)
 }
 
 /// Whether `typed`, a value of table column `c`'s type ([`check_input`] takes it), is stored on
@@ -446,6 +465,8 @@ pub(crate) fn uuid(s: &str) -> bool {
     groups.len() == 5
         && groups.iter().zip([8, 4, 4, 4, 12]).all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit()))
 }
+
+pub(crate) mod stored;
 
 #[cfg(test)]
 mod tests;

@@ -8,6 +8,7 @@ const MY: Dialect = Dialect::MySql(datarig_core::sql::dialect::MySqlMode {
     dollar_quotes: DollarQuotes::NotRead,
     ignore_space: false,
     foreign_charset: false,
+    no_auto_value_on_zero: false,
 });
 
 fn meta(name: &str, ty: &str, kind: ValueKind) -> ColumnMeta {

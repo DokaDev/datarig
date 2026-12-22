@@ -86,6 +86,7 @@ fn column(not_null: bool, default: Option<&str>, fill: ColumnFill) -> StructureC
         collation: None,
         invisible: false,
         base_type: None,
+        money: None,
     }
 }
 

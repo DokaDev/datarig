@@ -1628,8 +1628,9 @@ impl App {
         };
         let text = self.tab().cell_edit.as_ref().map(CellEdit::text).unwrap_or_default();
         let d = self.tab_dialect(self.tab().id);
+        let new = cells.iter().any(|(at, _)| matches!(at, RowAt::New(_)));
         let target = self.target_style_refusal(cells.iter().map(|&(_, c)| c)).map(|m| self.i18n.msg(&m).to_string());
-        let checked = self.typed_whole(d, &text).and_then(|_| self.typed_ok(d, &c, &text));
+        let checked = self.typed_whole(d, &text).and_then(|_| self.typed_ok(d, &c, &text, new));
         if let Err(reason) = target.map_or(checked, Err) {
             if let Some(e) = self.tabs.active_mut().cell_edit.as_mut() {
                 e.error = Some(reason.clone());
@@ -1682,10 +1683,12 @@ impl App {
         Err(self.i18n.msg(&Msg::EditWhyColumnNotWhole { column, reason }).to_string())
     }
 
-    /// Whether `text` is a value of column `c`'s type in dialect `d`; why not, in words.
-    fn typed_ok(&self, d: Dialect, c: &TableColumn, text: &str) -> Result<(), String> {
+    /// Whether `text` is a value of column `c`'s type in dialect `d`, stored as typed (`new`: in a
+    /// new row); why not, in words.
+    fn typed_ok(&self, d: Dialect, c: &TableColumn, text: &str, new: bool) -> Result<(), String> {
         use Invalid as I;
-        let Err(e) = edit::check_input(d, c, text) else { return Ok(()) };
+        let checked = if new { edit::check_new(d, c, text) } else { edit::check_input(d, c, text) };
+        let Err(e) = checked else { return Ok(()) };
         let msg = match e {
             I::NotLabel => Label::EditInvalidNotLabel.into(),
             I::NotWholeNumber => Label::EditInvalidNotWholeNumber.into(),
@@ -1707,6 +1710,14 @@ impl App {
             I::BitCount { count, exact: false } => Msg::EditInvalidBitCountAtMost { bits: count.to_string() },
             I::TooLong { max } => Msg::EditInvalidTooLong { max: max.to_string() },
             I::Rounded { type_name, stored } => Msg::EditInvalidRounded { type_name, stored },
+            I::KeyTwice { type_name, key } => {
+                Msg::EditInvalidKeyTwice { key: preview::literals::quoted_escaped(&key, preview::VALUE_W), type_name }
+            }
+            I::JsonNumber { number, stored } => {
+                Msg::EditInvalidJsonNumber { number: crate::text::clip(&number, preview::VALUE_W), stored }
+            }
+            I::AsNumber { type_name, stored } => Msg::EditInvalidAsNumber { type_name, stored },
+            I::NextNumber => Label::EditInvalidNextNumber.into(),
             I::TrailingSpaces => Label::EditInvalidTrailingSpaces.into(),
             I::CodePage => Label::EditInvalidCodePage.into(),
             I::NotInCodePage { character, code_page } => Msg::EditInvalidNotInCodePage {
