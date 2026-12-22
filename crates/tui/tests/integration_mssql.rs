@@ -21,6 +21,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 #[path = "follow_live/mod.rs"]
 mod follow_live;
+#[path = "order_live/mod.rs"]
+mod order_live;
 
 /// The tests of this file run side by side (in CI). A read of the database's catalogue (the
 /// keys an app reads as it connects, the tree, a table's structure) gives up, after pauses of
@@ -1238,6 +1240,35 @@ async fn values_the_sessions_textsize_may_cut_are_never_used_as_whole() {
     let _ = std::fs::remove_dir_all(&dir);
     drop(app);
     setup(&url, &[DROP_TEXTSIZE]).await;
+}
+
+/// Drops the moved columns test's objects, when there.
+const DROP_ORDER: &str = "DROP TABLE IF EXISTS dbo.zz_order";
+
+/// Values typed, pasted, set to NULL and filled in a grid whose columns were moved (#365), one of
+/// them hidden, a new row and a row deleted, applied: each value is in the column it was put in on
+/// screen. Makes table `dbo.zz_order` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_in_moved_columns_go_where_they_show() {
+    let Some(url) = url("changes_in_moved_columns_go_where_they_show") else { return };
+    let _schema = SCHEMA.write().await;
+    let create = format!("CREATE TABLE dbo.zz_order ({})", order_live::columns("nvarchar(20)"));
+    setup(&url, &[DROP_ORDER, &create, &order_live::insert("dbo.zz_order")]).await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    order_live::changes_go_where_they_show(&mut app, &mut rx, "dbo.zz_order").await;
+    drop(app);
+    setup(&url, &[DROP_ORDER]).await;
 }
 
 /// Drops the Apply advice test's objects, when there.

@@ -26,6 +26,7 @@ pub mod animation;
 pub mod chart;
 pub mod chooser;
 pub mod cmdline;
+mod column_order;
 pub mod column_popup;
 pub mod command;
 mod conn;

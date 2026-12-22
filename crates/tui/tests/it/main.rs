@@ -14,6 +14,7 @@ mod common;
 mod app_flows;
 mod flows_cell_kinds;
 mod flows_chart;
+mod flows_column_order;
 mod flows_column_popup;
 mod flows_context;
 mod flows_ddl;

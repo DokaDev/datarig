@@ -21,7 +21,7 @@
 use super::menu::Off;
 use super::picker::Picker;
 use super::*;
-use crate::widgets::grid::Shape;
+use crate::widgets::grid::{ColSpan, Shape};
 use crate::widgets::list_picker::{Entry, ListPicker, Outcome};
 use crate::widgets::text_input::InputResult;
 use datarig_core::driver::structure::{ColumnFill, TableStructure};
@@ -713,7 +713,9 @@ impl App {
         let t = self.tabs.active_mut();
         let (grid, Some(rs)) = (&t.grid, shown_mut(&mut t.results, t.exec.view)) else { return };
         let (total, ncols) = (rs.rows.len(), rs.columns.len());
-        let (rows, cols) = grid.selection(total, ncols).unwrap_or((grid.row..grid.row + 1, grid.col..grid.col + 1));
+        let (rows, cols) =
+            grid.selection(total, ncols).unwrap_or_else(|| (grid.row..grid.row + 1, ColSpan::one(grid.col)));
+        let shown_cols = grid.shown_in(&cols);
         let unmark = !(grid.anchor.is_some() && grid.shape == Shape::Cols);
         let cells: Vec<(usize, usize)> = rs
             .edit
@@ -721,12 +723,12 @@ impl App {
             .rows()
             .filter(|(r, _)| rows.contains(r))
             .flat_map(|(r, e)| {
-                let marked = (e.delete && unmark).then_some((r, cols.start));
+                // The mark is the row's, whichever of its cells says so.
+                let marked = (e.delete && unmark).then_some((r, grid.col));
                 // The cells of the shown columns only: a hidden column's change stays.
-                e.set.keys().filter(|c| cols.contains(c) && grid.shown(**c)).map(move |c| (r, *c)).chain(marked)
+                e.set.keys().filter(|c| shown_cols.contains(c)).map(move |c| (r, *c)).chain(marked)
             })
             .collect();
-        let shown_cols = grid.shown_in(cols.clone());
         let new: Vec<(u64, usize)> = rows
             .filter_map(|r| match row_at(rs, r) {
                 Some(RowAt::New(id)) => Some(id),
@@ -1244,10 +1246,13 @@ impl App {
         Ok(CellsPlan::New { at, id, cells, c })
     }
 
-    /// The first column of `target` that takes a value in a new row; else why none does.
+    /// The first column of `target` on screen that takes a value in a new row (a hidden one only
+    /// when no shown one does); else why none does.
     fn insert_column(&self, target: &EditTarget, ncols: usize) -> Result<usize, Option<Notice>> {
-        (0..ncols)
-            .find(|&c| target.allows(c, Write::Insert).is_ok())
+        let takes = |c: &usize| target.allows(*c, Write::Insert).is_ok();
+        let shown = self.tab().grid.shown_cols(ncols).into_iter().find(takes);
+        shown
+            .or_else(|| (0..ncols).find(takes))
             .ok_or_else(|| Some(self.refused_notice(Label::EditWhyNoInsertColumn.into())))
     }
 

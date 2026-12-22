@@ -133,10 +133,11 @@ pub(crate) fn draw_inspector(app: &mut App, area: Rect, buf: &mut Buffer) {
             // Scrolled since (or the pointer's column gone): what was under the pointer is not
             // there any more.
             let hovered = match app.pointer_on {
-                Some(PointerOn::Detail(c)) => Some(c),
+                Some(PointerOn::Detail(c)) => Some(g.order().place(c)),
                 _ => None,
             };
-            if hovered.is_some_and(|c| first != app.detail.first || c < first || c >= first + list.height as usize) {
+            let lines = first..first + list.height as usize;
+            if hovered.is_some_and(|at| first != app.detail.first || !lines.contains(&at)) {
                 app.pointer_on = None;
             }
             app.detail.first = first;
@@ -248,12 +249,14 @@ fn draw_row(
     }
     let room = (bottom.saturating_sub(y)) as usize;
     let col = g.inspected().min(rs.columns.len().saturating_sub(1));
-    // As far as before, unless the grid's column went out of view; never past the last column.
+    // The columns are listed in the order shown, hidden ones in their places. As far as before,
+    // unless the grid's column went out of view; never past the last column.
+    let line = g.order().place(col);
     let mut first = app.detail.first;
-    if col < first {
-        first = col;
-    } else if col >= first + room {
-        first = col + 1 - room.max(1);
+    if line < first {
+        first = line;
+    } else if line >= first + room {
+        first = line + 1 - room.max(1);
     }
     let first = first.min(rs.columns.len().saturating_sub(room));
     let list = Rect::new(body.x, y, body.width, room.min(rs.columns.len() - first) as u16);
@@ -270,7 +273,8 @@ fn draw_row(
     let on = app.icons_on();
     // The grid's column as strong as the grid's own cell: the selection where the focus is.
     let focused = app.focus == crate::app::Focus::Inspector;
-    for (ci, column) in rs.columns.iter().enumerate().skip(first).take(room) {
+    for ci in g.order().cols(rs.columns.len()).skip(first).take(room) {
+        let column = &rs.columns[ci];
         let bg = if ci == col && focused {
             th.selection
         } else if ci == col {

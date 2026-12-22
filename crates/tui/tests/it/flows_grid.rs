@@ -870,7 +870,7 @@ fn the_row_number_gutter_selects_whole_rows() {
     left_at(&mut h, MouseEventKind::Up(MouseButton::Left), gx, dy + 1, none);
     let g = &h.app.tab().grid;
     assert_eq!((g.anchor, g.shape, g.row), (Some((1, 0)), datarig_tui::widgets::grid::Shape::Rows, 1));
-    assert_eq!(g.selection(8, 5), Some((1..2, 0..5)), "the whole row");
+    assert_eq!(selected(g, 8, 5), Some((1..2, vec![0, 1, 2, 3, 4])), "the whole row");
     h.keys("y");
     assert_eq!(ids(&clip.last().unwrap()), ["2"]);
     assert_eq!(clip.last().unwrap().split('\t').count(), 5, "every column");
@@ -910,7 +910,7 @@ fn a_header_selects_whole_columns() {
     left_at(&mut h, MouseEventKind::Down(MouseButton::Left), g[0].0 + 2, hy + 1, none);
     left_at(&mut h, MouseEventKind::Drag(MouseButton::Left), g[1].0 + 2, hy, none);
     left_at(&mut h, MouseEventKind::Up(MouseButton::Left), g[1].0 + 2, hy, none);
-    assert_eq!(h.app.tab().grid.selection(8, 5), Some((0..8, 0..2)));
+    assert_eq!(selected(&h.app.tab().grid, 8, 5), Some((0..8, vec![0, 1])));
     h.keys("y");
     let text = clip.last().unwrap();
     assert_eq!(text.lines().count(), 9, "header and eight rows");
@@ -960,7 +960,7 @@ fn the_wheel_during_a_gutter_drag_keeps_extending() {
     let none = KeyModifiers::NONE;
     left_at(&mut h, MouseEventKind::Down(MouseButton::Left), gx, dy, none);
     left_at(&mut h, MouseEventKind::Drag(MouseButton::Left), gx, dy + 2, none);
-    assert_eq!(h.app.tab().grid.selection(200, 1), Some((0..3, 0..1)));
+    assert_eq!(selected(&h.app.tab().grid, 200, 1), Some((0..3, vec![0])));
     left_at(&mut h, MouseEventKind::ScrollDown, gx, dy + 2, none);
     let (rows, _) = h.app.tab().grid.selection(200, 1).unwrap();
     assert!(rows.start == 0 && rows.end > 3, "extended: {rows:?}");

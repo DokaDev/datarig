@@ -164,6 +164,9 @@ Every pane that is not text input (explorer, results, vim Normal/Visual). Inside
 | `Space r a u` | `results.copy.all.update` | Copy all fetched rows: SQL UPDATE |  |
 | `Space r i` | `results.detail` | Result detail → show / hide |  |
 | `Space r I` | `results.detail_tab` | Result detail → Cell / Row |  |
+| `Space r <` | `grid.move_col_left` | Move the column left | ✓ |
+| `Space r >` | `grid.move_col_right` | Move the column right | ✓ |
+| `Space r R` | `grid.reset_cols` | Columns back in the query's order |  |
 | `Space r h` | `results.panel.toggle` | Results pane → hide / show |  |
 | `Space r z` | `results.panel.maximize` | Results pane → zoom (maximise) / restore |  |
 | `Space r +` | `results.panel.grow` | Results pane → taller | ✓ |
@@ -301,6 +304,10 @@ The result grid. The wheel scrolls the rows; a sideways wheel (a trackpad) or Sh
 | `v` | `grid.select` | Select a range of cells (again: cancel) |  |
 | `V` | `grid.select_rows` | Select whole rows (again: cancel) |  |
 | `Ctrl+A` | `grid.select_all` | Select every cell of the page |  |
+| `<` | `grid.move_col_left` | Move the column left | ✓ |
+| `>` | `grid.move_col_right` | Move the column right | ✓ |
+| `g <` | `grid.move_col_first` | Move the column to the front |  |
+| `g >` | `grid.move_col_last` | Move the column to the end |  |
 | `/` | `grid.search` | Search the fetched rows forward (a regular expression) |  |
 | `?` | `grid.search_back` | Search the fetched rows backward (a regular expression) |  |
 | `e` | `edit.cell` | Edit the cell (the selected cells of one column) |  |

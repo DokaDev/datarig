@@ -4,12 +4,10 @@ use super::*;
 /// wide right of a gutter that ends at column 4, scrolled `x_off`, the cursor on `col`.
 fn laid_out(widths: &[usize], view: u16, x_off: usize, col: usize) -> GridState {
     let mut g = GridState { x_off, col, view_w: view, gutter_x: (0, 4), ..GridState::default() };
-    let mut end = 0;
     for w in widths {
-        g.col_x.push(end);
-        end += w + 3;
+        g.col_at.push((g.row_w, g.row_w + w + 3));
+        g.row_w += w + 3;
     }
-    g.col_x.push(end);
     g
 }
 
@@ -354,5 +352,212 @@ mod kinds {
         let cells = drawn(&mut result(), &mut st, &DARK, on);
         assert_eq!(fg(&cells[0]), by_kind(&DARK));
         assert_eq!(Some(cells[0][NUMBER].bg), DARK.range.bg);
+    }
+}
+
+/// The order of the columns on screen ([`ColOrder`]).
+mod order {
+    use super::*;
+    use datarig_core::driver::ValueKind;
+    use datarig_i18n::Lang;
+
+    /// Numbers that look random, the same ones each time.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 33) as usize) % n
+        }
+
+        fn order(&mut self, n: usize) -> ColOrder {
+            let mut at: Vec<usize> = (0..n).collect();
+            for i in (1..n).rev() {
+                at.swap(i, self.below(i + 1));
+            }
+            ColOrder::new(at).unwrap()
+        }
+    }
+
+    /// `rows` rows of `n` columns; column `c` is named `c<c>`, its value in row `r` is `r<r>c<c>`.
+    fn result(rows: usize, n: usize) -> ResultSet {
+        let cols = (0..n).map(|c| ColumnMeta::new(format!("c{c}"), "text".into(), ValueKind::Text, None)).collect();
+        let rows = (0..rows).map(|r| (0..n).map(|c| Some(format!("r{r}c{c}"))).collect()).collect();
+        ResultSet::in_memory(cols, rows, false, "NULL")
+    }
+
+    fn draw(rs: &mut ResultSet, g: &mut GridState, w: u16) -> Buffer {
+        let area = Rect::new(0, 0, w, 8);
+        let mut buf = Buffer::empty(area);
+        render(rs, g, area, &mut buf, &I18n::new(Lang::En), true, Look::default());
+        buf
+    }
+
+    fn text(buf: &Buffer, y: u16, from: u16, to: u16) -> String {
+        (from..to).map(|x| buf[(x, y)].symbol()).collect()
+    }
+
+    fn at(order: &ColOrder, n: usize) -> Vec<usize> {
+        order.cols(n).collect()
+    }
+
+    #[test]
+    fn an_order_holds_each_column_once() {
+        for bad in [vec![0, 0], vec![0, 2], vec![1], vec![2, 1, 1]] {
+            assert_eq!(ColOrder::new(bad.clone()), None, "{bad:?}");
+        }
+        assert!(ColOrder::new(vec![0, 1, 2]).unwrap().is_query(), "the query's order is no order of its own");
+        let o = ColOrder::new(vec![2, 0, 1]).unwrap();
+        assert!(!o.is_query());
+        assert_eq!((0..3).map(|c| o.place(c)).collect::<Vec<_>>(), [1, 2, 0]);
+        assert_eq!(at(&o, 3), [2, 0, 1]);
+        // Of a result with more or fewer columns: still each of its columns once.
+        assert_eq!(at(&o, 5), [2, 0, 1, 3, 4]);
+        assert_eq!(at(&o, 2), [0, 1]);
+    }
+
+    /// In any order, with any columns hidden and any view: the column a click on the screen gives
+    /// is the one drawn there (its header, its value), and the columns between two clicks are the
+    /// ones selected, marked and taken.
+    #[test]
+    fn what_a_place_on_screen_gives_is_what_is_drawn_there() {
+        let mut dice = Dice(367);
+        for round in 0..400 {
+            let n = 1 + dice.below(9);
+            let mut rs = result(4, n);
+            let mut g = GridState::default();
+            g.set_order(dice.order(n));
+            let mut hidden: Vec<bool> = (0..n).map(|_| dice.below(3) == 0).collect();
+            hidden[dice.below(n)] = false;
+            g.set_hidden(hidden.clone(), n);
+            let shown: Vec<usize> = at(g.order(), n).into_iter().filter(|&c| !hidden[c]).collect();
+            g.go_to(dice.below(4), shown[dice.below(shown.len())]);
+            let w = [14, 30, 90][dice.below(3)];
+            let buf = draw(&mut rs, &mut g, w);
+            let hits = g.hit_cols.clone();
+            assert!(hits.iter().any(|h| h.2 == g.col), "{round}: the cursor's column is on screen");
+            // Side by side on screen, as the shown columns are in the order.
+            let drawn: Vec<usize> = hits.iter().map(|h| h.2).collect();
+            assert!(shown.windows(drawn.len()).any(|s| s == drawn), "{round}: {drawn:?} of {shown:?}");
+            for &(a, b, c) in hits.iter().filter(|h| g.cut_col != Some(h.2) && h.1 - h.0 >= 8) {
+                assert_eq!(text(&buf, g.header_y, a + 2, a + 4), format!("c{c}"), "{round}");
+                for r in 0..4 {
+                    let y = g.data_y + r as u16;
+                    assert_eq!(text(&buf, y, a + 2, a + 6), format!("r{r}c{c}"), "{round}");
+                    assert_eq!(g.cell_at(b - 1, y, 4), Some((r, c)), "{round}");
+                }
+                assert_eq!(g.header_col(a + 2, g.header_y), Some(c), "{round}");
+            }
+            // From one column to another: those between them on screen, whichever came first.
+            let (i, j) = (dice.below(shown.len()), dice.below(shown.len()));
+            let between = &shown[i.min(j)..=i.max(j)];
+            g.shape = [Shape::Cells, Shape::Cols][dice.below(2)];
+            g.anchor = Some((0, shown[i]));
+            g.go_to(3, shown[j]);
+            let (_, cols) = g.selection(4, n).unwrap();
+            assert_eq!(g.shown_in(&cols), between, "{round}: what a copy takes");
+            assert_eq!(cols.first(), Some(between[0]), "{round}: where a paste starts");
+            let buf = draw(&mut rs, &mut g, 90);
+            let range = theme::cur().range.bg;
+            for &(a, _, c) in &g.hit_cols {
+                let marked = Some(buf[(a + 2, g.data_y + 1)].bg) == range;
+                assert_eq!(marked, between.contains(&c), "{round}: column {c} marked");
+                assert_eq!(g.in_range((1, c), 4, n), between.contains(&c), "{round}: column {c} in range");
+            }
+        }
+    }
+
+    #[test]
+    fn the_cursor_moves_as_the_columns_are_on_screen() {
+        let mut g = GridState::default();
+        g.set_order(ColOrder::new(vec![3, 1, 0, 2]).unwrap());
+        g.set_hidden(vec![false, true, false, false], 4);
+        assert_eq!((g.first_shown(4), g.last_shown(4)), (Some(3), Some(2)));
+        g.go_to(0, 3);
+        g.move_col(1, 4);
+        assert_eq!(g.col, 0, "the hidden one stepped over");
+        g.move_col(1, 4);
+        assert_eq!(g.col, 2);
+        g.move_col(1, 4);
+        assert_eq!(g.col, 2, "the last one");
+        g.move_col(-9, 4);
+        assert_eq!(g.col, 3);
+        // Off a hidden column: the next one right of it on screen.
+        assert_eq!(g.nearest_shown(1, 4), Some(0));
+        assert_eq!(g.shown_from(0, 4), [0, 2], "a paste there goes right on screen");
+    }
+
+    /// `<`, `>`, `g <`, `g >`: past the next column shown, never past an end; the cursor stays on
+    /// its column, the result's columns are never touched.
+    #[test]
+    fn a_column_moves_past_the_shown_ones() {
+        let mut g = GridState::default();
+        g.set_hidden(vec![false, false, true, false, false], 5);
+        g.go_to(0, 1);
+        let rev = g.vis_rev;
+        assert!(g.move_cols(ColMove::Right, 5));
+        assert_eq!((at(g.order(), 5), g.col), (vec![0, 2, 3, 1, 4], 1), "past the hidden one too");
+        assert!(g.vis_rev > rev, "what waits on the columns shown no longer holds");
+        assert!(g.move_cols(ColMove::Right, 5));
+        assert_eq!(at(g.order(), 5), [0, 2, 3, 4, 1]);
+        let rev = g.vis_rev;
+        assert!(!g.move_cols(ColMove::Right, 5), "at the end");
+        assert_eq!(g.vis_rev, rev);
+        assert!(g.move_cols(ColMove::First, 5));
+        assert_eq!(at(g.order(), 5), [1, 0, 2, 3, 4]);
+        assert!(!g.move_cols(ColMove::Left, 5) && !g.move_cols(ColMove::First, 5));
+        assert!(g.move_cols(ColMove::Right, 5));
+        assert!(g.order().is_query(), "moved back by hand: the query's order again");
+        // A selection of cells goes: other columns would be between its ends.
+        g.anchor = Some((2, 4));
+        assert!(g.move_cols(ColMove::Last, 5));
+        assert_eq!((g.anchor, g.col), (None, 1));
+    }
+
+    /// The columns selected whole move together, a hidden one between them with them, and stay
+    /// selected; whichever end the cursor is on.
+    #[test]
+    fn the_columns_selected_whole_move_together() {
+        for (anchor, cursor) in [(1, 3), (3, 1)] {
+            let mut g = GridState::default();
+            g.set_hidden(vec![false, false, true, false, false, false], 6);
+            g.select_whole(Shape::Cols, (0, anchor), false);
+            g.go_to(0, cursor);
+            assert!(g.move_cols(ColMove::Right, 6));
+            assert_eq!(at(g.order(), 6), [0, 4, 1, 2, 3, 5]);
+            assert_eq!((g.anchor, g.col), (Some((0, anchor)), cursor));
+            let (_, cols) = g.selection(9, 6).unwrap();
+            assert_eq!(cols.iter().collect::<Vec<_>>(), [1, 2, 3]);
+            assert!(g.move_cols(ColMove::Left, 6));
+            assert!(g.order().is_query());
+            assert!(g.move_cols(ColMove::Last, 6));
+            assert_eq!(at(g.order(), 6), [0, 4, 5, 1, 2, 3]);
+            assert!(!g.move_cols(ColMove::Last, 6) && !g.move_cols(ColMove::Right, 6));
+        }
+    }
+
+    /// Past an edge of the view a drag goes on to the next column on screen.
+    #[test]
+    fn a_drag_past_an_edge_goes_on_as_on_screen() {
+        let mut rs = result(4, 6);
+        let mut g = GridState::default();
+        g.set_order(ColOrder::new(vec![5, 3, 1, 0, 2, 4]).unwrap());
+        g.go_to(0, 5);
+        draw(&mut rs, &mut g, 24);
+        let last = g.hit_cols.last().unwrap().2;
+        let next = g.shown_after(last, 6).unwrap();
+        assert_eq!(g.drag_target(200, g.data_y, 4, 6).1, next);
+        let mut seen = vec![g.col];
+        for _ in 0..40 {
+            g.col = g.drag_edge(60).unwrap();
+            if seen.last() != Some(&g.col) {
+                seen.push(g.col);
+            }
+            draw(&mut rs, &mut g, 24);
+        }
+        let order = at(g.order(), 6);
+        let places: Vec<usize> = seen.iter().map(|c| order.iter().position(|o| o == c).unwrap()).collect();
+        assert!(places.windows(2).all(|p| p[0] < p[1]), "{seen:?} on screen from left to right");
+        assert_eq!(seen.last(), Some(&4), "as far as the last one on screen");
     }
 }

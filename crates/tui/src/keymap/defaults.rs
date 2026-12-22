@@ -424,6 +424,11 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Grid, "v", "grid.select"),
     (Grid, "V", "grid.select_rows"),
     (Grid, "ctrl+a", "grid.select_all"),
+    // move the cursor's column (the columns selected whole) on screen: a step, or to an end
+    (Grid, "<", "grid.move_col_left"),
+    (Grid, ">", "grid.move_col_right"),
+    (Grid, "g <", "grid.move_col_first"),
+    (Grid, "g >", "grid.move_col_last"),
     // search the fetched rows; while a search is on (`grid.matches`) `n`/`N` go to its matches
     // and `Esc` ends it, `n` is the next page again after that
     (Grid, "/", "grid.search"),
@@ -490,6 +495,9 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Grid, "z", "results.panel.maximize"),
     (Grid, "+", "results.panel.grow"),
     (Grid, "-", "results.panel.shrink"),
+    (Nav, "space r <", "grid.move_col_left"),
+    (Nav, "space r >", "grid.move_col_right"),
+    (Nav, "space r R", "grid.reset_cols"),
     (Nav, "space r h", "results.panel.toggle"),
     (Nav, "space r z", "results.panel.maximize"),
     (Nav, "space r +", "results.panel.grow"),

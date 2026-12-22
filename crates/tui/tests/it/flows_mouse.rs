@@ -135,7 +135,7 @@ fn dragging_past_the_grids_edges_scrolls_that_way() {
     let last_whole = |h: &Harness| {
         let g = &h.app.tab().grid;
         let end = g.x_off + g.view_w as usize;
-        (0..g.col_x.len() - 1).rev().find(|&c| g.col_x[c] >= g.x_off && g.col_x[c + 1] <= end).unwrap()
+        (0..g.col_at.len()).rev().find(|&c| g.col_at[c].0 >= g.x_off && g.col_at[c].1 <= end).unwrap()
     };
     // Past the right edge: the view moves four characters a drag event, the cursor on the
     // last column whole on screen (no jump of whole columns); past the top: one row up.
@@ -158,7 +158,7 @@ fn dragging_past_the_grids_edges_scrolls_that_way() {
     h.draw(100, 30);
     let g = &h.app.tab().grid;
     assert_eq!(g.x_off, 8);
-    let first_whole = (0..g.col_x.len() - 1).find(|&c| g.col_x[c] >= g.x_off).unwrap();
+    let first_whole = (0..g.col_at.len()).find(|&c| g.col_at[c].0 >= g.x_off).unwrap();
     assert_eq!(g.col, first_whole);
     // (Another cell: a second press on the same one would be a double click.)
     let h_pos = cell_pos(&h, 3, h.app.tab().grid.hit_cols[0].2);

@@ -898,8 +898,8 @@ fn a_new_rows_defaults_show_what_the_server_puts_there() {
         // At 80x24 the pane's edge cuts it off.
         assert!(w == 80 || line.contains("<default: upper("), "{w}x{hh}: {line:?}");
         // The column is wide enough for all of it.
-        let x = &h.app.tab().grid.col_x;
-        assert_eq!(x[3] - x[2] - 3, "<default: upper('x'::text)>".len(), "{w}x{hh}");
+        let (from, to) = h.app.tab().grid.col_at[2];
+        assert_eq!(to - from - 3, "<default: upper('x'::text)>".len(), "{w}x{hh}");
     }
     let mut h = ready_with(Lang::En, all_shown());
     h.keys("o");
@@ -1030,11 +1030,11 @@ fn a_new_rows_default_under_the_right_edge_is_marked() {
     let buf = t.backend().buffer();
     let g = &h.app.tab().grid;
     let right = g.gutter_x.1 + g.view_w;
-    let tx = g.gutter_x.1 as usize + g.col_x[2] - g.x_off + 2;
+    let tx = g.gutter_x.1 as usize + g.col_at[2].0 - g.x_off + 2;
     assert!(
-        tx < right as usize && tx + g.col_x[3] - g.col_x[2] - 3 > right as usize,
+        tx < right as usize && tx + g.col_at[2].1 - g.col_at[2].0 - 3 > right as usize,
         "the column is cut: text at {tx}, edge {right}, {:?}, {:?}",
-        g.col_x,
+        g.col_at,
         row_text(buf, g.data_y + 1)
     );
     let y = g.data_y + 1;

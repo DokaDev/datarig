@@ -629,8 +629,16 @@ impl App {
         };
         last.format = Some(pasted.format);
         // A first line that names the columns it lands in, in order, is a header: skipped.
-        let header = !keep_header && pasted.rows.len() > 1 && self.names_columns(&pasted.rows[0]);
+        let first = pasted.rows.first().filter(|_| !keep_header && pasted.rows.len() > 1);
+        let header = first.is_some_and(|line| self.names_columns(line));
         last.header = header;
+        // One that names other columns than those is a header too, of rows that would land in the
+        // wrong columns: refused (`space d V` then pastes every line as values).
+        if !header && let Some(reason) = first.and_then(|line| self.header_elsewhere(line)) {
+            last.header = true;
+            self.paste_not_done(Some(last), again);
+            return self.paste_refused(reason);
+        }
         let rows = if header { &pasted.rows[1..] } else { &pasted.rows[..] };
         self.paste_rows(target, rows, Some(pasted.format), None, Some(last), again, header);
     }
@@ -640,13 +648,60 @@ impl App {
     fn names_columns(&self, line: &[Value]) -> bool {
         let t = self.tab();
         let Some(rs) = rows_of(t) else { return false };
-        let c0 = t.grid.selection(rs.rows.len(), rs.columns.len()).map_or(t.grid.col, |(_, c)| c.start);
+        let sel = t.grid.selection(rs.rows.len(), rs.columns.len());
+        let c0 = sel.and_then(|(_, c)| c.first()).unwrap_or(t.grid.col);
         // The shown columns from there: a hidden one is no column a paste lands in.
-        let cols: Vec<usize> = t.grid.shown_cols(rs.columns.len()).into_iter().filter(|&c| c >= c0).collect();
+        let cols = t.grid.shown_from(c0, rs.columns.len());
         line.iter().enumerate().all(|(k, v)| match v {
             Value::Text(s) => cols.get(k).and_then(|&c| rs.columns.get(c)).is_some_and(|c| c.meta.name == *s),
             _ => false,
         })
+    }
+
+    /// Why a paste is refused whose first line `line` is two or more names of the active tab's
+    /// shown result's columns, but not of those it lands in, in their order on screen
+    /// ([`App::names_columns`]): its rows would go into other columns by place, which a server
+    /// takes without a word when their types agree. It says what differs: a column that is
+    /// hidden, where the paste starts, or the order. `None` for any other line.
+    fn header_elsewhere(&self, line: &[Value]) -> Option<Refusal> {
+        let t = self.tab();
+        let (rs, g) = (rows_of(t)?, &t.grid);
+        let name = |v: &Value| match v {
+            Value::Text(s) => rs.columns.iter().any(|c| c.meta.name == *s).then(|| s.clone()),
+            _ => None,
+        };
+        let names: Vec<String> = line.iter().map(name).collect::<Option<_>>()?;
+        if names.len() < 2 {
+            return None;
+        }
+        let ncols = rs.columns.len();
+        let of = |name: &str| (0..ncols).filter(|&c| rs.columns[c].meta.name == name).collect::<Vec<_>>();
+        let named = |cols: &[usize]| {
+            cols.len() >= names.len() && names.iter().zip(cols).all(|(n, &c)| rs.columns[c].meta.name == *n)
+        };
+        let said = |long: Msg, short: Msg| (self.i18n.msg(&long).to_string(), Some(self.i18n.msg(&short).to_string()));
+        if let Some(n) = names.iter().find(|n| !of(n).into_iter().any(|c| g.shown(c))) {
+            let column = crate::text::escape_controls(n);
+            let key = self.key_for(Action::Table(super::super::table_filter::TableAction::BarColumns), Ctx::Grid);
+            return Some(said(
+                Msg::EditPasteHeaderHidden { column: column.clone(), key: key.clone() },
+                Msg::EditPasteHeaderHiddenShort { column, key },
+            ));
+        }
+        let starts = of(&names[0]);
+        if starts.iter().any(|&c| named(&g.shown_from(c, ncols))) {
+            let column = crate::text::escape_controls(&names[0]);
+            return Some(said(
+                Msg::EditPasteHeaderStart { column: column.clone() },
+                Msg::EditPasteHeaderStartShort { column },
+            ));
+        }
+        let query = |from: usize| (from..ncols).filter(|&c| g.shown(c)).collect::<Vec<_>>();
+        if !g.order().is_query() && starts.iter().any(|&c| named(&query(c))) {
+            let key = self.key_for(Action::Grid(GridAction::ResetCols), Ctx::Grid);
+            return Some(said(Msg::EditPasteHeaderMoved { key: key.clone() }, Msg::EditPasteHeaderMovedShort { key }));
+        }
+        Some(said(Label::EditPasteHeaderOrder.into(), Label::EditPasteHeaderOrderShort.into()))
     }
 
     /// Paste `rows` (read as `format`; `None`: cells copied in a grid) on the active tab's shown
@@ -916,7 +971,8 @@ impl App {
         if generated > 0 {
             more.push(i18n.msg(&Msg::EditPasteRowsGenerated { count: generated as u64 }).to_string());
         }
-        let (named, count) = match bad.iter().min() {
+        let first = bad.iter().min_by_key(|&&&(at, c)| (at, t.grid.order().place(c)));
+        let (named, count) = match first {
             Some(&&(at, c)) => {
                 let rs = rows_of(t);
                 let row = rs.map_or_else(|| "?".into(), |rs| self.row_name(rs, at));
@@ -1169,13 +1225,14 @@ impl App {
         let (h, w) = (pasted.len(), pasted.first().map_or(0, Vec::len));
         let many = sel.as_ref().is_some_and(|(r, c)| r.len() * c.len() > 1);
         let one = h == 1 && w == 1;
-        let (r0, c0) = sel.as_ref().map_or((t.grid.row, t.grid.col), |(r, c)| (r.start, c.start));
+        let r0 = sel.as_ref().map_or(t.grid.row, |(r, _)| r.start);
+        let c0 = sel.as_ref().and_then(|(_, c)| c.first()).unwrap_or(t.grid.col);
         // The columns a paste lands in are the shown ones: a hidden column is never written.
         // One value fills the selection's shown cells; a block goes at its corner, its columns
-        // on the shown columns from there.
-        let room: Vec<usize> = t.grid.shown_cols(ncols).into_iter().filter(|&c| c >= c0).collect();
+        // on the shown columns from there on, as they are on screen.
+        let room = t.grid.shown_from(c0, ncols);
         let (rows, cols): (Range<usize>, Vec<usize>) = match &sel {
-            Some((r, c)) if one && many => (r.clone(), t.grid.shown_in(c.clone())),
+            Some((r, c)) if one && many => (r.clone(), t.grid.shown_in(c)),
             _ => (r0..r0 + h, room.iter().copied().take(w).collect()),
         };
         // The pasted value of row `r`, column `k` of `cols`.
@@ -1417,7 +1474,9 @@ impl App {
             })
             .collect();
         let pairs: Vec<(usize, usize)> = map.iter().enumerate().filter_map(|(j, c)| c.map(|c| (j, c))).collect();
-        let first_col = pairs.iter().map(|&(_, c)| c).min().unwrap_or(0);
+        // The leftmost of them on screen.
+        let on_screen = |c: &usize| (!t.grid.shown(*c), t.grid.order().place(*c));
+        let first_col = pairs.iter().map(|&(_, c)| c).min_by_key(on_screen).unwrap_or(0);
         Ok(PastePlan {
             ops: PasteOps { width: ncols, add, ..PasteOps::default() },
             styled: Vec::new(),

@@ -1068,17 +1068,19 @@ fn a_header_line_naming_the_columns_is_skipped_and_space_d_capital_v_keeps_it() 
     assert!(said(&mut h).starts_with("Pasted as CSV"));
 }
 
+/// A first line with any other text is values. One that names the columns from another one on is
+/// a header of rows that would land one column off: refused.
 #[test]
 fn a_first_line_that_is_not_the_columns_names_is_pasted() {
     let mut h = ready(Lang::En);
-    // Other names, or the names from another column on: values.
     paste(&mut h, "mail\tnickname\nx@x\tbo\n");
     assert_eq!(pending(&h, 0, 1), Some(t("mail")));
     h.keys("u");
     h.keys("h");
     paste(&mut h, "email\tnickname\n1\tx@x\n");
-    assert_eq!(pending(&h, 0, 1), Some(t("nickname")), "not the names of the columns from the cursor");
-    h.keys("u");
+    assert_eq!((pending(&h, 0, 0), pending(&h, 0, 1)), (None, None), "not from the cursor's column");
+    let why = said(&mut h);
+    assert_eq!(why, "Not pasted: the first line starts with email: put the cursor on that column, then paste again");
     // A single line is never a header.
     h.keys("l");
     paste(&mut h, "email\tnickname\n");

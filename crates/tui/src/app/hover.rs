@@ -158,13 +158,15 @@ impl App {
     /// The column of the inspector's Row tab drawn at (x, y), if one is there.
     pub(super) fn detail_entry_at(&self, x: u16, y: u16) -> Option<usize> {
         let l = self.layout.detail_list;
-        let columns = match (self.peek_rows(), &self.tab().results) {
-            (Some((rs, _)), _) => rs.columns.len(),
-            (None, Results::Rows(rs)) => rs.columns.len(),
+        let t = self.tab();
+        let (columns, order) = match (self.peek_rows(), &t.results) {
+            (Some((rs, g)), _) => (rs.columns.len(), g.order()),
+            (None, Results::Rows(rs)) => (rs.columns.len(), t.grid.order()),
             _ => return None,
         };
-        let at = l.contains(Position::new(x, y)).then(|| self.detail.first + usize::from(y - l.y));
-        at.filter(|c| *c < columns)
+        // Its lines are the columns in the order shown.
+        let line = l.contains(Position::new(x, y)).then(|| self.detail.first + usize::from(y - l.y));
+        line.filter(|at| *at < columns).map(|at| order.at(at))
     }
 
     /// The peek's cell drawn at (x, y), unless it is its cursor's.

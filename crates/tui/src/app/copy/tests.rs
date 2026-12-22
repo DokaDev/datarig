@@ -1,10 +1,10 @@
 use super::*;
 
 #[test]
-fn a_range_is_the_rectangle_between_anchor_and_cursor() {
-    assert_eq!(range((2, 1), (4, 3)), (2..5, 1..4));
-    assert_eq!(range((4, 3), (2, 1)), (2..5, 1..4), "either direction");
-    assert_eq!(range((0, 0), (0, 0)), (0..1, 0..1), "one cell");
+fn a_range_takes_the_rows_between_anchor_and_cursor() {
+    assert_eq!(rows_between(2, 4), 2..5);
+    assert_eq!(rows_between(4, 2), 2..5, "either direction");
+    assert_eq!(rows_between(0, 0), 0..1, "one row");
 }
 
 #[test]
