@@ -18,7 +18,7 @@ use crate::driver::{
     StorageClass, ValueKind,
 };
 use crate::edit::input::{self, TypeName, stored};
-use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
+use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
 use crate::monitor::action::{
@@ -890,8 +890,42 @@ const PG_YEAR_DIGITS: RangeInclusive<usize> = 4..=7;
 /// The digits of a second PostgreSQL keeps when the type says none.
 const PG_FRACTION_DIGITS: u32 = 6;
 
-/// The bytes a `name` keeps: `NAMEDATALEN` (64) less the one that ends it.
+/// The types whose values the checks judge whole, as `format_type` names them without a length. The
+/// server says what it stores of any other (an array, a range, `inet`, `interval`, `money`, whose
+/// text it reads by its settings, a type of an extension).
+const PG_CHECKED: &[&str] = &[
+    "smallint",
+    "integer",
+    "bigint",
+    "oid",
+    "numeric",
+    "real",
+    "double precision",
+    "boolean",
+    "text",
+    "character varying",
+    "character",
+    "name",
+    "bytea",
+    "bit",
+    "bit varying",
+    "date",
+    "time without time zone",
+    "time with time zone",
+    "timestamp without time zone",
+    "timestamp with time zone",
+    "json",
+    "jsonb",
+    "uuid",
+];
+
+/// The bytes of a `name` (`NAMEDATALEN` less the one that ends it, as servers are built).
 const PG_NAME_BYTES: u32 = 63;
+
+/// Whether the database of `name` column `c` is known to keep text as UTF-8.
+fn in_utf8(c: &TableColumn) -> bool {
+    c.column.collation.as_ref().is_some_and(|k| k.charset.as_deref() == Some("UTF8"))
+}
 
 impl InputRules for PgInput {
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
@@ -1003,8 +1037,7 @@ impl InputRules for PgInput {
     /// one not known, how many bytes it takes is not either, and it is left to the server.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(c.column.checked_type());
-        let utf8 = c.column.collation.as_ref().is_some_and(|k| k.charset.as_deref() == Some("UTF8"));
-        if ty.name == "name" && utf8 && s.len() > PG_NAME_BYTES as usize {
+        if ty.name == "name" && in_utf8(c) && s.len() > PG_NAME_BYTES as usize {
             return Err(Invalid::BytesTooLong { max: PG_NAME_BYTES });
         }
         input::text_length(&ty, s)
@@ -1030,6 +1063,32 @@ impl InputRules for PgInput {
     /// Stored as in a row the table has.
     fn new_row(&self, _: Dialect, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Ok(())
+    }
+
+    fn checked_by(&self, c: &TableColumn) -> CheckedBy {
+        let ty = TypeName::read(c.column.checked_type());
+        // A type of the database's own may be named like a built-in one: it is of no kind.
+        let built_in = c.kind != ValueKind::Other || ty.name == "uuid";
+        // Its bytes are not known in another encoding.
+        let counted = ty.name != "name" || in_utf8(c);
+        if built_in && counted && PG_CHECKED.contains(&ty.name.as_str()) { CheckedBy::App } else { CheckedBy::Server }
+    }
+
+    fn day_ends_at_24(&self) -> bool {
+        true
+    }
+
+    fn keeps_nul(&self) -> bool {
+        false
+    }
+
+    fn bytes_form(&self) -> BytesForm {
+        BytesForm::BackslashX
+    }
+
+    /// None: `jsonb` keeps every digit.
+    fn unsure_numbers(&self, _: Dialect, _: &TableColumn, _: &str) -> Vec<String> {
+        Vec::new()
     }
 
     /// Whole numbers and floats by value; a `numeric` by value with a precision, else keeping

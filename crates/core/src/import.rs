@@ -1,6 +1,7 @@
 //! Importing a file into a table: the rows of a delimited text file (CSV, TSV), read a piece at a
-//! time so that a file of any size can be read ([`Reader`]), and which of its columns goes where
-//! ([`Mapping`]).
+//! time so that a file of any size can be read ([`Reader`]), which of its columns goes where
+//! ([`Mapping`]), whether the table takes each value as it is ([`Checker`]), and the statements that
+//! put the rows into it ([`Statements`]).
 //!
 //! It reads what [`crate::export`] writes. Nothing is guessed or repaired: a row of another
 //! width than the first, a line end that is a lone carriage return, a quote left open and text
@@ -16,8 +17,12 @@
 //!   takes it for a row of empty values.
 
 mod columns;
+mod statements;
+mod values;
 
-pub use columns::{Mapping, NotATarget, SameName, Target, TargetColumn};
+pub use columns::{Mapping, NotATarget, NotFilled, SameName, Target, TargetColumn};
+pub use statements::{STATEMENT_BYTES, Statement, Statements, StoredElse};
+pub use values::{Checker, Found, Line, MOST_PROBLEMS, MOST_SHOWN, NotReady, Problem, Unfit, Unsure};
 
 use std::hash::Hasher as _;
 use std::io::{self, Read};

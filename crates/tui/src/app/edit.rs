@@ -1690,6 +1690,7 @@ impl App {
         let checked = if new { edit::check_new(d, c, text) } else { edit::check_input(d, c, text) };
         let Err(e) = checked else { return Ok(()) };
         let msg = match e {
+            I::Nul => Label::EditInvalidNul.into(),
             I::NotLabel => Label::EditInvalidNotLabel.into(),
             I::LabelWritten { label } => {
                 Msg::EditInvalidLabelWritten { label: preview::literals::quoted_escaped(&label, preview::VALUE_W) }

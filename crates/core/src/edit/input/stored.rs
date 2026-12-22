@@ -144,7 +144,7 @@ fn double(s: &str) -> Option<String> {
 /// the nearest double in the last digit, also of one it shows itself: that is not said, else a
 /// document with such numbers could not be saved at all.
 pub(crate) fn json(text: &str, type_name: &str, doubles: bool) -> Result<(), Invalid> {
-    let Ok(doc) = json::parse(text) else { return Ok(()) };
+    let Ok(doc) = json::parse_any(text) else { return Ok(()) };
     for v in &doc.values {
         match v {
             Json::Object(members) if members.len() > 1 => {
@@ -152,6 +152,9 @@ pub(crate) fn json(text: &str, type_name: &str, doubles: bool) -> Result<(), Inv
                 if let Some((key, _)) = members.iter().find(|(k, _)| !seen.insert(k)) {
                     return Err(Invalid::KeyTwice { type_name: type_name.to_string(), key: key.clone() });
                 }
+            }
+            Json::Number(_, value) if doubles && value.is_infinite() => {
+                return Err(Invalid::OutOfRange { type_name: type_name.to_string() });
             }
             Json::Number(n, _) if doubles => {
                 let whole = !n.contains(['.', 'e', 'E']) && (n.parse::<i64>().is_ok() || n.parse::<u64>().is_ok());
@@ -168,6 +171,31 @@ pub(crate) fn json(text: &str, type_name: &str, doubles: bool) -> Result<(), Inv
         }
     }
     Ok(())
+}
+
+/// The numbers of JSON `text` that MySQL may store with another last digit though a double holds
+/// them ([`json`] takes them). It reads exactly a 64-bit whole number, and one whose digits, the
+/// point left out, are a whole number of no more than 2^53 with a power of ten of no more than 22
+/// either way (both are doubles, and so one step rounds). Any other goes through a quick reading
+/// that may be off the nearest double. Which are, is not worked out: every one that may be is here.
+pub(crate) fn json_unsure(text: &str) -> Vec<String> {
+    let Ok(doc) = json::parse_any(text) else { return Vec::new() };
+    let exact = |n: &str| {
+        if !n.contains(['.', 'e', 'E']) && (n.parse::<i64>().is_ok() || n.parse::<u64>().is_ok()) {
+            return true;
+        }
+        let (mantissa, exp) = n.split_once(['e', 'E']).unwrap_or((n, "0"));
+        let mantissa = mantissa.strip_prefix('-').unwrap_or(mantissa);
+        let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits = format!("{int}{frac}").parse::<u64>().is_ok_and(|d| d <= 1 << f64::MANTISSA_DIGITS);
+        let power = exp.parse::<i64>().ok().and_then(|e| e.checked_sub(frac.len() as i64));
+        digits && power.is_some_and(|p| p.abs() <= 22)
+    };
+    let number = |v: &Json| match v {
+        Json::Number(n, _) if !exact(n) => Some(n.clone()),
+        _ => None,
+    };
+    doc.values.iter().filter_map(number).collect()
 }
 
 /// PostgreSQL's `money` of text `s`, on a server that writes the amount 1234 as `sample`

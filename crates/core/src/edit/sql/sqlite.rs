@@ -156,6 +156,15 @@ impl EditSql for Sqlite {
         let vals: Vec<&str> = cells.iter().map(|(_, v)| v.as_str()).collect();
         format!("INSERT INTO {} ({}) VALUES ({})", self.table(t), cols.join(", "), vals.join(", "))
     }
+
+    fn insert_rows(&self, t: &TableRef, columns: &[&TableColumn], back: &[&TableColumn]) -> Option<(String, String)> {
+        super::plain_rows(self, t, columns, back)
+    }
+
+    /// As many as the servers take well: there is no round trip to save.
+    fn most_rows(&self) -> usize {
+        1000
+    }
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use crate::driver::{
     ColumnMeta, EditFormat, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass, ValueKind,
 };
 use crate::edit::input::{self, TypeName, stored};
-use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
+use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, TableColumn};
 use crate::export::keyset::{NotKeyset, expanded};
 use crate::export::{self, Kind, NotWhole, Refused, Rule, SqlCells, SqlColumn, fixed_offset};
 use crate::profile::session::Wait;
@@ -728,6 +728,50 @@ const FAMILY_YEAR_DIGITS: RangeInclusive<usize> = 4..=4;
 /// The digits of a second the family keeps when the type says none.
 const FAMILY_FRACTION_DIGITS: u32 = 0;
 
+/// The types whose values the checks judge whole (`json` is MySQL's, `uuid` MariaDB's).
+const FAMILY_CHECKED: &[&str] = &[
+    "tinyint",
+    "smallint",
+    "mediumint",
+    "int",
+    "bigint",
+    "year",
+    "decimal",
+    "float",
+    "double",
+    "date",
+    "datetime",
+    "timestamp",
+    "time",
+    "char",
+    "varchar",
+    "tinytext",
+    "text",
+    "mediumtext",
+    "longtext",
+    "set",
+    "binary",
+    "varbinary",
+    "tinyblob",
+    "blob",
+    "mediumblob",
+    "longblob",
+    "bit",
+    "json",
+    "uuid",
+];
+
+/// No more than the `bytes` a `BLOB` or a `TEXT` of each size holds.
+fn family_bytes(ty: &TypeName, bytes: usize) -> Result<(), Invalid> {
+    let max: u32 = match ty.name.as_str() {
+        "tinyblob" | "tinytext" => 0xff,
+        "blob" | "text" => 0xffff,
+        "mediumblob" | "mediumtext" => 0xff_ffff,
+        _ => return Ok(()),
+    };
+    if bytes > max as usize { Err(Invalid::BytesTooLong { max }) } else { Ok(()) }
+}
+
 impl InputRules for FamilyInput {
     /// Integer widths and `UNSIGNED`; a `YEAR` is 1901 to 2155 or 0 (two-digit years and years
     /// before 1901 are read as other years).
@@ -783,6 +827,10 @@ impl InputRules for FamilyInput {
         };
         let (value, stored) = input::float_read(s, single, type_name)?;
         let typed = input::digits_of(s);
+        // The nearest `FLOAT` to a number past the largest one may be that one; the server refuses it.
+        if single && s.parse::<f64>().is_ok_and(|v| v.abs() > f64::from(f32::MAX)) {
+            return Err(input::out_of_range(type_name));
+        }
         if ty.unsigned && value < 0.0 {
             return Err(input::out_of_range(type_name));
         }
@@ -826,11 +874,13 @@ impl InputRules for FamilyInput {
 
     /// `0x` and upper-case hexadecimal digits in pairs (other text would be written as a
     /// string of that text), as many bytes as a `binary(n)` has, which the server fills up with
-    /// zeros.
+    /// zeros, and no more than any other type holds.
     fn bytes(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("0x").filter(|h| h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')));
         let hex = hex.filter(|h| h.len() % 2 == 0).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })?;
-        input::not_filled(&TypeName::read(&c.column.type_name), hex)
+        let ty = TypeName::read(&c.column.type_name);
+        family_bytes(&ty, hex.len() / 2)?;
+        input::byte_length(&ty, hex)
     }
 
     /// `b'…'`, no more significant digits than `bit(n)` has.
@@ -849,6 +899,7 @@ impl InputRules for FamilyInput {
 
     /// For `CHAR`, which drops trailing spaces when it reads a value back, without them. For a `SET`,
     /// its labels ([`input::set_labels`]); one that does not read as a list is left to the server.
+    /// For MariaDB's `uuid` (its results send it as text), `8-4-4-4-12` hexadecimal digits.
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(&c.column.type_name);
         // Both servers write the type alike, whatever the session's mode.
@@ -856,6 +907,13 @@ impl InputRules for FamilyInput {
         if let Some(labels) = input::listed_labels(&c.column.type_name, "set", printed) {
             return input::set_labels(&labels, s);
         }
+        if ty.name == "uuid" {
+            return input::uuid(s).then_some(()).ok_or(Invalid::NotUuid);
+        }
+        // A character takes a byte at least, in UTF-8 as many as here.
+        let utf8 =
+            c.column.collation.as_ref().and_then(|k| k.charset.as_deref()).is_some_and(|s| s.starts_with("utf8"));
+        family_bytes(&ty, if utf8 { s.len() } else { s.chars().count() })?;
         if input::fixed_text(&ty) && s.ends_with(' ') {
             return Err(Invalid::TrailingSpaces);
         }
@@ -865,6 +923,34 @@ impl InputRules for FamilyInput {
     /// Left to the server.
     fn other(&self, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Ok(())
+    }
+
+    /// The types of [`FAMILY_CHECKED`]; not geometry, a vector and addresses.
+    fn checked_by(&self, c: &TableColumn) -> CheckedBy {
+        let ty = TypeName::read(&c.column.type_name);
+        if FAMILY_CHECKED.contains(&ty.name.as_str()) { CheckedBy::App } else { CheckedBy::Nobody }
+    }
+
+    fn day_ends_at_24(&self) -> bool {
+        false
+    }
+
+    fn keeps_nul(&self) -> bool {
+        true
+    }
+
+    fn bytes_form(&self) -> BytesForm {
+        BytesForm::ZeroX
+    }
+
+    /// Those of MySQL's `json` it does not read exactly ([`stored::json_unsure`]).
+    fn unsure_numbers(&self, d: Dialect, c: &TableColumn, s: &str) -> Vec<String> {
+        match d {
+            Dialect::MySql(_) if c.kind == ValueKind::Json => stored::json_unsure(s),
+            Dialect::MySql(_) | Dialect::MariaDb(_) | Dialect::Postgres | Dialect::Sqlite | Dialect::Mssql => {
+                Vec::new()
+            }
+        }
     }
 
     /// A `TIME`, in the forms the server reads exactly.

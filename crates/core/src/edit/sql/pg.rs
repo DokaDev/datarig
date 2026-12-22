@@ -172,6 +172,22 @@ impl EditSql for Postgres {
         &["", " RETURNING *", " LIMIT 1)", " LIMIT 1) RETURNING *"]
     }
 
+    /// `RETURNING` the columns to read back, whose text is the server's only in a simple query's
+    /// answer (`inet::text` adds a mask, `char(n)::text` drops the spaces).
+    fn insert_rows(&self, t: &TableRef, columns: &[&TableColumn], back: &[&TableColumn]) -> Option<(String, String)> {
+        let names = |of: &[&TableColumn]| of.iter().map(|c| self.column(&c.column.name)).collect::<Vec<_>>().join(", ");
+        let identity = columns.iter().any(|c| c.column.fill == crate::driver::structure::ColumnFill::IdentityAlways);
+        let overriding = if identity { " OVERRIDING SYSTEM VALUE" } else { "" };
+        let head = format!("INSERT INTO {} ({}){overriding} VALUES ", self.table(t), names(columns));
+        let tail = if back.is_empty() { String::new() } else { format!(" RETURNING {}", names(back)) };
+        Some((head, tail))
+    }
+
+    /// Measured: 100 are a third slower.
+    fn most_rows(&self) -> usize {
+        1000
+    }
+
     /// A `GENERATED ALWAYS AS IDENTITY` column given a value takes it with
     /// `OVERRIDING SYSTEM VALUE`.
     fn insert(&self, t: &TableRef, cells: &[(&TableColumn, String)]) -> String {

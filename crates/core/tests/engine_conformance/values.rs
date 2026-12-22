@@ -327,8 +327,8 @@ pub fn input_cases() -> Vec<Case<Typed>> {
             input: typed("varbinary(1)", V::Bytes, "0x0A0B"),
             expect: &[
                 (Pg, "NotBytes { form: BackslashX }"),
-                (MySql, "ok"),
-                (MariaDb, "ok"),
+                (MySql, "BytesTooLong { max: 1 }"),
+                (MariaDb, "BytesTooLong { max: 1 }"),
                 (Sqlite, "ok"),
                 (Engine::SqlServer, "BytesTooLong { max: 1 }"),
             ],

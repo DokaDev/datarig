@@ -99,8 +99,18 @@ enum Open {
     Object(usize, Option<String>),
 }
 
-/// Parse `text` (one JSON value, surrounded by whitespace at most).
+/// Parse `text` (one JSON value, surrounded by whitespace at most) whose numbers a double can say:
+/// one past its range (`1e400`) is refused.
 pub fn parse(text: &str) -> Result<Doc, JsonError> {
+    read(text, false)
+}
+
+/// Parse any JSON value: a number past the range of a double is infinite, its text as written.
+pub fn parse_any(text: &str) -> Result<Doc, JsonError> {
+    read(text, true)
+}
+
+fn read(text: &str, infinite: bool) -> Result<Doc, JsonError> {
     let b = text.as_bytes();
     let mut doc = Doc::default();
     let mut stack: Vec<Open> = Vec::new();
@@ -179,7 +189,7 @@ pub fn parse(text: &str) -> Result<Doc, JsonError> {
                 i = number(b, i).ok_or(JsonError(start))?;
                 let t = &text[start..i];
                 let n: f64 = t.parse().map_err(|_| JsonError(start))?;
-                if !n.is_finite() {
+                if !infinite && !n.is_finite() {
                     return Err(JsonError(start));
                 }
                 doc.values.push(Value::Number(t.to_string(), n));

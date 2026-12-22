@@ -15,7 +15,7 @@ use crate::driver::{
     ValueKind,
 };
 use crate::edit::input::{self, stored};
-use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
+use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
 use crate::profile::session::Wait;
@@ -414,10 +414,11 @@ impl InputRules for SqliteInput {
     /// other kind from (`NUMERIC`, `DECIMAL`, but `STRING` too) keeps text that reads as a number as
     /// a 64-bit whole number or a double. Where the type does not say it holds numbers, the text
     /// itself counts: it must be what the result then shows (not `007`, `1.50` or `+1`). A column
-    /// without a type keeps any text, and so may one of type `ANY` (in a `STRICT` table).
+    /// without a type keeps any text, and so does one of type `ANY` in a `STRICT` table, which the
+    /// structure says to be of no type; elsewhere `ANY` is read as `NUMERIC` is.
     fn other(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        let ty = c.column.type_name.trim().to_ascii_uppercase();
-        if ty.is_empty() || ty == "ANY" {
+        let ty = c.column.checked_type().trim().to_ascii_uppercase();
+        if ty.is_empty() {
             return Ok(());
         }
         let type_name = || c.column.type_name.clone();
@@ -444,6 +445,28 @@ impl InputRules for SqliteInput {
     /// Stored as in a row the table has.
     fn new_row(&self, _: Dialect, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Ok(())
+    }
+
+    /// The checks: they work out what the library makes of a value of any type.
+    fn checked_by(&self, _: &TableColumn) -> CheckedBy {
+        CheckedBy::App
+    }
+
+    fn day_ends_at_24(&self) -> bool {
+        false
+    }
+
+    fn keeps_nul(&self) -> bool {
+        true
+    }
+
+    fn bytes_form(&self) -> BytesForm {
+        BytesForm::ZeroX
+    }
+
+    /// None: JSON is text.
+    fn unsure_numbers(&self, _: Dialect, _: &TableColumn, _: &str) -> Vec<String> {
+        Vec::new()
     }
 
     /// Never a kind of SQLite's values.

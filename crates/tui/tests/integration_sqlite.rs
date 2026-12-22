@@ -14,6 +14,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 #[path = "follow_live/mod.rs"]
 mod follow_live;
+#[path = "import_live/mod.rs"]
+mod import_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
 #[path = "stored_live/mod.rs"]
@@ -1253,4 +1255,51 @@ async fn a_statement_that_fails_after_its_first_rows_is_the_one_named() {
     assert_eq!(run[1], StatementOutcome::NotRun, "{status}");
     assert!(status.contains("WITH RECURSIVE d(n)"), "{status}");
     assert_eq!(app.tab().result_tabs(), [datarig_tui::app::tabs::ResultKey::first(0)], "its rows stay");
+}
+
+/// What a file holds is in the table afterwards as it is (#362): every value the import's checks take
+/// for a column of each type, put in alone and among others, and what an export wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_values_an_import_takes_are_stored_as_they_are() {
+    let dir = Scratch::new("import");
+    let path = dir.db("CREATE TABLE start (id int)");
+    let mut live = import_live::Live::open(import_live::Server {
+        driver: &datarig_driver_sqlite::SqliteDriver,
+        cfg: profile(&path),
+        format: datarig_core::driver::EditFormat::Sqlite,
+        d: datarig_core::sql::dialect::Dialect::Sqlite,
+        schema: "main",
+        single_is_shown_short: false,
+        start: &[],
+    })
+    .await;
+    let types = [
+        "INTEGER",
+        "BIGINT",
+        "REAL",
+        "DOUBLE",
+        "TEXT",
+        "VARCHAR(3)",
+        "BLOB",
+        "",
+        "ANY",
+        "NUMERIC",
+        "DECIMAL(10,2)",
+        "DATETIME",
+        "BOOLEAN",
+        "STRING",
+        "JSON",
+    ];
+    let mut wrong = live.taken_values_are_kept("t", &types, &|_, _| false).await;
+    let cases: [(&str, &[&str]); 7] = [
+        ("INTEGER", &["9223372036854775807", "-1", "NULL"]),
+        ("REAL", &["0.1", "1e300", "-0.0", "5"]),
+        ("TEXT", &["'5'", "''", "'a''b'", "char(0)", "'0x41'"]),
+        ("BLOB", &["x'00ff'", "x''"]),
+        ("NUMERIC", &["1.5", "9223372036854775807", "'abc'"]),
+        ("DATETIME", &["'2026-01-02 03:04:05'", "20260102"]),
+        ("", &["'abc'", "'1.50'"]),
+    ];
+    wrong.extend(live.exported_values_come_back("x", &cases, None).await);
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }

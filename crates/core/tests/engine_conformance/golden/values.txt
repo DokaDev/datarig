@@ -119,8 +119,8 @@ input MySql "unicode text too long in UTF-16 code units": ok
 input MariaDb "unicode text too long in UTF-16 code units": ok
 input Sqlite "unicode text too long in UTF-16 code units": ok
 input Pg "bytes too long": NotBytes { form: BackslashX }
-input MySql "bytes too long": ok
-input MariaDb "bytes too long": ok
+input MySql "bytes too long": BytesTooLong { max: 1 }
+input MariaDb "bytes too long": BytesTooLong { max: 1 }
 input Sqlite "bytes too long": ok
 input Pg "bytes short of a fixed length": NotBytes { form: BackslashX }
 input MySql "bytes short of a fixed length": Filled { stored: "0x0A000000" }

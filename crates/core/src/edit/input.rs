@@ -15,6 +15,8 @@ use std::ops::RangeInclusive;
 /// Why a typed value is not a value of its column's type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Invalid {
+    /// Text with a NUL character, which the server does not store.
+    Nul,
     /// Not one of the column's enum labels (exactly, case included).
     NotLabel,
     /// A label of a MySQL `SET` in another spelling than the type's, which the server would store:
@@ -86,6 +88,19 @@ pub enum Invalid {
     NextNumber,
 }
 
+/// Who can tell whether a column stores a value as it is written: an import asks, as nobody looks
+/// at its values one by one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckedBy {
+    /// The checks here: what [`check_new`] takes is stored as written, or refused by the server.
+    App,
+    /// The server alone. The value it stored must be read back, as its own text in ISO dates, and be
+    /// the text sent.
+    Server,
+    /// Nobody here: the server may store another value without a word.
+    Nobody,
+}
+
 /// The form a result shows bytes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BytesForm {
@@ -110,6 +125,9 @@ pub enum BitsForm {
 pub fn check_input(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invalid> {
     let rules = d.engine().spec().values.input();
     let col = &c.column;
+    if !rules.keeps_nul() && text.contains('\0') {
+        return Err(Invalid::Nul);
+    }
     if !col.enum_labels.is_empty() && !matches!(c.kind, ValueKind::Array(_)) {
         return col.enum_labels.iter().any(|l| l == text).then_some(()).ok_or(Invalid::NotLabel);
     }
@@ -119,7 +137,7 @@ pub fn check_input(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invali
         ValueKind::Float => rules.float(c, text),
         ValueKind::Bool => matches!(text, "true" | "false").then_some(()).ok_or(Invalid::NotBool),
         ValueKind::Date => rules.date(text),
-        ValueKind::Time => time_of_day(&TypeName::read(col.checked_type()), text),
+        ValueKind::Time => time_of_day(&TypeName::read(col.checked_type()), text, rules.day_ends_at_24()),
         ValueKind::Timestamp => rules.timestamp(c, false, text),
         ValueKind::TimestampTz => rules.timestamp(c, true, text),
         ValueKind::Bytes => rules.bytes(c, text),
@@ -137,6 +155,21 @@ pub fn check_input(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invali
 pub fn check_new(d: Dialect, c: &TableColumn, text: &str) -> Result<(), Invalid> {
     check_input(d, c, text)?;
     d.engine().spec().values.input().new_row(d, c, text)
+}
+
+/// Who can tell whether column `c` of a table on a server of dialect `d` stores a value as written.
+pub fn checked_by(d: Dialect, c: &TableColumn) -> CheckedBy {
+    // One of an enum's labels, exactly.
+    if !c.column.enum_labels.is_empty() && !matches!(c.kind, ValueKind::Array(_)) {
+        return CheckedBy::App;
+    }
+    d.engine().spec().values.input().checked_by(c)
+}
+
+/// The numbers in `text`, a value [`check_new`] takes, that a server of dialect `d` may store with
+/// another last digit: MySQL's `json`.
+pub fn unsure_numbers(d: Dialect, c: &TableColumn, text: &str) -> Vec<String> {
+    d.engine().spec().values.input().unsure_numbers(d, c, text)
 }
 
 /// Whether `typed`, a value of table column `c`'s type ([`check_input`] takes it), is stored on
@@ -185,10 +218,10 @@ pub(crate) fn mysql_time(ty: &TypeName, s: &str) -> Result<(), Invalid> {
     let digits = |p: &str, most: usize| !p.is_empty() && p.len() <= most && p.bytes().all(|b| b.is_ascii_digit());
     let sixty = |p: &str| digits(p, 2) && p.parse::<u32>().is_ok_and(|n| n < 60);
     let s = s.strip_prefix('-').unwrap_or(s);
-    let (s, most_hours) = match s.split_once(' ') {
-        Some((days, rest)) if digits(days, 2) => (rest, 2),
+    let (days, s, most_hours) = match s.split_once(' ') {
+        Some((days, rest)) if digits(days, 2) => (days, rest, 2),
         Some(_) => return Err(Invalid::NotTime),
-        None => (s, 3),
+        None => ("0", s, 3),
     };
     let (clock, frac) = match s.split_once('.') {
         Some((c, f)) if digits(f, usize::MAX) => (c, f),
@@ -203,6 +236,11 @@ pub(crate) fn mysql_time(ty: &TypeName, s: &str) -> Result<(), Invalid> {
     };
     if !ok {
         return Err(Invalid::NotTime);
+    }
+    // `days` and the hours: the type ends at 838:59:59.
+    let hours = days.parse::<u32>().unwrap_or(0) * 24 + fields[0].parse::<u32>().unwrap_or(0);
+    if hours > 838 {
+        return Err(out_of_range("time"));
     }
     let keep = fraction_digits(ty, 0);
     if frac.trim_end_matches('0').len() > keep as usize { Err(Invalid::TooPrecise { digits: keep }) } else { Ok(()) }
@@ -390,13 +428,13 @@ pub(crate) fn fraction_digits(ty: &TypeName, default: u32) -> u32 {
 }
 
 /// A time of day (`time`, `time with time zone`, PostgreSQL's: MySQL's `TIME` is an interval).
-fn time_of_day(ty: &TypeName, s: &str) -> Result<(), Invalid> {
+fn time_of_day(ty: &TypeName, s: &str, midnight: bool) -> Result<(), Invalid> {
     let zoned = ty.name == "timetz" || ty.name.ends_with("with time zone");
     let (time, offset) = split_offset(s);
     if offset.is_some() != zoned || !offset.is_none_or(utc_offset) {
         return Err(Invalid::NotTime);
     }
-    hms(time, fraction_digits(ty, 6), true).ok_or(Invalid::NotTime)?
+    hms(time, fraction_digits(ty, 6), midnight).ok_or(Invalid::NotTime)?
 }
 
 /// `12:00:00+09` as the time and the offset.
@@ -505,12 +543,14 @@ pub(crate) fn set_labels(all: &[String], s: &str) -> Result<(), Invalid> {
     if s.is_empty() { Ok(()) } else { s.split(',').try_for_each(one) }
 }
 
-/// Bytes, as the digits `hex`, as many as a `binary(n)` has.
-pub(crate) fn not_filled(ty: &TypeName, hex: &str) -> Result<(), Invalid> {
-    match ty.args[..] {
-        [n] if ty.name == "binary" && hex.len() < 2 * n as usize => {
-            Err(Invalid::Filled { stored: format!("0x{hex:0<width$}", width = 2 * n as usize) })
-        }
+/// Bytes, as the digits `hex`, no more than a `binary(n)` or `varbinary(n)` holds, and as many as a
+/// `binary(n)` has.
+pub(crate) fn byte_length(ty: &TypeName, hex: &str) -> Result<(), Invalid> {
+    let [n] = ty.args[..] else { return Ok(()) };
+    let digits = 2 * n as usize;
+    match ty.name.as_str() {
+        "binary" | "varbinary" if hex.len() > digits => Err(Invalid::BytesTooLong { max: n }),
+        "binary" if hex.len() < digits => Err(Invalid::Filled { stored: format!("0x{hex:0<digits$}") }),
         _ => Ok(()),
     }
 }

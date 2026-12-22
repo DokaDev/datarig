@@ -21,7 +21,7 @@ use crate::driver::{
     ValueKind,
 };
 use crate::edit::input::{self, TypeName, stored};
-use crate::edit::{BitsForm, BytesForm, Invalid, TableColumn};
+use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, TableColumn};
 use crate::export::keyset::{self, NotKeyset};
 use crate::export::{self, Kind, NotWhole, Refused, Rule, SqlCells, SqlColumn};
 use crate::profile::dsn::Scheme;
@@ -388,6 +388,38 @@ const MSSQL_FRACTION_DIGITS: u32 = 7;
 /// result shows it.
 struct MssqlInput;
 
+/// The types whose values the checks judge whole.
+const MSSQL_CHECKED: &[&str] = &[
+    "tinyint",
+    "smallint",
+    "int",
+    "bigint",
+    "bit",
+    "decimal",
+    "numeric",
+    "money",
+    "smallmoney",
+    "float",
+    "real",
+    "date",
+    "time",
+    "datetime",
+    "smalldatetime",
+    "datetime2",
+    "datetimeoffset",
+    "char",
+    "varchar",
+    "text",
+    "nchar",
+    "nvarchar",
+    "ntext",
+    "sysname",
+    "binary",
+    "varbinary",
+    "image",
+    "uniqueidentifier",
+];
+
 impl InputRules for MssqlInput {
     /// `tinyint` 0 to 255, `smallint`, `int` and `bigint` by their widths.
     fn integer(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
@@ -407,10 +439,16 @@ impl InputRules for MssqlInput {
     /// `money` and `smallmoney` by the four digits after the point they keep.
     fn decimal(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let mut ty = TypeName::read(c.column.checked_type());
-        let (_, int, frac) = input::plain_decimal(s).ok_or(Invalid::NotNumber)?;
+        let (negative, int, frac) = input::plain_decimal(s).ok_or(Invalid::NotNumber)?;
         if matches!(ty.name.as_str(), "money" | "smallmoney") {
             let rounded = |stored| Err(Invalid::Rounded { type_name: ty.name.clone(), stored });
-            return stored::rounded(s, 4).map_or(Ok(()), rounded);
+            stored::rounded(s, 4).map_or(Ok(()), rounded)?;
+            // In the ten thousandths the type counts.
+            let count = format!("{int}{:0<4}", frac.trim_end_matches('0')).trim_start_matches('0').to_string();
+            let count = if count.is_empty() { Some(0) } else { count.parse::<i128>().ok() };
+            let most = if ty.name == "money" { i128::from(i64::MAX) } else { i128::from(i32::MAX) };
+            let fits = count.is_some_and(|n| n <= most + i128::from(negative));
+            return fits.then_some(()).ok_or_else(|| input::out_of_range(&ty.name));
         }
         if !matches!(ty.name.as_str(), "decimal" | "numeric") {
             return Ok(());
@@ -460,7 +498,8 @@ impl InputRules for MssqlInput {
         let (date, rest) = s.split_once(' ').ok_or(Invalid::NotTimestamp)?;
         let (time, offset) = input::split_offset(rest);
         let offset_ok = match offset {
-            Some(o) => zoned && input::utc_offset(o),
+            // At most 14 hours.
+            Some(o) => zoned && input::utc_offset(o) && o.get(1..).is_some_and(|o| o <= "14:00"),
             None => !zoned,
         };
         if !offset_ok || !input::ymd(date, false, MSSQL_YEAR_DIGITS, false) {
@@ -471,6 +510,20 @@ impl InputRules for MssqlInput {
             _ => input::fraction_digits(&ty, MSSQL_FRACTION_DIGITS),
         };
         input::hms(time, keep, false).ok_or(Invalid::NotTimestamp)??;
+        // The two old types take no more digits than three, zeros either, and fewer years.
+        let old = match ty.name.as_str() {
+            "datetime" => Some(("1753-01-01", "9999-12-31")),
+            "smalldatetime" => Some(("1900-01-01", "2079-06-06")),
+            _ => None,
+        };
+        if let Some((first, last)) = old {
+            if time.split_once('.').is_some_and(|(_, f)| f.len() > 3) {
+                return Err(Invalid::TooPrecise { digits: 3 });
+            }
+            if date < first || date > last {
+                return Err(input::out_of_range(&ty.name));
+            }
+        }
         let kept = match ty.name.as_str() {
             "datetime" => stored::mssql_datetime(date, time),
             "smalldatetime" => stored::mssql_smalldatetime(date, time),
@@ -490,13 +543,7 @@ impl InputRules for MssqlInput {
     fn bytes(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let hex = s.strip_prefix("0x").filter(|h| h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')));
         let hex = hex.filter(|h| h.len() % 2 == 0).ok_or(Invalid::NotBytes { form: BytesForm::ZeroX })?;
-        let ty = TypeName::read(c.column.checked_type());
-        match ty.args[..] {
-            [max] if matches!(ty.name.as_str(), "binary" | "varbinary") && hex.len() / 2 > max as usize => {
-                Err(Invalid::BytesTooLong { max })
-            }
-            _ => input::not_filled(&ty, hex),
-        }
+        input::byte_length(&TypeName::read(c.column.checked_type()), hex)
     }
 
     /// Never a kind of SQL Server's values (`bit` is a boolean).
@@ -554,6 +601,30 @@ impl InputRules for MssqlInput {
     /// Stored as in a row the table has.
     fn new_row(&self, _: Dialect, _: &TableColumn, _: &str) -> Result<(), Invalid> {
         Ok(())
+    }
+
+    /// The types of [`MSSQL_CHECKED`], or one of the user's over one of them. The server rewrites
+    /// `xml` and says nothing.
+    fn checked_by(&self, c: &TableColumn) -> CheckedBy {
+        let ty = TypeName::read(c.column.checked_type());
+        if MSSQL_CHECKED.contains(&ty.name.as_str()) { CheckedBy::App } else { CheckedBy::Nobody }
+    }
+
+    fn day_ends_at_24(&self) -> bool {
+        false
+    }
+
+    fn keeps_nul(&self) -> bool {
+        true
+    }
+
+    fn bytes_form(&self) -> BytesForm {
+        BytesForm::ZeroX
+    }
+
+    /// None: it has no such type the checks judge.
+    fn unsure_numbers(&self, _: Dialect, _: &TableColumn, _: &str) -> Vec<String> {
+        Vec::new()
     }
 
     /// Never a kind of SQL Server's values: it has no type of a span of time.

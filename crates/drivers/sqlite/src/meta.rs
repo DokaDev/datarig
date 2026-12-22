@@ -380,10 +380,14 @@ fn rowid_alias(wr: bool, pk: &[&XColumn], indexes: &[XIndex]) -> bool {
         && !indexes.iter().any(|ix| ix.origin == "pk")
 }
 
-/// The table is `WITHOUT ROWID` (its primary key is `NOT NULL` whatever it declares).
-fn without_rowid(conn: &Connection, table: &str) -> bool {
-    conn.query_row("SELECT wr FROM pragma_table_list(?1, 'main')", [table], |r| r.get::<_, i64>(0))
-        .is_ok_and(|wr| wr != 0)
+/// Whether `table` is `WITHOUT ROWID` (its primary key is `NOT NULL` whatever it declares), and
+/// whether it is `STRICT`; neither when it cannot be read, which takes nothing for safe.
+fn options(conn: &Connection, table: &str) -> (bool, bool) {
+    let flag = |r: &rusqlite::Row<'_>, i| r.get::<_, i64>(i).map(|n| n != 0);
+    conn.query_row("SELECT wr, strict FROM pragma_table_list(?1) WHERE schema = 'main'", [table], |r| {
+        Ok((flag(r, 0)?, flag(r, 1)?))
+    })
+    .unwrap_or_default()
 }
 
 /// The structure of table (or view) `schema.table`, from the schema only.
@@ -396,6 +400,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
     let mut s = TableStructure::new(if view { RelationKind::View } else { RelationKind::Table });
     // SQLite keeps no estimate of a table's rows or size.
     s.estimates = false;
+    let (wr, strict) = options(conn, table);
     s.columns = cols
         .iter()
         .map(|c| {
@@ -414,7 +419,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
                 collation: None,
                 // A virtual table's hidden column: `SELECT *` leaves it out.
                 invisible: c.hidden == 1,
-                base_type: None,
+                base_type: (strict && c.type_name.eq_ignore_ascii_case("ANY")).then(String::new),
                 money: None,
             }
         })
@@ -423,7 +428,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
         let mut pk: Vec<&XColumn> = cols.iter().filter(|c| c.pk > 0).collect();
         pk.sort_by_key(|c| c.pk);
         let own = indexes(conn, table)?;
-        let alias = rowid_alias(without_rowid(conn, table), &pk, &own);
+        let alias = rowid_alias(wr, &pk, &own);
         let list = &mut s.indexes;
         for ix in own {
             let keys = index_keys(conn, &ix.name)?;
@@ -529,7 +534,7 @@ pub(crate) fn order_keys(conn: &Connection, schema: &str, table: &str) -> Result
         let mut pk: Vec<&XColumn> = cols.iter().filter(|c| c.pk > 0).collect();
         pk.sort_by_key(|c| c.pk);
         let list = indexes(conn, table)?;
-        let wr = without_rowid(conn, table);
+        let (wr, _) = options(conn, table);
         // A rowid table's primary key may hold NULLs (each its own row) unless it is the rowid
         // itself or declared `NOT NULL`; a `WITHOUT ROWID` one never does.
         if rowid_alias(wr, &pk, &list) || pk.iter().all(|c| c.not_null) || wr {

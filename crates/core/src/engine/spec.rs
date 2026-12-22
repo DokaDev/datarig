@@ -5,7 +5,7 @@ use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
     ValueKind,
 };
-use crate::edit::{Invalid, TableColumn};
+use crate::edit::{BytesForm, CheckedBy, Invalid, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{Kind, Refused, SqlCells, SqlColumn};
 use crate::monitor::action::{ActionKind, ActionRoute, ActionTarget, Ask, Denied, NativeError, Via};
@@ -688,6 +688,23 @@ pub trait InputRules: Sync {
 
     /// A span of time.
     fn interval(&self, c: &TableColumn, s: &str) -> Result<(), Invalid>;
+
+    /// Who can tell whether the column stores a value as written ([`crate::edit::checked_by`]), for a
+    /// column that is no enum: an allowlist of types.
+    fn checked_by(&self, c: &TableColumn) -> CheckedBy;
+
+    /// Whether a time of day may be `24:00:00`.
+    fn day_ends_at_24(&self) -> bool;
+
+    /// Whether a value may hold a NUL character.
+    fn keeps_nul(&self) -> bool;
+
+    /// The form the result shows bytes in.
+    fn bytes_form(&self) -> BytesForm;
+
+    /// The numbers in `s`, a value the other checks take, that a session of dialect `d` may store
+    /// with another last digit.
+    fn unsure_numbers(&self, d: Dialect, c: &TableColumn, s: &str) -> Vec<String>;
 
     /// Whether `typed`, a value of the column's type, is stored as the same value as `read`,
     /// the column's value as the result shows it, where the two texts differ (`+5` over `5`):
