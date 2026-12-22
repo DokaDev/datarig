@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │
+│ ╭ Import into shop.users · 1 of 3 File ────────────────────────────────────╮e│
+│ │                                                                          │ │
+│ │ Into       datarig / shop.users                                          │ │
+│ │ File       ~/users.csv                                         [Browse…] │ │
+│ │ Delimiter  , comma, found in the file ▾                                  │ │
+│ │ Header     [x] the first line holds the column names                     │ │
+│ │ NULL is    an empty field without quotes ▾   "" is empty text            │ │
+│ │                                                                          │ │
+│ │ The start of the file · 58 B · 4 columns                                 │ │
+│ │ id │ email │ name │ nickname                                             │ │
+│ │ 1  │ a@x   │ Ann  │ NULL                                                 │t│
+│ │ 2  │ b@x   │ Bo   │ ''                                                   │ │
+│ │ 3  │ c@x   │ Cy   │ cc                                                   │ │
+│ │                                                                          │ │
+│ │                            Next       Cancel                             │t│
+│ ╰───── Tab/↑↓ field · ←→ change · Ctrl+O browse · Enter next · Esc cancel ─╯ │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

@@ -72,6 +72,7 @@ pub enum Ctx {
     ProfileForm,
     Settings,
     Export,
+    Import,
     FilterDialog,
     FilterDialogText,
     Chooser,
@@ -101,7 +102,7 @@ pub enum Ctx {
 }
 
 impl Ctx {
-    pub const ALL: [Ctx; 57] = [
+    pub const ALL: [Ctx; 58] = [
         Ctx::Root,
         Ctx::Workspace,
         Ctx::Nav,
@@ -133,6 +134,7 @@ impl Ctx {
         Ctx::ProfileForm,
         Ctx::Settings,
         Ctx::Export,
+        Ctx::Import,
         Ctx::FilterDialog,
         Ctx::FilterDialogText,
         Ctx::Chooser,
@@ -202,6 +204,7 @@ impl Ctx {
             Ctx::ProfileForm => "overlay.profile_form",
             Ctx::Settings => "overlay.settings",
             Ctx::Export => "overlay.export",
+            Ctx::Import => "overlay.import",
             Ctx::FilterDialog => "overlay.filter",
             Ctx::FilterDialogText => "overlay.filter.field",
             Ctx::Password => "overlay.password",
@@ -282,6 +285,7 @@ impl Ctx {
                 | Ctx::TabList
                 | Ctx::ProfileForm
                 | Ctx::Export
+                | Ctx::Import
                 | Ctx::FilterDialogText
                 | Ctx::ChooserFilter
                 | Ctx::Picker
@@ -409,6 +413,9 @@ impl Ctx {
             Ctx::Settings => {
                 "The settings screen: one list by category, each setting with its description; a click selects a row and its `‹`/`›` change the value, the wheel selects, the pointer only highlights."
             }
+            Ctx::Import => {
+                "The import dialog (`explorer.import`, `:import`), in three steps. File: `Tab`/`Shift+Tab` and `↑`/`↓` move between the fields (in the file's field `Tab` first completes a name), `Enter` or `Space` on a value lists what it can be, `←`/`→` step through it, `Enter` in a text field goes on. Columns: `j`/`k` and the arrows move over the table's columns, `Enter` chooses the file's column for one, `Space` leaves it out, `Tab` moves to the buttons, `Esc` goes back. Check: every value of the file is checked and nothing is written; `j`/`k` move over the problems and `c` copies them. Without a problem it shows the review: only `y` (or a click on its button) imports, `Enter` and `Esc` go back. While the rows go in `Esc` hides the dialog (the status bar counts on; a click there or `:import` shows it again) and `Ctrl+C` or Stop asks before it stops, with no row kept. The report: `c` copies it, `Enter` or `Esc` closes it."
+            }
             Ctx::Export => {
                 "The export dialog (`results.export`, `:export` alone): the rows (every row, the rows fetched, the selection while there is one), the format, CSV's options and the file. `Tab`/`Shift+Tab` and the arrows move between the fields, `Enter` or `Space` on a value lists what it can be (`←`/`→` step through them), `Space`, `Enter` or `←`/`→` tick the header line, `Enter` in a text field or `Enter`/`Space` on Export exports (on Cancel: closes), `Esc` cancels. Under the rows it says how they will be read, under the format what it cannot do here (a format that comes later, an INSERT or UPDATE the result's keys do not allow, struck through in the list). In the file's field `Tab` first completes a name (again: lists the names, then puts each in turn); `[Browse…]` picks where the file goes in a tree. A click focuses a field, puts the cursor in a text, opens a value's list or ticks the checkbox; Export and Cancel act on the release. Opened from the explorer (`results.export` or the row's `Export tables…` on a table, a view, the Tables or Views group or a schema) it exports tables, each to a file of its own: `Enter` or a click on Tables opens the checklist of the schema's tables and views (`j`/`k` and the arrows move, `Space` or a click ticks, `a` ticks every row shown or none, `/` filters, `Enter` keeps the ticks, `Esc` drops them, the wheel scrolls), and the folder's `[Browse…]` picks a folder. Export asks once before it replaces files already there and before it reads views or reads in one statement in a read-only or prod-like environment (`Enter` keeps or cancels, `y` goes on); the dialog then shows the export's progress: `Esc` or Hide hides it (the status bar counts on; a click there, `:export` or `Space r e` shows it again), `Ctrl+C` or Stop asks before it stops (`Enter` keeps going, `y` stops), `j`/`k` scroll the tables, and at the end `Enter` or Close closes the summary."
             }
@@ -503,6 +510,7 @@ impl Ctx {
             Ctx::ProfileForm => Label::KeyctxOverlayProfileForm,
             Ctx::Settings => Label::KeyctxOverlaySettings,
             Ctx::Export => Label::KeyctxOverlayExport,
+            Ctx::Import => Label::KeyctxOverlayImport,
             Ctx::FilterDialog => Label::KeyctxOverlayFilter,
             Ctx::FilterDialogText => Label::KeyctxOverlayFilterField,
             Ctx::Password => Label::KeyctxOverlayPassword,

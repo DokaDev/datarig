@@ -355,7 +355,7 @@ impl ExportForm {
         }
     }
 
-    fn clear_error(&mut self, f: ExportField) {
+    pub(super) fn clear_error(&mut self, f: ExportField) {
         if self.error.as_ref().is_some_and(|(at, _)| *at == f) {
             self.error = None;
         }

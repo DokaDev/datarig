@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │
+│  ▾ ●   local-pg      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│
+│ ╭ Import into shop.users · 3 of 3 Check ───────────────────────────────────╮ │
+│ │                                                                          │ │
+│ │ Nothing was written. 3 problems were found:                              │ │
+│ │                                                                          │ │
+│ │ Row  Line  Table column  Value            Why                            │ │
+│ │   2     3  id            x1               not a whole number             │ │
+│ │   2     3  email         NULL             the column takes no NULL       │ │
+│ │   4     5  id            99999999999999…  out of the range of bigint     │ │
+│ │                                                                          │ │
+│ │ not a whole number                                                       │t│
+│ │ 4 rows read. Correct the file, or change the columns or the options,     │ │
+│ │ then check again.                                                        │ │
+│ │                                                                          │ │
+│ │                 [ Back ]     Check again       Cancel                    │t│
+│ ╰─────────────────────── j/k move · c copy the list · Tab next · Esc back ─╯ │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

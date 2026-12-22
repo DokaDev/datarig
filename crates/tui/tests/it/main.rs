@@ -68,6 +68,7 @@ mod flows_hidden_per_tab;
 mod flows_hover;
 mod flows_icons;
 mod flows_idle;
+mod flows_import;
 mod flows_inspector;
 mod flows_invisible_columns;
 mod flows_json_columns;

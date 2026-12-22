@@ -1686,10 +1686,14 @@ impl App {
     /// Whether `text` is a value of column `c`'s type in dialect `d`, stored as typed (`new`: in a
     /// new row); why not, in words.
     fn typed_ok(&self, d: Dialect, c: &TableColumn, text: &str, new: bool) -> Result<(), String> {
-        use Invalid as I;
         let checked = if new { edit::check_new(d, c, text) } else { edit::check_input(d, c, text) };
-        let Err(e) = checked else { return Ok(()) };
-        let msg = match e {
+        checked.map_err(|e| self.i18n.msg(&Self::invalid_msg(c, e)).to_string())
+    }
+
+    /// Why a value is not one of column `c`, as `e` says.
+    pub(super) fn invalid_msg(c: &TableColumn, e: Invalid) -> Msg {
+        use Invalid as I;
+        match e {
             I::Nul => Label::EditInvalidNul.into(),
             I::NotLabel => Label::EditInvalidNotLabel.into(),
             I::LabelWritten { label } => {
@@ -1733,8 +1737,7 @@ impl App {
             I::TooManyUnits { max } => Msg::EditInvalidTooManyUnits { max: max.to_string() },
             I::BytesTooLong { max } => Msg::EditInvalidBytesTooLong { max: max.to_string() },
             I::Filled { stored } => Msg::EditInvalidFilled { stored: crate::text::clip(&stored, preview::VALUE_W) },
-        };
-        Err(self.i18n.msg(&msg).to_string())
+        }
     }
 
     /// After every event: the cell editor closes (changing nothing) when its result is no

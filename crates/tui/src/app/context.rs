@@ -38,6 +38,7 @@ impl App {
             Some(Overlay::ProfileForm(_)) => Ctx::ProfileForm,
             Some(Overlay::Settings(_)) => Ctx::Settings,
             Some(Overlay::Export(_)) => Ctx::Export,
+            Some(Overlay::Import(_)) => Ctx::Import,
             Some(Overlay::FilterDialog(d)) if d.typing() => Ctx::FilterDialogText,
             Some(Overlay::FilterDialog(_)) => Ctx::FilterDialog,
             Some(Overlay::QuickConnect(_)) => Ctx::QuickConnect,

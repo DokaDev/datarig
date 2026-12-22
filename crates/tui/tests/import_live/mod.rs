@@ -5,6 +5,7 @@
 
 #![allow(dead_code)]
 
+pub mod round;
 pub mod run;
 
 use datarig_core::driver::structure::TableStructure;

@@ -1429,3 +1429,12 @@ async fn an_import_waits_for_a_file_another_process_holds() {
     assert_eq!(going.answer().await, Ok(10));
     assert_eq!(im.rows_in("held").await, 11);
 }
+
+/// A file goes through the import's dialog into a table, and the export of the table writes the file
+/// again, byte for byte (#362). A `decimal` column of SQLite would keep `1.50` as 1.5: text here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_comes_back_from_a_table_as_it_was() {
+    let dir = Scratch::new("import-round");
+    let im = imports(&dir.db("CREATE TABLE start (id int)"));
+    import_live::round::a_file_comes_back(&im, "t", "text", "text").await;
+}

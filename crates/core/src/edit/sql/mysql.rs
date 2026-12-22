@@ -11,7 +11,7 @@
 //! (`'a'` is `'a '`) makes another row match; only in a character set that converts one to one
 //! ([`ONE_TO_ONE`]). One of several rows the same in every column is the first `LIMIT 1` finds.
 
-use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value};
+use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value, WhileOpen};
 use crate::driver::MySqlEdit;
 use crate::driver::structure::StructureColumn;
 use crate::edit::plan::Where;
@@ -258,6 +258,14 @@ impl<F: Family> EditSql for F {
     /// Measured: 100 are slower on MariaDB, and no faster on MySQL.
     fn most_rows(&self) -> usize {
         1000
+    }
+
+    fn while_open(&self) -> WhileOpen {
+        WhileOpen::SameKeys { cleanup: false }
+    }
+
+    fn number_after(&self, _: &TableRef, _: &StructureColumn) -> Option<String> {
+        None
     }
 }
 

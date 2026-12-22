@@ -1,0 +1,494 @@
+//! What the dialog says: the review, the problems and the report, a line each.
+
+use super::*;
+use crate::text::{clip, escape_controls};
+use datarig_core::driver::structure::{StructureGroup, TriggerEvent};
+use datarig_core::edit::{Value, WhileOpen};
+use datarig_core::import::{MAX_COLUMNS, MAX_ROW_BYTES, NotFilled, Problem, ReadError, TargetColumn, Unfit, Why};
+
+/// How a line is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Plain,
+    Muted,
+    Good,
+    Warning,
+    Error,
+    /// A statement, or the server's words.
+    Code,
+    /// The environment, in its color.
+    Environment,
+}
+
+/// A line of the review or of the report (an empty one is a blank line).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Say {
+    /// What the line is about, in the labels' column.
+    pub label: Option<Label>,
+    pub text: String,
+    pub look: Look,
+}
+
+/// The lines as they are put together.
+struct Lines<'a> {
+    app: &'a App,
+    out: Vec<Say>,
+}
+
+impl Lines<'_> {
+    fn text(&mut self, text: impl Into<String>, look: Look) {
+        self.out.push(Say { label: None, text: text.into(), look });
+    }
+
+    fn say(&mut self, m: impl Into<Msg>, look: Look) {
+        let text = self.app.i18n.msg(&m.into()).to_string();
+        self.text(text, look);
+    }
+
+    fn fact(&mut self, label: Label, text: impl Into<String>, look: Look) {
+        self.out.push(Say { label: Some(label), text: text.into(), look });
+    }
+
+    /// A blank line, unless there is one or nothing above.
+    fn blank(&mut self) {
+        if self.out.last().is_some_and(|l| !l.text.is_empty()) {
+            self.text("", Look::Plain);
+        }
+    }
+}
+
+/// The most text of one value on a line.
+const VALUE_W: usize = 60;
+
+/// What to warn of before `rows` rows go in in one transaction.
+fn many(rows: u64, open: WhileOpen) -> &'static [Label] {
+    match open {
+        _ if rows <= MANY_ROWS => &[],
+        WhileOpen::TableReads => &[Label::ImportManyRows, Label::ImportManyRowsMemory],
+        WhileOpen::SameKeys { .. } | WhileOpen::EveryWrite => &[Label::ImportManyRows],
+    }
+}
+
+impl App {
+    fn text_of(&self, m: impl Into<Msg>) -> String {
+        self.i18n.msg(&m.into()).to_string()
+    }
+
+    /// A value of the file as the previews show it.
+    pub fn import_value(&self, v: Option<&str>) -> String {
+        match v {
+            None => "NULL".into(),
+            Some("") => "''".into(),
+            // Long text is cut before it is looked at.
+            Some(t) => escape_controls(&t.chars().take(200).collect::<String>()),
+        }
+    }
+
+    /// The file's column `k`: its name, with its place where the name alone does not tell it.
+    pub fn import_column(&self, k: usize) -> String {
+        let place = (k + 1).to_string();
+        let names = self.import().and_then(|i| i.head()).and_then(|h| h.names.as_ref());
+        let name = names.and_then(|n| n.get(k)).filter(|n| !n.trim().is_empty());
+        match (name, names) {
+            (Some(name), Some(names)) if names.iter().filter(|n| *n == name).count() > 1 => {
+                self.text_of(Msg::ImportColumnTwice { name: escape_controls(name), place })
+            }
+            (Some(name), _) => escape_controls(name),
+            (None, _) => self.text_of(Msg::ImportColumnPlace { place }),
+        }
+    }
+
+    /// Delimiter `d` in words.
+    pub fn import_delimiter(&self, d: char) -> String {
+        match d {
+            '\t' => self.i18n.label(Label::ImportDelimiterTab).to_string(),
+            ',' => self.i18n.label(Label::ImportDelimiterComma).to_string(),
+            ';' => self.i18n.label(Label::ImportDelimiterSemicolon).to_string(),
+            d => d.to_string(),
+        }
+    }
+
+    /// What becomes of a column of the table the file does not fill, and whether that stops the
+    /// import.
+    pub fn import_unfilled(&self, c: &TargetColumn) -> (String, bool) {
+        let label = |l: Label| self.i18n.label(l).to_string();
+        match c.takes() {
+            Err(NotFilled::Set(_)) => (label(Label::ImportSetByTable), false),
+            Err(NotFilled::Type) => (label(Label::ImportTypeNotFilled), c.required()),
+            Ok(()) if c.required() => (label(Label::ImportNeedsValue), true),
+            Ok(()) if c.numbered() => (label(Label::ImportNumbered), false),
+            Ok(()) => match &c.column.column.default {
+                Some(d) => (self.text_of(Msg::ImportDefault { value: clip(&escape_controls(d), 40) }), false),
+                None => (label(Label::ImportFilledNull), false),
+            },
+        }
+    }
+
+    /// The table column's name in the table.
+    fn import_table_column(&self, c: usize) -> String {
+        let t = self.import().and_then(Import::target);
+        t.and_then(|t| t.columns.get(c)).map(|c| escape_controls(c.name())).unwrap_or_default()
+    }
+
+    /// Why the file's value of problem `p` cannot be stored.
+    pub fn import_why(&self, p: &Problem) -> String {
+        let column = || self.import()?.target()?.columns.get(p.column?);
+        let m = match (&p.why, column()) {
+            (Unfit::Null, _) => Label::ImportWhyNull.into(),
+            (Unfit::Invalid(e), Some(c)) => App::invalid_msg(&c.column, e.clone()),
+            (Unfit::Invalid(_), None) => Label::ImportWhyValue.into(),
+            (Unfit::NotJson, _) => Label::ImportWhyJson.into(),
+            (Unfit::RowTooLong { most }, _) => Msg::ImportWhyRowLong { size: crate::text::human_bytes(*most as u64) },
+        };
+        self.text_of(m)
+    }
+
+    /// Row, line, column and value of problem `p`.
+    pub fn import_problem(&self, p: &Problem) -> [String; 4] {
+        let column = p.column.map(|c| self.import_table_column(c)).unwrap_or_default();
+        let value = if p.column.is_some() { self.import_value(p.value.as_deref()) } else { String::new() };
+        [datarig_i18n::fmt_count(p.row), datarig_i18n::fmt_count(p.line), column, value]
+    }
+
+    /// Why the file cannot be read.
+    pub fn import_file_error(&self, e: &FileError) -> String {
+        match e {
+            FileError::Open(fault) => {
+                let error = self.reason_text(&crate::app::fault_reason(fault));
+                self.text_of(Msg::ImportNotOpened { error })
+            }
+            FileError::NotAFile => self.text_of(Label::ImportNotAFile),
+            FileError::Read(e) => self.import_read_error(e),
+            FileError::Changed => self.text_of(Label::ImportFileChanged),
+            FileError::Internal => self.text_of(Label::ImportFileInternal),
+        }
+    }
+
+    pub fn import_read_error(&self, e: &ReadError) -> String {
+        use datarig_core::export::stream::BadDelimited;
+        let line = datarig_i18n::fmt_count(e.line);
+        let count = |n: usize| datarig_i18n::fmt_count(n as u64);
+        let m = match &e.why {
+            Why::Format(BadDelimited::Delimiter) => Label::ExportBadDelimiter.into(),
+            Why::Format(BadDelimited::Null) => Label::ExportBadNull.into(),
+            Why::Io { kind, .. } => {
+                let error = self.reason_text(&datarig_i18n::io_reason(*kind));
+                Msg::ImportReadIo { line, error }
+            }
+            Why::NotUtf8 => Msg::ImportNotUtf8 { line },
+            Why::NotUtf16 => Msg::ImportNotUtf16 { line },
+            Why::Utf32 => Label::ImportUtf32.into(),
+            Why::NoHeader => Label::ImportNoHeader.into(),
+            Why::TooManyColumns { columns } => {
+                Msg::ImportTooManyColumns { columns: count(*columns), most: count(MAX_COLUMNS) }
+            }
+            Why::Width { want, got } => Msg::ImportWidth { line, want: count(*want), got: count(*got) },
+            Why::OpenQuote => Msg::ImportOpenQuote { line },
+            Why::AfterQuote => Msg::ImportAfterQuote { line },
+            Why::LoneCr => Msg::ImportLoneCr { line },
+            Why::TooLong { quote } => {
+                let most = crate::text::human_bytes(MAX_ROW_BYTES as u64);
+                match quote {
+                    Some(q) => Msg::ImportTooLongQuote { line, most, quote: datarig_i18n::fmt_count(*q) },
+                    None => Msg::ImportTooLong { line, most },
+                }
+            }
+        };
+        self.text_of(m)
+    }
+
+    /// The names of the file's columns that are not imported.
+    pub fn import_left_out(&self) -> Vec<String> {
+        let unused = self.import().and_then(|i| i.mapping.as_ref()).map(Mapping::unused).unwrap_or_default();
+        unused.into_iter().map(|k| self.import_column(k)).collect()
+    }
+
+    /// The review of a file whose rows can all be stored. What has to be known before `y` comes first,
+    /// as a small screen shows no more: the warnings, that it is all or none and commits by itself;
+    /// then where the rows go; the statement and the locks last.
+    pub fn import_review(&self) -> Vec<Say> {
+        let mut l = Lines { app: self, out: Vec::new() };
+        let Some(i) = self.import() else { return l.out };
+        let (Table::Ready(facts, t), Some(c), Some(m)) = (&i.about, i.checked(), &i.mapping) else { return l.out };
+        let (rows, found, sql) = (c.whole.rows, &c.found, format(facts.place.format));
+        l.say(Msg::ImportReady { count: rows }, Look::Good);
+        many(rows, sql.while_open()).iter().for_each(|m| l.say(*m, Look::Warning));
+        if found.unsure_count > 0 {
+            l.say(Msg::ImportUnsure { count: found.unsure_count }, Look::Warning);
+            for u in &found.unsure {
+                let (row, column) = (datarig_i18n::fmt_count(u.row), self.import_table_column(u.column));
+                let value = clip(&escape_controls(&u.number), VALUE_W);
+                l.say(Msg::ImportUnsureOne { row, column, value }, Look::Warning);
+            }
+        }
+        if self.tabs.iter().any(|t| t.profile == Some(i.profile) && t.exec.user_tx()) {
+            l.say(Label::ImportOpenTx, Look::Warning);
+        }
+        if !self.import_numbers().is_empty() {
+            l.say(Label::ImportSequenceStays, Look::Warning);
+        }
+        l.say(Label::ImportAllOrNone, Look::Plain);
+        l.say(Label::ImportCommitsItself, Look::Plain);
+        l.blank();
+        l.fact(Label::ImportFactConnection, escape_controls(&i.connection), Look::Plain);
+        if let Some(name) = self.environment_name(i.profile) {
+            l.fact(Label::ImportFactEnvironment, escape_controls(&name), Look::Environment);
+        }
+        l.fact(Label::ImportFactTable, self.import_into(), Look::Plain);
+        let session = [
+            facts.place.user.as_ref().map(|user| Msg::ImportUser { user: escape_controls(user) }),
+            facts.place.time_zone.as_ref().map(|zone| Msg::ImportTimeZone { zone: escape_controls(zone) }),
+        ];
+        let session: Vec<String> = session.into_iter().flatten().map(|m| self.text_of(m)).collect();
+        if !session.is_empty() {
+            l.fact(Label::ImportFactSession, session.join(" · "), Look::Plain);
+        }
+        l.fact(
+            Label::ImportFactFile,
+            format!("{} · {}", escape_controls(&i.file()), crate::text::human_bytes(c.whole.bytes)),
+            Look::Plain,
+        );
+        let filled = m.pairs().count();
+        l.fact(
+            Label::ImportFactColumns,
+            self.text_of(Msg::ImportColumns { filled: filled.to_string(), all: t.columns.len().to_string() }),
+            Look::Plain,
+        );
+        let out = self.import_left_out();
+        if !out.is_empty() {
+            l.fact(Label::ImportFactLeftOut, out.join(", "), Look::Plain);
+        }
+        if found.nulls > 0 {
+            l.fact(Label::ImportFactNull, self.text_of(Msg::ImportNulls { count: found.nulls }), Look::Plain);
+        }
+        let fires =
+            |t: &&datarig_core::driver::structure::Trigger| t.enabled && t.events.contains(&TriggerEvent::Insert);
+        let triggers: Vec<String> =
+            facts.structure.triggers.iter().filter(fires).map(|t| escape_controls(&t.name)).collect();
+        if facts.structure.hidden.contains(&StructureGroup::Triggers) {
+            l.fact(Label::ImportFactTriggers, self.text_of(Label::ImportTriggersHidden), Look::Plain);
+        } else if !triggers.is_empty() {
+            l.fact(Label::ImportFactTriggers, triggers.join(", "), Look::Plain);
+        }
+        l.blank();
+        l.text(clip(&escape_controls(&c.example), 160), Look::Code);
+        if rows > c.batch {
+            l.say(Msg::ImportBatches { count: c.batch }, Look::Muted);
+        }
+        l.blank();
+        l.say(
+            match sql.while_open() {
+                WhileOpen::SameKeys { cleanup: false } => Label::ImportOpenSameKeys,
+                WhileOpen::SameKeys { cleanup: true } => Label::ImportOpenSameKeysCleanup,
+                WhileOpen::TableReads => Label::ImportOpenReads,
+                WhileOpen::EveryWrite => Label::ImportOpenWrites,
+            },
+            Look::Plain,
+        );
+        l.out
+    }
+
+    /// `database / schema.table`.
+    pub fn import_into(&self) -> String {
+        let Some(i) = self.import() else { return String::new() };
+        let name = escape_controls(&i.name());
+        if i.place.is_empty() { name } else { format!("{} / {name}", escape_controls(&i.place)) }
+    }
+
+    /// The statements that make the table number its next rows after the file's.
+    fn import_numbers(&self) -> Vec<String> {
+        let Some(i) = self.import() else { return Vec::new() };
+        let (Table::Ready(facts, t), Some(m)) = (&i.about, &i.mapping) else { return Vec::new() };
+        let sql = format(facts.place.format);
+        m.pairs().filter_map(|(c, _)| sql.number_after(&t.table, &t.columns[c].column.column)).collect()
+    }
+
+    /// A count of the rows with the first row's key: whether an import whose commit had no answer
+    /// is in the table. `None`: the file fills no unique key, so nothing tells.
+    pub(super) fn import_look_sql(&self) -> Option<String> {
+        let i = self.import()?;
+        let failed =
+            matches!(i.ended.as_ref()?.report, Report::Failed { ref failure, .. } if failure.left == Left::Unknown);
+        let (Table::Ready(facts, t), Some(m), Some(c)) = (&i.about, &i.mapping, i.checked().filter(|_| failed)) else {
+            return None;
+        };
+        let sql = format(facts.place.format);
+        let s = &facts.structure;
+        let condition = |name: &String| {
+            let at = t.columns.iter().position(|c| c.name() == name)?;
+            let value = c.first.get(m.from(at)?)?.clone()?;
+            Some(format!("{} = {}", sql.column(name), sql.value(&t.columns[at].column, &Value::Text(value))))
+        };
+        let held = |i: &&datarig_core::driver::structure::Index| i.unique && i.valid && i.predicate.is_none();
+        let indexes =
+            s.indexes.iter().filter(held).filter_map(|i| i.key_columns.iter().cloned().collect::<Option<Vec<_>>>());
+        let keys = s.primary_key.iter().map(|k| k.columns.clone()).chain(indexes);
+        let mut all =
+            keys.filter(|k| !k.is_empty()).filter_map(|k| k.iter().map(condition).collect::<Option<Vec<_>>>());
+        let of = all.next()?;
+        Some(format!("SELECT COUNT(*) FROM {} WHERE {}", sql.table(&t.table), of.join(" AND ")))
+    }
+
+    /// The report of an import that ended.
+    pub fn import_report(&self) -> Vec<Say> {
+        let mut l = Lines { app: self, out: Vec::new() };
+        let Some((i, e)) = self.import().and_then(|i| Some((i, i.ended.as_ref()?))) else { return l.out };
+        let table = escape_controls(&i.name());
+        let sent = i.run.as_ref().is_some_and(|r| r.sent > 0);
+        match &e.report {
+            Report::Done { rows } => {
+                let (file, elapsed) = (escape_controls(&i.file()), e.elapsed);
+                l.say(Msg::ImportDone { count: *rows, table, file, elapsed }, Look::Good);
+                l.blank();
+                if self.import_shown_in_tab(i) {
+                    l.say(Label::ImportReadAgain, Look::Plain);
+                }
+                let numbers = self.import_numbers();
+                if !numbers.is_empty() {
+                    l.say(Label::ImportSequenceMove, Look::Warning);
+                    l.blank();
+                    numbers.into_iter().for_each(|n| l.text(format!("{n};"), Look::Code));
+                }
+            }
+            Report::Stopped { closed } => {
+                l.say(Msg::ImportNothingKept { table }, Look::Plain);
+                l.blank();
+                l.say(if *closed { Label::ImportClosed } else { Label::ImportWasStopped }, Look::Plain);
+                self.import_not_given_back(&mut l, sent);
+            }
+            Report::Failed { failure, source, lines } => match &failure.left {
+                Left::Unknown => {
+                    l.say(Label::ImportUnknownWhy, Look::Error);
+                    l.blank();
+                    let count = i.run.as_ref().map_or(0, |r| r.total);
+                    l.say(Msg::ImportUnknownEither { count }, Look::Plain);
+                    match self.import_look_sql() {
+                        Some(sql) => {
+                            l.say(Label::ImportUnknownLook, Look::Plain);
+                            l.blank();
+                            l.text(format!("{sql};"), Look::Code);
+                            l.blank();
+                            l.say(Label::ImportUnknownAnswer, Look::Plain);
+                        }
+                        None => l.say(Label::ImportUnknownNoKey, Look::Warning),
+                    }
+                }
+                left => {
+                    l.say(Msg::ImportNothingKept { table: table.clone() }, Look::Plain);
+                    if let Left::Elsewhere(words) = left {
+                        l.say(Label::ImportElsewhere, Look::Error);
+                        words.iter().for_each(|w| l.text(escape_controls(w), Look::Code));
+                    }
+                    l.blank();
+                    self.import_failure(&mut l, failure, source.as_ref(), *lines);
+                    self.import_not_given_back(&mut l, sent);
+                }
+            },
+        }
+        l.out
+    }
+
+    /// An open tab shows the table's rows.
+    fn import_shown_in_tab(&self, i: &Import) -> bool {
+        self.tabs.iter().any(|t| {
+            t.profile == Some(i.profile)
+                && t.is_table()
+                && t.doc.table.as_ref().is_some_and(|t| t.schema == i.table.schema && t.name == i.table.name)
+                && self.other_database(t) == i.database.as_deref()
+        })
+    }
+
+    /// What a rollback does not give back.
+    fn import_not_given_back(&self, l: &mut Lines, sent: bool) {
+        let Some(i) = self.import().filter(|_| sent) else { return };
+        let (Table::Ready(facts, t), Some(m)) = (&i.about, &i.mapping) else { return };
+        let sql = format(facts.place.format);
+        // Numbers the file gives are its own; the ones the table gave are used up.
+        let gives = |c: &TargetColumn| c.numbered() || sql.number_after(&t.table, &c.column.column).is_some();
+        let numbered = t.columns.iter().enumerate().any(|(k, c)| m.from(k).is_none() && gives(c));
+        let cleanup = matches!(format(facts.place.format).while_open(), WhileOpen::SameKeys { cleanup: true });
+        if numbered || cleanup {
+            l.blank();
+        }
+        if numbered {
+            l.say(Label::ImportNumbersUsed, Look::Muted);
+        }
+        if cleanup {
+            l.say(Label::ImportDeadRows, Look::Muted);
+        }
+    }
+
+    fn import_failure(&self, l: &mut Lines, f: &ImportFailure, source: Option<&FileError>, lines: Option<(u64, u64)>) {
+        let n = datarig_i18n::fmt_count;
+        match &f.why {
+            ImportError::Db(e) => {
+                match (f.at, lines) {
+                    (Some((first, rows)), Some((a, b))) => l.say(
+                        Msg::ImportRefusedRows { first: n(first), last: n(first + rows - 1), from: n(a), to: n(b) },
+                        Look::Error,
+                    ),
+                    _ => l.say(Label::ImportStoppedBy, Look::Error),
+                }
+                l.blank();
+                // The server's words, which may be of several lines.
+                let error = self.db_error_text(e);
+                error.lines().for_each(|w| l.text(escape_controls(w), Look::Code));
+                l.blank();
+                l.say(Label::ImportCorrect, Look::Plain);
+            }
+            ImportError::Source => {
+                l.text(self.import_file_error(source.unwrap_or(&FileError::Changed)), Look::Error);
+            }
+            ImportError::Rows { sent, answered } => {
+                l.say(Msg::ImportOtherCount { sent: n(*sent), answered: n(*answered) }, Look::Error);
+                l.say(Label::ImportOtherCountWhy, Look::Plain);
+            }
+            ImportError::StoredElse(s) => {
+                let value = |v: &Option<String>| clip(&self.import_value(v.as_deref()), VALUE_W);
+                let (row, column) = (n(s.row), self.import_table_column(s.column));
+                l.say(Msg::ImportStoredElse { row, column }, Look::Error);
+                l.fact(Label::ImportFactInFile, value(&s.sent), Look::Plain);
+                l.fact(Label::ImportFactStored, value(&s.stored), Look::Plain);
+            }
+            ImportError::TableChanged => l.say(Label::ImportTableChanged, Look::Error),
+            ImportError::Database { got } => l.say(Msg::ImportOtherDatabase { got: escape_controls(got) }, Look::Error),
+            ImportError::SessionChanged => l.say(Label::ImportSessionChanged, Look::Error),
+            ImportError::NoRollback(engine) => {
+                l.say(Msg::ImportNoRollback { engine: escape_controls(engine) }, Look::Error)
+            }
+            ImportError::TransactionGone => l.say(Label::ImportTransactionGone, Look::Error),
+        }
+    }
+
+    /// `c`: the problems, or the report, to the clipboard.
+    pub(super) fn import_copy(&mut self) {
+        let Some(i) = self.import() else { return };
+        let lines: Vec<String> = match (i.step, i.checked()) {
+            (Step::Ended, _) => self.import_report().into_iter().map(|s| s.text).collect(),
+            (_, Some(c)) if c.found.problem_count > 0 => {
+                let row =
+                    |p| self.import_problem(p).into_iter().chain([self.import_why(p)]).collect::<Vec<_>>().join("\t");
+                c.found.problems.iter().map(row).collect()
+            }
+            _ => return,
+        };
+        let n = match self.deliver(&(lines.join("\n") + "\n")) {
+            Ok(_) => Notice::new(Label::ImportCopied, Level::Info),
+            Err(m) => Notice::new(m, Level::Error),
+        };
+        self.flash(n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn over_a_million_rows_are_warned_of() {
+        assert!(many(1_000_000, WhileOpen::TableReads).is_empty());
+        assert_eq!(many(1_000_001, WhileOpen::SameKeys { cleanup: true }), [Label::ImportManyRows]);
+        let memory = [Label::ImportManyRows, Label::ImportManyRowsMemory];
+        assert_eq!(many(1_000_001, WhileOpen::TableReads), memory);
+    }
+}

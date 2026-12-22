@@ -457,6 +457,9 @@ const SAME_IN_KO: &[&str] = &[
     "ssh.failed",
     "edit.paste.value_reason",
     "edit.badge.pending_invalid_short",
+    // NULL, as SQL writes it.
+    "import.fact_null",
+    "import.filled_null",
     "edit.preview.at_row",
     "edit.preview.invalid_why",
     "safety.blocked.with_hint",

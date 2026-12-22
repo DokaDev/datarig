@@ -34,7 +34,7 @@
   connects only when its login's permissions prove it can write nothing: see
   [SQL Server](sqlserver.md).)
 - **Editing data.** A read-only environment refuses [editing a result](editing.md) ("Read-only:
-  the connection's environment is read-only"), and so does a tab whose session opened while it
+  the connection's environment is read-only") and [importing a file](import.md), and so does a tab whose session opened while it
   was. With `confirm = "writes"` an Apply shows its statements in the Apply dialog before
   `y` applies them (elsewhere it asks on the status line); that dialog is the confirmation, no
   second one opens.

@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::driver::ValueKind;
+use crate::driver::structure::StructureColumn;
 use crate::sql::dialect::{Dialect, Language};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,5 +218,13 @@ impl EditSql for Fake {
 
     fn most_rows(&self) -> usize {
         1
+    }
+
+    fn while_open(&self) -> WhileOpen {
+        WhileOpen::EveryWrite
+    }
+
+    fn number_after(&self, _: &TableRef, _: &StructureColumn) -> Option<String> {
+        None
     }
 }

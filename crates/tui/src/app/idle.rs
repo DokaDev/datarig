@@ -186,7 +186,7 @@ impl App {
             .iter()
             .filter(|(_, c)| c.connected && c.connecting.is_none() && c.pending.is_empty())
             .filter(|(id, _)| !self.tabs.iter().any(|t| t.profile == Some(*id) && self.tab_busy(t.id)))
-            .filter(|(id, _)| !self.tables_exporting_on(*id))
+            .filter(|(id, _)| !self.tables_exporting_on(*id) && !self.import_on(*id))
             .filter_map(|(id, c)| {
                 let tabs = self.tabs.iter().filter(|t| t.profile == Some(id) && t.exec.session.is_some());
                 let limit = tabs.fold(self.idle_disconnect_of(id), |l, t| Some(l?.max(self.tab_idle_limit(t)?)));

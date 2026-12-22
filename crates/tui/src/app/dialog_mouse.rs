@@ -69,6 +69,7 @@ impl App {
             OverlayKind::TabList => self.tab_list_mouse(m),
             OverlayKind::Settings => self.settings_mouse(m),
             OverlayKind::Export => self.export_form_mouse(m),
+            OverlayKind::Import => self.import_mouse(m),
             OverlayKind::Commands => self.command_mouse(m),
             OverlayKind::FilterDialog => self.filter_dialog_mouse(m),
             OverlayKind::CellViewer | OverlayKind::WhichKey | OverlayKind::Busy => {}
@@ -122,6 +123,7 @@ impl App {
                 std::mem::replace(&mut c.hover, h) != h
             }
             Some(OverlayKind::Picker) => self.picker_hover(m),
+            Some(OverlayKind::Import) => self.overlays.import_mut().is_some_and(|b| b.hover(x, y)),
             Some(OverlayKind::Export) => self.overlays.export_form_mut().is_some_and(|f| f.buttons.hover(x, y)),
             Some(OverlayKind::QuickConnect) => {
                 let Some(q) = self.overlays.quick_mut() else { return false };

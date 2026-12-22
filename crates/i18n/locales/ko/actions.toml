@@ -449,3 +449,5 @@
 "menu.short.env.new" = "새 환경"
 "menu.short.session.new" = "새 접속 시 SQL"
 "menu.short.session.show" = "세션 설정"
+"action.explorer.import" = "탐색기 → 파일을 테이블로 가져오기…"
+"action.import.pick_file" = "가져오기 대화 상자 → 트리에서 파일 고르기"

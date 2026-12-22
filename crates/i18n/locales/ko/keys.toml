@@ -229,3 +229,4 @@
 "hint.monitor_root" = "근원 차단자"
 "hint.monitor_cancel" = "취소"
 "hint.monitor_end" = "종료"
+"keyctx.overlay.import" = "가져오기 대화 상자"

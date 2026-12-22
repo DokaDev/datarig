@@ -91,7 +91,7 @@ impl App {
             return self.request_quit();
         }
         // In the explorer's export's progress view `Ctrl+C` stops the export (asked first).
-        if a == Action::CancelQuery && self.tables_cancel_key() {
+        if a == Action::CancelQuery && (self.tables_cancel_key() || self.import_cancel_key()) {
             return;
         }
         if !(action::spec(a).when)(self) {
@@ -319,6 +319,7 @@ impl App {
             }
             Action::PickKeyFile => self.pick_form_file(),
             Action::PickExportPath => self.open_export_path_pick(),
+            Action::PickImportFile => self.open_import_file_pick(),
             Action::ScriptDelete => {
                 if let Some(p) = self.current_script() {
                     self.request_delete_script(p);
@@ -494,6 +495,8 @@ impl App {
         let text = tab_ops::at_risk(running, queued, self.any_tx_at_risk(), texts)
             .or(conflicts.then_some(Label::QuitScriptConflict))
             .or(unsaved.then_some(Label::QuitUnsaved));
+        let import = self.import_at_risk(None);
+        let text = text.or(import.is_some().then_some(Label::QuitImport));
         let Some(text) = text else {
             self.finish_quit();
             return;
@@ -507,6 +510,7 @@ impl App {
         if unsaved && self.files_unkept() > 0 {
             details.push(Msg::Label(Label::FilesSecondInstance));
         }
+        details.extend(import);
         self.overlays.push(Overlay::Confirm(Confirm {
             title: Label::QuitTitle,
             text: text.into(),
@@ -714,6 +718,9 @@ impl App {
             ConfirmAction::ExportReplace => self.export_answered(true, true),
             ConfirmAction::TablesReplace => self.tables_replace_answered(true),
             ConfirmAction::TablesStart => self.tables_start_answered(true),
+            ConfirmAction::ImportStop => {
+                self.stop_import();
+            }
             ConfirmAction::TablesStop => {
                 self.stop_tables_export();
             }
@@ -734,6 +741,8 @@ impl App {
     /// within [`QUIT_GRACE`] is left to the server (the connection closes regardless).
     fn quit_anyway(&mut self) {
         self.cancel_all();
+        // One whose rows are being committed is waited for as a statement is.
+        self.stop_import();
         if self.any_running() {
             self.quitting = Some(Instant::now());
         } else {

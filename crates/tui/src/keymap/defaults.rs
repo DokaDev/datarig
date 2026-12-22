@@ -279,6 +279,7 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     // what its sessions would start with (the form's values, saved or not)
     (ProfileForm, "ctrl+e", "form.session_view"),
     (Export, "ctrl+o", "export.pick_path"),
+    (Import, "ctrl+o", "import.pick_file"),
     // workspace
     (Workspace, "ctrl+enter", "query.execute_current"),
     (Workspace, "ctrl+e", "query.execute_current"),
@@ -378,6 +379,7 @@ const ACTIONS: &[(Ctx, &str, &str)] = &[
     (Explorer, "O", "explorer.new_console_here"),
     (Explorer, "D", "explorer.show_ddl"),
     (Explorer, "T", "explorer.open_new_tab"),
+    (Explorer, "I", "explorer.import"),
     (Explorer, "F", "explorer.show_function_ddl"),
     (Explorer, "y y", "explorer.copy_name"),
     (Explorer, "y q", "explorer.copy_qualified_name"),
@@ -901,6 +903,8 @@ const RESERVED: &[(Ctx, &[&str], &str)] = &[
     (Export, &["tab", "shift+tab", "down", "up", "enter", "esc"], "export dialog"),
     // On a value `←`/`→` step through what it can be.
     (Export, TEXT, "text input"),
+    (Import, &["tab", "shift+tab", "down", "up", "enter", "esc"], "import dialog"),
+    (Import, TEXT, "text input"),
     // The parts of the filter dialog, its lists and its sort line.
     (
         FilterDialog,

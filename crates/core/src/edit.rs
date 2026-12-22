@@ -37,7 +37,9 @@ pub use plan::{
     plan_problems,
 };
 pub use shown::{DefaultShown, default_shown, needs_value};
-pub use sql::{ColumnInfo, EditSql, Exactness, Inexact, Mssql, MySql, Offer, Postgres, Scope, Sqlite, Value, format};
+pub use sql::{
+    ColumnInfo, EditSql, Exactness, Inexact, Mssql, MySql, Offer, Postgres, Scope, Sqlite, Value, WhileOpen, format,
+};
 pub use target::{
     ColumnReason, Duplicates, EditSource, EditTarget, Identity, ReadOnly, SourceColumn, TableColumn, TableRef, Write,
     source,

@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────╮ │
+│ │                                                                          │e│
+│ │ Table column  Type    From the file  First value                         │ │
+│ │ ──────────────────────────────────────────────────────────────────────── │ │
+│ │ id            bigint  id             1                                   │ │
+│ │ email         text    email          a@x                                 │ │
+│ │ name          text    name           Ann                                 │ │
+│ │ nickname      text    nickname       NULL                                │ │
+│ │ profile       jsonb   (default: '{}'::jsonb)                             │ │
+│ │                                                                          │ │
+│ │ The first rows by the table's columns                                    │ │
+│ │ id │ email │ name │ nickname                                             │t│
+│ │ 1  │ a@x   │ Ann  │ NULL                                                 │ │
+│ │ 2  │ b@x   │ Bo   │ ''                                                   │ │
+│ │ 3  │ c@x   │ Cy   │ cc                                                   │ │
+│ │                                                                          │t│
+│ │                [ Check the file ]     Back       Cancel                  │ │
+│ ╰────────────── j/k row · Enter choose · Space skip · Tab next · Esc back ─╯ │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ ╭ Import into shop.users · 3 of 3 Check ───────────────────────────────────╮  
+│ │                                                                          │─╮
+│▾│ Every value can be stored as it is. 3 rows are ready.                    │ │
+│ │ The file gives numbers the table's sequence would give: the sequence     │e│
+│ │ does not move. The report shows the statement that moves it.             │ │
+│ │ All rows go in together, or none do.                                     │ │
+│ │ The import commits by itself at the end, also where you commit by hand.  │ │
+│ │                                                                          │ │
+│ │ Connection  local-pg                                                     │ │
+│ │ Table       datarig / shop.users                                         │ │
+│ │ Session     user app_user · time zone Asia/Seoul                         │ │
+│ │ File        users.csv · 58 B                                             │ │
+│ │ Columns     4 of the table's 5 from the file                             │ │
+│ │ NULL        1 value                                                      │t│
+│ │                                                                          │ │
+│ │   INSERT INTO "shop"."users" ("id", "email", "name", "nickname") VALUES  │ │
+│ │   ('1', 'a@x', 'Ann', NULL), ('2', 'b@x', 'Bo', ''), ('3', 'c@x', 'Cy',  │ │
+│ │   'cc')                                                                  │t│
+│ │                                                                          │ │
+│ │ While it runs, other sessions can read and write the table; one that     │ │
+│ │                                                           ↓ 2 more lines │ │
+│ │                       [ Back ]     Import 3 rows                         │ │
+╰─╰───────────────────────────────── y import · j/k scroll · Enter/Esc back ─╯─╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

@@ -177,6 +177,27 @@ pub trait EditSql {
 
     /// The most rows such a statement has: the server takes no more, or takes them slower.
     fn most_rows(&self) -> usize;
+
+    /// What many rows put into a table in one transaction do to other sessions until it ends.
+    fn while_open(&self) -> WhileOpen;
+
+    /// After rows came with values of their own for column `c` of `t`, the statement that makes
+    /// the server number the next row after them; `None` where the server does so by itself, or
+    /// does not number `c`.
+    fn number_after(&self, t: &TableRef, c: &StructureColumn) -> Option<String>;
+}
+
+/// What a transaction that puts rows into a table keeps other sessions from ([`EditSql::while_open`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhileOpen {
+    /// From giving a row a key it has given. `cleanup`: the server cannot remove the dead rows of
+    /// any table meanwhile (PostgreSQL's vacuum).
+    SameKeys { cleanup: bool },
+    /// From reading the whole table too, unless the database reads row versions. The server keeps a
+    /// lock for each row, in its memory.
+    TableReads,
+    /// From writing anything in the database.
+    EveryWrite,
 }
 
 /// [`EditSql::insert_rows`] for a format that answers no column of the rows.

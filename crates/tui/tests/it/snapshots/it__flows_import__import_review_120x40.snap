@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         
+│  ＋ New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ local-pg / datarig  127.0.0.1:55432                        Space c s switch connection │
+│  ▾ ●   local-pg            ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                           │
+│    ▾ datarig default       ││  2▎SELECT * FROM shop.users WHERE id <= 8;                                             │
+│      ▸ analytics           ││  3                                                                                     │
+│      ▸ public              ││  4 SELECT u.name, o.status, o.total_amount                                             │
+│      ▾ shop                ││  5 FROM shop.orders o                                                                  │
+│        ▾╭ Import into shop.users · 3 of 3 Check ───────────────────────────────────────────────────────────╮         │
+│         │                                                                                                  │         │
+│        ▾│ Every value can be stored as it is. 3 rows are ready.                                            │         │
+│         │ The file gives numbers the table's sequence would give: the sequence does not move. The report   │         │
+│         │ shows the statement that moves it.                                                               │         │
+│         │ All rows go in together, or none do.                                                             │         │
+│         │ The import commits by itself at the end, also where you commit by hand.                          │         │
+│         │                                                                                                  │         │
+│         │ Connection  local-pg                                                                             │         │
+│         │ Table       datarig / shop.users                                                                 │         │
+│         │ Session     user app_user · time zone Asia/Seoul                                                 │         │
+│         │ File        users.csv · 58 B                                                                     │         │
+│         │ Columns     4 of the table's 5 from the file                                                     │         │
+│         │ NULL        1 value                                                                              │         │
+│         │                                                                                                  │         │
+│         │   INSERT INTO "shop"."users" ("id", "email", "name", "nickname") VALUES ('1', 'a@x', 'Ann',      │         │
+│         │   NULL), ('2', 'b@x', 'Bo', ''), ('3', 'c@x', 'Cy', 'cc')                                        │         │
+│         │                                                                                                  │         │
+│         │ While it runs, other sessions can read and write the table; one that writes a key of these rows  │         │
+│         │ waits, and the server cannot clean up dead rows.                                                 │         │
+│         │                                                                                                  │         │
+│         │                                   [ Back ]     Import 3 rows                                     │         │
+│         ╰───────────────────────────────────────────────────────── y import · j/k scroll · Enter/Esc back ─╯         │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                                                            EN

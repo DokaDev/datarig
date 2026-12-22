@@ -24,6 +24,7 @@ pub(crate) mod export;
 pub(crate) mod export_tables;
 pub(crate) mod form;
 pub(crate) mod guide;
+pub(crate) mod import;
 pub(crate) mod inspector;
 pub(crate) mod menu;
 pub mod monitor;

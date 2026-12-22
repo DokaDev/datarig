@@ -19,6 +19,7 @@
 - [Results grid](guide/results.md)
   - [Filtering and sorting a table](guide/filtering.md)
   - [Export results](guide/export.md)
+  - [Import a file](guide/import.md)
   - [Charts](guide/charts.md)
   - [Editing data](guide/editing.md)
 - [Query plans (EXPLAIN)](guide/plans.md)

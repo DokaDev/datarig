@@ -12,7 +12,7 @@
 //! `App::run_command`. A new argument type is an [`ArgKind`] variant with its completion in
 //! [`complete_arg`].
 
-use super::action::{Action, LangSetting};
+use super::action::{Action, ExplorerAction, LangSetting};
 use datarig_core::config::Animations;
 use datarig_core::config::{
     AutoPairs, CellColors, ClipboardSetting, CommandsPosition, CopyFormatSetting, CopyHeader, CursorShape, DetailView,
@@ -93,6 +93,7 @@ pub enum Command {
     Theme,
     /// `:export [format] [all|fetched|selection] [path]`: export the result to a file.
     Export,
+    Import,
     /// `:commit`, `:rollback` (`:rb`): end the active tab's open transaction.
     Commit,
     Rollback,
@@ -427,6 +428,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         arg: Some(ArgKind::Export),
         label: Label::CommandExport,
         action: Some(Action::Export),
+    },
+    CommandSpec {
+        command: Command::Import,
+        name: "import",
+        aliases: &[],
+        arg: None,
+        label: Label::CommandImport,
+        action: Some(Action::Explorer(ExplorerAction::Import)),
     },
     CommandSpec {
         command: Command::Commit,

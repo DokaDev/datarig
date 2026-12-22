@@ -1051,6 +1051,7 @@ impl App {
             ExplorerAction::Move => self.open_move(),
             ExplorerAction::NewFolder => self.open_new_folder(),
             ExplorerAction::Rename => self.open_rename(),
+            ExplorerAction::Import => self.import_action(),
             ExplorerAction::ShowDdl => self.explorer_show_ddl(false),
             ExplorerAction::ShowFunctionDdl => self.explorer_show_ddl(true),
             ExplorerAction::OpenNewTab => self.explorer_open_new_tab(&row),

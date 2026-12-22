@@ -55,6 +55,8 @@ pub enum SqlPick {
     Open,
     /// Where to save tab `.0` as a file.
     SaveAs(TabId),
+    /// The file to import: CSV or TSV.
+    Import,
 }
 
 impl Default for FilePick {
@@ -79,6 +81,7 @@ impl FilePick {
     /// The picker's title.
     pub fn title(self) -> Label {
         match self.sql {
+            Some(SqlPick::Import) => Label::ImportPickTitle,
             Some(SqlPick::Open) => Label::FilePickOpenTitle,
             Some(SqlPick::SaveAs(_)) => Label::FilePickSaveTitle,
             None => file_title(self.field),
@@ -88,8 +91,10 @@ impl FilePick {
     /// How the picker shows file `name`: `.sql` files as they are and the rest dimmed when it
     /// picks a `.sql` file (any file may be picked), else as [`file_look`].
     pub fn look(self, name: &str) -> KeyLook {
+        let ends = |all: &[&str]| all.iter().any(|end| name.to_ascii_lowercase().ends_with(end));
         match self.sql {
-            Some(_) if name.to_ascii_lowercase().ends_with(".sql") => KeyLook::Other,
+            Some(SqlPick::Import) if ends(&[".csv", ".tsv", ".txt", ".tab"]) => KeyLook::Other,
+            Some(SqlPick::Open | SqlPick::SaveAs(_)) if ends(&[".sql"]) => KeyLook::Other,
             Some(_) => KeyLook::Dim,
             None => file_look(self.field, name),
         }

@@ -171,7 +171,9 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
     let mut msg_segs: Vec<(String, Style)> = Vec::new();
     if let Some((text, level, running)) = status {
         if running {
-            let started = app.tab().exec.running.map(|r| r.started).or(app.tables_export().map(|j| j.started));
+            let import = app.import().filter(|i| i.busy()).and_then(|i| i.run.as_ref()).map(|r| r.started);
+            let started = app.tab().exec.running.map(|r| r.started);
+            let started = started.or(import).or(app.tables_export().map(|j| j.started));
             let frame = started.map_or(SPINNER[0], |t| spinner_at(t, app.now()));
             msg_segs.push((format!("{frame} "), Style::new().fg(th.accent).bg(th.surface)));
         }
