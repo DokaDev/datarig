@@ -315,8 +315,7 @@ fn an_exported_file_is_read_back_as_it_was() {
         ('\u{a6}', "", Quote::Necessary),
     ];
     for round in 0..400 {
-        // Two columns or more: of one, a last NULL is an empty line, which an export does not end.
-        let width = 2 + dice.below(3);
+        let width = 1 + dice.below(3);
         let names: Vec<String> = (0..width).map(|_| dice.text(ALPHABET, 4)).collect();
         let rows: Vec<Vec<Option<String>>> = (0..dice.below(6))
             .map(|_| (0..width).map(|_| (dice.below(4) > 0).then(|| dice.text(ALPHABET, 5))).collect())
