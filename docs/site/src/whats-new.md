@@ -3,6 +3,65 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.58.0 (2026-12-22)
+
+This version is about the screens you use every day, on every database. The result grid now colours values by their type: numbers, dates and times, booleans, and structured values such as JSON and UUIDs; `:set grid.cell_colors=off` turns that off. Columns can be moved with `<` and `>`, `g <` and `g >`, or by dragging the header of a selected column, and a table tab remembers their order across a restart. That is a view only: the query and what an edit writes stay as they are. The explorer copies a table's name, its name with its schema, or its columns as a list, and writes a `SELECT`, `INSERT`, `UPDATE` or `DELETE` into the editor for you to fill in, never run. Two fixes to know about: a paste whose first line names other columns than the ones it lands in is now refused, where its values could go into the wrong columns, and a PostgreSQL cancel that arrived just before a statement ran is no longer lost. Thanks to @Isaac-Atkinson for showing the referenced table's name on a narrow focused card in the Relations view in #991 (#902).
+
+### Added
+
+- The explorer copies a table's or a view's name (`y y`), its name with its schema (`y q`) and its
+  columns as a list for SQL (`y c`), also from the `Copy` entry of its menu.
+- The explorer writes a `SELECT`, `INSERT`, `UPDATE` or `DELETE` for a table into the editor (`s s`,
+  `s i`, `s u`, `s d`, or `SQL template` in the menu), never run. What you fill in is written `<…>`,
+  and the server refuses a statement that still has one.
+- The result grid colours values by their type: numbers, dates and times, booleans, and
+  structured values (JSON, arrays, binary data, UUIDs) each have a colour, and text keeps the
+  normal one. A peek and the inspector's Row tab use the same colours. NULL, foreign key values
+  and pending changes keep their own look. `:set grid.cell_colors=off` turns it off, and a theme
+  file sets the colours with `cell_number`, `cell_date`, `cell_bool` and `cell_structured`.
+- Move a result's columns on screen: `<` and `>` move the cursor's column (or the whole columns
+  selected) one place, `g <` and `g >` to the front or the end, and `Space r R` brings the query's
+  order back. A view only: nothing runs, edits go to the column they are made in, and copies and
+  pastes follow the columns as shown.
+- A table tab remembers the order its columns were moved to, over a refresh and a restart, and when
+  a closed tab is brought back. A new tab of the table starts from the last order used.
+- Drag the header of a selected column (or of whole columns selected) to move it, with a line where it
+  will go; `Esc` leaves it where it was. The grid's right-click menu moves columns too.
+
+### Fixed
+
+- Completion offers a column whose name holds the quote character once that is typed doubled
+  (`"a""b` or `[a]]b`, and a doubled backtick on MySQL and MariaDB), in the editor and in the
+  `WHERE` and `ORDER BY` fields, and names typed after `[` on SQL Server and SQLite also when `]`
+  is already there.
+- In the `ORDER BY` field, completion after an opening quote offers columns in any case, as it does
+  without one and as the `WHERE` field does. Those in the case you typed come first.
+- The filter dialog no longer takes the schema or the table a condition names a column through
+  (`shop.status.id`) for a column of that name, so that column's values are remembered for the
+  `earlier load` list as they should be.
+- On SQL Server and SQLite, the filter dialog sees that a condition with an `OR` or a function names
+  a column written in brackets (`[status]`): the few values such a filter loads are no longer
+  remembered as the column's values without a condition.
+- MySQL and MariaDB: a plan asked for as the first thing a tab does (`EXPLAIN` or its measured
+  form) comes back as a plan also when the server is not the one the connection is set to. It
+  waits for the tab's session to say which server it is instead of failing with a syntax error.
+- In the relations view, focused cards with a narrow width now show the referenced table
+  name (cut in the middle) for columns with foreign keys, rather than just an arrow.
+- In the relations view, foreign keys of a narrow focused card that would read the same show `→`
+  alone and more of their own names, and a table name that starts with narrow characters and ends
+  with a wide one shows its last character.
+- SQL Server: a Parquet export takes the type of a `time`, `datetime2` or `datetimeoffset` column
+  from the precision it declares, not from its first values, so a value with 7 digits of a second
+  after rows of NULL no longer stops the export. A column of 7 digits that holds only NULL now has
+  the type it has with values (TIME in nanoseconds, or text).
+- A paste whose first line names the result's columns, but not the ones it lands in, is refused and
+  says why. A file with a column that is hidden in the grid, or pasted from another column than its
+  first, went in by position, into the wrong columns.
+- PostgreSQL: a cancel that reached the server after it had parsed a statement and before it ran
+  it was lost, and the statement ran to its end. It now stops the run before the statement is
+  sent, an export too, and what the run did in a manual commit transaction is undone as with any
+  other cancel.
+
 ## 0.57.0 (2026-12-20)
 
 SQL Server catches up further. Every result set of a batch now gets a result tab of its own (`Result 1`, `Result 1.2`, `Result 1.3`), so a procedure such as `sp_help` shows all it returns. Manual commit (`commit = "manual"`) works on SQL Server, with the open transaction and its `@@TRANCOUNT` levels in the status bar. Read-only profiles open only when the login's own permissions prove it can write nothing, checked in every database it may open as each session connects. `K` peeks beside a result still being read on SQL Server and SQLite. And rows are no longer lost on the way: a long SQL Server result whose batch fails after it keeps its last page, and a result whose tab is picked while its rows still come in gets every page.
