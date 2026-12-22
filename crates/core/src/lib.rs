@@ -24,6 +24,7 @@
 //! * [`chart`] — a result's rows as the numbers of a chart (columns, axes, sums).
 //! * [`export`] — result rows as TSV, CSV, JSON, a Markdown table or SQL INSERT statements.
 //! * [`edit`] — editing a result's rows: the table they are, which columns change, how a row is found.
+//! * [`import`]: the rows of a CSV or TSV file, read a piece at a time.
 //! * [`query`]: a table's rows as a query (filter, order, cap) compiled to SQL, the filter text
 //!   checked before it runs.
 //! * [`monitor`]: server monitoring, one model for every database: a tick's rows read into it
@@ -45,6 +46,7 @@ pub mod export;
 pub mod fault;
 pub mod filter_history;
 pub mod fsutil;
+pub mod import;
 pub mod local_time;
 pub mod migrate;
 pub mod monitor;
