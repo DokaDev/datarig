@@ -1327,7 +1327,19 @@ fn imports(path: &std::path::Path) -> import_live::run::Imports<'static> {
 async fn an_import_puts_in_every_row_or_none() {
     let dir = Scratch::new("import-all");
     let im = imports(&dir.db("CREATE TABLE start (id int)"));
-    let words = import_live::run::Words { begin: "BEGIN IMMEDIATE", wait_briefly: "", read_only: true, server: false };
+    let words = import_live::run::Words {
+        begin: "BEGIN IMMEDIATE",
+        wait_briefly: "",
+        trigger: &|t, g, word| {
+            format!(
+                "CREATE TRIGGER {g} AFTER INSERT ON {0} BEGIN UPDATE {0} SET v = '{word}' WHERE n = NEW.n; END",
+                t.rsplit('.').next().unwrap()
+            )
+        },
+        no_trigger: &|_, g| format!("DROP TRIGGER {g}"),
+        read_only: true,
+        server: false,
+    };
     import_live::run::all_or_none(&im, &words, "t_").await;
 }
 

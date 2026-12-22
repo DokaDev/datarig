@@ -2,7 +2,7 @@
 //! which of them ([`Mapping`]).
 
 use crate::driver::ColumnMeta;
-use crate::driver::structure::{ColumnFill, RelationKind, TableStructure};
+use crate::driver::structure::{ColumnFill, RelationKind, StructureGroup, TableStructure, Trigger};
 use crate::edit::{
     CheckedBy, ColumnInfo, ColumnReason, EditSql, TableColumn, TableRef, Write, checked_by, needs_value,
 };
@@ -27,6 +27,15 @@ pub struct Target {
     pub table: TableRef,
     /// Every column of the table, in its order, those left out of `SELECT *` too.
     pub columns: Vec<TargetColumn>,
+    pub kind: RelationKind,
+    triggers: Triggers,
+}
+
+/// The triggers of a table; `None`: the server does not say which it has.
+type Triggers = Option<Vec<Trigger>>;
+
+fn triggers(s: &TableStructure) -> Triggers {
+    (!s.hidden.contains(&StructureGroup::Triggers)).then(|| s.triggers.clone())
 }
 
 /// A column of the table.
@@ -98,14 +107,21 @@ impl Target {
         if columns.iter().all(|c| c.takes().is_err()) {
             return Err(NotATarget::NoColumn);
         }
-        Ok(Self { table, columns })
+        Ok(Self { table, columns, kind: s.kind, triggers: triggers(s) })
     }
 
     /// Whether the structure `s` of the table, read again, is still the one the rows were checked
-    /// against: the same columns, none added, and nothing that refuses the import. To be asked
-    /// inside the import's transaction, before it commits.
+    /// against: the same columns with the same defaults, none added, the same triggers, and nothing
+    /// that refuses the import. To be asked inside the import's transaction, before it commits. Keys,
+    /// checks and policies are not compared: what one refuses ends the import, and none changes a
+    /// value.
     pub fn still(&self, s: &TableStructure, f: &dyn EditSql) -> bool {
-        takes_rows(s, f).is_ok() && s.columns.iter().eq(self.columns.iter().map(|c| &c.column.column))
+        takes_rows(s, f).is_ok() && s.kind == self.kind && triggers(s) == self.triggers && self.same_columns(s)
+    }
+
+    /// Whether the table has the same columns still, so that what was chosen for them holds.
+    pub fn same_columns(&self, s: &TableStructure) -> bool {
+        s.columns.iter().eq(self.columns.iter().map(|c| &c.column.column))
     }
 }
 

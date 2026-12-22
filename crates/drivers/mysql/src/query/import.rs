@@ -2,7 +2,7 @@
 //! transaction. The session is set for it ([`settings`]): strict, so that a value that does not fit
 //! is refused, and without autocommit, so that a statement sent after the server rolled the
 //! transaction back (a deadlock) does not stay on its own. The table is read once in the
-//! transaction, which keeps `ALTER TABLE` away up to its end, and its structure after that, before
+//! transaction, which keeps `ALTER TABLE` and `CREATE TRIGGER` away up to its end, and its structure after that, before
 //! any row is sent. A statement answered with a warning ends the import, as it ends an Apply. A
 //! table whose engine has no transactions is refused: a rollback would leave rows in it. Whatever
 //! the end, the session ends too.
@@ -15,8 +15,8 @@ use crate::session::{MAX_PACKET, my_error};
 use crate::values::column_meta;
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
-    ColumnMeta, DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts,
-    ImportFailure, ImportPlace, ImportPlan, ImportRows, Left,
+    Beside, ColumnMeta, DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError,
+    ImportFacts, ImportFailure, ImportPlace, ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format as writer};
 use datarig_core::import::Target;
@@ -78,6 +78,18 @@ async fn no_rollback(conn: &mut Conn, d: Dialect, t: &TableRef) -> Result<Option
     conn.query_first(sql).await
 }
 
+/// Which table `t` is: when it was made, or made anew.
+async fn beside(conn: &mut Conn, d: Dialect, t: &TableRef) -> Result<Beside, mysql_async::Error> {
+    let sql = format!(
+        "SELECT CAST(CREATE_TIME AS CHAR) FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} LIMIT 1",
+        d.quote_literal(&t.schema),
+        d.quote_literal(&t.name)
+    );
+    let which: Option<Option<String>> = conn.query_first(sql).await?;
+    Ok(Beside { which: which.flatten(), ..Beside::default() })
+}
+
 /// The answer to `PrepareImport` for `table`.
 pub(super) async fn prepare(
     conn: &mut Conn,
@@ -111,7 +123,8 @@ async fn facts(
     result.drop_result().await.map_err(error)?;
     let no_rollback = no_rollback(conn, s.dialect, table).await.map_err(error)?;
     let place = place(conn, s.dialect, format).await.map_err(error)?.ok_or(DbError::NoResult)?;
-    Ok(ImportFacts { structure, columns, place, no_rollback })
+    let beside = beside(conn, s.dialect, table).await.map_err(error)?;
+    Ok(ImportFacts { structure, columns, place, no_rollback, beside })
 }
 
 /// Who the session is, its time zone and the longest statement it takes. The database is the schema
@@ -237,7 +250,8 @@ async fn run(
     if let Some(engine) = link.guard(None, no_rollback(conn, s.dialect, table)).await?? {
         return Err(ImportError::NoRollback(engine).into());
     }
-    plan.still(&link.guard(None, structure(conn, env, s, table)).await??)?;
+    let read = link.guard(None, structure(conn, env, s, table)).await??;
+    plan.still(&read, &link.guard(None, beside(conn, s.dialect, table)).await??)?;
     let stopped = || env.asked.asked();
     loop {
         match link.guard(None, rows.next(stopped)).await? {

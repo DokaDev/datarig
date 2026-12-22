@@ -12,11 +12,12 @@ use crate::meta;
 use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{
-    DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportPlace,
-    ImportPlan, ImportRows, Left,
+    Beside, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
+    ImportPlace, ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
+use rusqlite::OptionalExtension;
 use rusqlite::limits::Limit;
 
 /// Answers `PrepareImport` `id` for `table`.
@@ -30,7 +31,17 @@ fn facts(s: &Served<'_>, table: &TableRef) -> Result<ImportFacts, DbError> {
     let structure = meta::structure(s.conn, &table.schema, &table.name)?;
     let read = Target::read(table, &structure, &*format(EDIT));
     let columns = values::columns(&s.conn.prepare(&read).map_err(db_error)?);
-    Ok(ImportFacts { structure, columns, place: place(s)?, no_rollback: None })
+    Ok(ImportFacts { structure, columns, place: place(s)?, no_rollback: None, beside: beside(s, table)? })
+}
+
+/// Which table `table` is: the text that made it.
+fn beside(s: &Served<'_>, table: &TableRef) -> Result<Beside, DbError> {
+    let sql = format!(
+        "SELECT sql FROM {}.sqlite_schema WHERE type = 'table' AND name = ?1 COLLATE NOCASE",
+        DIALECT.quote_ident(&table.schema)
+    );
+    let which = s.conn.query_row(&sql, [&table.name], |r| r.get(0)).optional().map_err(db_error)?;
+    Ok(Beside { which: which.flatten(), ..Beside::default() })
 }
 
 fn place(s: &Served<'_>) -> Result<ImportPlace, DbError> {
@@ -68,7 +79,7 @@ fn run(s: &Served<'_>, plan: &ImportPlan, rows: &ImportRows, count: &mut ImportC
     s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
     s.conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
     let table = &plan.target.table;
-    plan.still(&meta::structure(s.conn, &table.schema, &table.name)?)?;
+    plan.still(&meta::structure(s.conn, &table.schema, &table.name)?, &beside(s, table)?)?;
     let stopped = || s.mark.asked() || s.dropped();
     loop {
         match rows.next_blocking(stopped) {

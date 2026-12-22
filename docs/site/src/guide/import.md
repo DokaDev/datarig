@@ -47,8 +47,10 @@ The rows go in on a connection of their own, in one transaction. That connection
 `Ctrl+C` asks before it stops the import: no row is kept. Once every row was sent and the server commits, it
 cannot be stopped. One import runs at a time.
 
-Before it commits, datarig makes sure that the file is still the one that was checked, that the table has the same
-columns, and that the server counted every row. If one of these is not so, it rolls back.
+Before it commits, datarig makes sure that the file is still the one that was checked, and that the server counted
+every row. Behind the lock that keeps other sessions from changing the table, it also makes sure that it is still
+the same table, with the same columns, defaults and triggers. If one of these is not so, it rolls back. What a trigger
+calls (a PostgreSQL function) is not compared.
 
 Until the import ends, other sessions do not see its rows. What they wait for depends on the server:
 
@@ -79,6 +81,8 @@ The Messages keep the name of the file, the table, the count of rows and the tim
 - MySQL and MariaDB tables of an engine without transactions (MyISAM, Aria, MEMORY): a failure would leave
   a part of the file in them.
 - SQL Server tables with a trigger, as with [editing](editing.md).
+- PostgreSQL tables with a rule for `INSERT`: it may put the rows into another table. A rule of a partition does
+  not run for rows given to the whole table, so it does not matter.
 
 ## Good to know
 

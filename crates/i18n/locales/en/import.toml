@@ -22,6 +22,7 @@
 "import.unsupported" = "This connection's driver cannot import into a table"
 "import.table_unread" = "The table could not be read: {error}"
 "import.no_rollback" = "Nothing can be imported into this table: its storage engine {engine} keeps rows that should be rolled back, so a failure would leave a part of the file in it"
+"import.rules" = "Nothing can be imported into this table: its rule for INSERT ({names}) may put the rows elsewhere"
 "import.not_a_table" = "Rows are imported into tables only: this is a view or a foreign table"
 "import.triggers_refused" = "Nothing can be imported into this table: it has a trigger, and the server's count of the rows may then hold the trigger's own"
 "import.table_changing" = "The table changed while it was read: open the import again"

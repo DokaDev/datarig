@@ -3,7 +3,7 @@
 //! Nothing of the file but what is shown on screen leaves these.
 
 use super::*;
-use datarig_core::driver::{ImportBatch, ImportPlan};
+use datarig_core::driver::{Beside, ImportBatch, ImportPlan};
 use datarig_core::edit::format;
 use datarig_core::fault::Fault;
 use datarig_core::import::{Checker, Format, Found, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Whole};
@@ -283,14 +283,21 @@ pub(super) struct Job {
     pub(super) target: Arc<Target>,
     pub(super) mapping: Mapping,
     pub(super) place: ImportPlace,
+    beside: Beside,
 }
 
 impl Job {
+    pub(super) fn new(facts: &ImportFacts, target: &Arc<Target>, mapping: &Mapping) -> Self {
+        let (place, beside) = (facts.place.clone(), facts.beside.clone());
+        Self { target: target.clone(), mapping: mapping.clone(), place, beside }
+    }
+
     pub(super) fn plan(&self) -> ImportPlan {
         ImportPlan {
             target: self.target.clone(),
             filled: self.mapping.pairs().map(|(i, _)| i).collect(),
             place: self.place.clone(),
+            beside: self.beside.clone(),
         }
     }
 }

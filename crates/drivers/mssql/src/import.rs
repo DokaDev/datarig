@@ -12,8 +12,8 @@ use crate::query::{Item, Read, item};
 use crate::session::{Io, Next, Served, Watched, ends_session};
 use crate::values;
 use datarig_core::driver::{
-    ColumnMeta, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left,
+    Beside, ColumnMeta, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts,
+    ImportFailure, ImportPlace, ImportPlan, ImportRows, Left,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -36,7 +36,18 @@ async fn facts(conn: &mut Conn, table: &TableRef) -> Result<ImportFacts, DbError
     let read = Target::read(table, &structure, &*format(EDIT));
     let columns = columns(conn, &read).await.map_err(|e| db_error(&e))?;
     let place = place(conn).await.map_err(|e| db_error(&e))?;
-    Ok(ImportFacts { structure, columns, place, no_rollback: None })
+    let beside = beside(conn, table).await.map_err(|e| db_error(&e))?;
+    Ok(ImportFacts { structure, columns, place, no_rollback: None, beside })
+}
+
+/// Which table `table` is: its id, and when it was made.
+async fn beside(conn: &mut Conn, table: &TableRef) -> Result<Beside, Error> {
+    let sql = "SELECT CONCAT(object_id, ' ', CONVERT(nvarchar(40), create_date, 126)) FROM sys.objects \
+               WHERE object_id = OBJECT_ID(@P1)";
+    let name = format(EDIT).table(table);
+    let row = conn.query(sql, &[&name]).await?.into_row().await?;
+    let which = row.as_ref().and_then(|r| r.try_get::<&str, _>(0).ok().flatten()).map(str::to_string);
+    Ok(Beside { which, ..Beside::default() })
 }
 
 /// The columns of the read `sql`, whose rows are dropped.
@@ -154,7 +165,8 @@ async fn run(
                 if !looked {
                     looked = true;
                     let table = &plan.target.table;
-                    plan.still(&structure(&mut s.conn, &table.schema, &table.name).await?)?;
+                    let read = structure(&mut s.conn, &table.schema, &table.name).await?;
+                    plan.still(&read, &beside(&mut s.conn, table).await?)?;
                 }
             }
             Some(ImportBatch::End { rows }) => {

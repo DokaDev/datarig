@@ -40,6 +40,7 @@ fn plan(fill: ColumnFill) -> ImportPlan {
             user: Some("app".into()),
             time_zone: Some("UTC".into()),
         },
+        beside: Beside { which: Some("1".into()), ..Beside::default() },
     }
 }
 
@@ -58,8 +59,28 @@ fn statement(p: &ImportPlan, n: u64) -> Statement {
 #[test]
 fn a_plan_holds_for_its_table_and_a_session_like_the_one_of_the_check_only() {
     let p = plan(ColumnFill::Default);
-    assert_eq!(p.still(&structure(ColumnFill::Default)), Ok(()));
-    assert_eq!(p.still(&structure(ColumnFill::AutoIncrement)), Err(ImportError::TableChanged));
+    let same = structure(ColumnFill::Default);
+    assert_eq!(p.still(&same, &p.beside), Ok(()));
+    assert_eq!(p.still(&structure(ColumnFill::AutoIncrement), &p.beside), Err(ImportError::TableChanged));
+    let trigger = PartitionTrigger {
+        partition: "p".into(),
+        name: "g".into(),
+        own: true,
+        enabled: true,
+        definition: String::new(),
+    };
+    for other in [
+        Beside::default(),
+        Beside { which: Some("2".into()), ..Beside::default() },
+        Beside { rules: vec!["r".into()], ..p.beside.clone() },
+        Beside { partitions: vec![trigger], ..p.beside.clone() },
+    ] {
+        assert_eq!(p.still(&same, &other), Err(ImportError::TableChanged), "{other:?}");
+    }
+    // A rule is no less one for having been there at the check.
+    let ruled = Beside { rules: vec!["r".into()], ..p.beside.clone() };
+    let of_ruled = ImportPlan { beside: ruled.clone(), ..p.clone() };
+    assert_eq!(of_ruled.still(&same, &ruled), Err(ImportError::TableChanged));
     assert_eq!(p.same_place(&p.place), Ok(()));
     let now = |change: fn(&mut ImportPlace)| {
         let mut now = p.place.clone();

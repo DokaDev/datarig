@@ -24,6 +24,9 @@ pub struct Words<'a> {
     /// A transaction's start, and what a session is told to give up behind a lock with.
     pub begin: &'a str,
     pub wait_briefly: &'a str,
+    /// A trigger of this name on this table that writes this word to `v` of a new row, and its end.
+    pub trigger: &'a (dyn Fn(&str, &str, &str) -> String + Sync),
+    pub no_trigger: &'a (dyn Fn(&str, &str) -> String + Sync),
     /// A profile may be read-only.
     pub read_only: bool,
     /// The server can be reached through [`Proxy`].
@@ -169,7 +172,7 @@ impl Imports<'_> {
         }
         all.extend(statements.end());
         let filled = mapping.pairs().map(|(i, _)| i).collect();
-        let plan = ImportPlan { filled, place: f.place, target: Arc::new(target) };
+        let plan = ImportPlan { filled, place: f.place, beside: f.beside, target: Arc::new(target) };
         (plan, all)
     }
 
@@ -402,6 +405,81 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     going.end(ROWS).await;
     assert_eq!(going.answer().await, Ok(ROWS));
     assert_eq!(im.rows_in(&t).await, ROWS + 1);
+
+    println!("trigger");
+    let refused = format(im.server.format).refuses_triggers();
+    // A trigger comes after the check, goes, or is another one of the same name.
+    let t = name("trigger");
+    im.new_table(&t).await;
+    let of = im.named(&t);
+    let (g, h) = (format!("{prefix}g"), format!("{prefix}h"));
+    let (plan, statements) = im.ready(&t, &file).await;
+    im.sql(&(w.trigger)(&of, &g, "one")).await;
+    let got = im.run(plan, &statements).await;
+    assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+    if !refused {
+        let (plan, statements) = im.ready(&t, &file).await;
+        im.sql(&(w.no_trigger)(&of, &g)).await;
+        im.sql(&(w.trigger)(&of, &g, "two")).await;
+        let got = im.run(plan, &statements).await;
+        assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+        let (plan, statements) = im.ready(&t, &file).await;
+        im.sql(&(w.no_trigger)(&of, &g)).await;
+        let got = im.run(plan, &statements).await;
+        assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+        // One that is as it was at the check does what it does.
+        im.sql(&(w.trigger)(&of, &g, "one")).await;
+        assert_eq!(im.import(&t, &file).await, Ok(ROWS));
+        let set = im.sql(&format!("SELECT COUNT(*) FROM {of} WHERE v = 'one'")).await;
+        assert_eq!(set, [[text(ROWS)]]);
+    }
+
+    // While the rows go in, no trigger comes; before the first, it has to wait or is seen.
+    for sent in [1, 0] {
+        let t = name(&format!("trigger{sent}"));
+        im.new_table(&t).await;
+        let (plan, statements) = im.ready(&t, &file).await;
+        let mut going = im.start(plan).await;
+        for s in &statements[..sent] {
+            going.send(s).await;
+        }
+        going.settled().await;
+        let made = other.run(&(w.trigger)(&im.named(&t), &h, "late")).await.is_ok();
+        assert!(!made || sent == 0, "a trigger came under the import");
+        for s in &statements[sent..] {
+            going.send(s).await;
+        }
+        going.end(ROWS).await;
+        let got = going.answer().await;
+        if made {
+            assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+            im.sql(&(w.no_trigger)(&im.named(&t), &h)).await;
+        } else {
+            assert_eq!(got, Ok(ROWS));
+            let late = im.sql(&format!("SELECT COUNT(*) FROM {} WHERE v = 'late'", im.named(&t))).await;
+            assert_eq!(late, [[text(0)]]);
+        }
+    }
+
+    // Another table took its name, with the same columns and one that only differs in its key; then
+    // a view of that name.
+    let t = name("taken");
+    im.new_table(&t).await;
+    let (plan, statements) = im.ready(&t, &file).await;
+    // MySQL keeps the second a table was made in.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    im.sql(&format!("DROP TABLE {}", im.named(&t))).await;
+    im.sql(&format!("CREATE TABLE {} (n int NOT NULL PRIMARY KEY, v varchar(40), UNIQUE (n, v))", im.named(&t))).await;
+    im.sql(&format!("INSERT INTO {} (n, v) VALUES (0, 'before')", im.named(&t))).await;
+    let got = im.run(plan.clone(), &statements).await;
+    assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+    im.sql(&format!("DROP TABLE {}", im.named(&t))).await;
+    let under = name("under");
+    im.new_table(&under).await;
+    im.sql(&format!("CREATE VIEW {} AS SELECT n, v FROM {}", im.named(&t), im.named(&under))).await;
+    im.run(plan, &statements).await.expect_err("a view");
+    assert_eq!(im.rows_in(&under).await, 1);
+    im.sql(&format!("DROP VIEW {}", im.named(&t))).await;
 
     println!("lock");
     // Nor does one that comes before the first row: either it has to wait, or the import sees it.
