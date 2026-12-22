@@ -1501,6 +1501,7 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
         sort_zone: app.tab().is_table(),
         all_hidden: &all_hidden,
         peek_here: focused && app.peek_on_key(),
+        kinds: app.cell_kinds_on(),
     };
     let text_plan = app.text_plan_hint();
     let paging_note = app.paging_note();
@@ -1686,7 +1687,7 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
                     th.grid_match
                 };
                 if let Some(cell) = g.cell_rect(r, c, len) {
-                    buf.set_style(cell.intersection(area), style);
+                    buf.set_style(cell.intersection(area), rs.over_kind(r, c, style));
                 }
             }
         }
@@ -1729,7 +1730,7 @@ pub(crate) fn draw_results(app: &mut App, area: Rect, buf: &mut Buffer) {
     if let Some(((rs, g), r, c)) = hovered.filter(|((_, g), r, c)| (*r, *c) != (g.row, g.col))
         && let Some(cell) = g.cell_rect(r, c, rs.rows.len())
     {
-        buf.set_style(cell.intersection(area), crate::widgets::hover_style());
+        buf.set_style(cell.intersection(area), rs.over_kind(r, c, crate::widgets::hover_style()));
     }
     // Cells a copy just took, from the grid or from the peek, flash over everything else, the
     // cursor's cell included, fading back to how each is drawn now (selection, cursor, hover,
@@ -1837,7 +1838,8 @@ fn draw_peek(app: &mut App, area: Rect, buf: &mut Buffer) {
                 PeekState::Rows(rs) => rs.columns.iter().map(|c| keys.marks(c.meta.origin.as_ref())).collect(),
                 _ => Vec::new(),
             };
-            let look = crate::widgets::grid::Look { marks: &marks, icons, ..Default::default() };
+            let kinds = app.cell_kinds_on();
+            let look = crate::widgets::grid::Look { marks: &marks, icons, kinds, ..Default::default() };
             let i18n = &app.i18n;
             let t = app.tabs.active_mut();
             if let Some(p) = t.peek.as_deref_mut()

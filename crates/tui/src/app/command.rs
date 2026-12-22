@@ -15,7 +15,7 @@
 use super::action::{Action, LangSetting};
 use datarig_core::config::Animations;
 use datarig_core::config::{
-    AutoPairs, ClipboardSetting, CommandsPosition, CopyFormatSetting, CopyHeader, CursorShape, DetailView,
+    AutoPairs, CellColors, ClipboardSetting, CommandsPosition, CopyFormatSetting, CopyHeader, CursorShape, DetailView,
     EditorClipboard, FormatIndent, IconsSetting, KeychainAccess, KeywordCase, RunHints, SizeHeat, SoftTabBackspace,
     Tips, YankFlash,
 };
@@ -604,6 +604,7 @@ pub enum Setting {
     RunHints(RunHints),
     KeychainAccess(KeychainAccess),
     SizeHeat(SizeHeat),
+    CellColors(CellColors),
     YankFlash(YankFlash),
     Animations(Animations),
     Tips(Tips),
@@ -876,6 +877,16 @@ pub const SETTINGS: &[SettingSpec] = &[
             ("3", Setting::SizeHeat(SizeHeat::Three), Label::SettingSizeHeatThree),
             ("5", Setting::SizeHeat(SizeHeat::Five), Label::SettingSizeHeatFive),
             ("off", Setting::SizeHeat(SizeHeat::Off), Label::SettingSizeHeatOff),
+        ]),
+    },
+    SettingSpec {
+        key: "grid.cell_colors",
+        label: Label::SettingCellColors,
+        about: Label::SettingCellColorsAbout,
+        group: SettingGroup::Results,
+        values: Values::Fixed(&[
+            ("type", Setting::CellColors(CellColors::Type), Label::SettingCellColorsType),
+            ("off", Setting::CellColors(CellColors::Off), Label::SettingCellColorsOff),
         ]),
     },
     SettingSpec {

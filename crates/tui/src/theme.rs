@@ -156,6 +156,18 @@ pub struct Theme {
     /// from every other colour a cell means something by (body text, errors, NULL, the edits,
     /// the selection, the cursor's row, the matches, the copy's flash), also in 256 colours.
     pub link: Color,
+    /// The values of the result grid by their kind ([`CellKind`]), as read: numbers, dates and
+    /// times, booleans, and values with a structure or no text of their own (JSON, arrays,
+    /// binary data, UUIDs), these the calmest. Text keeps [`Self::fg`]. Each reads on every
+    /// background a cell can have, and stands well apart from the edits (a changed, a new and a
+    /// refused value: 40 or more in CIE76), which matter more. On `terminal` the first three are
+    /// one colour: the others left mean something else in a cell.
+    ///
+    /// [`CellKind`]: datarig_core::driver::CellKind
+    pub cell_number: Style,
+    pub cell_date: Style,
+    pub cell_bool: Style,
+    pub cell_structured: Style,
     /// The mode badge at the left of the status bar (lualine style): a background per mode
     /// with [`Self::mode_fg`] bold on it. Each reads at 4.5:1 or more and stays apart from the
     /// others and from the status bar, also in 256 colors (theme tests).
@@ -276,6 +288,11 @@ pub const DARK: Theme = Theme {
     key_uq: rgb(0xC678DD),
     // Cyan, not the foreign key's blue: that blue is an applied edit's in the cells.
     link: rgb(0x56B6C2),
+    // Violet, pink and a sand colour: away from the yellow, green and red of the edits.
+    cell_number: Style::new().fg(rgb(0xA9A1F5)),
+    cell_date: Style::new().fg(rgb(0xE298D8)),
+    cell_bool: Style::new().fg(rgb(0xD4B29B)),
+    cell_structured: Style::new().fg(rgb(0xACAFB9)),
     mode_normal: rgb(0x61AFEF),
     mode_insert: rgb(0x98C379),
     mode_visual: rgb(0xC678DD),
@@ -465,6 +482,10 @@ pub fn from_spec(spec: &ThemeSpec, mut base: Theme) -> Theme {
     let leaves = |token: &str| !spec.styles.iter().any(|(n, _)| n == token);
     let derive_row = leaves("grid_cursor_row") && sets(&["bg", "selection"]);
     let derive_header = leaves("grid_cursor_header") && sets(&["surface", "selection"]);
+    // The kinds of the grid's values read on the file's own backgrounds.
+    const CELLS: [&str; 4] = ["cell_number", "cell_date", "cell_bool", "cell_structured"];
+    let own_backs = sets(&["bg", "surface_alt", "selection", "grid_cursor_row"]);
+    let derive_cells: Vec<&str> = CELLS.into_iter().filter(|t| own_backs && leaves(t)).collect();
     // The Relations view lit in the warm accent of a file that sets one and no colour for it.
     let names_color = |token: &str| spec.colors.iter().any(|(n, _)| n == token);
     let derive_relations = !names_color("relations") && names_color("accent_warm");
@@ -489,6 +510,13 @@ pub fn from_spec(spec: &ThemeSpec, mut base: Theme) -> Theme {
     }
     if derive_header && let Some(c) = base.grid_cursor_derived(base.surface, 35) {
         base.grid_cursor_header = Style::new().bg(c);
+    }
+    // After the cursor's row above, one of the backgrounds they read on.
+    for name in derive_cells {
+        let read = style_of(&base, name).and_then(|s| Some(base.reads_in_cells(s.fg?)));
+        if let (Some(fg), Some(slot)) = (read, style_token(&mut base, name)) {
+            slot.fg = Some(fg);
+        }
     }
     base
 }
@@ -663,6 +691,10 @@ tokens! {
         edit_deleted => "A row of the result grid to be deleted, not applied yet (its text; crossed out, so it shows without colour).",
         edit_applied => "A value of the result grid an Apply wrote, until the query runs again (its text: the cell keeps its background; italic, so it shows without colour).",
         edit_invalid => "A value a paste put in a cell of the result grid that its column does not take, not applied yet, and a new row's cell that needs a value its column has no default for (its text: the cell keeps its background; underlined, so it shows without colour).",
+        cell_number => "Numbers in the result grid and the inspector's Row tab (with grid.cell_colors = \"type\"). Like the other cell_* tokens it styles a value as read: a foreign key's value, NULL and a value changed, added, deleted or applied keep their own. Keep it readable on bg, surface_alt, the cursor's row, selection and range, and well apart from the edit_* tokens. A file that leaves it out but sets bg, surface_alt or selection gets, where they are RGB, the colour of the theme it extends moved until it reads on them.",
+        cell_date => "Dates, times, timestamps and intervals in the result grid (see cell_number).",
+        cell_bool => "Booleans in the result grid, and the 0 and 1 of a MySQL or MariaDB BOOL column (see cell_number).",
+        cell_structured => "JSON, XML, arrays, binary data, bit strings and UUIDs in the result grid: a calmer colour than the other kinds (see cell_number).",
 }
 
 /// The token names of a theme file.
@@ -777,6 +809,33 @@ impl Theme {
             .map(|step| blend(c, toward, 100 - step * 5))
             .find(|m| contrast_ratio(*m, back) >= min)
             .unwrap_or(toward)
+    }
+
+    /// `c` as the text of a grid's cells: moved ([`Self::readable_on`]) where it would read at
+    /// less than 4.5:1 on the background, the alternate rows or the cursor's row, or at less
+    /// than 3:1 on the cursor's cell. As it is where those are not RGB.
+    fn reads_in_cells(&self, c: Color) -> Color {
+        let rows = [Some(self.bg), Some(self.surface_alt), self.grid_cursor_row.bg];
+        let backs = rows.into_iter().flatten().map(|b| (b, 4.5)).chain(self.selection.bg.map(|b| (b, 3.0)));
+        backs.fold(c, |c, (back, min)| Self::readable_on(c, back, min))
+    }
+
+    /// The look of a value of kind `kind` in a cell drawn over `back` (its row's, a selection's or
+    /// a range's style), to patch over the body text's: nothing for text and what the driver
+    /// does not tell, nor where `back` decides the text itself (its own colour, or reversed: a
+    /// cursor whose block would change its colour from one cell to the next).
+    pub fn cell(&self, kind: datarig_core::driver::CellKind, back: Style) -> Style {
+        use datarig_core::driver::CellKind as K;
+        if back.fg.is_some() || back.add_modifier.contains(Modifier::REVERSED) {
+            return Style::new();
+        }
+        match kind {
+            K::Plain => Style::new(),
+            K::Number => self.cell_number,
+            K::Date => self.cell_date,
+            K::Boolean => self.cell_bool,
+            K::Structured => self.cell_structured,
+        }
     }
 
     /// The colors of a chart's series, in turn.

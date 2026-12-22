@@ -117,3 +117,7 @@ Each writes a new file and never replaces one: a name that is taken, that is not
 | `edit_deleted` | A row of the result grid to be deleted, not applied yet (its text; crossed out, so it shows without colour). |
 | `edit_applied` | A value of the result grid an Apply wrote, until the query runs again (its text: the cell keeps its background; italic, so it shows without colour). |
 | `edit_invalid` | A value a paste put in a cell of the result grid that its column does not take, not applied yet, and a new row's cell that needs a value its column has no default for (its text: the cell keeps its background; underlined, so it shows without colour). |
+| `cell_number` | Numbers in the result grid and the inspector's Row tab (with grid.cell_colors = "type"). Like the other cell_* tokens it styles a value as read: a foreign key's value, NULL and a value changed, added, deleted or applied keep their own. Keep it readable on bg, surface_alt, the cursor's row, selection and range, and well apart from the edit_* tokens. A file that leaves it out but sets bg, surface_alt or selection gets, where they are RGB, the colour of the theme it extends moved until it reads on them. |
+| `cell_date` | Dates, times, timestamps and intervals in the result grid (see cell_number). |
+| `cell_bool` | Booleans in the result grid, and the 0 and 1 of a MySQL or MariaDB BOOL column (see cell_number). |
+| `cell_structured` | JSON, XML, arrays, binary data, bit strings and UUIDs in the result grid: a calmer colour than the other kinds (see cell_number). |

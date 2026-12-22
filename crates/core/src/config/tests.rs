@@ -655,6 +655,7 @@ fn step_2_settings_are_read_checked_and_saved_only_when_set() {
             run_hints: RunHints::On,
             keychain_access: KeychainAccess::Direct,
             size_heat: SizeHeat::Three,
+            cell_colors: CellColors::Type,
             yank_flash: YankFlash::On,
             animations: Animations::Auto,
             tips: Tips::Always,
@@ -970,6 +971,26 @@ fn a_paste_reads_backslash_n_as_null_unless_another_token_is_chosen() {
     assert_eq!(load(Some(path.clone())).0.prefs, prefs);
     save(&path, settings("en"), None).unwrap();
     assert!(!std::fs::read_to_string(&path).unwrap().contains("paste_null"), "\\N is the default: the key goes");
+}
+
+#[test]
+fn the_grid_colours_values_by_type_by_default_and_can_be_told_not_to() {
+    assert_eq!(parse("").unwrap().prefs.cell_colors, CellColors::Type);
+    assert_eq!(parse("[grid]\ncell_colors = \"type\"\n").unwrap().prefs.cell_colors, CellColors::Type);
+    assert_eq!(parse("[grid]\ncell_colors = \"off\"\n").unwrap().prefs.cell_colors, CellColors::Off);
+    let bad = parse("[grid]\ncell_colors = \"rainbow\"\n").unwrap_err();
+    assert!(format!("{bad:?}").contains("grid.cell_colors"), "{bad:?}");
+    assert!(matches!(parse("[grid]\ncolours = \"off\"\n"), Err(ConfigError::Syntax(_))), "only its own keys");
+    let path = temp_file("cell_colors");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "").unwrap();
+    let prefs = Prefs { cell_colors: CellColors::Off, ..Prefs::default() };
+    save(&path, Settings { prefs, ..settings("en") }, None).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("[grid]\ncell_colors = \"off\"\n"), "{text}");
+    assert_eq!(load(Some(path.clone())).0.prefs, prefs);
+    save(&path, settings("en"), None).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("cell_colors"), "type is the default: the key goes");
 }
 
 #[test]

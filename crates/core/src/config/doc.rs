@@ -87,6 +87,7 @@ pub const TABLES: &[TableDoc] = &[
         about: "What datarig keeps on this machine between runs.",
         alias_of: None,
     },
+    TableDoc { name: "grid", header: "[grid]", about: "The result grid.", alias_of: None },
     TableDoc { name: "results", header: "[results]", about: "The results of a statement.", alias_of: None },
     TableDoc { name: "updates", header: "[updates]", about: "The update check and What's new.", alias_of: None },
     TableDoc { name: "monitor", header: "[monitor]", about: "The server monitor.", alias_of: None },
@@ -271,6 +272,8 @@ pub const KEYS: &[KeyDoc] = &[
     key("edit", "paste_null", "\"\\\\N\"", "`\"\\\\N\"`, `\"NULL\"`, `\"none\"`", ""),
     // [history]
     key("history", "filters", "\"on\"", "`\"on\"`, `\"off\"` (`true` and `false` read as `\"on\"` and `\"off\"`)", ""),
+    // [grid]
+    key("grid", "cell_colors", "\"type\"", "`\"type\"`, `\"off\"`", ""),
     // [results]
     key(
         "results",

@@ -74,7 +74,7 @@ fn set_accepts_known_settings_and_values_only() {
     );
     assert_eq!(
         setting_keys(),
-        "language|icons|secrets.default_source|commands.position|detail_view|clipboard|copy_header|editor.cursor_shape|editor.clipboard|theme|editor.format_keyword_case|editor.format_indent|editor.auto_pairs|editor.soft_tab_backspace|editor.run_hints|secrets.macos_keychain_access|explorer.size_heat|ui.yank_flash|history.filters|ui.changes_view|edit.paste_null|ui.tips|ui.background|ui.animations|idle_disconnect|lock_wait|editor.completion_delay_ms|updates.check|updates.whats_new|copy_format|monitor.interval"
+        "language|icons|secrets.default_source|commands.position|detail_view|clipboard|copy_header|editor.cursor_shape|editor.clipboard|theme|editor.format_keyword_case|editor.format_indent|editor.auto_pairs|editor.soft_tab_backspace|editor.run_hints|secrets.macos_keychain_access|explorer.size_heat|grid.cell_colors|ui.yank_flash|history.filters|ui.changes_view|edit.paste_null|ui.tips|ui.background|ui.animations|idle_disconnect|lock_wait|editor.completion_delay_ms|updates.check|updates.whats_new|copy_format|monitor.interval"
     );
     use datarig_core::config::MonitorInterval;
     assert_eq!(set("monitor.interval=10s"), Ok(Setting::MonitorInterval(MonitorInterval::S10)));
@@ -93,6 +93,8 @@ fn set_accepts_known_settings_and_values_only() {
     for bad in ["idle_disconnect=30s", "idle_disconnect=25h", "lock_wait=0.5s", "lock_wait=soon"] {
         assert!(matches!(set(bad), Err(SetError::BadValue { .. })), "{bad}");
     }
+    assert_eq!(set("grid.cell_colors=off"), Ok(Setting::CellColors(datarig_core::config::CellColors::Off)));
+    assert_eq!(set("grid.cell_colors=type"), Ok(Setting::CellColors(datarig_core::config::CellColors::Type)));
     assert_eq!(set("ui.yank_flash=off"), Ok(Setting::YankFlash(datarig_core::config::YankFlash::Off)));
     use datarig_core::config::Animations;
     assert_eq!(set("ui.animations=off"), Ok(Setting::Animations(Animations::Off)));
@@ -184,19 +186,19 @@ fn completes_setting_keys_then_values() {
         got(""),
         [
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
-            29, 30
+            29, 30, 31
         ]
         .map(ArgCompletion::SetKey)
     );
-    assert_eq!(got("c"), [3, 5, 6, 29].map(ArgCompletion::SetKey));
+    assert_eq!(got("c"), [3, 5, 6, 30].map(ArgCompletion::SetKey));
     assert_eq!(got("commands.position="), [ArgCompletion::SetValue(3, 0), ArgCompletion::SetValue(3, 1)]);
     assert_eq!(got("sec"), [ArgCompletion::SetKey(2), ArgCompletion::SetKey(15)]);
     assert_eq!(got("secrets.macos_keychain_access=s"), [ArgCompletion::SetValue(15, 1)], "the security tool");
     assert_eq!(got("secrets.default_source=p"), [ArgCompletion::SetValue(2, 5)]);
     assert_eq!(got("icons=o"), [ArgCompletion::SetValue(1, 0), ArgCompletion::SetValue(1, 1)]);
     assert_eq!(set("icons=OFF"), Ok(Setting::Icons(datarig_core::config::IconsSetting::Off)));
-    assert_eq!(got("l"), [ArgCompletion::SetKey(0), ArgCompletion::SetKey(25)], "language, lock_wait");
-    assert_eq!(got("ed"), [7, 8, 10, 11, 12, 13, 14, 20, 26].map(ArgCompletion::SetKey));
+    assert_eq!(got("l"), [ArgCompletion::SetKey(0), ArgCompletion::SetKey(26)], "language, lock_wait");
+    assert_eq!(got("ed"), [7, 8, 10, 11, 12, 13, 14, 21, 27].map(ArgCompletion::SetKey));
     assert_eq!(set("editor.format_indent=2"), Ok(Setting::FormatIndent(datarig_core::config::FormatIndent::Two)));
     assert_eq!(got("editor.cursor_shape="), [ArgCompletion::SetValue(7, 0), ArgCompletion::SetValue(7, 1)]);
     assert!(got("x").is_empty());

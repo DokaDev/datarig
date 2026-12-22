@@ -93,6 +93,7 @@ fn setting_action(s: Setting) -> Option<Action> {
         | Setting::CompletionDelay(_)
         | Setting::KeychainAccess(_)
         | Setting::SizeHeat(_)
+        | Setting::CellColors(_)
         | Setting::YankFlash(_)
         | Setting::Animations(_)
         | Setting::Tips(_)
@@ -1134,6 +1135,7 @@ impl App {
             Setting::CompletionDelay(d) => self.set_prefs(s, |x| x.completion_delay = d),
             Setting::KeychainAccess(a) => self.set_keychain_access(a),
             Setting::SizeHeat(h) => self.set_prefs(s, |x| x.size_heat = h),
+            Setting::CellColors(c) => self.set_prefs(s, |x| x.cell_colors = c),
             Setting::YankFlash(f) => self.set_prefs(s, |x| x.yank_flash = f),
             Setting::Animations(a) => self.set_prefs(s, |x| x.animations = a),
             Setting::Tips(t) => self.set_prefs(s, |x| x.tips = t),

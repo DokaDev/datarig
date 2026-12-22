@@ -19,7 +19,7 @@ expression: backend
 "│ │   Formatter: indent         ‹ 4             ›  4 spaces                  │ │"
 "│ │   Auto-pairs                ‹ off           ›  Off, every key types its… │ │"
 "│ │   Backspace to tab stop     ‹ on            ›  On, spaces back to the t… │ │"
-"│ │   Run hints                 ‹ on            ›  On, the  ↓ 23 more lines  │t│"
+"│ │   Run hints                 ‹ on            ›  On, the  ↓ 24 more lines  │t│"
 "│ │ Terminal background: not detected (catppuccin, tokyo-night and gruvbox   │ │"
 "│ │ use their dark variant)                                                  │ │"
 "│ │ c copies this theme to a new theme file with every token written out     │ │"

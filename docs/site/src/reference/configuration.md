@@ -82,6 +82,14 @@ What datarig keeps on this machine between runs.
 |---|---|---|---|
 | `filters` | `"on"` | `"on"`, `"off"` (`true` and `false` read as `"on"` and `"off"`) | Whether a table tab keeps the filters and orders that ran, per table, in a file of the state directory that only you can read, so Ctrl+R in the filter dialog can pick one again. Off keeps nothing new; what the file holds stays until :filter history clear removes it. Also `:set history.filters`. |
 
+## `[grid]`
+
+The result grid.
+
+| Key | Default | Values | Description |
+|---|---|---|---|
+| `cell_colors` | `"type"` | `"type"`, `"off"` | Whether the result grid, its peek and the inspector's Row tab colour values by their type: numbers, dates and times, booleans, and structured values (JSON, arrays, binary data, UUIDs). Text keeps the normal colour; NULL, foreign key values and pending changes keep their own. Also `:set grid.cell_colors`. |
+
 ## `[results]`
 
 The results of a statement.
