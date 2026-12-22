@@ -843,6 +843,7 @@ impl App {
             | Action::ScriptDelete
             | Action::PickKeyFile
             | Action::PickExportPath
+            | Action::PickImportFile
             | Action::NewTunnel
             | Action::NewEnvironment
             | Action::NewSession

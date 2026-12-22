@@ -155,6 +155,8 @@ pub enum Action {
     PickKeyFile,
     /// The export dialog: pick where the file goes in a tree of the file system.
     PickExportPath,
+    /// Pick the import dialog's file in a tree.
+    PickImportFile,
     /// A new tunnel preset (the tunnel form).
     NewTunnel,
     /// A new environment (the environment form).
@@ -239,6 +241,8 @@ pub enum PanelAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExplorerAction {
+    /// Import a file into the table under the cursor, or show the import that runs.
+    Import,
     Down,
     Up,
     Expand,
@@ -610,6 +614,11 @@ pub(super) fn has_rows(a: &App) -> bool {
         && matches!(&a.tab().results, super::Results::Rows(rs) if !rs.rows.is_empty())
 }
 
+/// The import's dialog is on top.
+fn import_dialog(a: &App) -> bool {
+    a.overlays.top().is_some_and(|o| o.kind() == super::overlay::OverlayKind::Import)
+}
+
 /// Something to export: the active tab's rows, the explorer's tables (with it focused), or the
 /// explorer's export to show.
 fn export_here(a: &App) -> bool {
@@ -927,6 +936,7 @@ pub const REGISTRY: &[ActionSpec] = &[
     act(Action::ScriptDelete, "script.delete", Label::ActionScriptDelete, tab_script)
         .short(Label::MenuShortScriptDelete),
     act(Action::PickKeyFile, "form.pick_key_file", Label::ActionFormPickKeyFile, file_field),
+    act(Action::PickImportFile, "import.pick_file", Label::ActionImportPickFile, import_dialog),
     act(Action::PickExportPath, "export.pick_path", Label::ActionExportPickPath, export_dialog),
     act(Action::SaveAsTunnel, "form.save_as_tunnel", Label::ActionFormSaveAsTunnel, own_tunnel_field),
     act(Action::FormSessionView, "form.session_view", Label::ActionFormSessionView, profile_form),
@@ -1260,6 +1270,8 @@ pub const REGISTRY: &[ActionSpec] = &[
         Label::ActionResultsCopyAllUpdate,
         has_rows,
     ),
+    act(Action::Explorer(ExplorerAction::Import), "explorer.import", Label::ActionExplorerImport, |_| true)
+        .short(Label::ImportMenu),
     act(Action::Export, "results.export", Label::ActionResultsExport, export_here).short(Label::MenuShortResultsExport),
     act(Action::ToggleDetail, "results.detail", Label::ActionResultsDetail, has_tab)
         .short(Label::MenuShortResultsDetail),

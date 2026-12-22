@@ -89,6 +89,8 @@ const EXPLORER_GROUPS: &[&[Action]] = &[
         Action::Relations(RelationsAction::Open),
         // The tables of a schema, a group or one table or view (`Show export` while one runs).
         Action::Export,
+        // One table (`Show import` while one runs).
+        Action::Explorer(ExplorerAction::Import),
     ],
 ];
 
@@ -622,6 +624,7 @@ impl App {
             Action::Explorer(ExplorerAction::OpenNewTab) => self.explorer_table(r).is_some(),
             // On a relation or what is under it (an index, a trigger: its own); a trigger's
             // function on a trigger.
+            Action::Explorer(ExplorerAction::Import) => self.import_table(r).is_some(),
             Action::Explorer(ExplorerAction::ShowDdl) => self.ddl_menu(row, false),
             Action::Explorer(ExplorerAction::ShowFunctionDdl) => self.ddl_menu(row, true),
             // On a schema, a table or view, or what is under it.
@@ -724,6 +727,8 @@ impl App {
                 };
                 return Some(self.i18n.msg(&Msg::MenuConsoleIn { place }));
             }
+            (Action::Explorer(ExplorerAction::Import), _) if self.import_to_show() => Label::ImportMenuShow,
+            (Action::Explorer(ExplorerAction::Import), _) => Label::ImportMenu,
             (Action::Explorer(ExplorerAction::ShowDdl), _) => Label::MenuShowDdl,
             (Action::Export, _) => self.explorer_export_label(row)?,
             (Action::Explorer(ExplorerAction::Activate), r) if self.on_routine(r) => Label::MenuShowDdl,

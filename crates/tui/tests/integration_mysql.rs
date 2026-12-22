@@ -2671,3 +2671,15 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     let kept = im.sql(&format!("SELECT n, v FROM {s}.loose ORDER BY n")).await;
     assert_eq!(kept, [vec![text(0), text("")], vec![text(5), None]]);
 }
+
+/// A file goes through the import's dialog into a table, and the export of the table writes the file
+/// again, byte for byte (#362). Makes schema `zz_it_round_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_comes_back_from_a_table_as_it_was() {
+    let Some((url, admin)) = urls("a_file_comes_back_from_a_table_as_it_was") else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_round_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let _made = Made::make(&admin, &[format!("CREATE DATABASE {s} CHARACTER SET utf8mb4")], &undo).await;
+    import_live::round::a_file_comes_back(&imports(&admin, &s, maria, &[]), "t", "varchar(60)", "decimal(12,2)").await;
+}

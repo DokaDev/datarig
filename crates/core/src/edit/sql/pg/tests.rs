@@ -243,3 +243,18 @@ fn the_counts_of_rows_found_by_values_are_on_the_allowlist_of_a_count() {
         assert_eq!(crate::sql::risk::repeat::repeatable(&sql), Ok(()), "{sql}");
     }
 }
+
+#[test]
+fn a_sequence_is_moved_after_the_rows_that_came_with_numbers() {
+    use crate::driver::structure::ColumnFill;
+    let t = TableRef { schema: "My \"S\"".into(), name: "o'b".into() };
+    let mut c = target(Identity::Key { primary: true, columns: vec![0] }).columns[0].as_ref().unwrap().column.clone();
+    c.name = "Id".into();
+    (c.default, c.fill) = (None, ColumnFill::Default);
+    assert_eq!(Postgres.number_after(&t, &c), None);
+    c.default = Some("nextval('s'::regclass)".into());
+    let moved = r#"SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence('"My ""S"""."o''b"', 'Id'), (SELECT max("Id") FROM "My ""S"""."o'b"))"#;
+    assert_eq!(Postgres.number_after(&t, &c).as_deref(), Some(moved));
+    (c.default, c.fill) = (None, ColumnFill::IdentityAlways);
+    assert_eq!(Postgres.number_after(&t, &c).as_deref(), Some(moved));
+}

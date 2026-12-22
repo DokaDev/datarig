@@ -232,3 +232,4 @@
 "hint.monitor_root" = "root blocker"
 "hint.monitor_cancel" = "cancel"
 "hint.monitor_end" = "end"
+"keyctx.overlay.import" = "Import dialog"

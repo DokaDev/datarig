@@ -128,6 +128,11 @@ opened; `Esc` gives the tree back as it was.
 `Space r e`, `:export`) exports the tables to files, one per table: see
 [Export, from the explorer](export.md#from-the-explorer).
 
+## Import a file
+
+`I` on a table (or `Import from a file…` in its menu, or `:import`) puts the rows of a CSV or TSV
+file into it, all of them or none: see [Import a file into a table](import.md).
+
 ## Show DDL
 
 `D` on a table, view, materialised view, index, trigger, procedure or function (or its menu, or

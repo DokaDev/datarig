@@ -18,6 +18,7 @@ guide/files.html Open and save .sql files from anywhere on disk in tabs of their
 guide/results.html The results grid: paged results, search, an inspector for rows and cells, copying rows, and editing and transactions from the grid.
 guide/filtering.html Filter and sort a table on the server from a query bar: WHERE, ORDER BY, columns and a row limit, with the exact SQL shown.
 guide/export.html Export query results to a file: formats and their options, which rows are exported, and what happens when an export stops.
+guide/import.html Import a CSV or TSV file into a database table: column mapping, a check of every value, and one transaction that keeps every row or none.
 guide/charts.html Draw query results as bar or line charts in the terminal, from the rows already fetched, without running anything again.
 guide/editing.html Edit table data in the grid: change cells, add and delete rows, paste ranges, then read the exact SQL statements before they are applied.
 guide/plans.html Read a query plan: EXPLAIN and EXPLAIN ANALYZE as a tree with each node's share of the cost or time, a summary, and icicle, flame graph and treemap views.

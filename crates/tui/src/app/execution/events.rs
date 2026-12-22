@@ -78,6 +78,11 @@ impl App {
                 }
                 // Its own: only while it is shown.
                 EventTarget::SessionTest(_) | EventTarget::Monitor(_) => {}
+                EventTarget::Import(_) => {
+                    if let Some(p) = self.import().map(|i| i.profile) {
+                        self.touch_profile(p);
+                    }
+                }
                 EventTarget::Export(_) => {
                     if let Some(p) = self.tables_export_profile() {
                         self.touch_profile(p);
@@ -128,6 +133,7 @@ impl App {
                 self.monitor_sync();
             }
             EventTarget::Export(_) => self.tables_session_event(ev),
+            EventTarget::Import(_) => self.import_session_event(ev),
             EventTarget::Peek(id) => self.peek_own_event(id, ev),
         }
         // A run that started or ended may show or hide a pane (a results zoom waiting for them).
@@ -158,6 +164,7 @@ impl App {
                 self.profiles.iter().find(|p| p.name == test.profile).map(|p| p.id)
             }
             EventTarget::Export(_) => self.tables_export_profile(),
+            EventTarget::Import(_) => self.import().map(|i| i.profile),
         }
     }
 
@@ -172,6 +179,7 @@ impl App {
                 seq == generation && self.session_test.as_ref().is_some_and(|t| t.seq == seq)
             }
             EventTarget::Monitor(id) => self.monitor_of(id).is_some_and(|m| m.generation == generation),
+            EventTarget::Import(id) => self.import().is_some_and(|i| i.is(id, generation)),
             EventTarget::Export(job) => {
                 self.tables_export().is_some_and(|j| j.id == job && j.generation() == generation && j.ended.is_none())
             }

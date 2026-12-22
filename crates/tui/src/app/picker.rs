@@ -39,6 +39,8 @@ pub enum Picker {
     Choice { form: (FormKind, ProfileId), field: Field, list: ListPicker<usize> },
     /// A choice field of the export dialog: the value's index in its list.
     Export { field: super::export_form::ExportField, list: ListPicker<usize> },
+    /// A choice of the import's dialog: the value's index in its list.
+    Import { what: super::import::Choice, list: ListPicker<usize> },
     /// The connected profile a session preset's test runs on.
     SessionTest { preset: Box<datarig_core::profile::session::SessionPreset>, list: ListPicker<ProfileId> },
     /// A session preset field of the form `form` names (a profile's, an environment's).
@@ -68,6 +70,7 @@ macro_rules! with_list {
             Picker::Environment { $list, .. } => $body,
             Picker::Choice { $list, .. } => $body,
             Picker::Export { $list, .. } => $body,
+            Picker::Import { $list, .. } => $body,
             Picker::SessionTest { $list, .. } => $body,
             Picker::Session { $list, .. } => $body,
             Picker::CellValue { $list, .. } => $body,
@@ -108,6 +111,11 @@ impl Picker {
             Picker::Environment { .. } => Label::FormFieldEnvironment,
             Picker::Choice { field, .. } => field.label(),
             Picker::Export { field, .. } => field.label(),
+            Picker::Import { what, .. } => match what {
+                super::import::Choice::Delimiter => Label::ImportFieldDelimiter,
+                super::import::Choice::Null => Label::ImportFieldNull,
+                super::import::Choice::Column(_) => Label::ImportHeadFrom,
+            },
             Picker::SessionTest { .. } => Label::TestSessionPick,
             Picker::Session { field, .. } => field.label(),
             Picker::CellValue { .. } => Label::EditPickTitle,
@@ -198,6 +206,10 @@ impl App {
                 let out = list.key(&key, repeat);
                 self.choice_picked(form, field, out);
             }
+            Some(&mut Picker::Import { what, ref mut list }) => {
+                let out = list.key(&key, repeat);
+                self.import_choice_picked(what, out);
+            }
             Some(&mut Picker::Export { field, ref mut list }) => {
                 let out = list.key(&key, repeat);
                 self.export_choice_picked(field, out);
@@ -244,6 +256,10 @@ impl App {
             Some(&mut Picker::Choice { form, field, ref mut list }) => {
                 let out = list.mouse(&m, now);
                 self.choice_picked(form, field, out);
+            }
+            Some(&mut Picker::Import { what, ref mut list }) => {
+                let out = list.mouse(&m, now);
+                self.import_choice_picked(what, out);
             }
             Some(&mut Picker::Export { field, ref mut list }) => {
                 let out = list.mouse(&m, now);

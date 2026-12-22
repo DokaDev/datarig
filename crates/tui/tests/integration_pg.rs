@@ -4021,3 +4021,15 @@ async fn an_import_behind_a_pooler_leaves_nothing_there() {
         held.push(c);
     }
 }
+
+/// A file goes through the import's dialog into a table, and the export of the table writes the file
+/// again, byte for byte (#362). Makes schema `zz_it_round_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_comes_back_from_a_table_as_it_was() {
+    let Some(url) = pg_url("a_file_comes_back_from_a_table_as_it_was") else { return };
+    let s = format!("zz_it_round_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    import_live::round::a_file_comes_back(&im, "t", "varchar(60)", "decimal(12,2)").await;
+}

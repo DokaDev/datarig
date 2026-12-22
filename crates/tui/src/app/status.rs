@@ -33,7 +33,8 @@ impl App {
             }
             // The explorer's export's line, in short.
             (None, _) if self.tab().exec.running.is_none() => {
-                self.tables_status_line().map(|(_, short)| vec![short]).unwrap_or_default()
+                let line = self.import_status_line().or_else(|| self.tables_status_line());
+                line.map(|(_, short)| vec![short]).unwrap_or_default()
             }
             _ => Vec::new(),
         }
@@ -103,8 +104,8 @@ impl App {
             };
             return Some((text, if r.cancelling.is_some() { Level::Warning } else { Level::Info }, true));
         }
-        // The explorer's export runs: which table, how far.
-        if let Some((text, _)) = self.tables_status_line() {
+        // An import, or the explorer's export, runs: which table, how far.
+        if let Some((text, _)) = self.import_status_line().or_else(|| self.tables_status_line()) {
             return Some((text, Level::Info, true));
         }
         // A file tab whose text is not in its file says so, over an outcome that is only

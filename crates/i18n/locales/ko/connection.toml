@@ -317,3 +317,4 @@
 "test.session_not_connected" = "먼저 {names}에 연결하세요: 테스트는 그 연결에서 세션을 엽니다"
 "test.session_pick" = "어느 연결에서 테스트할까요?"
 "test.session_failed" = "접속 시 SQL을 적용하지 못했습니다: {error}"
+"disconnect.import" = "이 연결에서 가져오기가 아직 진행 중입니다."

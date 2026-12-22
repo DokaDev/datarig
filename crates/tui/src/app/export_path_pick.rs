@@ -55,6 +55,13 @@ pub struct PathCompletion {
     pub note: Option<Notice>,
 }
 
+/// A path being typed in a dialog.
+struct PathField<'a> {
+    path: &'a mut TextInput,
+    completion: &'a mut Option<PathCompletion>,
+    focused: bool,
+}
+
 impl PathCompletion {
     /// The names, as the list below the field shows them.
     pub fn names(&self) -> String {
@@ -528,14 +535,43 @@ impl App {
         })
     }
 
+    /// The path field `Tab` completes in: the import's, or the export dialog's.
+    fn path_field(&mut self) -> Option<PathField<'_>> {
+        if self.overlays.is_open(OverlayKind::Import) {
+            let i = self.import_mut()?;
+            let focused = i.focus == import::Focus::Field(import::FileField::Path);
+            let f = &mut i.form;
+            return Some(PathField { path: &mut f.path, completion: &mut f.completion, focused });
+        }
+        let f = self.overlays.export_form_mut()?;
+        f.clear_error(ExportField::Path);
+        let focused = f.focus == ExportField::Path;
+        Some(PathField { path: &mut f.path, completion: &mut f.completion, focused })
+    }
+
+    /// `Tab` had nothing to complete: it moves the focus on.
+    fn path_field_left(&mut self) {
+        if self.overlays.is_open(OverlayKind::Import) {
+            return self.import_step_focus(1);
+        }
+        if let Some(f) = self.overlays.export_form_mut() {
+            f.step_focus(1);
+        }
+    }
+
+    /// The import, or the export dialog, waits for the folder of read `id`.
+    pub(super) fn path_waits_for(&mut self, id: u64) -> bool {
+        self.path_field().is_some_and(|f| f.completion.as_ref().is_some_and(|c| c.wait == Some(id)))
+    }
+
     /// `Tab` in the export dialog's path field: complete the name typed, then list the names it
     /// may be, then put each in turn. `false`: nothing to complete (the focus moves on).
     pub(super) fn export_path_complete(&mut self) -> bool {
         let (home, folder) = (self.home(), self.export_folder());
-        let Some(f) = self.overlays.export_form_mut() else { return false };
+        let Some(f) = self.path_field() else { return false };
         let text = f.path.text().to_string();
         if text.trim().is_empty() {
-            f.completion = None;
+            *f.completion = None;
             return false;
         }
         if f.completion.as_ref().is_some_and(|c| c.text == text && c.wait.is_some()) {
@@ -543,7 +579,7 @@ impl App {
         }
         // Its folder could not be read, as said below the field: `Tab` again moves on.
         if f.completion.as_ref().is_some_and(|c| c.text == text && c.note.is_some()) {
-            f.completion = None;
+            *f.completion = None;
             return false;
         }
         if let Some(c) = f.completion.as_mut().filter(|c| c.text == text && c.matches.len() > 1) {
@@ -551,20 +587,20 @@ impl App {
             c.at = Some(i);
             c.text = c.matches[i].clone();
             let next = c.text.clone();
-            f.set_path(&next);
+            f.path.set(&next);
             return true;
         }
         if text == "~" {
             if home.is_none() {
-                f.completion = None;
+                *f.completion = None;
                 return false;
             }
-            f.set_path("~/");
-            f.completion = None;
+            f.path.set("~/");
+            *f.completion = None;
             return true;
         }
         let Some((dir, ..)) = completion_dir(&text, home.as_deref(), &folder) else {
-            f.completion = None;
+            *f.completion = None;
             return false;
         };
         // The folder is read on a worker; until it answers, the field says so.
@@ -572,9 +608,9 @@ impl App {
         let reader = self.folder_reader();
         let d = dir.clone();
         let id = reader.ask(dir, move |fs| Got::Listed(folder_read::sorted(fs, &d)));
-        let Some(f) = self.overlays.export_form_mut() else { return true };
+        let Some(f) = self.path_field() else { return true };
         let note = Notice::new(Msg::FolderReading { path }, Level::Info);
-        f.completion = Some(PathCompletion { text, matches: Vec::new(), at: None, wait: Some(id), note: Some(note) });
+        *f.completion = Some(PathCompletion { text, matches: Vec::new(), at: None, wait: Some(id), note: Some(note) });
         true
     }
 
@@ -584,7 +620,7 @@ impl App {
     /// The field's text changed meanwhile: the answer is dropped.
     pub(super) fn export_path_completed(&mut self, got: Result<Got, NoAnswer>) {
         let (home, folder) = (self.home(), self.export_folder());
-        let Some(f) = self.overlays.export_form() else { return };
+        let Some(f) = self.path_field() else { return };
         let Some(c) = f.completion.clone() else { return };
         let text = c.text.clone();
         let current = f.path.text() == text;
@@ -612,25 +648,25 @@ impl App {
             }
             Ok(_) => None,
         };
-        let Some(f) = self.overlays.export_form_mut() else { return };
-        f.completion = None;
+        let Some(f) = self.path_field() else { return };
+        *f.completion = None;
         // The text changed, or the focus left the field: nothing is put in.
-        if !current || f.focus != ExportField::Path {
+        if !current || !f.focused {
             return;
         }
         match note {
             Some(Ok(matches)) => {
                 let common = common_prefix(&matches);
                 if common.len() > text.len() && common.starts_with(&text) {
-                    f.set_path(&common);
+                    f.path.set(&common);
                 } else if matches.len() > 1 {
-                    f.completion = Some(PathCompletion { text, matches, ..Default::default() });
+                    *f.completion = Some(PathCompletion { text, matches, ..Default::default() });
                 } else {
                     // Nothing to complete: `Tab` moves on.
-                    f.step_focus(1);
+                    self.path_field_left();
                 }
             }
-            Some(Err(n)) => f.completion = Some(PathCompletion { text, note: Some(n), ..Default::default() }),
+            Some(Err(n)) => *f.completion = Some(PathCompletion { text, note: Some(n), ..Default::default() }),
             None => {}
         }
     }

@@ -451,3 +451,5 @@
 "menu.short.env.new" = "New environment"
 "menu.short.session.new" = "New Startup SQL"
 "menu.short.session.show" = "Session settings"
+"action.explorer.import" = "Explorer → import a file into the table…"
+"action.import.pick_file" = "Import dialog → pick the file in a tree"

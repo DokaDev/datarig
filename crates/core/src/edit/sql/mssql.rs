@@ -28,8 +28,9 @@
 //! rows the same in every column is not written (`UPDATE TOP (1)` does not start as the planner
 //! reads a write).
 
-use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value};
+use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value, WhileOpen};
 use crate::driver::ValueKind;
+use crate::driver::structure::StructureColumn;
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, iso_date_time, sql_value};
@@ -243,6 +244,14 @@ impl EditSql for Mssql {
     /// Measured: 1,000, the most the server takes (error 10738), go in at a third of the speed.
     fn most_rows(&self) -> usize {
         100
+    }
+
+    fn while_open(&self) -> WhileOpen {
+        WhileOpen::TableReads
+    }
+
+    fn number_after(&self, _: &TableRef, _: &StructureColumn) -> Option<String> {
+        None
     }
 }
 

@@ -203,6 +203,8 @@ pub enum ConfirmAction {
     TablesStart,
     /// Stop the explorer's export. Keeping it going is the default.
     TablesStop,
+    /// Stop the import: no row of it is kept.
+    ImportStop,
     /// Send `kind` on the session Monitor tab `tab` asked about (it keeps what was asked).
     /// Keeping the session as it is is the default.
     MonitorAction { tab: super::TabId, kind: datarig_core::monitor::ActionKind },
@@ -381,6 +383,7 @@ impl Confirm {
                 (Label::DialogButtonKeep, Label::DialogButtonReplace)
             }
             ConfirmAction::TablesStart => (Label::DialogButtonCancel, Label::DialogButtonExport),
+            ConfirmAction::ImportStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
             ConfirmAction::TablesStop => (Label::DialogButtonKeepGoing, Label::DialogButtonStop),
             ConfirmAction::MonitorAction { kind, .. } => match kind {
                 datarig_core::monitor::ActionKind::Cancel => {
@@ -516,6 +519,8 @@ pub enum Overlay {
     Settings(super::settings::SettingsScreen),
     /// The export dialog.
     Export(Box<super::export_form::ExportForm>),
+    /// The import's dialog: its buttons; the rest is the import's ([`super::import::Import`]).
+    Import(Buttons),
     /// Keyboard help (`Space ?`, `F1`).
     Help(Help),
     /// The release notes this build carries (`:whatsnew`, or once after an update).
@@ -567,6 +572,7 @@ pub enum OverlayKind {
     ProfileForm,
     Settings,
     Export,
+    Import,
     Help,
     WhatsNew,
     UpdateNotice,
@@ -618,6 +624,7 @@ impl Overlay {
             Overlay::ProfileForm(_) => OverlayKind::ProfileForm,
             Overlay::Settings(_) => OverlayKind::Settings,
             Overlay::Export(_) => OverlayKind::Export,
+            Overlay::Import(_) => OverlayKind::Import,
             Overlay::Help(_) => OverlayKind::Help,
             Overlay::WhatsNew(_) => OverlayKind::WhatsNew,
             Overlay::UpdateNotice(_) => OverlayKind::UpdateNotice,
@@ -885,6 +892,7 @@ impl Overlays {
             Some(Overlay::NameInput(n)) => n.buttons.press = Press::default(),
             Some(Overlay::ProfileForm(f)) => f.press = Press::default(),
             Some(Overlay::Export(f)) => f.buttons.press = Press::default(),
+            Some(Overlay::Import(b)) => b.press = Press::default(),
             Some(Overlay::Chooser(c)) => c.press = Press::default(),
             Some(Overlay::Picker(p)) => p.rearm(),
             Some(Overlay::QuickConnect(q)) => q.press = Press::default(),
@@ -937,6 +945,11 @@ impl Overlays {
 
     pub fn export_form(&self) -> Option<&super::export_form::ExportForm> {
         self.stack.iter().find_map(|o| if let Overlay::Export(f) = o { Some(&**f) } else { None })
+    }
+
+    /// The buttons of the import's dialog, while it is open.
+    pub fn import_mut(&mut self) -> Option<&mut Buttons> {
+        self.stack.iter_mut().find_map(|o| if let Overlay::Import(b) = o { Some(b) } else { None })
     }
 
     pub fn export_form_mut(&mut self) -> Option<&mut super::export_form::ExportForm> {

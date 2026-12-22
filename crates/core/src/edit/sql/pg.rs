@@ -12,7 +12,8 @@
 //! the same in every column is picked by its physical place, `(tableoid, ctid)`, which holds
 //! across partitions and inheritance.
 
-use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value};
+use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value, WhileOpen};
+use crate::driver::structure::{ColumnFill, StructureColumn};
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::sql::dialect::{Dialect, Language};
@@ -176,7 +177,7 @@ impl EditSql for Postgres {
     /// answer (`inet::text` adds a mask, `char(n)::text` drops the spaces).
     fn insert_rows(&self, t: &TableRef, columns: &[&TableColumn], back: &[&TableColumn]) -> Option<(String, String)> {
         let names = |of: &[&TableColumn]| of.iter().map(|c| self.column(&c.column.name)).collect::<Vec<_>>().join(", ");
-        let identity = columns.iter().any(|c| c.column.fill == crate::driver::structure::ColumnFill::IdentityAlways);
+        let identity = columns.iter().any(|c| c.column.fill == ColumnFill::IdentityAlways);
         let overriding = if identity { " OVERRIDING SYSTEM VALUE" } else { "" };
         let head = format!("INSERT INTO {} ({}){overriding} VALUES ", self.table(t), names(columns));
         let tail = if back.is_empty() { String::new() } else { format!(" RETURNING {}", names(back)) };
@@ -188,6 +189,24 @@ impl EditSql for Postgres {
         1000
     }
 
+    fn while_open(&self) -> WhileOpen {
+        WhileOpen::SameKeys { cleanup: true }
+    }
+
+    fn number_after(&self, t: &TableRef, c: &StructureColumn) -> Option<String> {
+        use ColumnFill::{IdentityAlways, IdentityByDefault};
+        let sequence = c.default.as_deref().is_some_and(|d| d.starts_with("nextval("));
+        if !sequence && !matches!(c.fill, IdentityAlways | IdentityByDefault) {
+            return None;
+        }
+        let (table, column) = (self.table(t), self.column(&c.name));
+        Some(format!(
+            "SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence({}, {}), (SELECT max({column}) FROM {table}))",
+            D.quote_literal(&table),
+            D.quote_literal(&c.name)
+        ))
+    }
+
     /// A `GENERATED ALWAYS AS IDENTITY` column given a value takes it with
     /// `OVERRIDING SYSTEM VALUE`.
     fn insert(&self, t: &TableRef, cells: &[(&TableColumn, String)]) -> String {
@@ -196,9 +215,7 @@ impl EditSql for Postgres {
         }
         let cols: Vec<String> = cells.iter().map(|(c, _)| self.column(&c.column.name)).collect();
         let vals: Vec<&str> = cells.iter().map(|(_, v)| v.as_str()).collect();
-        let identity = cells
-            .iter()
-            .any(|(c, v)| c.column.fill == crate::driver::structure::ColumnFill::IdentityAlways && v != "DEFAULT");
+        let identity = cells.iter().any(|(c, v)| c.column.fill == ColumnFill::IdentityAlways && v != "DEFAULT");
         let overriding = if identity { " OVERRIDING SYSTEM VALUE" } else { "" };
         format!(
             "INSERT INTO {} ({}){overriding} VALUES ({}) RETURNING *",

@@ -537,6 +537,7 @@ impl App {
         let launch = self.launch_dir().map(Path::to_path_buf);
         let current = match sql {
             SqlPick::SaveAs(tab) => self.tabs.get(tab).and_then(|t| t.doc.file.as_ref()).and_then(|f| f.path.to_str()),
+            SqlPick::Import => self.import().map(|i| i.form.path.text()).filter(|p| !p.trim().is_empty()),
             SqlPick::Open => self.tab().doc.file.as_ref().and_then(|f| f.path.to_str()),
         }
         .unwrap_or_default()
@@ -566,6 +567,7 @@ impl App {
     /// The browser picked `path` for `sql`: opened, or the tab saved there.
     pub(super) fn sql_file_picked(&mut self, sql: SqlPick, path: PathBuf) {
         match sql {
+            SqlPick::Import => self.import_file_picked(&path),
             SqlPick::Open => self.open_file(path),
             SqlPick::SaveAs(tab) => self.save_file_as(tab, path, false),
         }

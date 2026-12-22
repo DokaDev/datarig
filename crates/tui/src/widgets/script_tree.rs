@@ -37,7 +37,9 @@ pub(crate) fn draw_script_tree(app: &mut App, area: Rect, buf: &mut Buffer) -> O
         ),
         TreeMode::KeyFile => {
             let (keys, field) = match t.file.sql {
-                Some(key_picker::SqlPick::Open) => (Label::FilePickOpenKeys, Label::KeyPickerFilter),
+                Some(key_picker::SqlPick::Open | key_picker::SqlPick::Import) => {
+                    (Label::FilePickOpenKeys, Label::KeyPickerFilter)
+                }
                 Some(key_picker::SqlPick::SaveAs(_)) => (Label::FilePickSaveKeys, Label::FilePickSaveName),
                 None if t.file.is_key_file() => (Label::KeyPickerKeys, Label::KeyPickerFilter),
                 None if t.file.makes_database() => (Label::FilePickDatabaseKeys, Label::KeyPickerFilter),

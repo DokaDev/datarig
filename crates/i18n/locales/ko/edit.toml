@@ -62,7 +62,7 @@
 "edit.pick.null" = "값 없음"
 "edit.pick.default" = "열의 기본값: {default}"
 "edit.invalid.nul" = "NUL 문자가 있습니다. 서버는 이 문자를 저장하지 않습니다"
-"edit.invalid.not_label" = "열에 있는 값이 아닙니다"
+"edit.invalid.not_label" = "이 타입에 없는 값입니다"
 "edit.invalid.label_written" = "정해진 표기는 {label}입니다"
 "edit.invalid.not_whole_number" = "정수가 아닙니다"
 "edit.invalid.out_of_range" = "{type_name}의 범위를 벗어납니다"

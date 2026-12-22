@@ -1,0 +1,93 @@
+# Import a file into a table
+
+`I` on a table in the explorer, `Import from a file…` in its menu, or `:import` there opens the
+import: the rows of a CSV or TSV file go into that table. Either **every row of the file goes in, or
+none does**, and a value is **stored as the file has it, or refused** with its row and column.
+
+It does not make a table, and it does not change or skip rows that are there: a key that is taken
+stops the import, with no row kept.
+
+## The three steps
+
+**File.** Its path (`Tab` completes it, `Ctrl+O` picks it in a tree) and how it is read:
+
+| Option | |
+|---|---|
+| Delimiter | The one of comma, tab, semicolon and `|` that splits the first rows alike is chosen for you. Any other character can be typed. |
+| Header | The first line holds the names of the columns. |
+| NULL is | An empty field without quotes, as a CSV export writes it (`""` is empty text); or a text of your own, such as `NULL` or `\N`; or nothing. |
+
+The file is read as UTF-8, or as UTF-16 when it starts with its byte order mark. TSV cannot tell NULL
+from empty text: the option says which an empty field is.
+
+**Columns.** Which column of the file goes into each column of the table. With a header line they are
+matched by name: the same name, or the only one that differs in case alone. Without one they go by their
+places when their count is the table's. `Enter` on a row chooses another, `Space` leaves it out. A column that is
+left out gets its default, or NULL. A column that is `NOT NULL` without a default has to be filled.
+Generated columns, and types whose values datarig cannot check, cannot be. When two columns of the file have
+one name, their place in the file is shown and you choose. When the file was changed since, in its
+header line or the rows shown (up to 12), the check does not go on: datarig says so and shows the columns again.
+
+**Check.** datarig reads the whole file and checks every value. **Nothing is written yet.** Every value
+that would not be stored as it is written is listed with its row, its line and the reason: a third digit for
+`numeric(12,2)`, a date such as `12/01/2026`, text that is too long, a NULL where none is allowed. While there is one,
+the import cannot start. `c` copies the list.
+
+Without a problem you see the review: warnings first, if there are any, then the connection, its environment,
+the table, the user and the time zone of the session, the table's triggers and the start of the first statement. Only `y` imports;
+`Enter` and `Esc` go back.
+
+## While the rows go in
+
+The rows go in on a connection of their own, in one transaction. That connection starts with the profile's
+[Startup SQL](startup-sql.md); a setting you changed by hand in a tab does not apply to it. The import
+**commits by itself** at the end, also on a connection where you [commit by hand](manual-commit.md).
+
+`Esc` hides the dialog, the status bar counts on, and `:import` or a click there shows it again.
+`Ctrl+C` asks before it stops the import: no row is kept. Once every row was sent and the server commits, it
+cannot be stopped. One import runs at a time.
+
+Before it commits, datarig makes sure that the file is still the one that was checked, that the table has the same
+columns, and that the server counted every row. If one of these is not so, it rolls back.
+
+Until the import ends, other sessions do not see its rows. What they wait for depends on the server:
+
+| Server | Other sessions |
+|---|---|
+| PostgreSQL | read and write; a write of the same key waits. Vacuum cannot remove dead rows meanwhile. |
+| MySQL, MariaDB | read and write; a write of the same key waits. |
+| SQL Server | wait when they read the whole table, unless the database reads row versions. |
+| SQLite | cannot write to the file. |
+
+Over a million rows the review warns that the server keeps its locks and its log for all of them until the end.
+The import itself waits at most 5 seconds for a lock of another session, then it gives up.
+
+## When it fails
+
+The report says which rows the server refused, with their lines, and why. A server refuses a
+statement as a whole, so these are the rows of that statement (up to 1,000; SQL Server: 100). Numbers that
+the table gave to the rows are not given out again.
+
+If the connection is lost while the server commits, datarig cannot know the outcome and says so: either all rows are in the table,
+or none is. When the file fills a unique key, the report has a query that tells which.
+
+The Messages keep the name of the file, the table, the count of rows and the time, never a value of the file.
+
+## Not possible
+
+- Read-only profiles, views and foreign tables.
+- MySQL and MariaDB tables of an engine without transactions (MyISAM, Aria, MEMORY): a failure would leave
+  a part of the file in them.
+- SQL Server tables with a trigger, as with [editing](editing.md).
+
+## Good to know
+
+- **PostgreSQL sequences do not move** when the file fills a numbered column, so the next row may get a
+  number that is taken. The report shows the statement that moves the sequence; datarig does not run it.
+- **MySQL `json` numbers** are the one exception to "as the file has it": MySQL may change the last digit of a
+  number with many digits. The review counts the numbers this may happen to and shows a few. A number that a
+  double cannot hold is refused.
+- A timestamp without a time zone goes into a MySQL `TIMESTAMP` column in the session's time zone, which the review
+  shows.
+- A trigger of MySQL or MariaDB that writes to a table without transactions leaves those rows there when the
+  import is rolled back. The report says so.

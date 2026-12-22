@@ -16,8 +16,9 @@
 //! of one of several rows the same in every column is not offered: the library has no way to
 //! pick one in a statement, other than by the rowid.
 
-use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value};
+use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value, WhileOpen};
 use crate::driver::ValueKind;
+use crate::driver::structure::StructureColumn;
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
 use crate::export::{Kind, sql_value};
@@ -167,6 +168,14 @@ impl EditSql for Sqlite {
     /// As many as the servers take well: there is no round trip to save.
     fn most_rows(&self) -> usize {
         1000
+    }
+
+    fn while_open(&self) -> WhileOpen {
+        WhileOpen::EveryWrite
+    }
+
+    fn number_after(&self, _: &TableRef, _: &StructureColumn) -> Option<String> {
+        None
     }
 }
 

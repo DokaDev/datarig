@@ -1,0 +1,748 @@
+//! The import of a file into a table (#362) through the real `App` event path, with the fake
+//! driver and real files in a scratch folder: the test plays the import's sessions (what the table
+//! is, then the statements it takes). The three steps, the problems, the review and its `y`, the
+//! stop, what an import that failed or whose commit had no answer says, and what the Messages
+//! hold. The screens at 120x40 and 80x24, in English and Korean.
+
+use crate::common;
+
+use common::*;
+use datarig_core::driver::structure::{ColumnFill, TableStructure};
+use datarig_core::driver::{
+    ColumnMeta, DbCommand, DbError, DbEvent, EditFormat, ImportBatch, ImportError, ImportFacts, ImportFailure,
+    ImportPlace, ImportPlan, ImportRows, Left,
+};
+use datarig_core::import::StoredElse;
+use datarig_core::sql::dialect::Dialect;
+use datarig_i18n::{Label, Lang};
+use datarig_tui::app::import::{Report, Step};
+use datarig_tui::app::overlay::{ConfirmAction, OverlayKind};
+use datarig_tui::app::{AppEvent, Focus};
+use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// `id`, `email`, `name`, `nickname` of `shop.users` (`profile` is a jsonb); no trigger.
+fn table() -> TableStructure {
+    let mut s = users_structure();
+    s.triggers.clear();
+    s
+}
+
+fn facts(structure: TableStructure) -> ImportFacts {
+    let kind = |t: &str| match t {
+        "bigint" => "int8",
+        "jsonb" => "jsonb",
+        _ => "text",
+    };
+    let read = structure.columns.iter().map(|c| meta(&c.name, kind(&c.type_name), false, false));
+    let columns: Vec<ColumnMeta> = read.collect();
+    ImportFacts {
+        structure,
+        columns,
+        place: ImportPlace {
+            format: EditFormat::Postgres,
+            dialect: Dialect::Postgres,
+            database: "shop_db".into(),
+            most_bytes: None,
+            user: Some("app_user".into()),
+            time_zone: Some("Asia/Seoul".into()),
+        },
+        no_rollback: None,
+    }
+}
+
+struct Shop {
+    h: Harness,
+    home: PathBuf,
+}
+
+/// Connected, `shop` open in the explorer, its cursor on the table `users`.
+fn shop(lang: Lang, tag: &str) -> Shop {
+    let home = std::env::temp_dir().join(format!("datarig-import-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut h = Harness::connected(lang);
+    let env_home = home.display().to_string();
+    h.app.set_env_lookup(std::sync::Arc::new(move |k: &str| (k == "HOME").then(|| env_home.clone())));
+    h.explore("local-pg");
+    h.goto("shop");
+    h.keys("l");
+    let objects = (vec!["users".to_string()], vec!["totals".to_string()]).into();
+    h.db(DbEvent::Objects { schema: "shop".into(), result: Ok(objects) });
+    h.goto("users");
+    h.sent();
+    Shop { h, home }
+}
+
+impl Shop {
+    fn file(&self, name: &str, text: &str) {
+        std::fs::write(self.home.join(name), text).unwrap();
+    }
+
+    fn step(&self) -> Option<Step> {
+        self.h.app.import().map(|i| i.step)
+    }
+
+    /// An event of the import's session.
+    fn db(&mut self, ev: DbEvent) {
+        let (target, generation) = self.h.app.import().expect("an import").session_now();
+        self.h.app.on_app_event(AppEvent::Db { target, generation, ev });
+    }
+
+    fn sent<T>(&mut self, what: &str, mut pick: impl FnMut(DbCommand) -> Option<T>) -> T {
+        self.h.sent().into_iter().find_map(&mut pick).unwrap_or_else(|| panic!("{what} was not sent"))
+    }
+
+    /// The table was asked for: answered.
+    fn table_is(&mut self, result: Result<ImportFacts, DbError>) {
+        let id = self.sent("the table's read", |c| match c {
+            DbCommand::PrepareImport { id, table } => {
+                assert_eq!((table.schema.as_str(), table.name.as_str()), ("shop", "users"));
+                Some(id)
+            }
+            _ => None,
+        });
+        self.db(DbEvent::ImportPrepared { id, result: result.map(Box::new) });
+    }
+
+    /// Hand the workers' events in until `done` holds.
+    fn until(&mut self, what: &str, done: impl Fn(&Harness) -> bool) {
+        let start = Instant::now();
+        while !done(&self.h) {
+            assert!(start.elapsed() < WAIT, "waited for {what}: {:?}", self.step());
+            self.h.app.pump_import(Duration::from_millis(20));
+        }
+    }
+
+    /// The dialog on `users`, whose table is `structure`.
+    fn open(&mut self, structure: TableStructure) {
+        self.h.keys("I");
+        assert_eq!((self.h.overlay_kind(), self.step()), (Some(OverlayKind::Import), Some(Step::File)));
+        self.table_is(Ok(facts(structure)));
+    }
+
+    /// The dialog at its second step for file `name` with text `text`.
+    fn columns(&mut self, structure: TableStructure, name: &str, text: &str) {
+        self.file(name, text);
+        self.open(structure);
+        self.h.type_text(&format!("~/{name}"));
+        self.h.key(KeyCode::Enter);
+        self.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    }
+
+    /// The file is checked to its end.
+    fn check(&mut self) {
+        self.h.key(KeyCode::Enter);
+        assert_eq!(self.step(), Some(Step::Check));
+        self.until("the check", |h| h.app.import().unwrap().checked().is_some());
+    }
+
+    /// `y` on the review: the plan and the statements' channel, and the import's id.
+    fn start(&mut self) -> (u64, Box<ImportPlan>, ImportRows) {
+        self.h.keys("y");
+        assert_eq!(self.step(), Some(Step::Run));
+        self.sent("the import", |c| match c {
+            DbCommand::Import { id, plan, rows } => Some((id, plan, rows)),
+            _ => None,
+        })
+    }
+
+    fn screen(&mut self) -> String {
+        self.h.screen(120, 40)
+    }
+
+    fn says(&mut self, text: &str) {
+        let screen = self.screen();
+        // A line may wrap: the words are looked for in a row.
+        let words = |s: &str| s.replace(['│', '║'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words(&screen).contains(&words(text)), "{text:?} is not on:\n{screen}");
+    }
+
+    fn messages(&self) -> Vec<String> {
+        self.h.app.notices.iter().map(|n| n.render(&self.h.app.i18n).to_string()).collect()
+    }
+}
+
+/// Everything the session is given: the statements, and the rows of the end.
+fn taken(rows: &ImportRows) -> (Vec<String>, Option<u64>) {
+    let mut statements = Vec::new();
+    let start = Instant::now();
+    loop {
+        match rows.next_blocking(|| start.elapsed() > WAIT) {
+            Some(ImportBatch::Rows(s)) => statements.push(s.sql),
+            Some(ImportBatch::End { rows }) => return (statements, Some(rows)),
+            None => return (statements, None),
+        }
+    }
+}
+
+const USERS: &str = "id,email,name,nickname\n1,a@x,Ann,\n2,b@x,Bo,\"\"\n3,c@x,Cy,cc\n";
+
+#[test]
+fn a_file_goes_through_the_steps_into_the_table() {
+    let mut s = shop(Lang::En, "steps");
+    s.columns(table(), "users.csv", USERS);
+    let screen = s.screen();
+    for part in ["Import into shop.users · 2 of 3 Columns", "nickname", "Ann", "(default: '{}'::jsonb)", "''"] {
+        assert!(screen.contains(part), "{part}\n{screen}");
+    }
+    s.check();
+    s.says("Every value can be stored as it is. 3 rows are ready.");
+    s.says("user app_user · time zone Asia/Seoul");
+    s.says("All rows go in together, or none do.");
+    s.says("4 of the table's 5 from the file");
+    s.says("NULL 1 value");
+    assert!(s.h.sent().is_empty(), "nothing is sent before y");
+    // Enter is no answer: back to the columns.
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.step(), Some(Step::Columns));
+    s.h.key(KeyCode::Tab);
+    s.check();
+    let (id, plan, rows) = s.start();
+    assert_eq!(plan.filled, [0, 1, 2, 3]);
+    let (statements, end) = taken(&rows);
+    assert_eq!(
+        statements,
+        [concat!(
+            r#"INSERT INTO "shop"."users" ("id", "email", "name", "nickname") VALUES "#,
+            "('1', 'a@x', 'Ann', NULL), ('2', 'b@x', 'Bo', ''), ('3', 'c@x', 'Cy', 'cc')"
+        )]
+    );
+    assert_eq!(end, Some(3));
+    s.until("the commit", |h| h.app.import().unwrap().run.as_ref().unwrap().committing);
+    s.db(DbEvent::Imported { id, result: Ok(3) });
+    assert!(matches!(s.h.app.import().unwrap().ended.as_ref().unwrap().report, Report::Done { rows: 3 }));
+    s.says("3 rows of users.csv imported into shop.users");
+    // The sequence of `id` did not move: said with its statement, which is not run.
+    s.says("SELECT pg_catalog.setval(");
+    assert!(s.h.sent().is_empty());
+    assert_eq!(s.messages().len(), 1);
+    s.h.key(KeyCode::Enter);
+    assert!(s.h.app.import().is_none() && s.h.overlay_kind().is_none());
+}
+
+#[test]
+fn values_that_do_not_fit_are_listed_and_nothing_can_start() {
+    let mut s = shop(Lang::En, "problems");
+    let text = "id,email,name\n1,a@x,Ann\nx1,,Bo\n\"3\n\",c@x,Cy\n";
+    s.columns(table(), "bad.csv", text);
+    s.check();
+    let i = s.h.app.import().unwrap();
+    assert_eq!(i.checked().unwrap().found.problem_count, 3);
+    assert!(!i.ready());
+    s.says("Nothing was written. 3 problems were found:");
+    s.says("the column takes no NULL");
+    s.says("not a whole number");
+    let clip = FakeClipboard::attach(&mut s.h, false, &[]);
+    s.h.keys("c");
+    let copied = clip.last().unwrap();
+    assert_eq!(copied.lines().count(), 3, "{copied}");
+    assert!(copied.starts_with("2\t3\tid\tx1\t"), "{copied}");
+    s.h.keys("y");
+    assert_eq!(s.step(), Some(Step::Check));
+    assert!(s.h.sent().is_empty());
+}
+
+#[test]
+fn a_stop_is_asked_about_and_leaves_no_row() {
+    let mut s = shop(Lang::En, "stop");
+    let mut text = String::from("id,email,name\n");
+    (1..=5_000).for_each(|n| text += &format!("{n},e{n}@x,secret{n}\n"));
+    s.columns(table(), "many.csv", &text);
+    s.check();
+    let (id, _, rows) = s.start();
+    let first = rows.next_blocking(|| false);
+    assert!(matches!(first, Some(ImportBatch::Rows(_))));
+    s.h.ctrl('c');
+    assert_eq!(s.h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::ImportStop));
+    s.h.key(KeyCode::Enter);
+    assert!(s.h.app.importing(), "Enter keeps it going");
+    s.h.ctrl('c');
+    s.h.keys("y");
+    let session = s.h.roles().len() - 1;
+    assert!(s.h.session_cancelled(session));
+    // The reader of the file never says that every row was sent.
+    assert_eq!(taken(&rows).1, None);
+    let failure = ImportFailure { why: DbError::Cancelled.into(), at: Some((1_001, 1_000)), left: Left::Nothing };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    assert!(matches!(s.h.app.import().unwrap().ended.as_ref().unwrap().report, Report::Stopped { closed: false }));
+    s.says("No row was kept: shop.users is as it was.");
+    assert!(s.messages().iter().all(|m| !m.contains("secret") && m.contains("many.csv")), "{:?}", s.messages());
+    // Back to the import: the table is read again before the next check.
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.step(), Some(Step::Columns));
+    s.h.key(KeyCode::Enter);
+    s.table_is(Ok(facts(table())));
+    s.until("the check", |h| h.app.import().unwrap().ready());
+}
+
+/// An import at its commit: its id.
+fn committing(s: &mut Shop, structure: TableStructure, text: &str) -> u64 {
+    s.columns(structure, "users.csv", text);
+    s.check();
+    let (id, _, rows) = s.start();
+    assert!(taken(&rows).1.is_some());
+    s.until("the commit", |h| h.app.import().unwrap().run.as_ref().unwrap().committing);
+    id
+}
+
+#[test]
+fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
+    let mut s = shop(Lang::En, "unknown");
+    let id = committing(&mut s, table(), USERS);
+    s.h.ctrl('c');
+    assert!(s.h.app.overlays.confirm().is_none(), "nothing to stop");
+    s.says("It is too late to stop");
+    let session = s.h.roles().len() - 1;
+    assert!(!s.h.session_cancelled(session));
+    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    s.says("Either all 3 rows are in the table, or none is.");
+    s.says(r#"SELECT COUNT(*) FROM "shop"."users" WHERE "id" = '1';"#);
+    let said = s.messages().join("\n");
+    assert!(said.contains("not known") && !said.contains("no row was kept"), "{said}");
+
+    // Without a unique key in the file nothing tells which: said so.
+    let mut s = shop(Lang::En, "unknown-key");
+    let mut plain = table();
+    plain.primary_key = None;
+    plain.indexes.clear();
+    let id = committing(&mut s, plain, USERS);
+    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    s.says("so no query tells which");
+}
+
+#[test]
+fn closing_the_connection_at_the_commit_does_not_claim_an_outcome() {
+    let mut s = shop(Lang::En, "disconnect");
+    committing(&mut s, table(), USERS);
+    let id = s.h.app.profiles[0].id;
+    s.h.key(KeyCode::Esc);
+    assert!(s.h.overlay_kind().is_none() && s.h.app.importing(), "hidden");
+    s.h.keys("gg");
+    s.h.goto("local-pg");
+    s.h.keys("x");
+    assert_eq!(s.h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::Disconnect { id, reconnect: false }));
+    s.says("The server is committing an import into shop.users");
+    s.h.keys("y");
+    let report = &s.h.app.import().unwrap().ended.as_ref().unwrap().report;
+    assert!(matches!(report, Report::Failed { failure, .. } if failure.left == Left::Unknown));
+}
+
+#[test]
+fn what_the_server_refused_is_on_screen_only() {
+    let secret = "Key (email)=(a@x) already exists.";
+    let whys: Vec<(ImportError, &str)> = vec![
+        (ImportError::Rows { sent: 3, answered: 2 }, "3 rows were sent, and the server says it stored 2."),
+        (
+            ImportError::StoredElse(StoredElse { row: 2, column: 1, sent: Some("a@x".into()), stored: None }),
+            "Row 2: the server stored another value in email than the file has.",
+        ),
+        (ImportError::TableChanged, "The table was changed after the file was checked"),
+        (ImportError::Database { got: "other".into() }, "another database: other"),
+        (ImportError::SessionChanged, "another user, time zone or limit"),
+        (ImportError::NoRollback("MyISAM".into()), "MyISAM"),
+        (ImportError::TransactionGone, "The server ended the transaction before every row was in."),
+        (ImportError::Source, "The file is not the one that was checked any more"),
+        (DbError::Server(server(secret)).into(), "The server refused rows 1 to 3 (lines 2 to 4):"),
+    ];
+    for (k, (why, says)) in whys.into_iter().enumerate() {
+        let mut s = shop(Lang::En, &format!("why{k}"));
+        let id = committing(&mut s, table(), USERS);
+        let failure = ImportFailure { why, at: Some((1, 3)), left: Left::Nothing };
+        s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+        s.says("No row was kept: shop.users is as it was.");
+        s.says(says);
+        if says.contains("refused") {
+            s.says(secret);
+        }
+        let said = s.messages().join("\n");
+        assert!(said.contains("Import of users.csv into shop.users failed"), "{said}");
+        assert!(!said.contains("a@x"), "a value of the file in the Messages: {said}");
+    }
+    let mut s = shop(Lang::En, "elsewhere");
+    let id = committing(&mut s, table(), USERS);
+    let left = Left::Elsewhere(vec!["Some non-transactional changed tables couldn't be rolled back".into()]);
+    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    s.says("But another table kept what a trigger wrote there.");
+    s.says("couldn't be rolled back");
+}
+
+fn server(message: &str) -> datarig_core::driver::ServerMessage {
+    datarig_core::driver::ServerMessage { text: message.into(), ..Default::default() }
+}
+
+/// `email` and `name` of a file in this order, or in each other's place; row 14 has the id `last`.
+fn people(header: bool, swapped: bool, last: &str) -> String {
+    let line = |id: &str, email: &str, name: &str| {
+        let (a, b) = if swapped { (name, email) } else { (email, name) };
+        format!("{id},{a},{b},n,{{}}\n")
+    };
+    let mut text = if header { line("id", "email", "name").replace("n,{}", "nickname,profile") } else { String::new() };
+    (1..14).for_each(|k| text += &line(&k.to_string(), &format!("{k}@x"), &format!("Ann {k}")));
+    text + &line(last, "14@x", "Bo")
+}
+
+/// Two columns that change places would both fit: their values must not go into each other's,
+/// with a header line and without, at the first check and at the one after a correction.
+#[test]
+fn a_file_whose_columns_changed_before_a_check_shows_them_again() {
+    let other = "The file has changed since: look at the columns again";
+    for (header, again) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut s = shop(Lang::En, &format!("swapped-{header}-{again}"));
+        s.file("users.csv", &people(header, false, "x"));
+        s.open(table());
+        s.h.type_text("~/users.csv");
+        s.h.key(KeyCode::Down);
+        s.h.key(KeyCode::Down);
+        if !header {
+            s.h.keys(" ");
+        }
+        s.h.key(KeyCode::Down);
+        s.h.key(KeyCode::Down);
+        s.h.key(KeyCode::Enter);
+        s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+        if again {
+            s.check();
+            assert!(!s.h.app.import().unwrap().ready());
+            // Check again.
+            s.h.key(KeyCode::Tab);
+        }
+        s.file("users.csv", &people(header, true, "14"));
+        s.h.key(KeyCode::Enter);
+        s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+        s.says(other);
+        let i = s.h.app.import().unwrap();
+        assert_eq!(i.head().unwrap().rows[0].values[1].as_deref(), Some("Ann 1"), "the file as it is now");
+        let pairs: Vec<_> = i.mapping.as_ref().unwrap().pairs().take(3).collect();
+        let want = if header { [(0, 0), (1, 2), (2, 1)] } else { [(0, 0), (1, 1), (2, 2)] };
+        assert_eq!(pairs, want, "header {header}");
+        // Looked at, it is the file that is checked.
+        s.h.key(KeyCode::Tab);
+        s.check();
+        assert!(s.h.app.import().unwrap().ready(), "header {header}, again {again}");
+    }
+}
+
+/// A correction below the rows shown is checked at once; a file that lost some of them is shown again.
+#[test]
+fn a_correction_below_the_rows_shown_is_checked_at_once() {
+    let mut s = shop(Lang::En, "corrected");
+    s.columns(table(), "users.csv", &people(true, false, "x"));
+    s.check();
+    s.file("users.csv", &people(true, false, "14"));
+    s.h.key(KeyCode::Tab);
+    s.check();
+    assert!(s.h.app.import().unwrap().ready());
+    s.h.key(KeyCode::Esc);
+    let few: String = people(true, false, "14").split_inclusive('\n').take(4).collect();
+    s.file("users.csv", &few);
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    s.says("The file has changed since: look at the columns again");
+    // Wrong in another way: why is said where the file is chosen.
+    s.file("users.csv", "id,email\n1\n");
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    s.until("the file's step", |h| h.app.import().unwrap().step == Step::File);
+    s.says("Line 2: 1 values, where the first line has 2");
+}
+
+#[test]
+fn a_file_changed_after_its_check_is_not_committed() {
+    let mut s = shop(Lang::En, "changed");
+    s.columns(table(), "users.csv", USERS);
+    s.check();
+    // The same file, in place: as long as before, and every value would fit.
+    s.file("users.csv", &USERS.replace("Ann", "Amy"));
+    let (id, _, rows) = s.start();
+    assert_eq!(taken(&rows).1, None, "no end: the session rolls back");
+    let failure = ImportFailure { why: ImportError::Source, at: None, left: Left::Nothing };
+    s.until("the reader's word", |h| h.app.import().is_some());
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    s.says("The file is not the one that was checked any more: check it again");
+}
+
+#[test]
+fn tables_that_take_no_import_say_why() {
+    let refused = |tag: &str, facts: Result<ImportFacts, DbError>, says: &str| {
+        let mut s = shop(Lang::En, tag);
+        s.file("users.csv", USERS);
+        s.h.keys("I");
+        s.table_is(facts);
+        assert_eq!(s.step(), Some(Step::File), "{tag}");
+        s.says(says);
+        // Another try reads the table again, and goes on once it takes rows.
+        s.h.type_text("~/users.csv");
+        s.h.key(KeyCode::Enter);
+        s.table_is(Ok(self::facts(table())));
+        s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    };
+    refused("engine", Ok(ImportFacts { no_rollback: Some("MyISAM".into()), ..facts(table()) }), "MyISAM");
+    let mut computed = table();
+    computed.columns.iter_mut().for_each(|c| c.fill = ColumnFill::Stored("1".into()));
+    refused("computed", Ok(facts(computed)), "no column of it takes values from a file");
+    refused("server", Err(DbError::Server(server("permission denied"))), "permission denied");
+
+    // Not on a view, nor away from the explorer.
+    let mut s = shop(Lang::En, "view");
+    s.h.goto("totals");
+    s.h.keys("I");
+    assert!(s.h.app.import().is_none());
+    s.h.keys("gg");
+    s.h.goto("users");
+    s.h.app.focus = Focus::Editor;
+    s.h.command("import");
+    assert!(s.h.app.import().is_none());
+    s.h.app.focus = Focus::Tree;
+    s.h.command("import");
+    assert!(s.h.app.import().is_some());
+}
+
+#[test]
+fn columns_are_chosen_and_names_that_are_twice_show_their_place() {
+    let mut s = shop(Lang::En, "columns");
+    s.columns(table(), "twice.csv", "id,email,EMAIL2,name,name,code,code\n1,a@x,b@x,Ann,Bob,7,8\n");
+    s.says("Several columns of the file are named name (columns 4, 5): choose one");
+    s.says("code (column 6), code (column 7)");
+    // Without the name the check does not start.
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.step(), Some(Step::Columns));
+    s.says("1 column needs a value and gets none: name");
+    // The cursor is on it: its list, the second of the two.
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.h.overlay_kind(), Some(OverlayKind::Picker));
+    s.h.type_text("column 5");
+    s.h.key(KeyCode::Enter);
+    let from = |s: &Shop| s.h.app.import().unwrap().mapping.as_ref().unwrap().pairs().collect::<Vec<_>>();
+    assert_eq!(from(&s), [(0, 0), (1, 1), (2, 4)]);
+    // Space leaves a column out.
+    s.h.keys("kk ");
+    assert_eq!(from(&s), [(1, 1), (2, 4)]);
+}
+
+#[test]
+fn the_delimiter_is_found_and_the_options_read_the_file_again() {
+    let mut s = shop(Lang::En, "options");
+    s.file("semi.csv", "1;a@x;Ann;NULL;{}\n2;b,c@x;Bo;n;{}\n");
+    s.open(table());
+    s.h.type_text("~/semi.csv");
+    s.h.key(KeyCode::Down);
+    s.until("the head", |h| h.app.import().unwrap().head().is_some());
+    s.says("; semicolon, found in the file");
+    // No header line, and the text NULL is NULL.
+    s.h.key(KeyCode::Down);
+    s.h.keys(" ");
+    s.h.key(KeyCode::Down);
+    s.h.key(KeyCode::Right);
+    s.h.key(KeyCode::Down);
+    s.h.type_text("NULL");
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    let i = s.h.app.import().unwrap();
+    assert_eq!(i.head().unwrap().rows.len(), 2);
+    assert_eq!(i.head().unwrap().rows[0].values[3], None);
+    assert_eq!(i.mapping.as_ref().unwrap().pairs().count(), 5, "by place");
+}
+
+/// A file that cannot be read says why at once, also when `Enter` on its path was to go on; it is read
+/// again only by another key.
+#[test]
+fn a_file_that_cannot_be_read_says_why_and_is_read_again_by_a_key() {
+    let mut s = shop(Lang::En, "unreadable");
+    s.open(table());
+    s.h.type_text("~/users.csv");
+    s.h.key(KeyCode::Enter);
+    s.until("the answer", |h| h.app.import().unwrap().form.head.is_some());
+    s.says("The file could not be opened:");
+    s.file("users.csv", "id,email\n1,a@x\n2\n");
+    s.h.key(KeyCode::Enter);
+    s.until("the answer", |h| h.app.import().unwrap().form.head.is_some());
+    s.says("Line 3: 1 values, where the first line has 2");
+    s.file("users.csv", USERS);
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+}
+
+#[test]
+fn a_hidden_import_counts_on_and_says_how_it_ended() {
+    let mut s = shop(Lang::En, "hidden");
+    let id = committing(&mut s, table(), USERS);
+    s.h.key(KeyCode::Esc);
+    assert!(s.h.overlay_kind().is_none());
+    let status = s.h.status(120, 40);
+    assert!(status.contains("Importing into shop.users 100%"), "{status}");
+    // One at a time: the key shows the one that runs.
+    s.h.keys("I");
+    assert_eq!((s.h.overlay_kind(), s.step()), (Some(OverlayKind::Import), Some(Step::Run)));
+    s.h.key(KeyCode::Esc);
+    s.db(DbEvent::Imported { id, result: Ok(3) });
+    assert!(s.h.overlay_kind().is_none(), "a success does not open by itself");
+    s.h.command("import");
+    s.says("3 rows of users.csv imported into shop.users");
+}
+
+#[test]
+fn quitting_asks_and_an_import_that_goes_on_is_stopped() {
+    let mut s = shop(Lang::En, "quit");
+    s.columns(table(), "users.csv", USERS);
+    s.check();
+    let (id, _, _rows) = s.start();
+    s.h.key(KeyCode::Esc);
+    s.h.command("q");
+    assert_eq!(s.h.app.overlays.confirm().map(|c| c.action), Some(ConfirmAction::Quit));
+    let screen = s.screen();
+    assert!(screen.contains("import into shop.users"), "{screen}");
+    s.h.keys("y");
+    assert!(!s.h.app.quit, "waits for the server's answer");
+    let failure = ImportFailure { why: DbError::Cancelled.into(), at: None, left: Left::Nothing };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    assert!(s.h.app.quit);
+}
+
+#[test]
+fn a_click_does_what_the_keys_do_but_the_review_takes_its_own_button_only() {
+    let mut s = shop(Lang::En, "mouse");
+    s.columns(table(), "users.csv", USERS);
+    s.check();
+    s.screen();
+    s.h.seen();
+    s.screen();
+    let screen = s.screen();
+    let (y, line) = screen.lines().enumerate().find(|(_, l)| l.contains("Import 3 rows")).expect("its button");
+    let x = line.chars().take_while(|c| *c != 'I').count() as u16;
+    s.h.mouse(MouseEventKind::Down(MouseButton::Left), x + 1, y as u16);
+    s.h.mouse(MouseEventKind::Up(MouseButton::Left), x + 1, y as u16);
+    assert_eq!(s.step(), Some(Step::Run), "{screen}");
+}
+
+/// MySQL reads the numbers of a `json` as doubles, and may write the last digit of a long one
+/// otherwise: how many, and which, on the review.
+#[test]
+fn numbers_mysql_may_change_are_named_on_the_review() {
+    let mut s = shop(Lang::En, "json");
+    let mut t = table();
+    t.columns.iter_mut().filter(|c| c.name == "profile").for_each(|c| (c.type_name, c.default) = ("json".into(), None));
+    s.h.keys("I");
+    let mut facts = facts(t);
+    facts.columns[4] = meta("profile", "json", false, true);
+    facts.place.format = EditFormat::MySql(datarig_core::driver::MySqlEdit { nowait: true });
+    facts.place.dialect = Dialect::MySql(Default::default());
+    s.table_is(Ok(facts));
+    let text = "id,email,name,profile\n1,a@x,Ann,{}\n2,b@x,Bo,\"{\"\"at\"\": 126.97796919999999}\"\n";
+    s.file("json.csv", text);
+    s.h.type_text("~/json.csv");
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    s.check();
+    assert!(s.h.app.import().unwrap().ready());
+    s.says("MySQL may change the last digit of 1 number in a json column:");
+    s.says("row 2, profile: 126.97796919999999");
+}
+
+/// On the smallest screen the review shows, before any scrolling, every warning, that all rows go in
+/// or none, that it commits by itself, and the table; what does not fit is said to be below.
+#[test]
+fn the_review_shows_what_has_to_be_known_first() {
+    for lang in [Lang::En, Lang::Ko] {
+        let mut s = shop(lang, &format!("first-{lang:?}"));
+        s.columns(table(), "users.csv", USERS);
+        s.check();
+        let label = |l| s.h.app.i18n.label(l).to_string();
+        let first = [
+            Label::ImportSequenceStays,
+            Label::ImportAllOrNone,
+            Label::ImportCommitsItself,
+            Label::ImportFactConnection,
+            Label::ImportFactTable,
+        ]
+        .map(label);
+        let screen = s.h.screen(80, 24);
+        let inside = screen.lines().filter_map(|l| l.split('│').nth(2)).collect::<Vec<_>>().join(" ");
+        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let at: Vec<Option<usize>> = first.iter().map(|t| words(&inside).find(&words(t))).collect();
+        assert!(at.iter().all(Option::is_some) && at.is_sorted(), "{at:?}\n{screen}");
+        assert!(screen.contains("datarig / shop.users"), "{screen}");
+        assert!(screen.contains('↓'), "more is below:\n{screen}");
+    }
+}
+
+/// The table cannot be read again after an import: said, and no step is left without a word.
+#[test]
+fn a_table_that_cannot_be_read_again_says_so() {
+    let mut s = shop(Lang::En, "again");
+    let id = committing(&mut s, table(), USERS);
+    let failure = ImportFailure { why: ImportError::TableChanged, at: None, left: Left::Nothing };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    s.h.key(KeyCode::Enter);
+    s.table_is(Err(DbError::Server(server("relation does not exist"))));
+    assert_eq!(s.step(), Some(Step::File));
+    s.says("relation does not exist");
+}
+
+/// The screens of the steps, English as snapshots and Korean against the catalogue.
+fn screens(lang: Lang) {
+    let mut n = 0;
+    let mut shot = |s: &mut Shop, name: &str| {
+        n += 1;
+        for (w, h) in [(120, 40), (80, 24)] {
+            let full = format!("import_{name}_{w}x{h}");
+            let home = s.home.display().to_string();
+            if lang == Lang::En {
+                remember_english(&format!("import_{name}_en_{w}x{h}"), s.h.draw(w, h).backend().buffer());
+                insta::assert_snapshot!(full, s.h.screen(w, h).replace(&home, "~"));
+            } else {
+                check_localized(&format!("import_{name}_ko_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
+            }
+        }
+    };
+    let tag = if lang == Lang::En { "screens-en" } else { "screens-ko" };
+    let mut s = shop(lang, tag);
+    s.file("users.csv", USERS);
+    s.open(table());
+    s.h.type_text("~/users.csv");
+    s.h.key(KeyCode::Down);
+    s.until("the head", |h| h.app.import().unwrap().head().is_some());
+    shot(&mut s, "file");
+    s.h.key(KeyCode::Up);
+    s.h.key(KeyCode::Enter);
+    shot(&mut s, "columns");
+    s.check();
+    shot(&mut s, "review");
+    let (id, _, rows) = s.start();
+    assert!(taken(&rows).1.is_some());
+    s.until("the commit", |h| h.app.import().unwrap().run.as_ref().unwrap().committing);
+    shot(&mut s, "commit");
+    let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown };
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    s.h.advance(Duration::from_secs(10));
+    s.h.app.transient = None;
+    shot(&mut s, "unknown");
+    let _ = std::fs::remove_dir_all(&s.home);
+
+    let mut s = shop(lang, &format!("{tag}-bad"));
+    s.columns(table(), "bad.csv", "id,email,name\n1,a@x,Ann\nx1,,Bo\n3,c@x,Cy\n99999999999999999999,d@x,Di\n");
+    s.check();
+    shot(&mut s, "problems");
+    assert_eq!(n, 6);
+}
+
+#[test]
+fn the_screens_fit_in_english() {
+    screens(Lang::En);
+}
+
+#[test]
+fn the_screens_fit_in_korean() {
+    screens(Lang::Ko);
+}

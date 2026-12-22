@@ -371,6 +371,7 @@ impl App {
     pub(super) fn close_profile_sessions(&mut self, id: ProfileId) {
         self.close_tab_sessions(|t| t.profile == Some(id));
         self.tables_session_closed(id);
+        self.import_session_closed(id);
         // A DDL that was asked for is never answered now (one waiting for the connection
         // still waits: a new attempt may follow).
         self.ddl_stop(id, None, super::tabs::DdlState::NotLoaded, false);
@@ -389,6 +390,9 @@ impl App {
         self.close_tab_sessions(|_| true);
         if let Some(p) = self.tables_export_profile() {
             self.tables_session_closed(p);
+        }
+        if let Some(p) = self.import().map(|i| i.profile) {
+            self.import_session_closed(p);
         }
         self.conns.close_aux(None);
         for (_, c) in self.conns.iter_mut() {
@@ -585,7 +589,8 @@ impl App {
         let queued = self.conns.get(id).is_some_and(|c| !c.pending.is_empty());
         let texts =
             [Label::DisconnectRunning, Label::DisconnectTx, Label::DisconnectRunningTx, Label::DisconnectQueued];
-        match tab_ops::at_risk(running, queued, tx, texts) {
+        let import = self.import_at_risk(Some(id));
+        match tab_ops::at_risk(running, queued, tx, texts).or(import.is_some().then_some(Label::DisconnectImport)) {
             Some(text) => {
                 self.confirm(
                     Label::DisconnectTitle,
@@ -593,6 +598,9 @@ impl App {
                     Label::DisconnectKeys,
                     ConfirmAction::Disconnect { id, reconnect },
                 );
+                if let Some(c) = self.overlays.pushed_confirm_mut() {
+                    c.details.extend(import);
+                }
                 self.offer_tx_choices();
             }
             None => self.disconnect(id, reconnect),
@@ -688,6 +696,7 @@ impl App {
         if self.tables_exporting_on(id) {
             details.push(Msg::Label(Label::ExplorerDeleteExport));
         }
+        details.extend(self.import_at_risk(Some(id)));
         // Its tabs close at once: their results' pending changes go without another question.
         let pending: u64 =
             self.tabs.iter().filter(|t| t.profile == Some(id)).map(|t| self.pending_in(Some(t.id))).sum();

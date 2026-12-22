@@ -319,3 +319,4 @@
 "test.session_not_connected" = "Connect {names} first: the test opens a session on that connection"
 "test.session_pick" = "Test on which connection?"
 "test.session_failed" = "The Startup SQL could not be applied: {error}"
+"disconnect.import" = "An import is still running on this connection."

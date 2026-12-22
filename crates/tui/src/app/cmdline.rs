@@ -913,6 +913,10 @@ impl App {
                     }
                 }
             }
+            (command::Command::Import, _) => {
+                self.overlays.close(OverlayKind::Commands);
+                self.import_action();
+            }
             (command::Command::Export, _) => {
                 if !self.command_available(spec) {
                     return err(Msg::CommandsErrorUnavailable { name });

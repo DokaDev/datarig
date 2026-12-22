@@ -367,7 +367,7 @@ impl App {
         if self.overlays.command_line().and_then(|c| c.paths.as_ref()).is_some_and(|l| l.wait == Some(a.id)) {
             return self.path_folder_read(a.got);
         }
-        if self.overlays.export_form().and_then(|f| f.completion.as_ref()).is_some_and(|c| c.wait == Some(a.id)) {
+        if self.path_waits_for(a.id) {
             return self.export_path_completed(a.got);
         }
         let Some(t) = self.overlays.script_tree_mut() else { return };

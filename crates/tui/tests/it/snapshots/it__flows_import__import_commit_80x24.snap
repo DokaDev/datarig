@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ────────────╮ 1 console 1 ×  +                                       
+│  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
+│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │
+│  ▾ ●   local-pg      ││  1 -- datarig 🐘  Ctrl+E: run the statement under the│
+│    ▾ datarig default ││  2▎SELECT * FROM shop.users WHERE id <= 8;           │
+│      ▸ analytics     ││  3                                                   │
+│ ╭ Importing into shop.users ───────────────────────────────────────────────╮ │
+│ │                                                                          │ │
+│ │ ⠋ Every row was sent. The server is committing…                          │ │
+│ │                                                                          │ │
+│ │ ████████████████████████████████████████████████████████████████████████ │ │
+│ │                                                                          │ │
+│ │ It is too late to stop: the server is committing the rows                │ │
+│ │                                                                          │t│
+│ │                                 [ Hide ]                                 │ │
+│ ╰─────────────────────────────────────────────────────────────── Esc hide ─╯ │
+│                      ││ 14                                                   │
+│                      ││ 15 SELECT $$a body; with a semicolon$$ AS dollar, 'it│
+│                      ││ 16                                                   │
+│                      ││                                                      │
+│                      ││                                                      │
+│                      ││                                                      │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ ⠋ Importing into shop.users 100%                         EN

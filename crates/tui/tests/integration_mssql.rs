@@ -2494,3 +2494,14 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     };
     dropped_after(&url, &p, test).await;
 }
+
+/// A file goes through the import's dialog into a table, and the export of the table writes the file
+/// again, byte for byte (#362). Makes table `dbo.zz_all_<pid>_round`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_comes_back_from_a_table_as_it_was() {
+    let Some(url) = url("a_file_comes_back_from_a_table_as_it_was") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_all_{}_", std::process::id());
+    let (im, name) = (imports(&url), format!("{p}round"));
+    dropped_after(&url, &p, import_live::round::a_file_comes_back(&im, &name, "nvarchar(60)", "decimal(12,2)")).await;
+}

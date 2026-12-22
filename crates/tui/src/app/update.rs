@@ -237,6 +237,7 @@ impl App {
             AppEvent::SharedTunnel { serial, ev } => self.on_shared_event(serial, ev),
             AppEvent::TestProbe { seq, probes } => self.on_test_probe(seq, probes),
             AppEvent::Export(ev) => self.on_export_event(ev),
+            AppEvent::Import(ev) => self.on_import_event(ev),
             AppEvent::Tables(ev) => self.on_tables_event(ev),
             AppEvent::Folder(a) => self.on_folder_answer(a),
             AppEvent::GridSearch(a) => self.on_grid_search_answer(a),
@@ -301,6 +302,8 @@ impl App {
             self.picker_paste(text);
         } else if self.overlays.top().is_some_and(|o| o.kind() == OverlayKind::Export) {
             self.export_form_paste(text);
+        } else if self.overlays.top().is_some_and(|o| o.kind() == OverlayKind::Import) {
+            self.import_paste(text);
         } else if self.overlays.top().is_some_and(|o| o.kind() == OverlayKind::FilterDialog) {
             self.filter_dialog_paste(text);
         } else if let Some(f) = self.overlays.form_mut() {
@@ -484,6 +487,7 @@ impl App {
             Ctx::IconsAsk => keys.iter().for_each(|k| self.icons_ask_key(k.to_event(), repeat)),
             Ctx::ProfileForm => keys.iter().for_each(|k| self.form_key(k.to_event(), repeat)),
             Ctx::Settings => keys.iter().for_each(|k| self.settings_key(k.to_event(), repeat)),
+            Ctx::Import => keys.iter().for_each(|k| self.import_key(k.to_event(), repeat)),
             Ctx::Export => keys.iter().for_each(|k| self.export_form_key(k.to_event(), repeat)),
             Ctx::FilterDialog | Ctx::FilterDialogText => keys.iter().for_each(|k| self.filter_dialog_key(k.to_event())),
             Ctx::CellViewer => self.viewer_keys(keys),
@@ -1105,6 +1109,12 @@ impl App {
                     && !self.overlays.is_open(OverlayKind::CellViewer) =>
             {
                 self.open_editor_menu_at(x, y)
+            }
+            // The import's line in the status bar: its dialog.
+            MouseEventKind::Down(MouseButton::Left)
+                if inside(l.status_message) && self.import_status_shown() && self.overlays.is_empty() =>
+            {
+                self.show_import()
             }
             // The explorer's export's line in the status bar: its view.
             MouseEventKind::Down(MouseButton::Left)

@@ -61,6 +61,7 @@ pub mod grid_summary;
 pub mod guide;
 pub mod hover;
 pub mod idle;
+pub mod import;
 mod json_columns;
 pub mod key_picker;
 mod keychain;
@@ -331,6 +332,8 @@ pub enum AppEvent {
     TestProbe { seq: u64, probes: Vec<tunnel::Probe> },
     /// An export's writer (its file, how far, its end).
     Export(export::ExportEvent),
+    /// A worker of the import said something of its file.
+    Import(import::ImportEvent),
     /// A worker of the explorer's export of tables (a table's writer, its folder, its files).
     Tables(export::TablesEvent),
     /// A folder read of a file-system picker answered.
@@ -364,6 +367,8 @@ pub enum EventTarget {
     Monitor(TabId),
     /// The query session of the explorer's export of tables, by the job's id.
     Export(u64),
+    /// The session of the import, by its id.
+    Import(u64),
     /// The session of its own a tab's peek reads on while the tab's session holds a result.
     Peek(TabId),
 }
@@ -569,6 +574,9 @@ pub struct App {
     fetch_copy: Option<(copy::Intent, copy::CopyRequest)>,
     /// The exports to files, one per tab at most.
     exports: export::Exports,
+    imports: import::Imports,
+    /// The import that is open, runs, or ended last ([`import`]).
+    import: Option<Box<import::Import>>,
     /// The folder reads of the file-system pickers, on workers.
     folder_reads: folder_read::FolderReads,
     /// The folder datarig was started from ([`App::set_launch_dir`]; `None`: not known). The
@@ -872,6 +880,8 @@ impl App {
             text_plan_cache: Default::default(),
             fetch_copy: None,
             exports: export::Exports::default(),
+            imports: import::Imports::default(),
+            import: None,
             folder_reads: Default::default(),
             launch_dir: None,
             grid_jobs: Default::default(),
@@ -1339,9 +1349,9 @@ impl App {
         self.conns.get(self.tab().profile?)
     }
 
-    /// A statement runs, or waits for its connection, in some tab.
+    /// A statement runs, or waits for its connection, in some tab, or an import runs.
     pub fn any_running(&self) -> bool {
-        self.tabs.iter().any(|t| self.tab_busy(t.id))
+        self.tabs.iter().any(|t| self.tab_busy(t.id)) || self.importing()
     }
 
     /// The server reports a transaction open in some tab (the user's or one that pages).
