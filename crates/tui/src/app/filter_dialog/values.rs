@@ -248,7 +248,8 @@ pub(crate) fn sort(values: &mut [Counted]) {
 /// whatever its case): a condition that may restrict the column's values. A bare name the
 /// engine may read as a call (`SortRules::bare_call`) names no column; after a `.`
 /// (`users.current_date`) it is a column reference all the same. A name before a `.` is the
-/// schema, the table or the alias the column is named through, not a column; but where a `.` may
+/// schema, the table or the alias the column is named through, not a column (`users.*`, the whole
+/// row in a call of PostgreSQL's, names every column); but where a `.` may
 /// also read a member of a column's value ([`FilterSyntax::value_members`]) it counts as one, so
 /// that a condition on the column is never missed.
 ///
@@ -258,6 +259,9 @@ pub(crate) fn mentions(text: &str, col: &str, d: Dialect) -> bool {
     let members = query::filter_sql(d).is_ok_and(|f| f.syntax().value_members);
     let toks: Vec<_> = lex_in(text, d).into_iter().filter(|t| !t.is_trivia()).collect();
     let dot = |i: usize| toks.get(i).is_some_and(|t| t.kind == Tok::Dot);
+    if toks.iter().enumerate().any(|(i, t)| i > 0 && dot(i - 1) && t.kind == Tok::Op && t.text(text) == "*") {
+        return true;
+    }
     toks.iter().enumerate().any(|(i, t)| {
         if dot(i + 1) && !members {
             return false;

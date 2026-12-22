@@ -115,6 +115,25 @@ fn a_qualifier_mentions_no_column_of_its_name() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The whole row (`users.*`, an argument of a call on PostgreSQL) names every column: a condition on
+/// it may restrict any of them, one named like the table too.
+#[test]
+fn a_whole_row_mentions_every_column() {
+    let pg = Dialect::Postgres;
+    for text in [
+        "to_jsonb(users.*)->>'users' = 'third' OR 1 = 0",
+        "to_jsonb(\"users\".*)->>'users' = 'third' OR 1 = 0",
+        "to_jsonb(shop.users . *)->>'users' = 'third' OR 1 = 0",
+    ] {
+        for col in ["users", "status", "shop"] {
+            assert!(mentions(text, col, pg), "{text}: {col}");
+        }
+    }
+    // A product is no row.
+    assert!(!mentions("users.id * 2 > 1 OR 1 = 0", "users", pg));
+    assert!(!mentions("2.*id > 1 OR 1 = 0", "users", pg));
+}
+
 /// SQL Server reads a member of a column's value after a dot (`doc.value('…', 'int')`,
 /// `place.Lat`), so there a name before a dot counts as the column too: the values of a filtered
 /// column are never taken for those of an unfiltered one.
