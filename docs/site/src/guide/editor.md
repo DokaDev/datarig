@@ -78,6 +78,8 @@ back by itself until you type again.
 
 - Names go in as SQL: a name that is not a plain lower-case word (`MixedCase`, `Order Lines`) or
   is a reserved word goes in quoted.
+- After an opening quote every name goes in quoted. A quote inside the name is typed doubled, as
+  in SQL (`"a""b`, `` `a``b ``, `[a]]b`).
 - The statement's `WITH` queries are offered as tables, with their columns when the query names
   them.
 - Names that start with what you typed come first, then names that contain its letters in

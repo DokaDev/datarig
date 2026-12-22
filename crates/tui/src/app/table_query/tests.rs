@@ -282,7 +282,8 @@ fn the_order_completes_columns_and_directions() {
     assert_eq!(labels("", pg, false), None, "nothing typed, not asked");
     assert_eq!(labels("", pg, true), Some((vec!["id".into(), "name".into(), "\"Nick Name\"".into()], 0)));
     assert_eq!(labels("id, N", pg, false), Some((vec!["name".into(), "\"Nick Name\"".into()], 4)));
-    assert_eq!(labels("id, \"N", pg, false), Some((vec!["\"Nick Name\"".into()], 4)), "quoted: case kept");
+    let both = vec!["\"Nick Name\"".into(), "\"name\"".into()];
+    assert_eq!(labels("id, \"N", pg, false), Some((both, 4)), "quoted: the case typed first");
     assert_eq!(labels("id ", pg, true).unwrap().0, ["ASC", "DESC", "NULLS FIRST", "NULLS LAST"]);
     assert_eq!(labels("id ", my, true).unwrap().0, ["ASC", "DESC"], "MySQL has no NULLS FIRST/LAST");
     assert_eq!(labels("id de", pg, false).unwrap().0, ["DESC"]);
