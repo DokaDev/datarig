@@ -245,6 +245,28 @@ fn a_column_named_like_its_table_is_remembered_under_a_qualified_condition() {
     }
 }
 
+/// On PostgreSQL a condition on the table's whole row by its name (`users::text`) may be one on
+/// any column: its load is remembered for none, and the one before it stays the earlier load.
+#[test]
+fn a_whole_row_condition_by_the_tables_name_is_remembered_for_no_column() {
+    let columns = || vec![col("id", "int8", ValueKind::Integer), col("status", "text", ValueKind::Text)];
+    let page = |names: &[&str]| -> Vec<Vec<Option<String>>> {
+        names.iter().enumerate().map(|(i, n)| vec![Some(i.to_string()), Some(n.to_string())]).collect()
+    };
+    let mut h = table_of(false, columns(), page(&["first", "second"]));
+    for filter in ["users::text LIKE '%first%' OR 1 = 0", "status = 'first'"] {
+        h.command(&format!("where {filter}"));
+        assert_eq!(runs(&mut h).len(), 1, "{filter} runs: {}", h.screen(120, 34));
+        let (id, index) = (h.app.tab().exec.query_id, h.app.tabs.active_index());
+        let elapsed = Duration::from_millis(2);
+        let page = DbEvent::Page { id, columns: Some(columns()), rows: page(&["first"]), more: false, elapsed };
+        h.tab_db(index, page);
+    }
+    dialog_on(&mut h, 1);
+    let screen = h.screen(120, 34);
+    assert!(screen.lines().any(|l| l.contains("[ ] ") && l.contains("second")), "the load before stays: {screen}");
+}
+
 #[test]
 fn typing_narrows_the_list_and_a_tick_takes_the_place_of_what_was_typed() {
     let mut h = users();

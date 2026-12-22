@@ -99,7 +99,8 @@ impl App {
             return Err(refused(self.i18n.label(Label::TableDialogCountNoSession).to_string()));
         }
         let kept_expr = d.draft.where_.terms().iter().any(|term| {
-            term.is_expr() && term.text.as_deref().is_some_and(|x| values::mentions(x, &c.name, d.dialect))
+            term.is_expr()
+                && term.text.as_deref().is_some_and(|x| values::restricts(x, &c.name, &scope.table.name, &target))
         });
         // What the user typed in the draft (its expressions) is their text: refused where the
         // session refuses it (MariaDB's own executable comments). Values the dialog writes

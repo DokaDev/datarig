@@ -369,13 +369,12 @@ impl App {
         view.more = tally.more() && view.range.is_none();
         // The values an earlier load showed, once the rows loaded are filtered by the column.
         let own = shown.and_then(|q| q.filter.as_ref()).is_some_and(|f| {
-            let target = self.table_target(d.tab);
-            target.is_some_and(|target| {
+            let (target, table) = (self.table_target(d.tab), self.table_name(d.tab));
+            target.zip(table).is_some_and(|(target, table)| {
                 let w = draft::Where::from_text(&f.text, &target);
+                let names = |x: &str| values::restricts(x, &c.name, &table.name, &target);
                 !w.rows_of(&c.name).is_empty()
-                    || w.terms().iter().any(|t| {
-                        t.is_expr() && t.text.as_deref().is_some_and(|x| values::mentions(x, &c.name, dialect))
-                    })
+                    || w.terms().iter().any(|t| t.is_expr() && t.text.as_deref().is_some_and(names))
             })
         });
         let earlier = (own && !distinct)
@@ -502,25 +501,17 @@ impl App {
         let Some(t) = self.tabs.get(id) else { return };
         let Some(shown) = t.doc.table_query.as_ref().and_then(|q| q.shown.as_ref()) else { return };
         let Results::Rows(rs) = &t.results else { return };
-        let d = target.dialect;
         let filter = shown.filter.as_ref().map(|f| draft::Where::from_text(&f.text, &target));
         let free = |name: &str| {
+            let names = |x: &str| values::restricts(x, name, &key.table, &target);
             filter.as_ref().is_none_or(|w| {
                 w.rows_of(name).is_empty()
-                    && !w
-                        .terms()
-                        .iter()
-                        .any(|t| t.is_expr() && t.text.as_deref().is_some_and(|x| values::mentions(x, name, d)))
+                    && !w.terms().iter().any(|t| t.is_expr() && t.text.as_deref().is_some_and(names))
             })
         };
-        let load = values::Load {
-            table: key,
-            tab: id,
-            result: rs.id,
-            held: rs.rows.len(),
-            columns: rs.columns.iter().map(|c| (&c.meta, free(&c.meta.name))).collect(),
-            read_in: &rs.read_in,
-        };
+        let columns = rs.columns.iter().map(|c| (&c.meta, free(&c.meta.name))).collect();
+        let load =
+            values::Load { table: key, tab: id, result: rs.id, held: rs.rows.len(), columns, read_in: &rs.read_in };
         let mut memory = std::mem::take(&mut self.value_memory);
         let from = memory.start(&load);
         let _ = rs.rows.for_each_chunk(from..rs.rows.len(), 256, |rows| memory.add(&load, rows));

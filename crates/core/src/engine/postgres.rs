@@ -1110,6 +1110,7 @@ static PG_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     iso_dates: false,
     // A field of a composite column is read as `(col).field` only.
     value_members: false,
+    row_by_name: true,
 };
 
 impl FilterSql for PgFilter {

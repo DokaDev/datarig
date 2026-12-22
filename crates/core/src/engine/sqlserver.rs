@@ -795,6 +795,7 @@ static MSSQL_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     bool_words: false,
     iso_dates: true,
     value_members: true,
+    row_by_name: false,
 };
 
 impl FilterSql for MssqlFilter {

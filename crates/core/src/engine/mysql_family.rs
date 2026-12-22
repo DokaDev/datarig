@@ -988,6 +988,7 @@ static FAMILY_FILTER_SYNTAX: FilterSyntax = FilterSyntax {
     bool_words: true,
     iso_dates: false,
     value_members: false,
+    row_by_name: false,
 };
 
 impl FilterSql for FamilyFilter {
