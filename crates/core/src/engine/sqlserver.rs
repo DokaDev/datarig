@@ -690,10 +690,22 @@ impl SortRules for MssqlSort {
         false
     }
 
-    /// Exactly: whether names that differ in case are the same column is the database's
-    /// collation's, which the app does not read yet.
-    fn names(&self) -> NameMatch {
-        NameMatch::Exact
+    /// As the database's catalogue compares them, which its session said
+    /// ([`MssqlFacts::names_ignore_case`]); exactly until it did.
+    ///
+    /// [`MssqlFacts::names_ignore_case`]: super::MssqlFacts::names_ignore_case
+    fn names(&self, f: Option<&ServerFacts>) -> NameMatch {
+        match f.map(|f| &f.detail) {
+            Some(EngineFacts::SqlServer(m)) if m.names_ignore_case == Some(true) => NameMatch::AnyCase,
+            Some(
+                EngineFacts::Postgres(_)
+                | EngineFacts::MySql(_)
+                | EngineFacts::MariaDb(_)
+                | EngineFacts::Sqlite(_)
+                | EngineFacts::SqlServer(_),
+            )
+            | None => NameMatch::Exact,
+        }
     }
 
     /// `OFFSET m ROWS`, then `FETCH NEXT n ROWS ONLY` for a limit (T-SQL has no `LIMIT`). The

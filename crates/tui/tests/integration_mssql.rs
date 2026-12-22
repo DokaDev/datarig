@@ -641,6 +641,16 @@ fn held_column(app: &App, col: usize) -> Vec<Option<String>> {
 
 /// An app whose one tab is the table tab of `dbo.table`, its state kept under `dir`.
 fn table_app(url: &str, table: &str, dir: &std::path::Path) -> (App, UnboundedReceiver<AppEvent>) {
+    table_app_in(url, None, table, dir)
+}
+
+/// [`table_app`] with the tab in database `database` (`None`: the profile's own).
+fn table_app_in(
+    url: &str,
+    database: Option<&str>,
+    table: &str,
+    dir: &std::path::Path,
+) -> (App, UnboundedReceiver<AppEvent>) {
     use datarig_core::workspace::{self, ExplorerState, TabState, WorkspaceState};
     let _ = std::fs::remove_dir_all(dir);
     let paths = datarig_core::paths::Paths { data: Some(dir.join("data")), state: Some(dir.join("state")) };
@@ -662,7 +672,7 @@ fn table_app(url: &str, table: &str, dir: &std::path::Path) -> (App, UnboundedRe
         table: Some(("dbo".into(), table.into())),
         ddl: None,
         results: None,
-        database: None,
+        database: database.map(str::to_string),
         schema: None,
         filter: None,
         order: Vec::new(),
@@ -2054,4 +2064,94 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
     drop(app);
     setup(&url, &drops.iter().map(String::as_str).collect::<Vec<_>>()).await;
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Drops databases `.1` through admin URL `.0` when it goes out of scope, on a thread and a
+/// runtime of its own (the test's may be unwinding), warning on stderr when it cannot.
+struct DropDatabases(String, Vec<String>);
+
+impl Drop for DropDatabases {
+    fn drop(&mut self) {
+        let (admin, dbs) = (self.0.clone(), self.1.clone());
+        let done = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+            let drops: Vec<String> = dbs
+                .iter()
+                .map(|db| {
+                    format!(
+                        "IF DB_ID(N'{db}') IS NOT NULL BEGIN ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK \
+                         IMMEDIATE; DROP DATABASE [{db}] END"
+                    )
+                })
+                .collect();
+            rt.block_on(setup(&admin, &drops.iter().map(String::as_str).collect::<Vec<_>>()));
+        })
+        .join();
+        if done.is_err() {
+            let _ = writeln!(std::io::stderr(), "warning: {:?} were not dropped", self.1);
+        }
+    }
+}
+
+/// A column name typed in another case than the table's, in the order (`:orderby`) and in a
+/// condition: taken for the column in a database that ignores case, as its server does, and
+/// refused as unknown in one that does not, nothing sent. The profile works in a third database, so
+/// each tab follows its own. Makes databases `zz_it_ci_<pid>` and `zz_it_bin_<pid>`
+/// (`DATARIG_TEST_MSSQL_ADMIN_URL`) and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_column_name_follows_the_case_rule_of_the_tabs_database() {
+    let test = "a_typed_column_name_follows_the_case_rule_of_the_tabs_database";
+    if url(test).is_none() {
+        return;
+    }
+    let Some(admin) = std::env::var("DATARIG_TEST_MSSQL_ADMIN_URL").ok().filter(|v| !v.is_empty()) else {
+        let _ = writeln!(std::io::stderr(), "SKIPPED {test}: DATARIG_TEST_MSSQL_ADMIN_URL is unset");
+        return;
+    };
+    let pid = std::process::id();
+    let (ci, bin) = (format!("zz_it_ci_{pid}"), format!("zz_it_bin_{pid}"));
+    let _drop = DropDatabases(admin.clone(), vec![ci.clone(), bin.clone()]);
+    for (db, collation) in [(&ci, "Latin1_General_CI_AS"), (&bin, "Latin1_General_BIN2")] {
+        setup(&admin, &[&format!("CREATE DATABASE [{db}] COLLATE {collation}")]).await;
+        let table = "CREATE TABLE dbo.zz_case ([Id] int NOT NULL PRIMARY KEY, [Offset] int NOT NULL)";
+        setup(&in_database(&admin, db), &[table, "INSERT INTO dbo.zz_case VALUES (1, 30), (2, 10), (3, 20)"]).await;
+    }
+    let dir = std::env::temp_dir().join(format!("datarig-it-case-{pid}"));
+    let ids = |app: &App| held_column(app, 0).into_iter().flatten().collect::<Vec<_>>().join(" ");
+    for (db, ignores) in [(&ci, true), (&bin, false)] {
+        let (mut app, mut rx) = table_app_in(&admin, Some(db), "zz_case", &dir);
+        app.dispatch(datarig_tui::app::action::Action::RunStatement);
+        pump(&mut app, &mut rx, 30, |a| idle(a) && held_column(a, 0).len() == 3).await;
+        for typed in ["offset", "[OFFSET]"] {
+            let ran = app.tab().exec.query_id;
+            command(&mut app, &format!("orderby {typed}"));
+            if ignores {
+                pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.query_id != ran).await;
+                assert_eq!(ids(&app), "2 3 1", "{db}: {typed}: {}", tab_status(&app));
+                let sent = app.tab().exec.run.statements.last().map(|s| s.sql.clone()).unwrap_or_default();
+                assert!(sent.contains("ORDER BY [Offset] ASC"), "{db}: as the table names it: {sent}");
+                command(&mut app, "orderby");
+                pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.query_id > ran + 1).await;
+            } else {
+                assert_eq!(app.tab().exec.query_id, ran, "{db}: {typed}: nothing sent");
+                let said = screen(&mut app, 200, 30);
+                assert!(said.contains("no column"), "{db}: {typed}: {said}");
+            }
+        }
+        // A condition the server took is read back as one on the column: its value is ticked.
+        if ignores {
+            let ran = app.tab().exec.query_id;
+            command(&mut app, "where offset = 10");
+            pump(&mut app, &mut rx, 30, |a| idle(a) && a.tab().exec.query_id != ran).await;
+            assert_eq!(ids(&app), "2", "{db}: {}", tab_status(&app));
+            let g = &mut app.tab_mut().grid;
+            (g.row, g.col, g.anchor) = (0, 1, None);
+            app.focus = datarig_tui::app::Focus::Results;
+            key(&mut app, KeyCode::Char('f'));
+            let dialog = screen(&mut app, 160, 40);
+            assert!(dialog.contains("[x] 10"), "{db}: the value is ticked at its column: {dialog}");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

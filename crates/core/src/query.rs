@@ -42,7 +42,7 @@ pub(crate) use render::{LINE_BREAKS, hex};
 pub use render::{RenderError, and_filter, like_contains, like_starts_with, render};
 pub use terms::{LikeKind, join_terms, like_kind, split_terms};
 
-use crate::engine::{Fact, FilterSql, Why};
+use crate::engine::{Fact, FilterSql, NameMatch, Why};
 use crate::sql::dialect::Dialect;
 use serde::{Deserialize, Serialize};
 
@@ -293,11 +293,17 @@ pub struct Target {
     /// PostgreSQL: whether the server takes `LIKE` on a nondeterministic collation (version 18
     /// and later; `ILIKE` never). `None`: not known.
     pub like_nondeterministic: Option<bool>,
+    /// How the server matches a name typed in a filter or an order with a column
+    /// ([`SortRules::names`]).
+    ///
+    /// [`SortRules::names`]: crate::engine::SortRules::names
+    pub names: NameMatch,
 }
 
 impl Target {
     /// A table of dialect `d` with these columns and nothing else known: no key, a tie-breaker
-    /// wanted, the session's character set and what `LIKE` takes unknown.
+    /// wanted, the session's character set and what `LIKE` takes unknown, names matched as the
+    /// engine does without a server's word.
     pub fn new(dialect: Dialect, columns: Vec<ColumnFacts>) -> Self {
         Self {
             dialect,
@@ -307,6 +313,7 @@ impl Target {
             tie_break: true,
             utf8mb4: false,
             like_nondeterministic: None,
+            names: dialect.engine().spec().sort.names(None),
         }
     }
 

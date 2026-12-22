@@ -1631,6 +1631,48 @@ fn order_reads_keys_directions_and_nulls() {
     }
 }
 
+/// SQL Server matches a typed column name as the catalogue of the session's database compares
+/// names: whatever its case once the server said so, in the order and in the conditions read back;
+/// exactly in a database that tells case apart, and as long as no server said.
+#[test]
+fn sql_server_matches_names_as_the_sessions_database_does() {
+    use crate::engine::{EngineFacts, Fact, MssqlFacts, NameMatch, ServerFacts, Topology, Why};
+    let said = |names_ignore_case| ServerFacts {
+        version: Fact::Unknown(Why::NotChecked),
+        version_text: None,
+        provider: Fact::Unknown(Why::NotChecked),
+        topology: Fact::Known(Topology::Direct),
+        detail: EngineFacts::SqlServer(MssqlFacts { names_ignore_case, ..MssqlFacts::default() }),
+    };
+    let d = Dialect::Mssql;
+    let names = |f: Option<&ServerFacts>| d.engine().spec().sort.names(f);
+    let columns = vec![ColumnFacts::new("Offset", ColumnKind::Number), ColumnFacts::new("status", ColumnKind::Text)];
+    let table = |f: Option<&ServerFacts>| Target { names: names(f), ..Target::new(d, columns.clone()) };
+    let one = |n: &str| Cond::Cmp { col: "Offset".into(), op: CmpOp::Eq, value: Value::Number(n.into()) };
+    let ignores = table(Some(&said(Some(true))));
+    for name in ["offset", "[offset]", "\"OFFSET\"", "Offset", "[Offset]"] {
+        let got = parse_order(&format!("{name} DESC"), &ignores);
+        assert_eq!(got, Ok(vec![OrderKey::user("Offset", Dir::Desc)]), "{name}");
+        assert_eq!(recognise(&format!("{name} = 1"), &ignores), Some(one("1")), "{name}");
+    }
+    for f in [Some(said(Some(false))), Some(said(None)), None] {
+        assert_eq!(names(f.as_ref()), NameMatch::Exact, "{f:?}");
+        let t = table(f.as_ref());
+        for name in ["offset", "[offset]", "[OFFSET]"] {
+            let kind = parse_order(name, &t).unwrap_err().kind;
+            assert_eq!(kind, OrderProblem::UnknownColumn(name.trim_matches(['[', ']']).into()), "{name} {f:?}");
+            assert_ne!(recognise(&format!("{name} = 1"), &t), Some(one("1")), "{name} {f:?}");
+        }
+        assert_eq!(parse_order("[Offset]", &t), Ok(vec![OrderKey::user("Offset", Dir::Asc)]), "{f:?}");
+        assert_eq!(recognise("Offset = 1", &t), Some(one("1")), "{f:?}");
+    }
+    // The other engines match as before, whatever a server said.
+    for d in [Dialect::Postgres, Dialect::Sqlite, MY] {
+        let sort = d.engine().spec().sort;
+        assert_eq!(sort.names(None), sort.names(Some(&said(Some(true)))), "{d:?}");
+    }
+}
+
 #[test]
 fn order_names_match_exactly_then_folded() {
     let pg = Dialect::Postgres;

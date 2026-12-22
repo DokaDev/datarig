@@ -289,3 +289,62 @@ async fn the_test_connection_says_what_the_server_is() {
         assert_eq!(info.encryption, encryption, "{mode}");
     }
 }
+
+/// A session says whether its database takes names that differ in case for one name, and the server
+/// resolves a column's name so: a `_CI` database does, a `_BIN2` and a `_CS` one do not, a Turkish
+/// one does not either (its `i` and `I` are two letters), and a contained one does whatever its own
+/// collation (where the server lets one be made). A column's own collation changes nothing. Makes
+/// databases `zz_names_<n>_<pid>` and drops them.
+#[tokio::test]
+async fn a_session_says_whether_its_databases_names_ignore_case() {
+    let test = "a_session_says_whether_its_databases_names_ignore_case";
+    let Some(env) = env(test) else { return };
+    let mut admin = side::connect(&env.admin).await;
+    let contained = "SELECT CAST(value_in_use AS int) FROM sys.configurations \
+                     WHERE name = 'contained database authentication'";
+    let contained = side::row(&mut admin, contained).await == Some(vec!["1".to_string()]);
+    if !contained {
+        let _ = writeln!(std::io::stderr(), "SKIPPED {test}: a contained database (off on this server)");
+    }
+    let mut wrong = Vec::new();
+    for (n, (options, ignores)) in [
+        ("COLLATE Latin1_General_CI_AS", true),
+        ("COLLATE SQL_Latin1_General_CP1_CI_AS", true),
+        ("COLLATE Latin1_General_100_CI_AI", true),
+        ("COLLATE Latin1_General_BIN2", false),
+        ("COLLATE Latin1_General_CS_AS", false),
+        ("COLLATE Turkish_CI_AS", false),
+        ("CONTAINMENT = PARTIAL COLLATE Latin1_General_BIN2", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if options.starts_with("CONTAINMENT") && !contained {
+            continue;
+        }
+        let db = format!("zz_names_{n}_{}", std::process::id());
+        side::drain(&mut admin, &format!("CREATE DATABASE [{db}] {options}")).await;
+        let table = "CREATE TABLE dbo.t ([Limit_id] int, w varchar(9) COLLATE Latin1_General_CS_AS)";
+        side::drain(&mut admin, &format!("EXEC [{db}].sys.sp_executesql N'{table}'")).await;
+        let url = format!("{}/{db}", env.admin.rsplit_once('/').expect("a URL with a database").0);
+        let said = match open(&profile(&url, "require"), opts(SessionRole::Query, &program("names"))).await {
+            Ok((session, _rx, facts, _)) => {
+                session.close();
+                let EngineFacts::SqlServer(m) = &facts.detail else { panic!("{facts:?}") };
+                Ok(m.names_ignore_case)
+            }
+            Err(e) => Err(format!("{e:?}")),
+        };
+        let find = format!("EXEC [{db}].sys.sp_executesql N'SELECT COUNT(LIMIT_ID) FROM dbo.t'");
+        let found = match admin.simple_query(find).await {
+            Ok(rows) => rows.into_results().await.is_ok(),
+            Err(_) => false,
+        };
+        let drop = format!("ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{db}]");
+        side::drain(&mut admin, &drop).await;
+        if said != Ok(Some(ignores)) || found != ignores {
+            wrong.push(format!("{options}: said {said:?}, the server finds the column: {found}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

@@ -191,6 +191,11 @@ pub struct MssqlFacts {
     /// Enterprise or Developer, 4 Express, 5 Azure SQL Database, 8 Azure SQL Managed Instance,
     /// …).
     pub engine_edition: Option<i32>,
+    /// Whether the database the session works in takes names that differ only in the case of
+    /// ASCII letters (its columns' among them) for one name: as the collation of its catalogue
+    /// compares them, which is the database's own, or a fixed one that ignores case in a contained
+    /// database. A column's own collation has no part in it.
+    pub names_ignore_case: Option<bool>,
 }
 
 /// What only a MySQL or MariaDB server has.
