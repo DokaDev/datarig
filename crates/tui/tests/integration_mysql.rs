@@ -690,17 +690,27 @@ async fn the_explain_actions_show_mysqls_tree_as_a_plan() {
     }
 }
 
-/// A plan asked on a profile that never connected, whose driver name names the server's engine
-/// (`mariadb` on MariaDB, `mysql` on MySQL), is asked in that engine's format before the server
-/// said what it is, and comes back as a plan, not as the server's syntax error.
+/// A plan asked on a profile that never connected waits for the tab's own session and is written
+/// as that server gives it, whichever engine the profile's driver name names (`mysql` on MariaDB,
+/// `mariadb` on MySQL): it comes back as a plan the first time, not as the server's syntax error.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_plan_asked_before_connect_is_asked_as_the_profiles_engine() {
+async fn a_plan_asked_before_connect_is_written_for_the_server_it_reaches() {
+    let Some((url, _)) = urls("a_plan_asked_before_connect_is_written_for_the_server_it_reaches") else { return };
+    for driver in ["mysql", "mariadb"] {
+        for keys in [" ex", " ea"] {
+            first_plan(&url, driver, keys).await;
+        }
+    }
+}
+
+/// The plan action `keys` as the first thing a console does, on a profile of `driver` that
+/// never connected.
+async fn first_plan(url: &str, driver: &str, keys: &str) {
     use datarig_core::workspace::{self, ExplorerState, TabState, WorkspaceState};
-    let Some((url, _)) = urls("a_plan_asked_before_connect_is_asked_as_the_profiles_engine") else { return };
-    let maria = mariadb(&url).await;
-    let pw = datarig_core::profile::dsn::parse(&url).unwrap().password.unwrap_or_default();
-    let mut p = profile(&url);
-    p.driver = if maria { "mariadb" } else { "mysql" }.into();
+    let maria = mariadb(url).await;
+    let pw = datarig_core::profile::dsn::parse(url).unwrap().password.unwrap_or_default();
+    let mut p = profile(url);
+    p.driver = driver.into();
     // A console on the profile, kept from an earlier start: nothing connects it yet.
     let dir = std::env::temp_dir().join(format!("datarig-it-myplan-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -746,14 +756,16 @@ async fn a_plan_asked_before_connect_is_asked_as_the_profiles_engine() {
     editor.set_language(app.tab_language(app.tab().id));
     app.tab_mut().editor = editor;
     app.focus = Focus::Editor;
-    for c in " ex".chars() {
+    for c in keys.chars() {
         press(&mut app, c);
     }
-    // It waits for the profile to connect, written as it was asked.
-    let waits: Vec<String> =
-        app.conns.get(id).map(|c| c.pending.iter().flat_map(|q| q.statements.clone()).collect()).unwrap_or_default();
-    let want = if maria { "EXPLAIN FORMAT=JSON SELECT" } else { "EXPLAIN FORMAT=TREE SELECT" };
-    assert!(waits.len() == 1 && waits[0].starts_with(want), "asked before the server said: {waits:?}");
+    assert!(app.is_queued(app.tab().id), "it waits for the profile to connect");
+    let want = match (maria, keys) {
+        (true, " ex") => "EXPLAIN FORMAT=JSON SELECT",
+        (true, _) => "ANALYZE FORMAT=JSON SELECT",
+        (false, " ex") => "EXPLAIN FORMAT=TREE SELECT",
+        (false, _) => "EXPLAIN ANALYZE FORMAT=TREE SELECT",
+    };
     // Until it ran and ended, as a plan or as the server's error.
     use datarig_tui::app::runlog::StatementOutcome::{Running, Waiting};
     let ended = |a: &App| {
@@ -762,10 +774,10 @@ async fn a_plan_asked_before_connect_is_asked_as_the_profiles_engine() {
     };
     pump(&mut app, &mut rx, 30, |a| idle(a) && ended(a)).await;
     let sent = app.tab().exec.run.statements.last().map(|s| s.sql.clone()).unwrap_or_default();
-    assert_eq!(sent, waits[0], "sent as it was asked");
+    assert!(sent.starts_with(want), "{driver}{keys}: {sent}");
     let t = app.tab();
     let outcome = t.exec.run.statements.last().map(|s| s.outcome.clone());
-    assert!(t.exec.plan.is_some(), "a plan, not {outcome:?} ({:?})", app.status);
+    assert!(t.exec.plan.is_some(), "{driver}{keys}: a plan, not {outcome:?} ({:?})", app.status);
     assert_eq!(t.exec.view, datarig_tui::app::tabs::ResultView::Plan);
     let _ = std::fs::remove_dir_all(&dir);
 }

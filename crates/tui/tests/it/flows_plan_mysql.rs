@@ -11,6 +11,7 @@ use common::*;
 use datarig_core::config::Config;
 use datarig_core::driver::{DbCommand, DbEvent, ExplainFormat};
 use datarig_core::policy::Policy;
+use datarig_core::sql::dialect::Dialect;
 use datarig_i18n::{Label, Lang, Msg};
 use datarig_tui::app::overlay::{ConfirmAction, OverlayKind};
 use datarig_tui::app::plan::PlanView;
@@ -103,11 +104,27 @@ fn sent_one(h: &mut Harness) -> (u64, String) {
     (*id, sql.clone())
 }
 
-/// `h` with its editor holding `sql`, after `keys`: the one run sent, its id and statement.
+/// The tab's own session connects, saying it reached the server its text is read for (MySQL 8.4,
+/// or MariaDB 11.4): a plan asked for before it did waits for that.
+fn session_connects(h: &mut Harness) {
+    assert!(h.app.tab().exec.held.is_some() && runs(h).is_empty(), "the plan waits for the tab's session");
+    let maria = matches!(h.app.tab_language(h.app.tab().id).dialect(), Dialect::MariaDb(_));
+    let version = if maria { (11, 4, 13) } else { (8, 4, 6) };
+    let index = h.app.tabs.active_index();
+    for ev in server_said(maria, Some(version)).into_iter().chain([DbEvent::Connected]) {
+        h.tab_db(index, ev);
+    }
+}
+
+/// `h` with its editor holding `sql`, after `keys` (and once the tab's session connected, the
+/// first time): the one run sent, its id and statement.
 fn keyed(h: &mut Harness, sql: &str, keys: &str) -> (u64, String) {
     edit(h, sql);
     h.sent();
     h.keys(keys);
+    if h.app.tab().exec.held.is_some() {
+        session_connects(h);
+    }
     sent_one(h)
 }
 
@@ -194,17 +211,20 @@ fn explain_analyze_asks_for_the_measured_tree_through_the_run_checks() {
     edit(&mut h, "DELETE FROM o;");
     h.sent();
     h.keys(" ea");
+    session_connects(&mut h);
     assert!(h.app.overlays.run_confirm().is_some(), "it asks");
+    h.seen();
     h.key(KeyCode::Esc);
     assert!(runs(&mut h).is_empty(), "nothing ran");
     h.keys(" ea");
     h.keys("y");
     assert_eq!(sent_one(&mut h).1, "EXPLAIN ANALYZE FORMAT=TREE DELETE FROM o");
-    // A read-only profile refuses it before anything is sent.
+    // A read-only profile refuses it: nothing is sent.
     let mut h = mysql_with(Some(Policy { read_only: true, ..Policy::default() }));
     edit(&mut h, "UPDATE o SET amount = 1 WHERE id = 3;");
     h.sent();
     h.keys(" ea");
+    session_connects(&mut h);
     assert!(runs(&mut h).is_empty(), "refused");
     assert!(matches!(status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{:?}", status(&h));
 }
@@ -441,6 +461,7 @@ fn a_server_without_a_plan_the_app_reads_offers_no_plan_action() {
     let menu_now = menu(&mut h);
     assert!(menu_now.contains(&m_explain) && menu_now.contains(&m_analyze), "{menu_now:?}");
     h.keys(" ex");
+    session_connects(&mut h);
     assert_eq!(sent_one(&mut h).1, "EXPLAIN FORMAT=TREE SELECT * FROM c");
 }
 

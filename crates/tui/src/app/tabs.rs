@@ -398,6 +398,9 @@ pub struct TabSession {
     /// A run that waits for `session` to connect, as only that session's word decides how it is
     /// judged ([`super::App::waits_for_session`]): judged and sent once it has.
     pub held: Option<super::conn::Queued>,
+    /// The plan the user asked for before `session` said what its server is, while its run
+    /// waits: written as that server gives it once it has ([`super::App::plan_for_session`]).
+    pub plan_asked: Option<super::plan::PlanAsked>,
     /// What `session`'s values are read in (`DbEvent::SessionValues`: a MySQL session's time
     /// zone and results character set); `None` until it says, and for a driver whose sessions
     /// do not.
@@ -543,6 +546,7 @@ impl TabSession {
             language: None,
             facts: None,
             held: None,
+            plan_asked: None,
             values: None,
             as_opened: None,
             text: None,

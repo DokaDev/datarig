@@ -15,6 +15,11 @@ Both work on the statement under the cursor, through the same checks as any run.
 `EXPLAIN (FORMAT JSON …)` on PostgreSQL, or an `EXPLAIN ANALYZE` or `EXPLAIN FORMAT=TREE` on
 MySQL, that you type yourself shows as a plan the same way.
 
+A MySQL connection may reach a MariaDB server, and the reverse, and the two are asked for a plan
+in different ways. So on these connections a plan asked for before the tab's own session is open
+waits for it, and is then asked as that server gives it. Nothing is sent while it waits, and
+`Ctrl+C` cancels it.
+
 ### `ANALYZE` runs the statement
 
 - **PostgreSQL**: a write under `ANALYZE` is rolled back, and a read-only profile refuses it.

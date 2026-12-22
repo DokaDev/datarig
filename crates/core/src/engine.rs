@@ -122,6 +122,20 @@ pub fn plan_before_facts(e: EngineId) -> Option<ExplainFormat> {
     }
 }
 
+/// Whether the sessions of a profile that expects `expected` may give plans in different formats
+/// (one reaches MySQL, another MariaDB), so that only a session's own word says how its server is
+/// asked for one.
+pub fn plans_may_differ(expected: &Expected) -> bool {
+    match expected {
+        Expected::Family { family, .. } => {
+            let mut formats = family.iter().map(|e| plan_before_facts(*e));
+            let first = formats.next();
+            formats.any(|f| Some(f) != first)
+        }
+        Expected::One(_) | Expected::Unknown(_) => false,
+    }
+}
+
 /// The plan format and the edits a session on the server of `f` says its server gives and
 /// takes, which the app records for the session's profile (`None` of either: none the app
 /// reads), as the rules of the engine the server's greeting names answer ([`plan_of`],
