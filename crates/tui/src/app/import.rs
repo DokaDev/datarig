@@ -586,6 +586,10 @@ impl App {
             // Being read: this step goes on with the answer.
             None => i.go_on = true,
             Some(Err(_)) => i.focus = Focus::Field(FileField::Path),
+            // Where its encoding is chosen, when that is what is wrong.
+            Some(Ok(h)) if h.error.as_ref().is_some_and(|e| e.why.of_charset()) => {
+                i.focus = Focus::Field(FileField::Charset);
+            }
             Some(Ok(h)) if h.error.is_some() || h.rows.is_empty() => {}
             Some(Ok(_)) => match &i.about {
                 Table::Reading => i.go_on = true,

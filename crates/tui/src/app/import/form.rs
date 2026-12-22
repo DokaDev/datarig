@@ -6,12 +6,15 @@ use crate::app::export_path_pick::PathCompletion;
 use crate::app::picker::Picker;
 use crate::widgets::list_picker::{Entry, ListPicker, Outcome};
 use crate::widgets::text_input::InputResult;
+use datarig_core::import::{CHOICES, Charset};
 use ratatui::layout::Position;
 
 /// A field of the first step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileField {
     Path,
+    /// The encoding.
+    Charset,
     Delimiter,
     /// Another delimiter than the ones of the list.
     DelimiterText,
@@ -45,6 +48,7 @@ pub enum Hit {
 /// What a list of the import picks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
+    Charset,
     Delimiter,
     Null,
     /// The file's column for this column of the table.
@@ -82,6 +86,7 @@ pub enum Between {
 pub struct FileForm {
     pub path: TextInput,
     pub completion: Option<PathCompletion>,
+    pub charset: Charset,
     pub between: Between,
     pub delimiter: TextInput,
     /// The one found in the file, when it was looked for.
@@ -98,7 +103,7 @@ pub struct FileForm {
 impl FileForm {
     /// The fields shown, in order.
     pub fn fields(&self) -> Vec<FileField> {
-        let mut v = vec![FileField::Path, FileField::Delimiter];
+        let mut v = vec![FileField::Path, FileField::Charset, FileField::Delimiter];
         if self.between == Between::Typed {
             v.push(FileField::DelimiterText);
         }
@@ -114,7 +119,7 @@ impl FileForm {
             FileField::Path => Some(&mut self.path),
             FileField::DelimiterText => Some(&mut self.delimiter),
             FileField::NullText => Some(&mut self.null_text),
-            FileField::Delimiter | FileField::Header | FileField::Null => None,
+            FileField::Charset | FileField::Delimiter | FileField::Header | FileField::Null => None,
         }
     }
 
@@ -146,7 +151,7 @@ impl FileForm {
             NullIs::Text => Some(self.null_text.text().to_string()),
             NullIs::Nothing => None,
         };
-        Ok(Options { delimiter, header: !self.no_header, null })
+        Ok(Options { delimiter, header: !self.no_header, null, charset: self.charset })
     }
 }
 
@@ -297,6 +302,14 @@ impl App {
         let label = |l: Label| self.i18n.label(l).to_string();
         let Some(i) = self.import() else { return (Vec::new(), 0) };
         match what {
+            Choice::Charset => {
+                let entry = |(k, c): (usize, &Charset)| Entry::new(k, self.import_charset(*c), self.import_script(*c));
+                let all = charsets();
+                (
+                    all.iter().enumerate().map(entry).collect(),
+                    all.iter().position(|c| *c == i.form.charset).unwrap_or(0),
+                )
+            }
             Choice::Delimiter => {
                 let mut v = vec![Entry::new(0, label(Label::ImportDelimiterFound), String::new())];
                 v.extend(
@@ -357,6 +370,7 @@ impl App {
         let Some(i) = self.import.as_deref_mut() else { return };
         match what {
             Choice::Column(c) => return self.import_set(c, k.checked_sub(1)),
+            Choice::Charset => i.form.charset = charsets().get(k).copied().unwrap_or_default(),
             Choice::Delimiter => {
                 i.form.between = match k.checked_sub(1) {
                     None => Between::Found,
@@ -381,6 +395,7 @@ impl App {
     /// `Enter`, `Space` (`d` 0), `←` or `→` (`d`) on a field that is no text.
     fn import_field_key(&mut self, f: FileField, d: isize) {
         let what = match f {
+            FileField::Charset => Choice::Charset,
             FileField::Delimiter => Choice::Delimiter,
             FileField::Null => Choice::Null,
             FileField::Header => {
@@ -554,6 +569,12 @@ impl App {
             self.open_file_pick(crate::app::key_picker::SqlPick::Import);
         }
     }
+}
+
+/// The encodings to choose from, as the list has them.
+fn charsets() -> Vec<Charset> {
+    let unicode = [Charset::ByMark, Charset::Utf16Le, Charset::Utf16Be];
+    unicode.into_iter().chain(CHOICES.iter().map(|c| Charset::Old(c.0))).collect()
 }
 
 pub fn null_label(n: NullIs) -> Label {

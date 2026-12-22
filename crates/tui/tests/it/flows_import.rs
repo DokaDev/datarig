@@ -15,7 +15,7 @@ use datarig_core::driver::{
 use datarig_core::import::StoredElse;
 use datarig_core::sql::dialect::Dialect;
 use datarig_i18n::{Label, Lang};
-use datarig_tui::app::import::{Report, Step};
+use datarig_tui::app::import::{FileField, Focus as Focus_, Report, Step};
 use datarig_tui::app::overlay::{ConfirmAction, OverlayKind};
 use datarig_tui::app::{AppEvent, Focus};
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
@@ -113,7 +113,7 @@ impl Shop {
     fn until(&mut self, what: &str, done: impl Fn(&Harness) -> bool) {
         let start = Instant::now();
         while !done(&self.h) {
-            assert!(start.elapsed() < WAIT, "waited for {what}: {:?}", self.step());
+            assert!(start.elapsed() < WAIT, "waited for {what}: {:?}\n{}", self.step(), self.h.screen(120, 40));
             self.h.app.pump_import(Duration::from_millis(20));
         }
     }
@@ -515,8 +515,10 @@ fn a_file_whose_columns_changed_before_a_check_shows_them_again() {
         s.file("users.csv", &people(header, false, "x"));
         s.open(table());
         s.h.type_text("~/users.csv");
-        s.h.key(KeyCode::Down);
-        s.h.key(KeyCode::Down);
+        // Past the encoding and the delimiter.
+        for _ in 0..3 {
+            s.h.key(KeyCode::Down);
+        }
         if !header {
             s.h.keys(" ");
         }
@@ -656,6 +658,7 @@ fn the_delimiter_is_found_and_the_options_read_the_file_again() {
     s.open(table());
     s.h.type_text("~/semi.csv");
     s.h.key(KeyCode::Down);
+    s.h.key(KeyCode::Down);
     s.until("the head", |h| h.app.import().unwrap().head().is_some());
     s.says("; semicolon, found in the file");
     // No header line, and the text NULL is NULL.
@@ -690,6 +693,41 @@ fn a_file_that_cannot_be_read_says_why_and_is_read_again_by_a_key() {
     s.file("users.csv", USERS);
     s.h.key(KeyCode::Enter);
     s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+}
+
+/// A file in an encoding from before Unicode: the error leads to the list of encodings, and the file is
+/// read in the one chosen. Another one that cannot read it says so too.
+#[test]
+fn a_file_that_is_not_utf_8_is_read_in_the_encoding_chosen() {
+    let mut s = shop(Lang::En, "charset");
+    let text = "id,email,name\n1,a@x,\u{ae40}\u{b098}\n2,b@x,\u{b620}\u{bc29}\n";
+    let (bytes, _, lost) = datarig_core::import::CHOICES[0].0.encode(text);
+    assert!(!lost);
+    std::fs::write(s.home.join("korean.csv"), &bytes).unwrap();
+    s.open(table());
+    s.h.type_text("~/korean.csv");
+    s.h.key(KeyCode::Enter);
+    s.until("the head", |h| h.app.import().unwrap().head().is_some());
+    s.says("Line 2: not UTF-8 text. Pick the file's encoding, then it is read again.");
+    assert_eq!(s.h.app.import().unwrap().focus, Focus_::Field(FileField::Charset));
+    let choose = |s: &mut Shop, name: &str| {
+        s.h.key(KeyCode::Enter);
+        assert_eq!(s.h.overlay_kind(), Some(OverlayKind::Picker));
+        s.h.type_text(name);
+        s.h.key(KeyCode::Enter);
+        s.until("the head", |h| h.app.import().unwrap().head().is_some());
+    };
+    choose(&mut s, "windows-874");
+    s.says("Line 3: bytes that are no text in Windows-874 (TIS-620).");
+    choose(&mut s, "korean");
+    s.says("\u{ae40}\u{b098}");
+    s.h.key(KeyCode::Up);
+    s.h.key(KeyCode::Enter);
+    assert_eq!(s.step(), Some(Step::Columns));
+    s.check();
+    s.says("korean.csv · 36 B · CP949 (EUC-KR)");
+    let (_, _, rows) = s.start();
+    assert!(taken(&rows).0[0].contains("'\u{b620}\u{bc29}'"));
 }
 
 #[test]

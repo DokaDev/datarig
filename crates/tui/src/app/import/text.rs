@@ -4,7 +4,9 @@ use super::*;
 use crate::text::{clip, escape_controls};
 use datarig_core::driver::structure::{StructureGroup, TriggerEvent};
 use datarig_core::edit::{Value, WhileOpen};
-use datarig_core::import::{MAX_COLUMNS, MAX_ROW_BYTES, NotFilled, Problem, ReadError, TargetColumn, Unfit, Why};
+use datarig_core::import::{
+    CHOICES, Charset, MAX_COLUMNS, MAX_ROW_BYTES, NotFilled, Problem, ReadError, Script, TargetColumn, Unfit, Why,
+};
 
 /// How a line is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +100,37 @@ impl App {
         }
     }
 
+    /// The name of encoding `c`.
+    pub fn import_charset(&self, c: Charset) -> String {
+        c.name().map_or_else(|| self.text_of(Label::ImportCharsetByMark), str::to_string)
+    }
+
+    /// Where encoding `c` is used.
+    pub fn import_script(&self, c: Charset) -> String {
+        let label = match c {
+            Charset::ByMark => Label::ImportCharsetByMarkHint,
+            Charset::Utf16Le | Charset::Utf16Be => Label::ImportCharsetNoMark,
+            Charset::Old(old) => match CHOICES.iter().find(|c| c.0 == old).map(|c| c.2) {
+                Some(Script::Korean) => Label::ImportScriptKorean,
+                Some(Script::Japanese) => Label::ImportScriptJapanese,
+                Some(Script::SimplifiedChinese) => Label::ImportScriptSimplifiedChinese,
+                Some(Script::TraditionalChinese) => Label::ImportScriptTraditionalChinese,
+                Some(Script::WesternEuropean) => Label::ImportScriptWesternEuropean,
+                Some(Script::CentralEuropean) => Label::ImportScriptCentralEuropean,
+                Some(Script::Cyrillic) => Label::ImportScriptCyrillic,
+                Some(Script::Greek) => Label::ImportScriptGreek,
+                Some(Script::Turkish) => Label::ImportScriptTurkish,
+                Some(Script::Hebrew) => Label::ImportScriptHebrew,
+                Some(Script::Arabic) => Label::ImportScriptArabic,
+                Some(Script::Baltic) => Label::ImportScriptBaltic,
+                Some(Script::Vietnamese) => Label::ImportScriptVietnamese,
+                Some(Script::Thai) => Label::ImportScriptThai,
+                None => return String::new(),
+            },
+        };
+        self.text_of(label)
+    }
+
     /// Delimiter `d` in words.
     pub fn import_delimiter(&self, d: char) -> String {
         match d {
@@ -177,6 +210,8 @@ impl App {
             }
             Why::NotUtf8 => Msg::ImportNotUtf8 { line },
             Why::NotUtf16 => Msg::ImportNotUtf16 { line },
+            Why::NotIn(c) => Msg::ImportNotIn { line, name: self.import_charset(*c) },
+            Why::OtherMark(c) => Msg::ImportOtherMark { name: self.import_charset(*c) },
             Why::Utf32 => Label::ImportUtf32.into(),
             Why::NoHeader => Label::ImportNoHeader.into(),
             Why::TooManyColumns { columns } => {
@@ -245,7 +280,11 @@ impl App {
         }
         l.fact(
             Label::ImportFactFile,
-            format!("{} · {}", escape_controls(&i.file()), crate::text::human_bytes(c.whole.bytes)),
+            [escape_controls(&i.file()), crate::text::human_bytes(c.whole.bytes)]
+                .into_iter()
+                .chain(c.format.charset.name().map(str::to_string))
+                .collect::<Vec<_>>()
+                .join(" · "),
             Look::Plain,
         );
         let filled = m.pairs().count();
@@ -394,6 +433,10 @@ impl App {
                     self.import_not_given_back(&mut l, sent);
                 }
             },
+        }
+        // Nothing followed the last blank line.
+        while l.out.last().is_some_and(|s| s.text.is_empty()) {
+            l.out.pop();
         }
         l.out
     }

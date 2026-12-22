@@ -16,10 +16,12 @@
 //! * An empty line is a row of one empty value, so a file of more columns refuses it. A paste
 //!   takes it for a row of empty values.
 
+mod charset;
 mod columns;
 mod statements;
 mod values;
 
+pub use charset::{CHOICES, Charset, Script};
 pub use columns::{Mapping, NotATarget, NotFilled, SameName, Target, TargetColumn};
 pub use statements::{STATEMENT_BYTES, Statement, Statements, StoredElse};
 pub use values::{Checker, Found, Line, MOST_PROBLEMS, MOST_SHOWN, NotReady, Problem, Unfit, Unsure};
@@ -28,6 +30,7 @@ use std::hash::Hasher as _;
 use std::io::{self, Read};
 
 use crate::export::stream::{BadDelimited, Delimited};
+use charset::{Decode, LONGEST_MARK};
 
 /// The most text one row may have, its delimiters and quotes included. Without a limit, a quote
 /// left open would take the rest of the file into memory.
@@ -47,12 +50,14 @@ pub struct Format {
     /// A field without quotes that is exactly this text is NULL: an empty one by default. With
     /// `None` no field is NULL, and an empty one is an empty text.
     pub null: Option<String>,
+    /// What its bytes are text in.
+    pub charset: Charset,
 }
 
 impl Format {
     /// Comma-separated values as an export writes them by default.
     pub fn csv() -> Self {
-        Self { delimiter: ',', header: true, null: Some(String::new()) }
+        Self { delimiter: ',', header: true, null: Some(String::new()), charset: Charset::ByMark }
     }
 
     /// Tab-separated values as an export writes them. NULL and an empty text are both an empty
@@ -95,8 +100,12 @@ pub enum Why {
     Io { kind: io::ErrorKind, message: String },
     /// Bytes that are not UTF-8, in a file without a byte order mark or with UTF-8's.
     NotUtf8,
-    /// Half a character of UTF-16, in a file with its byte order mark.
+    /// Half a character of UTF-16.
     NotUtf16,
+    /// Bytes that are no character of the encoding chosen.
+    NotIn(Charset),
+    /// The byte order mark of another encoding than the one chosen.
+    OtherMark(Charset),
     /// The byte order mark of UTF-32, which is not read.
     Utf32,
     /// Nothing where the header line should be.
@@ -114,6 +123,13 @@ pub enum Why {
     /// The row starting on this line has more than [`MAX_ROW_BYTES`] bytes; `quote` is the line
     /// where the quote open at that point was opened, which is probably one left open.
     TooLong { quote: Option<u64> },
+}
+
+impl Why {
+    /// Another encoding may read the file.
+    pub fn of_charset(&self) -> bool {
+        matches!(self, Self::NotUtf8 | Self::NotUtf16 | Self::NotIn(_) | Self::OtherMark(_))
+    }
 }
 
 /// What a file was when it was read from its start to its end: two readings of the same bytes
@@ -159,7 +175,7 @@ impl<R: Read> Reader<R> {
         format.check().map_err(|bad| ReadError { line: 1, why: Why::Format(bad) })?;
         let header = format.header;
         let mut reader = Self {
-            source: Source::new(input),
+            source: Source::new(input, format.charset),
             format,
             names: None,
             width: None,
@@ -366,34 +382,12 @@ impl Record {
     }
 }
 
-/// The encoding of a file, by its first bytes.
-#[derive(Clone, Copy)]
-enum Encoding {
-    Utf8,
-    Utf16(fn([u8; 2]) -> u16),
-}
-
-/// The longest byte order mark.
-const LONGEST_MARK: usize = 4;
-
-impl Encoding {
-    /// The encoding of a file that starts with `bytes`, and how long its byte order mark is.
-    /// UTF-32's little-endian mark starts with UTF-16's.
-    fn of(bytes: &[u8]) -> Result<(Self, usize), Why> {
-        match bytes {
-            [0xFF, 0xFE, 0, 0, ..] | [0, 0, 0xFE, 0xFF, ..] => Err(Why::Utf32),
-            [0xEF, 0xBB, 0xBF, ..] => Ok((Self::Utf8, 3)),
-            [0xFF, 0xFE, ..] => Ok((Self::Utf16(u16::from_le_bytes), 2)),
-            [0xFE, 0xFF, ..] => Ok((Self::Utf16(u16::from_be_bytes), 2)),
-            _ => Ok((Self::Utf8, 0)),
-        }
-    }
-}
-
 /// A file's bytes as text, a piece at a time.
 struct Source<R> {
     input: R,
-    encoding: Option<Encoding>,
+    charset: Charset,
+    /// Known once its first bytes are read.
+    decode: Option<Decode>,
     /// Where a piece is read to, [`PIECE`] long.
     piece: Vec<u8>,
     /// Bytes read but not decoded yet, such as half a character at the end of a piece.
@@ -406,10 +400,11 @@ struct Source<R> {
 }
 
 impl<R: Read> Source<R> {
-    fn new(input: R) -> Self {
+    fn new(input: R, charset: Charset) -> Self {
         Self {
             input,
-            encoding: None,
+            charset,
+            decode: None,
             piece: vec![0; PIECE],
             raw: Vec::new(),
             hash: fnv::FnvHasher::default(),
@@ -432,18 +427,26 @@ impl<R: Read> Source<R> {
                 return Ok(false);
             }
             self.read().map_err(|e| Why::Io { kind: e.kind(), message: e.to_string() })?;
-            let encoding = match self.encoding {
-                Some(encoding) => encoding,
-                None if self.raw.len() < LONGEST_MARK && !self.ended => continue,
-                None => {
-                    let (encoding, mark) = Encoding::of(&self.raw)?;
-                    self.raw.drain(..mark);
-                    *self.encoding.insert(encoding)
+            if self.decode.is_none() {
+                if self.raw.len() < LONGEST_MARK && !self.ended {
+                    continue;
                 }
-            };
-            match encoding {
-                Encoding::Utf8 => self.utf8(text),
-                Encoding::Utf16(unit) => self.utf16(unit, text),
+                let (decode, mark) = Decode::of(self.charset, &self.raw)?;
+                self.raw.drain(..mark);
+                self.decode = Some(decode);
+            }
+            match &mut self.decode {
+                Some(Decode::Utf16(unit)) => {
+                    let unit = *unit;
+                    self.utf16(unit, text);
+                }
+                Some(Decode::Old(charset, decoder)) => {
+                    if !charset::old(decoder, &self.raw, self.ended, text) {
+                        self.bad = Some(Why::NotIn(*charset));
+                    }
+                    self.raw.clear();
+                }
+                Some(Decode::Utf8) | None => self.utf8(text),
             }
         }
         Ok(true)

@@ -9,19 +9,19 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │ │                                                                          │ │
 │ │ Into       datarig / shop.users                                          │ │
 │ │ File       ~/users.csv                                         [Browse…] │ │
+│ │ Encoding   UTF-8 or UTF-16 ▾                                             │ │
 │ │ Delimiter  , comma, found in the file ▾                                  │ │
 │ │ Header     [x] the first line holds the column names                     │ │
 │ │ NULL is    an empty field without quotes ▾   "" is empty text            │ │
 │ │                                                                          │ │
 │ │ The start of the file · 58 B · 4 columns                                 │ │
-│ │ id │ email │ name │ nickname                                             │ │
-│ │ 1  │ a@x   │ Ann  │ NULL                                                 │t│
+│ │ id │ email │ name │ nickname                                             │t│
+│ │ 1  │ a@x   │ Ann  │ NULL                                                 │ │
 │ │ 2  │ b@x   │ Bo   │ ''                                                   │ │
 │ │ 3  │ c@x   │ Cy   │ cc                                                   │ │
-│ │                                                                          │ │
-│ │                            Next       Cancel                             │t│
+│ │                                                                          │t│
+│ │                            Next       Cancel                             │ │
 │ ╰───── Tab/↑↓ field · ←→ change · Ctrl+O browse · Enter next · Esc cancel ─╯ │
-│                      ││                                                      │
 │                      ││                                                      │
 │                      ││                                                      │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯

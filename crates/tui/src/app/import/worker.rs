@@ -6,7 +6,9 @@ use super::*;
 use datarig_core::driver::{Beside, ImportBatch, ImportGate, ImportPlan};
 use datarig_core::edit::format;
 use datarig_core::fault::Fault;
-use datarig_core::import::{Checker, Format, Found, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Whole};
+use datarig_core::import::{
+    Charset, Checker, Format, Found, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Whole,
+};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -168,6 +170,7 @@ pub(super) struct Options {
     pub(super) delimiter: Option<char>,
     pub(super) header: bool,
     pub(super) null: Option<String>,
+    pub(super) charset: Charset,
 }
 
 fn open(path: &Path) -> Result<(File, u64), FileError> {
@@ -204,7 +207,8 @@ fn read_head(path: &Path, options: &Options) -> Result<Head, FileError> {
 
 /// [`head_as`] with the delimiter chosen, or the one found.
 fn head_of(start: &[u8], whole: bool, bytes: u64, path: &Path, options: &Options) -> Head {
-    let of = |delimiter| Format { delimiter, header: options.header, null: options.null.clone() };
+    let of =
+        |delimiter| Format { delimiter, header: options.header, null: options.null.clone(), charset: options.charset };
     let head = |delimiter| head_as(start, whole, bytes, of(delimiter));
     if let Some(delimiter) = options.delimiter {
         return head(delimiter);

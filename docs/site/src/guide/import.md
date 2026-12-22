@@ -13,11 +13,12 @@ stops the import, with no row kept.
 
 | Option | |
 |---|---|
+| Encoding | UTF-8, or UTF-16 when the file starts with its byte order mark. Any other you choose yourself: see [Encodings](#encodings). |
 | Delimiter | The one of comma, tab, semicolon and `|` that splits the first rows alike is chosen for you. Any other character can be typed. |
 | Header | The first line holds the names of the columns. |
 | NULL is | An empty field without quotes, as a CSV export writes it (`""` is empty text); or a text of your own, such as `NULL` or `\N`; or nothing. |
 
-The file is read as UTF-8, or as UTF-16 when it starts with its byte order mark. TSV cannot tell NULL
+TSV cannot tell NULL
 from empty text: the option says which an empty field is.
 
 **Columns.** Which column of the file goes into each column of the table. With a header line they are
@@ -36,6 +37,16 @@ the import cannot start. `c` copies the list.
 Without a problem you see the review: warnings first, if there are any, then the connection, its environment,
 the table, the user and the time zone of the session, the table's triggers and the start of the first statement. Only `y` imports;
 `Enter` and `Esc` go back.
+
+## Encodings
+
+A file that is not UTF-8 stops with the line where that shows, and the Encoding field lists what else it can be
+read as: CP949 (EUC-KR), Shift_JIS, EUC-JP, GB18030, Big5, the Windows code pages 1250 to 1258 and 874,
+ISO 8859-2 and 8859-15, KOI8-R, Mac Roman, and UTF-16 without a byte order mark.
+
+datarig never guesses among them. The same bytes are text in several encodings, so **look at the preview**: a wrong
+choice often reads without an error and shows other letters. Bytes that have no meaning in the encoding you chose
+are refused with their line, and so is a file whose first bytes say that it is UTF-8 or UTF-16 after all.
 
 ## While the rows go in
 
