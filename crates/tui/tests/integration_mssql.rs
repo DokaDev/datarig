@@ -2026,6 +2026,19 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("binary(4)", "0x01", None),
         case("binary(4)", "0x01000000", Some("0x01000000")),
         case("varbinary(4)", "0x01", Some("0x01")),
+        // Too small for a `float`: it was 0.
+        case("float", "5e-324", None),
+        case("float", "-2.2250738585072e-308", None),
+        case("float", "2.2250738585072014e-308", Some("2.2250738585072014e-308")),
+        case("float", "0", Some("0")),
+        // What the grid shows of a `real` goes back in.
+        case("real", "1e-7", Some("1.0000000116860974e-7")),
+        case("real", "1.0000000116860974e-7", Some("1.0000000116860974e-7")),
+        case("real", "3.4028234663852886e38", Some("3.4028234663852886e38")),
+        case("real", "0.1", Some("0.1")),
+        // The server takes an offset only with its minutes.
+        case("datetimeoffset(0)", "2026-01-02 03:04:05+09", Some("2026-01-02 03:04:05+09:00")),
+        case("datetimeoffset(0)", "2026-01-02 03:04:05-03:30", Some("2026-01-02 03:04:05-03:30")),
         case("uniqueidentifier", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11x", None),
         case("uniqueidentifier", "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11", Some("A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11")),
         // Braces around it are another spelling of the same value.

@@ -74,39 +74,30 @@ fn a_smalldatetime_keeps_minutes() {
 }
 
 #[test]
-fn sqlite_keeps_a_whole_number_or_a_double() {
-    for (typed, stored) in [
-        ("12345678901234567.89", Some("12345678901234568")),
-        ("12345678901234567890", Some("1.2345678901234567e19")),
-        ("0.1000000000000000055", Some("0.1")),
-        ("9223372036854775807", None),
-        ("-9223372036854775808", None),
-        ("9007199254740993", None),
-        ("9007199254740993.0", Some("9007199254740992")),
-        ("1.50", None),
-        ("0.1", None),
-        ("1e3", None),
-        ("007", None),
-        ("2026-01-02", None),
-        ("abc", None),
-        ("nan", None),
-        ("", None),
-    ] {
-        assert_eq!(sqlite_number(typed).as_deref(), stored, "{typed}");
-    }
-    for (typed, stored) in [
+fn sqlite_shows_a_text_it_made_a_number_of_as_that_number() {
+    for (typed, shown) in [
         ("00123", Some("123")),
-        ("-007", Some("-7")),
+        ("+821012345678", Some("821012345678")),
+        ("1.50", Some("1.5")),
+        (" 5\t", Some("5")),
+        ("-0.0", Some("0")),
         ("1e5", Some("100000")),
-        ("00.5", Some("0.5")),
-        ("0", None),
-        ("0.5", None),
-        ("1.50", None),
-        ("20260102", None),
+        (".5", Some("0.5")),
+        ("5.", Some("5")),
+        ("1e300", Some("1e300")),
+        ("1.5E-7", Some("1.5e-7")),
+        ("9223372036854775807", Some("9223372036854775807")),
+        ("9223372036854775808", Some("9.223372036854776e18")),
+        ("123", Some("123")),
+        ("", None),
+        (" ", None),
         ("00-11", None),
         ("0x10", None),
+        ("1e", None),
+        ("1 2", None),
+        ("inf", None),
     ] {
-        assert_eq!(sqlite_text(typed).as_deref(), stored, "{typed}");
+        assert_eq!(sqlite_shown(typed).as_deref(), shown, "{typed}");
     }
 }
 

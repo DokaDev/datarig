@@ -2143,6 +2143,11 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("binary(4)", "0x01", None),
         case("binary(4)", "0x01000000", Some("0x01000000")),
         case("varbinary(4)", "0x01", Some("0x01")),
+        // A zero with a sign was the year 2000.
+        case("year", "-0", None),
+        case("year", "+0", None),
+        case("year", "0", Some("0000")),
+        case("year", "2026", Some("2026")),
         // The same members: no other value.
         case("set('a','b')", "b,a", Some("a,b")),
         case("set('a','b')", "a,a", Some("a")),

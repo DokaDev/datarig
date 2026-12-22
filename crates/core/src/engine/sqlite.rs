@@ -413,22 +413,24 @@ impl InputRules for SqliteInput {
     /// Anything but a number the library would keep as another one: a column of a type it reads no
     /// other kind from (`NUMERIC`, `DECIMAL`, but `STRING` too) keeps text that reads as a number as
     /// a 64-bit whole number or a double. Where the type does not say it holds numbers, the text
-    /// must also keep how it is written (`007`). A column without a type keeps any text, and so may
-    /// one of type `ANY` (in a `STRICT` table).
+    /// itself counts: it must be what the result then shows (not `007`, `1.50` or `+1`). A column
+    /// without a type keeps any text, and so may one of type `ANY` (in a `STRICT` table).
     fn other(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = c.column.type_name.trim().to_ascii_uppercase();
         if ty.is_empty() || ty == "ANY" {
             return Ok(());
         }
         let type_name = || c.column.type_name.clone();
-        if input::float_form(s).is_ok() && s.parse::<f64>().is_ok_and(f64::is_infinite) {
+        let number = stored::sqlite_trimmed(s);
+        if input::float_form(number).is_ok() && number.parse::<f64>().is_ok_and(f64::is_infinite) {
             return Err(input::out_of_range(&type_name()));
         }
-        if let Some(stored) = stored::sqlite_number(s) {
-            return Err(Invalid::Rounded { type_name: type_name(), stored });
-        }
         let numbers = ["NUM", "DEC", "FIXED", "MONEY", "CURRENCY", "BOOL", "BIT", "YEAR", "JSON"];
-        match stored::sqlite_text(s).filter(|_| !numbers.iter().any(|n| ty.contains(n))) {
+        if numbers.iter().any(|n| ty.contains(n)) {
+            let rounded = |stored| Err(Invalid::Rounded { type_name: type_name(), stored });
+            return stored::sqlite_number(number).map_or(Ok(()), rounded);
+        }
+        match stored::sqlite_shown(s).filter(|shown| shown != s) {
             Some(stored) => Err(Invalid::AsNumber { type_name: type_name(), stored }),
             None => Ok(()),
         }

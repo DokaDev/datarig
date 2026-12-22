@@ -84,10 +84,15 @@ fn base_of(ty: &str) -> String {
 
 impl Mssql {
     /// Value `v` of column `c` as a literal of its kind, as a copy as SQL writes it: a date and
-    /// time with a `T` ([`iso_date_time`]), a date alone typed (`CAST(N'…' AS date)`).
+    /// time with a `T` ([`iso_date_time`]) and the minutes of its offset, a date alone typed (`CAST(N'…' AS date)`).
     fn literal(&self, c: &TableColumn, v: &str) -> String {
         let v = match c.kind {
-            ValueKind::Timestamp | ValueKind::TimestampTz => iso_date_time(v),
+            ValueKind::Timestamp => iso_date_time(v),
+            // The server refuses an offset of hours alone (`+09`).
+            ValueKind::TimestampTz => match v.len().checked_sub(3).map(|i| v.as_bytes()[i]) {
+                Some(b'+' | b'-') if v.contains(':') => format!("{}:00", iso_date_time(v)).into(),
+                _ => iso_date_time(v),
+            },
             _ => v.into(),
         };
         sql_value(D, Kind::from(c.kind), Some(&v))

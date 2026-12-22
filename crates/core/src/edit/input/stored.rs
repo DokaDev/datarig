@@ -3,7 +3,7 @@
 //! same number, `1.50` for `1.5`, is the same value), and for one it cannot tell of, which the
 //! server is left to judge.
 
-use super::{Invalid, days_in, digits_of, plain_decimal, plain_float};
+use super::{Invalid, days_in, digits_of, float_form, plain_decimal, plain_float};
 use crate::sql::plan::json::{self, Value as Json};
 use std::collections::BTreeSet;
 
@@ -108,17 +108,24 @@ pub(crate) fn sqlite_number(s: &str) -> Option<String> {
     double(s)
 }
 
-/// Whether SQLite's numeric affinity loses how text `s` is written though not its value as a number:
-/// zeros before it (`007`), an exponent (`1e5`). The number as it is kept then.
-pub(crate) fn sqlite_text(s: &str) -> Option<String> {
-    let number = s.parse::<f64>().ok().filter(|n| n.is_finite())?;
-    digits_of(s)?;
-    let unsigned = s.trim_start_matches(['-', '+']);
-    let zeros = unsigned.len() > 1 && unsigned.starts_with('0') && !unsigned.starts_with("0.");
-    (zeros || unsigned.contains(['e', 'E'])).then(|| match s.parse::<i64>() {
-        Ok(n) => n.to_string(),
-        Err(_) => plain_float(&format!("{number:e}")),
-    })
+/// What a result shows of text `s` once SQLite's numeric affinity made a number of it: a 64-bit whole
+/// number, also of a double that is one (`1.0`, `1e5`), or a double as the driver writes it. `None`
+/// when it stays text. Blanks around a number do not keep it from being one.
+pub(crate) fn sqlite_shown(s: &str) -> Option<String> {
+    let t = sqlite_trimmed(s);
+    float_form(t).ok()?;
+    if let Ok(n) = t.parse::<i64>() {
+        return Some(n.to_string());
+    }
+    let f = t.parse::<f64>().ok()?;
+    let whole = f as i64;
+    let fits = whole as f64 == f && whole > i64::MIN && whole < i64::MAX;
+    Some(if fits { whole.to_string() } else { format!("{f:?}") })
+}
+
+/// `s` without the blanks SQLite leaves out around a number.
+pub(crate) fn sqlite_trimmed(s: &str) -> &str {
+    s.trim_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
 }
 
 /// The double nearest to number `s`, as its shortest digits, when they are not those of `s`.

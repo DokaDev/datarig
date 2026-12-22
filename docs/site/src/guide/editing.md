@@ -181,8 +181,12 @@ which keeps the digits typed after the point, nor on SQLite). Some of the reason
   `lc_monetary` keeps (as it is when the table's structure is read: one set in the tab alone is
   not seen), and of a number
   in an SQLite `NUMERIC` or `DECIMAL` column that neither a 64-bit whole number nor a double holds
-- "STRING would store it as the number 123" (SQLite: a column of a type it does not know, such as
-  `STRING` or `DATETIME`, keeps text that reads as a number as one: `00123` would lose its zeros)
+- "SQLite reads STRING as a type of numbers and would store 123; a TEXT column keeps it as typed"
+  (a column of a type SQLite does not know, such as `STRING` or `DATETIME`, keeps text that reads as
+  a number as one: `00123` would lose its zeros, `+821012345678` its sign, `1.50` its last digit).
+  A number as the grid shows it is taken. A type named as one of numbers (`NUMERIC`, `DECIMAL`)
+  takes another spelling of the same number
+- "float would store it rounded, as 0" (SQL Server: a number nearer to zero than about 2.2e-308)
 - "the key 'a' is there twice, and jsonb keeps only one of them" (PostgreSQL's `jsonb` and MySQL's
   `json`; PostgreSQL's and MariaDB's `json` keep the text)
 - "MySQL keeps the JSON number … as a double, about …; in quotes it keeps every digit" (a number

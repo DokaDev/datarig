@@ -79,7 +79,7 @@ pub enum Invalid {
     /// JSON with a number MySQL keeps as a double that does not hold it: `stored`, to fifteen digits.
     JsonNumber { number: String, stored: String },
     /// Text SQLite keeps as the number `stored`, in a column whose type `type_name` does not say it
-    /// holds numbers (`00123` in a `STRING` one).
+    /// holds numbers (`00123` or `1.50` in a `STRING` one).
     AsNumber { type_name: String, stored: String },
     /// Zero in an `AUTO_INCREMENT` column of a new row, for which MySQL and MariaDB store the next
     /// number ([`check_new`]).
