@@ -711,6 +711,9 @@ impl App {
             for c in target.columns.iter_mut().filter(|c| c.deterministic.is_none()) {
                 c.deterministic = k.deterministic.get(&c.name).copied();
             }
+            for c in &mut target.columns {
+                c.name_collated = k.name_collated.contains(&c.name);
+            }
             target.like_nondeterministic = k.like_nondeterministic;
         }
         if let Some(k) = read.filter(|k| !k.inherited) {

@@ -32,6 +32,12 @@
 //! refuses it on a nondeterministic one). A PostgreSQL `LIKE` is written on such a column, or on
 //! a server known to take it on any collation (18 and later; before, it refuses a
 //! nondeterministic one).
+//!
+//! A value compared with a PostgreSQL `name` column of another collation than that type's own
+//! `"C"` is written as a text, `'…'::pg_catalog.text`: a plain literal would be read as a `name`,
+//! whose `"C"` the server cannot choose over the column's. Only where the column's collation is
+//! deterministic, so that equal is equal byte for byte; else the condition is refused
+//! ([`RenderError::NameCollation`]).
 
 use super::{BarRefusal, CmpOp, ColumnFacts, ColumnKind, Cond, Target, Value};
 use crate::engine::{Fact, FilterSql, Like, Why};
@@ -76,6 +82,9 @@ pub enum RenderError {
     /// (`É`): the library folds the case of ASCII letters only, so it would match the letter as
     /// typed and not its other case. The column.
     CaseNotAscii(String),
+    /// A value compared with a PostgreSQL `name` column whose collation is neither `"C"` nor known
+    /// to be deterministic: the column.
+    NameCollation(String),
     /// The engine has no rules a filter is written by: why.
     Engine(Why),
 }
@@ -197,8 +206,18 @@ fn grouped(d: Dialect, s: String) -> String {
     if d.unparenthesized(&s).len() < s.trim().len() { s } else { format!("({s})") }
 }
 
-/// `v` as a literal compared with column `c` (unknown: no kind), by the filter rules `f`.
+/// `v` as a literal compared with column `c` (unknown: no kind), by the filter rules `f`: as a
+/// `text` where the column takes no other ([`ColumnFacts::name_collated`]).
 fn literal(t: &Target, f: &dyn FilterSql, c: Option<&ColumnFacts>, v: &Value) -> String {
+    let lit = bare_literal(t, f, c, v);
+    match v {
+        Value::Text(_) | Value::Number(_) if c.is_some_and(|c| c.name_collated) => format!("{lit}::pg_catalog.text"),
+        _ => lit,
+    }
+}
+
+/// [`literal`], its type left to the server.
+fn bare_literal(t: &Target, f: &dyn FilterSql, c: Option<&ColumnFacts>, v: &Value) -> String {
     let syntax = f.syntax();
     match v {
         Value::Null => "NULL".to_string(),
@@ -434,9 +453,6 @@ pub(super) fn bare_numbers(doubles: bool, kind: ColumnKind) -> bool {
 ///
 /// [`FilterSyntax::numbers_as_doubles`]: crate::engine::FilterSyntax::numbers_as_doubles
 fn refused_values(c: &Cond, t: &Target, f: &dyn FilterSql) -> Option<RenderError> {
-    if !f.syntax().numbers_as_doubles {
-        return None;
-    }
     let (name, values, equality): (&str, Vec<&Value>, bool) = match c {
         Cond::Cmp { col, op, value } => (col, vec![value], matches!(op, CmpOp::Eq | CmpOp::Ne)),
         Cond::NotDistinct { col, value, .. } => (col, vec![value], true),
@@ -446,6 +462,12 @@ fn refused_values(c: &Cond, t: &Target, f: &dyn FilterSql) -> Option<RenderError
     };
     let facts = t.column(name)?;
     let values: Vec<&Value> = values.into_iter().filter(|v| **v != Value::Null).collect();
+    if facts.name_collated && facts.deterministic != Some(true) && !values.is_empty() {
+        return Some(RenderError::NameCollation(name.to_string()));
+    }
+    if !f.syntax().numbers_as_doubles {
+        return None;
+    }
     if facts.zoned && values.iter().any(|v| matches!(v, Value::Text(s) if instant(s) == Some(None))) {
         return Some(RenderError::NotInstant(name.to_string()));
     }

@@ -87,10 +87,11 @@ pub const PICK: &str = pick!();
 /// none; no row when there is no such table. Columns: whether reading it reads other tables'
 /// rows (inheritance children of a plain table), whether the index is the primary key, its key
 /// columns in order, whether they are all `NOT NULL`; then the table's columns and whether the
-/// collation of each is deterministic (the same on every row).
+/// collation of each is deterministic, and what else [`Described`] says of each (the same on
+/// every row).
 pub const ORDER_KEYS: &str = concat!(
     "SELECT c.relhassubclass AND c.relkind OPERATOR(pg_catalog.=) 'r', x.indisprimary, x.columns, x.not_null, d.names, d.deterministic,
-       d.types, d.attnotnull, d.pk, d.fk
+       d.types, d.attnotnull, d.pk, d.fk, d.name_collated
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
 LEFT JOIN LATERAL (
@@ -140,7 +141,16 @@ LEFT JOIN LATERAL (
          pg_catalog.array_agg(EXISTS (
            SELECT 1 FROM pg_catalog.pg_constraint k
            WHERE k.conrelid OPERATOR(pg_catalog.=) c.oid AND k.contype OPERATOR(pg_catalog.=) 'f' AND a.attnum OPERATOR(pg_catalog.=) ANY (k.conkey)
-         ) ORDER BY a.attnum) AS fk
+         ) ORDER BY a.attnum) AS fk,
+         -- A `name` (19; a domain, as the type under it) of another collation than the type's own
+         -- `\"C\"` (950), looked at only where the column has one.
+         pg_catalog.array_agg(CASE WHEN a.attcollation OPERATOR(pg_catalog.=) 0::pg_catalog.oid
+             OR a.attcollation OPERATOR(pg_catalog.=) 950::pg_catalog.oid THEN false ELSE (
+           WITH RECURSIVE b(id, under) AS (
+             SELECT t.oid, t.typbasetype FROM pg_catalog.pg_type t WHERE t.oid OPERATOR(pg_catalog.=) a.atttypid
+             UNION ALL
+             SELECT u.oid, u.typbasetype FROM b JOIN pg_catalog.pg_type u ON u.oid OPERATOR(pg_catalog.=) b.under)
+           SELECT pg_catalog.bool_or(b.id OPERATOR(pg_catalog.=) 19::pg_catalog.oid) FROM b) END ORDER BY a.attnum) AS name_collated
   FROM pg_catalog.pg_attribute a
   LEFT JOIN pg_catalog.pg_collation co ON co.oid OPERATOR(pg_catalog.=) a.attcollation
   WHERE a.attrelid OPERATOR(pg_catalog.=) c.oid AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
@@ -155,12 +165,13 @@ type RawRow =
     (bool, Option<bool>, Option<Vec<String>>, Option<bool>, Option<Vec<String>>, Option<Vec<bool>>, Described);
 
 /// Per column of the table, in its order: its type, NOT NULL, part of the primary key, part of
-/// a foreign key.
-type Described = (Option<Vec<String>>, Option<Vec<bool>>, Option<Vec<bool>>, Option<Vec<bool>>);
+/// a foreign key, a `name` of another collation than its own.
+type Described =
+    (Option<Vec<String>>, Option<Vec<bool>>, Option<Vec<bool>>, Option<Vec<bool>>, Option<Vec<Option<bool>>>);
 
 /// The table's columns from the names and what [`Described`] says of each: `None` (not known)
 /// when the lists do not pair up; none at all for a table of no column (the lists are NULL).
-fn columns_of(names: &Option<Vec<String>>, (types, not_null, pk, fk): &Described) -> Option<Vec<CatalogColumn>> {
+fn columns_of(names: &Option<Vec<String>>, (types, not_null, pk, fk, _): &Described) -> Option<Vec<CatalogColumn>> {
     let (Some(names), Some(types), Some(not_null), Some(pk), Some(fk)) = (names, types, not_null, pk, fk) else {
         let none = names.is_none() && types.is_none() && not_null.is_none() && pk.is_none() && fk.is_none();
         return none.then(Vec::new);
@@ -195,6 +206,12 @@ pub(crate) fn keys_of(rows: Vec<RawRow>) -> Result<OrderKeys, DbError> {
     {
         keys.deterministic = names.iter().cloned().zip(det.iter().copied()).collect();
     }
+    if let (Some(names), Some(named)) = (&first.4, &first.6.4)
+        && names.len() == named.len()
+    {
+        keys.name_collated =
+            names.iter().zip(named).filter(|(_, n)| **n == Some(true)).map(|(c, _)| c.clone()).collect();
+    }
     for (_, primary, columns, not_null, ..) in rows {
         let (Some(primary), Some(columns)) = (primary, columns) else { continue };
         if columns.is_empty() {
@@ -222,7 +239,15 @@ pub(crate) async fn load_order_keys(
     let keys = keys_of(
         rows.iter()
             .map(|r| {
-                (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5), (r.get(6), r.get(7), r.get(8), r.get(9)))
+                (
+                    r.get(0),
+                    r.get(1),
+                    r.get(2),
+                    r.get(3),
+                    r.get(4),
+                    r.get(5),
+                    (r.get(6), r.get(7), r.get(8), r.get(9), r.get(10)),
+                )
             })
             .collect(),
     )?;
@@ -245,7 +270,7 @@ mod tests {
 
     /// No description of the columns (the lists did not come).
     fn none() -> Described {
-        (None, None, None, None)
+        (None, None, None, None, None)
     }
 
     #[test]
@@ -255,6 +280,7 @@ mod tests {
             Some(vec![true, false, false]),
             Some(vec![true, false, false]),
             Some(vec![false, false, true]),
+            Some(vec![Some(false), Some(true), Some(false)]),
         );
         let row =
             (false, Some(true), cols(&["id"]), Some(true), cols(&["id", "name", "owner"]), None, described.clone());
@@ -276,8 +302,9 @@ mod tests {
                 col("owner", "bigint", false, false, true),
             ])
         );
+        assert_eq!(k.name_collated, ["name".to_string()].into());
         // Lists that do not pair up: not known, never a shorter list.
-        let short = (cols(&["integer"]), described.1.clone(), described.2.clone(), described.3.clone());
+        let short = (cols(&["integer"]), described.1.clone(), described.2.clone(), described.3.clone(), None);
         assert_eq!(columns_of(&cols(&["id", "name", "owner"]), &short), None);
         assert_eq!(columns_of(&None, &described), None);
         // A table of no column: known, none.

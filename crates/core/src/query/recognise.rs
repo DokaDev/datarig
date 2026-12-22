@@ -242,7 +242,12 @@ impl Reader<'_> {
     fn value_for(&self, col: &str, toks: &[Token], at: usize) -> Option<(Value, usize)> {
         let zoned = self.syntax.zoned_instants && self.target.column(col).is_some_and(|f| f.zoned);
         if !self.word(toks.get(at), "CONVERT_TZ") {
-            return self.value(toks, at);
+            let (v, end) = self.value(toks, at)?;
+            // `'…'::text`, as `render` writes a value for such a column (and only there: on
+            // another it is an expression, which stays as typed).
+            let facts = self.target.column(col).filter(|f| f.name_collated && f.deterministic == Some(true));
+            let text = facts.is_some() && matches!(v, Value::Text(_));
+            return Some((v, if text { self.cast_to(toks, end, "text").unwrap_or(end) } else { end }));
         }
         zoned.then_some(())?;
         toks.get(at + 1).filter(|t| t.kind == Tok::LParen)?;
@@ -297,18 +302,25 @@ impl Reader<'_> {
             Tok::Str => {
                 let s = self.d.unquote_literal(text)?;
                 // PostgreSQL bytes: `'\x…'::bytea`, the type with its schema or without.
-                let (cast, next) = self.operator(toks, at + 1);
-                let qualified =
-                    self.word(toks.get(next), "pg_catalog") && toks.get(next + 1).is_some_and(|t| self.text(t) == ".");
-                let name = if qualified { next + 2 } else { next };
-                if self.syntax.pg_strings && cast == "::" && self.word(toks.get(name), "bytea") {
+                if self.syntax.pg_strings
+                    && let Some(end) = self.cast_to(toks, at + 1, "bytea")
+                {
                     let bytes = s.strip_prefix("\\x").and_then(unhex)?;
-                    return Some((Value::Bytes(bytes), name + 1));
+                    return Some((Value::Bytes(bytes), end));
                 }
                 Some((Value::Text(s), at + 1))
             }
             _ => None,
         }
+    }
+
+    /// The index after `::ty` or `::pg_catalog.ty` at `at`, when that is what is there.
+    fn cast_to(&self, toks: &[Token], at: usize, ty: &str) -> Option<usize> {
+        let (cast, next) = self.operator(toks, at);
+        let qualified =
+            self.word(toks.get(next), "pg_catalog") && toks.get(next + 1).is_some_and(|t| self.text(t) == ".");
+        let name = if qualified { next + 2 } else { next };
+        (cast == "::" && self.word(toks.get(name), ty)).then_some(name + 1)
     }
 
     /// Whether the backslash escapes of string token `text` are only `\\` and `\'` (MySQL

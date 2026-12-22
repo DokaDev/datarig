@@ -213,6 +213,9 @@ pub(crate) fn draw_condition_pane(
                 (Some(RenderError::InexactEquality(_)), _) => i18n.label(Label::TableDialogProblemInexact).to_string(),
                 (Some(RenderError::NotExact(_)), _) => i18n.label(Label::TableDialogProblemNotExact).to_string(),
                 (Some(RenderError::NotInstant(_)), _) => i18n.label(Label::TableDialogProblemNotInstant).to_string(),
+                (Some(RenderError::NameCollation(_)), _) => {
+                    i18n.label(Label::TableDialogProblemNameCollation).to_string()
+                }
                 _ => i18n.label(Label::TableDialogIncomplete).to_string(),
             };
             let n: usize = match row.op.arity() {

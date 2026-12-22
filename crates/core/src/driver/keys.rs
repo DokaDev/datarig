@@ -50,6 +50,9 @@ pub struct OrderKeys {
     /// the keys, from the catalog only; a column not named here is not known (MySQL names
     /// none: its collations are known by name).
     pub deterministic: BTreeMap<String, bool>,
+    /// PostgreSQL: the columns of type `name` whose collation is not that type's own `"C"`
+    /// ([`ColumnKeys::name_collated`]).
+    pub name_collated: std::collections::BTreeSet<String>,
     /// PostgreSQL: whether the server takes `LIKE` on a nondeterministic collation (18 and
     /// later), as its version was read on the session that read the keys. `None`: not known
     /// (MySQL says nothing of it).
@@ -116,6 +119,11 @@ pub struct ColumnKeys {
     pub not_null: Option<bool>,
     /// How its values compare; `None`: not read.
     pub collation: Option<Collation>,
+    /// PostgreSQL: a column of type `name` whose collation is not that type's own `"C"`, known of
+    /// the columns of foreign keys. A value compared with it is written as a `text`, whose
+    /// collation gives way to the column's: a plain literal becomes a `name`, which brings `"C"`,
+    /// and the server cannot choose between the two.
+    pub name_collated: bool,
 }
 
 /// How the values of a column compare.
@@ -342,6 +350,7 @@ impl KeyCatalog {
                         json: false,
                         not_null: None,
                         collation: None,
+                        name_collated: false,
                     },
                 )
             })
@@ -407,6 +416,14 @@ impl KeyCatalog {
     pub fn set_collation(&mut self, id: u32, column: i16, collation: Collation) {
         if let Some(c) = self.tables.get_mut(&id).and_then(|t| t.columns.get_mut(&column)) {
             c.collation = Some(collation);
+        }
+    }
+
+    /// Column `column` of table `id` is a `name` of another collation than its own
+    /// ([`ColumnKeys::name_collated`]; unknown tables and columns are skipped).
+    pub fn set_name_collated(&mut self, id: u32, column: i16) {
+        if let Some(c) = self.tables.get_mut(&id).and_then(|t| t.columns.get_mut(&column)) {
+            c.name_collated = true;
         }
     }
 
