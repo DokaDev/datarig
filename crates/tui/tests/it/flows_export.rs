@@ -852,6 +852,61 @@ fn csv_options_of_the_command_shape_the_file() {
     assert!(status(&h).contains("values without the quotes they need"), "{}", status(&h));
 }
 
+/// Of a result with one column, a value that is written as nothing (NULL, or an empty text where
+/// the format has no quotes for it) is an empty line. The last one is a line too: the file has as
+/// many as the message says.
+#[test]
+fn a_file_of_one_column_has_a_line_for_a_last_empty_value() {
+    let dir = scratch("one-column");
+    let results: [&[Option<&str>]; 6] = [
+        &[None],
+        &[Some("a"), None],
+        &[None, None],
+        &[Some("")],
+        &[Some("a"), Some("")],
+        &[Some("a"), None, Some("b")],
+    ];
+    for (i, values) in results.into_iter().enumerate() {
+        let rows = || values.iter().map(|v| vec![v.map(str::to_string)]).collect::<Vec<_>>();
+        for (format, options, header) in [
+            ("csv", "", true),
+            ("csv", "header=off", false),
+            ("csv", "quote=never", true),
+            ("csv", "quote=never header=off", false),
+            ("tsv", "", true),
+        ] {
+            // Every row read again takes seconds here and has the same writer: once per format.
+            let again = i == 1 && options.is_empty();
+            for all in [false, true].into_iter().filter(|all| again || !all) {
+                let what = format!("{format} {options}, all {all}: {values:?}");
+                let mut h = Harness::connected(Lang::En);
+                let name = vec![meta("name", "text", false, false)];
+                h.ctrl('e');
+                let id = h.app.tab().exec.query_id;
+                let index = h.app.tabs.active_index();
+                let page =
+                    DbEvent::Page { id, columns: Some(name.clone()), rows: rows(), more: all, elapsed: Duration::ZERO };
+                h.tab_db(index, page);
+                h.sent();
+                let path = dir.join(format!("{i}-{format}-{}-{all}", options.replace([' ', '='], "-")));
+                if all {
+                    export_again(&mut h, &format!("export {format} all {options} {}", path.display()), name, rows());
+                } else {
+                    h.command(&format!("export {format} fetched {options} {}", path.display()));
+                    pump_until(&mut h, "the end", done);
+                }
+                let said = status(&h);
+                let count = if values.len() == 1 { "1 row ".to_string() } else { format!("{} rows ", values.len()) };
+                assert!(said.contains(&count), "{what}: {said}");
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(text.ends_with('\n'), "{what}: {text:?}");
+                let lines = text.matches('\n').count();
+                assert_eq!(lines, values.len() + usize::from(header), "{what}: {text:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn quitting_ends_the_exports_files() {
     let dir = scratch("quit");

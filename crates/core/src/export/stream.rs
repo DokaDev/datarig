@@ -262,6 +262,9 @@ pub struct TextWriter<'a, W: Write> {
     /// Something was written that the next line of a line format goes after (the header
     /// line, earlier rows).
     lines: bool,
+    /// The last row is an empty line: of one column, a value written as nothing. A line break
+    /// before it is not its end.
+    empty_line: bool,
     trailing_newline: bool,
     indent: Option<Indenter>,
     /// The keys of a JSON Lines object.
@@ -281,6 +284,7 @@ impl<'a, W: Write> TextWriter<'a, W> {
             bytes: 0,
             last: None,
             lines: false,
+            empty_line: false,
             trailing_newline: false,
             indent,
             names,
@@ -288,8 +292,9 @@ impl<'a, W: Write> TextWriter<'a, W> {
         }
     }
 
-    /// End the text with a line break (a file's last line), unless it is empty or ends with
-    /// one already. A copy has none.
+    /// End the text with a line break (a file's last line), unless there is no line or it ends
+    /// with one already. A copy has none, but after a last empty line: without it, the break
+    /// before that line would be taken for the end of the text.
     pub fn trailing_newline(mut self, on: bool) -> Self {
         self.trailing_newline = on;
         self
@@ -377,20 +382,25 @@ impl<W: Write> RowSink for TextWriter<'_, W> {
         }
         let columns = self.columns;
         let first = self.rows == 0;
+        let last = &rows[rows.len() - 1..];
         match &self.format {
             Format::Tsv { .. } => {
                 let part = tsv(columns, rows, false);
                 self.line(&part)?;
+                self.empty_line = columns.len() == 1 && tsv(columns, last, false).is_empty();
             }
             Format::Csv { .. } => {
                 let part = csv(columns, rows, false);
                 self.line(&part)?;
+                self.empty_line = columns.len() == 1 && csv(columns, last, false).is_empty();
             }
             Format::Delimited(d) => {
                 let mut damaged = 0;
                 let part = d.lines(columns, rows, &mut damaged);
+                let empty_line = columns.len() == 1 && d.lines(columns, last, &mut 0).is_empty();
                 self.damaged += damaged;
                 self.line(&part)?;
+                self.empty_line = empty_line;
             }
             Format::Json | Format::JsonPretty => {
                 let part = json_objects(columns, rows);
@@ -452,7 +462,12 @@ impl<W: Write> RowSink for TextWriter<'_, W> {
             ind.finish(&mut rest);
             self.raw(&rest)?;
         }
-        if self.trailing_newline && self.last.is_some_and(|b| b != b'\n') {
+        let open = if self.trailing_newline {
+            self.empty_line || self.last.is_some_and(|b| b != b'\n')
+        } else {
+            self.empty_line && self.last.is_some()
+        };
+        if open {
             self.raw("\n")?;
         }
         self.out.flush()
