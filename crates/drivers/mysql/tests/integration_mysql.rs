@@ -3787,6 +3787,59 @@ async fn a_procedures_further_result_sets_are_read_and_said() {
     c.ok(2, "SELECT 1").await;
 }
 
+/// A procedure that fails after its first result set fails: the server's error is said, in place of
+/// the next set and within its rows, and the statements after it do not run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_procedure_that_fails_after_its_first_result_set_fails() {
+    let Some((url, admin)) = urls("a_procedure_that_fails_after_its_first_result_set_fails") else { return };
+    let mut a = side(&admin).await;
+    let mut wrong = Vec::new();
+    for (n, then) in [
+        "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'zz stopped'",
+        "SELECT 2 AS b; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'zz stopped'",
+        "SELECT * FROM shop.zz_it_no_such_table",
+        "SELECT id, IF(id = 3, (SELECT id FROM shop.users), 0) AS one FROM shop.users ORDER BY id",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("shop.zz_it_fails_{n}_{}", std::process::id());
+        a.query_drop(format!("DROP PROCEDURE IF EXISTS {name}")).await.unwrap();
+        a.query_drop(format!("CREATE PROCEDURE {name}() BEGIN SELECT 1 AS a; {then}; END")).await.unwrap();
+        let _p = Cleanup { url: admin.clone(), sql: format!("DROP PROCEDURE IF EXISTS {name}") };
+        for paging in [PagingMode::NoHold, PagingMode::Hold] {
+            let mut c = Conn::open(&url, SessionRole::Query, false, "fails").await;
+            let evs = c.run_as(1, &[&format!("CALL {name}()"), "SELECT 'after' AS after"], paging).await;
+            // The statement that failed, of a run: the last one started.
+            let failed = |evs: &[DbEvent]| {
+                let at = evs.iter().position(|e| matches!(e, DbEvent::Failed { .. }))?;
+                let started = evs[..at].iter().rev().find_map(|e| match e {
+                    DbEvent::Started { index, .. } => Some(*index),
+                    _ => None,
+                });
+                Some(started.unwrap_or(0))
+            };
+            let after = evs.iter().any(|e| format!("{e:?}").contains("\"after\""));
+            let mut alone = c.run_as(2, &[&format!("CALL {name}()")], paging).await;
+            if paging == PagingMode::Hold && failed(&alone).is_none() {
+                // Held: the rest is read once its rows are done with.
+                c.session.send(DbCommand::FetchMore { id: 2 });
+                alone.push(c.next(10).await);
+            }
+            if failed(&evs) != Some(0) || after || failed(&alone) != Some(0) {
+                wrong.push(format!(
+                    "{then} ({paging:?}): statement {:?} failed, the next ran {after}, alone {:?}",
+                    failed(&evs),
+                    failed(&alone)
+                ));
+            }
+            c.ok(3, "SELECT 1").await;
+        }
+    }
+    a.disconnect().await.unwrap();
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// Count with `sql` (run `id`): the count and whether it saw the transaction's snapshot.
 async fn count(c: &mut Conn, id: u64, sql: String) -> (Result<u64, DbError>, bool) {
     c.session.send(DbCommand::Count { id, sql, limit: None });

@@ -116,7 +116,9 @@ the keys already read: nothing is sent. `q` there comes back to the editor.
 
 - `Ctrl+E` (or `Ctrl+Enter` where the terminal reports it) runs the statement under the cursor,
   or the selection. Several statements run in a row: each outcome is listed in a Messages tab,
-  and every row result gets a result tab of its own (see [Results](results.md)).
+  and every row result gets a result tab of its own (see [Results](results.md)). The run stops at
+  the first statement that fails, also one that fails after it has shown rows: those stay in its
+  result tab, and the statements after it do not run.
 - In SQL Server text, a run takes the `GO` batch under the cursor, or each batch of the
   selection, whole: a variable lives for its batch. Its statements are checked one by one as
   anywhere else, and the batch asks or is refused when one of them would. A `GO` line with a

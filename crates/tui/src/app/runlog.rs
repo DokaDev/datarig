@@ -51,6 +51,15 @@ pub struct StatementRun {
     pub rolled_back: bool,
 }
 
+impl StatementRun {
+    /// It ended. One that showed rows has once its end was said too (its `Finished`, or the run's
+    /// answer): it may fail after the rows it showed.
+    fn ended(&self) -> bool {
+        let rows = matches!(self.outcome, StatementOutcome::Rows { .. });
+        self.outcome.ended() && !(rows && self.elapsed.is_none())
+    }
+}
+
 /// The statements of a run, in order, and what the app says about the run beyond them (a count
 /// it ran, a page it fetched by running a statement again).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -97,10 +106,10 @@ impl RunLog {
         self.statements.iter().position(|s| s.outcome == StatementOutcome::Running)
     }
 
-    /// The statement the run is at: the running one, else the first that did not end (one not
-    /// started yet: the driver says when a run of several moves on).
+    /// The statement the run is at: the running one, else the first that did not end (one whose
+    /// rows are coming, or one not started yet: the driver says when a run of several moves on).
     pub fn current(&self) -> Option<usize> {
-        self.running().or_else(|| self.statements.iter().position(|s| !s.outcome.ended()))
+        self.running().or_else(|| self.statements.iter().position(|s| !s.ended()))
     }
 
     /// Statement `index` ended the user's transaction by rolling it back.
@@ -137,11 +146,13 @@ impl RunLog {
     }
 
     /// The run's answer: what the statement it belongs to did (the running one, else the first
-    /// that did not end). After a failure or a cancel the statements after it did not run.
-    /// Returns that statement's index.
+    /// that did not end). After a failure or a cancel the statements after it did not run. One said
+    /// once every statement was answered is the last one's: a procedure held open that fails after
+    /// the last page of its rows. Returns that statement's index.
     pub fn answered(&mut self, outcome: StatementOutcome, elapsed: Option<Duration>) -> Option<usize> {
-        let i = self.current()?;
         let stop = matches!(outcome, StatementOutcome::Failed(_) | StatementOutcome::Cancelled);
+        let last = self.statements.len().checked_sub(1).filter(|_| stop);
+        let i = self.current().or(last)?;
         let s = &mut self.statements[i];
         s.outcome = outcome;
         s.elapsed = elapsed.or(s.elapsed);
@@ -153,13 +164,10 @@ impl RunLog {
         Some(i)
     }
 
-    /// The run was cancelled between two statements (none was running): the next one and
-    /// the rest did not run. The index of the first that did not, if any.
+    /// The run was cancelled between two statements (none was running, nor reading its rows): the
+    /// next one and the rest did not run. The index of the first that did not, if any.
     pub fn cancelled_between(&mut self) -> Option<usize> {
-        if self.running().is_some() {
-            return None;
-        }
-        let i = self.statements.iter().position(|s| !s.outcome.ended())?;
+        let i = self.current().filter(|&i| self.statements[i].outcome == StatementOutcome::Waiting)?;
         for s in &mut self.statements[i..] {
             s.outcome = StatementOutcome::NotRun;
         }

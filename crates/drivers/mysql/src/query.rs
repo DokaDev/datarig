@@ -2156,7 +2156,10 @@ async fn stop_result(
         loop {
             match qr.next().await {
                 Ok(Some(_)) => {}
-                Ok(None) if qr.is_empty() => return,
+                Ok(None) if qr.is_empty() => {
+                    let _ = kept_error(qr).await;
+                    return;
+                }
                 Ok(None) => {}
                 Err(_) => return,
             }
@@ -2215,7 +2218,7 @@ async fn drain(qr: &mut QueryResult<'_, 'static, TextProtocol>) -> Result<u64, m
 }
 
 /// The result sets after the current one (a procedure's), read and dropped: how many of them had
-/// rows.
+/// rows. `Err`: the statement failed after what it had shown.
 async fn rest(qr: &mut QueryResult<'_, 'static, TextProtocol>) -> Result<u32, mysql_async::Error> {
     let mut sets = 0;
     while !qr.is_empty() {
@@ -2224,7 +2227,15 @@ async fn rest(qr: &mut QueryResult<'_, 'static, TextProtocol>) -> Result<u32, my
         }
         drain(qr).await?;
     }
+    kept_error(qr).await?;
     Ok(sets)
+}
+
+/// The error the server sent where another result set would start, at the end of an answer
+/// (`QueryResult::is_empty`): the library keeps it for the next read and does not say so. Not taken
+/// here, it is the answer to whatever is sent next, and the statement looks as if it succeeded.
+async fn kept_error(qr: &mut QueryResult<'_, 'static, TextProtocol>) -> Result<(), mysql_async::Error> {
+    drain(qr).await.map(|_| ())
 }
 
 /// The values of `row` as the app shows them.
