@@ -206,6 +206,7 @@
 "export.format.parquet" = "Parquet"
 "export.note.every" = "결과의 {count}행을 모두 가져왔습니다: 결과에서 쓰며 서버에는 아무것도 보내지 않습니다."
 "export.note.fetched" = "지금까지 가져온 {count}행 (서버에 더 있음). 서버에는 아무것도 보내지 않습니다."
+"export.cut" = "이 결과는 모든 행을 남기지 못했고, 여기서 다시 읽을 수도 없습니다. 가져온 행만 내보내거나 이 문장만 따로 실행하세요"
 "export.note.hidden" = { one = "그리드에서 숨긴 열 {count}개도 포함", other = "그리드에서 숨긴 열 {count}개도 포함" }
 "export.note.query_order" = "열은 그리드에서 옮긴 순서가 아니라 쿼리 순서로 씁니다"
 "export.note.selection" = "선택 영역의 {count}행. 서버에는 아무것도 보내지 않습니다."

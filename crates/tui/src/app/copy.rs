@@ -450,7 +450,7 @@ impl App {
         if all_cols.is_empty() {
             return None;
         }
-        let more = rs.more || t.exec.paging.closed() || t.exec.paging == Paging::Stopped;
+        let more = rs.more || rs.cut || t.exec.paging.closed();
         let sel = g.anchor.map(|a| g.shape.span(a, cursor, rs.rows.len(), ncols, g.order()));
         // Whole columns are every fetched row: the notice says when the server has more.
         let whole_cols = g.shape == Shape::Cols && more;

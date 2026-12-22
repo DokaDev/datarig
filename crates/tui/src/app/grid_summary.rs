@@ -468,7 +468,7 @@ impl App {
         if rows.is_empty() || cols.is_empty() {
             return None;
         }
-        let more = rs.more || t.exec.paging.closed() || t.exec.paging == Paging::Stopped;
+        let more = rs.more || rs.cut || t.exec.paging.closed();
         Some(Key {
             tab: t.id,
             result: rs.id,

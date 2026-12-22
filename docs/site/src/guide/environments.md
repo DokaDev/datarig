@@ -252,7 +252,9 @@ plain read without holding the same way; see [SQL Server](sqlserver.md#what-data
 
 Rows already fetched stay in a memory window (`result_window_rows`, 10,000 rows by default) and
 spill to a private temporary file past it, up to `spill_limit` (1 GB by default; an environment
-may set its own).
+may set its own). A result with more than that keeps its first rows: its title says `fetching stopped`,
+Messages says how many are kept, and a copy or an export says that there are more. A plain read stops
+there; any other statement runs to its end, its further rows read and dropped.
 
 ## Idle connections and lock waits
 

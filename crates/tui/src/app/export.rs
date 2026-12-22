@@ -1003,7 +1003,10 @@ impl App {
             return Err(Notice::new(Label::ExportUnsupportedDriver, Level::Warning));
         }
         if !(self.answer_here() || self.kept_answer_here()) {
-            return Err(Notice::new(Label::ExportStale, Level::Warning));
+            // One of a run's other results: only its own rows can be written, and not all are here.
+            let cut = matches!(&t.results, Results::Rows(rs) if rs.cut);
+            let why = if cut { Label::ExportCut } else { Label::ExportStale };
+            return Err(Notice::new(why, Level::Warning));
         }
         if t.exec.in_block && t.exec.tx_aborted {
             return Err(Notice::new(Label::ExportTxAborted, Level::Warning));

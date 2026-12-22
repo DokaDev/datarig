@@ -2228,7 +2228,8 @@ async fn a_statement_past_the_store_limit_runs_to_its_end() {
     let _schema = SCHEMA.write().await;
     let drops = ["DROP PROCEDURE IF EXISTS dbo.zz_past", "DROP TABLE IF EXISTS dbo.zz_past_done"];
     let body = "SELECT TOP (30000) REPLICATE('x', 2000) AS pad \
-                FROM sys.all_columns a CROSS JOIN sys.all_columns b; INSERT INTO dbo.zz_past_done VALUES (1)";
+                FROM sys.all_columns a CROSS JOIN sys.all_columns b; INSERT INTO dbo.zz_past_done VALUES (1); \
+                SELECT TOP (3000) REPLICATE('y', 2000) AS pad FROM sys.all_columns a CROSS JOIN sys.all_columns b";
     let make = ["CREATE TABLE dbo.zz_past_done (n int)", &format!("CREATE PROCEDURE dbo.zz_past AS {body}")];
     setup(&url, &[&drops[..], &make[..]].concat()).await;
     let state = std::env::temp_dir().join(format!("datarig-it-past-{}", std::process::id()));
@@ -2259,6 +2260,11 @@ async fn a_statement_past_the_store_limit_runs_to_its_end() {
         }
         pump(&mut app, &mut rx, 60, |a| idle(a) && !matches!(a.tab().results, datarig_tui::app::Results::Empty)).await;
         let (paging, kept) = (app.tab().exec.paging, held_column(&app, 0).len());
+        // Its second result set is cut too, and Messages says so.
+        let said: Vec<String> = app.tab().exec.run.notes.iter().map(|n| n.render(&app.i18n).to_string()).collect();
+        if said.iter().filter(|s| s.starts_with("Result 1.2: only its first")).count() != 1 {
+            wrong.push(format!("{sql}: Messages says {said:?}"));
+        }
         app.run(vec!["SELECT COUNT(*) FROM dbo.zz_past_done".into()]);
         pump(&mut app, &mut rx, 60, |a| idle(a) && held_column(a, 0).len() == 1).await;
         let done = held_column(&app, 0);

@@ -61,6 +61,14 @@ fn numbers(n: usize, more: bool) -> Harness {
     h
 }
 
+/// The result as it is once its temporary file reached its limit: the rows it has, and no more.
+fn stop(h: &mut Harness) {
+    let t = h.app.tab_mut();
+    t.exec.paging = Paging::Stopped;
+    let rs = t.shown_rows_mut().expect("a result");
+    (rs.more, rs.cut) = (false, true);
+}
+
 /// Keys handed to the app without waiting for the search jobs they start.
 fn raw(h: &mut Harness, keys: &str) {
     for c in keys.chars() {
@@ -630,7 +638,7 @@ fn n_while_the_matches_are_being_found_does_not_start_over() {
 #[test]
 fn the_search_line_says_what_the_paging_line_would() {
     let mut h = numbers(500, true);
-    h.app.tab_mut().exec.paging = Paging::Stopped;
+    stop(&mut h);
     let screen = h.screen(200, 40);
     assert!(screen.contains("Showing 500 rows \u{b7} fetching stopped"), "the paging line: {screen}");
     h.keys("/");
@@ -770,7 +778,10 @@ fn the_search_line_keeps_the_paging_state_in_short() {
     ];
     for (paging, rerun, short) in cases {
         let mut h = numbers(500, true);
-        h.app.tab_mut().exec.paging = paging;
+        match paging {
+            Paging::Stopped => stop(&mut h),
+            _ => h.app.tab_mut().exec.paging = paging,
+        }
         h.app.tab_mut().exec.rerun_ok = rerun;
         h.keys("/");
         h.type_text("^42$");

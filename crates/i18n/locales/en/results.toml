@@ -51,6 +51,8 @@
 "results.paging_stopped" = { one = "Showing {count} row · fetching stopped: narrow the query to see more", other = "Showing {count} rows · fetching stopped: narrow the query to see more" }
 "results.spill_capped" = { one = "Stopped at {count} row: the result's temporary file reached its limit of {limit}", other = "Stopped at {count} rows: the result's temporary file reached its limit of {limit}" }
 "results.spill_failed" = "Stopped fetching: the result's temporary file could not be written ({error})"
+"results.cut" = { one = "{result}: only its first {count} row is kept, as its temporary file reached its limit of {limit}. The rows after it were read and dropped", other = "{result}: only its first {count} rows are kept, as its temporary file reached its limit of {limit}. The rows after them were read and dropped" }
+"results.cut_failed" = { one = "{result}: only its first {count} row is kept, as its temporary file could not be written ({error}). The rows after it were read and dropped", other = "{result}: only its first {count} rows are kept, as its temporary file could not be written ({error}). The rows after them were read and dropped" }
 "results.read_failed" = "Could not read the result's rows from its temporary file ({error})"
 "results.paging_closed" = { one = "Showing {count} row · paging closed after idle: re-run to load more", other = "Showing {count} rows · paging closed after idle: re-run to load more" }
 "tab.close.title" = "Close this tab?"
