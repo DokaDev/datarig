@@ -496,8 +496,15 @@ impl App {
 
     /// The step that waited for the table or the start of the file goes on.
     fn import_went_on(&mut self) {
-        if self.import.as_deref_mut().is_some_and(|i| std::mem::take(&mut i.go_on)) {
-            self.import_next();
+        let Some(i) = self.import.as_deref_mut() else { return };
+        if !std::mem::take(&mut i.go_on) {
+            return;
+        }
+        // What was read is taken as it is: only a key reads a file that failed again.
+        match i.step {
+            Step::File => self.import_file_read(),
+            Step::Columns => self.import_check(),
+            Step::Check | Step::Run | Step::Ended => {}
         }
     }
 
@@ -506,8 +513,13 @@ impl App {
         let Some(i) = self.import.as_deref_mut() else { return };
         // A key asks for another try: the table may be another one, or the server back.
         if i.step == Step::File && matches!(i.about, Table::Refused(_)) {
-            i.go_on = true;
-            return self.import_read_table();
+            if self.import_look() {
+                if let Some(i) = self.import.as_deref_mut() {
+                    i.go_on = true;
+                }
+                self.import_read_table();
+            }
+            return;
         }
         match i.step {
             Step::File => self.import_file_done(),
@@ -539,9 +551,13 @@ impl App {
 
     /// The file's step is done: once its start and the table are read, the columns.
     fn import_file_done(&mut self) {
-        if !self.import_look() {
-            return;
+        if self.import_look() {
+            self.import_file_read();
         }
+    }
+
+    /// The columns, when the start of the file and the table were read; else what is missing.
+    fn import_file_read(&mut self) {
         let Some(i) = self.import.as_deref_mut() else { return };
         match &i.form.head {
             // Being read: this step goes on with the answer.

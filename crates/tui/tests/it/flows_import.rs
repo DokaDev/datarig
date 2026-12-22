@@ -476,6 +476,25 @@ fn the_delimiter_is_found_and_the_options_read_the_file_again() {
     assert_eq!(i.mapping.as_ref().unwrap().pairs().count(), 5, "by place");
 }
 
+/// A file that cannot be read says why at once, also when `Enter` on its path was to go on; it is read
+/// again only by another key.
+#[test]
+fn a_file_that_cannot_be_read_says_why_and_is_read_again_by_a_key() {
+    let mut s = shop(Lang::En, "unreadable");
+    s.open(table());
+    s.h.type_text("~/users.csv");
+    s.h.key(KeyCode::Enter);
+    s.until("the answer", |h| h.app.import().unwrap().form.head.is_some());
+    s.says("The file could not be opened:");
+    s.file("users.csv", "id,email\n1,a@x\n2\n");
+    s.h.key(KeyCode::Enter);
+    s.until("the answer", |h| h.app.import().unwrap().form.head.is_some());
+    s.says("Line 3: 1 values, where the first line has 2");
+    s.file("users.csv", USERS);
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+}
+
 #[test]
 fn a_hidden_import_counts_on_and_says_how_it_ended() {
     let mut s = shop(Lang::En, "hidden");
