@@ -168,6 +168,26 @@ pub trait EditSql {
     /// Insert one row into `t` with `cells` (column, SQL value); the other columns take their
     /// defaults (none given: every column does).
     fn insert(&self, t: &TableRef, cells: &[(&TableColumn, String)]) -> String;
+
+    /// An `INSERT` of several rows into `t` that gives each of `columns` (one at least) a value: the
+    /// text before the rows and after them. A row is its SQL values in parentheses, with a comma
+    /// between two rows. The statement answers the columns `back` of each row as stored, in the
+    /// rows' order; `None` when there are some and the format has no such answer.
+    fn insert_rows(&self, t: &TableRef, columns: &[&TableColumn], back: &[&TableColumn]) -> Option<(String, String)>;
+
+    /// The most rows such a statement has: the server takes no more, or takes them slower.
+    fn most_rows(&self) -> usize;
+}
+
+/// [`EditSql::insert_rows`] for a format that answers no column of the rows.
+fn plain_rows(
+    f: &dyn EditSql,
+    t: &TableRef,
+    columns: &[&TableColumn],
+    back: &[&TableColumn],
+) -> Option<(String, String)> {
+    let names: Vec<String> = columns.iter().map(|c| f.column(&c.column.name)).collect();
+    back.is_empty().then(|| (format!("INSERT INTO {} ({}) VALUES ", f.table(t), names.join(", ")), String::new()))
 }
 
 /// The SQL of format `f`: one writer per format, chosen here and nowhere else.

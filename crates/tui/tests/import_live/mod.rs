@@ -1,0 +1,695 @@
+//! What the rows of a file become in a real table (#362), shared by the `integration_*` targets of
+//! each engine (each includes this file with `#[path]`): whatever value the checks take is there
+//! afterwards as the file has it, alone in a statement and among others, and what an export wrote
+//! goes back in. The statements are those of the import; the transaction around them is not.
+
+#![allow(dead_code)]
+
+use datarig_core::driver::structure::TableStructure;
+use datarig_core::driver::{
+    ColumnMeta, ConnectOptions, DbCommand, DbEvent, Driver, EditFormat, PagingMode, Session, SessionRole, TxRule,
+    ValueKind,
+};
+use datarig_core::edit::{CheckedBy, EditSql, TableColumn, TableRef, format, unsure_numbers};
+use datarig_core::import::{Checker, Line, Mapping, Row, Statement, Statements, Target, TargetColumn};
+use datarig_core::profile::ConnectionConfig;
+use datarig_core::sql::dialect::Dialect;
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+/// Texts a file may hold, each tried in a column of every type: the ends of the ranges, values with
+/// more digits than a type keeps, other ways to write a value, and words of other types.
+const TEXTS: &[&str] = &[
+    "",
+    " ",
+    "a",
+    "abc",
+    "ABC",
+    "abc ",
+    "abc  ",
+    " abc",
+    "a,b",
+    "b,a",
+    "a,a",
+    "'",
+    "''",
+    "a'b",
+    "a\"b",
+    "\\",
+    "a\\b",
+    "a\tb",
+    "a\nb",
+    "a\r\nb",
+    "a\0b",
+    "\u{e9}",
+    "\u{e9}\u{e9}\u{e9}\u{e9}",
+    "\u{d55c}\u{ae00}",
+    "\u{1f600}",
+    "\u{1f600}\u{1f600}\u{1f600}",
+    "/*! x */",
+    "$1",
+    "?",
+    "%s",
+    "--",
+    "NULL",
+    "null",
+    "default",
+    "now",
+    "today",
+    "infinity",
+    "-infinity",
+    "NaN",
+    "Infinity",
+    "-Infinity",
+    "inf",
+    "Inf",
+    "nan",
+    "0",
+    "-0",
+    "+0",
+    "0.0",
+    "-0.0",
+    "1",
+    "+1",
+    "007",
+    "-1",
+    "2",
+    "5",
+    " 5",
+    "5 ",
+    "1.5",
+    "1.50",
+    ".5",
+    "5.",
+    "-1.5",
+    "1.239",
+    "1.2345",
+    "1.23456",
+    "1.005",
+    "2.675",
+    "1e3",
+    "1E-3",
+    "1.5e3",
+    "1e-7",
+    "1e400",
+    "-1e400",
+    "1e-400",
+    "1,234.5",
+    "$1.50",
+    "12.34.5",
+    "127",
+    "128",
+    "-128",
+    "-129",
+    "255",
+    "256",
+    "32767",
+    "32768",
+    "-32768",
+    "-32769",
+    "65535",
+    "65536",
+    "8388607",
+    "8388608",
+    "-8388609",
+    "16777215",
+    "16777216",
+    "16777217",
+    "2147483647",
+    "2147483648",
+    "-2147483648",
+    "-2147483649",
+    "4294967295",
+    "4294967296",
+    "9007199254740993",
+    "9223372036854775807",
+    "9223372036854775808",
+    "-9223372036854775808",
+    "-9223372036854775809",
+    "18446744073709551615",
+    "18446744073709551616",
+    "214748.3647",
+    "214748.3648",
+    "922337203685477.5807",
+    "922337203685477.5808",
+    "-922337203685477.5808",
+    "12345678901234567890123456789012345678",
+    "123456789012345678901234567890123456789",
+    "0.1",
+    "0.3",
+    "0.12345678901234567",
+    "0.1234567890123456789",
+    "123456.789",
+    "99999999.99",
+    "100000000.00",
+    "3.4028235e38",
+    "3.5e38",
+    "1.7976931348623157e308",
+    "1.8e308",
+    "5e-324",
+    "1e-45",
+    "0x",
+    "0x4",
+    "0x41",
+    "\\x",
+    "\\x41",
+    "0xAB",
+    "0xab",
+    "0XAB",
+    "0x4142",
+    "0x414243",
+    "0x41424344",
+    "0x4142434445",
+    "0x41424300",
+    "b'101'",
+    "b'00000101'",
+    "b'1'",
+    "101",
+    "B'1'",
+    "true",
+    "TRUE",
+    "True",
+    "t",
+    "T",
+    "f",
+    "false",
+    "FALSE",
+    "yes",
+    "on",
+    "y",
+    "1901",
+    "1900",
+    "2155",
+    "2156",
+    "70",
+    "00",
+    "0000",
+    "+821012345678",
+    "1e300",
+    "2026",
+    "2026-01-02",
+    "2026-1-2",
+    "2026-02-30",
+    "2024-02-29",
+    "2023-02-29",
+    "0001-01-01",
+    "0000-00-00",
+    "2026-00-10",
+    "9999-12-31",
+    "10000-01-01",
+    "01/02/2026",
+    "20260102",
+    "2026-01-02 00:00:00",
+    "2026-01-02 03:04:05",
+    "2026-01-02T03:04:05",
+    "2026-01-02t03:04:05",
+    "2026-01-02T03:04:05Z",
+    "2026-01-02 03:04:05z",
+    "2026-01-02 03:04:05+09",
+    "2026-01-02T03:04:05+09:00",
+    "2026-01-02 03:04:05 +09:00",
+    "2026-01-02 03:04:05-03:30",
+    "2026-01-02 03:04:05+15:00",
+    "2026-01-02 03:04:05+0900",
+    "2026-01-02 03:04:05 KST",
+    "2026-01-02 03:04:05.1",
+    "2026-01-02 03:04:05.100000000",
+    "2026-01-02 03:04:05.003",
+    "2026-01-02 03:04:05.123",
+    "2026-01-02 03:04:05.123456",
+    "2026-01-02 03:04:05.1234567",
+    "2026-01-02 03:04:05.999",
+    "2026-01-02 03:04:59.6",
+    "2026-01-02 23:59:59.9999995",
+    "2026-01-02 24:00:00",
+    "2026-01-02 23:59:60",
+    "2026-01-02 03:04",
+    "2026-01-02 03:04:00",
+    "1752-12-31 00:00:00",
+    "1753-01-01 00:00:00",
+    "1899-12-31 00:00:00",
+    "1900-01-01 00:00:00",
+    "2079-06-06 23:59:00",
+    "2079-06-07 00:00:00",
+    "9999-12-31 23:59:59",
+    "9999-12-31 23:59:59.999",
+    "1969-12-31 23:59:59",
+    "1970-01-01 00:00:01",
+    "2038-01-19 03:14:07",
+    "2038-01-19 03:14:08",
+    "0044-03-15 BC",
+    "03:04:05",
+    "3:4:5",
+    "03:04",
+    "03:04:05.5",
+    "03:04:05.1234567",
+    "23:59:59.9999999",
+    "24:00:00",
+    "25:00:00",
+    "838:59:59",
+    "839:00:00",
+    "-01:00:00",
+    "1 10:00:00",
+    "03:04:05+09",
+    "03:04:05Z",
+    "03:04:05-03:30",
+    "1 day",
+    "1 mon",
+    "P1D",
+    "{}",
+    "{1,2}",
+    "{a}",
+    "[1,2)",
+    "[]",
+    "[1, 2.5, \"x\"]",
+    "{\"a\": 1}",
+    "{\"a\":1,\"a\":2}",
+    "{\"b\":1,\"a\":[true,null,1e2]}",
+    "{a:1}",
+    "[1,]",
+    "\"x\"",
+    "[0.1, 123456789012345678901234567890]",
+    "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+    "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11",
+    "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11x",
+    "{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}",
+    "a0eebc999c0b4ef8bb6d6bb9bd380a11",
+    "::1",
+    "10.0.0.1",
+    "10.0.0.1/8",
+    "<a/>",
+    "<a  b='1'></a>",
+];
+
+/// A server and the engine's own names for what the tests need of it.
+pub struct Server<'a> {
+    pub driver: &'a dyn Driver,
+    pub cfg: ConnectionConfig,
+    pub format: EditFormat,
+    /// The dialect of the session after `start` ran.
+    pub d: Dialect,
+    /// The schema the tables are made in (as the catalogue names it).
+    pub schema: &'a str,
+    /// MySQL's and MariaDB's `FLOAT`.
+    pub single_is_shown_short: bool,
+    /// Statements the session runs first.
+    pub start: &'a [&'a str],
+}
+
+type Rows = Vec<Vec<Option<String>>>;
+
+struct Conn {
+    session: Session,
+    rx: UnboundedReceiver<DbEvent>,
+    id: u64,
+}
+
+impl Conn {
+    async fn open(s: &Server<'_>, role: SessionRole) -> Self {
+        let (events, rx) = unbounded_channel();
+        let session = s.driver.connect(&s.cfg, role, ConnectOptions::new(5_000, role, "it-import"), events);
+        let mut c = Self { session, rx, id: 0 };
+        loop {
+            match c.next().await {
+                DbEvent::Connected => return c,
+                DbEvent::ConnectFailed { error, .. } => panic!("connect: {error:?}"),
+                _ => {}
+            }
+        }
+    }
+
+    async fn next(&mut self) -> DbEvent {
+        tokio::time::timeout(Duration::from_secs(60), self.rx.recv()).await.expect("in time").expect("an event")
+    }
+
+    /// The columns and the rows of `sql`, all of them on one page, or the server's words.
+    async fn run(&mut self, sql: &str) -> Result<(Vec<ColumnMeta>, Rows), String> {
+        self.id += 1;
+        let id = self.id;
+        let statements = vec![sql.to_string()];
+        let (paging, tx) = (PagingMode::Hold, TxRule::Auto);
+        self.session.send(DbCommand::Execute { id, statements, paging, tx, max_rows: None });
+        loop {
+            match self.next().await {
+                DbEvent::Page { id: i, columns, rows, more, .. } if i == id => {
+                    assert!(!more, "more rows than a page: {sql:.200}");
+                    return Ok((columns.unwrap_or_default(), rows));
+                }
+                DbEvent::Done { id: i, .. } if i == id => return Ok(Default::default()),
+                DbEvent::Failed { id: i, error, .. } if i == id => return Err(format!("{error:?}")),
+                _ => {}
+            }
+        }
+    }
+
+    async fn must(&mut self, sql: &str) -> Rows {
+        self.run(sql).await.unwrap_or_else(|e| panic!("{sql:.300}: {e}")).1
+    }
+
+    async fn structure(&mut self, t: &TableRef) -> TableStructure {
+        self.session.send(DbCommand::LoadStructure { schema: t.schema.clone(), table: t.name.clone() });
+        loop {
+            if let DbEvent::Structure { result, .. } = self.next().await {
+                return *result.unwrap_or_else(|e| panic!("the structure of {t:?}: {e:?}"));
+            }
+        }
+    }
+}
+
+/// The two sessions the tests use, and the engine's SQL.
+pub struct Live<'a> {
+    server: Server<'a>,
+    query: Conn,
+    meta: Conn,
+    sql: Box<dyn EditSql>,
+}
+
+impl<'a> Live<'a> {
+    pub async fn open(server: Server<'a>) -> Live<'a> {
+        let (mut query, meta) =
+            (Conn::open(&server, SessionRole::Query).await, Conn::open(&server, SessionRole::Meta).await);
+        for sql in server.start {
+            query.must(sql).await;
+        }
+        let sql = format(server.format);
+        Live { server, query, meta, sql }
+    }
+
+    pub async fn run(&mut self, sql: &str) -> Rows {
+        self.query.must(sql).await
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        self.server.d
+    }
+
+    /// Column `at` of table `name`, as the checks see it.
+    pub async fn column(&mut self, name: &str, at: usize) -> TableColumn {
+        let t = self.table(name);
+        self.import_into(t).await.columns.swap_remove(at).column
+    }
+
+    fn table(&self, name: &str) -> TableRef {
+        TableRef { schema: self.server.schema.into(), name: name.into() }
+    }
+
+    /// A new table `name` of a number `n` and a column `v` of type `ty`, as the import sees it.
+    async fn target(&mut self, name: &str, ty: &str) -> Target {
+        let t = self.table(name);
+        self.query.must(&format!("CREATE TABLE {} (n int NOT NULL PRIMARY KEY, v {ty})", self.sql.table(&t))).await;
+        self.import_into(t).await
+    }
+
+    /// Table `t` as the import sees it: its structure, and the empty read of its columns.
+    async fn import_into(&mut self, t: TableRef) -> Target {
+        let s = self.meta.structure(&t).await;
+        let read = Target::read(&t, &s, &*self.sql);
+        let (columns, rows) = self.query.run(&read).await.unwrap_or_else(|e| panic!("{read}: {e}"));
+        assert_eq!(rows, Rows::new(), "{read}");
+        let target = Target::new(t.clone(), &s, &columns, &*self.sql).unwrap_or_else(|e| panic!("{t:?}: {e:?}"));
+        let again = self.meta.structure(&t).await;
+        assert!(target.still(&again, &*self.sql), "the same table reads as another: {s:?} {again:?}");
+        target
+    }
+
+    async fn drop(&mut self, name: &str) {
+        let t = self.sql.table(&self.table(name));
+        self.query.must(&format!("DROP TABLE {t}")).await;
+    }
+
+    /// The rows of table `name` by their number.
+    async fn shown(&mut self, name: &str, ty: &str) -> Rows {
+        let t = self.sql.table(&self.table(name));
+        // MySQL shows a `FLOAT` with six digits, and computes with all of it.
+        let v = if ty == "float" && self.server.single_is_shown_short { "v + 0e0" } else { "v" };
+        self.query.must(&format!("SELECT n, {v} FROM {t} ORDER BY n")).await
+    }
+
+    /// Whatever value of [`TEXTS`] the checks take for a column of each of `types` is there as it is
+    /// in the file, put in one by one and all in one statement: what is not so, in words. A value
+    /// the server refuses is one the checks should have found: each is in the answer, unless
+    /// `refused` says that the checks cannot know.
+    pub async fn taken_values_are_kept(
+        &mut self,
+        prefix: &str,
+        types: &[&str],
+        refused: &dyn Fn(&str, &str) -> bool,
+    ) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for (i, ty) in types.iter().enumerate() {
+            let name = format!("{prefix}{i}");
+            let target = self.target(&name, ty).await;
+            let v = target.columns[1].clone();
+            if let Err(why) = v.takes() {
+                wrong.push(format!("{ty}: not filled: {why:?}"));
+                self.drop(&name).await;
+                continue;
+            }
+            let sql = format(self.server.format);
+            let mut checker =
+                Checker::new(self.server.d, &*sql, &target, &Mapping::by_place(2, &target), None).unwrap();
+            let mut taken: Vec<(&str, Line)> = Vec::new();
+            for (n, text) in (1u64..).zip(TEXTS) {
+                let row = Row { number: n, line: n, values: vec![Some(n.to_string()), Some(text.to_string())] };
+                taken.extend(checker.line(&row).map(|l| (*text, l)));
+            }
+            // One by one: which the server refuses.
+            let mut kept = Vec::new();
+            for (text, line) in taken {
+                let s = one(&checker, &target, line.clone());
+                match self.query.run(&s.sql).await {
+                    Ok(_) => kept.push((text, line)),
+                    Err(_) if v.checked_by == CheckedBy::Server => {}
+                    Err(_) if refused(ty, text) => {}
+                    Err(e) => wrong.push(format!("{ty} {text:?}: taken, and refused by the server: {e:.160}")),
+                }
+            }
+            let alone = self.shown(&name, ty).await;
+            // All in one statement: the same rows.
+            let t = self.sql.table(&target.table);
+            self.query.must(&format!("DELETE FROM {t}")).await;
+            let mut many = Statements::new(&checker, &target);
+            let mut all: Vec<Statement> = kept.iter().filter_map(|(_, l)| many.push(l.clone())).collect();
+            all.extend(many.end());
+            for s in &all {
+                if let Err(e) = self.query.run(&s.sql).await {
+                    wrong.push(format!("{ty}: {} rows in one statement: {e:.200}", s.rows));
+                }
+            }
+            let together = self.shown(&name, ty).await;
+            for (a, b) in alone.iter().zip(&together).filter(|(a, b)| a != b) {
+                wrong.push(format!("{ty}: alone {a:?}, among others {b:?}"));
+            }
+            if alone.len() != kept.len() || together.len() != kept.len() {
+                wrong.push(format!("{ty}: {} rows sent, {} and {} there", kept.len(), alone.len(), together.len()));
+            }
+            // As the file has it. What only the server can judge is compared as it says.
+            let single = self.server.single_is_shown_short;
+            if v.checked_by == CheckedBy::App {
+                for ((text, _), row) in kept.iter().zip(&alone) {
+                    let got = row[1].as_deref();
+                    // MySQL may change these, and the review says so.
+                    let unsure = !unsure_numbers(self.server.d, &v.column, text).is_empty();
+                    if !unsure && got.map(|g| meaning(&v, g, single)) != Some(meaning(&v, text, single)) {
+                        wrong.push(format!("{ty} {text:?}: stored as {got:?}"));
+                    }
+                }
+            }
+            println!("{ty}: {} of {} taken", kept.len(), TEXTS.len());
+            self.drop(&name).await;
+        }
+        wrong
+    }
+
+    /// Values made on the server (`cases`: a type and SQL expressions of it), shown as an export
+    /// writes them, go into a second table and are the same there. `text`: SQL that is the server's
+    /// own text of column `v`, for the types only the server can judge.
+    pub async fn exported_values_come_back(
+        &mut self,
+        prefix: &str,
+        cases: &[(&str, &[&str])],
+        text: Option<&str>,
+    ) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for (i, (ty, values)) in cases.iter().enumerate() {
+            let (from, to) = (format!("{prefix}a{i}"), format!("{prefix}b{i}"));
+            self.target(&from, ty).await;
+            let t = self.sql.table(&self.table(&from));
+            for (n, value) in (1..).zip(*values) {
+                self.query.must(&format!("INSERT INTO {t} (n, v) VALUES ({n}, {value})")).await;
+            }
+            let file = self.shown(&from, ty).await;
+            let target = self.target(&to, ty).await;
+            let sql = format(self.server.format);
+            let checker = Checker::new(self.server.d, &*sql, &target, &Mapping::by_place(2, &target), None);
+            let mut checker = checker.unwrap_or_else(|e| panic!("{ty}: {e:?} ({:?})", target.columns[1].takes()));
+            let mut statements = Statements::new(&checker, &target);
+            let mut sent = Vec::new();
+            for (n, values) in (1u64..).zip(&file) {
+                let row = Row { number: n, line: n, values: values.clone() };
+                match checker.line(&row) {
+                    Some(line) => sent.extend(statements.push(line)),
+                    None => wrong.push(format!("{ty}: {:?} is not taken: {:?}", values[1], checker.found.problems)),
+                }
+            }
+            sent.extend(statements.end());
+            let into = self.sql.table(&self.table(&to));
+            for s in sent {
+                if let Err(e) = self.query.run(&s.sql).await {
+                    wrong.push(format!("{ty}: {e:.200}"));
+                } else if let (false, Some(text)) = (s.back.is_empty(), text) {
+                    let stored = self.query.must(&format!("SELECT {text} FROM {into} ORDER BY n")).await;
+                    if let Err(e) = s.stored_as_sent(&stored) {
+                        wrong.push(format!("{ty}: {e:?}"));
+                    }
+                }
+            }
+            let back = self.shown(&to, ty).await;
+            for (a, b) in file.iter().zip(&back).filter(|(a, b)| a != b) {
+                wrong.push(format!("{ty}: exported {a:?}, back as {b:?}"));
+            }
+            self.drop(&from).await;
+            self.drop(&to).await;
+        }
+        wrong
+    }
+}
+
+/// A statement of one row.
+fn one(c: &Checker, t: &Target, line: Line) -> Statement {
+    let mut s = Statements::new(c, t);
+    assert!(s.push(line).is_none());
+    s.end().unwrap()
+}
+
+/// What `text` says as a value of column `c`, the same for two ways to write one value: worked out
+/// here, apart from the checks this is to test.
+fn meaning(c: &TargetColumn, text: &str, single_float: bool) -> String {
+    let ty = c.column.column.checked_type().to_ascii_lowercase();
+    match c.column.kind {
+        // Single precision, shown with the digits of a double.
+        ValueKind::Float if ty == "real" || (ty == "float" && single_float) => {
+            text.parse::<f32>().map_or_else(|_| text.into(), |f| format!("{:e}", f + 0.0))
+        }
+        ValueKind::Integer | ValueKind::Decimal | ValueKind::Float => number(text).unwrap_or_else(|| text.into()),
+        ValueKind::Bool => match text.to_ascii_lowercase().as_str() {
+            "true" | "t" | "1" => "yes".into(),
+            "false" | "f" | "0" => "no".into(),
+            _ => format!("not a boolean: {text}"),
+        },
+        ValueKind::Date | ValueKind::Time | ValueKind::Timestamp | ValueKind::TimestampTz => moment(text),
+        ValueKind::Interval => span(text),
+        ValueKind::Bytes => {
+            let hex = text.strip_prefix("\\x").or_else(|| text.get(2..)).unwrap_or(text);
+            hex.to_ascii_uppercase()
+        }
+        ValueKind::Bit => {
+            let digits = text.trim_start_matches("b'").trim_end_matches('\'');
+            // MySQL's are a number; PostgreSQL's a string of bits.
+            if text.starts_with('b') { digits.trim_start_matches('0').into() } else { digits.into() }
+        }
+        ValueKind::Json => json(text),
+        _ if ty == "uuid" || ty == "uniqueidentifier" => text.trim_matches(['{', '}']).to_ascii_lowercase(),
+        // Its labels in any order.
+        _ if ty.starts_with("set(") => {
+            let mut labels: Vec<&str> = text.split(',').collect();
+            labels.sort_unstable();
+            labels.dedup();
+            labels.join(",")
+        }
+        // Padded with spaces, or shown without them.
+        _ if ["char(", "character(", "nchar("].iter().any(|t| ty.starts_with(t)) => text.trim_end_matches(' ').into(),
+        // SQLite's columns of numbers keep one by its value.
+        _ if ["num", "dec", "bool", "json"].iter().any(|t| ty.contains(t)) => {
+            number(text.trim()).unwrap_or_else(|| text.into())
+        }
+        _ => text.into(),
+    }
+}
+
+/// JSON with its numbers by their value, without blanks and in one order of members.
+fn json(text: &str) -> String {
+    let quoted = text.split('"').enumerate().map(|(i, part)| match i % 2 {
+        // Outside quotes (no text here has a quote in one): numbers as text of their value.
+        0 => {
+            let numeric = |c: char| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-');
+            let mut out = String::new();
+            let mut rest = part;
+            while let Some(i) = rest.find(|c: char| c.is_ascii_digit() || c == '-') {
+                let n = rest[i..].find(|c| !numeric(c)).map_or(rest.len(), |n| i + n);
+                out += &rest[..i];
+                out += &format!("\"{}\"", number(&rest[i..n]).unwrap_or_else(|| rest[i..n].into()));
+                rest = &rest[n..];
+            }
+            out + rest
+        }
+        _ => part.to_string(),
+    });
+    let text = quoted.collect::<Vec<_>>().join("\"");
+    serde_json::from_str::<serde_json::Value>(&text).map_or(text, |v| v.to_string())
+}
+
+/// A number as its sign, its digits and the power of ten of the last one.
+fn number(text: &str) -> Option<String> {
+    let (sign, rest) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text.strip_prefix('+').unwrap_or(text)),
+    };
+    let (mantissa, exp) = rest.split_once(['e', 'E']).unwrap_or((rest, "0"));
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{int}{frac}");
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let short = digits.trim_end_matches('0');
+    let power = exp.parse::<i64>().ok()? - frac.len() as i64 + (digits.len() - short.len()) as i64;
+    let short = short.trim_start_matches('0');
+    Some(if short.is_empty() { "0".into() } else { format!("{sign}{short}e{power}") })
+}
+
+/// A date, a time of day or both, as numbers: fractions without the zeros at their end, an instant
+/// at its offset from UTC in minutes since the first day.
+fn moment(text: &str) -> String {
+    let at = |s: &str| -> Option<(i64, String)> {
+        let (clock, frac) = s.split_once('.').unwrap_or((s, ""));
+        let f: Vec<i64> = clock.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        let [h, m, s] = f[..] else { return None };
+        Some((h * 60 + m, format!("{s}.{}", frac.trim_end_matches('0'))))
+    };
+    let days = |s: &str| -> Option<i64> {
+        let f: Vec<i64> = s.split('-').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        let [y, m, d] = f[..] else { return None };
+        let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+        Some(365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (m * 306 + 5) / 10 + d)
+    };
+    let text = text.strip_suffix('Z').map_or(text.to_string(), |t| format!("{t}+00")).replace(['T', 't'], " ");
+    let (date, time) = match text.split_once(' ') {
+        Some((d, t)) => (Some(d), t),
+        None if text.contains(':') => (None, text.as_str()),
+        None => return days(&text).map_or(text.clone(), |d| format!("day {d}")),
+    };
+    let time = time.replace(' ', "");
+    let (clock, offset) = time.find(['+', '-']).map_or((time.as_str(), None), |i| (&time[..i], Some(&time[i..])));
+    let offset_minutes = offset.and_then(|o| {
+        let (h, m) = o[1..].split_once(':').unwrap_or((&o[1..], "0"));
+        let n = h.parse::<i64>().ok()? * 60 + m.parse::<i64>().ok()?;
+        Some(if o.starts_with('-') { -n } else { n })
+    });
+    match (date.map(days), at(clock)) {
+        (Some(None), _) | (_, None) => text,
+        // An instant; a time of day keeps its offset.
+        (Some(Some(d)), Some((m, s))) => format!("{} {s}", d * 1440 + m - offset_minutes.unwrap_or(0)),
+        (None, Some((m, s))) => format!("{m} {s} {offset_minutes:?}"),
+    }
+}
+
+/// MySQL's `TIME` in seconds.
+fn span(text: &str) -> String {
+    let (sign, rest) = text.strip_prefix('-').map_or((1, text), |r| (-1, r));
+    let (days, rest) = rest.split_once(' ').unwrap_or(("0", rest));
+    let (clock, frac) = rest.split_once('.').unwrap_or((rest, ""));
+    let mut f = clock.split(':').map(|p| p.parse::<i64>().unwrap_or(-1));
+    let (h, m, s) = (f.next().unwrap_or(0), f.next().unwrap_or(0), f.next().unwrap_or(0));
+    let seconds = ((days.parse::<i64>().unwrap_or(-1) * 24 + h) * 60 + m) * 60 + s;
+    format!("{}.{}", sign * seconds, frac.trim_end_matches('0'))
+}

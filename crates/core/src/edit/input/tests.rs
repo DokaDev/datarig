@@ -422,7 +422,10 @@ fn uuids_are_hexadecimal_groups() {
     );
     // Other types are the server's to check.
     table(PG, "inet", ValueKind::Other, &[("not an address", OK)]);
-    table(MY, "uuid", ValueKind::Other, &[("x", OK)]);
+    // MariaDB's comes as text.
+    let maria = Dialect::MariaDb(Default::default());
+    let uuid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+    table(maria, "uuid", ValueKind::Text, &[(uuid, OK), ("x", Err(Invalid::NotUuid)), ("", Err(Invalid::NotUuid))]);
     // SQL Server takes braces, and drops what comes after the digits or the braces.
     let digits = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
     let braces = format!("{{{digits}}}");
@@ -853,7 +856,7 @@ fn sql_server_sized_types_take_no_more_than_their_length() {
 #[test]
 fn other_engines_keep_their_own_lengths() {
     let c = column("varbinary(2)", ValueKind::Bytes, &[]);
-    assert_eq!(check_input(MY, &c, "0x010203"), OK);
+    assert_eq!(check_input(MY, &c, "0x010203"), Err(Invalid::BytesTooLong { max: 2 }));
     let fixed = column("binary(2)", ValueKind::Bytes, &[]);
     assert_eq!(check_input(MY, &fixed, "0x01"), Err(Invalid::Filled { stored: "0x0100".into() }));
     assert_eq!(check_input(MY, &fixed, "0x0100"), OK);
@@ -977,9 +980,13 @@ fn a_value_the_server_would_change_is_told_with_what_it_would_store() {
             ("1.00000001e-7", { Err(Invalid::Rounded { type_name: "real".into(), stored: "1e-7".into() }) }),
         ],
     );
-    for ty in ["", "ANY"] {
-        table(lite, ty, ValueKind::Other, &[("00123", OK), ("12345678901234567.89", OK)]);
-    }
+    table(lite, "", ValueKind::Other, &[("00123", OK), ("12345678901234567.89", OK)]);
+    // `ANY` keeps text in a `STRICT` table only; elsewhere it makes a number of it.
+    let as_number = |stored: &str| Err(Invalid::AsNumber { type_name: "ANY".into(), stored: stored.into() });
+    table(lite, "ANY", ValueKind::Other, &[("001", as_number("1")), ("1.50", as_number("1.5")), ("1", OK), ("a", OK)]);
+    let mut strict = column("ANY", ValueKind::Other, &[]);
+    strict.column.base_type = Some(String::new());
+    assert_eq!([check_input(lite, &strict, "001"), check_input(lite, &strict, "1.50")], [OK, OK]);
     let twice = |ty: &str| Err(Invalid::KeyTwice { type_name: ty.into(), key: "a".into() });
     let (two, long) = (r#"{"a": 1, "a": 2}"#, "[123456789012345678901234567890]");
     table(PG, "jsonb", ValueKind::Json, &[(two, twice("jsonb")), (long, OK), (r#"{"b":1,  "a":2}"#, OK)]);
@@ -1020,5 +1027,75 @@ fn zero_in_an_auto_increment_column_is_told_in_a_new_row_only() {
     }
     for d in [Dialect::MySql(kept), Dialect::MariaDb(kept), PG, MS, Dialect::Sqlite] {
         assert_eq!(check_new(d, &c, "0"), OK, "{d:?}");
+    }
+}
+
+#[test]
+fn mysql_text_and_bytes_fit_their_type() {
+    for (ty, max) in [("tiny", 0xff), ("", 0xffff), ("medium", 0xff_ffff)] {
+        let long = || Err(Invalid::BytesTooLong { max });
+        let n = max as usize;
+        let (fits, over) = (format!("0x{}", "AB".repeat(n)), format!("0x{}", "AB".repeat(n + 1)));
+        table(MY, &format!("{ty}blob"), ValueKind::Bytes, &[(&fits, OK), (&over, long())]);
+        let ty = format!("{ty}text");
+        table(MY, &ty, ValueKind::Text, &[(&"x".repeat(n), OK), (&"x".repeat(n + 1), long())]);
+        // Bytes of UTF-8 count where the column keeps it; else a character is a byte at least.
+        let mut c = column(&ty, ValueKind::Text, &[]);
+        let two = "\u{e9}".repeat(n);
+        assert_eq!(check_input(MY, &c, &two), OK, "{ty}: a character set not known");
+        for (charset, want) in [("latin1", OK), ("utf8mb4", long())] {
+            let name = format!("{charset}_bin");
+            c.column.collation = Some(Collation { name, charset: Some(charset.into()), deterministic: true });
+            assert_eq!(check_input(MY, &c, &two), want, "{ty} {charset}");
+        }
+    }
+    table(MY, "longtext", ValueKind::Text, &[(&"x".repeat(0x1_0000), OK)]);
+}
+
+#[test]
+fn what_a_server_would_refuse_is_said_before_it_is_sent() {
+    const MS: Dialect = Dialect::Mssql;
+    let past = |ty: &str| range(ty);
+    let money = |text, want| table(MS, "money", ValueKind::Decimal, &[(text, want)]);
+    money("922337203685477.5807", OK);
+    money("922337203685477.5808", past("money"));
+    money("-922337203685477.5808", OK);
+    money("-922337203685477.5809", past("money"));
+    money("0", OK);
+    money("0.00010", OK);
+    money("123456789012345678901234567890123456789", past("money"));
+    let small = [("214748.3647", OK), ("214748.3648", past("smallmoney")), ("-214748.3648", OK)];
+    table(MS, "smallmoney", ValueKind::Decimal, &small);
+    table(MS, "time(0)", ValueKind::Time, &[("23:59:59", OK), ("24:00:00", Err(Invalid::NotTime))]);
+    table(PG, "time without time zone", ValueKind::Time, &[("24:00:00", OK)]);
+    let digits = Err(Invalid::TooPrecise { digits: 3 });
+    let old = [
+        ("1753-01-01 00:00:00", OK),
+        ("1752-12-31 23:59:59", past("datetime")),
+        ("2026-01-02 03:04:05.1000", digits),
+        ("2026-01-02 03:04:05.100", OK),
+    ];
+    table(MS, "datetime", ValueKind::Timestamp, &old);
+    let minutes = [
+        ("1900-01-01 00:00:00", OK),
+        ("1899-12-31 00:00:00", past("smalldatetime")),
+        ("2079-06-06 23:59:00", OK),
+        ("2079-06-07 00:00:00", past("smalldatetime")),
+    ];
+    table(MS, "smalldatetime", ValueKind::Timestamp, &minutes);
+    let no = || Err(Invalid::NotTimestamp);
+    let offsets = [
+        ("2026-01-02 03:04:05+14:00", OK),
+        ("2026-01-02 03:04:05-14", OK),
+        ("2026-01-02 03:04:05+14:01", no()),
+        ("2026-01-02 03:04:05+15", no()),
+    ];
+    table(MS, "datetimeoffset(0)", ValueKind::TimestampTz, &offsets);
+    table(MY, "float", ValueKind::Float, &[("3.4e38", OK), ("3.4028235e38", past("float"))]);
+    let hours = [("838:59:59", OK), ("839:00:00", past("time")), ("34 22:00:00", OK), ("34 23:00:00", past("time"))];
+    table(MY, "time", ValueKind::Interval, &hours);
+    for (d, want) in [(PG, Err(Invalid::Nul)), (MY, OK), (MS, OK), (Dialect::Sqlite, OK)] {
+        let c = if d == MS { mssql_text("nvarchar(9)", None) } else { column("text", ValueKind::Text, &[]) };
+        assert_eq!(check_input(d, &c, "a\0b"), want, "{d:?}");
     }
 }

@@ -11,7 +11,7 @@ fn formats() -> [EditFormat; 5] {
 fn col(name: &str) -> StructureColumn {
     StructureColumn {
         name: name.into(),
-        type_name: "integer".into(),
+        type_name: "bigint".into(),
         not_null: false,
         default: None,
         fill: ColumnFill::Default,

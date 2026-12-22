@@ -21,6 +21,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 #[path = "follow_live/mod.rs"]
 mod follow_live;
+#[path = "import_live/mod.rs"]
+mod import_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
 #[path = "stored_live/mod.rs"]
@@ -2276,4 +2278,98 @@ async fn a_statement_past_the_store_limit_runs_to_its_end() {
     setup(&url, &drops).await;
     let _ = std::fs::remove_dir_all(&state);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a file holds is in the table afterwards as it is (#362): every value the import's checks take
+/// for a column of each type, put in alone and among others, and what an export wrote. Makes tables
+/// `dbo.zz_import_…` and types `dbo.zz_import_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_values_an_import_takes_are_stored_as_they_are() {
+    let Some(url) = url("the_values_an_import_takes_are_stored_as_they_are") else { return };
+    let _schema = SCHEMA.write().await;
+    let cfg = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let tables = "DECLARE @sql nvarchar(max) = N''; SELECT @sql += N'DROP TABLE dbo.' + QUOTENAME(name) + N';' \
+                  FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo') AND name LIKE N'zz[_]import[_]%'; EXEC (@sql)";
+    let drops = [tables, "DROP TYPE IF EXISTS dbo.zz_import_code", "DROP TYPE IF EXISTS dbo.zz_import_price"];
+    setup(&url, &drops).await;
+    setup(
+        &url,
+        &["CREATE TYPE dbo.zz_import_code FROM nvarchar(3)", "CREATE TYPE dbo.zz_import_price FROM decimal(6,2)"],
+    )
+    .await;
+    let mut live = import_live::Live::open(import_live::Server {
+        driver: &datarig_driver_mssql::MssqlDriver,
+        cfg,
+        format: datarig_core::driver::EditFormat::Mssql,
+        d: datarig_core::sql::dialect::Dialect::Mssql,
+        schema: "dbo",
+        single_is_shown_short: false,
+        start: &[],
+    })
+    .await;
+    let types = [
+        "tinyint",
+        "smallint",
+        "int",
+        "bigint",
+        "bit",
+        "decimal(5,2)",
+        "decimal(38,10)",
+        "numeric(38,0)",
+        "money",
+        "smallmoney",
+        "real",
+        "float",
+        "float(24)",
+        "date",
+        "time",
+        "time(0)",
+        "datetime",
+        "smalldatetime",
+        "datetime2",
+        "datetime2(3)",
+        "datetimeoffset",
+        "datetimeoffset(0)",
+        "char(3)",
+        "varchar(3)",
+        "varchar(max)",
+        "nchar(3)",
+        "nvarchar(3)",
+        "nvarchar(max)",
+        "text",
+        "ntext",
+        "sysname NULL",
+        "binary(3)",
+        "varbinary(3)",
+        "varbinary(max)",
+        "image",
+        "uniqueidentifier",
+        "dbo.zz_import_code",
+        "dbo.zz_import_price",
+    ];
+    let mut wrong = live.taken_values_are_kept("zz_import_t", &types, &|_, _| false).await;
+    let cases: [(&str, &[&str]); 12] = [
+        ("decimal(38,10)", &["1234567890123456789012345678", "0.0000000001", "-1.5", "NULL"]),
+        ("money", &["922337203685477.5807", "-922337203685477.5808", "1.5"]),
+        ("real", &["0.1", "3.4028235e38", "1e-45", "16777216"]),
+        ("float", &["0.1", "1.7976931348623157e308", "5e-324", "0.30000000000000004", "123456789.123456789"]),
+        ("bit", &["1", "0", "NULL"]),
+        ("datetime", &["'2026-01-02T03:04:05.997'", "'1753-01-01T00:00:00'"]),
+        ("datetime2", &["'2026-01-02T03:04:05.1234567'"]),
+        ("datetimeoffset", &["'2026-01-02T03:04:05.1234567+09:00'", "'0001-01-01T00:00:00-14:00'"]),
+        ("char(5)", &["'ab'", "''", "'abcde'"]),
+        ("nvarchar(max)", &["REPLICATE(CAST(N'\u{d55c}' AS nvarchar(max)), 9000)", "N''"]),
+        ("varbinary(max)", &["0x", "CAST(REPLICATE(CAST('x' AS varchar(max)), 9000) AS varbinary(max))"]),
+        ("uniqueidentifier", &["NEWID()"]),
+    ];
+    wrong.extend(live.exported_values_come_back("zz_import_", &cases, None).await);
+    drop(live);
+    setup(&url, &drops).await;
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }

@@ -168,3 +168,55 @@ fn money_keeps_the_digits_the_server_shows() {
         assert_eq!(pg_money(sample, "1.239"), None, "{sample}");
     }
 }
+
+/// Which numbers MySQL may change is told by a rule that says too many, never too few: the live test
+/// `mysql_changes_no_json_number_it_was_not_said_of` compares it with a server.
+#[test]
+fn the_json_numbers_mysql_reads_exactly_are_not_said_to_change() {
+    let unsure = |n: &str| match json_unsure(&format!("{{\"a\": [{n}]}}")).as_slice() {
+        [] => false,
+        [one] => one == n,
+        more => panic!("{more:?}"),
+    };
+    for n in [
+        "0",
+        "-0",
+        "0.1",
+        "-1.5",
+        "1e22",
+        "1e-22",
+        "1.5E+3",
+        "123456789.123456",
+        "18446744073709551615",
+        "-9223372036854775808",
+        "9007199254740992e1",
+        "9007199254740.992",
+        "0.0000000000000000000001",
+    ] {
+        assert!(!unsure(n), "{n}");
+    }
+    for n in [
+        "-969221.3102831673",
+        "126.97806930541992",
+        "1e23",
+        "1e-23",
+        "5e-324",
+        "1.7976931348623157e308",
+        "9007199254740993e1",
+        "900719925474.0993",
+        "18446744073709551616",
+        "-9223372036854775809",
+        "1e400",
+        // The zeros at the end are read as digits too.
+        "0.10000000000000000000",
+        "0.00000000000000000000001",
+    ] {
+        assert!(unsure(n), "{n}");
+    }
+    assert_eq!(
+        json_unsure("{\"1e99\": \"1e99\", \"b\": {\"c\": 1e99, \"d\": [1e98]}}").len(),
+        2,
+        "keys and text are none"
+    );
+    assert_eq!(json_unsure("not json 1e99"), Vec::<String>::new());
+}

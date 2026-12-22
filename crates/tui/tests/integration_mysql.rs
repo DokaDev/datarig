@@ -36,6 +36,8 @@ fn env_url(var: &str, test: &str, example: &str) -> Option<String> {
 
 #[path = "follow_live/mod.rs"]
 mod follow_live;
+#[path = "import_live/mod.rs"]
+mod import_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
 #[path = "stored_live/mod.rs"]
@@ -2378,4 +2380,172 @@ async fn a_call_past_the_store_limit_runs_to_its_end() {
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("datarig-it-{tag}")));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What a file holds is in the table afterwards as it is (#362): every value the import's checks take
+/// for a column of each type, put in alone and among others, and what an export wrote. The session is
+/// strict and keeps a 0 in a numbered column, as the import's is. Makes tables of schema
+/// `zz_it_import_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_values_an_import_takes_are_stored_as_they_are() {
+    let Some((url, admin)) = urls("the_values_an_import_takes_are_stored_as_they_are") else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_import_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let _made = Made::make(&admin, &[format!("CREATE DATABASE {s} CHARACTER SET utf8mb4")], &undo).await;
+    let mut live = import_live::Live::open(import_server(&admin, &s, maria)).await;
+    let latin = "varchar(3) CHARACTER SET latin1";
+    let mut types = vec![
+        "tinyint",
+        "tinyint(1)",
+        "tinyint unsigned",
+        "smallint",
+        "mediumint",
+        "int",
+        "int unsigned",
+        "bigint",
+        "bigint unsigned",
+        "year",
+        "decimal(5,2)",
+        "decimal(38,0)",
+        "decimal(10,2) unsigned",
+        "float",
+        "double",
+        "double unsigned",
+        "double(10,2)",
+        "date",
+        "datetime",
+        "datetime(3)",
+        "timestamp NULL",
+        "timestamp(6) NULL",
+        "time",
+        "time(3)",
+        "char(3)",
+        "varchar(3)",
+        latin,
+        "tinytext",
+        "text",
+        "longtext",
+        "set('a','b')",
+        "enum('a','abc','NULL')",
+        "binary(3)",
+        "varbinary(3)",
+        "tinyblob",
+        "blob",
+        "bit(3)",
+        "bit(64)",
+        "json",
+    ];
+    if maria {
+        // Its `json` is text with a check of the server's own.
+        types.retain(|t| *t != "json");
+        types.push("uuid");
+    }
+    let mut wrong = live
+        .taken_values_are_kept("t", &types, &|ty, text| {
+            ty.starts_with("timestamp") || ty.contains("latin1") || (ty == "date" && text.contains("-00"))
+        })
+        .await;
+    let mut cases: Vec<(&str, &[&str])> = vec![
+        ("bigint unsigned", &["18446744073709551615", "0", "NULL"]),
+        ("year", &["2026", "0"]),
+        ("decimal(30,10)", &["12345678901234567890.0123456789", "-1.5"]),
+        ("double", &["0.1", "1.7976931348623157e308", "5e-324", "0.30000000000000004", "1e15", "-0.0"]),
+        ("datetime(6)", &["'2026-01-02 03:04:05.600000'", "'0001-01-01'"]),
+        ("timestamp NULL", &["'2026-01-02 03:04:05'", "NULL"]),
+        ("time(3)", &["'-838:59:58.999'", "'00:00:00'"]),
+        ("char(5)", &["'ab'", "''"]),
+        ("set('a','b')", &["'a,b'", "''"]),
+        ("binary(3)", &["X'01'", "'abc'"]),
+        ("bit(10)", &["5", "1023"]),
+        ("json", &["'{\"a\": [1, 2.5, null, \"\\u00e9\"]}'", "'null'", "'18446744073709551615'"]),
+    ];
+    if maria {
+        cases.push(("uuid", &["'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'"]));
+    }
+    wrong.extend(live.exported_values_come_back("x", &cases, None).await);
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The server of the import's tests, in schema `s`.
+fn import_server<'a>(admin: &str, s: &'a str, maria: bool) -> import_live::Server<'a> {
+    use datarig_core::driver::{EditFormat, MySqlEdit};
+    use datarig_core::sql::dialect::{Dialect, MySqlMode};
+    let mode = MySqlMode { no_auto_value_on_zero: true, ..MySqlMode::default() };
+    let cfg =
+        ConnectionConfig { name: "it".into(), dsn: Some(admin.into()), sslmode: "DISABLED".into(), ..profile(admin) };
+    import_live::Server {
+        driver: &datarig_driver_mysql::MyDriver,
+        cfg,
+        format: if maria { EditFormat::MariaDb } else { EditFormat::MySql(MySqlEdit::default()) },
+        d: if maria { Dialect::MariaDb(mode) } else { Dialect::MySql(mode) },
+        schema: s,
+        single_is_shown_short: true,
+        start: &["SET SESSION sql_mode = CONCAT(@@sql_mode, ',STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO')"],
+    }
+}
+
+/// MySQL's `json` stores some numbers with another last digit, which an import says beforehand
+/// ([`datarig_core::edit::unsure_numbers`]): of 100,000 numbers of all sizes, few digits with large
+/// exponents among them, none changes that was not said. MariaDB keeps the text. Makes a table of
+/// schema `zz_it_json_<pid>` and drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_changes_no_json_number_it_was_not_said_of() {
+    const TEST: &str = "mysql_changes_no_json_number_it_was_not_said_of";
+    let Some((url, admin)) = urls(TEST) else { return };
+    if mariadb(&url).await {
+        return not_on_mariadb(TEST, "its json is text");
+    }
+    let s = format!("zz_it_json_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let made = [format!("CREATE DATABASE {s}"), format!("CREATE TABLE {s}.t (n int PRIMARY KEY, v json)")];
+    let _made = Made::make(&admin, &made, &undo).await;
+    // The same numbers on every run (SplitMix64).
+    let mut state = 362u64;
+    let mut dice = move |below: u64| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (z ^ (z >> 31)) % below
+    };
+    let mut number = move || {
+        let width = 1 + dice(18) as usize;
+        let mut digits: String = (0..width).map(|_| char::from(b'0' + dice(10) as u8)).collect();
+        digits.replace_range(..1, &(1 + dice(9)).to_string());
+        let sign = if dice(2) == 0 { "-" } else { "" };
+        match dice(3) {
+            // A coordinate or an amount: the point somewhere in it.
+            0 if width > 1 => {
+                let at = 1 + dice(width as u64 - 1) as usize;
+                format!("{sign}{}.{}", &digits[..at], &digits[at..])
+            }
+            1 => format!("{sign}{digits}e{}", dice(60) as i64 - 30),
+            // The ends of what a double holds, less the digits.
+            _ => format!("{sign}{digits}e{}", dice(560) as i64 - 290),
+        }
+    };
+    let docs: Vec<Vec<String>> = (0..1000).map(|_| (0..100).map(|_| number()).collect()).collect();
+    let mut live = import_live::Live::open(import_server(&admin, &s, false)).await;
+    let rows: Vec<String> = (1..).zip(&docs).map(|(n, d)| format!("({n}, '[{}]')", d.join(", "))).collect();
+    for some in rows.chunks(100) {
+        live.run(&format!("INSERT INTO {s}.t VALUES {}", some.join(", "))).await;
+    }
+    let stored = live.run(&format!("SELECT v FROM {s}.t ORDER BY n")).await;
+    let column = live.column("t", 1).await;
+    let (mut changed, mut said, mut missed) = (0, 0, Vec::new());
+    for (sent, row) in docs.iter().zip(&stored) {
+        let kept = row[0].as_deref().unwrap().trim_matches(['[', ']']);
+        for (sent, kept) in sent.iter().zip(kept.split(", ")) {
+            let same = sent.parse::<f64>().unwrap().to_bits() == kept.parse::<f64>().unwrap().to_bits();
+            let unsure = !datarig_core::edit::unsure_numbers(live.dialect(), &column, sent).is_empty();
+            changed += usize::from(!same);
+            said += usize::from(unsure);
+            if !same && !unsure {
+                missed.push(format!("{sent} is {kept}"));
+            }
+        }
+    }
+    println!("{changed} of 100,000 numbers changed, {said} were said to");
+    assert!(missed.is_empty(), "{} changed without a word: {:?}", missed.len(), &missed[..missed.len().min(10)]);
+    assert!(changed > 1000, "the server changes some: {changed}");
 }

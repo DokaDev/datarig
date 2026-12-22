@@ -1,0 +1,360 @@
+use super::super::Row;
+use super::super::statements::Statements;
+use super::*;
+use crate::driver::structure::{ColumnFill, RelationKind, StructureColumn, TableStructure};
+use crate::driver::text_style::{DatePart, Dated, reads_same_anywhere};
+use crate::driver::{ArrayElement, ColumnMeta, EditFormat};
+use crate::edit::{TableRef, format};
+use crate::import::NotFilled;
+use crate::sql::dialect::MySqlMode;
+
+const PG: (Dialect, EditFormat) = (Dialect::Postgres, EditFormat::Postgres);
+const MS: (Dialect, EditFormat) = (Dialect::Mssql, EditFormat::Mssql);
+const LITE: (Dialect, EditFormat) = (Dialect::Sqlite, EditFormat::Sqlite);
+
+fn my() -> (Dialect, EditFormat) {
+    (Dialect::MySql(MySqlMode::default()), EditFormat::MySql(Default::default()))
+}
+
+fn maria() -> (Dialect, EditFormat) {
+    (Dialect::MariaDb(MySqlMode::default()), EditFormat::MariaDb)
+}
+
+fn col(name: &str, type_name: &str) -> StructureColumn {
+    StructureColumn {
+        name: name.into(),
+        type_name: type_name.into(),
+        not_null: false,
+        default: None,
+        fill: ColumnFill::Default,
+        enum_labels: Vec::new(),
+        collation: None,
+        invisible: false,
+        base_type: None,
+        money: None,
+    }
+}
+
+fn target(f: EditFormat, columns: Vec<(StructureColumn, ValueKind)>) -> Target {
+    let meta =
+        |(c, kind): &(StructureColumn, ValueKind)| ColumnMeta::new(c.name.clone(), c.type_name.clone(), *kind, None);
+    let read: Vec<_> = columns.iter().map(meta).collect();
+    let columns = columns.into_iter().map(|(c, _)| c).collect();
+    let s = TableStructure { columns, ..TableStructure::new(RelationKind::Table) };
+    Target::new(TableRef { schema: "app".into(), name: "t".into() }, &s, &read, &*format(f)).unwrap()
+}
+
+fn row(number: u64, values: &[Option<&str>]) -> Row {
+    Row { number, line: number + 1, values: values.iter().map(|v| v.map(str::to_string)).collect() }
+}
+
+/// What becomes of `text` in a column: its SQL, or why it is refused.
+fn put(
+    (d, f): (Dialect, EditFormat),
+    c: StructureColumn,
+    kind: ValueKind,
+    text: Option<&str>,
+) -> Result<String, Unfit> {
+    let sql = format(f);
+    let t = target(f, vec![(c, kind)]);
+    let mut checker = Checker::new(d, &*sql, &t, &Mapping::by_place(1, &t), None).unwrap();
+    match checker.line(&row(1, &[text])) {
+        Some(line) => {
+            assert_eq!(checker.found.problem_count, 0);
+            Ok(line.sql.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap().to_string())
+        }
+        None => Err(checker.found.problems.remove(0).why),
+    }
+}
+
+/// The SQL of `text` in a column of type `ty`, which takes it.
+fn sql(e: (Dialect, EditFormat), ty: &str, kind: ValueKind, text: &str) -> String {
+    put(e, col("c", ty), kind, Some(text)).unwrap_or_else(|why| panic!("{ty} {text:?}: {why:?}"))
+}
+
+#[test]
+fn other_ways_to_write_a_value_become_the_one_a_result_shows() {
+    use ValueKind::{Bool, Bytes, Time, Timestamp, TimestampTz};
+    for text in ["true", "TRUE", "t", "T", "1"] {
+        assert_eq!(sql(PG, "boolean", Bool, text), "'true'");
+        assert_eq!(sql(MS, "bit", Bool, text), "1");
+    }
+    for text in ["false", "False", "f", "F", "0"] {
+        assert_eq!(sql(PG, "boolean", Bool, text), "'false'");
+        assert_eq!(sql(MS, "bit", Bool, text), "0");
+    }
+    for text in ["2026-01-02 03:04:05+00", "2026-01-02T03:04:05Z", "2026-01-02 03:04:05 +00", "2026-01-02 03:04:05Z"] {
+        assert_eq!(sql(PG, "timestamp with time zone", TimestampTz, text), "'2026-01-02 03:04:05+00'", "{text}");
+        assert_eq!(sql(MS, "datetimeoffset", TimestampTz, text), "N'2026-01-02T03:04:05+00:00'", "{text}");
+    }
+    assert_eq!(sql(my(), "datetime", Timestamp, "2026-01-02T03:04:05"), "'2026-01-02 03:04:05'");
+    assert_eq!(sql(PG, "time with time zone", Time, "03:04:05Z"), "'03:04:05+00'");
+    for text in ["0xab01", "0XAB01", "\\xAb01"] {
+        assert_eq!(sql(my(), "varbinary(2)", Bytes, text), "X'AB01'");
+        assert_eq!(sql(MS, "varbinary(2)", Bytes, text), "0xAB01");
+        assert_eq!(sql(LITE, "BLOB", Bytes, text), "X'AB01'");
+        assert!(sql(PG, "bytea", Bytes, text).to_lowercase().contains("xab01"));
+    }
+}
+
+#[test]
+fn a_value_that_could_be_read_as_two_is_refused() {
+    use ValueKind::{Bool, Bytes, Date, Timestamp, TimestampTz};
+    let no = |e, ty: &str, kind, text: &str| match put(e, col("c", ty), kind, Some(text)) {
+        Err(Unfit::Invalid(why)) => why,
+        other => panic!("{ty} {text:?}: {other:?}"),
+    };
+    for text in ["yes", "on", "2", "", " true", "tr"] {
+        assert_eq!(no(PG, "boolean", Bool, text), Invalid::NotBool, "{text:?}");
+    }
+    for text in ["01/02/2026", "2026-1-2", "20260102", "2026-01-02 00:00:00", "2026-01-02T00:00:00"] {
+        assert_eq!(no(PG, "date", Date, text), Invalid::NotDate, "{text}");
+        assert_eq!(no(my(), "date", Date, text), Invalid::NotDate, "{text}");
+    }
+    // An offset where the column keeps none, and none where it needs one.
+    for text in ["2026-01-02 03:04:05+09", "2026-01-02T03:04:05Z", "2026-01-02 03:04:05 KST", "2026-01-02 03:04"] {
+        assert_eq!(no(PG, "timestamp without time zone", Timestamp, text), Invalid::NotTimestamp, "{text}");
+        assert_eq!(no(MS, "datetime2", Timestamp, text), Invalid::NotTimestamp, "{text}");
+        assert_eq!(no(my(), "timestamp", TimestampTz, text), Invalid::NotTimestamp, "{text}");
+    }
+    assert_eq!(no(PG, "timestamp with time zone", TimestampTz, "2026-01-02 03:04:05"), Invalid::NotTimestamp);
+    // Text is no bytes, and is not made any.
+    assert_eq!(no(my(), "blob", Bytes, "abc"), Invalid::NotBytes { form: BytesForm::ZeroX });
+    assert_eq!(no(PG, "bytea", Bytes, "abc"), Invalid::NotBytes { form: BytesForm::BackslashX });
+}
+
+/// Text of a text column is never another way to write anything.
+#[test]
+fn text_stays_as_the_file_has_it() {
+    for text in ["TRUE", "2026-01-02T03:04:05Z", "0xab", "007", " a ", "NULL", "", "it's"] {
+        let quoted = text.replace('\'', "''");
+        assert_eq!(sql(PG, "text", ValueKind::Text, text), format!("'{quoted}'"));
+        assert_eq!(sql(LITE, "TEXT", ValueKind::Text, text), format!("'{quoted}'"));
+        // SQLite's numeric affinity would keep it as a number.
+        if text != "007" {
+            assert_eq!(sql(LITE, "DATETIME", ValueKind::Other, text), format!("'{quoted}'"));
+        }
+    }
+}
+
+#[test]
+fn the_dates_that_are_taken_read_the_same_in_any_session() {
+    let texts = [
+        "2026-01-02",
+        "0044-03-15 BC",
+        "10000-01-01",
+        "infinity",
+        "-infinity",
+        "2026-01-02T03:04:05",
+        "03:04:05",
+        "2026-01-02 03:04:05.123456",
+        "2026-01-02T03:04:05Z",
+        "2026-01-02 03:04:05 -03:30",
+        "03:04:05+09",
+        "24:00:00",
+        "0044-03-15 03:04:05 BC",
+        "0044-03-15 03:04:05+00 BC",
+        "01/02/2026",
+        "now",
+        "2 January 2026",
+    ];
+    let types = [
+        ("date", ValueKind::Date, DatePart::Date),
+        ("time without time zone", ValueKind::Time, DatePart::Time),
+        ("time with time zone", ValueKind::Time, DatePart::TimeTz),
+        ("timestamp without time zone", ValueKind::Timestamp, DatePart::Timestamp),
+        ("timestamp with time zone", ValueKind::TimestampTz, DatePart::TimestampTz),
+    ];
+    let mut taken = 0;
+    for (ty, kind, part) in types {
+        for text in texts {
+            let Ok(sql) = put(PG, col("c", ty), kind, Some(text)) else { continue };
+            assert!(reads_same_anywhere(Dated::Of(part), sql.trim_matches('\'')), "{ty} {text}");
+            taken += 1;
+        }
+    }
+    assert!(taken > 15, "{taken}");
+}
+
+#[test]
+fn null_is_refused_where_the_table_would_not_keep_it() {
+    let int = |c: StructureColumn| put(my(), c, ValueKind::Integer, None);
+    assert_eq!(int(col("c", "int")), Ok("NULL".into()));
+    assert_eq!(int(StructureColumn { not_null: true, ..col("c", "int") }), Err(Unfit::Null));
+    // Even one with a default: NULL is not the default.
+    let default = StructureColumn { not_null: true, default: Some("1".into()), ..col("c", "int") };
+    assert_eq!(int(default), Err(Unfit::Null));
+    // The table would number it.
+    for fill in [ColumnFill::AutoIncrement, ColumnFill::IdentityAlways, ColumnFill::IdentityByDefault] {
+        assert_eq!(int(StructureColumn { fill, ..col("c", "int") }), Err(Unfit::Null));
+    }
+}
+
+#[test]
+fn json_must_be_json() {
+    let json = ValueKind::Json;
+    for (e, ty) in [(PG, "json"), (PG, "jsonb"), (my(), "json")] {
+        for text in ["", "{a:1}", "[1,]", "{\"a\": 1"] {
+            assert_eq!(put(e, col("c", ty), json, Some(text)), Err(Unfit::NotJson), "{ty} {text:?}");
+        }
+        assert_eq!(sql(e, ty, json, "{\"a\": [1, null]}"), "'{\"a\": [1, null]}'");
+    }
+}
+
+#[test]
+fn a_type_nobody_can_judge_is_not_filled() {
+    let checked_by = |f, ty: &str, kind| target(f, vec![(col("id", "int"), ValueKind::Integer), (col("c", ty), kind)]);
+    let family = [my().1, maria().1];
+    let not = |f, ty: &str, kind| {
+        let t = checked_by(f, ty, kind);
+        assert_eq!(t.columns[1].takes(), Err(NotFilled::Type), "{f:?} {ty}");
+        assert_eq!(Mapping::by_name(&["id".into(), "c".into()], &t).unwrap().unused(), [1], "{f:?} {ty}");
+        assert!(!Mapping::by_place(1, &t).set(1, Some(0), &t), "{f:?} {ty}");
+    };
+    for f in family {
+        for (ty, kind) in [
+            ("geometry", ValueKind::Bytes),
+            ("point", ValueKind::Bytes),
+            ("vector(3)", ValueKind::Bytes),
+            ("inet6", ValueKind::Text),
+            ("a_type_of_tomorrow", ValueKind::Text),
+        ] {
+            not(f, ty, kind);
+        }
+    }
+    for ty in ["xml", "json", "vector(3)", "geography"] {
+        not(MS.1, ty, ValueKind::Other);
+    }
+    // A type over another one is that one.
+    let over = |base: &str| StructureColumn { base_type: Some(base.into()), ..col("c", "zz_own") };
+    for (base, want) in [("nvarchar(3)", Ok(())), ("xml", Err(NotFilled::Type))] {
+        let t = target(MS.1, vec![(col("id", "int"), ValueKind::Integer), (over(base), ValueKind::Text)]);
+        assert_eq!(t.columns[1].takes(), want, "{base}");
+    }
+}
+
+/// PostgreSQL keeps every digit of a number in JSON; to MySQL one past a double's range is none.
+#[test]
+fn a_json_number_past_a_double_is_the_engines_to_take() {
+    assert_eq!(sql(PG, "jsonb", ValueKind::Json, "[1e400]"), "'[1e400]'");
+    let past = Err(Unfit::Invalid(Invalid::OutOfRange { type_name: "json".into() }));
+    assert_eq!(put(my(), col("c", "json"), ValueKind::Json, Some("[1e400]")), past);
+    // Its keys are looked at all the same.
+    let twice = put(PG, col("c", "jsonb"), ValueKind::Json, Some(r#"{"a": 1e400, "a": 1}"#));
+    assert!(matches!(twice, Err(Unfit::Invalid(Invalid::KeyTwice { .. }))), "{twice:?}");
+}
+
+/// PostgreSQL's types no check here knows go as they are, and what the server stored is compared.
+#[test]
+fn what_only_the_server_can_judge_is_read_back() {
+    let f = format(PG.1);
+    let server = [
+        ("integer[]", ValueKind::Array(ArrayElement::Number)),
+        ("numeric(5,2)[]", ValueKind::Array(ArrayElement::Number)),
+        ("inet", ValueKind::Other),
+        ("interval", ValueKind::Interval),
+        ("money", ValueKind::Decimal),
+        ("\"char\"", ValueKind::Other),
+        // A type of the database's own, named like a built-in one.
+        ("text", ValueKind::Other),
+    ];
+    for (ty, kind) in server {
+        let t = target(PG.1, vec![(col("id", "integer"), ValueKind::Integer), (col("c", ty), kind)]);
+        assert_eq!(t.columns[1].checked_by, CheckedBy::Server, "{ty}");
+        let mut checker = Checker::new(PG.0, &*f, &t, &Mapping::by_place(2, &t), None).unwrap();
+        let mut s = Statements::new(&checker, &t);
+        for (n, text) in [(1, Some("T")), (2, None)] {
+            let line = checker.line(&row(n, &[Some("1"), text])).unwrap();
+            assert!(s.push(line).is_none());
+        }
+        let s = s.end().unwrap();
+        assert_eq!(s.sql, r#"INSERT INTO "app"."t" ("id", "c") VALUES ('1', 'T'), ('1', NULL) RETURNING "c""#);
+        let stored = |v: &[Option<&str>]| v.iter().map(|v| vec![v.map(str::to_string)]).collect::<Vec<_>>();
+        assert_eq!(s.stored_as_sent(&stored(&[Some("T"), None])), Ok(()));
+        for (answer, row) in
+            [(&[Some("t"), None][..], 1), (&[Some("T"), Some("")], 2), (&[None, None], 1), (&[Some("T")], 2), (&[], 1)]
+        {
+            let e = s.stored_as_sent(&stored(answer)).unwrap_err();
+            assert_eq!((e.row, e.column), (row, 1), "{answer:?}");
+        }
+    }
+}
+
+#[test]
+fn every_problem_is_counted_and_the_first_are_kept() {
+    let t = target(PG.1, vec![(col("a", "smallint"), ValueKind::Integer), (col("b", "text"), ValueKind::Text)]);
+    let f = format(PG.1);
+    let mut checker = Checker::new(PG.0, &*f, &t, &Mapping::by_place(2, &t), None).unwrap();
+    let long = "x".repeat(MOST_SHOWN + 1);
+    for n in 1..=MOST_PROBLEMS as u64 + 5 {
+        assert!(checker.line(&row(n, &[Some(&long), None])).is_none());
+    }
+    assert!(checker.line(&row(9_999, &[Some("1"), None])).is_some());
+    let found = checker.found;
+    assert_eq!((found.problems.len(), found.problem_count), (MOST_PROBLEMS, MOST_PROBLEMS as u64 + 5));
+    assert_eq!(found.nulls, MOST_PROBLEMS as u64 + 6);
+    let first = &found.problems[0];
+    assert_eq!((first.row, first.line, first.column), (1, 2, Some(0)));
+    assert_eq!(first.value.as_deref(), Some(&long[..MOST_SHOWN]));
+    assert_eq!(first.why, Unfit::Invalid(Invalid::NotWholeNumber));
+}
+
+#[test]
+fn both_problems_of_a_row_are_found() {
+    let need = StructureColumn { not_null: true, ..col("b", "text") };
+    let t = target(PG.1, vec![(col("a", "smallint"), ValueKind::Integer), (need, ValueKind::Text)]);
+    let f = format(PG.1);
+    let mut checker = Checker::new(PG.0, &*f, &t, &Mapping::by_place(2, &t), None).unwrap();
+    assert!(checker.line(&row(1, &[Some("x"), None])).is_none());
+    let found: Vec<_> = checker.found.problems.iter().map(|p| (p.column, p.value.as_deref())).collect();
+    assert_eq!(found, [(Some(0), Some("x")), (Some(1), None)]);
+}
+
+#[test]
+fn a_row_longer_than_the_server_takes_is_a_problem() {
+    let t = target(my().1, vec![(col("a", "longtext"), ValueKind::Text)]);
+    let f = format(my().1);
+    let around = "INSERT INTO `app`.`t` (`a`) VALUES ('')".len();
+    let mut checker = Checker::new(my().0, &*f, &t, &Mapping::by_place(1, &t), Some(around + 10)).unwrap();
+    assert!(checker.line(&row(1, &[Some(&"x".repeat(10))])).is_some());
+    assert!(checker.line(&row(2, &[Some(&"x".repeat(11))])).is_none());
+    let p = &checker.found.problems[0];
+    assert_eq!((p.row, p.column, &p.why), (2, None, &Unfit::RowTooLong { most: around + 10 }));
+}
+
+#[test]
+fn nothing_starts_without_the_columns_the_table_needs() {
+    let need = StructureColumn { not_null: true, ..col("b", "text") };
+    let t = target(PG.1, vec![(col("a", "text"), ValueKind::Text), (need, ValueKind::Text)]);
+    let f = format(PG.1);
+    let start = |m: &Mapping| Checker::new(PG.0, &*f, &t, m, None).map(|_| ());
+    assert_eq!(start(&Mapping::by_name(&["a".into()], &t).unwrap()), Err(NotReady::Missing(vec![1])));
+    assert_eq!(start(&Mapping::by_name(&["b".into()], &t).unwrap()), Ok(()));
+    let t = target(PG.1, vec![(col("a", "text"), ValueKind::Text)]);
+    let none = Mapping::by_name(&["x".into()], &t).unwrap();
+    assert_eq!(Checker::new(PG.0, &*f, &t, &none, None).map(|_| ()), Err(NotReady::NoColumn));
+}
+
+#[test]
+fn numbers_mysql_may_change_are_counted_with_a_few_examples() {
+    let count = |e: (Dialect, EditFormat), ty: &str, kind| {
+        let f = format(e.1);
+        let t = target(e.1, vec![(col("a", ty), kind)]);
+        let mut checker = Checker::new(e.0, &*f, &t, &Mapping::by_place(1, &t), None).unwrap();
+        for n in 1..=3 {
+            assert!(checker.line(&row(n, &[Some("[0.1, 126.97806930541992, 1e23]")])).is_some());
+        }
+        let examples =
+            checker.found.unsure.iter().map(|u| (u.row, u.line, u.column, u.number.clone())).collect::<Vec<_>>();
+        (checker.found.unsure_count, examples)
+    };
+    let (n, examples) = count(my(), "json", ValueKind::Json);
+    assert_eq!(n, 6);
+    let first =
+        [(1, 2, 0, "126.97806930541992".to_string()), (1, 2, 0, "1e23".into()), (2, 3, 0, "126.97806930541992".into())];
+    assert_eq!(examples, first);
+    // Text on MariaDB, every digit on PostgreSQL.
+    assert_eq!(count(maria(), "longtext", ValueKind::Text).0, 0);
+    assert_eq!(count(PG, "jsonb", ValueKind::Json).0, 0);
+    assert_eq!(count(my(), "longtext", ValueKind::Text).0, 0);
+}

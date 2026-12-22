@@ -618,3 +618,18 @@ mod links {
         assert_eq!(shops.neighbours.iter().map(name).collect::<Vec<_>>(), ["regions", "users"]);
     }
 }
+
+/// `ANY` stores what it is given in a `STRICT` table only: the structure says there that it is a
+/// column of no type.
+#[tokio::test]
+async fn an_any_column_is_of_no_type_in_a_strict_table_only() {
+    let dir = Scratch::new("any");
+    let path = dir.db("a.db", "CREATE TABLE s(a ANY, b any, c TEXT) STRICT; CREATE TABLE l(a ANY, b any, c TEXT);");
+    let (session, mut rx, ..) = meta(&profile(&path)).await;
+    let mut types = async |table| {
+        let s = structure(&session, &mut rx, table).await.unwrap();
+        s.columns.into_iter().map(|c| c.base_type).collect::<Vec<_>>()
+    };
+    assert_eq!(types("s").await, [Some(String::new()), Some(String::new()), None]);
+    assert_eq!(types("l").await, [None, None, None]);
+}

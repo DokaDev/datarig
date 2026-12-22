@@ -63,6 +63,7 @@
 "edit.pick.title" = "Value"
 "edit.pick.null" = "no value"
 "edit.pick.default" = "the column's default: {default}"
+"edit.invalid.nul" = "holds a NUL character, which the server does not store"
 "edit.invalid.not_label" = "not one of the column's values"
 "edit.invalid.label_written" = "the label is written {label}"
 "edit.invalid.not_whole_number" = "not a whole number"

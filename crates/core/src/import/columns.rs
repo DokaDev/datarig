@@ -3,7 +3,9 @@
 
 use crate::driver::ColumnMeta;
 use crate::driver::structure::{ColumnFill, RelationKind, TableStructure};
-use crate::edit::{ColumnInfo, ColumnReason, EditSql, TableColumn, TableRef, Write, needs_value};
+use crate::edit::{
+    CheckedBy, ColumnInfo, ColumnReason, EditSql, TableColumn, TableRef, Write, checked_by, needs_value,
+};
 
 /// Why rows cannot be imported into a relation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +35,17 @@ pub struct TargetColumn {
     pub column: TableColumn,
     /// As the server describes its values in a result.
     pub meta: ColumnMeta,
+    /// Who can tell whether it stores a value as the file has it.
+    pub checked_by: CheckedBy,
+}
+
+/// Why a file cannot fill a column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotFilled {
+    /// The table sets it itself, or its values are not written back.
+    Set(ColumnReason),
+    /// Of a type whose values nobody can tell to be stored as the file has them ([`CheckedBy::Nobody`]).
+    Type,
 }
 
 impl TargetColumn {
@@ -40,10 +53,10 @@ impl TargetColumn {
         &self.column.column.name
     }
 
-    /// Whether a file may fill it, and why not: the table sets it itself, or its values are not
-    /// written back.
-    pub fn takes(&self) -> Result<(), ColumnReason> {
-        self.column.allows(Write::Insert)
+    /// Whether a file may fill it, and why not.
+    pub fn takes(&self) -> Result<(), NotFilled> {
+        self.column.allows(Write::Insert).map_err(NotFilled::Set)?;
+        if self.checked_by == CheckedBy::Nobody { Err(NotFilled::Type) } else { Ok(()) }
     }
 
     /// A row must give it a value: it is `NOT NULL`, and the table neither numbers nor computes
@@ -78,7 +91,8 @@ impl Target {
             let info = ColumnInfo { kind: meta.kind, result_type: &meta.type_name, column };
             let exact = f.exactness(&info);
             let column = TableColumn { column: column.clone(), kind: meta.kind, exact, repeated: false };
-            TargetColumn { column, meta: meta.clone() }
+            let checked_by = checked_by(f.language().dialect(), &column);
+            TargetColumn { column, meta: meta.clone(), checked_by }
         };
         let columns: Vec<_> = s.columns.iter().zip(read).map(column).collect();
         if columns.iter().all(|c| c.takes().is_err()) {

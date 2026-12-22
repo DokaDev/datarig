@@ -15,6 +15,8 @@ mod pg_clean;
 
 #[path = "follow_live/mod.rs"]
 mod follow_live;
+#[path = "import_live/mod.rs"]
+mod import_live;
 #[path = "order_live/mod.rs"]
 mod order_live;
 #[path = "stored_live/mod.rs"]
@@ -3706,4 +3708,106 @@ async fn a_row_with_a_name_key_of_another_collation_is_edited() {
     let all = wrong(&mut app, &mut rx, &format!("{s}.k"), &cases).await;
     app.dispatch(datarig_tui::app::action::Action::Quit);
     assert!(all.is_empty(), "{} wrong:\n{}", all.len(), all.join("\n"));
+}
+
+/// What a file holds is in the table afterwards as it is (#362): every value the import's checks take
+/// for a column of each type, put in alone and among others, and what an export wrote of types only
+/// the server can judge (arrays, ranges, addresses, intervals). Makes schema `zz_it_import_<pid>` and
+/// drops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_values_an_import_takes_are_stored_as_they_are() {
+    let Some(url) = pg_url("the_values_an_import_takes_are_stored_as_they_are") else { return };
+    let s = format!("zz_it_import_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE TYPE {s}.mood AS ENUM ('a', 'abc', 'NULL', '1')"),
+        format!("CREATE DOMAIN {s}.code AS varchar(3)"),
+        format!("CREATE DOMAIN {s}.price AS numeric(6,2) CHECK (VALUE <> 5)"),
+        format!("CREATE TYPE {s}.pair AS (d date, t text)"),
+    ] {
+        pg_clean::run_fresh(&url, &sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let cfg = ConnectionConfig { name: "it".into(), dsn: Some(url.clone()), ..ConnectionConfig::test_db() };
+    let mut live = import_live::Live::open(import_live::Server {
+        driver: &datarig_driver_postgres::PgDriver,
+        cfg,
+        format: datarig_core::driver::EditFormat::Postgres,
+        d: datarig_core::sql::dialect::Dialect::Postgres,
+        schema: &s,
+        single_is_shown_short: false,
+        start: &[],
+    })
+    .await;
+    let (mood, code, price, pair) =
+        (format!("{s}.mood"), format!("{s}.code"), format!("{s}.price"), format!("{s}.pair"));
+    let types = [
+        "smallint",
+        "integer",
+        "bigint",
+        "oid",
+        "numeric",
+        "numeric(5,2)",
+        "numeric(38,0)",
+        "real",
+        "double precision",
+        "boolean",
+        "text",
+        "varchar(3)",
+        "char(3)",
+        "name",
+        "bytea",
+        "bit(3)",
+        "bit varying(4)",
+        "date",
+        "time",
+        "time(0)",
+        "timetz",
+        "timestamp",
+        "timestamp(3)",
+        "timestamptz",
+        "timestamptz(0)",
+        "json",
+        "jsonb",
+        "uuid",
+        &mood,
+        &code,
+        &price,
+        "integer[]",
+        "inet",
+        "interval",
+        "money",
+        "int4range",
+        "xml",
+        "\"char\"",
+    ];
+    let mut wrong = live.taken_values_are_kept("t", &types, &|ty, _| ty.ends_with(".price")).await;
+    let (pairs, both) = (format!("{pair}[]"), format!("ARRAY['(2026-01-02,x)', NULL]::{pair}[]"));
+    let both = [both.as_str()];
+    let cases: [(&str, &[&str]); 20] = [
+        ("numeric", &["'NaN'", "1.50", "-0.000", "'Infinity'", "1e40", "NULL"]),
+        ("real", &["'NaN'", "'-Infinity'", "0.1", "1e-45", "3.4028235e38", "'-0'"]),
+        ("double precision", &["0.1", "5e-324", "1.7976931348623157e308", "'-0'", "1e15", "1e16", "1e-7"]),
+        ("boolean", &["true", "false", "NULL"]),
+        ("char(5)", &["'ab'", "''", "'abcde'"]),
+        ("bytea", &["''", "'\\x00ff'"]),
+        ("date", &["'infinity'", "'0044-03-15 BC'", "'10000-01-01'", "'2026-01-02'"]),
+        ("timestamptz", &["'2026-01-02 03:04:05.6+09'", "'infinity'", "'0044-03-15 00:00+00 BC'"]),
+        ("timetz", &["'03:04:05.6-03:30'", "'24:00:00+00'"]),
+        ("jsonb", &["'{\"a\": 1.50, \"b\": [null, \"\\u00e9\"]}'", "'null'", "'123456789012345678901234567890'"]),
+        ("interval", &["'1 day'", "'-1 year 2 mons -3 days 04:05:06.7'", "'0'", "'36:00:00'"]),
+        ("money", &["1234.5", "-1.23"]),
+        ("inet", &["'10.0.0.1'", "'10.0.0.1/8'", "'::1'"]),
+        ("integer[]", &["'{}'", "'{1,NULL,3}'", "'{{1,2},{3,4}}'", "'[2:3]={5,6}'"]),
+        ("numeric(5,2)[]", &["'{1.5,2}'"]),
+        ("double precision[]", &["'{0.1,1e16,NaN}'"]),
+        ("text[]", &["'{a,\"b c\",\"NULL\",NULL,\"\",\"q\\\"\\\\\"}'"]),
+        ("tstzrange", &["'[2026-01-02 03:04:05+09,infinity)'", "'empty'", "'(,)'"]),
+        (&pair, &["'(2026-01-02,\"a, b\")'", "'(,)'"]),
+        (&pairs, &both),
+    ];
+    // What the type's own output function writes, as a simple query answers it.
+    let text = "CASE WHEN pg_catalog.num_nulls(v) = 0 THEN pg_catalog.format('%s', v) END";
+    wrong.extend(live.exported_values_come_back("x", &cases, Some(text)).await);
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
