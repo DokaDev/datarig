@@ -17,6 +17,7 @@ use datarig_core::secret::{MemoryStore, PasswordSource};
 use datarig_core::sql::dialect::{Dialect, Language, MySqlMode};
 use datarig_i18n::{Label, Lang, Msg};
 use datarig_tui::app::action::Action;
+use datarig_tui::app::overlay::OverlayKind;
 use datarig_tui::app::tabs::ResultView;
 use datarig_tui::app::{AppEvent, Focus, NodeState, Startup};
 use datarig_tui::widgets::editor::Editor;
@@ -203,8 +204,8 @@ fn tree_fixture(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// A plan asked for before a MySQL profile connected waits for the connection, in the plan
-/// format of the driver (MySQL's tree), and is shown as a plan once the server answered.
+/// A plan asked for before a MySQL profile connected waits for the connection, then for the tab's
+/// own session, and is shown as a plan once the server answered.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plan_asked_before_connect_on_a_mysql_profile_connects_then_explains() {
     let (mut h, mut rx) = slow_harness(Engine::MySql, false);
@@ -220,6 +221,9 @@ async fn a_plan_asked_before_connect_on_a_mysql_profile_connects_then_explains()
     h.meta_db("slow", mysql_facts_saying(false, Some(ExplainFormat::MySqlTree), Some(MYSQL_EDITS)));
     assert!(executes(&mut h).is_empty(), "not before `Connected`");
     h.meta_db("slow", DbEvent::Connected);
+    assert_held(&mut h, "until the tab's own session says its server");
+    let index = h.app.tabs.active_index();
+    tab_connects(&mut h, index, on_mysql());
     assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=TREE SELECT * FROM c"]]);
     let id = h.app.tab().exec.query_id;
     h.tab_db(
@@ -236,9 +240,8 @@ async fn a_plan_asked_before_connect_on_a_mysql_profile_connects_then_explains()
 }
 
 /// A MariaDB server says it gives its JSON plan before `Connected`. A plan asked for before that
-/// word was asked in the driver's format and waits: today it is still sent once connected (the
-/// server answers it with an error). Once the word came, a plan is asked as MariaDB's JSON, on
-/// this attempt and on the next; `ANALYZE` is not asked at all.
+/// word waits, and is asked as MariaDB's JSON once the tab's own session said the same, on this
+/// attempt and on the next; with `ANALYZE` as its measured JSON.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plan_asked_before_connect_on_a_mariadb_server_is_asked_as_its_json_after_its_word() {
     let (mut h, mut rx) = slow_harness(Engine::MariaDb, false);
@@ -253,12 +256,12 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_asked_as_its_json_af
     let pid = id(&h, "slow");
     assert_eq!(h.app.conns.get(pid).and_then(|c| c.explain), Some(Some(MARIADB_PLAN)), "stored before `Connected`");
     h.meta_db("slow", DbEvent::Connected);
-    assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=TREE SELECT * FROM c"]], "today: sent as it was queued");
-    let id = h.app.tab().exec.query_id;
-    let error = DbError::Server("ERROR 1064 (42000): You have an error in your SQL syntax".into());
-    h.tab_db(h.app.tabs.active_index(), DbEvent::Failed { id, error, cancelled: false });
-    assert!(h.app.tab().exec.running.is_none());
-    // Connected: the plan is asked as MariaDB's JSON, with `ANALYZE` as its measured JSON.
+    assert_held(&mut h, "until the tab's own session says its server");
+    let index = h.app.tabs.active_index();
+    tab_connects(&mut h, index, on_mariadb());
+    assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]], "never as the driver's tree");
+    done(&mut h);
+    // Connected: the plan is asked at once, with `ANALYZE` as its measured JSON.
     h.keys(" ex");
     assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]]);
     done(&mut h);
@@ -280,12 +283,16 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_asked_as_its_json_af
     assert_eq!(h.app.tab().profile, Some(pid), "the console is still on slow");
     h.sent();
     h.keys(" ex");
+    assert_held(&mut h, "the new session has not said its server");
+    let index = h.app.tabs.active_index();
+    tab_connects(&mut h, index, on_mariadb());
     assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]], "asked in MariaDB's JSON");
 }
 
 /// What the plan action of the active tab asks for `SELECT 1` now, where it goes: `bind` (a tab
 /// without a connection asks for one, the plan to run on it), `waits` (for the profile to
-/// connect), `sent`; `not offered` when the action is not offered. What it asked is undone
+/// connect), `held` (for the tab's own session to say its server), `sent`; `not offered` when the
+/// action is not offered. What it asked is undone
 /// after (the picker closed, the waiting plan cancelled, the sent one ended), so the tab can
 /// ask again.
 fn plan_asked(h: &mut Harness) -> String {
@@ -312,6 +319,12 @@ fn plan_asked(h: &mut Harness) -> String {
         assert!(!h.app.is_queued(h.app.tab().id));
         return format!("waits: {}", waits.concat().join("; "));
     }
+    if let Some(q) = h.app.tab().exec.held.clone() {
+        assert!(executes(h).is_empty(), "nothing sent while it is held");
+        h.app.cancel();
+        assert!(!h.app.is_queued(h.app.tab().id));
+        return format!("held: {}", q.statements.join("; "));
+    }
     let sent = executes(h);
     if !sent.is_empty() {
         done(h);
@@ -329,7 +342,9 @@ fn plan_asked(h: &mut Harness) -> String {
 /// after its server (the format its facts say: MariaDB's JSON on MariaDB), after its language and
 /// once connected, after other facts and its own again (the last facts said are the profile's),
 /// after that session is lost (the word kept) and after a new attempt (the word forgotten until a
-/// session says it again: the format of the engine its last session said meanwhile).
+/// session says it again: the format of the engine its last session said meanwhile). On the MySQL
+/// family that format is only what waits: the tab here never has a session of its own to say how
+/// its server is asked, so nothing of it is sent.
 #[test]
 fn tab_explain_answers_as_today() {
     let mut seen = Vec::new();
@@ -432,53 +447,53 @@ fn tab_explain_answers_as_today() {
         "Postgres its session said connected: sent: EXPLAIN (FORMAT JSON) SELECT 1",
         "Postgres its session lost: sent: EXPLAIN (FORMAT JSON) SELECT 1",
         "Postgres a new attempt: sent: EXPLAIN (FORMAT JSON) SELECT 1",
-        "MySql never connected: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql before any word: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql its session said its server: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql its session said its language: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql its session said connected: sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql never connected: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql before any word: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql its session said its server: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql its session said its language: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql its session said connected: held: EXPLAIN FORMAT=TREE SELECT 1",
         "MySql after Explain(None): not offered",
-        "MySql after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql its session lost: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql a new attempt: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb never connected: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb before any word: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb its session said its server: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb its session said its language: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb its session said connected: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb after Explain(Some(MariaDbJson)): sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb its session lost: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb a new attempt: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb on a mariadb profile never connected: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb on a mariadb profile before any word: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb on a mariadb profile its session said its server: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb on a mariadb profile its session said its language: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb on a mariadb profile its session said connected: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb on a mariadb profile after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MariaDb on a mariadb profile after Explain(Some(MariaDbJson)): sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb on a mariadb profile its session lost: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MariaDb on a mariadb profile a new attempt: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MySql on a mariadb profile never connected: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MySql on a mariadb profile before any word: sent: EXPLAIN FORMAT=JSON SELECT 1",
-        "MySql on a mariadb profile its session said its server: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql on a mariadb profile its session said its language: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql on a mariadb profile its session said connected: sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql after Explain(Some(MySqlTree)): held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql its session lost: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql a new attempt: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MariaDb never connected: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MariaDb before any word: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MariaDb its session said its server: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb its session said its language: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb its session said connected: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb after Explain(Some(MySqlTree)): held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MariaDb after Explain(Some(MariaDbJson)): held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb its session lost: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb a new attempt: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile never connected: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile before any word: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile its session said its server: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile its session said its language: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile its session said connected: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile after Explain(Some(MySqlTree)): held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MariaDb on a mariadb profile after Explain(Some(MariaDbJson)): held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile its session lost: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MariaDb on a mariadb profile a new attempt: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MySql on a mariadb profile never connected: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MySql on a mariadb profile before any word: held: EXPLAIN FORMAT=JSON SELECT 1",
+        "MySql on a mariadb profile its session said its server: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile its session said its language: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile its session said connected: held: EXPLAIN FORMAT=TREE SELECT 1",
         "MySql on a mariadb profile after Explain(None): not offered",
-        "MySql on a mariadb profile after Explain(Some(MySqlTree)): sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql on a mariadb profile its session lost: sent: EXPLAIN FORMAT=TREE SELECT 1",
-        "MySql on a mariadb profile a new attempt: sent: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile after Explain(Some(MySqlTree)): held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile its session lost: held: EXPLAIN FORMAT=TREE SELECT 1",
+        "MySql on a mariadb profile a new attempt: held: EXPLAIN FORMAT=TREE SELECT 1",
     ];
     assert_eq!(seen, expected);
 }
 
-/// A profile whose driver key names MariaDB asks a plan in MariaDB's JSON before any session of
-/// it said what its server is: never connected, while its metadata session has said nothing, and
-/// again on a new attempt. Once its server said, the facts decide.
+/// A plan asked for on a profile whose driver key names MariaDB waits as MariaDB's JSON before any
+/// session of it said what its server is: never connected, while its metadata session has said
+/// nothing, and again on a new attempt. Once its server said, the facts decide.
 #[test]
 fn a_mariadb_profile_asks_mariadbs_plan_before_its_server_said() {
     let mut h = seam_profile("mariadb", true);
-    let json = "sent: EXPLAIN FORMAT=JSON SELECT 1";
+    let json = "held: EXPLAIN FORMAT=JSON SELECT 1";
     assert_eq!(plan_asked(&mut h), json, "never connected");
     open_meta(&mut h);
     assert_eq!(plan_asked(&mut h), json, "before any word");
@@ -495,13 +510,13 @@ fn a_mariadb_profile_asks_mariadbs_plan_before_its_server_said() {
     assert_eq!(plan_asked(&mut h), json, "a new attempt");
     // A greeting of MySQL 8.4 says the tree.
     h.meta_db("seam", mysql_facts_saying(false, Some(ExplainFormat::MySqlTree), Some(MYSQL_EDITS)));
-    assert_eq!(plan_asked(&mut h), "sent: EXPLAIN FORMAT=TREE SELECT 1", "the facts decide");
+    assert_eq!(plan_asked(&mut h), "held: EXPLAIN FORMAT=TREE SELECT 1", "the facts decide");
 }
 
 /// A MariaDB tab asks for MariaDB's plan, as its own session said its server gives, also after
 /// another session of its profile, greeting as MySQL 8.4, said MySQL's tree: each tab asks in
-/// the format of its own session, while that is open. Once it closed, the profile's last word
-/// holds until the tab's next session says its own.
+/// the format of its own session, while that is open. Once it closed, a plan waits for the tab's
+/// next session to say its own.
 #[test]
 fn a_tab_asks_the_plan_its_own_session_gives() {
     let mut h = seam_profile("mysql", true);
@@ -539,7 +554,7 @@ fn a_tab_asks_the_plan_its_own_session_gives() {
     assert_eq!(plan_asked(&mut h), json, "nor the first tab's");
     h.meta_db("seam", DbEvent::Server(facts_at(Engine::MySql, v(8, 4, 6))));
     h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
-    assert_eq!(plan_asked(&mut h), tree, "without a session of its own, the profile's");
+    assert_eq!(plan_asked(&mut h), "held: EXPLAIN FORMAT=TREE SELECT 1", "without a session of its own, it waits");
 }
 
 /// On MariaDB a plan with `ANALYZE` is asked as `ANALYZE FORMAT=JSON`, by the key and the
@@ -2723,6 +2738,228 @@ fn held_runs_of_several_tabs_are_asked_about_in_turn() {
     h.keys("y");
     assert_eq!(executes(&mut h), [[sql]], "the second runs, the first does not");
     assert!(h.app.is_queued(third), "the third still waits for its session");
+}
+
+/// A profile `seam` of driver name `key` (the MySQL driver) that is not connected, its console
+/// focused.
+fn not_connected(key: &str) -> Harness {
+    let mut h = seam_profile(key, true);
+    h.app.dispatch(Action::DisconnectCurrent);
+    h.app.focus = Focus::Editor;
+    h.sent();
+    h
+}
+
+/// `keys` (a plan action) on `sql` in the active tab.
+fn ask_plan(h: &mut Harness, sql: &str, keys: &str) {
+    edit(h, sql);
+    h.keys(keys);
+}
+
+/// What the profile's metadata session and the tab's own session reach, and how the tab's own
+/// server is asked for a plan and for a measured one.
+struct PlanServers {
+    meta: (Engine, Language),
+    own: (Engine, Language),
+    plan: &'static str,
+    measured: &'static str,
+}
+
+/// Every pair of the two servers.
+fn plan_servers() -> [PlanServers; 4] {
+    let pair = |meta: (Engine, Language), own: (Engine, Language)| {
+        let (plan, measured) = match own.0 {
+            Engine::MariaDb => ("EXPLAIN FORMAT=JSON", "ANALYZE FORMAT=JSON"),
+            _ => ("EXPLAIN FORMAT=TREE", "EXPLAIN ANALYZE FORMAT=TREE"),
+        };
+        PlanServers { meta, own, plan, measured }
+    };
+    [
+        pair(on_mysql(), on_mariadb()),
+        pair(on_mariadb(), on_mysql()),
+        pair(on_mysql(), on_mysql()),
+        pair(on_mariadb(), on_mariadb()),
+    ]
+}
+
+/// A plan asked for before the tab's own session said what its server is waits for it, and is
+/// written once, as that server gives it: whatever the profile's driver name names and whatever
+/// the profile's other session reached. The run is marked on the statement in the editor.
+#[test]
+fn a_first_plan_is_written_for_the_tabs_own_server() {
+    for PlanServers { meta, own, plan, measured } in plan_servers() {
+        for (keys, want) in [(" ex", plan), (" ea", measured)] {
+            let what = format!("{:?} then {:?}, {keys}", meta.0, own.0);
+            let mut h = first_run_on(meta, Policy::default());
+            ask_plan(&mut h, "SELECT 1", keys);
+            assert_held(&mut h, &what);
+            assert_eq!(query_sessions(&h), 1, "{what}: its session opens");
+            tab_connects(&mut h, 0, own);
+            assert_eq!(executes(&mut h), [[format!("{want} SELECT 1")]], "{what}");
+            assert!(!h.app.is_queued(h.app.tab().id), "{what}: nothing waits");
+            assert!(h.app.tab().editor.active_run().is_some(), "{what}: marked in the editor");
+        }
+    }
+}
+
+/// So does one asked for before the profile connected at all: it waits for the profile, then for
+/// the tab's session, on a profile of either driver name.
+#[test]
+fn a_plan_asked_before_connect_is_written_for_the_tabs_own_server() {
+    for driver in ["mysql", "mariadb"] {
+        for PlanServers { meta, own, plan, measured } in plan_servers() {
+            for (keys, want) in [(" ex", plan), (" ea", measured)] {
+                let what = format!("{driver}: {:?} then {:?}, {keys}", meta.0, own.0);
+                let mut h = not_connected(driver);
+                ask_plan(&mut h, "SELECT 1", keys);
+                assert!(executes(&mut h).is_empty() && h.app.is_queued(h.app.tab().id), "{what}: it waits");
+                h.meta_db("seam", facts_of(meta.0));
+                h.meta_db("seam", DbEvent::Language(meta.1));
+                h.meta_db("seam", DbEvent::Connected);
+                assert_held(&mut h, &what);
+                tab_connects(&mut h, 0, own);
+                assert_eq!(executes(&mut h), [[format!("{want} SELECT 1")]], "{what}");
+            }
+        }
+    }
+}
+
+/// Once the tab's session said what its server is, a plan is sent at once, as before; and a
+/// PostgreSQL plan, which every server gives alike, never waits.
+#[test]
+fn a_plan_does_not_wait_once_the_format_is_known() {
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    run_all(&mut h, "SELECT 2");
+    tab_connects(&mut h, 0, on_mariadb());
+    executes(&mut h);
+    done(&mut h);
+    ask_plan(&mut h, "SELECT 1", " ex");
+    assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT 1"]]);
+    let mut h = connected_in(Engine::Postgres, "plain");
+    h.app.focus = Focus::Editor;
+    ask_plan(&mut h, "SELECT 1", " ex");
+    assert_eq!(executes(&mut h), [["EXPLAIN (FORMAT JSON) SELECT 1"]]);
+}
+
+/// While a plan of a statement that writes waits, nothing runs whatever ends the wait: `Ctrl+C`,
+/// the profile disconnected, the tab closed, its session or the profile not connecting. Its
+/// session's word, coming late, starts nothing, and never the statement itself.
+#[test]
+fn a_plan_that_waits_never_runs_once_its_wait_ended() {
+    let sql = "DELETE FROM t";
+    let failed = || DbEvent::ConnectFailed { error: DbError::Server("Too many connections".into()), auth: false };
+    type End = (&'static str, fn(&mut Harness));
+    let ends: [End; 4] = [
+        ("cancelled", |h| h.app.cancel()),
+        ("disconnected", |h| h.app.dispatch(Action::DisconnectCurrent)),
+        // Closing asks first, as with any run that waits.
+        ("closed", |h| {
+            h.app.dispatch(Action::CloseTab);
+            assert_eq!(h.overlay_kind(), Some(OverlayKind::Confirm), "closing asks");
+            h.seen();
+            h.keys("y");
+        }),
+        ("its session failed", |h| {
+            h.tab_db(0, DbEvent::ConnectFailed { error: DbError::Server("Too many".into()), auth: false })
+        }),
+    ];
+    for keys in [" ex", " ea"] {
+        for (what, end) in ends {
+            let mut h = first_run_on(on_mysql(), Policy::default());
+            let tab = h.app.tab().id;
+            ask_plan(&mut h, sql, keys);
+            assert_held(&mut h, what);
+            end(&mut h);
+            assert!(!h.app.is_queued(tab), "{what}: nothing waits");
+            if h.app.tabs.get(tab).is_some() {
+                tab_connects(&mut h, 0, on_mariadb());
+            }
+            assert!(h.app.overlays.run_confirm().is_none(), "{what}: nothing is asked");
+            assert_eq!(executes(&mut h), Vec::<Vec<String>>::new(), "{what} {keys}: nothing runs");
+        }
+        // The profile itself does not connect, or its connection is given up.
+        for (what, end) in [("failed", true), ("given up", false)] {
+            let mut h = not_connected("mysql");
+            ask_plan(&mut h, sql, keys);
+            assert!(h.app.is_queued(h.app.tab().id), "{what}: it waits for the profile");
+            if end {
+                h.meta_db("seam", failed())
+            } else {
+                h.app.cancel()
+            }
+            assert!(!h.app.is_queued(h.app.tab().id), "{what}: nothing waits");
+            h.meta_db("seam", facts_of(Engine::MariaDb));
+            h.meta_db("seam", DbEvent::Connected);
+            assert_eq!(executes(&mut h), Vec::<Vec<String>>::new(), "{what} {keys}: nothing runs");
+        }
+    }
+}
+
+/// A plan that measures a write is judged as its own server's: asked about once that is known,
+/// refused on a read-only profile, and only ever sent as a plan.
+#[test]
+fn a_plan_that_waited_is_judged_on_its_own_server() {
+    let sql = "DELETE FROM t";
+    for PlanServers { meta, own, measured, .. } in plan_servers() {
+        let want = format!("{measured} {sql}");
+        let what = format!("{:?} then {:?}", meta.0, own.0);
+        let mut h = first_run_on(meta, Policy::default());
+        ask_plan(&mut h, sql, " ea");
+        assert_held(&mut h, &what);
+        tab_connects(&mut h, 0, own);
+        assert!(executes(&mut h).is_empty(), "{what}: nothing sent before the answer");
+        let asked: Vec<String> =
+            h.app.overlays.run_confirm().expect("asked first").statements.iter().map(|s| s.to_string()).collect();
+        assert_eq!(asked, [want.as_str()], "{what}: what it asks about is what it sends");
+        h.seen();
+        h.keys("y");
+        assert_eq!(executes(&mut h), [[want]], "{what}");
+        let mut h = first_run_on(meta, Policy { read_only: true, ..Policy::default() });
+        ask_plan(&mut h, sql, " ea");
+        assert_held(&mut h, &what);
+        tab_connects(&mut h, 0, own);
+        assert!(executes(&mut h).is_empty(), "{what}: refused");
+        assert!(matches!(tab_status(&h), Some(Msg::SafetyReadOnlyBlocked { .. })), "{:?}", tab_status(&h));
+    }
+}
+
+/// A server that gives no plan the app reads (a MySQL older than 8.0.16) is not sent one: the tab
+/// says why.
+#[test]
+fn a_plan_its_own_server_does_not_give_is_refused_with_the_reason() {
+    use datarig_core::engine::{EngineFacts, EngineId, Fact, MyFacts, ServerFacts, Topology, Version, Why};
+    let old = Version::new(5, 7, 44);
+    let facts = DbEvent::Server(Arc::new(ServerFacts {
+        version: Fact::Known(old),
+        version_text: None,
+        provider: Fact::Unknown(Why::NotChecked),
+        topology: Fact::Known(Topology::Direct),
+        detail: EngineFacts::MySql(MyFacts::new(old, EngineId::MySql)),
+    }));
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    ask_plan(&mut h, "SELECT 1", " ex");
+    assert_held(&mut h, "an old server");
+    h.tab_db(0, facts);
+    h.tab_db(0, DbEvent::Language(mysql(MySqlMode::default())));
+    h.tab_db(0, DbEvent::Connected);
+    assert!(executes(&mut h).is_empty(), "nothing sent");
+    assert!(!h.app.is_queued(h.app.tab().id), "nothing waits");
+    let said = h.status(200, 24);
+    assert!(said.contains("the server's version is older than 8.0.16"), "{said}");
+}
+
+/// An `EXPLAIN` typed by hand is sent as typed, whatever the server and whatever plan was asked
+/// for before it.
+#[test]
+fn an_explain_typed_by_hand_is_never_written_again() {
+    let typed = "EXPLAIN FORMAT=TREE SELECT 1";
+    let mut h = first_run_on(on_mysql(), Policy::default());
+    ask_plan(&mut h, "SELECT 1", " ex");
+    assert_held(&mut h, "the plan");
+    h.app.cancel();
+    run_all(&mut h, typed);
+    tab_connects(&mut h, 0, on_mariadb());
+    assert_eq!(executes(&mut h), [[typed]]);
 }
 
 /// A run the driver found judged otherwise than its session judges it (the last check, when the

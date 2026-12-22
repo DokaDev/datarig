@@ -227,6 +227,14 @@ impl Editor {
         self.runs.staged = (spans.len() == statements.len()).then(|| (statements.to_vec(), spans));
     }
 
+    /// What was staged is run as `statements` instead, found at the same places (a plan written
+    /// again for the server it goes to).
+    pub fn restage_run(&mut self, statements: &[String]) {
+        if let Some((staged, _)) = self.runs.staged.as_mut().filter(|(s, _)| s.len() == statements.len()) {
+            *staged = statements.to_vec();
+        }
+    }
+
     /// The app sends `statements` as run `query`. When they are what was staged, the run is
     /// marked on their text and their old hints go; a run of anything else is not marked.
     pub fn start_run(&mut self, query: u64, statements: &[String]) {

@@ -16,6 +16,7 @@ impl App {
     pub(super) fn unstage_run(&mut self, id: TabId) {
         if let Some(t) = self.tabs.get_mut(id) {
             t.editor.unstage_run();
+            t.exec.plan_asked = None;
         }
     }
 

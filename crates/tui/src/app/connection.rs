@@ -490,6 +490,7 @@ impl App {
                     self.run_approved_as(q.tab, q.statements, false, q.confirmed, q.read_in);
                 }
                 Some(_) => {
+                    self.unstage_run(q.tab);
                     self.tab_status(q.tab, Notice::new(Msg::QueryQueuedDropped { name: name.clone() }, Level::Warning))
                 }
                 None => {}

@@ -194,6 +194,17 @@ impl App {
         }
         // A run whose verdict is its own session's to say is not judged before that connected.
         let waits = !as_is && self.waits_for_session(id, &statements);
+        // A plan that waited for it is written as its server gives it, then judged as any run.
+        let statements = match waits {
+            true => statements,
+            false => match self.plan_for_session(id, statements) {
+                Ok(statements) => statements,
+                Err(refused) => {
+                    self.unstage_run(id);
+                    return self.tab_status(id, refused);
+                }
+            },
+        };
         // Refused for MariaDB's own executable comments first, as a new run is.
         if let Some(refused) = self.m_bang_refusal(id, &statements) {
             self.unstage_run(id);

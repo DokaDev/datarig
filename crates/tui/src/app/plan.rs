@@ -9,8 +9,11 @@
 //! `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`; MySQL: `EXPLAIN FORMAT=TREE` or `EXPLAIN ANALYZE
 //! FORMAT=TREE`) through the normal path of a run: the same read-only refusal, the same
 //! confirmation of what may do harm, and the driver's rollback of what an `EXPLAIN ANALYZE`
-//! ran. Any result of one row and one column that the format reads as its plan is shown as
-//! one, so an `EXPLAIN` typed by hand in that format is too (never run again).
+//! ran. Where the profile's servers may give plans in different formats (MySQL's and MariaDB's),
+//! one asked for before the tab's own session said what its server is waits for that session
+//! ([`App::waits_for_session`]) and is written then. Any result of one row and one column that
+//! the format reads as its plan is shown as one, so an `EXPLAIN` typed by hand in that format is
+//! too (never run again).
 //!
 //! A text `EXPLAIN` (any other format) stays rows, with a line under them that offers
 //! `results.view_as_plan`: the statement that produced those rows (not the editor's text) is
@@ -25,7 +28,20 @@
 
 use super::*;
 use datarig_core::driver::ExplainFormat;
+use datarig_core::engine::{Fact, Why};
 use datarig_core::sql::plan::{self, Plan};
+
+/// A plan asked for in a tab whose own session has not said what its server is, on a profile
+/// whose servers give plans in different formats ([`App::plan_for_session`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanAsked {
+    /// The run that waits: the plan as the engine the profile names is asked for it. It is an
+    /// `EXPLAIN` like the one it becomes, never the statement alone.
+    waits: String,
+    /// The statement whose plan it is.
+    statement: String,
+    analyze: bool,
+}
 
 /// How a plan is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,8 +475,52 @@ impl App {
             return self.flash(Notice::new(super::engine_why::why_text(&why), Level::Warning));
         }
         let sql = self.tab().as_sent(format.explain_sql(&stmt, analyze));
-        self.tab_mut().editor.stage_run(std::slice::from_ref(&sql), spans);
+        let id = self.tab().id;
+        let waits = !self.session_said(id) && self.plans_differ(id);
+        let t = self.tab_mut();
+        t.editor.stage_run(std::slice::from_ref(&sql), spans);
+        t.exec.plan_asked = waits.then(|| PlanAsked { waits: sql.clone(), statement: stmt, analyze });
         self.run(vec![sql]);
+    }
+
+    /// Tab `id` is on a profile whose sessions may give plans in different formats.
+    fn plans_differ(&self, id: TabId) -> bool {
+        let profile = self.tabs.get(id).and_then(|t| t.profile).and_then(|p| self.profile(p));
+        profile.is_some_and(|p| datarig_core::engine::plans_may_differ(&p.expected()))
+    }
+
+    /// `statements` are the plan asked for in tab `id` before its session said what its server
+    /// is ([`PlanAsked`]).
+    pub(super) fn plan_asked(&self, id: TabId, statements: &[String]) -> bool {
+        let asked = self.tabs.get(id).and_then(|t| t.exec.plan_asked.as_ref());
+        matches!((asked, statements), (Some(a), [one]) if *one == a.waits)
+    }
+
+    /// `statements`, about to run in tab `id` whose session said what its server is: when they
+    /// are a plan asked for before it did ([`App::plan_asked`]), the plan written as that server
+    /// gives it; anything else as it is. `Err`: why that server gives no such plan.
+    pub(super) fn plan_for_session(&mut self, id: TabId, statements: Vec<String>) -> Result<Vec<String>, Notice> {
+        if !self.plan_asked(id, &statements) {
+            return Ok(statements);
+        }
+        let Some(asked) = self.tabs.get_mut(id).and_then(|t| t.exec.plan_asked.take()) else { return Ok(statements) };
+        let refused = |why| Err(Notice::new(super::engine_why::why_text(&why), Level::Warning));
+        let Some(format) = self.tab_explain(id) else {
+            let facts = self.tabs.get(id).and_then(|t| t.exec.current_facts());
+            return refused(match facts.map(|f| datarig_core::engine::plan_of(f)) {
+                Some(Fact::No(why) | Fact::Unknown(why)) => why,
+                Some(Fact::Known(_)) | None => Why::NotBuilt,
+            });
+        };
+        if asked.analyze
+            && let Some(why) = format.analyse_refused()
+        {
+            return refused(why);
+        }
+        let Some(t) = self.tabs.get_mut(id) else { return Ok(statements) };
+        let written = vec![t.as_sent(format.explain_sql(&asked.statement, asked.analyze))];
+        t.editor.restage_run(&written);
+        Ok(written)
     }
 
     /// What the active tab's shown rows are for `results.view_as_plan`, worked out once per
