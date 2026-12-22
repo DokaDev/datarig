@@ -30,7 +30,7 @@ use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Mapping, NotATarget, NotReady, Target};
 use datarig_core::profile::ConnectionConfig;
 use std::sync::Arc;
-use worker::{Gate, Job, News, OnTheWay, Options, Out, Teller};
+use worker::{Gate, Job, News, OnTheWay, Options, Out, Seen, Teller};
 
 /// Over so many rows the review warns of what one transaction of them holds on the server. A
 /// number chosen, not measured.
@@ -631,7 +631,7 @@ impl App {
             i.go_on = true;
             return self.import_read_table();
         }
-        let (Table::Ready(facts, target), Some(mapping), Some((path, _)), Some(Ok(head))) =
+        let (Table::Ready(facts, target), Some(mapping), Some((path, options)), Some(Ok(head))) =
             (&i.about, &i.mapping, &i.form.read, &i.form.head)
         else {
             return;
@@ -659,7 +659,7 @@ impl App {
             None => {}
         }
         let job = Job { target: target.clone(), mapping: mapping.clone(), place: facts.place.clone() };
-        let (path, format) = (path.clone(), head.format.clone());
+        let (path, seen) = (path.clone(), Seen::new(options.clone(), head));
         let gate = Gate::default();
         i.checking.stop();
         i.checking = gate.clone();
@@ -670,7 +670,7 @@ impl App {
         // One that does not start says so as it ends.
         let _ = std::thread::Builder::new()
             .name("datarig-import".into())
-            .spawn(move || worker::check(teller, &path, format, &job, &gate));
+            .spawn(move || worker::check(teller, &path, &seen, &job, &gate));
     }
 
     /// `y` on the review: every row, or none, on a session of its own.
@@ -745,13 +745,22 @@ impl App {
         let Some(i) = self.import.as_deref_mut().filter(|i| i.id == import && i.work == work) else { return };
         match news {
             News::Head(head) => {
-                if let Ok(h) = &head
-                    && h.found
-                {
-                    i.form.found = Some(h.format.delimiter);
-                }
-                i.form.head = Some(head);
+                i.form.took(head);
                 self.import_went_on();
+            }
+            // A stopped check: the next one finds the same.
+            News::Other(_) if i.step != Step::Check => {}
+            News::Other(head) => {
+                let fine = head.as_ref().is_ok_and(|h| h.error.is_none() && !h.rows.is_empty());
+                i.form.took(head);
+                i.check = None;
+                // Why it cannot be read is said at the first step.
+                if !fine {
+                    return i.go_to(Step::File, Focus::Button(0));
+                }
+                i.go_to(Step::Columns, Focus::List);
+                i.error = Some(Notice::new(Label::ImportFileOther, Level::Warning));
+                self.import_map();
             }
             News::Read(read) => {
                 if let Some(Check::Reading { read: so_far }) = &mut i.check {

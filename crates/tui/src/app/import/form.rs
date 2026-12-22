@@ -118,6 +118,16 @@ impl FileForm {
         }
     }
 
+    /// The start of the file was read.
+    pub(super) fn took(&mut self, head: Result<Head, FileError>) {
+        if let Ok(h) = &head
+            && h.found
+        {
+            self.found = Some(h.format.delimiter);
+        }
+        self.head = Some(head);
+    }
+
     /// The options as they are, or what is wrong with them.
     fn options(&self) -> Result<Options, (FileField, Label)> {
         let delimiter = match self.between {

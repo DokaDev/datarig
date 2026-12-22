@@ -26,6 +26,7 @@
 "import.table_changing" = "읽는 동안 테이블이 바뀌었습니다: 가져오기를 다시 여세요"
 "import.no_column" = "이 테이블에는 가져올 수 없습니다: 파일의 값을 받을 수 있는 열이 없습니다"
 "import.table_other" = "그 사이 테이블이 바뀌었습니다: 열을 다시 확인하세요"
+"import.file_other" = "그 사이 파일이 바뀌었습니다: 열을 다시 확인하세요"
 "import.nothing_chosen" = "가져올 열이 없습니다: 하나 이상 고르세요"
 "import.missing" = "값이 필요한 열 {count}개가 비어 있습니다: {names}"
 "import.one_character" = "한 글자만 적으세요"

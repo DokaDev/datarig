@@ -22,6 +22,20 @@ fn a_file_that_is_wrong_at_its_start_says_where() {
     assert!(read(b"", true, ',').error.is_some());
 }
 
+/// A row longer than the piece the first rows are read from is read whole.
+#[test]
+fn a_first_row_longer_than_the_first_piece_is_read() {
+    let path = std::env::temp_dir().join(format!("datarig-head-{}.csv", std::process::id()));
+    let long = "x".repeat(HEAD_BYTES as usize * 2);
+    std::fs::write(&path, format!("a,b\n1,\"{long}\n\"\n2,y\n")).unwrap();
+    let options = Options { delimiter: None, header: true, null: None };
+    let head = read_head(&path, &options);
+    std::fs::remove_file(&path).unwrap();
+    let head = head.unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((head.rows.len(), head.width, head.error), (2, 2, None));
+    assert_eq!(head.rows[0].values[1].as_ref().unwrap().len(), long.len() + 1);
+}
+
 #[test]
 fn a_gate_stops_or_ends_never_both() {
     let gate = Gate::default();

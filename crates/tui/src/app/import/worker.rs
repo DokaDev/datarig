@@ -6,7 +6,7 @@ use super::*;
 use datarig_core::driver::{ImportBatch, ImportPlan};
 use datarig_core::edit::format;
 use datarig_core::fault::Fault;
-use datarig_core::import::{Checker, Format, Found, Mapping, ReadError, Reader, Row, Statements, Whole};
+use datarig_core::import::{Checker, Format, Found, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Whole};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -17,6 +17,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 pub(super) const HEAD_ROWS: usize = 100;
 /// How much of the file they are read from.
 const HEAD_BYTES: u64 = 1 << 20;
+/// How much at most, when that has no whole row: a header line and a row as long as they may be, in
+/// UTF-16.
+const MOST_HEAD_BYTES: u64 = 4 * MAX_ROW_BYTES as u64 + HEAD_BYTES;
 /// How often a worker says how far it is.
 const EVERY: Duration = Duration::from_millis(100);
 /// How much of the example statement is kept.
@@ -39,6 +42,8 @@ pub(super) enum News {
     /// The check read this many bytes.
     Read(u64),
     Checked(Result<Checked, FileError>),
+    /// Its columns are not the ones shown before the check: its start as it is now.
+    Other(Result<Head, FileError>),
     /// The rows up to this one are on their way.
     Sent(u64),
     /// Every row was handed over: the server is told to commit now.
@@ -54,6 +59,7 @@ impl std::fmt::Debug for News {
             News::Head(_) => "Head",
             News::Read(_) => "Read",
             News::Checked(_) => "Checked",
+            News::Other(_) => "Other",
             News::Sent(_) => "Sent",
             News::Committing => "Committing",
             News::Stopped(_) => "Stopped",
@@ -206,25 +212,38 @@ fn open(path: &Path) -> Result<(File, u64), FileError> {
 
 /// The first rows of the file at `path`.
 pub(super) fn head(t: Teller, path: &Path, options: &Options) {
-    let read = || {
-        let (file, bytes) = open(path)?;
-        let mut start = Vec::new();
-        let io = |e: std::io::Error| FileError::Open(Fault::io_at(&e, path));
-        file.take(HEAD_BYTES).read_to_end(&mut start).map_err(io)?;
-        let whole = start.len() as u64 == bytes;
-        let of = |delimiter| Format { delimiter, header: options.header, null: options.null.clone() };
-        let head = |delimiter| head_as(&start, whole, bytes, of(delimiter));
-        let Some(delimiter) = options.delimiter else {
-            let usual = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")) { '\t' } else { ',' };
-            // The one that splits every row alike, into the most columns.
-            let split = DELIMITERS.iter().map(|d| head(*d)).filter(|h| h.error.is_none() && h.width > 1);
-            let best = split.reduce(|a, b| if b.width > a.width { b } else { a });
-            return Ok(Head { found: true, ..best.unwrap_or_else(|| head(usual)) });
-        };
-        Ok(head(delimiter))
-    };
-    let head = read();
+    let head = read_head(path, options);
     t.answer(News::Head(head));
+}
+
+fn read_head(path: &Path, options: &Options) -> Result<Head, FileError> {
+    let (file, bytes) = open(path)?;
+    let (mut start, mut most) = (Vec::new(), HEAD_BYTES);
+    loop {
+        let more = (&file).take(most - start.len() as u64).read_to_end(&mut start);
+        more.map_err(|e| FileError::Open(Fault::io_at(&e, path)))?;
+        let read = start.len() as u64;
+        let head = head_of(&start, read == bytes, bytes, path, options);
+        // Its first row may be longer than this piece.
+        if !head.rows.is_empty() || read < most || most == MOST_HEAD_BYTES {
+            return Ok(head);
+        }
+        most = (most * 2).min(MOST_HEAD_BYTES);
+    }
+}
+
+/// [`head_as`] with the delimiter chosen, or the one found.
+fn head_of(start: &[u8], whole: bool, bytes: u64, path: &Path, options: &Options) -> Head {
+    let of = |delimiter| Format { delimiter, header: options.header, null: options.null.clone() };
+    let head = |delimiter| head_as(start, whole, bytes, of(delimiter));
+    if let Some(delimiter) = options.delimiter {
+        return head(delimiter);
+    }
+    let usual = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")) { '\t' } else { ',' };
+    // The one that splits every row alike, into the most columns.
+    let split = DELIMITERS.iter().map(|d| head(*d)).filter(|h| h.error.is_none() && h.width > 1);
+    let best = split.reduce(|a, b| if b.width > a.width { b } else { a });
+    Head { found: true, ..best.unwrap_or_else(|| head(usual)) }
 }
 
 /// The first rows of a file of `bytes` bytes that starts with `start` (`whole`: which is all of it).
@@ -274,12 +293,32 @@ impl Job {
     }
 }
 
-/// Read the whole file at `path` and check every value, until `stop`.
-pub(super) fn check(t: Teller, path: &Path, format_: Format, job: &Job, stop: &Gate) {
+/// The file as it was when the user chose which of its columns goes where.
+pub(super) struct Seen {
+    pub(super) options: Options,
+    pub(super) format: Format,
+    names: Option<Vec<String>>,
+    /// The first row, when no names say which column is which.
+    first: Option<Vec<Option<String>>>,
+}
+
+impl Seen {
+    pub(super) fn new(options: Options, head: &Head) -> Self {
+        let first = head.rows.first().filter(|_| head.names.is_none()).map(|r| r.values.clone());
+        Self { options, format: head.format.clone(), names: head.names.clone(), first }
+    }
+}
+
+/// Read the whole file at `path` and check every value, until `stop`. A file whose columns are not
+/// the ones that were `seen` is not checked: its values could go into the wrong ones.
+pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Gate) {
     let read = || {
         let (file, _) = open(path)?;
         let sql = format(job.place.format);
-        let mut reader = Reader::new(&file, format_.clone()).map_err(FileError::Read)?;
+        let mut reader = Reader::new(&file, seen.format.clone()).map_err(FileError::Read)?;
+        if reader.names() != seen.names.as_deref() {
+            return Ok(None);
+        }
         let mut checker = Checker::new(job.place.dialect, &*sql, &job.target, &job.mapping, job.place.most_bytes)
             .map_err(|_| FileError::Internal)?;
         // The first statement, kept to show how the rows are sent.
@@ -288,6 +327,9 @@ pub(super) fn check(t: Teller, path: &Path, format_: Format, job: &Job, stop: &G
         let mut said = Instant::now();
         while let Some(row) = reader.next() {
             let row = row.map_err(FileError::Read)?;
+            if row.number == 1 && seen.first.as_ref().is_some_and(|f| *f != row.values) {
+                return Ok(None);
+            }
             let line = checker.line(&row);
             values.get_or_insert(row.values);
             if let (Some(s), Some(line)) = (first.as_mut(), line)
@@ -310,10 +352,14 @@ pub(super) fn check(t: Teller, path: &Path, format_: Format, job: &Job, stop: &G
         let whole = reader.whole().ok_or(FileError::Internal)?;
         let found = checker.found;
         let (file, first) = (Arc::new(file), values.unwrap_or_default());
-        Ok(Checked { file, format: format_.clone(), whole, found, example, batch, first })
+        Ok(Some(Checked { file, format: seen.format.clone(), whole, found, example, batch, first }))
     };
-    let checked = read();
-    t.answer(News::Checked(checked));
+    let news = match read() {
+        Ok(Some(checked)) => News::Checked(Ok(checked)),
+        Ok(None) => News::Other(read_head(path, &seen.options)),
+        Err(e) => News::Checked(Err(e)),
+    };
+    t.answer(news);
 }
 
 /// Read the checked file again and send its rows to the session, then its end: only when it is the

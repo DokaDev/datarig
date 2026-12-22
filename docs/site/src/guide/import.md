@@ -25,7 +25,8 @@ matched by name: the same name, or the only one that differs in case alone. With
 places when their count is the table's. `Enter` on a row chooses another, `Space` leaves it out. A column that is
 left out gets its default, or NULL. A column that is `NOT NULL` without a default has to be filled.
 Generated columns, and types whose values datarig cannot check, cannot be. When two columns of the file have
-one name, their place in the file is shown and you choose.
+one name, their place in the file is shown and you choose. When the file was changed since and its names (without a
+header line: its first row) are others, the check does not go on: you see the columns again.
 
 **Check.** datarig reads the whole file and checks every value. **Nothing is written yet.** Every value
 that would not be stored as it is written is listed with its row, its line and the reason: a third digit for

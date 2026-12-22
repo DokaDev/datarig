@@ -378,6 +378,54 @@ fn server(message: &str) -> datarig_core::driver::ServerMessage {
     datarig_core::driver::ServerMessage { text: message.into(), ..Default::default() }
 }
 
+/// Two columns that change places would both fit: their values must not go into each other's.
+#[test]
+fn a_file_whose_columns_changed_before_its_check_shows_them_again() {
+    let mut s = shop(Lang::En, "swapped");
+    s.columns(table(), "users.csv", "id,email,name\n1,a@x,Ann\n");
+    let pairs = |s: &Shop| s.h.app.import().unwrap().mapping.as_ref().unwrap().pairs().collect::<Vec<_>>();
+    assert_eq!(pairs(&s), [(0, 0), (1, 1), (2, 2)]);
+    s.file("users.csv", "id,name,email\n1,Ann,a@x\n");
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    s.says("The file has changed since: look at the columns again");
+    assert_eq!(pairs(&s), [(0, 0), (1, 2), (2, 1)]);
+    // Looked at, they are the ones checked.
+    s.h.key(KeyCode::Tab);
+    s.check();
+    assert!(s.h.app.import().unwrap().ready());
+    // Corrected after a check, and wrong in another way: why is said where the file is chosen.
+    s.h.key(KeyCode::Esc);
+    s.file("users.csv", "id,email\n1\n");
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    s.until("the file's step", |h| h.app.import().unwrap().step == Step::File);
+    s.says("Line 2: 1 values, where the first line has 2");
+}
+
+/// Without a header line only the values say which column is which.
+#[test]
+fn a_file_without_names_whose_first_row_changed_shows_its_columns_again() {
+    let mut s = shop(Lang::En, "unnamed");
+    s.file("users.csv", "1,a@x,Ann,n,{}\n2,b@x,Bo,n,{}\n");
+    s.open(table());
+    s.h.type_text("~/users.csv");
+    s.h.key(KeyCode::Down);
+    s.h.key(KeyCode::Down);
+    s.h.keys(" ");
+    s.h.key(KeyCode::Down);
+    s.h.key(KeyCode::Down);
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    s.file("users.csv", "1,Ann,a@x,n,{}\n2,Bo,b@x,n,{}\n");
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    s.says("The file has changed since: look at the columns again");
+    s.h.key(KeyCode::Tab);
+    s.check();
+    assert!(s.h.app.import().unwrap().ready());
+}
+
 #[test]
 fn a_file_changed_after_its_check_is_not_committed() {
     let mut s = shop(Lang::En, "changed");
