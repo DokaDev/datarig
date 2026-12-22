@@ -196,6 +196,22 @@ impl Conn {
         self.answer(id).await
     }
 
+    /// [`Conn::run_as`], then page by page to the run's end, as the app reads a held result: every
+    /// event up to and with its last page, or its failure.
+    async fn run_whole(&mut self, id: u64, sql: &[&str], paging: PagingMode) -> Vec<DbEvent> {
+        let mut out = self.run_as(id, sql, paging).await;
+        while matches!(out.last(), Some(DbEvent::Page { more: true, .. })) {
+            self.session.send(DbCommand::FetchMore { id });
+            loop {
+                out.push(self.next(60).await);
+                if matches!(out.last(), Some(DbEvent::Page { .. } | DbEvent::Failed { .. })) {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     /// Run `sql` and expect it to succeed (its answer).
     async fn ok(&mut self, id: u64, sql: &str) -> DbEvent {
         let evs = self.run(id, &[sql]).await;
@@ -2807,7 +2823,7 @@ async fn a_cancel_the_server_refuses_ends_the_session_instead_of_reading_on() {
         .iter()
         .filter(|e| matches!(e, DbEvent::Page { id: 1, columns: Some(_), .. } | DbEvent::Done { id: 1, .. }))
         .collect();
-    assert!(answers.is_empty(), "{answers:?}");
+    assert!(matches!(answers[..], [DbEvent::Page { more: true, .. }]), "its first page came: {answers:?}");
     assert!(
         matches!(failures(&evs, 1)[..], [DbEvent::Failed { error: DbError::Cancelled, cancelled: true, .. }]),
         "{evs:?}"
@@ -3770,21 +3786,169 @@ async fn a_bool_column_shows_0_and_1_as_booleans_and_other_numbers_as_numbers() 
     assert_eq!(shown, [of(Boolean), of(Boolean), of(Number), of(Number)]);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_procedures_further_result_sets_are_read_and_said() {
-    let Some((url, admin)) = urls("a_procedures_further_result_sets") else { return };
-    let name = format!("zz_it_proc_{}", std::process::id());
-    let mut a = side(&admin).await;
-    a.query_drop(format!("DROP PROCEDURE IF EXISTS shop.{name}")).await.unwrap();
-    a.query_drop(format!("CREATE PROCEDURE shop.{name}() BEGIN SELECT 1 AS a; SELECT 2 AS b; END")).await.unwrap();
-    let _p = Cleanup { url: admin.clone(), sql: format!("DROP PROCEDURE IF EXISTS shop.{name}") };
-    let mut c = Conn::open(&url, SessionRole::Query, false, "proc").await;
-    let evs = c.run(1, &[&format!("CALL shop.{name}()")]).await;
-    a.query_drop(format!("DROP PROCEDURE shop.{name}")).await.unwrap();
+/// The column names and the rows of result sets, by statement and set.
+type Shown = std::collections::BTreeMap<(usize, u32), (Vec<String>, Vec<Vec<Cell>>)>;
+
+/// What a run showed: its result sets, by statement and set, with their column names and rows (set 0
+/// is a statement's first), and the terminal event.
+fn shown(evs: &[DbEvent], statements: usize) -> Shown {
+    let mut out = Shown::new();
+    for e in evs {
+        let (key, columns, rows) = match e {
+            DbEvent::Page { columns, rows, .. } => ((statements - 1, 0), columns, rows),
+            DbEvent::StepRows { index, columns, rows, .. } => ((*index, 0), columns, rows),
+            DbEvent::SetRows { index, set, columns, rows, .. } => ((*index, *set), columns, rows),
+            _ => continue,
+        };
+        let one = out.entry(key).or_default();
+        if let Some(c) = columns {
+            one.0 = c.iter().map(|c| c.name.clone()).collect();
+        }
+        one.1.extend(rows.iter().cloned());
+    }
+    out
+}
+
+/// Makes procedure `shop.zz_it_<what>_<pid>` with `body`, run as its caller (whose cancel the server
+/// takes); dropped with the guard.
+async fn procedure(admin: &str, what: &str, body: &str) -> (Cleanup, String) {
+    let name = format!("shop.zz_it_{what}_{}", std::process::id());
+    let mut a = side(admin).await;
+    a.query_drop(format!("DROP PROCEDURE IF EXISTS {name}")).await.unwrap();
+    a.query_drop(format!("CREATE PROCEDURE {name}() SQL SECURITY INVOKER BEGIN {body} END"))
+        .await
+        .unwrap_or_else(|e| panic!("{body}: {e}"));
     a.disconnect().await.unwrap();
-    assert_eq!(page_of(&evs).1, &vec![vec![Some("1".to_string())]]);
-    assert_eq!(info(&evs).map(|i| i.more_results), Some(1));
-    c.ok(2, "SELECT 1").await;
+    (Cleanup { url: admin.to_string(), sql: format!("DROP PROCEDURE IF EXISTS {name}") }, name)
+}
+
+/// A statement of 1 to `n`, one row each.
+fn numbers_to(n: u32) -> String {
+    format!(
+        "SELECT x.i FROM (SELECT a.i + b.i * 100 + c.i * 10000 + 1 AS i FROM \
+         (WITH RECURSIVE d (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM d WHERE i < 99) SELECT i FROM d) a, \
+         (WITH RECURSIVE d (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM d WHERE i < 99) SELECT i FROM d) b, \
+         (WITH RECURSIVE d (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM d WHERE i < 9) SELECT i FROM d) c) x \
+         WHERE x.i <= {n} ORDER BY x.i"
+    )
+}
+
+/// Every result set of a `CALL` is a result (#1028): its first whole, though longer than a page, each
+/// one after it page by page, an empty one with its columns, all before the last page, which ends the
+/// run; as the last statement and before another, held and not. What the server says at its end (a
+/// warning) is said.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_procedures_result_sets_are_all_shown() {
+    let Some((url, admin)) = urls("a_procedures_result_sets_are_all_shown") else { return };
+    let (first, third) = (numbers_to(1200), numbers_to(10_050));
+    let body = format!(
+        "{first}; UPDATE shop.users SET id = id WHERE 1 = 0; SELECT 1 AS none FROM shop.users WHERE 1 = 0; {third}; \
+         SIGNAL SQLSTATE '01000' SET MESSAGE_TEXT = 'zz warned';"
+    );
+    let (_p, name) = procedure(&admin, "sets", &body).await;
+    let call = format!("CALL {name}()");
+    for paging in [PagingMode::NoHold, PagingMode::Hold] {
+        let mut c = Conn::open(&url, SessionRole::Query, false, "sets").await;
+        for (id, run) in [(1, vec![call.as_str()]), (2, vec![call.as_str(), "SELECT 'after' AS after"])] {
+            let evs = c.run_whole(id, &run, paging).await;
+            let end = evs.last().unwrap();
+            assert!(matches!(end, DbEvent::Page { more: false, .. }), "{paging:?} {id}: {end:?}");
+            assert!(!released(&evs), "{paging:?}: nothing to run again");
+            let sets = shown(&evs, run.len());
+            let sizes: Vec<_> = sets.iter().map(|(k, (c, r))| (*k, c.join(","), r.len())).collect();
+            let mut want: Vec<((usize, u32), String, usize)> =
+                vec![((0, 0), "i".into(), 1200), ((0, 1), "none".into(), 0), ((0, 2), "i".into(), 10_050)];
+            if run.len() > 1 {
+                want.push(((1, 0), "after".into(), 1));
+            }
+            assert_eq!(sizes, want, "{paging:?} {id}");
+            for (key, (_, rows)) in sets.iter().filter(|((s, _), _)| *s == 0) {
+                assert!(rows.iter().enumerate().all(|(i, r)| r[0] == Some((i + 1).to_string())), "{key:?} in order");
+            }
+            // Said after the last page of the run's answer.
+            let after = c.run(id + 10, &["SELECT 1"]).await;
+            let i = info(&evs).or_else(|| info(&after)).unwrap_or_default();
+            assert_eq!((i.more_results, i.warnings), (0, 1), "{paging:?} {id}: {i:?}");
+        }
+    }
+}
+
+/// The first result set comes at once, whatever the procedure does before the next one, and a cancel
+/// meanwhile keeps every row shown: the run is cancelled, and the session goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_procedures_first_result_set_comes_at_once_and_stays_when_cancelled() {
+    let Some((url, admin)) = urls("a_procedures_first_result_set_comes_at_once") else { return };
+    // Not `SLEEP`, after whose cancel a procedure goes on.
+    let long = "SELECT COUNT(*) FROM shop.users a, shop.users b, shop.users c WHERE a.id + b.id + c.id < 0";
+    let body = format!("SELECT 1 AS a; SELECT 2 AS b; {long}; SELECT 3 AS c;");
+    let (_p, name) = procedure(&admin, "slow", &body).await;
+    for paging in [PagingMode::NoHold, PagingMode::Hold] {
+        let mut c = Conn::open(&url, SessionRole::Query, false, "slow").await;
+        let t0 = Instant::now();
+        let mut evs = c.run_as(1, &[&format!("CALL {name}()")], paging).await;
+        let (_, rows, more) = page_of(&evs);
+        assert_eq!((rows.len(), more), (1, true), "{paging:?}: more to come");
+        assert!(t0.elapsed() < Duration::from_secs(5), "{paging:?}: {:?}", t0.elapsed());
+        c.session.send(DbCommand::FetchMore { id: 1 });
+        evs.push(c.wait(|e| matches!(e, DbEvent::SetRows { set: 1, .. }), 5).await);
+        c.session.cancel();
+        evs.push(c.wait(|e| matches!(e, DbEvent::Failed { .. } | DbEvent::Page { .. }), 10).await);
+        assert!(matches!(evs.last(), Some(DbEvent::Failed { cancelled: true, .. })), "{paging:?}: {:?}", evs.last());
+        assert_eq!(shown(&evs, 1).len(), 2, "{paging:?}");
+        assert!(t0.elapsed() < Duration::from_secs(15), "{paging:?}: {:?}", t0.elapsed());
+        c.ok(2, "SELECT 1").await;
+    }
+}
+
+/// A statement shows 100 result sets at most; the rest are counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_procedures_result_sets_past_the_cap_are_counted() {
+    let Some((url, admin)) = urls("a_procedures_result_sets_past_the_cap_are_counted") else { return };
+    let body = "DECLARE i INT DEFAULT 0; WHILE i < 103 DO SELECT i; SET i = i + 1; END WHILE;";
+    let (_p, name) = procedure(&admin, "many", body).await;
+    let mut c = Conn::open(&url, SessionRole::Query, false, "many").await;
+    let evs = c.run_whole(1, &[&format!("CALL {name}()")], PagingMode::NoHold).await;
+    let sets = shown(&evs, 1);
+    assert_eq!(sets.len(), 100);
+    assert!(sets.iter().all(|((_, set), (_, rows))| rows == &vec![vec![Some(set.to_string())]]));
+    let after = c.run(2, &["SELECT 1"]).await;
+    assert_eq!(info(&after).map(|i| i.more_results), Some(3), "said after the last page");
+}
+
+/// What a procedure showed before it failed stays: whole result sets, and the rows of the one it
+/// failed in, the first one too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_procedures_rows_before_its_failure_stay() {
+    let Some((url, admin)) = urls("a_procedures_rows_before_its_failure_stay") else { return };
+    let stop = "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'zz stopped';";
+    // Rows sent before the third is computed: no order, so nothing is read ahead.
+    let within = "SELECT id, IF(id = 3, (SELECT id FROM shop.users), 0) AS one FROM shop.users;";
+    let cases = [
+        ("one", format!("SELECT 1 AS a; {stop}"), vec![Some(1)]),
+        ("two", format!("SELECT 1 AS a; SELECT 2 AS b; {stop}"), vec![Some(1), Some(1)]),
+        ("in", format!("SELECT 1 AS a; {within}"), vec![Some(1), None]),
+        ("infirst", within.to_string(), vec![None]),
+    ];
+    for (what, body, want) in cases {
+        let (_p, name) = procedure(&admin, what, &body).await;
+        let call = format!("CALL {name}()");
+        for paging in [PagingMode::NoHold, PagingMode::Hold] {
+            let mut c = Conn::open(&url, SessionRole::Query, false, "stay").await;
+            for (id, run) in [(1, vec![call.as_str()]), (2, vec![call.as_str(), "SELECT 'after' AS after"])] {
+                let evs = c.run_whole(id, &run, paging).await;
+                assert!(matches!(evs.last(), Some(DbEvent::Failed { cancelled: false, .. })), "{what}: {evs:?}");
+                // `None`: some rows or none, as many as the server sent.
+                let sets = shown(&evs, run.len());
+                let got: Vec<usize> = sets.values().map(|(_, rows)| rows.len()).collect();
+                for (i, n) in want.iter().enumerate() {
+                    if let Some(n) = n {
+                        assert_eq!(got.get(i), Some(n), "{what} {paging:?} {id}: {got:?}");
+                    }
+                }
+                c.ok(id + 10, "SELECT 1").await;
+            }
+        }
+    }
 }
 
 /// A procedure that fails after its first result set fails: the server's error is said, in place of
@@ -3820,12 +3984,7 @@ async fn a_procedure_that_fails_after_its_first_result_set_fails() {
                 Some(started.unwrap_or(0))
             };
             let after = evs.iter().any(|e| format!("{e:?}").contains("\"after\""));
-            let mut alone = c.run_as(2, &[&format!("CALL {name}()")], paging).await;
-            if paging == PagingMode::Hold && failed(&alone).is_none() {
-                // Held: the rest is read once its rows are done with.
-                c.session.send(DbCommand::FetchMore { id: 2 });
-                alone.push(c.next(10).await);
-            }
+            let alone = c.run_whole(2, &[&format!("CALL {name}()")], paging).await;
             if failed(&evs) != Some(0) || after || failed(&alone) != Some(0) {
                 wrong.push(format!(
                     "{then} ({paging:?}): statement {:?} failed, the next ran {after}, alone {:?}",

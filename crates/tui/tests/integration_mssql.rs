@@ -2187,3 +2187,87 @@ async fn a_typed_column_name_follows_the_case_rule_of_the_tabs_database() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A batch of a run of several that fails after it showed rows is the one said to have failed, not
+/// the one after it, which does not run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_that_fails_after_its_first_rows_is_the_one_named() {
+    use datarig_tui::app::runlog::StatementOutcome;
+    let Some(url) = url("a_batch_that_fails_after_its_first_rows_is_the_one_named") else { return };
+    let _schema = SCHEMA.read().await;
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+    let fails = "SELECT 1 / (5000 - n) AS q FROM (SELECT TOP (9000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS n \
+                 FROM sys.all_columns a CROSS JOIN sys.all_columns b) t";
+    app.run(vec![fails.into(), "SELECT 2".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
+    let said = tab_status(&app);
+    assert!(matches!(&run[0], StatementOutcome::Failed(_)), "{run:?} / {said}");
+    assert_eq!(run[1], StatementOutcome::NotRun, "{said}");
+    assert!(said.contains("SELECT 1 / (5000 - n)"), "{said}");
+    assert_eq!(app.tab().result_tabs(), [datarig_tui::app::tabs::ResultKey::first(0)], "its rows stay");
+}
+
+/// A statement whose result is more than the result keeps runs to its end all the same: what a
+/// procedure, or a batch, does after its rows is done, and the result says that it was cut. Makes
+/// `dbo.zz_past_done` and `dbo.zz_past` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_past_the_store_limit_runs_to_its_end() {
+    use datarig_tui::app::paging::Paging;
+    let Some(url) = url("a_statement_past_the_store_limit_runs_to_its_end") else { return };
+    let _schema = SCHEMA.write().await;
+    let drops = ["DROP PROCEDURE IF EXISTS dbo.zz_past", "DROP TABLE IF EXISTS dbo.zz_past_done"];
+    let body = "SELECT TOP (30000) REPLICATE('x', 2000) AS pad \
+                FROM sys.all_columns a CROSS JOIN sys.all_columns b; INSERT INTO dbo.zz_past_done VALUES (1)";
+    let make = ["CREATE TABLE dbo.zz_past_done (n int)", &format!("CREATE PROCEDURE dbo.zz_past AS {body}")];
+    setup(&url, &[&drops[..], &make[..]].concat()).await;
+    let state = std::env::temp_dir().join(format!("datarig-it-past-{}", std::process::id()));
+    let mut wrong = Vec::new();
+    for sql in ["EXEC dbo.zz_past", body] {
+        let profile = ConnectionConfig {
+            name: "it-mssql".into(),
+            driver: "sqlserver".into(),
+            dsn: Some(url.clone()),
+            sslmode: "require".into(),
+            ..ConnectionConfig::default()
+        };
+        // A result keeps some 100 KB, in a file past 1,000 rows.
+        let spill_limit = datarig_core::policy::SpillLimit(Some(100_000));
+        let cfg = Config { connections: vec![profile], result_window_rows: 1_000, spill_limit, ..Config::default() };
+        let mut app = App::new(&cfg, None, Lang::En);
+        app.set_secret_store(Arc::new(MemoryStore::new()) as Arc<dyn SecretStore>);
+        app.set_paths(datarig_core::paths::Paths { data: None, state: Some(state.clone()) });
+        app.whats_new_paused = true;
+        let (tx, mut rx) = unbounded_channel();
+        app.start(tx, Startup::Normal);
+        let id = first(&app);
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx, 30, |a| a.conns.is_connected(id)).await;
+        app.run(vec![sql.into()]);
+        if app.overlays.run_confirm().is_some() {
+            key(&mut app, KeyCode::Char('y'));
+        }
+        pump(&mut app, &mut rx, 60, |a| idle(a) && !matches!(a.tab().results, datarig_tui::app::Results::Empty)).await;
+        let (paging, kept) = (app.tab().exec.paging, held_column(&app, 0).len());
+        app.run(vec!["SELECT COUNT(*) FROM dbo.zz_past_done".into()]);
+        pump(&mut app, &mut rx, 60, |a| idle(a) && held_column(a, 0).len() == 1).await;
+        let done = held_column(&app, 0);
+        setup(&url, &["DELETE FROM dbo.zz_past_done"]).await;
+        if done != [Some("1".to_string())] || paging != Paging::Stopped || !(500..30_000).contains(&kept) {
+            wrong.push(format!("{sql}: the INSERT ran {done:?} times, {paging:?}, {kept} rows kept"));
+        }
+    }
+    setup(&url, &drops).await;
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

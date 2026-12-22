@@ -87,9 +87,13 @@ A MySQL profile has `driver = "mysql"`, and a URL starts with `mysql://` (or `ma
   `UPDATE` (and `INSERT … ON DUPLICATE KEY UPDATE`, and `ROW_COUNT()`) are the rows it matched,
   as in PostgreSQL: a row set to the values it already had counts too (the server's info line
   still says how many changed).
-- **Procedures**: `CALL` shows the procedure's first result set, and a note says how many more
-  were read and not shown. A procedure that fails after its first result set has failed, and the
-  server's error is said as for any statement.
+- **Procedures**: every result set of a `CALL` gets a result tab of its own, `Result 1` for the
+  first, `Result 1.2` and `Result 1.3` for those after it, an empty one included. The first is shown
+  at once, and the status bar says that more is read until the procedure ends (`Ctrl+C` cancels).
+  All of them are read whole, whatever `paging` says; past 100 they are read and not shown, and a
+  note says how many. When the procedure fails or is cancelled, the rows it gave before stay. How
+  many rows a statement inside it changed is not said: the server does not send it. An `OUT`
+  parameter is read with a statement of its own (`SELECT @x`).
 - **Transactions** as the server reports them after each statement. A statement that commits
   your open transaction by itself (DDL and others) is noted in Messages, and with manual commit
   asks first ([Manual commit](manual-commit.md)).

@@ -3,7 +3,8 @@
 A run's results open in the results pane below the editor. Each row result gets a result tab
 of its own, numbered as its statement is in Messages (`Result 3`), before the Plan, Chart and
 Messages tabs (Messages holds each statement's outcome). On SQL Server each result set of a batch
-is a row result: `Result 1.2` is the second set of statement 1 ([SQL Server](sqlserver.md)). While
+is a row result, and on MySQL and MariaDB each one of a `CALL`: `Result 1.2` is the second set of
+statement 1 ([SQL Server](sqlserver.md), [MySQL](mysql.md)). While
 the shown result has pending changes, a Changes tab follows the result tabs (see
 [The Changes tab](editing.md#the-changes-tab)). In the results pane `H` and `L` move between the
 tabs; `Space r [` and `Space r ]` do it from anywhere.

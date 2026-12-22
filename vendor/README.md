@@ -296,6 +296,11 @@ Every change in the source is marked with a `datarig:` comment.
   `server_public_key` (the server's RSA public key in PEM, `None` by default) and
   `public_key_retrieval` (whether the server may be asked for its key, `true` by default as
   upstream does), with their `OptsBuilder` setters and `Opts` getters.
+- `src/queryable/query_result/mod.rs`: `QueryResult::next_in_set` and
+  `QueryResult::to_next_set`, the two halves of `next`: the first says the end of a result set as
+  soon as the server does, the second goes to the next one. `next` does both and so waits for the
+  start of the next result set, which a procedure may take long to reach, before it says that
+  one ended.
 - `src/error/mod.rs`: `DriverError::PublicKeyRetrievalDisabled`,
   `DriverError::PasswordTooLongForKey` and `DriverError::InvalidServerPublicKey`.
 - `src/lib.rs`: `pub use self::io::CustomStream`, `mod server_key` and

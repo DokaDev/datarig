@@ -2108,8 +2108,8 @@ pub enum DbEvent {
     /// only read (never edited, nor run again alone). Its rows come page by page, `columns` with
     /// the first page, `more` until the last, every row of it read; the sets come in order,
     /// after the statement's first result set and before the statement's end: its `Finished`,
-    /// or the run's answer (the first result set's last `Page`, sent after them). Only SQL Server
-    /// sends them; its sets past the first hundred are read and dropped
+    /// or the run's answer (the first result set's last `Page`, sent after them). SQL Server, MySQL
+    /// and MariaDB send them; the sets past a statement's first hundred are read and dropped
     /// ([`StatementInfo::more_results`]). `set` 0 is the last statement's first result set when
     /// its batch failed (or was stopped) before it was answered, sent so that every row the
     /// server sent stays: with `columns`, the whole set read so far (never shown before); without,

@@ -1230,3 +1230,27 @@ async fn a_cloned_row_holds_what_the_grid_shows() {
     let invalid = app.shown_invalid().map(|i| i.cells.clone()).unwrap_or_default();
     assert!(invalid.is_empty(), "{invalid:?}");
 }
+
+/// A statement of a run of several that fails after it showed rows is the one said to have failed,
+/// not the one after it, which does not run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_statement_that_fails_after_its_first_rows_is_the_one_named() {
+    use datarig_tui::app::runlog::StatementOutcome;
+    let dir = Scratch::new("fails");
+    let path = dir.db("CREATE TABLE t(id INTEGER PRIMARY KEY);");
+    let (mut app, mut rx) = app_with(profile(&path));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.is_connected(id)).await;
+    // `abs` of the smallest whole number has no answer: an error at row 5000.
+    let fails = "WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM d WHERE n < 9000) \
+                 SELECT abs(CASE n WHEN 5000 THEN -9223372036854775807 - 1 ELSE n END) FROM d";
+    app.run(vec![fails.into(), "SELECT 2".into()]);
+    pump(&mut app, &mut rx, 30, idle).await;
+    let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
+    let status = said(&app);
+    assert!(matches!(&run[0], StatementOutcome::Failed(_)), "{run:?} / {status}");
+    assert_eq!(run[1], StatementOutcome::NotRun, "{status}");
+    assert!(status.contains("WITH RECURSIVE d(n)"), "{status}");
+    assert_eq!(app.tab().result_tabs(), [datarig_tui::app::tabs::ResultKey::first(0)], "its rows stay");
+}

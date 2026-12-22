@@ -125,7 +125,7 @@ pub(super) async fn export(
     };
     let Some(columns) = qr.columns().filter(|c| !c.is_empty()) else {
         // No rows to read: what it did is read to its end (nothing for a read).
-        let done = link.guard(Some(env.killer), rest(&mut qr)).await?;
+        let done = link.guard(Some(env.killer), rest(&mut qr, None)).await?;
         drop(qr);
         idle(env, link).await;
         if let Err(e) = done {
@@ -197,7 +197,7 @@ pub(super) async fn export(
         return Ok((Ok(read_rows), false));
     }
     // A procedure's further result sets (none for a read).
-    let done = link.guard(Some(env.killer), rest(&mut qr)).await?;
+    let done = link.guard(Some(env.killer), rest(&mut qr, None)).await?;
     drop(qr);
     idle(env, link).await;
     if let Err(e) = done {
