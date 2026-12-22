@@ -201,6 +201,33 @@ where
         }
     }
 
+    /// datarig: the next row of the current result set; `None` at its end, told as soon as the
+    /// server ends it. [`QueryResult::next`] waits for the start of the next result set first, which
+    /// a procedure may take its time to reach. [`QueryResult::to_next_set`] goes on.
+    pub async fn next_in_set(&mut self) -> Result<Option<Row>> {
+        match self.conn.as_mut().use_pending_result()?.cloned() {
+            Some(PendingResult::Pending(meta)) => {
+                let columns = meta.columns().clone();
+                self.next_row(columns).await
+            }
+            Some(PendingResult::Taken(meta)) => {
+                self.skip_taken(meta).await?;
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// datarig: goes to the next result set after [`QueryResult::next_in_set`] said the end of one
+    /// (stays where one is current and not read yet). `false`: the answer has no more. An error the
+    /// server sent in its place is the answer of the next read.
+    pub async fn to_next_set(&mut self) -> Result<bool> {
+        if self.conn.has_pending_result() {
+            return Ok(true);
+        }
+        self.next_set().await
+    }
+
     /// Last insert id, if any.
     pub fn last_insert_id(&self) -> Option<u64> {
         self.conn.last_insert_id()

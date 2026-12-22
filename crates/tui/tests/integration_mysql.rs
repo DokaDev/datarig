@@ -79,7 +79,21 @@ async fn app_on(url: &str, tag: &str, policy: Option<&str>) -> (App, UnboundedRe
     cfg.policies.insert("it-manual", manual.clone());
     let rollback = Policy { tx_idle_warning: None, tx_idle_rollback: Some(Duration::from_secs(10)), ..manual };
     cfg.policies.insert("it-rollback", rollback);
+    // `it-small`, `it-small-hold`: a result keeps some 100 KB, in a file past 1,000 rows.
+    let small = policy.is_some_and(|p| p.starts_with("it-small"));
+    let limit = datarig_core::policy::SpillLimit(Some(100_000));
+    cfg.policies.insert("it-small", Policy { spill_limit: Some(limit), ..Policy::default() });
+    let held = Policy { spill_limit: Some(limit), paging: PagingMode::Hold, ..Policy::default() };
+    cfg.policies.insert("it-small-hold", held);
+    if small {
+        cfg.result_window_rows = 1_000;
+    }
     let mut app = App::new(&cfg, None, Lang::En);
+    if small {
+        let state = std::env::temp_dir().join(format!("datarig-it-{tag}"));
+        app.set_paths(datarig_core::paths::Paths { data: None, state: Some(state) });
+        app.whats_new_paused = true;
+    }
     app.set_secret_store(store as Arc<dyn SecretStore>);
     app.set_instance_tag(tag);
     let (tx, mut rx) = unbounded_channel();
@@ -2247,4 +2261,115 @@ async fn a_held_procedure_that_fails_after_its_rows_is_said_to_have_failed() {
 async fn run_ok(app: &mut App, rx: &mut UnboundedReceiver<AppEvent>) {
     run(app, rx, "SELECT 7").await;
     assert_eq!(shown_page(app), (Some("7".into()), 1), "{:?}", app.tab().status);
+}
+
+/// Every result set of a `CALL` has a result tab of its own (#1028), by the default paging and
+/// held: the first one at once, while the status bar says that more is read and which key stops it.
+/// A cancel and a failure keep the tabs shown until then. Makes procedures `shop.zz_it_sets_…` and
+/// drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_shows_a_tab_for_each_result_set() {
+    use datarig_tui::app::runlog::StatementOutcome;
+    use datarig_tui::app::tabs::ResultKey;
+    let Some((url, admin)) = urls("a_call_shows_a_tab_for_each_result_set") else { return };
+    let name = |what: &str| format!("shop.zz_it_sets_{what}_{}", std::process::id());
+    let long = "SELECT COUNT(*) FROM shop.users a, shop.users b, shop.users c WHERE a.id + b.id + c.id < 0";
+    let bodies = [
+        ("all", "SELECT 1 AS a; SELECT id FROM shop.users WHERE id <= 700 ORDER BY id; SELECT 3 AS c;".to_string()),
+        ("slow", format!("SELECT 1 AS a; SELECT 2 AS b; {long};")),
+        ("fails", "SELECT 1 AS a; SELECT 2 AS b; SELECT * FROM shop.zz_it_no_such_table;".to_string()),
+    ];
+    let make: Vec<String> = bodies
+        .iter()
+        .map(|(what, body)| format!("CREATE PROCEDURE {}() SQL SECURITY INVOKER BEGIN {body} END", name(what)))
+        .collect();
+    let drop: Vec<String> = bodies.iter().map(|(what, _)| format!("DROP PROCEDURE IF EXISTS {}", name(what))).collect();
+    let _made = Made::make(&admin, &make, &drop).await;
+    let key = |set: u32| ResultKey { statement: 0, set };
+    let said = |a: &App| a.tab().status.as_ref().map(|n| n.render(&a.i18n).to_string()).unwrap_or_default();
+    let rows = |app: &mut App, set: u32| {
+        app.tab_mut().show_result(ResultKey { statement: 0, set });
+        shown_page(app).1
+    };
+    let screen = |app: &mut App| {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
+        term.draw(|f| datarig_tui::screens::draw(f, app)).unwrap();
+        term.backend().to_string()
+    };
+    for (policy, tag) in [(None, "sets"), (Some("it-hold"), "setsheld")] {
+        let (mut app, mut rx) = app_on(&url, &format!("{tag}{}", std::process::id()), policy).await;
+        run(&mut app, &mut rx, &format!("CALL {}()", name("all"))).await;
+        assert_eq!(app.tab().result_tabs(), [key(0), key(1), key(2)], "{tag}: {}", said(&app));
+        assert_eq!([rows(&mut app, 0), rows(&mut app, 1), rows(&mut app, 2)], [1, 700, 1], "{tag}");
+        assert!(screen(&mut app).contains("[1.3]"), "{tag}: {}", screen(&mut app));
+        // The first one is there while the procedure runs on.
+        app.run(vec![format!("CALL {}()", name("slow"))]);
+        if app.overlays.run_confirm().is_some() {
+            press(&mut app, 'y');
+        }
+        pump(&mut app, &mut rx, 20, |a| a.tab().result_tabs() == [key(0), key(1)]).await;
+        let s = screen(&mut app);
+        assert!(s.contains("Fetching more rows") && s.contains("Ctrl+C cancel"), "{tag}: said, with its key: {s}");
+        assert!(app.tab().exec.running.is_some(), "{tag}: it runs on");
+        app.cancel();
+        pump(&mut app, &mut rx, 20, idle).await;
+        let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
+        assert_eq!(run, [StatementOutcome::Cancelled], "{tag}: {}", said(&app));
+        assert_eq!(app.tab().result_tabs(), [key(0), key(1)], "{tag}: they stay");
+        // A failure after two of them.
+        self::run(&mut app, &mut rx, &format!("CALL {}()", name("fails"))).await;
+        let run: Vec<_> = app.tab().exec.run.statements.iter().map(|s| s.outcome.clone()).collect();
+        assert!(matches!(&run[0], StatementOutcome::Failed(_)), "{tag}: {run:?}");
+        assert!(said(&app).contains("zz_it_no_such_table"), "{tag}: {}", said(&app));
+        assert_eq!(app.tab().result_tabs(), [key(0), key(1)], "{tag}: they stay");
+        run_ok(&mut app, &mut rx).await;
+    }
+}
+
+/// A `CALL` whose first result set is more than the result keeps runs to its end all the same: its
+/// rows past the limit are dropped and said to be missing, what the procedure does after them is
+/// done, and its next result set comes. Makes tables and a procedure `shop.zz_it_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_past_the_store_limit_runs_to_its_end() {
+    use mysql_async::prelude::Queryable;
+    let Some((url, admin)) = urls("a_call_past_the_store_limit_runs_to_its_end") else { return };
+    let (_t, t) = numbers(&admin, "tuipast", 30_000).await;
+    let (done, name) =
+        (format!("shop.zz_it_pastdone_{}", std::process::id()), format!("shop.zz_it_past_{}", std::process::id()));
+    let body = format!(
+        "SELECT id, REPEAT('x', 2000) AS pad FROM {t} ORDER BY id; INSERT INTO {done} VALUES (1); SELECT 2 AS b;"
+    );
+    let _made = Made::make(
+        &admin,
+        &[
+            format!("CREATE TABLE {done} (n INT)"),
+            format!("CREATE PROCEDURE {name}() SQL SECURITY INVOKER BEGIN {body} END"),
+        ],
+        &[format!("DROP PROCEDURE IF EXISTS {name}"), format!("DROP TABLE IF EXISTS {done}")],
+    )
+    .await;
+    // By the default paging, held, and inside the user's transaction.
+    let ways = [("it-small", false), ("it-small-hold", false), ("it-small", true)];
+    let mut wrong = Vec::new();
+    for (held, (policy, tx)) in ways.into_iter().enumerate() {
+        let tag = format!("mpast{held}{}", std::process::id());
+        let (mut app, mut rx) = app_on(&url, &tag, Some(policy)).await;
+        if tx {
+            run(&mut app, &mut rx, "BEGIN").await;
+        }
+        run(&mut app, &mut rx, &format!("CALL {name}()")).await;
+        let (tabs, kept, paging) = (app.tab().result_tabs().len(), shown_page(&app).1, app.tab().exec.paging);
+        if tx {
+            run(&mut app, &mut rx, "COMMIT").await;
+        }
+        let mut a = side(&admin).await;
+        let n: Option<u32> = a.query_first(format!("SELECT COUNT(*) FROM {done}")).await.unwrap();
+        a.query_drop(format!("DELETE FROM {done}")).await.unwrap();
+        if n != Some(1) || tabs != 2 || !(500..30_000).contains(&kept) || paging != Paging::Stopped {
+            wrong.push(format!("{policy}, transaction {tx}: INSERT ran {n:?}, {tabs} tabs, {kept} rows, {paging:?}"));
+        }
+        run_ok(&mut app, &mut rx).await;
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("datarig-it-{tag}")));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -75,7 +75,7 @@ async fn run_step(conn: &mut Conn, sql: &str, listing: bool) -> Result<Ran, mysq
     if listing {
         let rows: Vec<mysql_async::Row> = qr.collect().await?;
         let warnings = qr.warnings();
-        rest(&mut qr).await?;
+        rest(&mut qr, None).await?;
         let name = |r: &mysql_async::Row| match r.as_ref(0) {
             Some(mysql_async::Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
             _ => String::new(),
@@ -87,7 +87,7 @@ async fn run_step(conn: &mut Conn, sql: &str, listing: bool) -> Result<Ran, mysq
     let returns = !columns.is_empty();
     let rows = drain(&mut qr).await?;
     let (affected, insert_id, warnings) = (qr.affected_rows(), qr.last_insert_id(), qr.warnings());
-    rest(&mut qr).await?;
+    rest(&mut qr, None).await?;
     let count = if returns { rows } else { affected };
     Ok(Ran { count, insert_id: insert_id.filter(|n| *n > 0), warnings, columns })
 }

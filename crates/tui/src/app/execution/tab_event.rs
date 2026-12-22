@@ -328,6 +328,8 @@ impl App {
         let mut idle_end: Option<Result<Notice, (Duration, crate::app::idle::RollbackFailed)>> = None;
         // The plan format a result of the tab may be in (one shows as a plan).
         let explain = self.tab_explain(id);
+        // A next page of a statement that is read to its end whatever its result keeps.
+        let runs_on = matches!(ev, DbEvent::Page { columns: None, .. }) && self.runs_on(id);
         // The allowlist's question about a result's statement, for the settings its text was
         // written in (`ResultSet::first_styled`).
         let risk = self.tab_dialect(id).engine().spec().risk;
@@ -1119,6 +1121,15 @@ impl App {
             DbEvent::Page { columns: None, mut rows, mut more, elapsed, .. } => {
                 let classes = page_classes(&mut t.exec);
                 t.exec.running = None;
+                // Past what the result keeps: the rows are dropped, the statement read to its end.
+                if runs_on && t.exec.paging == Paging::Stopped {
+                    if more {
+                        self.fetch_page(id);
+                    } else {
+                        self.fetch_copy_page(id);
+                    }
+                    return;
+                }
                 // A table tab's cap: the rows past it are left out, and its portal is closed.
                 let cap = shown_cap(t);
                 let held = t.answer_rows_mut().map_or(0, |(rs, _)| rs.rows.len());
@@ -1201,9 +1212,13 @@ impl App {
                     self.tab_status(id, m);
                 }
                 if let Some(n) = stop {
+                    self.tab_status(id, n);
+                    if more && runs_on {
+                        self.fetch_page(id);
+                        return;
+                    }
                     let qid = self.tabs.get(id).map_or(0, |t| t.exec.query_id);
                     self.send_tab(id, DbCommand::ClosePortal { id: qid });
-                    self.tab_status(id, n);
                     // A copy of every row takes the rows fetched (and says so).
                     self.fetch_copy_page(id);
                     return;
@@ -1259,7 +1274,10 @@ impl App {
                 // complete, nothing is left to page.
                 let complete = was_fetch && t.answer_rows_mut().is_some_and(|(rs, _)| !rs.more);
                 if complete {
-                    t.exec.paging = Paging::None;
+                    // Rows past what the result keeps are missing all the same.
+                    if t.exec.paging != Paging::Stopped {
+                        t.exec.paging = Paging::None;
+                    }
                 } else if was_fetch {
                     // The portal is gone, the rows fetched stay, and whether the server has
                     // more is unknown (not absent): the next page goes the way of a closed
@@ -1275,8 +1293,9 @@ impl App {
                 // running, the next one never started.
                 let between =
                     (!was_fetch && cancelled && t.exec.run.several()).then(|| t.exec.run.cancelled_between()).flatten();
-                // Which statement of the run it was (a failed fetch is the last one's rows).
-                let step = if was_fetch || between.is_some() {
+                // Which statement of the run it was (a failed fetch is the last one's rows; one whose
+                // rows all came failed after them, itself).
+                let step = if (was_fetch && !complete) || between.is_some() {
                     None
                 } else {
                     let outcome =
@@ -1327,7 +1346,7 @@ impl App {
                 if !matches!(t.results, Results::Rows(_)) {
                     t.results = if cancelled { Results::Cancelled } else { Results::Error(text) };
                 }
-                if !was_fetch {
+                if !was_fetch || complete {
                     t.run_ended(true);
                 }
                 Some(m)
@@ -1427,6 +1446,15 @@ impl App {
         {
             self.fetch_page(id);
         }
+    }
+
+    /// Whether tab `id`'s answer is read to its end also past the rows its result keeps: closing it
+    /// stops its statement on the server (`Capabilities::reads_held_to_end`), and one that is not a
+    /// plain read (a `CALL`) would leave undone what it does after its result.
+    fn runs_on(&self, id: TabId) -> bool {
+        let Some(t) = self.tabs.get(id) else { return false };
+        t.exec.session.as_ref().is_some_and(|s| s.caps.reads_held_to_end)
+            && t.exec.prepared.fresh().classify(t.answer_sql()).class != datarig_core::sql::risk::Class::Read
     }
 
     /// After DDL run in tab `id` the key cache of its profile, and the keys its table tabs read

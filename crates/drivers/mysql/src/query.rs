@@ -12,7 +12,7 @@
 //! own result only (not to subqueries, `INSERT … SELECT` or stored routines), but it does cut what
 //! a top-level `SELECT` does row by row (`INTO OUTFILE`, a stored function that writes): only a
 //! plain read gets it, anything else is read to its end. A `LIMIT` of the user's own wins. A result the limit does not stop
-//! (`SHOW`, a procedure's, a larger `LIMIT`) is read to its end and only its first page kept. Past
+//! (a larger `LIMIT`) is read to its end and only its first page kept. Past
 //! the first page the app can only run the statement again (`Resume`: the limit then covers the
 //! rows it has too, which are read and dropped). The limit is the session's, set only when the
 //! next statement that may return rows needs another one (no round trip in the common case);
@@ -24,6 +24,14 @@
 //! once (`Capabilities::reads_held_to_end`), into its own store. One that is not read to its end
 //! (the user runs another statement, the app closes it at its spill limit, a cancel) is stopped
 //! with `KILL QUERY`, and what the server still sends is read and dropped.
+//!
+//! **A statement the limit does not apply to** (a `CALL`) is held whatever the paging: the server sends
+//! every row of it, and it cannot be run again for its next page. The app reads it to its end also past what
+//! it keeps, since what the statement does after its result would not be done if it were stopped.
+//! Each result set after its first, up to a hundred, goes to
+//! the app as a result of its own (`SetRows`, [`rest`]), before the last page of the first one, which
+//! ends the run; the first one's page is sent as soon as it ended, before the server starts the next.
+//! Rows that came before a failure or a cancel are sent before it is said (set 0: the first one's).
 //!
 //! **Statements before the last** of a run are read to their end without a limit (as psql and
 //! the PostgreSQL driver do: a function or a lock in them takes effect for every row).
@@ -1264,13 +1272,17 @@ async fn statement<'a>(
     // cannot read on by running it again (`SHOW`, `DESCRIBE`), a locking read (the limit
     // would lock fewer rows than asked, and its next page would lock them again), or a query
     // the limit applies to that is not a plain read ([`pages_plainly`]: the limit would cut
-    // what it does, not only what it shows): read to its end.
+    // what it does, not only what it shows): read to its end. So is one the limit does not apply
+    // to (a `CALL`): the server sends every row whatever is shown, and it cannot be run again for
+    // its next page.
+    let whole = step.cap.is_none() && !limit_applies(sql, s.dialect);
     let held = step.last
         && (step.hold
             || s.tx.open
             || lists(sql, s.dialect)
             || locking(sql, s.dialect)
-            || (limit_applies(sql, s.dialect) && !pages_plainly(&risk, sql, s.dialect)));
+            || (limit_applies(sql, s.dialect) && !pages_plainly(&risk, sql, s.dialect))
+            || (whole && undo.is_none()));
     // The limit: a page and one row more (within the result's cap: [`page_want`]), and the rows
     // a `Resume` skips, for a last statement not held; the cap (and the rows skipped) for a held
     // one that has one, so the server reads no row past it either; else the user's own. Never
@@ -1368,8 +1380,8 @@ async fn statement<'a>(
             let outcome = outcome_of(sql, s.dialect, qr.affected_rows());
             let mut info = info_of(&qr);
             // A procedure's further result sets (none have rows here, or they would be first).
-            match halt!(link.guard(Some(env.killer), rest(&mut qr)).await, Some(reply)) {
-                Ok(sets) => info.more_results += sets,
+            match halt!(link.guard(Some(env.killer), rest(&mut qr, None)).await, Some(reply)) {
+                Ok(sets) => info.more_results += sets.dropped,
                 Err(e) => {
                     drop(qr);
                     return failed(conn, link, env, s, reply, &e, was_open, risk.implicit_commit).await;
@@ -1401,35 +1413,41 @@ async fn statement<'a>(
                     reply.fail(DbError::Cancelled, true);
                     return Ok(None);
                 }
-                match halt!(link.guard(Some(env.killer), read(&mut qr, &columns, CHUNK)).await, Some(reply)) {
-                    Ok((rows, ended)) => {
-                        let cols = first.then(|| metas.clone());
-                        first = false;
-                        let _ = env.events.send(DbEvent::StepRows {
-                            id: reply.id,
-                            index: step.index,
-                            columns: cols,
-                            rows,
-                            more: !ended,
-                        });
-                        if ended {
-                            break;
-                        }
-                    }
+                let mut rows = Vec::new();
+                let read = link.guard(Some(env.killer), read_into(&mut qr, &columns, CHUNK, &mut rows)).await;
+                let read = halt!(read, Some(reply));
+                // What a procedure showed before it failed is shown too.
+                if read.is_ok() || (whole && !rows.is_empty()) {
+                    let _ = env.events.send(DbEvent::StepRows {
+                        id: reply.id,
+                        index: step.index,
+                        columns: first.then(|| metas.clone()),
+                        rows,
+                        more: matches!(read, Ok(false)),
+                    });
+                    first = false;
+                }
+                match read {
+                    Ok(true) => break,
+                    Ok(false) => {}
                     Err(e) => {
                         drop(qr);
                         return failed(conn, link, env, s, reply, &e, was_open, risk.implicit_commit).await;
                     }
                 }
             }
-            let mut info = info_of(&qr);
-            match halt!(link.guard(Some(env.killer), rest(&mut qr)).await, Some(reply)) {
-                Ok(sets) => info.more_results += sets,
+            let to = SetsTo { events: env.events, id: reply.id, index: step.index, routine: true };
+            let info = match halt!(link.guard(Some(env.killer), rest(&mut qr, Some(to))).await, Some(reply)) {
+                Ok(sets) => {
+                    s.routine |= sets.any();
+                    StatementInfo { more_results: sets.dropped, ..info_of(&qr) }
+                }
                 Err(e) => {
+                    s.routine = true;
                     drop(qr);
                     return failed(conn, link, env, s, reply, &e, was_open, risk.implicit_commit).await;
                 }
-            }
+            };
             Got::Done { outcome: Outcome::Command(command_tag(sql, s.dialect).0), info }
         }
         Some(columns) => {
@@ -1452,16 +1470,25 @@ async fn statement<'a>(
             }
             // The rows the result may still show (its cap).
             let mut cap = step.cap;
-            let (mut page, ended) = if left > 0 {
+            let mut page = Vec::new();
+            let ended = if left > 0 {
                 // The result now ends within them: an empty last page.
-                (Vec::new(), true)
+                true
             } else {
-                match halt!(
-                    link.guard(Some(env.killer), read(&mut qr, &columns, page_want(env.page_size, cap))).await,
-                    Some(reply)
-                ) {
-                    Ok(read) => read,
+                let want = page_want(env.page_size, cap);
+                let read = link.guard(Some(env.killer), read_into(&mut qr, &columns, want, &mut page)).await;
+                match halt!(read, Some(reply)) {
+                    Ok(ended) => ended,
                     Err(e) => {
+                        // What a procedure showed before it failed is shown, as its set 0.
+                        if whole && !page.is_empty() {
+                            SetsTo { events: env.events, id: reply.id, index: step.index, routine: true }.send(
+                                0,
+                                Some(columns.iter().map(column_meta).collect()),
+                                page,
+                                false,
+                            );
+                        }
                         drop(qr);
                         return failed(conn, link, env, s, reply, &e, was_open, risk.implicit_commit).await;
                     }
@@ -1473,7 +1500,10 @@ async fn statement<'a>(
             // shown counts against it, the last one too.
             let spent = spend(&mut cap, page.len());
             let more = more && !spent;
-            if held && more {
+            // More result sets are to come (a procedure's): the first is shown at once all the same,
+            // and its end is said after them.
+            let sets_follow = ended && !more && undo.is_none() && !qr.is_empty();
+            if (held && more) || sets_follow {
                 // Held: the statement runs on while the app reads it (or its last row is still
                 // to come).
                 let metas: Vec<ColumnMeta> = columns.iter().map(column_meta).collect();
@@ -1487,7 +1517,8 @@ async fn statement<'a>(
                 }
                 let paged = reply.page(metas, page, true, step.start.elapsed());
                 let id = paged.id;
-                let held = match hold(&mut qr, link, env, id, &columns, carry, ended, (cap, bounded)).await {
+                let to = SetsTo { events: env.events, id, index: step.index, routine: true };
+                let held = match hold(&mut qr, link, env, to, &columns, carry, ended, (cap, bounded), whole).await {
                     Ok(held) => held,
                     Err(stop) => {
                         // A cancel the server did not take: the run's one failure that follows.
@@ -1498,7 +1529,7 @@ async fn statement<'a>(
                     }
                 };
                 drop(qr);
-                return held_ended(conn, link, env, s, paged, held, sql, was_open).await.map(|()| None);
+                return held_ended(conn, link, env, s, paged, step.index, held, sql, was_open).await.map(|()| None);
             }
             // Not held: whatever the limit did not stop is read to its end and dropped; but a
             // capped result that no limit of the server's stops is stopped after this page,
@@ -1517,14 +1548,13 @@ async fn statement<'a>(
                         }
                     }
                 }
-                let mut info = info_of(&qr);
-                match halt!(link.guard(Some(env.killer), rest(&mut qr)).await, Some(reply)) {
-                    Ok(sets) => info.more_results += sets,
+                let info = match halt!(link.guard(Some(env.killer), rest(&mut qr, None)).await, Some(reply)) {
+                    Ok(sets) => StatementInfo { more_results: sets.dropped, ..info_of(&qr) },
                     Err(e) => {
                         drop(qr);
                         return failed(conn, link, env, s, reply, &e, was_open, risk.implicit_commit).await;
                     }
-                }
+                };
                 Got::Rows { columns, page, more, info }
             }
         }
@@ -1925,8 +1955,19 @@ struct Held {
     failed: Option<mysql_async::Error>,
     /// What the server said of it, once it ended.
     info: StatementInfo,
+    /// It had more result sets than one: a procedure ran, whatever the text looks like.
+    sets: bool,
     /// Commands that came meanwhile, to process next in their order.
     waiting: Vec<DbCommand>,
+}
+
+impl Held {
+    /// The answer was read to its end, `sets` after the first result set.
+    fn end(&mut self, sets: Sets, qr: &QueryResult<'_, 'static, TextProtocol>) {
+        self.sets |= sets.any();
+        let dropped = self.info.more_results + sets.dropped;
+        self.info = StatementInfo { more_results: dropped, ..info_of(qr) };
+    }
 }
 
 /// A held result: its first page was the answer; the next pages go to the app as it asks
@@ -1935,22 +1976,26 @@ struct Held {
 /// read to its end. Counts and checks that come meanwhile wait for it; when the session stops
 /// meanwhile, they are put back in line, to be answered. `cap`: the rows the result may still
 /// show (`None`: all); the pages stay within them, and the result ends once they are shown
-/// (read to its end when the server stopped it there, `bounded`, else stopped).
+/// (read to its end when the server stopped it there, `bounded`, else stopped). `whole`: a statement
+/// whose rows before a failure are shown (a `CALL`). Its further result sets go `to` the app before
+/// its last page, which ends the run.
 #[allow(clippy::too_many_arguments)]
 async fn hold(
     qr: &mut QueryResult<'_, 'static, TextProtocol>,
     link: &mut Link,
     env: &Env<'_>,
-    id: u64,
+    to: SetsTo<'_>,
     columns: &[Column],
     carry: Option<Vec<Cell>>,
     ended: bool,
     (cap, bounded): (Option<u64>, bool),
+    whole: bool,
 ) -> Result<Held, Stop> {
-    let mut held = Held { stopped: false, failed: None, info: StatementInfo::default(), waiting: Vec::new() };
+    let info = StatementInfo::default();
+    let mut held = Held { stopped: false, failed: None, info, sets: false, waiting: Vec::new() };
     let gate = Gate::new();
     let mut refusal = link.refusal(env.killer, &gate);
-    let out = hold_on(qr, link, env, id, columns, carry, ended, (cap, bounded), &mut held, &mut refusal).await;
+    let out = hold_on(qr, link, env, to, columns, carry, ended, (cap, bounded), whole, &mut held, &mut refusal).await;
     drop(refusal);
     // Nothing sent again for this statement reaches the next one (see [`Link::guard`]).
     // An unclean gate after the result ended: the result is the run's all the same, and the
@@ -1973,15 +2018,16 @@ async fn hold_on(
     qr: &mut QueryResult<'_, 'static, TextProtocol>,
     link: &mut Link,
     env: &Env<'_>,
-    id: u64,
+    to: SetsTo<'_>,
     columns: &[Column],
     mut carry: Option<Vec<Cell>>,
     mut ended: bool,
     (mut cap, bounded): (Option<u64>, bool),
+    whole: bool,
     held: &mut Held,
     refusal: &mut BoxFuture<'static, CancelFailure>,
 ) -> Result<(), Stop> {
-    let page_size = env.page_size;
+    let (id, page_size) = (to.id, env.page_size);
     let mut more = true;
     while more {
         let runs = held.waiting.iter().filter(|c| c.starts_run()).count() as u64;
@@ -2020,19 +2066,21 @@ async fn hold_on(
                 let want = page_want(page_size, cap) - usize::from(carry.is_some());
                 // Nothing to read once the carried-over row is all the cap still lets the page
                 // have.
-                let (rows, end) = if ended || want == 0 {
-                    (Vec::new(), ended)
-                } else {
-                    match link.guard(Some(env.killer), read(qr, columns, want)).await? {
-                        Ok(read) => read,
+                let mut rows: Vec<Vec<Cell>> = carry.take().into_iter().collect();
+                if !ended && want > 0 {
+                    let want = want + rows.len();
+                    match link.guard(Some(env.killer), read_into(qr, columns, want, &mut rows)).await? {
+                        Ok(end) => ended = end,
                         Err(e) => {
+                            // What a procedure showed before it failed is shown too.
+                            if whole {
+                                to.send(0, None, rows, false);
+                            }
                             held.failed = Some(e);
                             return Ok(());
                         }
                     }
-                };
-                ended |= end;
-                let mut rows: Vec<Vec<Cell>> = carry.take().into_iter().chain(rows).collect();
+                }
                 more = rows.len() > page_size;
                 if more {
                     carry = rows.pop();
@@ -2041,6 +2089,17 @@ async fn hold_on(
                 // ends where the server stopped it, its end read below.
                 let spent = spend(&mut cap, rows.len());
                 more = more && !spent;
+                if !more && ended {
+                    // Its last page ends the run: the result sets after it come first.
+                    match link.guard(Some(env.killer), rest(qr, Some(to))).await? {
+                        Ok(sets) => held.end(sets, qr),
+                        Err(e) => {
+                            to.send(0, None, rows, false);
+                            held.failed = Some(e);
+                            return Ok(());
+                        }
+                    }
+                }
                 let _ = env.events.send(DbEvent::Page { id, columns: None, rows, more, elapsed: t0.elapsed() });
             }
             // The app closes it (its spill limit, idle): it ends like a finished one.
@@ -2101,9 +2160,9 @@ async fn hold_on(
         stop_result(qr, link, env).await?;
         return Ok(());
     }
-    held.info = info_of(qr);
-    match link.guard(Some(env.killer), rest(qr)).await? {
-        Ok(sets) => held.info.more_results += sets,
+    // Nothing, when the last page was asked for: they were read before it.
+    match link.guard(Some(env.killer), rest(qr, Some(to))).await? {
+        Ok(sets) => held.end(sets, qr),
         Err(e) => held.failed = Some(e),
     }
     Ok(())
@@ -2118,6 +2177,7 @@ async fn held_ended<'a>(
     env: &Env<'a>,
     s: &mut State,
     paged: Paged<'a>,
+    index: usize,
     held: Held,
     sql: &str,
     was_open: bool,
@@ -2132,9 +2192,9 @@ async fn held_ended<'a>(
             return Err(Halted { stop: Stop::Lost(my_error(e)), reply: None });
         }
     } else if !held.stopped {
-        send_info(env, id, 0, &held.info);
+        send_info(env, id, index, &held.info);
     }
-    s.routine |= held.info.more_results > 0;
+    s.routine |= held.sets;
     if let Some(error) = halt!(after(conn, link, env, s, sql, false, !ok || was_open, ok).await, None) {
         return Err(Halted { stop: Stop::Lost(error), reply: None });
     }
@@ -2152,20 +2212,12 @@ async fn stop_result(
 ) -> Result<(), Closed> {
     env.killer.clear();
     env.kill().await;
-    link.guard(Some(env.killer), async {
-        loop {
-            match qr.next().await {
-                Ok(Some(_)) => {}
-                Ok(None) if qr.is_empty() => {
-                    let _ = kept_error(qr).await;
-                    return;
-                }
-                Ok(None) => {}
-                Err(_) => return,
-            }
-        }
-    })
-    .await?;
+    let _ = link
+        .guard(Some(env.killer), async {
+            drain(qr).await?;
+            rest(qr, None).await
+        })
+        .await?;
     Ok(())
 }
 
@@ -2199,43 +2251,110 @@ async fn read(
     max: usize,
 ) -> Result<(Vec<Vec<Cell>>, bool), mysql_async::Error> {
     let mut rows = Vec::new();
+    let ended = read_into(qr, columns, max, &mut rows).await?;
+    Ok((rows, ended))
+}
+
+/// Read rows of the current result set into `rows` until it holds `max`; whether the set ended. The
+/// rows read before a failure are there. The end is told as soon as the server says it, without
+/// waiting for the next result set ([`rest`]).
+async fn read_into(
+    qr: &mut QueryResult<'_, 'static, TextProtocol>,
+    columns: &[Column],
+    max: usize,
+    rows: &mut Vec<Vec<Cell>>,
+) -> Result<bool, mysql_async::Error> {
     while rows.len() < max {
-        match qr.next().await? {
+        match qr.next_in_set().await? {
             Some(row) => rows.push(cells(columns, &row)),
-            None => return Ok((rows, true)),
+            None => return Ok(true),
         }
     }
-    Ok((rows, false))
+    Ok(false)
 }
 
 /// The rest of the current result set, read and dropped: how many rows.
 async fn drain(qr: &mut QueryResult<'_, 'static, TextProtocol>) -> Result<u64, mysql_async::Error> {
     let mut n = 0;
-    while qr.next().await?.is_some() {
+    while qr.next_in_set().await?.is_some() {
         n += 1;
     }
     Ok(n)
 }
 
-/// The result sets after the current one (a procedure's), read and dropped: how many of them had
-/// rows. `Err`: the statement failed after what it had shown.
-async fn rest(qr: &mut QueryResult<'_, 'static, TextProtocol>) -> Result<u32, mysql_async::Error> {
-    let mut sets = 0;
-    while !qr.is_empty() {
-        if qr.columns().is_some_and(|c| !c.is_empty()) {
-            sets += 1;
-        }
-        drain(qr).await?;
-    }
-    kept_error(qr).await?;
-    Ok(sets)
+/// The most result sets of a statement that are shown: its first and those after it, each a result
+/// of its own, as on SQL Server. Those past them are read and dropped, and counted
+/// ([`StatementInfo::more_results`]).
+const MAX_SETS: u32 = 100;
+
+/// Where the result sets after a statement's first go: statement `index` of run `id`.
+#[derive(Clone, Copy)]
+struct SetsTo<'a> {
+    events: &'a UnboundedSender<DbEvent>,
+    id: u64,
+    index: usize,
+    /// Code of the server's ran: how the values of a set are written is not known.
+    routine: bool,
 }
 
-/// The error the server sent where another result set would start, at the end of an answer
-/// (`QueryResult::is_empty`): the library keeps it for the next read and does not say so. Not taken
-/// here, it is the answer to whatever is sent next, and the statement looks as if it succeeded.
-async fn kept_error(qr: &mut QueryResult<'_, 'static, TextProtocol>) -> Result<(), mysql_async::Error> {
-    drain(qr).await.map(|_| ())
+impl SetsTo<'_> {
+    /// A page of result set `set` (`columns` with its first one, before which its reading is said).
+    fn send(&self, set: u32, columns: Option<Vec<ColumnMeta>>, rows: Vec<Vec<Cell>>, more: bool) {
+        if columns.is_some() && self.routine {
+            let _ = self.events.send(DbEvent::ValuesNotKnown { id: self.id });
+        }
+        let _ = self.events.send(DbEvent::SetRows { id: self.id, index: self.index, set, columns, rows, more });
+    }
+}
+
+/// The result sets with columns that came after a statement's first.
+#[derive(Clone, Copy, Default)]
+struct Sets {
+    shown: u32,
+    dropped: u32,
+}
+
+impl Sets {
+    fn any(self) -> bool {
+        self.shown + self.dropped > 0
+    }
+}
+
+/// The result sets after the current one (a procedure's), which was read to its end: each goes `to`
+/// the app page by page as a result of its own, up to [`MAX_SETS`]; the rest, all of them without
+/// `to`, are read and dropped. `Err`: the statement failed after what it had shown, also where the
+/// server sent the error in place of another result set; the rows of the set it was in are sent
+/// first.
+async fn rest(
+    qr: &mut QueryResult<'_, 'static, TextProtocol>,
+    to: Option<SetsTo<'_>>,
+) -> Result<Sets, mysql_async::Error> {
+    let mut sets = Sets::default();
+    while qr.to_next_set().await? {
+        // Without columns: the end of the procedure (or an error in place of a set, said by the
+        // read).
+        let columns = qr.columns().filter(|c| !c.is_empty());
+        let shown = columns.zip(to.filter(|_| sets.shown + 1 < MAX_SETS));
+        let Some((columns, to)) = shown else {
+            sets.dropped += u32::from(qr.columns().is_some_and(|c| !c.is_empty()));
+            drain(qr).await?;
+            continue;
+        };
+        sets.shown += 1;
+        let mut metas = Some(columns.iter().map(column_meta).collect());
+        loop {
+            let mut rows = Vec::new();
+            let read = read_into(qr, &columns, CHUNK, &mut rows).await;
+            // One that broke before its first row is not shown: an empty result would say it had none.
+            if read.is_ok() || metas.is_none() || !rows.is_empty() {
+                to.send(sets.shown, metas.take(), rows, matches!(read, Ok(false)));
+            }
+            if read? {
+                break;
+            }
+        }
+    }
+    Ok(sets)
 }
 
 /// The values of `row` as the app shows them.

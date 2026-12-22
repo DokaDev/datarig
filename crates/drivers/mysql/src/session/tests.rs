@@ -1131,6 +1131,8 @@ async fn a_result_answered_while_its_kill_hangs_is_read_to_its_end_then_the_sess
             tx: TxRule::Auto,
         })
         .unwrap();
+    // The app reads on after the first page: the end of the call is still to come then.
+    commands.send(DbCommand::FetchMore { id: 1 }).unwrap();
     let sent = read_packet(&mut server).await.expect("the call");
     assert_eq!(&sent[1..], call.as_bytes());
     // The server refused the user's cancel (the call runs as its definer); the session sends it
@@ -1160,7 +1162,8 @@ async fn a_result_answered_while_its_kill_hangs_is_read_to_its_end_then_the_sess
     let rows = page.unwrap_or_else(|| panic!("the call's rows: {evs:?}"));
     let want: Vec<Vec<Option<String>>> = ["a", "b", "c"].iter().map(|v| vec![Some(v.to_string())]).collect();
     assert_eq!(rows.0, want, "{evs:?}");
-    assert!(!rows.1, "the result ended");
+    let ended = evs.iter().any(|e| matches!(e, DbEvent::Page { id: 1, columns: None, more: false, .. }));
+    assert!(rows.1 && ended, "the first page, then the end: {evs:?}");
     assert!(!evs.iter().any(|e| matches!(e, DbEvent::Failed { .. })), "{evs:?}");
     match evs.last() {
         Some(DbEvent::Lost { error: DbError::CancelNotTaken(CancelFailure::StopPending(KILL_TIMEOUT)) }) => {}
