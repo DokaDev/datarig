@@ -289,6 +289,29 @@ async fn a_plan_asked_before_connect_on_a_mariadb_server_is_asked_as_its_json_af
     assert_eq!(executes(&mut h), [["EXPLAIN FORMAT=JSON SELECT * FROM c"]], "asked in MariaDB's JSON");
 }
 
+/// A plan of a typed `ANALYZE <statement>` asked for before the tab's session said its server is
+/// not known to be a plan request already until that session names MariaDB: it waits as any plan
+/// does, and then the tab says so, with nothing sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_of_an_analyze_asked_before_connect_is_refused_once_the_server_says_mariadb() {
+    for keys in [" ex", " ea"] {
+        let (mut h, mut rx) = slow_harness(Engine::MySql, false);
+        let resolved = console_on_slow(&mut h, &mut rx).await;
+        edit(&mut h, "ANALYZE SELECT * FROM c;");
+        h.sent();
+        h.keys(keys);
+        h.app.on_app_event(resolved);
+        h.meta_db("slow", facts_of(Engine::MySql));
+        h.meta_db("slow", DbEvent::Connected);
+        assert_held(&mut h, keys);
+        let index = h.app.tabs.active_index();
+        tab_connects(&mut h, index, on_mariadb());
+        assert!(executes(&mut h).is_empty(), "{keys}: nothing sent");
+        assert!(!h.app.is_queued(h.app.tab().id), "{keys}: it no longer waits");
+        assert!(matches!(tab_status(&h), Some(Msg::PlanAlreadyExplain { .. })), "{keys}: {:?}", tab_status(&h));
+    }
+}
+
 /// What the plan action of the active tab asks for `SELECT 1` now, where it goes: `bind` (a tab
 /// without a connection asks for one, the plan to run on it), `waits` (for the profile to
 /// connect), `held` (for the tab's own session to say its server), `sent`; `not offered` when the

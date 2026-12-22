@@ -416,6 +416,38 @@ fn mysql_explain_statements() {
     assert_eq!(explain::json_text_in("EXPLAIN SELECT 1", PG), explain::json_text("EXPLAIN SELECT 1"));
 }
 
+/// MariaDB's `ANALYZE <statement>` asks for a plan already, as an `EXPLAIN` does; `ANALYZE TABLE`
+/// does not, and MySQL has no such statement.
+#[test]
+fn an_analyze_of_a_statement_asks_for_a_plan_on_mariadb() {
+    use crate::sql::plan::asks_in;
+    let maria = Dialect::MariaDb(MySqlMode::default());
+    for sql in [
+        "ANALYZE SELECT 1",
+        "analyze format=json select 1",
+        "ANALYZE FORMAT = 'traditional' UPDATE t SET a = 1",
+        "-- why\nANALYZE /* c */ DELETE FROM t",
+        "ANALYZE INSERT INTO t VALUES (1)",
+        "ANALYZE REPLACE INTO t VALUES (1)",
+        "ANALYZE WITH a AS (SELECT 1) SELECT * FROM a",
+        "ANALYZE (SELECT 1)",
+        "ANALYZE VALUES (1)",
+        "/*!100100 ANALYZE */ SELECT 1",
+    ] {
+        assert_eq!(asks_in(sql, maria), Some("ANALYZE"), "{sql}");
+        assert_eq!(asks_in(sql, MY), None, "MySQL: {sql}");
+    }
+    for sql in ["ANALYZE TABLE t", "ANALYZE LOCAL TABLE t", "ANALYZE NO_WRITE_TO_BINLOG TABLE t", "ANALYZE", "SELECT 1"]
+    {
+        assert_eq!(asks_in(sql, maria), None, "{sql}");
+    }
+    for (sql, d) in [("EXPLAIN SELECT 1", maria), ("DESC t", MY), ("EXPLAIN ANALYZE SELECT 1", PG)] {
+        assert_eq!(asks_in(sql, d), Some("EXPLAIN"), "{sql}");
+    }
+    // PostgreSQL's and SQLite's `ANALYZE` only gathers statistics.
+    assert_eq!((asks_in("ANALYZE t", PG), asks_in("ANALYZE t", Dialect::Sqlite)), (None, None));
+}
+
 /// A name in MySQL is looked for first in the session's database, in its own case, then in any
 /// case; only then in other databases.
 #[test]

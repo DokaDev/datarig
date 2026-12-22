@@ -692,6 +692,42 @@ async fn the_explain_actions_show_mysqls_tree_as_a_plan() {
     }
 }
 
+/// A plan of a typed `ANALYZE <statement>` on a real MariaDB server: both plan keys say it is a
+/// plan request already and send nothing, and the key they name runs it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_of_a_typed_analyze_is_not_sent_to_mariadb() {
+    let test = "a_plan_of_a_typed_analyze_is_not_sent_to_mariadb";
+    let Some((url, _)) = urls(test) else { return };
+    if !mariadb(&url).await {
+        println!("SKIPPED {test}: MySQL has no ANALYZE of a statement");
+        return;
+    }
+    let (mut app, mut rx) = app_on(&url, &format!("myan{}", std::process::id()), None).await;
+    for sql in ["ANALYZE SELECT id FROM users WHERE id = 1;", "ANALYZE FORMAT=JSON SELECT id FROM users WHERE id = 1;"]
+    {
+        let mut editor = datarig_tui::widgets::editor::Editor::new(sql);
+        editor.set_language(app.tab_language(app.tab().id));
+        app.tab_mut().editor = editor;
+        for keys in [" ex", " ea"] {
+            app.focus = Focus::Editor;
+            let before = app.tab().exec.query_id;
+            for c in keys.chars() {
+                press(&mut app, c);
+            }
+            let said = app.transient.as_ref().map(|(n, _)| n.msg.clone());
+            assert!(matches!(said, Some(Msg::PlanAlreadyExplain { .. })), "{keys} {sql}: {said:?}");
+            assert_eq!(app.tab().exec.query_id, before, "{keys} {sql}: nothing ran");
+        }
+        app.focus = Focus::Editor;
+        app.dispatch(datarig_tui::app::action::Action::RunStatement);
+        pump(&mut app, &mut rx, 30, idle).await;
+        let outcome = app.tab().exec.run.statements.last().map(|s| s.outcome.clone());
+        let failed = matches!(outcome, Some(datarig_tui::app::runlog::StatementOutcome::Failed(_)) | None);
+        assert!(!failed, "{sql}: the key it names runs it: {outcome:?}");
+        assert_eq!(app.tab().exec.plan.is_some(), sql.contains("FORMAT=JSON"), "{sql}: its JSON shows as a plan");
+    }
+}
+
 /// A plan asked on a profile that never connected waits for the tab's own session and is written
 /// as that server gives it, whichever engine the profile's driver name names (`mysql` on MariaDB,
 /// `mariadb` on MySQL): it comes back as a plan the first time, not as the server's syntax error.
