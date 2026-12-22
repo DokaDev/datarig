@@ -3,6 +3,70 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.59.0 (2026-12-22)
+
+This version shows every result set of a `CALL` on MySQL and MariaDB, each in a tab of its own. It also fixes more cases where a value was stored as another one, or rows were left out, and datarig did not tell you, so some of your data is worth checking.
+
+What to check, if you used 0.58.1 or earlier:
+
+- SQL Server: values you typed or pasted into the grid in `binary(n)` columns (shorter ones filled up with zeros), `uniqueidentifier` columns (text after the value dropped) and `float` columns (numbers nearer to zero than about 2.2e-308 stored as 0).
+- PostgreSQL: values you typed or pasted into the grid in `name` columns of a UTF-8 database (cut after 63 bytes).
+- MySQL and MariaDB: values you typed or pasted into the grid in `binary(n)` columns (shorter ones filled up with zeros) and `YEAR` columns (`-0` and `+0` stored as 2000). Also any procedure you ran with `CALL` whose result set was larger than `spill_limit` (1 GB unless you set another), under `paging = "hold"` or inside a transaction: it was stopped there, and what it does after that result set was not done.
+- SQLite: values you typed or pasted into the grid in columns of a type that names neither text nor numbers, such as `STRING` or `DATETIME`: a `+` before a number, zeros at its end and spaces around it were lost (`+821012345678` became `821012345678`).
+- Any engine: files you exported with `All rows`, and rows you copied, from a result larger than `spill_limit` that was not the last of its run: a statement before the last, or on SQL Server a result set after the first of a batch. They lack the rows past the limit. The same goes for such a result whose temporary file could not be written, as on a full disk.
+
+Values you did not edit in the grid were not changed.
+
+### Added
+
+- On MySQL and MariaDB every result set of a `CALL` has a result tab of its own (`Result 1.2`), read
+  whole, where only the first was shown, and only its first page by default. What a procedure
+  returned before it failed or was cancelled stays.
+
+### Changed
+
+- MySQL and MariaDB: the labels of a `SET` are checked at the cell and must be spelled as the column has
+  them, as those of an `ENUM` already must. `B` for the label `b` was stored as `b`, saying nothing; the
+  cell now says how the label is written. Their order, and a label given twice, are taken as before.
+- **Worth checking.** SQLite: a column whose type is not named as text or as numbers (`STRING`,
+  `DATETIME`, …) takes a value only when it stays as typed. SQLite reads such a type as one of numbers:
+  `+821012345678` became `821012345678` and `1.50` became `1.5`, saying nothing. The cell now says what
+  would be stored. Values typed or pasted there before may have lost a sign, a zero or a blank; a
+  column made as `TEXT` keeps every character.
+
+### Fixed
+
+- On MySQL and MariaDB, a `CALL` whose result set is larger than `spill_limit` runs to its end. Under
+  `paging = "hold"` and inside a transaction it was stopped at the limit, and what the procedure
+  does after that result set was not done, with nothing said. If you ran such a procedure, it is
+  worth checking that it did all of its work.
+- A result that keeps only its first rows, as its temporary file reached `spill_limit` or could not be
+  written, now always says so, on its tab and in Messages. For a statement before the last of a run,
+  and for the result sets after the first of a SQL Server batch, nothing was said, and an export of
+  `All rows` wrote the rows kept as if they were all. If you exported such a result of more than
+  1 GB (or of the limit you set), it is worth checking the file.
+- More values that the server would store as others, saying nothing, are refused at the cell: bytes
+  short of a `binary(n)` column's length (MySQL, MariaDB and SQL Server fill them up with zeros; the
+  reason shows what they would store), text after a `uniqueidentifier` (SQL Server drops it) and a
+  PostgreSQL `name` of more than 63 bytes in a UTF-8 database (the rest is cut off).
+- A number is taken as the grid shows it, also with an exponent: SQLite's `1e300` in a `STRING` or
+  `DATETIME` column and SQL Server's `1.0000000116860974e-7` in a `real` one were refused, so such a row
+  could not be cloned.
+- SQL Server: a `float` nearer to zero than about 2.2e-308, which was stored as 0 with nothing said, is
+  refused at the cell. A `datetimeoffset` may be typed with an offset of hours alone (`+09`), which the
+  server refused.
+- MySQL and MariaDB: `-0` and `+0` in a `YEAR` column, which were stored as 2000, are refused at the cell.
+- On PostgreSQL, the filter dialog sees that a condition on a table's whole row by the table's name
+  (`to_jsonb(users)->>'status' = 'paid'`) may be one on any column: the few values such a filter
+  loads are no longer remembered as a column's values without a condition.
+- On SQL Server, a column typed in another case than the table's (`offset` for `Offset`) is found in
+  the filter's `ORDER BY` and in the conditions the filter dialog reads, where the database ignores
+  the case of names, as most do. In a database that tells case apart it stays an unknown column.
+- On PostgreSQL, a `name` column of another collation than its own (`name COLLATE "POSIX"`) can be
+  filtered by a value, edited and followed through its foreign keys, where the server failed or
+  datarig refused before. One of a nondeterministic collation is refused, and the status line says
+  why.
+
 ## 0.58.1 (2026-12-22)
 
 This version fixes values and failures that datarig did not tell you about. If you used 0.58.0 or earlier, some of your data is worth checking.
