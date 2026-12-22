@@ -378,52 +378,81 @@ fn server(message: &str) -> datarig_core::driver::ServerMessage {
     datarig_core::driver::ServerMessage { text: message.into(), ..Default::default() }
 }
 
-/// Two columns that change places would both fit: their values must not go into each other's.
+/// `email` and `name` of a file in this order, or in each other's place; row 14 has the id `last`.
+fn people(header: bool, swapped: bool, last: &str) -> String {
+    let line = |id: &str, email: &str, name: &str| {
+        let (a, b) = if swapped { (name, email) } else { (email, name) };
+        format!("{id},{a},{b},n,{{}}\n")
+    };
+    let mut text = if header { line("id", "email", "name").replace("n,{}", "nickname,profile") } else { String::new() };
+    (1..14).for_each(|k| text += &line(&k.to_string(), &format!("{k}@x"), &format!("Ann {k}")));
+    text + &line(last, "14@x", "Bo")
+}
+
+/// Two columns that change places would both fit: their values must not go into each other's,
+/// with a header line and without, at the first check and at the one after a correction.
 #[test]
-fn a_file_whose_columns_changed_before_its_check_shows_them_again() {
-    let mut s = shop(Lang::En, "swapped");
-    s.columns(table(), "users.csv", "id,email,name\n1,a@x,Ann\n");
-    let pairs = |s: &Shop| s.h.app.import().unwrap().mapping.as_ref().unwrap().pairs().collect::<Vec<_>>();
-    assert_eq!(pairs(&s), [(0, 0), (1, 1), (2, 2)]);
-    s.file("users.csv", "id,name,email\n1,Ann,a@x\n");
-    s.h.key(KeyCode::Enter);
-    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
-    s.says("The file has changed since: look at the columns again");
-    assert_eq!(pairs(&s), [(0, 0), (1, 2), (2, 1)]);
-    // Looked at, they are the ones checked.
+fn a_file_whose_columns_changed_before_a_check_shows_them_again() {
+    let other = "The file has changed since: look at the columns again";
+    for (header, again) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut s = shop(Lang::En, &format!("swapped-{header}-{again}"));
+        s.file("users.csv", &people(header, false, "x"));
+        s.open(table());
+        s.h.type_text("~/users.csv");
+        s.h.key(KeyCode::Down);
+        s.h.key(KeyCode::Down);
+        if !header {
+            s.h.keys(" ");
+        }
+        s.h.key(KeyCode::Down);
+        s.h.key(KeyCode::Down);
+        s.h.key(KeyCode::Enter);
+        s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+        if again {
+            s.check();
+            assert!(!s.h.app.import().unwrap().ready());
+            // Check again.
+            s.h.key(KeyCode::Tab);
+        }
+        s.file("users.csv", &people(header, true, "14"));
+        s.h.key(KeyCode::Enter);
+        s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+        s.says(other);
+        let i = s.h.app.import().unwrap();
+        assert_eq!(i.head().unwrap().rows[0].values[1].as_deref(), Some("Ann 1"), "the file as it is now");
+        let pairs: Vec<_> = i.mapping.as_ref().unwrap().pairs().take(3).collect();
+        let want = if header { [(0, 0), (1, 2), (2, 1)] } else { [(0, 0), (1, 1), (2, 2)] };
+        assert_eq!(pairs, want, "header {header}");
+        // Looked at, it is the file that is checked.
+        s.h.key(KeyCode::Tab);
+        s.check();
+        assert!(s.h.app.import().unwrap().ready(), "header {header}, again {again}");
+    }
+}
+
+/// A correction below the rows shown is checked at once; a file that lost some of them is shown again.
+#[test]
+fn a_correction_below_the_rows_shown_is_checked_at_once() {
+    let mut s = shop(Lang::En, "corrected");
+    s.columns(table(), "users.csv", &people(true, false, "x"));
+    s.check();
+    s.file("users.csv", &people(true, false, "14"));
     s.h.key(KeyCode::Tab);
     s.check();
     assert!(s.h.app.import().unwrap().ready());
-    // Corrected after a check, and wrong in another way: why is said where the file is chosen.
     s.h.key(KeyCode::Esc);
+    let few: String = people(true, false, "14").split_inclusive('\n').take(4).collect();
+    s.file("users.csv", &few);
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    s.says("The file has changed since: look at the columns again");
+    // Wrong in another way: why is said where the file is chosen.
     s.file("users.csv", "id,email\n1\n");
     s.h.key(KeyCode::Tab);
     s.h.key(KeyCode::Enter);
     s.until("the file's step", |h| h.app.import().unwrap().step == Step::File);
     s.says("Line 2: 1 values, where the first line has 2");
-}
-
-/// Without a header line only the values say which column is which.
-#[test]
-fn a_file_without_names_whose_first_row_changed_shows_its_columns_again() {
-    let mut s = shop(Lang::En, "unnamed");
-    s.file("users.csv", "1,a@x,Ann,n,{}\n2,b@x,Bo,n,{}\n");
-    s.open(table());
-    s.h.type_text("~/users.csv");
-    s.h.key(KeyCode::Down);
-    s.h.key(KeyCode::Down);
-    s.h.keys(" ");
-    s.h.key(KeyCode::Down);
-    s.h.key(KeyCode::Down);
-    s.h.key(KeyCode::Enter);
-    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
-    s.file("users.csv", "1,Ann,a@x,n,{}\n2,Bo,b@x,n,{}\n");
-    s.h.key(KeyCode::Enter);
-    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
-    s.says("The file has changed since: look at the columns again");
-    s.h.key(KeyCode::Tab);
-    s.check();
-    assert!(s.h.app.import().unwrap().ready());
 }
 
 #[test]

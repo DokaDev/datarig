@@ -1,7 +1,9 @@
 //! The import's dialog ([`crate::app::import`]): the file, the columns, the check with its
 //! problems or its review, the rows going in, and the report.
 
-use crate::app::import::{Between, Check, FileField, Focus, Hit, Import, Look, NullIs, Say, Step, Table, null_label};
+use crate::app::import::{
+    Between, Check, FileField, Focus, Hit, Import, Look, NullIs, PREVIEW_ROWS, Say, Step, Table, null_label,
+};
 use crate::app::overlay::OverlayKind;
 use crate::app::{App, Level};
 use crate::text::{Align, clip, fit, human_bytes, width, wrap_words};
@@ -395,7 +397,7 @@ fn notes(says: Vec<(String, Level)>, w: usize) -> Vec<Drawn> {
 fn file_preview(app: &App, i: &Import, w: usize, n: usize) -> Vec<Drawn> {
     let Some(h) = i.head().filter(|h| !h.rows.is_empty() && n >= 3) else { return Vec::new() };
     let names: Vec<String> = (0..h.width).map(|k| app.import_column(k)).collect();
-    let rows = h.rows.iter().take((n - 2).min(12));
+    let rows = h.rows.iter().take((n - 2).min(PREVIEW_ROWS));
     let rows: Vec<Vec<String>> =
         rows.map(|r| r.values.iter().map(|v| app.import_value(v.as_deref())).collect()).collect();
     let head = Msg::ImportPreviewFile { size: human_bytes(h.bytes), columns: h.width.to_string() };
@@ -495,7 +497,7 @@ fn sent_preview(app: &App, i: &Import, w: usize, n: usize) -> Vec<Drawn> {
     let cells = |r: &datarig_core::import::Row| {
         pairs.iter().map(|(_, k)| app.import_value(r.values.get(*k).and_then(|v| v.as_deref()))).collect()
     };
-    let rows: Vec<Vec<String>> = h.rows.iter().take(n.saturating_sub(2)).map(cells).collect();
+    let rows: Vec<Vec<String>> = h.rows.iter().take(n.saturating_sub(2).min(PREVIEW_ROWS)).map(cells).collect();
     let mut out = vec![vec![(app.i18n.label(Label::ImportPreviewSent).to_string(), on(theme::cur().fg_muted))]];
     out.extend(preview(&names, &rows, w));
     out

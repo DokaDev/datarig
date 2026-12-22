@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 /// The rows of the file the dialog shows and looks at to find its delimiter.
 pub(super) const HEAD_ROWS: usize = 100;
+/// The most of them shown.
+pub const PREVIEW_ROWS: usize = 12;
 /// How much of the file they are read from.
 const HEAD_BYTES: u64 = 1 << 20;
 /// How much at most, when that has no whole row: a header line and a row as long as they may be, in
@@ -42,7 +44,7 @@ pub(super) enum News {
     /// The check read this many bytes.
     Read(u64),
     Checked(Result<Checked, FileError>),
-    /// Its columns are not the ones shown before the check: its start as it is now.
+    /// Its start is not the one shown before the check: as it is now.
     Other(Result<Head, FileError>),
     /// The rows up to this one are on their way.
     Sent(u64),
@@ -298,19 +300,19 @@ pub(super) struct Seen {
     pub(super) options: Options,
     pub(super) format: Format,
     names: Option<Vec<String>>,
-    /// The first row, when no names say which column is which.
-    first: Option<Vec<Option<String>>>,
+    /// The rows shown: without names only they say which column is which.
+    rows: Vec<Vec<Option<String>>>,
 }
 
 impl Seen {
     pub(super) fn new(options: Options, head: &Head) -> Self {
-        let first = head.rows.first().filter(|_| head.names.is_none()).map(|r| r.values.clone());
-        Self { options, format: head.format.clone(), names: head.names.clone(), first }
+        let rows = head.rows.iter().take(PREVIEW_ROWS).map(|r| r.values.clone()).collect();
+        Self { options, format: head.format.clone(), names: head.names.clone(), rows }
     }
 }
 
-/// Read the whole file at `path` and check every value, until `stop`. A file whose columns are not
-/// the ones that were `seen` is not checked: its values could go into the wrong ones.
+/// Read the whole file at `path` and check every value, until `stop`. A file whose start is
+/// not the one that was `seen` is not checked: its values could go into the wrong columns.
 pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Gate) {
     let read = || {
         let (file, _) = open(path)?;
@@ -325,9 +327,10 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Gate)
         let mut first = Some(Statements::new(&checker, &job.target));
         let (mut example, mut batch, mut values) = (String::new(), 0, None);
         let mut said = Instant::now();
+        let mut seen_rows = seen.rows.iter();
         while let Some(row) = reader.next() {
             let row = row.map_err(FileError::Read)?;
-            if row.number == 1 && seen.first.as_ref().is_some_and(|f| *f != row.values) {
+            if seen_rows.next().is_some_and(|s| *s != row.values) {
                 return Ok(None);
             }
             let line = checker.line(&row);
@@ -345,6 +348,9 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Gate)
                     return Err(FileError::Internal);
                 }
             }
+        }
+        if seen_rows.next().is_some() {
+            return Ok(None);
         }
         if let Some(statement) = first.and_then(|mut s| s.end()) {
             (example, batch) = (statement.sql.chars().take(EXAMPLE).collect(), statement.rows);

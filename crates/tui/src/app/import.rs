@@ -22,7 +22,7 @@ mod worker;
 
 pub use form::{Between, Choice, FileField, FileForm, Focus, Hit, NullIs, null_label};
 pub use text::{Look, Say};
-pub use worker::{Checked, DELIMITERS, FileError, Head, ImportEvent};
+pub use worker::{Checked, DELIMITERS, FileError, Head, ImportEvent, PREVIEW_ROWS};
 
 use super::*;
 use datarig_core::driver::{DbError, ImportError, ImportFacts, ImportFailure, ImportPlace, Left, import_channel};
