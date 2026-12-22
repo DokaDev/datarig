@@ -486,6 +486,8 @@ impl App {
                 Some(m)
             }
             DbEvent::TxEnded { .. } => None,
+            // An import has a session of its own, which no tab holds.
+            DbEvent::ImportPrepared { .. } | DbEvent::Imported { .. } => None,
             // The answer to the Apply of a result's changes.
             DbEvent::Applied { id: qid, result } => return self.edit_applied(id, qid, result),
             // The app's rollback of an idle transaction failed: the session closes instead (after

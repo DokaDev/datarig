@@ -183,6 +183,16 @@ pub(crate) async fn load_structure(client: &Client, schema: &str, table: &str) -
     }
 }
 
+/// [`load_structure`] inside the transaction that is open, in the names it has set.
+pub(crate) async fn load_structure_here(
+    client: &Client,
+    schema: &str,
+    table: &str,
+) -> Result<Result<TableStructure, DbError>, tokio_postgres::Error> {
+    let rows = client.query_typed(SQL, &[(&schema, Type::TEXT), (&table, Type::TEXT)]).await?;
+    Ok(rows.first().map_or(Err(DbError::NoResult), |row| parse(row.get(0))))
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Raw {
     kind: String,

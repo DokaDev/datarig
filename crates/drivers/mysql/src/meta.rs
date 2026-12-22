@@ -213,8 +213,10 @@ pub(crate) async fn meta_loop(
                     DbEvent::Applied { id, result: Err(ApplyFailure { step: None, why }) }
                 }
                 // The monitor has a session of its own; the app asks a query session whose
-                // server session it is.
-                cmd @ (DbCommand::MonitorTick { .. }
+                // server session it is, and imports on one.
+                cmd @ (DbCommand::PrepareImport { .. }
+                | DbCommand::Import { .. }
+                | DbCommand::MonitorTick { .. }
                 | DbCommand::MonitorQueryText { .. }
                 | DbCommand::MonitorReplication { .. }
                 | DbCommand::MonitorAction { .. }

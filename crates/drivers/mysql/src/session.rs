@@ -137,7 +137,7 @@ impl Target {
 
 /// The largest packet the client reads: MySQL's own limit (a row of a result that is bigger
 /// than the server's `max_allowed_packet` never comes).
-const MAX_PACKET: usize = 1 << 30;
+pub(crate) const MAX_PACKET: usize = 1 << 30;
 
 /// The connection attribute each connection the driver opens for a session carries (the
 /// session's own and each one a cancel opens): a token of its own, fresh per connection

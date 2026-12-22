@@ -55,13 +55,13 @@ fn fail(step: Option<usize>, error: DbError) -> ApplyFailure {
 }
 
 /// What one step did ([`run_step`]).
-struct Ran {
+pub(super) struct Ran {
     /// The rows it returned (when it returns rows) or matched.
-    count: u64,
+    pub(super) count: u64,
     /// The `AUTO_INCREMENT` value an insert took.
     insert_id: Option<u64>,
     /// The warnings (and notes) the server reported with its answer.
-    warnings: u16,
+    pub(super) warnings: u16,
     /// The names of the columns it returned, as the session reads them; none for a write. For a
     /// read of the table's columns ([`Expect::Columns`]: `SHOW COLUMNS`), the columns it lists.
     columns: Vec<String>,
@@ -70,7 +70,7 @@ struct Ran {
 /// Run one step. `listing`: a read of the table's columns (`SHOW COLUMNS`, which lists
 /// `INVISIBLE` columns and a session's temporary table, where `SELECT *` leaves the first
 /// out): its rows name the columns (the first field of each), and it returns no row of data.
-async fn run_step(conn: &mut Conn, sql: &str, listing: bool) -> Result<Ran, mysql_async::Error> {
+pub(super) async fn run_step(conn: &mut Conn, sql: &str, listing: bool) -> Result<Ran, mysql_async::Error> {
     let mut qr = conn.query_iter(sql).await?;
     if listing {
         let rows: Vec<mysql_async::Row> = qr.collect().await?;
@@ -98,7 +98,10 @@ const WARNINGS_SHOWN: usize = 5;
 /// The warnings of the statement before (`SHOW WARNINGS`, whose own `LIMIT` outranks the session's
 /// `sql_select_limit`), each as `Level Code: Message`; none when they cannot be read (the
 /// failure says so all the same).
-async fn warnings(conn: &mut Conn, link: &mut Link) -> Result<Result<Vec<String>, mysql_async::Error>, Closed> {
+pub(super) async fn warnings(
+    conn: &mut Conn,
+    link: &mut Link,
+) -> Result<Result<Vec<String>, mysql_async::Error>, Closed> {
     let sql = format!("SHOW WARNINGS LIMIT {WARNINGS_SHOWN}");
     let read = link.guard(None, conn.query::<mysql_async::Row, _>(sql)).await?;
     // Read as bytes: the message comes in the session's result character set, not always UTF-8.
@@ -112,7 +115,7 @@ async fn warnings(conn: &mut Conn, link: &mut Link) -> Result<Result<Vec<String>
 }
 
 /// One statement of the driver's own around the steps.
-async fn own(conn: &mut Conn, link: &mut Link, sql: &str) -> Result<Result<(), mysql_async::Error>, Closed> {
+pub(super) async fn own(conn: &mut Conn, link: &mut Link, sql: &str) -> Result<Result<(), mysql_async::Error>, Closed> {
     link.guard(None, conn.query_drop(sql)).await
 }
 

@@ -2,6 +2,7 @@
 //! session's channels, progress and results come back as [`DbEvent`]s.
 
 use super::ddl::{DdlObject, DdlSource, ObjectKind};
+use super::import::{ImportFacts, ImportFailure, ImportPlan, ImportRows};
 use super::keys::{KeyCatalog, OrderKeys};
 use super::structure::{RelationStats, TableStructure};
 use crate::engine::ServerFacts;
@@ -1066,6 +1067,30 @@ pub enum DbCommand {
         steps: Vec<crate::edit::Step>,
         tx: ApplyTx,
     },
+    /// What the check of a file against `table` needs ([`ImportFacts`]), read by a query session
+    /// that has no transaction open and leaves none. Answered with exactly one
+    /// [`DbEvent::ImportPrepared`] of the same `id`.
+    PrepareImport {
+        id: u64,
+        table: crate::edit::TableRef,
+    },
+    /// Put the rows of `rows` into the table of `plan`, all in one transaction, which is committed
+    /// only after [`ImportBatch::End`](super::ImportBatch::End) and only when the server counted
+    /// every row, stored what it alone can judge as it was sent, and the table is still the one
+    /// the rows were checked against. Anything else rolls it back: a statement that fails is the
+    /// last one sent. Answered with exactly one [`DbEvent::Imported`] of the same `id`.
+    ///
+    /// It wants a query session of its own, opened for it: the session is changed for the import
+    /// (its lock waits, its SQL mode, `IDENTITY_INSERT`) and ends after the answer without
+    /// [`DbEvent::Lost`], so that no other statement runs with those changes (one cancelled before
+    /// it started changed nothing: that session stays). A session with a
+    /// transaction open refuses it, and so does a read-only one ([`DbError::ReadWriteRefused`]).
+    /// A cancel stops it up to the commit; a commit that was sent is waited for.
+    Import {
+        id: u64,
+        plan: Box<ImportPlan>,
+        rows: ImportRows,
+    },
     /// One tick of a monitor session ([`super::SessionRole::Monitor`]): read what `want` asks
     /// for in one read-only transaction (PostgreSQL) or one statement after another (MySQL),
     /// each statement under `want.limit`. Answered with [`DbEvent::MonitorSnapshot`] of the
@@ -1457,6 +1482,10 @@ impl DbCommand {
             DbCommand::Export { id, .. } => DbEvent::Exported { id: *id, result: Err(error), cancelled: false },
             DbCommand::ApplyEdits { id, .. } => {
                 DbEvent::Applied { id: *id, result: Err(ApplyFailure { step: None, why: ApplyError::Db(error) }) }
+            }
+            DbCommand::PrepareImport { id, .. } => DbEvent::ImportPrepared { id: *id, result: Err(error) },
+            DbCommand::Import { id, .. } => {
+                DbEvent::Imported { id: *id, result: Err(Box::new(ImportFailure::before(error.into()))) }
             }
             DbCommand::MonitorTick { request, .. } => {
                 DbEvent::MonitorSnapshot { request: *request, result: Err(error) }
@@ -2279,6 +2308,17 @@ pub enum DbEvent {
     Applied {
         id: u64,
         result: Result<Vec<AppliedStep>, ApplyFailure>,
+    },
+    /// The answer to [`DbCommand::PrepareImport`] `id`.
+    ImportPrepared {
+        id: u64,
+        result: Result<Box<ImportFacts>, DbError>,
+    },
+    /// The answer to [`DbCommand::Import`] `id`: how many rows are in the table, or why none is
+    /// ([`ImportFailure::left`] says where that is not certain).
+    Imported {
+        id: u64,
+        result: Result<u64, Box<ImportFailure>>,
     },
     /// What the monitor session's server offers the monitor, learnt from its probe right after
     /// `Connected` (version, the account's privileges, the provider): the format its ticks read

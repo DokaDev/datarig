@@ -5,6 +5,8 @@
 
 #![allow(dead_code)]
 
+pub mod run;
+
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
     ColumnMeta, ConnectOptions, DbCommand, DbEvent, Driver, EditFormat, PagingMode, Session, SessionRole, TxRule,
@@ -296,18 +298,22 @@ pub struct Server<'a> {
     pub start: &'a [&'a str],
 }
 
-type Rows = Vec<Vec<Option<String>>>;
+pub type Rows = Vec<Vec<Option<String>>>;
 
-struct Conn {
-    session: Session,
+pub struct Conn {
+    pub session: Session,
     rx: UnboundedReceiver<DbEvent>,
     id: u64,
 }
 
 impl Conn {
     async fn open(s: &Server<'_>, role: SessionRole) -> Self {
+        Self::open_with(s.driver, &s.cfg, role, ConnectOptions::new(5_000, role, "it-import")).await
+    }
+
+    async fn open_with(driver: &dyn Driver, cfg: &ConnectionConfig, role: SessionRole, opts: ConnectOptions) -> Self {
         let (events, rx) = unbounded_channel();
-        let session = s.driver.connect(&s.cfg, role, ConnectOptions::new(5_000, role, "it-import"), events);
+        let session = driver.connect(cfg, role, opts, events);
         let mut c = Self { session, rx, id: 0 };
         loop {
             match c.next().await {
@@ -323,7 +329,7 @@ impl Conn {
     }
 
     /// The columns and the rows of `sql`, all of them on one page, or the server's words.
-    async fn run(&mut self, sql: &str) -> Result<(Vec<ColumnMeta>, Rows), String> {
+    pub async fn run(&mut self, sql: &str) -> Result<(Vec<ColumnMeta>, Rows), String> {
         self.id += 1;
         let id = self.id;
         let statements = vec![sql.to_string()];
@@ -342,7 +348,7 @@ impl Conn {
         }
     }
 
-    async fn must(&mut self, sql: &str) -> Rows {
+    pub async fn must(&mut self, sql: &str) -> Rows {
         self.run(sql).await.unwrap_or_else(|e| panic!("{sql:.300}: {e}")).1
     }
 

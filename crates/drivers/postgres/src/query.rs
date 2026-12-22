@@ -972,6 +972,31 @@ async fn command(
                 Err(closed) => unanswered(env.events, closed, cancelled_apply(id)),
             }
         }
+        Next::Command(DbCommand::PrepareImport { id, table }) => {
+            match import::prepare(&*client, link, env, tx, &table).await {
+                Ok(result) => {
+                    let _ = env.events.send(DbEvent::ImportPrepared { id, result: result.map(Box::new) });
+                    return None;
+                }
+                Err(closed) => {
+                    let cancelled = DbEvent::ImportPrepared { id, result: Err(DbError::Cancelled) };
+                    unanswered(env.events, closed, cancelled)
+                }
+            }
+        }
+        // The session ends with its answer; one the UI closed meanwhile answers nothing.
+        Next::Command(DbCommand::Import { id, plan, rows }) => {
+            match import::import(&*client, link, env, tx, &plan, &rows).await {
+                Ok(result) => {
+                    let _ = env.events.send(DbEvent::Imported { id, result: result.map_err(Box::new) });
+                    Stop::Closed
+                }
+                Err(closed) => {
+                    let cancelled = datarig_core::driver::ImportFailure::before(DbError::Cancelled.into());
+                    unanswered(env.events, closed, DbEvent::Imported { id, result: Err(Box::new(cancelled)) })
+                }
+            }
+        }
         // A fetch for a result whose portal is gone (complete, failed or closed): answered
         // with an empty last page, so the UI never waits for it.
         Next::Command(DbCommand::FetchMore { id }) => {
@@ -3483,6 +3508,7 @@ fn split_page<T>(carry: &mut Option<T>, fetched: Vec<T>, page_size: usize) -> (V
 mod apply;
 mod export;
 mod group;
+mod import;
 mod peek;
 mod style;
 

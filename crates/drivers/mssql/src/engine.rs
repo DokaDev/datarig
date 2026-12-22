@@ -6,6 +6,13 @@ use datarig_core::driver::{Capabilities, DbError, EditFormat, ExplainFormat};
 use datarig_core::engine::{
     EngineFacts, EngineId, EngineSpec, Fact, MssqlFacts, PingIdentity, Provider, ServerFacts, Topology, Version, Why,
 };
+use datarig_core::sql::dialect::Dialect;
+
+/// The dialect its text is read and written in.
+pub(crate) const DIALECT: Dialect = Dialect::Mssql;
+
+/// The format its rows are edited and imported in.
+pub(crate) const EDIT: EditFormat = EditFormat::Mssql;
 
 /// The engines the driver serves.
 pub(crate) const ENGINES: &[EngineId] = &[EngineId::SqlServer];
@@ -39,7 +46,7 @@ pub(crate) fn capabilities() -> Capabilities {
         reads_held_to_end: true,
         export: true,
         manual_commit,
-        edit: Some(EditFormat::Mssql),
+        edit: Some(EDIT),
         monitor: false,
     }
 }

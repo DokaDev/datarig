@@ -16,6 +16,7 @@ mod apply;
 mod driver;
 mod engine;
 mod errors;
+mod import;
 mod meta;
 pub mod open;
 mod own;

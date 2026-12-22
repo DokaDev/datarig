@@ -157,8 +157,11 @@ impl EditSql for Sqlite {
         format!("INSERT INTO {} ({}) VALUES ({})", self.table(t), cols.join(", "), vals.join(", "))
     }
 
+    /// `OR ABORT`, which outranks what a table's own key says of a value already there
+    /// (`UNIQUE ON CONFLICT REPLACE` would delete the row that has it).
     fn insert_rows(&self, t: &TableRef, columns: &[&TableColumn], back: &[&TableColumn]) -> Option<(String, String)> {
-        super::plain_rows(self, t, columns, back)
+        let (head, tail) = super::plain_rows(self, t, columns, back)?;
+        Some((head.replacen("INSERT", "INSERT OR ABORT", 1), tail))
     }
 
     /// As many as the servers take well: there is no round trip to save.

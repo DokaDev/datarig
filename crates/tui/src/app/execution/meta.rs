@@ -481,6 +481,8 @@ impl App {
             | DbEvent::TxClosedBy { .. }
             | DbEvent::Autocommit(_)
             | DbEvent::Isolation(_)
+            | DbEvent::ImportPrepared { .. }
+            | DbEvent::Imported { .. }
             | DbEvent::Applied { .. } => {}
             DbEvent::Children { id: request, result } => self.tables_children_came(request, result),
             DbEvent::Ddl { id: request, result } => self.ddl_answered(id, None, request, result),

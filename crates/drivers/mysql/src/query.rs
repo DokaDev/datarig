@@ -747,6 +747,18 @@ pub(crate) async fn query_loop(
             Next::Command(DbCommand::ApplyEdits { id, steps, tx }) => {
                 apply::apply(&mut conn, &mut link, &env, &mut s, id, &steps, tx).await
             }
+            Next::Command(DbCommand::PrepareImport { id, table }) => {
+                link.serving(&events, id);
+                s.request = id;
+                killer.clear();
+                import::prepare(&mut conn, &mut link, &env, &s, &table).await.map(|result| {
+                    let _ = events.send(DbEvent::ImportPrepared { id, result: result.map(Box::new) });
+                })
+            }
+            // The session ends with its answer.
+            Next::Command(DbCommand::Import { id, plan, rows }) => {
+                Err(import::import(&mut conn, &mut link, &env, &mut s, id, &plan, &rows).await)
+            }
             // Nothing is held here (a held result serves its pages where it is read): an empty
             // last page, so the UI never waits for one.
             Next::Command(DbCommand::FetchMore { id }) => {
@@ -809,7 +821,10 @@ fn user_text(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::CheckRepeat { sql, .. }
         | DbCommand::Export { sql, .. } => vec![sql.as_str()],
         DbCommand::ApplyEdits { steps, .. } => steps.iter().map(|s| s.sql.as_str()).collect(),
-        DbCommand::EndTx { .. }
+        // The statements of an import come later: it looks at each.
+        DbCommand::PrepareImport { .. }
+        | DbCommand::Import { .. }
+        | DbCommand::EndTx { .. }
         | DbCommand::FetchMore { .. }
         | DbCommand::ClosePortal { .. }
         | DbCommand::ServerSession { .. }
@@ -848,6 +863,8 @@ fn user_written(cmd: &DbCommand) -> Vec<&str> {
         | DbCommand::Estimate { .. }
         | DbCommand::Export { .. }
         | DbCommand::ApplyEdits { .. }
+        | DbCommand::PrepareImport { .. }
+        | DbCommand::Import { .. }
         | DbCommand::EndTx { .. }
         | DbCommand::FetchMore { .. }
         | DbCommand::ClosePortal { .. }
@@ -929,6 +946,10 @@ fn unanswered(events: &UnboundedSender<DbEvent>, c: DbCommand, error: &DbError) 
             let why = datarig_core::driver::ApplyError::Db(error.clone());
             DbEvent::Applied { id, result: Err(datarig_core::driver::ApplyFailure { step: None, why }) }
         }
+        c @ (DbCommand::PrepareImport { .. } | DbCommand::Import { .. }) => match c.unsent(error.clone(), false) {
+            Some(answer) => answer,
+            None => return,
+        },
         DbCommand::Judged { command, .. } => return unanswered(events, *command, error),
         // Nothing to answer: a page of a result that is gone, a close of one.
         _ => return,
@@ -3347,6 +3368,7 @@ async fn check_repeat(
 mod apply;
 pub(crate) mod export;
 mod group;
+mod import;
 
 #[cfg(test)]
 mod tests;

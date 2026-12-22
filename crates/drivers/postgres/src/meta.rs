@@ -150,6 +150,15 @@ macro_rules! hidden_schemas {
     };
 }
 
+/// See [`BEGIN_READ`].
+macro_rules! names_as_catalogue {
+    () => {
+        "SELECT pg_catalog.set_config('search_path', \
+       CASE WHEN pg_catalog.current_setting('search_path') OPERATOR(pg_catalog.=) '' THEN 'pg_catalog' \
+       ELSE pg_catalog.concat('pg_catalog, ', pg_catalog.current_setting('search_path')) END, true)"
+    };
+}
+
 /// What each read starts with: its own read-only transaction at `READ COMMITTED` (never the
 /// session's default level: at `SERIALIZABLE` the read would take predicate locks that others
 /// can fail on, wait for a safe snapshot when the default is also `DEFERRABLE`, and be refused
@@ -167,12 +176,15 @@ macro_rules! hidden_schemas {
 /// `pg_catalog` put first: what `format_type` and `regclass` show as visible, and which object a
 /// name the user typed stands for, is what the session sees. All of this ends with
 /// the transaction, so nothing is left on a server connection a pooler hands to another client.
-pub const BEGIN_READ: &str = "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY; SET LOCAL lock_timeout = '2s'; \
-     SELECT pg_catalog.set_config('search_path', \
-       CASE WHEN pg_catalog.current_setting('search_path') OPERATOR(pg_catalog.=) '' THEN 'pg_catalog' \
-       ELSE pg_catalog.concat('pg_catalog, ', pg_catalog.current_setting('search_path')) END, true); \
-     SELECT pg_catalog.set_config('jit', 'off', true) \
-     WHERE pg_catalog.current_setting('server_version_num')::int OPERATOR(pg_catalog.>=) 110000";
+pub const BEGIN_READ: &str = concat!(
+    "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY; SET LOCAL lock_timeout = '2s'; ",
+    names_as_catalogue!(),
+    "; SELECT pg_catalog.set_config('jit', 'off', true) \
+     WHERE pg_catalog.current_setting('server_version_num')::int OPERATOR(pg_catalog.>=) 110000"
+);
+
+/// The search path of [`BEGIN_READ`], for the rest of the transaction.
+pub(crate) const READ_NAMES_AS_CATALOGUE: &str = names_as_catalogue!();
 
 /// Run the catalog read `sql` in a transaction of its own ([`BEGIN_READ`]). The `BEGIN`, the
 /// statement and the `COMMIT` go out together (one round trip); a failed statement leaves the
@@ -288,8 +300,10 @@ pub(crate) async fn meta_loop(client: Client, mut link: Link, events: UnboundedS
                     DbEvent::Applied { id, result: Err(ApplyFailure { step: None, why }) }
                 }
                 // The monitor has a session of its own; the app asks a query session whose
-                // server session it is.
-                cmd @ (DbCommand::MonitorTick { .. }
+                // server session it is, and imports on one.
+                cmd @ (DbCommand::PrepareImport { .. }
+                | DbCommand::Import { .. }
+                | DbCommand::MonitorTick { .. }
                 | DbCommand::MonitorQueryText { .. }
                 | DbCommand::MonitorReplication { .. }
                 | DbCommand::MonitorAction { .. }

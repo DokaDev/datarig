@@ -20,6 +20,7 @@
 use crate::apply;
 use crate::engine::{capabilities, facts};
 use crate::errors::db_error;
+use crate::import;
 use crate::meta;
 use crate::open::{self, Access, DbFile};
 use crate::own;
@@ -364,6 +365,8 @@ fn answer(s: &mut Served<'_>, role: SessionRole, cmd: DbCommand) -> Next {
             Next::Wait
         }
         (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx),
+        (SessionRole::Query, DbCommand::PrepareImport { id, table }) => import::prepare(s, id, &table),
+        (SessionRole::Query, DbCommand::Import { id, plan, rows }) => import::import(s, id, &plan, &rows),
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::sqlite::repeatable(&sql).map_err(DbError::NotRepeatable);
             s.send(DbEvent::RepeatChecked { id, result });
