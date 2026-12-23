@@ -193,6 +193,12 @@ impl EditSql for Postgres {
         WhileOpen::SameKeys { cleanup: true }
     }
 
+    /// A time without a zone in a column that has one is of the session's.
+    fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
+        let sure = c.kind != crate::driver::ValueKind::TimestampTz;
+        sure.then(|| format!("{} = {value}", self.column(&c.column.name)))
+    }
+
     /// `mark`: the transaction's id.
     fn decided(&self, t: &TableRef, key: Option<&str>, mark: Option<&Mark>) -> (Option<String>, Decided) {
         match mark {

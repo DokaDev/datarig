@@ -211,7 +211,7 @@ impl App {
                 let mut v = vec![label(Label::DialogButtonClose)];
                 match i.ended.as_ref().map(|e| &e.report) {
                     Some(Report::Failed { failure, .. }) if failure.left == Left::Unknown => {
-                        if self.import_decided_by().is_some_and(|l| l.0.is_some()) {
+                        if self.import_decided_by().is_some_and(|a| a.sql.is_some()) {
                             v.push(label(Label::DialogButtonOpenConsole));
                         }
                     }
@@ -236,7 +236,7 @@ impl App {
             (Step::Check, _) => self.import_check(),
             (Step::Run, 0) | (Step::Ended, 0) => self.close_import(),
             (Step::Run, _) => self.ask_import_stop(),
-            (Step::Ended, _) => match self.import_decided_by().and_then(|l| l.0) {
+            (Step::Ended, _) => match self.import_decided_by().and_then(|a| a.sql) {
                 Some(sql) => {
                     let (id, db) = (i.profile, i.database.clone());
                     let context = self.session_context(id, db, None);

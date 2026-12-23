@@ -550,6 +550,69 @@ fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
     }
 }
 
+/// The first row is looked for by a unique key whose value is stored as it is sent: not by a `FLOAT`, and by
+/// none where a trigger may change it. Else the query says when it is decided, and the report why no key is
+/// asked by; never that no row is in.
+#[test]
+fn an_unknown_commit_is_not_asked_by_a_key_that_may_miss_the_row() {
+    use datarig_core::driver::structure::{Trigger, TriggerEvent, TriggerTiming};
+    let trigger = |event| Trigger {
+        name: "tr".into(),
+        timing: TriggerTiming::Before,
+        events: vec![event],
+        for_each_row: true,
+        function: String::new(),
+        enabled: true,
+        update_columns: Vec::new(),
+        condition: None,
+        definition: String::new(),
+    };
+    let session = "FROM information_schema.PROCESSLIST WHERE ID = 4711;";
+    for (tag, id_type, event, email_key, query) in [
+        ("sure", "bigint", None, false, "WHERE `id` = 1 LOCK IN SHARE MODE;"),
+        ("float", "float", None, false, session),
+        ("other-key", "float", None, true, "WHERE `email` = 'a@x' LOCK IN SHARE MODE;"),
+        ("trigger", "bigint", Some(TriggerEvent::Insert), true, session),
+        ("other-trigger", "bigint", Some(TriggerEvent::Delete), false, "WHERE `id` = 1 LOCK IN SHARE MODE;"),
+    ] {
+        let mut s = shop(Lang::En, &format!("asked-{tag}"));
+        let mut t = table();
+        t.triggers.extend(event.map(trigger));
+        t.columns[0].type_name = id_type.into();
+        if !email_key {
+            t.indexes.clear();
+        }
+        let mut f = facts(t);
+        f.place.format = EditFormat::MySql(datarig_core::driver::MySqlEdit { nowait: true });
+        f.place.dialect = Dialect::MySql(Default::default());
+        f.place.user = Some("app@%".into());
+        s.file("users.csv", USERS);
+        s.h.keys("I");
+        s.table_is(Ok(f));
+        s.h.type_text("~/users.csv");
+        s.h.key(KeyCode::Enter);
+        s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+        s.check();
+        let (id, _, rows) = s.start();
+        assert!(taken(&rows).1.is_some());
+        commits(&mut s, id, &rows);
+        let failure = ImportFailure {
+            why: DbError::Closed.into(),
+            at: None,
+            row: None,
+            taken_alone: false,
+            left: Left::Unknown,
+            lost: true,
+        };
+        s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+        s.says(query);
+        let screen = s.h.screen(120, 40).replace('│', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(screen.contains("The file fills a unique key, but"), query == session, "{tag}: {screen}");
+        assert_eq!(screen.contains("you can import again"), query != session, "{tag}: {screen}");
+        assert!(!screen.contains("fills no unique key"), "{tag}: {screen}");
+    }
+}
+
 /// The longest of these reports, on MySQL without a key: every word of it can be read at 80x24.
 #[test]
 fn what_an_unanswered_commit_needs_is_all_there_at_80x24() {

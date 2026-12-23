@@ -250,6 +250,21 @@ impl EditSql for Mssql {
         WhileOpen::TableReads
     }
 
+    /// `real = 1E-3` compares doubles, and the column's is not that one. A text of a code page compared with a
+    /// Unicode one is compared by the rules for Unicode, which for a `SQL_…` collation are others than its
+    /// index has (`N'ß' = 'ss'`): so the value is made one of the column's type, in its collation's code page.
+    fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
+        let col = self.column(&c.column.name);
+        match base(c).as_str() {
+            "real" | "sql_variant" => None,
+            "char" | "varchar" => {
+                let collation = c.column.collation.as_ref().map_or("DATABASE_DEFAULT", |c| c.name.as_str());
+                Some(format!("{col} = CAST({value} COLLATE {collation} AS {})", c.column.checked_type()))
+            }
+            _ => Some(format!("{col} = {value}")),
+        }
+    }
+
     /// The hint makes the read wait also where the database reads row versions.
     fn decided(&self, t: &TableRef, key: Option<&str>, _: Option<&Mark>) -> (Option<String>, Decided) {
         let all = format!("SELECT COUNT_BIG(*) FROM {} WITH (READCOMMITTEDLOCK)", self.table(t));

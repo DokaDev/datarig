@@ -224,6 +224,10 @@ impl EditSql for Fake {
         WhileOpen::EveryWrite
     }
 
+    fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
+        Some(format!("{} = {value}", c.column.name))
+    }
+
     fn decided(&self, _: &TableRef, _: Option<&str>, _: Option<&Mark>) -> (Option<String>, Decided) {
         (None, Decided::Nothing)
     }

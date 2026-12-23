@@ -32,6 +32,14 @@ pub struct Say {
     pub look: Look,
 }
 
+/// How to find out what became of an import whose commit had no answer.
+pub(super) struct Asked {
+    pub(super) sql: Option<String>,
+    how: datarig_core::edit::Decided,
+    /// The file fills a unique key, but a query by it could miss a row that is there: it is not asked by.
+    unsure_key: bool,
+}
+
 /// The lines as they are put together.
 struct Lines<'a> {
     app: &'a App,
@@ -432,7 +440,7 @@ impl App {
 
     /// The query that says what became of an import whose commit had no answer, and how its answer is read.
     /// `None`: no such import.
-    pub(super) fn import_decided_by(&self) -> Option<(Option<String>, datarig_core::edit::Decided)> {
+    pub(super) fn import_decided_by(&self) -> Option<Asked> {
         let i = self.import()?;
         let failed =
             matches!(i.ended.as_ref()?.report, Report::Failed { ref failure, .. } if failure.left == Left::Unknown);
@@ -441,21 +449,27 @@ impl App {
         };
         let sql = format(facts.place.format);
         let s = &facts.structure;
-        let condition = |name: &String| {
-            let at = t.columns.iter().position(|c| c.name() == name)?;
-            let (_, value) = c.found.first.as_ref()?.iter().find(|(c, _)| *c == at)?;
-            Some(format!("{} = {value}", sql.column(name)))
-        };
         let held = |i: &&datarig_core::driver::structure::Index| i.unique && i.valid && i.predicate.is_none();
         let indexes =
             s.indexes.iter().filter(held).filter_map(|i| i.key_columns.iter().cloned().collect::<Option<Vec<_>>>());
         let keys = s.primary_key.iter().map(|k| k.columns.clone()).chain(indexes);
-        let mut all =
-            keys.filter(|k| !k.is_empty()).filter_map(|k| k.iter().map(condition).collect::<Option<Vec<_>>>());
-        let key = all.next().map(|of| of.join(" AND "));
+        // The condition of a column the first row fills, where one finds that row for sure.
+        let part = |name: &String| {
+            let at = t.columns.iter().position(|c| c.name() == name)?;
+            let (_, value) = c.found.first.as_ref()?.iter().find(|(c, _)| *c == at)?;
+            Some(sql.found_by(&t.columns[at].column, value))
+        };
+        let filled: Vec<Vec<Option<String>>> =
+            keys.filter(|k| !k.is_empty()).filter_map(|k| k.iter().map(part).collect()).collect();
+        // A trigger may give the row another key than the file has.
+        let kept = !s.hidden.contains(&StructureGroup::Triggers)
+            && !s.triggers.iter().any(|t| t.enabled && t.events.contains(&TriggerEvent::Insert));
+        let sure = filled.iter().filter(|_| kept).find_map(|k| k.iter().cloned().collect::<Option<Vec<_>>>());
+        let key = sure.map(|k| k.join(" AND "));
         let user = facts.place.user.as_deref();
         let mark = i.run.as_ref().and_then(|r| r.mark.as_deref()).map(|id| datarig_core::edit::Mark { id, user });
-        Some(sql.decided(&t.table, key.as_deref(), mark.as_ref()))
+        let (sql, how) = sql.decided(&t.table, key.as_deref(), mark.as_ref());
+        Some(Asked { sql, how, unsure_key: key.is_none() && !filled.is_empty() })
     }
 
     /// The report of an import that ended.
@@ -497,8 +511,9 @@ impl App {
                     l.blank();
                     let count = i.run.as_ref().map_or(0, |r| r.total);
                     l.say(Msg::ImportUnknownEither { count }, Look::Plain);
-                    let (sql, how) = self.import_decided_by().unwrap_or((None, Decided::Nothing));
-                    if let Some(sql) = sql {
+                    let asked = self.import_decided_by();
+                    let (how, unsure_key) = asked.as_ref().map_or((Decided::Nothing, false), |a| (a.how, a.unsure_key));
+                    if let Some(sql) = asked.and_then(|a| a.sql) {
                         l.say(Label::ImportUnknownLook, Look::Plain);
                         l.blank();
                         l.text(format!("{sql};"), Look::Code);
@@ -515,7 +530,8 @@ impl App {
                     l.say(answer, Look::Plain);
                     if twice {
                         l.blank();
-                        l.say(Label::ImportUnknownTwice, Look::Warning);
+                        let why = if unsure_key { Label::ImportUnknownKeyUnsure } else { Label::ImportUnknownTwice };
+                        l.say(why, Look::Warning);
                     }
                 }
                 left => {

@@ -186,6 +186,12 @@ pub trait EditSql {
     /// does not number `c`.
     fn number_after(&self, t: &TableRef, c: &StructureColumn) -> Option<String>;
 
+    /// The condition that finds the row whose column `c` was set to `value` (as [`EditSql::value`] writes it), in every
+    /// session, and no row whose value a unique index takes for another one. `None` where a comparison may
+    /// miss that row: the server keeps a number the literal is not, or reads the literal by a setting of the
+    /// session. Measured for the values an import takes.
+    fn found_by(&self, c: &TableColumn, value: &str) -> Option<String>;
+
     /// The query that says what became of an import into `t` whose commit had no answer, and how its answer is
     /// read. `key`: the condition that finds the file's first row by a unique key, when it fills one; `mark`:
     /// what the driver said of the transaction, and who the import's user was. The server may still hold it open and commit it later, so a row

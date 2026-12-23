@@ -238,3 +238,4 @@
 "import.json_half_pair" = "둘로 나눠 적는 글자의 반쪽만 있습니다(\\ud83d 하나만)"
 "import.json_many_keys" = "파일의 키가 {most}개를 넘습니다"
 "import.json_too_long" = "여기서 시작하는 객체가 {most}를 넘습니다"
+"import.unknown_key_unsure" = "파일이 고유 키를 채우지만, 열의 타입이나 트리거 때문에 저장된 값이 달라질 수 있어 그 키로는 확인하지 않습니다. 결과가 정해진 뒤 테이블에 파일의 행이 없을 때만 다시 가져오세요."

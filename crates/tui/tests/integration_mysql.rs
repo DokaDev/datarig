@@ -2450,6 +2450,17 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
             ty.starts_with("timestamp") || ty.contains("latin1") || (ty == "date" && text.contains("-00"))
         })
         .await;
+    for ty in [
+        "varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci",
+        "varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+        "varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+        "varchar(20) CHARACTER SET latin1 COLLATE latin1_swedish_ci",
+        "varchar(20) CHARACTER SET latin1 COLLATE latin1_german2_ci",
+        "varchar(20) CHARACTER SET euckr COLLATE euckr_korean_ci",
+        "char(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci",
+    ] {
+        wrong.extend(live.a_key_finds_what_its_index_does("alike", ty, import_live::ALIKE).await);
+    }
     let mut cases: Vec<(&str, &[&str])> = vec![
         ("bigint unsigned", &["18446744073709551615", "0", "NULL"]),
         ("year", &["2026", "0"]),

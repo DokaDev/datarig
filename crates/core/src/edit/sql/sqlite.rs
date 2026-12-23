@@ -174,6 +174,10 @@ impl EditSql for Sqlite {
         WhileOpen::EveryWrite
     }
 
+    fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
+        Some(format!("{} = {value}", self.column(&c.column.name)))
+    }
+
     fn decided(&self, t: &TableRef, key: Option<&str>, _: Option<&Mark>) -> (Option<String>, Decided) {
         key_now(&self.table(t), key)
     }

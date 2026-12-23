@@ -2421,6 +2421,19 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "dbo.zz_import_price",
     ];
     let mut wrong = live.taken_values_are_kept("zz_import_t", &types, &|_, _| false).await;
+    for ty in [
+        "varchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS",
+        "varchar(20) COLLATE SQL_Latin1_General_CP1_CS_AS",
+        "varchar(20) COLLATE Latin1_General_CI_AI",
+        "varchar(20) COLLATE Korean_Wansung_CI_AS",
+        "varchar(20) COLLATE Latin1_General_100_CI_AS_SC_UTF8",
+        "varchar(20) COLLATE Latin1_General_100_BIN2",
+        "varchar(20)",
+        "nvarchar(20) COLLATE SQL_Latin1_General_CP1_CI_AS",
+        "nvarchar(20) COLLATE Japanese_CI_AS",
+    ] {
+        wrong.extend(live.a_key_finds_what_its_index_does("zz_import_alike", ty, import_live::ALIKE).await);
+    }
     let cases: [(&str, &[&str]); 12] = [
         ("decimal(38,10)", &["1234567890123456789012345678", "0.0000000001", "-1.5", "NULL"]),
         ("money", &["922337203685477.5807", "-922337203685477.5808", "1.5"]),
