@@ -496,3 +496,23 @@ fn late_keys_and_wrapped_json_are_found() {
     assert!(lines.iter().all(Option::is_some));
     assert_eq!((found.wrapped, found.late), (1, Some(LateKey { key: 2, row: 3, line: 4 })));
 }
+
+/// The first row is kept as it is sent, for the query that asks for it later: NULL and a default are no
+/// value to ask for.
+#[test]
+fn the_first_row_is_kept_as_it_is_sent() {
+    let columns = vec![
+        (col("a", "integer"), ValueKind::Integer),
+        (col("b", "timestamp without time zone"), ValueKind::Timestamp),
+        (col("c", "text"), ValueKind::Text),
+        (col("d", "text"), ValueKind::Text),
+    ];
+    let t = target(PG.1, columns);
+    let file = "{\"a\":1.0,\"b\":\"2026-01-02T03:04:05\",\"c\":null}\n{\"a\":2,\"d\":\"x\"}";
+    let (_, found) = objects(PG, &t, 4, file);
+    let first = [(0, "'1'".to_string()), (1, "'2026-01-02 03:04:05'".to_string())];
+    assert_eq!(found.first.as_deref(), Some(&first[..]));
+    let bare = target(LITE.1, vec![(col("a", ""), ValueKind::Other), (col("b", ""), ValueKind::Other)]);
+    let (_, found) = objects(LITE, &bare, 2, "{\"a\":5,\"b\":\"5\"}");
+    assert_eq!(found.first, Some(vec![(0, "5".into()), (1, "'5'".into())]), "a number is asked for as one");
+}

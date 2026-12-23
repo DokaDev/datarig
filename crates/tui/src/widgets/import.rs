@@ -2,7 +2,8 @@
 //! problems or its review, the rows going in, and the report.
 
 use crate::app::import::{
-    Between, Check, FileField, Focus, Hit, Import, Look, NullIs, PREVIEW_ROWS, Say, Step, Table, null_label,
+    Between, Check, FileError, FileField, Focus, Hit, Import, Layout, Look, NullIs, PREVIEW_ROWS, Say, Shown, Step,
+    Table, Unread, null_label,
 };
 use crate::app::overlay::OverlayKind;
 use crate::app::{App, Level};
@@ -11,6 +12,7 @@ use crate::theme;
 use crate::widgets::dialog::{button_row, centered, modal};
 use crate::widgets::statusbar::level_color;
 use crate::widgets::{put, spinner_at};
+use datarig_core::import::json::Form;
 use datarig_i18n::{Label, Localized, Msg};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -281,8 +283,9 @@ fn marks(app: &App, buf: &mut Buffer, inner: Rect, (from, to): (u16, u16), (abov
     }
 }
 
-const FIELDS: [(FileField, Label); 7] = [
+const FIELDS: [(FileField, Label); 8] = [
     (FileField::Path, Label::ImportFieldFile),
+    (FileField::Format, Label::ImportFieldFormat),
     (FileField::Charset, Label::ImportFieldCharset),
     (FileField::Delimiter, Label::ImportFieldDelimiter),
     (FileField::DelimiterText, Label::ImportFieldCharacter),
@@ -314,6 +317,10 @@ fn draw_field(
     let bg = if focused { th.selection } else { Style::new().bg(th.surface_alt) };
     let (x, w) = (x + at as u16, w.saturating_sub(at));
     let value = match f {
+        FileField::Format => {
+            let json = i.form.json();
+            app.i18n.label(if json { Label::ImportFormatJson } else { Label::ImportFormatText }).to_string()
+        }
         FileField::Charset => app.import_charset(i.form.charset),
         FileField::Delimiter => match (i.form.between, i.form.found) {
             (Between::Found, Some(d)) => {
@@ -357,8 +364,13 @@ fn draw_field(
     let text = if choice { format!("{value} ▾ ") } else { value };
     let used = put(buf, x, y, &text, w, Style::new().fg(th.fg).patch(bg));
     hits.push((Rect::new(x, y, used, 1), Hit::Value(f)));
-    if f == FileField::Null && i.form.null == NullIs::Empty {
-        let hint = app.i18n.label(Label::ImportNullEmptyHint);
+    let hint = match (f, i.head().map(|h| &h.layout)) {
+        (FileField::Null, _) if i.form.null == NullIs::Empty => Some(Label::ImportNullEmptyHint),
+        (FileField::Format, Some(Layout::Json(_, Some(Form::Array)))) => Some(Label::ImportFormArray),
+        (FileField::Format, Some(Layout::Json(_, Some(Form::Lines)))) => Some(Label::ImportFormLines),
+        _ => None,
+    };
+    if let Some(hint) = hint.map(|h| app.i18n.label(h)) {
         put(buf, x + used + 2, y, &hint, w.saturating_sub(used as usize + 2), on(th.fg_dim));
     }
     None
@@ -390,17 +402,31 @@ fn file_notes(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
         None => says.push((app.i18n.label(Label::ImportReadingFile).to_string(), Level::Info)),
         Some(Err(e)) => says.push((app.import_file_error(e), Level::Error)),
         Some(Ok(h)) => match &h.error {
-            Some(e) => says.push((app.import_read_error(e), Level::Error)),
+            Some(e) => says.push((app.import_unread(e), Level::Error)),
             None if h.rows.is_empty() => says.push((app.i18n.label(Label::ImportNoRows).to_string(), Level::Error)),
             None => {}
         },
     }
-    notes(says, w)
+    let mut out = notes(says, w);
+    let unread = match &f.head {
+        Some(Err(FileError::Read(e))) => Some(e),
+        Some(Ok(h)) => h.error.as_ref(),
+        _ => None,
+    };
+    out.extend(unread.into_iter().flat_map(|e| near(app, e, w)));
+    out
 }
 
 fn notes(says: Vec<(String, Level)>, w: usize) -> Vec<Drawn> {
     let color = |l: Level| if l == Level::Info { theme::cur().fg_muted } else { level_color(l) };
     says.into_iter().flat_map(|(t, l)| wrap_words(&t, w).into_iter().map(move |t| vec![(t, on(color(l)))])).collect()
+}
+
+/// The text around the place where the file cannot be read, and the mark under it.
+fn near(app: &App, e: &Unread, w: usize) -> Vec<Drawn> {
+    let th = theme::cur();
+    let Some([text, mark]) = app.import_near(e) else { return Vec::new() };
+    vec![vec![(clip(&text, w), on(th.fg))], vec![(mark, on(level_color(Level::Error)))]]
 }
 
 /// The first rows as the file has them, in at most `n` lines.
@@ -409,7 +435,7 @@ fn file_preview(app: &App, i: &Import, w: usize, n: usize) -> Vec<Drawn> {
     let names: Vec<String> = (0..h.width).map(|k| app.import_column(k)).collect();
     let rows = h.rows.iter().take((n - 2).min(PREVIEW_ROWS));
     let rows: Vec<Vec<String>> =
-        rows.map(|r| r.values.iter().map(|v| app.import_value(v.as_deref())).collect()).collect();
+        rows.map(|r| (0..h.width).map(|k| app.import_shown(r.get(k).unwrap_or(&Shown::Missing))).collect()).collect();
     let head = Msg::ImportPreviewFile { size: human_bytes(h.bytes), columns: h.width.to_string() };
     let mut out = vec![vec![(app.i18n.msg(&head).to_string(), on(theme::cur().fg_muted))]];
     out.extend(preview(&names, &rows, w));
@@ -444,7 +470,6 @@ fn column_lines(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
     let th = theme::cur();
     let (Some(t), Some(m)) = (i.target(), &i.mapping) else { return Vec::new() };
     let [a, b, c] = column_widths(app, i, w);
-    let first = i.head().and_then(|h| h.rows.first());
     let cell = |s: &str, w: usize| format!("{}  ", fit(s, w, Align::Left));
     let line = |(k, col): (usize, &datarig_core::import::TargetColumn)| {
         let mut line = vec![
@@ -454,7 +479,7 @@ fn column_lines(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
         match m.from(k) {
             Some(from) => {
                 line.push((cell(&app.import_column(from), c), on(th.accent)));
-                let value = first.and_then(|r| r.values.get(from)).map(|v| app.import_value(v.as_deref()));
+                let value = i.head().and_then(|h| h.value(0, from)).map(|v| app.import_shown(v));
                 line.push((value.unwrap_or_default(), on(th.fg)));
             }
             None => {
@@ -474,7 +499,10 @@ fn column_notes(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
         says.push((n.render(&app.i18n).to_string(), n.level));
     }
     let named = i.mapping.as_ref().is_some_and(|m| m.pairs().next().is_some());
-    if !named && i.head().is_some_and(|h| h.names.is_some()) && i.twice.is_empty() {
+    let json = i.head().is_some_and(|h| h.layout.is_json());
+    if json && !named && i.twice.is_empty() {
+        says.push((app.i18n.label(Label::ImportKeysDiffer).to_string(), Level::Warning));
+    } else if !named && i.head().is_some_and(|h| h.names.is_some()) && i.twice.is_empty() {
         says.push((app.i18n.label(Label::ImportHeaderRight).to_string(), Level::Warning));
     } else if !named && i.twice.is_empty() {
         says.push((app.i18n.label(Label::ImportPlacesDiffer).to_string(), Level::Warning));
@@ -484,6 +512,14 @@ fn column_notes(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
         let name = i.target().and_then(|t| t.columns.get(s.column)).map(|c| crate::text::escape_controls(c.name()));
         let m = Msg::ImportSameName { name: name.unwrap_or_default(), columns: columns.join(", ") };
         says.push((app.i18n.msg(&m).to_string(), Level::Warning));
+    }
+    // Of the rows the preview shows.
+    let lacks = |h: &crate::app::import::Head, k: usize| {
+        (0..h.rows.len().min(PREVIEW_ROWS)).any(|r| h.value(r, k) == Some(&Shown::Missing))
+    };
+    let lacks = |m: &datarig_core::import::Mapping| i.head().is_some_and(|h| m.pairs().any(|(_, k)| lacks(h, k)));
+    if json && i.mapping.as_ref().is_some_and(lacks) {
+        says.push((app.i18n.label(Label::ImportKeyMissingHint).to_string(), Level::Info));
     }
     let out = app.import_left_out();
     if !out.is_empty() {
@@ -504,10 +540,13 @@ fn sent_preview(app: &App, i: &Import, w: usize, n: usize) -> Vec<Drawn> {
         return Vec::new();
     }
     let names: Vec<String> = pairs.iter().map(|(c, _)| crate::text::escape_controls(t.columns[*c].name())).collect();
-    let cells = |r: &datarig_core::import::Row| {
-        pairs.iter().map(|(_, k)| app.import_value(r.values.get(*k).and_then(|v| v.as_deref()))).collect()
+    let cell = |r: usize, (c, k): &(usize, usize)| match h.value(r, *k) {
+        // What the table gives such a row.
+        Some(Shown::Missing) | None => app.import_unfilled(&t.columns[*c]).0,
+        Some(v) => app.import_shown(v),
     };
-    let rows: Vec<Vec<String>> = h.rows.iter().take(n.saturating_sub(2).min(PREVIEW_ROWS)).map(cells).collect();
+    let shown = h.rows.len().min(n.saturating_sub(2)).min(PREVIEW_ROWS);
+    let rows: Vec<Vec<String>> = (0..shown).map(|r| pairs.iter().map(|p| cell(r, p)).collect()).collect();
     let mut out = vec![vec![(app.i18n.label(Label::ImportPreviewSent).to_string(), on(theme::cur().fg_muted))]];
     out.extend(preview(&names, &rows, w));
     out
@@ -604,7 +643,11 @@ fn body(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
             Some(Check::Failed(e)) => {
                 let mut says = vec![(app.i18n.label(Label::ImportNothingWritten).to_string(), Level::Info)];
                 says.push((app.import_file_error(e), Level::Error));
-                notes(says, w)
+                let mut out = notes(says, w);
+                if let FileError::Read(e) = e {
+                    out.extend(near(app, e, w));
+                }
+                out
             }
             Some(Check::Done(c)) if c.whole.rows == 0 => {
                 notes(vec![(app.i18n.label(Label::ImportNoRows).to_string(), Level::Error)], w)

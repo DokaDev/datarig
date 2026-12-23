@@ -74,6 +74,8 @@ pub struct Found {
     pub missing: Vec<(usize, u64)>,
     /// The JSON strings that are JSON themselves, in columns that hold JSON: they stay strings.
     pub wrapped: u64,
+    /// The first row: what is sent for each of the table's columns it gives a value to, as SQL.
+    pub first: Option<Vec<(usize, String)>>,
     /// The first key that no object before had when the columns were chosen.
     pub late: Option<LateKey>,
 }
@@ -216,6 +218,7 @@ impl<'a> Checker<'a> {
 
     fn written<'r>(&mut self, row: u64, line: u64, given: impl Fn(&Column) -> Given<'r>) -> Option<Line> {
         let before = self.found.problem_count;
+        let mut first = if self.found.first.is_none() { Some(Vec::new()) } else { None };
         let mut cells = Vec::with_capacity(self.columns.len());
         let mut back = Vec::new();
         for c in &self.columns {
@@ -235,6 +238,9 @@ impl<'a> Checker<'a> {
                     (Value::Default, Sent::Default)
                 }
                 Ok(Put::Number(n)) => {
+                    if let Some(first) = &mut first {
+                        first.push((c.at, n.to_string()));
+                    }
                     cells.push(n.to_string());
                     if server {
                         back.push(Sent::Default);
@@ -254,11 +260,16 @@ impl<'a> Checker<'a> {
                     (stored.map_or(Value::Null, |t| Value::Text(t.into_owned())), sent)
                 }
             };
-            cells.push(self.sql.value(c.column, &value));
+            let cell = self.sql.value(c.column, &value);
+            if let (Some(first), Value::Text(_)) = (&mut first, &value) {
+                first.push((c.at, cell.clone()));
+            }
+            cells.push(cell);
             if server {
                 back.push(sent);
             }
         }
+        self.found.first = self.found.first.take().or(first);
         let sql = format!("({})", cells.join(", "));
         if let Some(most) = self.most.filter(|most| self.around + sql.len() > *most) {
             self.found.problem((row, line), None, None, Unfit::RowTooLong { most });

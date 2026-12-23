@@ -215,3 +215,27 @@
 "import.script_thai" = "Thai"
 "import.why_missing" = "the object lacks this key, and the column needs a value"
 "import.why_nested" = "an array or an object only goes into a json column, an array also into a PostgreSQL array"
+"import.field_format" = "Format"
+"import.format_text" = "CSV, TSV"
+"import.format_json" = "JSON"
+"import.form_array" = "an array of objects"
+"import.form_lines" = "an object on each line"
+"import.key_missing" = "(missing)"
+"import.key_missing_hint" = "In brackets: what the table gives a row that lacks the key"
+"import.keys_differ" = "No key of the file is a column of the table: choose where each goes"
+"import.late_keys" = { one = "{count} more key turned up, in row {row}: {names}. Choose where it goes, or leave it out, then check again.", other = "{count} more keys turned up, the first in row {row}: {names}. Choose where they go, or leave them out, then check again." }
+"import.lacks_key" = { one = "{count} row lacks the key \"{key}\" and gets NULL", other = "{count} rows lack the key \"{key}\" and get NULL" }
+"import.lacks_key_default" = { one = "{count} row lacks the key \"{key}\" and gets the default {value}", other = "{count} rows lack the key \"{key}\" and get the default {value}" }
+"import.lacks_more" = { one = "Rows lack {count} more key.", other = "Rows lack {count} more keys." }
+"import.wrapped" = { one = "{count} string in a json column is JSON itself and stays a string: does the file wrap its JSON twice?", other = "{count} strings in json columns are JSON themselves and stay strings: does the file wrap its JSON twice?" }
+"import.json_at" = "Row {row}, line {line}, character {character}: {why}"
+"import.json_start" = "The file starts with neither [ nor {: it holds no objects as rows"
+"import.json_not_object" = "a value that is no object, where a row should be"
+"import.json_syntax" = "this is not JSON"
+"import.json_unfinished" = "the file ends inside an object or the array"
+"import.json_after" = "something follows the end of the array"
+"import.json_same_line" = "this object has to start on a line of its own"
+"import.json_key_twice" = "the object has the key {key} twice"
+"import.json_half_pair" = "half of a character written as two (\\ud83d alone)"
+"import.json_many_keys" = "the file has more than {most} keys"
+"import.json_too_long" = "the object that starts here has more than {most}"

@@ -130,8 +130,8 @@ opened; `Esc` gives the tree back as it was.
 
 ## Import a file
 
-`I` on a table (or `Import from a file…` in its menu, or `:import`) puts the rows of a CSV or TSV
-file into it, all of them or none: see [Import a file into a table](import.md).
+`I` on a table (or `Import from a file…` in its menu, or `:import`) puts the rows of a CSV, TSV
+or JSON file into it, all of them or none: see [Import a file into a table](import.md).
 
 ## Show DDL
 

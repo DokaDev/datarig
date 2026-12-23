@@ -2727,4 +2727,7 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
     let p = format!("zz_all_{}_", std::process::id());
     let (im, name) = (imports(&url), format!("{p}round"));
     dropped_after(&url, &p, import_live::round::a_file_comes_back(&im, &name, "nvarchar(60)", "decimal(12,2)")).await;
+    let json = format!("{name}j");
+    dropped_after(&url, &p, import_live::round::a_json_file_comes_back(&im, &json, "nvarchar(60)", "decimal(12,2)"))
+        .await;
 }

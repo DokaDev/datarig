@@ -22,7 +22,7 @@ mod worker;
 
 pub use form::{Between, Choice, FileField, FileForm, Focus, Hit, NullIs, null_label};
 pub use text::{Look, Say};
-pub use worker::{Checked, DELIMITERS, FileError, Head, ImportEvent, PREVIEW_ROWS};
+pub use worker::{Checked, DELIMITERS, FileError, Head, ImportEvent, Layout, PREVIEW_ROWS, Shown, Unread};
 
 use super::*;
 use datarig_core::driver::structure::TriggerEvent;
@@ -38,6 +38,9 @@ use worker::{Job, News, OnTheWay, Options, Out, Seen, Teller};
 /// Over so many rows the review warns of what one transaction of them holds on the server. A
 /// number chosen, not measured.
 pub const MANY_ROWS: u64 = 1_000_000;
+
+/// The most keys that turned up late that are named.
+const LATE_SHOWN: usize = 4;
 
 /// Where an import is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -598,7 +601,7 @@ impl App {
             None => i.go_on = true,
             Some(Err(_)) => i.focus = Focus::Field(FileField::Path),
             // Where its encoding is chosen, when that is what is wrong.
-            Some(Ok(h)) if h.error.as_ref().is_some_and(|e| e.why.of_charset()) => {
+            Some(Ok(h)) if h.error.as_ref().is_some_and(Unread::of_charset) => {
                 i.focus = Focus::Field(FileField::Charset);
             }
             Some(Ok(h)) if h.error.is_some() || h.rows.is_empty() => {}
@@ -821,6 +824,30 @@ impl App {
                 i.go_to(Step::Columns, Focus::List);
                 i.error = Some(Notice::new(Label::ImportFileOther, Level::Warning));
                 self.import_map();
+            }
+            News::Late { .. } if i.step != Step::Check => {}
+            News::Late { keys, row } => {
+                i.check = None;
+                i.go_to(Step::Columns, Focus::List);
+                let (Some(t), Some(m), Some(Ok(h))) = (i.target().cloned(), &mut i.mapping, &mut i.form.head) else {
+                    return;
+                };
+                let late = keys.len() - h.width;
+                let mut names: Vec<String> = keys[h.width..]
+                    .iter()
+                    .take(LATE_SHOWN)
+                    .map(|k| crate::text::clip_escaped(&crate::text::escape_controls(k), 40))
+                    .collect();
+                if late > LATE_SHOWN {
+                    names.push("…".into());
+                }
+                m.grow(&keys, &t);
+                (h.width, h.names) = (keys.len(), Some(keys));
+                i.mapped = Some((h.names.clone(), h.width));
+                let names = names.join(", ");
+                let row = datarig_i18n::fmt_count(row);
+                let m = Msg::ImportLateKeys { count: late as u64, row, names };
+                i.error = Some(Notice::new(m, Level::Warning));
             }
             News::Read(read) => {
                 if let Some(Check::Reading { read: so_far }) = &mut i.check {

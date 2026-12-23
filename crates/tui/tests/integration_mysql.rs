@@ -2841,4 +2841,6 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
     let undo = [format!("DROP DATABASE IF EXISTS {s}")];
     let _made = Made::make(&admin, &[format!("CREATE DATABASE {s} CHARACTER SET utf8mb4")], &undo).await;
     import_live::round::a_file_comes_back(&imports(&admin, &s, maria, &[]), "t", "varchar(60)", "decimal(12,2)").await;
+    import_live::round::a_json_file_comes_back(&imports(&admin, &s, maria, &[]), "j", "varchar(60)", "decimal(12,2)")
+        .await;
 }

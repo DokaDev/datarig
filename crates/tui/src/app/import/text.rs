@@ -1,9 +1,10 @@
 //! What the dialog says: the review, the problems and the report, a line each.
 
 use super::*;
-use crate::text::{clip, escape_controls};
+use crate::text::{clip, clip_escaped, escape_controls, width};
 use datarig_core::driver::structure::{StructureGroup, TriggerEvent};
-use datarig_core::edit::{Value, WhileOpen};
+use datarig_core::edit::WhileOpen;
+use datarig_core::import::json::{NotRead, WhyNot};
 use datarig_core::import::{
     CHOICES, Charset, MAX_COLUMNS, MAX_ROW_BYTES, NotFilled, Problem, ReadError, Script, TargetColumn, Unfit, Why,
 };
@@ -59,6 +60,12 @@ impl Lines<'_> {
     }
 }
 
+/// The most columns whose missing keys the review names.
+const MISSING_SHOWN: usize = 4;
+
+/// The most columns of the text on each side of an error in a JSON file.
+const NEAR_W: usize = 32;
+
 /// The most text of one value on a line.
 const VALUE_W: usize = 60;
 
@@ -83,6 +90,15 @@ impl App {
             Some("") => "''".into(),
             // Long text is cut before it is looked at.
             Some(t) => escape_controls(&t.chars().take(200).collect::<String>()),
+        }
+    }
+
+    /// A value of the start of the file.
+    pub fn import_shown(&self, v: &Shown) -> String {
+        match v {
+            Shown::Missing => self.text_of(Label::ImportKeyMissing),
+            Shown::Null => self.import_value(None),
+            Shown::Text(t) => self.import_value(Some(t)),
         }
     }
 
@@ -193,13 +209,55 @@ impl App {
                 self.text_of(Msg::ImportNotOpened { error })
             }
             FileError::NotAFile => self.text_of(Label::ImportNotAFile),
-            FileError::Read(e) => self.import_read_error(e),
+            FileError::Read(e) => self.import_unread(e),
             FileError::Changed => self.text_of(Label::ImportFileChanged),
             FileError::Internal => self.text_of(Label::ImportFileInternal),
         }
     }
 
-    pub fn import_read_error(&self, e: &ReadError) -> String {
+    pub fn import_unread(&self, e: &Unread) -> String {
+        match e {
+            Unread::Text(e) => self.import_read_error(e),
+            Unread::Json(e) => self.import_not_json(e),
+        }
+    }
+
+    /// The file's text around the place where it is not JSON, with a mark under that place; `None` for
+    /// another error.
+    pub fn import_near(&self, e: &Unread) -> Option<[String; 2]> {
+        let Unread::Json(NotRead { near: Some(near), .. }) = e else { return None };
+        // What is next to the place stays where a control character takes several columns.
+        let mut before = near.before.as_str();
+        while width(&escape_controls(before)) > NEAR_W {
+            before = &before[before.chars().next().map_or(0, char::len_utf8)..];
+        }
+        let before = escape_controls(before);
+        let mark = format!("{}^", " ".repeat(width(&before)));
+        let text = before + &clip_escaped(&escape_controls(&near.after), NEAR_W);
+        (!text.is_empty()).then_some([text, mark])
+    }
+
+    fn import_not_json(&self, e: &NotRead) -> String {
+        let most = crate::text::human_bytes(MAX_ROW_BYTES as u64);
+        let why = match &e.why {
+            WhyNot::Source(why) => return self.import_read_error(&ReadError { line: e.line, why: why.clone() }),
+            WhyNot::Start => return self.text_of(Label::ImportJsonStart),
+            WhyNot::NotAnObject => Label::ImportJsonNotObject.into(),
+            WhyNot::Syntax => Label::ImportJsonSyntax.into(),
+            WhyNot::Unfinished => Label::ImportJsonUnfinished.into(),
+            WhyNot::AfterArray => Label::ImportJsonAfter.into(),
+            WhyNot::SameLine => Label::ImportJsonSameLine.into(),
+            WhyNot::KeyTwice(key) => Msg::ImportJsonKeyTwice { key: clip(&escape_controls(key), VALUE_W) },
+            WhyNot::HalfPair => Label::ImportJsonHalfPair.into(),
+            WhyNot::TooManyKeys => Msg::ImportJsonManyKeys { most: datarig_i18n::fmt_count(MAX_COLUMNS as u64) },
+            WhyNot::TooLong => Msg::ImportJsonTooLong { most },
+        };
+        let n = datarig_i18n::fmt_count;
+        let (row, line, character) = (n(e.row), n(e.line), n(e.character));
+        self.text_of(Msg::ImportJsonAt { row, line, character, why: self.text_of(why) })
+    }
+
+    fn import_read_error(&self, e: &ReadError) -> String {
         use datarig_core::export::stream::BadDelimited;
         let line = datarig_i18n::fmt_count(e.line);
         let count = |n: usize| datarig_i18n::fmt_count(n as u64);
@@ -249,6 +307,10 @@ impl App {
         let (Table::Ready(facts, t), Some(c), Some(m)) = (&i.about, i.checked(), &i.mapping) else { return l.out };
         let (rows, found, sql) = (c.whole.rows, &c.found, format(facts.place.format));
         l.say(Msg::ImportReady { count: rows }, Look::Good);
+        self.import_missing_keys(&mut l, t, m, &found.missing);
+        if found.wrapped > 0 {
+            l.say(Msg::ImportWrapped { count: found.wrapped }, Look::Warning);
+        }
         many(rows, sql.while_open()).iter().for_each(|m| l.say(*m, Look::Warning));
         if found.unsure_count > 0 {
             l.say(Msg::ImportUnsure { count: found.unsure_count }, Look::Warning);
@@ -284,7 +346,7 @@ impl App {
             Label::ImportFactFile,
             [escape_controls(&i.file()), crate::text::human_bytes(c.whole.bytes)]
                 .into_iter()
-                .chain(c.format.charset.name().map(str::to_string))
+                .chain(c.layout.charset().name().map(str::to_string))
                 .collect::<Vec<_>>()
                 .join(" · "),
             Look::Plain,
@@ -334,6 +396,25 @@ impl App {
         l.out
     }
 
+    /// What becomes of the rows that lack a key, a line for each column.
+    fn import_missing_keys(&self, l: &mut Lines, t: &Target, m: &Mapping, missing: &[(usize, u64)]) {
+        for (column, count) in missing.iter().take(MISSING_SHOWN) {
+            let (Some(c), Some(k)) = (t.columns.get(*column), m.from(*column)) else { continue };
+            let (count, key) = (*count, clip(&self.import_column(k), VALUE_W));
+            // A column the table numbers is no part of these: a row that lacks its key is a problem.
+            l.say(
+                match c.column.column.left_out() {
+                    Some(d) => Msg::ImportLacksKeyDefault { count, key, value: clip(&escape_controls(d), 40) },
+                    None => Msg::ImportLacksKey { count, key },
+                },
+                Look::Warning,
+            );
+        }
+        if let Some(count) = missing.len().checked_sub(MISSING_SHOWN).filter(|n| *n > 0) {
+            l.say(Msg::ImportLacksMore { count: count as u64 }, Look::Warning);
+        }
+    }
+
     /// `database / schema.table`.
     pub fn import_into(&self) -> String {
         let Some(i) = self.import() else { return String::new() };
@@ -355,15 +436,15 @@ impl App {
         let i = self.import()?;
         let failed =
             matches!(i.ended.as_ref()?.report, Report::Failed { ref failure, .. } if failure.left == Left::Unknown);
-        let (Table::Ready(facts, t), Some(m), Some(c)) = (&i.about, &i.mapping, i.checked().filter(|_| failed)) else {
+        let (Table::Ready(facts, t), Some(c)) = (&i.about, i.checked().filter(|_| failed)) else {
             return None;
         };
         let sql = format(facts.place.format);
         let s = &facts.structure;
         let condition = |name: &String| {
             let at = t.columns.iter().position(|c| c.name() == name)?;
-            let value = c.first.get(m.from(at)?)?.clone()?;
-            Some(format!("{} = {}", sql.column(name), sql.value(&t.columns[at].column, &Value::Text(value))))
+            let (_, value) = c.found.first.as_ref()?.iter().find(|(c, _)| *c == at)?;
+            Some(format!("{} = {value}", sql.column(name)))
         };
         let held = |i: &&datarig_core::driver::structure::Index| i.unique && i.valid && i.predicate.is_none();
         let indexes =

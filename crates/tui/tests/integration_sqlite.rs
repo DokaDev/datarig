@@ -1643,3 +1643,29 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
     let im = imports(&dir.db("CREATE TABLE start (id int)"));
     import_live::round::a_file_comes_back(&im, "t", "text", "text").await;
 }
+
+/// Through the whole app (#1109): the rows of a table, exported as JSON Lines and imported into another table
+/// of the same columns, are the same there, value for value and kind for kind; its export is the same file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_json_file_brings_each_value_back_as_the_kind_it_was() {
+    let dir = Scratch::new("import-round");
+    let columns = "id INTEGER PRIMARY KEY, u, b BLOB, n NUMERIC, d DECIMAL(10,2), ok BOOLEAN, t TEXT, r REAL";
+    let path = dir.db(&format!(
+        "CREATE TABLE a({columns}); CREATE TABLE b({columns});
+         INSERT INTO a VALUES
+           (1, 5, 5, 5, 1.5, 1, 5, 5),
+           (2, '5', X'35FF', 0.1, 12.25, 0, '05', 0.1),
+           (3, 1.5, 0.1, 1e300, NULL, NULL, 'x', 5e-324),
+           (4, 9007199254740993, -1, 9223372036854775807, -3, 1, '', 1.7976931348623157e308),
+           (5, 'two' || char(10) || 'lines', X'', NULL, 0, 0, NULL, 0.30000000000000004),
+           (6, NULL, NULL, -7, 100, 1, '\u{d55c}\u{ae00} \"q\"', -2.0);
+         CREATE TABLE sa(id INTEGER PRIMARY KEY, v ANY) STRICT; CREATE TABLE sb(id INTEGER PRIMARY KEY, v ANY) STRICT;
+         INSERT INTO sa VALUES (1, 5), (2, '5'), (3, 0.1), (4, 'x'), (5, 2.0), (6, NULL);"
+    ));
+    let im = imports(&path);
+    for (from, to) in [("a", "b"), ("sa", "sb")] {
+        import_live::round::a_table_goes_into_another(&im, &dir.0, (from, to), 6).await;
+        let rows = |t: &str| held(&path, &format!("SELECT * FROM {t} ORDER BY id"));
+        assert_eq!(rows(to), rows(from));
+    }
+}

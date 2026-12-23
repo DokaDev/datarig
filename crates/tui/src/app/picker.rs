@@ -112,6 +112,7 @@ impl Picker {
             Picker::Choice { field, .. } => field.label(),
             Picker::Export { field, .. } => field.label(),
             Picker::Import { what, .. } => match what {
+                super::import::Choice::Format => Label::ImportFieldFormat,
                 super::import::Choice::Charset => Label::ImportFieldCharset,
                 super::import::Choice::Delimiter => Label::ImportFieldDelimiter,
                 super::import::Choice::Null => Label::ImportFieldNull,

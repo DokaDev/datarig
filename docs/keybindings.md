@@ -1055,7 +1055,7 @@ An editor command closes the line; what went wrong is said in the status bar.
 | `:explain [analyze]` |  | The plan of the statement under the cursor (:explain analyze runs and measures it; a write is rolled back) |
 | `:theme copy <from> <name> / new <name> / update [<name>]` |  | Write a theme file: a full copy of a theme, a new one to fill in, or the tokens a file does not list |
 | `:export [format] [all / fetched / selection] [delim= quote= header= null=] [path]` |  | Export the result to a file: alone, the export dialog; else every row by default, the format from the file's extension (:export [format] [all\|fetched\|selection] [delim=… quote=… header=… null=…] [path]) |
-| `:import` |  | Import a CSV or TSV file into the table under the explorer's cursor, or show the import that runs |
+| `:import` |  | Import a CSV, TSV or JSON file into the table under the explorer's cursor, or show the import that runs |
 | `:commit` |  | Commit the open transaction |
 | `:rollback` | `:rb` | Roll back the open transaction |
 | `:tx` |  | What the open transaction did |

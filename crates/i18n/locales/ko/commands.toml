@@ -86,4 +86,4 @@
 "set.splits_otherwise" = "이 데이터베이스에 맞게 시작 SQL 문을 확인해야 합니다. 고치거나 다시 붙여넣으세요"
 "set.transaction_only" = "{setting}은(는) 트랜잭션 하나에만 적용됩니다: default_{setting}이나 SET SESSION CHARACTERISTICS AS TRANSACTION을 쓰세요 (MySQL: SET SESSION TRANSACTION)"
 "command.monitor" = "탐색기나 현재 탭의 연결, 또는 이름으로 고른 연결의 서버 모니터 열기 (:monitor [연결])"
-"command.import" = "탐색기 커서의 테이블로 CSV나 TSV 파일 가져오기, 진행 중이면 그 화면 보기"
+"command.import" = "탐색기 커서의 테이블로 CSV, TSV, JSON 파일 가져오기, 진행 중이면 그 화면 보기"

@@ -1,0 +1,44 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ Explorer ──────────────────╮ 1 console 1 ×  +                                                                         
+│  ＋ New connection         │╭ Query · console 1 ─────────────────────────────────────────────────────────────────────╮
+│▾ Connections 1             ││ local-pg / datarig  127.0.0.1:55432                        Space c s switch connection │
+│  ▾ ●   local-pg            ││  1 -- datarig 🐘  Ctrl+E: run the statement under the cursor                           │
+│    ▾ datarig default       ││  2▎SELECT * FROM shop.users WHERE id <= 8;                                             │
+│      ▸ a╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────────────────────────────╮         │
+│      ▸ p│                                                                                                  │         │
+│      ▾ s│ Table column  Type    From the file  First value                                                 │         │
+│        ▾│ ──────────────────────────────────────────────────────────────────────────────────────────────── │         │
+│         │ id            bigint  id             1                                                           │         │
+│        ▾│ email         text    email          1@x                                                         │         │
+│         │ name          text    name           Ann 1                                                       │         │
+│         │ nickname      text    nickname       NULL                                                        │         │
+│         │ profile       jsonb   profile        {"k": [1, 1.50]}                                            │         │
+│         │                                                                                                  │         │
+│         │ 2 more keys turned up, the first in row 150: plan, seats. Choose where they go, or leave them    │         │
+│         │ out, then check again.                                                                           │         │
+│         │ In brackets: what the table gives a row that lacks the key                                       │         │
+│         │ Not imported: 2 columns of the file: plan, seats                                                 │         │
+│         │                                                                                                  │         │
+│         │ The first rows by the table's columns                                                            │         │
+│         │ id │ email │ name   │ nickname │ profile                                                         │         │
+│         │ 1  │ 1@x   │ Ann 1  │ NULL     │ {"k": [1, 1.50]}                                                │         │
+│         │ 2  │ 2@x   │ Ann 2  │ NULL     │ {"k": [2, 1.50]}                                                │         │
+│         │ 3  │ 3@x   │ (NULL) │ NULL     │ {"k": [3, 1.50]}                                                │         │
+│         │ 4  │ 4@x   │ Ann 4  │ NULL     │ {"k": [4, 1.50]}                                                │         │
+│         │ 5  │ 5@x   │ Ann 5  │ NULL     │ {"k": [5, 1.50]}                                                │         │
+│         │ 6  │ 6@x   │ (NULL) │ NULL     │ {"k": [6, 1.50]}                                                │         │
+│         │ 7  │ 7@x   │ Ann 7  │ NULL     │ {"k": [7, 1.50]}                                                │         │
+│         │ 8  │ 8@x   │ Ann 8  │ NULL     │ {"k": [8, 1.50]}                                                │         │
+│         │                                                                                                  │         │
+│         │                              Check the file       Back       Cancel                              │         │
+│         ╰────────────────────────────────────── j/k row · Enter choose · Space skip · Tab next · Esc back ─╯         │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+│                            ││                                                                                        │
+╰────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                                                            EN
