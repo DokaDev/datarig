@@ -85,6 +85,8 @@ pub struct Run {
     commit_at: Option<Instant>,
     /// What names its transaction to the server ([`DbEvent::ImportCommitting`]).
     mark: Option<String>,
+    /// It failed, no row is kept, and the session looks for the row the server refused.
+    pub searching: bool,
     /// The user asked it to stop.
     pub stopping: bool,
     stop_at: Option<Instant>,
@@ -239,7 +241,8 @@ const NO_ANSWER: Duration = Duration::from_secs(10);
 
 /// The commit was sent, and nobody waits for its answer any more.
 fn unknown() -> Report {
-    let failure = ImportFailure { why: ImportError::Db(DbError::Closed), at: None, left: Left::Unknown, lost: true };
+    let failure =
+        ImportFailure { why: ImportError::Db(DbError::Closed), at: None, row: None, left: Left::Unknown, lost: true };
     Report::Failed { failure: Box::new(failure), source: None, lines: None }
 }
 
@@ -737,6 +740,7 @@ impl App {
             committing: false,
             commit_at: None,
             mark: None,
+            searching: false,
             stopping: false,
             stop_at: None,
             gate,
@@ -768,6 +772,11 @@ impl App {
                     (r.committing, r.sent, r.commit_at) = (true, r.total, Some(now));
                     r.mark = mark;
                     i.focus = Focus::Button(0);
+                }
+            }
+            DbEvent::ImportSearching { id: of } if Some(of) == id => {
+                if let Some(r) = self.import.as_deref_mut().and_then(|i| i.run.as_mut()) {
+                    r.searching = true;
                 }
             }
             DbEvent::Imported { id: of, result } if Some(of) == id => self.import_answered(result),

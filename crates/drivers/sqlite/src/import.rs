@@ -13,12 +13,12 @@ use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{
     Beside, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left,
+    ImportPlace, ImportPlan, ImportRows, Left, Tried,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
-use rusqlite::OptionalExtension;
 use rusqlite::limits::Limit;
+use rusqlite::{ErrorCode, OptionalExtension};
 
 /// Answers `PrepareImport` `id` for `table`.
 pub(crate) fn prepare(s: &mut Served<'_>, id: u64, table: &TableRef) -> Next {
@@ -68,11 +68,38 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
         run(s, id, plan, rows, &mut count).map(|()| count.rows()).map_err(|why| {
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
-            count.failed(why, Left::Nothing)
+            let failure = count.failed(why, Left::Nothing);
+            let row =
+                failure.row.or_else(|| if s.conn.is_autocommit() { search(s, id, plan, &mut count) } else { None });
+            ImportFailure { row, ..failure }
         })
     };
     s.send(DbEvent::Imported { id, result: result.map_err(Box::new) });
     Next::End
+}
+
+/// What a statement was refused for, when that is one of its rows ([`ImportCount::refused`]).
+fn refusal(e: &rusqlite::Error) -> Option<String> {
+    (e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation)).then(|| e.to_string())
+}
+
+/// The row the library refused, and its line, looked for once everything is rolled back.
+fn search(s: &Served<'_>, id: u64, plan: &ImportPlan, count: &mut ImportCount) -> Option<(u64, u64)> {
+    let mut search = count.search(plan)?;
+    s.send(DbEvent::ImportSearching { id });
+    while let Some(sql) = search.next().filter(|_| !s.mark.asked() && !s.dropped()) {
+        let begun = s.conn.busy_timeout(search.left().min(IMPORT_LOCK_WAIT));
+        let tried = match begun.and_then(|()| s.conn.execute_batch("BEGIN IMMEDIATE")) {
+            Err(_) => Tried::Failed,
+            Ok(()) => match s.conn.execute(&sql, []) {
+                Ok(_) => Tried::Taken,
+                Err(e) => refusal(&e).map_or(Tried::Failed, Tried::Refused),
+            },
+        };
+        let _ = s.conn.execute_batch("ROLLBACK");
+        search.answer(if s.conn.is_autocommit() { tried } else { Tried::Failed });
+    }
+    search.found()
 }
 
 fn run(
@@ -92,12 +119,14 @@ fn run(
     loop {
         match rows.next_blocking(stopped) {
             Some(ImportBatch::Rows(statement)) => {
-                count.sending(&statement);
-                let changed = s.conn.execute(&statement.sql, []).map_err(db_error)?;
+                let changed = s.conn.execute(&count.sending(statement).sql, []).map_err(|e| {
+                    count.refused(refusal(&e));
+                    db_error(e)
+                })?;
                 if s.conn.is_autocommit() {
                     return Err(ImportError::TransactionGone);
                 }
-                count.answered(&statement, changed as u64, &[])?;
+                count.answered(changed as u64, &[])?;
             }
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;

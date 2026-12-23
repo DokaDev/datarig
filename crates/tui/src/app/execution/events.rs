@@ -53,6 +53,7 @@ impl App {
             | DbEvent::Finished { .. }
             | DbEvent::Exported { .. }
             | DbEvent::ImportPrepared { .. }
+            | DbEvent::ImportSearching { .. }
             | DbEvent::ImportCommitting { .. }
             | DbEvent::Imported { .. }
             | DbEvent::Applied { .. } => EventTarget::Tab(self.tab().id),

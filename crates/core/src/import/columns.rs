@@ -29,6 +29,8 @@ pub struct Target {
     pub columns: Vec<TargetColumn>,
     pub kind: RelationKind,
     triggers: Triggers,
+    /// A foreign key of it may refer to rows of its own.
+    refers_to_itself: bool,
 }
 
 /// The triggers of a table; `None`: the server does not say which it has.
@@ -107,7 +109,9 @@ impl Target {
         if columns.iter().all(|c| c.takes().is_err()) {
             return Err(NotATarget::NoColumn);
         }
-        Ok(Self { table, columns, kind: s.kind, triggers: triggers(s) })
+        let refers_to_itself = s.hidden.contains(&StructureGroup::ForeignKeys)
+            || s.foreign_keys.iter().any(|k| k.ref_table.eq_ignore_ascii_case(&table.name));
+        Ok(Self { table, columns, kind: s.kind, triggers: triggers(s), refers_to_itself })
     }
 
     /// Whether the structure `s` of the table, read again, is still the one the rows were checked
@@ -117,6 +121,13 @@ impl Target {
     /// value.
     pub fn still(&self, s: &TableStructure, f: &dyn EditSql) -> bool {
         takes_rows(s, f).is_ok() && s.kind == self.kind && triggers(s) == self.triggers && self.same_columns(s)
+    }
+
+    /// Whether what the server does with a row can be told without the rows before it, and without doing
+    /// more than a rollback undoes: the table has no trigger, as far as the server says, and no foreign
+    /// key to itself.
+    pub fn rows_alone(&self) -> bool {
+        self.triggers.as_ref().is_some_and(Vec::is_empty) && !self.refers_to_itself
     }
 
     /// Whether the table has the same columns still, so that what was chosen for them holds.

@@ -4,7 +4,7 @@ use crate::driver::{DbCommand, DbEvent, ValueKind};
 use crate::edit::TableRef;
 use crate::import::{Checker, Mapping, Row, Statements};
 
-fn structure(fill: ColumnFill) -> TableStructure {
+pub(super) fn structure(fill: ColumnFill) -> TableStructure {
     let column = |name: &str, fill| StructureColumn {
         name: name.into(),
         type_name: "integer".into(),
@@ -24,7 +24,7 @@ fn structure(fill: ColumnFill) -> TableStructure {
     s
 }
 
-fn plan(fill: ColumnFill) -> ImportPlan {
+pub(super) fn plan(fill: ColumnFill) -> ImportPlan {
     let sql = format(EditFormat::Sqlite);
     let columns: Vec<_> =
         ["id", "v"].map(|n| ColumnMeta::new(n.into(), "integer".into(), ValueKind::Integer, None)).into();
@@ -46,7 +46,7 @@ fn plan(fill: ColumnFill) -> ImportPlan {
 }
 
 /// One statement of `n` rows.
-fn statement(p: &ImportPlan, n: u64) -> Statement {
+pub(super) fn statement(p: &ImportPlan, n: u64) -> Statement {
     let sql = format(p.place.format);
     let mut checker = Checker::new(p.place.dialect, &*sql, &p.target, &Mapping::by_place(2, &p.target), None).unwrap();
     let mut all = Statements::new(&checker, &p.target);
@@ -118,13 +118,13 @@ fn a_plan_numbers_only_when_the_file_fills_the_numbered_column() {
 fn rows_count_once_the_server_counted_them() {
     let s = statement(&plan(ColumnFill::Default), 3);
     let mut c = ImportCount::default();
-    c.sending(&s);
+    c.sending(s);
     let short = ImportError::Rows { sent: 3, answered: 2 };
-    assert_eq!(c.answered(&s, 2, &[]), Err(short.clone()));
+    assert_eq!(c.answered(2, &[]), Err(short.clone()));
     assert_eq!(c.rows(), 0);
     let failure = c.failed(short.clone(), Left::Nothing);
-    assert_eq!(failure, ImportFailure { why: short, at: Some((1, 3)), left: Left::Nothing, lost: false });
-    c.answered(&s, 3, &[]).unwrap();
+    assert_eq!(failure, ImportFailure { why: short, at: Some((1, 3)), row: None, left: Left::Nothing, lost: false });
+    c.answered(3, &[]).unwrap();
     assert_eq!((c.rows(), c.end(3), c.end(4)), (3, Ok(()), Err(ImportError::Source)));
     assert_eq!(c.failed(ImportError::Source, Left::Nothing).at, None);
 }

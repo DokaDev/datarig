@@ -1,0 +1,141 @@
+use super::super::tests::{plan, statement, structure};
+use super::super::{Beside, ImportCount, ImportError, Left, PartitionTrigger, TableStructure};
+use super::*;
+use crate::driver::structure::{
+    ColumnFill, FkAction, ForeignKey, StructureGroup, Trigger, TriggerEvent, TriggerTiming,
+};
+use crate::driver::{ColumnMeta, DbError, EditFormat, ValueKind};
+use crate::edit::format;
+use crate::import::Target;
+use std::sync::Arc;
+
+/// The search for a statement of `rows` rows refused with "key 7".
+fn search(p: &ImportPlan, rows: u64) -> Option<RowSearch> {
+    let mut c = ImportCount::default();
+    c.sending(statement(p, rows));
+    c.refused(Some("key 7".into()));
+    c.search(p)
+}
+
+/// How many rows a statement of [`statement`] has.
+fn rows_of(sql: &str) -> usize {
+    sql.matches("NULL)").count()
+}
+
+fn refused(words: &str) -> Tried {
+    Tried::Refused(words.into())
+}
+
+/// Whichever row it is, it is found, in few tries, and each is a whole statement.
+#[test]
+fn the_row_is_found_wherever_it_is() {
+    let p = plan(ColumnFill::Default);
+    for (rows, most) in [(2, 2), (3, 3), (100, 8), (1_000, 11)] {
+        let whole = statement(&p, rows).sql;
+        for bad in [1, 2, rows / 2, rows - 1, rows].map(|n| n.max(1) as usize) {
+            let (mut s, mut tries) = (search(&p, rows).unwrap(), 0);
+            while let Some(sql) = s.next() {
+                assert!(whole.starts_with(&sql), "{sql}");
+                assert_eq!(s.found(), None, "not before its end");
+                tries += 1;
+                s.answer(if rows_of(&sql) >= bad { refused("key 7") } else { Tried::Taken });
+            }
+            // The statements of the tests have a row on each line.
+            assert_eq!(s.found(), Some((bad as u64, bad as u64)), "{rows} rows");
+            assert!(tries <= most, "{tries} tries for {rows} rows");
+        }
+    }
+}
+
+/// None is named when the rows are taken now, as one before the statement was in the way, when they are
+/// refused for something else, or when a try says nothing.
+#[test]
+fn no_row_is_named_when_a_try_does_not_say_which() {
+    let p = plan(ColumnFill::Default);
+    let mut s = search(&p, 100).unwrap();
+    while s.next().is_some() {
+        s.answer(Tried::Taken);
+    }
+    assert_eq!(s.found(), None);
+    for other in [refused("key 8"), Tried::Failed] {
+        let mut s = search(&p, 100).unwrap();
+        s.answer(Tried::Taken);
+        s.answer(refused("key 7"));
+        s.answer(other);
+        assert_eq!((s.next(), s.found()), (None, None));
+    }
+}
+
+#[test]
+fn the_search_ends_when_its_time_is_over() {
+    let p = plan(ColumnFill::Default);
+    let mut s = search(&p, 100).unwrap();
+    assert!(s.next().is_some() && s.left() <= SEARCH_WAIT);
+    s.until = Instant::now();
+    assert_eq!((s.next(), s.found(), s.left()), (None, None, Duration::ZERO));
+}
+
+/// Without the server's words for a row there is nothing to look for, and a statement of one row says
+/// which it is.
+#[test]
+fn a_search_needs_a_refused_row_among_others() {
+    let p = plan(ColumnFill::Default);
+    let mut c = ImportCount::default();
+    c.sending(statement(&p, 5));
+    assert!(c.search(&p).is_none());
+    assert_eq!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).row, None);
+    assert!(search(&p, 1).is_none());
+    let mut c = ImportCount::default();
+    c.sending(statement(&p, 1));
+    assert_eq!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).row, Some((1, 1)));
+}
+
+/// A trigger would run again, and what a row may refer to went with the rows before the statement.
+#[test]
+fn a_table_with_a_trigger_or_a_key_to_itself_is_not_searched() {
+    let of = |change: &dyn Fn(&mut TableStructure)| {
+        let mut p = plan(ColumnFill::Default);
+        let mut s = structure(ColumnFill::Default);
+        change(&mut s);
+        let columns: Vec<_> =
+            ["id", "v"].map(|n| ColumnMeta::new(n.into(), "integer".into(), ValueKind::Integer, None)).into();
+        p.target = Arc::new(Target::new(p.target.table.clone(), &s, &columns, &*format(EditFormat::Sqlite)).unwrap());
+        search(&p, 5).is_some()
+    };
+    let key = |to: &str| ForeignKey {
+        name: "k".into(),
+        columns: vec!["v".into()],
+        ref_schema: "main".into(),
+        ref_table: to.into(),
+        ref_columns: vec!["id".into()],
+        on_delete: FkAction::NoAction,
+        on_update: FkAction::NoAction,
+        definition: String::new(),
+    };
+    let trigger = Trigger {
+        name: "g".into(),
+        timing: TriggerTiming::After,
+        events: vec![TriggerEvent::Insert],
+        for_each_row: true,
+        function: String::new(),
+        enabled: false,
+        update_columns: Vec::new(),
+        condition: None,
+        definition: String::new(),
+    };
+    assert!(of(&|_| {}) && of(&|s| s.foreign_keys = vec![key("other")]));
+    assert!(!of(&|s| s.foreign_keys = vec![key("other"), key("T")]));
+    assert!(!of(&|s| s.triggers = vec![trigger.clone()]));
+    assert!(!of(&|s| s.hidden = vec![StructureGroup::Triggers]), "it may have one");
+    assert!(!of(&|s| s.hidden = vec![StructureGroup::ForeignKeys]), "it may have one");
+    let of_partition = PartitionTrigger {
+        partition: "p".into(),
+        name: "g".into(),
+        own: true,
+        enabled: true,
+        definition: String::new(),
+    };
+    let p = plan(ColumnFill::Default);
+    let p = ImportPlan { beside: Beside { partitions: vec![of_partition], ..p.beside.clone() }, ..p };
+    assert!(search(&p, 5).is_none());
+}

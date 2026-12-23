@@ -2519,11 +2519,17 @@ async fn dropped_after(url: &str, p: &str, test: impl Future<Output = ()>) {
         "DECLARE @sql nvarchar(max) = N''; SELECT @sql += N'DROP TABLE dbo.' + QUOTENAME(name) + N';' \
          FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo') AND name LIKE N'{like}%'; EXEC (@sql)"
     );
+    // A table is not dropped while a foreign key refers to it.
+    let keys = format!(
+        "DECLARE @sql nvarchar(max) = N''; SELECT @sql += N'ALTER TABLE dbo.' + QUOTENAME(OBJECT_NAME(parent_object_id)) \
+         + N' DROP CONSTRAINT ' + QUOTENAME(name) + N';' FROM sys.foreign_keys \
+         WHERE schema_id = SCHEMA_ID(N'dbo') AND OBJECT_NAME(parent_object_id) LIKE N'{like}%'; EXEC (@sql)"
+    );
     let part = |view: &str, what: &str, name: &str| {
         format!("IF EXISTS (SELECT 1 FROM sys.{view} WHERE name = N'{p}{name}') DROP PARTITION {what} {p}{name}")
     };
     let (scheme, function) = (part("partition_schemes", "SCHEME", "ps"), part("partition_functions", "FUNCTION", "pf"));
-    setup(url, &[&tables, &scheme, &function, &format!("DROP DEFAULT IF EXISTS dbo.{p}df")]).await;
+    setup(url, &[&keys, &tables, &scheme, &function, &format!("DROP DEFAULT IF EXISTS dbo.{p}df")]).await;
     if let Err(why) = ended {
         std::panic::resume_unwind(why);
     }

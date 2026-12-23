@@ -16,7 +16,7 @@ use crate::values::column_meta;
 use datarig_core::driver::structure::TableStructure;
 use datarig_core::driver::{
     Beside, ColumnMeta, DbError, DbEvent, EditFormat, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError,
-    ImportFacts, ImportFailure, ImportPlace, ImportPlan, ImportRows, Left,
+    ImportFacts, ImportFailure, ImportPlace, ImportPlan, ImportRows, Left, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format as writer};
 use datarig_core::import::Target;
@@ -211,6 +211,7 @@ pub(super) async fn import(
             let undone = own(conn, link, ROLLBACK).await;
             // It warns of a table that kept what was written to it: not the import's own, whose
             // engine was looked at, but one a trigger of it writes to.
+            let clean = matches!(undone, Ok(Ok(()))) && conn.get_warnings() == 0;
             let left = match undone {
                 Ok(Ok(())) if conn.get_warnings() > 0 => match warnings(conn, link).await {
                     Ok(Ok(shown)) => Left::Elsewhere(shown),
@@ -219,7 +220,13 @@ pub(super) async fn import(
                 Err(closed) => return closed.into(),
                 _ => Left::Nothing,
             };
-            answer(Err(count.failed(why, left)))
+            let mut failure = count.failed(why, left);
+            if let Some(search) = Some(()).filter(|()| clean && failure.row.is_none()).and_then(|()| count.search(plan))
+            {
+                let _ = env.events.send(DbEvent::ImportSearching { id });
+                failure.row = searched(conn, link, env, search).await;
+            }
+            answer(Err(failure))
         }
         Err(Stopped::Before(why)) => answer(Err(count.failed(why, Left::Nothing))),
         Err(Stopped::Lost(why)) => answer(Err(ImportFailure { lost: true, ..count.failed(why, Left::Nothing) })),
@@ -230,6 +237,46 @@ pub(super) async fn import(
         }
         Err(Stopped::Closed(closed)) => closed.into(),
     }
+}
+
+/// The errors that one row is refused for: a key that is taken, NULL, a foreign key, a check, a value, no
+/// partition for it.
+const OF_A_ROW: [u16; 14] = [1048, 1062, 1216, 1264, 1265, 1292, 1366, 1406, 1452, 1526, 1586, 3140, 3819, 4025];
+
+/// What a statement was refused for, when that is one of its rows ([`ImportCount::refused`]).
+fn refusal(e: &mysql_async::Error) -> Option<String> {
+    match e {
+        mysql_async::Error::Server(e) if OF_A_ROW.contains(&e.code) => Some(format!("{} {}", e.code, e.message)),
+        _ => None,
+    }
+}
+
+/// The row the server refused, and its line. A connection that ends under it, or does not answer in
+/// time, is cut: the import is rolled back whatever comes of it.
+async fn searched(conn: &mut Conn, link: &mut Link, env: &Env<'_>, mut search: RowSearch) -> Option<(u64, u64)> {
+    while let Some(sql) = search.next().filter(|_| !env.asked.asked() && !link.tainted()) {
+        let attempt = async {
+            if own(conn, link, START).await?.is_err() {
+                return Ok(Tried::Failed);
+            }
+            env.busy.store(true, Ordering::SeqCst);
+            let ran = link.guard(Some(env.killer), run_step(conn, &sql, false)).await;
+            idle(env, link).await;
+            let tried = match ran? {
+                Ok(_) => Tried::Taken,
+                Err(e) => refusal(&e).map_or(Tried::Failed, Tried::Refused),
+            };
+            Ok::<_, Closed>(if own(conn, link, ROLLBACK).await?.is_ok() { tried } else { Tried::Failed })
+        };
+        match tokio::time::timeout(search.left(), attempt).await {
+            Ok(Ok(tried)) => search.answer(tried),
+            Ok(Err(_)) | Err(_) => {
+                link.cut();
+                return None;
+            }
+        }
+    }
+    search.found()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -267,16 +314,16 @@ async fn run(
                 {
                     return Err(DbError::DollarQuotesUnknown.into());
                 }
-                count.sending(&statement);
                 env.busy.store(true, Ordering::SeqCst);
-                let ran = link.guard(Some(env.killer), run_step(conn, &statement.sql, false)).await;
+                let sql = &count.sending(statement).sql;
+                let ran = link.guard(Some(env.killer), run_step(conn, sql, false)).await;
                 idle(env, link).await;
-                let Ran { count: changed, warnings: warned, .. } = ran??;
+                let Ran { count: changed, warnings: warned, .. } = ran?.inspect_err(|e| count.refused(refusal(e)))?;
                 if warned > 0 {
                     let shown = warnings(conn, link).await?.map_err(|e| my_error(&e)).unwrap_or_default();
                     return Err(DbError::ApplyWarnings(shown).into());
                 }
-                count.answered(&statement, changed, &[])?;
+                count.answered(changed, &[])?;
             }
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;

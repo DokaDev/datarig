@@ -17,6 +17,8 @@ pub struct Statement {
     /// The table's columns the statement answers, and the text sent for each, a row each.
     pub back: Vec<usize>,
     sent: Vec<Vec<Option<String>>>,
+    /// Where each row ends in `sql`, and the line of the file it starts on.
+    ends: Vec<(usize, u64)>,
 }
 
 /// A value the server stored as another text than the file has.
@@ -30,6 +32,17 @@ pub struct StoredElse {
 }
 
 impl Statement {
+    /// The statement of its first `n` rows only.
+    pub(crate) fn first_rows(&self, n: usize) -> Option<String> {
+        let (end, last) = (self.ends.get(n.checked_sub(1)?)?.0, self.ends.last()?.0);
+        Some(format!("{}{}", &self.sql[..end], &self.sql[last..]))
+    }
+
+    /// The number and the line of its row `i`, from 0.
+    pub(crate) fn place(&self, i: usize) -> Option<(u64, u64)> {
+        self.ends.get(i).map(|(_, line)| (self.first + i as u64, *line))
+    }
+
     /// Whether the server stored the values it alone can judge as they were sent. `stored`: the
     /// rows of its answer, read as the server's own text (a simple query's), by a session that
     /// writes dates in ISO: other dates read as two days. A missing row counts as changed.
@@ -78,11 +91,13 @@ impl Statements {
                 s.sql.push_str(&line.sql);
                 s.rows += 1;
                 s.sent.push(line.back);
+                s.ends.push((s.sql.len(), line.line));
             }
             None => {
                 let sql = format!("{}{}", self.head, line.sql);
                 let back = self.back.clone();
-                self.open = Some(Statement { sql, first: line.row, rows: 1, back, sent: vec![line.back] });
+                let ends = vec![(sql.len(), line.line)];
+                self.open = Some(Statement { sql, first: line.row, rows: 1, back, sent: vec![line.back], ends });
             }
         }
         done
