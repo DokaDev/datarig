@@ -1,0 +1,1 @@
+- Revised Korean UI phrasing for profiles, secrets, and files.
