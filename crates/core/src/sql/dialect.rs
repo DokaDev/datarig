@@ -258,7 +258,8 @@ impl Dialect {
     }
 
     /// `s` written inside a string literal that opens as `open` (without its quotes): its
-    /// quote doubled, and with backslash escapes a backslash doubled and a NUL written `\0`.
+    /// quote doubled, and with backslash escapes a backslash doubled and a NUL written `\0`;
+    /// SQL Server: a backslash before a line end kept ([`ident::mssql::keep_line_ends`]).
     /// [`Dialect::quote_literal`] is a plain literal's.
     pub fn literal_body(self, s: &str, open: LiteralOpen) -> String {
         let mut out = String::with_capacity(s.len());
@@ -273,13 +274,17 @@ impl Dialect {
                 c => out.push(c),
             }
         }
-        out
+        match self {
+            Self::Mssql => ident::mssql::keep_line_ends(&out).into_owned(),
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => out,
+        }
     }
 
     /// The value the text `body` between the quotes of a literal that opens as `open` stands
     /// for: a doubled quote is one, and with backslash escapes each escape is its character
     /// (PostgreSQL's `E'…'`: `\n`, `\t`, octal, `\x`, `\u` and the others; MySQL's: `\0`, `\n`,
-    /// `\Z`, … and `\%`, `\_` kept as written). Lenient: an escape cut short (a literal being
+    /// `\Z`, … and `\%`, `\_` kept as written). SQL Server: a backslash and the line end after it
+    /// are nothing ([`ident::mssql::read_line_ends`]). Lenient: an escape cut short (a literal being
     /// typed) is kept as written.
     pub fn unescape_literal_body(self, body: &str, open: LiteralOpen) -> String {
         let mut out = String::with_capacity(body.len());
@@ -320,7 +325,10 @@ impl Dialect {
                 out.push(c);
             }
         }
-        out
+        match self {
+            Self::Mssql => ident::mssql::read_line_ends(&out).into_owned(),
+            Self::Postgres | Self::MySql(_) | Self::MariaDb(_) | Self::Sqlite => out,
+        }
     }
 
     /// The value string literal `token` holds ([`Dialect::literal_open`], with nothing before
