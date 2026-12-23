@@ -200,6 +200,17 @@ impl Io {
         cmd.cancelled_before_start(&self.mark, &self.events)
     }
 
+    /// Returns once the app dropped the session. Looked at in turns, as the one who waits for the wake may
+    /// be the request it runs beside.
+    pub(crate) fn gone(&self) -> impl Future<Output = ()> + use<> {
+        let alive = self.alive.clone();
+        async move {
+            while alive.strong_count() > 0 {
+                tokio::time::sleep(LOOK_FOR_APP).await;
+            }
+        }
+    }
+
     /// The next command, unless the run is stopped first (a cancel while a result is held:
     /// nothing else is sent to say so). `None` once the app dropped the session.
     pub(crate) async fn recv_or_stop(&mut self) -> Option<Watched<DbCommand>> {
@@ -690,6 +701,12 @@ pub(crate) fn textsize_set(sql: &str) -> Option<TextSize> {
     Some(if n == -1 || n == i64::from(i32::MAX) { TextSize::Whole } else { TextSize::Limited })
 }
 
+/// How often a request without a watch of its own looks whether the app is still there ([`Io::gone`]).
+const LOOK_FOR_APP: Duration = Duration::from_millis(250);
+
+/// The longest a session takes to say goodbye.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
 /// Server errors of this severity or more close the connection.
 const FATAL_SEVERITY: u8 = 20;
 
@@ -739,8 +756,8 @@ pub(crate) async fn serve(mut s: Served, role: SessionRole) {
         }
         next = answer(&mut s, role, &home, cmd).await;
     }
-    // The app closed the session.
-    let _ = s.conn.close().await;
+    // The app closed the session. A line that takes nothing more does not keep it.
+    let _ = tokio::time::timeout(CLOSE_WAIT, s.conn.close()).await;
 }
 
 /// Answers one command (a metadata session's in database `home`). A command this session does
@@ -779,8 +796,22 @@ async fn answer(s: &mut Served, role: SessionRole, home: &str, cmd: DbCommand) -
             Next::Wait
         }
         (SessionRole::Query, DbCommand::ApplyEdits { id, steps, tx }) => apply::apply(s, id, &steps, tx).await,
-        (SessionRole::Query, DbCommand::PrepareImport { id, table }) => import::prepare(s, id, &table).await,
-        (SessionRole::Query, DbCommand::Import { id, plan, rows }) => import::import(s, id, &plan, &rows).await,
+        // An import whose session the app closed asks the server nothing more, whatever it waits for: the
+        // connection ends, and with it what was not committed.
+        (SessionRole::Query, DbCommand::PrepareImport { id, table }) => {
+            let gone = s.io.gone();
+            tokio::select! {
+                next = import::prepare(s, id, &table) => next,
+                () = gone => Next::End,
+            }
+        }
+        (SessionRole::Query, DbCommand::Import { id, plan, rows }) => {
+            let gone = s.io.gone();
+            tokio::select! {
+                next = import::import(s, id, &plan, &rows) => next,
+                () = gone => Next::End,
+            }
+        }
         (SessionRole::Query, DbCommand::CheckRepeat { id, sql }) => {
             let result = datarig_core::sql::risk::mssql::repeatable(&sql).map_err(DbError::NotRepeatable);
             s.io.send(DbEvent::RepeatChecked { id, result });

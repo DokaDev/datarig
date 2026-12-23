@@ -11,7 +11,7 @@ use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Checker, Mapping, Row, Statement, Statements, Target};
 use datarig_core::profile::ConnectionConfig;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
@@ -250,6 +250,8 @@ pub struct Proxy {
     pub to_client: Arc<AtomicBool>,
     /// Set: `COMMIT` on its way to the server ends this way itself, before (`to_server`) or after it.
     at_commit: Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>,
+    /// How many connections the clients have not closed.
+    open: Arc<AtomicUsize>,
     cut: watch::Sender<bool>,
 }
 
@@ -262,15 +264,23 @@ impl Proxy {
         let ways = (to_server.clone(), to_client.clone());
         let at_commit = Arc::new(std::sync::Mutex::new(None));
         let commit = at_commit.clone();
+        let open = Arc::new(AtomicUsize::new(0));
+        let count = open.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let there = tokio::net::TcpStream::connect(&server).await.unwrap();
                 let ((cr, cw), (sr, sw)) = (client.into_split(), there.into_split());
-                tokio::spawn(forward(cr, sw, ways.0.clone(), Some(commit.clone()), cutting.clone()));
+                count.fetch_add(1, Ordering::SeqCst);
+                let (count, to) =
+                    (count.clone(), forward(cr, sw, ways.0.clone(), Some(commit.clone()), cutting.clone()));
+                tokio::spawn(async move {
+                    to.await;
+                    count.fetch_sub(1, Ordering::SeqCst);
+                });
                 tokio::spawn(forward(sr, cw, ways.1.clone(), None, cutting.clone()));
             }
         });
-        Self { port, to_server, to_client, at_commit, cut }
+        Self { port, to_server, to_client, at_commit, open, cut }
     }
 
     pub fn cut(&self) {
@@ -609,6 +619,7 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
 
     if w.server {
         connection_lost(im, prefix).await;
+        line_silent(im, prefix).await;
     }
 }
 
@@ -664,5 +675,61 @@ async fn connection_lost(im: &Imports<'_>, prefix: &str) {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         assert_eq!(im.rows_in(&t).await, there, "{what}: rows in the table");
+    }
+}
+
+/// The line goes silent without an end, under the rows and with the commit on its way: once the app drops
+/// the session its connection is closed, and the table has none of the rows, or all of them.
+async fn line_silent(im: &Imports<'_>, prefix: &str) {
+    let (address, at) = through(&im.server.cfg);
+    for commit in [false, true] {
+        let t = format!("{prefix}silent_{}", if commit { "commit" } else { "rows" });
+        println!("the line is silent: {t}");
+        im.new_table(&t).await;
+        let (plan, statements) = im.ready(&t, &rows(ROWS)).await;
+        let proxy = Proxy::to(address.clone()).await;
+        let mut going = im.start_on(im.open(&at(proxy.port), false).await, plan);
+        let (last, before) = statements.split_last().unwrap();
+        for s in before {
+            going.send(s).await;
+        }
+        if commit {
+            going.send(last).await;
+        }
+        going.settled().await;
+        assert_eq!(proxy.open.load(Ordering::SeqCst), 1);
+        if commit {
+            match im.server.format {
+                datarig_core::driver::EditFormat::Postgres => {
+                    *proxy.at_commit.lock().unwrap() = Some(proxy.to_client.clone());
+                }
+                _ => proxy.to_client.store(false, Ordering::SeqCst),
+            }
+            going.end(ROWS).await;
+        } else {
+            proxy.to_client.store(false, Ordering::SeqCst);
+            proxy.to_server.store(false, Ordering::SeqCst);
+            going.send(last).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(going.gate.stop(), !commit);
+        if !commit {
+            going.conn.session.cancel();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let start = Instant::now();
+        going.gives_up();
+        going.conn.session.close();
+        while proxy.open.load(Ordering::SeqCst) > 0 {
+            assert!(start.elapsed() < Duration::from_secs(15), "{t}: the connection is still open");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        println!("closed after {:?}", start.elapsed());
+        proxy.cut();
+        let there = if commit { ROWS + 1 } else { 1 };
+        while im.rows_in(&t).await != there {
+            assert!(start.elapsed() < Duration::from_secs(40), "{t}: {} rows", im.rows_in(&t).await);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 }

@@ -979,12 +979,14 @@ async fn command(
                     return None;
                 }
                 Err(closed) => {
+                    link.close();
                     let cancelled = DbEvent::ImportPrepared { id, result: Err(DbError::Cancelled) };
                     unanswered(env.events, closed, cancelled)
                 }
             }
         }
-        // The session ends with its answer; one the UI closed meanwhile answers nothing.
+        // The session ends with its answer; one the UI closed meanwhile answers nothing. Its connection is
+        // closed at once then: on a line that is silent the server's answer would never come.
         Next::Command(DbCommand::Import { id, plan, rows }) => {
             match import::import(&*client, link, env, tx, id, &plan, &rows).await {
                 Ok(result) => {
@@ -992,6 +994,7 @@ async fn command(
                     Stop::Closed
                 }
                 Err(closed) => {
+                    link.close();
                     let cancelled = datarig_core::driver::ImportFailure::before(DbError::Cancelled.into());
                     unanswered(env.events, closed, DbEvent::Imported { id, result: Err(Box::new(cancelled)) })
                 }
