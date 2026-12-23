@@ -499,6 +499,8 @@ const SAME_IN_KO: &[&str] = &[
     "copy.menu.insert",
     "copy.menu.update",
     "export.format.parquet",
+    // Kept in English to match `Excel` in the other messages of `export.toml`.
+    "export.format.xlsx",
     // Kept in English, as the Korean hint of the same form (`form.ssh.on_hint`) writes it.
     "form.field.ssh_host",
     // A file, its line and the (already translated) problem, in the compilers' form.
