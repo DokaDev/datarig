@@ -18,7 +18,9 @@ use datarig_core::driver::{
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
 use rusqlite::limits::Limit;
-use rusqlite::{ErrorCode, OptionalExtension};
+use rusqlite::{Connection, ErrorCode, OptionalExtension};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 
 /// Answers `PrepareImport` `id` for `table`.
 pub(crate) fn prepare(s: &mut Served<'_>, id: u64, table: &TableRef) -> Next {
@@ -82,13 +84,29 @@ fn refusal(e: &rusqlite::Error) -> Option<String> {
     (e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation)).then(|| e.to_string())
 }
 
-/// The row the library refused, and its line, looked for once everything is rolled back.
+/// Stops what runs on `conn` once `left` is over, until what it gives is dropped. The library looks for that
+/// at every row; at the session's deadline it looks after a thousand steps, which some fifty rows take.
+fn stopped_after(conn: &Connection, left: Duration) -> std::io::Result<Sender<()>> {
+    let (handle, (goes_on, over)) = (conn.get_interrupt_handle(), channel());
+    let watch = move || {
+        let mut wait = left;
+        // Again and again, as one that comes between two statements stops neither.
+        while over.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
+            handle.interrupt();
+            wait = Duration::from_millis(100);
+        }
+    };
+    std::thread::Builder::new().name("datarig-import-row".into()).spawn(watch)?;
+    Ok(goes_on)
+}
+
+/// The row the library refused, and its line, looked for once everything is rolled back. The session ends
+/// after it: a rollback that is stopped too is made up for as the connection closes.
 fn search(s: &Served<'_>, id: u64, count: &mut ImportCount) -> Option<(u64, u64)> {
     let mut search = count.search()?;
     s.send(DbEvent::ImportSearching { id });
+    let _goes_on = stopped_after(s.conn, search.left()).ok()?;
     while let Some(sql) = search.next().filter(|_| !s.mark.asked() && !s.dropped()) {
-        // The time for all of it is the time for one try too.
-        s.deadline.set(Some(search.left()));
         let begun = s.conn.busy_timeout(search.left().min(IMPORT_LOCK_WAIT));
         let tried = match begun.and_then(|()| s.conn.execute_batch("BEGIN IMMEDIATE")) {
             Err(_) => Tried::Failed,
@@ -97,7 +115,6 @@ fn search(s: &Served<'_>, id: u64, count: &mut ImportCount) -> Option<(u64, u64)
                 Err(e) => refusal(&e).map_or(Tried::Failed, Tried::Refused),
             },
         };
-        s.deadline.set(None);
         let _ = s.conn.execute_batch("ROLLBACK");
         search.answer(if s.conn.is_autocommit() { tried } else { Tried::Failed });
     }
