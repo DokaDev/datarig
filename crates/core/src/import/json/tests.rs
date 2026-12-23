@@ -195,6 +195,29 @@ fn what_is_wrong_is_said_with_its_place() {
     }
 }
 
+/// Bytes that are no text are said where they are, also inside an object, whose text is counted only once it
+/// is whole.
+#[test]
+fn bytes_that_are_no_text_have_their_place() {
+    let place = |file: &[u8]| {
+        let e = read_most(file, Charset::ByMark, MAX_ROW_BYTES).err().expect("refused");
+        (e.row, e.line, e.character, e.why)
+    };
+    let not = WhyNot::Source(Why::NotUtf8);
+    assert_eq!(place(b"\xff{\"a\":1}"), (1, 1, 1, not.clone()));
+    assert_eq!(place(b"{\n\"a\":\"ok\xff\"}"), (1, 2, 8, not.clone()));
+    assert_eq!(
+        place(
+            "{\"a\":1}\n{\"\u{d55c}\":\n \"".as_bytes().iter().chain(b"\xff").copied().collect::<Vec<_>>().as_slice()
+        ),
+        (2, 3, 3, not.clone())
+    );
+    assert_eq!(place(b"[{\"a\":1}, \xff"), (2, 1, 11, not));
+    let mut half = utf16("{\"a\":\"xy", true, u16::to_le_bytes);
+    half.extend([0x3d, 0xd8, b'"', 0]);
+    assert_eq!(place(&half), (1, 1, 9, WhyNot::Source(Why::NotUtf16)));
+}
+
 /// In an object of a value a key may come twice and half a pair is only text: that is for the column to
 /// judge.
 #[test]

@@ -286,7 +286,12 @@ impl<R: Read> Objects<R> {
         let mut end = End::default();
         // The bytes up to the one that closes it, whatever is in it.
         let whole = loop {
-            if !self.fill()? {
+            let more = self.fill().map_err(|e| {
+                // The object's text is counted once it is whole.
+                let (line, character) = after(&text, line, character);
+                NotRead { line, character, ..e }
+            })?;
+            if !more {
                 break false;
             }
             let rest = &self.text[self.at..];
