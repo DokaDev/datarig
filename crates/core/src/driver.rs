@@ -11,7 +11,7 @@ pub mod text_style;
 
 pub use import::{
     Beside, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportGate,
-    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger, import_channel,
+    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger, RowSearch, SEARCH_WAIT, Tried, import_channel,
 };
 pub use keys::{KeyCatalog, KeyMarks};
 pub use protocol::{

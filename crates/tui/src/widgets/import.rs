@@ -570,6 +570,7 @@ fn body(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
             let m = match (r.committing, r.stopping) {
                 (true, _) => app.i18n.label(Label::ImportCommitting).to_string(),
                 (_, true) => app.i18n.label(Label::ImportStopping).to_string(),
+                _ if r.searching => app.i18n.label(Label::ImportSearching).to_string(),
                 _ => {
                     let (sent, elapsed) =
                         (datarig_i18n::fmt_count(r.sent), app.now().saturating_duration_since(r.started));
@@ -579,6 +580,9 @@ fn body(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
             let line = format!("{} {m}", spinner_at(r.started, app.now()));
             let mut out: Vec<Drawn> = wrap_words(&line, w).into_iter().map(plain).collect();
             out.extend([Vec::new(), bar(r.sent, r.total, w), Vec::new()]);
+            if r.searching {
+                return out;
+            }
             let note = match r.committing {
                 true if app.import_unanswered() => Label::ImportCommitWaits,
                 true => Label::ImportTooLate,

@@ -13,7 +13,7 @@ use crate::session::{Io, Next, Served, Watched, ends_session};
 use crate::values;
 use datarig_core::driver::{
     Beside, ColumnMeta, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts,
-    ImportFailure, ImportPlace, ImportPlan, ImportRows, Left,
+    ImportFailure, ImportPlace, ImportPlan, ImportRows, Left, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -83,11 +83,13 @@ struct Stopped {
     lost: bool,
     /// The commit was sent, and not answered.
     unknown: bool,
+    /// [`refusal`].
+    refused: Option<String>,
 }
 
 impl From<ImportError> for Stopped {
     fn from(why: ImportError) -> Self {
-        Self { why, halt: false, lost: false, unknown: false }
+        Self { why, halt: false, lost: false, unknown: false, refused: None }
     }
 }
 
@@ -101,7 +103,7 @@ impl From<Error> for Stopped {
     fn from(e: Error) -> Self {
         // The server's error ends its response; any other leaves it where it stopped.
         let halt = !matches!(e, Error::Server(_));
-        Self { halt, lost: ends_session(&e), ..db_error(&e).into() }
+        Self { halt, lost: ends_session(&e), refused: refusal(&e), ..db_error(&e).into() }
     }
 }
 
@@ -127,12 +129,67 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
         Err(stopped) => stopped,
     };
     // A session that cannot be asked ends as its connection closes: the server rolls back.
-    if !stopped.lost && (!stopped.halt || s.attend().await.is_ok()) {
-        let off = numbered.map(|t| format!("; SET IDENTITY_INSERT {t} OFF")).unwrap_or_default();
-        let _ = batch(&mut s.conn, &format!("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION{off}")).await;
+    let mut asks = !stopped.lost && (!stopped.halt || s.attend().await.is_ok());
+    let undone = asks && batch(&mut s.conn, UNDO).await.is_ok();
+    // The first statement was refused, and the table is read only after it.
+    if undone && count.unread() {
+        let table = &plan.target.table;
+        if let (Ok(read), Ok(beside)) =
+            (structure(&mut s.conn, &table.schema, &table.name).await, beside(&mut s.conn, table).await)
+        {
+            // Another table by now is not searched.
+            let _ = count.still(plan, &read, &beside);
+        }
     }
     let left = if stopped.unknown { Left::Unknown } else { Left::Nothing };
-    answer(s, Err(ImportFailure { lost: stopped.lost, ..count.failed(stopped.why, left) }))
+    let mut failure = ImportFailure { lost: stopped.lost, ..count.failed(stopped.why, left) };
+    if undone
+        && failure.row.is_none()
+        && failure.left == Left::Nothing
+        && let Some(mut search) = count.search()
+    {
+        s.io.send(DbEvent::ImportSearching { id });
+        asks = searched(s, &mut search).await;
+        failure.searched(&search);
+    }
+    if let Some(t) = numbered.filter(|_| asks) {
+        let _ = batch(&mut s.conn, &format!("{UNDO}; SET IDENTITY_INSERT {t} OFF")).await;
+    }
+    answer(s, Err(failure))
+}
+
+/// Rolls back, when the server did not yet.
+const UNDO: &str = "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION";
+
+/// The errors that one row is refused for: a constraint, NULL, a value, a key that is taken.
+const OF_A_ROW: [u32; 16] = [220, 232, 241, 242, 245, 295, 515, 547, 2601, 2627, 2628, 8114, 8115, 8152, 8169, 9803];
+
+/// What a statement was refused for, when that is one of its rows ([`ImportCount::refused`]).
+fn refusal(e: &Error) -> Option<String> {
+    match e {
+        Error::Server(t) if OF_A_ROW.contains(&t.code()) => Some(format!("{} {}", t.code(), t.message())),
+        _ => None,
+    }
+}
+
+/// Looks for the row the server refused. `false`: the connection is of no more use, and the server rolls
+/// back as it closes.
+async fn searched(s: &mut Served, search: &mut RowSearch) -> bool {
+    while let Some(sql) = search.next() {
+        // An error ends the transaction and the batch (`XACT_ABORT`), so nothing of it stays either way.
+        let sql = format!("{UNDO}; BEGIN TRANSACTION; {sql}; ROLLBACK TRANSACTION");
+        let attempt = tokio::time::timeout(search.left(), counts(&mut s.conn, &s.io, &sql)).await;
+        let (tried, halt, lost) = match attempt {
+            Ok(Ok(_)) => (Tried::Taken, false, false),
+            Ok(Err(Stopped { refused, halt, lost, .. })) => (refused.map_or(Tried::Failed, Tried::Refused), halt, lost),
+            Err(_) => (Tried::Failed, true, true),
+        };
+        search.answer(tried);
+        if lost || (halt && s.attend().await.is_err()) {
+            return false;
+        }
+    }
+    true
 }
 
 async fn run(
@@ -159,18 +216,19 @@ async fn run(
     loop {
         match rows.next(|| s.io.stopping()).await {
             Some(ImportBatch::Rows(statement)) => {
-                count.sending(&statement);
-                let counts = counts(&mut s.conn, &s.io, &format!("IF @@TRANCOUNT = 1 {}", statement.sql)).await?;
+                let sql = format!("IF @@TRANCOUNT = 1 {}", count.sending(statement).sql);
+                let counts = counts(&mut s.conn, &s.io, &sql).await;
+                let counts = counts.inspect_err(|e| count.refused(e.refused.clone()))?;
                 // No count: the statement did not run.
                 if counts.is_empty() {
                     return Err(ImportError::TransactionGone.into());
                 }
-                count.answered(&statement, counts.iter().sum(), &[])?;
+                count.answered(counts.iter().sum(), &[])?;
                 if !looked {
                     looked = true;
                     let table = &plan.target.table;
                     let read = structure(&mut s.conn, &table.schema, &table.name).await?;
-                    plan.still(&read, &beside(&mut s.conn, table).await?)?;
+                    count.still(plan, &read, &beside(&mut s.conn, table).await?)?;
                 }
             }
             Some(ImportBatch::End { rows }) => {

@@ -86,9 +86,20 @@ they give up.
 
 ## When it fails
 
-The report says which rows the server refused, with their lines, and why. A server refuses a
-statement as a whole, so these are the rows of that statement (up to 1,000; SQL Server: 100). Numbers that
-the table gave to the rows are not given out again.
+The report says which row the server refused, with its line, and why. A server refuses a statement of many
+rows as a whole and does not say which of them it was. So once everything is rolled back, datarig sends the rows of
+that statement again, fewer each time and rolled back each time, until the row is found. This takes ten
+seconds at most, and no row stays in the table, whatever happens meanwhile.
+
+The report names the rows of the whole statement instead (up to 1,000; SQL Server: 100) where a single row could be
+the wrong one, or where a try could do more than a rollback undoes:
+
+- the table has a trigger, or a foreign key to itself;
+- the rows are taken when they are sent again: an earlier row of the file may have the same key, which the
+  report says then;
+- what was wrong was not a row, such as a lock, a missing right, or a constraint checked at the commit.
+
+Numbers that the table gave to the rows are not given out again.
 
 If the connection is lost while the server commits, datarig cannot know the outcome and says so: either all rows are in the table,
 or none is. **Rows that are not there yet may still come**: while the server has the import's session open, it can

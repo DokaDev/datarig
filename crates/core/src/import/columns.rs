@@ -2,7 +2,7 @@
 //! which of them ([`Mapping`]).
 
 use crate::driver::ColumnMeta;
-use crate::driver::structure::{ColumnFill, RelationKind, StructureGroup, TableStructure, Trigger};
+use crate::driver::structure::{ColumnFill, ForeignKey, RelationKind, StructureGroup, TableStructure, Trigger};
 use crate::edit::{
     CheckedBy, ColumnInfo, ColumnReason, EditSql, TableColumn, TableRef, Write, checked_by, needs_value,
 };
@@ -117,6 +117,16 @@ impl Target {
     /// value.
     pub fn still(&self, s: &TableStructure, f: &dyn EditSql) -> bool {
         takes_rows(s, f).is_ok() && s.kind == self.kind && triggers(s) == self.triggers && self.same_columns(s)
+    }
+
+    /// Whether what the server does with a row can be told without the rows before it, and without doing
+    /// more than a rollback undoes: the table has no trigger, as far as the server says, and no foreign
+    /// key to itself. `s`: its structure as it is while the rows go in, as a key may be new since the check.
+    pub fn rows_alone(&self, s: &TableStructure) -> bool {
+        let to_itself = |k: &ForeignKey| k.ref_table.eq_ignore_ascii_case(&self.table.name);
+        triggers(s).is_some_and(|t| t.is_empty())
+            && !s.hidden.contains(&StructureGroup::ForeignKeys)
+            && !s.foreign_keys.iter().any(to_itself)
     }
 
     /// Whether the table has the same columns still, so that what was chosen for them holds.

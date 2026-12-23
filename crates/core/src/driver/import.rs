@@ -3,6 +3,10 @@
 //!
 //! [`DbCommand::Import`]: super::DbCommand::Import
 
+mod search;
+
+pub use search::{RowSearch, SEARCH_WAIT, Tried};
+
 use super::structure::{TableStructure, TriggerEvent};
 use super::{ColumnMeta, DbError, EditFormat};
 use crate::edit::format;
@@ -211,24 +215,53 @@ impl ImportRows {
 pub struct ImportCount {
     /// Rows in the statements that went well.
     rows: u64,
-    /// The rows of the statement at the server: its first, and how many.
-    at: Option<(u64, u64)>,
+    /// The statement at the server.
+    at: Option<Statement>,
+    /// Why the server refused it, when that was one of its rows.
+    refused: Option<String>,
+    /// A row can be tried again without the ones before it ([`Target::rows_alone`]), in the partitions
+    /// too; `None`: the table was not read yet.
+    alone: Option<bool>,
 }
 
 impl ImportCount {
     /// `s` goes to the server now.
-    pub fn sending(&mut self, s: &Statement) {
-        self.at = Some((s.first, s.rows));
+    pub fn sending(&mut self, s: Statement) -> &Statement {
+        self.at.insert(s)
     }
 
-    /// The server answered `s` with a count of `answered` rows, and with `stored`, the values it
+    /// [`ImportPlan::still`] for the table as it is behind the lock that keeps it so.
+    pub fn still(&mut self, plan: &ImportPlan, s: &TableStructure, beside: &Beside) -> Result<(), ImportError> {
+        plan.still(s, beside)?;
+        self.alone = Some(plan.target.rows_alone(s) && beside.partitions.is_empty());
+        Ok(())
+    }
+
+    /// The server refused the statement at it for one of its rows, and for nothing else: a key that is
+    /// taken, a value or a check. `words` are the same for the same row whenever it is sent; a driver
+    /// leaves out what is not, such as the numbers the table gives. An error of any other kind (a right,
+    /// a lock) is not for here.
+    pub fn refused(&mut self, words: Option<String>) {
+        self.refused = words;
+    }
+
+    /// A row was refused before the table was read ([`ImportCount::still`]): without that nothing is
+    /// searched.
+    pub fn unread(&self) -> bool {
+        self.refused.is_some() && self.alone.is_none()
+    }
+
+    /// The search for the row the statement was refused for, where there is one. Only once the server
+    /// said that the import is rolled back, and [`ImportCount::failed`] has its answer.
+    pub fn search(&mut self) -> Option<RowSearch> {
+        let words = self.refused.take()?;
+        RowSearch::new(self.at.take().filter(|_| self.alone == Some(true))?, words)
+    }
+
+    /// The server answered the statement at it with a count of `answered` rows, and with `stored`, the values it
     /// is asked for ([`Statement::back`]).
-    pub fn answered(
-        &mut self,
-        s: &Statement,
-        answered: u64,
-        stored: &[Vec<Option<String>>],
-    ) -> Result<(), ImportError> {
+    pub fn answered(&mut self, answered: u64, stored: &[Vec<Option<String>>]) -> Result<(), ImportError> {
+        let Some(s) = &self.at else { return Err(ImportError::Source) };
         if answered != s.rows {
             return Err(ImportError::Rows { sent: s.rows, answered });
         }
@@ -249,7 +282,10 @@ impl ImportCount {
 
     /// The answer of an import that stopped for `why` and left `left`.
     pub fn failed(&self, why: ImportError, left: Left) -> ImportFailure {
-        ImportFailure { why, at: self.at, left, lost: false }
+        let at = self.at.as_ref();
+        // A statement of one row says which row it is.
+        let row = at.filter(|s| s.rows == 1).and_then(|s| s.place(0));
+        ImportFailure { why, at: at.map(|s| (s.first, s.rows)), row, taken_alone: false, left, lost: false }
     }
 }
 
@@ -259,15 +295,25 @@ pub struct ImportFailure {
     pub why: ImportError,
     /// The rows of the statement it stopped at, when it did at one: the first, and how many.
     pub at: Option<(u64, u64)>,
+    /// The one row of them the server refused, and its line, where that is known.
+    pub row: Option<(u64, u64)>,
+    /// The server took all of them when they were sent again without the ones before: what they were
+    /// refused for may be in an earlier row of the file, such as the same key.
+    pub taken_alone: bool,
     pub left: Left,
     /// The connection ended under it: neither the file nor the table was refused.
     pub lost: bool,
 }
 
 impl ImportFailure {
+    /// What `search` found of the rows it stopped at.
+    pub fn searched(&mut self, search: &RowSearch) {
+        (self.row, self.taken_alone) = (search.found(), search.taken_alone());
+    }
+
     /// It stopped for `why` before a row was sent.
     pub fn before(why: ImportError) -> Self {
-        Self { why, at: None, left: Left::Nothing, lost: false }
+        Self { why, at: None, row: None, taken_alone: false, left: Left::Nothing, lost: false }
     }
 }
 

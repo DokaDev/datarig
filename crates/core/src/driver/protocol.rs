@@ -2315,6 +2315,11 @@ pub enum DbEvent {
         id: u64,
         result: Result<Box<ImportFacts>, DbError>,
     },
+    /// [`DbCommand::Import`] `id` failed and is rolled back: no row of it is in the table. The session
+    /// looks for the row the server refused ([`RowSearch`](super::RowSearch)) before it answers.
+    ImportSearching {
+        id: u64,
+    },
     /// The statements of [`DbCommand::Import`] `id` all went well, and the commit goes to the server
     /// now: it cannot be stopped any more ([`ImportGate`](super::ImportGate)). `mark`: what names its
     /// transaction to the server later, when no answer comes ([`EditSql::decided`](crate::edit::EditSql::decided)).

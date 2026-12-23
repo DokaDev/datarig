@@ -13,12 +13,14 @@ use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{
     Beside, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left,
+    ImportPlace, ImportPlan, ImportRows, Left, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
-use rusqlite::OptionalExtension;
 use rusqlite::limits::Limit;
+use rusqlite::{Connection, ErrorCode, OptionalExtension};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 
 /// Answers `PrepareImport` `id` for `table`.
 pub(crate) fn prepare(s: &mut Served<'_>, id: u64, table: &TableRef) -> Next {
@@ -68,11 +70,59 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
         run(s, id, plan, rows, &mut count).map(|()| count.rows()).map_err(|why| {
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
-            count.failed(why, Left::Nothing)
+            let mut failure = count.failed(why, Left::Nothing);
+            if s.conn.is_autocommit()
+                && failure.row.is_none()
+                && let Some(mut rows) = count.search()
+            {
+                search(s, id, &mut rows);
+                failure.searched(&rows);
+            }
+            failure
         })
     };
     s.send(DbEvent::Imported { id, result: result.map_err(Box::new) });
     Next::End
+}
+
+/// What a statement was refused for, when that is one of its rows ([`ImportCount::refused`]).
+fn refusal(e: &rusqlite::Error) -> Option<String> {
+    (e.sqlite_error_code() == Some(ErrorCode::ConstraintViolation)).then(|| e.to_string())
+}
+
+/// Stops what runs on `conn` once `left` is over, until what it gives is dropped. The library looks for that
+/// at every row; at the session's deadline it looks after a thousand steps, which some fifty rows take.
+fn stopped_after(conn: &Connection, left: Duration) -> std::io::Result<Sender<()>> {
+    let (handle, (goes_on, over)) = (conn.get_interrupt_handle(), channel());
+    let watch = move || {
+        let mut wait = left;
+        // Again and again, as one that comes between two statements stops neither.
+        while over.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
+            handle.interrupt();
+            wait = Duration::from_millis(100);
+        }
+    };
+    std::thread::Builder::new().name("datarig-import-row".into()).spawn(watch)?;
+    Ok(goes_on)
+}
+
+/// Looks for the row the library refused, once everything is rolled back. The session ends
+/// after it: a rollback that is stopped too is made up for as the connection closes.
+fn search(s: &Served<'_>, id: u64, search: &mut RowSearch) {
+    s.send(DbEvent::ImportSearching { id });
+    let Ok(_goes_on) = stopped_after(s.conn, search.left()) else { return };
+    while let Some(sql) = search.next().filter(|_| !s.mark.asked() && !s.dropped()) {
+        let begun = s.conn.busy_timeout(search.left().min(IMPORT_LOCK_WAIT));
+        let tried = match begun.and_then(|()| s.conn.execute_batch("BEGIN IMMEDIATE")) {
+            Err(_) => Tried::Failed,
+            Ok(()) => match s.conn.execute(&sql, []) {
+                Ok(_) => Tried::Taken,
+                Err(e) => refusal(&e).map_or(Tried::Failed, Tried::Refused),
+            },
+        };
+        let _ = s.conn.execute_batch("ROLLBACK");
+        search.answer(if s.conn.is_autocommit() { tried } else { Tried::Failed });
+    }
 }
 
 fn run(
@@ -86,18 +136,20 @@ fn run(
     s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
     s.conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
     let table = &plan.target.table;
-    plan.still(&meta::structure(s.conn, &table.schema, &table.name)?, &beside(s, table)?)?;
+    count.still(plan, &meta::structure(s.conn, &table.schema, &table.name)?, &beside(s, table)?)?;
     let stopped = || s.mark.asked() || s.dropped();
     let commit = || rows.commit();
     loop {
         match rows.next_blocking(stopped) {
             Some(ImportBatch::Rows(statement)) => {
-                count.sending(&statement);
-                let changed = s.conn.execute(&statement.sql, []).map_err(db_error)?;
+                let changed = s.conn.execute(&count.sending(statement).sql, []).map_err(|e| {
+                    count.refused(refusal(&e));
+                    db_error(e)
+                })?;
                 if s.conn.is_autocommit() {
                     return Err(ImportError::TransactionGone);
                 }
-                count.answered(&statement, changed as u64, &[])?;
+                count.answered(changed as u64, &[])?;
             }
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;

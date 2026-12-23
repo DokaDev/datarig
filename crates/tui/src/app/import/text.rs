@@ -488,9 +488,10 @@ impl App {
         let n = datarig_i18n::fmt_count;
         match &f.why {
             ImportError::Db(e) => {
-                match (f.at, lines) {
+                match (f.row, f.at, lines) {
                     _ if f.lost => l.say(Label::ImportLost, Look::Error),
-                    (Some((first, rows)), Some((a, b))) => l.say(
+                    (Some((row, line)), ..) => l.say(Msg::ImportRefusedRow { row: n(row), line: n(line) }, Look::Error),
+                    (_, Some((first, rows)), Some((a, b))) => l.say(
                         Msg::ImportRefusedRows { first: n(first), last: n(first + rows - 1), from: n(a), to: n(b) },
                         Look::Error,
                     ),
@@ -501,6 +502,9 @@ impl App {
                 let error = self.db_error_text(e);
                 error.lines().for_each(|w| l.text(escape_controls(w), Look::Code));
                 l.blank();
+                if f.taken_alone {
+                    l.say(Label::ImportEarlierRow, Look::Plain);
+                }
                 l.say(if f.lost { Label::ImportLostAgain } else { Label::ImportCorrect }, Look::Plain);
             }
             ImportError::Source => {

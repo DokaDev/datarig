@@ -4,8 +4,8 @@
 
 use super::{Conn, Rows, Server};
 use datarig_core::driver::{
-    ConnectOptions, DbCommand, DbError, DbEvent, ImportBatch, ImportError, ImportFacts, ImportFailure, ImportGate,
-    ImportPlace, ImportPlan, Left, SessionRole, SessionStatement, import_channel,
+    ConnectOptions, DbCommand, DbError, DbEvent, EditFormat, ImportBatch, ImportError, ImportFacts, ImportFailure,
+    ImportGate, ImportPlace, ImportPlan, Left, SessionRole, SessionStatement, import_channel,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Checker, Mapping, Row, Statement, Statements, Target};
@@ -47,6 +47,8 @@ pub struct Going {
     pub committing: bool,
     /// How it named its transaction with that.
     pub mark: Option<String>,
+    /// The session said that it looks for the row that was refused.
+    pub searched: bool,
 }
 
 /// The longest a test waits for the session: an import that never ends fails it.
@@ -101,6 +103,11 @@ impl Going {
         }
     }
 
+    /// Returns once the session looks for the row that was refused.
+    pub async fn searching(&mut self) {
+        while !matches!(self.conn.next().await, DbEvent::ImportSearching { .. }) {}
+    }
+
     /// The import's one answer. The session ends with it, and says nothing more; only one that was
     /// cancelled before it started may stay.
     pub async fn answer(&mut self) -> Result<u64, ImportFailure> {
@@ -121,6 +128,10 @@ impl Going {
                 Some(DbEvent::ImportCommitting { id, mark }) => {
                     assert_eq!(id, self.id);
                     (self.committing, self.mark) = (true, mark);
+                }
+                Some(DbEvent::ImportSearching { id }) => {
+                    assert_eq!(id, self.id);
+                    self.searched = true;
                 }
                 Some(_) => {}
                 None => return answer.expect("an answer before the session ends"),
@@ -211,7 +222,7 @@ impl Imports<'_> {
         let (tx, rows) = import_channel(gate.clone());
         conn.id += 1;
         conn.session.send(DbCommand::Import { id: conn.id, plan: Box::new(plan), rows });
-        Going { id: conn.id, conn, rows: Some(tx), gate, committing: false, mark: None }
+        Going { id: conn.id, conn, rows: Some(tx), gate, committing: false, mark: None, searched: false }
     }
 
     /// Imports `rows` into table `name`, from its check to the answer.
@@ -258,6 +269,9 @@ pub fn rows(n: u64) -> Vec<Vec<Option<String>>> {
     (1..=n).map(|i| vec![text(i), text(format!("row {i}"))]).collect()
 }
 
+/// How long a slow line takes for what goes to the server.
+const SLOW: Duration = Duration::from_millis(200);
+
 /// Forwards TCP connections to a server, until it is told to drop what goes one way, or to cut.
 pub struct Proxy {
     pub port: u16,
@@ -265,6 +279,8 @@ pub struct Proxy {
     pub to_client: Arc<AtomicBool>,
     /// Set: `COMMIT` on its way to the server ends this way itself, before (`to_server`) or after it.
     at_commit: Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>,
+    /// Set: what the clients send takes [`SLOW`] on its way.
+    slow: Arc<AtomicBool>,
     /// How many connections the clients have not closed, and how many they opened.
     open: Arc<AtomicUsize>,
     opened: Arc<AtomicUsize>,
@@ -289,6 +305,8 @@ impl Proxy {
         let way = ways.clone();
         let at_commit = Arc::new(std::sync::Mutex::new(None));
         let commit = at_commit.clone();
+        let slow = Arc::new(AtomicBool::new(false));
+        let slowly = slow.clone();
         let open = Arc::new(AtomicUsize::new(0));
         let count = open.clone();
         let (opened, last) = (Arc::new(AtomicUsize::new(0)), Arc::<std::sync::Mutex<Vec<u8>>>::default());
@@ -304,12 +322,13 @@ impl Proxy {
                 count.fetch_add(1, Ordering::SeqCst);
                 let first = (began.fetch_add(1, Ordering::SeqCst) == 0).then(|| session.clone());
                 let (there, back) = way.lock().unwrap().clone();
-                let ends = Ends { first, at_commit: commit.clone(), open: count.clone(), last: said.clone() };
+                let slow = slowly.clone();
+                let ends = Ends { first, slow, at_commit: commit.clone(), open: count.clone(), last: said.clone() };
                 tokio::spawn(forward(cr, sw, (there, lost.clone()), Some(ends), cutting.clone()));
                 tokio::spawn(forward(sr, cw, (back, lost.clone()), None, cutting.clone()));
             }
         });
-        Self { port, to_server, to_client, at_commit, open, opened, first, ways, loses, last, cut }
+        Self { port, to_server, to_client, at_commit, slow, open, opened, first, ways, loses, last, cut }
     }
 
     /// The line lets nothing through any more, or everything again, what it held first.
@@ -347,6 +366,7 @@ impl Proxy {
 /// What is watched on the way from a client.
 struct Ends {
     first: Option<Arc<AtomicBool>>,
+    slow: Arc<AtomicBool>,
     at_commit: Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>,
     open: Arc<AtomicUsize>,
     last: Arc<std::sync::Mutex<Vec<u8>>>,
@@ -383,6 +403,9 @@ async fn forward(
                         && buf[..n].windows(7).any(|b| b == b"COMMIT\0")
                     {
                         way.store(false, Ordering::SeqCst);
+                    }
+                    if client.as_ref().is_some_and(|c| c.slow.load(Ordering::SeqCst)) {
+                        tokio::time::sleep(SLOW).await;
                     }
                     if pass.load(Ordering::SeqCst) || !loses.load(Ordering::SeqCst) {
                         held.extend_from_slice(&buf[..n]);
@@ -458,6 +481,9 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     going.end(statements[0].rows + 1).await;
     let failure = im.nothing_in(&t, going.answer().await).await;
     assert_eq!(failure.why, ImportError::Source);
+
+    println!("the refused row");
+    the_refused_row(im, w, prefix).await;
 
     println!("cancel");
     // Cancelled while it waits for the next statement, and at some moment on the way there: as it
@@ -629,6 +655,7 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     other.must("ROLLBACK").await;
     let failure = im.nothing_in(&t, got).await;
     assert!(matches!(failure.why, ImportError::Db(DbError::LockTimeout(_))), "{failure:?}");
+    assert_eq!(failure.row, None, "a lock is no row's fault");
     assert!((4..30).contains(&waited.as_secs()), "waited {waited:?}");
 
     println!("last row");
@@ -705,8 +732,182 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
 
     if w.server {
         connection_lost(im, prefix).await;
+        lost_in_the_search(im, prefix).await;
         line_silent(im, prefix).await;
         undecided(im, prefix).await;
+    }
+}
+
+/// Why an import of `file` into table `name` failed, with nothing left of it, and whether the session looked
+/// for the row.
+async fn whole(im: &Imports<'_>, name: &str, file: &[Vec<Option<String>>]) -> (ImportFailure, bool) {
+    let (plan, statements) = im.ready(name, file).await;
+    let mut going = im.start(plan).await;
+    for s in &statements {
+        going.send(s).await;
+    }
+    going.end(statements.iter().map(|s| s.rows).sum()).await;
+    let got = going.answer().await;
+    (im.nothing_in(name, got).await, going.searched)
+}
+
+/// The row the server refused is named, wherever it is in its statement and whatever it breaks; where a
+/// wrong one could be named, none is. Nothing is left of the tries.
+async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
+    let t = format!("{prefix}refused");
+    let (of, parent) = (im.named(&t), im.named(&format!("{prefix}parent")));
+    // A foreign key of SQLite names a table of its own schema only.
+    let to = |name: &str| if im.server.format == EditFormat::Sqlite { name.to_string() } else { im.named(name) };
+    im.sql(&format!("CREATE TABLE {parent} (n int NOT NULL PRIMARY KEY)")).await;
+    im.sql(&format!("INSERT INTO {parent} (n) VALUES (1)")).await;
+    im.sql(&format!(
+        "CREATE TABLE {of} (n int NOT NULL PRIMARY KEY, u int UNIQUE, v varchar(40), p int, \
+         CHECK (v <> 'bad'), FOREIGN KEY (p) REFERENCES {} (n))",
+        to(&format!("{prefix}parent"))
+    ))
+    .await;
+    im.sql(&format!("INSERT INTO {of} (n, u, v, p) VALUES (0, 0, 'before', 1)")).await;
+    let file: Vec<_> = (1..=ROWS).map(|i| vec![text(i), text(i), text(format!("row {i}")), text(1)]).collect();
+    // Of a statement that is neither the first nor the last.
+    let (_, statements) = im.ready(&t, &file).await;
+    let (first, rows) = (statements[1].first, statements[1].rows);
+    let last = first + rows - 1;
+    type Broken = fn(&mut Vec<Option<String>>);
+    let breaks: [(&str, Broken); 4] = [
+        ("key", |r| r[0] = text(0)),
+        ("unique", |r| r[1] = text(0)),
+        ("check", |r| r[2] = text("bad")),
+        ("foreign key", |r| r[3] = text(7)),
+    ];
+    let run = async |file: &[Vec<Option<String>>]| {
+        let (failure, searched) = whole(im, &t, file).await;
+        assert_eq!(failure.at, Some((first, rows)), "{failure:?}");
+        assert!(!failure.lost);
+        (failure, searched)
+    };
+    for (what, broken) in breaks {
+        for bad in [first, first + rows / 2, last] {
+            let mut file = file.clone();
+            broken(&mut file[bad as usize - 1]);
+            let (failure, searched) = run(&file).await;
+            assert_eq!((failure.row, searched), (Some((bad, bad)), true), "{what}: {failure:?}");
+            assert!(!failure.taken_alone);
+        }
+    }
+    // In the first statement, which SQL Server gets before the table is read.
+    let mut early = file.clone();
+    early[4][0] = text(0);
+    assert_eq!(whole(im, &t, &early).await.0.row, Some((5, 5)));
+    // Two of them: the one the server names is, or none.
+    let mut two = file.clone();
+    two[first as usize + 10][3] = text(7);
+    two[first as usize + 20][3] = text(7);
+    let row = run(&two).await.0.row;
+    assert_eq!(row, Some((first + 11, first + 11)));
+    // The key of a row in the same statement; and of one in the statement before, which is not there any
+    // more when the rows are tried again.
+    let mut twice = file.clone();
+    twice[last as usize - 1][0] = text(first);
+    assert_eq!(run(&twice).await.0.row, Some((last, last)));
+    twice[last as usize - 1][0] = text(1);
+    let (failure, searched) = run(&twice).await;
+    assert_eq!((failure.row, failure.taken_alone, searched), (None, true, true), "{failure:?}");
+
+    // The table numbers the rows, with other numbers for every try: PostgreSQL's words have them.
+    let t = format!("{prefix}refused_numbers");
+    let number = match im.server.format {
+        EditFormat::Postgres => "int GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY",
+        EditFormat::MySql(_) | EditFormat::MariaDb => "int AUTO_INCREMENT PRIMARY KEY",
+        EditFormat::Mssql => "int IDENTITY(1, 1) PRIMARY KEY",
+        EditFormat::Sqlite => "INTEGER PRIMARY KEY",
+    };
+    let of = im.named(&t);
+    im.sql(&format!("CREATE TABLE {of} (v varchar(40), n {number}, CHECK (v <> 'bad'))")).await;
+    im.sql(&format!("INSERT INTO {of} (v) VALUES ('before')")).await;
+    let mut unnumbered: Vec<_> = (1..=ROWS).map(|i| vec![text(format!("row {i}"))]).collect();
+    unnumbered[last as usize - 2][0] = text("bad");
+    assert_eq!(whole(im, &t, &unnumbered).await.0.row, Some((last - 1, last - 1)));
+
+    // A key to the table itself: its rows may need the ones before them, so nothing is tried.
+    let t = format!("{prefix}refused_self");
+    let of = im.named(&t);
+    im.sql(&format!(
+        "CREATE TABLE {of} (n int NOT NULL PRIMARY KEY, v varchar(40), up int, FOREIGN KEY (up) REFERENCES {} (n))",
+        to(&t)
+    ))
+    .await;
+    im.sql(&format!("INSERT INTO {of} (n, v) VALUES (0, 'before')")).await;
+    let mut chain: Vec<_> = (1..=ROWS).map(|i| vec![text(i), text("v"), text(i - 1)]).collect();
+    chain[last as usize - 1][2] = text(-1);
+    let (failure, searched) = whole(im, &t, &chain).await;
+    assert_eq!((failure.at, failure.row, searched), (Some((first, rows)), None, false), "{failure:?}");
+    let mut early = chain.clone();
+    early[4][2] = text(-1);
+    let (failure, searched) = whole(im, &t, &early).await;
+    assert_eq!((failure.row, searched), (None, false), "{failure:?}");
+
+    // Nor when that key came after the check. Some servers say that this is another table then.
+    if im.server.format != EditFormat::Sqlite {
+        let t = format!("{prefix}refused_late");
+        let of = im.named(&t);
+        im.sql(&format!("CREATE TABLE {of} (n int NOT NULL PRIMARY KEY, v varchar(40), up int)")).await;
+        im.sql(&format!("INSERT INTO {of} (n, v) VALUES (0, 'before')")).await;
+        let (plan, statements) = im.ready(&t, &chain).await;
+        im.sql(&format!("ALTER TABLE {of} ADD FOREIGN KEY (up) REFERENCES {of} (n)")).await;
+        let failure = im.nothing_in(&t, im.run(plan, &statements).await).await;
+        println!("a key to itself after the check: {:?} at {:?}", failure.why, failure.at);
+        assert_eq!(failure.row, None, "{failure:?}");
+    }
+
+    // A trigger would run again for every try.
+    if !format(im.server.format).refuses_triggers() {
+        let t = format!("{prefix}refused_trigger");
+        im.new_table(&t).await;
+        let g = format!("{prefix}rg");
+        im.sql(&(w.trigger)(&im.named(&t), &g, "one")).await;
+        let mut bad = self::rows(ROWS);
+        bad[ROWS as usize - 1][0] = text(0);
+        let (failure, searched) = whole(im, &t, &bad).await;
+        assert_eq!((failure.row, searched), (None, false), "{failure:?}");
+        im.sql(&(w.no_trigger)(&im.named(&t), &g)).await;
+    }
+}
+
+/// The line goes silent, or ends, while the session looks for the refused row: no row is kept, and that is
+/// said in time.
+async fn lost_in_the_search(im: &Imports<'_>, prefix: &str) {
+    let (address, at) = through(&im.server.cfg);
+    for cut in [false, true] {
+        let t = format!("{prefix}search_{cut}");
+        println!("lost in the search, cut: {cut}");
+        im.new_table(&t).await;
+        let mut file = rows(ROWS);
+        let (_, whole) = im.ready(&t, &file).await;
+        file[whole[1].first as usize + 4][0] = text(0);
+        let (plan, statements) = im.ready(&t, &file).await;
+        let proxy = Proxy::to(address.clone()).await;
+        let mut going = im.start_on(im.open(&at(proxy.port), false).await, plan);
+        going.send(&statements[0]).await;
+        going.settled().await;
+        // It takes some tries, so the first is still on its way.
+        proxy.slow.store(true, Ordering::SeqCst);
+        going.send(&statements[1]).await;
+        going.searching().await;
+        let start = Instant::now();
+        if cut {
+            proxy.cut()
+        } else {
+            proxy.hang(true)
+        }
+        let failure = going.answer().await.expect_err("a row was refused");
+        let took = start.elapsed();
+        println!("answered after {took:?}");
+        assert_eq!((failure.row, failure.left, failure.lost), (None, Left::Nothing, false));
+        assert!(matches!(failure.why, ImportError::Db(DbError::Server(_))), "why the row was refused");
+        assert!(took < Duration::from_secs(if cut { 5 } else { 20 }), "{took:?}");
+        drop(going);
+        proxy.cut();
+        assert_eq!(im.rows_in(&t).await, 1);
     }
 }
 

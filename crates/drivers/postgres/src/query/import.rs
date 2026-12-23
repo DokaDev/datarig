@@ -16,7 +16,7 @@ use crate::route::Held;
 use datarig_core::driver::structure::RelationKind;
 use datarig_core::driver::{
     Beside, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger,
+    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -225,10 +225,55 @@ pub(super) async fn import(
         Err(Stopped::Unknown) => Ok(Err(count.failed(DbError::CommitUnknown.into(), Left::Unknown))),
         Err(Stopped::Before(why)) => {
             // Refused or not sent, the server rolls back as the connection ends.
-            let _ = link.guard(None, client.batch_execute("ROLLBACK")).await?;
-            Ok(Err(count.failed(why, Left::Nothing)))
+            let undone = link.guard(None, client.batch_execute("ROLLBACK")).await?;
+            let mut failure = count.failed(why, Left::Nothing);
+            if let Some(mut search) = undone.ok().filter(|()| failure.row.is_none()).and_then(|()| count.search()) {
+                let _ = env.events.send(DbEvent::ImportSearching { id });
+                searched(client, link, env, &mut search).await;
+                failure.searched(&search);
+            }
+            Ok(Err(failure))
         }
         Err(Stopped::Lost(why)) => Ok(Err(ImportFailure { lost: true, ..count.failed(why, Left::Nothing) })),
+    }
+}
+
+/// What a statement was refused for, when that is one of its rows ([`ImportCount::refused`]): a constraint or
+/// a value. The detail says which key; that of a check has the whole row, with the numbers the table
+/// gave it, which are others each time. What a function says may depend on other rows.
+fn refusal(e: &Error) -> Option<String> {
+    let e = e.as_db_error().filter(|e| e.where_().is_none() && e.severity() == "ERROR")?;
+    let code = e.code().code();
+    let keyed = [SqlState::UNIQUE_VIOLATION, SqlState::FOREIGN_KEY_VIOLATION, SqlState::EXCLUSION_VIOLATION];
+    let detail = e.detail().filter(|_| keyed.contains(e.code())).unwrap_or_default();
+    let of_a_row = code.starts_with("22") || code.starts_with("23");
+    of_a_row.then(|| format!("{code} {} {} {detail}", e.message(), e.constraint().unwrap_or_default()))
+}
+
+/// Looks for the row the server refused. A connection that ends under it, or does not answer in
+/// time, is closed: the import is rolled back whatever comes of it.
+async fn searched(client: &Client, link: &mut Link, env: &Env<'_>, search: &mut RowSearch) {
+    let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
+    while let Some(sql) = search.next().filter(|_| !env.cancel.asked()) {
+        let mut all = vec!["BEGIN".to_string(), wait.clone()];
+        all.extend(env.each_tx.iter().cloned());
+        all.extend([wait.clone(), sql, "ROLLBACK".into()]);
+        let all = all.join("; ");
+        let attempt = async {
+            let tried = match link.guard(Some(env.token), client.simple_query(&all)).await? {
+                Ok(_) => return Ok(Tried::Taken),
+                Err(e) => refusal(&e).map_or(Tried::Failed, Tried::Refused),
+            };
+            let undone = link.guard(None, client.batch_execute("ROLLBACK")).await?;
+            Ok::<_, Closed>(if undone.is_ok() { tried } else { Tried::Failed })
+        };
+        match tokio::time::timeout(search.left(), attempt).await {
+            Ok(Ok(tried)) => search.answer(tried),
+            Ok(Err(_)) | Err(_) => {
+                link.close();
+                return;
+            }
+        }
     }
 }
 
@@ -299,18 +344,18 @@ async fn run(
     let read = structure::load_structure_here(client, &table.schema, &table.name);
     let read = link.guard(Some(env.token), read).await???;
     let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
-    plan.still(&read, &beside(&now))?;
+    count.still(plan, &read, &beside(&now))?;
     link.guard(Some(env.token), client.batch_execute(&format!("{back}; {STYLES}"))).await??;
     let mut read_back = false;
     loop {
         let stopped = || env.cancel.asked();
         match link.guard(None, rows.next(stopped)).await? {
             Some(ImportBatch::Rows(statement)) => {
-                count.sending(&statement);
-                let ran = link.guard(Some(env.token), client.simple_query(&statement.sql)).await??;
-                let (stored, n) = answer(ran);
-                count.answered(&statement, n, &stored)?;
                 read_back |= !statement.back.is_empty();
+                let sql = &count.sending(statement).sql;
+                let ran = link.guard(Some(env.token), client.simple_query(sql)).await?;
+                let (stored, n) = answer(ran.inspect_err(|e| count.refused(refusal(e)))?);
+                count.answered(n, &stored)?;
             }
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;
@@ -329,7 +374,7 @@ async fn run(
     // Nothing locks a function: one replaced while the rows went in wrote some of them.
     link.guard(Some(env.token), client.batch_execute(&look)).await??;
     let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
-    plan.still(&read, &beside(&now))?;
+    count.still(plan, &read, &beside(&now))?;
     // Its number says later what became of it, should the commit have no answer.
     let number = format!("{back}; SELECT pg_catalog.txid_current()");
     let number = link.guard(Some(env.token), client.simple_query(&number)).await??;

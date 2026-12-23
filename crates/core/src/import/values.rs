@@ -76,8 +76,9 @@ pub enum NotReady {
 /// A row that the table takes, as SQL.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
-    /// The row's number, from 1.
+    /// The row's number, and the line of the file it starts on, from 1.
     pub(super) row: u64,
+    pub(super) line: u64,
     /// `(value, …)`, a value per column that goes into the table.
     pub(super) sql: String,
     /// The text of each value to be read back ([`CheckedBy::Server`]), in the columns' order.
@@ -176,7 +177,7 @@ impl<'a> Checker<'a> {
         if let Some(most) = self.most.filter(|most| self.around + sql.len() > *most) {
             self.found.problem(row, None, None, Unfit::RowTooLong { most });
         }
-        (self.found.problem_count == before).then_some(Line { row: row.number, sql, back })
+        (self.found.problem_count == before).then_some(Line { row: row.number, line: row.line, sql, back })
     }
 }
 

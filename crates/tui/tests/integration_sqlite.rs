@@ -1483,6 +1483,38 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     assert_eq!(failure.at, None, "the commit was refused, not a statement");
 }
 
+/// Rows that take the library long are not tried past the time a search has.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_search_for_a_refused_row_ends_in_time() {
+    use import_live::run::text;
+    use std::time::Instant;
+    let dir = Scratch::new("import-slow");
+    let im = imports(&dir.db("CREATE TABLE start (id int)"));
+    // Of the row's own, as the library works out what is the same for each row once.
+    let slow = |bytes: u64, n: &str| format!("length(replace(hex(zeroblob({bytes} + {n})), '0', '11')) > 0");
+    // A check that takes about a fifth of a second for each row on this machine, which is how long the library
+    // may take to see that the time is over. The tries are of 20, 30, 35 rows and more.
+    let mut bytes = 1_000_000;
+    for _ in 0..4 {
+        let mut session = im.session().await;
+        let start = Instant::now();
+        session.must(&format!("SELECT {}", slow(bytes, "1"))).await;
+        bytes = (bytes as f64 * 0.2 / start.elapsed().as_secs_f64()) as u64;
+    }
+    im.sql(&format!("CREATE TABLE slow (n int PRIMARY KEY, v text, CHECK ({}))", slow(bytes, "n"))).await;
+    im.sql("INSERT INTO slow VALUES (0, 'before')").await;
+    let file: Vec<_> = (1..40).chain([0]).map(|n| vec![text(n), text("v")]).collect();
+    let (plan, statements) = im.ready("slow", &file).await;
+    let mut going = im.start(plan).await;
+    going.send(&statements[0]).await;
+    going.searching().await;
+    let start = Instant::now();
+    let failure = im.nothing_in("slow", going.answer().await).await;
+    let took = start.elapsed();
+    assert_eq!((failure.at, failure.row), (Some((1, 40)), None), "{took:?}");
+    assert!((9.5..11.5).contains(&took.as_secs_f64()), "{took:?}");
+}
+
 /// A `STRICT` table's `ANY` column keeps the text of the file, which another table's makes a number
 /// of (the checks refuse it there).
 #[tokio::test(flavor = "multi_thread")]
