@@ -2728,3 +2728,279 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
     let (im, name) = (imports(&url), format!("{p}round"));
     dropped_after(&url, &p, import_live::round::a_file_comes_back(&im, &name, "nvarchar(60)", "decimal(12,2)")).await;
 }
+
+/// A backslash right before a line end is stored as it is, wherever the app writes a text into SQL: an
+/// import, Copy as SQL (`INSERT`, `UPDATE`, `IN`), the SQL export, a change in the grid and the key that finds
+/// its row. The server reads the two in a string as a line that goes on, and dropped them. The texts are made
+/// of bytes and compared by them. Makes tables `dbo.zz_ends_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backslash_before_a_line_end_is_stored_as_it_is() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    use datarig_tui::app::{Focus, Results};
+    let Some(url) = url("a_backslash_before_a_line_end_is_stored_as_it_is") else { return };
+    let _schema = SCHEMA.write().await;
+    let mut texts: Vec<String> =
+        ["a\\\nb", "a\\\r\nb", "a\\\rb", "\\\n", "\\\r\n", "\\\r", "\\\\\n\\\n", "\\'\\\n'", "\\"]
+            .map(String::from)
+            .into();
+    // The same on every run.
+    let mut seed = 7u32;
+    let mut next = |n: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) as usize % n
+    };
+    for _ in 0..300 {
+        let n = 1 + next(12);
+        texts.push((0..n).map(|_| ["\\", "\\", "\n", "\r", "\r\n", "'", "a", " ", "\u{e9}"][next(9)]).collect());
+    }
+    let hex = |t: &str| t.encode_utf16().flat_map(u16::to_le_bytes).map(|b| format!("{b:02X}")).collect::<String>();
+    const TABLES: [&str; 6] =
+        ["zz_ends_from", "zz_ends_insert", "zz_ends_update", "zz_ends_file", "zz_ends_import", "zz_ends_grid"];
+    let drops: Vec<String> = TABLES.iter().map(|t| format!("DROP TABLE IF EXISTS dbo.{t}")).collect();
+    let _undo = Undo(url.clone(), drops.clone());
+    let columns = "id int NOT NULL PRIMARY KEY, n nvarchar(100), c varchar(100), m nvarchar(max)";
+    let mut batches = drops;
+    batches.extend(TABLES[..5].iter().map(|t| format!("CREATE TABLE dbo.{t} ({columns})")));
+    let row = |(i, t): (usize, &String)| {
+        let text = format!("CAST(0x{} AS nvarchar(100))", hex(t));
+        format!("({i}, {text}, {text}, {text})")
+    };
+    let rows: Vec<String> = texts.iter().enumerate().map(row).collect();
+    batches.push(format!("INSERT INTO dbo.zz_ends_from VALUES {}", rows.join(", ")));
+    batches.push("INSERT INTO dbo.zz_ends_update SELECT id, N'', '', N'' FROM dbo.zz_ends_from".into());
+    batches.push("CREATE TABLE dbo.zz_ends_grid (k nvarchar(100) NOT NULL PRIMARY KEY, v nvarchar(100))".into());
+    let row_key = "\\\nkey\\\r\n";
+    batches.push(format!("INSERT INTO dbo.zz_ends_grid VALUES (CAST(0x{} AS nvarchar(100)), N'')", hex(row_key)));
+    setup(&url, &batches.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    // How many rows of `table` are not those of `zz_ends_from`, byte for byte.
+    let other = |table: &str| {
+        let same = ["n", "c", "m"].map(|c| format!("CAST(t.{c} AS varbinary(max)) = CAST(f.{c} AS varbinary(max))"));
+        format!(
+            "SELECT COUNT(*) FROM dbo.zz_ends_from f LEFT JOIN dbo.{table} t ON t.id = f.id AND {} WHERE t.id IS NULL",
+            same.join(" AND ")
+        )
+    };
+
+    let im = imports(&url);
+    let file: Vec<Vec<Option<String>>> = (0..)
+        .zip(&texts)
+        .map(|(i, t): (usize, &String)| vec![Some(i.to_string()), Some(t.clone()), Some(t.clone()), Some(t.clone())])
+        .collect();
+    assert_eq!(im.import("zz_ends_import", &file).await.map_err(|e| format!("{e:?}")), Ok(texts.len() as u64));
+
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let id = first(&app);
+    self::key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let shows = |a: &App, table: &str| {
+        idle(a) && matches!(a.tab().results, Results::Rows(_)) && a.tab().shown_sql().contains(table)
+    };
+    app.run(vec!["SELECT * FROM dbo.zz_ends_from ORDER BY id".into()]);
+    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_ends_from")).await;
+    let path = std::env::temp_dir().join(format!("datarig-it-ends-{}.sql", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    command(&mut app, &format!("export insert all {}", path.display()));
+    pump(&mut app, &mut rx, 30, |a| !a.exporting(a.tab().id)).await;
+    let mut written =
+        vec![("zz_ends_file", std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}: {}", tab_status(&app))))];
+    let _ = std::fs::remove_file(&path);
+    for (table, what) in [("zz_ends_insert", "copy insert all"), ("zz_ends_update", "copy update all")] {
+        command(&mut app, what);
+        written.push((table, kept.0.lock().unwrap().last().cloned().unwrap_or_default()));
+    }
+    for (table, sql) in &written {
+        setup(&url, &[&sql.replace("[zz_ends_from]", &format!("[{table}]"))]).await;
+    }
+    for table in &TABLES[1..5] {
+        assert_eq!(
+            first_value(&url, &other(table)).await,
+            Ok(Some("0".into())),
+            "rows of {table} that are not the same"
+        );
+    }
+    app.run(vec!["SELECT n FROM dbo.zz_ends_from".into()]);
+    pump(&mut app, &mut rx, 30, |a| shows(a, "SELECT n")).await;
+    command(&mut app, "copy in all");
+    let list = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
+    let found = first_value(&url, &format!("SELECT COUNT(*) FROM dbo.zz_ends_from WHERE n IN {list}")).await;
+    assert_eq!(found, Ok(Some(texts.len().to_string())), "found by the IN list");
+
+    // In the grid: a cell of the row whose key has them too.
+    app.run(vec!["SELECT * FROM dbo.zz_ends_grid".into()]);
+    pump(&mut app, &mut rx, 30, |a| shows(a, "zz_ends_grid")).await;
+    app.focus = Focus::Results;
+    let g = &mut app.tab_mut().grid;
+    (g.row, g.col, g.anchor) = (0, 1, None);
+    let pending = |a: &App| matches!(&a.tab().results, Results::Rows(rs) if !rs.edit.batch.is_empty());
+    let value = "one\\\ntwo\\\r\nthree\\";
+    app.handle_event(Event::Paste(format!("\"{value}\"")));
+    pump(&mut app, &mut rx, 15, pending).await;
+    app.dispatch(Action::Edit(EditAction::Apply));
+    pump(&mut app, &mut rx, 15, |a| a.ask.is_some()).await;
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+    term.draw(|f| datarig_tui::screens::draw(f, &mut app)).unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    self::key(&mut app, KeyCode::Char('y'));
+    pump(&mut app, &mut rx, 15, |a| idle(a) && !pending(a)).await;
+    let stored =
+        first_value(&url, "SELECT CONVERT(varchar(max), CAST(v AS varbinary(max)), 2) FROM dbo.zz_ends_grid").await;
+    assert_eq!(stored, Ok(Some(hex(value))), "{}", tab_status(&app));
+}
+
+/// The same in long texts: above 4,000 characters the server reads a backslash and a carriage return alone in
+/// another way than below. Makes tables `dbo.zz_long_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backslash_before_a_line_end_is_stored_as_it_is_in_a_long_text() {
+    let Some(url) = url("a_backslash_before_a_line_end_is_stored_as_it_is_in_a_long_text") else { return };
+    let _schema = SCHEMA.write().await;
+    let mut texts = Vec::new();
+    for end in ["\\\n", "\\\r\n", "\\\r", "\\\\\r\\\n"] {
+        for n in [3_996, 3_997, 3_998, 3_999, 4_000, 4_001, 4_010, 8_001] {
+            let pad = "x".repeat(n);
+            texts.extend([
+                format!("{pad}{end}"),
+                format!("{end}{pad}"),
+                format!("{}{end}y", "\u{1f600}".repeat(n / 2)),
+            ]);
+        }
+        texts.push(format!("{end}line ").repeat(10_000));
+    }
+    let drops = ["DROP TABLE IF EXISTS dbo.zz_long_want, dbo.zz_long_import".to_string()];
+    let _undo = Undo(url.clone(), drops.to_vec());
+    let mut batches = drops.to_vec();
+    batches.extend(
+        ["want", "import"].map(|t| format!("CREATE TABLE dbo.zz_long_{t} (id int PRIMARY KEY, m nvarchar(max))")),
+    );
+    let bytes = |t: &str| t.encode_utf16().flat_map(u16::to_le_bytes).map(|b| format!("{b:02X}")).collect::<String>();
+    let insert = |(i, t): (usize, &String)| {
+        format!("INSERT INTO dbo.zz_long_want VALUES ({i}, CAST(0x{} AS nvarchar(max)))", bytes(t))
+    };
+    batches.extend(texts.iter().enumerate().map(insert));
+    setup(&url, &batches.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    let file: Vec<_> = texts.iter().enumerate().map(|(i, t)| vec![Some(i.to_string()), Some(t.clone())]).collect();
+    let done = imports(&url).import("zz_long_import", &file).await;
+    assert_eq!(done.map_err(|e| format!("{e:?}")), Ok(texts.len() as u64));
+    let same = "SELECT COUNT(*) FROM dbo.zz_long_want w JOIN dbo.zz_long_import i ON i.id = w.id \
+                AND CAST(i.m AS varbinary(max)) = CAST(w.m AS varbinary(max))";
+    assert_eq!(first_value(&url, same).await, Ok(Some(texts.len().to_string())));
+}
+
+/// A change in the grid reaches the row with a backslash before a line end, and not the row that is the same
+/// without the two: found by its values, and by a primary key that is the text. Before, the other row was
+/// changed or deleted, and the app said that all was applied. Makes tables `dbo.zz_twin_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_reaches_the_row_with_a_backslash_before_a_line_end_and_no_other() {
+    use datarig_tui::app::action::Action;
+    use datarig_tui::app::edit::EditAction;
+    use datarig_tui::app::{Focus, Results};
+    let Some(url) = url("a_change_reaches_the_row_with_a_backslash_before_a_line_end_and_no_other") else { return };
+    let _schema = SCHEMA.write().await;
+    let drop_all = "DROP TABLE IF EXISTS dbo.zz_twin_values, dbo.zz_twin_key, dbo.zz_twin_long";
+    let _undo = Undo(url.clone(), vec![drop_all.into()]);
+    setup(
+        &url,
+        &[
+            drop_all,
+            "CREATE TABLE dbo.zz_twin_values (k nvarchar(100), w int)",
+            "CREATE TABLE dbo.zz_twin_key (k nvarchar(100) NOT NULL PRIMARY KEY, w int)",
+            "CREATE TABLE dbo.zz_twin_long (k nvarchar(max), w int)",
+        ],
+    )
+    .await;
+    let short = ["a\\\nb", "a\\\r\nb", "a\\\rb", "\\\\\nb\\\n"].map(String::from);
+    let long: Vec<String> = [3_999, 4_001, 4_010]
+        .iter()
+        .flat_map(|n| ["\\\nb", "\\\rb"].map(|end| format!("{}{end}", "x".repeat(n - 3))))
+        .collect();
+    let hex = |t: &str| t.encode_utf16().flat_map(u16::to_le_bytes).map(|b| format!("{b:02X}")).collect::<String>();
+    let profile = ConnectionConfig {
+        name: "it-mssql".into(),
+        driver: "sqlserver".into(),
+        dsn: Some(url.clone()),
+        sslmode: "require".into(),
+        ..ConnectionConfig::default()
+    };
+    let (mut app, mut rx) = app_with(profile);
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 30, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    let pending = |a: &App| matches!(&a.tab().results, Results::Rows(rs) if !rs.edit.batch.is_empty());
+    let mut wrong = Vec::new();
+    for (table, texts) in [("zz_twin_values", &short[..]), ("zz_twin_key", &short), ("zz_twin_long", &long)] {
+        for (text, what) in texts.iter().flat_map(|t| ["a number", "the text", "deleted"].map(|w| (t, w))) {
+            // What the server made of it, and with one backslash more.
+            let cut = text.replace("\\\r\n", "").replace("\\\n", "").replace("\\\r", "\r");
+            let twins = [cut, text.replace("\\\r", "\r"), text.replace('\\', "\\\\")];
+            let twins: std::collections::BTreeSet<&String> = twins.iter().filter(|t| *t != text).collect();
+            let row = |t: &str| format!("(CAST(0x{} AS nvarchar(max)), 1)", hex(t));
+            let rows: Vec<String> = twins.iter().map(|t| row(t)).chain([row(text)]).collect();
+            let fill = format!("INSERT INTO dbo.{table} VALUES {}", rows.join(", "));
+            setup(&url, &[&format!("DELETE FROM dbo.{table}"), &fill]).await;
+            // That row alone is in the result.
+            let sql = format!("SELECT k, w FROM dbo.{table} WHERE CAST(k AS varbinary(max)) = 0x{}", hex(text));
+            app.run(vec![sql.clone()]);
+            pump(&mut app, &mut rx, 30, |a| {
+                idle(a)
+                    && a.tab().shown_sql() == sql
+                    && matches!(&a.tab().results, Results::Rows(rs) if rs.rows.len() == 1)
+            })
+            .await;
+            app.focus = Focus::Results;
+            let g = &mut app.tab_mut().grid;
+            (g.row, g.col, g.anchor) = (0, usize::from(what == "a number"), None);
+            match what {
+                "a number" => app.handle_event(Event::Paste("7".into())),
+                "the text" => app.handle_event(Event::Paste("new".into())),
+                _ => app.dispatch(Action::Edit(EditAction::DeleteRow)),
+            }
+            pump(&mut app, &mut rx, 15, pending).await;
+            app.dispatch(Action::Edit(EditAction::Apply));
+            pump(&mut app, &mut rx, 15, |a| a.ask.is_some()).await;
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+            term.draw(|f| datarig_tui::screens::draw(f, &mut app)).unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            key(&mut app, KeyCode::Char('y'));
+            pump(&mut app, &mut rx, 15, idle).await;
+            // Every row as its bytes and its number, by the bytes.
+            let read = format!(
+                "SELECT STRING_AGG(r, ' ') WITHIN GROUP (ORDER BY r) FROM (SELECT CONVERT(varchar(max), \
+                 CAST(k AS varbinary(max)), 2) + '=' + CAST(w AS varchar(10)) AS r FROM dbo.{table}) t"
+            );
+            let mut want: Vec<String> = twins.iter().map(|t| format!("{}=1", hex(t))).collect();
+            want.extend(match what {
+                "a number" => Some(format!("{}=7", hex(text))),
+                "the text" => Some(format!("{}=1", hex("new"))),
+                _ => None,
+            });
+            want.sort();
+            let got = first_value(&url, &read).await.unwrap_or_default().unwrap_or_default();
+            if got.split(' ').collect::<std::collections::BTreeSet<_>>() != want.iter().map(String::as_str).collect() {
+                let end = &text[text.len() - 4..];
+                wrong.push(format!(
+                    "{table}, {what} of a text of {} that ends in {end:?}: {}",
+                    text.len(),
+                    tab_status(&app)
+                ));
+            }
+            if pending(&app) {
+                app.dispatch(Action::Edit(EditAction::Discard));
+                term.draw(|f| datarig_tui::screens::draw(f, &mut app)).unwrap();
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                key(&mut app, KeyCode::Char('y'));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
