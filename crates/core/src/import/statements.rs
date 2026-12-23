@@ -1,7 +1,9 @@
 //! The statements that put the rows of a file into a table: several rows in each ([`Statements`]).
 
 use super::columns::Target;
+use super::json::values::{same_json, same_numbers};
 use super::values::{Checker, Line};
+use crate::driver::ArrayElement;
 
 /// How long a statement grows before the next one starts, where the server takes one so long. A
 /// longer row has one of its own.
@@ -16,9 +18,39 @@ pub struct Statement {
     pub rows: u64,
     /// The table's columns the statement answers, and the text sent for each, a row each.
     pub back: Vec<usize>,
-    sent: Vec<Vec<Option<String>>>,
+    sent: Vec<Vec<Sent>>,
     /// Where each row ends in `sql`, and the line of the file it starts on.
     ends: Vec<(usize, u64)>,
+}
+
+/// What was sent for a value the server alone can judge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// The column's default, whatever it is.
+    Default,
+    Value(Option<String>),
+    /// An array of a JSON file: `1.0` may come back as `1`, and an object with other blanks.
+    Items(String, ArrayElement),
+}
+
+impl Sent {
+    fn is(&self, stored: &Option<String>) -> bool {
+        match (self, stored) {
+            (Sent::Default, _) => true,
+            (Sent::Value(sent), _) => sent == stored,
+            (Sent::Items(sent, ArrayElement::Number), Some(stored)) => same_numbers(sent, stored),
+            (Sent::Items(sent, ArrayElement::Json), Some(stored)) => same_json(sent, stored),
+            (Sent::Items(sent, _), _) => stored.as_ref() == Some(sent),
+        }
+    }
+
+    fn text(&self) -> Option<String> {
+        match self {
+            Sent::Default => None,
+            Sent::Value(sent) => sent.clone(),
+            Sent::Items(sent, _) => Some(sent.clone()),
+        }
+    }
 }
 
 /// A value the server stored as another text than the file has.
@@ -50,9 +82,9 @@ impl Statement {
         for (i, sent) in self.sent.iter().enumerate() {
             for (k, (&column, sent)) in self.back.iter().zip(sent).enumerate() {
                 let got = stored.get(i).and_then(|r| r.get(k));
-                if got != Some(sent) {
+                if !got.is_some_and(|got| sent.is(got)) {
                     let row = self.first + i as u64;
-                    return Err(StoredElse { row, column, sent: sent.clone(), stored: got.cloned().flatten() });
+                    return Err(StoredElse { row, column, sent: sent.text(), stored: got.cloned().flatten() });
                 }
             }
         }

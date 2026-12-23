@@ -2,11 +2,14 @@
 //! before the first one is sent, by the checks of the edits ([`edit::check_new`]).
 
 use super::Row;
-use super::columns::{Mapping, Target};
+use super::columns::{Mapping, Target, TargetColumn};
+use super::json::values::{Put, put, wrapped};
+use super::json::{self, Object};
+use super::statements::Sent;
 use crate::driver::ValueKind;
 use crate::edit::{self, BytesForm, CheckedBy, EditSql, Invalid, TableColumn, Value};
 use crate::sql::dialect::Dialect;
-use crate::sql::plan::json;
+use crate::sql::plan::json::parse_any;
 use std::borrow::Cow;
 
 /// The most problems that are kept to be shown; all are counted.
@@ -25,6 +28,11 @@ pub enum Unfit {
     Invalid(Invalid),
     /// Not JSON.
     NotJson,
+    /// The object lacks the key, and the column has nothing to put there: it needs a value, or the table
+    /// would number this row among the file's own numbers.
+    Missing,
+    /// An array or an object of a JSON file in a column that is of neither.
+    Nested,
     /// The row alone is a statement longer than the server takes.
     RowTooLong { most: usize },
 }
@@ -62,6 +70,21 @@ pub struct Found {
     /// The first few numbers the server may change, and how many there are.
     pub unsure: Vec<Unsure>,
     pub unsure_count: u64,
+    /// Of a JSON file: how many objects lack the key that goes into a column, by the table's column.
+    pub missing: Vec<(usize, u64)>,
+    /// The JSON strings that are JSON themselves, in columns that hold JSON: they stay strings.
+    pub wrapped: u64,
+    /// The first key that no object before had when the columns were chosen.
+    pub late: Option<LateKey>,
+}
+
+/// A key of a JSON file that was not known yet when its keys were matched with the columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LateKey {
+    /// Its place in [`Objects::keys`](super::json::Objects::keys).
+    pub key: usize,
+    pub row: u64,
+    pub line: u64,
 }
 
 /// Why nothing can be imported with a mapping.
@@ -82,7 +105,7 @@ pub struct Line {
     /// `(value, …)`, a value per column that goes into the table.
     pub(super) sql: String,
     /// The text of each value to be read back ([`CheckedBy::Server`]), in the columns' order.
-    pub(super) back: Vec<Option<String>>,
+    pub(super) back: Vec<Sent>,
 }
 
 /// A column of the table that takes values from the file.
@@ -90,8 +113,19 @@ struct Column<'a> {
     /// Its place in the table, and in the file.
     at: usize,
     from: usize,
+    of: &'a TargetColumn,
     column: &'a TableColumn,
     checked_by: CheckedBy,
+    /// It holds JSON, and `true` and `false` are 1 and 0 in it.
+    json: bool,
+    flag: bool,
+}
+
+/// What a row has for a column: the value, what is shown of it, and its line.
+struct Given<'r> {
+    value: Result<Put<'r>, Unfit>,
+    shown: Option<&'r str>,
+    line: u64,
 }
 
 /// Checks the rows of a file one by one against the table, and writes them as SQL.
@@ -102,6 +136,8 @@ pub struct Checker<'a> {
     /// The text of a statement around its rows, and the most bytes one may have.
     around: usize,
     most: Option<usize>,
+    /// The columns of the file that are known.
+    width: usize,
     pub found: Found,
 }
 
@@ -121,10 +157,12 @@ impl<'a> Checker<'a> {
         }
         let column = |(at, from): (usize, usize)| {
             let c = &t.columns[at];
-            Column { at, from, column: &c.column, checked_by: c.checked_by }
+            let json = c.column.kind == ValueKind::Json || c.meta.json;
+            let flag = edit::is_flag(d, &c.column);
+            Column { at, from, of: c, column: &c.column, checked_by: c.checked_by, json, flag }
         };
         let columns: Vec<_> = m.pairs().map(column).collect();
-        let mut out = Self { d, sql, columns, around: 0, most, found: Found::default() };
+        let mut out = Self { d, sql, columns, around: 0, most, width: m.width(), found: Found::default() };
         let (head, tail) = out.around(t).ok_or(NotReady::NoColumn)?;
         out.around = head.len() + tail.len();
         Ok(out)
@@ -154,44 +192,100 @@ impl<'a> Checker<'a> {
 
     /// `row` as SQL, or `None` when it has a problem, which [`Checker::found`] then has.
     pub fn line(&mut self, row: &Row) -> Option<Line> {
+        self.written(row.number, row.line, |c| {
+            // The reader gives every row the width of the first line.
+            let shown = row.values.get(c.from).and_then(Option::as_deref);
+            Given { value: Ok(shown.map_or(Put::Null, |t| Put::Text(t.into()))), shown, line: row.line }
+        })
+    }
+
+    /// [`Checker::line`] for an object of a JSON file, whose keys are the file's columns.
+    pub fn object(&mut self, o: &Object) -> Option<Line> {
+        if self.found.late.is_none() {
+            let late = o.members.iter().find(|m| m.key >= self.width);
+            self.found.late = late.map(|m| LateKey { key: m.key, row: o.number, line: m.line });
+        }
+        let strings = self.columns.iter().filter(|c| c.json).filter_map(|c| o.get(c.from));
+        self.found.wrapped += strings.filter(|m| m.kind == json::Kind::String && wrapped(&o.text(m))).count() as u64;
+        let d = self.d;
+        self.written(o.number, o.line, |c| match o.get(c.from) {
+            None => Given { value: Ok(Put::Default), shown: None, line: o.line },
+            Some(m) => Given { value: put(d, c.column, c.json, c.flag, o, m), shown: Some(o.raw(m)), line: m.line },
+        })
+    }
+
+    fn written<'r>(&mut self, row: u64, line: u64, given: impl Fn(&Column) -> Given<'r>) -> Option<Line> {
         let before = self.found.problem_count;
         let mut cells = Vec::with_capacity(self.columns.len());
         let mut back = Vec::new();
         for c in &self.columns {
-            // The reader gives every row the width of the first line.
-            let text = row.values.get(c.from).and_then(Option::as_deref);
-            let shown =
-                text.map(|t| if c.checked_by == CheckedBy::App { as_shown(self.d, c.column, t) } else { t.into() });
-            if let Err(why) = fits(self.d, c, shown.as_deref()) {
-                self.found.problem(row, Some(c.at), text, why);
-                continue;
-            }
-            self.found.count(self.d, row, c, shown.as_deref());
-            let value = shown.map_or(Value::Null, |t| Value::Text(t.into_owned()));
+            let Given { value, shown, line } = given(c);
+            let server = c.checked_by == CheckedBy::Server;
+            let (value, sent) = match value {
+                Err(why) => {
+                    self.found.problem((row, line), Some(c.at), shown, why);
+                    continue;
+                }
+                Ok(Put::Default) if c.of.required() || c.of.numbered() => {
+                    self.found.problem((row, line), Some(c.at), None, Unfit::Missing);
+                    continue;
+                }
+                Ok(Put::Default) => {
+                    self.found.lacks(c.at);
+                    (Value::Default, Sent::Default)
+                }
+                Ok(Put::Number(n)) => {
+                    cells.push(n.to_string());
+                    if server {
+                        back.push(Sent::Default);
+                    }
+                    continue;
+                }
+                Ok(Put::Items { text, of }) => (Value::Text(text.clone()), Sent::Items(text, of)),
+                Ok(value) => {
+                    let text = if let Put::Text(t) = value { Some(t) } else { None };
+                    let stored = text.as_deref().map(|t| if server { t.into() } else { as_shown(self.d, c.column, t) });
+                    if let Err(why) = fits(self.d, c, stored.as_deref()) {
+                        self.found.problem((row, line), Some(c.at), shown, why);
+                        continue;
+                    }
+                    self.found.count(self.d, (row, line), c, stored.as_deref());
+                    let sent = Sent::Value(text.as_deref().filter(|_| server).map(str::to_string));
+                    (stored.map_or(Value::Null, |t| Value::Text(t.into_owned())), sent)
+                }
+            };
             cells.push(self.sql.value(c.column, &value));
-            if c.checked_by == CheckedBy::Server {
-                back.push(text.map(str::to_string));
+            if server {
+                back.push(sent);
             }
         }
         let sql = format!("({})", cells.join(", "));
         if let Some(most) = self.most.filter(|most| self.around + sql.len() > *most) {
-            self.found.problem(row, None, None, Unfit::RowTooLong { most });
+            self.found.problem((row, line), None, None, Unfit::RowTooLong { most });
         }
-        (self.found.problem_count == before).then_some(Line { row: row.number, line: row.line, sql, back })
+        (self.found.problem_count == before).then_some(Line { row, line, sql, back })
     }
 }
 
 impl Found {
-    fn problem(&mut self, row: &Row, column: Option<usize>, text: Option<&str>, why: Unfit) {
+    fn problem(&mut self, (row, line): (u64, u64), column: Option<usize>, text: Option<&str>, why: Unfit) {
         self.problem_count += 1;
         if self.problems.len() < MOST_PROBLEMS {
             let value = text.map(|t| t.chars().take(MOST_SHOWN).collect());
-            self.problems.push(Problem { row: row.number, line: row.line, column, value, why });
+            self.problems.push(Problem { row, line, column, value, why });
+        }
+    }
+
+    /// An object lacks the key for column `column`.
+    fn lacks(&mut self, column: usize) {
+        match self.missing.iter_mut().find(|(c, _)| *c == column) {
+            Some((_, n)) => *n += 1,
+            None => self.missing.push((column, 1)),
         }
     }
 
     /// What the review says of a value that is taken.
-    fn count(&mut self, d: Dialect, row: &Row, c: &Column, text: Option<&str>) {
+    fn count(&mut self, d: Dialect, (row, line): (u64, u64), c: &Column, text: Option<&str>) {
         let Some(text) = text else {
             self.nulls += 1;
             return;
@@ -199,7 +293,7 @@ impl Found {
         for number in edit::unsure_numbers(d, c.column, text) {
             self.unsure_count += 1;
             if self.unsure.len() < MOST_EXAMPLES {
-                self.unsure.push(Unsure { row: row.number, line: row.line, column: c.at, number });
+                self.unsure.push(Unsure { row, line, column: c.at, number });
             }
         }
     }
@@ -213,7 +307,7 @@ fn fits(d: Dialect, c: &Column, text: Option<&str>) -> Result<(), Unfit> {
         let numbered = matches!(c.column.column.fill, IdentityAlways | IdentityByDefault | AutoIncrement);
         return if c.column.column.not_null || numbered { Err(Unfit::Null) } else { Ok(()) };
     };
-    if c.column.kind == ValueKind::Json && json::parse_any(text).is_err() {
+    if c.column.kind == ValueKind::Json && parse_any(text).is_err() {
         return Err(Unfit::NotJson);
     }
     edit::check_new(d, c.column, text).map_err(Unfit::Invalid)
@@ -232,7 +326,7 @@ fn as_shown<'t>(d: Dialect, c: &TableColumn, text: &'t str) -> Cow<'t, str> {
     shown.map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
-fn boolean(text: &str) -> Option<&'static str> {
+pub(super) fn boolean(text: &str) -> Option<&'static str> {
     let is = |words: [&str; 3]| words.iter().any(|w| text.eq_ignore_ascii_case(w));
     match () {
         () if is(["true", "t", "1"]) => Some("true"),
@@ -242,7 +336,7 @@ fn boolean(text: &str) -> Option<&'static str> {
 }
 
 /// `2026-01-02T10:00:00Z` as `2026-01-02 10:00:00+00`, also with a space before the offset.
-fn instant(text: &str) -> Option<String> {
+pub(super) fn instant(text: &str) -> Option<String> {
     // Between two digits, so that no other text with a `T` is touched.
     let digit = |b: Option<&u8>| b.is_some_and(u8::is_ascii_digit);
     let b = text.as_bytes();

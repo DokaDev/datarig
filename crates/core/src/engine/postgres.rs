@@ -18,7 +18,7 @@ use crate::driver::{
     StorageClass, ValueKind,
 };
 use crate::edit::input::{self, TypeName, stored};
-use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, TableColumn};
+use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, Scalar, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
 use crate::monitor::action::{
@@ -1081,6 +1081,16 @@ impl InputRules for PgInput {
         // Its bytes are not known in another encoding.
         let counted = ty.name != "name" || in_utf8(c);
         if built_in && counted { ty.judged(PG_CHECKED, CheckedBy::Server) } else { CheckedBy::Server }
+    }
+
+    /// It has a type of its own for them.
+    fn flag(&self, _: &TableColumn) -> bool {
+        false
+    }
+
+    /// Never: a column has values of its type only.
+    fn as_number(&self, _: &TableColumn, _: Scalar, _: &str) -> Result<bool, Invalid> {
+        Ok(false)
     }
 
     fn day_ends_at_24(&self) -> bool {

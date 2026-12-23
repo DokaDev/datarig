@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 pub mod hung;
+pub mod json;
 pub mod round;
 pub mod run;
 

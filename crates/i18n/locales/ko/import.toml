@@ -212,3 +212,5 @@
 "import.script_baltic" = "발트어"
 "import.script_vietnamese" = "베트남어"
 "import.script_thai" = "태국어"
+"import.why_missing" = "객체에 이 키가 없고, 이 열에는 값이 필요합니다"
+"import.why_nested" = "배열과 객체는 json 열에만, 배열은 PostgreSQL 배열 열에도 들어갑니다"

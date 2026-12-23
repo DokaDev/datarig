@@ -15,7 +15,7 @@ use crate::driver::{
     ValueKind,
 };
 use crate::edit::input::{self, stored};
-use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, TableColumn};
+use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, Scalar, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{self, Kind, Refused, Rule, SqlCells, SqlColumn};
 use crate::profile::session::Wait;
@@ -356,6 +356,11 @@ fn stored_as_they_come(kind: ValueKind, type_name: &str) -> bool {
     kind == ValueKind::Bytes || (kind == ValueKind::Other && t.is_empty()) || t.eq_ignore_ascii_case("ANY")
 }
 
+/// Whether the declared type `ty` (in upper case) says that its column holds numbers.
+fn says_numbers(ty: &str) -> bool {
+    ["NUM", "DEC", "FIXED", "MONEY", "CURRENCY", "BOOL", "BIT", "YEAR", "JSON"].iter().any(|n| ty.contains(n))
+}
+
 /// Whether a value typed into a cell is a value of its column on SQLite: as the library stores
 /// it (a 64-bit integer, a double, text, a blob). The kinds the library has no storage class
 /// for are refused.
@@ -426,8 +431,7 @@ impl InputRules for SqliteInput {
         if input::float_form(number).is_ok() && number.parse::<f64>().is_ok_and(f64::is_infinite) {
             return Err(input::out_of_range(&type_name()));
         }
-        let numbers = ["NUM", "DEC", "FIXED", "MONEY", "CURRENCY", "BOOL", "BIT", "YEAR", "JSON"];
-        if numbers.iter().any(|n| ty.contains(n)) {
+        if says_numbers(&ty) {
             let rounded = |stored| Err(Invalid::Rounded { type_name: type_name(), stored });
             return stored::sqlite_number(number).map_or(Ok(()), rounded);
         }
@@ -450,6 +454,31 @@ impl InputRules for SqliteInput {
     /// The checks: they work out what the library makes of a value of any type.
     fn checked_by(&self, _: &TableColumn) -> CheckedBy {
         CheckedBy::App
+    }
+
+    /// `TRUE` is 1; the grid shows 0 and 1 of a column declared so as booleans.
+    fn flag(&self, c: &TableColumn) -> bool {
+        c.column.type_name.trim_start().to_ascii_uppercase().starts_with("BOOL")
+    }
+
+    /// A column without a type, a `BLOB` one and `ANY` in a `STRICT` table keep a number as a number and a
+    /// text as a text. One of a type that says nothing of numbers (`STRING`, `DATETIME`, `ANY` elsewhere)
+    /// keeps a number too; that it makes one of a text which reads so is for [`InputRules::other`]. The
+    /// library has no booleans.
+    fn as_number(&self, c: &TableColumn, of: Scalar, s: &str) -> Result<bool, Invalid> {
+        let ty = c.column.checked_type().trim().to_ascii_uppercase();
+        let type_name = || c.column.type_name.clone();
+        match of {
+            _ if !matches!(c.kind, ValueKind::Bytes | ValueKind::Other) => Ok(false),
+            Scalar::Bool => Err(Invalid::NotNumber),
+            Scalar::Text => Ok(false),
+            Scalar::Number if says_numbers(&ty) => Ok(false),
+            Scalar::Number if s.parse::<f64>().is_ok_and(f64::is_infinite) => Err(input::out_of_range(&type_name())),
+            Scalar::Number => {
+                let rounded = |stored| Err(Invalid::Rounded { type_name: type_name(), stored });
+                stored::sqlite_number(s).map_or(Ok(true), rounded)
+            }
+        }
     }
 
     fn day_ends_at_24(&self) -> bool {

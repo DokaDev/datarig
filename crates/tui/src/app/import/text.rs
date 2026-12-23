@@ -171,6 +171,8 @@ impl App {
             (Unfit::Invalid(e), Some(c)) => App::invalid_msg(&c.column, e.clone()),
             (Unfit::Invalid(_), None) => Label::ImportWhyValue.into(),
             (Unfit::NotJson, _) => Label::ImportWhyJson.into(),
+            (Unfit::Missing, _) => Label::ImportWhyMissing.into(),
+            (Unfit::Nested, _) => Label::ImportWhyNested.into(),
             (Unfit::RowTooLong { most }, _) => Msg::ImportWhyRowLong { size: crate::text::human_bytes(*most as u64) },
         };
         self.text_of(m)

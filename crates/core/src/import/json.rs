@@ -8,6 +8,8 @@
 //!
 //! One object is in memory at a time, and the names of all the keys.
 
+pub(super) mod values;
+
 use super::{Charset, MAX_COLUMNS, MAX_ROW_BYTES, Source, State, Whole, Why};
 use crate::sql::plan::json::{hex4, number, skip_ws};
 use std::borrow::Cow;

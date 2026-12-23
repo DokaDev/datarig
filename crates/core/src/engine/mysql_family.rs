@@ -13,7 +13,7 @@ use crate::driver::{
     ColumnMeta, EditFormat, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass, ValueKind,
 };
 use crate::edit::input::{self, TypeName, stored};
-use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, TableColumn};
+use crate::edit::{BitsForm, BytesForm, CheckedBy, Invalid, Scalar, TableColumn};
 use crate::export::keyset::{NotKeyset, expanded};
 use crate::export::{self, Kind, NotWhole, Refused, Rule, SqlCells, SqlColumn, fixed_offset};
 use crate::profile::session::Wait;
@@ -942,6 +942,16 @@ impl InputRules for FamilyInput {
             return CheckedBy::App;
         }
         ty.judged(FAMILY_CHECKED, CheckedBy::Nobody)
+    }
+
+    /// `BOOLEAN` is `tinyint(1)`, and `TRUE` is 1.
+    fn flag(&self, c: &TableColumn) -> bool {
+        c.column.type_name.to_ascii_lowercase().starts_with("tinyint(1)")
+    }
+
+    /// Never: a column has values of its type only.
+    fn as_number(&self, _: &TableColumn, _: Scalar, _: &str) -> Result<bool, Invalid> {
+        Ok(false)
     }
 
     fn day_ends_at_24(&self) -> bool {

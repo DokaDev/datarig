@@ -5,7 +5,7 @@ use crate::driver::{
     ColumnMeta, EditFormat, ExplainFormat, Hierarchy, ReadIn, ServerMessage, SessionRole, SessionValues, StorageClass,
     ValueKind,
 };
-use crate::edit::{BytesForm, CheckedBy, Invalid, TableColumn};
+use crate::edit::{BytesForm, CheckedBy, Invalid, Scalar, TableColumn};
 use crate::export::keyset::NotKeyset;
 use crate::export::{Kind, Refused, SqlCells, SqlColumn};
 use crate::monitor::action::{ActionKind, ActionRoute, ActionTarget, Ask, Denied, NativeError, Via};
@@ -681,6 +681,12 @@ pub trait InputRules: Sync {
     /// JSON the column's type keeps as typed, but for blanks and the order of members; `d`: the
     /// session's dialect.
     fn json(&self, d: Dialect, c: &TableColumn, s: &str) -> Result<(), Invalid>;
+
+    /// [`crate::edit::as_number`].
+    fn as_number(&self, c: &TableColumn, of: Scalar, s: &str) -> Result<bool, Invalid>;
+
+    /// Whether a column of numbers keeps `true` and `false` as 1 and 0 ([`crate::edit::is_flag`]).
+    fn flag(&self, c: &TableColumn) -> bool;
 
     /// A value the other checks take, given to a new row by a session of dialect `d`: whether it is
     /// stored there as typed too.
