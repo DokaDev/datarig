@@ -224,6 +224,10 @@ impl EditSql for Fake {
         WhileOpen::EveryWrite
     }
 
+    fn decided(&self, _: &TableRef, _: Option<&str>, _: Option<&Mark>) -> (Option<String>, Decided) {
+        (None, Decided::Nothing)
+    }
+
     fn number_after(&self, _: &TableRef, _: &StructureColumn) -> Option<String> {
         None
     }

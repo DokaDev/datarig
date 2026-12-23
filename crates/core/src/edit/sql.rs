@@ -185,6 +185,47 @@ pub trait EditSql {
     /// the server number the next row after them; `None` where the server does so by itself, or
     /// does not number `c`.
     fn number_after(&self, t: &TableRef, c: &StructureColumn) -> Option<String>;
+
+    /// The query that says what became of an import into `t` whose commit had no answer, and how its answer is
+    /// read. `key`: the condition that finds the file's first row by a unique key, when it fills one; `mark`:
+    /// what the driver said of the transaction, and who the import's user was. The server may still hold it open and commit it later, so a row
+    /// that is not there says nothing by itself.
+    fn decided(&self, t: &TableRef, key: Option<&str>, mark: Option<&Mark>) -> (Option<String>, Decided);
+}
+
+/// What names an import's transaction to the server afterwards.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark<'a> {
+    /// Its number, or its session's.
+    pub id: &'a str,
+    /// Its session's user, as the server names it.
+    pub user: Option<&'a str>,
+}
+
+/// How the answer to [`EditSql::decided`]'s query is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decided {
+    /// The state of the transaction: `committed`, `aborted` or `in progress`.
+    Status,
+    /// The rows with the key, 1 or 0. It waits while the transaction is open.
+    Waits,
+    /// The rows with the key as they are now: 0 may still become 1.
+    Now,
+    /// Whether the session is still there, 1 or 0; not what became of its rows. NULL for another user, who
+    /// may not see it.
+    Session,
+    /// All rows of the table. It waits while the transaction is open; the number says nothing.
+    WaitsOnly,
+    /// No query says anything.
+    Nothing,
+}
+
+/// [`EditSql::decided`] by the rows with the key as they are now.
+fn key_now(table: &str, key: Option<&str>) -> (Option<String>, Decided) {
+    match key {
+        Some(key) => (Some(format!("SELECT COUNT(*) FROM {table} WHERE {key}")), Decided::Now),
+        None => (None, Decided::Nothing),
+    }
 }
 
 /// What a transaction that puts rows into a table keeps other sessions from ([`EditSql::while_open`]).

@@ -16,7 +16,7 @@
 //! of one of several rows the same in every column is not offered: the library has no way to
 //! pick one in a statement, other than by the rowid.
 
-use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value, WhileOpen};
+use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, key_now};
 use crate::driver::ValueKind;
 use crate::driver::structure::StructureColumn;
 use crate::edit::plan::Where;
@@ -172,6 +172,10 @@ impl EditSql for Sqlite {
 
     fn while_open(&self) -> WhileOpen {
         WhileOpen::EveryWrite
+    }
+
+    fn decided(&self, t: &TableRef, key: Option<&str>, _: Option<&Mark>) -> (Option<String>, Decided) {
+        key_now(&self.table(t), key)
     }
 
     fn number_after(&self, _: &TableRef, _: &StructureColumn) -> Option<String> {

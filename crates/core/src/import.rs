@@ -496,7 +496,11 @@ impl<R: Read> Source<R> {
             _ => false,
         };
         if !starts {
-            self.bad = Some(Why::NotUtf16);
+            // Said by the file's mark, or chosen.
+            self.bad = Some(match self.charset {
+                Charset::ByMark => Why::NotUtf16,
+                chosen => Why::NotIn(chosen),
+            });
         }
         self.raw.drain(..good);
     }

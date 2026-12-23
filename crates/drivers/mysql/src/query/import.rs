@@ -245,6 +245,8 @@ async fn run(
 ) -> Result<(), Stopped> {
     let place = link.guard(None, place(conn, s.dialect, format)).await??;
     plan.same_place(&place.ok_or(DbError::NoResult)?)?;
+    // The server's own number for it: a proxy may have greeted with another.
+    let session: Option<u64> = link.guard(None, conn.query_first("SELECT CONNECTION_ID()")).await??;
     let table = &plan.target.table;
     let mode = link.guard(None, conn.query_first::<String, _>("SELECT @@SESSION.sql_mode LIMIT 1")).await??;
     own(conn, link, &settings(&mode.unwrap_or_default())).await??;
@@ -288,7 +290,7 @@ async fn run(
         return Err(DbError::Cancelled.into());
     }
     rows.commit()?;
-    let _ = env.events.send(DbEvent::ImportCommitting { id: s.request });
+    let _ = env.events.send(DbEvent::ImportCommitting { id: s.request, mark: session.map(|id| id.to_string()) });
     match own(conn, link, COMMIT).await? {
         Err(e) if e.is_fatal() => Err(Stopped::Unknown),
         done => Ok(done?),

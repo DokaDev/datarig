@@ -91,7 +91,18 @@ statement as a whole, so these are the rows of that statement (up to 1,000; SQL 
 the table gave to the rows are not given out again.
 
 If the connection is lost while the server commits, datarig cannot know the outcome and says so: either all rows are in the table,
-or none is. When the file fills a unique key, the report has a query that tells which.
+or none is. **Rows that are not there yet may still come**: while the server has the import's session open, it can
+commit it. Do not import the file again before that is decided. The report has a query for it:
+
+| Server | The query |
+|---|---|
+| PostgreSQL | says what became of the transaction: `committed`, `aborted`, or `in progress`, which is not decided yet. |
+| MySQL, MariaDB, SQL Server | counts the rows with the key of the file's first row, and waits while it is not decided. An error, such as a lock timeout, means the same. |
+| MySQL, MariaDB, when the file fills no unique key | says whether the import's session is still open. NULL means that this user cannot tell, as it may see its own sessions only: run it as the user of the import. |
+| SQL Server, when the file fills no unique key | reads the whole table, which may take long, and answers only once it is decided. |
+
+Without a unique key nothing stops the file from going in twice. Except on PostgreSQL the query then says only when it is
+decided, so look for the rows of the file in the table before you import it again.
 
 The Messages keep the name of the file, the table, the count of rows and the time, never a value of the file.
 

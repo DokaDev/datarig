@@ -45,6 +45,8 @@ pub struct Going {
     pub gate: ImportGate,
     /// The session said that the commit is next.
     pub committing: bool,
+    /// How it named its transaction with that.
+    pub mark: Option<String>,
 }
 
 /// The longest a test waits for the session: an import that never ends fails it.
@@ -90,6 +92,15 @@ impl Going {
         }
     }
 
+    /// Returns once the session said that the commit is next: how it named its transaction.
+    pub async fn said_commit(&mut self) -> Option<String> {
+        loop {
+            if let DbEvent::ImportCommitting { mark, .. } = self.conn.next().await {
+                return mark;
+            }
+        }
+    }
+
     /// The import's one answer. The session ends with it, and says nothing more; only one that was
     /// cancelled before it started may stay.
     pub async fn answer(&mut self) -> Result<u64, ImportFailure> {
@@ -107,9 +118,9 @@ impl Going {
                     answer = Some(result.map_err(|f| *f));
                 }
                 Some(DbEvent::Imported { .. } | DbEvent::Lost { .. }) => panic!("a second end: {ev:?}"),
-                Some(DbEvent::ImportCommitting { id }) => {
+                Some(DbEvent::ImportCommitting { id, mark }) => {
                     assert_eq!(id, self.id);
-                    self.committing = true;
+                    (self.committing, self.mark) = (true, mark);
                 }
                 Some(_) => {}
                 None => return answer.expect("an answer before the session ends"),
@@ -200,7 +211,7 @@ impl Imports<'_> {
         let (tx, rows) = import_channel(gate.clone());
         conn.id += 1;
         conn.session.send(DbCommand::Import { id: conn.id, plan: Box::new(plan), rows });
-        Going { id: conn.id, conn, rows: Some(tx), gate, committing: false }
+        Going { id: conn.id, conn, rows: Some(tx), gate, committing: false, mark: None }
     }
 
     /// Imports `rows` into table `name`, from its check to the answer.
@@ -275,13 +286,9 @@ impl Proxy {
                 let there = tokio::net::TcpStream::connect(&server).await.unwrap();
                 let ((cr, cw), (sr, sw)) = (client.into_split(), there.into_split());
                 count.fetch_add(1, Ordering::SeqCst);
-                let (count, to) =
-                    (count.clone(), forward(cr, sw, ways.0.clone(), Some(commit.clone()), cutting.clone()));
-                tokio::spawn(async move {
-                    to.await;
-                    count.fetch_sub(1, Ordering::SeqCst);
-                });
-                tokio::spawn(forward(sr, cw, ways.1.clone(), None, cutting.clone()));
+                let (at_commit, open) = (Some(commit.clone()), Some(count.clone()));
+                tokio::spawn(forward(cr, sw, ways.0.clone(), at_commit, open, cutting.clone()));
+                tokio::spawn(forward(sr, cw, ways.1.clone(), None, None, cutting.clone()));
             }
         });
         Self { port, to_server, to_client, at_commit, open, cut }
@@ -297,24 +304,39 @@ async fn forward(
     mut to: tokio::net::tcp::OwnedWriteHalf,
     pass: Arc<AtomicBool>,
     at_commit: Option<Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>>,
+    open: Option<Arc<AtomicUsize>>,
     mut cut: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0; 64 << 10];
+    // What a silent line holds: it arrives once the line is back, also from an end that has gone.
+    let (mut held, mut ended) = (Vec::new(), false);
     loop {
+        if pass.load(Ordering::SeqCst) {
+            if !held.is_empty() && to.write_all(&std::mem::take(&mut held)).await.is_err() {
+                return;
+            }
+            if ended {
+                return;
+            }
+        }
         tokio::select! {
             _ = cut.changed() => return,
-            n = from.read(&mut buf) => match n {
+            () = tokio::time::sleep(Duration::from_millis(20)), if ended || !held.is_empty() => {}
+            n = from.read(&mut buf), if !ended => match n {
                 Ok(n) if n > 0 => {
                     if let Some(way) = at_commit.as_ref().and_then(|c| c.lock().unwrap().clone())
                         && buf[..n].windows(7).any(|b| b == b"COMMIT\0")
                     {
                         way.store(false, Ordering::SeqCst);
                     }
-                    if pass.load(Ordering::SeqCst) && to.write_all(&buf[..n]).await.is_err() {
-                        return;
+                    held.extend_from_slice(&buf[..n]);
+                }
+                _ => {
+                    ended = true;
+                    if let Some(open) = &open {
+                        open.fetch_sub(1, Ordering::SeqCst);
                     }
                 }
-                _ => return,
             },
         }
     }
@@ -624,6 +646,7 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     if w.server {
         connection_lost(im, prefix).await;
         line_silent(im, prefix).await;
+        undecided(im, prefix).await;
     }
 }
 
@@ -735,5 +758,87 @@ async fn line_silent(im: &Imports<'_>, prefix: &str) {
             assert!(start.elapsed() < Duration::from_secs(40), "{t}: {} rows", im.rows_in(&t).await);
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+}
+
+/// The line hangs with the commit on its way to the server, which keeps the transaction open; the app leaves.
+/// The query the report gives says that it is not decided, then what the rows say: once the line is back and
+/// brings the commit, or once it is gone and the server rolls back. With a key and without one.
+async fn undecided(im: &Imports<'_>, prefix: &str) {
+    use datarig_core::edit::Decided;
+    let (address, at) = through(&im.server.cfg);
+    let f = format(im.server.format);
+    let mssql = im.server.format == datarig_core::driver::EditFormat::Mssql;
+    // The line comes back after the app left, while it waits, or never.
+    for (back, left) in [(true, true), (true, false), (false, true)] {
+        let t = format!("{prefix}open_{back}_{left}");
+        println!("undecided: {t}");
+        im.new_table(&t).await;
+        let (plan, statements) = im.ready(&t, &rows(10)).await;
+        let proxy = Proxy::to(address.clone()).await;
+        let user = plan.place.user.clone();
+        let mut going = im.start_on(im.open(&at(proxy.port), false).await, plan);
+        going.send(&statements[0]).await;
+        going.settled().await;
+        match im.server.format {
+            datarig_core::driver::EditFormat::Postgres => {
+                *proxy.at_commit.lock().unwrap() = Some(proxy.to_server.clone());
+            }
+            _ => proxy.to_server.store(false, Ordering::SeqCst),
+        }
+        going.end(10).await;
+        let mark = going.said_commit().await;
+        let mark = mark.as_deref().map(|id| datarig_core::edit::Mark { id, user: user.as_deref() });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if left {
+            going.gives_up();
+            going.conn.session.close();
+            while proxy.open.load(Ordering::SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        let key = format!("{} = 1", f.column("n"));
+        let asked = [Some(&*key), None].map(|key| f.decided(&im.table(&t), key, mark.as_ref()));
+        let ask =
+            async |sql: &Option<String>| im.sql(sql.as_deref().expect("a query")).await.remove(0).remove(0).unwrap();
+        for (sql, how) in &asked {
+            let now = tokio::time::timeout(Duration::from_secs(1), ask(sql)).await;
+            match how {
+                Decided::Status => assert_eq!(now.as_deref(), Ok("in progress")),
+                Decided::Session => assert_eq!(now.as_deref(), Ok("1")),
+                Decided::Waits | Decided::WaitsOnly => assert!(now.is_err(), "{sql:?}: {now:?}"),
+                Decided::Now | Decided::Nothing => panic!("{how:?}"),
+            }
+        }
+        match back {
+            true => proxy.to_server.store(true, Ordering::SeqCst),
+            false => proxy.cut(),
+        }
+        // SQL Server may roll back when it finds the end of the connection behind the commit: its rows say what
+        // it did, once it has.
+        let committed = if mssql && left { im.rows_in(&t).await == 11 } else { back };
+        for (sql, how) in &asked {
+            let want = match (how, committed) {
+                (Decided::Status, true) => "committed",
+                (Decided::Status, false) => "aborted",
+                (Decided::Waits, true) => "1",
+                (Decided::WaitsOnly, true) => "11",
+                (Decided::WaitsOnly, false) => "1",
+                _ => "0",
+            };
+            let start = Instant::now();
+            loop {
+                let said = ask(sql).await;
+                if said == want {
+                    break;
+                }
+                // Only one that says that it is not decided changes.
+                assert!(said == "in progress" || (*how == Decided::Session && said == "1"), "{sql:?}: {said}");
+                assert!(start.elapsed() < Duration::from_secs(20), "{sql:?}: {said}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        println!("committed: {committed}");
+        assert_eq!(im.rows_in(&t).await, if committed { 11 } else { 1 });
     }
 }

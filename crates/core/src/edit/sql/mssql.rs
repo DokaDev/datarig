@@ -28,7 +28,7 @@
 //! rows the same in every column is not written (`UPDATE TOP (1)` does not start as the planner
 //! reads a write).
 
-use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value, WhileOpen};
+use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen};
 use crate::driver::ValueKind;
 use crate::driver::structure::StructureColumn;
 use crate::edit::plan::Where;
@@ -248,6 +248,15 @@ impl EditSql for Mssql {
 
     fn while_open(&self) -> WhileOpen {
         WhileOpen::TableReads
+    }
+
+    /// The hint makes the read wait also where the database reads row versions.
+    fn decided(&self, t: &TableRef, key: Option<&str>, _: Option<&Mark>) -> (Option<String>, Decided) {
+        let all = format!("SELECT COUNT_BIG(*) FROM {} WITH (READCOMMITTEDLOCK)", self.table(t));
+        match key {
+            Some(key) => (Some(format!("{all} WHERE {key}")), Decided::Waits),
+            None => (Some(all), Decided::WaitsOnly),
+        }
     }
 
     fn number_after(&self, _: &TableRef, _: &StructureColumn) -> Option<String> {

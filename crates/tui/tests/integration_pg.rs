@@ -4365,7 +4365,16 @@ async fn an_import_behind_a_pooler_leaves_nothing_there() {
     let failure = direct.nothing_in("t", going.answer().await).await;
     assert_eq!(failure.why, ImportError::Db(DbError::Cancelled));
 
-    assert_eq!(pooled.run(plan, &statements).await, Ok(ROWS));
+    // What names the transaction to the server is the one of the server's connection.
+    let mut going = pooled.start(plan).await;
+    for s in &statements {
+        going.send(s).await;
+    }
+    going.end(ROWS).await;
+    let xid = going.said_commit().await.expect("a transaction's id");
+    assert_eq!(going.answer().await, Ok(ROWS));
+    let status = pooled.sql(&format!("SELECT pg_catalog.txid_status({xid})")).await;
+    assert_eq!(status, [[text("committed")]]);
     assert_eq!(direct.rows_in("t").await, ROWS + 1);
     let zones = direct.sql(&format!("SELECT DISTINCT zone FROM {s}.said")).await;
     assert_eq!(zones, [[text("Asia/Seoul")]], "where the statements of the import ran");

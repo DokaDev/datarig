@@ -12,7 +12,7 @@
 //! the same in every column is picked by its physical place, `(tableoid, ctid)`, which holds
 //! across partitions and inheritance.
 
-use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value, WhileOpen};
+use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen, key_now};
 use crate::driver::structure::{ColumnFill, StructureColumn};
 use crate::edit::plan::Where;
 use crate::edit::target::{TableColumn, TableRef};
@@ -191,6 +191,14 @@ impl EditSql for Postgres {
 
     fn while_open(&self) -> WhileOpen {
         WhileOpen::SameKeys { cleanup: true }
+    }
+
+    /// `mark`: the transaction's id.
+    fn decided(&self, t: &TableRef, key: Option<&str>, mark: Option<&Mark>) -> (Option<String>, Decided) {
+        match mark {
+            Some(m) => (Some(format!("SELECT pg_catalog.txid_status({})", m.id)), Decided::Status),
+            None => key_now(&self.table(t), key),
+        }
     }
 
     fn number_after(&self, t: &TableRef, c: &StructureColumn) -> Option<String> {

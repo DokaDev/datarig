@@ -143,7 +143,8 @@ back and asks whether to run it once outside one.
 server (a deferred constraint, a serialisation failure), which then rolls back, with its error.
 A PostgreSQL transaction that had failed is reported as rolled back, never as committed. When
 the connection ends while a commit is on its way, whether it happened is not known, and
-datarig says so: check the data.
+datarig says so: check the data. A change that is not there yet may still come, while the server has
+the lost session open.
 
 ## Editing data
 

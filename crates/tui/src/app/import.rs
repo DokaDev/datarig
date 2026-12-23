@@ -83,6 +83,8 @@ pub struct Run {
     pub committing: bool,
     /// Since when.
     commit_at: Option<Instant>,
+    /// What names its transaction to the server ([`DbEvent::ImportCommitting`]).
+    mark: Option<String>,
     /// The user asked it to stop.
     pub stopping: bool,
     stop_at: Option<Instant>,
@@ -734,6 +736,7 @@ impl App {
             total: checked.whole.rows,
             committing: false,
             commit_at: None,
+            mark: None,
             stopping: false,
             stop_at: None,
             gate,
@@ -758,11 +761,12 @@ impl App {
         match ev {
             DbEvent::ImportPrepared { id: of, result } if Some(of) == id => self.import_prepared(result),
             // Every statement went well: from here on nothing stops it.
-            DbEvent::ImportCommitting { id: of } if Some(of) == id => {
+            DbEvent::ImportCommitting { id: of, mark } if Some(of) == id => {
                 if let Some(i) = self.import.as_deref_mut()
                     && let Some(r) = i.run.as_mut().filter(|_| i.ended.is_none())
                 {
                     (r.committing, r.sent, r.commit_at) = (true, r.total, Some(now));
+                    r.mark = mark;
                     i.focus = Focus::Button(0);
                 }
             }

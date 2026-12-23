@@ -2588,6 +2588,50 @@ async fn an_import_puts_in_every_row_or_none() {
     import_live::run::all_or_none(&im, &words, "t_").await;
 }
 
+/// The query for an import whose commit had no answer, where no key tells: a user who may not see the import's
+/// session gets no 0, which would say that it has ended. Makes schema `zz_it_see_<pid>` and two users.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_another_user_may_not_see_is_not_said_to_have_ended() {
+    use datarig_core::edit::{Decided, Mark, format};
+    use import_live::run::text;
+    let Some((url, admin)) = urls("a_session_another_user_may_not_see_is_not_said_to_have_ended") else { return };
+    let maria = mariadb(&url).await;
+    let pid = std::process::id();
+    let s = format!("zz_it_see_{pid}");
+    let users = [format!("zz_a_{pid}"), format!("zz_b_{pid}")];
+    let mut make = vec![format!("CREATE DATABASE {s} CHARACTER SET utf8mb4"), format!("CREATE TABLE {s}.t (v int)")];
+    let mut undo = vec![format!("DROP DATABASE IF EXISTS {s}")];
+    for u in &users {
+        make.push(format!("CREATE USER '{u}'@'%' IDENTIFIED BY 'zz-It-only-1'"));
+        make.push(format!("GRANT SELECT, INSERT ON {s}.* TO '{u}'@'%'"));
+        undo.push(format!("DROP USER IF EXISTS '{u}'@'%'"));
+    }
+    let _made = Made::make(&admin, &make, &undo).await;
+    let at = admin.rfind('@').unwrap();
+    let urls = users.each_ref().map(|u| format!("mysql://{u}:zz-It-only-1{}", &admin[at..]));
+    let [own, other] = urls.each_ref().map(|u| imports(u, &s, maria, &[]));
+    let root = imports(&admin, &s, maria, &[]);
+    let mut import = own.session().await;
+    let (_, said) = import.run("SELECT CONNECTION_ID(), CURRENT_USER()").await.unwrap();
+    let (id, user) = (said[0][0].clone().unwrap(), said[0][1].clone());
+    let mark = Mark { id: &id, user: user.as_deref() };
+    let (sql, how) = format(own.server.format).decided(&own.table("t"), None, Some(&mark));
+    let sql = sql.unwrap();
+    assert_eq!(how, Decided::Session);
+    assert_eq!(own.sql(&sql).await, [[text(1)]]);
+    assert_eq!(other.sql(&sql).await, [[None]], "it may not see it");
+    assert_eq!(root.sql(&sql).await, [[text(1)]], "it sees every session");
+    import.session.close();
+    let start = std::time::Instant::now();
+    while own.sql(&sql).await != [[text(0)]] {
+        assert!(start.elapsed().as_secs() < 20, "the session has ended");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    for im in [&other, &root] {
+        assert_eq!(im.sql(&sql).await, [[None]]);
+    }
+}
+
 /// What a table of MySQL's or MariaDB's may do to the rows of an import: an engine without
 /// transactions, a trigger that writes to such a table, partitions, a deadlock, a session that is
 /// not strict. Makes schema `zz_it_rules_<pid>`.

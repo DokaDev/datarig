@@ -176,7 +176,7 @@ async fn run(
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;
                 commit()?;
-                s.io.send(DbEvent::ImportCommitting { id });
+                s.io.send(DbEvent::ImportCommitting { id, mark: None });
                 return batch(&mut s.conn, "COMMIT TRANSACTION").await.map_err(|e| {
                     let unknown = ends_session(&e);
                     let mut stopped = Stopped::from(e);

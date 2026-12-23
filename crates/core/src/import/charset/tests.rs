@@ -90,6 +90,11 @@ fn utf_16_without_its_mark_is_read_when_it_is_chosen() {
     assert_eq!(read(&be, 1, Charset::Utf16Be), want);
     // With its own mark too, which is no character of the first name.
     assert_eq!(read(&[b"\xff\xfe", &le[..]].concat(), 1, Charset::Utf16Le), want);
+    // Half a character: the encoding was chosen, so nothing is said of a mark. By the mark it is the file's.
+    let half = [&b"a\0\n\0"[..], b"\x00\xd8b\0"].concat();
+    let refused = |why| Err(ReadError { line: 2, why });
+    assert_eq!(read(&half, 1, Charset::Utf16Le), refused(Why::NotIn(Charset::Utf16Le)));
+    assert_eq!(read(&[b"\xff\xfe", &half[..]].concat(), 1, Charset::ByMark), refused(Why::NotUtf16));
 }
 
 #[test]
