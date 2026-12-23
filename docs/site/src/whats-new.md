@@ -3,6 +3,24 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.60.1 (2026-12-23)
+
+This version closes a PostgreSQL connection on a network that hangs. It stayed open until you quit datarig, even after the app said that it was closed, and a statement that was still running kept its locks on the server. It is closed now 2 seconds after you disconnect or close the tab, 10 seconds after a `Ctrl+C` that nothing answers, and about a minute after a `Ctrl+C` when only that connection hangs. If the server has not taken the cancel by then, datarig sends it again for up to a minute. It does not get through when the network is back later than that, after you quit, or through an SSH tunnel once you disconnected: the statement then keeps its locks until it ends, or until you end it from the Monitor on another connection. No data was stored wrong by this, so there is nothing to check in your tables.
+
+### Fixed
+
+- After an Apply whose result is not known because the connection was lost, `Space d a` keeps the dialog
+  open to read the changes, without its Apply button, and says how to check them. It closed at once.
+- MySQL and MariaDB: the query that asks what became of an import's commit gives its answer a short column
+  name, so that it is in sight at 80 columns.
+- PostgreSQL: on a network that hangs, a connection is closed 2 seconds after you disconnect, and 10
+  seconds after a cancel that nothing answers. It stayed open until you quit, although the app said that it
+  was closed. The cancel of a statement that was still running is sent again for up to a minute, so
+  that its locks go once the network is back.
+- After a disconnect or a closed tab, the app no longer says that the open transaction was rolled back or that the query
+  was cancelled: the server does that once it sees the connection end. When a cancel had no answer, it
+  says that neither could be confirmed.
+
 ## 0.60.0 (2026-12-23)
 
 This version imports a CSV or TSV file into a table you have, on PostgreSQL, MySQL, MariaDB, SQL Server and SQLite: press `I` on the table in the explorer. It also fixes cases where the grid stored a value as another one, or changed another table, and did not tell you, so some of your data is worth checking.
