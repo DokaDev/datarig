@@ -18,7 +18,7 @@ fn a_row_cut_off_with_the_piece_read_is_not_shown() {
 #[test]
 fn a_file_that_is_wrong_at_its_start_says_where() {
     let head = read(b"a,b\n1,2\n3\n", true, ',');
-    assert_eq!((head.rows.len(), head.error.map(|e| e.line)), (1, Some(3)));
+    assert!(matches!((head.rows.len(), head.error), (1, Some(Unread::Text(ReadError { line: 3, .. })))));
     assert!(read(b"", true, ',').error.is_some());
 }
 
@@ -31,11 +31,34 @@ fn a_first_row_longer_than_the_first_piece_is_read() {
     for (name, bytes) in [("utf8", text.into_bytes()), ("utf16", utf16)] {
         let path = std::env::temp_dir().join(format!("datarig-head-{}-{name}.csv", std::process::id()));
         std::fs::write(&path, bytes).unwrap();
-        let options = Options { delimiter: None, header: true, null: None, charset: Charset::ByMark };
+        let options = Options { json: false, delimiter: None, header: true, null: None, charset: Charset::ByMark };
         let head = read_head(&path, &options);
         std::fs::remove_file(&path).unwrap();
         let head = head.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!((head.rows.len(), head.width, head.error), (2, 2, None), "{name}");
-        assert_eq!(head.rows[0].values[1].as_ref().unwrap().len(), long.len() + 1, "{name}");
+        let Shown::Text(value) = &head.rows[0][1] else { panic!("{name}") };
+        assert_eq!(value.len(), long.len() + 1, "{name}");
     }
+}
+
+/// An object, a word or a character that the piece ends in is not wrong: the file goes on. What is wrong
+/// before that is said.
+#[test]
+fn an_object_cut_off_with_the_piece_read_is_not_shown() {
+    let head = |start: &[u8], whole: bool| head_json(start, whole, start.len() as u64, Charset::ByMark);
+    let text = "[{\"a\":1,\"b\":null}, {\"b\":\"\u{d55c}\",\"c\":true}, {\"d\":12.5}]".as_bytes();
+    let all = head(text, true);
+    assert_eq!((all.rows.len(), all.width, &all.error), (3, 4, &None));
+    assert_eq!(all.layout, Layout::Json(Charset::ByMark, Some(Form::Array)));
+    let values = [0, 1, 2, 3].map(|k| all.value(1, k).unwrap().clone());
+    let text_of = |t: &str| Shown::Text(t.into());
+    assert_eq!(values, [Shown::Missing, text_of("\u{d55c}"), text_of("true"), Shown::Missing]);
+    assert_eq!(all.value(0, 1), Some(&Shown::Null));
+    for end in 1..text.len() {
+        let cut = head(&text[..end], false);
+        assert_eq!(cut.error, None, "{end} bytes");
+        assert!(cut.rows.len() <= 3 && cut.rows[..] == all.rows[..cut.rows.len()], "{end} bytes");
+    }
+    let wrong = head(b"[{\"a\":1}, {\"a\":x}, {\"a\"", false);
+    assert!(wrong.rows.len() == 1 && matches!(wrong.error, Some(Unread::Json(NotRead { character: 16, .. }))));
 }

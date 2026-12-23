@@ -13,6 +13,8 @@ use ratatui::layout::Position;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileField {
     Path,
+    /// Delimited text or JSON.
+    Format,
     /// The encoding.
     Charset,
     Delimiter,
@@ -48,6 +50,7 @@ pub enum Hit {
 /// What a list of the import picks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
+    Format,
     Charset,
     Delimiter,
     Null,
@@ -86,6 +89,8 @@ pub enum Between {
 pub struct FileForm {
     pub path: TextInput,
     pub completion: Option<PathCompletion>,
+    /// Chosen to be JSON, or not to be, for files whose names end so; else the end of the name tells.
+    json: Option<(bool, String)>,
     pub charset: Charset,
     pub between: Between,
     pub delimiter: TextInput,
@@ -103,7 +108,11 @@ pub struct FileForm {
 impl FileForm {
     /// The fields shown, in order.
     pub fn fields(&self) -> Vec<FileField> {
-        let mut v = vec![FileField::Path, FileField::Charset, FileField::Delimiter];
+        let mut v = vec![FileField::Path, FileField::Format, FileField::Charset];
+        if self.json() {
+            return v;
+        }
+        v.push(FileField::Delimiter);
         if self.between == Between::Typed {
             v.push(FileField::DelimiterText);
         }
@@ -119,7 +128,22 @@ impl FileForm {
             FileField::Path => Some(&mut self.path),
             FileField::DelimiterText => Some(&mut self.delimiter),
             FileField::NullText => Some(&mut self.null_text),
-            FileField::Charset | FileField::Delimiter | FileField::Header | FileField::Null => None,
+            FileField::Format | FileField::Charset | FileField::Delimiter | FileField::Header | FileField::Null => None,
+        }
+    }
+
+    /// The end of the file's name, in lower case.
+    fn ending(&self) -> String {
+        let path = Path::new(self.path.text().trim());
+        path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+    }
+
+    /// The file is read as JSON.
+    pub fn json(&self) -> bool {
+        let ending = self.ending();
+        match &self.json {
+            Some((json, of)) if *of == ending => *json,
+            _ => matches!(ending.as_str(), "json" | "jsonl" | "ndjson"),
         }
     }
 
@@ -127,15 +151,18 @@ impl FileForm {
     pub(super) fn took(&mut self, head: Result<Head, FileError>) {
         if let Ok(h) = &head
             && h.found
+            && let Layout::Text(format) = &h.layout
         {
-            self.found = Some(h.format.delimiter);
+            self.found = Some(format.delimiter);
         }
         self.head = Some(head);
     }
 
     /// The options as they are, or what is wrong with them.
     fn options(&self) -> Result<Options, (FileField, Label)> {
+        let json = self.json();
         let delimiter = match self.between {
+            _ if json => None,
             Between::Found => None,
             Between::One(c) => Some(c),
             Between::Typed => {
@@ -151,7 +178,7 @@ impl FileForm {
             NullIs::Text => Some(self.null_text.text().to_string()),
             NullIs::Nothing => None,
         };
-        Ok(Options { delimiter, header: !self.no_header, null, charset: self.charset })
+        Ok(Options { json, delimiter, header: !self.no_header, null, charset: self.charset })
     }
 }
 
@@ -302,6 +329,11 @@ impl App {
         let label = |l: Label| self.i18n.label(l).to_string();
         let Some(i) = self.import() else { return (Vec::new(), 0) };
         match what {
+            Choice::Format => {
+                let all = [Label::ImportFormatText, Label::ImportFormatJson].map(label);
+                let all = all.into_iter().enumerate().map(|(k, l)| Entry::new(k, l, String::new())).collect();
+                (all, usize::from(i.form.json()))
+            }
             Choice::Charset => {
                 let entry = |(k, c): (usize, &Charset)| Entry::new(k, self.import_charset(*c), self.import_script(*c));
                 let all = charsets();
@@ -333,9 +365,8 @@ impl App {
             Choice::Column(c) => {
                 let mut v = vec![Entry::new(0, label(Label::ImportNotFilled), String::new())];
                 let Some(h) = i.head() else { return (v, 0) };
-                let first = h.rows.first();
                 v.extend((0..h.width).map(|k| {
-                    let value = first.and_then(|r| r.values.get(k)).map(|v| self.import_value(v.as_deref()));
+                    let value = h.value(0, k).map(|v| self.import_shown(v));
                     let value = value.map(|v| crate::text::clip(&v, 30)).unwrap_or_default();
                     Entry::new(k + 1, self.import_column(k), value)
                 }));
@@ -370,6 +401,7 @@ impl App {
         let Some(i) = self.import.as_deref_mut() else { return };
         match what {
             Choice::Column(c) => return self.import_set(c, k.checked_sub(1)),
+            Choice::Format => i.form.json = Some((k == 1, i.form.ending())),
             Choice::Charset => i.form.charset = charsets().get(k).copied().unwrap_or_default(),
             Choice::Delimiter => {
                 i.form.between = match k.checked_sub(1) {
@@ -395,6 +427,7 @@ impl App {
     /// `Enter`, `Space` (`d` 0), `←` or `→` (`d`) on a field that is no text.
     fn import_field_key(&mut self, f: FileField, d: isize) {
         let what = match f {
+            FileField::Format => Choice::Format,
             FileField::Charset => Choice::Charset,
             FileField::Delimiter => Choice::Delimiter,
             FileField::Null => Choice::Null,

@@ -55,7 +55,7 @@ pub enum SqlPick {
     Open,
     /// Where to save tab `.0` as a file.
     SaveAs(TabId),
-    /// The file to import: CSV or TSV.
+    /// The file to import: CSV, TSV or JSON.
     Import,
 }
 
@@ -93,7 +93,9 @@ impl FilePick {
     pub fn look(self, name: &str) -> KeyLook {
         let ends = |all: &[&str]| all.iter().any(|end| name.to_ascii_lowercase().ends_with(end));
         match self.sql {
-            Some(SqlPick::Import) if ends(&[".csv", ".tsv", ".txt", ".tab"]) => KeyLook::Other,
+            Some(SqlPick::Import) if ends(&[".csv", ".tsv", ".txt", ".tab", ".json", ".jsonl", ".ndjson"]) => {
+                KeyLook::Other
+            }
             Some(SqlPick::Open | SqlPick::SaveAs(_)) if ends(&[".sql"]) => KeyLook::Other,
             Some(_) => KeyLook::Dim,
             None => file_look(self.field, name),

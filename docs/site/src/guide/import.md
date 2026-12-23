@@ -1,7 +1,7 @@
 # Import a file into a table
 
 `I` on a table in the explorer, `Import from a file…` in its menu, or `:import` there opens the
-import: the rows of a CSV or TSV file go into that table. Either **every row of the file goes in, or
+import: the rows of a CSV, TSV or JSON file go into that table. Either **every row of the file goes in, or
 none does**, and a value is **stored as the file has it, or refused** with its row and column.
 
 It does not make a table, and it does not change or skip rows that are there: a key that is taken
@@ -13,13 +13,15 @@ stops the import, with no row kept.
 
 | Option | |
 |---|---|
+| Format | CSV or TSV, or JSON for a name that ends in `.json`, `.jsonl` or `.ndjson`. You can choose the other. |
 | Encoding | UTF-8, or UTF-16 when the file starts with its byte order mark. Any other you choose yourself: see [Encodings](#encodings). |
 | Delimiter | The one of comma, tab, semicolon and `|` that splits the first rows alike is chosen for you. Any other character can be typed. |
 | Header | The first line holds the names of the columns. |
 | NULL is | An empty field without quotes, as a CSV export writes it (`""` is empty text); or a text of your own, such as `NULL` or `\N`; or nothing. |
 
 TSV cannot tell NULL
-from empty text: the option says which an empty field is.
+from empty text: the option says which an empty field is. The last three are for CSV and TSV only: see
+[JSON files](#json-files).
 
 **Columns.** Which column of the file goes into each column of the table. With a header line they are
 matched by name: the same name, or the only one that differs in case alone. Without one they go by their
@@ -37,6 +39,35 @@ the import cannot start. `c` copies the list.
 Without a problem you see the review: warnings first, if there are any, then the connection, its environment,
 the table, the user and the time zone of the session, the table's triggers and the start of the first statement. Only `y` imports;
 `Enter` and `Esc` go back.
+
+## JSON files
+
+A JSON file is an array of objects, or an object on each line (JSON Lines); its first character tells which. An
+object may take several lines. The keys are the columns of the file and are matched with the table's by name.
+
+| In the file | In the table |
+|---|---|
+| a key is missing | the column's default, or NULL without one. Where the column needs a value, or the table numbers its rows, it is a problem. |
+| `null` | NULL |
+| a number | with every digit it has in the file. `1.0` goes into a column of whole numbers as `1`, and `1.5e3` into a decimal one as `1500`, as these are the same numbers. |
+| `true`, `false` | a boolean, or 1 and 0 in a MySQL or MariaDB `tinyint(1)` and a SQLite `BOOLEAN` column |
+| a string | its text, checked as a value of a CSV file is |
+| an array or an object | as it is in the file, into a `json` or `jsonb` column. An array also goes into a PostgreSQL array. Any other column refuses them. |
+
+- The review says for each column **how many rows lack its key** and what they get, before you start.
+- The columns are known from the first 100 rows. When **a key turns up later**, the check reads on to the end and then
+  shows the columns again with all the keys. What you had chosen stays.
+- A file that is not JSON is refused with the row, the line and the character, and with the text around that place
+  on the screen; so are a key that is twice in one
+  object and half of a surrogate pair (`\ud83d` alone). Nothing is repaired.
+- A string in a `json` column stays a string, also when it holds JSON itself: the review counts these, as a
+  file that wraps its JSON twice has them.
+- `NULL` in SQL and `null` in JSON are not told apart in a `json` column: both become NULL.
+- SQLite keeps a number a number and a text a text in a column without a type and in an `ANY` column of a `STRICT`
+  table. A `BLOB` column keeps a number too, and a string there is bytes, written `0x41`. SQLite has no booleans,
+  so these refuse `true` and `false`. A string for a column of another type, `STRING` or `DATETIME` for example,
+  is taken as in a CSV file.
+- One object may have 16 MB at most, and a file may be of any size.
 
 ## Encodings
 

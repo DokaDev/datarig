@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ ╭ Import into shop.users · 2 of 3 Columns ─────────────────────────────────╮  
+│ │                                                                          │─╮
+│▾│ Table column  Type    From the file  First value                         │ │
+│ │ ──────────────────────────────────────────────────────────────────────── │e│
+│ │ id            bigint  id             1                                   │ │
+│ │ email         text    email          1@x                                 │ │
+│ │ name          text    name           Ann 1                               │ │
+│ │ nickname      text    nickname       NULL                                │ │
+│ │ profile       jsonb   profile        {"k": [1, 1.50]}                    │ │
+│ │                                                                          │ │
+│ │ 2 more keys turned up, the first in row 150: plan, seats. Choose where   │ │
+│ │ they go, or leave them out, then check again.                            │ │
+│ │ In brackets: what the table gives a row that lacks the key               │ │
+│ │ Not imported: 2 columns of the file: plan, seats                         │t│
+│ │                                                                          │ │
+│ │ The first rows by the table's columns                                    │ │
+│ │ id │ email │ name  │ nickname │ profile                                  │ │
+│ │ 1  │ 1@x   │ Ann 1 │ NULL     │ {"k": [1, 1.50]}                         │t│
+│ │ 2  │ 2@x   │ Ann 2 │ NULL     │ {"k": [2, 1.50]}                         │ │
+│ │                                                                          │ │
+│ │                  Check the file       Back       Cancel                  │ │
+│ ╰────────────── j/k row · Enter choose · Space skip · Tab next · Esc back ─╯ │
+╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN

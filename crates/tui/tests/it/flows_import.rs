@@ -15,7 +15,7 @@ use datarig_core::driver::{
 use datarig_core::import::StoredElse;
 use datarig_core::sql::dialect::Dialect;
 use datarig_i18n::{Label, Lang};
-use datarig_tui::app::import::{FileField, Focus as Focus_, Report, Step};
+use datarig_tui::app::import::{FileField, Focus as Focus_, Report, Shown, Step};
 use datarig_tui::app::overlay::{ConfirmAction, OverlayKind};
 use datarig_tui::app::{AppEvent, Focus};
 use ratatui::crossterm::event::{KeyCode, MouseButton, MouseEventKind};
@@ -62,7 +62,11 @@ struct Shop {
 
 /// Connected, `shop` open in the explorer, its cursor on the table `users`.
 fn shop(lang: Lang, tag: &str) -> Shop {
-    let home = std::env::temp_dir().join(format!("datarig-import-{}-{tag}", std::process::id()));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // A folder of its own for each call, also for the same `tag`: tests run side by side.
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let n = MADE.fetch_add(1, Ordering::Relaxed);
+    let home = std::env::temp_dir().join(format!("datarig-import-{}-{n}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let mut h = Harness::connected(lang);
@@ -683,8 +687,8 @@ fn a_file_whose_columns_changed_before_a_check_shows_them_again() {
         s.file("users.csv", &people(header, false, "x"));
         s.open(table());
         s.h.type_text("~/users.csv");
-        // Past the encoding and the delimiter.
-        for _ in 0..3 {
+        // Past the format, the encoding and the delimiter.
+        for _ in 0..4 {
             s.h.key(KeyCode::Down);
         }
         if !header {
@@ -705,7 +709,7 @@ fn a_file_whose_columns_changed_before_a_check_shows_them_again() {
         s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
         s.says(other);
         let i = s.h.app.import().unwrap();
-        assert_eq!(i.head().unwrap().rows[0].values[1].as_deref(), Some("Ann 1"), "the file as it is now");
+        assert_eq!(i.head().unwrap().rows[0][1], Shown::Text("Ann 1".into()), "the file as it is now");
         let pairs: Vec<_> = i.mapping.as_ref().unwrap().pairs().take(3).collect();
         let want = if header { [(0, 0), (1, 2), (2, 1)] } else { [(0, 0), (1, 1), (2, 2)] };
         assert_eq!(pairs, want, "header {header}");
@@ -834,6 +838,7 @@ fn the_delimiter_is_found_and_the_options_read_the_file_again() {
     s.h.type_text("~/semi.csv");
     s.h.key(KeyCode::Down);
     s.h.key(KeyCode::Down);
+    s.h.key(KeyCode::Down);
     s.until("the head", |h| h.app.import().unwrap().head().is_some());
     s.says("; semicolon, found in the file");
     // No header line, and the text NULL is NULL.
@@ -847,7 +852,7 @@ fn the_delimiter_is_found_and_the_options_read_the_file_again() {
     s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
     let i = s.h.app.import().unwrap();
     assert_eq!(i.head().unwrap().rows.len(), 2);
-    assert_eq!(i.head().unwrap().rows[0].values[3], None);
+    assert_eq!(i.head().unwrap().rows[0][3], Shown::Null);
     assert_eq!(i.mapping.as_ref().unwrap().pairs().count(), 5, "by place");
 }
 
@@ -896,6 +901,7 @@ fn a_file_that_is_not_utf_8_is_read_in_the_encoding_chosen() {
     s.says("Line 3: bytes that are no text in Windows-874 (TIS-620).");
     choose(&mut s, "korean");
     s.says("\u{ae40}\u{b098}");
+    s.h.key(KeyCode::Up);
     s.h.key(KeyCode::Up);
     s.h.key(KeyCode::Enter);
     assert_eq!(s.step(), Some(Step::Columns));
@@ -1131,4 +1137,244 @@ fn the_screens_fit_in_english() {
 #[test]
 fn the_screens_fit_in_korean() {
     screens(Lang::Ko);
+}
+
+/// [`table`] with no column but `id` that a row must fill.
+fn loose() -> TableStructure {
+    let mut s = table();
+    s.columns.iter_mut().skip(1).for_each(|c| c.not_null = false);
+    s
+}
+
+/// Objects as `many` rows of `users`: every third lacks `name`, the last has `more` before its end.
+fn objects(many: usize, more: &str) -> String {
+    let one = |i: usize| {
+        let name = if i.is_multiple_of(3) { String::new() } else { format!(", \"name\": \"Ann {i}\"") };
+        let more = if i == many { more } else { "" };
+        format!(
+            "{{\"id\": {i}, \"email\": \"{i}@x\"{name}, \"nickname\": null, \"profile\": {{\"k\": [{i}, 1.50]}}{more}}}"
+        )
+    };
+    format!("[{}]", (1..=many).map(one).collect::<Vec<_>>().join(", "))
+}
+
+/// A JSON file goes through the same steps: its keys are the columns, a key that a row lacks gives the
+/// table's default, and the review says how many do before `y`.
+#[test]
+fn a_json_file_goes_through_the_steps() {
+    let mut s = shop(Lang::En, "json");
+    s.columns(loose(), "users.json", &objects(7, ""));
+    assert_eq!(s.h.app.import().unwrap().form.fields(), [FileField::Path, FileField::Format, FileField::Charset]);
+    s.says("name text name Ann 1");
+    s.says("{\"k\": [1, 1.50]}");
+    s.check();
+    s.says("2 rows lack the key \"name\" and get NULL");
+    s.says("7 rows are ready");
+    let (_, plan, rows) = s.start();
+    assert_eq!(plan.filled, [0, 1, 2, 3, 4]);
+    let (statements, end) = taken(&rows);
+    assert_eq!(end, Some(7));
+    assert!(
+        statements[0].contains(
+            "('2', '2@x', 'Ann 2', NULL, '{\"k\": [2, 1.50]}'), ('3', '3@x', DEFAULT, NULL, '{\"k\": [3, 1.50]}')"
+        ),
+        "{statements:?}"
+    );
+}
+
+/// The end of the name says what a file is, until it is chosen; a file of another end is looked at anew.
+#[test]
+fn the_format_is_that_of_the_name_unless_it_is_chosen() {
+    let mut s = shop(Lang::En, "format");
+    s.file("a.txt", "{\"id\":1}\n{\"id\":2}\n");
+    s.open(loose());
+    s.h.type_text("~/a.txt");
+    let json = |s: &Shop| s.h.app.import().unwrap().form.json();
+    assert!(!json(&s));
+    s.h.key(KeyCode::Down);
+    assert_eq!(s.h.app.import().unwrap().focus, Focus_::Field(FileField::Format));
+    s.h.key(KeyCode::Right);
+    assert!(json(&s));
+    s.until("its start", |h| h.app.import().unwrap().head().is_some_and(|h| h.rows.len() == 2));
+    s.says("Format JSON ▾ an object on each line");
+    s.h.key(KeyCode::Up);
+    s.h.type_text(".csv");
+    assert!(!json(&s));
+    (0..8).for_each(|_| s.h.key(KeyCode::Backspace));
+    s.h.type_text(".NDJSON");
+    assert!(json(&s));
+}
+
+/// A key that no object of the start has: every row is read, then all of them are there to choose, what was
+/// chosen before stays, and one named like a column goes there.
+#[test]
+fn a_key_that_turns_up_late_is_shown_before_anything_is_written() {
+    let mut s = shop(Lang::En, "late");
+    let file = (1..=150)
+        .map(|i| match i {
+            120 => "{\"id\":120,\"email\":\"e\",\"other\":1,\"nickname\":\"nick\",\"name\":\"n\"}\n".to_string(),
+            _ => format!("{{\"id\":{i},\"email\":\"e\"}}\n"),
+        })
+        .collect::<String>();
+    s.columns(loose(), "late.jsonl", &file);
+    // `email` is taken out by hand.
+    s.h.key(KeyCode::BackTab);
+    s.h.key(KeyCode::Down);
+    s.h.key(KeyCode::Char(' '));
+    assert_eq!(s.h.app.import().unwrap().mapping.as_ref().unwrap().from(1), None);
+    s.h.key(KeyCode::Tab);
+    s.h.key(KeyCode::Enter);
+    s.until("the columns again", |h| h.app.import().unwrap().step == Step::Columns);
+    s.says("3 more keys turned up, the first in row 120: other, nickname, name. Choose where they go, or leave");
+    let i = s.h.app.import().unwrap();
+    let m = i.mapping.as_ref().unwrap();
+    assert_eq!([0, 1, 2, 3, 4].map(|c| m.from(c)), [Some(0), None, Some(4), Some(3), None]);
+    s.h.key(KeyCode::Tab);
+    s.check();
+    assert!(s.h.app.import().unwrap().ready());
+    s.says("149 rows lack the key \"name\" and get NULL");
+}
+
+/// A file that is no JSON says the row and the character: it may be one line.
+#[test]
+fn an_error_in_a_json_file_has_its_place() {
+    let mut s = shop(Lang::En, "syntax");
+    let file = objects(300, "").replace("\"200@x\"", "200@x");
+    s.columns(loose(), "one.json", &file);
+    s.h.key(KeyCode::Enter);
+    s.until("the check", |h| {
+        !matches!(h.app.import().unwrap().check, None | Some(datarig_tui::app::import::Check::Reading { .. }))
+    });
+    s.says("Nothing was written.");
+    s.says("Row 200, line 1, character");
+    s.says("this is not JSON");
+    // The file around the place, and a mark under it.
+    let screen = s.h.screen(120, 40);
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines.iter().position(|l| l.contains(r#"": 200, "email": 200@x, "name": "Ann 200"#)).expect(&screen);
+    let column = |l: &str, c: char| l.chars().position(|x| x == c);
+    assert_eq!(column(lines[at], '@'), column(lines[at + 1], '^'), "{screen}");
+}
+
+/// A file whose rows each have keys of their own: the first few are named, and how many there are. They may
+/// all be left out.
+#[test]
+fn very_many_late_keys_are_counted() {
+    let mut s = shop(Lang::En, "many-late");
+    let file = (1..=1_100)
+        .map(|i| match i {
+            101.. => format!("{{\"id\":{i},\"email\":\"e\",\"key {i} \\n{}\":1}}\n", "x".repeat(60)),
+            _ => format!("{{\"id\":{i},\"email\":\"e\"}}\n"),
+        })
+        .collect::<String>();
+    s.columns(loose(), "many.jsonl", &file);
+    s.h.key(KeyCode::Enter);
+    s.until("the columns again", |h| h.app.import().unwrap().step == Step::Columns);
+    s.says("1,000 more keys turned up, the first in row 101: key 101 \\nx");
+    let screen = s.h.screen(80, 24);
+    assert!(screen.contains("key 104") && !screen.contains("key 105 \\nx"), "{screen}");
+    s.says("Choose where they go, or leave them out, then check again.");
+    s.h.key(KeyCode::Tab);
+    s.check();
+    assert!(s.h.app.import().unwrap().ready());
+}
+
+/// The review names the first few of the keys that rows lack, each with what the table gives: its default,
+/// or NULL; then how many more there are.
+#[test]
+fn the_review_says_what_rows_without_a_key_get() {
+    let mut s = shop(Lang::En, "lacking");
+    let mut t = loose();
+    t.columns[2].default = Some("now()".into());
+    s.columns(t, "lack.jsonl", "{\"id\":1,\"email\":\"e\",\"name\":\"n\",\"nickname\":\"k\"}\n{\"id\":2}\n");
+    s.check();
+    s.says("1 row lacks the key \"email\" and gets NULL");
+    s.says("1 row lacks the key \"name\" and gets the default now()");
+
+    let mut s = shop(Lang::En, "lacking-many");
+    let mut t = loose();
+    for name in ["a", "b", "c"] {
+        let more = datarig_core::driver::structure::StructureColumn { name: name.into(), ..t.columns[3].clone() };
+        t.columns.push(more);
+    }
+    let all = "{\"id\":1,\"email\":\"e\",\"name\":\"n\",\"nickname\":\"k\",\"a\":\"\",\"b\":\"\",\"c\":\"\"}";
+    s.columns(t, "lack.jsonl", &format!("{all}\n{{\"id\":2}}\n"));
+    s.check();
+    s.says("1 row lacks the key \"a\" and gets NULL");
+    s.says("Rows lack 2 more keys.");
+}
+
+/// What an unknown commit is asked by is what was sent: a number of a JSON file is no text.
+#[test]
+fn an_unknown_commit_is_asked_with_the_value_that_was_sent() {
+    let mut s = shop(Lang::En, "json-unknown");
+    s.columns(loose(), "users.jsonl", "{\"name\":\"x\",\"id\":1.0}\n");
+    s.check();
+    let (id, ..) = s.start();
+    let failure = ImportFailure {
+        why: DbError::Closed.into(),
+        at: None,
+        row: None,
+        taken_alone: false,
+        left: Left::Unknown,
+        lost: true,
+    };
+    s.db(DbEvent::ImportCommitting { id, mark: None });
+    s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+    s.says("\"id\" = '1'");
+}
+
+/// The screens of a JSON file: its format, the columns with keys that rows lack, a key that turns up late, an
+/// error in an array on one line, and the review.
+fn json_screens(lang: Lang) {
+    let shot = |s: &mut Shop, name: &str| {
+        s.h.app.transient = None;
+        for (w, h) in [(120, 40), (80, 24)] {
+            let home = s.home.display().to_string();
+            if lang == Lang::En {
+                remember_english(&format!("import_json_{name}_en_{w}x{h}"), s.h.draw(w, h).backend().buffer());
+                insta::assert_snapshot!(format!("import_json_{name}_{w}x{h}"), s.h.screen(w, h).replace(&home, "~"));
+            } else {
+                check_localized(&format!("import_json_{name}_ko_{w}x{h}"), lang, s.h.draw(w, h).backend().buffer());
+            }
+        }
+    };
+    let tag = if lang == Lang::En { "json-en" } else { "json-ko" };
+    let mut s = shop(lang, tag);
+    s.file("users.json", &objects(150, ", \"plan\": \"pro\", \"seats\": 3"));
+    s.open(loose());
+    s.h.type_text("~/users.json");
+    s.h.key(KeyCode::Down);
+    s.until("the head", |h| h.app.import().unwrap().head().is_some());
+    shot(&mut s, "format");
+    s.h.key(KeyCode::Up);
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    shot(&mut s, "columns");
+    s.h.key(KeyCode::Enter);
+    s.until("the columns again", |h| h.app.import().unwrap().error.is_some());
+    shot(&mut s, "late_key");
+    s.h.key(KeyCode::Tab);
+    s.check();
+    shot(&mut s, "review");
+    let _ = std::fs::remove_dir_all(&s.home);
+
+    let mut s = shop(lang, &format!("{tag}-bad"));
+    s.columns(loose(), "one-line.json", &objects(300, "").replace("\"200@x\"", "200@x"));
+    s.h.key(KeyCode::Enter);
+    s.until("the check", |h| {
+        !matches!(h.app.import().unwrap().check, None | Some(datarig_tui::app::import::Check::Reading { .. }))
+    });
+    shot(&mut s, "error");
+    let _ = std::fs::remove_dir_all(&s.home);
+}
+
+#[test]
+fn the_screens_of_a_json_file_fit_in_english() {
+    json_screens(Lang::En);
+}
+
+#[test]
+fn the_screens_of_a_json_file_fit_in_korean() {
+    json_screens(Lang::Ko);
 }

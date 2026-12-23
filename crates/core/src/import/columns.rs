@@ -204,6 +204,23 @@ impl Mapping {
         Self { from, width }
     }
 
+    /// More columns of the file are known, `names` being all of them now, the ones from before first: what was
+    /// chosen stays, and a new one goes into the column of its name that takes values from none.
+    pub fn grow(&mut self, names: &[String], t: &Target) {
+        let (before, mut all) = (self.width, names.to_vec());
+        self.width = names.len().max(before);
+        let found = loop {
+            match Self::by_name(&all, t) {
+                Ok(m) => break m,
+                // Several have the column's name: none is chosen. A name with a NUL is no column's.
+                Err(same) => same.from.iter().for_each(|k| all[*k] = "\0".into()),
+            }
+        };
+        for (at, from) in self.from.iter_mut().zip(found.from) {
+            *at = at.or(from.filter(|k| *k >= before));
+        }
+    }
+
     /// The column of the file that goes into column `column` of the table.
     pub fn from(&self, column: usize) -> Option<usize> {
         self.from.get(column).copied().flatten()

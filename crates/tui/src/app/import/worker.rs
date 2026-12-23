@@ -6,8 +6,9 @@ use super::*;
 use datarig_core::driver::{Beside, ImportBatch, ImportGate, ImportPlan};
 use datarig_core::edit::format;
 use datarig_core::fault::Fault;
+use datarig_core::import::json::{Form, NotRead, Object, Objects, WhyNot};
 use datarig_core::import::{
-    Charset, Checker, Format, Found, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Whole,
+    Charset, Checker, Format, Found, Line, MAX_ROW_BYTES, Mapping, ReadError, Reader, Row, Statements, Whole, Why,
 };
 use std::collections::VecDeque;
 use std::fs::File;
@@ -47,6 +48,12 @@ pub(super) enum News {
     Checked(Result<Checked, FileError>),
     /// Its start is not the one shown before the check: as it is now.
     Other(Result<Head, FileError>),
+    /// The objects of the file have more keys than its start: all of them, in the file's order, and the row
+    /// of the first new one.
+    Late {
+        keys: Vec<String>,
+        row: u64,
+    },
     /// The rows up to this one are on their way.
     Sent(u64),
     /// The second reading stopped, and why.
@@ -61,6 +68,7 @@ impl std::fmt::Debug for News {
             News::Read(_) => "Read",
             News::Checked(_) => "Checked",
             News::Other(_) => "Other",
+            News::Late { .. } => "Late",
             News::Sent(_) => "Sent",
             News::Stopped(_) => "Stopped",
         })
@@ -75,39 +83,176 @@ pub enum FileError {
     /// It is a folder, a pipe or a device.
     NotAFile,
     /// It cannot be read as the options say.
-    Read(ReadError),
+    Read(Unread),
     /// It is not the file that was checked any more.
     Changed,
     /// The worker ended without an answer.
     Internal,
 }
 
+/// Where the file cannot be read, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unread {
+    Text(ReadError),
+    Json(NotRead),
+}
+
+impl Unread {
+    /// Another encoding may read the file.
+    pub fn of_charset(&self) -> bool {
+        match self {
+            Unread::Text(e) => e.why.of_charset(),
+            Unread::Json(e) => matches!(&e.why, WhyNot::Source(why) if why.of_charset()),
+        }
+    }
+}
+
+/// How the file is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Values with a delimiter between them.
+    Text(Format),
+    /// Objects, put together as said (`None`: there is none).
+    Json(Charset, Option<Form>),
+}
+
+impl Layout {
+    pub fn charset(&self) -> Charset {
+        match self {
+            Layout::Text(f) => f.charset,
+            Layout::Json(charset, _) => *charset,
+        }
+    }
+
+    pub fn is_json(&self) -> bool {
+        matches!(self, Layout::Json(..))
+    }
+}
+
+/// A value of the file as it is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// The object has no such key.
+    Missing,
+    Null,
+    Text(String),
+}
+
 /// The start of the file.
 #[derive(Clone)]
 pub struct Head {
     pub bytes: u64,
-    pub format: Format,
+    pub layout: Layout,
     /// The delimiter was found, not chosen.
     pub found: bool,
+    /// The names in the header line, or the keys of the objects read so far.
     pub names: Option<Vec<String>>,
     /// Its columns.
     pub width: usize,
-    pub rows: Vec<Row>,
+    /// A value per column, as many as were known at the row: a key that comes later is missing.
+    pub rows: Vec<Vec<Shown>>,
     /// Where it can be read no further, when that is this near its start.
-    pub error: Option<ReadError>,
+    pub error: Option<Unread>,
+}
+
+impl Head {
+    /// Value `k` of row `row`.
+    pub fn value(&self, row: usize, k: usize) -> Option<&Shown> {
+        self.rows.get(row).map(|r| r.get(k).unwrap_or(&Shown::Missing))
+    }
+}
+
+/// The rows of a file, whatever it is.
+enum Rows<R> {
+    Text(Reader<R>),
+    Json(Objects<R>),
+}
+
+/// One of them.
+enum Record {
+    Row(Row),
+    Object(Object),
+}
+
+impl<R: Read> Rows<R> {
+    fn new(input: R, layout: &Layout) -> Result<Self, Unread> {
+        Ok(match layout {
+            Layout::Text(f) => Rows::Text(Reader::new(input, f.clone()).map_err(Unread::Text)?),
+            Layout::Json(charset, _) => Rows::Json(Objects::new(input, *charset)),
+        })
+    }
+
+    fn next(&mut self) -> Option<Result<Record, Unread>> {
+        match self {
+            Rows::Text(r) => r.next().map(|r| r.map(Record::Row).map_err(Unread::Text)),
+            Rows::Json(o) => o.next().map(|o| o.map(Record::Object).map_err(Unread::Json)),
+        }
+    }
+
+    fn names(&self) -> Option<&[String]> {
+        match self {
+            Rows::Text(r) => r.names(),
+            Rows::Json(o) => Some(o.keys()),
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        match self {
+            Rows::Text(r) => r.bytes(),
+            Rows::Json(o) => o.bytes(),
+        }
+    }
+
+    fn whole(&self) -> Option<Whole> {
+        match self {
+            Rows::Text(r) => r.whole(),
+            Rows::Json(o) => o.whole(),
+        }
+    }
+}
+
+impl Record {
+    fn line(&self) -> u64 {
+        match self {
+            Record::Row(r) => r.line,
+            Record::Object(o) => o.line,
+        }
+    }
+
+    fn put(&self, c: &mut Checker) -> Option<Line> {
+        match self {
+            Record::Row(r) => c.line(r),
+            Record::Object(o) => c.object(o),
+        }
+    }
+
+    fn shown(&self) -> Vec<Shown> {
+        match self {
+            Record::Row(r) => r.values.iter().map(|v| v.clone().map_or(Shown::Null, Shown::Text)).collect(),
+            Record::Object(o) => {
+                let mut out = Vec::new();
+                for m in &o.members {
+                    if out.len() <= m.key {
+                        out.resize(m.key + 1, Shown::Missing);
+                    }
+                    let null = m.kind == datarig_core::import::json::Kind::Null;
+                    out[m.key] = if null { Shown::Null } else { Shown::Text(o.text(m).into_owned()) };
+                }
+                out
+            }
+        }
+    }
 }
 
 /// A file every row of which was read, and what was found.
 pub struct Checked {
     pub(super) file: Arc<File>,
-    pub(super) format: Format,
+    pub layout: Layout,
     pub whole: Whole,
     pub found: Found,
     /// The start of the first statement, and how many rows a full one has at most.
     pub example: String,
     pub batch: u64,
-    /// The first row's values.
-    pub(super) first: Vec<Option<String>>,
 }
 
 /// The rows of a statement on its way, and the lines they are on: `(first, rows, lines)`.
@@ -164,9 +309,11 @@ impl Out {
     }
 }
 
-/// The options as the dialog has them; `delimiter: None`: to be found.
+/// The options as the dialog has them; `delimiter: None`: to be found. Those of a delimited file say nothing
+/// for one of JSON.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Options {
+    pub(super) json: bool,
     pub(super) delimiter: Option<char>,
     pub(super) header: bool,
     pub(super) null: Option<String>,
@@ -196,13 +343,41 @@ fn read_head(path: &Path, options: &Options) -> Result<Head, FileError> {
         let more = (&file).take(most - start.len() as u64).read_to_end(&mut start);
         more.map_err(|e| FileError::Open(Fault::io_at(&e, path)))?;
         let read = start.len() as u64;
-        let head = head_of(&start, read == bytes, bytes, path, options);
+        let head = match options.json {
+            true => head_json(&start, read == bytes, bytes, options.charset),
+            false => head_of(&start, read == bytes, bytes, path, options),
+        };
         // Its first row may be longer than this piece.
         if !head.rows.is_empty() || read < most || most == MOST_HEAD_BYTES {
             return Ok(head);
         }
         most = (most * 2).min(MOST_HEAD_BYTES);
     }
+}
+
+/// The first objects of a file of `bytes` bytes that starts with `start` (`whole`: which is all of it).
+fn head_json(start: &[u8], whole: bool, bytes: u64, charset: Charset) -> Head {
+    let mut objects = Objects::new(Cursor::new(start), charset);
+    let (mut rows, mut error) = (Vec::new(), None);
+    while rows.len() < HEAD_ROWS {
+        match objects.next() {
+            Some(Ok(o)) => rows.push(Record::Object(o).shown()),
+            // What the piece ends in is not wrong.
+            Some(Err(e))
+                if !whole && matches!(e.why, WhyNot::Unfinished | WhyNot::Source(Why::NotUtf8 | Why::NotUtf16)) =>
+            {
+                break;
+            }
+            Some(Err(e)) => {
+                error = Some(Unread::Json(e));
+                break;
+            }
+            None => break,
+        }
+    }
+    let names = objects.keys().to_vec();
+    let layout = Layout::Json(charset, objects.form());
+    Head { bytes, layout, found: false, width: names.len(), names: Some(names), rows, error }
 }
 
 /// [`head_as`] with the delimiter chosen, or the one found.
@@ -222,16 +397,23 @@ fn head_of(start: &[u8], whole: bool, bytes: u64, path: &Path, options: &Options
 
 /// The first rows of a file of `bytes` bytes that starts with `start` (`whole`: which is all of it).
 fn head_as(start: &[u8], whole: bool, bytes: u64, format: Format) -> Head {
-    let mut out =
-        Head { bytes, format: format.clone(), found: false, names: None, width: 0, rows: Vec::new(), error: None };
+    let mut out = Head {
+        bytes,
+        layout: Layout::Text(format.clone()),
+        found: false,
+        names: None,
+        width: 0,
+        rows: Vec::new(),
+        error: None,
+    };
     let mut reader = match Reader::new(Cursor::new(start), format) {
         Ok(r) => r,
-        Err(e) => return Head { error: Some(e), ..out },
+        Err(e) => return Head { error: Some(Unread::Text(e)), ..out },
     };
     out.names = reader.names().map(<[String]>::to_vec);
     while out.rows.len() < HEAD_ROWS {
         match reader.next() {
-            Some(Ok(row)) => out.rows.push(row),
+            Some(Ok(row)) => out.rows.push(Record::Row(row).shown()),
             // The last row of a piece of the file may be a piece of a row, whether it reads or not.
             None if !whole => {
                 out.rows.pop();
@@ -239,13 +421,13 @@ fn head_as(start: &[u8], whole: bool, bytes: u64, format: Format) -> Head {
             }
             Some(Err(_)) if !whole && reader.bytes() == start.len() as u64 => break,
             Some(Err(e)) => {
-                out.error = Some(e);
+                out.error = Some(Unread::Text(e));
                 break;
             }
             None => break,
         }
     }
-    out.width = out.names.as_ref().map(Vec::len).or(out.rows.first().map(|r| r.values.len())).unwrap_or(0);
+    out.width = out.names.as_ref().map(Vec::len).or(out.rows.first().map(Vec::len)).unwrap_or(0);
     out
 }
 
@@ -277,16 +459,16 @@ impl Job {
 /// The file as it was when the user chose which of its columns goes where.
 pub(super) struct Seen {
     pub(super) options: Options,
-    pub(super) format: Format,
+    pub(super) layout: Layout,
     names: Option<Vec<String>>,
     /// The rows shown: without names only they say which column is which.
-    rows: Vec<Vec<Option<String>>>,
+    rows: Vec<Vec<Shown>>,
 }
 
 impl Seen {
     pub(super) fn new(options: Options, head: &Head) -> Self {
-        let rows = head.rows.iter().take(PREVIEW_ROWS).map(|r| r.values.clone()).collect();
-        Self { options, format: head.format.clone(), names: head.names.clone(), rows }
+        let rows = head.rows.iter().take(PREVIEW_ROWS).cloned().collect();
+        Self { options, layout: head.layout.clone(), names: head.names.clone(), rows }
     }
 }
 
@@ -296,24 +478,23 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
     let read = || {
         let (file, _) = open(path)?;
         let sql = format(job.place.format);
-        let mut reader = Reader::new(&file, seen.format.clone()).map_err(FileError::Read)?;
-        if reader.names() != seen.names.as_deref() {
-            return Ok(None);
+        let mut reader = Rows::new(&file, &seen.layout).map_err(FileError::Read)?;
+        if !seen.layout.is_json() && reader.names() != seen.names.as_deref() {
+            return Ok(Seeing::Other);
         }
         let mut checker = Checker::new(job.place.dialect, &*sql, &job.target, &job.mapping, job.place.most_bytes)
             .map_err(|_| FileError::Internal)?;
         // The first statement, kept to show how the rows are sent.
         let mut first = Some(Statements::new(&checker, &job.target));
-        let (mut example, mut batch, mut values) = (String::new(), 0, None);
+        let (mut example, mut batch) = (String::new(), 0);
         let mut said = Instant::now();
         let mut seen_rows = seen.rows.iter();
-        while let Some(row) = reader.next() {
-            let row = row.map_err(FileError::Read)?;
-            if seen_rows.next().is_some_and(|s| *s != row.values) {
-                return Ok(None);
+        while let Some(record) = reader.next() {
+            let record = record.map_err(FileError::Read)?;
+            if seen_rows.next().is_some_and(|s| *s != record.shown()) {
+                return Ok(Seeing::Other);
             }
-            let line = checker.line(&row);
-            values.get_or_insert(row.values);
+            let line = record.put(&mut checker);
             if let (Some(s), Some(line)) = (first.as_mut(), line)
                 && let Some(statement) = s.push(line)
             {
@@ -328,23 +509,41 @@ pub(super) fn check(t: Teller, path: &Path, seen: &Seen, job: &Job, stop: &Impor
                 }
             }
         }
-        if seen_rows.next().is_some() {
-            return Ok(None);
+        let names = reader.names().unwrap_or_default();
+        // The keys come with the objects: those of the start have to be the ones shown.
+        let same = |seen: &[String]| names.get(..seen.len()) == Some(seen);
+        if seen_rows.next().is_some() || !seen.names.as_deref().is_none_or(same) {
+            return Ok(Seeing::Other);
+        }
+        if let Some(late) = checker.found.late {
+            return Ok(Seeing::Late { keys: names.to_vec(), row: late.row });
         }
         if let Some(statement) = first.and_then(|mut s| s.end()) {
             (example, batch) = (statement.sql.chars().take(EXAMPLE).collect(), statement.rows);
         }
         let whole = reader.whole().ok_or(FileError::Internal)?;
         let found = checker.found;
-        let (file, first) = (Arc::new(file), values.unwrap_or_default());
-        Ok(Some(Checked { file, format: seen.format.clone(), whole, found, example, batch, first }))
+        let file = Arc::new(file);
+        Ok(Seeing::Same(Box::new(Checked { file, layout: seen.layout.clone(), whole, found, example, batch })))
     };
     let news = match read() {
-        Ok(Some(checked)) => News::Checked(Ok(checked)),
-        Ok(None) => News::Other(read_head(path, &seen.options)),
+        Ok(Seeing::Same(checked)) => News::Checked(Ok(*checked)),
+        Ok(Seeing::Late { keys, row }) => News::Late { keys, row },
+        Ok(Seeing::Other) => News::Other(read_head(path, &seen.options)),
         Err(e) => News::Checked(Err(e)),
     };
     t.answer(news);
+}
+
+/// Whether a file that was read is the one that was seen.
+enum Seeing {
+    Same(Box<Checked>),
+    Other,
+    /// It is, and it has more keys further on.
+    Late {
+        keys: Vec<String>,
+        row: u64,
+    },
 }
 
 /// Read the checked file again and send its rows to the session, then its end: only when it is the
@@ -363,7 +562,7 @@ pub(super) fn send(
         file.seek(SeekFrom::Start(0)).map_err(|_| FileError::Changed)?;
         let sql = format(job.place.format);
         let changed = |_| FileError::Changed;
-        let mut reader = Reader::new(file, checked.format.clone()).map_err(changed)?;
+        let mut reader = Rows::new(file, &checked.layout).map_err(changed)?;
         let mut checker = Checker::new(job.place.dialect, &*sql, &job.target, &job.mapping, job.place.most_bytes)
             .map_err(|_| FileError::Internal)?;
         let mut statements = Statements::new(&checker, &job.target);
@@ -386,13 +585,13 @@ pub(super) fn send(
             }
             taken
         };
-        for row in reader.by_ref() {
+        while let Some(record) = reader.next() {
             if gate.stopped() {
                 return Ok(());
             }
-            let row = row.map_err(changed)?;
-            let line = checker.line(&row).ok_or(FileError::Changed)?;
-            lines.push_back(row.line);
+            let record = record.map_err(changed)?;
+            let line = record.put(&mut checker).ok_or(FileError::Changed)?;
+            lines.push_back(record.line());
             if let Some(statement) = statements.push(line)
                 && !hand(statement, &mut lines)
             {

@@ -4557,4 +4557,5 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
     let im = imports(&url, &s, &[]);
     im.sql(&format!("CREATE SCHEMA {s}")).await;
     import_live::round::a_file_comes_back(&im, "t", "varchar(60)", "decimal(12,2)").await;
+    import_live::round::a_json_file_comes_back(&im, "j", "varchar(60)", "decimal(12,2)").await;
 }

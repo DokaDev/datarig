@@ -397,3 +397,30 @@ fn it_takes_what_is_json_and_nothing_else() {
     }
     assert!(taken > 2_000 && not > 2_000, "{taken} taken, {not} not");
 }
+
+/// The text around an error is there for the message, the same whatever the pieces the file comes in
+/// ([`read_most`] compares them), and never in a log.
+#[test]
+fn an_error_has_the_text_around_it() {
+    let near = |text: &str| {
+        let Err(e) = read(text) else { panic!("read: {text:?}") };
+        let said = format!("{e:?}");
+        let near = e.near.unwrap_or_else(|| panic!("{text:?}"));
+        assert!(said.contains("near: Some(Near(..))"), "{said}");
+        (near.before, near.after)
+    };
+    let of = |before: &str, after: &str| (before.to_string(), after.to_string());
+    let long = r#"[{"a": "0123456789", "b": 200@x, "c": "0123456789 0123456789"}]"#;
+    assert_eq!(near(long), of(r#"0123456789", "b": 200"#.split_at(1).1, r#"@x, "c": "0123456789"#));
+    assert_eq!(near("{\"\u{ac00}\": \"\u{ac01}\u{ac02}\"\n x}"), of("{\"\u{ac00}\": \"\u{ac01}\u{ac02}\"\n ", "x}"));
+    // It ends too early: nothing is after it.
+    assert_eq!(near(r#"{"a": 1"#), of(r#"{"a": 1"#, ""));
+    assert_eq!(near(r#"[{"a": 1}, "#), of("", ""));
+    // Between two objects: what is there.
+    assert_eq!(near("{\"a\": 1} {\"a\": 2, \"b\": \"0123456789\"}"), of("", "{\"a\": 2, \"b\": \"01234"));
+    assert_eq!(near("[1, 2]"), of("", "1, 2]"));
+    assert_eq!(near("id,name\n1,x\n"), of("", "id,name\n1,x\n"));
+    // Bytes that are no text have none.
+    let Err(e) = read_most(b"[{\"a\": \"\xff\"}]", Charset::ByMark, MAX_ROW_BYTES) else { panic!("read") };
+    assert_eq!(e.near, None);
+}

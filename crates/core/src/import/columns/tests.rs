@@ -260,3 +260,24 @@ fn the_read_names_every_column_and_returns_no_row() {
         ]
     );
 }
+
+/// Keys that turn up late: what was chosen stays, a new one goes into the free column of its name, and one
+/// from before that was taken out stays out.
+#[test]
+fn new_columns_of_a_file_go_where_nothing_was_chosen() {
+    let t = target(vec![col("a"), col("b"), col("c"), col("d"), col("e")]);
+    let mut m = Mapping::by_name(&names(&["a", "b", "x"]), &t).unwrap();
+    assert!(m.set(1, None, &t) && m.set(2, Some(2), &t));
+    m.grow(&names(&["a", "b", "x", "c", "D", "y", "e", "E"]), &t);
+    // `c` is filled already; of `e` and `E` the very name is the column's.
+    assert_eq!(from(&m, &t), [Some(0), None, Some(2), Some(4), Some(6)]);
+    assert_eq!((m.width(), m.unused()), (8, vec![1, 3, 5, 7]));
+    let mut m = Mapping::by_name(&names(&["a"]), &t).unwrap();
+    m.grow(&names(&["a", "B", "b ", "E", "e", "É"]), &t);
+    assert_eq!(from(&m, &t), [Some(0), Some(1), None, None, Some(4)]);
+    // Two that differ in case only: neither is chosen.
+    let t = target(vec![col("a"), col("name")]);
+    let mut m = Mapping::by_name(&names(&["a"]), &t).unwrap();
+    m.grow(&names(&["a", "NAME", "Name"]), &t);
+    assert_eq!(from(&m, &t), [Some(0), None]);
+}

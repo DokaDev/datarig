@@ -4,11 +4,11 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 ---
 ╭ Explorer ────────────╮ 1 console 1 ×  +                                       
 │  ＋ New connection   │╭ Query · console 1 ───────────────────────────────────╮
-│▾ Connections 1       ││ local-pg / datarig  127.0.0.1:55432                  │
-│ ╭ Import into shop.users · 1 of 3 File ────────────────────────────────────╮e│
-│ │                                                                          │ │
+│▾╭ Import into shop.users · 1 of 3 File ────────────────────────────────────╮ │
+│ │                                                                          │e│
 │ │ Into       datarig / shop.users                                          │ │
 │ │ File       ~/users.csv                                         [Browse…] │ │
+│ │ Format     CSV, TSV ▾                                                    │ │
 │ │ Encoding   UTF-8 or UTF-16 ▾                                             │ │
 │ │ Delimiter  , comma, found in the file ▾                                  │ │
 │ │ Header     [x] the first line holds the column names                     │ │

@@ -12,11 +12,11 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │      ▾ shop                ││  5 FROM shop.orders o                                                                  │
 │        ▾ Tables            ││  6 JOIN shop.users u ON u.id = o.user_id                                               │
 │          ▸ users           ││  7 WHERE o.status = 'paid';                                                            │
-│        ▾ Views             ││  8                                                                                     │
-│         ╭ Import into shop.users · 1 of 3 File ────────────────────────────────────────────────────────────╮         │
+│        ▾╭ Import into shop.users · 1 of 3 File ────────────────────────────────────────────────────────────╮         │
 │         │                                                                                                  │         │
 │         │ Into       datarig / shop.users                                                                  │         │
 │         │ File       ~/users.csv                                                                 [Browse…] │         │
+│         │ Format     CSV, TSV ▾                                                                            │         │
 │         │ Encoding   UTF-8 or UTF-16 ▾                                                                     │         │
 │         │ Delimiter  , comma, found in the file ▾                                                          │         │
 │         │ Header     [x] the first line holds the column names                                             │         │

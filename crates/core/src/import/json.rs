@@ -36,6 +36,33 @@ pub struct NotRead {
     pub line: u64,
     pub character: u64,
     pub why: WhyNot,
+    /// The file's text there; `None` when its bytes are no text, and for an object that is too long,
+    /// whose text is not wrong anywhere.
+    pub near: Option<Near>,
+}
+
+/// The most characters of the file on each side of the place where it cannot be read.
+const NEAR: usize = 20;
+
+/// The file's text around a place. Its `Debug` holds none of it, as that may go into a log.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Near {
+    pub before: String,
+    /// From the character that cannot be read on; empty at the end of the text.
+    pub after: String,
+}
+
+impl Near {
+    fn at(text: &str, at: usize) -> Self {
+        let from = text[..at].char_indices().rev().take(NEAR).last().map_or(at, |(i, _)| i);
+        Near { before: text[from..at].into(), after: text[at..].chars().take(NEAR).collect() }
+    }
+}
+
+impl std::fmt::Debug for Near {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Near(..)")
+    }
 }
 
 /// Why a file cannot be read. None of them holds a value of the file.
@@ -199,9 +226,16 @@ impl<R: Read> Objects<R> {
         })
     }
 
-    /// `why` at the next character.
-    fn here(&self, why: WhyNot) -> NotRead {
-        NotRead { row: self.rows + 1, line: self.line, character: self.character, why }
+    /// `why` at the next character, between two objects: what is there is read on for the message.
+    fn here(&mut self, why: WhyNot) -> NotRead {
+        let (row, line, character) = (self.rows + 1, self.line, self.character);
+        let mut after = String::new();
+        while after.chars().count() < NEAR && self.fill().is_ok_and(|more| more) {
+            let rest = &self.text[self.at..];
+            after.extend(rest.chars().take(NEAR - after.chars().count()));
+            self.at = self.text.len();
+        }
+        NotRead { row, line, character, why, near: Some(Near { before: String::new(), after }) }
     }
 
     /// Read on past `text`.
@@ -216,7 +250,13 @@ impl<R: Read> Objects<R> {
         }
         self.at = 0;
         let more = self.source.more(&mut self.text);
-        more.map_err(|why| self.here(WhyNot::Source(why)))
+        more.map_err(|why| NotRead {
+            row: self.rows + 1,
+            line: self.line,
+            character: self.character,
+            why: WhyNot::Source(why),
+            near: None,
+        })
     }
 
     /// The next character that is no space, which is not read yet, and whether a line ended before it.
@@ -309,13 +349,13 @@ impl<R: Read> Objects<R> {
         };
         let place = |at: usize, why| {
             let (line, character) = after(&text[..at], line, character);
-            NotRead { row: number, line, character, why }
+            NotRead { row: number, line, character, why, near: Some(Near::at(&text, at)) }
         };
         let members = match members(&text, line, number, &mut self.keys) {
             Ok(members) if whole => members,
             // What is wrong with it is said rather than that it does not end.
             Err((at, why)) if at < text.len() => return Err(place(at, why)),
-            _ if self.at < self.text.len() => return Err(place(0, WhyNot::TooLong)),
+            _ if self.at < self.text.len() => return Err(NotRead { near: None, ..place(0, WhyNot::TooLong) }),
             _ => return Err(place(text.len(), WhyNot::Unfinished)),
         };
         self.passed(&text);

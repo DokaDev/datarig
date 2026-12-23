@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/it/flows_import.rs
+expression: "s.h.screen(w, h).replace(&home, \"~\")"
+---
+╭ ╭ Import into shop.users · 1 of 3 File ────────────────────────────────────╮  
+│ │                                                                          │─╮
+│▾│ Into       datarig / shop.users                                          │ │
+│ │ File       ~/users.json                                        [Browse…] │e│
+│ │ Format     JSON ▾   an array of objects                                  │ │
+│ │ Encoding   UTF-8 or UTF-16 ▾                                             │ │
+│ │                                                                          │ │
+│ │ The start of the file · 13 KB · 5 columns                                │ │
+│ │ id │ email │ name      │ nickname │ profile                              │ │
+│ │ 1  │ 1@x   │ Ann 1     │ NULL     │ {"k": [1, 1.50]}                     │ │
+│ │ 2  │ 2@x   │ Ann 2     │ NULL     │ {"k": [2, 1.50]}                     │ │
+│ │ 3  │ 3@x   │ (missing) │ NULL     │ {"k": [3, 1.50]}                     │ │
+│ │ 4  │ 4@x   │ Ann 4     │ NULL     │ {"k": [4, 1.50]}                     │ │
+│ │ 5  │ 5@x   │ Ann 5     │ NULL     │ {"k": [5, 1.50]}                     │t│
+│ │ 6  │ 6@x   │ (missing) │ NULL     │ {"k": [6, 1.50]}                     │ │
+│ │ 7  │ 7@x   │ Ann 7     │ NULL     │ {"k": [7, 1.50]}                     │ │
+│ │ 8  │ 8@x   │ Ann 8     │ NULL     │ {"k": [8, 1.50]}                     │ │
+│ │ 9  │ 9@x   │ (missing) │ NULL     │ {"k": [9, 1.50]}                     │t│
+│ │ 10 │ 10@x  │ Ann 10    │ NULL     │ {"k": [10, 1.50]}                    │ │
+│ │ 11 │ 11@x  │ Ann 11    │ NULL     │ {"k": [11, 1.50]}                    │ │
+│ │                                                                          │ │
+│ │                            Next       Cancel                             │ │
+╰─╰───── Tab/↑↓ field · ←→ change · Ctrl+O browse · Enter next · Esc cancel ─╯─╯
+ NORMAL  local-pg │ Connected to local-pg                                    EN
