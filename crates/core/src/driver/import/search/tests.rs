@@ -60,15 +60,16 @@ fn no_row_is_named_when_a_try_does_not_say_which() {
     let p = plan(ColumnFill::Default);
     let mut s = search(&p, 100).unwrap();
     while s.next().is_some() {
+        assert!(!s.taken_alone());
         s.answer(Tried::Taken);
     }
-    assert_eq!(s.found(), None);
+    assert_eq!((s.found(), s.taken_alone()), (None, true));
     for other in [refused("key 8"), Tried::Failed] {
         let mut s = search(&p, 100).unwrap();
         s.answer(Tried::Taken);
         s.answer(refused("key 7"));
         s.answer(other);
-        assert_eq!((s.next(), s.found()), (None, None));
+        assert_eq!((s.next(), s.found(), s.taken_alone()), (None, None, false));
     }
 }
 

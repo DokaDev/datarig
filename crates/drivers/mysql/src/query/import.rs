@@ -221,9 +221,11 @@ pub(super) async fn import(
                 _ => Left::Nothing,
             };
             let mut failure = count.failed(why, left);
-            if let Some(search) = Some(()).filter(|()| clean && failure.row.is_none()).and_then(|()| count.search()) {
+            if let Some(mut search) = Some(()).filter(|()| clean && failure.row.is_none()).and_then(|()| count.search())
+            {
                 let _ = env.events.send(DbEvent::ImportSearching { id });
-                failure.row = searched(conn, link, env, search).await;
+                searched(conn, link, env, &mut search).await;
+                failure.searched(&search);
             }
             answer(Err(failure))
         }
@@ -250,9 +252,9 @@ fn refusal(e: &mysql_async::Error) -> Option<String> {
     }
 }
 
-/// The row the server refused, and its line. A connection that ends under it, or does not answer in
+/// Looks for the row the server refused. A connection that ends under it, or does not answer in
 /// time, is cut: the import is rolled back whatever comes of it.
-async fn searched(conn: &mut Conn, link: &mut Link, env: &Env<'_>, mut search: RowSearch) -> Option<(u64, u64)> {
+async fn searched(conn: &mut Conn, link: &mut Link, env: &Env<'_>, search: &mut RowSearch) {
     while let Some(sql) = search.next().filter(|_| !env.asked.asked() && !link.tainted()) {
         let attempt = async {
             if own(conn, link, START).await?.is_err() {
@@ -271,11 +273,10 @@ async fn searched(conn: &mut Conn, link: &mut Link, env: &Env<'_>, mut search: R
             Ok(Ok(tried)) => search.answer(tried),
             Ok(Err(_)) | Err(_) => {
                 link.cut();
-                return None;
+                return;
             }
         }
     }
-    search.found()
 }
 
 #[allow(clippy::too_many_arguments)]

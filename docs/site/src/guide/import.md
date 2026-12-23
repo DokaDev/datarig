@@ -95,7 +95,8 @@ The report names the rows of the whole statement instead (up to 1,000; SQL Serve
 the wrong one, or where a try could do more than a rollback undoes:
 
 - the table has a trigger, or a foreign key to itself;
-- the rows are taken when they are sent again: often a row further up in the file has the same key;
+- the rows are taken when they are sent again: an earlier row of the file may have the same key, which the
+  report says then;
 - what was wrong was not a row, such as a lock, a missing right, or a constraint checked at the commit.
 
 Numbers that the table gave to the rows are not given out again.

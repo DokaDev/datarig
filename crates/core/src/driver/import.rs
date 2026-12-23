@@ -285,7 +285,7 @@ impl ImportCount {
         let at = self.at.as_ref();
         // A statement of one row says which row it is.
         let row = at.filter(|s| s.rows == 1).and_then(|s| s.place(0));
-        ImportFailure { why, at: at.map(|s| (s.first, s.rows)), row, left, lost: false }
+        ImportFailure { why, at: at.map(|s| (s.first, s.rows)), row, taken_alone: false, left, lost: false }
     }
 }
 
@@ -297,15 +297,23 @@ pub struct ImportFailure {
     pub at: Option<(u64, u64)>,
     /// The one row of them the server refused, and its line, where that is known.
     pub row: Option<(u64, u64)>,
+    /// The server took all of them when they were sent again without the ones before: what they were
+    /// refused for may be in an earlier row of the file, such as the same key.
+    pub taken_alone: bool,
     pub left: Left,
     /// The connection ended under it: neither the file nor the table was refused.
     pub lost: bool,
 }
 
 impl ImportFailure {
+    /// What `search` found of the rows it stopped at.
+    pub fn searched(&mut self, search: &RowSearch) {
+        (self.row, self.taken_alone) = (search.found(), search.taken_alone());
+    }
+
     /// It stopped for `why` before a row was sent.
     pub fn before(why: ImportError) -> Self {
-        Self { why, at: None, row: None, left: Left::Nothing, lost: false }
+        Self { why, at: None, row: None, taken_alone: false, left: Left::Nothing, lost: false }
     }
 }
 

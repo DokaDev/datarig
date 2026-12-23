@@ -227,9 +227,10 @@ pub(super) async fn import(
             // Refused or not sent, the server rolls back as the connection ends.
             let undone = link.guard(None, client.batch_execute("ROLLBACK")).await?;
             let mut failure = count.failed(why, Left::Nothing);
-            if let Some(search) = undone.ok().filter(|()| failure.row.is_none()).and_then(|()| count.search()) {
+            if let Some(mut search) = undone.ok().filter(|()| failure.row.is_none()).and_then(|()| count.search()) {
                 let _ = env.events.send(DbEvent::ImportSearching { id });
-                failure.row = searched(client, link, env, search).await;
+                searched(client, link, env, &mut search).await;
+                failure.searched(&search);
             }
             Ok(Err(failure))
         }
@@ -249,9 +250,9 @@ fn refusal(e: &Error) -> Option<String> {
     of_a_row.then(|| format!("{code} {} {} {detail}", e.message(), e.constraint().unwrap_or_default()))
 }
 
-/// The row the server refused, and its line. A connection that ends under it, or does not answer in
+/// Looks for the row the server refused. A connection that ends under it, or does not answer in
 /// time, is closed: the import is rolled back whatever comes of it.
-async fn searched(client: &Client, link: &mut Link, env: &Env<'_>, mut search: RowSearch) -> Option<(u64, u64)> {
+async fn searched(client: &Client, link: &mut Link, env: &Env<'_>, search: &mut RowSearch) {
     let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
     while let Some(sql) = search.next().filter(|_| !env.cancel.asked()) {
         let mut all = vec!["BEGIN".to_string(), wait.clone()];
@@ -270,11 +271,10 @@ async fn searched(client: &Client, link: &mut Link, env: &Env<'_>, mut search: R
             Ok(Ok(tried)) => search.answer(tried),
             Ok(Err(_)) | Err(_) => {
                 link.close();
-                return None;
+                return;
             }
         }
     }
-    search.found()
 }
 
 /// The plan of an `INSERT` into the columns the rows of `plan` fill. Planning works out the default of any other

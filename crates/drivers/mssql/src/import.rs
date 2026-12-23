@@ -150,7 +150,7 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
     {
         s.io.send(DbEvent::ImportSearching { id });
         asks = searched(s, &mut search).await;
-        failure.row = search.found();
+        failure.searched(&search);
     }
     if let Some(t) = numbered.filter(|_| asks) {
         let _ = batch(&mut s.conn, &format!("{UNDO}; SET IDENTITY_INSERT {t} OFF")).await;

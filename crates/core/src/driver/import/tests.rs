@@ -123,7 +123,10 @@ fn rows_count_once_the_server_counted_them() {
     assert_eq!(c.answered(2, &[]), Err(short.clone()));
     assert_eq!(c.rows(), 0);
     let failure = c.failed(short.clone(), Left::Nothing);
-    assert_eq!(failure, ImportFailure { why: short, at: Some((1, 3)), row: None, left: Left::Nothing, lost: false });
+    assert_eq!(
+        failure,
+        ImportFailure { why: short, at: Some((1, 3)), row: None, taken_alone: false, left: Left::Nothing, lost: false }
+    );
     c.answered(3, &[]).unwrap();
     assert_eq!((c.rows(), c.end(3), c.end(4)), (3, Ok(()), Err(ImportError::Source)));
     assert_eq!(c.failed(ImportError::Source, Left::Nothing).at, None);

@@ -241,8 +241,14 @@ const NO_ANSWER: Duration = Duration::from_secs(10);
 
 /// The commit was sent, and nobody waits for its answer any more.
 fn unknown() -> Report {
-    let failure =
-        ImportFailure { why: ImportError::Db(DbError::Closed), at: None, row: None, left: Left::Unknown, lost: true };
+    let failure = ImportFailure {
+        why: ImportError::Db(DbError::Closed),
+        at: None,
+        row: None,
+        taken_alone: false,
+        left: Left::Unknown,
+        lost: true,
+    };
     Report::Failed { failure: Box::new(failure), source: None, lines: None }
 }
 

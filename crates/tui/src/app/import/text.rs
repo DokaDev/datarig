@@ -502,6 +502,9 @@ impl App {
                 let error = self.db_error_text(e);
                 error.lines().for_each(|w| l.text(escape_controls(w), Look::Code));
                 l.blank();
+                if f.taken_alone {
+                    l.say(Label::ImportEarlierRow, Look::Plain);
+                }
                 l.say(if f.lost { Label::ImportLostAgain } else { Label::ImportCorrect }, Look::Plain);
             }
             ImportError::Source => {

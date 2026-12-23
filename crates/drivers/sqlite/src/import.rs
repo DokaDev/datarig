@@ -13,7 +13,7 @@ use crate::session::{Next, Served};
 use crate::values;
 use datarig_core::driver::{
     Beside, DbError, DbEvent, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left, Tried,
+    ImportPlace, ImportPlan, ImportRows, Left, RowSearch, Tried,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
@@ -70,9 +70,15 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
         run(s, id, plan, rows, &mut count).map(|()| count.rows()).map_err(|why| {
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
-            let failure = count.failed(why, Left::Nothing);
-            let row = failure.row.or_else(|| if s.conn.is_autocommit() { search(s, id, &mut count) } else { None });
-            ImportFailure { row, ..failure }
+            let mut failure = count.failed(why, Left::Nothing);
+            if s.conn.is_autocommit()
+                && failure.row.is_none()
+                && let Some(mut rows) = count.search()
+            {
+                search(s, id, &mut rows);
+                failure.searched(&rows);
+            }
+            failure
         })
     };
     s.send(DbEvent::Imported { id, result: result.map_err(Box::new) });
@@ -100,12 +106,11 @@ fn stopped_after(conn: &Connection, left: Duration) -> std::io::Result<Sender<()
     Ok(goes_on)
 }
 
-/// The row the library refused, and its line, looked for once everything is rolled back. The session ends
+/// Looks for the row the library refused, once everything is rolled back. The session ends
 /// after it: a rollback that is stopped too is made up for as the connection closes.
-fn search(s: &Served<'_>, id: u64, count: &mut ImportCount) -> Option<(u64, u64)> {
-    let mut search = count.search()?;
+fn search(s: &Served<'_>, id: u64, search: &mut RowSearch) {
     s.send(DbEvent::ImportSearching { id });
-    let _goes_on = stopped_after(s.conn, search.left()).ok()?;
+    let Ok(_goes_on) = stopped_after(s.conn, search.left()) else { return };
     while let Some(sql) = search.next().filter(|_| !s.mark.asked() && !s.dropped()) {
         let begun = s.conn.busy_timeout(search.left().min(IMPORT_LOCK_WAIT));
         let tried = match begun.and_then(|()| s.conn.execute_batch("BEGIN IMMEDIATE")) {
@@ -118,7 +123,6 @@ fn search(s: &Served<'_>, id: u64, count: &mut ImportCount) -> Option<(u64, u64)
         let _ = s.conn.execute_batch("ROLLBACK");
         search.answer(if s.conn.is_autocommit() { tried } else { Tried::Failed });
     }
-    search.found()
 }
 
 fn run(

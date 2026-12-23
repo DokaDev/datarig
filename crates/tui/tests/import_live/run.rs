@@ -791,6 +791,7 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
             broken(&mut file[bad as usize - 1]);
             let (failure, searched) = run(&file).await;
             assert_eq!((failure.row, searched), (Some((bad, bad)), true), "{what}: {failure:?}");
+            assert!(!failure.taken_alone);
         }
     }
     // In the first statement, which SQL Server gets before the table is read.
@@ -810,7 +811,7 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     assert_eq!(run(&twice).await.0.row, Some((last, last)));
     twice[last as usize - 1][0] = text(1);
     let (failure, searched) = run(&twice).await;
-    assert_eq!((failure.row, searched), (None, true), "{failure:?}");
+    assert_eq!((failure.row, failure.taken_alone, searched), (None, true, true), "{failure:?}");
 
     // The table numbers the rows, with other numbers for every try: PostgreSQL's words have them.
     let t = format!("{prefix}refused_numbers");
