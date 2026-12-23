@@ -6,7 +6,9 @@ use rusqlite::ErrorCode;
 
 use crate::open::PathRefused;
 
-/// A statement's failure. An interrupted statement is a cancel ([`DbError::Cancelled`]); a file
+/// A statement's failure. An interrupted statement is a cancel ([`DbError::Cancelled`]), also when the
+/// library has only the words for it: it gives its general error when the interrupt comes while it makes a
+/// function such as `pragma_table_xinfo` known to the connection. A file
 /// another connection holds locked past the session's wait is a lock wait timeout
 /// ([`DbError::LockTimeout`]); anything else (a read-only file, a damaged one, one that is not
 /// a database, a statement the library refuses) is the library's message.
@@ -15,7 +17,10 @@ pub(crate) fn db_error(e: rusqlite::Error) -> DbError {
         rusqlite::Error::SqliteFailure(f, _) => Some(f.code),
         _ => None,
     };
+    let in_words = matches!(&e, rusqlite::Error::SqliteFailure(f, Some(text))
+        if f.extended_code == rusqlite::ffi::SQLITE_ERROR && text == "interrupted");
     match code {
+        _ if in_words => DbError::Cancelled,
         Some(ErrorCode::OperationInterrupted) => DbError::Cancelled,
         Some(ErrorCode::DatabaseBusy) => DbError::LockTimeout(e.to_string()),
         _ => DbError::Server(e.to_string().into()),
