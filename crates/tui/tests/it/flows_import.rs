@@ -62,7 +62,11 @@ struct Shop {
 
 /// Connected, `shop` open in the explorer, its cursor on the table `users`.
 fn shop(lang: Lang, tag: &str) -> Shop {
-    let home = std::env::temp_dir().join(format!("datarig-import-{}-{tag}", std::process::id()));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // A folder of its own for each call, also for the same `tag`: tests run side by side.
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let n = MADE.fetch_add(1, Ordering::Relaxed);
+    let home = std::env::temp_dir().join(format!("datarig-import-{}-{n}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let mut h = Harness::connected(lang);

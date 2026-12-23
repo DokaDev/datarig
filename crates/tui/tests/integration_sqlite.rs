@@ -9,6 +9,7 @@ use datarig_tui::app::{App, AppEvent, Startup};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -25,8 +26,11 @@ mod stored_live;
 struct Scratch(PathBuf);
 
 impl Scratch {
+    /// A folder of its own for each call, also for the same `tag`: tests run side by side.
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("datarig-tui-sqlite-{}-{tag}", std::process::id()));
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("datarig-tui-sqlite-{}-{n}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Self(dir)
@@ -1648,7 +1652,7 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
 /// of the same columns, are the same there, value for value and kind for kind; its export is the same file.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_json_file_brings_each_value_back_as_the_kind_it_was() {
-    let dir = Scratch::new("import-round");
+    let dir = Scratch::new("import-round-kinds");
     let columns = "id INTEGER PRIMARY KEY, u, b BLOB, n NUMERIC, d DECIMAL(10,2), ok BOOLEAN, t TEXT, r REAL";
     let path = dir.db(&format!(
         "CREATE TABLE a({columns}); CREATE TABLE b({columns});
