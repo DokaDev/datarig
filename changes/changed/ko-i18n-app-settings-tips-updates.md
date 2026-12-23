@@ -1,0 +1,1 @@
+- Revised Korean UI phrasing for app prompts, settings, tips, and update notices.
