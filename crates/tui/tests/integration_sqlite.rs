@@ -1495,9 +1495,12 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
     }
     import_live::json::missing_keys_are_defaults(&im, "a", "text DEFAULT CURRENT_TIMESTAMP").await;
     // A default is what the library gives a row that leaves the column out, however it is written.
+    // `v` and `n` are columns, too, whose values are not meant.
     let defaults = [
         "bare",
         "random",
+        "n",
+        "\"n\"",
         "[a b]",
         "`b``t`",
         "\"d q\"",
@@ -1517,8 +1520,20 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
         let file = "{\"n\":1}\n{\"n\":2,\"v\":\"x\"}";
         assert_eq!(import_live::json::import(&im, &name, file).await, Ok(2), "{default}");
         im.sql(&format!("INSERT INTO {name} (n) VALUES (3)")).await;
+        // A cell that is set to it in the grid.
+        let read = im.facts(&name).await.unwrap().structure.columns[1].clone();
+        let c = datarig_core::edit::TableColumn {
+            column: read,
+            kind: datarig_core::driver::ValueKind::Other,
+            exact: datarig_core::edit::Exactness::Exact,
+            repeated: false,
+        };
+        let sql = datarig_core::edit::format(datarig_core::driver::EditFormat::Sqlite);
+        let set = sql.value(&c, &datarig_core::edit::Value::Default);
+        im.sql(&format!("INSERT INTO {name} (n, v) VALUES (4, 'x')")).await;
+        im.sql(&format!("UPDATE {name} SET v = {set} WHERE n = 4")).await;
         let held = im.sql(&format!("SELECT typeof(v), quote(v) FROM {name} WHERE n <> 2 ORDER BY n")).await;
-        assert_eq!(held[0], held[1], "{default}");
+        assert_eq!((&held[0], &held[2]), (&held[1], &held[1]), "{default}");
     }
     import_live::json::an_export_comes_back(
         &im,
