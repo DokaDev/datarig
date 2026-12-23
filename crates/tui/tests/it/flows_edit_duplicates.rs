@@ -676,6 +676,41 @@ fn a_duplicate_row_edit_on_one_greeting_still_offers_one_or_all() {
     all_applied(&mut h);
 }
 
+/// The connection is lost while the server commits: the dialog, only to read then, shows and copies what was sent.
+/// Without a session the choice cannot be judged, and the statements cannot be made again.
+#[test]
+fn what_was_sent_is_shown_after_its_session_is_gone() {
+    for how in ["answered", "silent"] {
+        let mut h = previewed();
+        h.key(KeyCode::Char('a'));
+        h.key(KeyCode::Char('y'));
+        let (id, steps) = h
+            .sent()
+            .into_iter()
+            .find_map(|c| match c {
+                DbCommand::ApplyEdits { id, steps, .. } => Some((id, steps)),
+                _ => None,
+            })
+            .expect("one Apply sent");
+        if how == "answered" {
+            let why = ApplyError::Db(DbError::CommitUnknown);
+            h.db(DbEvent::Applied { id, result: Err(ApplyFailure { step: None, why }) });
+        }
+        h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+        h.key(KeyCode::Esc);
+        h.command("apply");
+        let v = h.app.edit_preview_view().unwrap_or_else(|| panic!("{how}: it opens"));
+        assert!(v.read && !v.apply, "{how}");
+        let shown: Vec<&str> = v
+            .lines
+            .iter()
+            .filter_map(|l| if let PreviewLine::Step { sql, .. } = l { Some(sql.as_str()) } else { None })
+            .collect();
+        let sent: Vec<&str> = steps.iter().map(|s| s.sql.as_str()).collect();
+        assert_eq!(shown, sent, "{how}");
+    }
+}
+
 /// A tab that works in another database (as a tab restored with its database does): the
 /// structure comes from that database's metadata session, which greets as the tab's own.
 #[test]

@@ -154,6 +154,8 @@ pub struct EditState {
     /// An Apply's result is not known (its connection ended before the server said): the
     /// changes are applied again only once the user says so.
     pub apply_unknown: bool,
+    /// That Apply, as it was sent.
+    pub unanswered: Option<Box<Applying>>,
     /// What was counted for the changes, and the user's choices.
     pub checks: Checks,
     /// The changes as shown, as last made.
@@ -375,6 +377,14 @@ pub(super) struct Bound {
     profile: ProfileId,
     session: u64,
     database: Option<String>,
+}
+
+impl Bound {
+    /// The same profile and database, as the tab was bound then, whatever session there is now.
+    fn same_place(&self, other: &Bound) -> bool {
+        let place = |b: &Bound| (b.binding, b.profile, b.database.clone());
+        place(self) == place(other)
+    }
 }
 
 /// An edit key waiting for its table's structure: the tab it was pressed in, that tab's binding,

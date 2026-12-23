@@ -258,6 +258,9 @@ impl App {
         };
         if let Some(t) = self.tabs.get_mut(tab) {
             t.exec.run.notes.push(notice.clone());
+            if let Some(rs) = t.row_results_mut().find(|rs| rs.id == result_id && rs.edit.apply_unknown) {
+                rs.edit.unanswered = Some(a);
+            }
         }
         if self.tab().id == tab {
             self.edit_grid_sync();

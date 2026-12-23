@@ -569,6 +569,7 @@ pub(crate) fn draw_edit_preview(app: &mut App, area: Rect, buf: &mut Buffer) {
     // With a choice among identical rows open, its keys too where they fit.
     let choose = app.i18n.label(Label::EditPreviewKeysChoose);
     let keys = match v.lines.iter().any(|l| matches!(l, crate::app::edit::PreviewLine::Choose { .. })) {
+        _ if v.read => app.i18n.label(Label::EditPreviewReadKeys),
         true if crate::text::width(&choose) <= (w as usize).saturating_sub(6) => choose,
         _ => app.i18n.label(Label::EditPreviewKeys),
     };

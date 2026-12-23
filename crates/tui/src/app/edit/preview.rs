@@ -94,6 +94,8 @@ pub struct PreviewView {
     pub footer: String,
     /// `y` applies.
     pub apply: bool,
+    /// Nothing can be applied from here, only read ([`App::apply_only_read`]).
+    pub read: bool,
     /// The statements' dialect (their colors).
     pub dialect: Dialect,
 }
@@ -166,17 +168,18 @@ impl App {
 
     /// The open preview is still of the active tab's shown result, its changes and target as
     /// they were, its rows bound as they were, and the tab's session open (its counts are
-    /// answered there).
+    /// answered there), unless there is only something to read.
     fn edit_preview_current(&self) -> bool {
         let Some(p) = self.overlays.edit_preview() else { return false };
-        let active = |t: &&Tab| self.tab().id == t.id && t.exec.session.is_some();
+        let read = self.apply_only_read(p.tab, p.result);
+        let active = |t: &&Tab| self.tab().id == t.id && (t.exec.session.is_some() || read);
         let Some(t) = self.tabs.get(p.tab).filter(active) else { return false };
         let Some(rs) = rows_of(t).filter(|rs| rs.id == p.result) else { return false };
         let ready = matches!(&rs.edit.target, Target::Ready(x) if **x == p.target);
         ready
             && rs.edit.batch.revision() == p.revision
             && rs.edit.bound.as_ref() == Some(&p.bound)
-            && self.edit_bound(t) == Some(p.bound.clone())
+            && self.edit_bound(t).is_some_and(|b| if read { b.same_place(&p.bound) } else { b == p.bound })
     }
 
     /// Why the open preview no longer stands for what `y` would apply, asked when `y` is pressed:
@@ -263,13 +266,21 @@ impl App {
             apply &= p.again;
         }
         first.extend(m.sql.iter().cloned());
-        let footer = self.preview_tx_text(p.tab);
+        let read = self.apply_only_read(p.tab, p.result);
+        let footer = match read {
+            true => i18n.label(Label::EditPreviewReadFooter).to_string(),
+            false => self.preview_tx_text(p.tab),
+        };
+        if read {
+            first.insert(1, PreviewLine::Note(i18n.label(Label::EditPreviewRead).to_string()));
+        }
         Some(PreviewView {
             title: m.title.clone(),
             summary: m.summary.clone(),
             lines: first,
             footer,
-            apply,
+            apply: apply && !read,
+            read,
             dialect: m.dialect,
         })
     }
@@ -284,11 +295,20 @@ impl App {
         self.tabs.get(tab).and_then(rows_of).is_some_and(|rs| rs.id == result && rs.edit.apply_unknown)
     }
 
+    /// The last Apply of tab `tab`'s result `result` was not answered, and its session is gone: the changes can
+    /// be read, and are not applied again from here. A new connection reads the rows again first.
+    pub(super) fn apply_only_read(&self, tab: TabId, result: u64) -> bool {
+        self.apply_unknown(tab, result) && self.tabs.get(tab).is_some_and(|t| t.exec.session.is_none())
+    }
+
     /// The preview's buttons, Cancel first (it has the focus), each with the key it presses:
-    /// Cancel, Copy SQL, and Apply while the changes can be applied.
+    /// Cancel (Close when there is only something to read), Copy SQL, and Apply while the changes can be applied.
     pub fn edit_preview_buttons(&self) -> Vec<(Label, KeyCode)> {
-        let mut b = vec![(Label::DialogButtonCancel, KeyCode::Esc), (Label::EditPreviewCopy, KeyCode::Char('c'))];
-        if self.edit_preview_view().is_some_and(|v| v.apply) {
+        let v = self.edit_preview_view();
+        let leave =
+            if v.as_ref().is_some_and(|v| v.read) { Label::DialogButtonClose } else { Label::DialogButtonCancel };
+        let mut b = vec![(leave, KeyCode::Esc), (Label::EditPreviewCopy, KeyCode::Char('c'))];
+        if v.is_some_and(|v| v.apply) {
             b.push((Label::EditPreviewApply, KeyCode::Char('y')));
         }
         b
@@ -352,6 +372,9 @@ impl App {
         let Some(p) = self.overlays.edit_preview() else { return };
         if self.applying(p.tab, p.result) {
             return self.say_cant_apply(self.i18n.label(Label::EditApplying).to_string());
+        }
+        if self.apply_only_read(p.tab, p.result) {
+            return self.say_cant_apply(self.i18n.label(Label::EditPreviewReadWhy).to_string());
         }
         // Judged again right before anything is sent: the format, and one or all of identical
         // rows as the sessions stand now. Nothing is sent; the preview closes, saying why.
@@ -435,6 +458,7 @@ impl App {
         let Some(rs) = rows_of_mut(t).filter(|rs| rs.id == result) else { return };
         let batch = rs.edit.batch.clone();
         rs.edit.failed = None;
+        rs.edit.unanswered = None;
         rs.edit.applying = Some(Box::new(Applying { id, profile, session, batch, steps: steps.clone(), tx: epoch }));
         t.exec.running = Some(Running {
             id,

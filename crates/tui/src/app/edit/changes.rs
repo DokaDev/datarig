@@ -428,7 +428,7 @@ impl App {
             before_new: rs.rows.len() + rs.edit.applied_new(),
             zone: zone.map(str::to_string),
             applied: rs.edit.batch.is_empty() && rs.edit.applied.is_some(),
-            sending: sending(rs),
+            sending: sent(t, rs).is_some(),
             dialect: self.tab_dialect(t.id),
             read_in: rs.read_in.clone(),
             text: t.exec.text.clone(),
@@ -485,7 +485,7 @@ impl App {
         let dialect = f.language().dialect();
         let names: Vec<String> = rs.columns.iter().map(|c| c.meta.name.clone()).collect();
         // Sent and not answered: the statements sent, as they were judged when sent.
-        if let Some(a) = rs.edit.applying.as_deref().filter(|_| sending(rs)) {
+        if let Some(a) = sent(t, rs) {
             let list = list_lines(target, batch, &names);
             let entries = entries(&[], &list, |at| or_unknown(row_pointer(Some(target), batch, &names, at)));
             let sql = self.step_lines(&a.steps, dialect);
@@ -735,9 +735,11 @@ impl App {
     }
 }
 
-/// An Apply of `rs`'s changes as they are is sent and not answered yet.
-fn sending(rs: &ResultSet) -> bool {
-    rs.edit.applying.as_ref().is_some_and(|a| a.batch == rs.edit.batch)
+/// The Apply of `rs`'s changes (shown in tab `t`) as they are that was sent and not answered: yet, or ever, as its
+/// session is gone. What it sent is shown, not made again: without a session its choices cannot be judged.
+fn sent<'a>(t: &Tab, rs: &'a ResultSet) -> Option<&'a Applying> {
+    let lost = || rs.edit.unanswered.as_deref().filter(|_| t.exec.session.is_none());
+    rs.edit.applying.as_deref().or_else(lost).filter(|a| a.batch == rs.edit.batch)
 }
 
 /// Why a row that matches `count` identical rows is not offered one or all of them, in words

@@ -107,6 +107,12 @@ impl App {
     pub(super) fn apply_request(&mut self) {
         self.ask = None;
         self.apply_wait = None;
+        if let Some((format, bound)) = self.apply_to_read() {
+            self.overlays.close(OverlayKind::Commands);
+            self.overlays.close(OverlayKind::WhichKey);
+            self.key_state.clear();
+            return self.edit_preview_push(format, bound);
+        }
         let Some((_, format, bound)) = self.edit_gate() else { return };
         let t = self.tab();
         let Some(rs) = rows_of(t) else { return };
@@ -131,6 +137,19 @@ impl App {
             return;
         }
         self.apply_decide(tab, result, bound, format, false);
+    }
+
+    /// What the preview opens with when its changes can only be read ([`App::apply_only_read`]): there is no session
+    /// to count rows on, and the profile may not be connected either.
+    fn apply_to_read(&self) -> Option<(EditFormat, Bound)> {
+        let t = self.tab();
+        let rs = rows_of(t).filter(|rs| !rs.edit.batch.is_empty() && matches!(rs.edit.target, Target::Ready(_)))?;
+        if !self.apply_only_read(t.id, rs.id) || self.tab_busy(t.id) {
+            return None;
+        }
+        let bound = rs.edit.bound.clone()?;
+        let same = self.edit_bound(t).is_some_and(|b| b.same_place(&bound));
+        Some((self.tab_edit_format(t.id).filter(|_| same)?, bound))
     }
 
     /// The counts of an Apply came (or none was needed): the changes' problems in the Changes

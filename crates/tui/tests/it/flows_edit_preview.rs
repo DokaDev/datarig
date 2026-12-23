@@ -1209,6 +1209,59 @@ fn an_apply_whose_result_is_unknown_is_applied_again_only_when_asked() {
     assert!(!edits(&h).apply_unknown);
 }
 
+/// The session is gone with the connection it was lost on: the dialog stays open and opens again, to read the
+/// changes, says what to do, and applies nothing.
+#[test]
+fn an_unknown_apply_whose_session_is_gone_can_be_read() {
+    use datarig_core::driver::{ApplyError, ApplyFailure};
+    // The session says that the commit had no answer; or nothing, and the app gives it up; or the user disconnects.
+    for how in ["lost", "unanswered", "disconnected"] {
+        let mut h = ready(Lang::En);
+        type_cell(&mut h, "z@x");
+        h.command("apply");
+        h.key(KeyCode::Char('y'));
+        let (id, _, _) = applies(&mut h);
+        match how {
+            "lost" => {
+                let why = ApplyError::Db(DbError::CommitUnknown);
+                h.db(DbEvent::Applied { id, result: Err(ApplyFailure { step: None, why }) });
+                h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
+            }
+            "unanswered" => {
+                h.ctrl('c');
+                h.advance(datarig_tui::app::CANCEL_GRACE);
+            }
+            _ => {
+                h.key(KeyCode::Esc);
+                h.keys(" cx");
+                h.keys("y");
+            }
+        }
+        assert!(h.app.tab().exec.session.is_none() && edits(&h).apply_unknown, "{how}");
+        if how != "disconnected" {
+            assert!(h.app.edit_preview_view().is_some(), "{how}: it stays open");
+            h.key(KeyCode::Esc);
+        }
+        h.command("apply");
+        let v = h.app.edit_preview_view().unwrap_or_else(|| panic!("{how}: it opens"));
+        assert!(v.read && !v.apply, "{how}");
+        assert!(matches!(&v.lines[0], PreviewLine::Problem(p) if p.starts_with("Apply result unknown")), "{how}");
+        assert!(v.lines.iter().any(|l| matches!(l, PreviewLine::Step { sql, .. } if sql.contains("z@x"))), "{how}");
+        assert!(!h.app.edit_preview_buttons().iter().any(|(l, _)| *l == Label::EditPreviewApply), "{how}");
+        let s = screen(&mut h, 80, 24);
+        for said in ["Run the query again on a new connection", "Only to read", "[ Close ]", "Enter/Esc close"] {
+            assert!(s.contains(said), "{how}: {said}: {s}");
+        }
+        h.sent();
+        h.key(KeyCode::Char('y'));
+        h.key(KeyCode::Char('y'));
+        assert!(no_apply_sent(&mut h), "{how}");
+        assert!(h.app.edit_preview_view().is_some_and(|v| !v.apply), "{how}: still only to read");
+        h.key(KeyCode::Esc);
+        assert_eq!(edits(&h).batch.counts().total(), 1, "{how}: the change stays");
+    }
+}
+
 /// An Apply whose undo left changes in place (a table that does not take part in transactions)
 /// says so, and is applied again only when the user says so again, as one whose result is not
 /// known: applying the same edits again could repeat what stayed.
