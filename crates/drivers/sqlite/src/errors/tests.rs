@@ -15,6 +15,18 @@ fn an_interrupt_is_a_cancel_and_a_busy_file_a_lock_wait() {
     );
 }
 
+/// The words of an interrupt with the general code: what a cancel gives that comes while the library makes
+/// `pragma_table_xinfo` known to the connection. The words of others are not taken for it.
+#[test]
+fn an_interrupt_without_its_code_is_a_cancel_too() {
+    assert_eq!(db_error(failure(ffi::SQLITE_ERROR, "interrupted")), DbError::Cancelled);
+    for (code, text) in
+        [(ffi::SQLITE_CONSTRAINT_TRIGGER, "interrupted"), (ffi::SQLITE_ERROR, "no such table: interrupted")]
+    {
+        assert_eq!(db_error(failure(code, text)), DbError::Server(text.into()), "{code}");
+    }
+}
+
 #[test]
 fn the_rest_is_the_librarys_message() {
     for (code, text) in [
