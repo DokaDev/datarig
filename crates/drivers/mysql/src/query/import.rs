@@ -10,6 +10,7 @@
 use super::apply::{Ran, own, run_step, warnings};
 use super::{COMMIT, Closed, Env, Link, ROLLBACK, START, State, Stop, failure, idle};
 use crate::engine::{SessionNames, numbers_as_written, structure_version};
+use crate::meta::order_keys::json_check;
 use crate::meta::structure::load_structure;
 use crate::session::{MAX_PACKET, my_error};
 use crate::values::column_meta;
@@ -122,8 +123,13 @@ async fn facts(
     let structure = structure(conn, env, s, table).await?;
     let read = Target::read(table, &structure, &*writer(format));
     let result = conn.query_iter(read).await.map_err(error)?;
-    let columns: Vec<ColumnMeta> = result.columns_ref().iter().map(column_meta).collect();
+    let mut columns: Vec<ColumnMeta> = result.columns_ref().iter().map(column_meta).collect();
     result.drop_result().await.map_err(error)?;
+    // MariaDB's `json` is a text with a check, which only its table tells.
+    for c in &mut columns {
+        c.json |=
+            structure.checks.iter().any(|k| json_check(Some(&k.name), Some("Column"), Some(&k.expression), &c.name));
+    }
     let no_rollback = no_rollback(conn, s.dialect, table).await.map_err(error)?;
     let place = place(conn, s.dialect, format).await.map_err(error)?.ok_or(DbError::NoResult)?;
     let beside = beside(conn, s.dialect, table).await.map_err(error)?;

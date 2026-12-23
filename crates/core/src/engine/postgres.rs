@@ -1083,6 +1083,11 @@ impl InputRules for PgInput {
         if built_in && counted { ty.judged(PG_CHECKED, CheckedBy::Server) } else { CheckedBy::Server }
     }
 
+    /// It has a type of its own for them.
+    fn flag(&self, _: &TableColumn) -> bool {
+        false
+    }
+
     fn day_ends_at_24(&self) -> bool {
         true
     }

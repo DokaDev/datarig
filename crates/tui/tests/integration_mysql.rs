@@ -2588,6 +2588,96 @@ async fn an_import_puts_in_every_row_or_none() {
     import_live::run::all_or_none(&im, &words, "t_").await;
 }
 
+/// The values of a JSON file (#1109). Makes schema `zz_it_json_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_values_of_a_json_file_are_stored_as_they_are() {
+    use import_live::json::Want::{Is, Nested, No, Null};
+    let Some((url, admin)) = urls("the_values_of_a_json_file_are_stored_as_they_are") else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_json_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let _made = Made::make(&admin, &[format!("CREATE DATABASE {s} CHARACTER SET utf8mb4")], &undo).await;
+    let im = imports(&admin, &s, maria, &[]);
+    let mut cases: Vec<(&str, &[_])> = vec![
+        (
+            "bigint",
+            &[
+                ("9007199254740993", Is("9007199254740993")),
+                ("1.0", Is("1")),
+                ("2e3", Is("2000")),
+                ("null", Null),
+                ("1.5", No),
+                ("true", No),
+                ("[1]", Nested),
+            ],
+        ),
+        ("tinyint(1)", &[("true", Is("1")), ("false", Is("0")), ("5", Is("5")), ("\"true\"", No)]),
+        (
+            "decimal(30,10)",
+            &[
+                ("12345678901234567890.0123456789", Is("12345678901234567890.0123456789")),
+                ("1.5e3", Is("1500.0000000000")),
+                ("1e-11", No),
+            ],
+        ),
+        ("double", &[("0.1", Is("0.1")), ("1e3", Is("1000"))]),
+        (
+            "varchar(20)",
+            &[
+                ("1.50", Is("1.50")),
+                ("true", Is("true")),
+                ("\"\\u00e9\\n\\\"\\\\\"", Is("\u{e9}\n\"\\")),
+                ("{}", Nested),
+            ],
+        ),
+        ("longtext", &[("\"{}\"", Is("{}")), ("{}", Nested)]),
+        ("datetime(6)", &[("\"2026-01-02T03:04:05.5\"", Is("2026-01-02 03:04:05.500000")), ("20260102", No)]),
+        ("varbinary(9)", &[("\"0x41\"", Is("0x41"))]),
+    ];
+    // MariaDB's is the text of the file; MySQL's has its own form, and no key twice.
+    cases.push(if maria {
+        (
+            "json",
+            &[
+                ("{ \"a\": 1.0,\"a\":[2] }", Is("{ \"a\": 1.0,\"a\":[2] }")),
+                ("\"x\"", Is("\"x\"")),
+                ("1e400", Is("1e400")),
+                ("null", Null),
+            ],
+        )
+    } else {
+        (
+            "json",
+            &[
+                ("{\"b\":1.5,\"a\":[2]}", Is("{\"a\": [2], \"b\": 1.5}")),
+                ("\"x\"", Is("\"x\"")),
+                ("true", Is("true")),
+                ("{\"a\":1,\"a\":1}", No),
+                ("1e400", No),
+                ("null", Null),
+            ],
+        )
+    });
+    import_live::json::values_are_kept(&im, "a", &cases).await;
+    import_live::json::missing_keys_are_defaults(&im, "a", "datetime DEFAULT CURRENT_TIMESTAMP").await;
+    import_live::json::an_export_comes_back(
+        &im,
+        "a",
+        &[
+            ("decimal(20,5)", &["1.5", "-12345678901234.5"]),
+            ("double", &["0.1", "1e300"]),
+            ("tinyint(1)", &["1", "0"]),
+            ("varchar(40)", &["'{\"a\":1}'", "'null'", "''", "'a\\nb'"]),
+            ("json", &["'{\"a\": [1.5, null], \"b\": \"x\"}'", "'\"s\"'"]),
+            ("varbinary(9)", &["X'00FF'"]),
+            ("bit(3)", &["b'101'"]),
+            ("datetime(3)", &["'2026-01-02 03:04:05.678'"]),
+            ("time", &["'-12:00:01'"]),
+        ],
+    )
+    .await;
+}
+
 /// A line that hangs (#1106). Makes schema `zz_it_hung_<pid>`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_on_a_line_that_hangs_is_closed() {

@@ -3879,6 +3879,141 @@ async fn an_import_puts_in_every_row_or_none() {
     import_live::run::all_or_none(&im, &words, "t_").await;
 }
 
+/// The values of a JSON file (#1109). Makes schema `zz_it_json_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_values_of_a_json_file_are_stored_as_they_are() {
+    use import_live::json::Want::{Else, Is, Nested, No, Null};
+    let Some(url) = pg_url("the_values_of_a_json_file_are_stored_as_they_are") else { return };
+    let s = format!("zz_it_json_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    let cases: &[(&str, &[_])] = &[
+        (
+            "bigint",
+            &[
+                ("9007199254740993", Is("9007199254740993")),
+                ("1.0", Is("1")),
+                ("2e3", Is("2000")),
+                ("\"5\"", Is("5")),
+                ("null", Null),
+                ("1.5", No),
+                ("true", No),
+                ("[1]", Nested),
+                ("1e19", No),
+            ],
+        ),
+        (
+            "numeric(30,10)",
+            &[
+                ("12345678901234567890.0123456789", Is("12345678901234567890.0123456789")),
+                ("1.5e3", Is("1500.0000000000")),
+                ("1e-10", Is("0.0000000001")),
+                ("1e-11", No),
+            ],
+        ),
+        (
+            "numeric",
+            &[("1.50", Is("1.50")), ("123456789012345678901234567890.12", Is("123456789012345678901234567890.12"))],
+        ),
+        (
+            "double precision",
+            &[("0.1", Is("0.1")), ("1e3", Is("1000")), ("\"NaN\"", Is("NaN")), ("12345678901234567890", No)],
+        ),
+        (
+            "text",
+            &[
+                ("1.50", Is("1.50")),
+                ("true", Is("true")),
+                ("\"\\u00e9\\n\\\"\"", Is("\u{e9}\n\"")),
+                ("\"\"", Is("")),
+                ("\"\\u0000\"", No),
+                ("{}", Nested),
+            ],
+        ),
+        ("boolean", &[("true", Is("true")), ("0", Is("false")), ("\"t\"", Is("true")), ("2", No)]),
+        ("timestamp", &[("\"2026-01-02T03:04:05\"", Is("2026-01-02 03:04:05")), ("20260102", No)]),
+        ("bytea", &[("\"\\\\x41\"", Is("\\x41")), ("\"QQ==\"", No)]),
+        (
+            "json",
+            &[
+                ("{ \"a\": 1.0, \"a\" : [ 2 ] }", Is("{ \"a\": 1.0, \"a\" : [ 2 ] }")),
+                ("\"x\"", Is("\"x\"")),
+                ("1e400", Is("1e400")),
+                ("false", Is("false")),
+                ("null", Null),
+            ],
+        ),
+        (
+            "jsonb",
+            &[
+                ("{\"b\":1.50,\"a\":12345678901234567890}", Is("{\"a\": 12345678901234567890, \"b\": 1.50}")),
+                ("[]", Is("[]")),
+                ("{\"a\":1,\"a\":1}", No),
+                ("\"\\u0000\"", Else),
+            ],
+        ),
+        (
+            "int[]",
+            &[
+                ("[1,null,2.0,3e2]", Is("{1,NULL,2,300}")),
+                ("[]", Is("{}")),
+                ("[[1,2],[3,4]]", Is("{{1,2},{3,4}}")),
+                ("\"{1,2}\"", Is("{1,2}")),
+                ("[1.5]", Else),
+                ("[3000000000]", Else),
+                ("[[1],[2,3]]", Else),
+                ("[[]]", Else),
+                ("5", Else),
+                ("[{}]", Nested),
+            ],
+        ),
+        ("numeric(5,1)[]", &[("[1.5,2,3e1]", Is("{1.5,2.0,30.0}")), ("[1.55]", Else)]),
+        ("float8[]", &[("[1.0,0.1,1e10,\"NaN\"]", Is("{1,0.1,10000000000,NaN}")), ("[12345678901234567890]", Else)]),
+        ("boolean[]", &[("[true,false,null,\"true\",0]", Is("{t,f,NULL,t,f}"))]),
+        (
+            "text[]",
+            &[
+                (
+                    "[\"a b\",\"null\",\"\",1.50,true,\"\\\"\\\\,{}\"]",
+                    Is("{\"a b\",\"null\",\"\",1.50,true,\"\\\"\\\\,{}\"}"),
+                ),
+                ("[{\"a\":1}]", Nested),
+            ],
+        ),
+        ("varchar(3)[]", &[("[\"abc\",1.5]", Is("{abc,1.5}")), ("[1.50]", Else), ("[\"ab  \"]", Else)]),
+        ("timestamp[]", &[("[\"2026-01-02T03:04:05\"]", Is("{\"2026-01-02 03:04:05\"}"))]),
+        ("uuid[]", &[("[\"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11\"]", Is("{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}"))]),
+        (
+            "json[]",
+            &[("[{\"a\": [1, 2]}, \"x\", 1.0]", Is("{\"{\\\"a\\\": [1, 2]}\",\"\\\"x\\\"\",1.0}")), ("[[1]]", Nested)],
+        ),
+    ];
+    import_live::json::values_are_kept(&im, "a", cases).await;
+    import_live::json::missing_keys_are_defaults(&im, "a", "timestamptz DEFAULT now()").await;
+    import_live::json::an_export_comes_back(
+        &im,
+        "a",
+        &[
+            ("numeric(20,5)", &["1.5", "-12345678901234.5"]),
+            ("double precision", &["0.1", "'NaN'", "'-Infinity'", "1e300"]),
+            ("text", &["'{\"a\":1}'", "'null'", "''", "E'a\\nb'"]),
+            ("jsonb", &["'{\"a\": [1.50, null], \"b\": \"x\"}'", "'\"s\"'", "'12345678901234567890.5'"]),
+            ("json", &["'{ \"a\":1,\n \"a\":2}'"]),
+            ("int[]", &["'{1,NULL,3}'", "'{{1,2},{3,4}}'", "'{}'", "'[0:1]={7,8}'"]),
+            ("text[]", &["ARRAY['a b', NULL, 'NULL', '', '\"', '\\']"]),
+            ("jsonb[]", &["ARRAY['{\"a\": 1}'::jsonb, '\"x\"', '2.50']"]),
+            ("boolean[]", &["'{t,f}'"]),
+            ("timestamp[]", &["ARRAY['2026-01-02 03:04:05'::timestamp]"]),
+            ("bytea", &["'\\x00ff'"]),
+            ("timestamptz", &["'2026-01-02 03:04:05.678+00'"]),
+            ("interval", &["'1 day 02:03:04'"]),
+            ("inet", &["'10.0.0.1/8'"]),
+        ],
+    )
+    .await;
+}
+
 /// A line that hangs, and one that does not (#1106). Makes schema `zz_it_hung_<pid>`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_on_a_line_that_hangs_is_closed() {

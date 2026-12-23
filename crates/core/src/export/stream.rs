@@ -229,7 +229,7 @@ impl Indenter {
 
 /// JSON text `s` without the white space between its tokens (the text of every token kept,
 /// numbers with every digit), appended to `out`.
-fn compact_json(s: &str, out: &mut String) {
+pub(crate) fn compact_json(s: &str, out: &mut String) {
     let (mut in_str, mut escaped) = (false, false);
     for c in s.chars() {
         if in_str {

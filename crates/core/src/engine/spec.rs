@@ -682,6 +682,9 @@ pub trait InputRules: Sync {
     /// session's dialect.
     fn json(&self, d: Dialect, c: &TableColumn, s: &str) -> Result<(), Invalid>;
 
+    /// Whether a column of numbers keeps `true` and `false` as 1 and 0 ([`crate::edit::is_flag`]).
+    fn flag(&self, c: &TableColumn) -> bool;
+
     /// A value the other checks take, given to a new row by a session of dialect `d`: whether it is
     /// stored there as typed too.
     fn new_row(&self, d: Dialect, c: &TableColumn, s: &str) -> Result<(), Invalid>;

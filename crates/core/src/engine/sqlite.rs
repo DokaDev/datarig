@@ -452,6 +452,11 @@ impl InputRules for SqliteInput {
         CheckedBy::App
     }
 
+    /// `TRUE` is 1; the grid shows 0 and 1 of a column declared so as booleans.
+    fn flag(&self, c: &TableColumn) -> bool {
+        c.column.type_name.trim_start().to_ascii_uppercase().starts_with("BOOL")
+    }
+
     fn day_ends_at_24(&self) -> bool {
         false
     }

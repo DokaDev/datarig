@@ -2563,6 +2563,67 @@ async fn an_import_puts_in_every_row_or_none() {
     dropped_after(&url, &p, test).await;
 }
 
+/// The values of a JSON file (#1109). Makes tables `dbo.zz_json_<pid>_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_values_of_a_json_file_are_stored_as_they_are() {
+    use import_live::json::Want::{Is, Nested, No, Null};
+    let Some(url) = url("the_values_of_a_json_file_are_stored_as_they_are") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_json_{}_", std::process::id());
+    let im = imports(&url);
+    let cases: &[(&str, &[_])] = &[
+        (
+            "bigint",
+            &[
+                ("9007199254740993", Is("9007199254740993")),
+                ("1.0", Is("1")),
+                ("2e3", Is("2000")),
+                ("null", Null),
+                ("1.5", No),
+                ("true", No),
+                ("[1]", Nested),
+            ],
+        ),
+        ("bit", &[("true", Is("true")), ("0", Is("false")), ("2", No)]),
+        (
+            "decimal(30,10)",
+            &[
+                ("12345678901234567890.0123456789", Is("12345678901234567890.0123456789")),
+                ("1.5e3", Is("1500.0000000000")),
+                ("1e-11", No),
+            ],
+        ),
+        ("float", &[("0.1", Is("0.1")), ("1e3", Is("1000"))]),
+        (
+            "nvarchar(20)",
+            &[("1.50", Is("1.50")), ("true", Is("true")), ("\"\\ud55c\\n\\\"\"", Is("\u{d55c}\n\"")), ("{}", Nested)],
+        ),
+        ("varchar(20)", &[("\"caf\\u00e9\"", Is("caf\u{e9}")), ("\"\\ud55c\"", No)]),
+        ("datetime2(3)", &[("\"2026-01-02T03:04:05.5\"", Is("2026-01-02 03:04:05.500")), ("20260102", No)]),
+        ("varbinary(9)", &[("\"0x41\"", Is("0x41"))]),
+    ];
+    let test = async {
+        import_live::json::values_are_kept(&im, &p, cases).await;
+        import_live::json::missing_keys_are_defaults(&im, &p, "datetime2 DEFAULT SYSDATETIME()").await;
+        import_live::json::an_export_comes_back(
+            &im,
+            &p,
+            &[
+                ("decimal(20,5)", &["1.5", "-12345678901234.5"]),
+                ("float", &["0.1", "1e300"]),
+                ("bit", &["1", "0"]),
+                ("nvarchar(max)", &["N'{\"a\":1}'", "N'null'", "N''"]),
+                ("varbinary(9)", &["0x00FF"]),
+                ("datetimeoffset", &["'2026-01-02 03:04:05.678 +09:00'"]),
+                ("uniqueidentifier", &["'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'"]),
+                ("money", &["1.5"]),
+            ],
+        )
+        .await;
+    };
+    dropped_after(&url, &p, test).await;
+}
+
 /// A line that hangs (#1106). Makes tables `dbo.zz_hung_<pid>_…` and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_on_a_line_that_hangs_is_closed() {

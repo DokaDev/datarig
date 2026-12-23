@@ -213,3 +213,5 @@
 "import.script_baltic" = "Baltic"
 "import.script_vietnamese" = "Vietnamese"
 "import.script_thai" = "Thai"
+"import.why_missing" = "the object lacks this key, and the column needs a value"
+"import.why_nested" = "an array or an object only goes into a json column, an array also into a PostgreSQL array"

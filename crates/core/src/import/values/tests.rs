@@ -360,3 +360,125 @@ fn numbers_mysql_may_change_are_counted_with_a_few_examples() {
     assert_eq!(count(PG, "jsonb", ValueKind::Json).0, 0);
     assert_eq!(count(my(), "longtext", ValueKind::Text).0, 0);
 }
+
+/// The rows of the JSON file `text` as SQL for columns of `target`, matched by the
+/// names of its first `known` keys, and what was found.
+fn objects((d, f): (Dialect, EditFormat), t: &Target, known: usize, text: &str) -> (Vec<Option<String>>, Found) {
+    let sql = format(f);
+    let mut all = json::Objects::new(text.as_bytes(), Default::default());
+    assert!(all.by_ref().all(|o| o.is_ok()), "{text}");
+    let names = all.keys()[..known].to_vec();
+    let mut c = Checker::new(d, &*sql, t, &Mapping::by_name(&names, t).unwrap(), None).unwrap();
+    let rows = json::Objects::new(text.as_bytes(), Default::default());
+    let lines = rows.map(|o| c.object(&o.unwrap_or_else(|e| panic!("{text}: {e:?}"))).map(|l| l.sql)).collect();
+    (lines, c.found)
+}
+
+/// What the raw JSON `raw` becomes in a column.
+fn json_put(to: (Dialect, EditFormat), c: StructureColumn, kind: ValueKind, raw: &str) -> Result<String, Unfit> {
+    let t = target(
+        to.1,
+        vec![(col("v", &c.type_name), kind)]
+            .into_iter()
+            .map(|(_, k)| (StructureColumn { name: "v".into(), ..c.clone() }, k))
+            .collect(),
+    );
+    let (mut lines, found) = objects(to, &t, 1, &format!("{{\"v\":{raw}}}"));
+    let line = lines.remove(0);
+    line.ok_or_else(|| found.problems[0].why.clone())
+}
+
+#[test]
+fn a_json_value_goes_in_as_the_same_value() {
+    let ok = |to, ty: &str, kind, raw: &str, want: &str| {
+        assert_eq!(json_put(to, col("v", ty), kind, raw).as_deref(), Ok(want), "{ty} {raw}");
+    };
+    let no = |to, ty: &str, kind, raw: &str| {
+        let why = json_put(to, col("v", ty), kind, raw).expect_err(raw);
+        assert!(matches!(why, Unfit::Invalid(_)), "{ty} {raw}: {why:?}");
+    };
+    use ValueKind::{Bool, Decimal, Float, Integer, Text};
+    ok(PG, "integer", Integer, "1.0", "('1')");
+    ok(PG, "integer", Integer, "2e3", "('2000')");
+    ok(PG, "integer", Integer, "\"5\"", "('5')");
+    no(PG, "integer", Integer, "1.5");
+    no(PG, "integer", Integer, "\"1.0\"");
+    no(PG, "integer", Integer, "3e9");
+    no(PG, "integer", Integer, "true");
+    ok(PG, "numeric(10,2)", Decimal, "1.50", "('1.50')");
+    ok(PG, "numeric(10,2)", Decimal, "1.5e3", "('1500')");
+    no(PG, "numeric(10,2)", Decimal, "1.555");
+    no(PG, "numeric(10,2)", Decimal, "\"1.5e3\"");
+    ok(PG, "double precision", Float, "1.5e3", "('1.5e3')");
+    ok(PG, "text", Text, "1.50", "('1.50')");
+    ok(PG, "text", Text, "true", "('true')");
+    ok(PG, "text", Text, "\"a\\u0041'\"", "('aA''')");
+    ok(PG, "boolean", Bool, "true", "('true')");
+    ok(PG, "boolean", Bool, "0", "('false')");
+    ok(PG, "text", Text, "null", "(NULL)");
+    ok(PG, "json", ValueKind::Json, "{ \"a\": 1.0,\"a\":2 }", "('{ \"a\": 1.0,\"a\":2 }')");
+    ok(PG, "json", ValueKind::Json, "\"a\"", "('\"a\"')");
+    ok(PG, "json", ValueKind::Json, "null", "(NULL)");
+    no(PG, "jsonb", ValueKind::Json, "{\"a\":1,\"a\":2}");
+    ok(PG, "integer[]", ValueKind::Array(ArrayElement::Number), "[1,2.0]", "('{1,2}')");
+    ok(PG, "integer[]", ValueKind::Array(ArrayElement::Number), "\"{1,2}\"", "('{1,2}')");
+    ok(my(), "tinyint(1)", Integer, "true", "(1)");
+    no(my(), "tinyint", Integer, "true");
+    ok(LITE, "BOOLEAN", ValueKind::Other, "false", "('0')");
+    ok(MS, "bit", Bool, "true", "(1)");
+    for (to, ty, kind) in
+        [(PG, "text", Text), (MS, "nvarchar(max)", Text), (LITE, "TEXT", Text), (PG, "integer", Integer)]
+    {
+        for raw in ["[1]", "{}"] {
+            assert_eq!(json_put(to, col("v", ty), kind, raw), Err(Unfit::Nested), "{ty} {raw}");
+        }
+    }
+}
+
+/// A key that is missing gives the column its default, which is no NULL of the file, and is counted; where
+/// there is none to give it is a problem.
+#[test]
+fn a_missing_key_is_the_columns_default() {
+    let mut columns = vec![
+        (col("a", "integer"), ValueKind::Integer),
+        (col("b", "text"), ValueKind::Text),
+        (col("c", "text"), ValueKind::Text),
+    ];
+    columns[1].0.default = Some("'x'".into());
+    let file = "{\"a\":1}\n{\"b\":null,\"a\":2}\n{}\n{\"c\":\"z\",\"a\":3,\"b\":\"y\"}";
+    for (to, want) in [
+        (PG, ["('1', DEFAULT, DEFAULT)", "('2', NULL, DEFAULT)", "(DEFAULT, DEFAULT, DEFAULT)", "('3', 'y', 'z')"]),
+        (LITE, ["(1, ('x'), NULL)", "(2, NULL, NULL)", "(NULL, ('x'), NULL)", "(3, 'y', 'z')"]),
+    ] {
+        let (lines, found) = objects(to, &target(to.1, columns.clone()), 3, file);
+        assert_eq!(lines.iter().map(|l| l.as_deref()).collect::<Vec<_>>(), want.map(Some));
+        assert_eq!((found.missing, found.nulls, found.problem_count), (vec![(1, 2), (2, 3), (0, 1)], 1, 0));
+    }
+    let mut required = columns.clone();
+    required[2].0.not_null = true;
+    let mut numbered = columns;
+    numbered[2].0.fill = ColumnFill::IdentityByDefault;
+    for columns in [required, numbered] {
+        let (lines, found) = objects(PG, &target(PG.1, columns), 3, "{\"c\":\"5\",\"b\":null}\n\n{\"a\":2}");
+        assert!(lines[0].is_some() && lines[1].is_none());
+        assert_eq!(found.problems, [Problem { row: 2, line: 3, column: Some(2), value: None, why: Unfit::Missing }]);
+    }
+}
+
+#[test]
+fn a_problem_of_an_object_is_on_the_line_of_its_key() {
+    let t = target(PG.1, vec![(col("a", "integer"), ValueKind::Integer)]);
+    let (_, found) = objects(PG, &t, 2, "[\n{\n \"b\": 1,\n \"a\": \"x\\ty\"}]");
+    let p = &found.problems[0];
+    assert_eq!((p.row, p.line, p.value.as_deref()), (1, 4, Some("\"x\\ty\"")), "as the file has it");
+}
+
+/// Keys that were not there when the columns were chosen are said, and JSON in a string is counted.
+#[test]
+fn late_keys_and_wrapped_json_are_found() {
+    let t = target(PG.1, vec![(col("a", "json"), ValueKind::Json), (col("b", "text"), ValueKind::Text)]);
+    let file = "{\"a\":\"{\\\"x\\\":1}\"}\n{\"b\":\"{}\",\"a\":\"plain\"}\n{\"a\":1,\n\"new\":2}\n{\"newer\":1}";
+    let (lines, found) = objects(PG, &t, 2, file);
+    assert!(lines.iter().all(Option::is_some));
+    assert_eq!((found.wrapped, found.late), (1, Some(LateKey { key: 2, row: 3, line: 4 })));
+}

@@ -178,6 +178,12 @@ pub fn unsure_numbers(d: Dialect, c: &TableColumn, text: &str) -> Vec<String> {
     d.engine().spec().values.input().unsure_numbers(d, c, text)
 }
 
+/// Whether column `c` keeps `true` and `false` as 1 and 0, though it is one of numbers: MySQL's
+/// `tinyint(1)`, SQLite's `BOOLEAN`.
+pub fn is_flag(d: Dialect, c: &TableColumn) -> bool {
+    d.engine().spec().values.input().flag(c)
+}
+
 /// Whether `typed`, a value of table column `c`'s type ([`check_input`] takes it), is stored on
 /// a server of dialect `d` as the same value as `read`, the column's value as the result shows
 /// it: `+5` and `007` over a whole number's `5`, `1.50` over a float's `1.5`, `1.5` over a

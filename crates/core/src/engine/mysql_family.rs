@@ -944,6 +944,11 @@ impl InputRules for FamilyInput {
         ty.judged(FAMILY_CHECKED, CheckedBy::Nobody)
     }
 
+    /// `BOOLEAN` is `tinyint(1)`, and `TRUE` is 1.
+    fn flag(&self, c: &TableColumn) -> bool {
+        c.column.type_name.to_ascii_lowercase().starts_with("tinyint(1)")
+    }
+
     fn day_ends_at_24(&self) -> bool {
         false
     }

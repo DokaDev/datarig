@@ -1439,6 +1439,50 @@ async fn an_import_puts_in_every_row_or_none() {
     import_live::run::all_or_none(&im, &words, "t_").await;
 }
 
+/// The values of a JSON file (#1109).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_values_of_a_json_file_are_stored_as_they_are() {
+    use import_live::json::Want::{Is, Nested, No, Null};
+    let dir = Scratch::new("import-json");
+    let im = imports(&dir.db("CREATE TABLE start (id int)"));
+    let cases: &[(&str, &[_])] = &[
+        (
+            "INTEGER",
+            &[
+                ("9007199254740993", Is("9007199254740993")),
+                ("1.0", Is("1")),
+                ("2e3", Is("2000")),
+                ("null", Null),
+                ("1.5", No),
+                ("[1]", Nested),
+            ],
+        ),
+        ("BOOLEAN", &[("true", Is("1")), ("false", Is("0"))]),
+        ("REAL", &[("0.5", Is("0.5")), ("1e3", Is("1000.0"))]),
+        ("DECIMAL(10,2)", &[("1.5", Is("1.5")), ("12345678901234567.89", No)]),
+        (
+            "TEXT",
+            &[("1.50", Is("1.50")), ("true", Is("true")), ("\"\\ud55c\\n\\\"\"", Is("\u{d55c}\n\"")), ("{}", Nested)],
+        ),
+        ("JSON", &[("\"{}\"", Is("{}")), ("{}", Nested)]),
+        ("BLOB", &[("\"0x41\"", Is("0x41"))]),
+    ];
+    import_live::json::values_are_kept(&im, "a", cases).await;
+    import_live::json::missing_keys_are_defaults(&im, "a", "text DEFAULT CURRENT_TIMESTAMP").await;
+    import_live::json::an_export_comes_back(
+        &im,
+        "a",
+        &[
+            ("INTEGER", &["1", "-9223372036854775808"]),
+            ("REAL", &["0.1", "1e300"]),
+            ("TEXT", &["'{\"a\":1}'", "'null'", "''", "'1.50'"]),
+            ("BLOB", &["x'00FF'"]),
+            ("NUMERIC", &["1.5", "7"]),
+        ],
+    )
+    .await;
+}
+
 /// What a table of SQLite's may do to the rows of an import: a trigger that leaves one out or rolls
 /// back, a key that would replace the row that has it, a foreign key looked at by the commit.
 #[tokio::test(flavor = "multi_thread")]

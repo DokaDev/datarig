@@ -230,6 +230,11 @@ impl Mapping {
         self.from.iter().enumerate().filter_map(|(i, from)| from.map(|k| (i, k)))
     }
 
+    /// How many columns the file has.
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
     /// The columns of the file that go nowhere: their values are not imported.
     pub fn unused(&self) -> Vec<usize> {
         (0..self.width).filter(|k| !self.from.contains(&Some(*k))).collect()
