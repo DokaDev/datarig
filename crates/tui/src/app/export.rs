@@ -99,6 +99,11 @@ pub enum ExportFormat {
 }
 
 impl ExportFormat {
+    /// Whether it writes its values as JSON.
+    fn is_json(self) -> bool {
+        matches!(self, ExportFormat::Json | ExportFormat::JsonPretty | ExportFormat::JsonLines)
+    }
+
     pub const ALL: [ExportFormat; 12] = [
         ExportFormat::Csv,
         ExportFormat::Tsv,
@@ -402,9 +407,9 @@ struct Spec {
     /// Whether the server whose rules the SQL formats write by reads a time zone offset after a
     /// time ([`SqlCells::literal`]).
     offsets: datarig_core::engine::Support,
-    /// The SQL formats write each value as the literal of its own storage class where the driver
-    /// said it (SQLite: the result's classes are known), each column then taken as it is
-    /// ([`Kind::Literal`]); a value whose class was not said, as its column's kind writes it.
+    /// The SQL and JSON formats write each value as the literal of its own storage class where
+    /// the driver said it (SQLite: the result's classes are known), each column then taken as it
+    /// is ([`Kind::Literal`]); a value whose class was not said, as its column's kind writes it.
     literals: bool,
     /// The classes the driver said of the result's rows held (for an export of them).
     held: Option<datarig_core::results::Classes>,
@@ -2281,14 +2286,15 @@ fn write(
     let spec = &spec;
     let columns: Vec<core_export::Column> =
         spec.columns.iter().map(|(name, kind)| core_export::Column { name, kind: *kind }).collect();
-    // Each value of an SQL format written as a literal already: its columns taken as they are.
-    let literals = spec.literals && spec.sql.is_some();
+    // Each value of an SQL or JSON format written as a literal already: its columns taken as
+    // they are.
+    let literals = spec.literals && (spec.sql.is_some() || spec.format.is_json());
     let written: Vec<core_export::Column> = match &spec.sql {
         Some(SqlTarget::Insert { written, .. }) => {
             written.iter().map(|(i, _)| super::copy::as_written(columns[*i], literals)).collect()
         }
         Some(SqlTarget::Update { .. }) => columns.iter().map(|c| super::copy::as_written(*c, literals)).collect(),
-        None => columns.clone(),
+        None => columns.iter().map(|c| super::copy::as_written(*c, literals)).collect(),
     };
     let format = match (&spec.format, &spec.sql) {
         // Not text: its own writer below.
@@ -2810,8 +2816,8 @@ fn same_columns(spec: &Spec, cols: &[ColumnMeta]) -> bool {
 /// write them (a value that is not written whole fails the export, with its column; a value
 /// written into the SQL text as what the server reads, [`SqlCells::literal`]; with
 /// [`Spec::literals`], each as the literal of its own storage class where `classes` says it, by
-/// its row in `rows` and its column in the source, [`SqlCells::class_literal`]). In every
-/// format, a value its code page does not let be read whole, that the driver could not decode,
+/// its row in `rows` and its column in the source, [`SqlCells::class_literal`]), and JSON's then
+/// as [`core_export::json_literal`] writes them. In every format, a value its code page does not let be read whole, that the driver could not decode,
 /// or that may have come cut, fails the export too ([`core_export::code_page_refused`],
 /// [`core_export::cut_refused`]).
 fn write_rows<S: RowSink>(
@@ -2825,6 +2831,7 @@ fn write_rows<S: RowSink>(
         Some(SqlTarget::Insert { dialect, .. } | SqlTarget::Update { dialect, .. }) if spec.literals => Some(*dialect),
         _ => None,
     };
+    let json = spec.literals && spec.format.is_json();
     // A row at a time: what is formatted and held beside the batch is one row's text, however
     // wide the rows.
     for (k, r) in rows.iter().enumerate() {
@@ -2854,6 +2861,9 @@ fn write_rows<S: RowSink>(
                                 .map(|t| Some(core_export::sql_value(d, spec.columns[i].1, Some(&t)).into())),
                         },
                         (Some(cells), Some(v), None) => taken(cells, v).map(Some),
+                        (_, Some(v), _) if json => {
+                            Ok(Some(core_export::json_literal(spec.columns[i].1, v, classes(k, c, v)).into()))
+                        }
                         (_, v, _) => Ok(v.map(Cow::Borrowed)),
                     }
                 })

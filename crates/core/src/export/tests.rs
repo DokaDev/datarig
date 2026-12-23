@@ -1108,3 +1108,26 @@ fn a_value_that_may_have_come_cut_is_never_copied() {
     assert_eq!(cut_refused("nv", true), Some(Refused { column: "nv".into(), why: NotWhole::MayBeCut }));
     assert_eq!(cut_refused("nv", false), None);
 }
+
+/// A value whose storage class is known is a JSON number when it is an integer or a real JSON has
+/// a number for, and a string otherwise, whatever its column's kind; without a class its column's
+/// kind says. A literal made so is written as it is.
+#[test]
+fn a_json_literal_goes_by_the_storage_class_of_its_value() {
+    use crate::driver::StorageClass::{Blob, Integer, Real, Text, TextNotUtf8};
+    let of = |kind, v, class| json_literal(kind, v, class);
+    for kind in [Kind::Text, Kind::Number, Kind::Bool, Kind::Bytes, Kind::Json] {
+        assert_eq!(of(kind, "9007199254740993", Some(Integer)), "9007199254740993");
+        assert_eq!(of(kind, "1e300", Some(Real)), "1e300");
+        assert_eq!(of(kind, "-Inf", Some(Real)), "\"-Inf\"");
+        for class in [Text, Blob, TextNotUtf8] {
+            assert_eq!(of(kind, "5", Some(class)), "\"5\"");
+        }
+        assert_eq!(of(kind, "true", Some(Text)), "\"true\"");
+    }
+    assert_eq!(of(Kind::Number, "5", None), "5");
+    assert_eq!(of(Kind::Text, "5", None), "\"5\"");
+    let columns = [Column { name: "v", kind: Kind::Literal }];
+    let rows = vec![vec![Some("5")], vec![Some("\"5\"")], vec![None]];
+    assert_eq!(json(&columns, &rows), "[\n  {\"v\": 5},\n  {\"v\": \"5\"},\n  {\"v\": null}\n]");
+}

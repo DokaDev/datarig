@@ -685,7 +685,7 @@ impl App {
                 })
             };
             // A result whose values' storage classes the driver said (SQLite): each value written
-            // as the literal of its own class, whatever form it is shown in.
+            // as the literal of its own class in SQL and JSON, whatever form it is shown in.
             let class_of = |r: usize, j: usize, v: &str| rs.class(r, b.cols[j], v);
             let literals = rs.classes.is_some().then(|| Literals {
                 d,
@@ -734,12 +734,22 @@ impl App {
             let mut text_refused: Option<export::Refused> = None;
             let written: Result<String, Fault> = match (format, req.format) {
                 (Some(f), _) => {
-                    let mut w = export::Writer::new(f, &columns);
-                    stream(&mut |rows, _| {
+                    let json =
+                        literals.as_ref().filter(|_| matches!(f, export::Format::Json | export::Format::JsonPretty));
+                    let json_columns: Vec<export::Column> =
+                        columns.iter().map(|c| as_written(*c, json.is_some())).collect();
+                    let mut w = export::Writer::new(f, &json_columns);
+                    stream(&mut |rows, at| {
                         if text_refused.is_none() {
-                            match code_page(rows) {
-                                Some(r) => text_refused = Some(r),
-                                None => w.rows(rows),
+                            match (code_page(rows), json) {
+                                (Some(r), _) => text_refused = Some(r),
+                                (None, None) => w.rows(rows),
+                                (None, Some(l)) => {
+                                    let values = json_written(rows, at, l);
+                                    let rows: Vec<export::Row> =
+                                        values.iter().map(|r| r.iter().map(|v| v.as_deref()).collect()).collect();
+                                    w.rows(&rows);
+                                }
                             }
                         }
                     })
@@ -1530,13 +1540,13 @@ fn over_block(rs: &ResultSet, b: &Block, insert: bool) -> Result<(bool, u64), Ms
     Ok((pending, deleted))
 }
 
-/// Column `c` as an SQL writer takes it: as it is when its values are literals already
+/// Column `c` as an SQL or JSON writer takes it: as it is when its values are literals already
 /// (`literals`), else by its kind.
 pub(super) fn as_written(c: export::Column<'_>, literals: bool) -> export::Column<'_> {
     if literals { export::Column { kind: Kind::Literal, ..c } } else { c }
 }
 
-/// How an SQL copy writes each value of a result whose values' storage classes the driver said
+/// How a copy as SQL or JSON writes each value of a result whose values' storage classes the driver said
 /// (SQLite): as a literal itself, its column then written as it is ([`Kind::Literal`]).
 pub(super) struct Literals<'r> {
     pub(super) d: Dialect,
@@ -1545,6 +1555,16 @@ pub(super) struct Literals<'r> {
     /// The class of the value of column `j` in row `r` of the result, shown as `v` (`None`: a
     /// change not applied).
     pub(super) class: &'r dyn Fn(usize, usize, &str) -> Option<datarig_core::driver::StorageClass>,
+}
+
+/// The values of `rows` (the first of them row `at` of the result) as JSON literals, each of its
+/// own storage class ([`export::json_literal`]).
+fn json_written(rows: &[export::Row], at: usize, l: &Literals<'_>) -> Vec<Vec<Option<String>>> {
+    let value = |k: usize, i: usize, v: &str| export::json_literal(l.kinds[i], v, (l.class)(at + k, i, v));
+    rows.iter()
+        .enumerate()
+        .map(|(k, r)| r.iter().enumerate().map(|(i, v)| v.map(|v| value(k, i, v))).collect())
+        .collect()
 }
 
 /// The values of `rows` (the first of them row `at` of the result) as the SQL formats write

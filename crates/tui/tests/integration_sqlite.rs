@@ -659,6 +659,99 @@ async fn copy_and_export_as_sql_write_each_value_as_what_it_holds() {
     assert!(refused.as_ref().is_err_and(|s| s.contains(alike)), "{refused:?}");
 }
 
+/// JSON, copied and exported (the rows held, every row read again, a table from the explorer; the
+/// array, the indented one and JSON Lines), has a number for each integer and each real, whatever
+/// the column's type, and a string for each text, one that spells a number too. Read back by
+/// SQLite's own JSON functions, each value but a blob and an infinity is the same, kind for kind,
+/// to the last bit.
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_and_export_as_json_write_each_value_as_what_it_holds() {
+    use datarig_core::export::tables::Kind;
+    use datarig_tui::app::Results;
+    use datarig_tui::app::export::ExportFormat;
+    let dir = Scratch::new("json-kinds");
+    let columns = "id INTEGER PRIMARY KEY, u, b BLOB, n NUMERIC, ok BOOLEAN, t TEXT, r REAL, i INTEGER";
+    // An untyped, a BLOB and an ANY column of a STRICT table keep the text '5' as it is; NUMERIC and
+    // BOOLEAN ones make it a number, so their text is one that reads as none.
+    let path = dir.db(&format!(
+        "CREATE TABLE j({columns}); CREATE TABLE back({columns});
+         INSERT INTO j VALUES
+           (1, 5, 5, 5, 1, 5, 5, 5),
+           (2, '5', '5', 'five', 0, '05', 'x', 'x'),
+           (3, 1.5, 0.1, 0.1, 'true', 1.5, 0.1, 1.5),
+           (4, 9007199254740993, 1.7976931348623157e308, 1e300, NULL, '', 5e-324, 9223372036854775807),
+           (5, -0.0, 3.0, 12345678901234567890, 2, NULL, 0.30000000000000004, -1),
+           (6, NULL, 1e15, '1e999x', 'false', 'NaN', 1e15, NULL);
+         CREATE TABLE s(id INTEGER PRIMARY KEY, a ANY) STRICT; CREATE TABLE sback(id INTEGER PRIMARY KEY, a ANY) STRICT;
+         INSERT INTO s VALUES (1, 5), (2, '5'), (3, 0.1), (4, 'x'), (5, 2.0);
+         CREATE TABLE f(id INTEGER PRIMARY KEY, u, r REAL, b BLOB);
+         INSERT INTO f VALUES (1, 9e999, -9e999, X'41'), (2, 'Inf', 'Inf', '0x41');"
+    ));
+    let (mut app, mut rx) = app_with(profile(&path));
+    let kept = KeptClipboard::default();
+    let open = kept.clone();
+    app.set_clipboard(Arc::new(move || Ok(Box::new(open.clone()) as Box<dyn datarig_tui::clipboard::SystemClipboard>)));
+    app.set_env_lookup(Arc::new(|_: &str| None));
+    let id = first(&app);
+    key(&mut app, KeyCode::Enter);
+    pump(&mut app, &mut rx, 10, |a| a.conns.get(id).is_some_and(|c| c.keys.catalog().is_some())).await;
+    for (table, back, columns) in [("j", "back", 8), ("s", "sback", 2), ("f", "", 4)] {
+        let mut files = Vec::new();
+        for format in ["json", "json_pretty", "jsonl"] {
+            let every = dir.0.join(format!("every-{table}.{format}"));
+            let every = tab_file(&mut app, &mut rx, "main", table, format, &every).await;
+            let held = dir.0.join(format!("held-{table}.{format}"));
+            command(&mut app, &format!("export {format} fetched {}", held.display()));
+            pump(&mut app, &mut rx, 10, |a| !a.exporting(a.tab().id)).await;
+            assert_eq!(std::fs::read_to_string(held).unwrap(), String::from_utf8(every.clone()).unwrap(), "{format}");
+            let every = String::from_utf8(every).unwrap();
+            if format != "jsonl" {
+                assert!(matches!(app.tab().results, Results::Rows(_)));
+                app.focus = datarig_tui::app::Focus::Results;
+                command(&mut app, &format!("copy {format} all"));
+                let copied = kept.0.lock().unwrap().last().cloned().unwrap_or_default();
+                assert_eq!(copied.trim_end(), every.trim_end(), "copied as {format}");
+            }
+            files.push((format, every));
+        }
+        let out = dir.0.join(format!("job-{table}"));
+        std::fs::create_dir(&out).unwrap();
+        export_tables(&mut app, &mut rx, "main", &[(table, Kind::Table)], ExportFormat::JsonLines, &out).await;
+        let job = std::fs::read_to_string(out.join(format!("{table}.jsonl"))).unwrap();
+        assert_eq!(job, files[2].1, "from the explorer");
+        if table == "f" {
+            // JSON has no infinity and no bytes: a string of what the grid shows.
+            let lines: Vec<&str> = job.lines().collect();
+            assert_eq!(
+                lines,
+                [r#"{"id":1,"u":"Inf","r":"-Inf","b":"0x41"}"#, r#"{"id":2,"u":"Inf","r":"Inf","b":"0x41"}"#]
+            );
+            continue;
+        }
+        for (format, text) in &files {
+            let array = match *format {
+                "jsonl" => format!("[{}]", text.lines().collect::<Vec<_>>().join(",")),
+                // One line: `run_back` runs each line as a statement.
+                _ => text.replace('\n', " "),
+            };
+            let values: Vec<String> =
+                (0..columns).map(|c| format!("(SELECT atom FROM json_each(o.value) LIMIT 1 OFFSET {c})")).collect();
+            let sql = format!(
+                "DELETE FROM {back}; INSERT INTO {back} SELECT {} FROM json_each('{}') o;",
+                values.join(", "),
+                array.replace('\'', "''")
+            );
+            run_back(&path, &sql, back);
+            let rows = |t: &str| held(&path, &format!("SELECT * FROM {t} ORDER BY id"));
+            assert_eq!(rows(back), rows(table), "{table} as {format}");
+        }
+    }
+    let json = std::fs::read_to_string(dir.0.join("every-j.jsonl")).unwrap();
+    let lines: Vec<&str> = json.lines().collect();
+    assert_eq!(lines[0], r#"{"id":1,"u":5,"b":5,"n":5,"ok":1,"t":"5","r":5.0,"i":5}"#);
+    assert_eq!(lines[1], r#"{"id":2,"u":"5","b":"5","n":"five","ok":0,"t":"05","r":"x","i":"x"}"#);
+}
+
 /// A key as the grid takes it (upper case with Shift).
 fn press(app: &mut App, c: char) {
     let m = if c.is_ascii_uppercase() { KeyModifiers::SHIFT } else { KeyModifiers::NONE };

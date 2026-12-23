@@ -45,6 +45,14 @@ status.
   is the last. Some programs leave empty lines out when they read a file; with `null=NULL`, or
   another text, a NULL is not one.
 
+### JSON
+
+- A number is written with every digit the database gave, a boolean as `true` or `false`, a JSON
+  value as itself, an array as an array, NULL as `null`. Everything else is a string, `NaN` and
+  the infinities included, as JSON has no number for them.
+- On SQLite each value says what it is, not its column's type
+  ([SQLite](sqlite.md), "Values of any kind").
+
 ### Excel (.xlsx)
 
 - The header row is bold and stays in view. A sheet holds 1,048,575 rows under its header; the
