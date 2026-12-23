@@ -2568,6 +2568,15 @@ async fn an_import_puts_in_every_row_or_none() {
                 )
             },
             no_trigger: &|_, g| format!("DROP TRIGGER dbo.{g}"),
+            reads: Some((
+                |t, f| {
+                    format!(
+                        "CREATE FUNCTION {f} (@p int) RETURNS int AS BEGIN RETURN (SELECT COUNT(*) FROM {t} WHERE n = @p) END"
+                    )
+                },
+                |f| format!("up IS NULL OR {f}(up) = 1"),
+                |f| format!("DROP FUNCTION {f}"),
+            )),
             read_only: false,
             server: true,
         };

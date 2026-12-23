@@ -258,6 +258,16 @@ fn refusal(e: &mysql_async::Error) -> Option<String> {
     }
 }
 
+/// The most characters of a key's value the server's words have.
+const KEY_SHOWN: usize = 64;
+
+/// It was refused for a key that is taken, whose value may be cut in the server's words.
+fn cut_key(e: &mysql_async::Error) -> bool {
+    let mysql_async::Error::Server(e) = e else { return false };
+    let value = || Some(e.message.split_once('\'')?.1.rsplit_once("' for key")?.0.chars().count());
+    matches!(e.code, 1062 | 1586) && value().is_none_or(|n| n >= KEY_SHOWN)
+}
+
 /// Looks for the row the server refused. A connection that ends under it, or does not answer in
 /// time, is cut: the import is rolled back whatever comes of it.
 async fn searched(conn: &mut Conn, link: &mut Link, env: &Env<'_>, search: &mut RowSearch) {
@@ -324,7 +334,10 @@ async fn run(
                 let sql = &count.sending(statement).sql;
                 let ran = link.guard(Some(env.killer), run_step(conn, sql, false)).await;
                 idle(env, link).await;
-                let Ran { count: changed, warnings: warned, .. } = ran?.inspect_err(|e| count.refused(refusal(e)))?;
+                let Ran { count: changed, warnings: warned, .. } = ran?.inspect_err(|e| match refusal(e) {
+                    Some(words) if cut_key(e) => count.refused_for_a_key(words),
+                    words => count.refused(words),
+                })?;
                 if warned > 0 {
                     let shown = warnings(conn, link).await?.map_err(|e| my_error(&e)).unwrap_or_default();
                     return Err(DbError::ApplyWarnings(shown).into());

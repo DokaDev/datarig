@@ -53,6 +53,42 @@ fn the_row_is_found_wherever_it_is() {
     }
 }
 
+/// The search for a statement of `rows` rows that comes after another one.
+fn later(rows: u64) -> RowSearch {
+    let p = plan(ColumnFill::Default);
+    let mut c = ImportCount::default();
+    c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
+    let mut s = statement(&p, rows);
+    s.first = 101;
+    c.sending(s);
+    c.refused(Some("key 7".into()));
+    c.search().unwrap()
+}
+
+/// In a later statement the row that was found is sent alone: it is named only when it is refused then too, with
+/// the same words. Else its key is that of a row before it, which may be the one the server meant.
+#[test]
+fn a_row_of_a_later_statement_is_named_when_it_is_refused_alone() {
+    for (bad, alone, row) in [
+        (1, refused("key 7"), Some((101, 1))),
+        (60, refused("key 7"), Some((160, 60))),
+        (60, Tried::Taken, None),
+        (60, refused("key 8"), None),
+        (60, Tried::Failed, None),
+    ] {
+        let (mut s, mut last) = (later(100), String::new());
+        while let Some(sql) = s.next() {
+            s.answer(match rows_of(&sql) {
+                1 if last == "found" => alone.clone(),
+                n if n >= bad => refused("key 7"),
+                _ => Tried::Taken,
+            });
+            last = if s.ends() { "found".into() } else { sql };
+        }
+        assert_eq!((s.found(), s.taken_alone()), (row, alone == Tried::Taken), "{bad} {alone:?}");
+    }
+}
+
 /// None is named when the rows are taken now, as one before the statement was in the way, when they are
 /// refused for something else, or when a try says nothing.
 #[test]
@@ -99,6 +135,16 @@ fn a_search_needs_a_refused_row_among_others() {
     assert_eq!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).row, None);
     assert!(c.search().is_none());
     assert!(search(&p, 1).is_none());
+    // Words without the key's value say which row it is in the first statement alone.
+    for (first, searched) in [(1, true), (101, false)] {
+        let mut c = ImportCount::default();
+        c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
+        let mut s = statement(&p, 5);
+        s.first = first;
+        c.sending(s);
+        c.refused_for_a_key("the key is taken".into());
+        assert_eq!(c.search().is_some(), searched, "{first}");
+    }
     let mut c = ImportCount::default();
     c.sending(statement(&p, 1));
     assert_eq!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).row, Some((1, 1)));
@@ -151,6 +197,9 @@ fn a_table_with_a_trigger_or_a_key_to_itself_is_not_searched() {
     };
     let p = plan(ColumnFill::Default);
     let p = ImportPlan { beside: Beside { partitions: vec![of_partition], ..p.beside.clone() }, ..p };
+    assert!(search(&p, 5).is_none());
+    // Nor a check with a function that may read other rows.
+    let p = ImportPlan { beside: Beside { partitions: Vec::new(), checks_call: true, ..p.beside.clone() }, ..p };
     assert!(search(&p, 5).is_none());
     // A key that came after the check counts, too: it changes no value, so the import goes on.
     let p = plan(ColumnFill::Default);

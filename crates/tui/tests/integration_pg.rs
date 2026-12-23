@@ -3873,6 +3873,16 @@ async fn an_import_puts_in_every_row_or_none() {
             format!("CREATE TRIGGER {g} BEFORE INSERT ON {t} FOR EACH ROW EXECUTE FUNCTION {s}.f_{word}()")
         },
         no_trigger: &|t, g| format!("DROP TRIGGER {g} ON {t}"),
+        reads: Some((
+            |t, f| {
+                format!(
+                    "CREATE FUNCTION {f}(p int) RETURNS boolean LANGUAGE sql AS \
+                     'SELECT p IS NULL OR EXISTS (SELECT 1 FROM {t} WHERE n = p)'"
+                )
+            },
+            |f| format!("{f}(up)"),
+            |f| format!("DROP FUNCTION {f}(int)"),
+        )),
         read_only: true,
         server: true,
     };

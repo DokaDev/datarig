@@ -4,7 +4,9 @@
 //!
 //! A wrong row would be worse than none, so none is named where one could be: the rows before the
 //! statement are not there any more ([`ImportCount::still`](super::ImportCount::still)), and a start of it that is refused
-//! for another reason than the statement was says nothing about it.
+//! for another reason than the statement was says nothing about it. A row whose key is that of another row of the
+//! statement is refused with the same words as one before both whose key came in an earlier statement; so
+//! the row that was found is sent once more alone, and is the one only when it is refused then too.
 
 use super::Statement;
 use std::time::{Duration, Instant};
@@ -37,6 +39,9 @@ pub struct RowSearch {
     again: bool,
     /// It took all of them now.
     all_taken: bool,
+    /// What it made of the row that was found, alone: it refused it. No need to ask for the first statement,
+    /// which had no rows before it.
+    alone: Option<bool>,
     given_up: bool,
     until: Instant,
 }
@@ -46,7 +51,9 @@ impl RowSearch {
     pub(super) fn new(statement: Statement, words: String) -> Option<Self> {
         let refused = usize::try_from(statement.rows).ok().filter(|n| *n > 1)?;
         let until = Instant::now() + SEARCH_WAIT;
-        Some(Self { statement, words, taken: 0, refused, again: false, all_taken: false, given_up: false, until })
+        let alone = (statement.first == 1).then_some(true);
+        let (taken, again, all_taken, given_up) = (0, false, false, false);
+        Some(Self { statement, words, taken, refused, again, all_taken, alone, given_up, until })
     }
 
     /// The time that is left for it.
@@ -57,10 +64,19 @@ impl RowSearch {
     /// The next statement to try, in a transaction of its own that is rolled back whatever comes of it;
     /// `None` at the end of the search.
     pub fn next(&self) -> Option<String> {
-        if self.given_up || self.all_taken || self.left().is_zero() || self.found().is_some() {
+        if self.given_up || self.all_taken || self.left().is_zero() {
             return None;
         }
-        self.statement.first_rows(self.trying())
+        match self.ends() {
+            false => self.statement.first_rows(self.trying()),
+            true if self.alone.is_none() => self.statement.row_alone(self.taken),
+            true => None,
+        }
+    }
+
+    /// The shortest start that is refused is known.
+    fn ends(&self) -> bool {
+        self.again && self.refused - self.taken == 1
     }
 
     /// How many rows are tried next: half of those in question, and at last all of them.
@@ -70,6 +86,15 @@ impl RowSearch {
 
     /// What came of the statement [`RowSearch::next`] gave.
     pub fn answer(&mut self, tried: Tried) {
+        if self.ends() {
+            self.alone = match tried {
+                Tried::Taken => Some(false),
+                Tried::Refused(words) if words == self.words => Some(true),
+                _ => None,
+            };
+            self.given_up |= self.alone.is_none();
+            return;
+        }
         let rows = self.trying();
         match tried {
             Tried::Taken if rows < self.refused => self.taken = rows,
@@ -79,15 +104,16 @@ impl RowSearch {
         }
     }
 
-    /// The server took every row of the statement without the ones before it.
+    /// The server took the rows without the ones before them: every row of the statement, or the one that was
+    /// found.
     pub fn taken_alone(&self) -> bool {
-        self.all_taken
+        self.all_taken || self.alone == Some(false)
     }
 
     /// The row and its line, once the search came to its end.
     pub fn found(&self) -> Option<(u64, u64)> {
-        let whole = self.again && !self.given_up && self.refused - self.taken == 1;
-        self.statement.place(self.taken).filter(|_| whole)
+        let sure = self.ends() && !self.given_up && self.alone == Some(true);
+        self.statement.place(self.taken).filter(|_| sure)
     }
 }
 

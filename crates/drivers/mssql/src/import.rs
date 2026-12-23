@@ -42,14 +42,18 @@ async fn facts(conn: &mut Conn, table: &TableRef) -> Result<ImportFacts, DbError
     Ok(ImportFacts { structure, columns, place, no_rollback: None, beside })
 }
 
-/// Which table `table` is: its id, and when it was made.
+/// Which table `table` is: its id, and when it was made; and whether a check of it calls a function of a schema, as
+/// every one that is not the server's own is named (`[dbo].[f](…)`): no column in a check has a name of two parts.
 async fn beside(conn: &mut Conn, table: &TableRef) -> Result<Beside, Error> {
-    let sql = "SELECT CONCAT(object_id, ' ', CONVERT(nvarchar(40), create_date, 126)) FROM sys.objects \
-               WHERE object_id = OBJECT_ID(@P1)";
+    let sql = "SELECT CONCAT(object_id, ' ', CONVERT(nvarchar(40), create_date, 126)), \
+               CASE WHEN EXISTS (SELECT 1 FROM sys.check_constraints c WHERE c.parent_object_id = o.object_id \
+               AND (c.definition IS NULL OR CHARINDEX(N'].[', c.definition) > 0)) THEN 1 ELSE 0 END \
+               FROM sys.objects o WHERE object_id = OBJECT_ID(@P1)";
     let name = format(EDIT).table(table);
     let row = conn.query(sql, &[&name]).await?.into_row().await?;
     let which = row.as_ref().and_then(|r| r.try_get::<&str, _>(0).ok().flatten()).map(str::to_string);
-    Ok(Beside { which, ..Beside::default() })
+    let checks_call = row.as_ref().and_then(|r| r.try_get::<i32, _>(1).ok().flatten()) != Some(0);
+    Ok(Beside { which, checks_call, ..Beside::default() })
 }
 
 /// The columns of the read `sql`, whose rows are dropped.

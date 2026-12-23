@@ -59,6 +59,9 @@ pub struct Beside {
     /// hash of its text; and the defaults its columns have of their domains. No lock keeps these from being replaced, so they are compared once more right
     /// before the commit. What such a function calls in turn is not followed.
     pub calls: Vec<(String, String)>,
+    /// A check of it, of a partition or of a column's domain calls a function that is not the server's own. It may
+    /// read other rows, so what it says of a row is not said of that row alone.
+    pub checks_call: bool,
 }
 
 /// A trigger of a partition ([`Beside::partitions`]).
@@ -233,7 +236,7 @@ impl ImportCount {
     /// [`ImportPlan::still`] for the table as it is behind the lock that keeps it so.
     pub fn still(&mut self, plan: &ImportPlan, s: &TableStructure, beside: &Beside) -> Result<(), ImportError> {
         plan.still(s, beside)?;
-        self.alone = Some(plan.target.rows_alone(s) && beside.partitions.is_empty());
+        self.alone = Some(plan.target.rows_alone(s) && beside.partitions.is_empty() && !beside.checks_call);
         Ok(())
     }
 
@@ -243,6 +246,13 @@ impl ImportCount {
     /// a lock) is not for here.
     pub fn refused(&mut self, words: Option<String>) {
         self.refused = words;
+    }
+
+    /// [`ImportCount::refused`] for a key that is taken, with words that do not say its value: another row of the
+    /// statement may be refused with the very same. Only in the first statement does that say nothing of rows
+    /// before it.
+    pub fn refused_for_a_key(&mut self, words: String) {
+        self.refused = Some(words).filter(|_| self.at.as_ref().is_some_and(|s| s.first == 1));
     }
 
     /// A row was refused before the table was read ([`ImportCount::still`]): without that nothing is

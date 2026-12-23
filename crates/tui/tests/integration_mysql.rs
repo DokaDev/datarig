@@ -2593,6 +2593,7 @@ async fn an_import_puts_in_every_row_or_none() {
         let_go: "UNLOCK TABLES",
         trigger: &|t, g, word| format!("CREATE TRIGGER {s}.{g} BEFORE INSERT ON {t} FOR EACH ROW SET NEW.v = '{word}'"),
         no_trigger: &|_, g| format!("DROP TRIGGER {s}.{g}"),
+        reads: None,
         read_only: true,
         server: true,
     };

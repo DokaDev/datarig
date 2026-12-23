@@ -1440,6 +1440,7 @@ async fn an_import_puts_in_every_row_or_none() {
             )
         },
         no_trigger: &|_, g| format!("DROP TRIGGER {g}"),
+        reads: None,
         read_only: true,
         server: false,
     };

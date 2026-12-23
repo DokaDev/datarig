@@ -40,7 +40,8 @@ const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_cata
 /// a trigger or a default calls, or a domain with its default, for a column that takes it: `pg_get_functiondef` reads the text the server would run now, also in a
 /// transaction at `SERIALIZABLE`, whose own reads of the catalogue see it as it was. The copy
 /// of a trigger names the one it is of in `tgparentid`, which the server has from 13 on; before, a
-/// copy is an internal one.
+/// copy is an internal one. `c`: a check of the table, of a partition or of the domain of a column (also of the
+/// one that is over) calls a function or an operator the server did not come with; it depends on no other.
 const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      SELECT pg_catalog.format('%I.%I', $1::pg_catalog.text, $2::pg_catalog.text)::pg_catalog.regclass::pg_catalog.oid), \
      parts(oid) AS (SELECT oid FROM rel UNION ALL \
@@ -48,7 +49,11 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.inhrelid AND c.relispartition), \
      of_domain(oid) AS (SELECT a.atttypid FROM rel JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) rel.oid \
      JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) a.atttypid AND t.typtype OPERATOR(pg_catalog.=) 'd' \
-     WHERE a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped AND NOT a.atthasdef) \
+     WHERE a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped AND NOT a.atthasdef), \
+     domains(oid, base) AS (SELECT t.oid, t.typbasetype FROM rel JOIN pg_catalog.pg_attribute a \
+     ON a.attrelid OPERATOR(pg_catalog.=) rel.oid AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped \
+     JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) a.atttypid \
+     UNION SELECT t.oid, t.typbasetype FROM domains JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) domains.base) \
      SELECT 't', rel.oid::pg_catalog.text, '', '', '', '' FROM rel \
      UNION ALL SELECT 'm', t.tgname::pg_catalog.text, '', '', '', '' FROM rel \
      JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal \
@@ -74,6 +79,12 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_type'::pg_catalog.regclass \
      AND d.objid OPERATOR(pg_catalog.=) of_domain.oid \
      AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass) f \
+     UNION ALL SELECT DISTINCT 'c', '', '', '', '', '' FROM pg_catalog.pg_constraint k \
+     JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_constraint'::pg_catalog.regclass \
+     AND d.objid OPERATOR(pg_catalog.=) k.oid AND d.refclassid OPERATOR(pg_catalog.=) ANY (ARRAY[\
+     'pg_catalog.pg_proc'::pg_catalog.regclass, 'pg_catalog.pg_operator'::pg_catalog.regclass]::pg_catalog.oid[]) \
+     WHERE k.contype OPERATOR(pg_catalog.=) 'c' AND (k.conrelid OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT oid FROM parts)) \
+     OR (k.contypid OPERATOR(pg_catalog.<>) 0 AND k.contypid OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT oid FROM domains)))) \
      ORDER BY 1, 2, 3";
 
 /// The parameters of [`BESIDE`].
@@ -90,6 +101,7 @@ fn beside(rows: &[Row]) -> Beside {
             "t" => out.which = Some(text(1)),
             "m" => out.replica_only.push(text(1)),
             "f" => out.calls.push((text(1), text(2))),
+            "c" => out.checks_call = true,
             _ => out.partitions.push(PartitionTrigger {
                 partition: text(1),
                 name: text(2),
@@ -250,6 +262,12 @@ fn refusal(e: &Error) -> Option<String> {
     of_a_row.then(|| format!("{code} {} {} {detail}", e.message(), e.constraint().unwrap_or_default()))
 }
 
+/// It was refused for a key that is taken, and the server does not say its value: the user may not read it.
+fn unsaid_key(e: &Error) -> bool {
+    let keys = [SqlState::UNIQUE_VIOLATION, SqlState::EXCLUSION_VIOLATION];
+    e.as_db_error().is_some_and(|e| keys.contains(e.code()) && e.detail().is_none())
+}
+
 /// Looks for the row the server refused. A connection that ends under it, or does not answer in
 /// time, is closed: the import is rolled back whatever comes of it.
 async fn searched(client: &Client, link: &mut Link, env: &Env<'_>, search: &mut RowSearch) {
@@ -354,7 +372,10 @@ async fn run(
                 read_back |= !statement.back.is_empty();
                 let sql = &count.sending(statement).sql;
                 let ran = link.guard(Some(env.token), client.simple_query(sql)).await?;
-                let (stored, n) = answer(ran.inspect_err(|e| count.refused(refusal(e)))?);
+                let (stored, n) = answer(ran.inspect_err(|e| match refusal(e) {
+                    Some(words) if unsaid_key(e) => count.refused_for_a_key(words),
+                    words => count.refused(words),
+                })?);
                 count.answered(n, &stored)?;
             }
             Some(ImportBatch::End { rows }) => {
