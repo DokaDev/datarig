@@ -4256,6 +4256,23 @@ async fn an_import_needs_no_right_to_the_whole_table() {
     let failure = im.nothing_in("late", im.run(plan, &statements).await).await;
     assert_eq!(failure.why, ImportError::TableChanged);
 
+    // A default that fails already as it is planned matters only where it is used. Neither do a number the
+    // table draws, a column that takes no NULL and a domain with a condition stand in the way.
+    owner.sql(&format!("CREATE DOMAIN {s}.short AS text NOT NULL CHECK (length(VALUE) < 40)")).await;
+    owner
+        .sql(&format!(
+            "CREATE TABLE {s}.fails (n int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v {s}.short, f int DEFAULT (1/0))"
+        ))
+        .await;
+    owner.sql(&format!("INSERT INTO {s}.fails (v, f) VALUES ('before', 1)")).await;
+    owner.sql(&format!("GRANT SELECT, INSERT (n, v, f) ON {s}.fails TO {user}")).await;
+    let left_out: Vec<_> = (2..=9u64).map(|n| vec![text(n), text("a")]).collect();
+    let failure = im.nothing_in("fails", im.import("fails", &left_out).await).await;
+    assert!(matches!(&failure.why, ImportError::Db(e) if format!("{e:?}").contains("division by zero")), "{failure:?}");
+    let filled: Vec<_> = (2..=9u64).map(|n| vec![text(n), text("a"), text(n)]).collect();
+    assert_eq!(im.import("fails", &filled).await, Ok(8));
+    assert_eq!(im.rows_in("fails").await, 9);
+
     // The plan's snapshot is older than its lock: not at a level that keeps it.
     table("strict").await;
     let strict = imports(&theirs, &s, &["SET default_transaction_isolation TO 'repeatable read'"]);

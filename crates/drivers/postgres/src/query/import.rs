@@ -232,8 +232,18 @@ pub(super) async fn import(
     }
 }
 
+/// The plan of an `INSERT` into the columns the rows of `plan` fill. Planning works out the default of any other
+/// column where it can: one that fails stops an import that leaves the column out, and no other.
+fn plan_of(plan: &ImportPlan) -> String {
+    let sql = format(plan.place.format);
+    let columns: Vec<String> = plan.filled.iter().map(|&i| sql.column(plan.target.columns[i].name())).collect();
+    let nulls = vec!["NULL"; columns.len()].join(", ");
+    let (table, columns) = (sql.table(&plan.target.table), columns.join(", "));
+    format!("EXPLAIN INSERT INTO {table} ({columns}) OVERRIDING SYSTEM VALUE VALUES ({nulls})")
+}
+
 /// The start of the transaction for a user who may insert into some columns of the table only, and so may not
-/// lock it: planning an `INSERT` takes the same lock for as long, and runs nothing. The partitions
+/// lock it: planning an `INSERT` like the import's takes the same lock for as long, and runs nothing. The partitions
 /// stay unlocked; their triggers are compared once more before the commit. The plan takes a snapshot first,
 /// though, so only at `READ COMMITTED` is what is read afterwards what the lock guards: refused at another level.
 async fn lock_as_insert(
@@ -246,8 +256,7 @@ async fn lock_as_insert(
     let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
     let mut begin = vec!["BEGIN".to_string(), wait.clone()];
     begin.extend(env.each_tx.iter().cloned());
-    let table = format(plan.place.format).table(&plan.target.table);
-    begin.extend([wait, format!("EXPLAIN INSERT INTO {table} DEFAULT VALUES")]);
+    begin.extend([wait, plan_of(plan)]);
     link.guard(Some(env.token), client.batch_execute(&begin.join("; "))).await??;
     let level = "SELECT pg_catalog.current_setting('transaction_isolation')";
     let level = link.guard(Some(env.token), client.simple_query(level)).await??;
