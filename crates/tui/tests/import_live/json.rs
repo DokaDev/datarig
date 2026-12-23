@@ -2,7 +2,7 @@
 //! refused; a missing key gives the default; and what an export writes as JSON goes back in.
 
 use super::run::{Imports, text};
-use datarig_core::driver::{ImportError, ImportPlan};
+use datarig_core::driver::{ImportError, ImportFailure, ImportPlan};
 use datarig_core::edit::format;
 use datarig_core::export::stream::{RowSink as _, TextWriter};
 use datarig_core::export::{Column, Format, Kind};
@@ -44,6 +44,13 @@ async fn ready(im: &Imports<'_>, name: &str, file: &str) -> (ImportPlan, Vec<Sta
     let found = checker.found;
     let filled = mapping.pairs().map(|(i, _)| i).collect();
     (ImportPlan { filled, place: f.place, beside: f.beside, target: Arc::new(target) }, all, found)
+}
+
+/// Imports the JSON file `file` into table `name`; every value must pass the checks.
+pub async fn import(im: &Imports<'_>, name: &str, file: &str) -> Result<u64, ImportFailure> {
+    let (plan, statements, found) = ready(im, name, file).await;
+    assert_eq!(found.problems, []);
+    im.run(plan, &statements).await
 }
 
 async fn shown(im: &Imports<'_>, name: &str) -> Vec<Vec<Option<String>>> {

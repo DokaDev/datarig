@@ -29,8 +29,8 @@ mod target;
 
 pub use batch::{Counts, Draft, EditBatch, PasteOps, PasteRefused, PasteResult, RowEdit};
 pub use input::{
-    BitsForm, BytesForm, CheckedBy, Invalid, check_input, check_new, checked_by, is_flag, listed_labels, same_value,
-    unsure_numbers,
+    BitsForm, BytesForm, CheckedBy, Invalid, Scalar, as_number, check_input, check_new, checked_by, is_flag,
+    listed_labels, same_value, unsure_numbers,
 };
 pub use plan::{
     Choice, Expect, Facts, Origin, Plan, PlanError, Step, Where, count_statements, no_default, not_shown, plan,

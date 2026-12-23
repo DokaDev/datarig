@@ -207,9 +207,10 @@ impl<'a> Checker<'a> {
         }
         let strings = self.columns.iter().filter(|c| c.json).filter_map(|c| o.get(c.from));
         self.found.wrapped += strings.filter(|m| m.kind == json::Kind::String && wrapped(&o.text(m))).count() as u64;
+        let d = self.d;
         self.written(o.number, o.line, |c| match o.get(c.from) {
             None => Given { value: Ok(Put::Default), shown: None, line: o.line },
-            Some(m) => Given { value: put(c.column, c.json, c.flag, o, m), shown: Some(o.raw(m)), line: m.line },
+            Some(m) => Given { value: put(d, c.column, c.json, c.flag, o, m), shown: Some(o.raw(m)), line: m.line },
         })
     }
 
@@ -232,6 +233,13 @@ impl<'a> Checker<'a> {
                 Ok(Put::Default) => {
                     self.found.lacks(c.at);
                     (Value::Default, Sent::Default)
+                }
+                Ok(Put::Number(n)) => {
+                    cells.push(n.to_string());
+                    if server {
+                        back.push(Sent::Default);
+                    }
+                    continue;
                 }
                 Ok(Put::Items { text, of }) => (Value::Text(text.clone()), Sent::Items(text, of)),
                 Ok(value) => {

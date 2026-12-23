@@ -4,8 +4,9 @@
 use super::super::values::{Unfit, boolean, instant};
 use super::{Kind, Member, Object, unescaped};
 use crate::driver::{ArrayElement, ValueKind};
-use crate::edit::TableColumn;
+use crate::edit::{self, Scalar, TableColumn};
 use crate::export::stream::compact_json;
+use crate::sql::dialect::Dialect;
 use crate::sql::plan::json::{parse_any, skip_ws};
 use std::borrow::Cow;
 
@@ -16,6 +17,8 @@ pub(in crate::import) enum Put<'a> {
     Null,
     /// A text, for the checks to judge.
     Text(Cow<'a, str>),
+    /// A number for a column that keeps it as one, whatever else is in it.
+    Number(&'a str),
     /// An array as PostgreSQL writes it, for the server to judge.
     Items {
         text: String,
@@ -26,6 +29,7 @@ pub(in crate::import) enum Put<'a> {
 /// What `m` of `o` is for column `c`. `json`: the column holds JSON; `flag`: `true` and `false` are 1 and 0
 /// in it.
 pub(in crate::import) fn put<'a>(
+    d: Dialect,
     c: &TableColumn,
     json: bool,
     flag: bool,
@@ -40,11 +44,20 @@ pub(in crate::import) fn put<'a>(
         (Kind::Array, ValueKind::Array(of)) => items(raw, of, c.column.checked_type()),
         (Kind::Array | Kind::Object, _) => Err(Unfit::Nested),
         (Kind::Bool, _) if flag => text(if raw == "true" { "1" } else { "0" }),
+        _ if edit::as_number(d, c, scalar(m.kind), &o.text(m)).map_err(Unfit::Invalid)? => Ok(Put::Number(raw)),
         (Kind::Number, ValueKind::Integer) => Ok(Put::Text(whole(raw))),
         (Kind::Number, ValueKind::Decimal) if raw.contains(['e', 'E']) => {
             Ok(Put::Text(plain(raw).map_or(raw.into(), Cow::Owned)))
         }
         _ => Ok(Put::Text(o.text(m))),
+    }
+}
+
+fn scalar(kind: Kind) -> Scalar {
+    match kind {
+        Kind::Number => Scalar::Number,
+        Kind::Bool => Scalar::Bool,
+        _ => Scalar::Text,
     }
 }
 

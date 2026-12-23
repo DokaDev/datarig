@@ -425,6 +425,20 @@ fn a_json_value_goes_in_as_the_same_value() {
     ok(my(), "tinyint(1)", Integer, "true", "(1)");
     no(my(), "tinyint", Integer, "true");
     ok(LITE, "BOOLEAN", ValueKind::Other, "false", "('0')");
+    // A column that keeps the kind of a value: 5 is not "5". In one of a type that says nothing of numbers a
+    // number stays one too.
+    for (ty, kind) in
+        [("", ValueKind::Other), ("BLOB", ValueKind::Bytes), ("ANY", ValueKind::Other), ("STRING", ValueKind::Other)]
+    {
+        for n in ["5", "-7", "1.50", "5.0", "1e3", "9223372036854775807"] {
+            ok(LITE, ty, kind, n, &format!("({n})"));
+        }
+        for n in ["9223372036854775808", "9223372036854775809", "0.1000000000000000055", "1e400", "true"] {
+            no(LITE, ty, kind, n);
+        }
+    }
+    ok(LITE, "", ValueKind::Other, "\"5\"", "('5')");
+    ok(LITE, "", ValueKind::Other, "\"1.50\"", "('1.50')");
     ok(MS, "bit", Bool, "true", "(1)");
     for (to, ty, kind) in
         [(PG, "text", Text), (MS, "nvarchar(max)", Text), (LITE, "TEXT", Text), (PG, "integer", Integer)]

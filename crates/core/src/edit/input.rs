@@ -178,6 +178,21 @@ pub fn unsure_numbers(d: Dialect, c: &TableColumn, text: &str) -> Vec<String> {
     d.engine().spec().values.input().unsure_numbers(d, c, text)
 }
 
+/// What a value of a file is that tells its kinds apart, as JSON does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scalar {
+    Number,
+    Text,
+    Bool,
+}
+
+/// Whether `text`, a value of kind `of`, is to be written into column `c` as the number it is: on SQLite,
+/// where a column may keep the kind of a value, and `5` is not `'5'`. `false`: as a value of the column's
+/// type, which [`check_new`] judges. Refused where it would become another value, or one of another kind.
+pub fn as_number(d: Dialect, c: &TableColumn, of: Scalar, text: &str) -> Result<bool, Invalid> {
+    d.engine().spec().values.input().as_number(c, of, text)
+}
+
 /// Whether column `c` keeps `true` and `false` as 1 and 0, though it is one of numbers: MySQL's
 /// `tinyint(1)`, SQLite's `BOOLEAN`.
 pub fn is_flag(d: Dialect, c: &TableColumn) -> bool {
