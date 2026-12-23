@@ -281,8 +281,9 @@ fn marks(app: &App, buf: &mut Buffer, inner: Rect, (from, to): (u16, u16), (abov
     }
 }
 
-const FIELDS: [(FileField, Label); 6] = [
+const FIELDS: [(FileField, Label); 7] = [
     (FileField::Path, Label::ImportFieldFile),
+    (FileField::Charset, Label::ImportFieldCharset),
     (FileField::Delimiter, Label::ImportFieldDelimiter),
     (FileField::DelimiterText, Label::ImportFieldCharacter),
     (FileField::Header, Label::ImportFieldHeader),
@@ -313,6 +314,7 @@ fn draw_field(
     let bg = if focused { th.selection } else { Style::new().bg(th.surface_alt) };
     let (x, w) = (x + at as u16, w.saturating_sub(at));
     let value = match f {
+        FileField::Charset => app.import_charset(i.form.charset),
         FileField::Delimiter => match (i.form.between, i.form.found) {
             (Between::Found, Some(d)) => {
                 app.i18n.msg(&Msg::ImportDelimiterIs { delimiter: app.import_delimiter(d) }).to_string()

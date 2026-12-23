@@ -124,7 +124,7 @@ fn options_that_cannot_tell_values_apart_are_refused() {
         (',', "a,b", BadDelimited::Null),
         (',', "\"", BadDelimited::Null),
     ] {
-        let format = Format { delimiter, header: true, null: Some(null.into()) };
+        let format = Format { delimiter, header: true, null: Some(null.into()), ..Format::csv() };
         assert_eq!(format.check(), Err(bad));
         assert_eq!(refused(b"a\n", &format), (1, Why::Format(bad)));
     }
@@ -338,7 +338,7 @@ fn an_exported_file_is_read_back_as_it_was() {
         out.end().unwrap();
         let file = out.into_inner();
 
-        let format = Format { delimiter, header, null: Some(null.into()) };
+        let format = Format { delimiter, header, null: Some(null.into()), ..Format::csv() };
         let (read_names, read_rows, _) = read(&file, &format).unwrap_or_else(|e| panic!("round {round}: {e:?}"));
         assert_eq!(read_names, header.then_some(names.clone()), "round {round}");
         let read_rows: Vec<_> = read_rows.into_iter().map(|r| r.values).collect();
@@ -364,7 +364,7 @@ fn a_paste_and_a_file_read_alike() {
     for _ in 0..60_000 {
         let text = dice.text(&alphabet, 12);
         let pasted = paste::parse_as(&text, paste::Format::Csv, &PasteOpts { null: "N".into() });
-        let format = Format { delimiter: ',', header: false, null: Some("N".into()) };
+        let format = Format { delimiter: ',', header: false, null: Some("N".into()), ..Format::csv() };
         let file = read_in(text.as_bytes(), &format, 1 + dice.below(4));
         match (pasted, file) {
             (Ok(pasted), Ok((_, rows, _))) => {

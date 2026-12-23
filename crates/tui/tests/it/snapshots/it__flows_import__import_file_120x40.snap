@@ -17,6 +17,7 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │         │                                                                                                  │         │
 │         │ Into       datarig / shop.users                                                                  │         │
 │         │ File       ~/users.csv                                                                 [Browse…] │         │
+│         │ Encoding   UTF-8 or UTF-16 ▾                                                                     │         │
 │         │ Delimiter  , comma, found in the file ▾                                                          │         │
 │         │ Header     [x] the first line holds the column names                                             │         │
 │         │ NULL is    an empty field without quotes ▾   "" is empty text                                    │         │
@@ -29,7 +30,6 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │         │                                                                                                  │         │
 │         │                                        Next       Cancel                                         │         │
 │         ╰───────────────────────────── Tab/↑↓ field · ←→ change · Ctrl+O browse · Enter next · Esc cancel ─╯         │
-│                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
 │                            ││                                                                                        │
