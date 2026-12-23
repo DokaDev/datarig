@@ -137,7 +137,6 @@
 "import.progress" = { one = "{sent} of {count} row · {percent}% · {elapsed}", other = "{sent} of {count} rows · {percent}% · {elapsed}" }
 "import.committing" = "Every row was sent. The server is committing…"
 "import.stopping" = "Stopping: the server rolls the rows back…"
-"import.searching" = "The server refused a row, so none was kept. Looking for which one it was…"
 "import.unseen" = "No row is there for other sessions until every row is in."
 "import.too_late" = "It is too late to stop: the server is committing the rows"
 "import.status" = "Importing into {table} {percent}%"
@@ -163,6 +162,7 @@
 "import.elsewhere" = "But another table kept what a trigger wrote there. The server says:"
 "import.numbers_used" = "Numbers the table gave to the rows are not given out again."
 "import.dead_rows" = "The rolled back rows take space on the server's disk until it cleans the table up."
+"import.searching" = "The server refused a row, so none was kept. Looking for which one it was…"
 "import.refused_row" = "The server refused row {row} (line {line}):"
 "import.refused_rows" = "The server refused rows {first} to {last} (lines {from} to {to}):"
 "import.stopped_by" = "The import stopped:"
