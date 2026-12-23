@@ -1365,6 +1365,13 @@ fn the_review_says_what_rows_without_a_key_get() {
     s.check();
     s.says("1 row lacks the key \"a\" and gets NULL");
     s.says("Rows lack 2 more keys.");
+    // These come further down.
+    let mut seen = String::new();
+    for _ in 0..20 {
+        seen += &s.h.screen(80, 24);
+        s.h.keys("j");
+    }
+    assert!(["b", "c"].iter().all(|k| seen.contains(&format!("1 row lacks the key \"{k}\" and gets NULL"))), "{seen}");
 }
 
 /// What an unknown commit is asked by is what was sent: a number of a JSON file is no text.

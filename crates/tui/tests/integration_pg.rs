@@ -3892,7 +3892,7 @@ async fn an_import_puts_in_every_row_or_none() {
 /// The values of a JSON file (#1109). Makes schema `zz_it_json_<pid>`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_values_of_a_json_file_are_stored_as_they_are() {
-    use import_live::json::Want::{Else, Is, Nested, No, Null};
+    use import_live::json::Want::{Element, Else, Is, Nested, No, Null};
     let Some(url) = pg_url("the_values_of_a_json_file_are_stored_as_they_are") else { return };
     let s = format!("zz_it_json_{}", std::process::id());
     let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
@@ -3975,7 +3975,7 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
                 ("[[1],[2,3]]", Else),
                 ("[[]]", Else),
                 ("5", Else),
-                ("[{}]", Nested),
+                ("[{}]", Element),
             ],
         ),
         ("numeric(5,1)[]", &[("[1.5,2,3e1]", Is("{1.5,2.0,30.0}")), ("[1.55]", Else)]),
@@ -3988,7 +3988,7 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
                     "[\"a b\",\"null\",\"\",1.50,true,\"\\\"\\\\,{}\"]",
                     Is("{\"a b\",\"null\",\"\",1.50,true,\"\\\"\\\\,{}\"}"),
                 ),
-                ("[{\"a\":1}]", Nested),
+                ("[{\"a\":1}]", Element),
             ],
         ),
         ("varchar(3)[]", &[("[\"abc\",1.5]", Is("{abc,1.5}")), ("[1.50]", Else), ("[\"ab  \"]", Else)]),
@@ -3996,10 +3996,50 @@ async fn the_values_of_a_json_file_are_stored_as_they_are() {
         ("uuid[]", &[("[\"a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11\"]", Is("{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}"))]),
         (
             "json[]",
-            &[("[{\"a\": [1, 2]}, \"x\", 1.0]", Is("{\"{\\\"a\\\": [1, 2]}\",\"\\\"x\\\"\",1.0}")), ("[[1]]", Nested)],
+            &[("[{\"a\": [1, 2]}, \"x\", 1.0]", Is("{\"{\\\"a\\\": [1, 2]}\",\"\\\"x\\\"\",1.0}")), ("[[1]]", Element)],
         ),
     ];
     import_live::json::values_are_kept(&im, "a", cases).await;
+    // Types of the database's own.
+    for (name, of) in [
+        ("TYPE", "mood AS ENUM ('a', 'b c', 'NULL', 'x,y')"),
+        ("TYPE", "pair AS (x int, y text)"),
+        ("DOMAIN", "whole AS int"),
+        ("DOMAIN", "need AS text NOT NULL"),
+        ("DOMAIN", &format!("over AS {s}.need")),
+    ] {
+        im.sql(&format!("CREATE {name} {s}.{of}")).await;
+    }
+    let (mood, pair, whole) = (format!("{s}.mood[]"), format!("{s}.pair[]"), format!("{s}.whole[]"));
+    let cases: &[(&str, &[_])] = &[
+        ("bit(3)", &[("\"101\"", Is("101")), ("101", No)]),
+        (
+            &mood,
+            &[
+                ("[\"a\",\"b c\",null,\"NULL\",\"x,y\"]", Is("{a,\"b c\",NULL,\"NULL\",\"x,y\"}")),
+                ("[[\"a\"],[\"b c\"]]", Is("{{a},{\"b c\"}}")),
+                ("[]", Is("{}")),
+                ("[\"z\"]", Else),
+                ("[1]", Element),
+                ("{}", Nested),
+            ],
+        ),
+        (&pair, &[("[\"(1,a)\"]", Is("{\"(1,a)\"}")), ("[{\"x\":1}]", Element)]),
+        (&whole, &[("[\"1\",null]", Is("{1,NULL}")), ("[1]", Element)]),
+        ("box[]", &[("[\"(1,1),(0,0)\"]", Nested)]),
+    ];
+    import_live::json::values_are_kept(&im, "own", cases).await;
+    import_live::json::an_export_comes_back(&im, "own", &[(&mood, &["'{a,b c}'", "'{NULL}'", "'{}'"])]).await;
+    // What a row without the key would get is said before anything is sent.
+    im.sql(&format!("CREATE TABLE {s}.needs (n int NOT NULL PRIMARY KEY, v {s}.over, id serial)")).await;
+    let problems = import_live::json::problems(
+        &im,
+        "needs",
+        "{\"n\":1,\"v\":\"a\",\"id\":2}\n{\"n\":2}\n{\"n\":3,\"v\":null,\"id\":3}",
+    )
+    .await;
+    use datarig_core::import::Unfit;
+    assert_eq!(problems, [(2, 1, Unfit::Missing), (2, 2, Unfit::Missing), (3, 1, Unfit::Null)]);
     import_live::json::missing_keys_are_defaults(&im, "a", "timestamptz DEFAULT now()").await;
     import_live::json::an_export_comes_back(
         &im,

@@ -461,6 +461,10 @@ impl InputRules for SqliteInput {
         c.column.type_name.trim_start().to_ascii_uppercase().starts_with("BOOL")
     }
 
+    fn own_array(&self, _: &TableColumn) -> bool {
+        false
+    }
+
     /// A column without a type, a `BLOB` one and `ANY` in a `STRICT` table keep a number as a number and a
     /// text as a text. One of a type that says nothing of numbers (`STRING`, `DATETIME`, `ANY` elsewhere)
     /// keeps a number too; that it makes one of a text which reads so is for [`InputRules::other`]. The

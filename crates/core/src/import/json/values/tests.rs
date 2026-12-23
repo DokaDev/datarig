@@ -59,8 +59,18 @@ fn an_array_is_written_as_postgres_writes_it() {
     for (raw, of, ty, want) in cases {
         assert_eq!(array(raw, of, ty).as_deref(), Ok(want), "{raw}");
     }
-    assert_eq!(array(r#"[{"a":1}]"#, Text, "text[]"), Err(Unfit::Nested));
-    assert_eq!(array(r#"[[1],[2]]"#, Json, "jsonb[]"), Err(Unfit::Nested), "values, or a second dimension");
+    assert_eq!(array(r#"["a","b c",null,"NULL"]"#, Text, OWN).as_deref(), Ok(r#"{a,"b c",NULL,"NULL"}"#));
+    assert_eq!(array(r#"["101",null]"#, Text, "bit(3)[]").as_deref(), Ok("{101,NULL}"));
+    for (raw, of, ty) in [
+        (r#"[{"a":1}]"#, Text, "text[]"),
+        // Values, or a second dimension.
+        (r#"[[1],[2]]"#, Json, "jsonb[]"),
+        (r#"["a",1]"#, Text, OWN),
+        (r#"[true]"#, Text, OWN),
+        (r#"[101]"#, Text, "bit(3)[]"),
+    ] {
+        assert_eq!(array(raw, of, ty), Err(Unfit::Element), "{ty} {raw}");
+    }
 }
 
 #[test]

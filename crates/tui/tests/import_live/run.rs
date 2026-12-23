@@ -199,7 +199,7 @@ impl Imports<'_> {
     pub async fn ready(&self, name: &str, rows: &[Vec<Option<String>>]) -> (ImportPlan, Vec<Statement>) {
         let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let sql = format(f.place.format);
-        let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap();
+        let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap().no_null(&f.beside.no_null);
         let mut mapping = Mapping::by_place(rows[0].len(), &target);
         // A table of more columns: the ones after the file's are left out.
         if mapping.pairs().next().is_none() {

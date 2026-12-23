@@ -4,7 +4,7 @@
 use super::super::values::{Unfit, boolean, instant};
 use super::{Kind, Member, Object, unescaped};
 use crate::driver::{ArrayElement, ValueKind};
-use crate::edit::{self, Scalar, TableColumn};
+use crate::edit::{self, Invalid, Scalar, TableColumn};
 use crate::export::stream::compact_json;
 use crate::sql::dialect::Dialect;
 use crate::sql::plan::json::{parse_any, skip_ws};
@@ -37,12 +37,18 @@ pub(in crate::import) fn put<'a>(
     m: &Member,
 ) -> Result<Put<'a>, Unfit> {
     let raw = o.raw(m);
+    let rules = d.engine().spec().values.input();
     let text = |t: &'a str| Ok(Put::Text(t.into()));
     match (m.kind, c.kind) {
         (Kind::Null, _) => Ok(Put::Null),
         _ if json => text(raw),
         (Kind::Array, ValueKind::Array(of)) => items(raw, of, c.column.checked_type()),
+        // The driver does not say of what an array of a type of the database's own is: texts are given as they are,
+        // for the server to judge. `box[]` has another separator.
+        (Kind::Array, ValueKind::Other) if rules.own_array(c) => items(raw, ArrayElement::Text, OWN),
         (Kind::Array | Kind::Object, _) => Err(Unfit::Nested),
+        // As a number `101` is not the bits `101`.
+        (Kind::Number, ValueKind::Bit) => Err(Unfit::Invalid(rules.bits(c, "").err().unwrap_or(Invalid::NotNumber))),
         (Kind::Bool, _) if flag => text(if raw == "true" { "1" } else { "0" }),
         _ if edit::as_number(d, c, scalar(m.kind), &o.text(m)).map_err(Unfit::Invalid)? => Ok(Put::Number(raw)),
         (Kind::Number, ValueKind::Integer) => Ok(Put::Text(whole(raw))),
@@ -52,6 +58,9 @@ pub(in crate::import) fn put<'a>(
         _ => Ok(Put::Text(o.text(m))),
     }
 }
+
+/// The type of an array of a type of the database's own, for [`items`].
+const OWN: &str = "";
 
 fn scalar(kind: Kind) -> Scalar {
     match kind {
@@ -81,8 +90,8 @@ fn items(raw: &str, of: ArrayElement, ty: &str) -> Result<Put<'static>, Unfit> {
             None => break,
             Some(b'[') => {
                 // An array in one of JSON values is one of them, or a second dimension: no one can tell.
-                if of == ArrayElement::Json && i > 0 {
-                    return Err(Unfit::Nested);
+                if of == ArrayElement::Json && out.starts_with('{') {
+                    return Err(Unfit::Element);
                 }
                 out.push('{');
                 i += 1;
@@ -95,10 +104,14 @@ fn items(raw: &str, of: ArrayElement, ty: &str) -> Result<Put<'static>, Unfit> {
                 out.push(',');
                 i += 1;
             }
-            Some(b'{') if of != ArrayElement::Json => return Err(Unfit::Nested),
+            Some(b'{') if of != ArrayElement::Json => return Err(Unfit::Element),
             Some(_) => {
                 i = element_end(b, i);
                 let element = &raw[from..i];
+                // Of a type of the database's own only what a text says is known, and a number is no bits.
+                if (ty == OWN || ty.starts_with("bit")) && !matches!(b[from], b'"' | b'n') {
+                    return Err(Unfit::Element);
+                }
                 let said: Cow<str> = match b[from] {
                     b'n' => {
                         out.push_str("NULL");

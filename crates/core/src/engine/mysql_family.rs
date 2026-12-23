@@ -949,6 +949,10 @@ impl InputRules for FamilyInput {
         c.column.type_name.to_ascii_lowercase().starts_with("tinyint(1)")
     }
 
+    fn own_array(&self, _: &TableColumn) -> bool {
+        false
+    }
+
     /// Never: a column has values of its type only.
     fn as_number(&self, _: &TableColumn, _: Scalar, _: &str) -> Result<bool, Invalid> {
         Ok(false)

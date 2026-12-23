@@ -475,6 +475,7 @@ impl App {
                 let sql = format(facts.place.format);
                 let Some(table) = self.import().map(|i| i.table.clone()) else { return };
                 let target = Target::new(table, &facts.structure, &facts.columns, &*sql);
+                let target = target.map(|t| t.no_null(&facts.beside.no_null));
                 match (&facts.no_rollback, target) {
                     (Some(engine), _) => {
                         let engine = engine.clone();

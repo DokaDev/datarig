@@ -20,6 +20,8 @@ pub enum Want {
     No,
     /// The checks refuse an array or an object there.
     Nested,
+    /// The checks refuse an element of the array.
+    Element,
     /// The server refuses it, or would store another value.
     Else,
 }
@@ -28,7 +30,7 @@ pub enum Want {
 async fn ready(im: &Imports<'_>, name: &str, file: &str) -> (ImportPlan, Vec<Statement>, Found) {
     let f = im.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let sql = format(f.place.format);
-    let target = Target::new(im.table(name), &f.structure, &f.columns, &*sql).unwrap();
+    let target = Target::new(im.table(name), &f.structure, &f.columns, &*sql).unwrap().no_null(&f.beside.no_null);
     let mut keys = Objects::new(file.as_bytes(), Default::default());
     assert!(keys.by_ref().all(|o| o.is_ok()), "{file}");
     let mapping = Mapping::by_name(keys.keys(), &target).unwrap();
@@ -51,6 +53,12 @@ pub async fn import(im: &Imports<'_>, name: &str, file: &str) -> Result<u64, Imp
     let (plan, statements, found) = ready(im, name, file).await;
     assert_eq!(found.problems, []);
     im.run(plan, &statements).await
+}
+
+/// The problems the checks find in the JSON file `file` for table `name`: the row, the column and why.
+pub async fn problems(im: &Imports<'_>, name: &str, file: &str) -> Vec<(u64, usize, Unfit)> {
+    let found = ready(im, name, file).await.2;
+    found.problems.into_iter().map(|p| (p.row, p.column.unwrap(), p.why)).collect()
 }
 
 async fn shown(im: &Imports<'_>, name: &str) -> Vec<Vec<Option<String>>> {
@@ -91,6 +99,7 @@ pub async fn values_are_kept(im: &Imports<'_>, prefix: &str, cases: &[(&str, &[(
             let right = match want {
                 Want::No => matches!(why, Some(Unfit::Invalid(_))),
                 Want::Nested => why == Some(&Unfit::Nested),
+                Want::Element => why == Some(&Unfit::Element),
                 _ => matches!(&ran, Some(Err(e)) if matches!(e.why, ImportError::StoredElse(_) | ImportError::Db(_))),
             };
             if !right {

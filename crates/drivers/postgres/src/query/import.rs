@@ -41,7 +41,7 @@ const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_cata
 /// transaction at `SERIALIZABLE`, whose own reads of the catalogue see it as it was. The copy
 /// of a trigger names the one it is of in `tgparentid`, which the server has from 13 on; before, a
 /// copy is an internal one. `c`: a check of the table, of a partition or of the domain of a column (also of the
-/// one that is over) calls a function or an operator the server did not come with; it depends on no other.
+/// one that is over) calls a function or an operator the server did not come with; it depends on no other. `n`: a column whose domain, or the one that is over, takes no NULL.
 const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      SELECT pg_catalog.format('%I.%I', $1::pg_catalog.text, $2::pg_catalog.text)::pg_catalog.regclass::pg_catalog.oid), \
      parts(oid) AS (SELECT oid FROM rel UNION ALL \
@@ -50,10 +50,11 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      of_domain(oid) AS (SELECT a.atttypid FROM rel JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) rel.oid \
      JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) a.atttypid AND t.typtype OPERATOR(pg_catalog.=) 'd' \
      WHERE a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped AND NOT a.atthasdef), \
-     domains(oid, base) AS (SELECT t.oid, t.typbasetype FROM rel JOIN pg_catalog.pg_attribute a \
+     domains(name, oid, base, required) AS (SELECT a.attname, t.oid, t.typbasetype, t.typnotnull FROM rel \
+     JOIN pg_catalog.pg_attribute a \
      ON a.attrelid OPERATOR(pg_catalog.=) rel.oid AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped \
      JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) a.atttypid \
-     UNION SELECT t.oid, t.typbasetype FROM domains JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) domains.base) \
+     UNION SELECT domains.name, t.oid, t.typbasetype, t.typnotnull FROM domains JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) domains.base) \
      SELECT 't', rel.oid::pg_catalog.text, '', '', '', '' FROM rel \
      UNION ALL SELECT 'm', t.tgname::pg_catalog.text, '', '', '', '' FROM rel \
      JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal \
@@ -79,6 +80,7 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_type'::pg_catalog.regclass \
      AND d.objid OPERATOR(pg_catalog.=) of_domain.oid \
      AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass) f \
+     UNION ALL SELECT DISTINCT 'n', name::pg_catalog.text, '', '', '', '' FROM domains WHERE required \
      UNION ALL SELECT DISTINCT 'c', '', '', '', '', '' FROM pg_catalog.pg_constraint k \
      JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_constraint'::pg_catalog.regclass \
      AND d.objid OPERATOR(pg_catalog.=) k.oid AND d.refclassid OPERATOR(pg_catalog.=) ANY (ARRAY[\
@@ -102,6 +104,7 @@ fn beside(rows: &[Row]) -> Beside {
             "m" => out.replica_only.push(text(1)),
             "f" => out.calls.push((text(1), text(2))),
             "c" => out.checks_call = true,
+            "n" => out.no_null.push(text(1)),
             _ => out.partitions.push(PartitionTrigger {
                 partition: text(1),
                 name: text(2),

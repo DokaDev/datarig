@@ -197,6 +197,7 @@ impl App {
             (Unfit::NotJson, _) => Label::ImportWhyJson.into(),
             (Unfit::Missing, _) => Label::ImportWhyMissing.into(),
             (Unfit::Nested, _) => Label::ImportWhyNested.into(),
+            (Unfit::Element, _) => Label::ImportWhyElement.into(),
             (Unfit::RowTooLong { most }, _) => Msg::ImportWhyRowLong { size: crate::text::human_bytes(*most as u64) },
         };
         self.text_of(m)
@@ -386,6 +387,10 @@ impl App {
         } else if !triggers.is_empty() {
             l.fact(Label::ImportFactTriggers, clip(&triggers.join(", "), 400), Look::Plain);
         }
+        if found.missing.len() > MISSING_SHOWN {
+            l.blank();
+            self.import_lacks(&mut l, t, m, &found.missing[MISSING_SHOWN..], Look::Plain);
+        }
         l.blank();
         l.text(clip(&escape_controls(&c.example), 160), Look::Code);
         if rows > c.batch {
@@ -404,9 +409,18 @@ impl App {
         l.out
     }
 
-    /// What becomes of the rows that lack a key, a line for each column.
+    /// What becomes of the rows that lack a key, a line for each of the first few columns, and how many more there
+    /// are: these come further down.
     fn import_missing_keys(&self, l: &mut Lines, t: &Target, m: &Mapping, missing: &[(usize, u64)]) {
-        for (column, count) in missing.iter().take(MISSING_SHOWN) {
+        self.import_lacks(l, t, m, &missing[..missing.len().min(MISSING_SHOWN)], Look::Warning);
+        if let Some(count) = missing.len().checked_sub(MISSING_SHOWN).filter(|n| *n > 0) {
+            l.say(Msg::ImportLacksMore { count: count as u64 }, Look::Warning);
+        }
+    }
+
+    /// A line for each column of `missing`.
+    fn import_lacks(&self, l: &mut Lines, t: &Target, m: &Mapping, missing: &[(usize, u64)], look: Look) {
+        for (column, count) in missing {
             let (Some(c), Some(k)) = (t.columns.get(*column), m.from(*column)) else { continue };
             let (count, key) = (*count, clip(&self.import_column(k), VALUE_W));
             // A column the table numbers is no part of these: a row that lacks its key is a problem.
@@ -415,11 +429,8 @@ impl App {
                     Some(d) => Msg::ImportLacksKeyDefault { count, key, value: clip(&escape_controls(d), 40) },
                     None => Msg::ImportLacksKey { count, key },
                 },
-                Look::Warning,
+                look,
             );
-        }
-        if let Some(count) = missing.len().checked_sub(MISSING_SHOWN).filter(|n| *n > 0) {
-            l.say(Msg::ImportLacksMore { count: count as u64 }, Look::Warning);
         }
     }
 

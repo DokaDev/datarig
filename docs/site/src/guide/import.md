@@ -47,24 +47,27 @@ object may take several lines. The keys are the columns of the file and are matc
 
 | In the file | In the table |
 |---|---|
-| a key is missing | the column's default, or NULL without one. Where the column needs a value, or the table numbers its rows, it is a problem. |
+| a key is missing | the column's default, or NULL without one. Where the column or its domain needs a value, or the table numbers its rows (by itself or from a sequence), it is a problem. |
 | `null` | NULL |
 | a number | with every digit it has in the file. `1.0` goes into a column of whole numbers as `1`, and `1.5e3` into a decimal one as `1500`, as these are the same numbers. |
 | `true`, `false` | a boolean, or 1 and 0 in a MySQL or MariaDB `tinyint(1)` and a SQLite `BOOLEAN` column |
 | a string | its text, checked as a value of a CSV file is |
-| an array or an object | as it is in the file, into a `json` or `jsonb` column. An array also goes into a PostgreSQL array. Any other column refuses them. |
+| an array or an object | as it is in the file, into a `json` or `jsonb` column. An array also goes into a PostgreSQL array, where one of enums or of another type of your own takes texts only, and one of `json` takes no arrays as elements. Any other column refuses them. |
 
-- The review says for each column **how many rows lack its key** and what they get, before you start.
+- The review says for each column **how many rows lack its key** and what they get, before you start: the first four at
+  the top, the others below the facts.
 - The columns are known from the first 100 rows. When **a key turns up later**, the check reads on to the end and then
   shows the columns again with all the keys. What you had chosen stays.
 - A file that is not JSON is refused with the row, the line and the character, and with the text around that place
   on the screen; so are a key that is twice in one
-  object and half of a surrogate pair (`\ud83d` alone). Nothing is repaired.
+  object and half of a surrogate pair (`\ud83d` alone). Nothing is repaired. Inside an array or an object that goes
+  into a `json` column, half a pair is for the server to judge: a PostgreSQL `json` column keeps it as it is written.
 - A string in a `json` column stays a string, also when it holds JSON itself: the review counts these, as a
   file that wraps its JSON twice has them.
 - `NULL` in SQL and `null` in JSON are not told apart in a `json` column: both become NULL.
 - SQLite keeps a number a number and a text a text in a column without a type and in an `ANY` column of a `STRICT`
-  table. A `BLOB` column keeps a number too, and a string there is bytes, written `0x41`. SQLite has no booleans,
+  table. A `BLOB` column keeps a number too, but for one of a `STRICT` table, which the library refuses, and a string there
+  is bytes, written `0x41`. SQLite has no booleans,
   so these refuse `true` and `false`. A string for a column of another type, `STRING` or `DATETIME` for example,
   is taken as in a CSV file.
 - One object may have 16 MB at most, and a file may be of any size.
@@ -125,7 +128,9 @@ seconds at most, and no row stays in the table, whatever happens meanwhile.
 The report names the rows of the whole statement instead (up to 1,000; SQL Server: 100) where a single row could be
 the wrong one, or where a try could do more than a rollback undoes:
 
-- the table has a trigger, or a foreign key to itself;
+- the table has a trigger, a foreign key to itself, or a check that calls a function of your own;
+- the key of the row is also in another row of the same statement, and the statement is not the first: the server
+  may have meant an earlier row. SQLite does not say which key is taken, so there it is so for every key;
 - the rows are taken when they are sent again: an earlier row of the file may have the same key, which the
   report says then;
 - what was wrong was not a row, such as a lock, a missing right, or a constraint checked at the commit.

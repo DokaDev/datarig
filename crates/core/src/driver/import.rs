@@ -62,6 +62,9 @@ pub struct Beside {
     /// A check of it, of a partition or of a column's domain calls a function that is not the server's own. It may
     /// read other rows, so what it says of a row is not said of that row alone.
     pub checks_call: bool,
+    /// The columns, by name, that take no NULL because their domain takes none (PostgreSQL): the table has them as
+    /// columns that may be NULL.
+    pub no_null: Vec<String>,
 }
 
 /// A trigger of a partition ([`Beside::partitions`]).

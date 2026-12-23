@@ -1088,6 +1088,12 @@ impl InputRules for PgInput {
         false
     }
 
+    /// But for `box[]`, whose elements a `;` separates. A name in quotes is no array's.
+    fn own_array(&self, c: &TableColumn) -> bool {
+        let ty = c.column.checked_type();
+        c.kind == ValueKind::Other && ty.ends_with("[]") && ty != "box[]"
+    }
+
     /// Never: a column has values of its type only.
     fn as_number(&self, _: &TableColumn, _: Scalar, _: &str) -> Result<bool, Invalid> {
         Ok(false)

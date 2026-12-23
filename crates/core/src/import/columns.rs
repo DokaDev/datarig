@@ -46,6 +46,8 @@ pub struct TargetColumn {
     pub meta: ColumnMeta,
     /// Who can tell whether it stores a value as the file has it.
     pub checked_by: CheckedBy,
+    /// Its domain takes no NULL ([`Target::no_null`]).
+    domain_not_null: bool,
 }
 
 /// Why a file cannot fill a column.
@@ -71,7 +73,23 @@ impl TargetColumn {
     /// A row must give it a value: it is `NOT NULL`, and the table neither numbers nor computes
     /// it and has no default for it.
     pub fn required(&self) -> bool {
-        needs_value(&self.column.column)
+        let c = &self.column.column;
+        needs_value(c) || (self.domain_not_null && c.left_out().is_none() && c.fill == ColumnFill::Default)
+    }
+
+    /// It takes no NULL.
+    pub fn not_null(&self) -> bool {
+        self.column.column.not_null || self.domain_not_null
+    }
+
+    /// The table numbers it when a row does not, by itself or from a sequence that is its default. Rows with
+    /// numbers of the file beside rows without one could get the same.
+    pub fn gives_numbers(&self) -> bool {
+        let of_a_sequence = |default: &str| {
+            let default = default.to_ascii_lowercase();
+            default.contains("nextval(") || default.contains("next value for")
+        };
+        self.numbered() || self.column.column.left_out().is_some_and(of_a_sequence)
     }
 
     /// The table numbers it when a row does not.
@@ -101,13 +119,20 @@ impl Target {
             let exact = f.exactness(&info);
             let column = TableColumn { column: column.clone(), kind: meta.kind, exact, repeated: false };
             let checked_by = checked_by(f.language().dialect(), &column);
-            TargetColumn { column, meta: meta.clone(), checked_by }
+            TargetColumn { column, meta: meta.clone(), checked_by, domain_not_null: false }
         };
         let columns: Vec<_> = s.columns.iter().zip(read).map(column).collect();
         if columns.iter().all(|c| c.takes().is_err()) {
             return Err(NotATarget::NoColumn);
         }
         Ok(Self { table, columns, kind: s.kind, triggers: triggers(s) })
+    }
+
+    /// The table whose columns `names` take no NULL because of their domains, which its structure does not say
+    /// ([`Beside::no_null`](crate::driver::Beside::no_null)).
+    pub fn no_null(mut self, names: &[String]) -> Self {
+        self.columns.iter_mut().for_each(|c| c.domain_not_null = names.contains(&c.column.column.name));
+        self
     }
 
     /// Whether the structure `s` of the table, read again, is still the one the rows were checked
