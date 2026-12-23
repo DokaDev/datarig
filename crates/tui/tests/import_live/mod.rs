@@ -287,6 +287,32 @@ const TEXTS: &[&str] = &[
     "<a  b='1'></a>",
 ];
 
+/// Texts that one collation takes for the same and another does not.
+pub const ALIKE: &[&str] = &[
+    "ss",
+    "SS",
+    "\u{df}",
+    "ae",
+    "\u{e6}",
+    "e",
+    "E",
+    "\u{e9}",
+    "e\u{301}",
+    "a-b",
+    "ab",
+    "a'b",
+    "\u{fb01}",
+    "fi",
+    "\u{ac00}",
+    "\u{1100}\u{1161}",
+    "\u{ff41}",
+    "a",
+    "\u{3042}",
+    "\u{30a2}",
+    "\u{1f600}",
+    "\u{1f601}",
+];
+
 /// A server and the engine's own names for what the tests need of it.
 pub struct Server<'a> {
     pub driver: &'a dyn Driver,
@@ -480,8 +506,23 @@ impl<'a> Live<'a> {
                 }
             }
             let alone = self.shown(&name, ty).await;
-            // All in one statement: the same rows.
             let t = self.sql.table(&target.table);
+            // The query for an unknown outcome looks for such a row by the value that was sent.
+            for ((text, _), row) in kept.iter().zip(&alone) {
+                let (n, c) = (row[0].as_deref().unwrap(), &v.column);
+                let mut first =
+                    Checker::new(self.server.d, &*sql, &target, &Mapping::by_place(2, &target), None).unwrap();
+                first.line(&Row { number: 1, line: 1, values: vec![Some(n.to_string()), Some(text.to_string())] });
+                let value = first.found.first.unwrap().remove(1).1;
+                let Some(is) = self.sql.found_by(c, &value) else { continue };
+                let key = format!("{} = {n} AND {is}", self.sql.column("n"));
+                let found = self.query.run(&format!("SELECT COUNT(*) FROM {t} WHERE {key}")).await;
+                // An error is no wrong answer: some types compare with nothing, and are no key.
+                if found.is_ok_and(|(_, r)| r[0][0].as_deref() != Some("1")) {
+                    wrong.push(format!("{ty} {text:?}: stored, and not found by {is}"));
+                }
+            }
+            // All in one statement: the same rows.
             self.query.must(&format!("DELETE FROM {t}")).await;
             let mut many = Statements::new(&checker, &target);
             let mut all: Vec<Statement> = kept.iter().filter_map(|(_, l)| many.push(l.clone())).collect();
@@ -513,6 +554,47 @@ impl<'a> Live<'a> {
             println!("{ty}: {} of {} taken", kept.len(), TEXTS.len());
             self.drop(&name).await;
         }
+        wrong
+    }
+
+    /// The query for an unknown outcome finds a row by a unique key of type `ty` just when the key's index takes the
+    /// two texts for the same: of each pair of `texts`, one in the table and the other asked for. Where it does
+    /// not, in words. A text the column does not take is left out.
+    pub async fn a_key_finds_what_its_index_does(&mut self, name: &str, ty: &str, texts: &[&str]) -> Vec<String> {
+        let t = self.table(name);
+        let of = self.sql.table(&t);
+        self.query.must(&format!("CREATE TABLE {of} (n int, v {ty} NOT NULL PRIMARY KEY)")).await;
+        let target = self.import_into(t).await;
+        let sql = format(self.server.format);
+        let mut sent = Vec::new();
+        for text in texts {
+            let mut c = Checker::new(self.server.d, &*sql, &target, &Mapping::by_place(2, &target), None).unwrap();
+            let values = vec![Some("1".to_string()), Some(text.to_string())];
+            let line = c.line(&Row { number: 1, line: 1, values });
+            if let (Some(line), Some(first)) = (line, c.found.first.take()) {
+                let is = self.sql.found_by(&target.columns[1].column, &first[1].1).expect("a key of texts");
+                let statement = one(&c, &target, line);
+                // Not in the column's character set.
+                if self.query.run(&statement.sql).await.is_ok() {
+                    self.query.must(&format!("DELETE FROM {of}")).await;
+                    sent.push((*text, statement, is));
+                }
+            }
+        }
+        let mut wrong = Vec::new();
+        for (there, statement, _) in &sent {
+            for (asked, again, is) in &sent {
+                self.query.must(&format!("DELETE FROM {of}")).await;
+                self.query.must(&statement.sql).await;
+                let found = self.query.must(&format!("SELECT COUNT(*) FROM {of} WHERE {is}")).await.remove(0).remove(0);
+                let taken = self.query.run(&again.sql).await.is_ok();
+                if (found.as_deref() == Some("0")) != taken {
+                    wrong.push(format!("{ty}: {there:?} there, {asked:?}: found {found:?}, taken beside it: {taken}"));
+                }
+            }
+        }
+        println!("{ty}: {} texts", sent.len());
+        self.drop(name).await;
         wrong
     }
 

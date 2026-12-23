@@ -1393,6 +1393,9 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "JSON",
     ];
     let mut wrong = live.taken_values_are_kept("t", &types, &|_, _| false).await;
+    for ty in ["TEXT", "TEXT COLLATE NOCASE", "VARCHAR(20)", ""] {
+        wrong.extend(live.a_key_finds_what_its_index_does("alike", ty, import_live::ALIKE).await);
+    }
     let cases: [(&str, &[&str]); 7] = [
         ("INTEGER", &["9223372036854775807", "-1", "NULL"]),
         ("REAL", &["0.1", "1e300", "-0.0", "5"]),

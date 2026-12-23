@@ -143,6 +143,10 @@ commit it. Do not import the file again before that is decided. The report has a
 | MySQL, MariaDB, when the file fills no unique key | says whether the import's session is still open. NULL means that this user cannot tell, as it may see its own sessions only: run it as the user of the import. |
 | SQL Server, when the file fills no unique key | reads the whole table, which may take long, and answers only once it is decided. |
 
+A unique key counts here only when a query by it finds the row for sure. It is left out when the table has a trigger
+for `INSERT`, which may change the key, and when a column of it is a `FLOAT`, `SET` or `TIMESTAMP` of MySQL and MariaDB or
+a `real` of SQL Server, whose stored value may be another one than a query compares with.
+
 Without a unique key nothing stops the file from going in twice. Except on PostgreSQL the query then says only when it is
 decided, so look for the rows of the file in the table before you import it again.
 

@@ -159,6 +159,7 @@
 "import.unknown_waits_only" = "It reads the whole table, which may take long, and waits while it is not decided: the server may still commit. Once it gives a number, whatever it is, the outcome is decided. An error, such as a lock timeout, says nothing."
 "import.unknown_no_key" = "No query tells which. The server may still have the import's session open and commit it."
 "import.unknown_twice" = "The file fills no unique key, so nothing stops it from going in twice. Import it again only once it is decided and you do not find its rows in the table."
+"import.unknown_key_unsure" = "The file fills a unique key, but a query by it may miss rows that are in the table: its type, or a trigger, can make the stored value another one. Import it again only once it is decided and you do not find its rows in the table."
 "import.elsewhere" = "But another table kept what a trigger wrote there. The server says:"
 "import.numbers_used" = "Numbers the table gave to the rows are not given out again."
 "import.dead_rows" = "The rolled back rows take space on the server's disk until it cleans the table up."

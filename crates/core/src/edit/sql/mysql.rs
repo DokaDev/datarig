@@ -264,6 +264,13 @@ impl<F: Family> EditSql for F {
         WhileOpen::SameKeys { cleanup: false }
     }
 
+    /// `FLOAT = 0.1` compares doubles, and the column's is not that one; a `SET` keeps its members in an order of
+    /// its own (`b,a` as `a,b`); a `TIMESTAMP` is read in the session's time zone; a `JSON` is no text.
+    fn found_by(&self, c: &TableColumn, value: &str) -> Option<String> {
+        let sure = !matches!(base(&c.column).as_str(), "float" | "set" | "timestamp" | "json");
+        sure.then(|| format!("{} = {value}", self.column(&c.column.name)))
+    }
+
     /// `mark`: the connection's id, which the server gives to no other one until it is started again. A locking
     /// read waits for a row that is not committed; without a key it would lock the whole table.
     fn decided(&self, t: &TableRef, key: Option<&str>, mark: Option<&Mark>) -> (Option<String>, Decided) {
