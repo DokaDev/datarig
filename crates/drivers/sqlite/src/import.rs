@@ -69,8 +69,7 @@ pub(crate) fn import(s: &mut Served<'_>, id: u64, plan: &ImportPlan, rows: &Impo
             // Fails when the library rolled back already.
             let _ = s.conn.execute_batch("ROLLBACK");
             let failure = count.failed(why, Left::Nothing);
-            let row =
-                failure.row.or_else(|| if s.conn.is_autocommit() { search(s, id, plan, &mut count) } else { None });
+            let row = failure.row.or_else(|| if s.conn.is_autocommit() { search(s, id, &mut count) } else { None });
             ImportFailure { row, ..failure }
         })
     };
@@ -84,10 +83,12 @@ fn refusal(e: &rusqlite::Error) -> Option<String> {
 }
 
 /// The row the library refused, and its line, looked for once everything is rolled back.
-fn search(s: &Served<'_>, id: u64, plan: &ImportPlan, count: &mut ImportCount) -> Option<(u64, u64)> {
-    let mut search = count.search(plan)?;
+fn search(s: &Served<'_>, id: u64, count: &mut ImportCount) -> Option<(u64, u64)> {
+    let mut search = count.search()?;
     s.send(DbEvent::ImportSearching { id });
     while let Some(sql) = search.next().filter(|_| !s.mark.asked() && !s.dropped()) {
+        // The time for all of it is the time for one try too.
+        s.deadline.set(Some(search.left()));
         let begun = s.conn.busy_timeout(search.left().min(IMPORT_LOCK_WAIT));
         let tried = match begun.and_then(|()| s.conn.execute_batch("BEGIN IMMEDIATE")) {
             Err(_) => Tried::Failed,
@@ -96,6 +97,7 @@ fn search(s: &Served<'_>, id: u64, plan: &ImportPlan, count: &mut ImportCount) -
                 Err(e) => refusal(&e).map_or(Tried::Failed, Tried::Refused),
             },
         };
+        s.deadline.set(None);
         let _ = s.conn.execute_batch("ROLLBACK");
         search.answer(if s.conn.is_autocommit() { tried } else { Tried::Failed });
     }
@@ -113,7 +115,7 @@ fn run(
     s.conn.busy_timeout(IMPORT_LOCK_WAIT).map_err(db_error)?;
     s.conn.execute_batch("BEGIN IMMEDIATE").map_err(db_error)?;
     let table = &plan.target.table;
-    plan.still(&meta::structure(s.conn, &table.schema, &table.name)?, &beside(s, table)?)?;
+    count.still(plan, &meta::structure(s.conn, &table.schema, &table.name)?, &beside(s, table)?)?;
     let stopped = || s.mark.asked() || s.dropped();
     let commit = || rows.commit();
     loop {

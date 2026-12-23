@@ -108,12 +108,6 @@ impl ImportPlan {
         self.filled.iter().any(|&i| self.target.columns.get(i).is_some_and(|c| c.numbered()))
     }
 
-    /// Whether a row can be tried again without the ones before it ([`Target::rows_alone`]), in the
-    /// partitions too.
-    pub fn rows_alone(&self) -> bool {
-        self.target.rows_alone() && self.beside.partitions.is_empty()
-    }
-
     /// Whether the table, read again as `s` and `beside` inside the import's transaction, is the one
     /// the rows were checked against. A rule for `INSERT`, on or off, may put the rows elsewhere, as
     /// many as were sent: none may be there.
@@ -225,12 +219,22 @@ pub struct ImportCount {
     at: Option<Statement>,
     /// Why the server refused it, when that was one of its rows.
     refused: Option<String>,
+    /// A row can be tried again without the ones before it ([`Target::rows_alone`]), in the partitions
+    /// too; `None`: the table was not read yet.
+    alone: Option<bool>,
 }
 
 impl ImportCount {
     /// `s` goes to the server now.
     pub fn sending(&mut self, s: Statement) -> &Statement {
         self.at.insert(s)
+    }
+
+    /// [`ImportPlan::still`] for the table as it is behind the lock that keeps it so.
+    pub fn still(&mut self, plan: &ImportPlan, s: &TableStructure, beside: &Beside) -> Result<(), ImportError> {
+        plan.still(s, beside)?;
+        self.alone = Some(plan.target.rows_alone(s) && beside.partitions.is_empty());
+        Ok(())
     }
 
     /// The server refused the statement at it for one of its rows, and for nothing else: a key that is
@@ -241,11 +245,17 @@ impl ImportCount {
         self.refused = words;
     }
 
+    /// A row was refused before the table was read ([`ImportCount::still`]): without that nothing is
+    /// searched.
+    pub fn unread(&self) -> bool {
+        self.refused.is_some() && self.alone.is_none()
+    }
+
     /// The search for the row the statement was refused for, where there is one. Only once the server
     /// said that the import is rolled back, and [`ImportCount::failed`] has its answer.
-    pub fn search(&mut self, plan: &ImportPlan) -> Option<RowSearch> {
+    pub fn search(&mut self) -> Option<RowSearch> {
         let words = self.refused.take()?;
-        RowSearch::new(plan, self.at.take()?, words)
+        RowSearch::new(self.at.take().filter(|_| self.alone == Some(true))?, words)
     }
 
     /// The server answered the statement at it with a count of `answered` rows, and with `stored`, the values it

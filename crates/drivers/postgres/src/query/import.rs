@@ -227,7 +227,7 @@ pub(super) async fn import(
             // Refused or not sent, the server rolls back as the connection ends.
             let undone = link.guard(None, client.batch_execute("ROLLBACK")).await?;
             let mut failure = count.failed(why, Left::Nothing);
-            if let Some(search) = undone.ok().filter(|()| failure.row.is_none()).and_then(|()| count.search(plan)) {
+            if let Some(search) = undone.ok().filter(|()| failure.row.is_none()).and_then(|()| count.search()) {
                 let _ = env.events.send(DbEvent::ImportSearching { id });
                 failure.row = searched(client, link, env, search).await;
             }
@@ -344,7 +344,7 @@ async fn run(
     let read = structure::load_structure_here(client, &table.schema, &table.name);
     let read = link.guard(Some(env.token), read).await???;
     let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
-    plan.still(&read, &beside(&now))?;
+    count.still(plan, &read, &beside(&now))?;
     link.guard(Some(env.token), client.batch_execute(&format!("{back}; {STYLES}"))).await??;
     let mut read_back = false;
     loop {
@@ -374,7 +374,7 @@ async fn run(
     // Nothing locks a function: one replaced while the rows went in wrote some of them.
     link.guard(Some(env.token), client.batch_execute(&look)).await??;
     let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
-    plan.still(&read, &beside(&now))?;
+    count.still(plan, &read, &beside(&now))?;
     // Its number says later what became of it, should the commit have no answer.
     let number = format!("{back}; SELECT pg_catalog.txid_current()");
     let number = link.guard(Some(env.token), client.simple_query(&number)).await??;

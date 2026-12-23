@@ -221,8 +221,7 @@ pub(super) async fn import(
                 _ => Left::Nothing,
             };
             let mut failure = count.failed(why, left);
-            if let Some(search) = Some(()).filter(|()| clean && failure.row.is_none()).and_then(|()| count.search(plan))
-            {
+            if let Some(search) = Some(()).filter(|()| clean && failure.row.is_none()).and_then(|()| count.search()) {
                 let _ = env.events.send(DbEvent::ImportSearching { id });
                 failure.row = searched(conn, link, env, search).await;
             }
@@ -304,7 +303,7 @@ async fn run(
         return Err(ImportError::NoRollback(engine).into());
     }
     let read = link.guard(None, structure(conn, env, s, table)).await??;
-    plan.still(&read, &link.guard(None, beside(conn, s.dialect, table)).await??)?;
+    count.still(plan, &read, &link.guard(None, beside(conn, s.dialect, table)).await??)?;
     let stopped = || env.asked.asked();
     loop {
         match link.guard(None, rows.next(stopped)).await? {

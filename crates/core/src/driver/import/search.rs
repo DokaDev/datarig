@@ -3,10 +3,10 @@
 //! start of it that is still refused is known: its last row is the one.
 //!
 //! A wrong row would be worse than none, so none is named where one could be: the rows before the
-//! statement are not there any more ([`ImportPlan::rows_alone`]), and a start of it that is refused
+//! statement are not there any more ([`ImportCount::still`](super::ImportCount::still)), and a start of it that is refused
 //! for another reason than the statement was says nothing about it.
 
-use super::{ImportPlan, Statement};
+use super::Statement;
 use std::time::{Duration, Instant};
 
 /// How long the search may take in all: after it the rows of the statement are named together.
@@ -40,9 +40,9 @@ pub struct RowSearch {
 }
 
 impl RowSearch {
-    /// `None` where the search could name a wrong row, or do something a rollback does not undo.
-    pub(super) fn new(plan: &ImportPlan, statement: Statement, words: String) -> Option<Self> {
-        let refused = usize::try_from(statement.rows).ok().filter(|n| *n > 1 && plan.rows_alone())?;
+    /// `None` for a statement of one row, which says itself which it is.
+    pub(super) fn new(statement: Statement, words: String) -> Option<Self> {
+        let refused = usize::try_from(statement.rows).ok().filter(|n| *n > 1)?;
         let until = Instant::now() + SEARCH_WAIT;
         Some(Self { statement, words, taken: 0, refused, again: false, given_up: false, until })
     }

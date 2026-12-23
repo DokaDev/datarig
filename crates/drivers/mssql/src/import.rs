@@ -131,12 +131,22 @@ pub(crate) async fn import(s: &mut Served, id: u64, plan: &ImportPlan, rows: &Im
     // A session that cannot be asked ends as its connection closes: the server rolls back.
     let mut asks = !stopped.lost && (!stopped.halt || s.attend().await.is_ok());
     let undone = asks && batch(&mut s.conn, UNDO).await.is_ok();
+    // The first statement was refused, and the table is read only after it.
+    if undone && count.unread() {
+        let table = &plan.target.table;
+        if let (Ok(read), Ok(beside)) =
+            (structure(&mut s.conn, &table.schema, &table.name).await, beside(&mut s.conn, table).await)
+        {
+            // Another table by now is not searched.
+            let _ = count.still(plan, &read, &beside);
+        }
+    }
     let left = if stopped.unknown { Left::Unknown } else { Left::Nothing };
     let mut failure = ImportFailure { lost: stopped.lost, ..count.failed(stopped.why, left) };
     if undone
         && failure.row.is_none()
         && failure.left == Left::Nothing
-        && let Some(mut search) = count.search(plan)
+        && let Some(mut search) = count.search()
     {
         s.io.send(DbEvent::ImportSearching { id });
         asks = searched(s, &mut search).await;
@@ -218,7 +228,7 @@ async fn run(
                     looked = true;
                     let table = &plan.target.table;
                     let read = structure(&mut s.conn, &table.schema, &table.name).await?;
-                    plan.still(&read, &beside(&mut s.conn, table).await?)?;
+                    count.still(plan, &read, &beside(&mut s.conn, table).await?)?;
                 }
             }
             Some(ImportBatch::End { rows }) => {

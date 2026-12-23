@@ -4,17 +4,23 @@ use super::*;
 use crate::driver::structure::{
     ColumnFill, FkAction, ForeignKey, StructureGroup, Trigger, TriggerEvent, TriggerTiming,
 };
-use crate::driver::{ColumnMeta, DbError, EditFormat, ValueKind};
+use crate::driver::{ColumnMeta, DbError, EditFormat, ImportPlan, ValueKind};
 use crate::edit::format;
 use crate::import::Target;
 use std::sync::Arc;
 
-/// The search for a statement of `rows` rows refused with "key 7".
-fn search(p: &ImportPlan, rows: u64) -> Option<RowSearch> {
+/// The search for a statement of `rows` rows refused with "key 7", in a table that `s` and `beside` say.
+fn search_in(p: &ImportPlan, s: &TableStructure, beside: &Beside, rows: u64) -> Option<RowSearch> {
     let mut c = ImportCount::default();
+    c.still(p, s, beside).unwrap();
     c.sending(statement(p, rows));
     c.refused(Some("key 7".into()));
-    c.search(p)
+    assert!(!c.unread());
+    c.search()
+}
+
+fn search(p: &ImportPlan, rows: u64) -> Option<RowSearch> {
+    search_in(p, &structure(ColumnFill::Default), &p.beside, rows)
 }
 
 /// How many rows a statement of [`statement`] has.
@@ -81,9 +87,16 @@ fn the_search_ends_when_its_time_is_over() {
 fn a_search_needs_a_refused_row_among_others() {
     let p = plan(ColumnFill::Default);
     let mut c = ImportCount::default();
+    c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
     c.sending(statement(&p, 5));
-    assert!(c.search(&p).is_none());
+    assert!(!c.unread() && c.search().is_none());
+    // Nor is there one before the table was read.
+    let mut c = ImportCount::default();
+    c.sending(statement(&p, 5));
+    c.refused(Some("key 7".into()));
+    assert!(c.unread());
     assert_eq!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).row, None);
+    assert!(c.search().is_none());
     assert!(search(&p, 1).is_none());
     let mut c = ImportCount::default();
     c.sending(statement(&p, 1));
@@ -100,7 +113,7 @@ fn a_table_with_a_trigger_or_a_key_to_itself_is_not_searched() {
         let columns: Vec<_> =
             ["id", "v"].map(|n| ColumnMeta::new(n.into(), "integer".into(), ValueKind::Integer, None)).into();
         p.target = Arc::new(Target::new(p.target.table.clone(), &s, &columns, &*format(EditFormat::Sqlite)).unwrap());
-        search(&p, 5).is_some()
+        search_in(&p, &s, &p.beside, 5).is_some()
     };
     let key = |to: &str| ForeignKey {
         name: "k".into(),
@@ -138,4 +151,9 @@ fn a_table_with_a_trigger_or_a_key_to_itself_is_not_searched() {
     let p = plan(ColumnFill::Default);
     let p = ImportPlan { beside: Beside { partitions: vec![of_partition], ..p.beside.clone() }, ..p };
     assert!(search(&p, 5).is_none());
+    // A key that came after the check counts, too: it changes no value, so the import goes on.
+    let p = plan(ColumnFill::Default);
+    let mut now = structure(ColumnFill::Default);
+    now.foreign_keys = vec![key("t")];
+    assert!(search_in(&p, &now, &p.beside, 5).is_none());
 }

@@ -103,6 +103,11 @@ impl Going {
         }
     }
 
+    /// Returns once the session looks for the row that was refused.
+    pub async fn searching(&mut self) {
+        while !matches!(self.conn.next().await, DbEvent::ImportSearching { .. }) {}
+    }
+
     /// The import's one answer. The session ends with it, and says nothing more; only one that was
     /// cancelled before it started may stay.
     pub async fn answer(&mut self) -> Result<u64, ImportFailure> {
@@ -788,6 +793,10 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
             assert_eq!((failure.row, searched), (Some((bad, bad)), true), "{what}: {failure:?}");
         }
     }
+    // In the first statement, which SQL Server gets before the table is read.
+    let mut early = file.clone();
+    early[4][0] = text(0);
+    assert_eq!(whole(im, &t, &early).await.0.row, Some((5, 5)));
     // Two of them: the one the server names is, or none.
     let mut two = file.clone();
     two[first as usize + 10][3] = text(7);
@@ -831,6 +840,23 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     chain[last as usize - 1][2] = text(-1);
     let (failure, searched) = whole(im, &t, &chain).await;
     assert_eq!((failure.at, failure.row, searched), (Some((first, rows)), None, false), "{failure:?}");
+    let mut early = chain.clone();
+    early[4][2] = text(-1);
+    let (failure, searched) = whole(im, &t, &early).await;
+    assert_eq!((failure.row, searched), (None, false), "{failure:?}");
+
+    // Nor when that key came after the check. Some servers say that this is another table then.
+    if im.server.format != EditFormat::Sqlite {
+        let t = format!("{prefix}refused_late");
+        let of = im.named(&t);
+        im.sql(&format!("CREATE TABLE {of} (n int NOT NULL PRIMARY KEY, v varchar(40), up int)")).await;
+        im.sql(&format!("INSERT INTO {of} (n, v) VALUES (0, 'before')")).await;
+        let (plan, statements) = im.ready(&t, &chain).await;
+        im.sql(&format!("ALTER TABLE {of} ADD FOREIGN KEY (up) REFERENCES {of} (n)")).await;
+        let failure = im.nothing_in(&t, im.run(plan, &statements).await).await;
+        println!("a key to itself after the check: {:?} at {:?}", failure.why, failure.at);
+        assert_eq!(failure.row, None, "{failure:?}");
+    }
 
     // A trigger would run again for every try.
     if !format(im.server.format).refuses_triggers() {
@@ -865,7 +891,7 @@ async fn lost_in_the_search(im: &Imports<'_>, prefix: &str) {
         // It takes some tries, so the first is still on its way.
         proxy.slow.store(true, Ordering::SeqCst);
         going.send(&statements[1]).await;
-        while !matches!(going.conn.next().await, DbEvent::ImportSearching { .. }) {}
+        going.searching().await;
         let start = Instant::now();
         if cut {
             proxy.cut()
