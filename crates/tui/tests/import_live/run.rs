@@ -24,6 +24,9 @@ pub struct Words<'a> {
     /// A transaction's start, and what a session is told to give up behind a lock with.
     pub begin: &'a str,
     pub wait_briefly: &'a str,
+    /// A trigger of this name on this table that writes this word to `v` of a new row, and its end.
+    pub trigger: &'a (dyn Fn(&str, &str, &str) -> String + Sync),
+    pub no_trigger: &'a (dyn Fn(&str, &str) -> String + Sync),
     /// A profile may be read-only.
     pub read_only: bool,
     /// The server can be reached through [`Proxy`].
@@ -169,7 +172,7 @@ impl Imports<'_> {
         }
         all.extend(statements.end());
         let filled = mapping.pairs().map(|(i, _)| i).collect();
-        let plan = ImportPlan { filled, place: f.place, target: Arc::new(target) };
+        let plan = ImportPlan { filled, place: f.place, beside: f.beside, target: Arc::new(target) };
         (plan, all)
     }
 
@@ -233,6 +236,8 @@ pub struct Proxy {
     pub port: u16,
     pub to_server: Arc<AtomicBool>,
     pub to_client: Arc<AtomicBool>,
+    /// Set: `COMMIT` on its way to the server ends this way itself, before (`to_server`) or after it.
+    at_commit: Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>,
     cut: watch::Sender<bool>,
 }
 
@@ -243,15 +248,17 @@ impl Proxy {
         let (to_server, to_client) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
         let (cut, cutting) = watch::channel(false);
         let ways = (to_server.clone(), to_client.clone());
+        let at_commit = Arc::new(std::sync::Mutex::new(None));
+        let commit = at_commit.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let there = tokio::net::TcpStream::connect(&server).await.unwrap();
                 let ((cr, cw), (sr, sw)) = (client.into_split(), there.into_split());
-                tokio::spawn(forward(cr, sw, ways.0.clone(), cutting.clone()));
-                tokio::spawn(forward(sr, cw, ways.1.clone(), cutting.clone()));
+                tokio::spawn(forward(cr, sw, ways.0.clone(), Some(commit.clone()), cutting.clone()));
+                tokio::spawn(forward(sr, cw, ways.1.clone(), None, cutting.clone()));
             }
         });
-        Self { port, to_server, to_client, cut }
+        Self { port, to_server, to_client, at_commit, cut }
     }
 
     pub fn cut(&self) {
@@ -263,6 +270,7 @@ async fn forward(
     mut from: tokio::net::tcp::OwnedReadHalf,
     mut to: tokio::net::tcp::OwnedWriteHalf,
     pass: Arc<AtomicBool>,
+    at_commit: Option<Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>>,
     mut cut: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0; 64 << 10];
@@ -271,6 +279,11 @@ async fn forward(
             _ = cut.changed() => return,
             n = from.read(&mut buf) => match n {
                 Ok(n) if n > 0 => {
+                    if let Some(way) = at_commit.as_ref().and_then(|c| c.lock().unwrap().clone())
+                        && buf[..n].windows(7).any(|b| b == b"COMMIT\0")
+                    {
+                        way.store(false, Ordering::SeqCst);
+                    }
                     if pass.load(Ordering::SeqCst) && to.write_all(&buf[..n]).await.is_err() {
                         return;
                     }
@@ -403,6 +416,81 @@ pub async fn all_or_none(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     assert_eq!(going.answer().await, Ok(ROWS));
     assert_eq!(im.rows_in(&t).await, ROWS + 1);
 
+    println!("trigger");
+    let refused = format(im.server.format).refuses_triggers();
+    // A trigger comes after the check, goes, or is another one of the same name.
+    let t = name("trigger");
+    im.new_table(&t).await;
+    let of = im.named(&t);
+    let (g, h) = (format!("{prefix}g"), format!("{prefix}h"));
+    let (plan, statements) = im.ready(&t, &file).await;
+    im.sql(&(w.trigger)(&of, &g, "one")).await;
+    let got = im.run(plan, &statements).await;
+    assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+    if !refused {
+        let (plan, statements) = im.ready(&t, &file).await;
+        im.sql(&(w.no_trigger)(&of, &g)).await;
+        im.sql(&(w.trigger)(&of, &g, "two")).await;
+        let got = im.run(plan, &statements).await;
+        assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+        let (plan, statements) = im.ready(&t, &file).await;
+        im.sql(&(w.no_trigger)(&of, &g)).await;
+        let got = im.run(plan, &statements).await;
+        assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+        // One that is as it was at the check does what it does.
+        im.sql(&(w.trigger)(&of, &g, "one")).await;
+        assert_eq!(im.import(&t, &file).await, Ok(ROWS));
+        let set = im.sql(&format!("SELECT COUNT(*) FROM {of} WHERE v = 'one'")).await;
+        assert_eq!(set, [[text(ROWS)]]);
+    }
+
+    // While the rows go in, no trigger comes; before the first, it has to wait or is seen.
+    for sent in [1, 0] {
+        let t = name(&format!("trigger{sent}"));
+        im.new_table(&t).await;
+        let (plan, statements) = im.ready(&t, &file).await;
+        let mut going = im.start(plan).await;
+        for s in &statements[..sent] {
+            going.send(s).await;
+        }
+        going.settled().await;
+        let made = other.run(&(w.trigger)(&im.named(&t), &h, "late")).await.is_ok();
+        assert!(!made || sent == 0, "a trigger came under the import");
+        for s in &statements[sent..] {
+            going.send(s).await;
+        }
+        going.end(ROWS).await;
+        let got = going.answer().await;
+        if made {
+            assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+            im.sql(&(w.no_trigger)(&im.named(&t), &h)).await;
+        } else {
+            assert_eq!(got, Ok(ROWS));
+            let late = im.sql(&format!("SELECT COUNT(*) FROM {} WHERE v = 'late'", im.named(&t))).await;
+            assert_eq!(late, [[text(0)]]);
+        }
+    }
+
+    // Another table took its name, with the same columns and one that only differs in its key; then
+    // a view of that name.
+    let t = name("taken");
+    im.new_table(&t).await;
+    let (plan, statements) = im.ready(&t, &file).await;
+    // MySQL keeps the second a table was made in.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    im.sql(&format!("DROP TABLE {}", im.named(&t))).await;
+    im.sql(&format!("CREATE TABLE {} (n int NOT NULL PRIMARY KEY, v varchar(40), UNIQUE (n, v))", im.named(&t))).await;
+    im.sql(&format!("INSERT INTO {} (n, v) VALUES (0, 'before')", im.named(&t))).await;
+    let got = im.run(plan.clone(), &statements).await;
+    assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged);
+    im.sql(&format!("DROP TABLE {}", im.named(&t))).await;
+    let under = name("under");
+    im.new_table(&under).await;
+    im.sql(&format!("CREATE VIEW {} AS SELECT n, v FROM {}", im.named(&t), im.named(&under))).await;
+    im.run(plan, &statements).await.expect_err("a view");
+    assert_eq!(im.rows_in(&under).await, 1);
+    im.sql(&format!("DROP VIEW {}", im.named(&t))).await;
+
     println!("lock");
     // Nor does one that comes before the first row: either it has to wait, or the import sees it.
     let t = name("early");
@@ -484,10 +572,18 @@ async fn connection_lost(im: &Imports<'_>, prefix: &str) {
             going.send(s).await;
         }
         going.settled().await;
-        match what {
-            "answer" => proxy.to_client.store(false, Ordering::SeqCst),
-            "commit" => proxy.to_server.store(false, Ordering::SeqCst),
-            _ => {}
+        let way = match what {
+            "answer" => Some(proxy.to_client.clone()),
+            "commit" => Some(proxy.to_server.clone()),
+            _ => None,
+        };
+        match way {
+            // It looks at the table once more between the file's end and the commit, which goes as text.
+            Some(way) if im.server.format == datarig_core::driver::EditFormat::Postgres => {
+                *proxy.at_commit.lock().unwrap() = Some(way)
+            }
+            Some(way) => way.store(false, Ordering::SeqCst),
+            None => {}
         }
         if unknown {
             going.end(ROWS).await;

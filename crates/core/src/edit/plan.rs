@@ -18,6 +18,7 @@
 use super::batch::{Counts, Draft, EditBatch, RowEdit};
 use super::sql::{EditSql, Exactness, Scope, Value};
 use super::target::{ColumnReason, Duplicates, EditTarget, Identity, TableColumn, TableRef, Write};
+use crate::driver::structure::TriggerEvent;
 use crate::engine::Why;
 use crate::sql::dialect::Language;
 use crate::sql::lexer::{Tok, Token, lex_in};
@@ -169,6 +170,8 @@ pub enum PlanError {
     /// A new row leaves `column` of the table, which the result does not show, to its default,
     /// which it lacks (as [`PlanError::NoDefault`]).
     NotShown { origin: Origin, column: String },
+    /// The table's rule `name` may make the change elsewhere ([`EditTarget::ruled`]).
+    Rule { origin: Origin, name: String },
     /// A statement the format wrote is not what it must be. A bug: nothing runs.
     Internal(String),
 }
@@ -290,10 +293,21 @@ fn invalid(b: &EditBatch, facts: &Facts) -> Vec<PlanError> {
         .collect()
 }
 
+/// Each change of `b` a rule of the table may make elsewhere.
+fn ruled<'a>(t: &'a EditTarget, b: &'a EditBatch) -> impl Iterator<Item = PlanError> + 'a {
+    let of = |origin, event| t.ruled(event).map(|r| PlanError::Rule { origin, name: r.name.clone() });
+    let event = |e: &RowEdit| if e.delete { TriggerEvent::Delete } else { TriggerEvent::Update };
+    let rows = b.rows().filter_map(move |(row, e)| of(Origin::Row(row), event(e)));
+    rows.chain(b.drafts().iter().filter_map(move |d| of(Origin::New(d.id), TriggerEvent::Insert)))
+}
+
 /// The statements that apply batch `b` to target `t` in format `f`. Nothing is made while a cell
 /// it sets is invalid, nor while the invalid cells are not known for this revision of `b`.
 pub fn plan(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Facts) -> Result<Plan, PlanError> {
     if let Some(e) = invalid(b, facts).into_iter().next() {
+        return Err(e);
+    }
+    if let Some(e) = ruled(t, b).next() {
         return Err(e);
     }
     if let Some(&(id, column)) = no_default(t, b).first() {
@@ -378,6 +392,7 @@ pub fn plan_problems(t: &EditTarget, b: &EditBatch, f: &dyn EditSql, facts: &Fac
     if matches!(out.first(), Some(PlanError::Internal(_))) {
         return out;
     }
+    out.extend(ruled(t, b));
     out.extend(
         no_default(t, b)
             .into_iter()

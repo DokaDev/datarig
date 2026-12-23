@@ -3,7 +3,7 @@
 //!
 //! [`DbCommand::Import`]: super::DbCommand::Import
 
-use super::structure::TableStructure;
+use super::structure::{TableStructure, TriggerEvent};
 use super::{ColumnMeta, DbError, EditFormat};
 use crate::edit::format;
 use crate::import::{Statement, StoredElse, Target};
@@ -33,6 +33,39 @@ pub struct ImportFacts {
     /// The table's storage engine, when it keeps what a rollback should undo: nothing can be
     /// imported into it.
     pub no_rollback: Option<String>,
+    pub beside: Beside,
+}
+
+/// What decides, beside its structure, what becomes of the rows a table is given. An import reads it
+/// again in its transaction, behind the lock that keeps it as it is: another one than at the check
+/// ends the import.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beside {
+    /// Which table it is, where the server can tell it from another one that took its name (an id,
+    /// the time it was made, the text that made it).
+    pub which: Option<String>,
+    /// The row triggers for `INSERT` of its partitions (PostgreSQL). They fire for the rows that go
+    /// there.
+    pub partitions: Vec<PartitionTrigger>,
+    /// The triggers of the table itself that fire for replicated rows only (PostgreSQL's `ENABLE REPLICA`),
+    /// by name: they are not off in the structure, but do nothing to an import's rows.
+    pub replica_only: Vec<String>,
+    /// The functions its triggers, those of its partitions and its defaults call (PostgreSQL), each with a
+    /// hash of its text. No lock keeps one from being replaced, so they are compared once more right
+    /// before the commit. What such a function calls in turn is not followed.
+    pub calls: Vec<(String, String)>,
+}
+
+/// A trigger of a partition ([`Beside::partitions`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartitionTrigger {
+    pub partition: String,
+    pub name: String,
+    /// It is the partition's own, not the copy of one of the whole table.
+    pub own: bool,
+    /// It fires for the rows of an import: it is neither off nor for replicated rows only.
+    pub enabled: bool,
+    pub definition: String,
 }
 
 /// What of a session decides what becomes of the rows. The rows are checked in one session and put in
@@ -60,6 +93,8 @@ pub struct ImportPlan {
     pub filled: Vec<usize>,
     /// What the rows were checked and the statements are written for ([`ImportFacts::place`]).
     pub place: ImportPlace,
+    /// As it was at the check ([`ImportFacts::beside`]).
+    pub beside: Beside,
 }
 
 impl ImportPlan {
@@ -68,10 +103,12 @@ impl ImportPlan {
         self.filled.iter().any(|&i| self.target.columns.get(i).is_some_and(|c| c.numbered()))
     }
 
-    /// Whether the table, read again as `s` inside the import's transaction, is the one the rows
-    /// were checked against.
-    pub fn still(&self, s: &TableStructure) -> Result<(), ImportError> {
-        if self.target.still(s, &*format(self.place.format)) { Ok(()) } else { Err(ImportError::TableChanged) }
+    /// Whether the table, read again as `s` and `beside` inside the import's transaction, is the one
+    /// the rows were checked against. A rule for `INSERT`, on or off, may put the rows elsewhere, as
+    /// many as were sent: none may be there.
+    pub fn still(&self, s: &TableStructure, beside: &Beside) -> Result<(), ImportError> {
+        let same = self.target.still(s, &*format(self.place.format)) && *beside == self.beside;
+        if same && s.rules_for(TriggerEvent::Insert).next().is_none() { Ok(()) } else { Err(ImportError::TableChanged) }
     }
 
     /// Whether the session, which has `now`, is as the one the rows were checked for.

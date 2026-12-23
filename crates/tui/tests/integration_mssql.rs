@@ -2540,6 +2540,12 @@ async fn an_import_puts_in_every_row_or_none() {
         let words = import_live::run::Words {
             begin: "BEGIN TRANSACTION",
             wait_briefly: "SET LOCK_TIMEOUT 300",
+            trigger: &|t, g, word| {
+                format!(
+                    "CREATE TRIGGER dbo.{g} ON {t} AFTER INSERT AS SET NOCOUNT ON; UPDATE {t} SET v = '{word}' WHERE n IN (SELECT n FROM inserted)"
+                )
+            },
+            no_trigger: &|_, g| format!("DROP TRIGGER dbo.{g}"),
             read_only: false,
             server: true,
         };

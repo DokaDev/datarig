@@ -3855,9 +3855,19 @@ async fn an_import_puts_in_every_row_or_none() {
     let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
     let im = imports(&url, &s, &[]);
     im.sql(&format!("CREATE SCHEMA {s}")).await;
+    for word in ["one", "two", "late"] {
+        im.sql(&format!(
+            "CREATE FUNCTION {s}.f_{word}() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.v := '{word}'; RETURN NEW; END$$"
+        ))
+        .await;
+    }
     let words = import_live::run::Words {
         begin: "BEGIN",
         wait_briefly: "SET lock_timeout = '300ms'",
+        trigger: &|t, g, word| {
+            format!("CREATE TRIGGER {g} BEFORE INSERT ON {t} FOR EACH ROW EXECUTE FUNCTION {s}.f_{word}()")
+        },
+        no_trigger: &|t, g| format!("DROP TRIGGER {g} ON {t}"),
         read_only: true,
         server: true,
     };
@@ -3894,7 +3904,44 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     im.new_table("ruled").await;
     im.sql(&format!("CREATE RULE r AS ON INSERT TO {s}.ruled DO INSTEAD NOTHING")).await;
     let failure = im.nothing_in("ruled", im.import("ruled", &file).await).await;
-    assert_eq!(failure.why, ImportError::Rows { sent: 1000, answered: 0 });
+    assert_eq!(failure.why, ImportError::TableChanged);
+    // One that puts the rows elsewhere answers with their count: it is seen before a row is sent. So is
+    // one that adds to them, that is off, or that comes after the check.
+    im.sql(&format!("CREATE TABLE {s}.archive (n int, v text)")).await;
+    let is_ruled = |s: &datarig_core::driver::structure::TableStructure, on: bool| {
+        let rules: Vec<_> = s.rules.iter().flatten().map(|r| (r.name.as_str(), r.enabled)).collect();
+        rules == [("to_archive", on)]
+    };
+    for how in ["INSTEAD", "ALSO"] {
+        let t = format!("ruled_{}", how.to_lowercase());
+        im.new_table(&t).await;
+        let (plan, statements) = im.ready(&t, &file).await;
+        let to = format!("INSERT INTO {s}.archive VALUES (NEW.n, NEW.v)");
+        im.sql(&format!("CREATE RULE to_archive AS ON INSERT TO {s}.{t} DO {how} {to}")).await;
+        let failure = im.nothing_in(&t, im.run(plan, &statements).await).await;
+        assert_eq!(failure.why, ImportError::TableChanged, "{how}");
+        assert!(is_ruled(&im.facts(&t).await.unwrap().structure, true));
+        im.sql(&format!("ALTER TABLE {s}.{t} DISABLE RULE to_archive")).await;
+        assert!(is_ruled(&im.facts(&t).await.unwrap().structure, false));
+    }
+    assert_eq!(im.rows_in("archive").await, 0);
+    im.new_table("ruled_all").await;
+    let ruled = format!("{s}.ruled_all");
+    for sql in [
+        format!("CREATE RULE a AS ON UPDATE TO {ruled} DO INSTEAD NOTHING"),
+        format!("CREATE RULE b AS ON DELETE TO {ruled} DO ALSO SELECT 1"),
+        format!("CREATE RULE c AS ON INSERT TO {ruled} WHERE NEW.n > 5 DO INSTEAD NOTHING"),
+    ] {
+        im.sql(&sql).await;
+    }
+    use datarig_core::driver::structure::{Rule, TriggerEvent};
+    let rule = |name: &str, event, instead| Rule { name: name.into(), event, instead, enabled: true };
+    let want = [
+        rule("a", TriggerEvent::Update, true),
+        rule("b", TriggerEvent::Delete, false),
+        rule("c", TriggerEvent::Insert, true),
+    ];
+    assert_eq!(im.facts("ruled_all").await.unwrap().structure.rules.as_deref(), Some(&want[..]));
 
     // The server refuses the commit: no row is there, which is not "unknown".
     im.new_table("deferred").await;
@@ -3936,6 +3983,119 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     assert_eq!(im.import("parts", &file).await, Ok(ROWS));
     assert_eq!(im.rows_in("parts").await, ROWS + 1);
     assert_eq!(im.rows_in("p2").await, ROWS - 1999, "rows in the second partition");
+
+    // A rule of a partition does nothing to a row given to the whole table; a trigger of it does, and is
+    // looked at like the table's: here at a serializable session too, which sees the catalogue as it was.
+    let strict = imports(&url, &s, &["SET default_transaction_isolation TO 'serializable'"]);
+    im.sql(&format!("DELETE FROM {s}.parts WHERE n > 0")).await;
+    im.sql(&format!("CREATE RULE r AS ON INSERT TO {s}.p1 DO INSTEAD INSERT INTO {s}.archive VALUES (NEW.n, NEW.v)"))
+        .await;
+    im.sql(&format!(
+        "CREATE FUNCTION {s}.f_part() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN NEW.v := 'part'; RETURN NEW; END$$"
+    ))
+    .await;
+    let on = |name: &str, t: &str| {
+        format!("CREATE TRIGGER {name} BEFORE INSERT ON {s}.{t} FOR EACH ROW EXECUTE FUNCTION {s}.f_part()")
+    };
+    for session in [&im, &strict] {
+        let (plan, statements) = session.ready("parts", &file).await;
+        im.sql(&on("late", "p2")).await;
+        let failure = im.nothing_in("parts", session.run(plan, &statements).await).await;
+        assert_eq!(failure.why, ImportError::TableChanged);
+        im.sql(&format!("DROP TRIGGER late ON {s}.p2")).await;
+        // While the rows of the first partition go in, none comes to the second.
+        let (plan, statements) = session.ready("parts", &file).await;
+        let mut going = session.start(plan).await;
+        going.send(&statements[0]).await;
+        going.settled().await;
+        let mut other = im.session().await;
+        other.must("SET lock_timeout = '300ms'").await;
+        for sql in [on("late", "p2"), format!("CREATE RULE late AS ON INSERT TO {s}.parts DO INSTEAD NOTHING")] {
+            assert!(other.run(&sql).await.is_err(), "{sql}");
+        }
+        for s in &statements[1..] {
+            going.send(s).await;
+        }
+        going.end(ROWS).await;
+        assert_eq!(going.answer().await, Ok(ROWS));
+        assert_eq!(im.rows_in("archive").await, 0, "the rule of the partition");
+        im.sql(&format!("DELETE FROM {s}.parts WHERE n > 0")).await;
+    }
+    // One for the whole table is copied to each partition; one that was there does what it does.
+    im.sql(&on("whole", "parts")).await;
+    im.sql(&on("mine", "p2")).await;
+    let read = im.facts("parts").await.unwrap().beside.partitions;
+    let read: Vec<_> = read.iter().map(|t| (t.partition.as_str(), t.name.as_str(), t.own)).collect();
+    assert_eq!(read, [("p1", "whole", false), ("p2", "mine", true), ("p2", "whole", false)]);
+    let (plan, statements) = im.ready("parts", &file).await;
+    im.sql(&format!("ALTER TABLE {s}.p1 DISABLE TRIGGER whole")).await;
+    let failure = im.nothing_in("parts", im.run(plan, &statements).await).await;
+    assert_eq!(failure.why, ImportError::TableChanged);
+    assert_eq!(im.import("parts", &file).await, Ok(ROWS));
+    let set = im.sql(&format!("SELECT count(*) FROM {s}.parts WHERE v = 'part'")).await;
+    assert_eq!(set, [[text(ROWS - 1999)]]);
+    // One for replicated rows only does nothing here, until it is turned on: its definition is the same.
+    im.new_table("replica").await;
+    for (table, trigger, of) in [("replica", "g", "replica"), ("parts", "whole", "p1"), ("parts", "mine", "p2")] {
+        if table == "replica" {
+            im.sql(&on(trigger, of)).await;
+        } else {
+            im.sql(&format!("DELETE FROM {s}.parts WHERE n > 0")).await;
+        }
+        im.sql(&format!("ALTER TABLE {s}.{of} ENABLE REPLICA TRIGGER {trigger}")).await;
+        let (plan, statements) = im.ready(table, &file).await;
+        im.sql(&format!("ALTER TABLE {s}.{of} ENABLE TRIGGER {trigger}")).await;
+        let failure = im.nothing_in(table, im.run(plan, &statements).await).await;
+        assert_eq!(failure.why, ImportError::TableChanged, "{of}");
+    }
+
+    // A function a trigger or a default calls: another text of it after the check, or while the rows go in,
+    // also in a session that sees the catalogue as it was.
+    let function = |name: &str, body: &str| {
+        format!(
+            "CREATE OR REPLACE FUNCTION {s}.{name}() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN {body} RETURN NEW; END$$"
+        )
+    };
+    let default = |n: u8| {
+        format!("CREATE OR REPLACE FUNCTION {s}.f_default() RETURNS int LANGUAGE plpgsql AS $$BEGIN RETURN {n}; END$$")
+    };
+    im.new_table("calls").await;
+    for sql in [
+        function("f_calls", "NEW.v := 'one';"),
+        format!("CREATE TRIGGER g BEFORE INSERT ON {s}.calls FOR EACH ROW EXECUTE FUNCTION {s}.f_calls()"),
+        default(1),
+        format!("ALTER TABLE {s}.calls ADD w int DEFAULT {s}.f_default() + 1"),
+    ] {
+        im.sql(&sql).await;
+    }
+    let wide: Vec<_> = file.iter().map(|r| [&r[..], &[text(5)]].concat()).collect();
+    for session in [&im, &strict] {
+        for (first, second) in
+            [(function("f_calls", "NEW.v := 'one';"), function("f_calls", "NEW.v := 'two';")), (default(1), default(2))]
+        {
+            for sent in [0, 1] {
+                im.sql(&first).await;
+                let (plan, statements) = session.ready("calls", &wide).await;
+                let mut going = session.start(plan).await;
+                for s in &statements[..sent] {
+                    going.send(s).await;
+                }
+                going.settled().await;
+                im.sql(&second).await;
+                for s in &statements[sent..] {
+                    going.send(s).await;
+                }
+                going.end(ROWS).await;
+                let failure = im.nothing_in("calls", going.answer().await).await;
+                assert_eq!(failure.why, ImportError::TableChanged, "{second}, after {sent}");
+            }
+        }
+        // Made anew with the same text, it is the same.
+        let (plan, statements) = session.ready("calls", &wide).await;
+        im.sql(&default(2)).await;
+        assert_eq!(session.run(plan, &statements).await, Ok(ROWS));
+        im.sql(&format!("DELETE FROM {s}.calls WHERE n > 0")).await;
+    }
 
     // An identity column takes the numbers of the file.
     im.sql(&format!("CREATE TABLE {s}.numbered (n int GENERATED ALWAYS AS IDENTITY, v text)")).await;

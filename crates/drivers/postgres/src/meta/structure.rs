@@ -30,8 +30,8 @@
 
 use datarig_core::driver::DbError;
 use datarig_core::driver::structure::{
-    CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, RelationKind, StructureColumn,
-    TableStructure, Trigger, TriggerEvent, TriggerTiming,
+    CheckConstraint, Collation, ColumnFill, FkAction, ForeignKey, Index, KeyConstraint, RelationKind, Rule,
+    StructureColumn, TableStructure, Trigger, TriggerEvent, TriggerTiming,
 };
 use serde::Deserialize;
 use tokio_postgres::Client;
@@ -136,7 +136,15 @@ macro_rules! structure_parts {
     FROM pg_catalog.pg_trigger t
     JOIN pg_catalog.pg_proc p ON p.oid OPERATOR(pg_catalog.=) t.tgfoid
     JOIN pg_catalog.pg_namespace pn ON pn.oid OPERATOR(pg_catalog.=) p.pronamespace
-    WHERE t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal)"
+    WHERE t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal),
+  -- Without its text, whose reading locks the tables it names. '1' is the one of a view.
+  'rules', COALESCE((
+    SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+      'name', w.rulename, 'event', w.ev_type::pg_catalog.text, 'instead', w.is_instead,
+      'enabled', w.ev_enabled::pg_catalog.text) ORDER BY w.rulename)
+    FROM pg_catalog.pg_rewrite w
+    WHERE w.ev_class OPERATOR(pg_catalog.=) rel.oid AND w.ev_type::pg_catalog.text OPERATOR(pg_catalog.<>) '1'),
+    '[]'::pg_catalog.json)"
     };
 }
 
@@ -215,6 +223,8 @@ pub(crate) struct Raw {
     constraints: Option<Vec<RawConstraint>>,
     indexes: Option<Vec<RawIndex>>,
     triggers: Option<Vec<RawTrigger>>,
+    #[serde(default)]
+    rules: Option<Vec<RawRule>>,
 }
 
 #[derive(Deserialize)]
@@ -284,6 +294,25 @@ struct RawTrigger {
     #[serde(default)]
     when: bool,
     definition: String,
+}
+
+#[derive(Deserialize)]
+struct RawRule {
+    name: String,
+    /// `2` `UPDATE`, `3` `INSERT`, `4` `DELETE`.
+    event: String,
+    instead: bool,
+    enabled: String,
+}
+
+fn rule(r: RawRule) -> Option<Rule> {
+    let event = match r.event.as_str() {
+        "2" => TriggerEvent::Update,
+        "3" => TriggerEvent::Insert,
+        "4" => TriggerEvent::Delete,
+        _ => return None,
+    };
+    Some(Rule { name: r.name, event, instead: r.instead, enabled: matches!(r.enabled.as_str(), "O" | "A") })
 }
 
 /// The document the statement built, as the model. A kind of relation the explorer does not
@@ -389,6 +418,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
         })
         .collect();
     s.triggers = raw.triggers.unwrap_or_default().into_iter().map(trigger).collect();
+    s.rules = raw.rules.map(|r| r.into_iter().filter_map(rule).collect());
     Ok(s)
 }
 

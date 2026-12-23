@@ -1,7 +1,7 @@
 use super::super::fake::{ALL, Broken, Fake};
 use super::super::{ColumnReason, Duplicates, EditTarget, Exactness, Identity, Inexact, TableColumn, TableRef};
 use super::*;
-use crate::driver::structure::{ColumnFill, StructureColumn};
+use crate::driver::structure::{ColumnFill, Rule, StructureColumn};
 use crate::driver::{Cell, ValueKind};
 use crate::sql::dialect::{Dialect, Language};
 use crate::sql::risk::Classifier;
@@ -40,6 +40,7 @@ fn target(identity: Identity) -> EditTarget {
         identity,
         all_columns_shown: true,
         unshown_required: Vec::new(),
+        rules: Vec::new(),
         withheld: None,
         choice_format: None,
     }
@@ -855,6 +856,34 @@ fn no_plan_sends_an_invalid_value() {
                     Origin::New(id) => format!("d{id}c{c}z"),
                 };
                 assert!(p.steps.iter().all(|s| !s.sql.contains(&value)), "{value} sent: {p:?}");
+            }
+        }
+    }
+}
+
+/// A change a rule may make elsewhere is no step of any plan, however it came into the batch.
+#[test]
+fn a_change_that_a_rule_may_make_elsewhere_is_not_planned() {
+    use TriggerEvent::{Delete, Insert, Update};
+    let mut b = EditBatch::new();
+    b.set(&[(1, 1)], &text("new"), orig);
+    b.delete(&[2], orig);
+    let id = b.add(usize::MAX, None, vec![Value::Default, text("x"), Value::Default, Value::Default]);
+    let origin = |e| match e {
+        Update => Origin::Row(1),
+        Delete => Origin::Row(2),
+        Insert | TriggerEvent::Truncate => Origin::New(id),
+    };
+    for event in [Insert, Update, Delete] {
+        for instead in [true, false] {
+            let mut t = keyed();
+            t.rules = vec![Rule { name: "r".into(), event, instead, enabled: true }];
+            let refused = PlanError::Rule { origin: origin(event), name: "r".into() };
+            let got = plan_with(&t, &b, &ALL, &[], &[]);
+            if instead || event == Insert {
+                assert_eq!(got, Err(refused), "{event:?} {instead}");
+            } else {
+                assert!(got.is_ok(), "{event:?}: {got:?}");
             }
         }
     }

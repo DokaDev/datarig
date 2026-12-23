@@ -43,6 +43,7 @@ fn structure(columns: &[(&str, bool)], pk: Option<&[&str]>, unique: &[&[&str]]) 
         indexes: Vec::new(),
         unique_constraints: unique.iter().map(|u| key(u)).collect(),
         checks: Vec::new(),
+        rules: None,
         triggers: Vec::new(),
         hidden: Vec::new(),
         estimates: false,

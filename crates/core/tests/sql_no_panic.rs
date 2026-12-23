@@ -604,6 +604,7 @@ fn plan_edits(src: &str, f: &dyn EditSql) -> Option<Plan> {
         identity: Identity::Key { primary: true, columns: vec![0] },
         all_columns_shown: true,
         unshown_required: Vec::new(),
+        rules: Vec::new(),
         withheld: None,
         choice_format: None,
     };

@@ -24,7 +24,7 @@ use super::*;
 use crate::widgets::grid::{ColSpan, Shape};
 use crate::widgets::list_picker::{Entry, ListPicker, Outcome};
 use crate::widgets::text_input::InputResult;
-use datarig_core::driver::structure::{ColumnFill, TableStructure};
+use datarig_core::driver::structure::{ColumnFill, Rule, TableStructure, TriggerEvent};
 use datarig_core::driver::{ArrayElement, Cell, ColumnMeta, DbError, EditFormat, ValueKind};
 use datarig_core::edit::{
     self, BitsForm, BytesForm, ColumnReason, Duplicates, EditBatch, EditSource, EditTarget, Expect, Identity, Invalid,
@@ -1172,6 +1172,7 @@ impl App {
         if rows.end > total {
             return self.new_cells_plan(a, target, rows, col);
         }
+        self.not_ruled(target, TriggerEvent::Update)?;
         let refused = |why: Msg| Some(self.refused_notice(why));
         let name = crate::text::escape_controls(&rs.columns[col].meta.name);
         let c = match target.allows(col, Write::Update) {
@@ -1246,9 +1247,15 @@ impl App {
         Ok(CellsPlan::New { at, id, cells, c })
     }
 
+    /// Refused when a rule of the table may make a change of this kind elsewhere.
+    fn not_ruled(&self, target: &EditTarget, event: TriggerEvent) -> Result<(), Option<Notice>> {
+        target.ruled(event).map_or(Ok(()), |r| Err(Some(self.refused_notice(rule_reason(r)))))
+    }
+
     /// The first column of `target` on screen that takes a value in a new row (a hidden one only
     /// when no shown one does); else why none does.
     fn insert_column(&self, target: &EditTarget, ncols: usize) -> Result<usize, Option<Notice>> {
+        self.not_ruled(target, TriggerEvent::Insert)?;
         let takes = |c: &usize| target.allows(*c, Write::Insert).is_ok();
         let shown = self.tab().grid.shown_cols(ncols).into_iter().find(takes);
         shown
@@ -1411,6 +1418,7 @@ impl App {
         let refused = |why: Msg| Some(self.refused_notice(why));
         let mut orig = Vec::new();
         if !read.is_empty() {
+            self.not_ruled(target, TriggerEvent::Delete)?;
             let Some(got) = read_rows(rs, read.clone()) else {
                 return Err(refused(Msg::EditWhyNotRead { row: (read.start + 1).to_string() }));
             };
@@ -2162,6 +2170,11 @@ fn column_refusal(a: EditAction, c: &TableColumn, column: String) -> Option<Msg>
         EditAction::SetDefault if new_number(c) => Some(Msg::EditWhyNewNumber { column }),
         _ => None,
     }
+}
+
+/// Why rule `r` keeps a change from being made.
+pub(super) fn rule_reason(r: &Rule) -> Msg {
+    Msg::EditWhyRule { name: crate::text::escape_controls(&r.name) }
 }
 
 /// Why column `column` cannot be set.

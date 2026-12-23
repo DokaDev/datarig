@@ -1,5 +1,5 @@
 use super::*;
-use crate::driver::structure::{ColumnFill, RelationKind, StructureColumn};
+use crate::driver::structure::{ColumnFill, RelationKind, Rule, StructureColumn, TriggerEvent};
 use crate::driver::{DbCommand, DbEvent, ValueKind};
 use crate::edit::TableRef;
 use crate::import::{Checker, Mapping, Row, Statements};
@@ -40,6 +40,7 @@ fn plan(fill: ColumnFill) -> ImportPlan {
             user: Some("app".into()),
             time_zone: Some("UTC".into()),
         },
+        beside: Beside { which: Some("1".into()), ..Beside::default() },
     }
 }
 
@@ -58,8 +59,30 @@ fn statement(p: &ImportPlan, n: u64) -> Statement {
 #[test]
 fn a_plan_holds_for_its_table_and_a_session_like_the_one_of_the_check_only() {
     let p = plan(ColumnFill::Default);
-    assert_eq!(p.still(&structure(ColumnFill::Default)), Ok(()));
-    assert_eq!(p.still(&structure(ColumnFill::AutoIncrement)), Err(ImportError::TableChanged));
+    let same = structure(ColumnFill::Default);
+    assert_eq!(p.still(&same, &p.beside), Ok(()));
+    assert_eq!(p.still(&structure(ColumnFill::AutoIncrement), &p.beside), Err(ImportError::TableChanged));
+    let trigger = PartitionTrigger {
+        partition: "p".into(),
+        name: "g".into(),
+        own: true,
+        enabled: true,
+        definition: String::new(),
+    };
+    for other in [
+        Beside { replica_only: vec!["g".into()], ..p.beside.clone() },
+        Beside { calls: vec![("f()".into(), "1".into())], ..p.beside.clone() },
+        Beside::default(),
+        Beside { which: Some("2".into()), ..Beside::default() },
+        Beside { partitions: vec![trigger], ..p.beside.clone() },
+    ] {
+        assert_eq!(p.still(&same, &other), Err(ImportError::TableChanged), "{other:?}");
+    }
+    // A rule is no less one for having been there at the check.
+    let rule = |event| Rule { name: "r".into(), event, instead: false, enabled: false };
+    let ruled = |event| TableStructure { rules: Some(vec![rule(event)]), ..same.clone() };
+    assert_eq!(p.still(&ruled(TriggerEvent::Insert), &p.beside), Err(ImportError::TableChanged));
+    assert_eq!(p.still(&ruled(TriggerEvent::Update), &p.beside), Ok(()));
     assert_eq!(p.same_place(&p.place), Ok(()));
     let now = |change: fn(&mut ImportPlace)| {
         let mut now = p.place.clone();

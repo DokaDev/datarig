@@ -263,12 +263,17 @@ impl App {
         }
         let fires =
             |t: &&datarig_core::driver::structure::Trigger| t.enabled && t.events.contains(&TriggerEvent::Insert);
-        let triggers: Vec<String> =
-            facts.structure.triggers.iter().filter(fires).map(|t| escape_controls(&t.name)).collect();
+        let own =
+            facts.structure.triggers.iter().filter(fires).filter(|t| !facts.beside.replica_only.contains(&t.name));
+        let own = own.map(|t| escape_controls(&t.name));
+        // Those of the partitions alone: the rows that go there meet them too.
+        let below = facts.beside.partitions.iter().filter(|t| t.own && t.enabled);
+        let below = below.map(|t| escape_controls(&format!("{} ({})", t.name, t.partition)));
+        let triggers: Vec<String> = own.chain(below).collect();
         if facts.structure.hidden.contains(&StructureGroup::Triggers) {
             l.fact(Label::ImportFactTriggers, self.text_of(Label::ImportTriggersHidden), Look::Plain);
         } else if !triggers.is_empty() {
-            l.fact(Label::ImportFactTriggers, triggers.join(", "), Look::Plain);
+            l.fact(Label::ImportFactTriggers, clip(&triggers.join(", "), 400), Look::Plain);
         }
         l.blank();
         l.text(clip(&escape_controls(&c.example), 160), Look::Code);

@@ -218,9 +218,28 @@ fn a_table_changed_since_is_told_from_the_same_one() {
     // Another relation of that name, and a trigger where one refuses the import.
     let view = TableStructure { kind: RelationKind::View, ..structure(columns()) };
     assert!(!t.still(&view, &*pg));
+    let partitioned = TableStructure { kind: RelationKind::PartitionedTable, ..structure(columns()) };
+    assert!(!t.still(&partitioned, &*pg));
     for f in formats() {
         let sql = format(f);
-        assert_eq!(t.still(&triggered(columns()), &*sql), !sql.refuses_triggers(), "{f:?}");
+        assert!(!t.still(&triggered(columns()), &*sql), "{f:?}");
+        if sql.refuses_triggers() {
+            continue;
+        }
+        // One that was there is the same one only as long as nothing of it changed.
+        let one = triggered(columns());
+        let t = Target::new(table(), &one, &read_of(&one), &*sql).unwrap();
+        assert!(t.still(&one, &*sql) && !t.still(&structure(columns()), &*sql), "{f:?}");
+        let changes: [fn(&mut Trigger); 3] =
+            [|t| t.enabled = false, |t| t.name = "other".into(), |t| t.definition = "other".into()];
+        for change in changes {
+            let mut other = one.clone();
+            change(&mut other.triggers[0]);
+            assert!(!t.still(&other, &*sql), "{f:?} {:?}", other.triggers);
+            assert!(t.same_columns(&other));
+        }
+        let hidden = TableStructure { hidden: vec![StructureGroup::Triggers], ..structure(columns()) };
+        assert!(!t.still(&hidden, &*sql), "{f:?}");
     }
 }
 

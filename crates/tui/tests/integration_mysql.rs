@@ -2578,6 +2578,8 @@ async fn an_import_puts_in_every_row_or_none() {
     let words = import_live::run::Words {
         begin: "START TRANSACTION",
         wait_briefly: "SET SESSION lock_wait_timeout = 1",
+        trigger: &|t, g, word| format!("CREATE TRIGGER {s}.{g} BEFORE INSERT ON {t} FOR EACH ROW SET NEW.v = '{word}'"),
+        no_trigger: &|_, g| format!("DROP TRIGGER {s}.{g}"),
         read_only: true,
         server: true,
     };

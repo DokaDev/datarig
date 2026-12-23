@@ -1,6 +1,7 @@
 //! `DbCommand::PrepareImport` and `DbCommand::Import`: the rows of a file into a table, in one
-//! transaction. It locks the table first (`ACCESS SHARE`: what a read takes, and enough to keep
-//! `ALTER TABLE` away up to the commit) and reads its structure after that, before any row is
+//! transaction. It locks the table first, and a partitioned one with its partitions (`ROW
+//! EXCLUSIVE`: what an `INSERT` takes, and enough to keep `ALTER TABLE`, `CREATE TRIGGER` and
+//! `CREATE RULE` away up to the commit), and reads what it is after that, before any row is
 //! sent. The statements go as simple queries, whose answer is the server's own text of the values
 //! it is asked for: a value it alone can judge is compared with the text that was sent. Dates are
 //! written in ISO for that. Everything set is `SET LOCAL`, so a pooler's server connection keeps
@@ -9,15 +10,17 @@
 use super::{BEGIN_OWN_READ, Closed, Env, Link, Tx, columns_of, end_own, formats_of};
 use crate::connect::{db_error, is_cancel};
 use crate::engine::{DIALECT, EDIT};
-use crate::meta::{READ_NAMES_AS_CATALOGUE, structure};
+use crate::meta::{READ_NAMES_AS_CATALOGUE, read, structure};
 use crate::route::Held;
+use datarig_core::driver::structure::RelationKind;
 use datarig_core::driver::{
-    DbError, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportPlace,
-    ImportPlan, ImportRows, Left,
+    Beside, DbError, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportPlace,
+    ImportPlan, ImportRows, Left, PartitionTrigger,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
-use tokio_postgres::{Client, Error, SimpleQueryMessage};
+use tokio_postgres::types::{ToSql, Type};
+use tokio_postgres::{Client, Error, Row, SimpleQueryMessage};
 
 /// How the server writes dates and intervals while the rows go in.
 const STYLES: &str = "SET LOCAL DateStyle = 'ISO'; SET LOCAL IntervalStyle = 'postgres'";
@@ -28,6 +31,64 @@ const STYLES_KEPT: &str = "SELECT pg_catalog.split_part(pg_catalog.current_setti
 
 /// The session's database, user and time zone.
 const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_catalog.current_setting('TimeZone')";
+
+/// What [`Beside`] has of the table, a row each: `t`, the table and its id; `m`, a trigger of it for
+/// replicated rows only; `p`, a row trigger for `INSERT` of a partition below it. A rule of a partition, and a rule
+/// or a trigger of a table that inherits from it, does nothing to a row given to this one. `f`, a function
+/// a trigger or a default calls: `pg_get_functiondef` reads the text the server would run now, also in a
+/// transaction at `SERIALIZABLE`, whose own reads of the catalogue see it as it was. The copy
+/// of a trigger names the one it is of in `tgparentid`, which the server has from 13 on; before, a
+/// copy is an internal one.
+const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
+     SELECT pg_catalog.format('%I.%I', $1::pg_catalog.text, $2::pg_catalog.text)::pg_catalog.regclass::pg_catalog.oid), \
+     parts(oid) AS (SELECT oid FROM rel UNION ALL \
+     SELECT i.inhrelid FROM parts JOIN pg_catalog.pg_inherits i ON i.inhparent OPERATOR(pg_catalog.=) parts.oid \
+     JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.inhrelid AND c.relispartition) \
+     SELECT 't', rel.oid::pg_catalog.text, '', '', '', '' FROM rel \
+     UNION ALL SELECT 'm', t.tgname::pg_catalog.text, '', '', '', '' FROM rel \
+     JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal \
+     AND t.tgenabled::pg_catalog.text OPERATOR(pg_catalog.=) 'R' \
+     UNION ALL SELECT 'p', c.relname::pg_catalog.text, t.tgname::pg_catalog.text, t.tgenabled::pg_catalog.text, \
+     CASE WHEN t.tgisinternal OR COALESCE(pg_catalog.to_jsonb(t) OPERATOR(pg_catalog.->>) 'tgparentid', '0') \
+     OPERATOR(pg_catalog.<>) '0' THEN '' ELSE 'own' END, pg_catalog.pg_get_triggerdef(t.oid, true) \
+     FROM parts JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) parts.oid \
+     JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) t.tgrelid \
+     WHERE parts.oid OPERATOR(pg_catalog.<>) (SELECT oid FROM rel) \
+     AND t.tgconstraint OPERATOR(pg_catalog.=) 0 AND (t.tgtype OPERATOR(pg_catalog.&) 5::pg_catalog.int2) OPERATOR(pg_catalog.=) 5 \
+     UNION ALL SELECT 'f', f.oid::pg_catalog.regprocedure::pg_catalog.text, \
+     pg_catalog.md5(pg_catalog.pg_get_functiondef(f.oid)), '', '', '' FROM (\
+     SELECT t.tgfoid AS oid FROM parts JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) parts.oid \
+     UNION SELECT d.refobjid FROM rel JOIN pg_catalog.pg_attrdef a ON a.adrelid OPERATOR(pg_catalog.=) rel.oid \
+     JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_attrdef'::pg_catalog.regclass \
+     AND d.objid OPERATOR(pg_catalog.=) a.oid \
+     AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass) f \
+     ORDER BY 1, 2, 3";
+
+/// The parameters of [`BESIDE`].
+fn of(table: &TableRef) -> [(&(dyn ToSql + Sync), Type); 2] {
+    [(&table.schema, Type::TEXT), (&table.name, Type::TEXT)]
+}
+
+/// The rows of [`BESIDE`].
+fn beside(rows: &[Row]) -> Beside {
+    let mut out = Beside::default();
+    for row in rows {
+        let text = |i: usize| row.get::<_, &str>(i).to_string();
+        match text(0).as_str() {
+            "t" => out.which = Some(text(1)),
+            "m" => out.replica_only.push(text(1)),
+            "f" => out.calls.push((text(1), text(2))),
+            _ => out.partitions.push(PartitionTrigger {
+                partition: text(1),
+                name: text(2),
+                enabled: matches!(text(3).as_str(), "O" | "A"),
+                own: text(4) == "own",
+                definition: text(5),
+            }),
+        }
+    }
+    out
+}
 
 /// A statement's failure as the answer says it.
 fn error(e: &Error) -> DbError {
@@ -67,18 +128,22 @@ pub(super) async fn prepare(
         Ok(s) => s,
         Err(e) => return Ok(Err(e)),
     };
-    let read = Target::read(table, &structure, &*format(EDIT));
+    let empty = Target::read(table, &structure, &*format(EDIT));
     let mut begin = vec![BEGIN_OWN_READ.to_string()];
     begin.extend(env.each_tx.iter().cloned());
-    let described = link.guard(Some(env.token), client.prepare_unnamed_wrapped(&read, &begin, None)).await?;
+    let described = link.guard(Some(env.token), client.prepare_unnamed_wrapped(&empty, &begin, None)).await?;
     end_own(client, link).await?;
     let columns = match described {
         Ok(stmt) => columns_of(stmt.columns(), &formats_of(&stmt)),
         Err(e) => return Ok(Err(error(&e))),
     };
+    let beside = match link.guard(None, read(client, BESIDE, &of(table))).await? {
+        Ok(rows) => beside(&rows),
+        Err(e) => return Ok(Err(e)),
+    };
     let named = link.guard(Some(env.token), client.simple_query(&format!("{}{NAMES}", env.path_text()))).await?;
     Ok(match named {
-        Ok(m) => Ok(ImportFacts { structure, columns, place: place(m), no_rollback: None }),
+        Ok(m) => Ok(ImportFacts { structure, columns, place: place(m), no_rollback: None, beside }),
         Err(e) => Err(error(&e)),
     })
 }
@@ -160,7 +225,8 @@ async fn run(
     let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
     // The lock comes before any statement that takes a snapshot: at `REPEATABLE READ` the
     // structure read after it is then the one it guards.
-    let lock = format!("LOCK TABLE ONLY {} IN ACCESS SHARE MODE", format(plan.place.format).table(table));
+    let only = if plan.target.kind == RelationKind::PartitionedTable { "" } else { "ONLY " };
+    let lock = format!("LOCK TABLE {only}{} IN ROW EXCLUSIVE MODE", format(plan.place.format).table(table));
     let mut begin = vec!["BEGIN".to_string(), wait.clone(), lock];
     begin.extend(env.each_tx.iter().cloned());
     begin.extend([wait, NAMES.to_string()]);
@@ -168,12 +234,14 @@ async fn run(
     plan.same_place(&place(begun))?;
     // Read as it was for the check, in the same names; what is set for that ends with the
     // savepoint.
-    let first = format!("SAVEPOINT datarig_import; {READ_NAMES_AS_CATALOGUE}");
-    link.guard(Some(env.token), client.batch_execute(&first)).await??;
+    let look = format!("SAVEPOINT datarig_import; {READ_NAMES_AS_CATALOGUE}");
+    let back = "ROLLBACK TO SAVEPOINT datarig_import; RELEASE SAVEPOINT datarig_import";
+    link.guard(Some(env.token), client.batch_execute(&look)).await??;
     let read = structure::load_structure_here(client, &table.schema, &table.name);
-    plan.still(&link.guard(Some(env.token), read).await???)?;
-    let back = format!("ROLLBACK TO SAVEPOINT datarig_import; RELEASE SAVEPOINT datarig_import; {STYLES}");
-    link.guard(Some(env.token), client.batch_execute(&back)).await??;
+    let read = link.guard(Some(env.token), read).await???;
+    let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
+    plan.still(&read, &beside(&now))?;
+    link.guard(Some(env.token), client.batch_execute(&format!("{back}; {STYLES}"))).await??;
     let mut read_back = false;
     loop {
         let stopped = || env.cancel.asked();
@@ -199,6 +267,11 @@ async fn run(
             return Err(ImportError::SessionChanged.into());
         }
     }
+    // Nothing locks a function: one replaced while the rows went in wrote some of them.
+    link.guard(Some(env.token), client.batch_execute(&look)).await??;
+    let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
+    plan.still(&read, &beside(&now))?;
+    link.guard(Some(env.token), client.batch_execute(back)).await??;
     // A cancel asked before the commit stops it; one asked later waits, and changes nothing.
     let _held = Held::new(&env.token.hold).await;
     if env.cancel.asked() {

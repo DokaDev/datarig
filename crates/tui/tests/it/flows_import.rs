@@ -7,10 +7,10 @@
 use crate::common;
 
 use common::*;
-use datarig_core::driver::structure::{ColumnFill, TableStructure};
+use datarig_core::driver::structure::{ColumnFill, Rule, TableStructure, TriggerEvent};
 use datarig_core::driver::{
-    ColumnMeta, DbCommand, DbError, DbEvent, EditFormat, ImportBatch, ImportError, ImportFacts, ImportFailure,
-    ImportPlace, ImportPlan, ImportRows, Left,
+    Beside, ColumnMeta, DbCommand, DbError, DbEvent, EditFormat, ImportBatch, ImportError, ImportFacts, ImportFailure,
+    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger,
 };
 use datarig_core::import::StoredElse;
 use datarig_core::sql::dialect::Dialect;
@@ -51,6 +51,7 @@ fn facts(structure: TableStructure) -> ImportFacts {
             time_zone: Some("Asia/Seoul".into()),
         },
         no_rollback: None,
+        beside: Beside::default(),
     }
 }
 
@@ -343,7 +344,7 @@ fn what_the_server_refused_is_on_screen_only() {
             ImportError::StoredElse(StoredElse { row: 2, column: 1, sent: Some("a@x".into()), stored: None }),
             "Row 2: the server stored another value in email than the file has.",
         ),
-        (ImportError::TableChanged, "The table was changed after the file was checked"),
+        (ImportError::TableChanged, "The table, or a function it calls, was changed after the file was checked"),
         (ImportError::Database { got: "other".into() }, "another database: other"),
         (ImportError::SessionChanged, "another user, time zone or limit"),
         (ImportError::NoRollback("MyISAM".into()), "MyISAM"),
@@ -486,6 +487,10 @@ fn tables_that_take_no_import_say_why() {
         s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
     };
     refused("engine", Ok(ImportFacts { no_rollback: Some("MyISAM".into()), ..facts(table()) }), "MyISAM");
+    let rule = |name: &str, event| Rule { name: name.into(), event, instead: true, enabled: true };
+    let rules = Some(vec![rule("no_change", TriggerEvent::Update), rule("to_archive", TriggerEvent::Insert)]);
+    let ruled = TableStructure { rules, ..table() };
+    refused("ruled", Ok(facts(ruled)), "its rule for INSERT (to_archive)");
     let mut computed = table();
     computed.columns.iter_mut().for_each(|c| c.fill = ColumnFill::Stored("1".into()));
     refused("computed", Ok(facts(computed)), "no column of it takes values from a file");
@@ -676,6 +681,33 @@ fn the_review_shows_what_has_to_be_known_first() {
 }
 
 /// The table cannot be read again after an import: said, and no step is left without a word.
+/// The triggers the rows meet in a partition are named with it; one that is off, and the copy of one
+/// of the whole table, are not.
+#[test]
+fn the_review_names_the_triggers_of_the_partitions() {
+    let mut s = shop(Lang::En, "partitions");
+    s.file("users.csv", USERS);
+    s.h.keys("I");
+    let one = |name: &str, own: bool, enabled: bool| PartitionTrigger {
+        partition: "users_2026".into(),
+        name: name.into(),
+        own,
+        enabled,
+        definition: String::new(),
+    };
+    let partitions = vec![one("stamp", true, true), one("copy", false, true), one("off", true, false)];
+    let beside = Beside { partitions, ..Beside::default() };
+    s.table_is(Ok(ImportFacts { beside: beside.clone(), ..facts(table()) }));
+    s.h.type_text("~/users.csv");
+    s.h.key(KeyCode::Enter);
+    s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+    s.check();
+    let screen = s.h.screen(120, 40);
+    assert!(screen.contains("stamp (users_2026)"), "{screen}");
+    assert!(!screen.contains("copy (") && !screen.contains("off ("), "{screen}");
+    assert_eq!(s.start().1.beside, beside, "what the import is held to");
+}
+
 #[test]
 fn a_table_that_cannot_be_read_again_says_so() {
     let mut s = shop(Lang::En, "again");

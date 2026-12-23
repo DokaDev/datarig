@@ -25,6 +25,7 @@ pub use text::{Look, Say};
 pub use worker::{Checked, DELIMITERS, FileError, Head, ImportEvent, PREVIEW_ROWS};
 
 use super::*;
+use datarig_core::driver::structure::TriggerEvent;
 use datarig_core::driver::{DbError, ImportError, ImportFacts, ImportFailure, ImportPlace, Left, import_channel};
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Mapping, NotATarget, NotReady, Target};
@@ -448,6 +449,11 @@ impl App {
                         let engine = engine.clone();
                         Table::Refused(Notice::new(Msg::ImportNoRollback { engine }, Level::Error))
                     }
+                    (None, Ok(_)) if facts.structure.rules_for(TriggerEvent::Insert).next().is_some() => {
+                        let names = facts.structure.rules_for(TriggerEvent::Insert).map(|r| r.name.as_str());
+                        let names = crate::text::escape_controls(&names.collect::<Vec<_>>().join(", "));
+                        Table::Refused(Notice::new(Msg::ImportRules { names }, Level::Error))
+                    }
                     (None, Ok(t)) => Table::Ready(facts, Arc::new(t)),
                     (None, Err(why)) => Table::Refused(Notice::new(
                         match why {
@@ -475,7 +481,7 @@ impl App {
         }
         // Read again and another one: which column goes where is chosen again.
         if let (Table::Ready(facts, _), Some(before)) = (&about, i.before.take())
-            && !before.still(&facts.structure, &*format(facts.place.format))
+            && !before.same_columns(&facts.structure)
         {
             (i.mapping, i.mapped) = (None, None);
             if i.step != Step::File {
@@ -658,7 +664,7 @@ impl App {
             }
             None => {}
         }
-        let job = Job { target: target.clone(), mapping: mapping.clone(), place: facts.place.clone() };
+        let job = Job::new(facts, target, mapping);
         let (path, seen) = (path.clone(), Seen::new(options.clone(), head));
         let gate = Gate::default();
         i.checking.stop();
@@ -695,7 +701,7 @@ impl App {
         else {
             return;
         };
-        let job = Job { target: target.clone(), mapping: mapping.clone(), place: facts.place.clone() };
+        let job = Job::new(facts, target, mapping);
         let (tx, rows) = import_channel();
         if let Some(s) = &i.session {
             s.send(DbCommand::Import { id: i.id, plan: Box::new(job.plan()), rows });
