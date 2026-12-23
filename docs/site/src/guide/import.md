@@ -63,8 +63,13 @@ One import runs at a time.
 Before it commits, datarig makes sure that the file is still the one that was checked, and that the server counted
 every row. Behind the lock that keeps other sessions from changing the table, it also makes sure that it is still
 the same table, with the same columns, defaults and triggers. If one of these is not so, it rolls back. On PostgreSQL
-the functions that the table's triggers and defaults call are compared too, before the first row and again before the
-commit, as nothing keeps another session from replacing one. A function that those call in turn is not.
+the functions that the table's triggers and defaults call are compared too, and the defaults of the columns' domains,
+before the first row and again before the commit, as nothing keeps another session from replacing one. A function that
+those call in turn is not. On MySQL and MariaDB no stored function that a trigger calls is compared. A PostgreSQL
+session at `REPEATABLE READ` or `SERIALIZABLE` does not see a domain's default that is changed while the rows go in.
+
+On PostgreSQL the right to insert into some of the table's columns is enough, unless the session is at one of these two
+levels: then the import needs it for the whole table.
 
 Until the import ends, other sessions do not see its rows. What they wait for depends on the server:
 

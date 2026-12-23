@@ -697,6 +697,7 @@ fn mysql_items_structure() -> datarig_core::driver::structure::TableStructure {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     }];
     t.indexes = vec![index("PRIMARY"), index("ix_id")];
     t

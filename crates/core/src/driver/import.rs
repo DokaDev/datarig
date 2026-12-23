@@ -52,7 +52,7 @@ pub struct Beside {
     /// by name: they are not off in the structure, but do nothing to an import's rows.
     pub replica_only: Vec<String>,
     /// The functions its triggers, those of its partitions and its defaults call (PostgreSQL), each with a
-    /// hash of its text. No lock keeps one from being replaced, so they are compared once more right
+    /// hash of its text; and the defaults its columns have of their domains. No lock keeps these from being replaced, so they are compared once more right
     /// before the commit. What such a function calls in turn is not followed.
     pub calls: Vec<(String, String)>,
 }
@@ -304,6 +304,9 @@ pub enum ImportError {
     SessionChanged,
     /// The table's storage engine keeps what a rollback should undo.
     NoRollback(String),
+    /// The user may fill some columns of the table only, and so may not lock it, and at the session's isolation
+    /// level a change of the table could then go unseen.
+    NotLocked,
     /// The transaction was gone before the rows were in the table.
     TransactionGone,
 }

@@ -27,6 +27,7 @@ fn col(name: &str, type_name: &str, fill: ColumnFill) -> StructureColumn {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     }
 }
 

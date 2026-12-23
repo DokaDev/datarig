@@ -144,7 +144,7 @@ fn place(type_name: &str) -> String {
 /// Column `c` is given a value in an `INSERT`: the server does not fill it in itself.
 fn inserted(c: &StructureColumn) -> bool {
     match &c.fill {
-        ColumnFill::Default => !c.default.as_deref().is_some_and(|d| d.starts_with("nextval(")),
+        ColumnFill::Default => !c.left_out().is_some_and(|d| d.starts_with("nextval(")),
         ColumnFill::Stored(_)
         | ColumnFill::Virtual(_)
         | ColumnFill::IdentityAlways

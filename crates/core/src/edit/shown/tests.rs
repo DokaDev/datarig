@@ -14,6 +14,7 @@ fn col(not_null: bool, default: Option<&str>, fill: ColumnFill) -> StructureColu
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     }
 }
 
@@ -145,4 +146,18 @@ fn parentheses_around_the_whole_go() {
     assert_eq!(PG.unparenthesized("(a) + (b)"), "(a) + (b)");
     assert_eq!(PG.unparenthesized("f(x)"), "f(x)");
     assert_eq!(PG.unparenthesized("()"), "");
+}
+
+/// A column without a default of its own takes the one of its domain, or one bound to it.
+#[test]
+fn an_inherited_default_is_shown_where_the_column_has_none() {
+    let inherited = |not_null, own: Option<&str>| {
+        let c = col(not_null, own, ColumnFill::Default);
+        StructureColumn { inherited_default: Some("'two'::text".into()), ..c }
+    };
+    assert_eq!(default_shown(&inherited(false, None), PG), value("two"));
+    assert_eq!(default_shown(&inherited(true, None), PG), value("two"));
+    assert!(!needs_value(&inherited(true, None)));
+    assert_eq!(default_shown(&inherited(false, Some("'own'::text")), PG), value("own"));
+    assert_eq!(default_shown(&inherited(false, Some("NULL::text")), PG), DefaultShown::Null);
 }

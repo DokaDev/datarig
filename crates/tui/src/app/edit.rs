@@ -492,7 +492,7 @@ fn read_rows(rs: &ResultSet, rows: Range<usize>) -> Option<Vec<Vec<Cell>>> {
 /// Whether `c` can be set to its default: it has a default expression, or the database numbers
 /// it.
 fn has_default(c: &TableColumn) -> bool {
-    c.column.default.is_some()
+    c.column.left_out().is_some()
         || matches!(
             c.column.fill,
             ColumnFill::IdentityAlways | ColumnFill::IdentityByDefault | ColumnFill::AutoIncrement
@@ -504,7 +504,7 @@ fn has_default(c: &TableColumn) -> bool {
 /// its own.
 fn new_number(c: &TableColumn) -> bool {
     matches!(c.column.fill, ColumnFill::IdentityAlways | ColumnFill::IdentityByDefault | ColumnFill::AutoIncrement)
-        || c.column.default.as_deref().is_some_and(|d| d.to_ascii_lowercase().contains("nextval("))
+        || c.column.left_out().is_some_and(|d| d.to_ascii_lowercase().contains("nextval("))
 }
 
 /// The first row of `rows` (as read, from row `first` on) whose value in an identity column of
@@ -1477,8 +1477,8 @@ impl App {
         if new_row || (has_default(c) && !new_number(c)) {
             let hint = c
                 .column
-                .default
-                .clone()
+                .left_out()
+                .map(str::to_string)
                 .map(|default| i18n.msg(&Msg::EditPickDefault { default }).to_string())
                 .unwrap_or_default();
             entries.push(Entry::new(Value::Default, "DEFAULT".into(), hint));

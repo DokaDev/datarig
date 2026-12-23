@@ -125,9 +125,19 @@ pub struct StructureColumn {
     /// `varchar(n)` or `varbinary(n)`, or a `char(n)` or `binary(n)` that takes NULL, made under
     /// `ANSI_PADDING OFF`. No setting of a session changes that.
     pub unpadded: bool,
+    /// The default its type has, for a PostgreSQL domain (its own: one over another domain took that one's
+    /// when it was made), or one bound to it, on SQL Server (`sp_bindefault`): what is stored when the column is
+    /// left out and has no [`StructureColumn::default`].
+    pub inherited_default: Option<String>,
 }
 
 impl StructureColumn {
+    /// What the server stores when the column is left out, as SQL: its own default, else the one of its
+    /// type.
+    pub fn left_out(&self) -> Option<&str> {
+        self.default.as_deref().or(self.inherited_default.as_deref())
+    }
+
     /// The type its values are checked as: the one a type of the user's is over
     /// ([`StructureColumn::base_type`]), else its own.
     pub fn checked_type(&self) -> &str {

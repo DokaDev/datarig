@@ -1,7 +1,8 @@
 //! `DbCommand::PrepareImport` and `DbCommand::Import`: the rows of a file into a table, in one
 //! transaction. It locks the table first, and a partitioned one with its partitions (`ROW
 //! EXCLUSIVE`: what an `INSERT` takes, and enough to keep `ALTER TABLE`, `CREATE TRIGGER` and
-//! `CREATE RULE` away up to the commit), and reads what it is after that, before any row is
+//! `CREATE RULE` away up to the commit; [`lock_as_insert`] for a user who may fill some of its columns
+//! only), and reads what it is after that, before any row is
 //! sent. The statements go as simple queries, whose answer is the server's own text of the values
 //! it is asked for: a value it alone can judge is compared with the text that was sent. Dates are
 //! written in ISO for that. Everything set is `SET LOCAL`, so a pooler's server connection keeps
@@ -19,6 +20,7 @@ use datarig_core::driver::{
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::Target;
+use tokio_postgres::error::SqlState;
 use tokio_postgres::types::{ToSql, Type};
 use tokio_postgres::{Client, Error, Row, SimpleQueryMessage};
 
@@ -35,7 +37,7 @@ const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_cata
 /// What [`Beside`] has of the table, a row each: `t`, the table and its id; `m`, a trigger of it for
 /// replicated rows only; `p`, a row trigger for `INSERT` of a partition below it. A rule of a partition, and a rule
 /// or a trigger of a table that inherits from it, does nothing to a row given to this one. `f`, a function
-/// a trigger or a default calls: `pg_get_functiondef` reads the text the server would run now, also in a
+/// a trigger or a default calls, or a domain with its default, for a column that takes it: `pg_get_functiondef` reads the text the server would run now, also in a
 /// transaction at `SERIALIZABLE`, whose own reads of the catalogue see it as it was. The copy
 /// of a trigger names the one it is of in `tgparentid`, which the server has from 13 on; before, a
 /// copy is an internal one.
@@ -43,7 +45,10 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      SELECT pg_catalog.format('%I.%I', $1::pg_catalog.text, $2::pg_catalog.text)::pg_catalog.regclass::pg_catalog.oid), \
      parts(oid) AS (SELECT oid FROM rel UNION ALL \
      SELECT i.inhrelid FROM parts JOIN pg_catalog.pg_inherits i ON i.inhparent OPERATOR(pg_catalog.=) parts.oid \
-     JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.inhrelid AND c.relispartition) \
+     JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.inhrelid AND c.relispartition), \
+     of_domain(oid) AS (SELECT a.atttypid FROM rel JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) rel.oid \
+     JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) a.atttypid AND t.typtype OPERATOR(pg_catalog.=) 'd' \
+     WHERE a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped AND NOT a.atthasdef) \
      SELECT 't', rel.oid::pg_catalog.text, '', '', '', '' FROM rel \
      UNION ALL SELECT 'm', t.tgname::pg_catalog.text, '', '', '', '' FROM rel \
      JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal \
@@ -55,12 +60,19 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) t.tgrelid \
      WHERE parts.oid OPERATOR(pg_catalog.<>) (SELECT oid FROM rel) \
      AND t.tgconstraint OPERATOR(pg_catalog.=) 0 AND (t.tgtype OPERATOR(pg_catalog.&) 5::pg_catalog.int2) OPERATOR(pg_catalog.=) 5 \
+     UNION ALL SELECT DISTINCT 'f', pg_catalog.format_type(t.oid, NULL), \
+     COALESCE(pg_catalog.pg_get_expr(t.typdefaultbin, 0), ''), '', '', '' FROM of_domain JOIN pg_catalog.pg_type t \
+     ON t.oid OPERATOR(pg_catalog.=) of_domain.oid \
      UNION ALL SELECT 'f', f.oid::pg_catalog.regprocedure::pg_catalog.text, \
      pg_catalog.md5(pg_catalog.pg_get_functiondef(f.oid)), '', '', '' FROM (\
      SELECT t.tgfoid AS oid FROM parts JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) parts.oid \
      UNION SELECT d.refobjid FROM rel JOIN pg_catalog.pg_attrdef a ON a.adrelid OPERATOR(pg_catalog.=) rel.oid \
      JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_attrdef'::pg_catalog.regclass \
      AND d.objid OPERATOR(pg_catalog.=) a.oid \
+     AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass \
+     UNION SELECT d.refobjid FROM of_domain \
+     JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_type'::pg_catalog.regclass \
+     AND d.objid OPERATOR(pg_catalog.=) of_domain.oid \
      AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass) f \
      ORDER BY 1, 2, 3";
 
@@ -220,6 +232,40 @@ pub(super) async fn import(
     }
 }
 
+/// The plan of an `INSERT` into the columns the rows of `plan` fill. Planning works out the default of any other
+/// column where it can: one that fails stops an import that leaves the column out, and no other.
+fn plan_of(plan: &ImportPlan) -> String {
+    let sql = format(plan.place.format);
+    let columns: Vec<String> = plan.filled.iter().map(|&i| sql.column(plan.target.columns[i].name())).collect();
+    let nulls = vec!["NULL"; columns.len()].join(", ");
+    let (table, columns) = (sql.table(&plan.target.table), columns.join(", "));
+    format!("EXPLAIN INSERT INTO {table} ({columns}) OVERRIDING SYSTEM VALUE VALUES ({nulls})")
+}
+
+/// The start of the transaction for a user who may insert into some columns of the table only, and so may not
+/// lock it: planning an `INSERT` like the import's takes the same lock for as long, and runs nothing. The partitions
+/// stay unlocked; their triggers are compared once more before the commit. The plan takes a snapshot first,
+/// though, so only at `READ COMMITTED` is what is read afterwards what the lock guards: refused at another level.
+async fn lock_as_insert(
+    client: &Client,
+    link: &mut Link,
+    env: &Env<'_>,
+    plan: &ImportPlan,
+) -> Result<Vec<SimpleQueryMessage>, Stopped> {
+    link.guard(None, client.batch_execute("ROLLBACK")).await??;
+    let wait = format!("SET LOCAL lock_timeout = {}", IMPORT_LOCK_WAIT.as_millis());
+    let mut begin = vec!["BEGIN".to_string(), wait.clone()];
+    begin.extend(env.each_tx.iter().cloned());
+    begin.extend([wait, plan_of(plan)]);
+    link.guard(Some(env.token), client.batch_execute(&begin.join("; "))).await??;
+    let level = "SELECT pg_catalog.current_setting('transaction_isolation')";
+    let level = link.guard(Some(env.token), client.simple_query(level)).await??;
+    if one(&answer(level).0) != ["read committed".to_string()] {
+        return Err(ImportError::NotLocked.into());
+    }
+    Ok(link.guard(Some(env.token), client.simple_query(NAMES)).await??)
+}
+
 async fn run(
     client: &Client,
     link: &mut Link,
@@ -237,8 +283,13 @@ async fn run(
     let lock = format!("LOCK TABLE {only}{} IN ROW EXCLUSIVE MODE", format(plan.place.format).table(table));
     let mut begin = vec!["BEGIN".to_string(), wait.clone(), lock];
     begin.extend(env.each_tx.iter().cloned());
-    begin.extend([wait, NAMES.to_string()]);
-    let begun = link.guard(Some(env.token), client.simple_query(&begin.join("; "))).await??;
+    begin.extend([wait.clone(), NAMES.to_string()]);
+    let begun = match link.guard(Some(env.token), client.simple_query(&begin.join("; "))).await? {
+        Err(e) if e.code() == Some(&SqlState::INSUFFICIENT_PRIVILEGE) => {
+            lock_as_insert(client, link, env, plan).await?
+        }
+        begun => begun?,
+    };
     plan.same_place(&place(begun))?;
     // Read as it was for the check, in the same names; what is set for that ends with the
     // savepoint.

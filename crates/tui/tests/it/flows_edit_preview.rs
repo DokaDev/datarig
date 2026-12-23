@@ -2316,6 +2316,7 @@ fn mysql_people(lang: Lang, rows: Vec<Vec<Option<String>>>) -> Harness {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     };
     let mut st = TableStructure::new(datarig_core::driver::structure::RelationKind::Table);
     st.columns =

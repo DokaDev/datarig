@@ -865,6 +865,7 @@ fn order_items_structure() -> TableStructure {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     };
     let mut t = TableStructure::new(RelationKind::Table);
     t.columns = vec![
@@ -1123,6 +1124,7 @@ fn mysql_items_structure() -> TableStructure {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     };
     let index = |name: &str, cols: &[&str], keys: &[Option<&str>], unique: bool| Index {
         name: name.into(),

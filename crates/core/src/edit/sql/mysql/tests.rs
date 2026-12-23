@@ -24,6 +24,7 @@ fn scol(name: &str, ty: &str, collation: Option<&str>) -> StructureColumn {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     }
 }
 

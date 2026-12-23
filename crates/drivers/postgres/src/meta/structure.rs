@@ -48,6 +48,9 @@ macro_rules! structure_parts {
     SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
       'name', a.attname, 'type', pg_catalog.format_type(a.atttypid, a.atttypmod),
       'not_null', a.attnotnull, 'default', pg_catalog.pg_get_expr(d.adbin, d.adrelid, true),
+      -- A type of the server's own kind has its default as a value, a domain as an expression.
+      'inherited_default', (SELECT COALESCE(pg_catalog.pg_get_expr(t.typdefaultbin, 0, true), pg_catalog.quote_literal(t.typdefault))
+        FROM pg_catalog.pg_type t WHERE t.oid OPERATOR(pg_catalog.=) a.atttypid AND d.oid IS NULL),
       'generated', a.attgenerated::pg_catalog.text, 'identity', a.attidentity::pg_catalog.text,
       'enum_labels', (WITH RECURSIVE base(typ) AS (
           SELECT a.atttypid
@@ -234,6 +237,8 @@ struct RawColumn {
     type_name: String,
     not_null: bool,
     default: Option<String>,
+    #[serde(default)]
+    inherited_default: Option<String>,
     generated: String,
     identity: String,
     enum_labels: Option<Vec<String>>,
@@ -353,7 +358,10 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 _ => ColumnFill::Default,
             };
             // A generated column's expression is its fill, not a default.
-            let default = if matches!(fill, ColumnFill::Default) { c.default } else { None };
+            let (default, inherited_default) = match fill {
+                ColumnFill::Default => (c.default, c.inherited_default),
+                _ => (None, None),
+            };
             let checked_as = c.base_type.as_deref().unwrap_or(&c.type_name);
             // Said where it counts: how many bytes a value of the type takes.
             let charset = encoding.clone().filter(|_| checked_as == "name");
@@ -370,6 +378,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 base_type: c.base_type,
                 type_name: c.type_name,
                 unpadded: false,
+                inherited_default,
             }
         })
         .collect();

@@ -239,6 +239,9 @@ A cell left to its column's default shows, muted, what the server will put there
 | no default, takes NULL | `NULL` |
 | no default, `NOT NULL` | `! value needed` (below) |
 
+A column without a default of its own takes the one of its domain (PostgreSQL), or one bound to it with
+`sp_bindefault` (SQL Server): that one is shown then.
+
 This is only shown: the Apply leaves the cell out of the `INSERT`, so the server applies its own
 default, and the cell editor opens empty. The column widens to fit what it shows, up to the
 grid's widest column. Copies of new rows are refused, so nothing shown here is ever copied.

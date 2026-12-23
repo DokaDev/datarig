@@ -168,6 +168,8 @@
 "import.table_changed" = "The table, or a function it calls, was changed after the file was checked: check it again."
 "import.other_database" = "The import's session was in another database: {got}."
 "import.session_changed" = "The import's session was not like the one of the check: another user, time zone or limit. Check the file again."
+"import.not_locked" = "You may insert into some columns of this table only, so the import cannot lock it. At this session's isolation level (REPEATABLE READ or SERIALIZABLE) a change of the table could then go unseen."
+"import.not_locked_help" = "Either helps: the INSERT right on the whole table, or READ COMMITTED as the session's level (default_transaction_isolation, for example in the Startup SQL)."
 "import.transaction_gone" = "The server ended the transaction before every row was in."
 "import.stop_title" = "Stop the import?"
 "import.stop_text" = "No row of the file is kept."

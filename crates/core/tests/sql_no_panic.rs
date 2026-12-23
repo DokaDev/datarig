@@ -588,6 +588,7 @@ fn table_column(name: &str, kind: ValueKind) -> Option<TableColumn> {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     };
     Some(TableColumn { column, kind, exact: Exactness::Exact, repeated: false })
 }
