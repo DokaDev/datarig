@@ -1,7 +1,7 @@
 # datarig: Korean messages, tips (the same keys, in the same file, as locales/en/tips.toml).
 
 "tip_mark" = "팁:"
-"tips.explorer_filter" = "{key}: 탐색기를 이름으로 거릅니다"
+"tips.explorer_filter" = "{key}: 탐색기를 이름으로 필터링합니다"
 "tips.settings" = "{key}: 설정을 엽니다"
 "tips.ddl_command" = "{command} 뒤에 테이블 이름을 쓰면 그 테이블의 DDL을 엽니다"
 "tips.run" = "{key}: 커서가 있는 SQL 문을 실행합니다"

@@ -184,7 +184,7 @@
 "action.ddl.copy" = "DDL 탭: DDL 전체 복사"
 
 # Query plans: EXPLAIN and the Plan tab of the results pane
-"action.query.explain" = "실행 계획: SQL 문의 계획 보기 (실행하지 않음)"
+"action.query.explain" = "실행 계획: SQL 문의 계획 보기 (실행 안 함)"
 "action.query.explain_analyze" = "EXPLAIN ANALYZE: SQL 문을 실행해서 측정 (쓰기는 롤백)"
 "action.results.view_as_plan" = "계획으로 보기: 텍스트 EXPLAIN을 계획으로 다시"
 "action.plan.down" = "실행 계획: 다음 노드"
@@ -426,7 +426,7 @@
 "menu.short.monitor.idle" = "유휴 세션"
 "menu.short.explorer.activate" = "열기"
 "menu.short.explorer.refresh" = "다시 읽기"
-"menu.short.explorer.filter" = "이름으로 필터"
+"menu.short.explorer.filter" = "이름으로 필터링"
 "menu.short.explorer.delete" = "삭제"
 "menu.short.explorer.move" = "폴더로 옮기기…"
 "menu.short.explorer.rename" = "이름 바꾸기"
