@@ -14,6 +14,11 @@ else: Windows sign-in, Kerberos and Microsoft Entra ID are not offered
 the other engines ([TLS and SSL](tls.md)); the form says what each mode is in SQL Server's words
 (`Encrypt`, `TrustServerCertificate`). SSH tunnels work as for PostgreSQL and MySQL.
 
+A string in T-SQL that has a backslash at the end of a line goes on in the next line: the server drops the backslash and
+the line break. In what datarig writes itself (an edit, an import, Copy as SQL, the SQL export) another backslash and
+line feed stand between the two. The server drops those, and the text is stored as it is. SQL that you type is sent
+as you wrote it.
+
 **Databases.** A profile opens in its own database (the login's default database when the
 profile names none). The explorer lists every database the login may open (`HAS_DBACCESS`), and a
 tab moves to another with `:use` or "Database and schema…", as on PostgreSQL: its statements, its
