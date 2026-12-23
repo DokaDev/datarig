@@ -1162,7 +1162,8 @@ impl Tab {
     fn apply_unanswered(&mut self) {
         let mut unanswered = false;
         for rs in self.row_results_mut() {
-            if rs.edit.applying.take().is_some() {
+            if let Some(a) = rs.edit.applying.take() {
+                rs.edit.unanswered = Some(a);
                 rs.edit.apply_unknown = true;
                 unanswered = true;
             }

@@ -154,6 +154,8 @@ pub struct EditState {
     /// An Apply's result is not known (its connection ended before the server said): the
     /// changes are applied again only once the user says so.
     pub apply_unknown: bool,
+    /// That Apply, as it was sent.
+    pub unanswered: Option<Box<Applying>>,
     /// What was counted for the changes, and the user's choices.
     pub checks: Checks,
     /// The changes as shown, as last made.

@@ -458,6 +458,7 @@ impl App {
         let Some(rs) = rows_of_mut(t).filter(|rs| rs.id == result) else { return };
         let batch = rs.edit.batch.clone();
         rs.edit.failed = None;
+        rs.edit.unanswered = None;
         rs.edit.applying = Some(Box::new(Applying { id, profile, session, batch, steps: steps.clone(), tx: epoch }));
         t.exec.running = Some(Running {
             id,
