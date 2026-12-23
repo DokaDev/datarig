@@ -267,7 +267,7 @@ fn close(stack: &mut Vec<Open>, i: &mut usize, b: &[u8]) -> Result<Option<Option
 
 /// The end of the number starting at `b[i]`, as JSON writes one: `-?(0|[1-9][0-9]*)(\.[0-9]+)?
 /// ([eE][+-]?[0-9]+)?`.
-fn number(b: &[u8], mut i: usize) -> Option<usize> {
+pub(crate) fn number(b: &[u8], mut i: usize) -> Option<usize> {
     let digits = |i: usize| b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
     if b.get(i) == Some(&b'-') {
         i += 1;
@@ -298,7 +298,7 @@ fn number(b: &[u8], mut i: usize) -> Option<usize> {
     Some(i)
 }
 
-fn skip_ws(b: &[u8], mut i: usize) -> usize {
+pub(crate) fn skip_ws(b: &[u8], mut i: usize) -> usize {
     while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r') {
         i += 1;
     }
@@ -363,7 +363,7 @@ fn string(b: &[u8], i: usize) -> Result<(String, usize), JsonError> {
     Ok((s, j + 1))
 }
 
-fn hex4(b: &[u8], i: usize) -> Result<u32, JsonError> {
+pub(crate) fn hex4(b: &[u8], i: usize) -> Result<u32, JsonError> {
     let s = b.get(i..i + 4).filter(|h| h.iter().all(u8::is_ascii_hexdigit)).ok_or(JsonError(i))?;
     let s = std::str::from_utf8(s).map_err(|_| JsonError(i))?;
     u32::from_str_radix(s, 16).map_err(|_| JsonError(i))

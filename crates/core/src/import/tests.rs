@@ -7,9 +7,9 @@ use crate::export::stream::{Quote, RowSink as _, TextWriter};
 use crate::export::{self, Column, Kind};
 
 /// A file that comes in pieces of `size` bytes, wherever they end.
-struct Pieces<'a> {
-    left: &'a [u8],
-    size: usize,
+pub(super) struct Pieces<'a> {
+    pub(super) left: &'a [u8],
+    pub(super) size: usize,
 }
 
 impl Read for Pieces<'_> {
@@ -58,7 +58,7 @@ fn refused(file: &[u8], format: &Format) -> (u64, Why) {
     (e.line, e.why)
 }
 
-fn utf16(text: &str, mark: bool, bytes: fn(u16) -> [u8; 2]) -> Vec<u8> {
+pub(super) fn utf16(text: &str, mark: bool, bytes: fn(u16) -> [u8; 2]) -> Vec<u8> {
     let mark = mark.then_some('\u{FEFF}');
     mark.into_iter().chain(text.chars()).collect::<String>().encode_utf16().flat_map(bytes).collect()
 }

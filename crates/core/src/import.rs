@@ -18,6 +18,7 @@
 
 mod charset;
 mod columns;
+pub mod json;
 mod statements;
 mod values;
 
