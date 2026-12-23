@@ -1,7 +1,7 @@
 # datarig: Korean messages, copy (the same keys, in the same file, as locales/en/copy.toml).
 
 "copy.stale" = "복사하지 않음: 복사하기 전에 결과가 바뀜"
-"copy.fetch_cancelled" = "복사하지 않음: 나머지 행 가져오기를 취소함"
+"copy.fetch_cancelled" = "복사하지 않음: 나머지 행 불러오기를 취소함"
 
 # Copying results
 "copy.method.system" = "시스템 클립보드"
@@ -14,9 +14,9 @@
 "copy.format.sql" = "SQL INSERT"
 "copy.done.cell" = "셀 복사됨 ({method})"
 "copy.done.rows" = "{count}행을 {format}(으)로 복사함 ({method})"
-"copy.done.fetched" = "지금까지 가져온 {count}행을 {format}(으)로 복사함 ({method}), 서버에 행이 더 있음"
+"copy.done.fetched" = "지금까지 불러온 {count}행을 {format}(으)로 복사함 ({method}), 서버에 행이 더 있음"
 "copy.insert.refused" = "INSERT로 복사하지 않았습니다: {reason}. 그래도 복사하려면 테이블을 지정하세요: :copy insert <schema.table>"
-"copy.insert.why.not_select" = "문이 SELECT 하나가 아닙니다"
+"copy.insert.why.not_select" = "SQL 문이 SELECT 하나가 아닙니다"
 "copy.insert.why.with" = "WITH를 써서 어느 테이블의 행인지 확실하지 않습니다"
 "copy.insert.why.several_tables" = "테이블을 둘 이상 읽습니다 (조인 또는 FROM의 쉼표)"
 "copy.insert.why.subquery" = "SELECT 목록이나 FROM에 서브쿼리가 있습니다"
@@ -82,7 +82,7 @@
 "copy.applied_default" = "복사하지 않음: {column} 값은 “기본값”으로 보입니다. 값을 복사하려면 쿼리를 다시 실행하세요"
 "copy.selecting" = "범위 선택 중: 이동해서 넓히기 · {copy} 복사 · {cancel} 취소"
 "copy.confirm.title" = "이만큼 복사할까요?"
-"copy.confirm.text" = "{count}행을 복사할까요? 이렇게 크면 클립보드나 터미널이 느려질 수 있습니다. 지금까지 가져온 행만 복사합니다."
+"copy.confirm.text" = "{count}행을 복사할까요? 이렇게 크면 클립보드나 터미널이 느려질 수 있습니다. 지금까지 불러온 행만 복사합니다."
 "copy.confirm.keys" = "y/Enter 복사 · n 취소"
 
 # Copy scopes and formats
@@ -106,9 +106,9 @@
 "copy.format.update" = "SQL UPDATE"
 "copy.menu.update" = "SQL UPDATE"
 "copy.scope.selection" = "선택 영역 복사"
-"copy.scope.fetched" = "가져온 모든 행 복사"
-"copy.scope.fetched_partial" = "가져온 {count}행 복사"
-"copy.scope.fetch_first" = "모두 가져와 복사"
+"copy.scope.fetched" = "불러온 모든 행 복사"
+"copy.scope.fetched_partial" = "불러온 {count}행 복사"
+"copy.scope.fetch_first" = "모두 불러와 복사"
 "copy.scope.default" = "y, Y 기본 복사 형식"
 "copy.in.several_columns" = "IN 목록으로 복사하지 않았습니다: 열 하나만 됩니다 (한 열의 셀을 고르거나 열 하나인 쿼리를 실행하세요)"
 "copy.in.no_values" = "IN 목록으로 복사하지 않았습니다: 넣을 값이 없습니다 (NULL은 뺍니다)"
@@ -116,9 +116,9 @@
 "copy.update.why.no_primary_key" = "테이블에 기본 키가 없어 행을 가리킬 수 없습니다"
 "copy.update.why.missing_key" = "결과에 기본 키 열 {columns}이(가) 없습니다"
 "copy.update.why.nothing_to_set" = "모든 열이 기본 키이거나 생성 열이라 바꿀 값이 없습니다"
-"copy.fetch.title" = "모든 행을 먼저 가져올까요?"
-"copy.fetch.text" = "지금까지 {count}행을 가져왔고 서버에 행이 더 있습니다. 나머지를 가져온 뒤 모든 행을 {format}(으)로 복사할까요? 가져오기는 spill 한도에서 멈추고, 1만 행이 넘으면 한 번 더 묻습니다."
-"copy.fetch.keys" = "y/Enter 가져와서 복사 · n 취소"
-"copy.fetch.failed" = "복사하지 않았습니다: 나머지 행을 끝까지 가져오지 못했습니다"
-"copy.fetch.unavailable" = "나머지 행은 더 가져올 수 없습니다 (페이징이 닫힘): 문장을 다시 실행하세요"
-"copy.fetch.no_hold" = "나머지 행은 가져올 수 없습니다: 첫 페이지 뒤에는 서버에 아무것도 열어 두지 않습니다. 표시된 행을 복사하거나, 프로필 환경에 paging = \"hold\"를 설정하세요"
+"copy.fetch.title" = "모든 행을 먼저 불러올까요?"
+"copy.fetch.text" = "지금까지 {count}행을 불러왔고 서버에 행이 더 있습니다. 나머지를 불러온 뒤 모든 행을 {format}(으)로 복사할까요? 불러오기는 spill 한도에서 멈추고, 1만 행이 넘으면 한 번 더 묻습니다."
+"copy.fetch.keys" = "y/Enter 불러와서 복사 · n 취소"
+"copy.fetch.failed" = "복사하지 않았습니다: 나머지 행을 끝까지 불러오지 못했습니다"
+"copy.fetch.unavailable" = "나머지 행은 더 불러올 수 없습니다 (페이징이 닫힘): SQL 문을 다시 실행하세요"
+"copy.fetch.no_hold" = "나머지 행은 불러올 수 없습니다: 첫 페이지 뒤에는 서버에 아무것도 열어 두지 않습니다. 표시된 행을 복사하거나, 프로필 환경에 paging = \"hold\"를 설정하세요"
