@@ -2,7 +2,7 @@ use super::super::tests::{plan, statement, structure};
 use super::super::{Beside, ImportCount, ImportError, Left, PartitionTrigger, TableStructure};
 use super::*;
 use crate::driver::structure::{
-    ColumnFill, FkAction, ForeignKey, StructureGroup, Trigger, TriggerEvent, TriggerTiming,
+    ColumnFill, FkAction, ForeignKey, Index, StructureGroup, Trigger, TriggerEvent, TriggerTiming,
 };
 use crate::driver::{ColumnMeta, DbError, EditFormat, ImportPlan, ValueKind};
 use crate::edit::format;
@@ -14,7 +14,7 @@ fn search_in(p: &ImportPlan, s: &TableStructure, beside: &Beside, rows: u64) -> 
     let mut c = ImportCount::default();
     c.still(p, s, beside).unwrap();
     c.sending(statement(p, rows));
-    c.refused(Some("key 7".into()));
+    c.refused(Some("key 7".into()), None);
     assert!(!c.unread());
     c.search()
 }
@@ -30,6 +30,25 @@ fn rows_of(sql: &str) -> usize {
 
 fn refused(words: &str) -> Tried {
     Tried::Refused(words.into())
+}
+
+/// A unique index of `columns`.
+fn index(columns: &[&str]) -> Index {
+    Index {
+        name: "i".into(),
+        columns: columns.iter().map(|c| c.to_string()).collect(),
+        options: vec![String::new(); columns.len()],
+        include: Vec::new(),
+        key_columns: columns.iter().map(|c| Some(c.to_string())).collect(),
+        include_columns: Vec::new(),
+        unique: true,
+        method: "btree".into(),
+        predicate: None,
+        primary: false,
+        constraint: false,
+        valid: true,
+        definition: String::new(),
+    }
 }
 
 /// Whichever row it is, it is found, in few tries, and each is a whole statement.
@@ -61,7 +80,7 @@ fn later(rows: u64) -> RowSearch {
     let mut s = statement(&p, rows);
     s.first = 101;
     c.sending(s);
-    c.refused(Some("key 7".into()));
+    c.refused(Some("key 7".into()), None);
     c.search().unwrap()
 }
 
@@ -130,20 +149,30 @@ fn a_search_needs_a_refused_row_among_others() {
     // Nor is there one before the table was read.
     let mut c = ImportCount::default();
     c.sending(statement(&p, 5));
-    c.refused(Some("key 7".into()));
+    c.refused(Some("key 7".into()), None);
     assert!(c.unread());
     assert_eq!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).row, None);
     assert!(c.search().is_none());
     assert!(search(&p, 1).is_none());
-    // Words without the key's value say which row it is in the first statement alone.
-    for (first, searched) in [(1, true), (101, false)] {
+    // Words that may not say the key say which row it is in the first statement alone.
+    let several = [index(&["id", "v"])];
+    for (first, said, indexes, searched) in [
+        (1, false, &[][..], true),
+        (101, false, &[], false),
+        (101, true, &[], true),
+        (101, true, &[index(&["v"])], true),
+        (101, true, &several, false),
+        (1, true, &several, true),
+    ] {
         let mut c = ImportCount::default();
-        c.still(&p, &structure(ColumnFill::Default), &p.beside).unwrap();
+        let s = TableStructure { indexes: indexes.to_vec(), ..structure(ColumnFill::Default) };
+        c.still(&p, &s, &p.beside).unwrap();
         let mut s = statement(&p, 5);
         s.first = first;
         c.sending(s);
-        c.refused_for_a_key("the key is taken".into());
-        assert_eq!(c.search().is_some(), searched, "{first}");
+        c.refused(Some("the key is taken".into()), Some(said));
+        assert_eq!(c.search().is_some(), searched, "{first} {said} {indexes:?}");
+        assert!(c.failed(ImportError::Db(DbError::Closed), Left::Nothing).key);
     }
     let mut c = ImportCount::default();
     c.sending(statement(&p, 1));

@@ -2503,7 +2503,7 @@ fn import_server<'a>(admin: &str, s: &'a str, maria: bool) -> import_live::Serve
 /// MySQL's `json` stores some numbers with another last digit, which an import says beforehand
 /// ([`datarig_core::edit::unsure_numbers`]): of 100,000 numbers of all sizes, few digits with large
 /// exponents among them, none changes that was not said. MariaDB keeps the text. Makes a table of
-/// schema `zz_it_json_<pid>` and drops it.
+/// schema `zz_it_jsonnum_<pid>` and drops it.
 #[tokio::test(flavor = "multi_thread")]
 async fn mysql_changes_no_json_number_it_was_not_said_of() {
     const TEST: &str = "mysql_changes_no_json_number_it_was_not_said_of";
@@ -2511,7 +2511,7 @@ async fn mysql_changes_no_json_number_it_was_not_said_of() {
     if mariadb(&url).await {
         return not_on_mariadb(TEST, "its json is text");
     }
-    let s = format!("zz_it_json_{}", std::process::id());
+    let s = format!("zz_it_jsonnum_{}", std::process::id());
     let undo = [format!("DROP DATABASE IF EXISTS {s}")];
     let made = [format!("CREATE DATABASE {s}"), format!("CREATE TABLE {s}.t (n int PRIMARY KEY, v json)")];
     let _made = Made::make(&admin, &made, &undo).await;

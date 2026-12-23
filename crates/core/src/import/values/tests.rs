@@ -3,7 +3,7 @@ use super::super::statements::Statements;
 use super::*;
 use crate::driver::structure::{ColumnFill, RelationKind, StructureColumn, TableStructure};
 use crate::driver::text_style::{DatePart, Dated, reads_same_anywhere};
-use crate::driver::{ArrayElement, ColumnMeta, EditFormat};
+use crate::driver::{ArrayElement, Beside, ColumnMeta, EditFormat};
 use crate::edit::{TableRef, format};
 use crate::import::NotFilled;
 use crate::sql::dialect::MySqlMode;
@@ -424,11 +424,15 @@ fn a_json_value_goes_in_as_the_same_value() {
     ok(PG, "integer[]", ValueKind::Array(ArrayElement::Number), "\"{1,2}\"", "('{1,2}')");
     // As a number `101` is not the bits `101`.
     ok(PG, "bit(3)", ValueKind::Bit, "\"101\"", "('101')");
-    no(PG, "bit(3)", ValueKind::Bit, "101");
-    no(my(), "bit(3)", ValueKind::Bit, "5");
-    // The driver says no kind for an array of a type of the database's own.
-    ok(PG, "mood[]", ValueKind::Other, "[\"a\",\"b c\"]", "('{a,\"b c\"}')");
-    for ty in ["box[]", "mood", "\"x[]\""] {
+    for (to, ty) in [(PG, "bit(3)"), (PG, "bit varying(8)"), (my(), "bit(3)")] {
+        assert_eq!(json_put(to, col("v", ty), ValueKind::Bit, "101"), Err(Unfit::BitsAsNumber), "{ty}");
+    }
+    // The driver says no kind for an array of a type of the database's own, and only one of an enum is said beside.
+    let moods = Beside { enum_arrays: vec!["v".into()], ..Beside::default() };
+    let t = target(PG.1, vec![(col("v", "mood[]"), ValueKind::Other)]).beside(&moods);
+    let (lines, _) = objects(PG, &t, 1, "{\"v\":[\"a\",\"b c\"]}");
+    assert_eq!(lines, [Some("('{a,\"b c\"}')".to_string())]);
+    for ty in ["box[]", "mood", "mood[]", "\"x[]\""] {
         assert_eq!(json_put(PG, col("v", ty), ValueKind::Other, "[\"a\"]"), Err(Unfit::Nested), "{ty}");
     }
     ok(my(), "tinyint(1)", Integer, "true", "(1)");
@@ -548,7 +552,7 @@ fn a_missing_key_is_a_problem_where_the_table_numbers_or_the_domain_needs_a_valu
         let mut b = col("b", "need");
         b.default = default.map(str::to_string);
         let t = target(PG.1, vec![(col("a", "integer"), ValueKind::Integer), (b, ValueKind::Other)]);
-        let t = t.no_null(&["b".to_string()]);
+        let t = t.beside(&Beside { no_null: vec!["b".into()], ..Beside::default() });
         let (_, found) = objects(PG, &t, 2, "{\"a\":1,\"b\":\"x\"}\n{\"a\":2}\n{\"a\":3,\"b\":null}");
         assert_eq!(found.problems.iter().map(|p| p.why.clone()).collect::<Vec<_>>(), why, "{default:?}");
     }

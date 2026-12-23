@@ -1,8 +1,8 @@
 //! Which columns of a table a file can fill ([`Target`]), and which column of the file goes into
 //! which of them ([`Mapping`]).
 
-use crate::driver::ColumnMeta;
 use crate::driver::structure::{ColumnFill, ForeignKey, RelationKind, StructureGroup, TableStructure, Trigger};
+use crate::driver::{Beside, ColumnMeta, ValueKind};
 use crate::edit::{
     CheckedBy, ColumnInfo, ColumnReason, EditSql, TableColumn, TableRef, Write, checked_by, needs_value,
 };
@@ -46,8 +46,10 @@ pub struct TargetColumn {
     pub meta: ColumnMeta,
     /// Who can tell whether it stores a value as the file has it.
     pub checked_by: CheckedBy,
-    /// Its domain takes no NULL ([`Target::no_null`]).
+    /// Its domain takes no NULL ([`Target::beside`]).
     domain_not_null: bool,
+    /// It holds arrays of an enum ([`Target::beside`]).
+    pub(super) enum_array: bool,
 }
 
 /// Why a file cannot fill a column.
@@ -119,7 +121,7 @@ impl Target {
             let exact = f.exactness(&info);
             let column = TableColumn { column: column.clone(), kind: meta.kind, exact, repeated: false };
             let checked_by = checked_by(f.language().dialect(), &column);
-            TargetColumn { column, meta: meta.clone(), checked_by, domain_not_null: false }
+            TargetColumn { column, meta: meta.clone(), checked_by, domain_not_null: false, enum_array: false }
         };
         let columns: Vec<_> = s.columns.iter().zip(read).map(column).collect();
         if columns.iter().all(|c| c.takes().is_err()) {
@@ -128,10 +130,13 @@ impl Target {
         Ok(Self { table, columns, kind: s.kind, triggers: triggers(s) })
     }
 
-    /// The table whose columns `names` take no NULL because of their domains, which its structure does not say
-    /// ([`Beside::no_null`](crate::driver::Beside::no_null)).
-    pub fn no_null(mut self, names: &[String]) -> Self {
-        self.columns.iter_mut().for_each(|c| c.domain_not_null = names.contains(&c.column.column.name));
+    /// The table with what its structure does not say of its columns: which take no NULL because of their domains, and
+    /// which are arrays of an enum.
+    pub fn beside(mut self, b: &Beside) -> Self {
+        for c in &mut self.columns {
+            let name = &c.column.column.name;
+            (c.domain_not_null, c.enum_array) = (b.no_null.contains(name), b.enum_arrays.contains(name));
+        }
         self
     }
 
@@ -152,6 +157,25 @@ impl Target {
         triggers(s).is_some_and(|t| t.is_empty())
             && !s.hidden.contains(&StructureGroup::ForeignKeys)
             && !s.foreign_keys.iter().any(to_itself)
+    }
+
+    /// Whether a server that says the value of a key that is taken says which key it is: every unique one is a
+    /// column alone, of whole numbers, texts or UUIDs. The values of several are put together (`a-b`, `c` and `a`, `b-c`
+    /// are both `a-b-c`), and an approximate number is rounded.
+    pub fn keys_said(&self, s: &TableStructure) -> bool {
+        let said = |name: &Option<String>| {
+            let column = self.columns.iter().find(|c| Some(&c.column.column.name) == name.as_ref());
+            column.is_some_and(|c| {
+                let ty = &c.column.column.type_name;
+                matches!(c.column.kind, ValueKind::Integer | ValueKind::Text)
+                    || ["uuid", "uniqueidentifier"].iter().any(|t| ty.eq_ignore_ascii_case(t))
+            })
+        };
+        !s.hidden.contains(&StructureGroup::Indexes)
+            && s.indexes
+                .iter()
+                .filter(|i| i.unique || i.constraint)
+                .all(|i| matches!(&i.key_columns[..], [k] if said(k)))
     }
 
     /// Whether the table has the same columns still, so that what was chosen for them holds.

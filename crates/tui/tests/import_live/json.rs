@@ -30,7 +30,7 @@ pub enum Want {
 async fn ready(im: &Imports<'_>, name: &str, file: &str) -> (ImportPlan, Vec<Statement>, Found) {
     let f = im.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let sql = format(f.place.format);
-    let target = Target::new(im.table(name), &f.structure, &f.columns, &*sql).unwrap().no_null(&f.beside.no_null);
+    let target = Target::new(im.table(name), &f.structure, &f.columns, &*sql).unwrap().beside(&f.beside);
     let mut keys = Objects::new(file.as_bytes(), Default::default());
     assert!(keys.by_ref().all(|o| o.is_ok()), "{file}");
     let mapping = Mapping::by_name(keys.keys(), &target).unwrap();
@@ -97,7 +97,7 @@ pub async fn values_are_kept(im: &Imports<'_>, prefix: &str, cases: &[(&str, &[(
             let why = found.problems.first().map(|p| &p.why);
             let ran = if why.is_none() { Some(im.run(plan, &statements).await) } else { None };
             let right = match want {
-                Want::No => matches!(why, Some(Unfit::Invalid(_))),
+                Want::No => matches!(why, Some(Unfit::Invalid(_) | Unfit::BitsAsNumber)),
                 Want::Nested => why == Some(&Unfit::Nested),
                 Want::Element => why == Some(&Unfit::Element),
                 _ => matches!(&ran, Some(Err(e)) if matches!(e.why, ImportError::StoredElse(_) | ImportError::Db(_))),

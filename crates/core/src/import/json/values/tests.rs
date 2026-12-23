@@ -59,14 +59,20 @@ fn an_array_is_written_as_postgres_writes_it() {
     for (raw, of, ty, want) in cases {
         assert_eq!(array(raw, of, ty).as_deref(), Ok(want), "{raw}");
     }
-    assert_eq!(array(r#"["a","b c",null,"NULL"]"#, Text, OWN).as_deref(), Ok(r#"{a,"b c",NULL,"NULL"}"#));
+    assert_eq!(array(r#"["a","b c",null,"NULL"]"#, Text, LABELS).as_deref(), Ok(r#"{a,"b c",NULL,"NULL"}"#));
+    let odd = r#"["","null","{","}","\\\\","\"","\t"," "]"#;
+    assert_eq!(
+        array(odd, Text, LABELS).as_deref(),
+        Ok("{\"\",\"null\",\"{\",\"}\",\"\\\\\\\\\",\"\\\"\",\"\t\",\" \"}")
+    );
     assert_eq!(array(r#"["101",null]"#, Text, "bit(3)[]").as_deref(), Ok("{101,NULL}"));
+    assert_eq!(array("[\"a\\u0000\"]", Text, "text[]"), Err(Unfit::Invalid(crate::edit::Invalid::Nul)));
     for (raw, of, ty) in [
         (r#"[{"a":1}]"#, Text, "text[]"),
         // Values, or a second dimension.
         (r#"[[1],[2]]"#, Json, "jsonb[]"),
-        (r#"["a",1]"#, Text, OWN),
-        (r#"[true]"#, Text, OWN),
+        (r#"["a",1]"#, Text, LABELS),
+        (r#"[true]"#, Text, LABELS),
         (r#"[101]"#, Text, "bit(3)[]"),
     ] {
         assert_eq!(array(raw, of, ty), Err(Unfit::Element), "{ty} {raw}");

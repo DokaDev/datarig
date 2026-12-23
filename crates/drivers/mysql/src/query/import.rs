@@ -258,14 +258,16 @@ fn refusal(e: &mysql_async::Error) -> Option<String> {
     }
 }
 
-/// The most characters of a key's value the server's words have.
-const KEY_SHOWN: usize = 64;
+/// The most bytes of a key's value that the server's words have whole for certain: they are cut at 64, before the
+/// character that goes over it or, on MariaDB, up to three bytes earlier for its dots.
+const KEY_SHOWN: usize = 60;
 
-/// It was refused for a key that is taken, whose value may be cut in the server's words.
-fn cut_key(e: &mysql_async::Error) -> bool {
-    let mysql_async::Error::Server(e) = e else { return false };
-    let value = || Some(e.message.split_once('\'')?.1.rsplit_once("' for key")?.0.chars().count());
-    matches!(e.code, 1062 | 1586) && value().is_none_or(|n| n >= KEY_SHOWN)
+/// It was refused for a key that is taken; whether the server's words say it so that it is no other. They may cut
+/// it, and have `?` for a character beyond U+FFFF.
+fn of_a_key(e: &mysql_async::Error) -> Option<bool> {
+    let mysql_async::Error::Server(e) = e else { return None };
+    let value = || Some(e.message.split_once('\'')?.1.rsplit_once("' for key")?.0);
+    matches!(e.code, 1062 | 1586).then(|| value().is_some_and(|v| v.len() <= KEY_SHOWN && !v.contains('?')))
 }
 
 /// Looks for the row the server refused. A connection that ends under it, or does not answer in
@@ -334,10 +336,8 @@ async fn run(
                 let sql = &count.sending(statement).sql;
                 let ran = link.guard(Some(env.killer), run_step(conn, sql, false)).await;
                 idle(env, link).await;
-                let Ran { count: changed, warnings: warned, .. } = ran?.inspect_err(|e| match refusal(e) {
-                    Some(words) if cut_key(e) => count.refused_for_a_key(words),
-                    words => count.refused(words),
-                })?;
+                let Ran { count: changed, warnings: warned, .. } =
+                    ran?.inspect_err(|e| count.refused(refusal(e), of_a_key(e)))?;
                 if warned > 0 {
                     let shown = warnings(conn, link).await?.map_err(|e| my_error(&e)).unwrap_or_default();
                     return Err(DbError::ApplyWarnings(shown).into());

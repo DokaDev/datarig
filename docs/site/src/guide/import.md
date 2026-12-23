@@ -49,10 +49,10 @@ object may take several lines. The keys are the columns of the file and are matc
 |---|---|
 | a key is missing | the column's default, or NULL without one. Where the column or its domain needs a value, or the table numbers its rows (by itself or from a sequence), it is a problem. |
 | `null` | NULL |
-| a number | with every digit it has in the file. `1.0` goes into a column of whole numbers as `1`, and `1.5e3` into a decimal one as `1500`, as these are the same numbers. |
+| a number | with every digit it has in the file. `1.0` goes into a column of whole numbers as `1`, and `1.5e3` into a decimal one as `1500`, as these are the same numbers. A column of bits takes a string. |
 | `true`, `false` | a boolean, or 1 and 0 in a MySQL or MariaDB `tinyint(1)` and a SQLite `BOOLEAN` column |
 | a string | its text, checked as a value of a CSV file is |
-| an array or an object | as it is in the file, into a `json` or `jsonb` column. An array also goes into a PostgreSQL array, where one of enums or of another type of your own takes texts only, and one of `json` takes no arrays as elements. Any other column refuses them. |
+| an array or an object | as it is in the file, into a `json` or `jsonb` column. An array also goes into a PostgreSQL array, where one of an enum takes its labels, and one of `json` takes no arrays as elements. Any other column refuses them, also an array of a domain or of a composite type. |
 
 - The review says for each column **how many rows lack its key** and what they get, before you start: the first four at
   the top, the others below the facts.
@@ -128,9 +128,13 @@ seconds at most, and no row stays in the table, whatever happens meanwhile.
 The report names the rows of the whole statement instead (up to 1,000; SQL Server: 100) where a single row could be
 the wrong one, or where a try could do more than a rollback undoes:
 
-- the table has a trigger, a foreign key to itself, or a check that calls a function of your own;
-- the key of the row is also in another row of the same statement, and the statement is not the first: the server
-  may have meant an earlier row. SQLite does not say which key is taken, so there it is so for every key;
+- the table has a trigger, a foreign key to itself, or a check, a default or a computed column that calls a function of
+  your own;
+- a key is taken, and the statement is not the first: the server may have meant a row before the one that was found,
+  when the key of that one is in an earlier statement. A row is named still when the server says the whole key: the
+  unique keys of the table are each one column of whole numbers, texts or UUIDs, and the text is not long (MySQL and
+  MariaDB cut it). SQLite never says it. The report says then that an earlier row of the file or a row of the table may
+  have the same key;
 - the rows are taken when they are sent again: an earlier row of the file may have the same key, which the
   report says then;
 - what was wrong was not a row, such as a lock, a missing right, or a constraint checked at the commit.

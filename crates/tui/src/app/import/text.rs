@@ -198,6 +198,7 @@ impl App {
             (Unfit::Missing, _) => Label::ImportWhyMissing.into(),
             (Unfit::Nested, _) => Label::ImportWhyNested.into(),
             (Unfit::Element, _) => Label::ImportWhyElement.into(),
+            (Unfit::BitsAsNumber, _) => Label::ImportWhyBits.into(),
             (Unfit::RowTooLong { most }, _) => Msg::ImportWhyRowLong { size: crate::text::human_bytes(*most as u64) },
         };
         self.text_of(m)
@@ -614,6 +615,8 @@ impl App {
                 l.blank();
                 if f.taken_alone {
                     l.say(Label::ImportEarlierRow, Look::Plain);
+                } else if f.key && f.row.is_none() {
+                    l.say(Label::ImportTakenKey, Look::Plain);
                 }
                 l.say(if f.lost { Label::ImportLostAgain } else { Label::ImportCorrect }, Look::Plain);
             }

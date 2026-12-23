@@ -40,8 +40,9 @@ const NAMES: &str = "SELECT pg_catalog.current_database(), CURRENT_USER, pg_cata
 /// a trigger or a default calls, or a domain with its default, for a column that takes it: `pg_get_functiondef` reads the text the server would run now, also in a
 /// transaction at `SERIALIZABLE`, whose own reads of the catalogue see it as it was. The copy
 /// of a trigger names the one it is of in `tgparentid`, which the server has from 13 on; before, a
-/// copy is an internal one. `c`: a check of the table, of a partition or of the domain of a column (also of the
-/// one that is over) calls a function or an operator the server did not come with; it depends on no other. `n`: a column whose domain, or the one that is over, takes no NULL.
+/// copy is an internal one. `c`: a check of the table, of a partition or of a domain that a column has anywhere in its type
+/// (`types`) calls a function or an operator the server did not come with; it depends on no other. Or a default or a generated
+/// column calls one, which is not of an extension: those give keys, and read no table of the user's. `n`: a column whose domain, or the one that is over, takes no NULL. `e`: a column of arrays of an enum.
 const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      SELECT pg_catalog.format('%I.%I', $1::pg_catalog.text, $2::pg_catalog.text)::pg_catalog.regclass::pg_catalog.oid), \
      parts(oid) AS (SELECT oid FROM rel UNION ALL \
@@ -54,7 +55,13 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      JOIN pg_catalog.pg_attribute a \
      ON a.attrelid OPERATOR(pg_catalog.=) rel.oid AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped \
      JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) a.atttypid \
-     UNION SELECT domains.name, t.oid, t.typbasetype, t.typnotnull FROM domains JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) domains.base) \
+     UNION SELECT domains.name, t.oid, t.typbasetype, t.typnotnull FROM domains JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) domains.base), \
+     types(oid) AS (SELECT oid FROM domains UNION SELECT x.oid FROM types \
+     JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) types.oid CROSS JOIN LATERAL (\
+     SELECT t.typbasetype UNION ALL SELECT t.typelem UNION ALL SELECT a.atttypid FROM pg_catalog.pg_attribute a \
+     WHERE a.attrelid OPERATOR(pg_catalog.=) t.typrelid AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped \
+     UNION ALL SELECT r.rngsubtype FROM pg_catalog.pg_range r WHERE r.rngtypid OPERATOR(pg_catalog.=) t.oid) x(oid) \
+     WHERE x.oid OPERATOR(pg_catalog.<>) 0) \
      SELECT 't', rel.oid::pg_catalog.text, '', '', '', '' FROM rel \
      UNION ALL SELECT 'm', t.tgname::pg_catalog.text, '', '', '', '' FROM rel \
      JOIN pg_catalog.pg_trigger t ON t.tgrelid OPERATOR(pg_catalog.=) rel.oid AND NOT t.tgisinternal \
@@ -81,12 +88,25 @@ const BESIDE: &str = "WITH RECURSIVE rel(oid) AS (\
      AND d.objid OPERATOR(pg_catalog.=) of_domain.oid \
      AND d.refclassid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass) f \
      UNION ALL SELECT DISTINCT 'n', name::pg_catalog.text, '', '', '', '' FROM domains WHERE required \
+     UNION ALL SELECT 'e', a.attname::pg_catalog.text, '', '', '', '' FROM rel \
+     JOIN pg_catalog.pg_attribute a \
+     ON a.attrelid OPERATOR(pg_catalog.=) rel.oid AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped \
+     JOIN pg_catalog.pg_type l ON l.typarray OPERATOR(pg_catalog.=) a.atttypid AND l.typtype OPERATOR(pg_catalog.=) 'e' \
      UNION ALL SELECT DISTINCT 'c', '', '', '', '', '' FROM pg_catalog.pg_constraint k \
      JOIN pg_catalog.pg_depend d ON d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_constraint'::pg_catalog.regclass \
      AND d.objid OPERATOR(pg_catalog.=) k.oid AND d.refclassid OPERATOR(pg_catalog.=) ANY (ARRAY[\
      'pg_catalog.pg_proc'::pg_catalog.regclass, 'pg_catalog.pg_operator'::pg_catalog.regclass]::pg_catalog.oid[]) \
      WHERE k.contype OPERATOR(pg_catalog.=) 'c' AND (k.conrelid OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT oid FROM parts)) \
-     OR (k.contypid OPERATOR(pg_catalog.<>) 0 AND k.contypid OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT oid FROM domains)))) \
+     OR (k.contypid OPERATOR(pg_catalog.<>) 0 AND k.contypid OPERATOR(pg_catalog.=) ANY (ARRAY(SELECT oid FROM types)))) \
+     UNION SELECT 'c', '', '', '', '', '' FROM pg_catalog.pg_depend d \
+     WHERE ((d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_attrdef'::pg_catalog.regclass AND d.objid OPERATOR(pg_catalog.=) ANY (ARRAY(\
+     SELECT a.oid FROM pg_catalog.pg_attrdef a JOIN parts ON a.adrelid OPERATOR(pg_catalog.=) parts.oid))) \
+     OR (d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_type'::pg_catalog.regclass AND d.objid OPERATOR(pg_catalog.=) ANY (ARRAY(\
+     SELECT t.oid FROM types JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) types.oid AND t.typtype OPERATOR(pg_catalog.=) 'd')))) \
+     AND d.refclassid OPERATOR(pg_catalog.=) ANY (ARRAY[\
+     'pg_catalog.pg_proc'::pg_catalog.regclass, 'pg_catalog.pg_operator'::pg_catalog.regclass]::pg_catalog.oid[]) \
+     AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e WHERE e.classid OPERATOR(pg_catalog.=) d.refclassid \
+     AND e.objid OPERATOR(pg_catalog.=) d.refobjid AND e.deptype OPERATOR(pg_catalog.=) 'e') \
      ORDER BY 1, 2, 3";
 
 /// The parameters of [`BESIDE`].
@@ -105,6 +125,7 @@ fn beside(rows: &[Row]) -> Beside {
             "f" => out.calls.push((text(1), text(2))),
             "c" => out.checks_call = true,
             "n" => out.no_null.push(text(1)),
+            "e" => out.enum_arrays.push(text(1)),
             _ => out.partitions.push(PartitionTrigger {
                 partition: text(1),
                 name: text(2),
@@ -265,10 +286,13 @@ fn refusal(e: &Error) -> Option<String> {
     of_a_row.then(|| format!("{code} {} {} {detail}", e.message(), e.constraint().unwrap_or_default()))
 }
 
-/// It was refused for a key that is taken, and the server does not say its value: the user may not read it.
-fn unsaid_key(e: &Error) -> bool {
+/// It was refused for a key that is taken; whether the server says the key so that it is no other. It says none that the
+/// user may not read, and `Key (a, b)=(1, 2, 3)` may be two keys.
+fn of_a_key(e: &Error) -> Option<bool> {
+    let e = e.as_db_error()?;
     let keys = [SqlState::UNIQUE_VIOLATION, SqlState::EXCLUSION_VIOLATION];
-    e.as_db_error().is_some_and(|e| keys.contains(e.code()) && e.detail().is_none())
+    let of_one = |d: &str| d.split_once(")=(").is_some_and(|(columns, _)| !columns.contains(", "));
+    keys.contains(e.code()).then(|| e.detail().is_some_and(of_one))
 }
 
 /// Looks for the row the server refused. A connection that ends under it, or does not answer in
@@ -375,10 +399,7 @@ async fn run(
                 read_back |= !statement.back.is_empty();
                 let sql = &count.sending(statement).sql;
                 let ran = link.guard(Some(env.token), client.simple_query(sql)).await?;
-                let (stored, n) = answer(ran.inspect_err(|e| match refusal(e) {
-                    Some(words) if unsaid_key(e) => count.refused_for_a_key(words),
-                    words => count.refused(words),
-                })?);
+                let (stored, n) = answer(ran.inspect_err(|e| count.refused(refusal(e), of_a_key(e)))?);
                 count.answered(n, &stored)?;
             }
             Some(ImportBatch::End { rows }) => {

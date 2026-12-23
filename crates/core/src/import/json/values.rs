@@ -27,28 +27,26 @@ pub(in crate::import) enum Put<'a> {
 }
 
 /// What `m` of `o` is for column `c`. `json`: the column holds JSON; `flag`: `true` and `false` are 1 and 0
-/// in it.
+/// in it; `enums`: it holds arrays of an enum.
 pub(in crate::import) fn put<'a>(
     d: Dialect,
     c: &TableColumn,
-    json: bool,
-    flag: bool,
+    (json, flag, enums): (bool, bool, bool),
     o: &'a Object,
     m: &Member,
 ) -> Result<Put<'a>, Unfit> {
     let raw = o.raw(m);
-    let rules = d.engine().spec().values.input();
     let text = |t: &'a str| Ok(Put::Text(t.into()));
     match (m.kind, c.kind) {
         (Kind::Null, _) => Ok(Put::Null),
         _ if json => text(raw),
         (Kind::Array, ValueKind::Array(of)) => items(raw, of, c.column.checked_type()),
-        // The driver does not say of what an array of a type of the database's own is: texts are given as they are,
-        // for the server to judge. `box[]` has another separator.
-        (Kind::Array, ValueKind::Other) if rules.own_array(c) => items(raw, ArrayElement::Text, OWN),
+        // Only labels, which are texts. A string in an array of another type of the database's own may be read as
+        // something else there, such as the JSON it holds by a domain over `jsonb`.
+        (Kind::Array, _) if enums => items(raw, ArrayElement::Text, LABELS),
         (Kind::Array | Kind::Object, _) => Err(Unfit::Nested),
         // As a number `101` is not the bits `101`.
-        (Kind::Number, ValueKind::Bit) => Err(Unfit::Invalid(rules.bits(c, "").err().unwrap_or(Invalid::NotNumber))),
+        (Kind::Number, ValueKind::Bit) => Err(Unfit::BitsAsNumber),
         (Kind::Bool, _) if flag => text(if raw == "true" { "1" } else { "0" }),
         _ if edit::as_number(d, c, scalar(m.kind), &o.text(m)).map_err(Unfit::Invalid)? => Ok(Put::Number(raw)),
         (Kind::Number, ValueKind::Integer) => Ok(Put::Text(whole(raw))),
@@ -59,8 +57,8 @@ pub(in crate::import) fn put<'a>(
     }
 }
 
-/// The type of an array of a type of the database's own, for [`items`].
-const OWN: &str = "";
+/// The type of an array of an enum, for [`items`]: its name says nothing.
+const LABELS: &str = "";
 
 fn scalar(kind: Kind) -> Scalar {
     match kind {
@@ -108,8 +106,8 @@ fn items(raw: &str, of: ArrayElement, ty: &str) -> Result<Put<'static>, Unfit> {
             Some(_) => {
                 i = element_end(b, i);
                 let element = &raw[from..i];
-                // Of a type of the database's own only what a text says is known, and a number is no bits.
-                if (ty == OWN || ty.starts_with("bit")) && !matches!(b[from], b'"' | b'n') {
+                // A label is a text, and a number is no bits.
+                if (ty == LABELS || ty.starts_with("bit")) && !matches!(b[from], b'"' | b'n') {
                     return Err(Unfit::Element);
                 }
                 let said: Cow<str> = match b[from] {
@@ -128,6 +126,10 @@ fn items(raw: &str, of: ArrayElement, ty: &str) -> Result<Put<'static>, Unfit> {
                     ArrayElement::Text if ty.starts_with("time") => instant(&said).map_or(said, Cow::Owned),
                     _ => said,
                 };
+                // The server would end the connection's message there.
+                if said.contains('\0') {
+                    return Err(Unfit::Invalid(Invalid::Nul));
+                }
                 quoted(&said, &mut out);
             }
         }

@@ -42,12 +42,17 @@ async fn facts(conn: &mut Conn, table: &TableRef) -> Result<ImportFacts, DbError
     Ok(ImportFacts { structure, columns, place, no_rollback: None, beside })
 }
 
-/// Which table `table` is: its id, and when it was made; and whether a check of it calls a function of a schema, as
-/// every one that is not the server's own is named (`[dbo].[f](…)`): no column in a check has a name of two parts.
+/// Which table `table` is: its id, and when it was made; and whether a check, a computed column or a default of it calls a
+/// function of a schema, as every one that is not the server's own is named (`[dbo].[f](…)`): no column has a name of
+/// two parts there. A sequence has one, too.
 async fn beside(conn: &mut Conn, table: &TableRef) -> Result<Beside, Error> {
     let sql = "SELECT CONCAT(object_id, ' ', CONVERT(nvarchar(40), create_date, 126)), \
-               CASE WHEN EXISTS (SELECT 1 FROM sys.check_constraints c WHERE c.parent_object_id = o.object_id \
-               AND (c.definition IS NULL OR CHARINDEX(N'].[', c.definition) > 0)) THEN 1 ELSE 0 END \
+               CASE WHEN EXISTS (SELECT 1 FROM (\
+               SELECT definition FROM sys.check_constraints WHERE parent_object_id = o.object_id \
+               UNION ALL SELECT definition FROM sys.computed_columns WHERE object_id = o.object_id \
+               UNION ALL SELECT definition FROM sys.default_constraints WHERE parent_object_id = o.object_id) c \
+               WHERE c.definition IS NULL OR (CHARINDEX(N'].[', c.definition) > 0 \
+               AND c.definition NOT LIKE N'(NEXT VALUE FOR %')) THEN 1 ELSE 0 END \
                FROM sys.objects o WHERE object_id = OBJECT_ID(@P1)";
     let name = format(EDIT).table(table);
     let row = conn.query(sql, &[&name]).await?.into_row().await?;
@@ -176,6 +181,11 @@ fn refusal(e: &Error) -> Option<String> {
     }
 }
 
+/// The words `refused` ([`refusal`]) are for a key that is taken, whose value they have whole.
+fn of_a_key(refused: Option<&str>) -> Option<bool> {
+    refused.is_some_and(|words| ["2601 ", "2627 "].iter().any(|code| words.starts_with(code))).then_some(true)
+}
+
 /// Looks for the row the server refused. `false`: the connection is of no more use, and the server rolls
 /// back as it closes.
 async fn searched(s: &mut Served, search: &mut RowSearch) -> bool {
@@ -222,7 +232,8 @@ async fn run(
             Some(ImportBatch::Rows(statement)) => {
                 let sql = format!("IF @@TRANCOUNT = 1 {}", count.sending(statement).sql);
                 let counts = counts(&mut s.conn, &s.io, &sql).await;
-                let counts = counts.inspect_err(|e| count.refused(e.refused.clone()))?;
+                let counts =
+                    counts.inspect_err(|e| count.refused(e.refused.clone(), of_a_key(e.refused.as_deref())))?;
                 // No count: the statement did not run.
                 if counts.is_empty() {
                     return Err(ImportError::TransactionGone.into());

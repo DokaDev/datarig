@@ -35,6 +35,8 @@ pub enum Unfit {
     Nested,
     /// An array of a JSON file has an element the column's type of array does not take.
     Element,
+    /// A number of a JSON file in a column of bits: `101` could be five or a hundred and one.
+    BitsAsNumber,
     /// The row alone is a statement longer than the server takes.
     RowTooLong { most: usize },
 }
@@ -214,7 +216,11 @@ impl<'a> Checker<'a> {
         let d = self.d;
         self.written(o.number, o.line, |c| match o.get(c.from) {
             None => Given { value: Ok(Put::Default), shown: None, line: o.line },
-            Some(m) => Given { value: put(d, c.column, c.json, c.flag, o, m), shown: Some(o.raw(m)), line: m.line },
+            Some(m) => Given {
+                value: put(d, c.column, (c.json, c.flag, c.of.enum_array), o, m),
+                shown: Some(o.raw(m)),
+                line: m.line,
+            },
         })
     }
 

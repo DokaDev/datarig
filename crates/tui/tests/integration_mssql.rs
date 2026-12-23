@@ -2542,7 +2542,8 @@ async fn dropped_after(url: &str, p: &str, test: impl Future<Output = ()>) {
         format!("IF EXISTS (SELECT 1 FROM sys.{view} WHERE name = N'{p}{name}') DROP PARTITION {what} {p}{name}")
     };
     let (scheme, function) = (part("partition_schemes", "SCHEME", "ps"), part("partition_functions", "FUNCTION", "pf"));
-    setup(url, &[&keys, &tables, &scheme, &function, &format!("DROP DEFAULT IF EXISTS dbo.{p}df")]).await;
+    let own = format!("DROP FUNCTION IF EXISTS dbo.{p}own, dbo.{p}reads; DROP SEQUENCE IF EXISTS dbo.{p}seq");
+    setup(url, &[&keys, &tables, &scheme, &function, &format!("DROP DEFAULT IF EXISTS dbo.{p}df"), &own]).await;
     if let Err(why) = ended {
         std::panic::resume_unwind(why);
     }
@@ -2581,6 +2582,28 @@ async fn an_import_puts_in_every_row_or_none() {
             server: true,
         };
         import_live::run::all_or_none(&im, &words, &p).await;
+        // A function of the user's own may read other rows, whatever calls it.
+        let own = format!("dbo.{p}own");
+        im.sql(&format!("CREATE FUNCTION {own} (@p int) RETURNS int WITH SCHEMABINDING AS BEGIN RETURN @p END")).await;
+        im.sql(&format!("CREATE SEQUENCE dbo.{p}seq AS int")).await;
+        for (i, (column, calls)) in [
+            ("int CHECK (v > 0 AND LEN(v) < 9)".to_string(), false),
+            ("AS (n + 1)".to_string(), false),
+            (format!("int DEFAULT NEXT VALUE FOR dbo.{p}seq"), false),
+            (format!("int CHECK ({own}(v) > 0)"), true),
+            (format!("AS {own}(n) PERSISTED, CHECK (v > 0)"), true),
+            (format!("int DEFAULT {own}(1)"), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let t = format!("{p}calls{i}");
+            im.sql(&format!("CREATE TABLE dbo.{t} (n int NOT NULL PRIMARY KEY, v {column})")).await;
+            assert_eq!(im.facts(&t).await.unwrap().beside.checks_call, calls, "{column}");
+            im.sql(&format!("DROP TABLE dbo.{t}")).await;
+        }
+        im.sql(&format!("DROP SEQUENCE dbo.{p}seq")).await;
+        im.sql(&format!("DROP FUNCTION {own}")).await;
     };
     dropped_after(&url, &p, test).await;
 }

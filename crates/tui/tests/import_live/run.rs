@@ -199,7 +199,7 @@ impl Imports<'_> {
     pub async fn ready(&self, name: &str, rows: &[Vec<Option<String>>]) -> (ImportPlan, Vec<Statement>) {
         let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let sql = format(f.place.format);
-        let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap().no_null(&f.beside.no_null);
+        let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap().beside(&f.beside);
         let mut mapping = Mapping::by_place(rows[0].len(), &target);
         // A table of more columns: the ones after the file's are left out.
         if mapping.pairs().next().is_none() {
@@ -823,6 +823,7 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
         twice[last as usize - 1][0] = text(before);
         let (failure, searched) = run(&twice).await;
         assert_eq!((failure.row, failure.taken_alone, searched), (None, said, said), "{before}: {failure:?}");
+        assert!(failure.key, "{failure:?}");
     }
     twice[first as usize + 9][0] = text(1);
     let failure = run(&twice).await.0;
@@ -863,6 +864,35 @@ async fn the_refused_row(im: &Imports<'_>, w: &Words<'_>, prefix: &str) {
     early[4][2] = text(-1);
     let (failure, searched) = whole(im, &t, &early).await;
     assert_eq!((failure.row, searched), (None, false), "{failure:?}");
+
+    // Other keys may be said with the same words: a long one is cut, and the values of several columns are put
+    // together. The server refuses the row whose key is in an earlier statement, and never the one after it.
+    let wide = if im.server.format == EditFormat::Mssql { "nvarchar(100)" } else { "varchar(100)" };
+    let long = |last: char| format!("{}{last}", "한".repeat(30));
+    let keys = [
+        ("u", ["x".into(), long('a')], ["x".into(), long('b')]),
+        ("a, u", ["a".into(), "b-c".into()], ["a-b".into(), "c".into()]),
+        ("a, u", ["a".into(), "b, c".into()], ["a, b".into(), "c".into()]),
+    ];
+    for (i, (unique, earlier, held)) in keys.into_iter().enumerate() {
+        let t = format!("{prefix}refused_words{i}");
+        let of = im.named(&t);
+        im.sql(&format!(
+            "CREATE TABLE {of} (n int NOT NULL PRIMARY KEY, a varchar(20) NOT NULL, u {wide} NOT NULL, UNIQUE ({unique}))"
+        ))
+        .await;
+        let [a, u] = &held;
+        let n = if im.server.format == EditFormat::Mssql { "N" } else { "" };
+        im.sql(&format!("INSERT INTO {of} (n, a, u) VALUES (0, '{a}', {n}'{u}')")).await;
+        let mut file: Vec<_> = (1..=ROWS).map(|i| vec![text(i), text("z"), text(format!("u{i}"))]).collect();
+        for (at, [a, u]) in [(4, &earlier), (first as usize + 6, &earlier), (first as usize + 32, &held)] {
+            (file[at][1], file[at][2]) = (text(a), text(u));
+        }
+        let (failure, _) = whole(im, &t, &file).await;
+        assert_eq!((failure.at, failure.row), (Some((first, rows)), None), "{unique} {held:?}: {failure:?}");
+        assert!(failure.key, "{failure:?}");
+        im.sql(&format!("DROP TABLE {of}")).await;
+    }
 
     // A check that reads the table is no matter of one row either.
     if let Some((make, call, drop)) = w.reads {

@@ -249,6 +249,7 @@ fn unknown() -> Report {
         at: None,
         row: None,
         taken_alone: false,
+        key: false,
         left: Left::Unknown,
         lost: true,
     };
@@ -475,7 +476,7 @@ impl App {
                 let sql = format(facts.place.format);
                 let Some(table) = self.import().map(|i| i.table.clone()) else { return };
                 let target = Target::new(table, &facts.structure, &facts.columns, &*sql);
-                let target = target.map(|t| t.no_null(&facts.beside.no_null));
+                let target = target.map(|t| t.beside(&facts.beside));
                 match (&facts.no_rollback, target) {
                     (Some(engine), _) => {
                         let engine = engine.clone();

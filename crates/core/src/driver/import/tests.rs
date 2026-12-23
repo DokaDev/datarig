@@ -125,7 +125,15 @@ fn rows_count_once_the_server_counted_them() {
     let failure = c.failed(short.clone(), Left::Nothing);
     assert_eq!(
         failure,
-        ImportFailure { why: short, at: Some((1, 3)), row: None, taken_alone: false, left: Left::Nothing, lost: false }
+        ImportFailure {
+            why: short,
+            at: Some((1, 3)),
+            row: None,
+            taken_alone: false,
+            key: false,
+            left: Left::Nothing,
+            lost: false
+        }
     );
     c.answered(3, &[]).unwrap();
     assert_eq!((c.rows(), c.end(3), c.end(4)), (3, Ok(()), Err(ImportError::Source)));

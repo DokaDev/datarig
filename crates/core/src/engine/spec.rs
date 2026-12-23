@@ -685,10 +685,6 @@ pub trait InputRules: Sync {
     /// [`crate::edit::as_number`].
     fn as_number(&self, c: &TableColumn, of: Scalar, s: &str) -> Result<bool, Invalid>;
 
-    /// Whether the column holds arrays of a type of the database's own (an enum, a composite type), which the driver
-    /// gives no kind: their elements are written as texts, between commas.
-    fn own_array(&self, c: &TableColumn) -> bool;
-
     /// Whether a column of numbers keeps `true` and `false` as 1 and 0 ([`crate::edit::is_flag`]).
     fn flag(&self, c: &TableColumn) -> bool;
 
