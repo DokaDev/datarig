@@ -3,6 +3,88 @@
 What changed in each release, newest first. For 0.36.0 and earlier, see the release notes on
 [GitHub Releases](https://github.com/DokaDev/datarig/releases).
 
+## 0.60.0 (2026-12-23)
+
+This version imports a CSV or TSV file into a table you have, on PostgreSQL, MySQL, MariaDB, SQL Server and SQLite: press `I` on the table in the explorer. It also fixes cases where the grid stored a value as another one, or changed another table, and did not tell you, so some of your data is worth checking.
+
+About the import:
+
+- **All rows or none.** datarig reads the whole file and checks every value before it writes anything, and lists each problem with its row, line and column. The rows then go in in one transaction. If the import fails, or you stop it, no row of the file is kept.
+- **Values as the file has them.** A value that would be rounded, cut or changed is refused. The one exception: MySQL may change the last digit of a long number in a `json` column. The review counts such numbers and shows a few before you start.
+- **The table you checked.** If its columns, defaults or triggers change after the check, the import stops with no row kept. A function that a trigger or a default calls is compared on PostgreSQL, but not what that function calls in turn; on MySQL and MariaDB no such function is.
+- **When the outcome is not known, it says so.** If the connection is lost while the server commits, either all rows are in the table or none is, and rows that are not there yet may still come. The report has a query that says when this is decided: do not import the file again before that. If the file fills no unique key, look for its rows in the table first, as nothing stops it from going in twice.
+- **Older encodings.** Files in CP949, Shift_JIS, GB18030, Big5, the Windows code pages and others are read when you choose the encoding. datarig does not guess it, so look at the preview.
+
+What it does not do: make a table from a file, read JSON or Excel files, or skip or update rows whose key is there already (such a key stops the import). It does not import into views and foreign tables, into PostgreSQL tables with a rule for `INSERT`, into MySQL and MariaDB tables without transactions (MyISAM, Aria, MEMORY), into SQL Server tables with a trigger, or on read-only connections. The import commits by itself at the end, also where you commit by hand. See [Import a file into a table](https://dokadev.github.io/datarig/guide/import.html).
+
+What to check, if you used 0.59.0 or earlier:
+
+- PostgreSQL: tables with a rule (`CREATE RULE … DO INSTEAD`) that makes the change in another table and gives the row back. A row you added, changed or deleted in the grid was said to be applied, but the other table was changed, and a row of it may be gone. `SELECT * FROM pg_rules` lists your rules.
+- PostgreSQL: values you typed or pasted into the grid in `numeric` columns with a scale below zero or above the precision, such as `numeric(5,-2)` (rounded: `1234.50` became `1200`), on version 15 and later.
+- PostgreSQL and SQL Server: rows you added in the grid to a table with a column whose default comes from its domain (`CREATE DOMAIN … DEFAULT …`) or was bound to it (`sp_bindefault`). If you left that column out, the grid showed NULL, and the default was stored.
+- SQL Server: values you typed or pasted into the grid in `varchar(n)`, `varbinary(n)`, `char(n)` and `binary(n)` columns made under `SET ANSI_PADDING OFF` (spaces and zero bytes at the end dropped).
+- SQL Server: values you typed or pasted into the grid in `float` columns, from about 1.8e16 to 7e25 with many digits and written with an exponent (some stored as the number next to them). The same goes for such rows written by a copy or an export as SQL.
+- MySQL and MariaDB: the character U+6661 in columns of the character set `cp932` (stored as U+6659).
+- SQLite: text you typed or pasted into the grid in columns of type `ANY`, outside a `STRICT` table. Text that reads as a number was stored as that number: `001` became 1, `1.50` became 1.5. A `TEXT` column, and `ANY` in a `STRICT` table, kept the text as it was. Also large numbers with an exponent in `NUMERIC` and `DECIMAL` columns (`6.811786198285142e16` became `68117861982851424`).
+
+Values you did not edit in the grid were not changed, except in a table that a rule changed instead.
+
+### Added
+
+- Import a CSV or TSV file into a table: `I` on the table in the explorer, its menu, or `:import`. You choose
+  which column of the file goes where, datarig checks every value of the file before anything is written, and
+  then every row goes in, or none does. See
+  [Import a file into a table](https://dokadev.github.io/datarig/guide/import.html).
+- An import reads files in other encodings than UTF-8 when you choose one, among them CP949, Shift_JIS, GB18030,
+  Big5 and the Windows code pages. Bytes that mean nothing in it are refused with their line. See
+  [Encodings](https://dokadev.github.io/datarig/guide/import.html#encodings).
+
+### Changed
+
+- PostgreSQL `character(n)` and SQL Server `nchar(n)`: text that ends in spaces is taken only when it fills the
+  column, as `char(n)` of SQL Server has it already. The server fills a shorter one up with spaces, so `x` and `x` with
+  a space after it became the same value, and nothing said so.
+- **Worth checking.** SQLite: a column of type `ANY`, outside a `STRICT` table, stores text that reads as a
+  number as that number, so `001` typed in the grid became 1 with nothing said. Such text is now refused at
+  the cell. If you typed codes with zeros in front, or numbers such as `1.50`, into such a column, look at
+  what it holds. A `TEXT` column, and `ANY` in a `STRICT` table, keep the text as it is.
+
+### Fixed
+
+- When the connection is lost while the server commits, datarig said that the outcome is not known and to check the
+  data. It says now also that a change which is not there yet may still come, as long as the server has the lost
+  session open: after an Apply in the grid, and after a commit by hand.
+- **Worth checking.** A new row in the grid showed NULL for a column that is left out and has its default from
+  elsewhere: from its domain on PostgreSQL (`CREATE DOMAIN … DEFAULT …`), or bound to it on SQL Server
+  (`sp_bindefault`). The server stored that default. The new row shows it now, and such a column that is `NOT NULL`
+  no longer asks for a value.
+- **Worth checking.** SQL Server: some numbers from 2^54 (about 1.8e16) up to about 7e25 in a `float` column,
+  written with an exponent as the grid shows them, were stored as the double next to them, and a filter by one
+  did not find it: `6.811786198285142e16` became `6.8117861982851416e16`. That is about one in seventy of those with
+  many digits. The grid, the copy and the export as SQL and the filter write them in full now.
+- MySQL and MariaDB: the character U+6661 in a column of the character set `cp932` is refused at the cell: the
+  server stores another one, U+6659, and says nothing.
+- SQLite: a large number with an exponent in a `NUMERIC` or `DECIMAL` column is refused when the library would keep
+  it as a whole number with other digits: `6.811786198285142e16` was kept as `68117861982851424`.
+- **Worth checking.** PostgreSQL 15 and later: a value put into the grid in a column of `numeric` with a scale below
+  zero, such as `numeric(5,-2)`, or above the precision, such as `numeric(3,5)`, or of a domain over one, was
+  rounded and nothing said so: `1234.50` was stored as `1200`. The cell says now what would be stored.
+- **Worth checking.** PostgreSQL: a table with a rule (`CREATE RULE … DO INSTEAD`) that makes the change in another
+  table and gives the row back: the grid said a new, changed or deleted row was applied, though this table stayed as
+  it was and the other one was changed. Such a change is refused now, with the name of the rule. `SELECT * FROM
+  pg_rules` lists the rules of your tables.
+- **Worth checking.** SQL Server: a column made under `SET ANSI_PADDING OFF`, as old scripts did, drops the spaces
+  at the end of a `varchar(n)` value and the zero bytes at the end of a `varbinary(n)` one, and the same in a
+  `char(n)` or `binary(n)` that takes NULL. The grid took such a value and went on showing it as typed. The cell
+  says now what would be stored. To find these columns, look in `sys.columns` for the ones of these types whose
+  `is_ansi_padded` is 0. Such a `binary(n)` also takes fewer bytes than its length now, as it is not filled up.
+- More values that only the server refused, at the Apply, are said at the cell. MySQL and MariaDB: bytes
+  and text longer than their column holds (`varbinary(n)`, `TINYTEXT`, `TEXT`, …), text that is not a
+  `uuid`, a `TIME` past 838 hours. SQL Server: a `money`, `smallmoney`, `datetime` or `smalldatetime`
+  out of its range, and `24:00:00` in a `time`. PostgreSQL: text with a NUL character.
+- A key that is twice in a PostgreSQL `jsonb` object is said also when the object holds a number too large
+  for a double.
+
 ## 0.59.0 (2026-12-22)
 
 This version shows every result set of a `CALL` on MySQL and MariaDB, each in a tab of its own. It also fixes more cases where a value was stored as another one, or rows were left out, and datarig did not tell you, so some of your data is worth checking.
