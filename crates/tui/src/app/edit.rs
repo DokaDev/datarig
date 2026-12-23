@@ -376,6 +376,14 @@ pub(super) struct Bound {
     database: Option<String>,
 }
 
+impl Bound {
+    /// The same profile and database, as the tab was bound then, whatever session there is now.
+    fn same_place(&self, other: &Bound) -> bool {
+        let place = |b: &Bound| (b.binding, b.profile, b.database.clone());
+        place(self) == place(other)
+    }
+}
+
 /// An edit key waiting for its table's structure: the tab it was pressed in, that tab's binding,
 /// the profile's attempt, the database (and its session) and the result; the table and the format
 /// it is resolved in; the press, with the cursor and the selection's anchor then.

@@ -756,6 +756,9 @@ must be seen before `y`:
   applies nothing when they are not those the rows were found the same in (the "Table
   columns" statement above).
 - the last Apply's result is unknown (below): the first `y` warns, a second `y` applies again.
+  When the session of that Apply is gone, the dialog is only there to read, without `Apply`: run
+  the query again on a new connection and compare its rows with the changes. A run in another tab
+  keeps them, a run in this one drops them.
 - the profile's [environment](environments.md) asks before every write (`confirm = "writes"`):
   the dialog is that question, no second one opens.
 
@@ -812,8 +815,8 @@ statement in a message is its first line, cut short when long:
 - "Apply cancelled; nothing was applied."
 - "Apply result unknown: the connection was lost before the server confirmed. Re-run the query
   to check; what is not there yet may still come while the server has the lost session open." The
-  changes may be in the table already, or come later: the next Apply opens the dialog, whose
-  first `y` warns, and only a second `y` applies them again.
+  changes may be in the table already, or come later: `Space d a` opens the
+  [dialog](#the-apply-dialog) to read them.
 - MySQL: "id=5 · the server changed or dropped part of what was sent and only warned (Warning
   1265: Data truncated for column 'name' at row 1). Nothing was applied. Statement: …". A server
   without strict mode stores a value it has to change (text cut to the column's length, a

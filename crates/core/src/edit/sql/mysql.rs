@@ -277,7 +277,7 @@ impl<F: Family> EditSql for F {
             (None, Some(Mark { id, user: Some(user) })) => {
                 let same =
                     format!("CAST(CURRENT_USER() AS BINARY) = CAST({} AS BINARY)", self.dialect().quote_literal(user));
-                let answer = format!("CASE WHEN COUNT(*) > 0 THEN 1 WHEN {same} THEN 0 END");
+                let answer = format!("CASE WHEN COUNT(*) > 0 THEN 1 WHEN {same} THEN 0 END AS open");
                 (Some(format!("SELECT {answer} FROM information_schema.PROCESSLIST WHERE ID = {id}")), Decided::Session)
             }
             (None, _) => (None, Decided::Nothing),

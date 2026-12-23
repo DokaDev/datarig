@@ -512,7 +512,7 @@ fn what_became_of_an_unanswered_commit_is_asked_where_the_server_can_tell() {
     // The session of another user may not be seen: that is no 0.
     let mysql = EditFormat::MySql(crate::driver::MySqlEdit { nowait: true });
     let session = "SELECT CASE WHEN COUNT(*) > 0 THEN 1 WHEN CAST(CURRENT_USER() AS BINARY) = CAST('app@%' AS BINARY) \
-                   THEN 0 END FROM information_schema.PROCESSLIST WHERE ID = 7";
+                   THEN 0 END AS open FROM information_schema.PROCESSLIST WHERE ID = 7";
     assert_eq!(ask(mysql, None, Some("7")), (session.to_string(), Decided::Session));
     let waits = "SELECT COUNT(*) FROM `s`.`t` WHERE k = 1 LOCK IN SHARE MODE".to_string();
     assert_eq!(ask(mysql, Some("k = 1"), Some("7")), (waits, Decided::Waits));
