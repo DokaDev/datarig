@@ -9,9 +9,10 @@
 //!   (`Transaction::bind_first_page` of the vendored tokio-postgres), each next page is one
 //!   (`query_portal`). The user's SQL is never rewritten.
 //! * Cancellation uses the protocol-level CancelRequest (`CancelToken::cancel_query`, or
-//!   `cancel_query_raw` through the session's dialer: `route`). One that cannot reach the
-//!   server closes the session's connection, and the session says so (`link`); the statement
-//!   may still run to its end there.
+//!   `cancel_query_raw` through the session's dialer: `route`). One that does not
+//!   reach the server closes the session's connection, and the session says so (`link`); the
+//!   statement may still run to its end there. It is sent again for a minute
+//!   (`route::Cancel::send_again`).
 //! * A session with a dialer (`ConnectOptions::dialer`, an SSH tunnel) reaches the server over
 //!   a stream the dialer opens (`route`).
 //! * TLS follows the profile's settings (`tls`: datarig-tls behind tokio-postgres's

@@ -5,6 +5,7 @@
 
 #![allow(dead_code)]
 
+pub mod hung;
 pub mod round;
 pub mod run;
 
@@ -330,13 +331,18 @@ impl Conn {
         tokio::time::timeout(Duration::from_secs(60), self.rx.recv()).await.expect("in time").expect("an event")
     }
 
-    /// The columns and the rows of `sql`, all of them on one page, or the server's words.
-    pub async fn run(&mut self, sql: &str) -> Result<(Vec<ColumnMeta>, Rows), String> {
+    /// Sends `sql` and does not wait for it.
+    fn begin(&mut self, sql: &str) -> u64 {
         self.id += 1;
-        let id = self.id;
-        let statements = vec![sql.to_string()];
+        let (id, statements) = (self.id, vec![sql.to_string()]);
         let (paging, tx) = (PagingMode::Hold, TxRule::Auto);
         self.session.send(DbCommand::Execute { id, statements, paging, tx, max_rows: None });
+        id
+    }
+
+    /// The columns and the rows of `sql`, all of them on one page, or the server's words.
+    pub async fn run(&mut self, sql: &str) -> Result<(Vec<ColumnMeta>, Rows), String> {
+        let id = self.begin(sql);
         loop {
             match self.next().await {
                 DbEvent::Page { id: i, columns, rows, more, .. } if i == id => {

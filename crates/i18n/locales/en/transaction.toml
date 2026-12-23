@@ -16,7 +16,7 @@
 "tx.rollback_failed" = "Rollback failed: {error}"
 "tx.only_rollback" = "The transaction failed: only rollback is possible ({key})"
 "tx.idle_timeout" = "The server ended the session because the transaction was idle too long, and rolled it back: {error}"
-"tx.lost" = "The server rolls back the transaction that was open"
+"tx.lost" = "The server rolls the transaction that was open back once it sees the connection end"
 "tx.server_rolled_back" = { one = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} change is gone", other = "The server rolled back the whole transaction (a deadlock or a lock wait timeout): {count} changes are gone" }
 "tx.committed_implicitly" = { one = "Statement {step} committed the open transaction implicitly: {count} change was kept", other = "Statement {step} committed the open transaction implicitly: {count} changes were kept" }
 "tx.closed_unknown" = "The transaction ended while server code failed: its changes may or may not have been kept, so check the data"

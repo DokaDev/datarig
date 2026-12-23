@@ -332,7 +332,8 @@ impl App {
             .dialer(self.dialer_of(cfg))
             .lock_wait(self.lock_wait_of(cfg.id))
             .server_idle(server_idle.map(|d| d + super::idle::SERVER_IDLE_MARGIN))
-            .session_sql(session_sql);
+            .session_sql(session_sql)
+            .kept(self.conns.get(cfg.id).map(|c| c.keep.kept()).unwrap_or_default());
         Some(driver.connect(cfg, role, opts, etx))
     }
 

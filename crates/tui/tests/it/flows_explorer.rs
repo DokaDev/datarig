@@ -247,7 +247,7 @@ fn flashed(h: &Harness) -> Option<(datarig_tui::app::Level, String)> {
 /// Deleting a connected profile lists, tab by tab, the running query it
 /// cancels; the notice afterwards says so at warning level.
 #[test]
-fn deleting_a_profile_with_a_running_query_lists_it_and_says_it_was_cancelled() {
+fn deleting_a_profile_with_a_running_query_lists_it_and_says_a_cancel_was_sent() {
     let mut h = three_profiles();
     connect(&mut h, "other");
     h.app.focus = Focus::Editor;
@@ -270,12 +270,12 @@ fn deleting_a_profile_with_a_running_query_lists_it_and_says_it_was_cancelled() 
     assert!(h.session_closed(q));
     let (level, text) = flashed(&h).expect("a notice");
     assert_eq!(level, datarig_tui::app::Level::Warning);
-    assert_eq!(text, "Deleted other; its 2 tabs closed and their running queries were cancelled");
+    assert_eq!(text, "Deleted other; its 2 tabs closed, and datarig sent the requests to cancel their running queries");
 }
 
 /// The same for an open transaction: listed per tab, rolled back (the session closes), said.
 #[test]
-fn deleting_a_profile_with_an_open_transaction_lists_it_and_says_it_was_rolled_back() {
+fn deleting_a_profile_with_an_open_transaction_lists_it_and_says_the_server_rolls_it_back() {
     let mut h = three_profiles();
     connect(&mut h, "other");
     h.app.focus = Focus::Editor;
@@ -304,7 +304,10 @@ fn deleting_a_profile_with_an_open_transaction_lists_it_and_says_it_was_rolled_b
     assert!(h.session_closed(q), "the session closed, so the server rolled back");
     let (level, text) = flashed(&h).expect("a notice");
     assert_eq!(level, datarig_tui::app::Level::Warning);
-    assert_eq!(text, "Deleted other; its tab closed and its open transaction was rolled back");
+    assert_eq!(
+        text,
+        "Deleted other; its tab closed, and the server rolls its open transaction back once it sees the connection end"
+    );
 }
 
 /// The delete confirmation names the password store only for a source that stores one.

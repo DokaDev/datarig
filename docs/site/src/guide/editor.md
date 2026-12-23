@@ -125,19 +125,45 @@ the keys already read: nothing is sent. `q` there comes back to the editor.
   count (`GO 2`), with more on it, or inside a string or a comment is refused with the reason,
   and nothing of the text is sent.
 - `Ctrl+C` cancels. When a PostgreSQL cancel cannot reach the server (a tunnel that refuses it,
-  a network failure), datarig closes the tab's connection and says why. What became of the
-  statement is then unknown: it may run to its end and commit if it was not in a transaction
-  block; an open block is rolled back when the server notices the closed connection.
+  a network failure), or neither the server nor the statement answers within 10 seconds, datarig
+  closes the tab's connection and says why. What became of the statement is then unknown: it may
+  run to its end and commit if it was not in a transaction block; an open block is rolled back
+  when the server notices the closed connection. See
+  [When the network hangs](#when-the-network-hangs).
   A PostgreSQL cancel request cannot name the statement it is for, so one pressed as a
   statement ends may reach the server after it. The next run waits until the server has taken
-  that cancel in (10 seconds at most), so it does not stop the next statement. When the server
-  does not confirm it in time, the tab says so and goes on: that cancel may still stop what
+  that cancel in (10 seconds at most), so it does not stop the next statement. When the
+  statement has ended and the server does not confirm the cancel in time, the tab says so and goes on: that cancel may still stop what
   runs next, which then fails as the server says.
 - While a run goes on, the statement it executes has a tint of its own and a spinner in the
   gutter, wherever you move or edit.
 - When it ends, a dim hint after each statement's last line says what it did (rows and time,
   rows affected, the error, rolled back, cancelled). The hint is not part of the text and goes
   when you edit the statement. `[editor] run_hints = "off"` turns the hints off.
+
+### When the network hangs
+
+A network that hangs carries nothing, and nobody closes the connection. datarig closes its side:
+
+| Server | After `Ctrl+C`, nothing gets through | After `Ctrl+C`, only this connection hangs | When you disconnect while a statement runs |
+|---|---|---|---|
+| PostgreSQL | 10 seconds | 60 seconds | 2 seconds |
+| MySQL, MariaDB | 10 seconds | 60 seconds | 2 seconds |
+| SQL Server | 30 seconds | 30 seconds | 30 seconds |
+
+The server does not know of that while the network hangs: until it sees the connection end, it
+keeps the open transaction and its locks.
+
+PostgreSQL does not look whether the client of a running statement is still there. The statement
+runs on when the network is back, with its locks, until it ends or a cancel stops it. After it
+closed the connection, datarig therefore sends the cancel again every 5 seconds until the server
+takes it, for 60 seconds. It does not reach the server:
+
+- when the network is back later than that;
+- after you quit datarig, or delete the profile;
+- through an SSH tunnel, once you disconnected: the tunnel is closed too.
+
+End the statement from another connection then, for example in the [Monitor](monitoring.md).
 
 ## Saved queries and the workspace
 

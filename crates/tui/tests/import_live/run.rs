@@ -145,7 +145,7 @@ impl Imports<'_> {
         format(self.server.format).table(&self.table(name))
     }
 
-    async fn open(&self, cfg: &ConnectionConfig, read_only: bool) -> Conn {
+    pub(super) async fn open(&self, cfg: &ConnectionConfig, read_only: bool) -> Conn {
         let opts = ConnectOptions::new(5_000, SessionRole::Query, "it-import");
         let opts = opts.read_only(read_only).session_sql(self.startup.clone());
         Conn::open_with(self.server.driver, cfg, SessionRole::Query, opts).await
@@ -265,8 +265,17 @@ pub struct Proxy {
     pub to_client: Arc<AtomicBool>,
     /// Set: `COMMIT` on its way to the server ends this way itself, before (`to_server`) or after it.
     at_commit: Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>,
-    /// How many connections the clients have not closed.
+    /// How many connections the clients have not closed, and how many they opened.
     open: Arc<AtomicUsize>,
+    opened: Arc<AtomicUsize>,
+    /// The first one, the session's, is not closed: a cancel is on one of its own.
+    first: Arc<AtomicBool>,
+    /// What says whether the connections from now on let anything through.
+    ways: Arc<std::sync::Mutex<(Arc<AtomicBool>, Arc<AtomicBool>)>>,
+    /// Set: what a line that hangs would hold is lost instead.
+    pub loses: Arc<AtomicBool>,
+    /// What a client sent last.
+    last: Arc<std::sync::Mutex<Vec<u8>>>,
     cut: watch::Sender<bool>,
 }
 
@@ -276,22 +285,58 @@ impl Proxy {
         let port = listener.local_addr().unwrap().port();
         let (to_server, to_client) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
         let (cut, cutting) = watch::channel(false);
-        let ways = (to_server.clone(), to_client.clone());
+        let ways = Arc::new(std::sync::Mutex::new((to_server.clone(), to_client.clone())));
+        let way = ways.clone();
         let at_commit = Arc::new(std::sync::Mutex::new(None));
         let commit = at_commit.clone();
         let open = Arc::new(AtomicUsize::new(0));
         let count = open.clone();
+        let (opened, last) = (Arc::new(AtomicUsize::new(0)), Arc::<std::sync::Mutex<Vec<u8>>>::default());
+        let (began, said) = (opened.clone(), last.clone());
+        let first = Arc::new(AtomicBool::new(true));
+        let session = first.clone();
+        let loses = Arc::new(AtomicBool::new(false));
+        let lost = loses.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
                 let there = tokio::net::TcpStream::connect(&server).await.unwrap();
                 let ((cr, cw), (sr, sw)) = (client.into_split(), there.into_split());
                 count.fetch_add(1, Ordering::SeqCst);
-                let (at_commit, open) = (Some(commit.clone()), Some(count.clone()));
-                tokio::spawn(forward(cr, sw, ways.0.clone(), at_commit, open, cutting.clone()));
-                tokio::spawn(forward(sr, cw, ways.1.clone(), None, None, cutting.clone()));
+                let first = (began.fetch_add(1, Ordering::SeqCst) == 0).then(|| session.clone());
+                let (there, back) = way.lock().unwrap().clone();
+                let ends = Ends { first, at_commit: commit.clone(), open: count.clone(), last: said.clone() };
+                tokio::spawn(forward(cr, sw, (there, lost.clone()), Some(ends), cutting.clone()));
+                tokio::spawn(forward(sr, cw, (back, lost.clone()), None, cutting.clone()));
             }
         });
-        Self { port, to_server, to_client, at_commit, open, cut }
+        Self { port, to_server, to_client, at_commit, open, opened, first, ways, loses, last, cut }
+    }
+
+    /// The line lets nothing through any more, or everything again, what it held first.
+    pub fn hang(&self, hangs: bool) {
+        self.to_server.store(!hangs, Ordering::SeqCst);
+        self.to_client.store(!hangs, Ordering::SeqCst);
+    }
+
+    /// The connections opened from now on are on a line of their own.
+    pub fn new_ones_pass(&self) {
+        *self.ways.lock().unwrap() = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
+    }
+
+    pub fn open(&self) -> usize {
+        self.open.load(Ordering::SeqCst)
+    }
+
+    pub fn session_open(&self) -> bool {
+        self.first.load(Ordering::SeqCst)
+    }
+
+    pub fn opened(&self) -> usize {
+        self.opened.load(Ordering::SeqCst)
+    }
+
+    pub fn last(&self) -> Vec<u8> {
+        self.last.lock().unwrap().clone()
     }
 
     pub fn cut(&self) {
@@ -299,12 +344,19 @@ impl Proxy {
     }
 }
 
+/// What is watched on the way from a client.
+struct Ends {
+    first: Option<Arc<AtomicBool>>,
+    at_commit: Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>,
+    open: Arc<AtomicUsize>,
+    last: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
 async fn forward(
     mut from: tokio::net::tcp::OwnedReadHalf,
     mut to: tokio::net::tcp::OwnedWriteHalf,
-    pass: Arc<AtomicBool>,
-    at_commit: Option<Arc<std::sync::Mutex<Option<Arc<AtomicBool>>>>>,
-    open: Option<Arc<AtomicUsize>>,
+    (pass, loses): (Arc<AtomicBool>, Arc<AtomicBool>),
+    client: Option<Ends>,
     mut cut: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0; 64 << 10];
@@ -324,17 +376,25 @@ async fn forward(
             () = tokio::time::sleep(Duration::from_millis(20)), if ended || !held.is_empty() => {}
             n = from.read(&mut buf), if !ended => match n {
                 Ok(n) if n > 0 => {
-                    if let Some(way) = at_commit.as_ref().and_then(|c| c.lock().unwrap().clone())
+                    if let Some(c) = &client {
+                        *c.last.lock().unwrap() = buf[..n].to_vec();
+                    }
+                    if let Some(way) = client.as_ref().and_then(|c| c.at_commit.lock().unwrap().clone())
                         && buf[..n].windows(7).any(|b| b == b"COMMIT\0")
                     {
                         way.store(false, Ordering::SeqCst);
                     }
-                    held.extend_from_slice(&buf[..n]);
+                    if pass.load(Ordering::SeqCst) || !loses.load(Ordering::SeqCst) {
+                        held.extend_from_slice(&buf[..n]);
+                    }
                 }
                 _ => {
                     ended = true;
-                    if let Some(open) = &open {
-                        open.fetch_sub(1, Ordering::SeqCst);
+                    if let Some(c) = &client {
+                        c.open.fetch_sub(1, Ordering::SeqCst);
+                        if let Some(first) = &c.first {
+                            first.store(false, Ordering::SeqCst);
+                        }
                     }
                 }
             },
@@ -343,7 +403,7 @@ async fn forward(
 }
 
 /// `cfg` with its server's address (as its DSN has it) in place of a proxy's, and that address.
-fn through(cfg: &ConnectionConfig) -> (String, impl Fn(u16) -> ConnectionConfig + use<>) {
+pub(super) fn through(cfg: &ConnectionConfig) -> (String, impl Fn(u16) -> ConnectionConfig + use<>) {
     let dsn = cfg.dsn.clone().expect("a DSN");
     let start = dsn.rfind('@').expect("an address") + 1;
     let end = dsn[start..].find('/').map_or(dsn.len(), |i| start + i);
@@ -747,7 +807,7 @@ async fn line_silent(im: &Imports<'_>, prefix: &str) {
         let start = Instant::now();
         going.gives_up();
         going.conn.session.close();
-        while proxy.open.load(Ordering::SeqCst) > 0 {
+        while proxy.session_open() {
             assert!(start.elapsed() < Duration::from_secs(15), "{t}: the connection is still open");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -793,7 +853,7 @@ async fn undecided(im: &Imports<'_>, prefix: &str) {
         if left {
             going.gives_up();
             going.conn.session.close();
-            while proxy.open.load(Ordering::SeqCst) > 0 {
+            while proxy.session_open() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }

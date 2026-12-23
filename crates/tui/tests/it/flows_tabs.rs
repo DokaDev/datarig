@@ -142,7 +142,10 @@ fn closing_a_tab_with_an_open_transaction_asks_then_rolls_back() {
     assert_eq!(h.app.tabs.len(), 1);
     assert!(h.session_closed(1), "teardown closes the session");
     assert!(!h.session_cancelled(1), "nothing was running");
-    assert!(h.status(160, 45).contains("Tab closed; its open transaction was rolled back"));
+    assert!(
+        h.status(160, 45)
+            .contains("Tab closed; the server rolls its open transaction back once it sees the connection end")
+    );
 }
 
 #[test]

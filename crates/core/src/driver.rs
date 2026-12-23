@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::watch;
 
 /// Optional capabilities a driver may provide. The UI checks these instead of the driver type.
 #[derive(Clone, Copy, Debug)]
@@ -257,7 +258,52 @@ pub struct ConnectOptions {
     /// [`DbEvent::SessionPerTransaction`] comes before `Connected`; but one that changes who the
     /// session is ([`SessionStatement::identity`]) fails the connect there.
     pub session_sql: Vec<SessionStatement>,
+    /// Whether the session's profile is still there. PostgreSQL: a cancel that is sent again after
+    /// the session closed its connection stops once it is not.
+    pub kept: Kept,
 }
+
+/// Held for as long as a profile is there: dropping it tells every [`Kept`] of it.
+#[derive(Debug)]
+pub struct Keep(watch::Sender<()>);
+
+impl Default for Keep {
+    fn default() -> Self {
+        Self(watch::channel(()).0)
+    }
+}
+
+impl Keep {
+    pub fn kept(&self) -> Kept {
+        Kept(Some(self.0.subscribe()))
+    }
+}
+
+/// Knows whether its [`Keep`] was dropped; the default one never is.
+#[derive(Clone, Debug, Default)]
+pub struct Kept(Option<watch::Receiver<()>>);
+
+impl Kept {
+    /// Returns once the [`Keep`] is dropped.
+    pub async fn gone(mut self) {
+        match self.0.as_mut() {
+            Some(keep) => while keep.changed().await.is_ok() {},
+            None => std::future::pending().await,
+        }
+    }
+}
+
+impl PartialEq for Kept {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => a.same_channel(b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Kept {}
 
 /// A statement a query session starts with ([`ConnectOptions::session_sql`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -290,7 +336,13 @@ impl ConnectOptions {
             lock_wait: None,
             server_idle: None,
             session_sql: Vec::new(),
+            kept: Kept::default(),
         }
+    }
+
+    /// The same options, of a profile that `kept` knows about.
+    pub fn kept(self, kept: Kept) -> Self {
+        Self { kept, ..self }
     }
 
     /// The same options, with the statements a query session starts with.

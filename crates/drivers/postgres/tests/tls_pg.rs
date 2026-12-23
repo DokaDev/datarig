@@ -327,6 +327,10 @@ async fn through_a_tunnel_the_profiles_host_is_checked_and_the_cancel_is_encrypt
         }
     }
     assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
+    // The server took it in: nothing says that this is not known, and none is sent again.
+    while let Ok(ev) = tokio::time::timeout(Duration::from_secs(6), rx.recv()).await {
+        assert!(!matches!(ev, Some(DbEvent::CancelUnconfirmed { .. } | DbEvent::Lost { .. }) | None), "{ev:?}");
+    }
     let streams = tunnel.streams.lock().unwrap();
     assert_eq!(streams.len(), 2, "the session's connection and the cancel's");
     for s in streams.iter() {

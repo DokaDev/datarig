@@ -30,7 +30,7 @@ tokio-postgres.workspace = true
 datarig-core = { workspace = true, features = ["test-util"] }
 # The monitor's statements per version (`meta::monitor`).
 insta.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "test-util"] }
 
 [lints]
 workspace = true

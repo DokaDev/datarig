@@ -300,6 +300,7 @@ impl EditState {
             }
             tabs::TxEnd::RolledBack => Label::EditAppliedGone,
             tabs::TxEnd::Unknown => Label::EditAppliedUnknown,
+            tabs::TxEnd::Session => Label::EditAppliedSession,
         };
         self.applied = None;
         self.gone = Some(label);

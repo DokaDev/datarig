@@ -132,7 +132,8 @@ fn a_cancel_nobody_answers_still_ends_the_run() {
     assert!(h.app.tab().exec.running.is_none(), "the tab no longer runs");
     assert!(matches!(h.app.tab().results, Results::Cancelled));
     assert!(h.session_closed(query), "the unanswering session is closed");
-    assert!(h.status(120, 30).contains("the connection did not answer"), "{}", h.status(120, 30));
+    let said = "The connection did not answer the cancel, so it was closed. Whether the statement stopped could not";
+    assert!(h.status(200, 30).contains(said), "{}", h.status(200, 30));
     // What the old session says late changes nothing.
     let late = DbEvent::Done {
         id: qid,
@@ -155,6 +156,20 @@ fn a_cancel_nobody_answers_still_ends_the_run() {
     h.advance(CANCEL_GRACE * 2);
     assert!(!h.session_closed(query));
     assert!(h.app.tab().exec.session.is_some());
+}
+
+/// With a transaction open, neither the statement's end nor the rollback is known then.
+#[test]
+fn a_cancel_nobody_answers_in_a_transaction_does_not_say_it_was_rolled_back() {
+    let mut h = Harness::connected(Lang::En);
+    h.ctrl('e');
+    h.tab_db(0, DbEvent::Block(true));
+    h.tab_db(0, DbEvent::TxOpen(true));
+    h.ctrl('c');
+    h.advance(CANCEL_GRACE);
+    let status = h.status(260, 30);
+    let said = "Whether the statement stopped and the open transaction was rolled back could not be confirmed";
+    assert!(status.contains(said), "{status}");
 }
 
 /// A cancel the server took whose statement then rolls back for long, saying nothing (a large

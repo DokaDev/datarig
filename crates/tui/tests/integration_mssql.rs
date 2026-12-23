@@ -2557,6 +2557,22 @@ async fn an_import_puts_in_every_row_or_none() {
     dropped_after(&url, &p, test).await;
 }
 
+/// A line that hangs (#1106). Makes tables `dbo.zz_hung_<pid>_…` and drops them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_on_a_line_that_hangs_is_closed() {
+    let Some(url) = url("a_connection_on_a_line_that_hangs_is_closed") else { return };
+    let _schema = SCHEMA.write().await;
+    let p = format!("zz_hung_{}_", std::process::id());
+    let im = imports(&url);
+    let words = import_live::hung::Words {
+        begin: "BEGIN TRANSACTION",
+        wait_briefly: "SET LOCK_TIMEOUT 1000",
+        minute: "WAITFOR DELAY '00:01:00'",
+        gives_up: Duration::from_secs(35),
+    };
+    dropped_after(&url, &p, import_live::hung::is_closed(&im, &words, &p)).await;
+}
+
 /// What a table of SQL Server's may do to the rows of an import: a key that leaves some out, a
 /// trigger made after the check, identity numbers, partitions. Makes tables `dbo.zz_all_<pid>_…`, a
 /// partition function and a scheme, and drops them.

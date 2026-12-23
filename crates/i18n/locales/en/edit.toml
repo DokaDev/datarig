@@ -163,6 +163,7 @@
 "edit.applied" = { one = "Applied {count} change", other = "Applied {count} changes" }
 "edit.applied_kept" = { one = "Applied {count} change; not committed yet", other = "Applied {count} changes; not committed yet" }
 "edit.applied_gone" = "The transaction was rolled back; the applied changes are gone"
+"edit.applied_session" = "The session ended before a commit of its transaction was confirmed; re-run the query to see the table"
 "edit.applied_unknown" = "The transaction ended without the app knowing how; re-run the query to see the table"
 "edit.applied_savepoint" = "A savepoint statement ran; re-run the query to see the table"
 "edit.failed.changed" = "{row} · was changed or deleted since it was read. Nothing was applied. Re-run the query to see the current values."

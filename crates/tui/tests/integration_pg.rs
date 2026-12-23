@@ -3879,6 +3879,25 @@ async fn an_import_puts_in_every_row_or_none() {
     import_live::run::all_or_none(&im, &words, "t_").await;
 }
 
+/// A line that hangs, and one that does not (#1106). Makes schema `zz_it_hung_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_on_a_line_that_hangs_is_closed() {
+    let Some(url) = pg_url("a_connection_on_a_line_that_hangs_is_closed") else { return };
+    let s = format!("zz_it_hung_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    let words = import_live::hung::Words {
+        begin: "BEGIN",
+        wait_briefly: "SET lock_timeout = '1s'",
+        minute: "SELECT pg_sleep(60)",
+        gives_up: Duration::from_secs(3),
+    };
+    import_live::hung::is_closed(&im, &words, "t_").await;
+    import_live::hung::postgres_cancels(&im, &words, "t_").await;
+    import_live::hung::postgres_on_a_good_line(&im, &words, "t_").await;
+}
+
 /// What a table of PostgreSQL's may do to the rows of an import: a trigger or a rule that leaves some
 /// out, a commit that is refused, partitions, a value stored as another one. Makes schema
 /// `zz_it_rules_<pid>`.

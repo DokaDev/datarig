@@ -6,7 +6,7 @@
 
 use crate::connect::db_error;
 use crate::tls::PgTls;
-use datarig_core::driver::{DbError, DbEvent};
+use datarig_core::driver::{DbError, DbEvent, Kept};
 use datarig_core::fault::Fault;
 use datarig_core::transport::{BoxedStream, DialError, DialerRef};
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc::WeakUnboundedSender;
 use tokio::sync::watch;
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio_postgres::config::Host;
 use tokio_postgres::{CancelToken, Config, Settled};
 
@@ -77,11 +78,18 @@ pub const CANCEL_DIAL: Duration = Duration::from_secs(10);
 
 /// How long the server is given to close a user's cancel's connection once the request is sent
 /// (it does so once it has passed the cancel on to the session): until then [`Hold::hold`]
-/// waits, so a cancel on its way does not land on what the session runs next. Past it, the
-/// session goes on, and says the cancel was not confirmed ([`DbEvent::CancelUnconfirmed`]): it
-/// may still stop what runs next, which then fails as the server says (an undo of a savepoint
+/// waits, so a cancel on its way does not land on what the session runs next. Past it, a statement
+/// that has not answered either is given up with its connection ([`Unsent::hand_over`]). One that
+/// has: the session goes on, and says the cancel was not confirmed ([`DbEvent::CancelUnconfirmed`]):
+/// it may still stop what runs next, which then fails as the server says (an undo of a savepoint
 /// of the session's own is sent again).
 pub(crate) const CANCEL_SETTLE: Duration = Duration::from_secs(10);
+
+/// How often, and for how long, a cancel is sent again once its connection was closed under a
+/// statement that had not answered ([`Cancel::send_again`]). A try takes no longer than the time
+/// to the next one.
+const AGAIN_EVERY: Duration = Duration::from_secs(5);
+const AGAIN_FOR: Duration = Duration::from_secs(60);
 
 /// What a session needs to ask the server to cancel its running statement.
 #[derive(Clone)]
@@ -99,6 +107,8 @@ pub(crate) struct Cancel {
     /// Where the session's events go: told when a user's cancel was not confirmed. Weak: the
     /// canceller outlives the session, whose channel must close with it.
     pub(crate) events: Option<WeakUnboundedSender<DbEvent>>,
+    /// Whether the session's profile is still there.
+    pub(crate) kept: Kept,
 }
 
 /// Holds the user's cancels back while the session runs statements a cancel must not land on:
@@ -193,39 +203,71 @@ impl Drop for Held<'_> {
 
 impl Cancel {
     pub(crate) fn new(token: CancelToken, route: Option<Route>, tls: PgTls) -> Self {
-        Self { token, route, tls, unsent: Unsent::default(), hold: Arc::default(), settle: CANCEL_SETTLE, events: None }
+        Self {
+            token,
+            route,
+            tls,
+            unsent: Unsent::default(),
+            hold: Arc::default(),
+            settle: CANCEL_SETTLE,
+            events: None,
+            kept: Kept::default(),
+        }
     }
 
-    /// Send a cancel request (directly, or through the route), within [`CANCEL_DIAL`]; why it
-    /// could not be sent.
-    pub(crate) async fn send(&self) -> Result<(), DbError> {
-        self.send_if(|| true, false).await.map(|_| ())
+    /// Send a cancel request (directly, or through the route), within [`CANCEL_DIAL`]: whether
+    /// the server was seen to take it in, or why it could not be sent.
+    pub(crate) async fn send(&self) -> Result<Settled, DbError> {
+        self.send_if(|| true).await
+    }
+
+    /// Send it again every [`AGAIN_EVERY`], [`AGAIN_FOR`] at most, until the server takes it in:
+    /// PostgreSQL does not look whether the client of a running statement is still there, so the
+    /// statement keeps its locks until it ends, and only a cancel ends it sooner. For a statement
+    /// that had not answered when its connection was closed. The connection asks nothing any more,
+    /// so there is nothing else a late cancel could stop: the key in it is that session's alone (of
+    /// a pooler's client: gone with the client). A try that fails says nothing. It ends with the
+    /// profile, and with the app.
+    pub(crate) async fn send_again(self) {
+        let tries = async {
+            let began = Instant::now();
+            let mut beat = tokio::time::interval_at(began + AGAIN_EVERY, AGAIN_EVERY);
+            beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                beat.tick().await;
+                if began.elapsed() > AGAIN_FOR
+                    || matches!(tokio::time::timeout(AGAIN_EVERY, self.send()).await, Ok(Ok(Settled::Closed)))
+                {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = self.kept.clone().gone() => {}
+            () = tries => {}
+        }
     }
 
     /// [`Cancel::send`], unless `still` no longer holds once its stream is open. A cancel
     /// request names no statement, and a tunnel may take its time: by then another run may be
-    /// at the server. `settle`: once sent, it returns only when the server closed the cancel's
+    /// at the server. Once sent, it returns only when the server closed the cancel's
     /// connection, or after [`Cancel::settle`]: until then the server may not have passed it on,
     /// and it may still land on what the session sends next. Whether the server was seen to take
-    /// it in (always, without `settle`).
-    async fn send_if(&self, still: impl Fn() -> bool, settle: bool) -> Result<Settled, DbError> {
+    /// it in.
+    async fn send_if(&self, still: impl Fn() -> bool) -> Result<Settled, DbError> {
         let (told, sent) = futures::channel::oneshot::channel();
-        let settle = settle.then_some(tokio_postgres::Settle { sent: told, within: self.settle });
+        let settle = tokio_postgres::Settle { sent: told, within: self.settle };
         let sending = async {
-            let sent = match (&self.route, settle) {
-                (None, _) if !still() => return Ok(Settled::Closed),
-                (None, None) => self.token.cancel_query(self.tls.clone()).await.map(|()| Settled::Closed),
-                (None, Some(settle)) => self.token.cancel_query_settled(self.tls.clone(), settle).await,
-                (Some(route), settle) => {
+            let sent = match &self.route {
+                None if !still() => return Ok(Settled::Closed),
+                None => self.token.cancel_query_settled(self.tls.clone(), settle).await,
+                Some(route) => {
                     let handshake = self.tls.to(route.name()).map_err(|e| DbError::Tls(e.0))?;
                     let stream = route.dial(CANCEL_DIAL).await?;
                     if !still() {
                         return Ok(Settled::Closed);
                     }
-                    match settle {
-                        None => self.token.cancel_query_raw(stream, handshake).await.map(|()| Settled::Closed),
-                        Some(settle) => self.token.cancel_query_raw_settled(stream, handshake, settle).await,
-                    }
+                    self.token.cancel_query_raw_settled(stream, handshake, settle).await
                 }
             };
             sent.map_err(|e| db_error(&e))
@@ -250,7 +292,8 @@ impl Cancel {
     /// The user's cancel ([`Cancel::send`]), asked during the session's request `request`
     /// ([`Unsent::request`], taken when the user asked). One that could not be sent is noted for
     /// that request ([`Unsent`]): the session must not wait for a statement it cannot stop. One
-    /// the server was not seen to take in ([`Cancel::settle`]) is said
+    /// the server was not seen to take in ([`Cancel::settle`]) goes to the statement that still waits
+    /// for its answer ([`Unsent::hand_over`]); with none, it is said
     /// ([`DbEvent::CancelUnconfirmed`]): it may still stop what the session runs next.
     /// `still`: whether the run it is for is still the one at the server.
     /// While cancels are held ([`Hold`]) it is not sent.
@@ -260,8 +303,11 @@ impl Cancel {
             return;
         }
         let hold = self.hold.clone();
-        match self.send_if(|| still() && !hold.held(), true).await {
+        let asked = Instant::now();
+        match self.send_if(|| still() && !hold.held()).await {
             Ok(Settled::Closed) => {}
+            // The statement does not answer either: the session closes its connection and says so.
+            Ok(Settled::Unknown) if self.unsent.hand_over(request, asked + self.settle, self.settle).await => {}
             // It may still stop what runs next: said, and the session goes on.
             Ok(Settled::Unknown) => {
                 if let Some(events) = self.events.as_ref().and_then(WeakUnboundedSender::upgrade) {
@@ -281,11 +327,54 @@ impl Cancel {
 pub(crate) struct Unsent {
     request: Arc<AtomicU64>,
     noted: Arc<watch::Sender<Option<(u64, DbError)>>>,
+    /// The wait for a statement's answer the session is in ([`Waiting`]; 0: none), and how many
+    /// there were.
+    waiting: Arc<watch::Sender<u64>>,
+    waits: Arc<AtomicU64>,
+    /// The wait a cancel was not taken in during, and for how long ([`Unsent::hand_over`]).
+    unanswered: Arc<watch::Sender<Option<(u64, Duration)>>>,
+}
+
+/// The session waits for the answer of a statement a cancel stops, while this lives.
+pub(crate) struct Waiting {
+    unsent: Unsent,
+    number: u64,
+}
+
+impl Waiting {
+    /// Resolves once a cancel asked during this wait was not taken in by the server within the
+    /// time it returns.
+    pub(crate) async fn not_answered(&self) -> Duration {
+        let mut unanswered = self.unsent.unanswered.subscribe();
+        loop {
+            let now = *unanswered.borrow_and_update();
+            if let Some((_, waited)) = now.filter(|(wait, _)| *wait == self.number) {
+                self.unsent.unanswered.send_replace(None);
+                return waited;
+            }
+            // The sender lives as long as `self`: this does not end.
+            if unanswered.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.unsent.waiting.send_replace(0);
+    }
 }
 
 impl Default for Unsent {
     fn default() -> Self {
-        Self { request: Arc::default(), noted: Arc::new(watch::channel(None).0) }
+        Self {
+            request: Arc::default(),
+            noted: Arc::new(watch::channel(None).0),
+            waiting: Arc::new(watch::channel(0).0),
+            waits: Arc::default(),
+            unanswered: Arc::new(watch::channel(None).0),
+        }
     }
 }
 
@@ -303,6 +392,33 @@ impl Unsent {
     /// A cancel asked during request `request` could not be sent (`why`).
     fn note(&self, request: u64, why: DbError) {
         self.noted.send_replace(Some((request, why)));
+    }
+
+    /// The session waits for a statement's answer from now on.
+    pub(crate) fn wait(&self) -> Waiting {
+        let number = self.waits.fetch_add(1, Ordering::SeqCst) + 1;
+        self.waiting.send_replace(number);
+        Waiting { unsent: self.clone(), number }
+    }
+
+    /// A cancel asked during request `request` was not seen to be taken in by the server. Whether the
+    /// session, still waiting for the statement's answer at `until` (`waited` after it was asked),
+    /// took that over: `false` when it waits for none, or the answer came first. Until then the
+    /// answer may come: a cancel whose own connection broke may have arrived all the same.
+    async fn hand_over(&self, request: u64, until: Instant, waited: Duration) -> bool {
+        let mut waiting = self.waiting.subscribe();
+        let wait = *waiting.borrow_and_update();
+        if wait == 0 || request != self.request() {
+            return false;
+        }
+        if tokio::time::timeout_at(until, waiting.wait_for(|now| *now != wait)).await.is_ok() {
+            return false;
+        }
+        self.unanswered.send_replace(Some((wait, waited)));
+        // The sender lives as long as `self`: this fails never.
+        let _ = waiting.wait_for(|now| *now != wait).await;
+        // Taken by the wait it was for, or still there.
+        !self.unanswered.send_if_modified(|u| u.take_if(|(w, _)| *w == wait).is_some())
     }
 
     /// Resolves, with the reason, once a cancel asked during the current request could not be

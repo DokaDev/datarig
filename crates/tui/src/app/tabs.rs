@@ -632,6 +632,8 @@ pub enum TxEnd {
     /// It ended, and the app cannot tell how (a `PREPARE TRANSACTION`, a procedure that ended
     /// it, a commit whose answer never came).
     Unknown,
+    /// Its session ended first: the server rolls it back once it sees that.
+    Session,
 }
 
 pub struct Tab {
@@ -1145,10 +1147,10 @@ impl Tab {
         self.exec.tx_open = false;
         self.apply_unanswered();
         // The server rolls the user's transaction back when its session ends.
-        self.block_ended(TxEnd::RolledBack);
-        // So it did the one an Apply left open whose opening was not reported yet (the Apply's
+        self.block_ended(TxEnd::Session);
+        // So it does the one an Apply left open whose opening was not reported yet (the Apply's
         // answer comes first).
-        self.applied_gone(datarig_i18n::Label::EditAppliedGone);
+        self.applied_gone(datarig_i18n::Label::EditAppliedSession);
         self.exec.ending = None;
         self.exec.autocommit_off = false;
         self.exec.isolation = None;

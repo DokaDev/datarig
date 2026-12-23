@@ -182,7 +182,7 @@ pub const QUIT_GRACE: Duration = Duration::from_secs(3);
 /// is marked cancelled anyway, and the tab's connection is closed (the server cancels and rolls
 /// back on its own; the next run connects again). The driver decides when to give a statement
 /// up (MySQL: a kill not sent, or refused or taken while rows keep coming, at most some 20 s;
-/// PostgreSQL: a cancel that cannot be sent, 10 s), and while it waits for a statement the
+/// PostgreSQL: a cancel that cannot be sent, or that neither the server nor the statement answers, 10 s), and while it waits for a statement the
 /// server stops (a long rollback, saying nothing) or will not stop (a refused cancel of a
 /// statement that sends nothing) it says so every few seconds ([`DbEvent::Stopping`],
 /// [`DbEvent::CancelRefused`]), each of which counts as a word: this bound is well past all of

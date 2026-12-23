@@ -14,7 +14,7 @@
 "tx.rollback_failed" = "롤백 실패: {error}"
 "tx.only_rollback" = "트랜잭션이 실패한 상태라 롤백만 할 수 있습니다 ({key})"
 "tx.idle_timeout" = "트랜잭션이 너무 오래 유휴 상태여서 서버가 세션을 끝내고 롤백했습니다: {error}"
-"tx.lost" = "열려 있던 트랜잭션은 서버가 롤백합니다"
+"tx.lost" = "서버는 연결이 끊긴 것을 알면 열려 있던 트랜잭션을 롤백합니다"
 "tx.server_rolled_back" = "서버가 트랜잭션 전체를 롤백했습니다 (교착 상태 또는 잠금 대기 시간 초과). 변경 {count}건이 사라졌습니다"
 "tx.committed_implicitly" = "{step}번째 문장이 열린 트랜잭션을 암묵적으로 커밋했습니다. 변경 {count}건이 반영되었습니다"
 "tx.closed_unknown" = "서버 코드가 실패하는 중에 트랜잭션이 끝났습니다. 변경이 반영되었는지 알 수 없으니 데이터를 확인하세요"
