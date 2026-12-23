@@ -172,8 +172,9 @@ transaction included, and the server then says what it stopped.
   entry, "Apply (3 changes)".
 - Until the transaction ends the result shows `applied · not committed`. A commit keeps the
   values shown (`applied · re-run to refresh`).
-- A rollback (yours, the idle rollback, the server's, a lost connection) drops them: "The
-  transaction was rolled back; the applied changes are gone". A transaction that ended in a way
+- A rollback (yours, the idle rollback, the server's) drops them: "The
+  transaction was rolled back; the applied changes are gone". So does the end of the session: "The
+  session ended before a commit of its transaction was confirmed". A transaction that ended in a way
   the app cannot tell (a `PREPARE TRANSACTION`, a procedure) drops them too.
 - A `SAVEPOINT`, `RELEASE` or `ROLLBACK TO` you run drops them as well ("A savepoint statement
   ran; re-run the query to see the table").

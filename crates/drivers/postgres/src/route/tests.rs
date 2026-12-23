@@ -142,3 +142,78 @@ async fn the_hold_waits_until_the_server_took_a_cancel_in() {
     drop(client);
     let _ = conn.await;
 }
+
+/// A server that nothing reaches: how often it was dialled, and since when.
+struct Nowhere(std::sync::Mutex<Vec<Duration>>, Instant);
+
+impl datarig_core::transport::Dialer for Nowhere {
+    fn dial(&self, _: &str, _: u16) -> futures::future::BoxFuture<'static, Result<BoxedStream, DialError>> {
+        self.0.lock().unwrap().push(self.1.elapsed());
+        Box::pin(std::future::pending())
+    }
+}
+
+/// A cancel is sent again every five seconds for a minute, one try at a time, and not once the
+/// profile is gone.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_is_sent_again_for_a_minute_or_until_the_profile_is_gone() {
+    let mut cfg = Config::new();
+    cfg.host("db.test").user("u").ssl_mode(tokio_postgres::config::SslMode::Disable);
+    // A session of a server that is not there: it only says which session a cancel is for.
+    let (ours, mut theirs) = tokio::io::duplex(1024);
+    let server = async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _ = theirs.read(&mut [0; 1024]).await.unwrap();
+        // AuthenticationOk, BackendKeyData, ReadyForQuery.
+        let words = b"R\0\0\0\x08\0\0\0\0K\0\0\0\x0c\0\0\0\x01\0\0\0\x02Z\0\0\0\x05I";
+        theirs.write_all(words).await.unwrap();
+    };
+    let (session, ()) = tokio::join!(cfg.connect_raw(ours, tokio_postgres::NoTls), server);
+    let (client, _conn) = session.expect("a session");
+    let tls = PgTls::new(datarig_core::tls::TlsSettings::plain());
+    for deleted in [false, true] {
+        let nowhere = Arc::new(Nowhere(Default::default(), Instant::now()));
+        let route = route(&cfg, DialerRef(nowhere.clone())).expect("a route");
+        let mut cancel = Cancel::new(client.cancel_token(), Some(route), tls.clone());
+        let keep = datarig_core::driver::Keep::default();
+        cancel.kept = keep.kept();
+        let again = tokio::spawn(cancel.send_again());
+        if deleted {
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            drop(keep);
+        }
+        again.await.unwrap();
+        let tries: Vec<u64> = nowhere.0.lock().unwrap().iter().map(Duration::as_secs).collect();
+        let all: Vec<u64> = (1..=12).map(|n| n * 5).collect();
+        let (most, end) = if deleted { (2, 12) } else { (12, 65) };
+        assert!(tries.len() <= most && tries == all[..tries.len()] && tries.len() + 1 >= most, "{tries:?}");
+        assert!(nowhere.1.elapsed() <= Duration::from_secs(end), "{:?}", nowhere.1.elapsed());
+    }
+}
+
+/// A cancel the server was not seen to take in ends the wait for the statement's answer only once
+/// its whole time is over, and says nothing to a statement that answered before, or to a later one.
+#[tokio::test(start_paused = true)]
+async fn a_statement_has_the_whole_time_to_answer_a_cancel() {
+    let (unsent, most) = (Unsent::default(), Duration::from_secs(10));
+    let hand_over = |unsent: &Unsent| {
+        let unsent = unsent.clone();
+        tokio::spawn(async move { unsent.hand_over(unsent.request(), Instant::now() + most, most).await })
+    };
+    assert!(!hand_over(&unsent).await.unwrap(), "nothing waits");
+
+    let (began, waiting) = (Instant::now(), unsent.wait());
+    let told = hand_over(&unsent);
+    assert_eq!(waiting.not_answered().await, most);
+    assert_eq!(began.elapsed().as_secs(), 10);
+    drop(waiting);
+    assert!(told.await.unwrap());
+
+    let waiting = unsent.wait();
+    let told = hand_over(&unsent);
+    assert!(tokio::time::timeout(Duration::from_secs(9), waiting.not_answered()).await.is_err());
+    drop(waiting);
+    let next = unsent.wait();
+    assert!(!told.await.unwrap(), "it answered");
+    assert!(tokio::time::timeout(Duration::from_secs(60), next.not_answered()).await.is_err());
+}

@@ -9,9 +9,13 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
+use tokio::time::Instant;
+use tokio_postgres::Settled;
 
-/// How long closing a session waits for the server to take the cancel request.
-const CANCEL_WAIT: Duration = Duration::from_secs(2);
+/// The longest closing a session takes: the server is given this long to take the cancel request
+/// of a running statement in, to answer what it still owes, and to be told goodbye. The connection
+/// is closed then, whatever it waits for: on a line that hangs none of it ever comes.
+pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// What the session task does next.
 pub(crate) enum Next {
@@ -29,6 +33,16 @@ pub(crate) enum Closed {
     /// A cancel of the running statement could not reach the server (the reason): the
     /// connection was closed.
     CancelNotSent(DbError),
+    /// The user's cancel was sent, and within this time neither did the server take it in nor did
+    /// the statement answer: the connection was closed.
+    CancelNotAnswered(Duration),
+}
+
+impl Closed {
+    /// The session closed its connection because a cancel did not get through.
+    pub(crate) fn by_cancel(&self) -> bool {
+        matches!(self, Closed::CancelNotSent(_) | Closed::CancelNotAnswered(_))
+    }
 }
 
 pub(crate) struct Link {
@@ -41,6 +55,31 @@ pub(crate) struct Link {
     conn: AbortHandle,
     /// The user's cancels that could not be sent (a session that cancels its statements).
     unsent: Option<Unsent>,
+    /// When the session began to close.
+    closing: Option<Instant>,
+    /// The cancel of a statement that had not answered when its connection was closed, and that
+    /// the server was not seen to take in: sent again for a while ([`Cancel::send_again`]).
+    again: Option<Cancel>,
+}
+
+/// The session is over: its connection ends by itself once everything asked on it was answered,
+/// or is closed after [`CLOSE_WAIT`]. Nothing waits for this.
+impl Drop for Link {
+    fn drop(&mut self) {
+        let (conn, ended, again) = (self.conn.clone(), self.ended.take(), self.again.take());
+        let until = self.closing.unwrap_or_else(Instant::now) + CLOSE_WAIT;
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return conn.abort() };
+        runtime.spawn(async move {
+            let answered = match ended {
+                Some(ended) => matches!(tokio::time::timeout_at(until, ended).await, Ok(Ok(DbError::Closed))),
+                None => false,
+            };
+            conn.abort();
+            if let Some(cancel) = again.filter(|_| !answered) {
+                cancel.send_again().await;
+            }
+        });
+    }
 }
 
 impl Link {
@@ -50,12 +89,18 @@ impl Link {
         conn: AbortHandle,
         unsent: Option<Unsent>,
     ) -> Self {
-        Self { rx, queued: VecDeque::new(), ended: Some(ended), conn, unsent }
+        Self { rx, queued: VecDeque::new(), ended: Some(ended), conn, unsent, closing: None, again: None }
     }
 
     /// Close the connection at once (a read that cannot be trusted to end).
     pub(crate) fn close(&self) {
         self.conn.abort();
+    }
+
+    /// Close the connection under a statement `cancel` did not stop.
+    fn give_up(&mut self, cancel: &Cancel) {
+        self.conn.abort();
+        self.again = Some(cancel.clone());
     }
 
     /// Put `cmd` first in line (it ended an open portal and is processed next).
@@ -106,8 +151,9 @@ impl Link {
     /// closed rather than waited on or read on in the background. The statement may still run
     /// to its end (and commit outside a transaction block); the server rolls an open block back
     /// once it notices the closed connection. Closing the session does so when its own cancel
-    /// does not go out; a request of the statement `cancel` stops comes back with
-    /// `Closed::CancelNotSent` when the user's cancel could not be sent.
+    /// is not taken in; a request of the statement `cancel` stops comes back with
+    /// `Closed::CancelNotSent` when the user's cancel could not be sent, and with
+    /// `Closed::CancelNotAnswered` when the server was not seen to take it in either.
     pub(crate) async fn guard<T>(
         &mut self,
         cancel: Option<&Cancel>,
@@ -122,6 +168,14 @@ impl Link {
             }
         };
         tokio::pin!(not_sent);
+        let waiting = unsent.as_ref().map(Unsent::wait);
+        let not_answered = async {
+            match &waiting {
+                Some(waiting) => waiting.not_answered().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(not_answered);
         loop {
             // What is watched beside the request is polled first: a request may be ready poll
             // after poll while its answer streams in, and the close or the failed cancel must
@@ -131,17 +185,22 @@ impl Link {
                 cmd = self.rx.recv() => match cmd {
                     Some(c) => self.queued.push_back(c),
                     None => {
+                        self.closing = Some(Instant::now());
                         if let Some(c) = cancel
-                            && !matches!(tokio::time::timeout(CANCEL_WAIT, c.send()).await, Ok(Ok(())))
+                            && !matches!(tokio::time::timeout(CLOSE_WAIT, c.send()).await, Ok(Ok(Settled::Closed)))
                         {
-                            self.conn.abort();
+                            self.give_up(c);
                         }
                         return Err(Closed::Ui);
                     }
                 },
                 why = &mut not_sent => {
-                    self.conn.abort();
+                    self.give_up(cancel.expect("only a cancel can fail"));
                     return Err(Closed::CancelNotSent(why));
+                }
+                waited = &mut not_answered => {
+                    self.give_up(cancel.expect("only a cancel can go unanswered"));
+                    return Err(Closed::CancelNotAnswered(waited));
                 }
                 out = &mut request => return Ok(out),
             }

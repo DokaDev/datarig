@@ -2588,6 +2588,23 @@ async fn an_import_puts_in_every_row_or_none() {
     import_live::run::all_or_none(&im, &words, "t_").await;
 }
 
+/// A line that hangs (#1106). Makes schema `zz_it_hung_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_on_a_line_that_hangs_is_closed() {
+    let Some((url, admin)) = urls("a_connection_on_a_line_that_hangs_is_closed") else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_hung_{}", std::process::id());
+    let undo = [format!("DROP DATABASE IF EXISTS {s}")];
+    let _made = Made::make(&admin, &[format!("CREATE DATABASE {s} CHARACTER SET utf8mb4")], &undo).await;
+    let words = import_live::hung::Words {
+        begin: "START TRANSACTION",
+        wait_briefly: "SET SESSION innodb_lock_wait_timeout = 1",
+        minute: "SELECT SLEEP(60)",
+        gives_up: Duration::from_secs(3),
+    };
+    import_live::hung::is_closed(&imports(&admin, &s, maria, &[]), &words, "t_").await;
+}
+
 /// The query for an import whose commit had no answer, where no key tells: a user who may not see the import's
 /// session gets no 0, which would say that it has ended. Makes schema `zz_it_see_<pid>` and two users.
 #[tokio::test(flavor = "multi_thread")]

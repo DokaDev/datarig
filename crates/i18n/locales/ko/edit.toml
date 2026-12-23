@@ -161,6 +161,7 @@
 "edit.applied" = "변경 {count}건을 적용했습니다"
 "edit.applied_kept" = "변경 {count}건을 적용했습니다(커밋 전)"
 "edit.applied_gone" = "트랜잭션이 롤백되어 적용한 변경이 사라졌습니다"
+"edit.applied_session" = "트랜잭션의 커밋을 확인하기 전에 세션이 끝났습니다. 테이블을 보려면 쿼리를 다시 실행하세요"
 "edit.applied_unknown" = "트랜잭션이 어떻게 끝났는지 알 수 없습니다. 테이블을 보려면 쿼리를 다시 실행하세요"
 "edit.applied_savepoint" = "세이브포인트 문이 실행되었습니다. 테이블을 보려면 쿼리를 다시 실행하세요"
 "edit.failed.changed" = "{row} · 읽은 뒤에 바뀌었거나 삭제되었습니다. 아무것도 적용하지 않았습니다. 지금 값을 보려면 쿼리를 다시 실행하세요."

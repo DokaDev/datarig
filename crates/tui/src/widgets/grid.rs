@@ -187,7 +187,9 @@ impl ResultSet {
     /// gone, with the label that says why.
     pub fn tx_ended(&mut self, epoch: u64, end: crate::app::tabs::TxEnd) -> Option<datarig_i18n::Label> {
         if self.tx == Some(TxMark::InTx(epoch)) {
-            let rolled_back = end == crate::app::tabs::TxEnd::RolledBack;
+            use crate::app::tabs::TxEnd;
+            // One whose session ended is never committed either.
+            let rolled_back = matches!(end, TxEnd::RolledBack | TxEnd::Session);
             self.tx = Some(if rolled_back { TxMark::RolledBack } else { TxMark::Ended });
         }
         self.edit.tx_ended(epoch, end)

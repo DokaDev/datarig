@@ -214,6 +214,8 @@ pub enum ExtensionState {
 
 /// The connection of one profile.
 pub struct ProfileConn {
+    /// Goes with the profile, and with it what its closed sessions still ask of the server.
+    pub keep: datarig_core::driver::Keep,
     /// Whether the app said that the profile's server is another engine of its family than the
     /// one the profile names (once per profile while the app runs: kept across attempts).
     pub sibling_noticed: bool,
@@ -334,6 +336,7 @@ pub struct ProfileConn {
 impl ProfileConn {
     fn new() -> Self {
         Self {
+            keep: Default::default(),
             sibling_noticed: false,
             sibling_notice: None,
             options_refused_noticed: false,
@@ -383,8 +386,9 @@ impl ProfileConn {
     /// the language its sessions last said is kept.
     pub fn reset(&mut self) {
         let (generation, language) = (self.generation, self.language);
+        let keep = std::mem::take(&mut self.keep);
         *self = Self::new();
-        (self.generation, self.language) = (generation, language);
+        (self.generation, self.language, self.keep) = (generation, language, keep);
     }
 
     pub fn state(&self) -> NodeState {

@@ -741,15 +741,18 @@ impl From<Closed> for Stop {
         match closed {
             Closed::Ui => Stop::Closed,
             Closed::CancelNotSent(why) => Stop::Lost(DbError::CancelNotTaken(CancelFailure::NotSent(Box::new(why)))),
+            Closed::CancelNotAnswered(waited) => {
+                Stop::Lost(DbError::CancelNotTaken(CancelFailure::NotAnswered(waited)))
+            }
         }
     }
 }
 
 /// A request other than a run (a count, the allowlist's question) stopped by `closed`: after a
-/// cancel that could not be sent it still gets its one answer (`cancelled`) before the session
+/// cancel that did not get through it still gets its one answer (`cancelled`) before the session
 /// is lost; a session the UI closed answers nothing.
 fn unanswered(events: &UnboundedSender<DbEvent>, closed: Closed, cancelled: DbEvent) -> Stop {
-    if matches!(closed, Closed::CancelNotSent(_)) {
+    if closed.by_cancel() {
         let _ = events.send(cancelled);
     }
     Stop::from(closed)
@@ -2569,8 +2572,8 @@ async fn portal<'a>(
                 let fetched = match fetched {
                     Ok(fetched) => fetched,
                     Err(closed) => {
-                        // The user's cancel could not be sent: the fetch ends cancelled.
-                        if matches!(closed, Closed::CancelNotSent(_)) {
+                        // The user's cancel did not get through: the fetch ends cancelled.
+                        if closed.by_cancel() {
                             paged.fail(DbError::Cancelled, true);
                         }
                         return Err(Halted { stop: Stop::from(closed), reply: None });

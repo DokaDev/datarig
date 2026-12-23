@@ -1338,9 +1338,14 @@ fn under_manual_commit_the_transactions_end_decides_the_applied_changes() {
             _ => h.tab_db(0, DbEvent::Lost { error: DbError::Closed }),
         }
         assert!(edits(&h).applied.is_none(), "{how}: the original values show again");
+        // The server may not have rolled back yet when the session is only gone.
+        let (gone, label) = match how {
+            "lost" => ("The session ended before a commit of its transaction was", Label::EditAppliedSession),
+            _ => (gone, Label::EditAppliedGone),
+        };
         let status = h.status(120, 40);
         assert!(status.contains(gone), "{how}: {status}");
-        assert!(h.app.tab().exec.run.notes.iter().any(|n| n.msg == Label::EditAppliedGone.into()), "{how}");
+        assert!(h.app.tab().exec.run.notes.iter().any(|n| n.msg == label.into()), "{how}");
     }
 }
 
@@ -1537,7 +1542,7 @@ fn a_session_lost_before_the_kept_transaction_was_reported_drops_the_applied_cha
     assert!(applied(&h).tx.is_some());
     h.tab_db(0, DbEvent::Lost { error: DbError::Closed });
     assert!(edits(&h).applied.is_none(), "the original values show again");
-    assert!(h.app.tab().exec.run.notes.iter().any(|n| n.msg == Label::EditAppliedGone.into()));
+    assert!(h.app.tab().exec.run.notes.iter().any(|n| n.msg == Label::EditAppliedSession.into()));
 }
 
 /// The block an Apply ran in ended without the app knowing how (`PREPARE TRANSACTION`, a

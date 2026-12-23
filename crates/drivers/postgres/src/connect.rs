@@ -702,6 +702,7 @@ async fn run_session(
             let Some(events) = text else { return };
             let mut cancel = Cancel::new(client.cancel_token(), route.clone(), tls.clone());
             cancel.events = Some(unconfirmed);
+            cancel.kept = opts.kept.clone();
             let link = Link::new(rx, ended, conn, Some(cancel.unsent.clone()));
             if let Ok(mut g) = canceller.0.lock() {
                 *g = Some(cancel.clone());

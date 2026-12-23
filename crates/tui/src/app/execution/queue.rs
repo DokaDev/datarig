@@ -95,7 +95,8 @@ impl App {
         t.exec.generation = generation;
         t.exec.unsure();
         t.exec.state = SessionState::Lost;
-        t.exec.lost_tx = t.exec.tx_at_risk();
+        let tx = t.exec.tx_at_risk();
+        t.exec.lost_tx = tx;
         t.tx_reset();
         t.exec.paging = Paging::None;
         t.exec.resuming = None;
@@ -112,7 +113,8 @@ impl App {
             t.run_ended(true);
         }
         self.settle_run_hints(id);
-        self.tab_status(id, Notice::new(Label::QueryCancelUnanswered, Level::Warning));
+        let said = if tx { Label::QueryCancelUnansweredTx } else { Label::QueryCancelUnanswered };
+        self.tab_status(id, Notice::new(said, Level::Warning));
     }
 
     /// Cancel whatever runs or waits for its connection in any tab.

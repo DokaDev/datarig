@@ -1536,3 +1536,33 @@ async fn the_facts_say_not_checked_without_limits() {
         assert_eq!(facts.topology, Fact::Unknown(Why::NotChecked), "{role:?}: {facts:?}");
     }
 }
+
+/// The key a client cancels with ends with that client: a cancel sent again after it is gone (#1106)
+/// stops nothing, on whichever server connection the clients after it run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_of_a_client_that_is_gone_stops_nobody() {
+    let Some(url) = pooler_url("a_cancel_of_a_client_that_is_gone_stops_nobody") else { return };
+    let _pool = alone(&url).await;
+    let (gone, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.expect("connect");
+    let conn = tokio::spawn(conn);
+    let token = gone.cancel_token();
+    gone.simple_query("SELECT 1").await.expect("it ran on a server connection");
+    drop(gone);
+    let _ = conn.await;
+    // Every server connection of the pool runs something.
+    let mut others = Vec::new();
+    for _ in 0..3 {
+        others.push(Conn::open(&url, SessionRole::Query, false).await);
+    }
+    let slept = futures::future::join_all(others.iter_mut().map(|c| c.run(1, "SELECT pg_sleep(3)")));
+    let late = async {
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let _ = token.cancel_query(tokio_postgres::NoTls).await;
+        }
+    };
+    let (slept, ()) = tokio::join!(slept, late);
+    for ev in slept {
+        assert!(matches!(ev, DbEvent::Page { .. }), "{ev:?}");
+    }
+}
