@@ -53,7 +53,10 @@ and the grid shows each one as text: a blob as `0x` and its bytes in hexadecimal
 infinity as `Inf` or `-Inf`. So the blob `X'ABCD'` and the text `'0xABCD'` look alike, and so do
 the integer `1` and the text `'1'`. SQLite says what each value is as it is read, and datarig
 writes it as that, whatever its column's type: Copy as SQL and the SQL export write a blob as
-`X'…'`, an infinity as `9e999` or `-9e999`, a number bare and text as text. A filter by a value,
+`X'…'`, an infinity as `9e999` or `-9e999`, a number bare and text as text. JSON, copied or
+exported, has a number for an integer and a float and a string for text, `'5'` too; a blob and an
+infinity, which JSON has no value for, are strings of what the grid shows (`"0xABCD"`, `"Inf"`),
+and a `BOOLEAN` column gives the `1` and `0` it holds. A filter by a value,
 a cloned row and a row pasted from the grid's copy do too, where the column takes the value as
 it is (a blob into a `BLOB` column); elsewhere they refuse it and name its column. Text that is
 not UTF-8 is always refused: no SQL text holds it. A value changed but not applied is no value

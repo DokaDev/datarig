@@ -9,7 +9,7 @@
 //! NULL as an empty field and the empty string as `""`, JSON as `null` and `""`, SQL as `NULL`
 //! and `''`; TSV and Markdown show both as an empty cell / `NULL` as a word respectively.
 
-use crate::driver::{ArrayElement, ColumnMeta, ValueKind};
+use crate::driver::{ArrayElement, ColumnMeta, StorageClass, ValueKind};
 use crate::sql::dialect::Dialect;
 use stream::RowSink as _;
 
@@ -36,10 +36,11 @@ pub enum Kind {
     /// A date alone, as the text the driver gives (`2026-01-02`). Written as [`Kind::Text`] is in
     /// every format; kept apart so a dialect can write its own literal (SQL Server's typed one).
     Date,
-    /// An SQL literal of the dialect already, each value written by its own storage class
-    /// ([`SqlCells::class_literal`]) or by its column's kind ([`sql_value`]): written as it is
-    /// into SQL text, as [`Kind::Text`] is elsewhere. Only the writers of a copy or an export as
-    /// SQL take it, and only for a column whose every value they made so.
+    /// A literal of the format already, each value written by its own storage class or by its
+    /// column's kind: SQL of the dialect ([`SqlCells::class_literal`], [`sql_value`]) or JSON
+    /// ([`json_literal`]). Written as it is into SQL text and JSON, as [`Kind::Text`] is
+    /// elsewhere. Only the writers of a copy or an export as SQL or JSON take it, and only for a
+    /// column whose every value they made so.
     Literal,
 }
 
@@ -344,8 +345,22 @@ pub fn json(columns: &[Column], rows: &[Row]) -> String {
 
 /// A value of column `c` in [`json`].
 fn json_value(c: &Column, v: Option<&str>) -> String {
-    let Some(v) = v else { return "null".to_string() };
-    match c.kind {
+    v.map_or_else(|| "null".to_string(), |v| json_literal(c.kind, v, None))
+}
+
+/// Value `v` of a column of `kind` as a JSON literal, by its own storage class where the driver
+/// said it (SQLite, whose columns hold values of any class whatever their type): an integer or a
+/// real is a number, with the digits it is shown with, and everything else a string, text that
+/// spells a number too. A real JSON has no number for (`Inf`, `-Inf`) is a string of that text,
+/// as in a number column. With no class, by `kind` as [`json`] says.
+pub fn json_literal(kind: Kind, v: &str, class: Option<StorageClass>) -> String {
+    match class {
+        Some(StorageClass::Integer | StorageClass::Real) if json_number(v) => return v.to_string(),
+        Some(_) => return json_string(v),
+        None => {}
+    }
+    match kind {
+        Kind::Literal => v.to_string(),
         Kind::Number if json_number(v) => v.to_string(),
         Kind::Bool if v == "true" || v == "false" => v.to_string(),
         Kind::Array(e) => json_array(v, e).unwrap_or_else(|| json_string(v)),
