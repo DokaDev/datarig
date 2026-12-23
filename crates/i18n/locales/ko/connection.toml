@@ -309,7 +309,7 @@
 "tunnel_form.keys" = "Tab/↑↓ 이동 · Ctrl+T 테스트 · Ctrl+S 저장 · Esc 취소"
 "tunnel_form.section" = "SSH 터널"
 "tunnel_form.hint" = "이 터널을 선택한 프로필은 SSH 연결 하나를 공유합니다"
-"tunnel.save_as_with_source_change" = "비밀번호 저장 위치 변경을 먼저 저장한 뒤 이 SSH 터널을 프리셋으로 저장하세요"
+"tunnel.save_as_with_source_change" = "비밀번호 저장 방식 변경을 먼저 저장한 뒤 이 SSH 터널을 프리셋으로 저장하세요"
 "db.session_sql" = "세션 시작 SQL 문 {index}번이 실패했습니다: {error} ({sql})"
 "db.startup_refused" = "이 서버의 엔진은 해당 SQL 문을 시작 설정으로 허용하지 않습니다: {why}"
 "db.startup_read_only" = "이 서버의 엔진은 해당 SQL 문을 읽기 전용 프로필에서 실행할 수 없는 SQL 문으로 판단합니다: {what}"

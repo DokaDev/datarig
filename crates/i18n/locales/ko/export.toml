@@ -202,7 +202,7 @@
 "export.format.json_pretty" = "JSON (들여쓰기)"
 "export.format.markdown" = "Markdown 표"
 "export.format.html" = "HTML 표"
-"export.format.xlsx" = "엑셀 (.xlsx)"
+"export.format.xlsx" = "Excel (.xlsx)"
 "export.format.parquet" = "Parquet"
 "export.note.every" = "결과의 {count}행을 모두 불러왔습니다. 결과에서 바로 쓰며 서버에는 아무것도 보내지 않습니다."
 "export.note.fetched" = "지금까지 불러온 {count}행입니다(서버에 더 있음). 서버에는 아무것도 보내지 않습니다."
