@@ -562,6 +562,7 @@ fn column(c: RawColumn, f: &dyn Family, d: Dialect) -> StructureColumn {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     }
 }
 

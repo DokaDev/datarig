@@ -172,7 +172,11 @@ impl Imports<'_> {
         let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let sql = format(f.place.format);
         let target = Target::new(self.table(name), &f.structure, &f.columns, &*sql).unwrap();
-        let mapping = Mapping::by_place(rows[0].len(), &target);
+        let mut mapping = Mapping::by_place(rows[0].len(), &target);
+        // A table of more columns: the ones after the file's are left out.
+        if mapping.pairs().next().is_none() {
+            (0..rows[0].len()).for_each(|k| assert!(mapping.set(k, Some(k), &target), "{name}: column {k}"));
+        }
         let mut checker = Checker::new(f.place.dialect, &*sql, &target, &mapping, f.place.most_bytes).unwrap();
         let mut statements = Statements::new(&checker, &target);
         let mut all = Vec::new();

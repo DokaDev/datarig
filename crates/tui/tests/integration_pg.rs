@@ -4108,6 +4108,171 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
     assert_eq!(im.sql(&format!("SELECT n FROM {s}.numbered")).await, [[text(70)]]);
 }
 
+/// A column that is left out takes the default of its domain (#1104): read with the table, and compared like
+/// the table's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_knows_the_defaults_of_domains() {
+    use datarig_core::driver::ImportError;
+    use import_live::run::{rows, text};
+    let Some(url) = pg_url("an_import_knows_the_defaults_of_domains") else { return };
+    let s = format!("zz_it_dom_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    for sql in [
+        format!("CREATE SCHEMA {s}"),
+        format!("CREATE FUNCTION {s}.f() RETURNS text LANGUAGE sql AS $$ SELECT 'made'::text $$"),
+        format!("CREATE DOMAIN {s}.one AS text DEFAULT 'one'"),
+        format!("CREATE DOMAIN {s}.over AS {s}.one"),
+        format!("CREATE DOMAIN {s}.none AS {s}.one DEFAULT NULL"),
+        format!("CREATE DOMAIN {s}.calls AS {s}.one DEFAULT {s}.f()"),
+        // What a domain over it took when it was made stays.
+        format!("ALTER DOMAIN {s}.one SET DEFAULT 'two'"),
+    ] {
+        im.sql(&sql).await;
+    }
+    let columns = format!(
+        "a {s}.one, b {s}.over, c {s}.none, d {s}.calls, e {s}.one DEFAULT 'own', f {s}.one DEFAULT NULL, g {s}.one[]"
+    );
+    let table = async |t: &str| {
+        im.new_table(t).await;
+        let adds = columns.split(", ").map(|c| format!("ADD {c}")).collect::<Vec<_>>().join(", ");
+        im.sql(&format!("ALTER TABLE {s}.{t} {adds}")).await;
+    };
+    table("t").await;
+    let structure = im.facts("t").await.unwrap().structure;
+    let left_out: Vec<_> = structure.columns[2..].iter().map(|c| c.left_out().map(str::to_string)).collect();
+    let call = format!("{s}.f()");
+    let want = [
+        Some("'two'::text"),
+        Some("'one'::text"),
+        Some("NULL::text"),
+        Some(&*call),
+        Some("'own'::text"),
+        Some("NULL::text"),
+        None,
+    ];
+    assert_eq!(left_out, want.map(|d| d.map(str::to_string)));
+    assert!(
+        structure.columns[2..].iter().map(|c| c.default.is_some()).eq([false, false, false, false, true, true, false])
+    );
+    assert_eq!(im.import("t", &rows(3)).await, Ok(3));
+    let row = im.sql(&format!("SELECT a, b, c, d, e, f, g FROM {s}.t WHERE n = 3")).await;
+    assert_eq!(row, [[text("two"), text("one"), None, text("made"), text("own"), None, None]]);
+
+    // Another default, or another text of the function one calls: after the check, and under the rows.
+    let other = [
+        format!("ALTER DOMAIN {s}.over SET DEFAULT 'three'"),
+        format!("CREATE OR REPLACE FUNCTION {s}.f() RETURNS text LANGUAGE sql AS $$ SELECT 'other'::text $$"),
+        format!("ALTER DOMAIN {s}.over DROP DEFAULT"),
+        format!("CREATE OR REPLACE FUNCTION {s}.f() RETURNS text LANGUAGE sql AS $$ SELECT 'last'::text $$"),
+    ];
+    for (i, sql) in other.iter().enumerate() {
+        let t = format!("t{i}");
+        table(&t).await;
+        let (plan, statements) = im.ready(&t, &rows(3)).await;
+        let got = if i < 2 {
+            im.sql(sql).await;
+            im.run(plan, &statements).await
+        } else {
+            let mut going = im.start(plan).await;
+            going.send(&statements[0]).await;
+            going.settled().await;
+            im.sql(sql).await;
+            going.end(3).await;
+            going.answer().await
+        };
+        assert_eq!(im.nothing_in(&t, got).await.why, ImportError::TableChanged, "{sql}");
+    }
+}
+
+/// A user who may insert into some columns only cannot lock the table with `LOCK TABLE`: the import works,
+/// and what changes the table waits or is seen all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_needs_no_right_to_the_whole_table() {
+    use datarig_core::driver::ImportError;
+    use import_live::run::{ROWS, rows, text};
+    let Some(url) = pg_url("an_import_needs_no_right_to_the_whole_table") else { return };
+    let (s, user) = (format!("zz_it_some_{}", std::process::id()), format!("zz_it_user_{}", std::process::id()));
+    let undo = [format!("DROP SCHEMA IF EXISTS {s} CASCADE"), format!("DROP ROLE IF EXISTS {user}")];
+    let _undo = Undo(url.clone(), undo.to_vec());
+    let owner = imports(&url, &s, &[]);
+    owner.sql(&format!("CREATE SCHEMA {s}")).await;
+    owner.sql(&format!("CREATE ROLE {user} LOGIN PASSWORD 'zz-it-only'")).await;
+    owner.sql(&format!("GRANT USAGE ON SCHEMA {s} TO {user}")).await;
+    let (start, end) = (url.find("://").unwrap() + 3, url.rfind('@').unwrap());
+    let theirs = format!("{}{user}:zz-it-only{}", &url[..start], &url[end..]);
+    let im = imports(&theirs, &s, &[]);
+    let table = async |t: &str| {
+        owner.new_table(t).await;
+        owner.sql(&format!("ALTER TABLE {s}.{t} ADD w text DEFAULT 'left out'")).await;
+        owner.sql(&format!("GRANT SELECT, INSERT (n, v) ON {s}.{t} TO {user}")).await;
+    };
+    // Defaults that leave a trace when they run.
+    for sql in [
+        format!("CREATE SEQUENCE {s}.drawn"),
+        format!("CREATE TABLE {s}.log (at timestamptz)"),
+        format!(
+            "CREATE FUNCTION {s}.logs() RETURNS int LANGUAGE sql VOLATILE AS $$ INSERT INTO {s}.log VALUES (now()) RETURNING 1 $$"
+        ),
+        format!("GRANT USAGE ON SEQUENCE {s}.drawn TO {user}"),
+        format!("GRANT INSERT, SELECT ON {s}.log TO {user}"),
+    ] {
+        owner.sql(&sql).await;
+    }
+    let traces = async || {
+        let sql = format!("SELECT (SELECT is_called FROM {s}.drawn), (SELECT count(*) FROM {s}.log)");
+        owner.sql(&sql).await.remove(0)
+    };
+    let trigger = |t: &str| {
+        format!(
+            "CREATE TRIGGER g BEFORE INSERT ON {s}.{t} FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()"
+        )
+    };
+    let file = rows(ROWS);
+    table("t").await;
+    owner.sql(&format!("ALTER TABLE {s}.t ADD d int DEFAULT nextval('{s}.drawn'), ADD l int DEFAULT {s}.logs()")).await;
+    owner.sql(&format!("TRUNCATE {s}.log")).await;
+    owner.sql(&format!("ALTER SEQUENCE {s}.drawn RESTART")).await;
+    let (plan, statements) = im.ready("t", &file).await;
+    let mut going = im.start(plan).await;
+    going.settled().await;
+    // The plan that takes the lock ran none of them.
+    assert_eq!(traces().await, [text("false"), text(0)]);
+    // Before the first row: it waits for the import's lock.
+    let mut other = owner.session().await;
+    other.must("SET lock_timeout = '300ms'").await;
+    assert!(other.run(&trigger("t")).await.is_err());
+    for s in &statements {
+        going.send(s).await;
+    }
+    going.end(ROWS).await;
+    assert_eq!(going.answer().await, Ok(ROWS));
+    assert_eq!(im.rows_in("t").await, ROWS + 1);
+    assert_eq!(traces().await, [text("true"), text(ROWS)], "a row each, and no more");
+
+    table("late").await;
+    let (plan, statements) = im.ready("late", &file).await;
+    other.must(&trigger("late")).await;
+    let failure = im.nothing_in("late", im.run(plan, &statements).await).await;
+    assert_eq!(failure.why, ImportError::TableChanged);
+
+    // The plan's snapshot is older than its lock: not at a level that keeps it.
+    table("strict").await;
+    let strict = imports(&theirs, &s, &["SET default_transaction_isolation TO 'repeatable read'"]);
+    let failure = im.nothing_in("strict", strict.import("strict", &file).await).await;
+    assert_eq!(failure.why, ImportError::NotLocked);
+
+    // Without a right to insert the server says so.
+    owner.sql(&format!("CREATE TABLE {s}.none (n int, v text)")).await;
+    owner.sql(&format!("INSERT INTO {s}.none VALUES (0, 'before')")).await;
+    owner.sql(&format!("GRANT SELECT ON {s}.none TO {user}")).await;
+    let failure = im.nothing_in("none", im.import("none", &file).await).await;
+    assert!(
+        matches!(&failure.why, ImportError::Db(e) if format!("{e:?}").contains("permission denied")),
+        "{failure:?}"
+    );
+}
+
 /// A value the server alone can judge is compared with what it stored, whatever the session writes
 /// dates as, and the session starts as the profile says (#362). Makes schema `zz_it_back_<pid>`.
 #[tokio::test(flavor = "multi_thread")]

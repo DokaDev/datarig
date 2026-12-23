@@ -422,6 +422,7 @@ pub(crate) fn structure(conn: &Connection, schema: &str, table: &str) -> Result<
                 base_type: (strict && c.type_name.eq_ignore_ascii_case("ANY")).then(String::new),
                 money: None,
                 unpadded: false,
+                inherited_default: None,
             }
         })
         .collect();

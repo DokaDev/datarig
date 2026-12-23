@@ -335,6 +335,7 @@ fn structure(columns: &[&str], invisible: &[&str]) -> TableStructure {
             base_type: None,
             money: None,
             unpadded: false,
+            inherited_default: None,
         })
         .collect();
     s.primary_key =

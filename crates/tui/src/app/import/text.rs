@@ -117,7 +117,7 @@ impl App {
             Err(NotFilled::Type) => (label(Label::ImportTypeNotFilled), c.required()),
             Ok(()) if c.required() => (label(Label::ImportNeedsValue), true),
             Ok(()) if c.numbered() => (label(Label::ImportNumbered), false),
-            Ok(()) => match &c.column.column.default {
+            Ok(()) => match c.column.column.left_out() {
                 Some(d) => (self.text_of(Msg::ImportDefault { value: clip(&escape_controls(d), 40) }), false),
                 None => (label(Label::ImportFilledNull), false),
             },
@@ -466,6 +466,11 @@ impl App {
             ImportError::SessionChanged => l.say(Label::ImportSessionChanged, Look::Error),
             ImportError::NoRollback(engine) => {
                 l.say(Msg::ImportNoRollback { engine: escape_controls(engine) }, Look::Error)
+            }
+            ImportError::NotLocked => {
+                l.say(Label::ImportNotLocked, Look::Error);
+                l.blank();
+                l.say(Label::ImportNotLockedHelp, Look::Plain);
             }
             ImportError::TransactionGone => l.say(Label::ImportTransactionGone, Look::Error),
         }

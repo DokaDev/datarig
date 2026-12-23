@@ -2523,7 +2523,7 @@ async fn dropped_after(url: &str, p: &str, test: impl Future<Output = ()>) {
         format!("IF EXISTS (SELECT 1 FROM sys.{view} WHERE name = N'{p}{name}') DROP PARTITION {what} {p}{name}")
     };
     let (scheme, function) = (part("partition_schemes", "SCHEME", "ps"), part("partition_functions", "FUNCTION", "pf"));
-    setup(url, &[&tables, &scheme, &function]).await;
+    setup(url, &[&tables, &scheme, &function, &format!("DROP DEFAULT IF EXISTS dbo.{p}df")]).await;
     if let Err(why) = ended {
         std::panic::resume_unwind(why);
     }
@@ -2587,6 +2587,23 @@ async fn an_import_into_a_table_with_rules_of_its_own_puts_in_every_row_or_none(
         let (plan, statements) = im.ready(&format!("{p}fires"), &file).await;
         im.sql(&format!("CREATE TRIGGER dbo.{p}g ON dbo.{p}fires AFTER DELETE AS SET NOCOUNT ON")).await;
         let failure = im.nothing_in(&format!("{p}fires"), im.run(plan, &statements).await).await;
+        assert_eq!(failure.why, ImportError::TableChanged);
+
+        // A default of the old kind, bound to the column: what the column takes when it is left out.
+        im.new_table(&format!("{p}bound")).await;
+        im.sql(&format!("CREATE DEFAULT dbo.{p}df AS 'bound'")).await;
+        im.sql(&format!("ALTER TABLE dbo.{p}bound ADD w varchar(10) NULL")).await;
+        im.sql(&format!("EXEC sp_bindefault 'dbo.{p}df', 'dbo.{p}bound.w'")).await;
+        let (plan, statements) = im.ready(&format!("{p}bound"), &file).await;
+        let w = im.facts(&format!("{p}bound")).await.unwrap().structure.columns[2].clone();
+        assert_eq!((w.default.as_deref(), w.left_out()), (None, Some("'bound'")));
+        assert_eq!(im.run(plan.clone(), &statements).await, Ok(ROWS));
+        let taken = im.sql(&format!("SELECT DISTINCT w FROM dbo.{p}bound WHERE n > 0")).await;
+        assert_eq!(taken, [[text("bound")]]);
+        im.sql(&format!("DELETE FROM dbo.{p}bound WHERE n > 0")).await;
+        im.sql(&format!("EXEC sp_unbindefault 'dbo.{p}bound.w'")).await;
+        im.sql(&format!("DROP DEFAULT dbo.{p}df")).await;
+        let failure = im.nothing_in(&format!("{p}bound"), im.run(plan, &statements).await).await;
         assert_eq!(failure.why, ImportError::TableChanged);
 
         // A statement goes in only while the transaction is there: alone, it does nothing.

@@ -1,5 +1,6 @@
 //! The table a result's rows are, and how each of its rows is found again.
 
+use super::shown::needs_value;
 use super::sql::{ColumnInfo, EditSql, Exactness, Inexact, Offer};
 use crate::driver::keys::{NotInsertable, single_table};
 use crate::driver::structure::{
@@ -410,12 +411,8 @@ impl EditSource {
             Err(ReadOnly::NoIdentity)
         };
         let identity = identity()?;
-        let unshown_required = s
-            .columns
-            .iter()
-            .filter(|c| !shown(&c.name) && c.not_null && c.default.is_none() && c.fill == ColumnFill::Default)
-            .map(|c| c.name.clone())
-            .collect();
+        let unshown_required =
+            s.columns.iter().filter(|c| !shown(&c.name) && needs_value(c)).map(|c| c.name.clone()).collect();
         Ok(EditTarget {
             table: self.table.clone(),
             columns,

@@ -463,6 +463,7 @@ fn what_the_server_refused_is_on_screen_only() {
         (ImportError::Database { got: "other".into() }, "another database: other"),
         (ImportError::SessionChanged, "another user, time zone or limit"),
         (ImportError::NoRollback("MyISAM".into()), "MyISAM"),
+        (ImportError::NotLocked, "Either helps: the INSERT right on the whole table, or READ COMMITTED"),
         (ImportError::TransactionGone, "The server ended the transaction before every row was in."),
         (ImportError::Source, "The file is not the one that was checked any more"),
         (DbError::Server(server(secret)).into(), "The server refused rows 1 to 3 (lines 2 to 4):"),

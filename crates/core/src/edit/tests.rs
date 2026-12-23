@@ -40,6 +40,7 @@ fn scol(name: &str, not_null: bool) -> StructureColumn {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     }
 }
 

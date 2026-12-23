@@ -26,7 +26,7 @@ pub enum DefaultShown {
 /// Whether a new row must give column `c` a value: `NOT NULL`, no default expression, not
 /// numbered nor computed by the table.
 pub fn needs_value(c: &StructureColumn) -> bool {
-    c.not_null && c.default.is_none() && c.fill == ColumnFill::Default
+    c.not_null && c.left_out().is_none() && c.fill == ColumnFill::Default
 }
 
 /// What a new row's cell of column `c` left to its default shows, its default read as SQL of
@@ -39,7 +39,7 @@ pub fn default_shown(c: &StructureColumn, d: Dialect) -> DefaultShown {
     if needs_value(c) {
         return DefaultShown::Needed;
     }
-    let Some(sql) = c.default.as_deref() else { return DefaultShown::Null };
+    let Some(sql) = c.left_out() else { return DefaultShown::Null };
     let sql = d.insert_default(sql);
     let d = d.default_reading(sql);
     if d.draws_number(sql) {

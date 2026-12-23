@@ -37,6 +37,7 @@ use datarig_core::driver::structure::{
     StructureGroup, TableStructure, Trigger, TriggerEvent, TriggerTiming,
 };
 use datarig_core::sql::ident::mssql::quote_ident;
+use datarig_core::sql::lexer::mssql::lex;
 use tiberius::Row;
 
 /// A table or view of the tree: its number, whether it is a view, and when it was last changed
@@ -85,6 +86,9 @@ pub(crate) struct Column {
     pub(crate) nullable: bool,
     /// Its default (the server's text) and the default constraint's name.
     pub(crate) default: Option<(String, String)>,
+    /// The default object bound to it ([`StructureColumn::inherited_default`]), as the statement that made it, or
+    /// its name where that may not be read.
+    pub(crate) bound_default: Option<String>,
     /// `IDENTITY(seed, increment)`, as the server writes the two numbers.
     pub(crate) identity: Option<(String, String)>,
     /// A computed column's expression, and whether it is `PERSISTED`.
@@ -122,7 +126,9 @@ pub(crate) async fn columns(conn: &mut Conn, id: i32) -> Result<Vec<Column>, DbE
              CAST(c.is_hidden AS int), {TYPE_COLUMNS}, \
              CAST(COLLATIONPROPERTY(c.collation_name, 'CodePage') AS int), \
              CASE WHEN c.is_ansi_padded = 0 AND c.max_length > 0 AND (TYPE_NAME(c.system_type_id) IN ('varchar', 'varbinary') \
-                 OR TYPE_NAME(c.system_type_id) IN ('char', 'binary') AND c.is_nullable = 1) THEN 1 ELSE 0 END \
+                 OR TYPE_NAME(c.system_type_id) IN ('char', 'binary') AND c.is_nullable = 1) THEN 1 ELSE 0 END, \
+             CASE WHEN dc.object_id IS NULL AND c.default_object_id <> 0 \
+                 THEN COALESCE(OBJECT_DEFINITION(c.default_object_id), OBJECT_NAME(c.default_object_id), '?') END \
          FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
              LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
              LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
@@ -157,7 +163,15 @@ fn column_of(r: &Row) -> Column {
         },
         hidden: flag(r, 15),
         unpadded: flag(r, ty + 8),
+        bound_default: text(r, ty + 9).map(|d| bound(&d)),
     }
+}
+
+/// The expression of `CREATE DEFAULT name AS expression`; another text as it is.
+fn bound(made: &str) -> String {
+    let tokens = lex(made);
+    let after = tokens.iter().find(|t| t.is_word() && t.text(made).eq_ignore_ascii_case("AS")).map(|t| t.end);
+    made[after.unwrap_or(0)..].trim().trim_end_matches(';').to_string()
 }
 
 /// An index as the catalogue has it.
@@ -497,6 +511,7 @@ fn structure_column(c: &Column) -> StructureColumn {
         base_type: c.base_type.clone(),
         money: None,
         unpadded: c.unpadded,
+        inherited_default: c.bound_default.clone(),
     }
 }
 

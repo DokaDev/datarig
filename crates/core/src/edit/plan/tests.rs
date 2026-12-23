@@ -23,6 +23,7 @@ fn tcol(name: &str, kind: ValueKind) -> Option<TableColumn> {
         base_type: None,
         money: None,
         unpadded: false,
+        inherited_default: None,
     };
     Some(TableColumn { column, kind, exact, repeated: false })
 }
