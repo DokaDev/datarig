@@ -102,7 +102,7 @@ fn run(
             Some(ImportBatch::End { rows }) => {
                 count.end(rows)?;
                 commit()?;
-                s.send(DbEvent::ImportCommitting { id });
+                s.send(DbEvent::ImportCommitting { id, mark: None });
                 return s.conn.execute_batch("COMMIT").map_err(|e| db_error(e).into());
             }
             None if stopped() => return Err(DbError::Cancelled.into()),

@@ -330,14 +330,17 @@ async fn run(
     link.guard(Some(env.token), client.batch_execute(&look)).await??;
     let now = link.guard(Some(env.token), client.query_typed(BESIDE, &of(table))).await??;
     plan.still(&read, &beside(&now))?;
-    link.guard(Some(env.token), client.batch_execute(back)).await??;
+    // Its number says later what became of it, should the commit have no answer.
+    let number = format!("{back}; SELECT pg_catalog.txid_current()");
+    let number = link.guard(Some(env.token), client.simple_query(&number)).await??;
+    let [xid] = one(&answer(number).0);
     // A cancel asked before the commit stops it; one asked later waits, and changes nothing.
     let _held = Held::new(&env.token.hold).await;
     if env.cancel.asked() {
         return Err(DbError::Cancelled.into());
     }
     rows.commit()?;
-    let _ = env.events.send(DbEvent::ImportCommitting { id });
+    let _ = env.events.send(DbEvent::ImportCommitting { id, mark: Some(xid).filter(|x| !x.is_empty()) });
     match link.guard(None, client.command_tag("COMMIT")).await? {
         Ok(tag) if tag == "COMMIT" => Ok(()),
         // The transaction was aborted after all: the server rolled it back.

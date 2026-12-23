@@ -811,7 +811,8 @@ statement in a message is its first line, cut short when long:
 - "new 1 · <the server's error>. Nothing was applied. Statement: <the statement>"
 - "Apply cancelled; nothing was applied."
 - "Apply result unknown: the connection was lost before the server confirmed. Re-run the query
-  to check." The changes may be in the table already: the next Apply opens the dialog, whose
+  to check; what is not there yet may still come while the server has the lost session open." The
+  changes may be in the table already, or come later: the next Apply opens the dialog, whose
   first `y` warns, and only a second `y` applies them again.
 - MySQL: "id=5 · the server changed or dropped part of what was sent and only warned (Warning
   1265: Data truncated for column 'name' at row 1). Nothing was applied. Statement: …". A server

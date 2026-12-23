@@ -2316,9 +2316,11 @@ pub enum DbEvent {
         result: Result<Box<ImportFacts>, DbError>,
     },
     /// The statements of [`DbCommand::Import`] `id` all went well, and the commit goes to the server
-    /// now: it cannot be stopped any more ([`ImportGate`](super::ImportGate)).
+    /// now: it cannot be stopped any more ([`ImportGate`](super::ImportGate)). `mark`: what names its
+    /// transaction to the server later, when no answer comes ([`EditSql::decided`](crate::edit::EditSql::decided)).
     ImportCommitting {
         id: u64,
+        mark: Option<String>,
     },
     /// The answer to [`DbCommand::Import`] `id`: how many rows are in the table, or why none is
     /// ([`ImportFailure::left`] says where that is not certain).

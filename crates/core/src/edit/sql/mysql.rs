@@ -11,7 +11,7 @@
 //! (`'a'` is `'a '`) makes another row match; only in a character set that converts one to one
 //! ([`ONE_TO_ONE`]). One of several rows the same in every column is the first `LIMIT 1` finds.
 
-use super::{ColumnInfo, EditSql, Exactness, Inexact, Offer, Scope, Value, WhileOpen};
+use super::{ColumnInfo, Decided, EditSql, Exactness, Inexact, Mark, Offer, Scope, Value, WhileOpen};
 use crate::driver::MySqlEdit;
 use crate::driver::structure::StructureColumn;
 use crate::edit::plan::Where;
@@ -262,6 +262,26 @@ impl<F: Family> EditSql for F {
 
     fn while_open(&self) -> WhileOpen {
         WhileOpen::SameKeys { cleanup: false }
+    }
+
+    /// `mark`: the connection's id, which the server gives to no other one until it is started again. A locking
+    /// read waits for a row that is not committed; without a key it would lock the whole table.
+    fn decided(&self, t: &TableRef, key: Option<&str>, mark: Option<&Mark>) -> (Option<String>, Decided) {
+        match (key, mark) {
+            (Some(key), _) => {
+                let sql = format!("SELECT COUNT(*) FROM {} WHERE {key} LOCK IN SHARE MODE", self.table(t));
+                (Some(sql), Decided::Waits)
+            }
+            // Without `PROCESS` the list has the sessions of the user's own account only. One that is not in it
+            // has ended for that account; another cannot tell.
+            (None, Some(Mark { id, user: Some(user) })) => {
+                let same =
+                    format!("CAST(CURRENT_USER() AS BINARY) = CAST({} AS BINARY)", self.dialect().quote_literal(user));
+                let answer = format!("CASE WHEN COUNT(*) > 0 THEN 1 WHEN {same} THEN 0 END");
+                (Some(format!("SELECT {answer} FROM information_schema.PROCESSLIST WHERE ID = {id}")), Decided::Session)
+            }
+            (None, _) => (None, Decided::Nothing),
+        }
     }
 
     fn number_after(&self, _: &TableRef, _: &StructureColumn) -> Option<String> {

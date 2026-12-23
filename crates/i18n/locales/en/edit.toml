@@ -175,8 +175,8 @@
 "edit.failed.kept_plain" = "The changes failed, and undoing them left some in place: a table they changed does not take part in transactions. Re-run the query to see the current values."
 "edit.failed.plain" = "{error}. Nothing was applied."
 "edit.failed.cancelled" = "Apply cancelled; nothing was applied."
-"edit.failed.unknown" = "Apply result unknown: the connection was lost before the server confirmed. Re-run the query to check."
-"edit.preview.again" = "The last Apply's result is unknown: its changes may be in the table already. y applies them again; Enter or Esc keeps them as they are."
+"edit.failed.unknown" = "Apply result unknown: the connection was lost before the server confirmed. Re-run the query to check; what is not there yet may still come while the server has the lost session open."
+"edit.preview.again" = "The last Apply's result is unknown: its changes may be in the table already, or still come while the server has the lost session open. y applies them again; Enter or Esc keeps them as they are."
 "edit.leave.run" = { one = "Running a statement here replaces this tab's results: its {count} pending change is dropped.", other = "Running a statement here replaces this tab's results: their {count} pending changes are dropped." }
 "edit.leave.close" = { one = "Closing the tab drops the {count} pending change of its results.", other = "Closing the tab drops the {count} pending changes of its results." }
 "edit.leave.quit" = { one = "Quitting drops {count} pending change that was not applied.", other = "Quitting drops {count} pending changes that were not applied." }

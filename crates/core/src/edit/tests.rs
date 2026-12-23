@@ -487,3 +487,33 @@ fn a_column_the_server_sets_is_never_given_a_value() {
     assert!(!needs_value(&s.columns[1]));
     assert_eq!(default_shown(&s.columns[1], PG), DefaultShown::Generated);
 }
+
+/// The query for an import whose commit had no answer never lets rows that may still come pass for rows that
+/// are not in.
+#[test]
+fn what_became_of_an_unanswered_commit_is_asked_where_the_server_can_tell() {
+    use crate::driver::EditFormat;
+    let t = TableRef { schema: "s".into(), name: "t".into() };
+    let ask = |f, key: Option<&str>, mark: Option<&str>| {
+        let mark = mark.map(|id| Mark { id, user: Some("app@%") });
+        let (sql, how) = format(f).decided(&t, key, mark.as_ref());
+        (sql.unwrap_or_default(), how)
+    };
+    let status = ("SELECT pg_catalog.txid_status(7)".to_string(), Decided::Status);
+    assert_eq!(ask(EditFormat::Postgres, None, Some("7")), status);
+    assert_eq!(ask(EditFormat::Postgres, Some("k = 1"), Some("7")), status);
+    let now = (r#"SELECT COUNT(*) FROM "s"."t" WHERE k = 1"#.to_string(), Decided::Now);
+    assert_eq!(ask(EditFormat::Postgres, Some("k = 1"), None), now);
+    assert_eq!(ask(EditFormat::Postgres, None, None), (String::new(), Decided::Nothing));
+    let waits = ("SELECT COUNT_BIG(*) FROM [s].[t] WITH (READCOMMITTEDLOCK) WHERE k = 1".to_string(), Decided::Waits);
+    assert_eq!(ask(EditFormat::Mssql, Some("k = 1"), None), waits);
+    let all = ("SELECT COUNT_BIG(*) FROM [s].[t] WITH (READCOMMITTEDLOCK)".to_string(), Decided::WaitsOnly);
+    assert_eq!(ask(EditFormat::Mssql, None, None), all);
+    // The session of another user may not be seen: that is no 0.
+    let mysql = EditFormat::MySql(crate::driver::MySqlEdit { nowait: true });
+    let session = "SELECT CASE WHEN COUNT(*) > 0 THEN 1 WHEN CAST(CURRENT_USER() AS BINARY) = CAST('app@%' AS BINARY) \
+                   THEN 0 END FROM information_schema.PROCESSLIST WHERE ID = 7";
+    assert_eq!(ask(mysql, None, Some("7")), (session.to_string(), Decided::Session));
+    let waits = "SELECT COUNT(*) FROM `s`.`t` WHERE k = 1 LOCK IN SHARE MODE".to_string();
+    assert_eq!(ask(mysql, Some("k = 1"), Some("7")), (waits, Decided::Waits));
+}

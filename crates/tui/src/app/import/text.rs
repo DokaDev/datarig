@@ -347,9 +347,9 @@ impl App {
         m.pairs().filter_map(|(c, _)| sql.number_after(&t.table, &t.columns[c].column.column)).collect()
     }
 
-    /// A count of the rows with the first row's key: whether an import whose commit had no answer
-    /// is in the table. `None`: the file fills no unique key, so nothing tells.
-    pub(super) fn import_look_sql(&self) -> Option<String> {
+    /// The query that says what became of an import whose commit had no answer, and how its answer is read.
+    /// `None`: no such import.
+    pub(super) fn import_decided_by(&self) -> Option<(Option<String>, datarig_core::edit::Decided)> {
         let i = self.import()?;
         let failed =
             matches!(i.ended.as_ref()?.report, Report::Failed { ref failure, .. } if failure.left == Left::Unknown);
@@ -369,12 +369,15 @@ impl App {
         let keys = s.primary_key.iter().map(|k| k.columns.clone()).chain(indexes);
         let mut all =
             keys.filter(|k| !k.is_empty()).filter_map(|k| k.iter().map(condition).collect::<Option<Vec<_>>>());
-        let of = all.next()?;
-        Some(format!("SELECT COUNT(*) FROM {} WHERE {}", sql.table(&t.table), of.join(" AND ")))
+        let key = all.next().map(|of| of.join(" AND "));
+        let user = facts.place.user.as_deref();
+        let mark = i.run.as_ref().and_then(|r| r.mark.as_deref()).map(|id| datarig_core::edit::Mark { id, user });
+        Some(sql.decided(&t.table, key.as_deref(), mark.as_ref()))
     }
 
     /// The report of an import that ended.
     pub fn import_report(&self) -> Vec<Say> {
+        use datarig_core::edit::Decided;
         let mut l = Lines { app: self, out: Vec::new() };
         let Some((i, e)) = self.import().and_then(|i| Some((i, i.ended.as_ref()?))) else { return l.out };
         let table = escape_controls(&i.name());
@@ -411,15 +414,25 @@ impl App {
                     l.blank();
                     let count = i.run.as_ref().map_or(0, |r| r.total);
                     l.say(Msg::ImportUnknownEither { count }, Look::Plain);
-                    match self.import_look_sql() {
-                        Some(sql) => {
-                            l.say(Label::ImportUnknownLook, Look::Plain);
-                            l.blank();
-                            l.text(format!("{sql};"), Look::Code);
-                            l.blank();
-                            l.say(Label::ImportUnknownAnswer, Look::Plain);
-                        }
-                        None => l.say(Label::ImportUnknownNoKey, Look::Warning),
+                    let (sql, how) = self.import_decided_by().unwrap_or((None, Decided::Nothing));
+                    if let Some(sql) = sql {
+                        l.say(Label::ImportUnknownLook, Look::Plain);
+                        l.blank();
+                        l.text(format!("{sql};"), Look::Code);
+                        l.blank();
+                    }
+                    let (answer, twice) = match how {
+                        Decided::Status => (Label::ImportUnknownStatus, false),
+                        Decided::Waits => (Label::ImportUnknownWaits, false),
+                        Decided::Now => (Label::ImportUnknownNow, false),
+                        Decided::Session => (Label::ImportUnknownSession, true),
+                        Decided::WaitsOnly => (Label::ImportUnknownWaitsOnly, true),
+                        Decided::Nothing => (Label::ImportUnknownNoKey, true),
+                    };
+                    l.say(answer, Look::Plain);
+                    if twice {
+                        l.blank();
+                        l.say(Label::ImportUnknownTwice, Look::Warning);
                     }
                 }
                 left => {

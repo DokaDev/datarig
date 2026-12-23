@@ -11,16 +11,16 @@ expression: "s.h.screen(w, h).replace(&home, \"~\")"
 │ │ The connection was lost while the server was committing.                 │ │
 │ │                                                                          │ │
 │ │ Either all 3 rows are in the table, or none is.                          │ │
-│ │ To find out, run this before you import the file again:                  │─╯
+│ │ Before you import the file again, run this:                              │─╯
 │ │                                                                          │─╮
-│ │   SELECT COUNT(*) FROM "shop"."users" WHERE "id" = '1';                  │ │
+│ │   SELECT pg_catalog.txid_status(4711);                                   │ │
 │ │                                                                          │ │
-│ │ It counts the rows with the key of the file's first row: 1 means every   │ │
-│ │ row is in, 0 means none is.                                              │ │
+│ │ “committed”: every row is in. “aborted”: none is, and you can import     │ │
+│ │ again. “in progress”: not decided yet, the server may still commit. Ask  │ │
+│ │ again later.                                                             │ │
 │ │                                                                          │ │
 │ │                    [ Close ]     Open in a console                       │ │
 │ ╰────────────────────────────────── j/k scroll · c copy · Enter/Esc close ─╯ │
-│                      ││                                                      │
 │                      ││                                                      │
 │                      ││                                                      │
 │                      ││                                                      │

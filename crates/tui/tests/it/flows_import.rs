@@ -402,7 +402,7 @@ fn committing(s: &mut Shop, structure: TableStructure, text: &str) -> u64 {
 fn commits(s: &mut Shop, id: u64, rows: &ImportRows) {
     s.until("the last row", |h| h.app.import().unwrap().run.as_ref().unwrap().sent > 0);
     assert!(rows.commit().is_ok());
-    s.db(DbEvent::ImportCommitting { id });
+    s.db(DbEvent::ImportCommitting { id, mark: Some("4711".into()) });
     assert!(s.h.app.import().unwrap().run.as_ref().unwrap().committing);
 }
 
@@ -418,7 +418,8 @@ fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
     let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown, lost: true };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
     s.says("Either all 3 rows are in the table, or none is.");
-    s.says(r#"SELECT COUNT(*) FROM "shop"."users" WHERE "id" = '1';"#);
+    s.says("SELECT pg_catalog.txid_status(4711);");
+    s.says("“in progress”: not decided yet, the server may still commit.");
     let said = s.messages().join("\n");
     assert!(said.contains("not known") && !said.contains("no row was kept"), "{said}");
 
@@ -430,7 +431,79 @@ fn a_commit_cannot_be_stopped_and_one_without_an_answer_is_all_or_none() {
     let id = committing(&mut s, plain, USERS);
     let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown, lost: true };
     s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
-    s.says("so no query tells which");
+    s.says("SELECT pg_catalog.txid_status(4711);");
+
+    // The session did not say which transaction it is: the key tells, and 0 is not the last word. Without a
+    // key nothing does.
+    for (keyed, tag) in [(true, "unmarked"), (false, "unmarked-key")] {
+        let mut s = shop(Lang::En, tag);
+        let mut t = table();
+        if !keyed {
+            t.primary_key = None;
+            t.indexes.clear();
+        }
+        s.columns(t, "users.csv", USERS);
+        s.check();
+        let (id, _, rows) = s.start();
+        assert!(taken(&rows).1.is_some());
+        assert!(rows.commit().is_ok());
+        s.db(DbEvent::ImportCommitting { id, mark: None });
+        let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown, lost: true };
+        s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+        if keyed {
+            s.says(r#"SELECT COUNT(*) FROM "shop"."users" WHERE "id" = '1';"#);
+            s.says("0: none is in yet.");
+            s.says("import again only once that session has ended");
+        } else {
+            s.says("No query tells which.");
+            s.says("nothing stops it from going in twice");
+        }
+    }
+}
+
+/// The longest of these reports, on MySQL without a key: every word of it can be read at 80x24.
+#[test]
+fn what_an_unanswered_commit_needs_is_all_there_at_80x24() {
+    for (lang, parts) in [
+        (
+            Lang::En,
+            ["Before you import the file again", "WHERE ID = 4711;", "NULL: this user cannot tell", "going in twice"],
+        ),
+        (Lang::Ko, ["다시 가져오기 전에", "WHERE ID = 4711;", "NULL: 이 사용자로는 알 수 없으니", "두 번 가져와도"]),
+    ] {
+        let mut s = shop(lang, if lang == Lang::En { "small-en" } else { "small-ko" });
+        let mut plain = table();
+        plain.primary_key = None;
+        plain.indexes.clear();
+        let mut f = facts(plain);
+        f.place.format = EditFormat::MySql(datarig_core::driver::MySqlEdit { nowait: true });
+        f.place.user = Some("app@%".into());
+        s.file("users.csv", USERS);
+        s.h.keys("I");
+        s.table_is(Ok(f));
+        s.h.type_text("~/users.csv");
+        s.h.key(KeyCode::Enter);
+        s.until("the columns", |h| h.app.import().unwrap().step == Step::Columns);
+        s.check();
+        let (id, _, rows) = s.start();
+        assert!(taken(&rows).1.is_some());
+        commits(&mut s, id, &rows);
+        let failure = ImportFailure { why: DbError::Closed.into(), at: None, left: Left::Unknown, lost: true };
+        s.db(DbEvent::Imported { id, result: Err(Box::new(failure)) });
+        // Scrolled through; the marks of the border and the explorer's lines are left out.
+        let mut seen = String::new();
+        for _ in 0..12 {
+            for line in s.h.screen(80, 24).lines() {
+                seen.push_str(line.split('│').nth(2).unwrap_or_default().trim());
+                seen.push(' ');
+            }
+            s.h.keys("j");
+        }
+        let words = seen.split_whitespace().collect::<Vec<_>>().join(" ");
+        for part in parts {
+            assert!(words.contains(part), "{part}\n{}", s.h.screen(80, 24));
+        }
+    }
 }
 
 #[test]
