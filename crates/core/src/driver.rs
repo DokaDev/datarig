@@ -10,8 +10,8 @@ pub mod structure;
 pub mod text_style;
 
 pub use import::{
-    Beside, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportPlace,
-    ImportPlan, ImportRows, Left, PartitionTrigger, import_channel,
+    Beside, IMPORT_LOCK_WAIT, ImportBatch, ImportCount, ImportError, ImportFacts, ImportFailure, ImportGate,
+    ImportPlace, ImportPlan, ImportRows, Left, PartitionTrigger, import_channel,
 };
 pub use keys::{KeyCatalog, KeyMarks};
 pub use protocol::{

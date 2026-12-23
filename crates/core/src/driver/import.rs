@@ -9,6 +9,7 @@ use crate::edit::format;
 use crate::import::{Statement, StoredElse, Target};
 use crate::sql::dialect::Dialect;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::{Receiver, Sender, channel, error::TryRecvError};
@@ -133,19 +134,56 @@ pub enum ImportBatch {
 
 /// The session's end of the statements ([`import_channel`]). A clone reads from the same end.
 #[derive(Clone, Debug)]
-pub struct ImportRows(Arc<Mutex<Receiver<ImportBatch>>>);
+pub struct ImportRows {
+    rows: Arc<Mutex<Receiver<ImportBatch>>>,
+    gate: ImportGate,
+}
+
+/// Whether the rows of an import may still be taken back: a stop and the commit exclude each other.
+#[derive(Clone, Debug, Default)]
+pub struct ImportGate(Arc<AtomicU8>);
+
+const OPEN: u8 = 0;
+const STOPPED: u8 = 1;
+const COMMITTING: u8 = 2;
+
+impl ImportGate {
+    /// Stop: `false` when the server was told to commit already.
+    pub fn stop(&self) -> bool {
+        self.0.compare_exchange(OPEN, STOPPED, Ordering::SeqCst, Ordering::SeqCst) != Err(COMMITTING)
+    }
+
+    /// The commit goes to the server next, and nothing stops it from now on: `false` when it was stopped
+    /// before, and nothing may be committed.
+    pub fn commit(&self) -> bool {
+        self.0.compare_exchange(OPEN, COMMITTING, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == STOPPED
+    }
+
+    pub fn committing(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == COMMITTING
+    }
+}
 
 /// The way from the reader of the file to the session. A sender dropped before
-/// [`ImportBatch::End`] makes the session roll back.
-pub fn import_channel() -> (Sender<ImportBatch>, ImportRows) {
+/// [`ImportBatch::End`] makes the session roll back. The session passes `gate` right before its commit.
+pub fn import_channel(gate: ImportGate) -> (Sender<ImportBatch>, ImportRows) {
     let (tx, rx) = channel(ON_THE_WAY);
-    (tx, ImportRows(Arc::new(Mutex::new(rx))))
+    (tx, ImportRows { rows: Arc::new(Mutex::new(rx)), gate })
 }
 
 impl ImportRows {
+    /// The statements all went well and the commit is next: `Err` when the import was stopped before.
+    pub fn commit(&self) -> Result<(), ImportError> {
+        if self.gate.commit() { Ok(()) } else { Err(DbError::Cancelled.into()) }
+    }
+
     /// The next batch; `None` when there is none, or `stop` says so meanwhile.
     pub async fn next(&self, stop: impl Fn() -> bool) -> Option<ImportBatch> {
-        let mut rows = self.0.lock().await;
+        let mut rows = self.rows.lock().await;
         while !stop() {
             if let Ok(batch) = tokio::time::timeout(LOOK, rows.recv()).await {
                 return batch.filter(|_| !stop());
@@ -157,7 +195,7 @@ impl ImportRows {
     /// [`ImportRows::next`] for a session on a thread of its own.
     pub fn next_blocking(&self, stop: impl Fn() -> bool) -> Option<ImportBatch> {
         while !stop() {
-            match self.0.try_lock().map(|mut rows| rows.try_recv()) {
+            match self.rows.try_lock().map(|mut rows| rows.try_recv()) {
                 Ok(Ok(batch)) => return Some(batch),
                 Ok(Err(TryRecvError::Disconnected)) => return None,
                 Ok(Err(TryRecvError::Empty)) | Err(_) => std::thread::sleep(Duration::from_millis(1)),
@@ -211,7 +249,7 @@ impl ImportCount {
 
     /// The answer of an import that stopped for `why` and left `left`.
     pub fn failed(&self, why: ImportError, left: Left) -> ImportFailure {
-        ImportFailure { why, at: self.at, left }
+        ImportFailure { why, at: self.at, left, lost: false }
     }
 }
 
@@ -222,12 +260,14 @@ pub struct ImportFailure {
     /// The rows of the statement it stopped at, when it did at one: the first, and how many.
     pub at: Option<(u64, u64)>,
     pub left: Left,
+    /// The connection ended under it: neither the file nor the table was refused.
+    pub lost: bool,
 }
 
 impl ImportFailure {
     /// It stopped for `why` before a row was sent.
     pub fn before(why: ImportError) -> Self {
-        Self { why, at: None, left: Left::Nothing }
+        Self { why, at: None, left: Left::Nothing, lost: false }
     }
 }
 

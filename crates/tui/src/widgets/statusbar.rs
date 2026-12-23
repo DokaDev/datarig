@@ -111,7 +111,9 @@ pub(crate) fn draw_status(app: &mut App, area: Rect, buf: &mut Buffer) {
             .then(|| app.relations_start_label())
             .flatten()
             .map(datarig_i18n::Localized::verbatim)
-    });
+    })
+    // Rows go in, and only this line says how far while the dialog is hidden.
+    .filter(|_| app.import_status_line().is_none());
     // The summary of the grid's selected range, while the grid has the focus: a fresh notice
     // still comes first, but for the one that says a selection started (the hints have its keys).
     let selecting = |m: &Msg| matches!(m, Msg::CopySelecting { .. });

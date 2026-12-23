@@ -566,10 +566,13 @@ impl InputRules for MssqlInput {
     fn text(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
         let ty = TypeName::read(c.column.checked_type());
         let Some(page) = code_page(c, &ty) else {
-            if input::fixed_text(&ty) && s.ends_with(' ') {
+            units(&ty, s)?;
+            // `nchar(n)`: the server fills it up with blanks, and so shows it.
+            let short = |n: u32| s.encode_utf16().count() < n as usize;
+            if ty.name == "nchar" && s.ends_with(' ') && ty.args.first().copied().is_some_and(short) {
                 return Err(Invalid::TrailingSpaces);
             }
-            return units(&ty, s);
+            return Ok(());
         };
         let bytes = page.bytes(s).map_err(|character| match page.number() {
             Some(code_page) => Invalid::NotInCodePage { character, code_page },

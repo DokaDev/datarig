@@ -102,7 +102,7 @@ input Pg "char with trailing spaces": ok
 input MySql "char with trailing spaces": TrailingSpaces
 input MariaDb "char with trailing spaces": TrailingSpaces
 input Sqlite "char with trailing spaces": ok
-input Pg "char with trailing spaces short of its length": ok
+input Pg "char with trailing spaces short of its length": TrailingSpaces
 input MySql "char with trailing spaces short of its length": TrailingSpaces
 input MariaDb "char with trailing spaces short of its length": TrailingSpaces
 input Sqlite "char with trailing spaces short of its length": ok

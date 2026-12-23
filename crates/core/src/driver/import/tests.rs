@@ -122,7 +122,7 @@ fn rows_count_once_the_server_counted_them() {
     assert_eq!(c.answered(&s, 2, &[]), Err(short.clone()));
     assert_eq!(c.rows(), 0);
     let failure = c.failed(short.clone(), Left::Nothing);
-    assert_eq!(failure, ImportFailure { why: short, at: Some((1, 3)), left: Left::Nothing });
+    assert_eq!(failure, ImportFailure { why: short, at: Some((1, 3)), left: Left::Nothing, lost: false });
     c.answered(&s, 3, &[]).unwrap();
     assert_eq!((c.rows(), c.end(3), c.end(4)), (3, Ok(()), Err(ImportError::Source)));
     assert_eq!(c.failed(ImportError::Source, Left::Nothing).at, None);
@@ -132,7 +132,7 @@ fn rows_count_once_the_server_counted_them() {
 /// sender is gone.
 #[tokio::test]
 async fn statements_reach_the_session_until_it_stops_or_the_sender_is_gone() {
-    let (tx, rows) = import_channel();
+    let (tx, rows) = import_channel(ImportGate::default());
     tx.send(ImportBatch::End { rows: 1 }).await.unwrap();
     assert!(matches!(rows.next(|| false).await, Some(ImportBatch::End { rows: 1 })));
     assert!(tokio::time::timeout(LOOK * 3, rows.next(|| false)).await.is_err(), "it waits for more");
@@ -147,9 +147,22 @@ async fn statements_reach_the_session_until_it_stops_or_the_sender_is_gone() {
 /// Cancelled before it starts, an import is answered, and says that nothing is left of it.
 #[test]
 fn an_import_that_never_ran_left_nothing() {
-    let (_tx, rows) = import_channel();
+    let (_tx, rows) = import_channel(ImportGate::default());
     let cmd = DbCommand::Import { id: 4, plan: Box::new(plan(ColumnFill::Default)), rows };
     assert!(cmd.starts_run());
     let Some(DbEvent::Imported { id: 4, result: Err(f) }) = cmd.cancelled() else { panic!("no answer") };
     assert_eq!(*f, ImportFailure::before(DbError::Cancelled.into()));
+}
+
+#[test]
+fn a_stop_and_the_commit_exclude_each_other() {
+    let gate = ImportGate::default();
+    let (_tx, rows) = import_channel(gate.clone());
+    assert!(gate.stop() && gate.stopped() && !gate.committing());
+    assert!(gate.stop(), "asked twice");
+    assert_eq!(rows.commit(), Err(DbError::Cancelled.into()));
+    let gate = ImportGate::default();
+    let (_tx, rows) = import_channel(gate.clone());
+    assert_eq!(rows.commit(), Ok(()));
+    assert!(!gate.stop() && gate.committing() && !gate.stopped());
 }

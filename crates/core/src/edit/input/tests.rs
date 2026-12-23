@@ -648,7 +648,21 @@ fn mysql_char_columns_drop_trailing_spaces() {
         table(MY, ty, ValueKind::Text, &[("ab ", Err(Invalid::TrailingSpaces)), (" ab", OK), ("ab", OK)]);
     }
     table(MY, "varchar(5)", ValueKind::Text, &[("ab ", OK)]);
-    table(PG, "character(5)", ValueKind::Text, &[("ab ", OK)]);
+}
+
+/// The server fills them up with blanks, so only text that is full says how many it ends in.
+#[test]
+fn a_type_that_is_filled_up_takes_blanks_at_the_end_only_when_they_fill_it() {
+    let short = || Err(Invalid::TrailingSpaces);
+    for (d, ty) in [(PG, "character(5)"), (Dialect::Mssql, "nchar(5)"), (Dialect::Mssql, "char(5)")] {
+        table(d, ty, ValueKind::Text, &[("ab ", short()), ("ab   ", OK), ("ab", OK), (" ab", OK), (" ", short())]);
+        table(d, ty, ValueKind::Text, &[("", OK), ("     ", OK)]);
+    }
+    // An emoji takes two of the units SQL Server counts.
+    table(Dialect::Mssql, "nchar(3)", ValueKind::Text, &[("\u{1f600} ", OK), ("\u{e9} ", short())]);
+    for (d, ty) in [(PG, "character varying(5)"), (PG, "text"), (Dialect::Mssql, "nvarchar(5)")] {
+        table(d, ty, ValueKind::Text, &[("ab ", OK)]);
+    }
 }
 
 #[test]

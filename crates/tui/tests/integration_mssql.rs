@@ -2087,6 +2087,7 @@ async fn a_value_the_server_would_change_is_said_at_the_cell() {
         case("char(5)", "ab   ", Some("ab   ")),
         case("char(5)", "ab", Some("ab   ")),
         case("nchar(5)", "ab   ", Some("ab   ")),
+        case("nchar(5)", "ab ", None),
         // Filled up with zeros, and cut after the last digit.
         case("binary(4)", "0x01", None),
         case("binary(4)", "0x01000000", Some("0x01000000")),
@@ -2540,6 +2541,8 @@ async fn an_import_puts_in_every_row_or_none() {
         let words = import_live::run::Words {
             begin: "BEGIN TRANSACTION",
             wait_briefly: "SET LOCK_TIMEOUT 300",
+            hold: &|t| vec!["BEGIN TRANSACTION".into(), format!("SELECT COUNT(*) FROM {t} WITH (TABLOCKX, HOLDLOCK)")],
+            let_go: "ROLLBACK",
             trigger: &|t, g, word| {
                 format!(
                     "CREATE TRIGGER dbo.{g} ON {t} AFTER INSERT AS SET NOCOUNT ON; UPDATE {t} SET v = '{word}' WHERE n IN (SELECT n FROM inserted)"

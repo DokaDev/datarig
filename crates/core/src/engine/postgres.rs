@@ -1039,7 +1039,17 @@ impl InputRules for PgInput {
         if ty.name == "name" && in_utf8(c) && s.len() > PG_NAME_BYTES as usize {
             return Err(Invalid::BytesTooLong { max: PG_NAME_BYTES });
         }
-        input::text_length(&ty, s)
+        input::text_length(&ty, s)?;
+        // The server fills a `character(n)` up with blanks, and so shows it: only one that is full says
+        // how many it has.
+        let short = |n: u32| s.chars().count() < n as usize;
+        if matches!(ty.name.as_str(), "character" | "char")
+            && s.ends_with(' ')
+            && ty.args.first().copied().is_some_and(short)
+        {
+            return Err(Invalid::TrailingSpaces);
+        }
+        Ok(())
     }
 
     /// A `uuid`: `8-4-4-4-12` hexadecimal digits. Other types are left to the server.

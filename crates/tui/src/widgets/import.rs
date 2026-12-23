@@ -339,6 +339,14 @@ fn draw_field(
                 hits.push((Rect::new(x + rect.width + 1, y, used, 1), Hit::Browse));
             }
             let input = app.import_mut()?.form.input_mut(f)?;
+            // The end of a path names the file: it shows that also while the keys are elsewhere.
+            if f == FileField::Path && !focused {
+                let shown = crate::text::clip_start(&crate::text::sanitize_cell(input.text()), rect.width as usize);
+                let style = Style::new().fg(th.fg).patch(bg);
+                buf.set_stringn(rect.x, rect.y, " ".repeat(rect.width as usize), rect.width as usize, style);
+                put(buf, rect.x, rect.y, &shown, rect.width as usize, style);
+                return None;
+            }
             let cx = input.render(rect, buf, Style::new().fg(th.fg).patch(bg), focused, false, None);
             return focused.then_some((cx, y));
         }
@@ -569,7 +577,11 @@ fn body(app: &App, i: &Import, w: usize) -> Vec<Drawn> {
             let line = format!("{} {m}", spinner_at(r.started, app.now()));
             let mut out: Vec<Drawn> = wrap_words(&line, w).into_iter().map(plain).collect();
             out.extend([Vec::new(), bar(r.sent, r.total, w), Vec::new()]);
-            let note = if r.committing { Label::ImportTooLate } else { Label::ImportUnseen };
+            let note = match r.committing {
+                true if app.import_unanswered() => Label::ImportCommitWaits,
+                true => Label::ImportTooLate,
+                false => Label::ImportUnseen,
+            };
             out.extend(wrap_words(&app.i18n.label(note), w).into_iter().map(|t| vec![(t, on(th.fg_muted))]));
             out
         }
