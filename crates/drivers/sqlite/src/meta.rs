@@ -940,7 +940,7 @@ impl TableText {
                             .map(|c| c.name.clone())
                             .collect();
                         let definition = format!("CHECK ({expression})");
-                        out.push(CheckConstraint { name, expression, columns: read, definition });
+                        out.push(CheckConstraint { name, expression, columns: read, of_column: false, definition });
                     }
                     _ => {}
                 }

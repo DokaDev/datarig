@@ -6,6 +6,7 @@ fn check(expression: &str, columns: &[&str]) -> CheckConstraint {
         name: "c".into(),
         expression: expression.into(),
         columns: columns.iter().map(|c| c.to_string()).collect(),
+        of_column: false,
         definition: format!("CHECK ({expression})"),
     }
 }

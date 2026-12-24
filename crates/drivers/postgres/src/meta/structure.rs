@@ -391,6 +391,7 @@ pub(crate) fn model(raw: Raw) -> Result<TableStructure, DbError> {
                 name: c.name,
                 expression: c.expression.unwrap_or_default(),
                 columns,
+                of_column: false,
                 definition: c.definition,
             }),
             "f" => s.foreign_keys.push(ForeignKey {

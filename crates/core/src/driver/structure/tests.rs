@@ -119,6 +119,7 @@ fn item_columns_follow_each_item() {
         name: "t_check".into(),
         expression: "a < b".into(),
         columns: names(&["a", "b"]),
+        of_column: false,
         definition: String::new(),
     });
     let text = |g, k| s.item_columns(g, k).into_iter().map(|c| c.text).collect::<Vec<_>>();

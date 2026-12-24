@@ -1527,15 +1527,18 @@ async fn a_json_column_in_a_console_result_exports_as_json() {
 }
 
 /// A user whose privileges are on the table alone, to whom MariaDB lists no check: the JSON column is
-/// JSON in a console result once the table's keys came, and in the explorer's export of tables. Makes
-/// `shop.zz_it_jsonpriv_<pid>` and a user, and drops them.
+/// JSON in a console result once the table's keys came, and in the explorer's export of tables. A text
+/// column is not, also when a check of the table has its name. Makes `shop.zz_it_jsonpriv_<pid>` and a
+/// user, and drops them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_json_column_is_json_to_a_user_of_the_table_alone() {
     let Some((url, admin)) = urls("a_json_column_is_json_to_a_user_of_the_table_alone") else { return };
     let u = format!("zz_it_jsonpriv_{}", std::process::id());
     let t = format!("shop.{u}");
     let make = [
-        format!("CREATE TABLE {t} (id INT PRIMARY KEY, doc JSON, note LONGTEXT)"),
+        format!(
+            "CREATE TABLE {t} (id INT PRIMARY KEY, doc JSON, note LONGTEXT, CONSTRAINT note CHECK (json_valid(note)))"
+        ),
         format!(r#"INSERT INTO {t} VALUES (1, '{{"a": [1, 2]}}', '{{"a": 1}}')"#),
         format!("CREATE USER '{u}'@'%' IDENTIFIED BY 'zz-It-only-1'"),
         format!("GRANT SELECT ON {t} TO '{u}'@'%'"),

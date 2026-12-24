@@ -293,6 +293,8 @@ pub struct CheckConstraint {
     pub expression: String,
     /// The table's columns the condition reads, in the catalog's order.
     pub columns: Vec<String>,
+    /// A column's own check, not the table's: MariaDB alone says which it is.
+    pub of_column: bool,
     pub definition: String,
 }
 
@@ -440,12 +442,12 @@ pub struct TableStructure {
 }
 
 impl TableStructure {
-    /// Whether a check of the table's column `column` is exactly `json_valid` of it, as MariaDB writes
+    /// Whether column `column` has a check of its own that is exactly `json_valid` of it, as MariaDB writes
     /// the one of its JSON columns: asked only of a column the key catalogue is unsure of
     /// ([`super::KeyCatalog::json_unsure`]).
     pub fn json_checked(&self, column: &str) -> bool {
         let check = format!("json_valid(`{}`)", column.replace('`', "``"));
-        self.checks.iter().any(|c| c.name == column && c.expression == check)
+        self.checks.iter().any(|c| c.of_column && c.name == column && c.expression == check)
     }
 
     /// Its estimates, for a relation with storage, when they were read with it.

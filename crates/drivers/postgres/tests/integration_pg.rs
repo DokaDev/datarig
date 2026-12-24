@@ -633,6 +633,7 @@ async fn table_structure_reads_the_catalog_in_one_statement() {
             name: "child_qty_check".into(),
             expression: "qty > 0".into(),
             columns: names(&["qty"]),
+            of_column: false,
             definition: "CHECK (qty > 0)".into()
         }]
     );

@@ -375,6 +375,7 @@ fn formatting_requoting_and_completing_never_panic() {
         name: "c".into(),
         expression: String::new(),
         columns: vec!["name".into()],
+        of_column: false,
         definition: String::new(),
     }];
     let opts = Options { case: KeywordCase::Upper, indent: 2 };
