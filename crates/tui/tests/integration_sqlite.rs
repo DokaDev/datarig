@@ -1733,3 +1733,19 @@ async fn a_json_file_brings_each_value_back_as_the_kind_it_was() {
         assert_eq!(rows(to), rows(from));
     }
 }
+
+/// Which keys of a table the check of a file looks at: what goes in is not refused before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_compares_the_keys_that_hold_for_every_row() {
+    let dir = Scratch::new("import-twice");
+    let im = imports(&dir.db("CREATE TABLE k (a INTEGER PRIMARY KEY, b int UNIQUE, c int, d text, UNIQUE (c, d));
+         CREATE UNIQUE INDEX part ON k (c) WHERE c > 0;
+         CREATE UNIQUE INDEX low ON k (lower(d));
+         CREATE TABLE w (a text, b int, PRIMARY KEY (b, a)) WITHOUT ROWID;
+         CREATE TABLE g (n int PRIMARY KEY, v text);
+         CREATE TRIGGER t AFTER INSERT ON g BEGIN DELETE FROM g WHERE n = NEW.n; END;"));
+    assert_eq!(im.keys_of("k").await, ["a", "b", "c,d"]);
+    assert_eq!(im.keys_of("w").await, ["b,a"]);
+    // The first row is gone when the second comes.
+    assert!(im.keys_of("g").await.is_empty());
+}

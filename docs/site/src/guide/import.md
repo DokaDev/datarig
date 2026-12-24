@@ -36,6 +36,23 @@ that would not be stored as it is written is listed with its row, its line and t
 `numeric(12,2)`, a date such as `12/01/2026`, text that is too long, a NULL where none is allowed. While there is one,
 the import cannot start. `c` copies the list.
 
+**A key that is twice in the file** is a problem as well: the later row is listed with the row and the line of the first
+one that has the key. This holds for the primary key and the unique keys that the file fills. Only what is certain is
+listed:
+
+- Whole numbers, decimals and UUIDs are the same in every way to write them (`7` and `007`). Texts are the same only
+  when every character is. What the column's collation alone takes for the same, such as `a` and `A`, the server
+  refuses while the rows go in, and no row is kept.
+- A key with a NULL in it is not compared. When a row of a JSON file lacks a column of a key, that key is compared for
+  no row.
+- Keys of an expression or for a part of the rows, and those that are checked only at the commit, are left to the
+  server. So is every key of a table with a trigger for `INSERT`, which may change the rows.
+- At most 12.5 million keys are compared: the rows of the file times the keys of the table. For a larger file none is,
+  and the review says so.
+
+To name both rows, datarig reads the file a second time, only when there seem to be such rows. It stops at the first
+1,000 of them: their number is then given as "at least".
+
 Without a problem you see the review: warnings first, if there are any, then the connection, its environment,
 the table, the user and the time zone of the session, the table's triggers and the start of the first statement. Only `y` imports;
 `Enter` and `Esc` go back.

@@ -557,3 +557,116 @@ fn a_missing_key_is_a_problem_where_the_table_numbers_or_the_domain_needs_a_valu
         assert_eq!(found.problems.iter().map(|p| p.why.clone()).collect::<Vec<_>>(), why, "{default:?}");
     }
 }
+
+/// The problems of the keys `keys` when `rows` go through the check twice.
+fn twice(t: &Target, keys: &[&[usize]], rows: &[Row]) -> Vec<Problem> {
+    let sql = format(PG.1);
+    let checker = || Checker::new(PG.0, &*sql, t, &Mapping::by_place(rows[0].values.len(), t), None).unwrap();
+    let mut first = checker().with_keys(Keys::new(keys.iter().map(|k| k.to_vec()).collect()));
+    rows.iter().for_each(|r| drop(first.line(r)));
+    let (mut found, again) = first.done();
+    let before = found.problem_count;
+    if let Some(keys) = again {
+        let mut second = checker().with_keys(keys);
+        // Nothing is left to find at the last one, and not before.
+        let last = rows.iter().position(|r| {
+            second.line(r);
+            second.settled()
+        });
+        let twice = second.twice();
+        assert_eq!(
+            (rows.get(last.unwrap()).map(|r| r.number), twice.more),
+            (twice.problems.last().map(|p| p.row), false)
+        );
+        found.add(twice);
+    }
+    assert!(found.problems.is_sorted_by_key(|p| p.row));
+    assert_eq!(found.problem_count - before, found.problems.iter().filter(|p| is_twice(p)).count() as u64);
+    found.problems
+}
+
+fn is_twice(p: &Problem) -> bool {
+    matches!(p.why, Unfit::KeyTwice { .. })
+}
+
+#[test]
+fn two_rows_of_a_file_with_the_same_key_are_both_named() {
+    let t = target(
+        PG.1,
+        vec![
+            (col("id", "bigint"), ValueKind::Integer),
+            (col("code", "uuid"), ValueKind::Text),
+            (col("name", "text"), ValueKind::Text),
+        ],
+    );
+    let (u, v) = ("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11");
+    let rows = [
+        row(1, &[Some("1"), Some(u), Some("ann")]),
+        row(2, &[Some("x"), Some(v), Some("Ann")]),
+        row(3, &[Some("2"), Some(v), Some("ann")]),
+        row(4, &[Some("1"), None, Some("bo")]),
+        row(5, &[Some("3"), Some(&u.to_uppercase()), Some("cy")]),
+    ];
+    let clash = |row: u64, columns: &[usize], value: Option<&str>| Problem {
+        row,
+        line: row + 1,
+        column: value.map(|_| columns[0]),
+        value: value.map(str::to_string),
+        why: Unfit::KeyTwice { columns: columns.to_vec(), row: 1, line: 2 },
+    };
+    // With the other problems, in the file's order. The row that is refused already has no key.
+    let found = twice(&t, &[&[0], &[1], &[2]], &rows);
+    assert!(matches!(found[0], Problem { row: 2, column: Some(0), why: Unfit::Invalid(_), .. }));
+    let want = [clash(3, &[2], Some("ann")), clash(4, &[0], Some("1")), clash(5, &[1], Some(&u.to_uppercase()))];
+    assert_eq!(found[1..], want);
+    // A key of several columns has no place of its own.
+    let rows = [row(1, &[Some("1"), Some(u), Some("a")]), row(2, &[Some("1"), Some(u), Some("b")])];
+    assert_eq!(twice(&t, &[&[0, 1]], &rows), [clash(2, &[0, 1], None)]);
+    assert_eq!(twice(&t, &[&[0, 2]], &rows), []);
+}
+
+/// The first are kept, and no more are looked for then.
+#[test]
+fn of_very_many_rows_with_the_same_key_the_first_are_found() {
+    let t = target(PG.1, vec![(col("id", "bigint"), ValueKind::Integer)]);
+    let sql = format(PG.1);
+    let checker = || Checker::new(PG.0, &*sql, &t, &Mapping::by_place(1, &t), None).unwrap();
+    let n = MOST_PROBLEMS as u64 * 3;
+    let read = |c: &mut Checker| (1..=n).for_each(|i| drop(c.line(&row(i, &[Some(&(i % 10).to_string())]))));
+    let mut first = checker().with_keys(Keys::new(vec![vec![0]]));
+    read(&mut first);
+    let (mut found, keys) = first.done();
+    let mut second = checker().with_keys(keys.unwrap());
+    let read = (1..=n).take_while(|i| {
+        second.line(&row(*i, &[Some(&(i % 10).to_string())]));
+        !second.settled()
+    });
+    assert_eq!(read.count(), 9 + MOST_PROBLEMS);
+    found.add(second.twice());
+    assert_eq!(
+        (found.problems.len(), found.problem_count, found.more_problems),
+        (MOST_PROBLEMS, MOST_PROBLEMS as u64, true)
+    );
+    assert_eq!((found.problems[0].row, found.problems[MOST_PROBLEMS - 1].row), (11, 10 + MOST_PROBLEMS as u64));
+}
+
+/// A number and a string of a JSON file that are the same number in a column of numbers; a key an object lacks.
+#[test]
+fn objects_with_the_same_key_are_found() {
+    let t = target(PG.1, vec![(col("id", "bigint"), ValueKind::Integer), (col("v", "text"), ValueKind::Text)]);
+    let sql = format(PG.1);
+    let found = |text: &str| {
+        let m = Mapping::by_name(&["id".into(), "v".into()], &t).unwrap();
+        let mut c = Checker::new(PG.0, &*sql, &t, &m, None).unwrap().with_keys(Keys::new(vec![vec![0], vec![1]]));
+        let all = || json::Objects::new(text.as_bytes(), Default::default()).map(Result::unwrap);
+        all().for_each(|o| drop(c.object(&o)));
+        let keys = c.done().1?;
+        let mut c = Checker::new(PG.0, &*sql, &t, &m, None).unwrap().with_keys(keys);
+        all().for_each(|o| drop(c.object(&o)));
+        Some(c.twice().problems.into_iter().map(|p| (p.row, p.line, p.value, p.why)).collect::<Vec<_>>())
+    };
+    let why = Unfit::KeyTwice { columns: vec![0], row: 1, line: 2 };
+    let text = "[{\n\"id\": 5, \"v\": \"a\"},\n{\"v\": \"b\",\n\"id\": \"05\"}]";
+    assert_eq!(found(text), Some(vec![(2, 4, Some("\"05\"".into()), why.clone())]));
+    assert_eq!(found("{\"id\":5,\"v\":\"a\"}\n{\"id\":5}\n{\"v\":\"a\"}"), None);
+}

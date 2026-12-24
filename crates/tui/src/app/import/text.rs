@@ -200,6 +200,17 @@ impl App {
             (Unfit::Element, _) => Label::ImportWhyElement.into(),
             (Unfit::BitsAsNumber, _) => Label::ImportWhyBits.into(),
             (Unfit::RowTooLong { most }, _) => Msg::ImportWhyRowLong { size: crate::text::human_bytes(*most as u64) },
+            (Unfit::KeyTwice { columns, row, line }, _) => {
+                let (row, line) = (datarig_i18n::fmt_count(*row), datarig_i18n::fmt_count(*line));
+                // A key of one column is named in the problem's own place.
+                match &columns[..] {
+                    [_] => Msg::ImportWhyKeyTwice { row, line },
+                    _ => {
+                        let names: Vec<String> = columns.iter().map(|c| self.import_table_column(*c)).collect();
+                        Msg::ImportWhyKeysTwice { names: names.join(", "), row, line }
+                    }
+                }
+            }
         };
         self.text_of(m)
     }
@@ -335,6 +346,9 @@ impl App {
         }
         if !self.import_numbers().is_empty() {
             l.say(Label::ImportSequenceStays, Look::Warning);
+        }
+        if found.keys_left_out {
+            l.say(Label::ImportKeysLeftOut, Look::Plain);
         }
         l.say(Label::ImportAllOrNone, Look::Plain);
         l.say(Label::ImportCommitsItself, Look::Plain);

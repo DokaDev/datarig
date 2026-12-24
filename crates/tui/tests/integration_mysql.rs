@@ -2871,3 +2871,22 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
     import_live::round::a_json_file_comes_back(&imports(&admin, &s, maria, &[]), "j", "varchar(60)", "decimal(12,2)")
         .await;
 }
+
+/// Which keys of a table the check of a file looks at: what goes in is not refused before. Makes schema
+/// `zz_it_twice_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_compares_the_keys_that_hold_for_every_row() {
+    let Some((url, admin)) = urls("an_import_compares_the_keys_that_hold_for_every_row") else { return };
+    let maria = mariadb(&url).await;
+    let s = format!("zz_it_twice_{}", std::process::id());
+    let make = [
+        format!("CREATE DATABASE {s} CHARACTER SET utf8mb4"),
+        format!("CREATE TABLE {s}.k (a int PRIMARY KEY, b int UNIQUE, c int, d varchar(20), UNIQUE (c, d), KEY (c))"),
+        format!("CREATE TABLE {s}.g (n int PRIMARY KEY, v int)"),
+        format!("CREATE TRIGGER {s}.t BEFORE INSERT ON {s}.g FOR EACH ROW SET NEW.n = NEW.v"),
+    ];
+    let _made = Made::make(&admin, &make, &[format!("DROP DATABASE IF EXISTS {s}")]).await;
+    let im = imports(&admin, &s, maria, &[]);
+    assert_eq!(im.keys_of("k").await, ["a", "b", "c,d"]);
+    assert!(im.keys_of("g").await.is_empty());
+}

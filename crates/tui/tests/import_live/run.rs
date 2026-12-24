@@ -194,6 +194,18 @@ impl Imports<'_> {
         facts(&mut self.session().await, self.table(name)).await
     }
 
+    /// The keys of table `name` that a file for all its columns is looked at for, by their columns' names.
+    pub async fn keys_of(&self, name: &str) -> Vec<String> {
+        let f = self.facts(name).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let target = Target::new(self.table(name), &f.structure, &f.columns, &*format(f.place.format)).unwrap();
+        let all = Mapping::by_place(target.columns.len(), &target);
+        let keys = target.keys_filled(&f.structure, &f.beside, &all);
+        let names = |k: &Vec<usize>| k.iter().map(|c| target.columns[*c].name()).collect::<Vec<_>>().join(",");
+        let mut keys: Vec<String> = keys.iter().map(names).collect();
+        keys.sort();
+        keys
+    }
+
     /// What an import into table `name` is held to, its columns in the file's order, and the
     /// statements for `rows`.
     pub async fn ready(&self, name: &str, rows: &[Vec<Option<String>>]) -> (ImportPlan, Vec<Statement>) {

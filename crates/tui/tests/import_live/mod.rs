@@ -16,7 +16,7 @@ use datarig_core::driver::{
     ValueKind,
 };
 use datarig_core::edit::{CheckedBy, EditSql, TableColumn, TableRef, format, unsure_numbers};
-use datarig_core::import::{Checker, Line, Mapping, Row, Statement, Statements, Target, TargetColumn};
+use datarig_core::import::{Checker, Keys, Line, Mapping, Row, Statement, Statements, Target, TargetColumn, Unfit};
 use datarig_core::profile::ConnectionConfig;
 use datarig_core::sql::dialect::Dialect;
 use std::time::Duration;
@@ -476,7 +476,7 @@ impl<'a> Live<'a> {
         types: &[&str],
         refused: &dyn Fn(&str, &str) -> bool,
     ) -> Vec<String> {
-        let mut wrong = Vec::new();
+        let (mut wrong, mut all_compared) = (Vec::new(), 0);
         for (i, ty) in types.iter().enumerate() {
             let name = format!("{prefix}{i}");
             let target = self.target(&name, ty).await;
@@ -551,10 +551,71 @@ impl<'a> Live<'a> {
                     }
                 }
             }
-            println!("{ty}: {} of {} taken", kept.len(), TEXTS.len());
+            let texts: Vec<&str> = kept.iter().map(|(text, _)| *text).collect();
+            let compared = self.what_a_file_has_twice_is_refused(&name, &target, &texts, &mut wrong).await;
+            all_compared += compared;
+            println!("{ty}: {} of {} taken, {compared} compared as keys", kept.len(), TEXTS.len());
             self.drop(&name).await;
         }
+        assert!(all_compared > 0, "no type has a unique index");
         wrong
+    }
+
+    /// Two of `texts` that the check of a file calls the same key in the column `v` of table `name` are refused by a
+    /// unique index of it, and each text is the same as itself. What is not so goes to `wrong`. How many pairs
+    /// there were: none for a type the server makes no such index of.
+    async fn what_a_file_has_twice_is_refused(
+        &mut self,
+        name: &str,
+        target: &Target,
+        texts: &[&str],
+        wrong: &mut Vec<String>,
+    ) -> usize {
+        let of = self.sql.table(&self.table(name));
+        self.query.must(&format!("DELETE FROM {of}")).await;
+        let index = format!("CREATE UNIQUE INDEX {name}_twice ON");
+        // SQLite takes no schema there.
+        let indexed = self.query.run(&format!("{index} {of} (v)")).await.is_ok()
+            || self.query.run(&format!("{index} {name} (v)")).await.is_ok();
+        if !indexed {
+            return 0;
+        }
+        let ty = &target.columns[1].column.column.type_name;
+        let sql = format(self.server.format);
+        let all: Vec<&str> = texts.iter().chain(texts).copied().collect();
+        let row =
+            |i: usize| Row { number: i as u64 + 1, line: 1, values: vec![Some(i.to_string()), Some(all[i].into())] };
+        let checker = || Checker::new(self.server.d, &*sql, target, &Mapping::by_place(2, target), None).unwrap();
+        let mut c = checker().with_keys(Keys::new(vec![vec![1]]));
+        (0..all.len()).for_each(|i| assert!(c.line(&row(i)).is_some()));
+        let Some(keys) = c.done().1 else {
+            assert!(texts.is_empty(), "{ty}: no text is the same as itself");
+            return 0;
+        };
+        let mut c = checker().with_keys(keys);
+        (0..all.len()).for_each(|i| drop(c.line(&row(i))));
+        let mut pairs = Vec::new();
+        for p in c.twice().problems {
+            let Unfit::KeyTwice { row: first, .. } = p.why else { panic!("{p:?}") };
+            pairs.push((first as usize - 1, p.row as usize - 1));
+        }
+        for (i, text) in all.iter().enumerate().skip(texts.len()) {
+            assert!(pairs.iter().any(|(_, later)| *later == i), "{ty}: {text:?} is not the same as itself");
+        }
+        for (first, later) in &pairs {
+            let of_row = |i: usize| {
+                let mut c = checker();
+                let line = c.line(&row(i)).unwrap();
+                one(&c, target, line).sql
+            };
+            let (first_sql, later_sql) = (of_row(*first), of_row(*later));
+            self.query.must(&first_sql).await;
+            if self.query.run(&later_sql).await.is_ok() {
+                wrong.push(format!("{ty}: {:?} beside {:?} is taken", all[*later], all[*first]));
+            }
+            self.query.must(&format!("DELETE FROM {of}")).await;
+        }
+        pairs.len()
     }
 
     /// The query for an unknown outcome finds a row by a unique key of type `ty` just when the key's index takes the

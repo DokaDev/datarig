@@ -68,9 +68,10 @@ pub enum Table {
 
 /// The check of the file.
 pub enum Check {
-    /// `read` bytes of it so far.
+    /// `read` bytes of it so far; `again`: for the second time, for the rows with the same key.
     Reading {
         read: u64,
+        again: bool,
     },
     Done(Arc<Checked>),
     Failed(FileError),
@@ -171,6 +172,13 @@ pub struct Import {
 }
 
 impl Import {
+    /// The check read so far.
+    fn reads(&mut self, read: u64, again: bool) {
+        if let Some(check @ Check::Reading { .. }) = &mut self.check {
+            *check = Check::Reading { read, again };
+        }
+    }
+
     /// It does something on the server or with the file.
     pub fn busy(&self) -> bool {
         self.run.is_some() && self.ended.is_none()
@@ -272,7 +280,7 @@ impl App {
     }
 
     /// [`App::import`], for what its dialog keeps as it is drawn.
-    pub(crate) fn import_mut(&mut self) -> Option<&mut Import> {
+    pub fn import_mut(&mut self) -> Option<&mut Import> {
         self.import.as_deref_mut()
     }
 
@@ -709,7 +717,7 @@ impl App {
         let work = i.work();
         let teller = Teller { out, import: i.id, work, last: Some(News::Checked(Err(FileError::Internal))) };
         i.go_to(Step::Check, Focus::Button(0));
-        i.check = Some(Check::Reading { read: 0 });
+        i.check = Some(Check::Reading { read: 0, again: false });
         // One that does not start says so as it ends.
         let _ = std::thread::Builder::new()
             .name("datarig-import".into())
@@ -851,11 +859,8 @@ impl App {
                 let m = Msg::ImportLateKeys { count: late as u64, row, names };
                 i.error = Some(Notice::new(m, Level::Warning));
             }
-            News::Read(read) => {
-                if let Some(Check::Reading { read: so_far }) = &mut i.check {
-                    *so_far = read;
-                }
-            }
+            News::Read(read) => i.reads(read, false),
+            News::ReadAgain(read) => i.reads(read, true),
             News::Checked(checked) => {
                 (i.at, i.top) = (0, 0);
                 i.check = Some(match checked {

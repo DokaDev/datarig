@@ -78,15 +78,19 @@
 "import.same_name" = "Several columns of the file are named {name} (columns {columns}): choose one"
 "import.left_out" = { one = "Not imported: {count} column of the file: {names}", other = "Not imported: {count} columns of the file: {names}" }
 "import.checking" = "Reading every row: {read} of {size}"
+"import.checking_keys" = "Two rows seem to have the same key. Reading the file again: {read} of {size}"
 "import.checking_note" = "Every value is checked first. Nothing is written yet."
 "import.nothing_written" = "Nothing was written."
 "import.problems" = { one = "Nothing was written. {count} problem was found:", other = "Nothing was written. {count} problems were found:" }
+"import.problems_least" = { one = "Nothing was written. At least {count} problem was found:", other = "Nothing was written. At least {count} problems were found:" }
 "import.problems_shown" = { one = "The first {count} is listed.", other = "The first {count} are listed." }
 "import.correct_file" = { one = "{count} row read. Correct the file, or change the columns or the options, then check again.", other = "{count} rows read. Correct the file, or change the columns or the options, then check again." }
 "import.why_null" = "the column takes no NULL"
 "import.why_value" = "not a value of the column"
 "import.why_json" = "not valid JSON"
 "import.why_row_long" = "the row is longer than the {size} of a statement the server takes"
+"import.why_key_twice" = "row {row}, line {line}, has the same key"
+"import.why_keys_twice" = "row {row}, line {line}, has the same key ({names})"
 "import.not_opened" = "The file could not be opened: {error}"
 "import.not_a_file" = "This is not a file: a folder, a pipe or a device is not read"
 "import.file_changed" = "The file is not the one that was checked any more: check it again"
@@ -108,6 +112,7 @@
 "import.many_rows_memory" = "This server keeps a lock for each new row in its memory: one with little of it can run out."
 "import.unsure" = { one = "MySQL may change the last digit of {count} number in a json column:", other = "MySQL may change the last digit of {count} numbers in json columns, for example:" }
 "import.unsure_one" = "row {row}, {column}: {value}"
+"import.keys_left_out" = "Keys that are twice in the file were not looked for: it has too many rows."
 "import.open_tx" = "A tab of this connection has an open transaction: if it holds locks on this table, the import gives up after 5 seconds, with no row kept."
 "import.fact_connection" = "Connection"
 "import.fact_environment" = "Environment"

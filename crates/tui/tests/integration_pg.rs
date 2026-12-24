@@ -4682,3 +4682,45 @@ async fn a_file_comes_back_from_a_table_as_it_was() {
     import_live::round::a_file_comes_back(&im, "t", "varchar(60)", "decimal(12,2)").await;
     import_live::round::a_json_file_comes_back(&im, "j", "varchar(60)", "decimal(12,2)").await;
 }
+
+/// Which keys of a table the check of a file looks at: what goes in is not refused before. Makes schema
+/// `zz_it_twice_<pid>`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_compares_the_keys_that_hold_for_every_row() {
+    use import_live::run::text;
+    let Some(url) = pg_url("an_import_compares_the_keys_that_hold_for_every_row") else { return };
+    let s = format!("zz_it_twice_{}", std::process::id());
+    let _undo = Undo(url.clone(), vec![format!("DROP SCHEMA IF EXISTS {s} CASCADE")]);
+    let im = imports(&url, &s, &[]);
+    im.sql(&format!("CREATE SCHEMA {s}")).await;
+    im.sql(&format!(
+        "CREATE TABLE {s}.k (a int PRIMARY KEY, b int UNIQUE DEFERRABLE INITIALLY DEFERRED, c int, d text, \
+         e int UNIQUE, f int, UNIQUE (f, d), UNIQUE (e, f))"
+    ))
+    .await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (c) WHERE f > 0")).await;
+    im.sql(&format!("CREATE UNIQUE INDEX ON {s}.k (lower(d))")).await;
+    assert_eq!(im.keys_of("k").await, ["a", "e", "f,d"]);
+
+    // The trigger gives the second row another key: the file goes in.
+    let two = [vec![text(1), text("x")], vec![text(1), text("y")]];
+    im.sql(&format!("CREATE TABLE {s}.g (n int PRIMARY KEY, v text)")).await;
+    assert_eq!(im.keys_of("g").await, ["n"]);
+    let set = "NEW.n := (SELECT count(*) + 1 FROM g); RETURN NEW;";
+    im.sql(&format!(
+        "CREATE FUNCTION {s}.f() RETURNS trigger LANGUAGE plpgsql SET search_path = {s} AS $$BEGIN {set} END$$"
+    ))
+    .await;
+    im.sql(&format!("CREATE TRIGGER g BEFORE INSERT ON {s}.g FOR EACH ROW EXECUTE FUNCTION {s}.f()")).await;
+    assert!(im.keys_of("g").await.is_empty());
+    assert_eq!(im.import("g", &two).await, Ok(2));
+    im.sql(&format!("ALTER TABLE {s}.g DISABLE TRIGGER g")).await;
+    assert_eq!(im.keys_of("g").await, ["n"]);
+
+    // A trigger of a partition alone.
+    im.sql(&format!("CREATE TABLE {s}.p (n int PRIMARY KEY, v text) PARTITION BY RANGE (n)")).await;
+    im.sql(&format!("CREATE TABLE {s}.p1 PARTITION OF {s}.p FOR VALUES FROM (0) TO (9)")).await;
+    assert_eq!(im.keys_of("p").await, ["n"]);
+    im.sql(&format!("CREATE TRIGGER g BEFORE INSERT ON {s}.p1 FOR EACH ROW EXECUTE FUNCTION {s}.f()")).await;
+    assert!(im.keys_of("p").await.is_empty());
+}
