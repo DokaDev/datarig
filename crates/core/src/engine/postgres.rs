@@ -951,6 +951,10 @@ impl InputRules for PgInput {
             "oid" => Some((0, u32::MAX.into())),
             _ => None,
         };
+        // The server reads it with C's `strtoul`, unlike the types above.
+        if ty.name == "oid" && input::octal_differs(s) {
+            return Err(Invalid::Octal { type_name: ty.name });
+        }
         input::whole_in(s, digits, range, c.column.checked_type())
     }
 
@@ -1065,12 +1069,15 @@ impl InputRules for PgInput {
         Ok(())
     }
 
-    /// A `uuid`: `8-4-4-4-12` hexadecimal digits. Other types are left to the server.
+    /// A `uuid`: `8-4-4-4-12` hexadecimal digits. The numbers of transactions and commands: none that the
+    /// server reads as octal. The rest, and other types, are left to the server.
     fn other(&self, c: &TableColumn, s: &str) -> Result<(), Invalid> {
-        if TypeName::read(c.column.checked_type()).name != "uuid" {
-            return Ok(());
+        let ty = TypeName::read(c.column.checked_type());
+        match ty.name.as_str() {
+            "uuid" => input::uuid(s).then_some(()).ok_or(Invalid::NotUuid),
+            "xid" | "xid8" | "cid" if input::octal_differs(s) => Err(Invalid::Octal { type_name: ty.name }),
+            _ => Ok(()),
         }
-        input::uuid(s).then_some(()).ok_or(Invalid::NotUuid)
     }
 
     /// `jsonb` keeps the last of two members of one name (and every digit of a number); `json` the

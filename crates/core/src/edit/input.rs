@@ -89,6 +89,9 @@ pub enum Invalid {
     /// Text SQLite keeps as the number `stored`, in a column whose type `type_name` does not say it
     /// holds numbers (`00123` or `1.50` in a `STRING` one).
     AsNumber { type_name: String, stored: String },
+    /// A number that starts with 0, which a PostgreSQL column of type `type_name` (`oid`, `xid`) reads as
+    /// octal: it would store 56 for `070`, and refuses `08`.
+    Octal { type_name: String },
     /// Zero in an `AUTO_INCREMENT` column of a new row, for which MySQL and MariaDB store the next
     /// number ([`check_new`]).
     NextNumber,
@@ -354,6 +357,15 @@ pub(crate) fn whole_in(s: &str, digits: &str, range: Option<(i128, i128)>, type_
     let Some((min, max)) = range else { return Ok(()) };
     let value = (digits.trim_start_matches('0').len() <= 30).then(|| s.parse::<i128>().ok()).flatten();
     value.filter(|v| (min..=max).contains(v)).map(|_| ()).ok_or_else(|| out_of_range(type_name))
+}
+
+/// Whether whole number `s` is another one, or none, when a leading zero makes it octal (`070`, `08`; not
+/// `0` or `007`).
+pub(crate) fn octal_differs(s: &str) -> bool {
+    whole_digits(s.trim()).is_ok_and(|d| {
+        let rest = d.trim_start_matches('0');
+        rest.len() < d.len() && (rest.len() > 1 || matches!(rest, "8" | "9"))
+    })
 }
 
 pub(crate) fn out_of_range(type_name: &str) -> Invalid {

@@ -1744,6 +1744,7 @@ impl App {
                 Msg::EditInvalidJsonNumber { number: crate::text::clip(&number, preview::VALUE_W), stored }
             }
             I::AsNumber { type_name, stored } => Msg::EditInvalidAsNumber { type_name, stored },
+            I::Octal { type_name } => Msg::EditInvalidOctal { type_name },
             I::NextNumber => Label::EditInvalidNextNumber.into(),
             I::TrailingSpaces => Label::EditInvalidTrailingSpaces.into(),
             I::CodePage => Label::EditInvalidCodePage.into(),

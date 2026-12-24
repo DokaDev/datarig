@@ -3796,6 +3796,9 @@ async fn the_values_an_import_takes_are_stored_as_they_are() {
         "interval",
         "money",
         "int4range",
+        "xid",
+        "xid8",
+        "oid[]",
         "xml",
         "\"char\"",
     ];
