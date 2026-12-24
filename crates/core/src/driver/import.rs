@@ -127,16 +127,18 @@ impl ImportPlan {
     /// many as were sent: none may be there. The key that says which rows are left out has to be there as it was.
     pub fn still(&self, s: &TableStructure, beside: &Beside) -> Result<(), ImportError> {
         let sql = format(self.place.format);
-        let same = self.target.still(s, &*sql) && *beside == self.beside;
-        if !same || s.rules_for(TriggerEvent::Insert).next().is_some() {
+        if !self.target.still(s, &*sql) || s.rules_for(TriggerEvent::Insert).next().is_some() {
             return Err(ImportError::TableChanged);
         }
-        match &self.key {
-            Some(k) if k.columns.is_err() || !self.target.keys_to_ask(s, beside, &self.filled, &*sql).contains(k) => {
-                Err(ImportError::KeyChanged)
-            }
-            _ => Ok(()),
+        // Before what tells the table from another one: MySQL and MariaDB give a table a new time when an index of it
+        // changes, and the key is what the user has to know of then.
+        let there = |k: &KeyToAsk| {
+            k.columns.is_ok() && self.target.keys_to_ask(s, &self.beside, &self.filled, &*sql).contains(k)
+        };
+        if !self.key.as_ref().is_none_or(there) {
+            return Err(ImportError::KeyChanged);
         }
+        if *beside == self.beside { Ok(()) } else { Err(ImportError::TableChanged) }
     }
 
     /// Whether the session, which has `now`, is as the one the rows were checked for.

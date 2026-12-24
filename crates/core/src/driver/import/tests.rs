@@ -264,6 +264,13 @@ fn a_plan_holds_while_its_key_is_there_as_it_was() {
         assert_eq!(with(change), Err(ImportError::KeyChanged));
     }
     assert_eq!(p.still(&structure(ColumnFill::Default), &p.beside), Err(ImportError::KeyChanged));
+    // The key is named also where the server gives the table another time for it; without a change of the key, or with
+    // another change of the table, it is the table.
+    let later = Beside { which: Some("2".into()), ..p.beside.clone() };
+    let none = structure(ColumnFill::Default);
+    assert_eq!(p.still(&none, &later), Err(ImportError::KeyChanged));
+    assert_eq!(p.still(&s, &later), Err(ImportError::TableChanged));
+    assert_eq!(p.still(&structure(ColumnFill::AutoIncrement), &later), Err(ImportError::TableChanged));
     let without = ImportPlan { key: None, ..p.clone() };
     assert_eq!(without.still(&structure(ColumnFill::Default), &p.beside), Ok(()));
     assert_eq!(without.ask(&[]), None);

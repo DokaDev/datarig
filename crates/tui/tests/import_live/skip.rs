@@ -4,8 +4,8 @@
 use super::run::{Imports, ROWS, Words, rows, text};
 use super::{Conn, TEXTS};
 use datarig_core::driver::{
-    AskedRows, DbCommand, DbError, DbEvent, ImportError, ImportFailure, ImportPlan, KeyAsker, KeyRow, KeyRows,
-    key_channel,
+    AskedRows, DbCommand, DbError, DbEvent, EditFormat, ImportError, ImportFailure, ImportPlan, KeyAsker, KeyRow,
+    KeyRows, key_channel,
 };
 use datarig_core::edit::{TableRef, format};
 use datarig_core::import::{Checker, KeyToAsk, Mapping, Row, Statement, Statements, Target};
@@ -256,6 +256,9 @@ pub async fn leaves_out_what_is_there(
     im.sql(&format!("INSERT INTO {of} (n, v) VALUES (0, 'before'), (3, 'before')")).await;
     let ten = rows(10);
     let (plan, steps) = im.checked(&t, &ten).await;
+    // MySQL and MariaDB keep the second a table was made in, or an index of it changed.
+    let timed = matches!(im.server.format, EditFormat::MySql(_) | EditFormat::MariaDb);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
     im.sql(&drop_index(&of, &index)).await;
     let failure = im.go(plan.clone(), &steps, 10).await.expect_err("no index");
     assert_eq!(failure.why, ImportError::KeyChanged);
@@ -265,7 +268,14 @@ pub async fn leaves_out_what_is_there(
     assert_eq!(im.rows_in(&t).await, 2);
     im.sql(&drop_index(&of, &index)).await;
     im.sql(&format!("CREATE UNIQUE INDEX {index} ON {on} (n)")).await;
-    assert_eq!(im.go(plan, &steps, 10).await, Ok(9), "as it was");
+    let got = im.go(plan, &steps, 10).await;
+    if timed {
+        assert_eq!(got.expect_err("made anew").why, ImportError::TableChanged);
+        let (plan, steps) = im.checked(&t, &ten).await;
+        assert_eq!(im.go(plan, &steps, 10).await, Ok(9), "checked again");
+    } else {
+        assert_eq!(got, Ok(9), "as it was");
+    }
 
     println!("the table while only questions came");
     let t = new_table("alter", &[1..=1_000]).await;
